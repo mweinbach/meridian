@@ -1,0 +1,40 @@
+name: Engine
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  portable:
+    uses: swiftlang/github-workflows/.github/workflows/swift_package_test.yml@0.0.19
+    with:
+      linux_swift_versions: '["6.3"]'
+      windows_swift_versions: '["6.3"]'
+      linux_build_command: swift test && swift run meridian run Examples/smoke.jsonl && swift run meridian run Examples/foundry.jsonl
+      windows_build_command: |
+        Invoke-Program swift test
+        Invoke-Program swift run meridian run Examples/smoke.jsonl
+        Invoke-Program swift run meridian run Examples/foundry.jsonl
+        Invoke-WebRequest https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-devel-3.4.18-VC.zip -OutFile SDL.zip
+        Expand-Archive SDL.zip -DestinationPath .
+        Invoke-Program swift build --package-path Desktop -Xcc "-I$pwd/SDL3-3.4.18/include" -Xlinker "/LIBPATH:$pwd/SDL3-3.4.18/lib/x64"
+  apple:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+      - run: swift test
+      - run: swift run meridian run Examples/foundry.jsonl
+      - run: swift run -c release meridian run Examples/stormwatch-replay.jsonl > /dev/null
+      - run: brew install sdl3 pkgconf
+      - run: swift build --package-path Desktop
+  linux-player:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.3.3'
+      - run: sudo apt-get update && sudo apt-get install -y libsdl3-dev pkg-config xvfb libgl1-mesa-dri
+      - run: swift build --package-path Desktop
+      - run: swift run meridian run Examples/foundry.jsonl
+      - run: xvfb-run -a Desktop/.build/debug/meridian-play --scale 0.5 --smoke /tmp/scene.ppm
+      - run: xvfb-run -a Desktop/.build/debug/meridian-play --scene Examples/foundry.scene.json --scale 0.5 --smoke /tmp/foundry.ppm
+      - run: xvfb-run -a Desktop/.build/debug/meridian-play --scene Examples/stormwatch.scene.json --ticks 220 --scale 0.5 --smoke /tmp/stormwatch.png

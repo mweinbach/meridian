@@ -1,0 +1,279 @@
+import Foundation
+
+/// A model-space collection of triangle meshes with their own PBR materials.
+public struct Model: Sendable {
+    public struct Part: Sendable {
+        public let mesh: Mesh
+        public let material: Material
+        public let materialName: String?
+
+        public init(mesh: Mesh, material: Material, materialName: String? = nil) {
+            self.mesh = mesh
+            self.material = material
+            self.materialName = materialName
+        }
+    }
+
+    public let parts: [Part]
+    let control: ControlPose?
+    let scene: GLTFScene?
+    public var animations: [String] { scene?.clips.map(\.name) ?? [] }
+    /// Indices into `parts` that have a joint skin and can drive attachments.
+    public var skinnedPartIndices: [Int] { scene?.skinnedPartIndices ?? [] }
+
+    public init(parts: [Part]) {
+        self.parts = Self.preparingDetail(parts)
+        control = nil
+        scene = nil
+    }
+
+    /// Decode a glTF 2.0 JSON or binary container. `baseURL` is the trusted
+    /// directory for external resources. PNG works everywhere; JPEG needs ImageIO.
+    /// The default scene is baked into right-handed, Y-up model coordinates.
+    ///
+    /// Meridian uses one UV mapping with repeat sampling per material and
+    /// reconstructs tangent frames from the surface. Vertex colors are not used.
+    /// Emissive maps contribute their linear mean; BLEND uses a 50% cutout.
+    /// MASK materials retain their specified alpha test.
+    /// Skins opt in to dual-quaternion blending with
+    /// `extras.meridianSkinning = "dualQuaternion"`. The default is linear
+    /// blending, also used for any pose whose palette includes scale or shear.
+    public init(data: Data, baseURL: URL) throws {
+        let loaded = try GLTFScene(GLTFSource(data, root: baseURL))
+        let baked = try loaded.bake()
+        let isStatic = loaded.clips.isEmpty && loaded.rig == nil
+        parts = isStatic ? Self.preparingDetail(baked) : baked
+        control = isStatic ? nil : ControlPose(baked, refinements: loaded.refinements)
+        scene = isStatic ? nil : loaded
+    }
+
+    /// Sample a looping clip in seconds. Unknown clips and non-finite sample
+    /// times return the rest pose. Static parts retain their original meshes.
+    public func parts(animation: String, time: Float) -> [Part] {
+        guard time.isFinite, let scene, let clip = scene.clips.first(where: { $0.name == animation })
+        else { return parts }
+        // A degenerate interpolated quaternion or overflow in an animated
+        // transform must not send NaN positions to the rasterizer.
+        return (try? scene.bake(clip: clip, time: time, rest: parts)) ?? parts
+    }
+}
+
+struct GLTFScene: Sendable {
+    private struct Instance: Sendable {
+        let node: Int
+        let primitives: [GLTFPrimitive]
+        let skin: Int?
+    }
+    let clips: [GLTFClip]
+    private let instances: [Instance]
+    private let skins: [Int: GLTFSkin]
+    private let dualAtRest: Set<Int>
+    private let poseWorkerLimit: Int
+    let poses: [GLTFPose]
+    let rig: GLTFRig?
+    private let order, parent: [Int]
+
+    fileprivate var refinements: [RigRefinement?] {
+        instances.flatMap { instance in
+            instance.primitives.map { instance.skin == nil ? nil : $0.refinement }
+        }
+    }
+
+    fileprivate var skinnedPartIndices: [Int] {
+        var indices: [Int] = [], start = 0
+        for instance in instances {
+            let end = start + instance.primitives.count
+            if instance.skin != nil { indices.append(contentsOf: start..<end) }
+            start = end
+        }
+        return indices
+    }
+
+    init(_ source: GLTFSource) throws {
+        let document = source.document
+        let nodes = document.nodes ?? []
+        let meshes = document.meshes ?? []
+        var parents = Array(repeating: -1, count: nodes.count)
+        for (i, node) in nodes.enumerated() {
+            for j in node.children ?? [] {
+                guard nodes.indices.contains(j), parents[j] == -1 else { throw GLTFError("Invalid or shared child node") }
+                parents[j] = i
+            }
+        }
+        // Walk iteratively: deep authored hierarchies need not consume the stack.
+        let roots = nodes.indices.filter { parents[$0] == -1 }
+        func traverse(_ roots: [Int]) -> [Int] {
+            var stack = Array(roots.reversed()), result: [Int] = []
+            while let id = stack.popLast() {
+                result.append(id)
+                if let children = nodes[id].children { stack.append(contentsOf: children.reversed()) }
+            }
+            return result
+        }
+        let all = traverse(roots)
+        guard all.count == nodes.count else { throw GLTFError("Cycle in node hierarchy") }
+        let active: [Int]
+        if let scenes = document.scenes {
+            let scene = try scenes.gltf(document.scene ?? 0, "scene")
+            let selected = scene.nodes ?? []
+            guard Set(selected).count == selected.count,
+                  selected.allSatisfy({ nodes.indices.contains($0) && parents[$0] == -1 })
+            else { throw GLTFError("Invalid scene root") }
+            active = selected == roots ? all : traverse(selected)
+        } else {
+            guard document.scene == nil else { throw GLTFError("Missing scenes") }
+            active = all
+        }
+        order = active
+        parent = parents
+        let base = try nodes.map { node in
+            let mesh = try node.mesh.map { try meshes.gltf($0, "mesh") }
+            return try GLTFPose(node, mesh: mesh)
+        }
+        poses = base
+
+        let materials = GLTFMaterials(source)
+        var cache: [Int: [GLTFPrimitive]] = [:]
+        var skinCache: [Int: GLTFSkin] = [:]
+        let activeSet = Set(active)
+        var instances: [Instance] = []
+        let vertexBudget = 8_388_608
+        var remainingVertices = vertexBudget, remainingIndices = 25_165_824
+        for i in active {
+            guard let index = nodes[i].mesh else {
+                guard nodes[i].skin == nil else { throw GLTFError("Skin on node without mesh") }
+                continue
+            }
+            let primitives: [GLTFPrimitive]
+            if let cached = cache[index] {
+                primitives = cached
+            } else {
+                primitives = try meshes[index].primitives.map {
+                    try GLTFPrimitive($0, morphCount: base[i].weights.count, source: source, materials: materials)
+                }
+                guard !primitives.isEmpty else { throw GLTFError("Empty mesh") }
+                cache[index] = primitives
+            }
+            var skin: GLTFSkin?
+            if let index = nodes[i].skin {
+                if let cached = skinCache[index] {
+                    skin = cached
+                } else {
+                    let record = try (document.skins ?? []).gltf(index, "skin")
+                    skin = try GLTFSkin(record, active: activeSet, source: source)
+                    skinCache[index] = skin
+                }
+            }
+            for p in primitives {
+                remainingVertices -= p.vertexCount
+                remainingIndices -= p.indexCount
+                guard remainingVertices >= 0, remainingIndices >= 0 else { throw GLTFError("Scene exceeds geometry limits") }
+                try p.validate(skin: skin)
+            }
+            instances.append(Instance(node: i, primitives: primitives, skin: nodes[i].skin))
+        }
+        guard !instances.isEmpty else { throw GLTFError("No meshes in the selected scene") }
+        self.instances = instances
+        poseWorkerLimit = GLTFPoseJob.workerLimit(vertices: vertexBudget - remainingVertices,
+                                                  processors: ProcessInfo.processInfo.activeProcessorCount)
+        skins = skinCache
+        rig = skinCache.isEmpty ? nil : GLTFRig(nodes: nodes, order: active, parent: parents, poses: base,
+                                                joints: Set(skinCache.values.lazy.flatMap(\.joints)))
+        if let rig, skinCache.values.contains(where: \.dualQuaternion) {
+            var bind = Array(repeating: GLTFAffine.identity, count: nodes.count)
+            for link in rig.links { bind[link.node] = link.world }
+            dualAtRest = Set(skinCache.compactMap { id, skin in
+                skin.dualQuaternion && skin.palette(bind).rigid != nil ? id : nil
+            })
+        } else {
+            dualAtRest = []
+        }
+        var used = Set<String>()
+        clips = try (document.animations ?? []).enumerated().map { i, animation in
+            let original = animation.name ?? ""
+            let stem = original.isEmpty ? "Animation \(i + 1)" : original
+            var name = stem, suffix = 2
+            while !used.insert(name).inserted {
+                name = "\(stem) \(suffix)"
+                suffix += 1
+            }
+            return try GLTFClip(animation, name: name, poses: base, source: source)
+        }
+    }
+
+    func bake(clip: GLTFClip? = nil, time: Float = 0, rest: [Model.Part] = []) throws -> [Model.Part] {
+        var local = poses
+        try clip?.apply(time: time, to: &local)
+        return try bake(local: local, rest: rest)
+    }
+
+    private func transforms(_ local: [GLTFPose], trackMotion: Bool) -> (world: [GLTFAffine], moved: [Bool]) {
+        var world = Array(repeating: GLTFAffine.identity, count: local.count)
+        var moved = Array(repeating: false, count: trackMotion ? local.count : 0)
+        for i in order {
+            let p = parent[i], transform = local[i].transform
+            world[i] = p == -1 ? transform : world[p].applied(to: transform)
+            if trackMotion { moved[i] = (p != -1 && moved[p]) || transform != poses[i].transform }
+        }
+        return (world, moved)
+    }
+
+    /// Sample attachment points in the same part and vertex order as a full
+    /// bake, without deforming or allocating a whole mesh for a simulation tick.
+    func samplePositions(part: Int, indices: [Int], local: [GLTFPose]) throws -> [V3] {
+        guard part >= 0, local.count == poses.count else { throw GLTFError("Invalid part or pose") }
+        var offset = part
+        for instance in instances {
+            if offset < instance.primitives.count {
+                let i = instance.node
+                let world = transforms(local, trackMotion: false).world
+                let palette = instance.skin.flatMap { skins[$0]?.palette(world) }
+                return try instance.primitives[offset].samplePositions(indices, transform: world[i],
+                                                                      weights: local[i].weights, palette: palette)
+            }
+            offset -= instance.primitives.count
+        }
+        throw GLTFError("Invalid mesh part")
+    }
+
+    func bake(local: [GLTFPose], rest: [Model.Part]) throws -> [Model.Part] {
+        let (world, moved) = transforms(local, trackMotion: !rest.isEmpty)
+        var palettes: [Int: GLTFPalette] = [:]
+        var result = rest
+        var jobs: [GLTFPoseJob] = []
+        var start = 0
+        for instance in instances {
+            defer { start += instance.primitives.count }
+            let i = instance.node
+            let skin = instance.skin.flatMap { skins[$0] }
+            let unchangedMorphs = !rest.isEmpty && local[i].weights == poses[i].weights
+            if unchangedMorphs, !(skin?.joints.contains(where: { moved[$0] }) ?? moved[i]) { continue }
+            let palette: GLTFPalette?
+            var reuseStatic = false
+            if let id = instance.skin, let skin {
+                if palettes[id] == nil { palettes[id] = skin.palette(world) }
+                palette = palettes[id]
+                // A scale on one joint can switch the entire skin to linear.
+                // Even a stationary primitive must then use the new method.
+                reuseStatic = unchangedMorphs && (palette?.rigid != nil) == dualAtRest.contains(id)
+            } else {
+                palette = nil
+            }
+            for (offset, primitive) in instance.primitives.enumerated() {
+                if reuseStatic, let skin, !primitive.affected(by: moved, skin: skin) { continue }
+                let part = start + offset
+                if rest.isEmpty {
+                    result.append(try primitive.bake(world[i], weights: local[i].weights, palette: palette))
+                } else if poseWorkerLimit > 1 {
+                    jobs.append(GLTFPoseJob(part: part, primitive: primitive, transform: world[i],
+                                            weights: local[i].weights, palette: palette, rest: rest[part].mesh))
+                } else {
+                    result[part] = try primitive.bake(world[i], weights: local[i].weights,
+                                                      palette: palette, rest: rest[part].mesh)
+                }
+            }
+        }
+        if !jobs.isEmpty { try GLTFPoseJob.bake(jobs, limit: poseWorkerLimit, into: &result) }
+        return result
+    }
+}

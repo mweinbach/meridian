@@ -1,0 +1,13 @@
+{"id":"start","op":"reset","terrain":false,"seed":7}
+{"op":"put","name":"beacon","mesh":"sphere","position":[0,0,-5],"velocity":[0,0,1],"emission":[7,1,0.1]}
+{"op":"step","ticks":60,"move":[0,0,1]}
+{"op":"assert","path":"/tick","equals":60}
+{"op":"assert","path":"/camera/position/2","min":-1.001,"max":-0.999}
+{"op":"assert","path":"/entities/beacon/position/2","min":-4.001,"max":-3.999}
+{"id":"frame","op":"render","width":128,"height":72,"scale":0.75}
+{"op":"assert","path":"/frame/renderWidth","equals":96}
+{"op":"assert","path":"/frame/visibleDraws","equals":1}
+{"op":"assert","path":"/frame/center/0","min":2}
+{"op":"remove","name":"beacon"}
+{"op":"assert","path":"/frame","exists":false}
+{"op":"assert","path":"/entityCount","equals":0}

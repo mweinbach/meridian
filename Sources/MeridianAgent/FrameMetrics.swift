@@ -1,0 +1,55 @@
+import Meridian
+
+struct FrameMetrics: Encodable {
+    let renderer: String
+    let tick: Int
+    let width: Int
+    let height: Int
+    let renderWidth: Int
+    let renderHeight: Int
+    let samples: Int?
+    let bounces: Int?
+    let visibleDraws: Int
+    let triangles: Int
+    let textureResidency: TextureResidency?
+    let center: V3
+    let meanLuminance: Double
+    let peakLuminance: Double
+    let fingerprint: String
+
+    init(_ image: HDRFrame, settings: RenderSettings, scene: RenderScene, tick: Int, samples: Int?, bounces: Int?,
+         renderer: String, textureResidency: TextureResidency? = nil) throws {
+        self.renderer = renderer
+        self.textureResidency = textureResidency
+        self.samples = samples
+        self.bounces = bounces
+        self.tick = tick
+        width = settings.width
+        height = settings.height
+        renderWidth = image.width
+        renderHeight = image.height
+        let draws = scene.visibleDraws(aspect: Float(image.width) / Float(image.height),
+                                       height: samples == nil ? image.height : nil)
+        visibleDraws = draws.count
+        triangles = draws.reduce(0) { $0 + $1.mesh.indices.count / 3 }
+        center = image.pixels[(image.height / 2) * image.width + image.width / 2]
+
+        // Fold IEEE 754 words rather than raw SIMD storage (which has padding) or process-seeded Hasher.
+        let prime: UInt64 = 1_099_511_628_211
+        var hash = (14_695_981_039_346_656_037 ^ UInt64(image.width)) &* prime
+        hash = (hash ^ UInt64(image.height)) &* prime
+        var total = 0.0, peak = 0.0
+        for rgb in image.pixels {
+            let luminance = 0.2126 * Double(rgb.x) + 0.7152 * Double(rgb.y) + 0.0722 * Double(rgb.z)
+            peak = max(peak, luminance)
+            total += luminance
+            hash = (hash ^ UInt64(rgb.x.bitPattern)) &* prime
+            hash = (hash ^ UInt64(rgb.y.bitPattern)) &* prime
+            hash = (hash ^ UInt64(rgb.z.bitPattern)) &* prime
+        }
+        guard total.isFinite else { throw Fault("Non-finite radiance in frame", code: "invalidFrame") }
+        meanLuminance = total / Double(image.pixels.count)
+        peakLuminance = peak
+        fingerprint = String(hash, radix: 16)
+    }
+}

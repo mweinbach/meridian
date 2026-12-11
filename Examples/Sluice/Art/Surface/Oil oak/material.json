@@ -1,0 +1,16 @@
+{
+  "color" : [
+    0.098,
+    0.068,
+    0.047
+  ],
+  "metallic" : 0,
+  "pattern" : "weatheredTimber",
+  "physicalMaterial" : "Soaked oak",
+  "relief" : 0.9,
+  "roughness" : 0.68,
+  "seed" : 901,
+  "size" : 2048,
+  "surface" : "wood",
+  "wear" : 0.635
+}

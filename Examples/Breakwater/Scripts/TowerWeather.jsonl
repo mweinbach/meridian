@@ -1,0 +1,102 @@
+{"op":"asset","name":"Beacon Courtyard","kind":"texture","path":"@textures/Beacon/Flagstones.png"}
+{"op":"asset","name":"Beacon Coursing","kind":"normal","path":"@textures/Beacon/FlagstoneRelief.png"}
+{"op":"asset","name":"Beacon Damp patches","kind":"orm","path":"@textures/Beacon/FlagstoneFinish.png"}
+{"op":"asset","name":"Beacon Oxide","kind":"texture","path":"@textures/Beacon/Oxide.png"}
+{"op":"asset","name":"Beacon Scour","kind":"texture","path":"@textures/Beacon/WaterTable.png"}
+{"op":"asset","name":"Beacon Landed granite","kind":"texture","path":"@textures/Beacon/Nosing.png"}
+{"op":"put","name":"Quay Apron pavement","texture":"Beacon Courtyard","orm":"Beacon Damp patches","normalMap":"Beacon Coursing","color":[0.816,0.819,0.792],"roughness":1,"uv":{"projection":"original","scale":[1,1]}}
+{"op":"put","name":"Granite Apron coping","color":[0.538,0.593,0.583],"uv":{"projection":"box","scale":[0.91,0.97643],"offset":[0.127,0.481]}}
+{"op":"put","name":"Granite Apron cut stone","color":[0.659,0.712,0.709],"uv":{"projection":"box","scale":[1.21,1.29833],"offset":[0.127,0.481]}}
+{"op":"put","name":"Granite Margin flags","color":[0.563,0.617,0.656],"uv":{"projection":"box","scale":[1.12,1.2017600000000002],"offset":[0.127,0.481]}}
+{"op":"put","name":"Granite Rail sockets","color":[0.568,0.469,0.358],"uv":{"projection":"box","scale":[1.7,1.8240999999999998],"offset":[0.127,0.481]}}
+{"op":"put","name":"Granite Island guard","color":[0.478,0.379,0.315],"uv":{"projection":"box","scale":[2.01,2.1567299999999996],"offset":[0.127,0.481]}}
+{"op":"put","name":"Beacon North Light","texture":"Beacon Scour","color":[0.912,0.991,1.014],"uv":{"projection":"original","scale":[1,1]},"normalMap":"Cast/normal","roughness":0.962}
+{"op":"put","name":"Beacon Water table","color":[1.149,1.236,1.2],"uv":{"projection":"box","scale":[0.817,0.93]}}
+{"op":"put","name":"Beacon Landing 1","material":"Cast","texture":"Beacon Landed granite","color":[0.84,0.891,0.911],"roughness":0.953,"uv":{"projection":"original","scale":[1,1]}}
+{"op":"put","name":"Beacon Landing 2","material":"Cast","texture":"Beacon Landed granite","color":[0.9169999999999999,0.965,0.9790000000000001],"roughness":0.953,"uv":{"projection":"original","scale":[-1,1]}}
+{"op":"put","name":"Beacon Landing 3","material":"Cast","texture":"Beacon Landed granite","color":[0.994,1.039,1.0470000000000002],"roughness":0.953,"uv":{"projection":"original","scale":[1,1]}}
+{"op":"put","name":"Beacon Neck moulding","color":[2.083,2.205,2.173]}
+{"op":"put","name":"Beacon Machicolated cornice","color":[1.942,2.021,2.066]}
+{"op":"put","name":"Beacon Porch surround","color":[2.02,2.069,2.13]}
+{"op":"put","name":"Beacon Watch room 1 surround","color":[2.41,2.514,2.608]}
+{"op":"put","name":"Beacon Watch room 2 surround","color":[2.41,2.514,2.608]}
+{"op":"put","name":"Beacon Watch room 3 surround","color":[2.41,2.514,2.608]}
+{"op":"put","name":"Beacon Watch room 4 surround","color":[2.41,2.514,2.608]}
+{"op":"put","name":"Beacon Watch room 5 surround","color":[2.41,2.514,2.608]}
+{"op":"put","name":"Beacon Watch room 6 surround","color":[2.41,2.514,2.608]}
+{"op":"put","name":"Beacon Watch room 7 surround","color":[2.41,2.514,2.608]}
+{"op":"put","name":"Beacon Watch room 8 surround","color":[2.41,2.514,2.608]}
+{"op":"put","name":"Beacon Knee 1","color":[1.8262,1.8833,2.1344]}
+{"op":"put","name":"Beacon Knee 2","color":[1.9681,2.0296,2.3002]}
+{"op":"put","name":"Beacon Knee 3","color":[2.2056,2.2746,2.5778]}
+{"op":"put","name":"Beacon Knee 4","color":[1.7472,1.8018,2.0421]}
+{"op":"put","name":"Beacon Knee 5","color":[2.1205,2.1868,2.4784]}
+{"op":"put","name":"Beacon Knee 6","color":[2.0815,2.1465,2.4327]}
+{"op":"put","name":"Beacon Knee 7","color":[1.7602,1.8152,2.0573]}
+{"op":"put","name":"Beacon Knee 8","color":[2.2274,2.297,2.6032]}
+{"op":"put","name":"Beacon Knee 9","color":[1.9261,1.9863,2.2512]}
+{"op":"put","name":"Beacon Knee 10","color":[1.8604,1.9185,2.1743]}
+{"op":"put","name":"Beacon Knee 11","color":[2.2492,2.3195,2.6288]}
+{"op":"put","name":"Beacon Knee 12","color":[1.7968,1.853,2.1]}
+{"op":"put","name":"Beacon Knee 13","color":[2.0108,2.0737,2.3502]}
+{"op":"put","name":"Beacon Knee 14","color":[2.1781,2.2461,2.5456]}
+{"op":"put","name":"Beacon Knee 15","color":[1.7412,1.7956,2.0351]}
+{"op":"put","name":"Beacon Knee 16","color":[2.1561,2.2235,2.52]}
+{"op":"put","name":"Beacon Lantern apron","texture":"Beacon Oxide","normalMap":"Enamel/normal","color":[1,0.95,0.772],"metallic":0.213,"roughness":1,"uv":{"projection":"original","scale":[1,1],"offset":[0,0]}}
+{"op":"put","name":"Beacon Copper cupola","texture":"Beacon Oxide","normalMap":"Enamel/normal","color":[1,0.95,0.772],"metallic":0.213,"roughness":1,"uv":{"projection":"original","scale":[1,1],"offset":[0.025,0]}}
+{"op":"put","name":"Beacon Vent cap","texture":"Beacon Oxide","normalMap":"Enamel/normal","color":[1,0.95,0.772],"metallic":0.213,"roughness":1,"uv":{"projection":"original","scale":[1,1],"offset":[0,0]}}
+{"op":"put","name":"Beacon Rolled seam 1","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 2","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 3","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 4","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 5","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 6","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 7","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 8","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 9","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 10","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 11","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Rolled seam 12","color":[0.48,0.151,0.137],"metallic":0.512}
+{"op":"put","name":"Beacon Guard rail low","color":[0.729,0.406,0.352],"uv":{"projection":"original","scale":[0.875,11.7]}}
+{"op":"put","name":"Beacon Guard rail high","color":[0.729,0.406,0.352],"uv":{"projection":"original","scale":[0.875,11.7]}}
+{"op":"put","name":"Beacon Top rail","color":[0.729,0.406,0.352],"uv":{"projection":"original","scale":[0.875,11.7]}}
+{"op":"put","name":"Beacon Gallery flange","color":[0.338,0.299,0.284],"uv":{"projection":"box","scale":[1.11,1.11]}}
+{"op":"put","name":"Beacon Toe board","color":[0.723,0.438,0.358],"uv":{"projection":"original","scale":[9,0.29]}}
+{"op":"put","name":"Beacon Guard standard 1","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.38,0.737]}}
+{"op":"put","name":"Beacon Guard standard 2","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.76,0.474]}}
+{"op":"put","name":"Beacon Guard standard 3","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.14,0.211]}}
+{"op":"put","name":"Beacon Guard standard 4","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.52,0.948]}}
+{"op":"put","name":"Beacon Guard standard 5","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.9,0.685]}}
+{"op":"put","name":"Beacon Guard standard 6","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.28,0.422]}}
+{"op":"put","name":"Beacon Guard standard 7","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.66,0.159]}}
+{"op":"put","name":"Beacon Guard standard 8","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.04,0.896]}}
+{"op":"put","name":"Beacon Guard standard 9","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.42,0.633]}}
+{"op":"put","name":"Beacon Guard standard 10","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.8,0.37]}}
+{"op":"put","name":"Beacon Guard standard 11","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.18,0.107]}}
+{"op":"put","name":"Beacon Guard standard 12","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.56,0.844]}}
+{"op":"put","name":"Beacon Guard standard 13","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.94,0.581]}}
+{"op":"put","name":"Beacon Guard standard 14","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.32,0.318]}}
+{"op":"put","name":"Beacon Guard standard 15","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.7,0.055]}}
+{"op":"put","name":"Beacon Guard standard 16","color":[0.629,0.397,0.349],"uv":{"projection":"original","scale":[0.8,2.19],"offset":[0.08,0.792]}}
+{"op":"put","name":"Beacon Lantern bar 1","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.32,0.837]}}
+{"op":"put","name":"Beacon Lantern bar 2","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.64,0.674]}}
+{"op":"put","name":"Beacon Lantern bar 3","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.96,0.511]}}
+{"op":"put","name":"Beacon Lantern bar 4","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.28,0.348]}}
+{"op":"put","name":"Beacon Lantern bar 5","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.6,0.185]}}
+{"op":"put","name":"Beacon Lantern bar 6","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.92,0.022]}}
+{"op":"put","name":"Beacon Lantern bar 7","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.24,0.859]}}
+{"op":"put","name":"Beacon Lantern bar 8","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.56,0.696]}}
+{"op":"put","name":"Beacon Lantern bar 9","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.88,0.533]}}
+{"op":"put","name":"Beacon Lantern bar 10","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.2,0.37]}}
+{"op":"put","name":"Beacon Lantern bar 11","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.52,0.207]}}
+{"op":"put","name":"Beacon Lantern bar 12","color":[0.494,0.347,0.295],"uv":{"projection":"original","scale":[0.87,2.65],"offset":[0.84,0.044]}}
+{"op":"asset","name":"Beacon Gallery fittings","path":"@models/Beacon/Galleryfittings.obj","kind":"mesh"}
+{"op":"put","name":"Beacon Gallery fittings","mesh":"Beacon Gallery fittings","position":[0,11.75,0],"material":"Enamel","color":[0.326,0.249,0.209],"uv":{"projection":"box","scale":[1.31,1.31]},"roughness":1,"parent":"Beacon North Light"}
+{"op":"asset","name":"Beacon Gallery pins","path":"@models/Beacon/Gallerypins.obj","kind":"mesh"}
+{"op":"put","name":"Beacon Gallery pins","mesh":"Beacon Gallery pins","position":[0,12.19,0],"material":"Brass","color":[0.592,0.594,0.517],"uv":{"projection":"box","scale":[2.7,2.7]},"roughness":1,"parent":"Beacon North Light","metallic":0.712}
+{"op":"asset","name":"Beacon Drain cavities","path":"@models/Beacon/Draincavities.obj","kind":"mesh"}
+{"op":"put","name":"Beacon Drain cavities","mesh":"Beacon Drain cavities","position":[21.5,1.405,-47],"material":"Enamel","color":[0.063,0.071,0.059],"uv":{"projection":"box","scale":[2.3,2.3]},"roughness":1}
+{"op":"asset","name":"Beacon Drain irons","path":"@models/Beacon/Drainirons.obj","kind":"mesh"}
+{"op":"put","name":"Beacon Drain irons","mesh":"Beacon Drain irons","position":[21.5,1.412,-47],"material":"Brass","color":[0.186,0.219,0.317],"uv":{"projection":"box","scale":[2.0,2.0]},"roughness":1,"metallic":0.53}
+{"op":"asset","name":"Beacon West skerry","path":"@models/Beacon/Westskerry.obj","kind":"mesh"}
+{"op":"put","name":"Beacon West skerry","mesh":"Beacon West skerry","position":[14.826,0,-44.287],"material":"Quay Rock","color":[0.367,0.404,0.429],"uv":{"projection":"box","scale":[0.55,0.55]},"roughness":0.872}

@@ -1,0 +1,11 @@
+{"op":"load","path":"@scenes/LastLight.scene.json","details":false}
+{"op":"physics","usesRecordedAudio":false}
+{"op":"director","action":"stop"}
+{"op":"view","mode":"fly"}
+{"op":"environment","weatherSystem":{"cloudCover":0.63,"drySeconds":55,"gustPeriod":3.65,"gustSpeed":4.37,"mist":0.00118,"seed":295813,"soakSeconds":8},"soundMix":{"master":1.8,"ambience":0.29,"effects":1.44,"interface":0,"music":0,"dialogue":0},"ocean":{"breakers":[],"chop":0.915,"color":[0.019,0.067,0.066],"direction":[-0.801,0.61],"foam":0.81,"height":0.738,"level":-1.64,"reflections":true,"shoals":[{"center":[21.2,-46.9],"radius":12.55},{"center":[22.14,-41.1],"radius":8.91},{"center":[-10.34,-8.7],"radius":1.16},{"center":[6.96,-26],"radius":4.1},{"center":[-4.731,-24.06],"radius":3.7},{"center":[14.5,-34.15],"radius":5.96},{"center":[1.34,-15],"radius":1.73},{"center":[1.13,5.5],"radius":1.43},{"center":[13.88,8.52],"radius":5.88},{"center":[-20.11,5.92],"radius":7.25},{"center":[36.06,-21.03],"radius":6.9},{"center":[-38,-34.1],"radius":15.42}],"spray":0.61,"wavelength":11.9,"windSpeed":8.4}}
+{"op":"step","ticks":328}
+{"op":"camera","position":[11.693,0.23,-2.79],"near":0.025,"far":880,"fovY":0.727,"lens":{"fStop":9,"focusDistance":6.78,"shadowRadius":7.42},"yaw":-0.811851533655546,"pitch":-0.15088320773100342}
+{"op":"assert","path":"/environment/ocean/breakers","equals":[]}
+{"op":"assert","path":"/environment/ocean/height","min":0.737,"max":0.74}
+{"op":"renderMovie","path":"@renders/Ocean-Swell.mp4","width":1920,"height":1080,"scale":1.5,"fps":30,"shutter":180,"seconds":17,"overwrite":true}
+{"op":"assert","path":"/tick","equals":328}

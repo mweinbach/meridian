@@ -1,0 +1,5 @@
+[mcp_servers.meridian]
+command = "/bin/bash"
+args = ["./script/meridian-mcp.sh"]
+startup_timeout_sec = 120
+tool_timeout_sec = 600

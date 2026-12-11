@@ -1,0 +1,483 @@
+{
+  "resolution": [
+    1152,
+    648
+  ],
+  "boxes_xyxy": {
+    "brow": [
+      553,
+      170,
+      686,
+      210
+    ],
+    "temple": [
+      686,
+      182,
+      747,
+      324
+    ],
+    "flyaways": [
+      832,
+      47,
+      922,
+      219
+    ]
+  },
+  "release_tick_572_before_after": {
+    "brow": [
+      {
+        "local_dark_24": 227,
+        "local_dark_16": 288,
+        "luma_mean": 79.702,
+        "p99_abs_neighborhood": 65.65
+      },
+      {
+        "local_dark_24": 5,
+        "local_dark_16": 11,
+        "luma_mean": 79.513,
+        "p99_abs_neighborhood": 12.133
+      }
+    ],
+    "temple": [
+      {
+        "local_dark_24": 377,
+        "local_dark_16": 443,
+        "luma_mean": 65.298,
+        "p99_abs_neighborhood": 62.889
+      },
+      {
+        "local_dark_24": 32,
+        "local_dark_16": 72,
+        "luma_mean": 65.781,
+        "p99_abs_neighborhood": 22.971
+      }
+    ],
+    "flyaways": [
+      {
+        "local_dark_24": 136,
+        "local_dark_16": 284,
+        "luma_mean": 133.155,
+        "p99_abs_neighborhood": 32.252
+      },
+      {
+        "local_dark_24": 18,
+        "local_dark_16": 74,
+        "luma_mean": 131.676,
+        "p99_abs_neighborhood": 19.674
+      }
+    ]
+  },
+  "before_adjacent_frames": {
+    "brow": {
+      "mean": 5.6337,
+      "p95": 47.891,
+      "p99": 67.836,
+      "over_24": 1154
+    },
+    "temple": {
+      "mean": 6.7243,
+      "p95": 51.688,
+      "p99": 69.387,
+      "over_24": 2421
+    },
+    "flyaways": {
+      "mean": 4.7186,
+      "p95": 25.27,
+      "p99": 54.406,
+      "over_24": 2488
+    }
+  },
+  "after_adjacent_frames": {
+    "brow": {
+      "mean": 1.5743,
+      "p95": 4.727,
+      "p99": 8.348,
+      "over_24": 18
+    },
+    "temple": {
+      "mean": 3.6074,
+      "p95": 11.789,
+      "p99": 40.512,
+      "over_24": 386
+    },
+    "flyaways": {
+      "mean": 3.7898,
+      "p95": 18.562,
+      "p99": 39.781,
+      "over_24": 1535
+    }
+  },
+  "capture": {
+    "command": "Desktop/.build/release/meridian-play --scene Examples/Breakwater --ticks 570 --smoke .build/GL-572.png",
+    "tick": 572,
+    "smokeSteps": 2,
+    "baseline": "dist/Previews/Breakwater/OpenGL-before.png",
+    "after": "dist/Previews/Breakwater/OpenGL.png",
+    "CGL": "The adjacent-frame measurements used offscreen readback without HUD.",
+    "ES": "dist/Previews/Breakwater/OpenGLES.png is a macOS ANGLE OpenGL ES 3.0 pbuffer with Android renderer branches enabled. No physical device was used."
+  },
+  "measurement": {
+    "boxes_xyxy": "Left, top, exclusive right, exclusive bottom. Pixel origin is top left.",
+    "local_dark_24": "8-bit display luma at least 24 lower than the median of eight surrounding pixels. local_dark_16 uses 16.",
+    "luma": "(54R + 183G + 19B) / 256",
+    "adjacent_frames": "Absolute display luma change at the same pixel for each of 572 to 573, 573 to 574 and 574 to 575. Includes camera and subject motion. Source was offscreen CGL without HUD.",
+    "active_strips": {
+      "draws": 16,
+      "vertices": 160194,
+      "opaque_hair_draws": 2
+    }
+  },
+  "unit_checks": {
+    "backends": [
+      "CGL 4.1 core, GLSL 330",
+      "ANGLE Metal ES 3.0, ESSL 300"
+    ],
+    "programs": 11,
+    "strip_columns": [
+      2,
+      3
+    ],
+    "phase_px": [
+      0,
+      0.25,
+      0.5,
+      0.75,
+      1
+    ],
+    "width_px": 0.2,
+    "integral_px": [
+      0.20022583,
+      0.20022583,
+      0.20019531,
+      0.20022583,
+      0.20022583
+    ],
+    "defocused_integral_px": 0.20057678,
+    "center_peak_focused": 0.1899414,
+    "center_peak_defocused": 0.026123047,
+    "passed": [
+      "Back-to-front clumps independent of draw order",
+      "Occlusion by opaque wall",
+      "A single mesh used as opaque and analytic hair",
+      "Subpixel conservation on both strip layouts and lens focus on the two-column strip"
+    ]
+  },
+  "timing": {
+    "device": "Apple M5 Ultra, CGL 4.1 Metal 91.7",
+    "units": "ms",
+    "method": "Standalone release-optimized renderers, same Swift Meridian release object, 1152 x 648. Measured from the start of offscreen GL rendering through glFinish. Excludes scene generation, readback, display conversion, HUD and vsync. Five warmup frames per run. 31 fixed frames at tick 572 then 31 animated frames at ticks 573 through 603. Sequential runs in before, after, after, before order.",
+    "raw": {
+      "before": [
+        {
+          "fixed": [
+            11.758209,
+            12.703042,
+            10.720708,
+            12.025959,
+            12.500583,
+            11.581083,
+            12.16,
+            13.32875,
+            11.19,
+            13.521458,
+            12.026083,
+            11.962459,
+            12.373667,
+            10.853084,
+            12.678291,
+            11.423666,
+            11.910083,
+            13.03375,
+            12.5895,
+            11.8235,
+            10.880458,
+            11.160834,
+            13.40925,
+            11.33475,
+            11.882791,
+            12.549167,
+            12.138208,
+            12.807542,
+            12.46725,
+            13.291292,
+            11.751708
+          ],
+          "moving": [
+            11.834834,
+            12.74475,
+            11.422,
+            13.401542,
+            13.720125,
+            12.523708,
+            12.804667,
+            13.3515,
+            13.087042,
+            11.983083,
+            12.872666,
+            13.477708,
+            12.55575,
+            14.255375,
+            12.647584,
+            12.897208,
+            12.039834,
+            12.616042,
+            14.089459,
+            12.259,
+            11.61175,
+            12.415667,
+            13.690459,
+            12.194125,
+            13.133167,
+            12.123375,
+            13.507166,
+            12.962333,
+            15.417916,
+            13.514542,
+            12.785959
+          ]
+        },
+        {
+          "fixed": [
+            12.163708,
+            11.448833,
+            14.035125,
+            11.78875,
+            12.442334,
+            12.728458,
+            12.994958,
+            11.064,
+            11.70025,
+            12.934084,
+            11.046167,
+            10.39225,
+            13.232292,
+            13.265417,
+            10.486459,
+            11.560417,
+            13.892542,
+            11.293916,
+            11.532625,
+            12.677917,
+            11.247167,
+            12.082583,
+            12.970667,
+            11.379542,
+            12.754,
+            14.116417,
+            11.633,
+            11.104042,
+            11.630041,
+            11.554792,
+            11.550041
+          ],
+          "moving": [
+            11.446167,
+            13.267291,
+            11.400375,
+            12.777833,
+            12.539625,
+            11.881333,
+            12.927667,
+            13.089375,
+            12.558417,
+            13.5855,
+            13.341792,
+            13.780792,
+            14.965458,
+            13.282625,
+            13.786042,
+            13.6485,
+            12.300459,
+            11.866667,
+            15.807416,
+            13.136666,
+            14.396833,
+            14.867042,
+            13.777708,
+            12.907083,
+            11.799083,
+            15.307166,
+            13.98425,
+            13.61175,
+            11.222667,
+            15.430417,
+            11.272625
+          ]
+        }
+      ],
+      "after": [
+        {
+          "fixed": [
+            13.363708,
+            16.646667,
+            13.929083,
+            12.915916,
+            13.875667,
+            13.521458,
+            14.201167,
+            12.593542,
+            13.2915,
+            11.859542,
+            12.673416,
+            14.243792,
+            15.858542,
+            14.276167,
+            13.69775,
+            13.618583,
+            11.803417,
+            13.300667,
+            11.365958,
+            14.224792,
+            13.15725,
+            15.513875,
+            15.824,
+            15.097625,
+            13.972916,
+            13.253625,
+            11.26775,
+            13.798042,
+            13.531833,
+            13.063917,
+            12.011917
+          ],
+          "moving": [
+            13.567417,
+            14.546,
+            14.401958,
+            13.745167,
+            13.302917,
+            13.303708,
+            14.521583,
+            13.7665,
+            14.437541,
+            14.067042,
+            14.734666,
+            15.402,
+            14.809958,
+            13.316125,
+            14.939875,
+            13.63,
+            13.477375,
+            14.882541,
+            12.6525,
+            12.539584,
+            15.069459,
+            14.1385,
+            15.700375,
+            15.334167,
+            14.36825,
+            14.850417,
+            15.213,
+            13.882167,
+            14.674542,
+            13.497459,
+            15.116
+          ]
+        },
+        {
+          "moving": [
+            16.664625,
+            16.898,
+            12.607708,
+            14.198125,
+            14.336791,
+            13.228,
+            14.975667,
+            12.684791,
+            13.839125,
+            16.767792,
+            15.758084,
+            12.7725,
+            15.221209,
+            13.825916,
+            11.711292,
+            13.564958,
+            15.6065,
+            14.880708,
+            13.051625,
+            13.678792,
+            13.502667,
+            14.539041,
+            14.353583,
+            14.239459,
+            12.172,
+            13.312292,
+            13.598541,
+            14.160334,
+            12.483833,
+            12.728875,
+            13.948667
+          ],
+          "fixed": [
+            12.511,
+            12.968666,
+            12.673209,
+            11.760625,
+            12.657541,
+            13.653875,
+            12.94175,
+            13.990166,
+            12.060917,
+            13.493334,
+            12.831708,
+            12.228709,
+            12.950208,
+            13.416416,
+            13.104708,
+            12.516417,
+            12.911292,
+            11.529834,
+            12.978334,
+            12.92775,
+            13.896666,
+            11.566,
+            14.148667,
+            16.234167,
+            12.900042,
+            12.842,
+            14.801417,
+            11.935375,
+            11.909083,
+            14.214125,
+            16.50675
+          ]
+        }
+      ]
+    },
+    "summary": {
+      "before": {
+        "fixed": {
+          "count": 62,
+          "median_ms": 11.9942,
+          "p90_ms": 13.2913
+        },
+        "moving": {
+          "count": 62,
+          "median_ms": 12.945,
+          "p90_ms": 14.3968
+        }
+      },
+      "after": {
+        "fixed": {
+          "count": 62,
+          "median_ms": 13.2054,
+          "p90_ms": 15.0976
+        },
+        "moving": {
+          "count": 62,
+          "median_ms": 14.1494,
+          "p90_ms": 15.402
+        }
+      }
+    }
+  },
+  "sha256": {
+    "Examples/Breakwater/Levels/LastLight.scene.json": "163da5a4b8711b625538e45ca1850877ea929a05ce74bba892f87c0120e252ed",
+    "Desktop/Sources/MeridianGL/Shader.swift": "ea3a27e60f6e5645af92ff9eddfb1caf6afa09fc946b30254897624b2cdb5ec1",
+    "Desktop/Sources/MeridianGL/GLRenderer.swift": "41f669607d04d6288e01edc8daf22622d072b963837c083de0672a9c8e7408fd",
+    "Desktop/Sources/MeridianGL/Resources.swift": "3d4b6b34b2ed3b2044d1a79146d56cfc20134b0d6adc50ac1f3cd976da357689",
+    "Sources/Meridian/StrandCoverage.swift": "a38cfbdd7cb23918bb27b6d19091586738d2728755a709577684ec517465e150",
+    "dist/Previews/Breakwater/OpenGL-before.png": "9929bdcbfff0b16a3637fccb78105d99618960eaa53722847619c7cbda4eff5d",
+    "dist/Previews/Breakwater/OpenGL.png": "caa2a18bf094374a4c762f521ae228f4835fa3d9620c704974a75cf8a9c46e53"
+  }
+}

@@ -1,0 +1,10 @@
+{"op":"reset","seed":1}
+{"op":"render","width":320,"height":180}
+{"op":"assert","path":"/residentCount","equals":225}
+{"op":"camera","position":[1000000000000,1024,-1000000000000],"pitch":0,"yaw":0}
+{"op":"put","name":"landmark","position":[1000000000000.125,1024,-1000000000002],"emission":[8,2,1]}
+{"op":"step","move":[7.5,0,0]}
+{"op":"assert","path":"/camera/position/0","equals":1000000000000.125}
+{"op":"render","width":320,"height":180,"scale":0.5}
+{"op":"assert","path":"/frame/center/0","min":7}
+{"op":"assert","path":"/residentCount","equals":225}

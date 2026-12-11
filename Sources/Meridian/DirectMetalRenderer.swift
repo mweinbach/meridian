@@ -1,0 +1,399 @@
+#if compiler(>=6.4) && canImport(MetalKit) && canImport(MetalFX)
+import Foundation
+import MetalFX
+import MetalKit
+import QuartzCore
+
+/// A serial renderer with three asynchronous presentation slots. The HDR, depth
+/// and shadow targets are shared on one queue, not triplicated at capture sizes.
+@available(macOS 27.0, iOS 27.0, *)
+public final class DirectMetalRenderer {
+    public static var isSupported: Bool {
+        MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) == true
+    }
+
+    public static var supportsMetalFX: Bool {
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else { return false }
+        return MTLFXSpatialScalerDescriptor.supportsMetal4FX(device)
+    }
+
+    public let device: any MTLDevice
+    @MainActor public var onPresented: (@Sendable (CFTimeInterval) -> Void)?
+
+    private let queue: any MTL4CommandQueue
+    private let compiler: any MTL4Compiler
+    private let post: MetalPost
+    private let sky, surface, shadows, rain, strand, volumeExit: any MTLRenderPipelineState
+    private let whitewater: any MTLRenderPipelineState
+    private let reversedDepth, paneDepth, readDepth, foamDepth: any MTLDepthStencilState
+    private let white, shadowMap: any MTLTexture
+    private var distantMap: (any MTLTexture)?
+    private let frames: [DirectFrame]
+    private var next = 0
+    private var meshes = MetalGeometryCache()
+    private var textures = MetalTextureCache()
+    public var textureResidency: TextureResidency { textures.metrics }
+    private var targets, reflected: MetalTargets?
+    private var upscale: DirectScale?
+
+    public init() throws {
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else {
+            throw MetalFailure("A Metal 4 GPU is required for direct rendering")
+        }
+        self.device = device
+        queue = try device.makeMTL4CommandQueue(descriptor: MTL4CommandQueueDescriptor())
+        let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+        self.compiler = compiler
+        let options = MTLCompileOptions()
+        options.languageVersion = .version4_1
+        let source = MTL4LibraryDescriptor()
+        source.name = "Meridian"
+        source.source = meridianMetalSource + meridianPostSource
+        source.options = options
+        let library = try compiler.makeLibrary(descriptor: source)
+        post = try MetalPost { try Self.pipeline(compiler, library, vertex: "fullscreen", fragment: $0, format: $1) }
+        sky = try Self.pipeline(compiler, library, vertex: "fullscreen", fragment: "sky")
+        surface = try Self.pipeline(compiler, library, vertex: "geometry", fragment: "surface", layout: MetalMesh.descriptor())
+        rain = try Self.pipeline(compiler, library, vertex: "geometry", fragment: "rainStreak", layout: MetalMesh.descriptor())
+        whitewater = try Self.pipeline(compiler, library, vertex: "geometry", fragment: "whitewaterFragment",
+                                       layout: MetalMesh.descriptor())
+        strand = try Self.pipeline(compiler, library, vertex: "strandVertex", fragment: "strandFragment")
+        volumeExit = try Self.pipeline(compiler, library, vertex: "geometry", fragment: "liquidExit",
+                                       format: .r16Float, layout: MetalMesh.descriptor())
+        shadows = try Self.pipeline(compiler, library, vertex: "shadowVertex", fragment: "shadowFragment",
+                                    format: .invalid, layout: MetalMesh.descriptor())
+        let depth = MTLDepthStencilDescriptor()
+        depth.depthCompareFunction = .greaterEqual
+        depth.isDepthWriteEnabled = true
+        guard let reversedDepth = device.makeDepthStencilState(descriptor: depth)
+        else { throw MetalFailure("Cannot create Metal 4 reverse-Z depth state") }
+        self.reversedDepth = reversedDepth
+        // The opaque frame owns a depth tie with the pane it surrounds.
+        depth.depthCompareFunction = .greater
+        guard let paneDepth = device.makeDepthStencilState(descriptor: depth)
+        else { throw MetalFailure("Cannot create window depth state") }
+        self.paneDepth = paneDepth
+        depth.isDepthWriteEnabled = false
+        guard let foamDepth = device.makeDepthStencilState(descriptor: depth)
+        else { throw MetalFailure("Cannot create whitewater depth test") }
+        self.foamDepth = foamDepth
+        depth.depthCompareFunction = .greaterEqual
+        guard let readDepth = device.makeDepthStencilState(descriptor: depth)
+        else { throw MetalFailure("Cannot create precipitation depth test") }
+        self.readDepth = readDepth
+        shadowMap = try metalShadowMap(device: device)
+        white = try metalTexture(Texture2D(width: 1, height: 1, pixels: [V4(repeating: 1)]), device: device)
+        frames = try (0..<3).map { _ in try DirectFrame(device: device) }
+    }
+
+    deinit {
+        // In particular, don't release pipeline states or command allocators while in flight.
+        for frame in frames { try? frame.wait() }
+    }
+
+    private static func pipeline(_ compiler: any MTL4Compiler, _ library: any MTLLibrary,
+                                 vertex: String, fragment: String, format: MTLPixelFormat = .rgba16Float,
+                                 layout: MTLVertexDescriptor? = nil) throws -> any MTLRenderPipelineState {
+        func function(_ name: String) -> MTL4LibraryFunctionDescriptor {
+            let descriptor = MTL4LibraryFunctionDescriptor()
+            descriptor.library = library
+            descriptor.name = name
+            return descriptor
+        }
+        let pipeline = MTL4RenderPipelineDescriptor()
+        pipeline.label = fragment
+        pipeline.vertexFunctionDescriptor = function(vertex)
+        pipeline.fragmentFunctionDescriptor = function(fragment)
+        pipeline.vertexDescriptor = layout
+        pipeline.colorAttachments[0].pixelFormat = format
+        if fragment == "rainStreak" || fragment == "strandFragment" || fragment == "whitewaterFragment" {
+            pipeline.colorAttachments[0].blendingState = .enabled
+            pipeline.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+            pipeline.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+            pipeline.colorAttachments[0].writeMask = [.red, .green, .blue]
+        }
+        if fragment == "liquidExit" {
+            pipeline.colorAttachments[0].blendingState = .enabled
+            pipeline.colorAttachments[0].rgbBlendOperation = .min
+            pipeline.colorAttachments[0].destinationRGBBlendFactor = .one
+        }
+        return try compiler.makeRenderPipelineState(descriptor: pipeline)
+    }
+
+    private func texture(_ asset: Texture2D?, frame: DirectFrame) throws -> MTLResourceID {
+        guard let asset else { return white.gpuResourceID }
+        let texture = try textures.resource(for: asset, device: device)
+        frame.use(texture)
+        return texture.gpuResourceID
+    }
+
+    private func renderPass(_ frame: DirectFrame, color: (any MTLTexture)?, depth: (any MTLTexture)?,
+                            label: String, after stages: MTLStages, saveDepth: Bool = false,
+                            overlay: Bool = false, exitsOnly: Bool = false) throws -> any MTL4RenderCommandEncoder {
+        let pass = MTL4RenderPassDescriptor()
+        if let color {
+            pass.colorAttachments[0].texture = color
+            pass.colorAttachments[0].loadAction = overlay ? .load : .dontCare
+            if exitsOnly {
+                pass.colorAttachments[0].loadAction = .clear
+                pass.colorAttachments[0].clearColor = MTLClearColorMake(65504, 0, 0, 0)
+            }
+            pass.colorAttachments[0].storeAction = .store
+        }
+        if let depth {
+            frame.use(depth)
+            pass.depthAttachment.texture = depth
+            pass.depthAttachment.clearDepth = 0
+            pass.depthAttachment.loadAction = overlay ? .load : .clear
+            pass.depthAttachment.storeAction = color == nil || saveDepth ? .store : .dontCare
+        }
+        guard let encoder = frame.command.makeRenderCommandEncoder(descriptor: pass) else {
+            throw MetalFailure("Cannot encode Metal 4 pass: \(label)")
+        }
+        encoder.label = label
+        encoder.barrier(afterQueueStages: stages, beforeStages: .fragment)
+        encoder.setArgumentTable(frame.table, stages: [.vertex, .fragment])
+        return encoder
+    }
+
+    private func draw(_ draws: [Draw], frame: DirectFrame, uniforms: MTLGPUAddress,
+                      target: MetalTargets?, mirror: (any MTLTexture)? = nil, panorama: Texture2D? = nil,
+                      shoreline: Texture2D? = nil, label: String,
+                      beforeScale: Bool = false, saveDepth: Bool = false, overlay: Bool = false, strandGrade: V4? = nil,
+                      backdrop: (any MTLTexture)? = nil, exits: (any MTLTexture)? = nil,
+                      shadowTarget: (any MTLTexture)? = nil, paneGuide: (any MTLTexture)? = nil) throws {
+        // The first pass also orders reuse of shared attachments against the prior
+        // frame. Later passes only need the preceding fragment stores to be visible.
+        let exitOnly = target == nil && exits != nil
+        let encoder = try renderPass(frame, color: target?.color ?? exits, depth: exitOnly ? nil : target?.depth ?? shadowTarget ?? shadowMap,
+                                     label: label, after: target == nil ? .all : .fragment,
+                                     saveDepth: saveDepth, overlay: overlay, exitsOnly: exitOnly)
+        defer { encoder.endEncoding() }
+        let table = frame.table
+        table.setAddress(uniforms, index: 1)
+        if let target {
+            frame.use(target.color)
+            table.setTexture(try texture(panorama, frame: frame), index: 6)
+            table.setTexture((backdrop ?? white).gpuResourceID, index: 7)
+            table.setTexture((exits ?? white).gpuResourceID, index: 8)
+            table.setTexture((distantMap ?? shadowMap).gpuResourceID, index: 9)
+            table.setTexture(try texture(shoreline, frame: frame), index: 10)
+            if !overlay {
+                encoder.setRenderPipelineState(sky)
+                encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+            }
+            encoder.setRenderPipelineState(surface)
+            table.setTexture(shadowMap.gpuResourceID, index: 3)
+            table.setTexture((mirror ?? white).gpuResourceID, index: 4)
+        } else if let exits {
+            frame.use(exits)
+            encoder.setRenderPipelineState(volumeExit)
+        } else {
+            encoder.setRenderPipelineState(shadows)
+        }
+        let opaqueDepth = draws.first?.material.kind == .glass ? paneDepth : reversedDepth
+        if !exitOnly { encoder.setDepthStencilState(opaqueDepth) }
+        // A draw snapshots the argument table, so one binding serves the entire pass.
+        var layer = MetalLayer.opaque
+        for draw in draws where !draw.mesh.indices.isEmpty {
+            if target != nil && layer != draw.metalLayer {
+                layer = draw.metalLayer
+                switch layer {
+                case .opaque: encoder.setRenderPipelineState(surface)
+                case .strand: encoder.setRenderPipelineState(strand)
+                case .rain: encoder.setRenderPipelineState(rain)
+                case .whitewater:
+                    encoder.setRenderPipelineState(whitewater)
+                    table.setTexture((paneGuide ?? shadowMap).gpuResourceID, index: 8)
+                }
+                encoder.setDepthStencilState(layer == .opaque ? opaqueDepth : layer == .whitewater ? foamDepth : readDepth)
+            }
+            let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses)
+            frame.use(mesh.vertices)
+            frame.use(mesh.indices)
+            table.setAddress(mesh.vertices.gpuAddress, index: 0)
+            table.setAddress(frame.store(ObjectUniforms(draw, strandGrade: strandGrade, behindGlass: paneGuide != nil)), index: 2)
+            let material = draw.material
+            let albedo = target == nil && material.alphaCutoff <= 0 ? nil : material.albedo
+            table.setTexture(try texture(albedo, frame: frame), index: 0)
+            if target != nil {
+                table.setTexture(try texture(material.normalMap, frame: frame), index: 1)
+                table.setTexture(try texture(material.orm, frame: frame), index: 2)
+                table.setTexture(try texture(draw.irradiance?.texture, frame: frame), index: 5)
+            }
+            encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: draw.mesh.indices.count,
+                                          indexType: .uint32, indexBuffer: mesh.indices.gpuAddress,
+                                          indexBufferLength: mesh.indices.length)
+        }
+        // MetalFX owns its internal stages. Order the input store before all its work.
+        if beforeScale { encoder.barrier(afterStages: .fragment, beforeQueueStages: .all) }
+    }
+
+    private func encode(_ plan: MetalFrame, settings: RenderSettings, metalFX: Bool,
+                        into frame: DirectFrame) throws -> any MTLTexture {
+        if metalFX {
+            guard settings.scale < 1, settings.renderWidth < settings.width || settings.renderHeight < settings.height else {
+                throw MetalFailure("MetalFX requires a render scale below 1 and a larger output image")
+            }
+            if upscale?.matches(settings) != true { upscale = try DirectScale(settings, compiler: compiler) }
+        } else {
+            upscale = nil
+        }
+        let usage = upscale?.scaler.colorTextureUsage ?? []
+        let width = settings.renderWidth, height = settings.renderHeight
+        if targets?.color.width != width || targets?.color.height != height || targets?.color.usage.contains(usage) != true {
+            targets = try MetalTargets(width: width, height: height, device: device, colorUsage: usage)
+        }
+        frame.use(white)
+        textures.beginFrame(plan.textureDemand)
+        defer {
+            meshes.endFrame()
+            textures.prefetch(plan.upcomingTextures, device: device) { frame.use($0) }
+            textures.endFrame()
+        }
+        for asset in plan.residentTextures {
+            _ = try texture(asset, frame: frame)
+        }
+        let main = frame.store(plan.main)
+        try draw(plan.casters, frame: frame, uniforms: main, target: nil, label: "Sun shadows")
+        if let distant = plan.distantCasters {
+            if distantMap == nil { distantMap = try metalShadowMap(device: device) }
+            try draw(distant, frame: frame, uniforms: frame.store(plan.main.wideProjection), target: nil,
+                     label: "Distant sun shadows", shadowTarget: distantMap)
+        } else { distantMap = nil }
+        if let reflection = plan.reflection {
+            if reflected?.color.width != plan.reflectionWidth || reflected?.color.height != plan.reflectionHeight {
+                reflected = try MetalTargets(width: plan.reflectionWidth, height: plan.reflectionHeight, device: device)
+            }
+            try draw(plan.reflectedDraws, frame: frame, uniforms: frame.store(reflection),
+                     target: reflected, panorama: plan.panorama, shoreline: plan.shoreline, label: "Planar reflection")
+        } else {
+            reflected = nil
+        }
+        let scaleNext = metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty
+        try draw(plan.draws, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
+                 panorama: plan.panorama, shoreline: plan.shoreline, label: "HDR scene", beforeScale: scaleNext && !plan.hasTransmission,
+                 saveDepth: plan.keepDepth || plan.hasTransmission)
+        if !plan.oceans.isEmpty {
+            let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
+            let more = !plan.liquids.isEmpty || !plan.whitewater.isEmpty || !plan.panes.isEmpty
+            try draw(plan.oceans, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
+                     panorama: plan.panorama, shoreline: plan.shoreline, label: "Shallow ocean transmission", beforeScale: scaleNext && !more,
+                     saveDepth: plan.keepDepth || more, overlay: true, backdrop: background)
+        }
+        if let glass = try post.refraction(targets!.color, frame: plan, draw: {
+            try fullscreen($0, frame: frame)
+        }) {
+            if let exit = glass.exit {
+                try draw(plan.closedLiquids, frame: frame, uniforms: main, target: nil, label: "Liquid thickness", exits: exit)
+            }
+            try draw(plan.liquids, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
+                     label: "Liquid transmission", beforeScale: scaleNext && plan.whitewater.isEmpty && plan.panes.isEmpty,
+                     saveDepth: plan.keepDepth || !plan.whitewater.isEmpty || !plan.panes.isEmpty,
+                     overlay: true, backdrop: glass.background, exits: glass.exit)
+        }
+        let foamBed = try post.contactDepth(targets!.depth,frame:plan) { try fullscreen($0,frame:frame) }
+        let guide = try post.windowDepth(targets!.color, order: plan.foamOrder)
+        if let guide {
+            try draw(plan.panes, frame: frame, uniforms: main, target: nil, label: "Nearest window", shadowTarget: guide)
+        }
+        if !plan.whitewater.isEmpty && plan.foamOrder != .afterGlass {
+            try draw(plan.whitewater, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
+                     label: "Aerated water", beforeScale: scaleNext && plan.panes.isEmpty,
+                     saveDepth: plan.keepDepth || !plan.panes.isEmpty, overlay: true,
+                     backdrop: foamBed, paneGuide: guide)
+        }
+        if !plan.panes.isEmpty {
+            let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
+            try draw(plan.panes, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
+                     label: "Window transmission", beforeScale: scaleNext && plan.foamOrder == .beforeGlass,
+                     saveDepth: plan.keepDepth || plan.foamOrder != .beforeGlass,
+                     overlay: true, backdrop: background)
+        }
+        if plan.foamOrder != .beforeGlass {
+            try draw(plan.whitewater, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
+                     label: "Foreground spray", beforeScale: scaleNext, saveDepth: plan.keepDepth,
+                     overlay: true, backdrop: foamBed)
+        }
+        let color = try post.optics(targets!, frame: plan, usage: usage) {
+            try fullscreen($0, frame: frame, beforeScale: metalFX && plan.overlays.isEmpty)
+        }
+        if !plan.overlays.isEmpty {
+            try draw(plan.overlays, frame: frame, uniforms: main, target: MetalTargets(color: color, depth: targets!.depth),
+                     panorama: plan.panorama, label: "Fine strands and precipitation", beforeScale: metalFX,
+                     overlay: true, strandGrade: plan.grade)
+        }
+        guard let upscale else { return color }
+        upscale.encode(color, into: frame)
+        return upscale.output
+    }
+
+    private func fullscreen(_ pass: MetalPost.Pass, frame: DirectFrame, drawable: (any MTLTexture)? = nil,
+                            beforeScale: Bool = false) throws {
+        if pass.target !== drawable { frame.use(pass.target) }
+        // A MetalFX result can come from any stage. Scatter levels and all other
+        // scene targets are produced by the preceding render pass's fragment stage.
+        let afterScale = frame.scaler != nil && pass.source === upscale?.output
+        let encoder = try renderPass(frame, color: pass.target, depth: nil, label: pass.pipeline.label ?? "Post",
+                                     after: afterScale ? .all : .fragment)
+        encoder.setRenderPipelineState(pass.pipeline)
+        pass.bind { frame.table.setTexture($0.gpuResourceID, index: $1) }
+        if let params = pass.uniforms { frame.table.setAddress(frame.store(params), index: 0) }
+        encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+        if beforeScale { encoder.barrier(afterStages: .fragment, beforeQueueStages: .all) }
+        encoder.endEncoding()
+    }
+
+    /// Synchronous linear HDR readback, at internal resolution unless upscaled by MetalFX.
+    public func render(_ scene: RenderScene, settings: RenderSettings, metalFX: Bool = false) throws -> HDRFrame {
+        let frame = frames[next]
+        let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight)
+        let output = try post.captureTarget(device: device, width: metalFX ? settings.width : settings.renderWidth,
+                                            height: metalFX ? settings.height : settings.renderHeight,
+                                            filtered: scene.bloomEnabled)
+        try frame.record(plan, outputUniforms: output.filtered ? 1 + output.bands.count : 0) {
+            let color = try encode(plan, settings: settings, metalFX: metalFX, into: frame)
+            for band in output.bands { frame.use(band.buffer) }
+            try post.capture(color, to: output, draw: { try fullscreen($0, frame: frame) }, copy: frame.copyForReadback)
+        }
+        frame.commit(to: queue)
+        try frame.wait()
+        return try output.image()
+    }
+
+    /// GPU-only presentation. A hidden or minimized view can temporarily have no drawable.
+    @MainActor public func present(_ scene: RenderScene, settings: RenderSettings, in view: MTKView,
+                                   edr: Bool, metalFX: Bool = false) throws {
+        _ = try submit(scene, settings: settings, to: .view(view, edr: edr), metalFX: metalFX)
+    }
+
+    @MainActor func submit(_ scene: RenderScene, settings: RenderSettings, to output: MetalPresentation,
+                           metalFX: Bool) throws -> MetalCompletion? {
+        let headroom = try output.headroom(device: device)
+        let frame = frames[next]
+        let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight)
+        let enabled = scene.bloomEnabled
+        let destination: MetalPresentation.Surface? = try frame.record(plan, outputUniforms: enabled ? 2 : 1) {
+            let color = try encode(plan, settings: settings, metalFX: metalFX, into: frame)
+            guard let target = output.acquire() else { return nil }
+            if let drawable = target.drawable { frame.command.useResidencySet(drawable.layer.residencySet) }
+            try post.present(color, to: target.texture, enabled: enabled,
+                             exposure: settings.exposure, headroom: headroom) {
+                try fullscreen($0, frame: frame, drawable: target.drawable?.texture)
+            }
+            return target
+        }
+        guard let destination else { return nil }
+        if let drawable = destination.drawable {
+            if let onPresented { drawable.addPresentedHandler { onPresented($0.presentedTime) } }
+            queue.waitForDrawable(drawable)
+        }
+        frame.commit(to: queue)
+        next = (next + 1) % frames.count
+        guard let drawable = destination.drawable else { return { try frame.wait() } }
+        queue.signalDrawable(drawable)
+        drawable.present()
+        return nil
+    }
+}
+#endif

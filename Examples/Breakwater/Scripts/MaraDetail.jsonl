@@ -1,0 +1,24 @@
+{"op":"load","path":"@scenes/Workbench.scene.json","details":false}
+{"op":"step","ticks":569}
+{"op":"environment","weatherSystem":null,"weather":{"wind":[-0.7,0.1,0.41],"wetness":0.18,"rain":0},"skin":{"initialOil":0.43,"oil":0.43,"oilMap":true,"halfTime":2700}}
+{"op":"render","backend":"metal","width":2480,"height":1654,"scale":1.6,"png":"@renders/Mara-portrait.png","viewpoint":{"position":[0.254,1.658,0.858],"lookAt":[-0.041,1.602,0.018],"fovY":0.452,"lens":{"fStop":8,"focusDistance":0.8920543705402714,"shadowRadius":0.82},"far":950,"near":0.021}}
+{"op":"render","backend":"metal","width":1920,"height":1280,"scale":1.55,"png":"@renders/Mara-front.png","viewpoint":{"position":[-0.16,1.64,0.86],"lookAt":[-0.041,1.594,0.018],"fovY":0.442,"lens":{"fStop":8,"focusDistance":0.8516108266103712,"shadowRadius":0.82},"far":950,"near":0.021}}
+{"op":"render","backend":"metal","width":1920,"height":1272,"scale":1.8,"png":"@renders/Mara-detail.png","viewpoint":{"position":[0.137,1.647,0.464],"lookAt":[0.011,1.617,0.056],"fovY":0.323,"lens":{"fStop":8,"focusDistance":0.42806541556168726,"shadowRadius":0.82},"far":950,"near":0.021}}
+{"op":"render","backend":"metal","width":1860,"height":1200,"scale":1.7,"png":"@renders/Mara-fabric.png","viewpoint":{"position":[0.457,1.542,0.627],"lookAt":[0.091,1.414,0.017],"fovY":0.416,"lens":{"fStop":8,"focusDistance":0.7228001106806776,"shadowRadius":0.82},"far":950,"near":0.021}}
+{"op":"assert","path":"/tick","equals":569}
+{"op":"load","path":"@scenes/Workbench.scene.json","details":false}
+{"op":"physics","usesRecordedAudio":false}
+{"op":"step","ticks":545}
+{"op":"environment","weatherSystem":null,"weather":{"wind":[-2.7,0.15,-0.76],"wetness":0.26,"rain":0},"soundMix":{"interface":0},"skin":{"initialOil":0.41,"oil":0.41,"oilMap":true,"halfTime":2700}}
+{"op":"cutscene","name":"Keeper in close-up","timeline":{"duration":420,"cameras":[{"tick":0,"fovY":0.526,"lens":{"focusDistance":0.842,"fStop":6.25,"shadowRadius":1.21248},"position":[-0.184,1.633,0.879],"yaw":0.18118806423987205,"pitch":-0.058469039587795237,"interpolation":"smooth"},{"tick":144,"fovY":0.482,"lens":{"focusDistance":0.669,"fStop":6.4,"shadowRadius":0.96336},"position":[0.041,1.642,0.726],"yaw":-0.09460723511972963,"pitch":-0.06675365047120481,"interpolation":"cut"},{"tick":145,"fovY":0.307,"lens":{"focusDistance":0.48,"fStop":8.8,"shadowRadius":0.6911999999999999},"position":[0.176,1.659,0.507],"yaw":-0.35196474716090664,"pitch":-0.06635886282578349,"interpolation":"smooth"},{"tick":266,"fovY":0.338,"lens":{"focusDistance":0.548,"fStop":8.3,"shadowRadius":0.78912},"position":[0.302,1.619,0.517],"yaw":-0.5297816036950426,"pitch":-0.01824147446299862,"interpolation":"cut"},{"tick":267,"fovY":0.428,"lens":{"focusDistance":0.64,"fStop":7.9,"shadowRadius":0.9216},"position":[0.387,1.503,0.649],"yaw":-0.5083462508680594,"pitch":-0.10946814627761814,"interpolation":"smooth"},{"tick":419,"fovY":0.535,"lens":{"focusDistance":0.872,"fStop":7.25,"shadowRadius":1.25568},"position":[0.413,1.625,0.854],"yaw":-0.4727731962151381,"pitch":-0.08463976880004911,"interpolation":"cut"}]}}
+{"op":"renderMovie","sequence":"Keeper in close-up","path":"@renders/Mara-Detail.mp4","width":1920,"height":1080,"fps":30,"scale":1.55,"seconds":7,"shutter":180,"overwrite":true}
+{"op":"assert","path":"/tick","equals":545}
+{"op":"load","path":"@scenes/LastLight.scene.json","details":false}
+{"op":"physics","usesRecordedAudio":false}
+{"op":"environment","soundMix":{"interface":0}}
+{"op":"replay","path":"@scripts/Walkthrough.json"}
+{"op":"step","ticks":1714}
+{"op":"jointPosition","name":"Mara","joint":"RightHand"}
+{"op":"render","backend":"metal","width":1920,"height":1260,"scale":1.5,"png":"@renders/Mara-grip.png","viewpoint":{"position":[3.904,1.285,-8.808],"lookAt":[3.718,1.124,-9.235],"near":0.008,"far":950,"fovY":0.558,"lens":{"focusDistance":0.4927940746397013,"fStop":12,"shadowRadius":0.86}}}
+{"op":"assert","path":"/tick","equals":1714}
+{"op":"load","path":"@scenes/LastLight.scene.json","details":false}

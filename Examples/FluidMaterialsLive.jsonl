@@ -1,0 +1,11 @@
+{"op":"load","path":"Rinse.scene.json","details":false}
+{"op":"assert","path":"/usesRecordedAudio","equals":false}
+{"op":"shape","name":"Spout","kind":"tube","height":0.136,"radius":0.042,"thickness":0.0102,"segments":64}
+{"op":"put","name":"Water","liquid":{"spacing":0.06,"substeps":2,"jet":null}}
+{"op":"preRoll","ticks":90}
+{"op":"put","name":"Water","liquid":{"jet":{"center":[-0.575,-0.149,-0.044],"radius":0.285,"velocity":[2.18,2.65,0.15],"nozzleRadius":0.0318,"turbulence":0.018}}}
+{"op":"step","ticks":79}
+{"op":"liquidReport","name":"Water"}
+{"op":"save","path":"Rinse-Live.scene.json"}
+{"op":"render","backend":"metal","width":1280,"height":720,"scale":1,"exposure":0.37,"png":"Rinse-Live.png"}
+{"op":"profile","backend":"metal","width":1280,"height":720,"frames":60,"warmup":8}

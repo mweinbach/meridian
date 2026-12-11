@@ -1,0 +1,15 @@
+{"op":"reset","terrain":false,"seed":916}
+{"op":"physics","waterDensity":1000,"dynamicViscosity":0.0010016,"airTemperature":20,"airPressure":101325,"usesRecordedAudio":false}
+{"op":"environment","soundMix":{"ambience":0,"interface":0}}
+{"op":"put","name":"Bath","basin":{"columns":32,"rows":32,"cellSize":0.125,"level":1}}
+{"op":"acousticPath","from":[0,0.12,1.3],"to":[0,0.12,0]}
+{"op":"acousticPath","from":[0,1.42,0],"to":[0,0.12,0]}
+{"op":"acousticPath","from":[-3,0.5,0],"to":[3,0.5,0]}
+{"op":"put","name":"Plate","position":[0,0.1,0],"scale":[0.81,0.04,0.53],"solid":true,"physicalMaterial":"metal","vibration":{}}
+{"op":"put","name":"Striker","body":"dynamic","mesh":"sphere","collider":"sphere","mass":1.2,"scale":[0.16,0.16,0.16],"position":[0,0.224,0],"velocity":[0,-2,0],"gravity":0,"physicalMaterial":"metal"}
+{"op":"acoustics","name":"Plate","ticks":1}
+{"op":"camera","position":[0,0.12,1.3],"yaw":0,"pitch":0}
+{"op":"sound","seconds":1.4,"simulate":true,"solo":"Plate","path":"Immersed.wav"}
+{"op":"camera","position":[0,1.42,0],"yaw":0,"pitch":-1.5707963}
+{"op":"sound","seconds":1.4,"simulate":true,"solo":"Plate","path":"Across-surface.wav"}
+{"op":"assert","path":"/tick","equals":0}

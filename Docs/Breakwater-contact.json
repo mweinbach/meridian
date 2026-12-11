@@ -1,0 +1,136 @@
+{
+  "modelSHA256": "6d307a5dbecfe9bc811582f1a9301bba30216888d1616a9d33358fbee8225ec9",
+  "model": "Examples/Breakwater/Art/Models/Mara/Mara.glb",
+  "method": "The release engine sampled the drawn glove in each moving prop’s frame at 60 Hz. Distances are Euclidean to the nearest prop triangle. A closed-mesh winding test assigns negative values inside. Overlap models glove compression. The measurement does not estimate contact forces.",
+  "coverage": "LastLight playback matched direct seeks in LastLight and Workbench at every measured tick. The drawn mesh and direct skin samples agreed on every part 39 vertex. Part 35 is the separate leather cuff.",
+  "definitions": {
+    "regions": "Use the strongest skin influence at each vertex. The six-value row starts with the palm (Hand joint) followed by the five distal finger bones, thumb to pinky. The five-value row covers each entire digit in the same order.",
+    "contact": "A negative minimum means at least one sampled vertex is inside the prop. Fully engaged requires the palm and all five whole digits. On the bell, the last three distal bone groups clear the rope by up to 0.355 mm while other segments touch.",
+    "surface_samples": "Count of gripping hand vertices with signed distance below 0.75 mm. The wrist and forearm can move outside this contact region.",
+    "slip": "Maximum displacement from tick 34 in prop space. pad_max_slip_mm retains the prior all-finger measure. contact_max_slip_mm uses the fixed set of surface_samples from tick 34, including the palm.",
+    "wrist_error_mm": "Distance from the posed wrist joint to the fully weighted reach target."
+  },
+  "comparison": {
+    "previousModelSHA256": "9b787a015c3df579024cabb86ee4a7ecb7f3105746b091e1659ee7a74116257c",
+    "sameSceneReplay": "The previous model was sampled again using the current LastLight scene, engine and triangle method. Maximum gripping-hand position change was zero at every sampled tick.",
+    "maxGrippingHandDelta_mm": 0,
+    "changedSharedPartRestVertices": 666,
+    "changedVerticesByJoint": {
+      "LeftFoot": 174,
+      "LeftLeg": 159,
+      "RightFoot": 174,
+      "RightLeg": 159
+    },
+    "animation": "All 41 spine, shoulder, arm and hand rotation channels matched in each interaction clip.",
+    "methodChange": "The old valve formula counted 179 vertices. Nearest-triangle distance counts 180 on both models."
+  },
+  "summary": {
+    "valve": {
+      "shot": "Under pressure",
+      "clip": "Test the line",
+      "hand": "RightHand",
+      "prop": "Pump Shutoff wheel",
+      "ticks": {
+        "from": 34,
+        "through": 65,
+        "count": 32
+      },
+      "triangles": 648,
+      "gloveVertices": 4550,
+      "fullyEngagedTicks": 32,
+      "peakOverlap_mm": 0.69142,
+      "minCuffClearance_mm": 11.27797,
+      "peakWristError_mm": 0.000206,
+      "peakFingerSlip_mm": 0.001321,
+      "peakContactSlip_mm": 0.001095,
+      "contactSamplesAtStart": 180,
+      "peakWholeHandMotion_mm": 8.3297,
+      "startDistanceOfMostMobileVertex_mm": 90.91,
+      "maxDistalMinima_mm": [
+        -0.0783,
+        -0.183,
+        -0.3258,
+        -0.2159,
+        -0.1472
+      ]
+    },
+    "bell": {
+      "shot": "All clear",
+      "clip": "Stand the watch",
+      "hand": "LeftHand",
+      "prop": "Watch Pull",
+      "ticks": {
+        "from": 34,
+        "through": 46,
+        "count": 13
+      },
+      "triangles": 144,
+      "gloveVertices": 4551,
+      "fullyEngagedTicks": 13,
+      "peakOverlap_mm": 1.02325,
+      "minCuffClearance_mm": 22.97066,
+      "peakWristError_mm": 0.000168,
+      "peakFingerSlip_mm": 0.013784,
+      "peakContactSlip_mm": 0.001017,
+      "contactSamplesAtStart": 111,
+      "peakWholeHandMotion_mm": 6.4454,
+      "startDistanceOfMostMobileVertex_mm": 97.5,
+      "maxDistalMinima_mm": [
+        -1.0228,
+        -0.1565,
+        0.1599,
+        0.214,
+        0.3549
+      ]
+    }
+  },
+  "valve": [
+    {"tick":34,"palm_thumb_index_middle_ring_pinky_mm":[-0.1595,-0.0787,-0.1833,-0.3264,-0.2164,-0.1478],"max_penetration_mm":-0.6906,"surface_samples":180,"pad_max_slip_mm":0.0,"wrist_error_mm":0.000112,"finger_minimum_mm":[-0.6906,-0.599,-0.6261,-0.6127,-0.4102],"contact_max_slip_mm":0.0,"distance_model":"nearest mesh triangle"},
+    {"tick":35,"palm_thumb_index_middle_ring_pinky_mm":[-0.1595,-0.0787,-0.1832,-0.3264,-0.2162,-0.1474],"max_penetration_mm":-0.6908,"surface_samples":180,"pad_max_slip_mm":0.000637,"wrist_error_mm":0.000144,"finger_minimum_mm":[-0.6908,-0.5988,-0.6262,-0.6124,-0.4102],"contact_max_slip_mm":0.000579,"distance_model":"nearest mesh triangle"},
+    {"tick":36,"palm_thumb_index_middle_ring_pinky_mm":[-0.1589,-0.0788,-0.1832,-0.3259,-0.2163,-0.1478],"max_penetration_mm":-0.6906,"surface_samples":180,"pad_max_slip_mm":0.000901,"wrist_error_mm":0.000112,"finger_minimum_mm":[-0.6906,-0.5989,-0.6255,-0.6129,-0.4102],"contact_max_slip_mm":0.000824,"distance_model":"nearest mesh triangle"},
+    {"tick":37,"palm_thumb_index_middle_ring_pinky_mm":[-0.1596,-0.0786,-0.1833,-0.3262,-0.2164,-0.1477],"max_penetration_mm":-0.6909,"surface_samples":180,"pad_max_slip_mm":0.000657,"wrist_error_mm":4.6e-05,"finger_minimum_mm":[-0.6909,-0.599,-0.6263,-0.6127,-0.4102],"contact_max_slip_mm":0.000548,"distance_model":"nearest mesh triangle"},
+    {"tick":38,"palm_thumb_index_middle_ring_pinky_mm":[-0.1593,-0.0788,-0.1832,-0.3264,-0.2163,-0.1477],"max_penetration_mm":-0.6909,"surface_samples":180,"pad_max_slip_mm":0.00076,"wrist_error_mm":7.7e-05,"finger_minimum_mm":[-0.6909,-0.599,-0.626,-0.6128,-0.4102],"contact_max_slip_mm":0.000685,"distance_model":"nearest mesh triangle"},
+    {"tick":39,"palm_thumb_index_middle_ring_pinky_mm":[-0.1596,-0.0785,-0.1833,-0.3262,-0.2165,-0.1478],"max_penetration_mm":-0.691,"surface_samples":180,"pad_max_slip_mm":0.000935,"wrist_error_mm":8.3e-05,"finger_minimum_mm":[-0.691,-0.5992,-0.6263,-0.613,-0.4103],"contact_max_slip_mm":0.000635,"distance_model":"nearest mesh triangle"},
+    {"tick":40,"palm_thumb_index_middle_ring_pinky_mm":[-0.1594,-0.0786,-0.1833,-0.3261,-0.2162,-0.1476],"max_penetration_mm":-0.6907,"surface_samples":180,"pad_max_slip_mm":0.000827,"wrist_error_mm":0.000159,"finger_minimum_mm":[-0.6907,-0.5991,-0.6261,-0.6127,-0.4102],"contact_max_slip_mm":0.000715,"distance_model":"nearest mesh triangle"},
+    {"tick":41,"palm_thumb_index_middle_ring_pinky_mm":[-0.1594,-0.0787,-0.183,-0.3258,-0.2165,-0.1476],"max_penetration_mm":-0.6908,"surface_samples":180,"pad_max_slip_mm":0.000938,"wrist_error_mm":5.1e-05,"finger_minimum_mm":[-0.6908,-0.5986,-0.626,-0.6127,-0.4102],"contact_max_slip_mm":0.000714,"distance_model":"nearest mesh triangle"},
+    {"tick":42,"palm_thumb_index_middle_ring_pinky_mm":[-0.1598,-0.0785,-0.1831,-0.3263,-0.2164,-0.1476],"max_penetration_mm":-0.6909,"surface_samples":180,"pad_max_slip_mm":0.00081,"wrist_error_mm":0.000179,"finger_minimum_mm":[-0.6909,-0.5988,-0.6263,-0.6126,-0.4102],"contact_max_slip_mm":0.000672,"distance_model":"nearest mesh triangle"},
+    {"tick":43,"palm_thumb_index_middle_ring_pinky_mm":[-0.1593,-0.0784,-0.1832,-0.326,-0.2164,-0.1478],"max_penetration_mm":-0.6907,"surface_samples":180,"pad_max_slip_mm":0.000982,"wrist_error_mm":0.00011,"finger_minimum_mm":[-0.6907,-0.599,-0.6259,-0.6128,-0.4102],"contact_max_slip_mm":0.000665,"distance_model":"nearest mesh triangle"},
+    {"tick":44,"palm_thumb_index_middle_ring_pinky_mm":[-0.1589,-0.0787,-0.1832,-0.326,-0.2161,-0.1477],"max_penetration_mm":-0.6903,"surface_samples":180,"pad_max_slip_mm":0.000896,"wrist_error_mm":7.7e-05,"finger_minimum_mm":[-0.6903,-0.5992,-0.6256,-0.6128,-0.4102],"contact_max_slip_mm":0.000859,"distance_model":"nearest mesh triangle"},
+    {"tick":45,"palm_thumb_index_middle_ring_pinky_mm":[-0.1594,-0.079,-0.1832,-0.3259,-0.2162,-0.1478],"max_penetration_mm":-0.6909,"surface_samples":180,"pad_max_slip_mm":0.001321,"wrist_error_mm":6.7e-05,"finger_minimum_mm":[-0.6909,-0.5992,-0.626,-0.6132,-0.4102],"contact_max_slip_mm":0.000991,"distance_model":"nearest mesh triangle"},
+    {"tick":46,"palm_thumb_index_middle_ring_pinky_mm":[-0.1592,-0.0786,-0.1832,-0.3262,-0.2164,-0.1476],"max_penetration_mm":-0.6907,"surface_samples":180,"pad_max_slip_mm":0.000804,"wrist_error_mm":8.2e-05,"finger_minimum_mm":[-0.6907,-0.599,-0.6258,-0.613,-0.4102],"contact_max_slip_mm":0.000611,"distance_model":"nearest mesh triangle"},
+    {"tick":47,"palm_thumb_index_middle_ring_pinky_mm":[-0.1597,-0.0787,-0.1834,-0.3263,-0.2165,-0.1477],"max_penetration_mm":-0.6911,"surface_samples":180,"pad_max_slip_mm":0.000964,"wrist_error_mm":4.4e-05,"finger_minimum_mm":[-0.6911,-0.599,-0.6263,-0.613,-0.4102],"contact_max_slip_mm":0.000714,"distance_model":"nearest mesh triangle"},
+    {"tick":48,"palm_thumb_index_middle_ring_pinky_mm":[-0.1599,-0.0787,-0.1832,-0.3265,-0.2162,-0.1476],"max_penetration_mm":-0.691,"surface_samples":180,"pad_max_slip_mm":0.001058,"wrist_error_mm":3.6e-05,"finger_minimum_mm":[-0.691,-0.5989,-0.6264,-0.6124,-0.4102],"contact_max_slip_mm":0.001018,"distance_model":"nearest mesh triangle"},
+    {"tick":49,"palm_thumb_index_middle_ring_pinky_mm":[-0.1595,-0.0787,-0.1831,-0.326,-0.2165,-0.1475],"max_penetration_mm":-0.6909,"surface_samples":180,"pad_max_slip_mm":0.001023,"wrist_error_mm":0.000206,"finger_minimum_mm":[-0.6909,-0.599,-0.6262,-0.6127,-0.4103],"contact_max_slip_mm":0.000683,"distance_model":"nearest mesh triangle"},
+    {"tick":50,"palm_thumb_index_middle_ring_pinky_mm":[-0.1594,-0.0786,-0.1835,-0.3264,-0.2164,-0.1477],"max_penetration_mm":-0.6908,"surface_samples":180,"pad_max_slip_mm":0.000832,"wrist_error_mm":0.000104,"finger_minimum_mm":[-0.6908,-0.5993,-0.6259,-0.613,-0.4101],"contact_max_slip_mm":0.000765,"distance_model":"nearest mesh triangle"},
+    {"tick":51,"palm_thumb_index_middle_ring_pinky_mm":[-0.1591,-0.0788,-0.1832,-0.326,-0.2161,-0.148],"max_penetration_mm":-0.6905,"surface_samples":180,"pad_max_slip_mm":0.000928,"wrist_error_mm":6.4e-05,"finger_minimum_mm":[-0.6905,-0.5992,-0.6258,-0.613,-0.4101],"contact_max_slip_mm":0.000758,"distance_model":"nearest mesh triangle"},
+    {"tick":52,"palm_thumb_index_middle_ring_pinky_mm":[-0.1599,-0.0786,-0.1835,-0.3264,-0.2166,-0.1478],"max_penetration_mm":-0.6912,"surface_samples":180,"pad_max_slip_mm":0.00103,"wrist_error_mm":4.2e-05,"finger_minimum_mm":[-0.6912,-0.5992,-0.6265,-0.6131,-0.4102],"contact_max_slip_mm":0.000751,"distance_model":"nearest mesh triangle"},
+    {"tick":53,"palm_thumb_index_middle_ring_pinky_mm":[-0.1595,-0.0783,-0.1835,-0.3261,-0.2165,-0.1477],"max_penetration_mm":-0.691,"surface_samples":180,"pad_max_slip_mm":0.000738,"wrist_error_mm":9.7e-05,"finger_minimum_mm":[-0.691,-0.599,-0.6262,-0.6126,-0.4101],"contact_max_slip_mm":0.000578,"distance_model":"nearest mesh triangle"},
+    {"tick":54,"palm_thumb_index_middle_ring_pinky_mm":[-0.1599,-0.0787,-0.183,-0.3263,-0.2163,-0.1474],"max_penetration_mm":-0.6909,"surface_samples":180,"pad_max_slip_mm":0.001048,"wrist_error_mm":0.000116,"finger_minimum_mm":[-0.6909,-0.5991,-0.6265,-0.6124,-0.4102],"contact_max_slip_mm":0.000759,"distance_model":"nearest mesh triangle"},
+    {"tick":55,"palm_thumb_index_middle_ring_pinky_mm":[-0.1595,-0.0787,-0.1832,-0.3262,-0.2166,-0.1477],"max_penetration_mm":-0.6909,"surface_samples":180,"pad_max_slip_mm":0.000873,"wrist_error_mm":0.000171,"finger_minimum_mm":[-0.6909,-0.5989,-0.6261,-0.6128,-0.4102],"contact_max_slip_mm":0.000561,"distance_model":"nearest mesh triangle"},
+    {"tick":56,"palm_thumb_index_middle_ring_pinky_mm":[-0.1594,-0.0789,-0.1834,-0.3261,-0.2161,-0.1479],"max_penetration_mm":-0.6909,"surface_samples":180,"pad_max_slip_mm":0.001005,"wrist_error_mm":9.7e-05,"finger_minimum_mm":[-0.6909,-0.5992,-0.626,-0.613,-0.4102],"contact_max_slip_mm":0.000738,"distance_model":"nearest mesh triangle"},
+    {"tick":57,"palm_thumb_index_middle_ring_pinky_mm":[-0.1589,-0.0785,-0.1835,-0.3261,-0.2165,-0.1475],"max_penetration_mm":-0.6904,"surface_samples":180,"pad_max_slip_mm":0.000874,"wrist_error_mm":0.000131,"finger_minimum_mm":[-0.6904,-0.5989,-0.6257,-0.6127,-0.4102],"contact_max_slip_mm":0.000675,"distance_model":"nearest mesh triangle"},
+    {"tick":58,"palm_thumb_index_middle_ring_pinky_mm":[-0.1602,-0.0787,-0.1835,-0.3264,-0.2166,-0.1478],"max_penetration_mm":-0.6914,"surface_samples":180,"pad_max_slip_mm":0.001221,"wrist_error_mm":0.000139,"finger_minimum_mm":[-0.6914,-0.5991,-0.6268,-0.6128,-0.4102],"contact_max_slip_mm":0.001095,"distance_model":"nearest mesh triangle"},
+    {"tick":59,"palm_thumb_index_middle_ring_pinky_mm":[-0.1596,-0.0787,-0.1831,-0.3261,-0.2162,-0.1478],"max_penetration_mm":-0.691,"surface_samples":180,"pad_max_slip_mm":0.00122,"wrist_error_mm":0.000191,"finger_minimum_mm":[-0.691,-0.5987,-0.6262,-0.6126,-0.4101],"contact_max_slip_mm":0.000996,"distance_model":"nearest mesh triangle"},
+    {"tick":60,"palm_thumb_index_middle_ring_pinky_mm":[-0.1595,-0.0784,-0.1835,-0.3262,-0.2163,-0.1479],"max_penetration_mm":-0.6909,"surface_samples":180,"pad_max_slip_mm":0.000819,"wrist_error_mm":7.9e-05,"finger_minimum_mm":[-0.6909,-0.5993,-0.6261,-0.613,-0.41],"contact_max_slip_mm":0.000559,"distance_model":"nearest mesh triangle"},
+    {"tick":61,"palm_thumb_index_middle_ring_pinky_mm":[-0.1596,-0.0785,-0.1836,-0.3263,-0.2166,-0.1474],"max_penetration_mm":-0.6911,"surface_samples":180,"pad_max_slip_mm":0.000925,"wrist_error_mm":0.000194,"finger_minimum_mm":[-0.6911,-0.5986,-0.6263,-0.6125,-0.4102],"contact_max_slip_mm":0.000753,"distance_model":"nearest mesh triangle"},
+    {"tick":62,"palm_thumb_index_middle_ring_pinky_mm":[-0.1592,-0.0786,-0.183,-0.3259,-0.2159,-0.1472],"max_penetration_mm":-0.6905,"surface_samples":180,"pad_max_slip_mm":0.001208,"wrist_error_mm":8.4e-05,"finger_minimum_mm":[-0.6905,-0.5986,-0.6258,-0.6124,-0.4102],"contact_max_slip_mm":0.000872,"distance_model":"nearest mesh triangle"},
+    {"tick":63,"palm_thumb_index_middle_ring_pinky_mm":[-0.1596,-0.0785,-0.1833,-0.326,-0.2166,-0.1475],"max_penetration_mm":-0.6908,"surface_samples":180,"pad_max_slip_mm":0.000934,"wrist_error_mm":8.9e-05,"finger_minimum_mm":[-0.6908,-0.5987,-0.6261,-0.6125,-0.4102],"contact_max_slip_mm":0.000734,"distance_model":"nearest mesh triangle"},
+    {"tick":64,"palm_thumb_index_middle_ring_pinky_mm":[-0.1594,-0.0783,-0.1831,-0.326,-0.2164,-0.1475],"max_penetration_mm":-0.6905,"surface_samples":180,"pad_max_slip_mm":0.000997,"wrist_error_mm":5.4e-05,"finger_minimum_mm":[-0.6905,-0.5987,-0.6259,-0.6126,-0.4102],"contact_max_slip_mm":0.000859,"distance_model":"nearest mesh triangle"},
+    {"tick":65,"palm_thumb_index_middle_ring_pinky_mm":[-0.16,-0.0788,-0.1834,-0.3264,-0.2165,-0.1478],"max_penetration_mm":-0.6914,"surface_samples":180,"pad_max_slip_mm":0.001252,"wrist_error_mm":3.8e-05,"finger_minimum_mm":[-0.6914,-0.5992,-0.6266,-0.6128,-0.4102],"contact_max_slip_mm":0.001044,"distance_model":"nearest mesh triangle"}
+  ],
+  "bell": [
+    {"tick":34,"palm_thumb_index_middle_ring_pinky_mm":[-0.6648,-1.023,-0.1568,0.1594,0.214,0.3548],"max_penetration_mm":-1.023,"surface_samples":111,"pad_max_slip_mm":0.0,"wrist_error_mm":4.9e-05,"finger_minimum_mm":[-1.023,-0.727,-0.3756,-0.4067,-0.4944],"contact_max_slip_mm":0.0,"distance_model":"nearest mesh triangle"},
+    {"tick":35,"palm_thumb_index_middle_ring_pinky_mm":[-0.665,-1.023,-0.1565,0.1596,0.2137,0.3548],"max_penetration_mm":-1.023,"surface_samples":111,"pad_max_slip_mm":0.001205,"wrist_error_mm":8.8e-05,"finger_minimum_mm":[-1.023,-0.7271,-0.3757,-0.4066,-0.4945],"contact_max_slip_mm":0.000848,"distance_model":"nearest mesh triangle"},
+    {"tick":36,"palm_thumb_index_middle_ring_pinky_mm":[-0.6651,-1.023,-0.1567,0.1595,0.214,0.3547],"max_penetration_mm":-1.023,"surface_samples":111,"pad_max_slip_mm":0.002629,"wrist_error_mm":0.000122,"finger_minimum_mm":[-1.023,-0.727,-0.3756,-0.4065,-0.4945],"contact_max_slip_mm":0.000743,"distance_model":"nearest mesh triangle"},
+    {"tick":37,"palm_thumb_index_middle_ring_pinky_mm":[-0.6646,-1.0231,-0.1567,0.1597,0.214,0.3549],"max_penetration_mm":-1.0231,"surface_samples":111,"pad_max_slip_mm":0.004049,"wrist_error_mm":3e-05,"finger_minimum_mm":[-1.0231,-0.7268,-0.3756,-0.4066,-0.4944],"contact_max_slip_mm":0.001017,"distance_model":"nearest mesh triangle"},
+    {"tick":38,"palm_thumb_index_middle_ring_pinky_mm":[-0.6651,-1.023,-0.1569,0.1594,0.2136,0.3546],"max_penetration_mm":-1.023,"surface_samples":111,"pad_max_slip_mm":0.005649,"wrist_error_mm":0.000168,"finger_minimum_mm":[-1.023,-0.7271,-0.3761,-0.4068,-0.4946],"contact_max_slip_mm":0.000761,"distance_model":"nearest mesh triangle"},
+    {"tick":39,"palm_thumb_index_middle_ring_pinky_mm":[-0.6648,-1.0231,-0.1568,0.1599,0.214,0.3546],"max_penetration_mm":-1.0231,"surface_samples":111,"pad_max_slip_mm":0.007392,"wrist_error_mm":9e-05,"finger_minimum_mm":[-1.0231,-0.7269,-0.3759,-0.4067,-0.4944],"contact_max_slip_mm":0.000856,"distance_model":"nearest mesh triangle"},
+    {"tick":40,"palm_thumb_index_middle_ring_pinky_mm":[-0.6653,-1.0229,-0.157,0.1595,0.2136,0.3544],"max_penetration_mm":-1.0229,"surface_samples":111,"pad_max_slip_mm":0.008716,"wrist_error_mm":0.000119,"finger_minimum_mm":[-1.0229,-0.7274,-0.376,-0.4068,-0.4944],"contact_max_slip_mm":0.000765,"distance_model":"nearest mesh triangle"},
+    {"tick":41,"palm_thumb_index_middle_ring_pinky_mm":[-0.6649,-1.0231,-0.1568,0.1595,0.2137,0.3548],"max_penetration_mm":-1.0231,"surface_samples":111,"pad_max_slip_mm":0.010856,"wrist_error_mm":7.5e-05,"finger_minimum_mm":[-1.0231,-0.7271,-0.3758,-0.4066,-0.4946],"contact_max_slip_mm":0.000714,"distance_model":"nearest mesh triangle"},
+    {"tick":42,"palm_thumb_index_middle_ring_pinky_mm":[-0.6653,-1.0228,-0.157,0.1596,0.214,0.3546],"max_penetration_mm":-1.0228,"surface_samples":111,"pad_max_slip_mm":0.012173,"wrist_error_mm":0.000159,"finger_minimum_mm":[-1.0228,-0.7271,-0.3761,-0.4068,-0.4947],"contact_max_slip_mm":0.000759,"distance_model":"nearest mesh triangle"},
+    {"tick":43,"palm_thumb_index_middle_ring_pinky_mm":[-0.6652,-1.023,-0.1571,0.1591,0.2134,0.3546],"max_penetration_mm":-1.023,"surface_samples":111,"pad_max_slip_mm":0.013105,"wrist_error_mm":8.9e-05,"finger_minimum_mm":[-1.023,-0.7275,-0.3759,-0.4069,-0.4947],"contact_max_slip_mm":0.000886,"distance_model":"nearest mesh triangle"},
+    {"tick":44,"palm_thumb_index_middle_ring_pinky_mm":[-0.665,-1.0233,-0.1569,0.1595,0.2138,0.3546],"max_penetration_mm":-1.0233,"surface_samples":111,"pad_max_slip_mm":0.013784,"wrist_error_mm":0.000113,"finger_minimum_mm":[-1.0233,-0.7273,-0.376,-0.4065,-0.4946],"contact_max_slip_mm":0.000926,"distance_model":"nearest mesh triangle"},
+    {"tick":45,"palm_thumb_index_middle_ring_pinky_mm":[-0.6651,-1.0231,-0.1569,0.159,0.2137,0.3546],"max_penetration_mm":-1.0231,"surface_samples":111,"pad_max_slip_mm":0.013759,"wrist_error_mm":0.000156,"finger_minimum_mm":[-1.0231,-0.7273,-0.3759,-0.4069,-0.4946],"contact_max_slip_mm":0.00083,"distance_model":"nearest mesh triangle"},
+    {"tick":46,"palm_thumb_index_middle_ring_pinky_mm":[-0.6653,-1.0229,-0.157,0.1594,0.2134,0.3544],"max_penetration_mm":-1.0229,"surface_samples":111,"pad_max_slip_mm":0.01316,"wrist_error_mm":0.000106,"finger_minimum_mm":[-1.0229,-0.7274,-0.3758,-0.4071,-0.4947],"contact_max_slip_mm":0.000883,"distance_model":"nearest mesh triangle"}
+  ]
+}

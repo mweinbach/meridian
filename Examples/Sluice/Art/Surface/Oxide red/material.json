@@ -1,0 +1,17 @@
+{
+  "color" : [
+    0.42,
+    0.024,
+    0.013
+  ],
+  "heightMap" : true,
+  "metallic" : 0,
+  "pattern" : "paintedSteel",
+  "physicalMaterial" : "Steel shell",
+  "relief" : 0.93,
+  "roughness" : 0.37,
+  "seed" : 701,
+  "size" : 1024,
+  "surface" : "metal",
+  "wear" : 0.58
+}

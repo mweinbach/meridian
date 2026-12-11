@@ -1,0 +1,14 @@
+{
+  "color" : [
+    0.25,
+    0.175,
+    0.086
+  ],
+  "metallic" : 0,
+  "pattern" : "rope",
+  "relief" : 1.28,
+  "roughness" : 0.79,
+  "seed" : 57,
+  "size" : 512,
+  "wear" : 0.52
+}

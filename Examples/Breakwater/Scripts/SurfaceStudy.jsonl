@@ -1,0 +1,10 @@
+{"op":"load","path":"@scenes/Workbench.scene.json"}
+{"op":"step","ticks":569}
+{"op":"environment","weatherSystem":null,"weather":{"wind":[0,0,0],"wetness":0,"rain":0},"skin":{"initialOil":0,"oil":0,"oilMap":true,"halfTime":2700}}
+{"op":"render","backend":"metal","width":1120,"height":746,"scale":2,"png":"@renders/Bare.png","viewpoint":{"position":[0.251,1.603,0.688],"lookAt":[-0.003,1.588,0.044],"fovY":0.346,"lens":{"fStop":7.9,"focusDistance":0.679,"shadowRadius":0.759},"far":950,"near":0.021}}
+{"op":"environment","weatherSystem":null,"weather":{"wind":[0,0,0],"wetness":0,"rain":0},"skin":{"initialOil":0.925,"oil":0.925,"oilMap":true,"halfTime":2700}}
+{"op":"render","backend":"metal","width":1120,"height":746,"scale":2,"png":"@renders/Oil.png","viewpoint":{"position":[0.251,1.603,0.688],"lookAt":[-0.003,1.588,0.044],"fovY":0.346,"lens":{"fStop":7.9,"focusDistance":0.679,"shadowRadius":0.759},"far":950,"near":0.021}}
+{"op":"environment","weatherSystem":null,"weather":{"wind":[0,0,0],"wetness":0.89,"rain":0},"skin":{"initialOil":0.925,"oil":0.925,"oilMap":true,"halfTime":2700}}
+{"op":"render","backend":"metal","width":1120,"height":746,"scale":2,"png":"@renders/Rain.png","viewpoint":{"position":[0.251,1.603,0.688],"lookAt":[-0.003,1.588,0.044],"fovY":0.346,"lens":{"fStop":7.9,"focusDistance":0.679,"shadowRadius":0.759},"far":950,"near":0.021}}
+{"op":"load","path":"@scenes/LastLight.scene.json"}
+{"op":"render","backend":"metal","width":1280,"height":720,"scale":2,"png":"@renders/Character-lighting.png","ticks":481}

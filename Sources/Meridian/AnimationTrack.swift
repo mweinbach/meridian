@@ -1,0 +1,206 @@
+import Foundation
+
+/// A motion starts at a world tick or a sequence-local tick. The old clip
+/// continues advancing during the fade. Looping can be disabled to hold the
+/// last authored frame. A missing clip selects the rig's rest pose.
+public struct AnimationKey: Codable, Hashable, Sendable {
+    public var tick: Int
+    public var clip: String?
+    public var fadeTicks: Int?
+    public var speed, offset: Float?
+    public var loop: Bool?
+
+    public init(tick: Int, clip: String?, fadeTicks: Int = 0, speed: Float = 1, offset: Float = 0, loop: Bool = true) {
+        self.tick = tick
+        self.clip = clip
+        self.fadeTicks = fadeTicks
+        self.speed = speed
+        self.offset = offset
+        self.loop = loop
+    }
+
+    func sample(at tick: Int) -> ClipSample {
+        let seconds = Float(Double(tick - self.tick) / 60)
+        return ClipSample(clip: clip, time: (offset ?? 0) + seconds * (speed ?? 1), loop: loop ?? true)
+    }
+}
+
+struct ClipSample: Hashable, Sendable {
+    let clip: String?
+    let time: Float
+    let loop: Bool
+}
+
+struct PoseSample: Hashable, Sendable {
+    let current: ClipSample
+    var previous: ClipSample?
+    var weight: Float = 1
+    var grounded: GroundedPose?
+    var reaches: [ReachSample] = []
+}
+
+/// Use the same sampler for mesh skinning and joint-relative children. Only
+/// actors explicitly staged by the director take on the sequence's clock.
+struct PoseClock {
+    let worldTick: Int
+    var playback: CutscenePlayback?
+    var shot: Cutscene?
+    var avatar: DrivenActor?
+    var game: Game?
+
+    func place(_ entity: inout Entity) {
+        if let avatar, avatar.id == entity.id {
+            entity.position = avatar.feet
+            entity.yaw = avatar.yaw
+            if avatar.hidden { entity.hidden = true }
+        }
+        if let keys = shot?.actors?[entity.id], let tick = playback?.tick {
+            ActorKey.apply(keys.segment(at: tick), to: &entity)
+        }
+    }
+
+    func sample(_ entity: Entity) -> PoseSample? {
+        var sample = motion(entity)
+        guard let game else { return sample }
+        // Only sample ground on demand for this actor. Resolving the ordinary
+        // colliders visited by a floor probe must never start another probe.
+        if let binding = game.avatar, binding.groundFeet == true, entity.id == binding.entity,
+           game.player?.grounded == true || shot?.actors?[entity.id] != nil,
+           let raw = sample, let clip = raw.current.clip, clip == binding.idle || clip == binding.walk || clip == binding.run,
+           var actor = game.entities[entity.id] {
+            place(&actor)
+            sample = game.groundedPose(raw, actor: actor, avatar: binding)
+        }
+        guard let tracks = shot?.reaches?[entity.id], let tick = playback?.tick else { return sample }
+        let reaches = reachSamples(tracks, at: tick, on: entity, game: game)
+        guard !reaches.isEmpty else { return sample }
+        var adjusted = sample ?? PoseSample(current: ClipSample(clip: nil, time: 0, loop: false))
+        adjusted.reaches = reaches
+        return adjusted
+    }
+
+    func motion(_ entity: Entity) -> PoseSample? {
+        let staged = shot?.actors?[entity.id] != nil || shot?.clips?[entity.id] != nil
+        if !staged, let avatar, entity.id == avatar.id { return avatar.sample }
+        let tick = staged ? (playback?.tick ?? worldTick) : worldTick
+        let base = entity.animation ?? entity.retarget?.clip
+        let initial = ClipSample(clip: base, time: Float(Double(tick) / 60), loop: true)
+        guard let track = shot?.clips?[entity.id] ?? entity.clips, let first = track.first, first.tick <= tick else {
+            return base == nil ? nil : PoseSample(current: initial)
+        }
+        var i = 0, end = track.count
+        while i + 1 < end {
+            let mid = (i + end) / 2
+            if track[mid].tick <= tick { i = mid } else { end = mid }
+        }
+        let key = track[i], age = tick - key.tick, fade = key.fadeTicks ?? 0
+        let now = key.sample(at: tick)
+        if age >= fade { return PoseSample(current: now) }
+        let prior = i == 0 ? initial : track[i - 1].sample(at: tick)
+        let t = Float(age) / Float(fade)
+        return PoseSample(current: now, previous: prior, weight: t * t * (3 - 2 * t))
+    }
+}
+
+extension Game {
+    var poseClock: PoseClock {
+        let shot = activeCutscene
+        return PoseClock(worldTick: tick, playback: playback, shot: shot, avatar: drivenActor(hide: playback == nil),
+                         game: avatar?.groundFeet == true || shot?.reaches != nil ? self : nil)
+    }
+
+    /// Runtime state change. Keep the previous key only while it can contribute
+    /// to this transition, so a long session doesn't build an unbounded timeline.
+    public func playAnimation(_ clip: String?, on id: String, fadeTicks: Int = 0, speed: Float = 1,
+                              offset: Float = 0, loop: Bool = true) throws {
+        guard var actor = entities[id] else { throw SceneError.invalidEntity(id) }
+        let cue = AnimationKey(tick: tick, clip: clip, fadeTicks: fadeTicks, speed: speed, offset: offset, loop: loop)
+        var keys = [cue]
+        if fadeTicks > 0, var last = actor.clips?.last(where: { $0.tick < tick }) {
+            last.fadeTicks = 0
+            keys.insert(last, at: 0)
+        }
+        actor.clips = keys
+        try upsert(actor)
+    }
+}
+
+extension Assets {
+    func validateClips(_ keys: [AnimationKey], on entity: Entity, through end: Int = Int.max / 2) throws {
+        guard let model = models[entity.mesh], (1...4096).contains(keys.count) else { throw SceneError.invalidEntity(entity.id) }
+        var previousEnd = -1, previousTick = -1
+        var checked = Set<String>()
+        for key in keys {
+            let fade = key.fadeTicks ?? 0
+            guard key.tick > previousTick, key.tick >= previousEnd, key.tick <= end,
+                  (0...216000).contains(fade), fade <= end - key.tick,
+                  (-16...16).contains(key.speed ?? 1), abs(key.offset ?? 0) <= 1e6 else {
+                throw SceneError.invalidEntity(entity.id)
+            }
+            previousTick = key.tick
+            previousEnd = key.tick + fade
+            guard let clip = key.clip, checked.insert(clip).inserted else { continue }
+            if var transfer = entity.retarget {
+                guard let source = models[transfer.source] else { throw SceneError.missingAsset(transfer.source) }
+                transfer.clip = clip
+                try model.validateRetarget(transfer, from: source)
+            } else if !model.animations.contains(clip) { throw SceneError.missingAsset(clip) }
+        }
+    }
+}
+
+extension GLTFScene {
+    func sampled(_ sample: PoseSample, skeleton: Set<Int>? = nil) throws -> [GLTFPose] {
+        func evaluate(_ key: ClipSample) throws -> [GLTFPose] {
+            guard let name = key.clip else { return poses }
+            guard let clip = clips.first(where: { $0.name == name }) else { throw GLTFError("Unknown clip \(name)") }
+            var local = poses
+            try clip.apply(time: key.time, to: &local, skeleton: skeleton, loop: key.loop)
+            return local
+        }
+        guard let previous = sample.previous, sample.weight < 1 else { return try evaluate(sample.current) }
+        if sample.weight == 0 { return try evaluate(previous) }
+        let a = try evaluate(previous), t = sample.weight
+        var b = try evaluate(sample.current)
+        for i in b.indices where skeleton?.contains(i) != false && b[i].matrix == nil {
+            b[i].translation = mix(a[i].translation, b[i].translation, t)
+            b[i].scale = mix(a[i].scale, b[i].scale, t)
+            b[i].rotation = try gltfSlerp(a[i].rotation, b[i].rotation, t)
+            for j in b[i].weights.indices { b[i].weights[j] = a[i].weights[j] * (1 - t) + b[i].weights[j] * t }
+        }
+        return b
+    }
+}
+
+extension Model {
+    public var animationDurations: [String: Float] {
+        Dictionary(uniqueKeysWithValues: (scene?.clips ?? []).map { ($0.name, $0.duration) })
+    }
+
+    func pose(_ sample: PoseSample, binding: Retarget?, source: Model?) throws -> [GLTFPose] {
+        guard let scene else { throw GLTFError("No animation data") }
+        var local: [GLTFPose]
+        if let binding {
+            guard let source else { throw GLTFError("Missing retarget source") }
+            local = try RetargetPose(binding, source: source, target: self).localPose(sample)
+        } else if let grounded = sample.grounded, grounded.skeleton === scene.rig?.plans {
+            local = grounded.local
+        } else {
+            local = try scene.sampled(sample)
+        }
+        for reach in sample.reaches {
+            let goal = reach.goal
+            guard let rig = scene.rig, let chain = LimbChain(rig, root: goal.root, joint: goal.joint, end: goal.end)
+            else { throw GLTFError("Missing reach chain") }
+            let pose = LimbPose(rig, local: local)
+            try pose.reach(chain, target: goal.target, pole: goal.pole, weight: reach.weight, local: &local)
+        }
+        return local
+    }
+
+    func parts(sample: PoseSample, binding: Retarget?, source: Model?, useControl: Bool = false) -> [Part] {
+        guard let scene else { return parts }
+        let rest = useControl ? control?.parts ?? parts : parts
+        return (try? scene.bake(local: pose(sample, binding: binding, source: source), rest: rest)) ?? rest
+    }
+}

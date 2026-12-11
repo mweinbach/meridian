@@ -1,0 +1,323 @@
+# Free-surface liquids
+
+Use `Entity.liquid` for a finite body of water in a basin, a channel or a
+fountain. Water moves in three dimensions and can separate into droplets.
+The landscape ocean uses a wave field and a separate buoyancy model. Both
+take gravity and water density from the scene's `WorldPhysics` settings.
+
+Particle impacts and mixing losses drive [water sound](FluidSound.md)
+without an audio file. Query `acoustics` for pressure and source power,
+or read `LiquidState.dissipation` for the last tick's mechanical work and
+metered discharge volume.
+
+## A recirculating trough
+
+The commands below put a 2.4 × 1.44 × 1.2 m simulation domain on the east
+side of the harbor pier. A submerged pump launches water along local +X.
+The first report previews one second. The stir and step commands then
+disturb the actual water and advance it for half a second.
+
+```jsonl
+{"op":"put","name":"Trough","position":[1.42,2.38,-79.4],"yaw":1.5707963,"liquid":{"size":[2.4,1.44,1.2],"spacing":0.12,"fillMax":[1,0.35,1],"jet":{"center":[-0.72,-0.43,0],"radius":0.31,"velocity":[1.9,3.9,0]}}}
+{"op":"liquidReport","name":"Trough","ticks":60}
+{"op":"stirLiquid","name":"Trough","point":[1.42,1.94,-79.0],"velocity":[0,1.6,0],"radius":0.32}
+{"op":"step","ticks":30}
+{"op":"liquidReport","name":"Trough"}
+```
+
+The entity is a stationary, unparented unit cube with optional yaw and no
+collider. Its position is the **centre** of the simulation box. The visible
+mesh is the reconstructed water. Add separate geometry for the trough or
+its rim. The six outer planes always contain particles, so allow headroom
+above a jet. For a spill, make the simulation box large enough to include
+the landing surface and build the smaller vessel from solid boxes inside it.
+
+With `"liquid":{}` the left half starts full to eight particle layers and
+the right side starts dry. Gravity releases this column immediately. Changing
+size, spacing, fill bounds or initial velocity reseeds the particles.
+Adjusting forces, solver quality, aeration or the pump preserves the water.
+Starting, stopping, moving or resizing the jet or changing its velocity
+clears only its discharge meter and releases any parcel held in the nozzle.
+Changing turbulence alone keeps the fractional discharge and launch sequence.
+Use `stirLiquid` to add momentum.
+
+If a fill overlaps solid geometry, place the tank and solids with the jet
+off. Run `{"op":"preRoll","ticks":90}`, then use `put` to set the full
+`liquid.jet` object on the same entity. This resolves the initial displacement
+before filming the first discharge. Pass `"liquid":{"jet":null}` to stop
+the pump. Existing drops keep flying. With standalone `LiquidState`, call
+`resetNozzle()` when replacing the metered outlet.
+
+## Water pushing a body
+
+Run [LiquidImpact.jsonl](../Examples/LiquidImpact.jsonl) in a fresh session.
+
+```sh
+.build/release/meridian run Examples/LiquidImpact.jsonl
+```
+
+One litre of water at 1,000 kg/m³ strikes a stationary 1 kg paddle at 2 m/s.
+Gravity is disabled for both objects. After their inelastic contact each
+moves at 1 m/s. Together they retain 2 kg·m/s of linear momentum and 1 J of
+their initial 2 J of kinetic energy. The script checks that previewing the
+impact leaves the real paddle stationary, then advances the game one tick
+and checks the paddle's speed.
+
+Each parcel has mass `density × spacing³`. The contact solve uses the
+relative speed at the point of impact, the two masses and the body's
+rotational inertia. An off-centre hit can spin the body. Position correction
+separates overlapping geometry without treating the correction itself as a
+kick. The body receives the opposite normal impulse, and each subsequent
+parcel sees its updated velocity. The rigid solver advances the new motion
+on the next world tick. Liquid contact uses a sliding, inelastic boundary.
+The world setting `velocityIterations` limits how many passes reconcile
+simultaneous contacts. The solve stops early once the relative velocity
+corrections are below 0.000001 m/s.
+When a dynamic body displaces water, the solver limits how much of the
+pressure correction becomes velocity. This prevents the body's prescribed
+sweep from injecting energy before the contact impulses do their work.
+The particle model resolves pressure at the scale of the spacing. Very thin
+or fast solids need smaller spacing and more substeps.
+
+The simulation box confines water only. Build physical walls or a floor
+with colliders if loose bodies also need to stay inside. Kinematic solids
+can displace water without being moved by it. Triggers pass through. During
+`preRoll` the game holds every rigid pose and velocity fixed while the fluid
+settles. An ocean buoyancy coefficient applies independently, so avoid adding
+an ocean in the same volume if it would push a floating prop twice.
+
+A moving paddle can be a kinematic root or a collider attached to that
+root. The tank consumes the displacement accepted by `slide` on every tick,
+including the final motion before the collider stops. The velocity visible
+on the stopped entity remains zero.
+
+### Adjusting a running tank
+
+When you edit an existing tank with `put`, supply only the liquid fields
+you want to change. A vector overrides the world's downward acceleration in
+the tank's local coordinates. An explicit zero vector makes a weightless
+volume. Clear either override with `null` to resume following the scene.
+Existing files that specify a gravity vector keep their original acceleration.
+
+```jsonl
+{"op":"put","name":"Trough","liquid":{"density":1025,"gravity":[0,-1.625,0],"twoWay":true}}
+{"op":"liquidReport","name":"Trough","ticks":20}
+{"op":"put","name":"Trough","liquid":{"gravity":null,"density":null}}
+```
+
+## Physical viscosity
+
+Set `liquid.dynamicViscosity` in Pa·s. The
+[reference value for water at 20 °C](https://srd.nist.gov/jpcrdreprint/1.5036625.pdf#page=5)
+is 0.0010016. Omit the field or set it to `null` to inherit the scene
+coefficient. Zero disables physical diffusion. The older `viscosity`
+control adds numerical smoothing independently. Set it to zero to measure
+the physical effect alone.
+
+```jsonl
+{"op":"put","name":"Trough","liquid":{"dynamicViscosity":0.0010016,"viscosity":0}}
+{"op":"liquidReport","name":"Trough","ticks":20}
+```
+
+The solver divides dynamic viscosity by the tank's effective density to
+get `kinematicViscosity` in m²/s. For spacing `h` and kernel weight `W`,
+the exchange rate is `ν W / (h² M)`. Here `M` is half the rest lattice's
+second moment along one axis, `W(1) + 4 W(√2) + 4 W(√3)`. Opposite
+impulses conserve momentum. Each pair exchanges velocity in forward and
+reverse half steps before forces and contact. A solid crossing the line
+between two parcels blocks that exchange, even across a thin divider.
+Up to eight passes per
+substep keep the cost bounded. Large `ν Δt / h²` stays stable but can
+underestimate spreading across many parcels. Increase `substeps` to check
+convergence. The optional `viscousHeat` report gives joules lost to physical
+diffusion in the last tick. This heat cannot also drive splashes or sound.
+
+## A metered rinse stream
+
+For a narrow outlet, specify `jet.nozzleRadius`. The following settings
+drive a recirculating stream across a shallow pool. Its nominal depth is
+0.12 m, with 1,368 particles holding about 295.5 litres. Place the tank
+centre 0.40 m above the intended simulation floor.
+
+```json
+{
+  "size": [2.3, 0.8, 1.13],
+  "spacing": 0.06,
+  "fillMax": [1, 0.1582, 1],
+  "iterations": 2,
+  "viscosity": 0.03,
+  "aeration": 0.85,
+  "jet": {
+    "center": [-0.68, -0.2638, -0.045],
+    "radius": 0.32,
+    "velocity": [2.18, 2.65, 0.15],
+    "nozzleRadius": 0.0318
+  }
+}
+```
+
+The outlet is at `center`, facing along `velocity`. Put it close to the
+free surface. The pump draws water from within `radius` behind that plane.
+It drives the next parcel through the inlet, then releases it into the
+same pressure, gravity and contact solve as the pool. A dry intake skips
+discharges. When water returns, the pump resumes at its normal rate.
+
+The flow rate is `π × nozzleRadius² × speed`, using the speed after the
+substep travel limit. This example transfers about 10.9 litres per second.
+For a continuous stream, start near half a spacing in outlet radius. A
+smaller outlet produces more widely spaced drops. The radius must be
+positive, no larger than the intake radius and at most 0.6 spacings.
+Omit `nozzleRadius` to drive all water in the pump sphere instead.
+
+To break up a smooth stream, add `"turbulence": 0.08` to the metered jet.
+Each departing parcel can acquire a transverse velocity up to 8% of its
+axial speed. Four successive discharges sample one smoothly changing eddy.
+The outlet spends only the remaining speed budget on lateral motion, so a
+jet already at the travel limit stays straight. Metered volume is unchanged.
+Choose a value from 0 to 0.25. Omitting it leaves the stream undisturbed.
+When editing the jet through `put`, supply its complete definition.
+
+## Surface tension
+
+Set `"surfaceTension": 0.073` on the liquid to enable cohesion and use
+the same coefficient for the capillary ripples. This approximates the
+[IAPWS value for water at 20 °C](https://iapws.org/public/documents/CH-L9/Surf-H2O-2014.pdf#page=4)
+of 0.07274 N/m. An explicit zero disables both capillary effects. Omit the
+field to keep the original particle motion and water-like optical ripples.
+Use `null` to restore that behavior on an existing tank.
+
+The solver attracts nearby parcels, resists clumping below one spacing
+and applies equal and opposite forces along their centres. For background
+on this class of particle models, see
+[Akinci, Akinci and Teschner](https://cg.informatik.uni-freiburg.de/publications/2013_SIGGRAPHASIA_surfaceTensionAdhesion.pdf).
+Meridian uses its own compact potential. For separation `q` measured in
+spacings, the bond weight is `(2 − q)² (2q − 1)` up to two spacings, then
+zero. Cutting one square cell across a flat rest lattice severs one axial,
+four edge and four corner bonds. Their combined energy equals the work to
+form the two exposed faces. This calibrates the model on that lattice.
+Curvature and breakup below the particle spacing remain unresolved.
+
+An extra neighbour pass runs only for positive tension. At small spacing
+or low density, a capillary force may need a shorter time step. The solver
+bounds the contribution to 0.1 spacings per substep and the remaining travel
+budget, using the same force on both ends of each bond. Raise `substeps`
+when comparing capillary motion at fine resolutions.
+
+## Aeration and surface detail
+
+Set `liquid.aeration` from 0 to 1, or adjust **Aeration** in Studio's
+free-surface liquid panel. The default is 0. The renderer measures local
+velocity variance and downward motion to estimate entrained air, with
+a smaller contribution from shear in a fast stream. A pool at rest stays
+clear. The estimate controls light scattering and roughness without adding
+particles or changing the discharge rate.
+
+Live views choose surface resolution from the camera's projected particle
+spacing. For a close-up export, `game.scene(liquidQuality: .bake)` requests
+up to four grid intervals per particle spacing. A fixed grid budget bounds
+the cost of large domains. Static GLB exports retain texture coordinates.
+
+## Units and resolution
+
+| Field | Meaning |
+| --- | --- |
+| `size` | Full local width, height and depth in metres. Positive Y is up. |
+| `spacing` | Rest centre spacing in metres, from 0.002 to 4. A particle centre stays half a spacing from each wall. |
+| `fillMin`, `fillMax` | Fractions of each axis from the negative corner. Each axis must fit at least one particle. |
+| `initialVelocity`, `gravity` | Local m/s and m/s², each with magnitude at most 100. Gravity follows the world unless a vector is supplied. |
+| `density` | Mass density in kg/m³ from 1 to 20,000. Follows the world by default, initially 1,000. |
+| `surfaceTension` | Optional cohesion and capillary dispersion coefficient from 0 to 1 N/m. |
+| `dynamicViscosity` | Physical viscosity from 0 to 1,000 Pa·s. Unset in both tank and scene skips the diffusion pass. |
+| `viscosity` | Numerical smoothing per tick, dimensionless from 0 to 1, default 0.04. |
+| `aeration` | Optical strength of entrained air from 0 to 1, default 0. |
+| `iterations`, `substeps` | One to eight pressure passes per substep, one to six substeps per 60 Hz tick. Defaults are three and two. |
+| `collisions` | Enables contacts with scene solids, default true. The tank walls remain active either way. |
+| `twoWay` | Lets the water push dynamic bodies when collisions are enabled. Defaults to true. Set false for prescribed obstacle motion. |
+| `jet` | Local centre, intake radius and optional nozzle radius in metres, target velocity in m/s. |
+
+Each axis seeds the integer part of
+`size × (fillMax − fillMin) / spacing` particles. The example starts with
+20 × 4 × 10 = 800 particles. The conserved nominal volume is
+`particleCount × spacing³`, or 1.3824 m³ here. A mesh contour through the
+smoothed particle field only approximates that volume. Reports give the
+centre in world metres, local bounds on particle centres, and speeds in m/s.
+They also give effective `gravity` in world m/s², `density` in kg/m³, `mass`
+in kg, world `momentum` in kg·m/s and `angularMomentum` in kg·m²/s. Both
+`kineticEnergy` and `potentialEnergy` use joules. The tank centre defines
+the angular momentum origin and zero potential. These totals cover the
+liquid alone. Walls, gravity, pumps, rigid contacts and the speed limit can
+change them. A density edit changes the mass of every parcel immediately.
+For a combined budget, inspect `bodyReport` at the same `tick`. Its angular
+momentum describes spin about the object's centre. Add
+`(body.position − tank.position) × body.momentum` to express it about the
+tank. The body's potential energy uses world Y = 0. At a stationary tank
+the difference in the two energy origins is a constant.
+The `stirLiquid` command accepts a world-space point and velocity change.
+
+The solver allows up to 4,096 particles per volume, 96 spacings per axis
+and a total domain volume of 32,768 spacing cubes. Halving spacing in
+three dimensions costs roughly eight times the particles. Start with the
+coarsest spacing that resolves the narrowest channel and the pump. Use
+more substeps for a fast jet and more pressure passes for a deep column.
+For stability, travel from velocity is limited to 0.48 spacings per substep,
+up to 100 m/s. The example's velocity ceiling is about 6.91 m/s.
+
+## CPU cost
+
+On an Apple M5 Ultra, a Swift release build measured the following wall times
+for `LiquidState.step` alone on December 8, 2026. After 12 warm-up ticks,
+the timer sampled 240 ticks per case, or 80 for the largest stress case.
+Each used two substeps. The rinse stream used two pressure passes and the
+other fixtures used three. The timings exclude scene queries, mesh
+extraction, shading and presentation.
+
+| Fixture | Particles | Median | 95th percentile |
+| --- | ---: | ---: | ---: |
+| Default dam break | 800 | 1.30 ms | 1.55 ms |
+| Recirculating trough | 800 | 1.33 ms | 1.61 ms |
+| Metered rinse stream | 1,368 | 1.38 ms | 1.70 ms |
+| Same trough at 0.096 m spacing | 1,500 | 3.44 ms | 3.70 ms |
+| 3.84 × 2.4 × 1.92 m dam, `fillMax` [0.5, 0.8, 1] | 4,096 | 8.73 ms | 15.26 ms |
+
+The largest case reached 18.70 ms for a single tick. A 60 Hz frame has
+16.67 ms for the entire game. Profile the full scene on the target device
+before increasing resolution or adding more independent volumes.
+
+## Swift API and replay
+
+```swift
+import Meridian
+
+let settings = LiquidSettings()
+var state = LiquidState(settings: settings)
+let paddle = LiquidObstacle(center: V3(0.3, -0.4, 0), size: V3(0.06, 0.5, 0.6), yaw: 0.4)
+for _ in 0..<60 {
+    state.step(settings: settings, obstacles: [paddle])
+}
+let mesh = LiquidSurface.mesh(positions: state.positions, spacing: settings.spacing,
+                              quality: .live, tankSize: settings.size)
+```
+
+Standalone state, velocity changes and obstacle transforms use tank-local
+coordinates. Each moving obstacle supplies its **end-of-tick** centre and
+linear velocity. The solver sweeps translation through the tick. Box
+orientation is sampled at the supplied pose. Standalone `LiquidObstacle`
+values prescribe motion. Use dynamic bodies in a `Game` for two-way response.
+Standalone `LiquidState` uses 9.80665 m/s² downward when gravity is omitted.
+Set `settings.gravityOverride = nil` and `settings.density = nil` to inherit
+both world properties on a scene entity.
+
+The solver predicts motion under gravity and pump acceleration, indexes
+nearby particles in a uniform grid, then projects compression constraints
+using a compact Wendland C2 kernel. Equal and opposite velocity corrections
+smooth neighbouring motion. The free surface can split and rejoin because
+pressure acts only under compression. Particle count and order stay fixed.
+
+Save the settings and `LiquidState` together. Validate decoded standalone
+state with `valid(for:)`. Game snapshots do this on load. Positions,
+velocities, the fraction of the next discharge, the particle inside the
+nozzle and the turbulent discharge count determine continuation for
+identical inputs on the same build.
+Neighbour lists, pressure scratch storage and render meshes are rebuilt.
+Run `swift test -j 2 --filter 'Liquid(Solver|Coupling|Outlet|Tension|Viscosity)Tests'`
+for the numerical and snapshot checks.

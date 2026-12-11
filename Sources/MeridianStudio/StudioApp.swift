@@ -1,0 +1,329 @@
+import Foundation
+#if os(macOS)
+import AppKit
+import Meridian
+import SwiftUI
+
+private let usage = "Usage: meridian-studio [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--metalfx]"
+
+private struct Options {
+    var scene: URL?
+    var smoke: URL?
+    var world = false
+    var physics = false
+    var mission = false
+    var director = false
+    var sequence: String?
+    var ticks: Int?
+    var probe: V2?
+    var sculpt = false
+    var selection: String?
+    var metalFX = false
+
+    init() throws {
+        var fresh = false
+        var args = CommandLine.arguments.dropFirst().makeIterator()
+        while let flag = args.next() {
+            switch flag {
+            case "--scene", "--project", "--smoke":
+                guard let path = args.next(), !path.isEmpty else { throw StudioError.message(usage) }
+                let url = URL(fileURLWithPath: path)
+                if flag == "--smoke" { smoke = url }
+                else if scene == nil { scene = url }
+                else { throw StudioError.message(usage) }
+            case "--new": fresh = true
+            case "--world": world = true
+            case "--physics": physics = true
+            case "--mission": mission = true
+            case "--director": director = true
+            case "--sequence":
+                guard let name = args.next(), !name.isEmpty else { throw StudioError.message(usage) }
+                sequence = name
+                director = true
+            case "--ticks":
+                guard let text = args.next(), let n = Int(text), n >= 0 else { throw StudioError.message(usage) }
+                ticks = n
+            case "--probe":
+                guard let pair = args.next()?.split(separator:",",omittingEmptySubsequences:false), pair.count == 2,
+                      let u = Float(pair[0]), let v = Float(pair[1]), (0...1).contains(u), (0...1).contains(v)
+                else { throw StudioError.message("Use --probe U,V with two normalized screen coordinates.") }
+                probe = V2(u,v)
+            case "--sculpt": sculpt = true
+            case "--select":
+                guard let name = args.next(), !name.isEmpty else { throw StudioError.message(usage) }
+                selection = name
+            case "--metalfx": metalFX = true
+            case "--help", "-h": print(usage); exit(EXIT_SUCCESS)
+            default: throw StudioError.message(usage)
+            }
+        }
+        if [world, mission, director, sculpt, selection != nil].filter({ $0 }).count > 1 { throw StudioError.message(usage) }
+        let capturing = sequence != nil || physics
+        if capturing && smoke == nil || (probe != nil || ticks != nil) && !capturing ||
+            physics && (mission || director || sculpt) {
+            throw StudioError.message(usage)
+        }
+        if physics && (ticks ?? 0) > 216_000 {
+            throw StudioError.message("Physics preview supports at most 216,000 ticks.")
+        }
+        if fresh && scene != nil { throw StudioError.message(usage) }
+        if !fresh && scene == nil && !sculpt {
+            // Finder launches the packaged editor with an unrelated working
+            // directory. Look beside dist first, then at the CLI workspace.
+            let folder = Bundle.main.bundleURL.deletingLastPathComponent()
+            var locations = [URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)]
+            if folder.lastPathComponent == "dist" { locations.insert(folder.deletingLastPathComponent(), at: 0) }
+            for url in locations {
+                if let project = try? GameProject.linked(in: url) {
+                    scene = project.root
+                    break
+                }
+            }
+        }
+    }
+}
+
+private func fail(_ error: Error) -> Never {
+    let reason = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+    FileHandle.standardError.write(Data("meridian-studio: \(reason)\n".utf8))
+    exit(EXIT_FAILURE)
+}
+
+@MainActor private final class StudioHost: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+    private let options: Options
+    private let renderer: AppleRenderer
+    private let editor: Editor
+    private let window: NSWindow
+    private var closed = false
+
+    init(_ options: Options) throws {
+        self.options = options
+        renderer = try AppleRenderer(metalFX: options.metalFX)
+        editor = try Editor(url: options.scene, audioEnabled: options.smoke == nil)
+        if options.world || (options.physics && options.selection == nil) {
+            editor.showingMission = false
+            editor.choose(.world)
+        }
+        if options.mission { editor.showMission() }
+        if options.director { editor.toggleDirector() }
+        if let name = options.sequence {
+            guard let shot = editor.game.cutscenes[name] else { throw StudioError.message("Unknown sequence: \(name)") }
+            guard (options.ticks ?? 0) < shot.duration else { throw StudioError.message("Tick must be inside the sequence.") }
+            editor.sequenceName = name
+        }
+        if options.sculpt {
+            guard editor.game.terrainEnabled else { throw StudioError.message("Sculpt requires a landscape scene.") }
+            editor.activate(.sculpt)
+        }
+        if let name = options.selection {
+            guard editor.game.entities[name] != nil else { throw StudioError.message("Unknown object: \(name)") }
+            editor.showingMission = false
+            editor.choose(.entity(name))
+            editor.activate(.select)
+        }
+        if options.metalFX { editor.renderScale = 0.75 }
+        let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
+        let width = min(1470, max(1060, visible.width - 70))
+        let height = min(925, max(640, visible.height - 82))
+        let frame = NSRect(x: 0, y: 0, width: width, height: height)
+        window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        super.init()
+        editor.window = window
+        window.title = "\(editor.sceneName) — Meridian Studio"
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 1060, height: 640)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.delegate = self
+        let hosting = NSHostingView(rootView: Workspace(editor: editor, renderer: renderer))
+        hosting.sizingOptions = []
+        hosting.frame = frame
+        window.contentView = hosting
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installMenus()
+        window.center()
+        if let url = options.smoke {
+            window.contentView?.layoutSubtreeIfNeeded()
+            Task { [weak self] in
+                do {
+                    try await Task.sleep(for:.milliseconds(650))
+                    guard let self else { return }
+                    if options.physics {
+                        guard let stage = editor.viewport else { throw StudioError.message("Missing preview viewport.") }
+                        try stage.preparePhysicsCapture(ticks: options.ticks ?? 0, probe: options.probe)
+                        print("Physics · tick \(editor.game.tick)")
+                        await Task.yield()
+                        window.contentView?.layoutSubtreeIfNeeded()
+                    } else if options.sequence != nil {
+                        let tick = options.ticks ?? 0
+                        editor.previewSequence(at:tick,paused:true)
+                        await editor.sequenceSeek?.value
+                        guard editor.game.playback?.tick == tick, editor.game.playback?.paused == true,
+                              editor.message == nil else {
+                            throw StudioError.message(editor.message ?? "Could not prepare the requested preview.")
+                        }
+                        await Task.yield()
+                        window.contentView?.layoutSubtreeIfNeeded()
+                        if let uv = options.probe {
+                            guard let view = editor.viewport else { throw StudioError.message("Missing preview viewport.") }
+                            view.inspectWater(at:uv*V2(Float(view.bounds.width),Float(view.bounds.height)))
+                            guard let reading = view.waterReading else { throw StudioError.message("No surface at the requested point.") }
+                            print(reading.text)
+                        }
+                    }
+                    try await capture(url)
+                    print("Meridian Studio · \(renderer.name) · \(url.path)")
+                    NSApp.terminate(nil)
+                } catch { fail(error) }
+            }
+        } else {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+            DispatchQueue.main.async { [weak self] in self?.editor.focusViewport() }
+        }
+    }
+
+    private func capture(_ url: URL) async throws {
+        guard let content = window.contentView else { throw StudioError.message("No editor window.") }
+        guard let stage = editor.viewport, !stage.bounds.isEmpty else {
+            throw StudioError.message("Editor viewport failed to lay out.")
+        }
+        let frame = try stage.renderCapture()
+        await Task.yield()
+        content.layoutSubtreeIfNeeded()
+        content.displayIfNeeded()
+        guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+            throw StudioError.message("Could not allocate the editor capture.")
+        }
+        if options.sculpt { stage.previewBrush() }
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        try stage.composite(in: content, bitmap: bitmap, prepared:frame)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw StudioError.message("Could not encode editor PNG.")
+        }
+        try png.write(to: url, options: .atomic)
+    }
+
+    func windowDidResignKey(_ notification: Notification) { editor.viewport?.releaseKeys() }
+    func windowDidBecomeKey(_ notification: Notification) { editor.invalidate() }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { editor.confirmDiscard() }
+    func windowWillClose(_ notification: Notification) { closed = true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        closed || editor.confirmDiscard() ? .terminateNow : .terminateCancel
+    }
+    func applicationWillTerminate(_ notification: Notification) {
+        editor.cancelSceneLoad()
+        editor.cancelSequenceSeek()
+        editor.exportTask?.cancel()
+        editor.viewport?.stop()
+        if FileManager.default.fileExists(atPath: editor.staging.path) {
+            try? FileManager.default.removeItem(at: editor.staging)
+        }
+    }
+
+    private func installMenus() {
+        let root = NSMenu()
+        func submenu(_ name: String) -> NSMenu {
+            let item = NSMenuItem()
+            let menu = NSMenu(title: name)
+            root.addItem(item)
+            item.submenu = menu
+            return menu
+        }
+        func item(_ parent: NSMenu, _ name: String, _ key: String, _ action: Selector, shift: Bool = false) {
+            let command = parent.addItem(withTitle: name, action: action, keyEquivalent: key)
+            if shift { command.keyEquivalentModifierMask = [.shift, .command] }
+            command.target = self
+        }
+        let app = submenu("Meridian Studio")
+        app.addItem(withTitle: "Hide Meridian Studio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit Meridian Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = submenu("File")
+        for template in Editor.Template.allCases {
+            let key = template == .blank ? "n" : ""
+            let entry = file.addItem(withTitle: "New \(template.rawValue)", action: #selector(makeNew(_:)), keyEquivalent: key)
+            entry.representedObject = template.rawValue
+            entry.target = self
+        }
+        item(file, "Open Scene or Project…", "o", #selector(openScene))
+        item(file, "Reload Scene from Disk", "r", #selector(reloadScene), shift: true)
+        item(file, "Save", "s", #selector(saveScene))
+        item(file, "Save As…", "s", #selector(saveAs), shift: true)
+        file.addItem(.separator())
+        item(file, "Import OBJ / glTF…", "i", #selector(importModel))
+        item(file, "Import WAV…", "i", #selector(importAudio), shift: true)
+        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let edit = submenu("Edit")
+        item(edit, "Undo", "z", #selector(undo))
+        item(edit, "Redo", "z", #selector(redo), shift: true)
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        item(edit, "Duplicate", "d", #selector(duplicate))
+        item(edit, "Frame Selection", "f", #selector(frameSelection))
+        item(edit, "Add Selection to Mission", "m", #selector(addObjective), shift: true)
+        item(edit, "Sequences", "k", #selector(director), shift: true)
+        item(edit, "Play / Stop", "\r", #selector(play))
+        NSApp.mainMenu = root
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(play): return editor.loadingScene == nil
+        case #selector(reloadScene): return !editor.playing && editor.document != nil && editor.loadingScene == nil
+        case #selector(undo): return editor.canUndo
+        case #selector(redo): return editor.canRedo
+        case #selector(addObjective): return !editor.playing && editor.entity != nil
+        case #selector(duplicate), #selector(frameSelection): return !editor.playing && editor.selection != .world
+        default: return !editor.playing
+        }
+    }
+    @objc private func makeNew(_ sender: NSMenuItem) {
+        if let key = sender.representedObject as? String, let template = Editor.Template(rawValue: key) { editor.makeNew(template) }
+    }
+    @objc private func openScene() { editor.openPanel() }
+    @objc private func reloadScene() {
+        if let url = editor.document { editor.prepareToOpen(url) }
+    }
+    @objc private func saveScene() { editor.save() }
+    @objc private func saveAs() { editor.save(as: true) }
+    @objc private func importModel() { editor.importPanel() }
+    @objc private func importAudio() { editor.importPanel(kind: "audio", assign: false) }
+    @objc private func director() { editor.toggleDirector() }
+    @objc private func undo() { editor.undo() }
+    @objc private func redo() { editor.redo() }
+    @objc private func duplicate() { editor.duplicate() }
+    @objc private func frameSelection() { editor.focus() }
+    @objc private func addObjective() {
+        editor.focusViewport()
+        if let id = editor.entity?.id { editor.addObjective(id) }
+    }
+    @objc private func play() { editor.togglePlay() }
+}
+
+@main @MainActor private struct StudioApp {
+    static func main() {
+        do {
+            let options = try Options()
+            let app = NSApplication.shared
+            app.setActivationPolicy(options.smoke == nil ? .regular : .accessory)
+            let host = try StudioHost(options)
+            app.delegate = host
+            withExtendedLifetime(host) { app.run() }
+        } catch { fail(error) }
+    }
+}
+#else
+@main private struct StudioApp {
+    static func main() {
+        FileHandle.standardError.write(Data("meridian-studio requires macOS\n".utf8))
+        exit(EXIT_FAILURE)
+    }
+}
+#endif

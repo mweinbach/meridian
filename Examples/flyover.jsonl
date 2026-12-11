@@ -1,0 +1,7 @@
+{"op":"reset","terrain":true,"seed":1}
+{"op":"inspect","path":"/camera"}
+{"op":"step","ticks":90,"move":[0,4,14],"look":[0.14,-0.025]}
+{"op":"render","width":1280,"height":720,"scale":0.75,"exposure":-0.25,"png":"flyover.png","pfm":"flyover.pfm","hdr":"flyover.hdr"}
+{"op":"assert","path":"/frame/triangles","min":1}
+{"op":"assert","path":"/residentCount","min":1}
+{"op":"assert","path":"/frame/meanLuminance","min":0.001}

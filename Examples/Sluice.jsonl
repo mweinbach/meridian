@@ -1,0 +1,336 @@
+{"op":"physics","gravity":9.80665,"waterDensity":1025,"characterGravityScale":1,"substeps":6,"usesRecordedAudio":false,"dynamicViscosity":0.001077}
+{"op":"physicalMaterial","name":"Tidal granite","base":"stone","density":2668,"youngModulus":52600000000,"lossFactor":0.027,"friction":0.72,"restitution":0.28,"roughness":0.00061,"porosity":0.039}
+{"op":"physicalMaterial","name":"Coastal concrete","base":"stone","density":2340,"youngModulus":32000000000,"lossFactor":0.042,"friction":0.68,"restitution":0.21,"roughness":0.00054,"porosity":0.164}
+{"op":"physicalMaterial","name":"Soaked oak","base":"wood","density":805,"youngModulus":11200000000,"lossFactor":0.049,"friction":0.56,"restitution":0.41,"roughness":0.00029,"porosity":0.335}
+{"op":"physicalMaterial","name":"Steel shell","base":"metal","density":7850,"youngModulus":200000000000,"lossFactor":0.0052,"friction":0.56,"restitution":0.19,"roughness":0.000044,"porosity":0.004}
+{"op":"physicalMaterial","name":"Bell bronze","base":"metal","density":8620,"youngModulus":112000000000,"lossFactor":0.0019,"friction":0.36,"restitution":0.66,"roughness":0.000027,"porosity":0}
+{"op":"generateMaterial","name":"Wet granite","pattern":"granite","size":4096,"seed":273,"color":[0.19,0.191,0.162],"roughness":0.68,"wear":0.62,"relief":0.69,"heightMap":true,"physicalMaterial":"Tidal granite"}
+{"op":"generateMaterial","name":"Quarry block","pattern":"concrete","size":1024,"seed":764,"color":[0.244,0.255,0.24],"roughness":0.77,"wear":0.66,"relief":0.86,"physicalMaterial":"Coastal concrete"}
+{"op":"generateMaterial","name":"Oil oak","pattern":"weatheredTimber","size":2048,"seed":901,"color":[0.098,0.068,0.047],"roughness":0.68,"wear":0.635,"relief":0.9,"physicalMaterial":"Soaked oak"}
+{"op":"generateMaterial","name":"Oxide red","pattern":"paintedSteel","size":1024,"seed":701,"color":[0.42,0.024,0.013],"roughness":0.37,"wear":0.58,"relief":0.93,"heightMap":true,"physicalMaterial":"Steel shell"}
+{"op":"generateMaterial","name":"Channel green","pattern":"paintedSteel","size":1024,"seed":83,"color":[0.032,0.118,0.125],"roughness":0.48,"wear":0.7,"relief":1.16,"heightMap":true,"physicalMaterial":"Steel shell"}
+{"op":"generateMaterial","name":"Lamp copper","pattern":"brushedMetal","size":512,"seed":12,"color":[0.47,0.252,0.083],"roughness":0.34,"wear":0.77,"relief":0.51,"physicalMaterial":"Bell bronze"}
+{"op":"generateMaterial","name":"Steel","pattern":"brushedMetal","size":512,"seed":461,"color":[0.124,0.132,0.139],"roughness":0.36,"wear":0.55,"relief":0.82,"physicalMaterial":"Steel shell"}
+{"op":"generateMaterial","name":"Naval white","pattern":"paintedSteel","size":512,"seed":933,"color":[0.67,0.63,0.49],"roughness":0.485,"wear":0.42,"relief":0.77,"physicalMaterial":"Steel shell"}
+{"op":"generateMaterial","name":"Cold water","pattern":"waterRipple","size":1024,"seed":482,"color":[0.795,0.95,0.97],"roughness":0.093,"wear":0.24,"relief":0.44}
+{"op":"generateMesh","name":"Sea slab","form":"plane","span":[8.04,3.64],"segments":1024,"rings":512,"triangleBudget":1048576,"heightMap":"Wet granite/height","displacement":0.093,"uvScale":[3.5,1.62]}
+{"op":"put","name":"Bed","mesh":"Sea slab","position":[0,0,0],"scale":[1,1,1],"material":"Wet granite","surface":"stone"}
+{"op":"shape","name":"Cast","kind":"roundedBox","thickness":0.048,"segments":24}
+{"op":"shape","name":"Block","kind":"roundedBox","thickness":0.025,"segments":24}
+{"op":"shape","name":"Beam","kind":"roundedBox","thickness":0.013,"segments":16}
+{"op":"shape","name":"Pole","kind":"cylinder","segments":64,"radius":0.5,"height":1}
+{"op":"shape","name":"Nut","kind":"cylinder","segments":6,"radius":0.5,"height":1}
+{"op":"put","name":"Footing","mesh":"cube","position":[0,-0.14,0],"scale":[8.08,0.266,3.86],"material":"Quarry block","solid":true,"uv":{"projection":"box","scale":[0.86,0.86],"offset":[0,0]}}
+{"op":"put","name":"Far curb","mesh":"Beam","position":[0,0.455,-2.04],"scale":[8.6,1.19,0.5],"material":"Quarry block","surface":"stone","solid":true,"uv":{"projection":"box","scale":[0.54,0.84],"offset":[0,0]},"color":[0.47,0.575,0.61]}
+{"op":"put","name":"Far cap 0","mesh":"Block","position":[-3.904,1.096,-2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[0.8677924,0.8565111,0.8330807],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.5,-0.17]}}
+{"op":"put","name":"Far cap 1","mesh":"Block","position":[-2.928,1.096,-2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[1.1364131,1.1216398,1.0909566],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.927001,-0.17]}}
+{"op":"put","name":"Far cap 2","mesh":"Block","position":[-1.952,1.096,-2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[0.7662393,0.7562782,0.7355897],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.9443115,-0.17]}}
+{"op":"put","name":"Far cap 3","mesh":"Block","position":[-0.976,1.096,-2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[1.0257708,1.0124358,0.9847399],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.5353228,-0.17]}}
+{"op":"put","name":"Far cap 4","mesh":"Block","position":[0,1.096,-2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[1.0256534,1.0123199,0.9846272],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.0924433,-0.17]}}
+{"op":"put","name":"Far cap 5","mesh":"Block","position":[0.976,1.096,-2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[0.7662894,0.7563277,0.7356378],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.0405983,-0.17]}}
+{"op":"put","name":"Far cap 6","mesh":"Block","position":[1.952,1.096,-2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[1.1364591,1.1216851,1.0910007],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.4295309,-0.17]}}
+{"op":"put","name":"Far cap 7","mesh":"Block","position":[2.928,1.096,-2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[0.8676767,0.8563969,0.8329696],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.8860759,-0.17]}}
+{"op":"put","name":"Far cap 8","mesh":"Block","position":[3.904,1.096,-2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[0.8809972,0.8695442,0.8457573],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.9721964,-0.17]}}
+{"op":"put","name":"Near curb","mesh":"Beam","position":[0,0.188,2.04],"scale":[8.6,0.529,0.5],"material":"Quarry block","surface":"stone","solid":true,"uv":{"projection":"box","scale":[0.54,0.84],"offset":[0,0]}}
+{"op":"put","name":"Near cap 0","mesh":"Block","position":[-3.904,0.493,2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[1.0322076,1.0187889,0.9909193],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.5,0.17]}}
+{"op":"put","name":"Near cap 1","mesh":"Block","position":[-2.928,0.493,2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[1.0191219,1.0058733,0.978357],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.927001,0.17]}}
+{"op":"put","name":"Near cap 2","mesh":"Block","position":[-1.952,0.493,2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[0.7691714,0.7591722,0.7384046],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.9443115,0.17]}}
+{"op":"put","name":"Near cap 3","mesh":"Block","position":[-0.976,0.493,2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[1.1388785,1.1240731,1.0933234],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.5353228,0.17]}}
+{"op":"put","name":"Near cap 4","mesh":"Block","position":[0,0.493,2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[0.8613426,0.8501452,0.8268889],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.0924433,0.17]}}
+{"op":"put","name":"Near cap 5","mesh":"Block","position":[0.976,0.493,2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[0.8876149,0.8760759,0.8521103],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.0405983,0.17]}}
+{"op":"put","name":"Near cap 6","mesh":"Block","position":[1.952,0.493,2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[1.1276664,1.1130067,1.0825597],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.4295309,0.17]}}
+{"op":"put","name":"Near cap 7","mesh":"Block","position":[2.928,0.493,2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[0.7588963,0.7490307,0.7285405],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.8860759,0.17]}}
+{"op":"put","name":"Near cap 8","mesh":"Block","position":[3.904,0.493,2.02],"scale":[0.972,0.124,0.512],"material":"Wet granite","surface":"stone","color":[1.0449943,1.0314093,1.0031945],"uv":{"projection":"box","scale":[0.645,0.725],"offset":[0.9721964,0.17]}}
+{"op":"put","name":"End wall -1","mesh":"Block","position":[-4.19,0.44,0],"scale":[0.4,1.32,4.03],"material":"Quarry block","solid":true,"uv":{"projection":"box","scale":[0.71,0.71],"offset":[0,0]},"color":[0.51,0.597,0.624]}
+{"op":"put","name":"End wall 1","mesh":"Block","position":[4.19,0.44,0],"scale":[0.4,1.32,4.03],"material":"Quarry block","solid":true,"uv":{"projection":"box","scale":[0.71,0.71],"offset":[0,0]},"color":[0.51,0.597,0.624]}
+{"op":"put","name":"Stave 1","mesh":"Pole","position":[-1.56,0.68,-0.63],"scale":[0.352,1.66,0.352],"material":"Oil oak","surface":"wood","solid":true,"yaw":0.6,"uv":{"scale":[1.282,0.723],"offset":[0.07,0.077]},"color":[0.731,0.754,0.79]}
+{"op":"put","name":"1 upper","mesh":"Pole","position":[-1.56,1.355,-0.63],"scale":[0.38016,0.088,0.38016],"material":"Channel green","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"1 lower","mesh":"Pole","position":[-1.56,0.238,-0.63],"scale":[0.38784,0.064,0.38784],"material":"Steel","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"1 head","mesh":"Pole","position":[-1.56,1.517,-0.63],"scale":[0.36608,0.033,0.36608],"material":"Steel","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"1 rim","mesh":"Pole","position":[-1.56,1.533,-0.63],"scale":[0.37632,0.014,0.37632],"material":"Lamp copper","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"1 fastener 0","mesh":"Nut","position":[-1.5499898,1.545,-0.4985406],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":0.076}
+{"op":"put","name":"1 fastener 1","mesh":"Nut","position":[-1.4411476,1.545,-0.5729397],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":1.1232}
+{"op":"put","name":"1 fastener 2","mesh":"Nut","position":[-1.4511583,1.545,-0.7043993],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":2.1704}
+{"op":"put","name":"1 fastener 3","mesh":"Nut","position":[-1.5700112,1.545,-0.7614594],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":3.2176}
+{"op":"put","name":"1 fastener 4","mesh":"Nut","position":[-1.6788529,1.545,-0.6870595],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":4.2648}
+{"op":"put","name":"1 fastener 5","mesh":"Nut","position":[-1.6688412,1.545,-0.5555999],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":5.312}
+{"op":"put","name":"Stave 2","mesh":"Pole","position":[-1.56,0.68,0.77],"scale":[0.33825,1.66,0.33825],"material":"Oil oak","surface":"wood","solid":true,"yaw":1.1,"uv":{"scale":[1.282,0.723],"offset":[0.07,0.077]},"color":[0.731,0.754,0.79]}
+{"op":"put","name":"2 upper","mesh":"Pole","position":[-1.56,1.355,0.77],"scale":[0.36531,0.088,0.36531],"material":"Channel green","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"2 lower","mesh":"Pole","position":[-1.56,0.238,0.77],"scale":[0.37269,0.064,0.37269],"material":"Steel","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"2 head","mesh":"Pole","position":[-1.56,1.517,0.77],"scale":[0.35178,0.033,0.35178],"material":"Steel","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"2 rim","mesh":"Pole","position":[-1.56,1.533,0.77],"scale":[0.36162,0.014,0.36162],"material":"Lamp copper","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"2 fastener 0","mesh":"Nut","position":[-1.5503808,1.545,0.8963243],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":0.076}
+{"op":"put","name":"2 fastener 1","mesh":"Nut","position":[-1.4457902,1.545,0.8248314],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":1.1232}
+{"op":"put","name":"2 fastener 2","mesh":"Nut","position":[-1.4554099,1.545,0.6985069],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":2.1704}
+{"op":"put","name":"2 fastener 3","mesh":"Nut","position":[-1.5696201,1.545,0.6436758],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":3.2176}
+{"op":"put","name":"2 fastener 4","mesh":"Nut","position":[-1.6742102,1.545,0.7151694],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":4.2648}
+{"op":"put","name":"2 fastener 5","mesh":"Nut","position":[-1.6645896,1.545,0.8414939],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":5.312}
+{"op":"put","name":"Stave 3","mesh":"Pole","position":[1.36,0.68,-0.73],"scale":[0.33825,1.66,0.33825],"material":"Oil oak","surface":"wood","solid":true,"yaw":0.38,"uv":{"scale":[1.282,0.723],"offset":[0.07,0.077]},"color":[0.731,0.754,0.79]}
+{"op":"put","name":"3 upper","mesh":"Pole","position":[1.36,1.355,-0.73],"scale":[0.36531,0.088,0.36531],"material":"Channel green","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"3 lower","mesh":"Pole","position":[1.36,0.238,-0.73],"scale":[0.37269,0.064,0.37269],"material":"Steel","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"3 head","mesh":"Pole","position":[1.36,1.517,-0.73],"scale":[0.35178,0.033,0.35178],"material":"Steel","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"3 rim","mesh":"Pole","position":[1.36,1.533,-0.73],"scale":[0.36162,0.014,0.36162],"material":"Lamp copper","uv":{"scale":[2.4,0.28]},"surface":"metal"}
+{"op":"put","name":"3 fastener 0","mesh":"Nut","position":[1.3696192,1.545,-0.6036757],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":0.076}
+{"op":"put","name":"3 fastener 1","mesh":"Nut","position":[1.4742098,1.545,-0.6751686],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":1.1232}
+{"op":"put","name":"3 fastener 2","mesh":"Nut","position":[1.4645901,1.545,-0.8014931],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":2.1704}
+{"op":"put","name":"3 fastener 3","mesh":"Nut","position":[1.3503799,1.545,-0.8563242],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":3.2176}
+{"op":"put","name":"3 fastener 4","mesh":"Nut","position":[1.2457898,1.545,-0.7848306],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":4.2648}
+{"op":"put","name":"3 fastener 5","mesh":"Nut","position":[1.2554104,1.545,-0.6585061],"scale":[0.026,0.019,0.026],"material":"Steel","yaw":5.312}
+{"op":"put","name":"Tie beam","mesh":"Beam","position":[-1.56,1.284,0.07],"scale":[0.224,0.172,2.061],"material":"Oil oak","uv":{"projection":"box","scale":[0.91,1.1],"offset":[0,0]}}
+{"op":"put","name":"Beam pass -1","mesh":"Nut","position":[-1.435,1.283,-0.702],"scale":[0.082,0.05,0.082],"material":"Lamp copper","roll":1.5708}
+{"op":"put","name":"Beam pass 1","mesh":"Nut","position":[-1.435,1.283,0.842],"scale":[0.082,0.05,0.082],"material":"Lamp copper","roll":1.5708}
+{"op":"put","name":"Apron 0","mesh":"Block","position":[-2.01,-0.0685,0.64],"scale":[0.68,0.263,0.62],"material":"Wet granite","uv":{"projection":"box","scale":[0.75,0.96],"offset":[0,0.2]},"color":[0.72,0.82,0.74]}
+{"op":"put","name":"Apron 1","mesh":"Block","position":[-1.33,-0.0605774,0.64],"scale":[0.68,0.263,0.62],"material":"Wet granite","uv":{"projection":"box","scale":[0.75,0.96],"offset":[0.13,0.2]},"color":[0.72,0.82,0.74]}
+{"op":"put","name":"Apron 2","mesh":"Block","position":[-0.65,-0.0627595,0.64],"scale":[0.68,0.263,0.62],"material":"Wet granite","uv":{"projection":"box","scale":[0.75,0.96],"offset":[0.26,0.2]},"color":[0.72,0.82,0.74]}
+{"op":"put","name":"Apron 3","mesh":"Block","position":[0.03,-0.0722631,0.64],"scale":[0.68,0.263,0.62],"material":"Wet granite","uv":{"projection":"box","scale":[0.75,0.96],"offset":[0.39,0.2]},"color":[0.72,0.82,0.74]}
+{"op":"put","name":"Apron 4","mesh":"Block","position":[0.71,-0.0769672,0.64],"scale":[0.68,0.263,0.62],"material":"Wet granite","uv":{"projection":"box","scale":[0.75,0.96],"offset":[0.52,0.2]},"color":[0.72,0.82,0.74]}
+{"op":"put","name":"Apron 5","mesh":"Block","position":[1.39,-0.070872,0.64],"scale":[0.68,0.263,0.62],"material":"Wet granite","uv":{"projection":"box","scale":[0.75,0.96],"offset":[0.65,0.2]},"color":[0.72,0.82,0.74]}
+{"op":"put","name":"Apron 6","mesh":"Block","position":[2.07,-0.0617515,0.64],"scale":[0.68,0.263,0.62],"material":"Wet granite","uv":{"projection":"box","scale":[0.75,0.96],"offset":[0.78,0.2]},"color":[0.72,0.82,0.74]}
+{"op":"put","name":"Cutwater 1","mesh":"Cast","position":[-0.65,0.123,-0.45],"scale":[0.84,0.75,0.48],"material":"Quarry block","solid":true,"uv":{"projection":"box","scale":[0.91,0.91],"offset":[0.31,0.66]},"yaw":0.493,"surface":"stone","color":[0.77,0.79,0.78]}
+{"op":"put","name":"Cutwater coping 1","mesh":"Block","position":[-0.65,0.503,-0.45],"scale":[0.853,0.061,0.491],"material":"Wet granite","yaw":0.493,"uv":{"projection":"box","scale":[0.82,0.82],"offset":[0.21,0.5]}}
+{"op":"put","name":"Cutwater 2","mesh":"Cast","position":[0.92,0.123,1.06],"scale":[0.57,0.75,0.75],"material":"Quarry block","solid":true,"uv":{"projection":"box","scale":[0.91,0.91],"offset":[0.62,0.66]},"yaw":0.297,"surface":"stone","color":[0.77,0.79,0.78]}
+{"op":"put","name":"Cutwater coping 2","mesh":"Block","position":[0.92,0.503,1.06],"scale":[0.583,0.061,0.761],"material":"Wet granite","yaw":0.297,"uv":{"projection":"box","scale":[0.82,0.82],"offset":[0.21,1]}}
+{"op":"put","name":"Verge rail 0","mesh":"Pole","position":[-3.75,1.57,-1.93],"scale":[0.043,0.891,0.043],"material":"Channel green"}
+{"op":"put","name":"Rail post seat 0","mesh":"Pole","position":[-3.75,1.19,-1.93],"scale":[0.135,0.14,0.135],"material":"Steel"}
+{"op":"put","name":"Rail ball 0","mesh":"sphere","position":[-3.75,2.02,-1.93],"scale":[0.038,0.038,0.038],"material":"Lamp copper"}
+{"op":"put","name":"Verge rail 1","mesh":"Pole","position":[-2.25,1.57,-1.93],"scale":[0.043,0.891,0.043],"material":"Channel green"}
+{"op":"put","name":"Rail post seat 1","mesh":"Pole","position":[-2.25,1.19,-1.93],"scale":[0.135,0.14,0.135],"material":"Steel"}
+{"op":"put","name":"Rail ball 1","mesh":"sphere","position":[-2.25,2.02,-1.93],"scale":[0.038,0.038,0.038],"material":"Lamp copper"}
+{"op":"put","name":"Verge rail 2","mesh":"Pole","position":[-0.75,1.57,-1.93],"scale":[0.043,0.891,0.043],"material":"Channel green"}
+{"op":"put","name":"Rail post seat 2","mesh":"Pole","position":[-0.75,1.19,-1.93],"scale":[0.135,0.14,0.135],"material":"Steel"}
+{"op":"put","name":"Rail ball 2","mesh":"sphere","position":[-0.75,2.02,-1.93],"scale":[0.038,0.038,0.038],"material":"Lamp copper"}
+{"op":"put","name":"Verge rail 3","mesh":"Pole","position":[0.75,1.57,-1.93],"scale":[0.043,0.891,0.043],"material":"Channel green"}
+{"op":"put","name":"Rail post seat 3","mesh":"Pole","position":[0.75,1.19,-1.93],"scale":[0.135,0.14,0.135],"material":"Steel"}
+{"op":"put","name":"Rail ball 3","mesh":"sphere","position":[0.75,2.02,-1.93],"scale":[0.038,0.038,0.038],"material":"Lamp copper"}
+{"op":"put","name":"Verge rail 4","mesh":"Pole","position":[2.25,1.57,-1.93],"scale":[0.043,0.891,0.043],"material":"Channel green"}
+{"op":"put","name":"Rail post seat 4","mesh":"Pole","position":[2.25,1.19,-1.93],"scale":[0.135,0.14,0.135],"material":"Steel"}
+{"op":"put","name":"Rail ball 4","mesh":"sphere","position":[2.25,2.02,-1.93],"scale":[0.038,0.038,0.038],"material":"Lamp copper"}
+{"op":"put","name":"Verge rail 5","mesh":"Pole","position":[3.75,1.57,-1.93],"scale":[0.043,0.891,0.043],"material":"Channel green"}
+{"op":"put","name":"Rail post seat 5","mesh":"Pole","position":[3.75,1.19,-1.93],"scale":[0.135,0.14,0.135],"material":"Steel"}
+{"op":"put","name":"Rail ball 5","mesh":"sphere","position":[3.75,2.02,-1.93],"scale":[0.038,0.038,0.038],"material":"Lamp copper"}
+{"op":"put","name":"Gunwale 0","mesh":"Pole","position":[0,1.57,-1.93],"scale":[0.036,8.116,0.036],"material":"Channel green","roll":1.570796,"uv":{"scale":[0.4,9]}}
+{"op":"put","name":"Gunwale 1","mesh":"Pole","position":[0,1.98,-1.93],"scale":[0.046,8.116,0.046],"material":"Channel green","roll":1.570796,"uv":{"scale":[0.4,9]}}
+{"op":"shape","name":"Guard pipe","kind":"sweep","segments":28,"radius":0.049,"spine":[[-4.56,0.58,-1.707],[0.268,0.58,-1.707],[0.344,0.58,-1.7],[0.414,0.63,-1.694],[0.469,0.727,-1.69],[0.479,1.119,-1.69],[0.479,1.246,-1.715],[0.479,1.318,-1.774],[0.479,1.369,-1.9],[0.479,1.369,-2.32],[0.479,1.36,-2.46],[0.479,1.321,-2.535],[0.479,1.252,-2.566],[0.479,0.016,-2.566]]}
+{"op":"put","name":"Overflow feed","mesh":"Guard pipe","position":[0,0,0],"scale":[1,1,1],"material":"Lamp copper","uv":{"scale":[1,9]},"color":[0.67,0.717,0.801]}
+{"op":"put","name":"Saddle 0","mesh":"Pole","position":[-0.57,0.58,-1.707],"scale":[0.142,0.073,0.142],"material":"Steel","roll":1.570796}
+{"op":"put","name":"Saddle 1","mesh":"Pole","position":[-1.48,0.58,-1.707],"scale":[0.142,0.073,0.142],"material":"Steel","roll":1.570796}
+{"op":"put","name":"Saddle 2","mesh":"Pole","position":[-2.39,0.58,-1.707],"scale":[0.142,0.073,0.142],"material":"Steel","roll":1.570796}
+{"op":"put","name":"Saddle 3","mesh":"Pole","position":[-3.3,0.58,-1.707],"scale":[0.142,0.073,0.142],"material":"Steel","roll":1.570796}
+{"op":"put","name":"Steam chest","mesh":"Cast","position":[0.48,1.045,-1.688],"scale":[0.323,0.286,0.282],"material":"Channel green","uv":{"projection":"box","scale":[1.3,1.3],"offset":[0,0]}}
+{"op":"put","name":"Valve stem","mesh":"Pole","position":[0.48,1.045,-1.458],"scale":[0.069,0.281,0.069],"material":"Steel","pitch":1.570796}
+{"op":"shape","name":"Cast handwheel","kind":"torus","segments":80,"radius":0.187,"thickness":0.022}
+{"op":"put","name":"Handwheel","mesh":"Cast handwheel","position":[0.48,1.045,-1.315],"scale":[1,1,1],"material":"Oxide red","pitch":1.570796}
+{"op":"put","name":"Valve spoke 0","mesh":"Cast","position":[0.48,1.045,-1.316],"scale":[0.026,0.372,0.031],"material":"Oxide red","roll":0.16}
+{"op":"put","name":"Valve spoke 1","mesh":"Cast","position":[0.48,1.045,-1.316],"scale":[0.026,0.372,0.031],"material":"Oxide red","roll":1.2072}
+{"op":"put","name":"Valve spoke 2","mesh":"Cast","position":[0.48,1.045,-1.316],"scale":[0.026,0.372,0.031],"material":"Oxide red","roll":2.2544}
+{"op":"put","name":"Valve head","mesh":"Nut","position":[0.48,1.045,-1.288],"scale":[0.085,0.048,0.085],"material":"Lamp copper","pitch":1.570796}
+{"op":"generateMesh","name":"Spun float","form":"lathe","segments":256,"rings":144,"profile":[[0.14,-0.48],[0.26,-0.413],[0.435,-0.26],[0.487,-0.133],[0.5,-0.046],[0.5,0.03],[0.491,0.076],[0.459,0.135],[0.314,0.255],[0.142,0.309],[0.122,0.33],[0.121,0.39],[0.118,0.397]],"heightMap":"Oxide red/height","displacement":0.016,"uvScale":[3,1]}
+{"op":"put","name":"No 4","mesh":"Spun float","position":[0.045,0.438,0.046],"scale":[0.69,0.645,0.69],"material":"Oxide red","body":"dynamic","collider":"sphere","displacement":0.83,"ballast":0.92,"waterDrag":1.18,"surface":"metal","solidFraction":0.0535,"color":[0.951,0.732,0.736]}
+{"op":"shape","name":"Fender bead","kind":"torus","segments":128,"radius":0.498,"thickness":0.016}
+{"op":"put","name":"Rub rail","mesh":"Fender bead","position":[0,-0.049,0],"scale":[1,1,1],"material":"Steel","parent":"No 4","color":[0.28,0.31,0.314]}
+{"op":"shape","name":"Ribbon","kind":"lathe","segments":164,"profile":[[0.497,0.069],[0.485,0.095],[0.46,0.143],[0.423,0.173]]}
+{"op":"put","name":"Day band","mesh":"Ribbon","position":[0,0,0],"scale":[1,1,1],"material":"Naval white","parent":"No 4","color":[0.856,0.798,0.62],"uv":{"scale":[3.415,0.31],"offset":[0.09,0.11]}}
+{"op":"put","name":"Lower flange","mesh":"Pole","position":[0,0.346,0],"scale":[0.28,0.033,0.28],"material":"Steel","parent":"No 4"}
+{"op":"put","name":"Collar","mesh":"Pole","position":[0,0.404,0],"scale":[0.225,0.052,0.225],"material":"Lamp copper","parent":"No 4"}
+{"op":"shape","name":"Yoke 0","kind":"sweep","segments":16,"radius":0.014,"spine":[[0.3008104,0.235,0.0864993],[0.2585239,0.421,0.0743397],[0.1460804,0.817,0.0420061],[0.1172488,0.867,0.0337154]]}
+{"op":"put","name":"Cage 0","mesh":"Yoke 0","position":[0,0,0],"scale":[1,1,1],"material":"Oxide red","parent":"No 4"}
+{"op":"shape","name":"Yoke 1","kind":"sweep","segments":16,"radius":0.014,"spine":[[-0.0864993,0.235,0.3008104],[-0.0743397,0.421,0.2585239],[-0.0420061,0.817,0.1460804],[-0.0337154,0.867,0.1172488]]}
+{"op":"put","name":"Cage 1","mesh":"Yoke 1","position":[0,0,0],"scale":[1,1,1],"material":"Oxide red","parent":"No 4"}
+{"op":"shape","name":"Yoke 2","kind":"sweep","segments":16,"radius":0.014,"spine":[[-0.3008104,0.235,-0.0864993],[-0.2585239,0.421,-0.0743397],[-0.1460804,0.817,-0.0420061],[-0.1172488,0.867,-0.0337154]]}
+{"op":"put","name":"Cage 2","mesh":"Yoke 2","position":[0,0,0],"scale":[1,1,1],"material":"Oxide red","parent":"No 4"}
+{"op":"shape","name":"Yoke 3","kind":"sweep","segments":16,"radius":0.014,"spine":[[0.0864993,0.235,-0.3008104],[0.0743396,0.421,-0.2585239],[0.042006,0.817,-0.1460804],[0.0337154,0.867,-0.1172488]]}
+{"op":"put","name":"Cage 3","mesh":"Yoke 3","position":[0,0,0],"scale":[1,1,1],"material":"Oxide red","parent":"No 4"}
+{"op":"shape","name":"Bell","kind":"lathe","segments":128,"profile":[[0,0.766],[0.038,0.763],[0.082,0.717],[0.1,0.622],[0.124,0.562],[0.16,0.542],[0.178,0.526],[0.183,0.517],[0.189,0.514],[0.197,0.516],[0.199,0.523],[0.197,0.535],[0.174,0.551],[0.151,0.568],[0.122,0.621],[0.097,0.734],[0.062,0.776],[0.031,0.794],[0.026,0.804],[0.023,0.856],[0,0.859]]}
+{"op":"put","name":"Fog bell","mesh":"Bell","position":[0,0,0],"scale":[1,1,1],"material":"Lamp copper","parent":"No 4","wallThickness":0.0068,"physicalMaterial":"Bell bronze","color":[0.962,0.827,0.672],"roughness":0.861,"vibration":{"shell":false,"order":10}}
+{"op":"put","name":"Lamp tray","mesh":"Pole","position":[0,0.86,0],"scale":[0.32,0.038,0.32],"material":"Oxide red","parent":"No 4"}
+{"op":"put","name":"Lamp neck","mesh":"Pole","position":[0,0.91,0],"scale":[0.135,0.105,0.135],"material":"Steel","parent":"No 4"}
+{"op":"put","name":"Beacon","mesh":"Pole","position":[0,1.018,0],"scale":[0.136,0.133,0.136],"material":"Naval white","parent":"No 4","emission":[6.65,0.73,0.135],"color":[0.817,0.14,0.064],"light":{"position":[0,0,0.04],"color":[1,0.183,0.061],"intensity":0.17,"radius":1.38}}
+{"op":"put","name":"Roof","mesh":"Pole","position":[0,1.095,0],"scale":[0.206,0.049,0.206],"material":"Oxide red","parent":"No 4"}
+{"op":"put","name":"Lens clasp","mesh":"Nut","position":[0,1.132,0],"scale":[0.052,0.044,0.052],"material":"Lamp copper","parent":"No 4"}
+{"op":"constraint","name":"Ground chain","link":{"a":"No 4","anchorA":[0,-0.245,0],"anchorB":[0.07,0.02,0.2],"mode":"rope","length":0.62,"wireRadius":0.013,"wireColor":[0.052,0.051,0.04]}}
+{"op":"put","name":"Gauge post 0","mesh":"Beam","position":[1.24,0.74,-1.68],"scale":[0.108,1.575,0.139],"material":"Oil oak","uv":{"projection":"box","scale":[1.4,1.2],"offset":[0,0]}}
+{"op":"put","name":"Gauge post 1","mesh":"Beam","position":[1.24,0.74,-1.535],"scale":[0.108,1.575,0.139],"material":"Oil oak","uv":{"projection":"box","scale":[1.4,1.2],"offset":[0,0]}}
+{"op":"put","name":"Gauge post 2","mesh":"Beam","position":[1.24,0.74,-1.39],"scale":[0.108,1.575,0.139],"material":"Oil oak","uv":{"projection":"box","scale":[1.4,1.2],"offset":[0,0]}}
+{"op":"put","name":"Water staff","mesh":"Beam","position":[1.24,0.808,-1.292],"scale":[0.132,1.318,0.024],"material":"Naval white","uv":{"projection":"box","scale":[1.3,1.3],"offset":[0,0]}}
+{"op":"put","name":"Gauge stripe 0","mesh":"cube","position":[1.233,0.207,-1.276],"scale":[0.105,0.018,0.01],"material":"Oxide red"}
+{"op":"put","name":"Gauge stripe 1","mesh":"cube","position":[1.213,0.257,-1.276],"scale":[0.064,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 2","mesh":"cube","position":[1.233,0.307,-1.276],"scale":[0.105,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 3","mesh":"cube","position":[1.213,0.357,-1.276],"scale":[0.064,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 4","mesh":"cube","position":[1.233,0.407,-1.276],"scale":[0.105,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 5","mesh":"cube","position":[1.213,0.457,-1.276],"scale":[0.064,0.018,0.01],"material":"Oxide red"}
+{"op":"put","name":"Gauge stripe 6","mesh":"cube","position":[1.233,0.507,-1.276],"scale":[0.105,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 7","mesh":"cube","position":[1.213,0.557,-1.276],"scale":[0.064,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 8","mesh":"cube","position":[1.233,0.607,-1.276],"scale":[0.105,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 9","mesh":"cube","position":[1.213,0.657,-1.276],"scale":[0.064,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 10","mesh":"cube","position":[1.233,0.707,-1.276],"scale":[0.105,0.018,0.01],"material":"Oxide red"}
+{"op":"put","name":"Gauge stripe 11","mesh":"cube","position":[1.213,0.757,-1.276],"scale":[0.064,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 12","mesh":"cube","position":[1.233,0.807,-1.276],"scale":[0.105,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 13","mesh":"cube","position":[1.213,0.857,-1.276],"scale":[0.064,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 14","mesh":"cube","position":[1.233,0.907,-1.276],"scale":[0.105,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 15","mesh":"cube","position":[1.213,0.957,-1.276],"scale":[0.064,0.018,0.01],"material":"Oxide red"}
+{"op":"put","name":"Gauge stripe 16","mesh":"cube","position":[1.233,1.007,-1.276],"scale":[0.105,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 17","mesh":"cube","position":[1.213,1.057,-1.276],"scale":[0.064,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 18","mesh":"cube","position":[1.233,1.107,-1.276],"scale":[0.105,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 19","mesh":"cube","position":[1.213,1.157,-1.276],"scale":[0.064,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 20","mesh":"cube","position":[1.233,1.207,-1.276],"scale":[0.105,0.018,0.01],"material":"Oxide red"}
+{"op":"put","name":"Gauge stripe 21","mesh":"cube","position":[1.213,1.257,-1.276],"scale":[0.064,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 22","mesh":"cube","position":[1.233,1.307,-1.276],"scale":[0.105,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 23","mesh":"cube","position":[1.213,1.357,-1.276],"scale":[0.064,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge stripe 24","mesh":"cube","position":[1.233,1.407,-1.276],"scale":[0.105,0.018,0.01],"material":"Steel"}
+{"op":"put","name":"Gauge head","mesh":"Cast","position":[1.24,1.494,-1.413],"scale":[0.187,0.055,0.371],"material":"Steel"}
+{"op":"put","name":"Beam -1","mesh":"Beam","position":[-3.58,1.16,-2.23],"scale":[0.25,0.28,1.21],"material":"Oil oak","uv":{"projection":"box","scale":[1,1.26],"offset":[0,0]}}
+{"op":"put","name":"Beam 1","mesh":"Beam","position":[3.58,1.16,-2.23],"scale":[0.25,0.28,1.21],"material":"Oil oak","uv":{"projection":"box","scale":[1,1.26],"offset":[0,0]}}
+{"op":"put","name":"Tide race","material":"Cold water","color":[0.021,0.088,0.082],"uv":{"projection":"planar","scale":[0.51,0.51],"rotation":0.487},"surface":"water","basin":{"columns":160,"rows":72,"cellSize":0.05,"level":0.438,"friction":0.025,"highResolution":true,"aeration":0.007,"foamHalfLife":0.93,"spray":0.0024}}
+{"op":"bakeBasinBed","name":"Tide race","sources":["Bed","Stave 1","Stave 2","Stave 3","Apron 0","Apron 1","Apron 2","Apron 3","Apron 4","Apron 5","Apron 6","Cutwater 1","Cutwater coping 1","Cutwater 2","Cutwater coping 2"]}
+{"op":"put","name":"Clapper","mesh":"sphere","position":[0.045,0.785,0.046],"scale":[0.048,0.048,0.048],"material":"Steel","body":"dynamic","collider":"sphere","physicalMaterial":"Bell bronze","solidFraction":0.86}
+{"op":"constraint","name":"Clapper pivot","link":{"a":"Clapper","b":"No 4","anchorB":[0,0.498,0],"length":0.151,"mode":"rod","collideConnected":false,"wireRadius":0.0048,"wireColor":[0.39,0.231,0.08]}}
+{"op":"put","name":"Bell wall 0","mesh":"cube","position":[0,0.574,0.141],"scale":[0.131,0.092,0.04],"parent":"Fog bell","hidden":true,"solid":true,"yaw":0,"physicalMaterial":"Bell bronze","surface":"metal"}
+{"op":"put","name":"Bell wall 1","mesh":"cube","position":[0.0997021,0.574,0.0997021],"scale":[0.131,0.092,0.04],"parent":"Fog bell","hidden":true,"solid":true,"yaw":-0.7853982,"physicalMaterial":"Bell bronze","surface":"metal"}
+{"op":"put","name":"Bell wall 2","mesh":"cube","position":[0.141,0.574,0],"scale":[0.131,0.092,0.04],"parent":"Fog bell","hidden":true,"solid":true,"yaw":-1.5707963,"physicalMaterial":"Bell bronze","surface":"metal"}
+{"op":"put","name":"Bell wall 3","mesh":"cube","position":[0.0997021,0.574,-0.0997021],"scale":[0.131,0.092,0.04],"parent":"Fog bell","hidden":true,"solid":true,"yaw":-2.3561945,"physicalMaterial":"Bell bronze","surface":"metal"}
+{"op":"put","name":"Bell wall 4","mesh":"cube","position":[0,0.574,-0.141],"scale":[0.131,0.092,0.04],"parent":"Fog bell","hidden":true,"solid":true,"yaw":-3.1415927,"physicalMaterial":"Bell bronze","surface":"metal"}
+{"op":"put","name":"Bell wall 5","mesh":"cube","position":[-0.0997021,0.574,-0.0997021],"scale":[0.131,0.092,0.04],"parent":"Fog bell","hidden":true,"solid":true,"yaw":-3.9269908,"physicalMaterial":"Bell bronze","surface":"metal"}
+{"op":"put","name":"Bell wall 6","mesh":"cube","position":[-0.141,0.574,0],"scale":[0.131,0.092,0.04],"parent":"Fog bell","hidden":true,"solid":true,"yaw":-4.712389,"physicalMaterial":"Bell bronze","surface":"metal"}
+{"op":"put","name":"Bell wall 7","mesh":"cube","position":[-0.0997021,0.574,0.0997021],"scale":[0.131,0.092,0.04],"parent":"Fog bell","hidden":true,"solid":true,"yaw":-5.4977871,"physicalMaterial":"Bell bronze","surface":"metal"}
+{"op":"put","name":"Hull button 0","mesh":"Nut","position":[0.285,0.267,0],"scale":[0.031,0.022,0.031],"material":"Lamp copper","parent":"No 4","yaw":0}
+{"op":"put","name":"Hull button 1","mesh":"Nut","position":[0.2305698,0.267,0.1675188],"scale":[0.031,0.022,0.031],"material":"Lamp copper","parent":"No 4","yaw":0.6283185}
+{"op":"put","name":"Hull button 2","mesh":"Nut","position":[0.0880698,0.267,0.2710511],"scale":[0.031,0.022,0.031],"material":"Lamp copper","parent":"No 4","yaw":1.2566371}
+{"op":"put","name":"Hull button 3","mesh":"Nut","position":[-0.0880698,0.267,0.2710511],"scale":[0.031,0.022,0.031],"material":"Lamp copper","parent":"No 4","yaw":1.8849556}
+{"op":"put","name":"Hull button 4","mesh":"Nut","position":[-0.2305698,0.267,0.1675188],"scale":[0.031,0.022,0.031],"material":"Lamp copper","parent":"No 4","yaw":2.5132741}
+{"op":"put","name":"Hull button 5","mesh":"Nut","position":[-0.285,0.267,0],"scale":[0.031,0.022,0.031],"material":"Lamp copper","parent":"No 4","yaw":3.1415927}
+{"op":"put","name":"Hull button 6","mesh":"Nut","position":[-0.2305698,0.267,-0.1675188],"scale":[0.031,0.022,0.031],"material":"Lamp copper","parent":"No 4","yaw":3.7699112}
+{"op":"put","name":"Hull button 7","mesh":"Nut","position":[-0.0880698,0.267,-0.2710511],"scale":[0.031,0.022,0.031],"material":"Lamp copper","parent":"No 4","yaw":4.3982297}
+{"op":"put","name":"Hull button 8","mesh":"Nut","position":[0.0880698,0.267,-0.2710511],"scale":[0.031,0.022,0.031],"material":"Lamp copper","parent":"No 4","yaw":5.0265482}
+{"op":"put","name":"Hull button 9","mesh":"Nut","position":[0.2305698,0.267,-0.1675188],"scale":[0.031,0.022,0.031],"material":"Lamp copper","parent":"No 4","yaw":5.6548668}
+{"op":"put","name":"Recess 0","mesh":"Beam","position":[-3.74,1.042,-1.766],"scale":[1.137,0.113,0.032],"material":"Oil oak","uv":{"projection":"box","scale":[1.2,1.6],"offset":[0,0.33]}}
+{"op":"put","name":"Recess 1","mesh":"Beam","position":[-2.59,1.042,-1.766],"scale":[1.137,0.113,0.032],"material":"Oil oak","uv":{"projection":"box","scale":[1.2,1.6],"offset":[0.079,0.33]}}
+{"op":"put","name":"Recess 2","mesh":"Beam","position":[-1.44,1.042,-1.766],"scale":[1.137,0.113,0.032],"material":"Oil oak","uv":{"projection":"box","scale":[1.2,1.6],"offset":[0.158,0.33]}}
+{"op":"put","name":"Recess 3","mesh":"Beam","position":[-0.29,1.042,-1.766],"scale":[1.137,0.113,0.032],"material":"Oil oak","uv":{"projection":"box","scale":[1.2,1.6],"offset":[0.237,0.33]}}
+{"op":"put","name":"Recess 4","mesh":"Beam","position":[0.86,1.042,-1.766],"scale":[1.137,0.113,0.032],"material":"Oil oak","uv":{"projection":"box","scale":[1.2,1.6],"offset":[0.316,0.33]}}
+{"op":"put","name":"Recess 5","mesh":"Beam","position":[2.01,1.042,-1.766],"scale":[1.137,0.113,0.032],"material":"Oil oak","uv":{"projection":"box","scale":[1.2,1.6],"offset":[0.395,0.33]}}
+{"op":"put","name":"Recess 6","mesh":"Beam","position":[3.16,1.042,-1.766],"scale":[1.137,0.113,0.032],"material":"Oil oak","uv":{"projection":"box","scale":[1.2,1.6],"offset":[0.474,0.33]}}
+{"op":"put","name":"Coping seam 0","mesh":"Beam","position":[-3.954,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Coping seam 1","mesh":"Beam","position":[-3.169,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Coping seam 2","mesh":"Beam","position":[-2.384,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Coping seam 3","mesh":"Beam","position":[-1.599,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Coping seam 4","mesh":"Beam","position":[-0.814,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Coping seam 5","mesh":"Beam","position":[-0.029,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Coping seam 6","mesh":"Beam","position":[0.756,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Coping seam 7","mesh":"Beam","position":[1.541,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Coping seam 8","mesh":"Beam","position":[2.326,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Coping seam 9","mesh":"Beam","position":[3.111,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Coping seam 10","mesh":"Beam","position":[3.896,0.57,-1.783],"scale":[0.019,1.024,0.046],"material":"Steel","color":[0.36,0.34,0.33]}
+{"op":"put","name":"Dock lamp base -3.15","mesh":"Pole","position":[-3.15,1.255,-1.996],"scale":[0.172,0.217,0.172],"material":"Steel"}
+{"op":"put","name":"Dock lens -3.15","mesh":"Pole","position":[-3.15,1.42,-1.996],"scale":[0.122,0.166,0.122],"material":"Naval white","emission":[4.9,2.3,0.42],"light":{"position":[0,0.05,1.1],"color":[1,0.51,0.171],"intensity":2.1,"radius":3.2}}
+{"op":"put","name":"Dock lamp hood -3.15","mesh":"Cast","position":[-3.15,1.534,-1.996],"scale":[0.244,0.052,0.224],"material":"Channel green"}
+{"op":"put","name":"Dock lamp base 2.84","mesh":"Pole","position":[2.84,1.255,-1.996],"scale":[0.172,0.217,0.172],"material":"Steel"}
+{"op":"put","name":"Dock lens 2.84","mesh":"Pole","position":[2.84,1.42,-1.996],"scale":[0.122,0.166,0.122],"material":"Naval white","emission":[4.9,2.3,0.42],"light":{"position":[0,0.05,1.1],"color":[1,0.51,0.171],"intensity":2.1,"radius":3.2}}
+{"op":"put","name":"Dock lamp hood 2.84","mesh":"Cast","position":[2.84,1.534,-1.996],"scale":[0.244,0.052,0.224],"material":"Channel green"}
+{"op":"put","name":"Rain shelf","mesh":"Cast","position":[0.504,1.263,-1.69],"scale":[0.54,0.046,0.372],"material":"Channel green"}
+{"op":"put","name":"Top rail elbow","mesh":"Pole","position":[-4.04,1.607,-1.93],"scale":[0.044,0.81,0.044],"material":"Channel green"}
+{"op":"put","name":"Top rail join","mesh":"sphere","position":[-4.04,1.982,-1.93],"scale":[0.034,0.034,0.034],"material":"Steel"}
+{"op":"put","name":"Corner foot","mesh":"Pole","position":[-4.04,1.17,-1.93],"scale":[0.138,0.151,0.138],"material":"Steel"}
+{"op":"put","name":"Strap 0 0","mesh":"Pole","position":[-1.56,0.724,-0.63],"scale":[0.366,0.038,0.366],"material":"Steel","uv":{"scale":[2.8,0.11]},"color":[0.42,0.51,0.6]}
+{"op":"put","name":"Strap 0 0 stud 0","mesh":"sphere","position":[-1.515435,0.724,-0.452509],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 0 stud 1","mesh":"sphere","position":[-1.384006,0.724,-0.579849],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 0 stud 2","mesh":"sphere","position":[-1.428571,0.724,-0.75734],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 0 stud 3","mesh":"sphere","position":[-1.604565,0.724,-0.807491],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 0 stud 4","mesh":"sphere","position":[-1.735994,0.724,-0.680151],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 0 stud 5","mesh":"sphere","position":[-1.691429,0.724,-0.50266],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 1","mesh":"Pole","position":[-1.56,0.786,-0.63],"scale":[0.366,0.038,0.366],"material":"Steel","uv":{"scale":[2.8,0.11]},"color":[0.42,0.51,0.6]}
+{"op":"put","name":"Strap 0 1 stud 0","mesh":"sphere","position":[-1.515435,0.786,-0.452509],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 1 stud 1","mesh":"sphere","position":[-1.384006,0.786,-0.579849],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 1 stud 2","mesh":"sphere","position":[-1.428571,0.786,-0.75734],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 1 stud 3","mesh":"sphere","position":[-1.604565,0.786,-0.807491],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 1 stud 4","mesh":"sphere","position":[-1.735994,0.786,-0.680151],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 0 1 stud 5","mesh":"sphere","position":[-1.691429,0.786,-0.50266],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 0","mesh":"Pole","position":[-1.56,0.724,0.77],"scale":[0.352,0.038,0.352],"material":"Steel","uv":{"scale":[2.8,0.11]},"color":[0.42,0.51,0.6]}
+{"op":"put","name":"Strap 1 0 stud 0","mesh":"sphere","position":[-1.517139,0.724,0.940701],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 0 stud 1","mesh":"sphere","position":[-1.390738,0.724,0.818232],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 0 stud 2","mesh":"sphere","position":[-1.433599,0.724,0.647531],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 0 stud 3","mesh":"sphere","position":[-1.602861,0.724,0.599299],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 0 stud 4","mesh":"sphere","position":[-1.729262,0.724,0.721768],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 0 stud 5","mesh":"sphere","position":[-1.686401,0.724,0.892469],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 1","mesh":"Pole","position":[-1.56,0.786,0.77],"scale":[0.352,0.038,0.352],"material":"Steel","uv":{"scale":[2.8,0.11]},"color":[0.42,0.51,0.6]}
+{"op":"put","name":"Strap 1 1 stud 0","mesh":"sphere","position":[-1.517139,0.786,0.940701],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 1 stud 1","mesh":"sphere","position":[-1.390738,0.786,0.818232],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 1 stud 2","mesh":"sphere","position":[-1.433599,0.786,0.647531],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 1 stud 3","mesh":"sphere","position":[-1.602861,0.786,0.599299],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 1 stud 4","mesh":"sphere","position":[-1.729262,0.786,0.721768],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 1 1 stud 5","mesh":"sphere","position":[-1.686401,0.786,0.892469],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 0","mesh":"Pole","position":[1.36,0.724,-0.73],"scale":[0.352,0.038,0.352],"material":"Steel","uv":{"scale":[2.8,0.11]},"color":[0.42,0.51,0.6]}
+{"op":"put","name":"Strap 2 0 stud 0","mesh":"sphere","position":[1.402861,0.724,-0.559299],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 0 stud 1","mesh":"sphere","position":[1.529262,0.724,-0.681768],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 0 stud 2","mesh":"sphere","position":[1.486401,0.724,-0.852469],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 0 stud 3","mesh":"sphere","position":[1.317139,0.724,-0.900701],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 0 stud 4","mesh":"sphere","position":[1.190738,0.724,-0.778232],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 0 stud 5","mesh":"sphere","position":[1.233599,0.724,-0.607531],"scale":[0.009,0.009,0.009],"material":"Steel","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 1","mesh":"Pole","position":[1.36,0.786,-0.73],"scale":[0.352,0.038,0.352],"material":"Steel","uv":{"scale":[2.8,0.11]},"color":[0.42,0.51,0.6]}
+{"op":"put","name":"Strap 2 1 stud 0","mesh":"sphere","position":[1.402861,0.786,-0.559299],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 1 stud 1","mesh":"sphere","position":[1.529262,0.786,-0.681768],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 1 stud 2","mesh":"sphere","position":[1.486401,0.786,-0.852469],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 1 stud 3","mesh":"sphere","position":[1.317139,0.786,-0.900701],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 1 stud 4","mesh":"sphere","position":[1.190738,0.786,-0.778232],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Strap 2 1 stud 5","mesh":"sphere","position":[1.233599,0.786,-0.607531],"scale":[0.009,0.009,0.009],"material":"Lamp copper","color":[0.574,0.681,0.635]}
+{"op":"put","name":"Lamp brass 0","mesh":"Pole","position":[0.077,1.014,0],"scale":[0.0065,0.148,0.0065],"material":"Lamp copper","parent":"No 4"}
+{"op":"put","name":"Lamp brass 1","mesh":"Pole","position":[0.054447,1.014,0.054447],"scale":[0.0065,0.148,0.0065],"material":"Lamp copper","parent":"No 4"}
+{"op":"put","name":"Lamp brass 2","mesh":"Pole","position":[0,1.014,0.077],"scale":[0.0065,0.148,0.0065],"material":"Lamp copper","parent":"No 4"}
+{"op":"put","name":"Lamp brass 3","mesh":"Pole","position":[-0.054447,1.014,0.054447],"scale":[0.0065,0.148,0.0065],"material":"Lamp copper","parent":"No 4"}
+{"op":"put","name":"Lamp brass 4","mesh":"Pole","position":[-0.077,1.014,0],"scale":[0.0065,0.148,0.0065],"material":"Lamp copper","parent":"No 4"}
+{"op":"put","name":"Lamp brass 5","mesh":"Pole","position":[-0.054447,1.014,-0.054447],"scale":[0.0065,0.148,0.0065],"material":"Lamp copper","parent":"No 4"}
+{"op":"put","name":"Lamp brass 6","mesh":"Pole","position":[0,1.014,-0.077],"scale":[0.0065,0.148,0.0065],"material":"Lamp copper","parent":"No 4"}
+{"op":"put","name":"Lamp brass 7","mesh":"Pole","position":[0.054447,1.014,-0.054447],"scale":[0.0065,0.148,0.0065],"material":"Lamp copper","parent":"No 4"}
+{"op":"put","name":"Lens tie 0","mesh":"Pole","position":[0.082,0.948,0],"scale":[0.027,0.022,0.027],"material":"Steel","parent":"No 4"}
+{"op":"put","name":"Lens tie 1","mesh":"Pole","position":[0,0.948,0.082],"scale":[0.027,0.022,0.027],"material":"Steel","parent":"No 4"}
+{"op":"put","name":"Lens tie 2","mesh":"Pole","position":[-0.082,0.948,0],"scale":[0.027,0.022,0.027],"material":"Steel","parent":"No 4"}
+{"op":"put","name":"Lens tie 3","mesh":"Pole","position":[0,0.948,-0.082],"scale":[0.027,0.022,0.027],"material":"Steel","parent":"No 4"}
+{"op":"put","name":"Rim stripe 0","mesh":"Pole","position":[0,0.972,0],"scale":[0.143,0.006,0.143],"material":"Naval white","parent":"No 4","color":[0.6,0.1,0.035],"emission":[1.67,0.12,0.028]}
+{"op":"put","name":"Rim stripe 1","mesh":"Pole","position":[0,0.991,0],"scale":[0.143,0.006,0.143],"material":"Naval white","parent":"No 4","color":[0.6,0.1,0.035],"emission":[1.67,0.12,0.028]}
+{"op":"put","name":"Rim stripe 2","mesh":"Pole","position":[0,1.01,0],"scale":[0.143,0.006,0.143],"material":"Naval white","parent":"No 4","color":[0.6,0.1,0.035],"emission":[1.67,0.12,0.028]}
+{"op":"put","name":"Rim stripe 3","mesh":"Pole","position":[0,1.029,0],"scale":[0.143,0.006,0.143],"material":"Naval white","parent":"No 4","color":[0.6,0.1,0.035],"emission":[1.67,0.12,0.028]}
+{"op":"put","name":"Rim stripe 4","mesh":"Pole","position":[0,1.048,0],"scale":[0.143,0.006,0.143],"material":"Naval white","parent":"No 4","color":[0.6,0.1,0.035],"emission":[1.67,0.12,0.028]}
+{"op":"put","name":"Rim stripe 5","mesh":"Pole","position":[0,1.067,0],"scale":[0.143,0.006,0.143],"material":"Naval white","parent":"No 4","color":[0.6,0.1,0.035],"emission":[1.67,0.12,0.028]}
+{"op":"put","name":"Coupler -1","mesh":"Pole","position":[0.48,0.927,-1.664],"scale":[0.135,0.085,0.135],"material":"Steel","uv":{"scale":[1.48,0.55]}}
+{"op":"put","name":"Coupler 1","mesh":"Pole","position":[0.48,1.163,-1.664],"scale":[0.135,0.085,0.135],"material":"Steel","uv":{"scale":[1.48,0.55]}}
+{"op":"put","name":"Top rail elbow east","mesh":"Pole","position":[4.04,1.607,-1.93],"scale":[0.044,0.81,0.044],"material":"Channel green"}
+{"op":"put","name":"Top rail join east","mesh":"sphere","position":[4.04,1.982,-1.93],"scale":[0.034,0.034,0.034],"material":"Steel"}
+{"op":"put","name":"Corner foot east","mesh":"Pole","position":[4.04,1.17,-1.93],"scale":[0.138,0.151,0.138],"material":"Steel"}
+{"op":"put","name":"Stem ring","mesh":"Pole","position":[0.48,1.045,-1.509],"scale":[0.176,0.072,0.176],"material":"Lamp copper","pitch":1.570796}
+{"op":"put","name":"Cover bolt -1 -1","mesh":"Nut","position":[0.357,0.935,-1.543],"scale":[0.033,0.027,0.033],"material":"Steel","pitch":1.570796}
+{"op":"put","name":"Cover bolt -1 1","mesh":"Nut","position":[0.357,1.155,-1.543],"scale":[0.033,0.027,0.033],"material":"Steel","pitch":1.570796}
+{"op":"put","name":"Cover bolt 1 -1","mesh":"Nut","position":[0.603,0.935,-1.543],"scale":[0.033,0.027,0.033],"material":"Steel","pitch":1.570796}
+{"op":"put","name":"Cover bolt 1 1","mesh":"Nut","position":[0.603,1.155,-1.543],"scale":[0.033,0.027,0.033],"material":"Steel","pitch":1.570796}
+{"op":"put","name":"Packing stud 0","mesh":"Nut","position":[0.552,1.045,-1.464],"scale":[0.021,0.033,0.021],"material":"Steel","pitch":1.570796}
+{"op":"put","name":"Packing stud 1","mesh":"Nut","position":[0.516,1.107353829,-1.464],"scale":[0.021,0.033,0.021],"material":"Steel","pitch":1.570796}
+{"op":"put","name":"Packing stud 2","mesh":"Nut","position":[0.444,1.107353829,-1.464],"scale":[0.021,0.033,0.021],"material":"Steel","pitch":1.570796}
+{"op":"put","name":"Packing stud 3","mesh":"Nut","position":[0.408,1.045,-1.464],"scale":[0.021,0.033,0.021],"material":"Steel","pitch":1.570796}
+{"op":"put","name":"Packing stud 4","mesh":"Nut","position":[0.444,0.982646171,-1.464],"scale":[0.021,0.033,0.021],"material":"Steel","pitch":1.570796}
+{"op":"put","name":"Packing stud 5","mesh":"Nut","position":[0.516,0.982646171,-1.464],"scale":[0.021,0.033,0.021],"material":"Steel","pitch":1.570796}
+{"op":"put","name":"Saddle 4","mesh":"Pole","position":[0.139,0.58,-1.707],"scale":[0.142,0.073,0.142],"material":"Channel green","roll":1.570796327}
+{"op":"put","name":"Headwall seam 0","mesh":"Beam","position":[-3.981,0.497,-1.54],"scale":[0.035,1.193,0.018],"material":"Steel","color":[0.147,0.193,0.213]}
+{"op":"put","name":"Headwall coping 0","mesh":"Block","position":[-4.095,1.147,-1.03],"scale":[0.583,0.093,1.031],"material":"Wet granite","uv":{"projection":"box","scale":[0.81,0.82],"offset":[0,0.27]}}
+{"op":"put","name":"Headwall seam 1","mesh":"Beam","position":[-3.981,0.497,-0.503],"scale":[0.035,1.193,0.018],"material":"Steel","color":[0.147,0.193,0.213]}
+{"op":"put","name":"Headwall coping 1","mesh":"Block","position":[-4.095,1.147,0.007],"scale":[0.583,0.093,1.031],"material":"Wet granite","uv":{"projection":"box","scale":[0.81,0.82],"offset":[0.133,0.27]}}
+{"op":"put","name":"Headwall seam 2","mesh":"Beam","position":[-3.981,0.497,0.534],"scale":[0.035,1.193,0.018],"material":"Steel","color":[0.147,0.193,0.213]}
+{"op":"put","name":"Headwall coping 2","mesh":"Block","position":[-4.095,1.147,1.044],"scale":[0.583,0.093,1.031],"material":"Wet granite","uv":{"projection":"box","scale":[0.81,0.82],"offset":[0.266,0.27]}}
+{"op":"put","name":"Headwall seam 3","mesh":"Beam","position":[-3.981,0.497,1.571],"scale":[0.035,1.193,0.018],"material":"Steel","color":[0.147,0.193,0.213]}
+{"op":"put","name":"Headwall coping 3","mesh":"Block","position":[-4.095,1.147,2.081],"scale":[0.583,0.093,1.031],"material":"Wet granite","uv":{"projection":"box","scale":[0.81,0.82],"offset":[0.399,0.27]}}
+{"op":"put","name":"Pile cleat -1","mesh":"Cast","position":[-1.437,1.28,-0.48],"scale":[0.082,0.229,0.08],"material":"Channel green"}
+{"op":"put","name":"Cleat rivet -1 -1","mesh":"Nut","position":[-1.385,1.228,-0.48],"scale":[0.032,0.041,0.032],"material":"Lamp copper","roll":1.570796}
+{"op":"put","name":"Cleat rivet -1 1","mesh":"Nut","position":[-1.385,1.332,-0.48],"scale":[0.032,0.041,0.032],"material":"Lamp copper","roll":1.570796}
+{"op":"put","name":"Pile cleat 1","mesh":"Cast","position":[-1.437,1.28,0.62],"scale":[0.082,0.229,0.08],"material":"Channel green"}
+{"op":"put","name":"Cleat rivet 1 -1","mesh":"Nut","position":[-1.385,1.228,0.62],"scale":[0.032,0.041,0.032],"material":"Lamp copper","roll":1.570796}
+{"op":"put","name":"Cleat rivet 1 1","mesh":"Nut","position":[-1.385,1.332,0.62],"scale":[0.032,0.041,0.032],"material":"Lamp copper","roll":1.570796}
+{"op":"shape","kind":"lathe","name":"Painter mask","segments":224,"profile":[[0.4985,0.069],[0.4866,0.095],[0.4616,0.143],[0.4245,0.173]]}
+{"op":"paintTexture","width":4096,"height":192,"name":"Station digits","layers":[{"shape":"polygon","points":[[0.568,0.235],[0.572,0.14],[0.582,0.14],[0.586,0.235],[0.586,0.762],[0.582,0.86],[0.572,0.86],[0.568,0.762]],"color":[0.011,0.017,0.023]},{"shape":"rectangle","points":[[0.573,0.252],[0.581,0.746]],"erase":true},{"shape":"rectangle","points":[[0.576,0.1],[0.578,0.95]],"erase":true},{"shape":"polygon","color":[0.011,0.017,0.023],"points":[[0.594,0.15],[0.599,0.15],[0.593,0.574],[0.609,0.574],[0.609,0.697],[0.588,0.697],[0.588,0.55]]},{"shape":"rectangle","points":[[0.6,0.248],[0.605,0.855]],"color":[0.011,0.017,0.023]},{"shape":"rectangle","points":[[0.545,0.477],[0.559,0.547]],"color":[0.011,0.017,0.023]},{"shape":"rectangle","points":[[0.62,0.477],[0.634,0.547]],"color":[0.011,0.017,0.023]}]}
+{"op":"put","name":"Station mark","mesh":"Painter mask","parent":"No 4","position":[0,0,0],"texture":"Station digits","alphaCutoff":0.42,"roughness":0.55,"metallic":0.05}
+{"op":"importAsset","kind":"environment","name":"Sea sky","source":"Examples/Breakwater/Art/Skies/Overcast.hdr"}
+{"op":"environment","sunDirection":[-0.69,0.41,-0.63],"sunColor":[4.87,3.19,1.71],"fogDensity":0.0029,"shadowRadius":4.8,"geometryError":0.62,"textureBudgetMiB":256,"effects":{"occlusion":1.43,"sunAngle":0.127,"vignette":0.217,"saturation":0.881,"bloom":true},"weather":{"wind":[-1.72,0,1.35],"wetness":0.171},"weatherSystem":null,"ocean":{"level":-1.1,"height":0.42,"windSpeed":6.6,"spray":0.14,"foam":0.36,"direction":[0.52,-0.91],"color":[0.035,0.091,0.111]},"lights":[{"position":[-2.12,1.68,-1.573],"color":[1,0.518,0.214],"radius":5.52,"intensity":8.63},{"position":[0.6,1.852,0.213],"color":[0.48,0.628,0.953],"radius":4.35,"intensity":1.45},{"position":[1.375,1.29,1.324],"color":[1,0.53,0.31],"radius":4.91,"intensity":1.36}],"soundMix":{"master":1,"ambience":0.13,"effects":1.05,"interface":0},"skyLight":{"map":"Sea sky","intensity":0.592,"rotation":2.61,"tint":[0.631,0.865,1.081],"background":0.922,"blur":0.067,"horizon":0.052}}
+{"op":"camera","position":[2.043,1.461,1.826],"yaw":-0.914465389,"pitch":-0.243211658,"fovY":0.62,"lens":{"fStop":5.57,"focusDistance":3.16417588},"near":0.018,"far":680}
+{"op":"cutscene","name":"Tidal release","timeline":{"duration":300,"cameras":[{"tick":0,"position":[2.043,1.461,1.826],"yaw":-0.914465389,"pitch":-0.243211658,"fovY":0.62,"lens":{"fStop":5.57,"focusDistance":3.16417588},"interpolation":"linear"},{"tick":85,"position":[1.703,1.269,1.718],"yaw":-0.770565778,"pitch":-0.207514539,"fovY":0.643,"lens":{"fStop":4.32,"focusDistance":2.582168275},"interpolation":"linear"},{"tick":147,"position":[1.385,1.153,1.685],"yaw":-0.590187409,"pitch":-0.190876146,"fovY":0.668,"lens":{"fStop":3.92,"focusDistance":2.197985214},"interpolation":"linear"},{"tick":213,"position":[1.012,1.006,1.701],"yaw":-0.370944611,"pitch":-0.129542459,"fovY":0.694,"lens":{"fStop":3.89,"focusDistance":1.958500702},"interpolation":"linear"},{"tick":258,"position":[0.776,0.944,1.732],"yaw":-0.278933506,"pitch":-0.085415871,"fovY":0.701,"lens":{"fStop":3.94,"focusDistance":1.957519604},"interpolation":"linear"},{"tick":300,"position":[0.598,0.902,1.768],"yaw":-0.227629475,"pitch":-0.084424641,"fovY":0.675,"lens":{"fStop":4.07,"focusDistance":1.992306201},"interpolation":"linear"}]}}
+{"op":"director","action":"play","name":"Tidal release"}
+{"op":"save","path":"@scenes/Still-water.scene.json"}
+{"op":"adjustBasin","name":"Tide race","xz":[-3.17,0.15],"radius":1.72,"volume":1.36,"velocity":[1.64,0.035]}
+{"op":"basinReport","name":"Tide race"}
+{"op":"bodyReport","name":"No 4"}
+{"op":"save","path":"@scenes/main.scene.json"}

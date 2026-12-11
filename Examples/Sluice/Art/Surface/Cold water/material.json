@@ -1,0 +1,15 @@
+{
+  "color" : [
+    0.795,
+    0.95,
+    0.97
+  ],
+  "metallic" : 0,
+  "pattern" : "waterRipple",
+  "relief" : 0.44,
+  "roughness" : 0.093,
+  "seed" : 482,
+  "size" : 1024,
+  "surface" : "water",
+  "wear" : 0.24
+}

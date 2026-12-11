@@ -1,0 +1,15 @@
+{
+  "color" : [
+    0.18,
+    0.187,
+    0.193
+  ],
+  "metallic" : 0,
+  "pattern" : "granite",
+  "relief" : 1.43,
+  "roughness" : 0.824,
+  "seed" : 222,
+  "size" : 512,
+  "surface" : "stone",
+  "wear" : 0.72
+}

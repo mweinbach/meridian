@@ -1,0 +1,105 @@
+{"op":"reset","terrain":true,"seed":1}
+{"op":"sculpt","xz":[0,-4],"radius":21,"mode":"flatten","value":18,"falloff":0.35}
+{"op":"sculpt","xz":[-9,-5],"radius":4,"mode":"raise","value":1.5,"falloff":0.96}
+{"op":"sculpt","xz":[8,-2],"radius":3,"mode":"raise","value":-0.9,"falloff":0.95}
+{"op":"sculpt","xz":[8,-2],"radius":3,"mode":"smooth","value":0.55,"falloff":0.8}
+{"op":"sculpt","xz":[0,-5],"radius":8.35,"mode":"clear","value":1,"falloff":0.11}
+{"op":"sculpt","xz":[0,2],"radius":3.8,"mode":"clear","value":1,"falloff":0.11}
+{"op":"sculpt","xz":[0,5],"radius":3.8,"mode":"clear","value":1,"falloff":0.11}
+{"op":"sculpt","xz":[0,8],"radius":3.8,"mode":"clear","value":1,"falloff":0.11}
+{"op":"environment","indirect":0.78,"sunDirection":[-0.72,0.44,0.37],"sunColor":[4.92,3.8,2.75],"fogDensity":0.00073,"lights":[{"position":[0,20.46,-6.17],"color":[1,0.305,0.044],"intensity":84,"radius":7.6},{"position":[-2.36,20.72,-1.55],"color":[1,0.46,0.125],"intensity":12,"radius":4},{"position":[2.36,20.72,-1.55],"color":[1,0.46,0.125],"intensity":12,"radius":4},{"position":[-3.55,20.2,-3.61],"color":[0.15,0.77,1],"intensity":38,"radius":5},{"position":[3.55,20.2,-3.61],"color":[0.15,0.77,1],"intensity":38,"radius":5}]}
+{"op":"asset","kind":"texture","name":"Rough lime","path":"Examples/Textures/rough_plaster_03_diff.png"}
+{"op":"asset","kind":"normal","name":"Lime relief","path":"Examples/Textures/rough_plaster_03_nor_gl.png"}
+{"op":"asset","kind":"orm","name":"Lime surface","path":"Examples/Textures/rough_plaster_03_arm.png"}
+{"op":"asset","kind":"texture","name":"Slate","path":"Examples/Textures/roof_slates_02_diff.png"}
+{"op":"asset","kind":"normal","name":"Slate relief","path":"Examples/Textures/roof_slates_02_nor_gl.png"}
+{"op":"asset","kind":"orm","name":"Slate surface","path":"Examples/Textures/roof_slates_02_arm.png"}
+{"op":"asset","kind":"texture","name":"Oak","path":"Examples/Textures/timber_diff.png"}
+{"op":"asset","kind":"normal","name":"Oak relief","path":"Examples/Textures/timber_nor_gl.png"}
+{"op":"asset","kind":"orm","name":"Oak surface","path":"Examples/Textures/timber_arm.png"}
+{"op":"asset","kind":"model","name":"Courier","path":"Examples/Models/Courier.gltf"}
+{"op":"asset","kind":"model","name":"Atlas","path":"Examples/Models/Atlas.gltf"}
+{"op":"shape","kind":"roundedBox","name":"Beam","radius":0.5,"height":1,"thickness":0.027,"segments":8}
+{"op":"shape","kind":"extrude","name":"Pediment","height":0.22,"profile":[[-4.91,0],[0,-2.12],[4.91,0]]}
+{"op":"shape","kind":"lathe","name":"Bell","segments":24,"profile":[[0.242,0],[0.25,0.032],[0.21,0.066],[0.16,0.103],[0.11,0.18],[0.06,0.19],[0.05,0.25],[0,0.27]]}
+{"op":"shape","kind":"cylinder","name":"Lens","segments":24,"radius":0.119,"height":0.31}
+{"op":"shape","kind":"torus","name":"Flywheel","segments":48,"radius":0.66,"thickness":0.063}
+{"op":"shape","kind":"lathe","name":"Crucible","segments":32,"profile":[[0.86,0],[0.86,0.19],[0.69,0.25],[0.55,0.68],[0.71,0.78],[0.77,0.81],[0.77,0.9],[0.65,0.96],[0.51,1.06],[0.37,1.09],[0.37,1.22]]}
+{"op":"put","name":"Hearthstone","position":[0,17.95,-4.85],"scale":[10.68,0.5,8.35],"texture":"Rough lime","normalMap":"Lime relief","orm":"Lime surface","uv":{"projection":"box","scale":[0.42,0.42]},"color":[0.34,0.39,0.42],"solid":true}
+{"op":"put","name":"Causeway","position":[0,18.016,4.3],"scale":[4.25,0.36,10],"solid":true,"color":[0.35,0.31,0.24],"texture":"Rough lime","normalMap":"Lime relief","orm":"Lime surface","uv":{"projection":"box","scale":[0.65,0.65]}}
+{"op":"put","name":"Curb","position":[-2.16,18.104,4.32],"mesh":"Beam","scale":[0.23,0.27,10],"color":[0.25,0.21,0.18],"texture":"Oak","normalMap":"Oak relief","orm":"Oak surface","uv":{"projection":"box","scale":[1.2,0.35]}}
+{"op":"clone","source":"Curb","name":"East curb","offset":[4.32,0,0]}
+{"op":"put","name":"Kiln wall","position":[0,19.9,-2.4],"scale":[5.05,3.4,0.34],"solid":true,"fracture":{"columns":12,"rows":11,"density":560,"strength":0.47},"color":[0.77,0.46,0.28],"texture":"Rough lime","normalMap":"Lime relief","orm":"Lime surface","roughness":0.93,"uv":{"scale":[2.2,1.5]}}
+{"op":"put","name":"West wall","position":[-4.78,19.9,-5.37],"yaw":1.5707963,"scale":[5.77,3.4,0.34],"solid":true,"fracture":{"columns":11,"rows":9},"color":[0.75,0.54,0.37],"texture":"Rough lime","normalMap":"Lime relief","orm":"Lime surface","uv":{"scale":[2.2,1.5]}}
+{"op":"clone","source":"West wall","name":"East wall","offset":[9.56,0,0]}
+{"op":"put","name":"Rear wall","position":[0,19.9,-8.35],"scale":[9.93,3.4,0.32],"solid":true,"fracture":{"columns":20,"rows":9},"texture":"Rough lime","normalMap":"Lime relief","orm":"Lime surface","uv":{"scale":[4.4,1.5]}}
+{"op":"put","name":"Left sill","position":[-3.73,18.76,-2.4],"scale":[2.42,1.12,0.34],"solid":true,"fracture":{"columns":5,"rows":3},"texture":"Rough lime","normalMap":"Lime relief","orm":"Lime surface"}
+{"op":"clone","source":"Left sill","name":"Right sill","offset":[7.46,0,0]}
+{"op":"put","name":"Transom","position":[-3.73,21.23,-2.4],"scale":[2.42,0.75,0.34],"texture":"Rough lime","normalMap":"Lime relief","orm":"Lime surface","solid":true}
+{"op":"clone","source":"Transom","name":"Transom right","offset":[7.46,0,0]}
+{"op":"put","name":"Post","position":[-4.8,19.95,-2.27],"scale":[0.32,3.55,0.48],"mesh":"Beam","texture":"Oak","normalMap":"Oak relief","orm":"Oak surface","uv":{"projection":"box","scale":[1.1,0.4]},"solid":true}
+{"op":"clone","source":"Post","name":"Post R","offset":[9.6,0,0]}
+{"op":"clone","source":"Post","name":"West corner","offset":[0,0,-6.13]}
+{"op":"clone","source":"Post","name":"East corner","offset":[9.6,0,-6.13]}
+{"op":"clone","source":"Post","name":"Left doorframe","offset":[2.21,0,0]}
+{"op":"clone","source":"Post","name":"Right doorframe","offset":[7.39,0,0]}
+{"op":"put","name":"Lintel","mesh":"Beam","position":[0,21.58,-2.26],"scale":[10.47,0.36,0.57],"texture":"Oak","normalMap":"Oak relief","orm":"Oak surface","uv":{"projection":"box","scale":[0.37,1.1],"rotation":1.5708},"solid":true}
+{"op":"clone","source":"Lintel","name":"Rear lintel","offset":[0,0,-6.14]}
+{"op":"put","name":"Frame","position":[-3.7,19.32,-2.32],"mesh":"Beam","scale":[1.98,0.147,0.44],"texture":"Oak","normalMap":"Oak relief","orm":"Oak surface"}
+{"op":"put","name":"Top","parent":"Frame","position":[0,10.25,0],"mesh":"Beam","texture":"Oak","normalMap":"Oak relief","orm":"Oak surface"}
+{"op":"put","name":"Divider","parent":"Frame","position":[0,5.12,0],"scale":[0.048,9.3,0.65],"color":[0.055,0.089,0.08],"metallic":0.76}
+{"op":"clone","source":"Divider","name":"Mullion L","offset":[-0.25,0,0]}
+{"op":"clone","source":"Divider","name":"Mullion R","offset":[0.25,0,0]}
+{"op":"put","name":"Rail","parent":"Frame","position":[0,5.12,0],"scale":[1,0.56,0.72],"color":[0.08,0.12,0.114],"metallic":0.6}
+{"op":"clone","source":"Frame","name":"East window","offset":[7.4,0,0]}
+{"op":"put","name":"Gable","mesh":"Pediment","position":[0,21.59,-2.4],"pitch":1.5707963,"texture":"Rough lime","normalMap":"Lime relief","orm":"Lime surface","uv":{"projection":"box","scale":[0.6,0.6]},"color":[0.93,0.86,0.73]}
+{"op":"clone","source":"Gable","name":"Rear gable","offset":[0,0,-5.95]}
+{"op":"put","name":"Left roof","position":[-2.66,22.62,-5.32],"mesh":"Beam","roll":0.4135,"scale":[5.96,0.24,7.87],"texture":"Slate","normalMap":"Slate relief","orm":"Slate surface","uv":{"projection":"planar","scale":[0.48,0.48],"rotation":1.5707963},"solid":true}
+{"op":"clone","source":"Left roof","name":"Right roof","offset":[5.32,0,0]}
+{"op":"put","name":"Right roof","roll":-0.4135,"uv":{"projection":"planar","scale":[0.48,0.48],"rotation":-1.5707963}}
+{"op":"put","name":"Ridge","position":[0,23.82,-5.32],"mesh":"Beam","scale":[0.35,0.27,8.02],"color":[0.099,0.23,0.194],"metallic":0.75,"roughness":0.29}
+{"op":"put","name":"Barge L","mesh":"Beam","position":[-2.65,22.61,-1.38],"roll":0.4135,"scale":[5.98,0.28,0.24],"texture":"Oak","normalMap":"Oak relief","orm":"Oak surface","uv":{"projection":"box","scale":[0.4,1],"rotation":1.5707963}}
+{"op":"clone","source":"Barge L","name":"Barge R","offset":[5.3,0,0]}
+{"op":"put","name":"Barge R","roll":-0.4135}
+{"op":"put","name":"King post","mesh":"Beam","position":[0,22.65,-2.19],"scale":[0.24,1.98,0.26],"texture":"Oak","normalMap":"Oak relief","orm":"Oak surface"}
+{"op":"put","name":"Truss","position":[-1.93,22.19,-2.18],"roll":-0.375,"scale":[2.66,0.15,0.2],"mesh":"Beam","texture":"Oak","normalMap":"Oak relief","orm":"Oak surface"}
+{"op":"clone","source":"Truss","name":"Truss right","offset":[3.86,0,0]}
+{"op":"put","name":"Truss right","roll":0.375}
+{"op":"put","name":"Clock","position":[0,22.56,-1.98],"mesh":"Flywheel","pitch":1.5707963,"color":[0.48,0.21,0.06],"metallic":0.81,"roughness":0.3}
+{"op":"put","name":"Dial","position":[0,22.56,-2.02],"mesh":"Lens","scale":[5.35,0.35,5.35],"pitch":1.5707963,"color":[0.018,0.063,0.071],"roughness":0.3,"metallic":0.58}
+{"op":"put","name":"Hour hand","position":[0,22.56,-1.907],"scale":[0.065,0.83,0.05],"mesh":"Beam","roll":0.68,"color":[1,0.67,0.21],"emission":[1.25,0.69,0.16]}
+{"op":"put","name":"Minute hand","position":[0.137,22.71,-1.89],"scale":[0.036,0.53,0.034],"mesh":"Beam","roll":-0.76,"color":[1,0.67,0.21],"emission":[1.25,0.69,0.16]}
+{"op":"put","name":"Flue","mesh":"Beam","position":[2.84,22.85,-5.17],"scale":[0.91,3.53,0.94],"texture":"Rough lime","normalMap":"Lime relief","orm":"Lime surface","uv":{"projection":"box"},"color":[0.28,0.2,0.15]}
+{"op":"put","name":"Cap","position":[2.84,24.55,-5.17],"mesh":"Beam","scale":[1.17,0.26,1.24],"metallic":0.71,"roughness":0.43,"color":[0.07,0.124,0.14]}
+{"op":"put","name":"Lamp","position":[-2.61,20.74,-1.79],"mesh":"Lens","color":[0.45,0.24,0.086],"emission":[13,5,1.07]}
+{"op":"put","name":"Hood","parent":"Lamp","position":[0,0.15,0],"mesh":"Bell","metallic":0.57,"roughness":0.33,"color":[0.14,0.24,0.21]}
+{"op":"put","name":"Foot","parent":"Lamp","position":[0,-0.15,0],"mesh":"Bell","pitch":3.14159,"scale":[0.73,0.47,0.73],"metallic":0.57,"color":[0.14,0.24,0.21]}
+{"op":"put","name":"Bracket","parent":"Lamp","position":[0,0.41,-0.17],"mesh":"Beam","scale":[0.058,0.064,0.39],"color":[0.04,0.068,0.06],"metallic":0.81}
+{"op":"clone","source":"Lamp","name":"East lamp","offset":[5.22,0,0]}
+{"op":"put","name":"Crucible","mesh":"Crucible","position":[0,18.21,-6.84],"color":[0.13,0.155,0.165],"roughness":0.35,"metallic":0.8}
+{"op":"put","name":"Foundation","position":[0,18.81,-6.84],"scale":[1.5,1.2,1.5],"hidden":true,"solid":true}
+{"op":"put","name":"Reactor","position":[0,20.1,-6.84],"mesh":"sphere","scale":[0.67,0.67,0.67],"emission":[9,1.5,0.08]}
+{"op":"put","name":"Dynamo","position":[0,20.1,-6.84],"mesh":"Flywheel","pitch":1.22,"spin":0.54,"color":[0.86,0.46,0.14],"metallic":0.87,"roughness":0.23}
+{"op":"clone","source":"Dynamo","name":"Corona"}
+{"op":"put","name":"Corona","pitch":-0.83,"spin":-0.51,"scale":[1.32,1.32,1.32],"hidden":true,"emission":[2,0.9,0.2]}
+{"op":"put","name":"Steward","mesh":"Atlas","position":[-3.68,18.206,-1.26],"yaw":-0.36,"retarget":{"source":"Courier","clip":"Wave"}}
+{"op":"shape","name":"Crest","kind":"hair","radius":0.103,"height":0.285,"thickness":0.019,"segments":54,"profile":[[0.013,0.06],[0.018,-0.065],[0,-0.32]]}
+{"op":"put","name":"Copper mane","mesh":"Crest","parent":"Steward","joint":"Head","position":[0,2.316,0],"color":[0.81,0.19,0.043],"roughness":0.34,"metallic":0.32}
+{"op":"put","name":"Coal bin","position":[3.66,18.603,-1.32],"scale":[1.22,0.8,0.99],"yaw":0.19,"mesh":"Beam","texture":"Oak","normalMap":"Oak relief","orm":"Oak surface","body":"dynamic","mass":13,"restitution":0.065,"friction":0.85}
+{"op":"put","name":"Hoop","parent":"Coal bin","position":[-0.36,0,0],"mesh":"Beam","scale":[0.053,1.02,1.02],"color":[0.062,0.09,0.1],"roughness":0.3,"metallic":0.68}
+{"op":"clone","source":"Hoop","name":"Hoop B","offset":[0.72,0,0]}
+{"op":"put","name":"Counterweight","position":[3.54,19.35,-1.31],"scale":[0.67,0.67,0.67],"mesh":"sphere","body":"dynamic","collider":"sphere","mass":16,"friction":0.6,"restitution":0.12,"color":[0.66,0.29,0.06],"metallic":0.89,"roughness":0.21}
+{"op":"put","name":"Threshold","position":[0,19,-4.1],"hidden":true}
+{"op":"camera","position":[0.102,19.896,7.68],"yaw":0,"pitch":-0.078,"fovY":1.045}
+{"op":"view","mode":"firstPerson","feet":[0.102,18.196,7.68]}
+{"op":"mission","title":"The Foundry","steps":[{"target":"Threshold","title":"Break through the kiln wall","radius":1.13,"automatic":true,"checkpoint":true},{"target":"Reactor","title":"Restore the flywheel","reveal":"Corona","radius":2.6}]}
+{"op":"save","path":"Examples/foundry.scene.json"}
+{"op":"pick"}
+{"op":"impact","radius":1.12,"energy":2.5}
+{"op":"assert","path":"/lastDamage/released","min":1}
+{"op":"step","ticks":100}
+{"op":"impulse","name":"Counterweight","impulse":[16,8,26]}
+{"op":"step","ticks":132,"move":[0,0,6]}
+{"op":"assert","path":"/missionStatus/completedCount","equals":1}
+{"op":"interact"}
+{"op":"assert","path":"/missionStatus/finished","equals":true}

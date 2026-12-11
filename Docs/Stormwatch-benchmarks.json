@@ -1,0 +1,1373 @@
+{
+  "date": "2026-12-08",
+  "configuration": "SwiftPM release",
+  "source": {
+    "scene": "Examples/stormwatch.scene.json",
+    "sceneSHA256": "66167c22798eed8b3fac283de2c306be9051c29cc4d169c983f317fdcbeb564f",
+    "replay": "Examples/stormwatch.replay.json",
+    "replaySHA256": "f3d56b6fc3a26a48949a6eba862523caf0cba3e312671d4c80fa3d12c378ac85"
+  },
+  "frameBudgetMS": 16.666666666666668,
+  "fullReplay": [
+    {
+      "audio": {
+        "maximum": 0.126166,
+        "mean": 0.05449829872495446,
+        "median": 0.050167,
+        "p95": 0.094042,
+        "p99": 0.111
+      },
+      "budgetMS": 16.666666666666668,
+      "frames": 1098,
+      "height": 1080,
+      "maxContacts": 169,
+      "maxDraws": 480,
+      "maxFootstepVoices": 6,
+      "maxLights": 9,
+      "maxSleepingBodies": 38,
+      "maxTriangles": 232409,
+      "maxVoices": 3,
+      "outputHeight": 1080,
+      "outputWidth": 1920,
+      "overBudget": 0,
+      "peakSample": 0.6770829,
+      "prefetchedLoads": 1,
+      "render": {
+        "maximum": 7.288959,
+        "mean": 3.9007178269581053,
+        "median": 3.873708,
+        "p95": 5.360333,
+        "p99": 5.91225
+      },
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "scene": {
+        "maximum": 8.89575,
+        "mean": 3.5854296183970855,
+        "median": 2.433125,
+        "p95": 6.648708,
+        "p99": 7.614875
+      },
+      "simulation": {
+        "maximum": 4.729375,
+        "mean": 0.9629810318761384,
+        "median": 1.256167,
+        "p95": 2.012917,
+        "p99": 2.187542
+      },
+      "slowest": [
+        {
+          "irradiance": {
+            "accelerationMS": 0.763375,
+            "chartMS": 0.580708,
+            "lightingMS": 4.120834,
+            "tracedPaths": 16077
+          },
+          "renderMS": 7.288959,
+          "sceneMS": 6.480166,
+          "terrainChanged": false,
+          "tick": 665,
+          "totalMS": 15.858584
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.810167,
+            "chartMS": 0.500375,
+            "lightingMS": 5.809416,
+            "tracedPaths": 12887
+          },
+          "renderMS": 5.337041,
+          "sceneMS": 8.156792,
+          "terrainChanged": false,
+          "tick": 731,
+          "totalMS": 15.723458
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.717125,
+            "chartMS": 0.448042,
+            "lightingMS": 6.280458,
+            "tracedPaths": 12460
+          },
+          "renderMS": 4.986666,
+          "sceneMS": 8.415625,
+          "terrainChanged": false,
+          "tick": 729,
+          "totalMS": 15.448708
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.726167,
+            "chartMS": 0.601125,
+            "lightingMS": 5.64475,
+            "tracedPaths": 11520
+          },
+          "renderMS": 5.136958,
+          "sceneMS": 7.971125,
+          "terrainChanged": false,
+          "tick": 737,
+          "totalMS": 15.237042
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.717084,
+            "chartMS": 0.433166,
+            "lightingMS": 5.814625,
+            "tracedPaths": 12517
+          },
+          "renderMS": 4.895792,
+          "sceneMS": 7.9565,
+          "terrainChanged": false,
+          "tick": 730,
+          "totalMS": 14.913708
+        }
+      ],
+      "terrainLoads": 1,
+      "total": {
+        "maximum": 15.858584,
+        "mean": 8.503626775956285,
+        "median": 8.237708,
+        "p95": 13.335583,
+        "p99": 14.636334
+      },
+      "warmup": 12,
+      "width": 1920
+    },
+    {
+      "audio": {
+        "maximum": 0.120708,
+        "mean": 0.05437910200364298,
+        "median": 0.050792,
+        "p95": 0.096209,
+        "p99": 0.110292
+      },
+      "budgetMS": 16.666666666666668,
+      "frames": 1098,
+      "height": 1080,
+      "maxContacts": 169,
+      "maxDraws": 480,
+      "maxFootstepVoices": 6,
+      "maxLights": 9,
+      "maxSleepingBodies": 38,
+      "maxTriangles": 232409,
+      "maxVoices": 3,
+      "outputHeight": 1080,
+      "outputWidth": 1920,
+      "overBudget": 0,
+      "peakSample": 0.6770829,
+      "prefetchedLoads": 1,
+      "render": {
+        "maximum": 6.939208,
+        "mean": 3.8515702850637523,
+        "median": 3.902667,
+        "p95": 5.409458,
+        "p99": 5.78475
+      },
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "scene": {
+        "maximum": 9.030917,
+        "mean": 3.6040024544626594,
+        "median": 2.495334,
+        "p95": 6.754125,
+        "p99": 7.658625
+      },
+      "simulation": {
+        "maximum": 4.692583,
+        "mean": 0.968071306010929,
+        "median": 1.256333,
+        "p95": 2.01275,
+        "p99": 2.25625
+      },
+      "slowest": [
+        {
+          "irradiance": {
+            "accelerationMS": 1.08625,
+            "chartMS": 0.600917,
+            "lightingMS": 6.295375,
+            "tracedPaths": 6807
+          },
+          "renderMS": 5.693334,
+          "sceneMS": 9.030917,
+          "terrainChanged": false,
+          "tick": 791,
+          "totalMS": 16.362417
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.719417,
+            "chartMS": 0.449416,
+            "lightingMS": 5.328625,
+            "tracedPaths": 6104
+          },
+          "renderMS": 6.939208,
+          "sceneMS": 7.572292,
+          "terrainChanged": false,
+          "tick": 797,
+          "totalMS": 16.156916
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.721,
+            "chartMS": 0.4825,
+            "lightingMS": 5.607625,
+            "tracedPaths": 12460
+          },
+          "renderMS": 5.70975,
+          "sceneMS": 7.792958,
+          "terrainChanged": false,
+          "tick": 729,
+          "totalMS": 15.510541
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.700625,
+            "chartMS": 0.59575,
+            "lightingMS": 5.521584,
+            "tracedPaths": 11520
+          },
+          "renderMS": 5.576917,
+          "sceneMS": 7.771209,
+          "terrainChanged": false,
+          "tick": 737,
+          "totalMS": 15.47375
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.730375,
+            "chartMS": 0.5095,
+            "lightingMS": 6.501958,
+            "tracedPaths": 10418
+          },
+          "renderMS": 4.407042,
+          "sceneMS": 8.78325,
+          "terrainChanged": false,
+          "tick": 744,
+          "totalMS": 15.406584
+        }
+      ],
+      "terrainLoads": 1,
+      "total": {
+        "maximum": 16.362417,
+        "mean": 8.478023147540982,
+        "median": 8.487042,
+        "p95": 13.374375,
+        "p99": 14.683458
+      },
+      "warmup": 12,
+      "width": 1920
+    },
+    {
+      "audio": {
+        "maximum": 0.115125,
+        "mean": 0.053597840619307835,
+        "median": 0.0495,
+        "p95": 0.092833,
+        "p99": 0.106917
+      },
+      "budgetMS": 16.666666666666668,
+      "frames": 1098,
+      "height": 1080,
+      "maxContacts": 169,
+      "maxDraws": 480,
+      "maxFootstepVoices": 6,
+      "maxLights": 9,
+      "maxSleepingBodies": 38,
+      "maxTriangles": 232409,
+      "maxVoices": 3,
+      "outputHeight": 1080,
+      "outputWidth": 1920,
+      "overBudget": 0,
+      "peakSample": 0.6770829,
+      "prefetchedLoads": 1,
+      "render": {
+        "maximum": 6.393125,
+        "mean": 3.8992162941712207,
+        "median": 3.883542,
+        "p95": 5.309375,
+        "p99": 5.731916
+      },
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "scene": {
+        "maximum": 8.440208,
+        "mean": 3.573875256830601,
+        "median": 2.403458,
+        "p95": 6.705333,
+        "p99": 7.582542
+      },
+      "simulation": {
+        "maximum": 4.561,
+        "mean": 0.9574241739526412,
+        "median": 1.254541,
+        "p95": 1.9845,
+        "p99": 2.155792
+      },
+      "slowest": [
+        {
+          "irradiance": {
+            "accelerationMS": 0.711,
+            "chartMS": 0.45775,
+            "lightingMS": 5.707083,
+            "tracedPaths": 12460
+          },
+          "renderMS": 6.171333,
+          "sceneMS": 7.834958,
+          "terrainChanged": false,
+          "tick": 729,
+          "totalMS": 15.998041
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.717167,
+            "chartMS": 0.508083,
+            "lightingMS": 5.30825,
+            "tracedPaths": 10418
+          },
+          "renderMS": 5.580042,
+          "sceneMS": 7.503625,
+          "terrainChanged": false,
+          "tick": 744,
+          "totalMS": 15.242042
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.801667,
+            "chartMS": 0.549083,
+            "lightingMS": 5.430208,
+            "tracedPaths": 11834
+          },
+          "renderMS": 5.168,
+          "sceneMS": 7.76575,
+          "terrainChanged": false,
+          "tick": 736,
+          "totalMS": 15.084125
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 1.029959,
+            "chartMS": 0.559583,
+            "lightingMS": 5.335041,
+            "tracedPaths": 6807
+          },
+          "renderMS": 5.259792,
+          "sceneMS": 7.892083,
+          "terrainChanged": false,
+          "tick": 791,
+          "totalMS": 14.684417
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.704,
+            "chartMS": 0.444458,
+            "lightingMS": 5.131,
+            "tracedPaths": 5347
+          },
+          "renderMS": 5.335459,
+          "sceneMS": 7.753208,
+          "terrainChanged": false,
+          "tick": 820,
+          "totalMS": 14.585584
+        }
+      ],
+      "terrainLoads": 1,
+      "total": {
+        "maximum": 15.998041,
+        "mean": 8.48411356557377,
+        "median": 8.251417,
+        "p95": 13.305292,
+        "p99": 14.119167
+      },
+      "warmup": 12,
+      "width": 1920
+    },
+    {
+      "audio": {
+        "maximum": 0.132625,
+        "mean": 0.05490692896174863,
+        "median": 0.052333,
+        "p95": 0.09175,
+        "p99": 0.107792
+      },
+      "budgetMS": 16.666666666666668,
+      "frames": 1098,
+      "height": 2160,
+      "maxContacts": 169,
+      "maxDraws": 480,
+      "maxFootstepVoices": 6,
+      "maxLights": 9,
+      "maxSleepingBodies": 38,
+      "maxTriangles": 232409,
+      "maxVoices": 3,
+      "outputHeight": 2160,
+      "outputWidth": 3840,
+      "overBudget": 3,
+      "peakSample": 0.6770829,
+      "prefetchedLoads": 1,
+      "render": {
+        "maximum": 8.878625,
+        "mean": 5.327729852459016,
+        "median": 5.247666,
+        "p95": 6.659333,
+        "p99": 7.346833
+      },
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "scene": {
+        "maximum": 9.752042,
+        "mean": 3.6191008907103828,
+        "median": 2.444792,
+        "p95": 6.716042,
+        "p99": 7.521083
+      },
+      "simulation": {
+        "maximum": 4.647542,
+        "mean": 0.9562066821493626,
+        "median": 1.251542,
+        "p95": 1.965208,
+        "p99": 2.15925
+      },
+      "slowest": [
+        {
+          "irradiance": {
+            "accelerationMS": 0.693125,
+            "chartMS": 0.424167,
+            "lightingMS": 6.95375,
+            "tracedPaths": 5188
+          },
+          "renderMS": 6.849375,
+          "sceneMS": 9.752042,
+          "terrainChanged": false,
+          "tick": 1104,
+          "totalMS": 18.1005
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 1.013583,
+            "chartMS": 0.5405,
+            "lightingMS": 5.445917,
+            "tracedPaths": 6807
+          },
+          "renderMS": 8.625833,
+          "sceneMS": 7.976167,
+          "terrainChanged": false,
+          "tick": 791,
+          "totalMS": 18.086333
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.641125,
+            "chartMS": 0.354833,
+            "lightingMS": 4.571667,
+            "tracedPaths": 5308
+          },
+          "renderMS": 8.878625,
+          "sceneMS": 6.514375,
+          "terrainChanged": false,
+          "tick": 1084,
+          "totalMS": 16.731333
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.640792,
+            "chartMS": 0.351292,
+            "lightingMS": 4.802375,
+            "tracedPaths": 5303
+          },
+          "renderMS": 8.294208,
+          "sceneMS": 6.756084,
+          "terrainChanged": false,
+          "tick": 1085,
+          "totalMS": 16.390583
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.737667,
+            "chartMS": 0.497833,
+            "lightingMS": 5.530791,
+            "tracedPaths": 10418
+          },
+          "renderMS": 6.275958,
+          "sceneMS": 7.748875,
+          "terrainChanged": false,
+          "tick": 744,
+          "totalMS": 16.153291
+        }
+      ],
+      "terrainLoads": 1,
+      "total": {
+        "maximum": 18.1005,
+        "mean": 9.95794435428051,
+        "median": 9.679417,
+        "p95": 14.666917,
+        "p99": 15.63925
+      },
+      "warmup": 12,
+      "width": 3840
+    },
+    {
+      "audio": {
+        "maximum": 0.135958,
+        "mean": 0.05474256830601093,
+        "median": 0.050208,
+        "p95": 0.092042,
+        "p99": 0.109625
+      },
+      "budgetMS": 16.666666666666668,
+      "frames": 1098,
+      "height": 1440,
+      "maxContacts": 169,
+      "maxDraws": 480,
+      "maxFootstepVoices": 6,
+      "maxLights": 9,
+      "maxSleepingBodies": 38,
+      "maxTriangles": 232409,
+      "maxVoices": 3,
+      "outputHeight": 2160,
+      "outputWidth": 3840,
+      "overBudget": 0,
+      "peakSample": 0.6770829,
+      "prefetchedLoads": 1,
+      "render": {
+        "maximum": 7.581333,
+        "mean": 4.786619193078324,
+        "median": 4.730084,
+        "p95": 6.167167,
+        "p99": 6.657542
+      },
+      "renderer": "Metal 4.1 + MetalFX · Apple M5 Ultra",
+      "scene": {
+        "maximum": 8.960208,
+        "mean": 3.6134911848816027,
+        "median": 2.433417,
+        "p95": 6.7565,
+        "p99": 7.787375
+      },
+      "simulation": {
+        "maximum": 4.60425,
+        "mean": 0.9538747841530054,
+        "median": 1.247625,
+        "p95": 1.972125,
+        "p99": 2.125458
+      },
+      "slowest": [
+        {
+          "irradiance": {
+            "accelerationMS": 0.6605,
+            "chartMS": 0.356,
+            "lightingMS": 6.019792,
+            "tracedPaths": 5279
+          },
+          "renderMS": 7.0315,
+          "sceneMS": 8.023333,
+          "terrainChanged": false,
+          "tick": 1091,
+          "totalMS": 16.402875
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 1.000708,
+            "chartMS": 0.558667,
+            "lightingMS": 5.581292,
+            "tracedPaths": 6807
+          },
+          "renderMS": 6.640625,
+          "sceneMS": 8.12025,
+          "terrainChanged": false,
+          "tick": 791,
+          "totalMS": 16.27575
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.806958,
+            "chartMS": 0.557792,
+            "lightingMS": 5.678042,
+            "tracedPaths": 11834
+          },
+          "renderMS": 5.956167,
+          "sceneMS": 8.034667,
+          "terrainChanged": false,
+          "tick": 736,
+          "totalMS": 16.14425
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.71875,
+            "chartMS": 0.43075,
+            "lightingMS": 5.716208,
+            "tracedPaths": 5594
+          },
+          "renderMS": 6.657542,
+          "sceneMS": 7.926,
+          "terrainChanged": false,
+          "tick": 1063,
+          "totalMS": 16.136083
+        },
+        {
+          "irradiance": {
+            "accelerationMS": 0.835917,
+            "chartMS": 0.407291,
+            "lightingMS": 6.442125,
+            "tracedPaths": 5483
+          },
+          "renderMS": 5.574,
+          "sceneMS": 8.960208,
+          "terrainChanged": false,
+          "tick": 1062,
+          "totalMS": 16.026958
+        }
+      ],
+      "terrainLoads": 1,
+      "total": {
+        "maximum": 16.402875,
+        "mean": 9.408727730418942,
+        "median": 9.140625,
+        "p95": 13.98075,
+        "p99": 15.287542
+      },
+      "warmup": 12,
+      "width": 2560
+    }
+  ],
+  "finaleWindow": {
+    "startTick": 755,
+    "before": [
+      {
+        "audio": {
+          "maximum": 0.121708,
+          "mean": 0.08047872093023256,
+          "median": 0.079709,
+          "p95": 0.106917,
+          "p99": 0.121708
+        },
+        "budgetMS": 16.666666666666668,
+        "frames": 86,
+        "height": 1080,
+        "maxContacts": 130,
+        "maxDraws": 288,
+        "maxFootstepVoices": 0,
+        "maxLights": 9,
+        "maxSleepingBodies": 37,
+        "maxTriangles": 176369,
+        "maxVoices": 3,
+        "outputHeight": 1080,
+        "outputWidth": 1920,
+        "overBudget": 1,
+        "peakSample": 0.45798025,
+        "prefetchedLoads": 0,
+        "render": {
+          "maximum": 8.432708,
+          "mean": 5.240631790697674,
+          "median": 5.202834,
+          "p95": 6.142083,
+          "p99": 8.432708
+        },
+        "renderer": "Metal 4.1 · Apple M5 Ultra",
+        "scene": {
+          "maximum": 11.941625,
+          "mean": 5.842800337209302,
+          "median": 6.201708,
+          "p95": 6.790208,
+          "p99": 11.941625
+        },
+        "simulation": {
+          "maximum": 1.685292,
+          "mean": 1.3689573837209301,
+          "median": 1.338958,
+          "p95": 1.544584,
+          "p99": 1.685292
+        },
+        "slowest": [
+          {
+            "irradiance": {
+              "accelerationMS": 1.074667,
+              "chartMS": 0.585208,
+              "lightingMS": 5.380541,
+              "tracedPaths": 6807
+            },
+            "renderMS": 8.432708,
+            "sceneMS": 11.941625,
+            "terrainChanged": false,
+            "tick": 791,
+            "totalMS": 21.906
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.661625,
+              "chartMS": 0.364625,
+              "lightingMS": 4.1845,
+              "tracedPaths": 6614
+            },
+            "renderMS": 6.749542,
+            "sceneMS": 6.190417,
+            "terrainChanged": false,
+            "tick": 793,
+            "totalMS": 14.425167
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.76575,
+              "chartMS": 0.390125,
+              "lightingMS": 5.108333,
+              "tracedPaths": 5299
+            },
+            "renderMS": 5.351542,
+            "sceneMS": 7.32525,
+            "terrainChanged": false,
+            "tick": 825,
+            "totalMS": 14.1035
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.688958,
+              "chartMS": 0.348667,
+              "lightingMS": 4.881375,
+              "tracedPaths": 4774
+            },
+            "renderMS": 5.739833,
+            "sceneMS": 6.891917,
+            "terrainChanged": false,
+            "tick": 850,
+            "totalMS": 14.045708
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.638917,
+              "chartMS": 0.345625,
+              "lightingMS": 4.575958,
+              "tracedPaths": 5342
+            },
+            "renderMS": 6.004625,
+            "sceneMS": 6.548875,
+            "terrainChanged": false,
+            "tick": 807,
+            "totalMS": 13.945542
+          }
+        ],
+        "terrainLoads": 0,
+        "total": {
+          "maximum": 21.906,
+          "mean": 12.532868232558139,
+          "median": 12.713417,
+          "p95": 13.945542,
+          "p99": 21.906
+        },
+        "warmup": 12,
+        "width": 1920
+      },
+      {
+        "audio": {
+          "maximum": 0.107125,
+          "mean": 0.0812581511627907,
+          "median": 0.080458,
+          "p95": 0.102333,
+          "p99": 0.107125
+        },
+        "budgetMS": 16.666666666666668,
+        "frames": 86,
+        "height": 1080,
+        "maxContacts": 130,
+        "maxDraws": 288,
+        "maxFootstepVoices": 0,
+        "maxLights": 9,
+        "maxSleepingBodies": 37,
+        "maxTriangles": 176369,
+        "maxVoices": 3,
+        "outputHeight": 1080,
+        "outputWidth": 1920,
+        "overBudget": 1,
+        "peakSample": 0.45798025,
+        "prefetchedLoads": 0,
+        "render": {
+          "maximum": 9.354125,
+          "mean": 5.142874116279069,
+          "median": 4.98225,
+          "p95": 6.073625,
+          "p99": 9.354125
+        },
+        "renderer": "Metal 4.1 · Apple M5 Ultra",
+        "scene": {
+          "maximum": 12.376042,
+          "mean": 5.870871174418605,
+          "median": 6.271959,
+          "p95": 6.553083,
+          "p99": 12.376042
+        },
+        "simulation": {
+          "maximum": 1.655167,
+          "mean": 1.3652272093023254,
+          "median": 1.331333,
+          "p95": 1.5755,
+          "p99": 1.655167
+        },
+        "slowest": [
+          {
+            "irradiance": {
+              "accelerationMS": 1.159625,
+              "chartMS": 0.633708,
+              "lightingMS": 5.592459,
+              "tracedPaths": 6807
+            },
+            "renderMS": 9.354125,
+            "sceneMS": 12.376042,
+            "terrainChanged": false,
+            "tick": 791,
+            "totalMS": 23.346583
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.652916,
+              "chartMS": 0.358,
+              "lightingMS": 4.479917,
+              "tracedPaths": 4914
+            },
+            "renderMS": 6.708958,
+            "sceneMS": 6.347666,
+            "terrainChanged": false,
+            "tick": 835,
+            "totalMS": 14.42175
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.660083,
+              "chartMS": 0.365,
+              "lightingMS": 4.298208,
+              "tracedPaths": 5306
+            },
+            "renderMS": 6.766125,
+            "sceneMS": 6.301834,
+            "terrainChanged": false,
+            "tick": 824,
+            "totalMS": 14.394917
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.668041,
+              "chartMS": 0.38825,
+              "lightingMS": 4.484959,
+              "tracedPaths": 6615
+            },
+            "renderMS": 5.956792,
+            "sceneMS": 6.551917,
+            "terrainChanged": false,
+            "tick": 792,
+            "totalMS": 14.021583
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.643834,
+              "chartMS": 0.337416,
+              "lightingMS": 4.509,
+              "tracedPaths": 5264
+            },
+            "renderMS": 6.011167,
+            "sceneMS": 6.462958,
+            "terrainChanged": false,
+            "tick": 831,
+            "totalMS": 13.869042
+          }
+        ],
+        "terrainLoads": 0,
+        "total": {
+          "maximum": 23.346583,
+          "mean": 12.46023065116279,
+          "median": 12.597791,
+          "p95": 13.869042,
+          "p99": 23.346583
+        },
+        "warmup": 12,
+        "width": 1920
+      },
+      {
+        "audio": {
+          "maximum": 0.108083,
+          "mean": 0.07980038372093023,
+          "median": 0.079458,
+          "p95": 0.100167,
+          "p99": 0.108083
+        },
+        "budgetMS": 16.666666666666668,
+        "frames": 86,
+        "height": 1080,
+        "maxContacts": 130,
+        "maxDraws": 288,
+        "maxFootstepVoices": 0,
+        "maxLights": 9,
+        "maxSleepingBodies": 37,
+        "maxTriangles": 176369,
+        "maxVoices": 3,
+        "outputHeight": 1080,
+        "outputWidth": 1920,
+        "overBudget": 1,
+        "peakSample": 0.45798025,
+        "prefetchedLoads": 0,
+        "render": {
+          "maximum": 8.621083,
+          "mean": 5.145403593023255,
+          "median": 5.131833,
+          "p95": 6.140875,
+          "p99": 8.621083
+        },
+        "renderer": "Metal 4.1 · Apple M5 Ultra",
+        "scene": {
+          "maximum": 12.449709,
+          "mean": 5.82605673255814,
+          "median": 6.243,
+          "p95": 6.543208,
+          "p99": 12.449709
+        },
+        "simulation": {
+          "maximum": 1.525666,
+          "mean": 1.3423855813953487,
+          "median": 1.295291,
+          "p95": 1.501375,
+          "p99": 1.525666
+        },
+        "slowest": [
+          {
+            "irradiance": {
+              "accelerationMS": 1.027541,
+              "chartMS": 0.5555,
+              "lightingMS": 5.547959,
+              "tracedPaths": 6807
+            },
+            "renderMS": 8.621083,
+            "sceneMS": 12.449709,
+            "terrainChanged": false,
+            "tick": 791,
+            "totalMS": 22.588458
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.641125,
+              "chartMS": 0.320625,
+              "lightingMS": 5.550916,
+              "tracedPaths": 4772
+            },
+            "renderMS": 5.972125,
+            "sceneMS": 7.486417,
+            "terrainChanged": false,
+            "tick": 849,
+            "totalMS": 14.830959
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.65625,
+              "chartMS": 0.359917,
+              "lightingMS": 4.3995,
+              "tracedPaths": 5351
+            },
+            "renderMS": 6.296167,
+            "sceneMS": 6.418,
+            "terrainChanged": false,
+            "tick": 813,
+            "totalMS": 14.215667
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.653834,
+              "chartMS": 0.344333,
+              "lightingMS": 5.232583,
+              "tracedPaths": 5927
+            },
+            "renderMS": 5.356209,
+            "sceneMS": 7.198958,
+            "terrainChanged": false,
+            "tick": 805,
+            "totalMS": 14.007084
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.644666,
+              "chartMS": 0.328417,
+              "lightingMS": 5.213875,
+              "tracedPaths": 5277
+            },
+            "renderMS": 5.419875,
+            "sceneMS": 7.186708,
+            "terrainChanged": false,
+            "tick": 829,
+            "totalMS": 13.971125
+          }
+        ],
+        "terrainLoads": 0,
+        "total": {
+          "maximum": 22.588458,
+          "mean": 12.393646290697674,
+          "median": 12.543125,
+          "p95": 13.971125,
+          "p99": 22.588458
+        },
+        "warmup": 12,
+        "width": 1920
+      }
+    ],
+    "after": [
+      {
+        "audio": {
+          "maximum": 0.107666,
+          "mean": 0.07927516279069768,
+          "median": 0.079542,
+          "p95": 0.100417,
+          "p99": 0.107666
+        },
+        "budgetMS": 16.666666666666668,
+        "frames": 86,
+        "height": 1080,
+        "maxContacts": 130,
+        "maxDraws": 288,
+        "maxFootstepVoices": 0,
+        "maxLights": 9,
+        "maxSleepingBodies": 37,
+        "maxTriangles": 176369,
+        "maxVoices": 3,
+        "outputHeight": 1080,
+        "outputWidth": 1920,
+        "overBudget": 0,
+        "peakSample": 0.45798025,
+        "prefetchedLoads": 0,
+        "render": {
+          "maximum": 5.805458,
+          "mean": 4.450651186046512,
+          "median": 4.455792,
+          "p95": 5.400833,
+          "p99": 5.805458
+        },
+        "renderer": "Metal 4.1 · Apple M5 Ultra",
+        "scene": {
+          "maximum": 8.036834,
+          "mean": 5.756116755813953,
+          "median": 6.216459,
+          "p95": 6.658416,
+          "p99": 8.036834
+        },
+        "simulation": {
+          "maximum": 1.568291,
+          "mean": 1.3648594767441862,
+          "median": 1.3495,
+          "p95": 1.519208,
+          "p99": 1.568291
+        },
+        "slowest": [
+          {
+            "irradiance": {
+              "accelerationMS": 1.075708,
+              "chartMS": 0.572625,
+              "lightingMS": 5.376834,
+              "tracedPaths": 6807
+            },
+            "renderMS": 4.903209,
+            "sceneMS": 8.036834,
+            "terrainChanged": false,
+            "tick": 791,
+            "totalMS": 14.44725
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.666292,
+              "chartMS": 0.365875,
+              "lightingMS": 4.608333,
+              "tracedPaths": 4772
+            },
+            "renderMS": 5.805458,
+            "sceneMS": 6.566833,
+            "terrainChanged": false,
+            "tick": 849,
+            "totalMS": 13.789458
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.666833,
+              "chartMS": 0.376375,
+              "lightingMS": 4.592917,
+              "tracedPaths": 4763
+            },
+            "renderMS": 5.294625,
+            "sceneMS": 6.5785,
+            "terrainChanged": false,
+            "tick": 846,
+            "totalMS": 13.28
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.640958,
+              "chartMS": 0.351458,
+              "lightingMS": 4.314584,
+              "tracedPaths": 5928
+            },
+            "renderMS": 5.486459,
+            "sceneMS": 6.255291,
+            "terrainChanged": false,
+            "tick": 800,
+            "totalMS": 13.16975
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.637375,
+              "chartMS": 0.349459,
+              "lightingMS": 4.308083,
+              "tracedPaths": 5923
+            },
+            "renderMS": 5.325583,
+            "sceneMS": 6.250708,
+            "terrainChanged": false,
+            "tick": 801,
+            "totalMS": 12.998708
+          }
+        ],
+        "terrainLoads": 0,
+        "total": {
+          "maximum": 14.44725,
+          "mean": 11.650902581395348,
+          "median": 12.1075,
+          "p95": 12.998708,
+          "p99": 14.44725
+        },
+        "warmup": 12,
+        "width": 1920
+      },
+      {
+        "audio": {
+          "maximum": 0.110875,
+          "mean": 0.08058232558139534,
+          "median": 0.080458,
+          "p95": 0.102708,
+          "p99": 0.110875
+        },
+        "budgetMS": 16.666666666666668,
+        "frames": 86,
+        "height": 1080,
+        "maxContacts": 130,
+        "maxDraws": 288,
+        "maxFootstepVoices": 0,
+        "maxLights": 9,
+        "maxSleepingBodies": 37,
+        "maxTriangles": 176369,
+        "maxVoices": 3,
+        "outputHeight": 1080,
+        "outputWidth": 1920,
+        "overBudget": 0,
+        "peakSample": 0.45798025,
+        "prefetchedLoads": 0,
+        "render": {
+          "maximum": 5.754167,
+          "mean": 4.481141918604651,
+          "median": 4.542833,
+          "p95": 5.386083,
+          "p99": 5.754167
+        },
+        "renderer": "Metal 4.1 · Apple M5 Ultra",
+        "scene": {
+          "maximum": 8.045625,
+          "mean": 5.8468833023255815,
+          "median": 6.268,
+          "p95": 6.839,
+          "p99": 8.045625
+        },
+        "simulation": {
+          "maximum": 1.658375,
+          "mean": 1.3726956744186047,
+          "median": 1.346083,
+          "p95": 1.589,
+          "p99": 1.658375
+        },
+        "slowest": [
+          {
+            "irradiance": {
+              "accelerationMS": 1.049416,
+              "chartMS": 0.547375,
+              "lightingMS": 5.435875,
+              "tracedPaths": 6807
+            },
+            "renderMS": 5.424416,
+            "sceneMS": 8.045625,
+            "terrainChanged": false,
+            "tick": 791,
+            "totalMS": 15.009916
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.629375,
+              "chartMS": 0.334625,
+              "lightingMS": 4.695375,
+              "tracedPaths": 4772
+            },
+            "renderMS": 5.539291,
+            "sceneMS": 6.603834,
+            "terrainChanged": false,
+            "tick": 849,
+            "totalMS": 13.5085
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.689375,
+              "chartMS": 0.370791,
+              "lightingMS": 4.764709,
+              "tracedPaths": 4778
+            },
+            "renderMS": 5.116792,
+            "sceneMS": 6.868,
+            "terrainChanged": false,
+            "tick": 852,
+            "totalMS": 13.474334
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.640875,
+              "chartMS": 0.364333,
+              "lightingMS": 4.416458,
+              "tracedPaths": 6615
+            },
+            "renderMS": 5.469542,
+            "sceneMS": 6.394333,
+            "terrainChanged": false,
+            "tick": 792,
+            "totalMS": 13.33425
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.633459,
+              "chartMS": 0.339333,
+              "lightingMS": 4.707791,
+              "tracedPaths": 5191
+            },
+            "renderMS": 5.386083,
+            "sceneMS": 6.525917,
+            "terrainChanged": false,
+            "tick": 837,
+            "totalMS": 13.285541
+          }
+        ],
+        "terrainLoads": 0,
+        "total": {
+          "maximum": 15.009916,
+          "mean": 11.781303220930232,
+          "median": 12.039667,
+          "p95": 13.285541,
+          "p99": 15.009916
+        },
+        "warmup": 12,
+        "width": 1920
+      },
+      {
+        "audio": {
+          "maximum": 0.116041,
+          "mean": 0.08011825581395349,
+          "median": 0.0795,
+          "p95": 0.102583,
+          "p99": 0.116041
+        },
+        "budgetMS": 16.666666666666668,
+        "frames": 86,
+        "height": 1080,
+        "maxContacts": 130,
+        "maxDraws": 288,
+        "maxFootstepVoices": 0,
+        "maxLights": 9,
+        "maxSleepingBodies": 37,
+        "maxTriangles": 176369,
+        "maxVoices": 3,
+        "outputHeight": 1080,
+        "outputWidth": 1920,
+        "overBudget": 0,
+        "peakSample": 0.45798025,
+        "prefetchedLoads": 0,
+        "render": {
+          "maximum": 5.7185,
+          "mean": 4.388379872093023,
+          "median": 4.310625,
+          "p95": 5.43,
+          "p99": 5.7185
+        },
+        "renderer": "Metal 4.1 · Apple M5 Ultra",
+        "scene": {
+          "maximum": 7.9955,
+          "mean": 5.750947593023255,
+          "median": 6.18225,
+          "p95": 6.681,
+          "p99": 7.9955
+        },
+        "simulation": {
+          "maximum": 1.541333,
+          "mean": 1.3651458255813953,
+          "median": 1.351083,
+          "p95": 1.51275,
+          "p99": 1.541333
+        },
+        "slowest": [
+          {
+            "irradiance": {
+              "accelerationMS": 1.052625,
+              "chartMS": 0.549625,
+              "lightingMS": 5.410125,
+              "tracedPaths": 6807
+            },
+            "renderMS": 5.43,
+            "sceneMS": 7.9955,
+            "terrainChanged": false,
+            "tick": 791,
+            "totalMS": 14.924833
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.678333,
+              "chartMS": 0.361083,
+              "lightingMS": 4.976334,
+              "tracedPaths": 6614
+            },
+            "renderMS": 5.700792,
+            "sceneMS": 7.0455,
+            "terrainChanged": false,
+            "tick": 793,
+            "totalMS": 14.231709
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.769666,
+              "chartMS": 0.371334,
+              "lightingMS": 4.472542,
+              "tracedPaths": 4777
+            },
+            "renderMS": 5.18875,
+            "sceneMS": 6.627625,
+            "terrainChanged": false,
+            "tick": 851,
+            "totalMS": 13.268875
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.613375,
+              "chartMS": 0.323584,
+              "lightingMS": 4.233166,
+              "tracedPaths": 4756
+            },
+            "renderMS": 5.7185,
+            "sceneMS": 6.125541,
+            "terrainChanged": false,
+            "tick": 844,
+            "totalMS": 13.194541
+          },
+          {
+            "irradiance": {
+              "accelerationMS": 0.656291,
+              "chartMS": 0.348834,
+              "lightingMS": 4.468875,
+              "tracedPaths": 4914
+            },
+            "renderMS": 5.382,
+            "sceneMS": 6.344416,
+            "terrainChanged": false,
+            "tick": 835,
+            "totalMS": 13.141083
+          }
+        ],
+        "terrainLoads": 0,
+        "total": {
+          "maximum": 14.924833,
+          "mean": 11.584591546511628,
+          "median": 11.854417,
+          "p95": 13.141083,
+          "p99": 14.924833
+        },
+        "warmup": 12,
+        "width": 1920
+      }
+    ]
+  }
+}

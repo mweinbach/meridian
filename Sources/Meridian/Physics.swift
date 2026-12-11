@@ -1,0 +1,455 @@
+import Foundation
+
+/// A box with the entity's full dimensions and orientation, or an inscribed sphere
+/// whose diameter is the shortest scale component. Dimensions are in metres.
+public struct Body: Codable, Sendable, Equatable {
+    public enum Kind: String, Codable, Sendable, CaseIterable { case dynamic, kinematic, trigger }
+    public enum Shape: String, Codable, Sendable, CaseIterable { case box, sphere }
+    public var kind: Kind
+    public var mass, restitution, friction, gravity: Float
+    /// Dynamic angular velocity in right-handed world radians/s, independent of `Entity.spin`.
+    public var angularVelocity: V3?
+    public var shape: Shape?
+    /// Maximum displaced water mass divided by rigid body mass. A value
+    /// of two floats at half volume under normal gravity.
+    public var buoyancy: Float?
+    /// Fraction of the collider's volume sealed against the ocean. When
+    /// supplied, lift follows displaced mass instead of an authored ratio.
+    public var displacement: Float?
+    /// Quadratic drag coefficient in displacement mode.
+    public var waterDrag: Float?
+    /// Fraction of critical heave damping distributed over the moving
+    /// ocean waterplane. This resistance radiates waves, not bubbles.
+    public var waveDamping: Float?
+    /// Fraction of collider volume occupied by the named solid. Use a
+    /// small value for a thin sealed hull. Omit to author the mass directly.
+    public var solidFraction: Float?
+    /// Effective drop of the mass center for buoyant torque, as a fraction
+    /// of the hull's half-height along local Y. Zero leaves the hull unballasted.
+    public var ballast: Float?
+    /// Principal radii of gyration (metres, local axes) for an assembly
+    /// whose mass extends beyond its collider. I = m k² for each axis.
+    public var radiusOfGyration: V3?
+
+    public init(kind: Kind = .dynamic, mass: Float = 1, restitution: Float = 0.15,
+                friction: Float = 0.6, gravity: Float = 1, angularVelocity: V3? = nil, shape: Shape? = nil,
+                buoyancy: Float? = nil, ballast: Float? = nil, displacement: Float? = nil,
+                waterDrag: Float? = nil, solidFraction: Float? = nil, radiusOfGyration: V3? = nil,
+                waveDamping: Float? = nil) {
+        self.kind = kind
+        self.mass = mass
+        self.restitution = restitution
+        self.friction = friction
+        self.gravity = gravity
+        self.angularVelocity = angularVelocity
+        self.shape = shape
+        self.buoyancy = buoyancy
+        self.ballast = ballast
+        self.displacement = displacement
+        self.waterDrag = waterDrag
+        self.waveDamping = waveDamping
+        self.solidFraction = solidFraction
+        self.radiusOfGyration = radiusOfGyration
+    }
+
+    public var displacesWater: Bool { (displacement ?? buoyancy ?? 0) > 0 }
+    public var effectiveWaterDrag: Float { waterDrag ?? (shape == .sphere ? 0.47 : 1.05) }
+
+    /// Kilograms displaced at full immersion. Legacy ratio-based hulls
+    /// specify the same quantity in multiples of their own mass.
+    public func displacedMass(scale: V3, in physics: WorldPhysics) -> Double {
+        if let buoyancy { return Double(buoyancy) * Double(mass) }
+        guard let displacement else { return 0 }
+        return volume(scale: scale) * Double(displacement) * physics.waterDensity
+    }
+
+    public func volume(scale: V3) -> Double {
+        let size = D3(scale)
+        return shape == .sphere ? Double.pi / 6 * pow(size.min(), 3) : size.x * size.y * size.z
+    }
+
+    /// Volume of material, excluding a concentric cavity. Factor the
+    /// difference before multiplication to preserve thin wall precision.
+    public func materialVolume(scale: V3, wallThickness: Float? = nil) -> Double {
+        guard let wallThickness else { return volume(scale: scale) }
+        let t = Double(wallThickness), size = D3(scale)
+        guard t > 0 && 2 * t < size.min() else { return 0 }
+        if shape == .sphere {
+            let r = size.min() * 0.5, inner = r - t
+            return 4 * .pi / 3 * t * (r*r + r*inner + inner*inner)
+        }
+        let inner = size - 2 * t
+        return 2 * t * (size.y * size.z + inner.x * size.z + inner.x * inner.y)
+    }
+
+    public var isValid: Bool {
+        if let k = radiusOfGyration {
+            let squared = D3(k)*D3(k)
+            guard kind == .dynamic, k.min() >= 0.0001, k.max() <= 1e6,
+                  squared.max()*2 <= squared.sum() else { return false }
+        }
+        return (0.001...1e6).contains(mass) && (0...1).contains(restitution) && (0...1).contains(friction)
+            && (-10...10).contains(gravity) && D3(angularVelocity ?? .zero).inWorld
+            && (kind == .dynamic || angularVelocity == nil || angularVelocity == .zero)
+            && (buoyancy.map { kind == .dynamic && (0...20).contains($0) } ?? true)
+            && (displacement.map { kind == .dynamic && buoyancy == nil && (0...1).contains($0) } ?? true)
+            && (waterDrag.map { displacement != nil && (0...10).contains($0) } ?? true)
+            && (waveDamping.map { (displacement ?? 0) > 0 && (0...4).contains($0) } ?? true)
+            && (solidFraction.map { kind == .dynamic && $0 > 0 && $0 <= 1 } ?? true)
+            && (ballast.map { kind == .dynamic && (0...1).contains($0) } ?? true)
+    }
+}
+
+/// Normal points from b towards a. Terrain is identified by the reserved empty ID.
+public struct Contact: Sendable, Codable, Equatable {
+    public let a, b: String
+    /// The IDs above always identify the two struck shapes. These IDs
+    /// identify a different body that receives a welded shape's impulse.
+    public internal(set) var ownerA, ownerB: String?
+    var participantA: String { ownerA ?? a }
+    var participantB: String { ownerB ?? b }
+    public internal(set) var normal: V3
+    public let trigger: Bool
+    /// Total resolved normal impulse (N·s) over the tick, always zero for a trigger.
+    public internal(set) var impulse: Float
+    /// Portion above the steady support threshold. A newly landed object
+    /// may also have several resting rows during the same simulation tick.
+    public internal(set) var impactImpulse: Float = 0
+    /// World-space centre of pressure; overlapping triggers report their contact location.
+    public internal(set) var point: D3
+    /// Same patch in each struck collider's local axes, in meters. These
+    /// remain attached to the material while the bodies move after impact.
+    public internal(set) var localPointA, localPointB: V3?
+    /// Fastest pre-solve closing speed and effective mass of its loaded
+    /// patch, including the rotational inertia of both participants.
+    public internal(set) var closingSpeed, effectiveMass: Float
+    /// Dissipated normal and tangential work in joules. Numerical position
+    /// correction and steady support do not excite a second impact.
+    public internal(set) var impactEnergy, tangentSpeed, frictionWork: Float
+    /// Actual work removed by the angular resistance row, separate from slip.
+    public internal(set) var rollingSpeed: Float = 0
+    public internal(set) var rollingWork: Float = 0
+    /// Fractions of the normal impulse carried by a wet patch and by
+    /// actual immersion. A damp surface can have no liquid column.
+    public internal(set) var wetness: Float?
+    public internal(set) var submergedFraction: Float?
+    /// The pressure-weighted water column on the immersed part only.
+    public internal(set) var water: FluidContact?
+    /// World velocity of the moving surface at the strongest strike.
+    public internal(set) var incidentVelocity: V3?
+
+    init(a: String, b: String, normal: V3, trigger: Bool, impulse: Float, point: D3) {
+        self.a = a
+        self.b = b
+        self.normal = normal
+        self.trigger = trigger
+        self.impulse = impulse
+        self.point = point
+        closingSpeed = 0
+        effectiveMass = 0
+        impactEnergy = 0
+        tangentSpeed = 0
+        frictionWork = 0
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(a: c.decode(String.self, forKey: .a), b: c.decode(String.self, forKey: .b),
+                      normal: c.decode(V3.self, forKey: .normal), trigger: c.decode(Bool.self, forKey: .trigger),
+                      impulse: c.decode(Float.self, forKey: .impulse), point: c.decode(D3.self, forKey: .point))
+        closingSpeed = try c.decodeIfPresent(Float.self, forKey: .closingSpeed) ?? 0
+        impactImpulse = try c.decodeIfPresent(Float.self, forKey: .impactImpulse) ?? 0
+        effectiveMass = try c.decodeIfPresent(Float.self, forKey: .effectiveMass) ?? 0
+        impactEnergy = try c.decodeIfPresent(Float.self, forKey: .impactEnergy) ?? 0
+        tangentSpeed = try c.decodeIfPresent(Float.self, forKey: .tangentSpeed) ?? 0
+        frictionWork = try c.decodeIfPresent(Float.self, forKey: .frictionWork) ?? 0
+        ownerA = try c.decodeIfPresent(String.self, forKey: .ownerA)
+        ownerB = try c.decodeIfPresent(String.self, forKey: .ownerB)
+        localPointA = try c.decodeIfPresent(V3.self, forKey: .localPointA)
+        localPointB = try c.decodeIfPresent(V3.self, forKey: .localPointB)
+        rollingSpeed = try c.decodeIfPresent(Float.self, forKey: .rollingSpeed) ?? 0
+        rollingWork = try c.decodeIfPresent(Float.self, forKey: .rollingWork) ?? 0
+        wetness = try c.decodeIfPresent(Float.self, forKey: .wetness)
+        submergedFraction = try c.decodeIfPresent(Float.self, forKey: .submergedFraction)
+        water = try c.decodeIfPresent(FluidContact.self, forKey: .water)
+        incidentVelocity = try c.decodeIfPresent(V3.self, forKey: .incidentVelocity)
+    }
+}
+
+extension Game {
+    /// A passive collider under a dynamic ancestor is a fixture on that
+    /// body. Independent movers and sensors cannot take a rigid impulse.
+    public func dynamicOwner(of id: String) -> String? {
+        guard let shape = entities[id], shape.collides, shape.body?.kind != .trigger else { return nil }
+        return Physics.dynamicOwner(shape, in: entities)
+    }
+
+    /// Apply a world-space impulse in N·s through the specified point or
+    /// the selected collider's center. Off-center fixtures produce torque.
+    public func applyImpulse(_ impulse: D3, to id: String, at point: D3? = nil) throws {
+        guard let owner = dynamicOwner(of: id), var entity = entities[owner],
+              impulse.inWorld, point?.inWorld != false else { throw SceneError.invalidEntity(id) }
+        let body = RigidBody(entity)
+        entity.velocity += impulse * body.inverseMass
+        if let point = point ?? (owner == id ? nil : worldEntity(id)?.position) {
+            let torque = (point - entity.position).crossed(with: impulse)
+            entity.body?.angularVelocity = V3(body.motion.angular + body.inverseInertia(torque))
+        }
+        guard entity.velocity.inWorld, entity.body?.isValid == true else { throw SceneError.invalidEntity(id) }
+        setMotion(owner, velocity: entity.velocity, angular: entity.body?.angularVelocity)
+    }
+}
+
+extension D3 {
+    func crossed(with b: D3) -> D3 { D3(y*b.z - z*b.y, z*b.x - x*b.z, x*b.y - y*b.x) }
+    func projected(on b: D3) -> Double { (self * b).sum() }
+    var norm: Double { projected(on: self).squareRoot() }
+    var absolute: D3 { D3(abs(x), abs(y), abs(z)) }
+}
+
+struct RigidMotion {
+    var linear = D3.zero, angular = D3.zero
+
+    func velocity(at arm: D3) -> D3 { linear + angular.crossed(with: arm) }
+}
+
+struct RigidBody {
+    let id: String
+    let material: Body
+    let half: D3
+    let radius: Double
+    let inverseMass: Double
+    let inverseMoments: D3
+    var basis: Basis
+    var position: D3
+    var motion: RigidMotion
+    /// Velocity contributed by external loads in this integration slice.
+    /// Contact work must distinguish resting support from approach speed.
+    var external = RigidMotion()
+    var rotated = false
+    var sleeping = false
+    /// Set only for a massless collider rigidly attached to another slot.
+    var owner: Int?
+    var orbitRadius = 0.0
+    var respondsToTerrain: Bool { inverseMass > 0 || (owner != nil && material.kind != .trigger) }
+    var moving: Bool { motion.linear != .zero || motion.angular != .zero }
+
+    init(_ entity: Entity, prescribed: RigidMotion? = nil) {
+        id = entity.id
+        material = entity.body ?? Body(kind: .kinematic)
+        inverseMass = material.kind == .dynamic ? 1 / Double(material.mass) : 0
+        half = D3(entity.scale) * 0.5
+        radius = material.shape == .sphere ? half.min() : 0
+        if let k = material.radiusOfGyration, inverseMass > 0 {
+            inverseMoments = inverseMass / (D3(k)*D3(k))
+        } else if let thickness = entity.wallThickness, inverseMass > 0 {
+            let t = Double(thickness)
+            if radius > 0 {
+                let k = (radius - t) / radius
+                let ratio = (1 + k + k*k) / (1 + k + k*k + k*k*k + k*k*k*k)
+                inverseMoments = D3(repeating: 2.5 * inverseMass * ratio / (radius * radius))
+            } else {
+                let interior = half - t
+                let volume = material.materialVolume(scale: entity.scale, wallThickness: thickness)
+                let empty = 8 * interior.x * interior.y * interior.z / volume
+                let h = half * half + empty * t * (half + interior)
+                inverseMoments = (3 * inverseMass) / D3(h.y + h.z, h.z + h.x, h.x + h.y)
+            }
+        } else if radius > 0 {
+            inverseMoments = D3(repeating: 2.5 * inverseMass / (radius * radius))
+        } else {
+            let h = half * half
+            inverseMoments = (3 * inverseMass) / D3(h.y + h.z, h.z + h.x, h.x + h.y)
+        }
+        position = entity.position
+        basis = Basis(entity)
+        motion = RigidMotion(linear: entity.velocity, angular: D3(material.angularVelocity ?? .zero))
+        if inverseMass == 0 {
+            // Game advances prescribed motion first. Sweep it over the same interval as
+            // dynamic bodies, but never write the temporary poses back to the scene.
+            if let prescribed { motion = prescribed }
+            else { motion.angular.y = -Double(entity.spin) }
+            position -= motion.linear * Game.timeStep
+            rotate(motion.angular * -Game.timeStep)
+        }
+    }
+
+    var extent: D3 {
+        if radius > 0 { return D3(repeating: radius) }
+        return basis.x.absolute * half.x + basis.y.absolute * half.y + basis.z.absolute * half.z
+    }
+
+    func inverseInertia(_ torque: D3) -> D3 {
+        basis.rotate(basis.inverse(torque) * inverseMoments)
+    }
+
+    mutating func advance(_ dt: Double) {
+        position += motion.linear * dt
+        let omega = motion.angular
+        if omega == .zero { return }
+        guard inverseMass > 0, inverseMoments.min() != inverseMoments.max(), omega.norm * dt < 0.5 else {
+            rotate(omega * dt)
+            return
+        }
+        // Torque-free Euler equations in principal coordinates. An implicit
+        // midpoint step paired with the Cayley rotation conserves both world
+        // angular momentum and rotational energy, even on an asymmetric box.
+        let moments = 1 / inverseMoments
+        let ratio = D3(moments.y - moments.z, moments.z - moments.x,
+                       moments.x - moments.y) * inverseMoments * (dt * 0.5)
+        let initial = basis.inverse(omega)
+        var mid = initial
+        for _ in 0..<8 {
+            let next = initial + D3(mid.y * mid.z, mid.z * mid.x, mid.x * mid.y) * ratio
+            if next == mid { break }
+            mid = next
+        }
+        if mid == initial {
+            rotate(omega * dt)
+        } else {
+            let speed = mid.norm
+            rotate(basis.rotate(mid) * (2 * atan(speed * dt * 0.5) / speed))
+            motion.angular = basis.rotate(mid * 2 - initial)
+        }
+    }
+
+    /// Reject free motion and require both small post-solve velocities and
+    /// sub-slop displacement. An unbalanced stack can move while nearly still.
+    func atRest(from entity: Entity, gravity: Double) -> Bool {
+        if motion.linear == .zero && motion.angular == .zero && !rotated && position == entity.position { return true }
+        let tolerance = min(0.0001, abs(Double(material.gravity)) * 0.001 * (gravity / WorldPhysics.standardGravity))
+        guard motion.linear.absolute.max() < tolerance && motion.angular.absolute.max() < tolerance,
+              (position - entity.position).absolute.max() < min(1e-6, half.min() * 1e-5) else { return false }
+        let initial = Basis(entity)
+        return (initial.x - basis.x).absolute.max() < 1e-6 && (initial.y - basis.y).absolute.max() < 1e-6
+    }
+
+    /// Exponential map, left-multiplied because angular velocity is in world space.
+    mutating func rotate(_ vector: D3) {
+        let angle = vector.norm
+        // Resting friction can leave nonzero residuals whose squared norm
+        // underflows to zero. Never divide by that norm to form a unit axis.
+        guard angle > 0 else { return }
+        let axis = vector / angle
+        let c = cos(angle), s = sin(angle)
+        func turn(_ v: D3) -> D3 {
+            v * c + axis.crossed(with: v) * s + axis * ((1 - c) * axis.projected(on: v))
+        }
+        basis = Basis(x: turn(basis.x), y: turn(basis.y), z: turn(basis.z))
+        rotated = true
+    }
+}
+
+enum Physics {
+    static func dynamicOwner(_ shape: Entity, in entities: [String: Entity]) -> String? {
+        var node = shape
+        while node.body?.kind != .dynamic {
+            guard !node.moves, let parent = node.parent, let ancestor = entities[parent] else { return nil }
+            node = ancestor
+        }
+        return node.id
+    }
+
+    /// Child velocities live in parent space. Include the linear and angular
+    /// motion inherited from each carrier when sweeping a prescribed collider.
+    static func inheritedMotion(_ world: Entity, in entities: [String: Entity]) -> RigidMotion {
+        var node = world, result = RigidMotion()
+        while true {
+            let parent = node.parent.flatMap { entities[$0]?.resolved(in: entities) }
+            let basis = parent.map(Basis.init)
+            let linear = basis.map { $0.rotate(node.velocity * D3(parent!.scale)) } ?? node.velocity
+            let spin = (basis?.y ?? D3(0, 1, 0)) * -Double(node.spin)
+            let omega = spin + D3(node.body?.angularVelocity ?? .zero)
+            result.linear += linear + omega.crossed(with: world.position - node.position)
+            result.angular += omega
+            guard let parent else { break }
+            node = parent
+        }
+        return result
+    }
+
+    static func step(_ entities: inout [String: Entity], ids: [String], ground: TerrainStream?,
+                     joints: [String: DistanceJoint], rest: inout PhysicsRest, ocean: Ocean? = nil,
+                     seconds: Double = 0, retry: Bool = false, beds: BreakerBeds = [:],
+                     settings: WorldPhysics = WorldPhysics(), basins: [BasinDomain] = [],
+                     surfaces: ContactSurfaces = ContactSurfaces())
+        -> (contacts: [Contact], sleeping: Bool, broken: [String], entries: [OceanEntry],
+            reactions: [BasinReaction], dragWork: [String: WaterDragWork]) {
+        // Reuse contacts only at a fixed point of the full solver: all inputs
+        // unchanged, including inherited transforms on prescribed colliders.
+        var sleeping = true
+        var world = PhysicsWorld(settings: settings, basins: basins)
+        world.surfaces = surfaces
+        world.bodies.reserveCapacity(ids.count + 1)
+        var fixtures: [(Int, String)] = []
+        for id in ids {
+            guard let entity = entities[id]?.resolved(in: entities) else { continue }
+            if entity.moves { sleeping = false }
+            var parent = entity.parent
+            while sleeping, let key = parent, let ancestor = entities[key] {
+                if ancestor.moves { sleeping = false }
+                parent = ancestor.parent
+            }
+            if entity.fracture != nil {
+                for piece in fractureColliders(entity) { world.bodies.append(RigidBody(piece)) }
+            } else {
+                let motion: RigidMotion?
+                if entity.parent == nil { motion = nil }
+                else if let root = dynamicOwner(entity, in: entities) {
+                    // This pose is already at the START of the dynamic
+                    // step. Rewinding by its owner's velocity would lag
+                    // one tick behind and miss a fast advancing fixture.
+                    fixtures.append((world.bodies.count, root))
+                    motion = RigidMotion()
+                } else { motion = inheritedMotion(entity, in: entities) }
+                var body = RigidBody(entity, prescribed: motion)
+                if ocean != nil || !basins.isEmpty, body.material.displacesWater {
+                    sleeping = false
+                    if rest.sleeping(id) { rest.wake(id) }
+                }
+                body.sleeping = rest.sleeping(id)
+                world.bodies.append(body)
+            }
+        }
+        world.bind(fixtures)
+        world.connect(joints)
+        world.simulate(ground: ground, ocean: ocean, seconds: seconds, beds: beds)
+        if let id = world.wake {
+            // No results have been committed. Replay this tick with the actual
+            // masses of the sleeping group, including the incoming collision.
+            if retry { rest = PhysicsRest() } else { rest.wake(id) }
+            return step(&entities, ids: ids, ground: ground, joints: joints, rest: &rest, ocean: ocean,
+                        seconds: seconds, retry: true, beds: beds, settings: settings, basins: basins, surfaces: surfaces)
+        }
+        var entries = [OceanEntry]()
+        for body in world.bodies where body.inverseMass > 0 && !body.sleeping {
+            guard body.position.inWorld, body.motion.linear.inWorld, body.motion.angular.inWorld,
+                  var entity = entities[body.id] else { sleeping = false; continue }
+            if body.atRest(from: entity, gravity: settings.gravity) {
+                if entity.velocity != .zero || (entity.body?.angularVelocity ?? .zero) != .zero {
+                    entity.velocity = .zero
+                    entity.body?.angularVelocity = .zero
+                    entities[body.id] = entity
+                    sleeping = false
+                }
+                continue
+            }
+            sleeping = false
+            if let ocean, (ocean.spray ?? 0) > 0, entries.count < HullSplash.capacity / 3,
+               let entry = OceanEntry.crossing(from: entity, to: body, sea: ocean, seconds: seconds, beds: beds) {
+                entries.append(entry)
+            }
+            entity.position = body.position
+            entity.velocity = body.motion.linear
+            if body.motion.angular != .zero || entity.body?.angularVelocity != nil {
+                entity.body?.angularVelocity = V3(body.motion.angular)
+            }
+            if body.rotated { body.basis.apply(to: &entity) }
+            entities[body.id] = entity
+        }
+        let contacts = world.contacts + rest.contacts
+        if !sleeping { rest.settle(world, entities: &entities, joints: joints) }
+        let reactions = world.basins.compactMap { $0.reaction.momentum.isEmpty ? nil : $0.reaction }
+        return (contacts, sleeping && world.broken.isEmpty, world.broken.sorted(), entries, reactions, world.dragWork)
+    }
+}

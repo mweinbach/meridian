@@ -1,0 +1,15 @@
+{
+  "color" : [
+    0.238,
+    0.056,
+    0.025
+  ],
+  "metallic" : 0,
+  "pattern" : "paintedSteel",
+  "relief" : 1.19,
+  "roughness" : 0.5,
+  "seed" : 855,
+  "size" : 256,
+  "surface" : "metal",
+  "wear" : 0.68
+}

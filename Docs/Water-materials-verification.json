@@ -1,0 +1,2579 @@
+{
+  "validatedUTC": "2026-12-11T02:56:39.493Z",
+  "scope": "Water on four materials, independent panel response and the native Breakwater character. Hashes are SHA-256. Relative paths start at the repository root.",
+  "audio": {
+    "recipe": "Examples/WaterMaterials.jsonl",
+    "recipeSHA256": "560fb46db1113f13a32358eb0641c64a867863904711aa364ea9a29cb96f0a82",
+    "nativeCommands": 58,
+    "verifier": "Examples/VerifyWaterMaterials.mjs",
+    "sampleRateHz": 48000,
+    "channels": 2,
+    "encoding": "signed 16-bit stereo PCM",
+    "usesRecordedAudio": false,
+    "panels": [
+      {
+        "panel": "Wood",
+        "material": "wood",
+        "kg": 2.60518340841463,
+        "mode1Hz": 418.6679784103713,
+        "mode1T60ms": 72.96663968784834
+      },
+      {
+        "panel": "Stone",
+        "material": "stone",
+        "kg": 10.19086450938664,
+        "mode1Hz": 500.5970989738383,
+        "mode1T60ms": 137.48245816801236
+      },
+      {
+        "panel": "Steel",
+        "material": "metal",
+        "kg": 30.074543758904184,
+        "mode1Hz": 562.506973074984,
+        "mode1T60ms": 914.569450496453
+      },
+      {
+        "panel": "Rubber",
+        "material": "rubber",
+        "kg": 4.290890319741743,
+        "mode1Hz": 23.087378494955026,
+        "mode1T60ms": 490.1288382624695
+      }
+    ],
+    "dimensionsMM": [
+      452,
+      326,
+      26
+    ],
+    "panelGeometry": "Fixed solid. Same direct listener, rigid collision boundary, flow, seed, gravity and solver settings in each four-way comparison.",
+    "gravity": 9.80665,
+    "densityKgPerM3": 1000,
+    "motionTest": "SHA-256 of every tick's water report and incident load, including points, impulses and lost energy. The material-dependent coupling is omitted. All four inputs match within each experiment.",
+    "motion": {
+      "Stream": {
+        "ticksPerPanel": 207,
+        "activeTicks": 150,
+        "incomingSHA256": "758a8f46c0e810f1608e38355346c19cfc5485b3acdd485c977dbe0e572ef814",
+        "impulseNs": 9.676334128263477,
+        "workJ": 7.939122148171828
+      },
+      "Pour": {
+        "ticksPerPanel": 83,
+        "activeTicks": 22,
+        "incomingSHA256": "fb3e4a871d3c4b0f839cb703e2da2f97c10a0de7a9e8eab6d4d4644ee8448890",
+        "impulseNs": 1.7403118375373563,
+        "workJ": 1.7379100962906768
+      }
+    },
+    "trials": [
+      {
+        "event": "Stream",
+        "material": "wood",
+        "ticks": 207,
+        "active": 150,
+        "incidentSHA256": "758a8f46c0e810f1608e38355346c19cfc5485b3acdd485c977dbe0e572ef814",
+        "joules": 7.939122148171828,
+        "impulse": 9.676334128263477,
+        "structural": 0.17120304255422253,
+        "splash": 2.2087640395079218,
+        "massKg": 2.60518340841463,
+        "firstModeHz": 418.6679784103713,
+        "decayRate": 94.67004796347412
+      },
+      {
+        "event": "Stream",
+        "material": "stone",
+        "ticks": 207,
+        "active": 150,
+        "incidentSHA256": "758a8f46c0e810f1608e38355346c19cfc5485b3acdd485c977dbe0e572ef814",
+        "joules": 7.939122148171828,
+        "impulse": 9.676334128263477,
+        "structural": 0.12281908240625998,
+        "splash": 6.08554246415001,
+        "massKg": 10.19086450938664,
+        "firstModeHz": 500.5970989738383,
+        "decayRate": 50.24463026796057
+      },
+      {
+        "event": "Stream",
+        "material": "metal",
+        "ticks": 207,
+        "active": 150,
+        "incidentSHA256": "758a8f46c0e810f1608e38355346c19cfc5485b3acdd485c977dbe0e572ef814",
+        "joules": 7.939122148171828,
+        "impulse": 9.676334128263477,
+        "structural": 0.050980004011240004,
+        "splash": 7.423036759959701,
+        "massKg": 30.074543758904184,
+        "firstModeHz": 562.506973074984,
+        "decayRate": 7.553013360803185,
+        "stiffness": [
+          {
+            "gpa": 200,
+            "firstModeHz": 562.506973074984,
+            "secondModeHz": 652.5077483174957,
+            "peakHz": 654.05,
+            "sha256": "bd66deaeb88d8562e0359fa7041573a15caac0b9c8dfef8add90ce67965381f3"
+          },
+          {
+            "gpa": 112.5,
+            "firstModeHz": 421.8802298062381,
+            "secondModeHz": 489.3808112381219,
+            "peakHz": 489.3,
+            "sha256": "22a8b5cde89a72c56a42aa53dcd135c2c9ba873126b02c42c831e9285d830a32"
+          },
+          {
+            "gpa": 50,
+            "firstModeHz": 281.253486537492,
+            "secondModeHz": 326.25387415874786,
+            "peakHz": 326.2,
+            "sha256": "26f70c957647badb970039b5fb26ed75c693dba58d247799df63d41fd0f8bc05"
+          }
+        ],
+        "identicalRename": true,
+        "quarterStiffnessHz": 281.253486537492
+      },
+      {
+        "event": "Stream",
+        "material": "rubber",
+        "ticks": 207,
+        "active": 150,
+        "incidentSHA256": "758a8f46c0e810f1608e38355346c19cfc5485b3acdd485c977dbe0e572ef814",
+        "joules": 7.939122148171828,
+        "impulse": 9.676334128263477,
+        "structural": 0.009506107126994345,
+        "splash": 0.20006198972814915,
+        "massKg": 4.290890319741743,
+        "firstModeHz": 23.087378494955026,
+        "decayRate": 14.09375400857959
+      },
+      {
+        "event": "Pour",
+        "material": "wood",
+        "ticks": 83,
+        "active": 22,
+        "incidentSHA256": "fb3e4a871d3c4b0f839cb703e2da2f97c10a0de7a9e8eab6d4d4644ee8448890",
+        "joules": 1.7379100962906768,
+        "impulse": 1.7403118375373563,
+        "structural": 0.04131780029220108,
+        "splash": 0.4835085356973043,
+        "massKg": 2.60518340841463,
+        "firstModeHz": 420.8694438758749,
+        "decayRate": 93.12643165182496
+      },
+      {
+        "event": "Pour",
+        "material": "stone",
+        "ticks": 83,
+        "active": 22,
+        "incidentSHA256": "fb3e4a871d3c4b0f839cb703e2da2f97c10a0de7a9e8eab6d4d4644ee8448890",
+        "joules": 1.7379100962906768,
+        "impulse": 1.7403118375373563,
+        "structural": 0.029662105031261172,
+        "splash": 1.3321530381400362,
+        "massKg": 10.19086450938664,
+        "firstModeHz": 501.27732286017766,
+        "decayRate": 49.6417735516126
+      },
+      {
+        "event": "Pour",
+        "material": "metal",
+        "ticks": 83,
+        "active": 22,
+        "incidentSHA256": "fb3e4a871d3c4b0f839cb703e2da2f97c10a0de7a9e8eab6d4d4644ee8448890",
+        "joules": 1.7379100962906768,
+        "impulse": 1.7403118375373563,
+        "structural": 0.012314136740542516,
+        "splash": 1.6249366478435476,
+        "massKg": 30.074543758904184,
+        "firstModeHz": 562.766616222394,
+        "decayRate": 7.2970020410452605,
+        "stiffness": [
+          {
+            "gpa": 200,
+            "firstModeHz": 562.766616222394,
+            "secondModeHz": 652.808934211346,
+            "peakHz": 652.4,
+            "sha256": "e041088758e28ca3a5a7b7b28519a707531c9e901dcd1000c3f5a59b62a2745f"
+          },
+          {
+            "gpa": 112.5,
+            "firstModeHz": 422.0749621667956,
+            "secondModeHz": 489.60670065850957,
+            "peakHz": 488.75,
+            "sha256": "81ed1c02476011150d70cfcdce2cf5b5119c96d9b472277c965ceda04470cf65"
+          },
+          {
+            "gpa": 50,
+            "firstModeHz": 281.383308111197,
+            "secondModeHz": 326.404467105673,
+            "peakHz": 326.2,
+            "sha256": "eeed45d7e55d6c893a7b65fde947fc693df30bbeaba676c437ed9b1995759e0c"
+          }
+        ],
+        "identicalRename": true,
+        "quarterStiffnessHz": 281.383308111197
+      },
+      {
+        "event": "Pour",
+        "material": "rubber",
+        "ticks": 83,
+        "active": 22,
+        "incidentSHA256": "fb3e4a871d3c4b0f839cb703e2da2f97c10a0de7a9e8eab6d4d4644ee8448890",
+        "joules": 1.7379100962906768,
+        "impulse": 1.7403118375373563,
+        "structural": 0.0022950617431776845,
+        "splash": 0.04379448323674121,
+        "massKg": 4.290890319741743,
+        "firstModeHz": 23.161505827922408,
+        "decayRate": 14.065033564476153
+      }
+    ],
+    "stiffnessCheck": "The cloned steel patch has the same PCM hash. For each elastic modulus, the second simulated mode and the peak within 100 to 800 Hz are compared independently. The peak search uses a Hann window over the whole stream or the second half of the pour.",
+    "waveformComparison": {
+      "method": "Zero-lag stereo fold-down. Scale the first waveform by a single least-squares gain to minimize the RMS residual relative to the second.",
+      "pour": [
+        {
+          "pair": [
+            "Wood",
+            "Stone"
+          ],
+          "correlation": 0.6579898089931896,
+          "rmsFractionAfterBestGain": 0.7530268330286152
+        },
+        {
+          "pair": [
+            "Wood",
+            "Steel"
+          ],
+          "correlation": 0.5465651812064226,
+          "rmsFractionAfterBestGain": 0.8374165646157177
+        },
+        {
+          "pair": [
+            "Wood",
+            "Rubber"
+          ],
+          "correlation": 0.6180004577182435,
+          "rmsFractionAfterBestGain": 0.7861777370671607
+        },
+        {
+          "pair": [
+            "Stone",
+            "Steel"
+          ],
+          "correlation": 0.7536339552521023,
+          "rmsFractionAfterBestGain": 0.6572943492006244
+        },
+        {
+          "pair": [
+            "Stone",
+            "Rubber"
+          ],
+          "correlation": 0.9111280848670452,
+          "rmsFractionAfterBestGain": 0.41212329825734245
+        },
+        {
+          "pair": [
+            "Steel",
+            "Rubber"
+          ],
+          "correlation": 0.7510039263578201,
+          "rmsFractionAfterBestGain": 0.6602977378388767
+        }
+      ],
+      "stream": [
+        {
+          "pair": [
+            "Wood",
+            "Stone"
+          ],
+          "correlation": 0.7056399032345323,
+          "rmsFractionAfterBestGain": 0.7085706224245822
+        },
+        {
+          "pair": [
+            "Wood",
+            "Steel"
+          ],
+          "correlation": 0.619023217299805,
+          "rmsFractionAfterBestGain": 0.785372686336747
+        },
+        {
+          "pair": [
+            "Wood",
+            "Rubber"
+          ],
+          "correlation": 0.6737103800117314,
+          "rmsFractionAfterBestGain": 0.7389954829797327
+        },
+        {
+          "pair": [
+            "Stone",
+            "Steel"
+          ],
+          "correlation": 0.8618712432576956,
+          "rmsFractionAfterBestGain": 0.5071271635846715
+        },
+        {
+          "pair": [
+            "Stone",
+            "Rubber"
+          ],
+          "correlation": 0.9349409703399317,
+          "rmsFractionAfterBestGain": 0.354803300407179
+        },
+        {
+          "pair": [
+            "Steel",
+            "Rubber"
+          ],
+          "correlation": 0.8655782365664182,
+          "rmsFractionAfterBestGain": 0.5007737177434233
+        }
+      ]
+    },
+    "comparisons": [
+      {
+        "name": "Water-Materials.wav",
+        "frames": 998400,
+        "samplePeakDbfs": -2.951820911936238,
+        "monoRmsDbfs": -31.719014402700072,
+        "firstNonzeroSample": 7368,
+        "fullScaleSamples": 0,
+        "sha256": "9c20f1cffcce658071ebf42d29c69ec835ca381c4235f69e957dcaaa1934f678",
+        "path": "dist/Previews/Water-Materials.wav",
+        "commonGainDB": 6,
+        "slots": [
+          {
+            "file": "Pour-Wood.wav",
+            "startsAt": 0,
+            "seconds": 1.38
+          },
+          {
+            "file": "Pour-Stone.wav",
+            "startsAt": 1.6,
+            "seconds": 1.38
+          },
+          {
+            "file": "Pour-Steel.wav",
+            "startsAt": 3.2,
+            "seconds": 1.38
+          },
+          {
+            "file": "Pour-Rubber.wav",
+            "startsAt": 4.8,
+            "seconds": 1.38
+          },
+          {
+            "file": "Stream-Wood.wav",
+            "startsAt": 6.4,
+            "seconds": 3.45
+          },
+          {
+            "file": "Stream-Stone.wav",
+            "startsAt": 10,
+            "seconds": 3.45
+          },
+          {
+            "file": "Stream-Steel.wav",
+            "startsAt": 13.6,
+            "seconds": 3.45
+          },
+          {
+            "file": "Stream-Rubber.wav",
+            "startsAt": 17.2,
+            "seconds": 3.45
+          }
+        ]
+      },
+      {
+        "name": "Panel-Stiffness.wav",
+        "frames": 230400,
+        "samplePeakDbfs": -6.79296604222877,
+        "monoRmsDbfs": -26.992436760928527,
+        "firstNonzeroSample": 7370,
+        "fullScaleSamples": 0,
+        "sha256": "ad0f7d10cd2c3bd4f22ba12af59569be96a6df7a29b2cc7be4eaac1dfe0c13a3",
+        "path": "dist/Previews/Panel-Stiffness.wav",
+        "commonGainDB": 21,
+        "monitor": "receiverOnly",
+        "slots": [
+          {
+            "gpa": 200,
+            "startsAt": 0,
+            "seconds": 1.38
+          },
+          {
+            "gpa": 112.5,
+            "startsAt": 1.6,
+            "seconds": 1.38
+          },
+          {
+            "gpa": 50,
+            "startsAt": 3.2,
+            "seconds": 1.38
+          }
+        ]
+      }
+    ],
+    "stems": [
+      {
+        "name": "Stream-Wood.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -15.728944513750559,
+        "monoRmsDbfs": -37.27873445162613,
+        "firstNonzeroSample": 24110,
+        "fullScaleSamples": 0,
+        "sha256": "ba338f07be99de433e1850539c7903712bbe09131cbe130e29f98cb933b836fe",
+        "path": "dist/Previews/WaterMaterials/Stream-Wood.wav"
+      },
+      {
+        "name": "Stream-Wood-surface.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -21.69782330873921,
+        "monoRmsDbfs": -40.13985125900295,
+        "firstNonzeroSample": 24111,
+        "fullScaleSamples": 0,
+        "sha256": "2582aee465578ea8782b2ffe7c542c077c558175b9b2935a0246546fb5b5d428",
+        "path": "dist/Previews/WaterMaterials/Stream-Wood-surface.wav"
+      },
+      {
+        "name": "Stream-Wood-water.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -17.432052493200075,
+        "monoRmsDbfs": -40.37784541753042,
+        "firstNonzeroSample": 24110,
+        "fullScaleSamples": 0,
+        "sha256": "4830180423c099a70efd5b989d5b4fc7efdf8ddf7eb3f9b65c24e84c56d77576",
+        "path": "dist/Previews/WaterMaterials/Stream-Wood-water.wav"
+      },
+      {
+        "name": "Stream-Stone.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -13.79917810160574,
+        "monoRmsDbfs": -37.0999570507614,
+        "firstNonzeroSample": 24110,
+        "fullScaleSamples": 0,
+        "sha256": "fe367e475331dfe68f0ac3b606b28c5bef6450ed2071149f471c1d1af32d537d",
+        "path": "dist/Previews/WaterMaterials/Stream-Stone.wav"
+      },
+      {
+        "name": "Stream-Stone-surface.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -30.0606912039457,
+        "monoRmsDbfs": -48.06587173465621,
+        "firstNonzeroSample": 24111,
+        "fullScaleSamples": 0,
+        "sha256": "be30af68f07feab87cccb41921157eb5fed1d2e471576a8ccc01fa9b226030b5",
+        "path": "dist/Previews/WaterMaterials/Stream-Stone-surface.wav"
+      },
+      {
+        "name": "Stream-Stone-water.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -13.916804044162653,
+        "monoRmsDbfs": -37.40152634466638,
+        "firstNonzeroSample": 24110,
+        "fullScaleSamples": 0,
+        "sha256": "a01f973cb3dc75399979f270016a1d19a91ae3550ee09cfcee96b8fc3523f456",
+        "path": "dist/Previews/WaterMaterials/Stream-Stone-water.wav"
+      },
+      {
+        "name": "Stream-Steel.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -8.951965488947305,
+        "monoRmsDbfs": -33.02386854740086,
+        "firstNonzeroSample": 24110,
+        "fullScaleSamples": 0,
+        "sha256": "bbac98544bc8f434452b2999fef10fdd9664b09aab8f6e6d239b9e1c16b05d2e",
+        "path": "dist/Previews/WaterMaterials/Stream-Steel.wav"
+      },
+      {
+        "name": "Stream-Steel-surface.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -27.32461644608676,
+        "monoRmsDbfs": -44.33573451792849,
+        "firstNonzeroSample": 24111,
+        "fullScaleSamples": 0,
+        "sha256": "bd66deaeb88d8562e0359fa7041573a15caac0b9c8dfef8add90ce67965381f3",
+        "path": "dist/Previews/WaterMaterials/Stream-Steel-surface.wav"
+      },
+      {
+        "name": "Stream-Steel-water.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -8.906023976148246,
+        "monoRmsDbfs": -33.369610739934004,
+        "firstNonzeroSample": 24110,
+        "fullScaleSamples": 0,
+        "sha256": "b9485e5732faf8ac64b63b46d0e389ff765f66221413636879fb950cb120f2a4",
+        "path": "dist/Previews/WaterMaterials/Stream-Steel-water.wav"
+      },
+      {
+        "name": "Stream-Rubber.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -28.82730491862948,
+        "monoRmsDbfs": -51.63281625234342,
+        "firstNonzeroSample": 24110,
+        "fullScaleSamples": 0,
+        "sha256": "27b233a55c8550760bd5521c53b71eb1bd40ea3bb6fae1d6934162cf0bceb007",
+        "path": "dist/Previews/WaterMaterials/Stream-Rubber.wav"
+      },
+      {
+        "name": "Stream-Rubber-surface.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -50.13699526395601,
+        "monoRmsDbfs": -65.66486848053935,
+        "firstNonzeroSample": 24116,
+        "fullScaleSamples": 0,
+        "sha256": "9fab102578602f1f0bec2b1412a0b9848716c91d41f4974c87a5a048993723bc",
+        "path": "dist/Previews/WaterMaterials/Stream-Rubber-surface.wav"
+      },
+      {
+        "name": "Stream-Rubber-water.wav",
+        "frames": 165600,
+        "samplePeakDbfs": -29.08749222659852,
+        "monoRmsDbfs": -51.82582204914965,
+        "firstNonzeroSample": 24110,
+        "fullScaleSamples": 0,
+        "sha256": "b125c8339872aca34ecadc334702fea6c219e1c6ce7bd0650c9740657aa6239c",
+        "path": "dist/Previews/WaterMaterials/Stream-Rubber-water.wav"
+      },
+      {
+        "name": "Pour-Wood.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -20.041982723075222,
+        "monoRmsDbfs": -41.69665935303161,
+        "firstNonzeroSample": 7368,
+        "fullScaleSamples": 0,
+        "sha256": "18751510a4651ad9d3faa3fc45efc820f246823ad9ca32860db6eeb8dc165fee",
+        "path": "dist/Previews/WaterMaterials/Pour-Wood.wav"
+      },
+      {
+        "name": "Pour-Wood-surface.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -23.35069496916053,
+        "monoRmsDbfs": -44.17821198607936,
+        "firstNonzeroSample": 7370,
+        "fullScaleSamples": 0,
+        "sha256": "26a7fbf597ae17b6f2ad7833b1fde3f356fb41510da7f94280d754e476aa4cf7",
+        "path": "dist/Previews/WaterMaterials/Pour-Wood-surface.wav"
+      },
+      {
+        "name": "Pour-Wood-water.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -20.178898051096915,
+        "monoRmsDbfs": -44.75323946536476,
+        "firstNonzeroSample": 7368,
+        "fullScaleSamples": 0,
+        "sha256": "297eafda8e8db18fb97e21667ef08774ba8fde04bf2645830899e4e7497e8ea7",
+        "path": "dist/Previews/WaterMaterials/Pour-Wood-water.wav"
+      },
+      {
+        "name": "Pour-Stone.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -17.573224918506863,
+        "monoRmsDbfs": -41.83759121294588,
+        "firstNonzeroSample": 7368,
+        "fullScaleSamples": 0,
+        "sha256": "04098582a079afe1e2f655b15790703835d4922c5c47b715042f71d947e793c0",
+        "path": "dist/Previews/WaterMaterials/Pour-Stone.wav"
+      },
+      {
+        "name": "Pour-Stone-surface.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -32.4005477784062,
+        "monoRmsDbfs": -52.23679574440914,
+        "firstNonzeroSample": 7370,
+        "fullScaleSamples": 0,
+        "sha256": "422b9cd26018b0a88e252fa153dafb45b8918d407bd92946c1692f1e9ae90fe9",
+        "path": "dist/Previews/WaterMaterials/Pour-Stone-surface.wav"
+      },
+      {
+        "name": "Pour-Stone-water.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -17.35156339306971,
+        "monoRmsDbfs": -42.23559956813472,
+        "firstNonzeroSample": 7368,
+        "fullScaleSamples": 0,
+        "sha256": "d16f75cbef65f2340f74c273937c421c4e9844dadce9091fc6a1529f9d818533",
+        "path": "dist/Previews/WaterMaterials/Pour-Stone-water.wav"
+      },
+      {
+        "name": "Pour-Steel.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -12.696156171108658,
+        "monoRmsDbfs": -36.95662984430801,
+        "firstNonzeroSample": 7367,
+        "fullScaleSamples": 0,
+        "sha256": "7b0d5d4e170ccbc833c8cda30c6e8367b9566a2021b7e4006b019c0861c03381",
+        "path": "dist/Previews/WaterMaterials/Pour-Steel.wav"
+      },
+      {
+        "name": "Pour-Steel-surface.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -29.155676620997774,
+        "monoRmsDbfs": -47.35379089171228,
+        "firstNonzeroSample": 7370,
+        "fullScaleSamples": 0,
+        "sha256": "e041088758e28ca3a5a7b7b28519a707531c9e901dcd1000c3f5a59b62a2745f",
+        "path": "dist/Previews/WaterMaterials/Pour-Steel-surface.wav"
+      },
+      {
+        "name": "Pour-Steel-water.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -13.266721482199129,
+        "monoRmsDbfs": -37.36572387153781,
+        "firstNonzeroSample": 7367,
+        "fullScaleSamples": 0,
+        "sha256": "78df990111b13973972d5b439959ced62137f190506225b56925adecc31e6ebf",
+        "path": "dist/Previews/WaterMaterials/Pour-Steel-water.wav"
+      },
+      {
+        "name": "Pour-Rubber.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -32.46710664538475,
+        "monoRmsDbfs": -56.855259810009066,
+        "firstNonzeroSample": 7369,
+        "fullScaleSamples": 0,
+        "sha256": "f367586b68740b9b863d28d2be71ce814d1377e068d8d1df0324eb3efb858721",
+        "path": "dist/Previews/WaterMaterials/Pour-Rubber.wav"
+      },
+      {
+        "name": "Pour-Rubber-surface.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -52.80777343136036,
+        "monoRmsDbfs": -69.33014158321896,
+        "firstNonzeroSample": 7382,
+        "fullScaleSamples": 0,
+        "sha256": "f3d17e5f49a4c1566ae41fa71219f4b5eed4393f5891bca03a7330b2b06eb8c9",
+        "path": "dist/Previews/WaterMaterials/Pour-Rubber-surface.wav"
+      },
+      {
+        "name": "Pour-Rubber-water.wav",
+        "frames": 66240,
+        "samplePeakDbfs": -32.692726853578534,
+        "monoRmsDbfs": -57.093063841231,
+        "firstNonzeroSample": 7369,
+        "fullScaleSamples": 0,
+        "sha256": "1020ddca2135a5a32802cfa44ae6c6810478de4470399802cc5de67d0fdfab9b",
+        "path": "dist/Previews/WaterMaterials/Pour-Rubber-water.wav"
+      }
+    ],
+    "cliMatchesMCP": 24,
+    "bench": {
+      "folder": "Examples/Breakwater/Levels",
+      "script": "Examples/Breakwater/Scripts/ListeningStream.jsonl",
+      "selected": "Panel",
+      "sameAsExperiment": [
+        "Stream-Wood.wav",
+        "Stream-Wood-water.wav",
+        "Stream-Wood-surface.wav",
+        "Stream-Stone.wav",
+        "Stream-Stone-water.wav",
+        "Stream-Stone-surface.wav",
+        "Stream-Steel.wav",
+        "Stream-Steel-water.wav",
+        "Stream-Steel-surface.wav",
+        "Stream-Rubber.wav",
+        "Stream-Rubber-water.wav",
+        "Stream-Rubber-surface.wav"
+      ],
+      "levels": [
+        "Bench-Wood.scene.json",
+        "Bench-Stone.scene.json",
+        "Bench-Steel.scene.json",
+        "Bench-Rubber.scene.json"
+      ]
+    },
+    "limits": "The comparison models the mechanical response of panels under particle-liquid pressure. It is not an absolute acoustic calibration. Microscopic oscillation does not displace the fixed fluid boundary. Ocean breakers and basins keep separate pressure models."
+  },
+  "character": {
+    "editSource": "Examples/Breakwater/Art/Models/Mara/Mara.control.glb",
+    "runtimeModel": "Examples/Breakwater/Art/Models/Mara/Mara.glb",
+    "control": {
+      "triangles": 410628,
+      "vertices": 255865,
+      "meshes": 11,
+      "parts": 48,
+      "refined": 0,
+      "morphTargets": 108,
+      "jointCount": 54,
+      "clips": [
+        "On watch",
+        "Headway",
+        "Hurry",
+        "Vault",
+        "Test the line",
+        "Stand the watch"
+      ]
+    },
+    "runtime": {
+      "triangles": 1099014,
+      "vertices": 606956,
+      "meshes": 11,
+      "parts": 48,
+      "refined": 12,
+      "morphTargets": 108,
+      "jointCount": 54,
+      "clips": [
+        "On watch",
+        "Headway",
+        "Hurry",
+        "Vault",
+        "Test the line",
+        "Stand the watch"
+      ],
+      "sha256": "f4fb10ea0a423f272e5d3efe0b28732d34de88317136732562bcf6a20eccac49",
+      "controlSHA256": "3c796cfd61998578b3ad33b8362a5038127e1c2d0872d58e12b1ca12818ee7b7",
+      "maps": [
+        {
+          "index": 0,
+          "name": "vit_face_bc",
+          "width": 4096,
+          "height": 4096,
+          "bytes": 22094686
+        },
+        {
+          "index": 1,
+          "name": "vit_face_n",
+          "width": 4096,
+          "height": 4096,
+          "bytes": 20284977
+        },
+        {
+          "index": 2,
+          "name": "complexion-orm",
+          "width": 4096,
+          "height": 4096,
+          "bytes": 17437023
+        },
+        {
+          "index": 3,
+          "name": "Sea-iris",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 2759140
+        },
+        {
+          "index": 4,
+          "name": "color",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 5348690
+        },
+        {
+          "index": 5,
+          "name": "normal",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 6731406
+        },
+        {
+          "index": 6,
+          "name": "orm",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 4184506
+        },
+        {
+          "index": 7,
+          "name": "Madder-color",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 5643186
+        },
+        {
+          "index": 8,
+          "name": "Madder-normal",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 6910323
+        },
+        {
+          "index": 9,
+          "name": "Madder-orm",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 5842960
+        },
+        {
+          "index": 10,
+          "name": "Brass-color",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 896366
+        },
+        {
+          "index": 11,
+          "name": "Brass-normal",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 610447
+        },
+        {
+          "index": 12,
+          "name": "Brass-orm",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 1047113
+        },
+        {
+          "index": 13,
+          "name": "Hide-color",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 4237012
+        },
+        {
+          "index": 14,
+          "name": "Hide-normal",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 6794651
+        },
+        {
+          "index": 15,
+          "name": "Hide-orm",
+          "width": 2048,
+          "height": 2048,
+          "bytes": 5698465
+        }
+      ]
+    },
+    "refinement": {
+      "vertices": 606956,
+      "triangles": 1099014,
+      "refinedControlVertices": 121714,
+      "refinedParts": [
+        0,
+        2,
+        3,
+        4,
+        5,
+        20,
+        21,
+        24,
+        25,
+        26,
+        35,
+        39
+      ],
+      "untouchedParts": 36,
+      "morphTargets": 14,
+      "checkedAttributePrefixes": 72,
+      "unchangedAnimationAccessors": 672,
+      "maxWeightSumError": 1.7482670955359936e-7,
+      "orientationChecks": 26,
+      "minimumChildToParentAreaRatio": 0.1442,
+      "inverted": 0,
+      "skipped": 0
+    },
+    "sourceEdits": {
+      "eyeDisks": "Rebuilt the two pupil centers as a closed fan and half-density inner ring. Original eye geometry was reproduced before modifying the topology.",
+      "changed": [
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59
+      ],
+      "total": 1102
+    },
+    "vertexAudit": "Every original position, UV, normal, joint, weight and morph prefix on the 12 selected primitives was compared to the control. The 36 other primitives and 672 animation accessors were checked byte for byte.",
+    "motion": {
+      "sampleRateHz": 60,
+      "method": "Compare signed area projected onto the deformed control triangle. All four children must keep positive area. Independent 60 Hz samples exclude the duplicate looping endpoint.",
+      "samples": 2114,
+      "assessed": 1940330672,
+      "skipped": 0,
+      "flips": 0,
+      "minAreaRatio": 0.030032366514205933,
+      "clips": [
+        {
+          "clip": "Headway",
+          "seconds": 0.9319999814033508,
+          "frames": 56,
+          "trianglesChecked": 51399488,
+          "skipped": 0,
+          "minAreaRatio": 0.144090473651886
+        },
+        {
+          "clip": "Hurry",
+          "seconds": 0.5759999752044678,
+          "frames": 35,
+          "trianglesChecked": 32124680,
+          "skipped": 0,
+          "minAreaRatio": 0.15448284149169922
+        },
+        {
+          "clip": "On watch",
+          "seconds": 24,
+          "frames": 1440,
+          "trianglesChecked": 1321701120,
+          "skipped": 0,
+          "minAreaRatio": 0.12517327070236206
+        },
+        {
+          "clip": "Stand the watch",
+          "seconds": 5.933333396911621,
+          "frames": 356,
+          "trianglesChecked": 326753888,
+          "skipped": 0,
+          "minAreaRatio": 0.030032366514205933
+        },
+        {
+          "clip": "Test the line",
+          "seconds": 3.0333333015441895,
+          "frames": 182,
+          "trianglesChecked": 167048336,
+          "skipped": 0,
+          "minAreaRatio": 0.14088551700115204
+        },
+        {
+          "clip": "Vault",
+          "seconds": 0.7360000014305115,
+          "frames": 45,
+          "trianglesChecked": 41303160,
+          "skipped": 0,
+          "minAreaRatio": 0.1591053158044815
+        }
+      ],
+      "scope": "Checks parent-relative orientation and collapse. Separate tests exercise pinned coat vertices, leg contacts, footing and a moving hem. This is not a general self-intersection test."
+    },
+    "hair": {
+      "layers": [
+        {
+          "name": "Crown",
+          "guides": 1550,
+          "flexible": 0
+        },
+        {
+          "name": "Tendrils",
+          "guides": 289,
+          "flexible": 289
+        },
+        {
+          "name": "Silk",
+          "guides": 4021,
+          "flexible": 0
+        },
+        {
+          "name": "Flyaway",
+          "guides": 202,
+          "flexible": 202
+        }
+      ],
+      "totalGuides": 6062,
+      "flexibleGuides": 491,
+      "extraGuides": 1172,
+      "guideSource": "Examples/Breakwater/Scripts/Character/bun.py",
+      "matchedGroomFiles": 4,
+      "vertexStride": 48,
+      "firstFrame": {
+        "test": "StrandCoverageTests.testTexturedUnderlayerMatchesFromFirstFrame",
+        "repeatedFrozenHDRComparisons": 18,
+        "maxDifference": 0,
+        "backends": [
+          "Metal 4.1",
+          "Metal"
+        ],
+        "views": [
+          "Full scene",
+          "Without hair",
+          "Hair only"
+        ]
+      }
+    },
+    "renders": {
+      "script": "Examples/Breakwater/Scripts/MaraDetail.jsonl",
+      "shots": [
+        {
+          "name": "Mara-portrait.png",
+          "width": 2480,
+          "height": 1654,
+          "fingerprint": "7fd57337cbf6854b",
+          "tick": 569,
+          "visibleSceneTriangles": 1853997,
+          "renderWidth": 3968,
+          "renderHeight": 2646
+        },
+        {
+          "name": "Mara-front.png",
+          "width": 1920,
+          "height": 1280,
+          "fingerprint": "c452b87c2b16050d",
+          "tick": 569,
+          "visibleSceneTriangles": 1979935,
+          "renderWidth": 2976,
+          "renderHeight": 1984
+        },
+        {
+          "name": "Mara-detail.png",
+          "width": 1920,
+          "height": 1272,
+          "fingerprint": "a3d6887c41919ff7",
+          "tick": 569,
+          "visibleSceneTriangles": 1767639,
+          "renderWidth": 3456,
+          "renderHeight": 2290
+        },
+        {
+          "name": "Mara-fabric.png",
+          "width": 1860,
+          "height": 1200,
+          "fingerprint": "a9460eebfd7410cf",
+          "tick": 569,
+          "visibleSceneTriangles": 1847934,
+          "renderWidth": 3162,
+          "renderHeight": 2040
+        },
+        {
+          "name": "Mara-grip.png",
+          "width": 1920,
+          "height": 1260,
+          "fingerprint": "c9eceb1a33193be7",
+          "tick": 1714,
+          "visibleSceneTriangles": 1545279,
+          "renderWidth": 2880,
+          "renderHeight": 1890
+        }
+      ],
+      "pairedRenders": [
+        {
+          "view": "Portrait",
+          "control": "2dc8ea40cdb80dc5",
+          "detail": "c8c4dc54b4532dc5",
+          "width": 1140,
+          "height": 760,
+          "tick": 569
+        },
+        {
+          "view": "Iris",
+          "control": "b1fe1921754fedc5",
+          "detail": "c3578f2fa8842dc5",
+          "width": 1140,
+          "height": 760,
+          "tick": 569
+        },
+        {
+          "view": "Fabric",
+          "control": "9739fffa812f2dc5",
+          "detail": "d814a5b13fcb2dc5",
+          "width": 1140,
+          "height": 760,
+          "tick": 569
+        },
+        {
+          "view": "Grip",
+          "control": "a4bc5ba2d7bf6dc5",
+          "detail": "ac3bb4674446adc5",
+          "width": 1140,
+          "height": 760,
+          "tick": 1714
+        }
+      ],
+      "comparison": "Same camera, lighting, groom and simulation tick. Only the control GLB and finished GLB differ.",
+      "distantGeometry": {
+        "cameraSwitch": "Close, distant adaptive, distant full resolution, close",
+        "captures": [
+          {
+            "triangles": 1868758,
+            "fingerprint": "783c49da85944091"
+          },
+          {
+            "triangles": 1522890,
+            "fingerprint": "7b99469024956091"
+          },
+          {
+            "triangles": 2211276,
+            "fingerprint": "8fec9a30eebd6091"
+          },
+          {
+            "triangles": 1868758,
+            "fingerprint": "783c49da85944091"
+          }
+        ],
+        "savedTriangles": 688386,
+        "restoredPixelsEqual": true,
+        "adaptiveVsFull": {
+          "rmsColorSteps": 0.2734423579185501,
+          "pixelsChangedByMoreThan4": 197,
+          "totalPixels": 453600
+        }
+      },
+      "contact": {
+        "tick": 1714,
+        "joint": "RightHand",
+        "position": [
+          3.6755714553388312,
+          1.1622998714447021,
+          -9.23093568597205
+        ],
+        "maintainedWorldPosition": true,
+        "wheelRadiusM": 0.19,
+        "tubeRadiusM": 0.022,
+        "spokesAndHubTriangles": 4032,
+        "rimTriangles": 6912
+      }
+    },
+    "rebuild": {
+      "baker": "Examples/Breakwater/Scripts/Character/Detail.swift",
+      "workerTest": "Examples/VerifyMara.mjs",
+      "triangles": 1099014,
+      "parts": 48,
+      "joints": 54,
+      "clips": 6,
+      "maps": 16,
+      "privateUntilMerge": true,
+      "matchedShippedGLB": true,
+      "sha256": "f4fb10ea0a423f272e5d3efe0b28732d34de88317136732562bcf6a20eccac49",
+      "independentNativeBakeMatches": true,
+      "standaloneMCPMapOverrideMatches": true,
+      "preflightMatchedPublish": true,
+      "unchangedSource": true
+    },
+    "limits": "Procedural chart detail on the source character. The GLB contains the complete skinned mesh. Camera-dependent selection is a Meridian raster feature.",
+    "facialShapes": 10,
+    "note": "The morph count is summed over GLB primitives, including repeated brow, lash and lip targets. Fourteen targets are on the selected primitives.",
+    "repeatableStills": [
+      {
+        "name": "Mara-portrait.png",
+        "identical": true
+      },
+      {
+        "name": "Mara-front.png",
+        "identical": true
+      },
+      {
+        "name": "Mara-detail.png",
+        "identical": true
+      },
+      {
+        "name": "Mara-fabric.png",
+        "identical": true
+      },
+      {
+        "name": "Mara-grip.png",
+        "identical": true
+      }
+    ]
+  },
+  "agent": {
+    "launcher": "script/meridian-mcp.sh",
+    "server": {
+      "name": "meridian",
+      "version": "2.1.0"
+    },
+    "protocol": "2025-11-25",
+    "toolCount": 101,
+    "resourceCount": 5,
+    "projectPath": "Examples/Breakwater",
+    "scene": "Levels/LastLight.scene.json",
+    "missingFiles": [],
+    "unsavedChanges": false,
+    "receiverOnly": "boolean",
+    "refinementPreflight": {
+      "morphTargets": 14,
+      "originalTriangles": 410628,
+      "refinedParts": 12,
+      "sourceImages": [
+        {
+          "bindings": [
+            "Skin • windburn and freckles / baseColor"
+          ],
+          "height": 2048,
+          "index": 0,
+          "name": "vit_face_bc",
+          "replaceable": true,
+          "width": 2048
+        },
+        {
+          "bindings": [
+            "Skin • windburn and freckles / normal"
+          ],
+          "height": 2048,
+          "index": 1,
+          "name": "vit_face_n",
+          "replaceable": true,
+          "width": 2048
+        },
+        {
+          "bindings": [
+            "Skin • windburn and freckles / occlusion",
+            "Skin • windburn and freckles / metallicRoughness"
+          ],
+          "height": 2048,
+          "index": 2,
+          "name": "complexion-orm",
+          "replaceable": true,
+          "width": 2048
+        },
+        {
+          "bindings": [
+            "Cornea • sea glass / baseColor"
+          ],
+          "height": 1024,
+          "index": 3,
+          "name": "Sea-iris",
+          "replaceable": true,
+          "width": 1024
+        },
+        {
+          "bindings": [
+            "Oilskin | amber sailcloth / baseColor",
+            "Oilskin | aged fold / baseColor",
+            "Lining | graphite ripstop / baseColor",
+            "Trousers | navy drill / baseColor"
+          ],
+          "height": 1024,
+          "index": 4,
+          "name": "color",
+          "replaceable": true,
+          "width": 1024
+        },
+        {
+          "bindings": [
+            "Oilskin | amber sailcloth / normal",
+            "Oilskin | aged fold / normal",
+            "Lining | graphite ripstop / normal",
+            "Trousers | navy drill / normal"
+          ],
+          "height": 1024,
+          "index": 5,
+          "name": "normal",
+          "replaceable": true,
+          "width": 1024
+        },
+        {
+          "bindings": [
+            "Oilskin | amber sailcloth / occlusion",
+            "Oilskin | amber sailcloth / metallicRoughness",
+            "Oilskin | aged fold / occlusion",
+            "Oilskin | aged fold / metallicRoughness",
+            "Lining | graphite ripstop / occlusion",
+            "Lining | graphite ripstop / metallicRoughness",
+            "Trousers | navy drill / occlusion",
+            "Trousers | navy drill / metallicRoughness"
+          ],
+          "height": 1024,
+          "index": 6,
+          "name": "orm",
+          "replaceable": true,
+          "width": 1024
+        },
+        {
+          "bindings": [
+            "Wool | madder / baseColor",
+            "Wool | rib welt / baseColor"
+          ],
+          "height": 512,
+          "index": 7,
+          "name": "Madder-color",
+          "replaceable": true,
+          "width": 512
+        },
+        {
+          "bindings": [
+            "Wool | madder / normal",
+            "Wool | rib welt / normal"
+          ],
+          "height": 512,
+          "index": 8,
+          "name": "Madder-normal",
+          "replaceable": true,
+          "width": 512
+        },
+        {
+          "bindings": [
+            "Wool | madder / occlusion",
+            "Wool | madder / metallicRoughness",
+            "Wool | rib welt / occlusion",
+            "Wool | rib welt / metallicRoughness"
+          ],
+          "height": 512,
+          "index": 9,
+          "name": "Madder-orm",
+          "replaceable": true,
+          "width": 512
+        },
+        {
+          "bindings": [
+            "Fastenings | brushed brass / baseColor"
+          ],
+          "height": 256,
+          "index": 10,
+          "name": "Brass-color",
+          "replaceable": true,
+          "width": 256
+        },
+        {
+          "bindings": [
+            "Fastenings | brushed brass / normal"
+          ],
+          "height": 256,
+          "index": 11,
+          "name": "Brass-normal",
+          "replaceable": true,
+          "width": 256
+        },
+        {
+          "bindings": [
+            "Fastenings | brushed brass / occlusion",
+            "Fastenings | brushed brass / metallicRoughness"
+          ],
+          "height": 256,
+          "index": 12,
+          "name": "Brass-orm",
+          "replaceable": true,
+          "width": 256
+        },
+        {
+          "bindings": [
+            "Leather | oiled pull / baseColor",
+            "Gloves | black oiled kid / baseColor",
+            "Boots | waxed hide / baseColor"
+          ],
+          "height": 512,
+          "index": 13,
+          "name": "Hide-color",
+          "replaceable": true,
+          "width": 512
+        },
+        {
+          "bindings": [
+            "Leather | oiled pull / normal",
+            "Gloves | black oiled kid / normal",
+            "Boots | waxed hide / normal"
+          ],
+          "height": 512,
+          "index": 14,
+          "name": "Hide-normal",
+          "replaceable": true,
+          "width": 512
+        },
+        {
+          "bindings": [
+            "Leather | oiled pull / occlusion",
+            "Leather | oiled pull / metallicRoughness",
+            "Gloves | black oiled kid / occlusion",
+            "Gloves | black oiled kid / metallicRoughness",
+            "Boots | waxed hide / occlusion"
+          ],
+          "height": 512,
+          "index": 15,
+          "name": "Hide-orm",
+          "replaceable": true,
+          "width": 512
+        }
+      ],
+      "triangles": 1099014
+    },
+    "worker": {
+      "triangles": 1099014,
+      "parts": 48,
+      "joints": 54,
+      "clips": 6,
+      "maps": 16,
+      "privateUntilMerge": true,
+      "matchedShippedGLB": true,
+      "sha256": "f4fb10ea0a423f272e5d3efe0b28732d34de88317136732562bcf6a20eccac49"
+    },
+    "parallel": [
+      {
+        "merged": 6,
+        "massKg": 21.600000381469727,
+        "firstModeHz": 36.47793791853834,
+        "triangles": 1048576,
+        "samePixels": true,
+        "renderer": "Software"
+      },
+      {
+        "merged": 6,
+        "massKg": 21.600000381469727,
+        "firstModeHz": 36.47793791853834,
+        "triangles": 1048576,
+        "samePixels": true,
+        "renderer": "Metal 4.1 · Apple M5 Ultra"
+      }
+    ]
+  },
+  "performance": {
+    "hardware": "Apple M5 Ultra",
+    "renderer": "Metal 4.1 · Apple M5 Ultra",
+    "stepHz": 60,
+    "scene": "Examples/Breakwater/Levels/LastLight.scene.json",
+    "replay": "Examples/Breakwater/Scripts/Walkthrough.json",
+    "startTick": 1624,
+    "warmup": 12,
+    "frames": 180,
+    "internalPixels": [
+      1920,
+      1080
+    ],
+    "liveMethod": "Unpaced, offscreen SDR including simulation, audio and GPU completion. CPU samples omit queue retirement. The separate synchronous pass includes HDR framebuffer readback.",
+    "cameraCut": {
+      "tick": 1676,
+      "beforeLookahead": {
+        "renderMS": 60.792667,
+        "sceneMS": 8.249916,
+        "terrainChanged": false,
+        "tick": 1676,
+        "totalMS": 74.079458,
+        "textureUploadBytes": 149675976
+      },
+      "after": {
+        "renderMS": 21.812625,
+        "sceneMS": 7.223042,
+        "terrainChanged": false,
+        "tick": 1676,
+        "totalMS": 34.165208,
+        "textureUploadBytes": 2356648
+      },
+      "live": [
+        {
+          "cpuFrameMS": 20.451625,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 7.781792,
+          "tick": 1676,
+          "uploadBytes": 2356648
+        },
+        {
+          "cpuFrameMS": 20.70125,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 8.09,
+          "tick": 1676,
+          "uploadBytes": 2356648
+        },
+        {
+          "cpuFrameMS": 21.627709,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 8.076417,
+          "tick": 1676,
+          "uploadBytes": 2356648
+        }
+      ],
+      "note": "The pre-change test already had the final control topology and textures. The final build includes upcoming-view prefetch, attachment preloading, Metal 4 slot reuse and projected guide filtering. CPU cut time still exceeds one 60 Hz step."
+    },
+    "liveBefore": [
+      {
+        "fps": 65.25774589050675,
+        "frameP95MS": 17.775833,
+        "submissionP50MS": 5.291292
+      },
+      {
+        "fps": 66.27774720141872,
+        "frameP95MS": 17.518167,
+        "submissionP50MS": 4.860583
+      },
+      {
+        "fps": 65.56156875539602,
+        "frameP95MS": 17.449459,
+        "submissionP50MS": 5.092959
+      }
+    ],
+    "live": [
+      {
+        "frames": 180,
+        "warmup": 12,
+        "size": [
+          1920,
+          1080
+        ],
+        "actualOutput": [
+          1920,
+          1080
+        ],
+        "framesCompleted": 180,
+        "elapsedSeconds": 2.39373125,
+        "completedFramesPerSecond": 75.19641146014199,
+        "cpuFrameP50MS": 13.000125,
+        "cpuFrameP95MS": 15.041833,
+        "cpuFrameP99MS": 17.880667,
+        "cpuSubmissionP50MS": 2.826959,
+        "cpuSubmissionP95MS": 4.199333,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 20.451625,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 7.781792,
+            "tick": 1676,
+            "uploadBytes": 2356648
+          },
+          {
+            "cpuFrameMS": 17.880667,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.174625,
+            "tick": 1758,
+            "uploadBytes": 2936864
+          },
+          {
+            "cpuFrameMS": 17.339084,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 4.725167,
+            "tick": 1760,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 17.288333,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 4.151333,
+            "tick": 1759,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 16.831084,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 6.535,
+            "tick": 1678,
+            "uploadBytes": 2356648
+          }
+        ]
+      },
+      {
+        "frames": 180,
+        "warmup": 12,
+        "size": [
+          1920,
+          1080
+        ],
+        "actualOutput": [
+          1920,
+          1080
+        ],
+        "framesCompleted": 180,
+        "elapsedSeconds": 2.396454667,
+        "completedFramesPerSecond": 75.11095556225683,
+        "cpuFrameP50MS": 12.917916,
+        "cpuFrameP95MS": 16.780042,
+        "cpuFrameP99MS": 19.182334,
+        "cpuSubmissionP50MS": 2.824583,
+        "cpuSubmissionP95MS": 4.589167,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 20.70125,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 8.09,
+            "tick": 1676,
+            "uploadBytes": 2356648
+          },
+          {
+            "cpuFrameMS": 19.182334,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 6.126792,
+            "tick": 1758,
+            "uploadBytes": 2936864
+          },
+          {
+            "cpuFrameMS": 19.123542,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.785833,
+            "tick": 1759,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 18.074916,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.2215,
+            "tick": 1760,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 17.95675,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.208458,
+            "tick": 1761,
+            "uploadBytes": 1670056
+          }
+        ]
+      },
+      {
+        "frames": 180,
+        "warmup": 12,
+        "size": [
+          1920,
+          1080
+        ],
+        "actualOutput": [
+          1920,
+          1080
+        ],
+        "framesCompleted": 180,
+        "elapsedSeconds": 2.365269834,
+        "completedFramesPerSecond": 76.10125382421802,
+        "cpuFrameP50MS": 12.827959,
+        "cpuFrameP95MS": 14.797833,
+        "cpuFrameP99MS": 18.56575,
+        "cpuSubmissionP50MS": 2.793209,
+        "cpuSubmissionP95MS": 4.125709,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 21.627709,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 8.076417,
+            "tick": 1676,
+            "uploadBytes": 2356648
+          },
+          {
+            "cpuFrameMS": 18.56575,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.445417,
+            "tick": 1759,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 18.524375,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.357625,
+            "tick": 1758,
+            "uploadBytes": 2936864
+          },
+          {
+            "cpuFrameMS": 17.053416,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 4.625833,
+            "tick": 1760,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 17.024291,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 7.124875,
+            "tick": 1677,
+            "uploadBytes": 2356648
+          }
+        ]
+      }
+    ],
+    "synchronousAfter": {
+      "audio": {
+        "maximum": 0.878667,
+        "mean": 0.6983874888888889,
+        "median": 0.692708,
+        "p95": 0.796458,
+        "p99": 0.840917
+      },
+      "budgetMS": 16.666666666666668,
+      "frames": 180,
+      "height": 1080,
+      "maxContacts": 8,
+      "maxDraws": 503,
+      "maxFluidVoices": 3,
+      "maxFootstepVoices": 2,
+      "maxImpactVoices": 0,
+      "maxLights": 21,
+      "maxSleepingBodies": 0,
+      "maxTriangles": 1388244,
+      "maxVoices": 10,
+      "outputHeight": 1080,
+      "outputWidth": 1920,
+      "overBudget": 172,
+      "peakSample": 0.50054675,
+      "prefetchedLoads": 0,
+      "render": {
+        "maximum": 21.812625,
+        "mean": 9.801091688888889,
+        "median": 9.468667,
+        "p95": 13.822375,
+        "p99": 18.901584
+      },
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "scene": {
+        "maximum": 8.310042,
+        "mean": 5.282894883333333,
+        "median": 4.950666,
+        "p95": 7.746708,
+        "p99": 8.044916
+      },
+      "simulation": {
+        "maximum": 4.67275,
+        "mean": 4.166133583333333,
+        "median": 4.150167,
+        "p95": 4.5495,
+        "p99": 4.655542
+      },
+      "slowest": [
+        {
+          "renderMS": 21.812625,
+          "sceneMS": 7.223042,
+          "terrainChanged": false,
+          "tick": 1676,
+          "totalMS": 34.165208
+        },
+        {
+          "renderMS": 18.901584,
+          "sceneMS": 5.346875,
+          "terrainChanged": false,
+          "tick": 1677,
+          "totalMS": 29.187209
+        },
+        {
+          "renderMS": 14.790083,
+          "sceneMS": 4.764791,
+          "terrainChanged": false,
+          "tick": 1753,
+          "totalMS": 24.661333
+        },
+        {
+          "renderMS": 11.350209,
+          "sceneMS": 8.310042,
+          "terrainChanged": false,
+          "tick": 1758,
+          "totalMS": 24.274792
+        },
+        {
+          "renderMS": 14.306084,
+          "sceneMS": 5.267208,
+          "terrainChanged": false,
+          "tick": 1748,
+          "totalMS": 24.170334
+        }
+      ],
+      "terrainLoads": 0,
+      "total": {
+        "maximum": 34.165208,
+        "mean": 19.948507644444444,
+        "median": 19.447542,
+        "p95": 23.510084,
+        "p99": 29.187209
+      },
+      "warmup": 12,
+      "width": 1920
+    }
+  },
+  "platforms": {
+    "mac": {
+      "launch": "Both local ad hoc signed applications passed hidden smoke tests and strict signature verification.",
+      "matchingModelWheelAndGrooms": true
+    },
+    "gl": {
+      "smoke": "SDL3 1152x648, tick 569, 1005 draws and 20 lights",
+      "matchedShots": [
+        {
+          "shot": "buoy-401",
+          "width": 1280,
+          "height": 720,
+          "meanAbsoluteRGB": 0.32953631365740743,
+          "peakChannelError": 192
+        },
+        {
+          "shot": "closeup-572",
+          "width": 1280,
+          "height": 720,
+          "meanAbsoluteRGB": 0.1965946903935185,
+          "peakChannelError": 51
+        },
+        {
+          "shot": "rocks-750",
+          "width": 1280,
+          "height": 720,
+          "meanAbsoluteRGB": 0.7337138310185185,
+          "peakChannelError": 167
+        },
+        {
+          "shot": "rocks-833",
+          "width": 1280,
+          "height": 720,
+          "meanAbsoluteRGB": 0.6581879340277778,
+          "peakChannelError": 94
+        }
+      ],
+      "openGLES": "ANGLE 2.1.1, ES 3.0 over Metal on macOS. All eight 1280x720 readbacks passed orientation, finite-value and GL error checks. No physical Android device was used.",
+      "knownWarnings": "The local SDL3 library targets macOS 27 and reports an rpath warning for the macOS 14 target."
+    },
+    "ios": {
+      "target": "arm64-apple-ios17.0",
+      "library": "Meridian",
+      "releaseCompiled": true
+    },
+    "linux": {
+      "target": "x86_64-swift-linux-musl",
+      "binary": "meridian",
+      "staticELFLinked": true
+    },
+    "android": {
+      "package": "org.meridian.games.breakwater",
+      "ABI": "arm64-v8a",
+      "textureCap": 512,
+      "signing": "Development signing key, APK Signature Scheme v3",
+      "verified": [
+        "apksigner",
+        "16 KiB zipalign",
+        "aapt2 package readback",
+        "ZIP integrity",
+        "Extracted rig and spoke verification"
+      ],
+      "mapCount": 16,
+      "modelSHA256": "4a0fbb73dd63c3b3fd49251082cda0daacc6e30257211f7679a3fec5a805e1fb",
+      "modelBytes": 86981604,
+      "rig": {
+        "triangles": 1099014,
+        "vertices": 606956,
+        "meshes": 11,
+        "parts": 48,
+        "refined": 12,
+        "morphTargets": 108,
+        "jointCount": 54,
+        "clips": [
+          "On watch",
+          "Headway",
+          "Hurry",
+          "Vault",
+          "Test the line",
+          "Stand the watch"
+        ]
+      },
+      "installed": false,
+      "notes": "Local apksigner emitted a JDK native-access warning."
+    }
+  },
+  "video": {
+    "method": "Native rendering with recorded sound disabled. Checked picture, timestamps and audio with the video perception tool.",
+    "outputs": [
+      {
+        "audio": true,
+        "bytes": 38757902,
+        "fps": 60,
+        "height": 1080,
+        "path": "Examples/Breakwater/Review/Watchkeeper-physical.mp4",
+        "ticks": 420,
+        "width": 1920,
+        "verifiedDurationSeconds": 7
+      },
+      {
+        "audio": true,
+        "bytes": 21800751,
+        "fps": 24,
+        "height": 1080,
+        "path": "Examples/Breakwater/Review/Breakers-physical.mp4",
+        "ticks": 600,
+        "width": 1920,
+        "verifiedDurationSeconds": 10
+      },
+      {
+        "audio": true,
+        "bytes": 18032911,
+        "fps": 30,
+        "height": 1080,
+        "path": "Examples/Breakwater/Review/Mara-Detail.mp4",
+        "ticks": 420,
+        "width": 1920,
+        "verifiedDurationSeconds": 7
+      }
+    ]
+  },
+  "tests": {
+    "optimized": {
+      "targets": {
+        "MeridianTests": {
+          "tests": 952,
+          "failures": 0
+        },
+        "MeridianStudioTests": {
+          "tests": 57,
+          "failures": 0
+        },
+        "MeridianAndroidTests": {
+          "tests": 12,
+          "failures": 0
+        },
+        "MeridianAgentTests": {
+          "tests": 101,
+          "failures": 0
+        }
+      },
+      "total": 1122,
+      "warnings": 0,
+      "failures": 0
+    },
+    "physicsCheckpoints": 375,
+    "matchedPriorMotion": true,
+    "mission": {
+      "commands": 53,
+      "passedAssertions": 35,
+      "completedObjectives": 4,
+      "finalTick": 3080
+    }
+  },
+  "assets": [
+    {
+      "path": "Examples/Breakwater/Review/Mara-Detail.mp4",
+      "bytes": 18032911,
+      "sha256": "3185003d2ec7a6cceff492edfa8d56753eedc4190f29a40ce0f24ffaf31e7beb"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Mara-portrait.png",
+      "bytes": 12315747,
+      "sha256": "62b372b93a79c3662eddcfcd1fa9a765ade1f386ed0cf71462619d134efaa3f1"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Mara-front.png",
+      "bytes": 7380543,
+      "sha256": "a177230d5fc96c1f888d47272be47bad54d7bc052c1e11f0a2e6748c6e351e8e"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Mara-detail.png",
+      "bytes": 7334415,
+      "sha256": "e45124de1522ec356c58569f8287ff3f5a64215d9cc2e8d083e1c02c2ec69bb4"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Mara-fabric.png",
+      "bytes": 6703263,
+      "sha256": "9fe75e9d06e9cfdfcfe0819552984cb295bc60bee1e6c73531d1e4512b3a169f"
+    },
+    {
+      "path": "Examples/Breakwater/Art/Models/Mara/Mara.glb",
+      "bytes": 190870488,
+      "sha256": "f4fb10ea0a423f272e5d3efe0b28732d34de88317136732562bcf6a20eccac49"
+    },
+    {
+      "path": "Examples/Breakwater/Art/Models/Mara/Mara.control.glb",
+      "bytes": 56107104,
+      "sha256": "3c796cfd61998578b3ad33b8362a5038127e1c2d0872d58e12b1ca12818ee7b7"
+    },
+    {
+      "path": "Examples/Breakwater/Art/Models/Mara/Crown.groom.json",
+      "bytes": 1015394,
+      "sha256": "7720dccdcc8eb1fe32c628ff3646fe94e20d4b6d89b3e6a105de7aa6df6ecd7b"
+    },
+    {
+      "path": "Examples/Breakwater/Art/Models/Mara/Tendrils.groom.json",
+      "bytes": 169338,
+      "sha256": "b0f9b75f716dba8f36e5ed73bf82ce127644e0e184a31b76d6bc55f4a8fe9edf"
+    },
+    {
+      "path": "Examples/Breakwater/Art/Models/Mara/Silk.groom.json",
+      "bytes": 1985095,
+      "sha256": "749d67ba6856243b2bebed0d857c8ca3b30f71269a416995446e2d3d64a746d8"
+    },
+    {
+      "path": "Examples/Breakwater/Art/Models/Mara/Flyaway.groom.json",
+      "bytes": 124900,
+      "sha256": "015b4a38435c5ce3e861e8a1f76eddd499b27f1a1267d19a259418128396a87d"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/Character/Detail.swift",
+      "bytes": 14129,
+      "sha256": "3e27727db68d51128e486341c4bd7772e39a2c49246cf6f52a93e80707863b53"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/Character/bun.py",
+      "bytes": 11866,
+      "sha256": "3709a50412994585e20b5db08732d97debdd86a4921a3362473ed07fc086c131"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/Character/rebuild.py",
+      "bytes": 4812,
+      "sha256": "4516ee31e5f6bdddafc0f49d25c70561d3f9e7fd1848f4dacf33b015fe0e2a95"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/Character/README.md",
+      "bytes": 7772,
+      "sha256": "300a26af4b38d8ef2d42973769438972070adc6bbc3c8ce75887f1f90adfa55c"
+    },
+    {
+      "path": "Examples/WaterMaterials.jsonl",
+      "bytes": 5140,
+      "sha256": "560fb46db1113f13a32358eb0641c64a867863904711aa364ea9a29cb96f0a82"
+    },
+    {
+      "path": "Examples/VerifyWaterMaterials.mjs",
+      "bytes": 8805,
+      "sha256": "3224a9698859851fad53145165bcfae929059c2720ec307132d9d1079b5ea905"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/MaraDetail.jsonl",
+      "bytes": 4033,
+      "sha256": "5354992dac96ba62a991b5cc668981eedec43890ccfb19a7dd4691e259bb96d5"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/WaterBench.jsonl",
+      "bytes": 21917,
+      "sha256": "c746a0d80211c8a57f151ccf202fb6b27c3b8fc983248795285e6c193ac0d8ac"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/ListeningStream.jsonl",
+      "bytes": 2257,
+      "sha256": "5ab80e1f005e21f5513e4470e58b5d80d063f6922fcdc1fd65fb2066d497e592"
+    },
+    {
+      "path": "Examples/Breakwater/Levels/Bench-Wood.scene.json",
+      "bytes": 32640,
+      "sha256": "36ee06796a56143f9e0fd92ac94b65137cdecfadc81b0f09c222ac59188206ee"
+    },
+    {
+      "path": "Examples/Breakwater/Levels/Bench-Stone.scene.json",
+      "bytes": 32644,
+      "sha256": "d56326114ab13e2b30e5073afeaf179d661e54e7f9684605542d291763d529ff"
+    },
+    {
+      "path": "Examples/Breakwater/Levels/Bench-Steel.scene.json",
+      "bytes": 32641,
+      "sha256": "65c56d21ab5fb985879f66600757e5f36bda21fe9910eec62881aed84b4e00f8"
+    },
+    {
+      "path": "Examples/Breakwater/Levels/Bench-Rubber.scene.json",
+      "bytes": 32639,
+      "sha256": "07b20e15de04feb3c79aecfb596484b141247976441a7f2c599e53a99b50b022"
+    },
+    {
+      "path": "dist/Previews/Water-Materials.wav",
+      "bytes": 3993644,
+      "sha256": "9c20f1cffcce658071ebf42d29c69ec835ca381c4235f69e957dcaaa1934f678"
+    },
+    {
+      "path": "dist/Previews/Water-Materials-Studio.png",
+      "bytes": 4457863,
+      "sha256": "008f5ee04bbbb13cdf5f821771b3339244187c570b56c45f38456186c0e64c67"
+    },
+    {
+      "path": "Docs/WaterMaterials.md",
+      "bytes": 8908,
+      "sha256": "67c1690a594d0fe98fdd7fa44f3ad6131e04d71570f6bbfc72ede97dea5a7726"
+    },
+    {
+      "path": "Docs/GeometryDetail.md",
+      "bytes": 13676,
+      "sha256": "416bfe5ac97d739bac7c9c2442a4afa77bc67c4206db9cd82a598934ccb7b3d1"
+    },
+    {
+      "path": "Docs/AgentProjects.md",
+      "bytes": 13141,
+      "sha256": "7deb6e5911645bcf471a63fb7c6c00b011acd92b5b3b773949bcfda42613a645"
+    },
+    {
+      "path": "Docs/ParallelAuthoring.md",
+      "bytes": 16267,
+      "sha256": "2cd50b01bcab8e5caf56ec712c543069c8f50653f6ad24ae4bc6c59517e7830d"
+    },
+    {
+      "path": "Docs/TextureResidency.md",
+      "bytes": 6833,
+      "sha256": "aab0be510691581177968a73713b61e5e950f0eed4220c9b951a7a515509b706"
+    },
+    {
+      "path": "Docs/HighResolutionTextures.md",
+      "bytes": 10220,
+      "sha256": "12e2643171ac46cdd592a8bb9ae861fada095bc35a012c395d886b5f310dd32b"
+    },
+    {
+      "path": "Sources/Meridian/AcousticMedium.swift",
+      "bytes": 3795,
+      "sha256": "cbb30122e5bdbc63855d40085fe114a52c5b41c34694aa7c5fddf2e3bfd7e767"
+    },
+    {
+      "path": "Sources/Meridian/AppleSound.swift",
+      "bytes": 2807,
+      "sha256": "422bbff73d8eaf91ef4e2ce1960b247408d538ed611922f36953162e67401d46"
+    },
+    {
+      "path": "Sources/Meridian/BreakerBed.swift",
+      "bytes": 14750,
+      "sha256": "759b7ed5323822c658af2a32c12330c0c19ac6fcdcc63f5f5d93c08edb32d513"
+    },
+    {
+      "path": "Sources/Meridian/BreakerScene.swift",
+      "bytes": 9436,
+      "sha256": "4e55a37c31064195d002b2412fde6337b5c0292239e6bc531f8e98db5b85408d"
+    },
+    {
+      "path": "Sources/Meridian/ContactModes.swift",
+      "bytes": 5278,
+      "sha256": "bddc433da069bb4ee6fc49ad4066ec8486fc7f533acee4350efea801074e9374"
+    },
+    {
+      "path": "Sources/Meridian/ContactResonator.swift",
+      "bytes": 10460,
+      "sha256": "28c82fbec0c3bb28335c03c053044006f2cbc952ae2b673b18c7140c9c667e5a"
+    },
+    {
+      "path": "Sources/Meridian/ControlPose.swift",
+      "bytes": 2602,
+      "sha256": "88106ebba83f007c0b81f14afe157c68c7db929a72b29871811e81a09ac0b55b"
+    },
+    {
+      "path": "Sources/Meridian/FluidRadiation.swift",
+      "bytes": 21214,
+      "sha256": "86e5e58f740c84404afb971b01f8ff06c430c49b6d93a0d35f2aa7322443e0aa"
+    },
+    {
+      "path": "Sources/Meridian/FluidScene.swift",
+      "bytes": 9723,
+      "sha256": "f65d49b3f16bc130a2d1670b147f48252191d01bba057cf66fcbb1516915e2ff"
+    },
+    {
+      "path": "Sources/Meridian/FluidSound.swift",
+      "bytes": 19478,
+      "sha256": "6bc1e214a2e89fafb71b5596c905bbe13beb5283c822d361eefa9448cde5b2ca"
+    },
+    {
+      "path": "Sources/Meridian/Game.swift",
+      "bytes": 86441,
+      "sha256": "222aba96f2b572bc44fdf3dc716e5558de995390d4a64dbca27f336e58380063"
+    },
+    {
+      "path": "Sources/Meridian/GameSound.swift",
+      "bytes": 13517,
+      "sha256": "4544618dd34037d280e037bad09b92de74f4aa5e8d930a1fcaae5aee8ea0150c"
+    },
+    {
+      "path": "Sources/Meridian/GLBRefinement.swift",
+      "bytes": 15073,
+      "sha256": "5f1f80e4ac66a889df64d3f42af81bf22bc1bf172942cae446a69f7291505377"
+    },
+    {
+      "path": "Sources/Meridian/GLTF.swift",
+      "bytes": 12979,
+      "sha256": "2790dae494621c8613945d1ce723210fa99fd92842b69de9b9449ee5322496d3"
+    },
+    {
+      "path": "Sources/Meridian/GLTFData.swift",
+      "bytes": 16256,
+      "sha256": "7a45d08775080b995070beec09fe918f0a824ef096190cc2f595075ed68f5115"
+    },
+    {
+      "path": "Sources/Meridian/GLTFMaterials.swift",
+      "bytes": 9290,
+      "sha256": "20b644018575705da77d407a27e3b43ff34e79ebbaad11ad56bba92501d327ef"
+    },
+    {
+      "path": "Sources/Meridian/GLTFMesh.swift",
+      "bytes": 18411,
+      "sha256": "3eff41c376cc393c39cb41298d6adb4a7fe43e46bb348ef42d9aa6f3a0807f32"
+    },
+    {
+      "path": "Sources/Meridian/GLTFPoseBake.swift",
+      "bytes": 2915,
+      "sha256": "8dfdf79624fd47e743bc46ebf969275b54ede297e3829e6f586c06c0ef3aefe6"
+    },
+    {
+      "path": "Sources/Meridian/GLTFSurfaceCook.swift",
+      "bytes": 8674,
+      "sha256": "35be67cf1c00ae4e9b0ae881e1d40ffdbe4338df2b835fd970a835188feab006"
+    },
+    {
+      "path": "Sources/Meridian/HairGroom.swift",
+      "bytes": 10531,
+      "sha256": "35cd730156906d93ea31efdfa33f009b093d7e557338948f7d5bacaaedde6d4c"
+    },
+    {
+      "path": "Sources/Meridian/ImpactSound.swift",
+      "bytes": 8667,
+      "sha256": "6fa677b39cb54f92cbe0507ad34c64693e3177a3af064161344a72b2281f0ca2"
+    },
+    {
+      "path": "Sources/Meridian/LiquidBody.swift",
+      "bytes": 3845,
+      "sha256": "91f977f1ef48fe190983c7db0677c07be288d739109f1d457ba0c43154681204"
+    },
+    {
+      "path": "Sources/Meridian/LiquidBoundaryWork.swift",
+      "bytes": 3165,
+      "sha256": "81877ec473bb4b68e34e7b88c5de80c38310547d8144173d5ac9a5f01b406337"
+    },
+    {
+      "path": "Sources/Meridian/LiquidObstacle.swift",
+      "bytes": 7161,
+      "sha256": "b6a39f4f0d2aacab67cc0c8ea077d4ab122b60552eb5861a869de9e5a5c6c068"
+    },
+    {
+      "path": "Sources/Meridian/LiquidResonance.swift",
+      "bytes": 5609,
+      "sha256": "055db16895bc9f1ea07333c3038d73cae762fb72a89468f1d6b6fefa977b98e5"
+    },
+    {
+      "path": "Sources/Meridian/LiquidSolver.swift",
+      "bytes": 33693,
+      "sha256": "26365b7974fb6de9100a95c29b52adf76ba03887d875ae0f092f10aa0c9e1b48"
+    },
+    {
+      "path": "Sources/Meridian/MetalShaders.swift",
+      "bytes": 58979,
+      "sha256": "79e3dcb638dd253524f0e03ca12966dff9c3b7bb08eced445bd55a0379205de0"
+    },
+    {
+      "path": "Sources/Meridian/MetalStrands.swift",
+      "bytes": 5281,
+      "sha256": "942cc476a167c9f336ef6770951a4ddc9ea40111f19bce773beb717a67622176"
+    },
+    {
+      "path": "Sources/Meridian/OutputPNG.swift",
+      "bytes": 8516,
+      "sha256": "84827ac06bd54b733b40c4503c35de2ac2d1d1e1aaf747f7f1cf0b77befd7da1"
+    },
+    {
+      "path": "Sources/Meridian/PhysicalMaterial.swift",
+      "bytes": 8535,
+      "sha256": "81ed36771e966dbec28317239842ebd347f5b7cee00508108424d751de86107b"
+    },
+    {
+      "path": "Sources/Meridian/ProceduralMaterial.swift",
+      "bytes": 20852,
+      "sha256": "e75832c04144c67f616fb3c5a76e24451436faa28c7d30fe8acd4e427e4d450a"
+    },
+    {
+      "path": "Sources/Meridian/RigRefinement.swift",
+      "bytes": 7514,
+      "sha256": "160b6aef609bafe955fe2f4f8e196225c933bae7c501435219525674f812b6da"
+    },
+    {
+      "path": "Sources/Meridian/TexturePNG.swift",
+      "bytes": 13768,
+      "sha256": "aba6301f98d9e84e6b8ec67d1ab0135829e674c1e2f2fb5e53de604b538b078f"
+    },
+    {
+      "path": "Sources/Meridian/TexturePPM.swift",
+      "bytes": 3637,
+      "sha256": "8ef2bd10a63a7af5b881c08ef8033ccd2c541dd4cfca48981b7bb39fc3de831a"
+    },
+    {
+      "path": "Sources/Meridian/WaterPressure.swift",
+      "bytes": 10385,
+      "sha256": "02f6b8557c3aaebd3d7aee76161795f983388e49c27e96491023c1df7972b545"
+    },
+    {
+      "path": "Sources/Meridian/Whitewater.swift",
+      "bytes": 7775,
+      "sha256": "9085e003af0b8f1392f0eff02a3769df73b7c82fe3c953267abb1c16ac125e3f"
+    },
+    {
+      "path": "Sources/MeridianAgent/AgentSession.swift",
+      "bytes": 61102,
+      "sha256": "3f468434c08855cce36094fe336e1d5f360bffa62716e8c04487fb386762cc22"
+    },
+    {
+      "path": "Sources/MeridianAgent/AuthoringCommands.swift",
+      "bytes": 26544,
+      "sha256": "7e4f9c9fba18c48099c06fa530b5baf23a1350bc041978119e23632a51460701"
+    },
+    {
+      "path": "Sources/MeridianAgent/Catalog.swift",
+      "bytes": 38039,
+      "sha256": "7f9eaa3fd62c8d678b35a4e1a10dfe8650bc4b16b1ff7cc75be98afcaffe31f1"
+    },
+    {
+      "path": "Sources/MeridianAgent/MCP.swift",
+      "bytes": 44099,
+      "sha256": "f85431a6bf5316bdd7a8363e2d5441b2522e38a64bb7053d3ed4cb579c5c7b9a"
+    },
+    {
+      "path": "Sources/MeridianAgent/MechanicalCommands.swift",
+      "bytes": 8316,
+      "sha256": "12aacfd33b36daa21a4ca9a5fc358559fd6009818ebf75f7a2d5c09b489f2218"
+    },
+    {
+      "path": "Sources/MeridianAgent/WorkDraft.swift",
+      "bytes": 17855,
+      "sha256": "f9e498e25cf92fd1ccdffac9aa4f1f7dab3e1cab670266b4d85f852f6195ec0a"
+    },
+    {
+      "path": "Sources/MeridianStudio/Editor.swift",
+      "bytes": 31909,
+      "sha256": "6df0391f764b7c8508ae7bc57c474b589a2bdc977a2568bcd04a1f4e96f95984"
+    },
+    {
+      "path": "Sources/MeridianStudio/WorldPhysicsPanel.swift",
+      "bytes": 15091,
+      "sha256": "4bb814c2def07c6b7186c290d6cac127b667a1b496d85c120ce55e107e9db73f"
+    },
+    {
+      "path": "Sources/MeridianStudio/Viewport.swift",
+      "bytes": 35003,
+      "sha256": "8f55165afccd4ff02fdd02256e7299a0c2b2b277195922c0e0c35492ed16bf63"
+    },
+    {
+      "path": "Tests/MeridianTests/LiquidBoundaryWorkTests.swift",
+      "bytes": 6759,
+      "sha256": "af3e4116f7e20c870c4fb3cf56ad4a5d8e463e88d2445b6c1cfb32c9299a4fea"
+    },
+    {
+      "path": "Tests/MeridianTests/LiquidResonanceTests.swift",
+      "bytes": 7764,
+      "sha256": "3dde63b2187c66722ad2d9b3548c63cd042d46e090b99fe3ed599608062864d6"
+    },
+    {
+      "path": "Tests/MeridianTests/BreakerFlowTests.swift",
+      "bytes": 10168,
+      "sha256": "ae90d3e71de8fdfd03be818bbfbb2698293ec12743fbb2ddb1d904acfca62812"
+    },
+    {
+      "path": "Tests/MeridianTests/AvatarInspectionTests.swift",
+      "bytes": 9796,
+      "sha256": "94ea0dd9bb7b51525ff30394f0b442d908f958c2c0686caf4cf95ff49aa3a5b7"
+    },
+    {
+      "path": "Tests/MeridianTests/GLTFTests.swift",
+      "bytes": 23199,
+      "sha256": "b09e876941538ef2f7b66afe8358a06c57a9510a7988726a0297b4db4ae53024"
+    },
+    {
+      "path": "Tests/MeridianAgentTests/FluidAcousticsCommandTests.swift",
+      "bytes": 7154,
+      "sha256": "463702f4623e5cc02a0f3d8a2cd5b5e2a88e6f9efee6075ff9e30f350beee11a"
+    },
+    {
+      "path": "Tests/MeridianAgentTests/DenseMeshCommandTests.swift",
+      "bytes": 16931,
+      "sha256": "fe55dc176d58576ec02eb932359f7f41ade8d0e0d51b98e36e63e8dd72e23d1c"
+    },
+    {
+      "path": "Tests/MeridianStudioTests/PhysicalMaterialEditorTests.swift",
+      "bytes": 10862,
+      "sha256": "3dfe26cf215b9777db8b6c7bb9b256fdf8c731488fe9ced8f26078adf96c47d7"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/Pump.jsonl",
+      "bytes": 1171137,
+      "sha256": "2fdecedbc59007b0ecd22aecf0fb37a9ef5fd55d1b2b1d5396a672fbbba4be78"
+    },
+    {
+      "path": "Examples/Breakwater/Art/Models/Pump/Pump Spokes.obj",
+      "bytes": 366409,
+      "sha256": "107b4e96e4d5faf0447e615bfc7b136b1746b8dd2f53c77909299120470c0214"
+    },
+    {
+      "path": "Examples/Breakwater/Levels/LastLight.scene.json",
+      "bytes": 1132078,
+      "sha256": "c37b42acc9649416d8d9a33176b0c39f8c3e15d1fcf9e69741ff7ef854733d5f"
+    },
+    {
+      "path": "Examples/Breakwater/Levels/Workbench.scene.json",
+      "bytes": 1131279,
+      "sha256": "dca4c6bd3a1f5ad5f6bc87da507bf78a4e5e74d87b0ae05c06b11487b5649761"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/Character/portrait.py",
+      "bytes": 10728,
+      "sha256": "b2ad793a02d80e39073b755fb8905eadc86c52ddcc5ee2faacde592efb174e3e"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Mara-grip.png",
+      "bytes": 7265223,
+      "sha256": "fc9d5cc293912bedc7b11d603e66f5b0d896ea7af562e1080bc3422e488e0502"
+    },
+    {
+      "path": "dist/Previews/Panel-Stiffness.wav",
+      "bytes": 921644,
+      "sha256": "ad0f7d10cd2c3bd4f22ba12af59569be96a6df7a29b2cc7be4eaac1dfe0c13a3"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Bare.png",
+      "bytes": 2511099,
+      "sha256": "458de7bf2bc23eacdf173e3430d50c67edd1d9bea67609b251b5a7931ab37e69"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Oil.png",
+      "bytes": 2511099,
+      "sha256": "e53d8ca91f1874da326f8f25139c1ddeb31766af036048fe1a28bc4206dcafd7"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Rain.png",
+      "bytes": 2511099,
+      "sha256": "64141eb6bf980679ac6788cbe37ebcc0b99ee75de5d106985b152f6f010ac7f8"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Character-lighting.png",
+      "bytes": 2769183,
+      "sha256": "5efc05af8e90e86cb949659848d169631ec575daf9ea44057ec4f6f4cee62076"
+    },
+    {
+      "path": "Sources/Meridian/AnimationTrack.swift",
+      "bytes": 9434,
+      "sha256": "25961f91160c826cf93a99435529383433fa1199a231c94cde0b41b1497dbb9f"
+    },
+    {
+      "path": "Sources/Meridian/GarmentRig.swift",
+      "bytes": 6631,
+      "sha256": "b823f821b17924db359628dd1c87599280f2e656a0f1b7e3a323917127285d2d"
+    },
+    {
+      "path": "Sources/Meridian/GarmentMotion.swift",
+      "bytes": 11149,
+      "sha256": "1b49afbbb41f21611c4d38f2339638e1d16844c8536222e840e04a1ddda715d4"
+    },
+    {
+      "path": "Sources/Meridian/Geometry.swift",
+      "bytes": 16302,
+      "sha256": "b98462205fea96b4df81ce99d152d48ae5fbafc2d9492b337ff6def63b34d910"
+    },
+    {
+      "path": "Sources/Meridian/DirectFrame.swift",
+      "bytes": 5624,
+      "sha256": "97be752161b18db76c4a0d176a6a702a0fbef4c569f141451b680209429d36fa"
+    },
+    {
+      "path": "Sources/Meridian/DirectMetalRenderer.swift",
+      "bytes": 23632,
+      "sha256": "0919da44e1340b257876466b1d91afb7e9850e256d138896f34dc64f03162073"
+    },
+    {
+      "path": "Sources/Meridian/MetalRenderer.swift",
+      "bytes": 21518,
+      "sha256": "2a62af91d8a5bf7801d73045a9bcdf5b860d15de78edb10bd14d51d5d12d400c"
+    },
+    {
+      "path": "Sources/Meridian/MetalResources.swift",
+      "bytes": 30049,
+      "sha256": "c0cce72099ca2a39c757f1eb06af7ff6df5b64d11afb0981d715da3801222159"
+    },
+    {
+      "path": "Sources/Meridian/TextureResidency.swift",
+      "bytes": 11448,
+      "sha256": "d058c99ca60d531bb2f2f090f019504f3676fb08ccc5632e065d60dc40a22762"
+    },
+    {
+      "path": "Sources/Meridian/Mission.swift",
+      "bytes": 10128,
+      "sha256": "70e7d758ef19663f14c865faf5019f77f592de8dc65c590297b44914313b8fe6"
+    },
+    {
+      "path": "Sources/Meridian/LiveFrameProfile.swift",
+      "bytes": 5724,
+      "sha256": "16f7d63cec66468dd1d2ecda91c03e1061f0488bb6d339f120dd50807c4fb570"
+    },
+    {
+      "path": "Desktop/Sources/MeridianGL/Shader.swift",
+      "bytes": 56139,
+      "sha256": "8463e42581e6afca10dc87609b992818306d52ef1098afe467a2bea3292d89ee"
+    },
+    {
+      "path": "Tests/MeridianTests/WaterPressureTests.swift",
+      "bytes": 13550,
+      "sha256": "2ce036f545073117928a885e8d02953919c65301a03e29b6a5ac364d3d7bd5b1"
+    },
+    {
+      "path": "Tests/MeridianTests/TextureResidencyTests.swift",
+      "bytes": 11193,
+      "sha256": "47e982dfc5ff51fe43b95da69d2e033cf9fb00f37325b15d9fcefba3cbf13d00"
+    },
+    {
+      "path": "Tests/MeridianTests/MetalTests.swift",
+      "bytes": 19519,
+      "sha256": "791de3da50751747232d87245fc286a2edd974a548dfe269ff450ef838b5780c"
+    },
+    {
+      "path": "Tests/MeridianTests/LiveFrameProfileTests.swift",
+      "bytes": 7254,
+      "sha256": "084742a728f4493b55b67d0dda91810cc7f1a4a610c8fdf5ad43696e1671e146"
+    },
+    {
+      "path": "Tests/MeridianTests/GarmentTests.swift",
+      "bytes": 18313,
+      "sha256": "1afd82b5ad0f9818e94e2d10d75239ba8ec56ef0e65fa8b9e5dfea33e9254cdb"
+    },
+    {
+      "path": "Tests/MeridianTests/RefinedRigTests.swift",
+      "bytes": 2383,
+      "sha256": "e78b2ac8e3ee4cca4da4233dcd8abe634d43837349445b717096f60c97c80437"
+    },
+    {
+      "path": "Tests/MeridianTests/StrandCoverageTests.swift",
+      "bytes": 8498,
+      "sha256": "87e6a28e1bb738050c4cde03ef5e0dc1acce9db78f4fb4a893ca9c69ccbf7203"
+    },
+    {
+      "path": "Docs/Breakwater.md",
+      "bytes": 19982,
+      "sha256": "ca241a8e21ff1d9156faa3ddec4964ffe17d15f80e43616af2529790149121a9"
+    },
+    {
+      "path": "Docs/FluidSound.md",
+      "bytes": 20081,
+      "sha256": "de74e8ca9849be2f860804bf625b8270377ec7e2b2272ede5ab8c8f180f55c56"
+    },
+    {
+      "path": "Docs/WorldPhysics.md",
+      "bytes": 17448,
+      "sha256": "7d665a55fc4755721202d6646a422bbadbfc65a5ff3d140b1a6eea0944b43ee8"
+    },
+    {
+      "path": "Sources/Meridian/ModelingEdits.swift",
+      "bytes": 8881,
+      "sha256": "f36f2200eb668a462ee3ea890a91b9e6435ef61aeda3664159cda69aa88c16be"
+    },
+    {
+      "path": "Sources/Meridian/StrandCoverage.swift",
+      "bytes": 2738,
+      "sha256": "d2866b337dd26ff2bec184bdc38d81c513ea1108922c3d8e9d981c6cbf197e81"
+    },
+    {
+      "path": "Sources/Meridian/UVMapping.swift",
+      "bytes": 7223,
+      "sha256": "c83a2f1c54c7852d2aaef8c5f860aa5cc84dcec5b1f3b3a0aa0297800a639f5e"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Breakers-physical.mp4",
+      "bytes": 21800751,
+      "sha256": "bf53c7d38ef3d053d08161ae87ebc524259d9426fa06031847ba70303dc5fbeb"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Watchkeeper-physical.mp4",
+      "bytes": 38757902,
+      "sha256": "aa1f694bfb7f1ef7a551fc5a6a23862c686b0f04f75db91034cd5240dc140b7d"
+    },
+    {
+      "path": "Desktop/Sources/MeridianGL/Resources.swift",
+      "bytes": 11831,
+      "sha256": "9b938fa8a2f85ddab830f571a5f0e85c5be4a60738141a2c8a9c840de0543a62"
+    },
+    {
+      "path": "Examples/VerifyMara.mjs",
+      "bytes": 3894,
+      "sha256": "69761b4b4e0e2d2f3a2d923cb85f5aeb7dd99e8092b63b75c89c9d726e6fd257"
+    },
+    {
+      "path": "Examples/MeridianMCP.mjs",
+      "bytes": 1891,
+      "sha256": "37d6c4648940e51e40788cdae32d16b137f663e5a58d04c9fb2fe53b940e2d68"
+    },
+    {
+      "path": "script/meridian-mcp.sh",
+      "bytes": 772,
+      "sha256": "b2d3a9c6fe4a543efe7cb625ddfcf669cebaaddbe7d6181c624aa03befd42540"
+    },
+    {
+      "path": "README.md",
+      "bytes": 9882,
+      "sha256": "5406ce65609f5d39fecce5b382bd22817f8b63b5ed439e21dbb861671e4e507b"
+    },
+    {
+      "path": "dist/Previews/Breakwater/OpenGL.png",
+      "bytes": 2769183,
+      "sha256": "68025086100df5d75f21e3e3deaf0118c44c16744cb1f643e7039f7fd3e15f03"
+    },
+    {
+      "path": "dist/Previews/Breakwater/OpenGLES.png",
+      "bytes": 2769183,
+      "sha256": "9f513546e6cecd86bed1da8981bb2eb6627e8ed373cbe6e060637aa5de56d673"
+    },
+    {
+      "path": "dist/Breakwater.app/Contents/MacOS/Breakwater",
+      "bytes": 9847728,
+      "sha256": "bdf54ac630487b621572ea52071ea5f5c6d4b12d326741b54515b562a94ea5b4"
+    },
+    {
+      "path": "dist/Meridian Studio.app/Contents/MacOS/Meridian Studio",
+      "bytes": 16801104,
+      "sha256": "ecba0c721bd0f032ebd1790b0c4c28a83b0add5d94f4cc2931659f3217e0f8a0"
+    },
+    {
+      "path": "dist/Breakwater-arm64-v8a.apk",
+      "bytes": 253252242,
+      "sha256": "f1dfb69e9b81559569f653d3b66a624adb114a366ff63e599bb4d5b4abb56e88"
+    },
+    {
+      "path": "dist/Breakwater-arm64-v8a.apk.idsig",
+      "bytes": 2004402,
+      "sha256": "89725d820dda80b63e8d32ede759567d1b72bf1fb336803243c8efc01b72619d"
+    }
+  ]
+}

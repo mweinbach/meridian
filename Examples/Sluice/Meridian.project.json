@@ -1,0 +1,15 @@
+{
+  "entryScene" : "Levels/main.scene.json",
+  "folders" : {
+    "audio" : "Audio",
+    "builds" : "Builds",
+    "environments" : "Environments",
+    "models" : "Art/Geometry",
+    "renders" : "Review",
+    "scenes" : "Levels",
+    "scripts" : "Scripts",
+    "textures" : "Art/Surface"
+  },
+  "name" : "Sluice No. 4",
+  "version" : 1
+}

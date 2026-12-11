@@ -1,0 +1,390 @@
+import Foundation
+
+public typealias V2 = SIMD2<Float>
+public typealias V3 = SIMD3<Float>
+public typealias V4 = SIMD4<Float>
+public typealias D3 = SIMD3<Double>
+
+@inlinable public func dot(_ a: V3, _ b: V3) -> Float {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+@inlinable public func cross(_ a: V3, _ b: V3) -> V3 {
+    V3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+
+@inlinable public func length(_ a: V3) -> Float { dot(a, a).squareRoot() }
+
+@inlinable public func normalized(_ a: V3) -> V3 {
+    let magnitude = length(a)
+    return magnitude > 0 ? a / magnitude : .zero
+}
+
+@inlinable public func mix(_ a: V3, _ b: V3, _ t: Float) -> V3 { a + (b - a) * t }
+@inlinable public func saturate(_ x: Float) -> Float { min(1, max(0, x)) }
+
+extension D3 {
+    var inWorld: Bool { abs(x) <= 1e13 && abs(y) <= 1e13 && abs(z) <= 1e13 }
+}
+
+public struct Camera: Codable, Sendable, Equatable {
+    public var position: D3
+    public var yaw, pitch, fovY, near, far: Float
+    public var lens: CameraLens?
+
+    public init(position: D3 = .zero, yaw: Float = 0, pitch: Float = 0,
+                fovY: Float = 1.05, near: Float = 0.1, far: Float = 50_000, lens: CameraLens? = nil) {
+        self.position = position
+        self.yaw = yaw
+        self.pitch = pitch
+        self.fovY = fovY
+        self.near = near
+        self.far = far
+        self.lens = lens
+    }
+
+    public var isValid: Bool {
+        position.inWorld && yaw.isFinite && abs(pitch) <= .pi / 2 && (0.01...3.13).contains(fovY)
+            && near >= 0.0001 && near < far && far <= 1e9 && lens?.isValid != false
+    }
+
+    public var forward: V3 { V3(sinf(yaw) * cosf(pitch), sinf(pitch), -cosf(yaw) * cosf(pitch)) }
+    public var right: V3 { V3(cosf(yaw), 0, sinf(yaw)) }
+    public var up: V3 { cross(right, forward) }
+
+    /// Direction through a point in normalized top-left-origin window coordinates.
+    public func ray(through uv: V2, aspect: Float) -> V3 {
+        let extent = tanf(fovY * 0.5)
+        let x = (2 * uv.x - 1) * extent * aspect
+        let y = (1 - 2 * uv.y) * extent
+        return normalized(forward + right * x + up * y)
+    }
+}
+
+public struct Vertex: Sendable {
+    public var position, normal: V3
+    public var uv: V2
+    /// Surface-specific data in the eight spare bytes of a 48-byte vertex.
+    /// Liquids store four normalized channels. Fine grooms store the length
+    /// of one UV repeat along the strand in 1/8192 metre units.
+    @_spi(MeridianShaders) public var liquid = SIMD4<Int16>.zero
+
+    @_spi(MeridianShaders) public var strandRepeat: Int16 {
+        get { liquid.x }
+        set { liquid.x = newValue }
+    }
+
+    public init(position: V3, normal: V3, uv: V2) {
+        self.position = position
+        self.normal = normal
+        self.uv = uv
+    }
+}
+
+public final class Mesh: Sendable {
+    /// Immutable topology has its own identity. A skinned pose can change
+    /// every vertex without uploading or validating the triangles again.
+    public final class Topology: Sendable {
+        public let indices: [UInt32]
+        /// Rows of two or three vertices describe the width of a fine hair.
+        /// Retain that layout when the groom is posed or a face morphs.
+        let strandColumns: Int
+        fileprivate init(_ indices: [UInt32], strandColumns: Int) {
+            self.indices = indices
+            self.strandColumns = strandColumns
+        }
+    }
+    public let vertices: [Vertex]
+    public let topology: Topology
+    /// Optional raster alternatives, from finest to coarsest. The vertices
+    /// and indices on this mesh always describe the original surface.
+    public let detailLevels: [GeometryDetailLevel]
+    let rasterPartition: RasterPartition?
+    public var indices: [UInt32] { topology.indices }
+    public let radius: Float
+    let bounds: (low: V3, high: V3)
+
+    private static func extent(of vertices: [Vertex]) -> (Float, (V3, V3)) {
+        var r: Float = 0
+        var low = vertices.first?.position ?? .zero, high = low
+        for v in vertices {
+            let p = v.position
+            r = max(r, dot(p, p))
+            low = pointwiseMin(low, p)
+            high = pointwiseMax(high, p)
+        }
+        return (r.squareRoot(), (low, high))
+    }
+
+    public convenience init(vertices: [Vertex], indices: [UInt32]) {
+        self.init(vertices: vertices, indices: indices, strandColumns: 0)
+    }
+
+    init(vertices: [Vertex], indices: [UInt32], strandColumns: Int) {
+        precondition(indices.count.isMultiple(of: 3) && indices.allSatisfy { Int($0) < vertices.count })
+        precondition(strandColumns == 0 || ((2...3).contains(strandColumns) && vertices.count.isMultiple(of: strandColumns)))
+        self.vertices = vertices
+        topology = Topology(indices, strandColumns: strandColumns)
+        detailLevels = []
+        rasterPartition = nil
+        (radius,bounds) = Self.extent(of: vertices)
+    }
+
+    public init(deforming source: Mesh, vertices: [Vertex]) {
+        precondition(source.vertices.count == vertices.count)
+        self.vertices = vertices
+        topology = source.topology
+        detailLevels = []
+        rasterPartition = nil
+        (radius,bounds) = Self.extent(of: vertices)
+    }
+
+    init(sharing source: Mesh, detailLevels: [GeometryDetailLevel], partition: RasterPartition) {
+        vertices = source.vertices
+        topology = source.topology
+        radius = source.radius
+        bounds = source.bounds
+        self.detailLevels = detailLevels
+        rasterPartition = partition
+    }
+}
+
+public enum SurfaceKind: Int, Sendable, Codable {
+    case standard, terrain, water, foliage, skin, hair, rain, fabric, eye, liquid, glass, whitewater
+
+    public var castsShadow: Bool { self != .water && self != .rain && self != .liquid && self != .glass && self != .whitewater }
+}
+
+/// Author-facing profiles. Terrain and water use specialized geometry channels
+/// and are generated by the landscape system.
+public enum ShadingModel: String, Codable, Sendable, CaseIterable {
+    case standard, foliage, skin, hair, fabric, eye, glass
+
+    var kind: SurfaceKind {
+        switch self {
+        case .standard: .standard
+        case .foliage: .foliage
+        case .skin: .skin
+        case .hair: .hair
+        case .fabric: .fabric
+        case .eye: .eye
+        case .glass: .glass
+        }
+    }
+}
+
+public struct Material: Sendable {
+    public var color: V3
+    public var metallic, roughness: Float
+    public var emission: V3
+    public var albedo, normalMap: Texture2D?
+    public var kind: SurfaceKind
+    /// Linear occlusion, roughness and metalness. Alpha masks scatter or sheen.
+    public var orm: Texture2D?
+    public var alphaCutoff: Float
+    /// Opt in to a recessed iris under the eye's clear surface. The color
+    /// map must use a planar disk centered at (0.5, 0.5), in UV units.
+    public var irisRadius: Float?
+    /// A depth-averaged basin has one interface. A closed particle shell
+    /// can have a second water-to-air crossing around a droplet or a jet.
+    @_spi(MeridianShaders) public var liquidIsOpen = false
+    /// Angular rates of the four finite-liquid capillary bands, in radians/s.
+    @_spi(MeridianShaders) public var liquidFrequencies = V4(19.1, 29.9, 46, 81.8)
+    @_spi(MeridianShaders) public var liquidStrength = V4(repeating: 1)
+    /// Surface retention, material porosity and moving contact-plane slot.
+    @_spi(MeridianShaders) public internal(set) var basinResponse = V3(0.87,0.018,0)
+
+    @_spi(MeridianShaders) public var corneaRadius: Float {
+        guard kind == .eye, albedo != nil, let irisRadius, irisRadius > 0, irisRadius <= 0.5 else { return 0 }
+        return irisRadius
+    }
+
+    @_spi(MeridianShaders) public var isRainStreak: Bool { kind == .rain && emission == .zero }
+
+    public init(color: V3 = V3(repeating: 1), metallic: Float = 0, roughness: Float = 0.7,
+                emission: V3 = .zero, albedo: Texture2D? = nil, normalMap: Texture2D? = nil,
+                kind: SurfaceKind = .standard, orm: Texture2D? = nil, alphaCutoff: Float = 0, irisRadius: Float? = nil) {
+        self.color = color
+        self.metallic = metallic
+        self.roughness = roughness
+        self.emission = emission
+        self.albedo = albedo
+        self.normalMap = normalMap
+        self.kind = kind
+        self.orm = orm
+        self.alphaCutoff = alphaCutoff
+        self.irisRadius = irisRadius
+    }
+}
+
+public struct Draw: Sendable {
+    public let mesh: Mesh
+    public let material: Material
+    /// Translation relative to the camera, never a global float coordinate.
+    public let offset, scale: V3
+    public let yaw: Float
+    /// Directional diffuse light in scaled object space, shared by both raster views.
+    public internal(set) var irradiance: Irradiance?
+    private let cosine, sine: Float
+
+    public init(mesh: Mesh, material: Material, offset: V3, scale: V3 = V3(repeating: 1), yaw: Float = 0) {
+        self.mesh = mesh
+        self.material = material
+        self.offset = offset
+        self.scale = scale
+        self.yaw = yaw
+        cosine = cosf(yaw)
+        sine = sinf(yaw)
+    }
+
+    func rotate(_ p: V3) -> V3 {
+        V3(p.x * cosine - p.z * sine, p.y, p.x * sine + p.z * cosine)
+    }
+
+    func unrotate(_ p: V3) -> V3 {
+        V3(p.x * cosine + p.z * sine, p.y, p.z * cosine - p.x * sine)
+    }
+
+    public func transform(_ local: V3) -> V3 { rotate(local * scale) + offset }
+    public func transformNormal(_ local: V3) -> V3 { normalized(rotate(local / scale)) }
+    var radius: Float { mesh.radius * max(abs(scale.x), abs(scale.y), abs(scale.z)) }
+}
+
+public struct RenderScene: Sendable {
+    public let camera: Camera
+    public let draws: [Draw]
+    public var sunDirection, sunColor: V3
+    public var fogDensity: Float
+    public let allDraws: [Draw]
+    /// Tolerance for static mesh simplification in raster pixels. Zero
+    /// forces the original mesh, including in reflection and shadow passes.
+    public var geometryError: Float = 1
+    /// Recurrent assets to keep available across cuts even when their
+    /// geometry leaves the view. An empty list restores normal eviction.
+    public var residentTextures: [Texture2D] = []
+    /// A possible next view for streaming only. Never used for drawing,
+    /// reflection, lighting, simulation or listener placement.
+    var upcomingCamera: Camera?
+    /// A known return view can be prepared while the last shot is running.
+    var returnCamera: Camera?
+    /// Optional working set for sampled textures in the Metal rasterizers.
+    /// Nil uploads the original mip chains with no footprint selection.
+    public var textureBudgetMiB: Int?
+    public var imageLighting: ImageLighting?
+    public var shadowRadius: Float?
+    public var effects: SceneEffects?
+    public var cloudCover: Float = 0
+    public var flash: Float = 0
+    public var ocean: Ocean?
+    var terrainWaterRate: Float = 1
+    /// The gravity-driven material clock is separate from wind drift and
+    /// the measured world-space velocities in a breaker’s return chart.
+    @_spi(MeridianShaders) public var waterTime: Float { time * (ocean?.waveRate ?? terrainWaterRate) }
+    var shoreline: ShoreChart?
+    @_spi(MeridianShaders) public internal(set) var oceanContact: Texture2D? {
+        get { shoreline?.data }
+        set { shoreline = newValue.map { ShoreChart($0) } }
+    }
+    var basinFilm: BasinFilm?
+    @_spi(MeridianShaders) public var shorelineAtlas: Texture2D? { basinFilm?.texture ?? shoreline?.atlas }
+    @_spi(MeridianShaders) public var basinControls: V4 {
+        guard let basinFilm else { return .zero }
+        return V4(basinFilm.header,Float(camera.position.y-basinFilm.eyeY))
+    }
+    public var skin: SkinSettings?
+    var shelters: [WeatherShelter] = []
+    var bloomEnabled: Bool { effects?.bloom ?? (waterLevel != nil) }
+    public let time: Float
+    public let lights: [PointLight]
+    public let waterLevel: Double?
+    public let weather: Weather?
+    public let cloudOffset: V2
+    /// Accumulated cloud offset, precipitation and surface wetness.
+    public var climateUniform: V4 {
+        V4(cloudOffset.x, cloudOffset.y, weather?.rain ?? 0, weather?.wetness ?? 0)
+    }
+    public private(set) var clipBelowWater = false
+
+    public init(camera: Camera, draws: [Draw], sunDirection: V3 = normalized(V3(-0.45, 0.55, -0.65)),
+                sunColor: V3 = V3(5.5, 4.5, 3.2), fogDensity: Float = 0.0007,
+                time: Float = 0, lights: [PointLight] = [], waterLevel: Double? = nil, weather: Weather? = nil,
+                cloudOffset: V2? = nil) {
+        self.allDraws = draws
+        self.time = time
+        self.waterLevel = waterLevel
+        self.weather = weather
+        let speed = weather.map { V2($0.wind.x, $0.wind.z) * 0.003 } ?? V2(0.012, 0.004)
+        self.cloudOffset = cloudOffset ?? speed * time
+        self.lights = PointLight.active(lights, to: camera.position)
+        self.camera = camera
+        self.sunDirection = sunDirection
+        self.sunColor = sunColor
+        self.fogDensity = fogDensity
+        let forward = camera.forward, up = camera.up
+        let slope = tanf(camera.fovY / 2)
+        let normalLength = (1 + slope * slope).squareRoot()
+        self.draws = draws.filter { draw in
+            let z = dot(draw.offset, forward), r = draw.radius
+            return z + r >= camera.near && z - r <= camera.far
+                && abs(dot(draw.offset, up)) <= z * slope + r * normalLength
+        }
+    }
+
+    /// Reflect the eye and pitch, not the world. Renderers flip the projected Y coordinate
+    /// when sampling this pass and clip fragments below the water plane.
+    public func reflection() -> RenderScene? {
+        guard let level = waterLevel, !clipBelowWater, camera.position.y > level, ocean?.reflections != false,
+              draws.contains(where: { $0.material.kind == .water }) else { return nil }
+        var mirror = camera
+        mirror.position.y = 2 * level - camera.position.y
+        mirror.pitch = -camera.pitch
+        let displacement = V3(camera.position - mirror.position)
+        let reflected = allDraws.compactMap { draw -> Draw? in
+            guard draw.material.kind != .water else { return nil }
+            var copy = Draw(mesh: draw.mesh, material: draw.material, offset: draw.offset + displacement,
+                            scale: draw.scale, yaw: draw.yaw)
+            copy.irradiance = draw.irradiance
+            return copy
+        }
+        var scene = RenderScene(camera: mirror, draws: reflected, sunDirection: sunDirection,
+                                sunColor: sunColor, fogDensity: fogDensity, time: time, lights: lights,
+                                waterLevel: level, weather: weather, cloudOffset: cloudOffset)
+        scene.clipBelowWater = true
+        scene.geometryError = geometryError
+        scene.textureBudgetMiB = textureBudgetMiB
+        scene.imageLighting = imageLighting
+        scene.shadowRadius = shadowRadius
+        scene.effects = effects
+        scene.cloudCover = cloudCover
+        scene.flash = flash
+        scene.ocean = ocean
+        scene.terrainWaterRate = terrainWaterRate
+        scene.shoreline = shoreline
+        scene.basinFilm = basinFilm
+        scene.skin = skin
+        scene.shelters = shelters.map { $0.shifted(by: displacement) }
+        return scene
+    }
+
+    /// Pass the actual raster height for the same geometry selection used
+    /// by the rasterizers. Omit it for the full-resolution source draws.
+    public func visibleDraws(aspect: Float, height: Int? = nil) -> [Draw] {
+        let forward = camera.forward, right = camera.right
+        let halfY = tanf(camera.fovY / 2), slope = halfY * aspect
+        let normalLength = (1 + slope * slope).squareRoot()
+        let pixels = height ?? 0
+        let pixelSlope = pixels > 0 ? 2 * halfY * geometryError / Float(pixels) : 0
+        var result: [Draw] = []
+        result.reserveCapacity(draws.count)
+        for draw in draws where abs(dot(draw.offset, right)) <= dot(draw.offset, forward) * slope + draw.radius * normalLength {
+            if pixels > 0 && draw.mesh.rasterPartition != nil {
+                if let visible = draw.rasterDetail(camera: camera, slopes: V2(slope, halfY), pixelSlope: pixelSlope) {
+                    result.append(visible)
+                }
+            } else {
+                result.append(draw)
+            }
+        }
+        return result
+    }
+}

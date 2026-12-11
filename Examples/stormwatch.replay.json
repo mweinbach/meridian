@@ -1,0 +1,9 @@
+{
+  "duration": 1110,
+  "keys": [
+    { "tick": 516, "action": "impact" },
+    { "tick": 616, "move": [0, 0, 6] },
+    { "tick": 737 },
+    { "tick": 790, "action": "interact" }
+  ]
+}

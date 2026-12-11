@@ -1,0 +1,2 @@
+{"id":"cli","op":"build","product":"meridian"}
+{"id":"agent-tests","op":"test","filter":"AgentSessionTests"}

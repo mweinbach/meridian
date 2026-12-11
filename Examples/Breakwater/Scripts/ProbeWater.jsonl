@@ -1,0 +1,6 @@
+{"op":"load","path":"@scenes/LastLight.scene.json","details":false}
+{"op":"director","action":"play","name":"High Water"}
+{"op":"step","ticks":401}
+{"op":"surfaceHit","uv":[0.2757,0.6349],"aspect":1.77777777778}
+{"op":"oceanSurvey","probes":[{"xz":[4.2,-14.38]},{"xz":[5.36,-5.25]},{"xz":[6.72,-3.88]},{"xz":[7.29,-4.52]},{"xz":[9,-4.2]},{"xz":[4.2,-14.38],"ticks":362},{"xz":[5.24,-15.22],"ticks":413},{"xz":[6.4,-15],"ticks":413},{"xz":[4.2,-14.38],"ticks":445},{"xz":[5.2,-14.12],"ticks":445}]}
+{"op":"assert","path":"/tick","equals":401}

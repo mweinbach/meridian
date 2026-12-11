@@ -1,0 +1,1701 @@
+import Foundation
+
+public struct Input: Codable, Sendable, Equatable {
+    /// Local right, world up, local forward in metres/sec; yaw and pitch in radians/sec.
+    public var move: V3
+    public var look: V2
+
+    public init(move: V3 = .zero, look: V2 = .zero) {
+        self.move = move
+        self.look = look
+    }
+}
+
+public struct Entity: Codable, Sendable, Equatable {
+    public var id, mesh: String
+    public var position: D3
+    public var scale: V3
+    public var yaw: Float
+    public var velocity: D3
+    public var spin: Float
+    public var color, emission: V3
+    public var metallic, roughness: Float
+    public var texture, normalMap: String?
+    public var parent: String?
+    public var hidden, solid: Bool?
+    public var animation, orm: String?
+    public var clips: [AnimationKey]?
+    public var pitch, roll: Float?
+    public var body: Body?
+    public var fracture: Fracture?
+    public var retarget: Retarget?
+    public var uv: UVMapping?
+    public var surface: FootstepSurface?
+    /// Optional scene material or built-in preset, independent of visual maps.
+    public var physicalMaterial: String?
+    /// Wall gauge of a hollow article in metres. A matching child
+    /// collider transfers its contact to the whole shell for vibration.
+    public var wallThickness: Float?
+    /// Opt into elastic modes calculated from the rest mesh or a proxy.
+    public var vibration: Vibration?
+    public var audio: SoundEmitter?
+    public var light: PointLight?
+    public var reverb: ReverbZone?
+    public var shading: ShadingModel?
+    public var partShading: [Int: ShadingModel]?
+    public var alphaCutoff: Float?
+    public var hair: HairSettings?
+    public var cloth: ClothSettings?
+    public var garment: GarmentSettings?
+    public var liquid: LiquidSettings?
+    public var basin: BasinSettings?
+    /// Attach visual children in parent model rest space, not joint-local axes.
+    public var joint: String?
+    var fragment: FractureFragment?
+
+    public init(id: String, mesh: String = "cube", position: D3, scale: V3 = V3(repeating: 1),
+                yaw: Float = 0, velocity: D3 = .zero, spin: Float = 0, color: V3 = V3(repeating: 1),
+                emission: V3 = .zero, metallic: Float = 0, roughness: Float = 0.7,
+                texture: String? = nil, normalMap: String? = nil, parent: String? = nil,
+                hidden: Bool? = nil, solid: Bool? = nil, animation: String? = nil, orm: String? = nil,
+                pitch: Float? = nil, roll: Float? = nil, body: Body? = nil,
+                surface: FootstepSurface? = nil, audio: SoundEmitter? = nil,
+                shading: ShadingModel? = nil, alphaCutoff: Float? = nil) {
+        self.id = id
+        self.mesh = mesh
+        self.position = position
+        self.scale = scale
+        self.yaw = yaw
+        self.velocity = velocity
+        self.spin = spin
+        self.color = color
+        self.emission = emission
+        self.metallic = metallic
+        self.roughness = roughness
+        self.texture = texture
+        self.normalMap = normalMap
+        self.parent = parent
+        self.hidden = hidden
+        self.solid = solid
+        self.animation = animation
+        self.orm = orm
+        self.pitch = pitch
+        self.roll = roll
+        self.body = body
+        self.surface = surface
+        self.audio = audio
+        self.shading = shading
+        self.alphaCutoff = alphaCutoff
+    }
+
+    var moves: Bool { velocity != .zero || spin != 0 }
+    var collides: Bool { solid == true || body != nil }
+
+    /// The built-in sphere mesh has radius one. A spherical body specifies
+    /// its diameter through the smallest world scale component.
+    public var visualScale: V3 {
+        mesh == "sphere" && body?.shape == .sphere ? V3(repeating: scale.min() * 0.5) : scale
+    }
+}
+
+public enum SceneError: Error, Equatable {
+    case invalidEntity(String), missingAsset(String), invalidAsset(String), invalidSnapshot
+}
+
+/// Single-writer simulation. Pass immutable RenderScene snapshots to a rendering thread.
+public final class Game {
+    public static let timeStep = 1.0 / 60
+    public var camera: Camera
+    public private(set) var tick = 0
+    public private(set) var entities: [String: Entity] = [:]
+    public private(set) var seed: UInt64
+    private(set) var terrain: TerrainStream?
+    public var residentCount: Int { terrain?.residentCount ?? 0 }
+    public var meridianAssets: [String: SceneAsset] { assets.files }
+    public var terrainEnabled: Bool { terrain != nil }
+    private(set) var assets = Assets()
+    private var remainder = 0.0
+    private var levelStart: (state: Snapshot, library: Assets)?
+    private var moving = Set<String>()
+    private var renderOrder: [String]?
+    private var colliderIDs: [String]?
+    var spatialIndex: ColliderIndex?
+    var rainPhase = D3.zero
+    var surfaceWater: Double = 0
+    var cloudPhase = SIMD2<Double>.zero
+    var rainField: RainField?
+    var oceanSurface: OceanSurface?
+    private var oceanView: (wind: V3, avatarHidden: Bool) = (.zero, false)
+    var cachedBreakerBeds: BreakerBeds?
+    var cachedOceanMembers: [String]?
+    var oceanGrid: OceanGrid?
+    var oceanState: OceanGridState?
+    var oceanFrame: OceanVolumeFrame?
+    var cachedOceanCovers: [String:[OceanCover.Member]]?
+    var breakerStates: [Int:BreakerFlow] = [:]
+    var breakerFrame: BreakerFrame?
+    var emitterIDs: [String]?
+    var roomIDs: [String]?
+    var soundGeneration = UUID()
+    var physicsSleeping = false
+    var physicsRest = PhysicsRest()
+    var colliderMaterials: [String: PhysicalMaterial]?
+    private var variants: [String: [Int: MeshVariant]] = [:]
+    private var wallCount = 0
+    public var hasFractures: Bool { wallCount > 0 }
+    var fractureCache = FractureCache()
+    var fractureEvents: [FractureEvent] = []
+    var oceanSpray: [HullSplash] = []
+    private var irradiance: IrradianceCache?
+    var lightingMetrics: IrradianceMetrics? { irradiance?.metrics }
+    var queryCache = RayCache()
+    var groomIDs: [String]?
+    var groomMotion: [String: HairMotion] = [:]
+    var groomRigs: [String: GroomRig] = [:]
+    var groomLevels: [String: (detail: Int, geometry: RibbonGeometry)] = [:]
+    var groomMeshes: [String: (fibers: Int, mesh: Mesh)] = [:]
+    var clothIDs: [String]?
+    var clothMotion: [String: ClothMotion] = [:]
+    var clothGrids: [String: ClothGrid] = [:]
+    var clothMeshes: [String: Mesh] = [:]
+    var garments = GarmentRuntime()
+    var liquidIDs: [String]?
+    var liquidStates: [String: LiquidState] = [:]
+    var liquidMeshes: [String: [LiquidSurface.Quality: Mesh]] = [:]
+    var basinIDs: [String]?
+    var basinStates: [String: BasinState] = [:]
+    var basinMeshes: [String: Mesh] = [:]
+    private var maskCache = MaskedTextures()
+
+    public func worldEntity(_ id: String) -> Entity? {
+        guard let entity = entities[id] else { return nil }
+        if entity.parent == nil && avatar?.entity != id { return entity }
+        return entity.resolved(in: entities, models: assets.models, clock: gameplayClock)
+    }
+
+    // Identical instances playing the same clip share the baked geometry and GPU buffers.
+    private struct PoseKey: Hashable {
+        let model: String
+        let sample: PoseSample
+        let binding: Retarget?
+        let useControl: Bool
+    }
+    private enum BakedPose {
+        case pending(SceneGeometryTask<[Model.Part]>)
+        case ready([Model.Part])
+    }
+    private static let geometryCPUs = ProcessInfo.processInfo.activeProcessorCount
+    private var poseTick = -1
+    private var poses: [PoseKey: BakedPose] = [:]
+    public internal(set) var mission: Mission?
+    public internal(set) var cutscenes: [String: Cutscene] = [:]
+    public internal(set) var environmentPresets: [String: SceneEnvironment] = [:]
+    public internal(set) var replay: ReplayState?
+    public internal(set) var playback: CutscenePlayback? {
+        didSet {
+            // A paused scrub can change local animation time repeatedly
+            // without advancing the simulation or expiring the tick cache.
+            if poseTick == tick && playback != oldValue { poses.removeAll(keepingCapacity: true) }
+            if playback?.name != oldValue?.name || playback?.tick != oldValue?.tick { invalidateOceanFrame() }
+        }
+    }
+    var soundRevision: UInt64 = 0
+    var soundEvents: [SoundEvent] = []
+    public internal(set) var lastFootfall: Footfall?
+    /// Recent contacts can span several simulation ticks between host audio updates.
+    public internal(set) var recentFootfalls: [Footfall] = []
+    public internal(set) var footstepSounds: [String: [String]] = [:]
+    public internal(set) var physicalMaterials: [String: PhysicalMaterial] = [:]
+    public internal(set) var footwear: String?
+    /// In simulation-only mode sound comes from the running system, even
+    /// if the authored scene includes sample banks or timed cue files.
+    public var usesRecordedAudio = true {
+        didSet {
+            if oldValue != usesRecordedAudio {
+                soundGeneration = UUID()
+                soundRevision &+= 1
+            }
+        }
+    }
+    var recentContactSounds: [ContactSoundEvent] = []
+    var fluidSoundHistory: FluidSoundHistory?
+    var dragWork: [String: WaterDragWork] = [:]
+    /// Physics belongs to the world. A change of sky or a director key must
+    /// never change the gravity used by the waves, the player, or the props.
+    public var physics = WorldPhysics() {
+        didSet {
+            guard physics.isValid else { physics = oldValue; return }
+            guard physics != oldValue else { return }
+            wakePhysics()
+            if physics.gravity != oldValue.gravity || physics.waterDensity != oldValue.waterDensity
+                || physics.airDensity != oldValue.airDensity || physics.surfaceTension != oldValue.surfaceTension
+                || physics.dynamicViscosity != oldValue.dynamicViscosity {
+                rainField = nil
+                liquidMeshes.removeAll(keepingCapacity: true)
+                basinMeshes.removeAll(keepingCapacity: true)
+                if let ocean = environment.ocean { environment.ocean = physics.binding(ocean) }
+                environmentPresets = environmentPresets.mapValues(physics.binding)
+            }
+        }
+    }
+    public var environment = SceneEnvironment() {
+        didSet {
+            if let ocean = environment.ocean { environment.ocean = physics.binding(ocean) }
+            if environment.weatherSystem == nil { surfaceWater = 0 }
+            if (environment.weatherSystem == nil) != (oldValue.weatherSystem == nil) { rainField = nil }
+            if environment.ocean != oldValue.ocean {
+                if environment.ocean?.volume != oldValue.ocean?.volume || environment.ocean?.level != oldValue.ocean?.level {
+                    oceanState = nil
+                }
+                invalidateOcean()
+                if (environment.ocean?.spray ?? 0) <= 0 { oceanSpray.removeAll() }
+                rainField = nil
+                wakePhysics()
+            }
+        }
+    }
+    public private(set) var player: CharacterController?
+    public internal(set) var avatar: PlayerAvatar?
+    var footPoseCache: FootPoseCache?
+    public var viewMode: ViewMode { player?.mode ?? .fly }
+    public private(set) var contacts: [Contact] = []
+    public internal(set) var joints: [String: DistanceJoint] = [:]
+    var jointMeshes: [String: (axis: V3, mesh: Mesh)] = [:]
+    public internal(set) var routes: [String: ActorRoute] = [:]
+    public internal(set) var triggers: [String: TriggerBinding] = [:]
+    public internal(set) var slides: [String: SlidePlayback] = [:]
+    public private(set) var brokenJoints: [String] = []
+    /// Stable ID order; compare across ticks to detect player entry and exit.
+    public var playerTriggers: [String] {
+        guard let player else { return [] }
+        var ids = [String]()
+        let margin = D3(0.31, 0, 0.31)
+        collisionIndex.visit(self, low: player.feet - margin, high: player.feet + margin + D3(0, CharacterController.height, 0)) { box in
+            if box.body?.kind == .trigger && player.overlapsTrigger(box) { ids.append(box.id) }
+        }
+        return ids.sorted()
+    }
+    public var meshNames: [String] { (Array(assets.meshes.keys) + assets.models.keys).sorted() }
+    public var shapes: [String: ShapeRecipe] { assets.shapes }
+
+    public func mesh(_ key: String) -> Mesh? { assets.meshes[key] }
+    public func texture(_ key: String) -> Texture2D? { assets.textures[key] }
+    public func environmentProbe(_ key: String) -> EnvironmentProbe? { assets.probes[key] }
+    public func model(_ key: String) -> Model? { assets.models[key] }
+    public func groom(_ key: String) -> HairGroom? { assets.grooms[key]?.source }
+    public func sound(_ key: String) -> AudioClip? { assets.sounds[key] }
+
+    public func modelShape(_ recipe: ShapeRecipe, as key: String) throws {
+        for entity in entities.values where entity.mesh == key && entity.cloth?.valid(for: recipe) == false {
+            throw SceneError.invalidEntity(entity.id)
+        }
+        if recipe.kind != "hair", let entity = entities.values.first(where: { $0.mesh == key && $0.hair != nil }) {
+            throw SceneError.invalidEntity(entity.id)
+        }
+        var updated = assets
+        try updated.build(recipe, as: key)
+        try updated.prepareVibrations(in: entities, materials: physicalMaterials)
+        assets = updated
+        invalidateDeformations(using: key)
+    }
+
+    public init(seed: UInt64 = 1, terrain: Bool = true) {
+        self.seed = seed
+        self.terrain = terrain ? TerrainStream(seed: seed) : nil
+        if let stream = self.terrain {
+            camera = Camera(position: D3(0, stream.height(x: 0, z: 0) + 21, 0), yaw: 0.13, pitch: -0.17)
+        } else {
+            camera = Camera()
+        }
+    }
+
+    public func groundHeight(x: Double, z: Double) -> Double? { terrain?.height(x: x, z: z) }
+
+    public func setView(_ mode: ViewMode, at feet: D3? = nil) {
+        if avatar != nil { invalidateOceanFrame() }
+        if mode == .fly {
+            if let avatar, let pose = drivenActor(hide: false) {
+                entities[avatar.entity]?.position = pose.feet
+                entities[avatar.entity]?.yaw = pose.yaw
+            }
+            player = nil
+            lastFootfall = nil
+            return
+        }
+        if let feet, !feet.inWorld { return }
+        if feet != nil { lastFootfall = nil }
+        let spawn = player == nil || feet != nil
+        if player != nil && feet == nil {
+            player?.mode = mode
+        } else if let feet {
+            player = CharacterController(mode: mode, feet: feet)
+        } else if let avatar, let actor = entities[avatar.entity] {
+            player = CharacterController(mode: mode, feet: actor.position)
+        } else {
+            let p = camera.position
+            let ground = groundHeight(x: p.x, z: p.z).map { max($0, -1.25) }
+            let platform = CharacterController.spawnHeight(under: p, obstacles: playerObstacles)
+            let height = max(ground ?? -.infinity, platform ?? -.infinity)
+            let y = height.isFinite ? height : max(-1e13, p.y - 1.7)
+            player = CharacterController(mode: mode, feet: D3(p.x, y, p.z))
+        }
+        if spawn, let avatar, let actor = entities[avatar.entity] { player?.face(actor.yaw - avatar.yawOffset) }
+        updatePlayer(Input(), dt: 0)
+        recordMissionStart()
+    }
+
+    var colliders: [String] {
+        if let colliderIDs { return colliderIDs }
+        let ids = orderedIDs.filter { entities[$0]!.collides }
+        colliderIDs = ids
+        return ids
+    }
+
+    private var playerObstacles: [Entity] {
+        var obstacles: [Entity] = []
+        obstacles.reserveCapacity(colliders.count)
+        for id in colliders {
+            guard entities[id]?.body?.kind != .trigger, let world = worldEntity(id) else { continue }
+            // Small loose chips still collide with the environment, but can't
+            // turn a navigable breach into a barrier to a walking character.
+            if world.fragment != nil && world.scale.max() < 0.42 { continue }
+            if world.fracture == nil { obstacles.append(world) }
+            else { obstacles.append(contentsOf: fractureColliders(world)) }
+        }
+        return obstacles
+    }
+
+    private func updatePlayer(_ input: Input, dt: Double, carrier: Entity? = nil) {
+        guard let previous = player else { return }
+        var carry = D3.zero
+        if let carrier, let current = worldEntity(carrier.id) {
+            let arm = previous.feet - carrier.position
+            let rotated = Basis(current).rotate(Basis(carrier).inverse(arm))
+            carry = current.position - carrier.position + (rotated - arm)
+        }
+        var obstacles = [Entity]()
+        var pushable = [Entity]()
+        let pushing = dt > 0 && (input.move.x != 0 || input.move.z != 0)
+        let reach = D3(repeating: 8)
+        collisionIndex.visit(self, low: previous.feet - reach, high: previous.feet + reach) { world in
+            if pushing && world.body?.kind == .dynamic {
+                let offset = world.position - previous.feet
+                if hypot(offset.x, offset.z) < 1 + 0.5 * D3(world.scale).norm { pushable.append(world) }
+            }
+            guard world.body?.kind != .trigger, world.fragment == nil || world.scale.max() >= 0.42 else { return }
+            obstacles.append(world)
+        }
+        obstacles.sort { $0.id < $1.id }
+        let field = terrain
+        let local = basinBelow(previous.feet, clearance: CharacterController.step)
+        let reading = local?.reading
+        let water = reading.flatMap { $0.depth > BasinState.dryDepth ? $0.elevation : nil } ?? waterLevel
+        let immersion = min(1, max(0, ((reading?.elevation ?? previous.feet.y) - previous.feet.y) / 1.25))
+        let flow = (reading?.velocity ?? .zero) * Float(immersion * immersion)
+        let basin = local.flatMap { entities[$0.id] }
+        let state = local.flatMap { basinState($0.id) }
+        player?.update(input: input, camera: &camera, dt: dt,
+                       ground: { x, z in
+                           let ground = field?.height(x: x, z: z)
+                           guard let basin, let settings = basin.basin, let state,
+                                 let sample = state.sample(at: basin.basinPoint(SIMD2(x,z)), settings: settings)
+                           else { return ground }
+                           return max(ground ?? -.infinity, basin.position.y + Double(sample.bed))
+                       }, obstacles: obstacles,
+                       waterLevel: water, carry: carry,
+                       strideLengths: avatar.map { V2($0.walkStride, $0.run == nil ? $0.walkStride : $0.runStride) },
+                       physics: physics, current: flow)
+        if !pushable.isEmpty, let player, player.grounded { pushBodies(pushable, from: player, input: input) }
+        if dt > 0 { recordFootfall(from: previous, input: input, carry: carry) }
+    }
+
+    func setMotion(_ id: String, velocity: D3, angular: V3?) {
+        invalidateOceanFrame()
+        entities[id]?.velocity = velocity
+        entities[id]?.body?.angularVelocity = angular
+        if !physicsRest.isEmpty { physicsRest.wake(id) }
+        physicsSleeping = false
+    }
+
+    /// Studio exports a folder containing a scene and its assets. Agent scripts may
+    /// instead save a scene in a subdirectory of the current project.
+    @discardableResult public func openScene(at input: URL) throws -> URL {
+        let (url, projectContext) = try GameProject.locate(input)
+        let data = try Data(contentsOf: url)
+        if let projectContext {
+            try load(data, assetRoot: projectContext.root)
+            return projectContext.root
+        }
+        let folder = url.deletingLastPathComponent()
+        let project = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        struct References: Decodable { let meridianAssets: [String: SceneAsset] }
+        var root = folder
+        if folder.standardizedFileURL != project.standardizedFileURL {
+            let references = try JSONDecoder().decode(References.self, from: data)
+            for asset in references.meridianAssets.values {
+                let path = try SceneAsset.resolve(asset.path, root: folder)
+                if FileManager.default.fileExists(atPath: path.path) { continue }
+                // A project scene in Examples/ can refer to Examples/Models
+                // even when opened from Finder. Only infer the parent when
+                // every reference is explicitly rooted in this same folder.
+                let parent = folder.deletingLastPathComponent()
+                let prefix = folder.lastPathComponent + "/"
+                let nested = references.meridianAssets.values.allSatisfy { item in
+                    guard item.path.hasPrefix(prefix), let url = try? SceneAsset.resolve(item.path, root: parent) else { return false }
+                    return FileManager.default.fileExists(atPath: url.path)
+                }
+                root = nested ? parent : project
+                break
+            }
+        }
+        try load(data, assetRoot: root)
+        return root
+    }
+
+    /// Decode, validate and optionally warm the first scene off the caller's
+    /// actor. Transfer exclusive ownership only when the whole level is ready.
+    /// A host can keep drawing the current Game throughout the load.
+    @concurrent public static func prepareScene(at url: URL, warmup: Bool = true) async throws
+        -> sending (game: Game, assetRoot: URL) {
+        try Task.checkCancellation()
+        let level = Game(terrain: false)
+        let root = try level.openScene(at: url)
+        try Task.checkCancellation()
+        if warmup {
+            _ = level.scene()
+            _ = level.collisionIndex
+            _ = SoundScene(level)
+            try Task.checkCancellation()
+        }
+        return (level, root)
+    }
+
+    private func invalidateDeformations(using key: String) {
+        invalidateOcean()
+        groomRigs[key] = nil
+        groomLevels[key] = nil
+        for entity in entities.values where entity.mesh == key || entity.retarget?.source == key {
+            // A single-part model can supply the untagged collider finish.
+            if entity.collides && entity.mesh == key { wakePhysics() }
+            resetHair(entity.id)
+            resetCloth(entity.id)
+            garments.reset(entity.id)
+        }
+    }
+
+    @discardableResult public func register(model: Model, as key: String) -> Bool {
+        registerGeometry(mesh: nil, model: model, as: key)
+    }
+
+    @discardableResult public func register(mesh: Mesh, as key: String) -> Bool {
+        registerGeometry(mesh: mesh.preparingDetail(), model: nil, as: key)
+    }
+
+    private func registerGeometry(mesh: Mesh?, model: Model?, as key: String) -> Bool {
+        var updated = assets
+        updated.grooms[key] = nil
+        updated.meshes[key] = mesh
+        updated.models[key] = model
+        updated.shapes[key] = nil
+        updated.files[key] = nil
+        guard (try? updated.prepareVibrations(in: entities, materials: physicalMaterials)) != nil else { return false }
+        invalidateDeformations(using: key)
+        poses.removeAll(keepingCapacity: true)
+        assets = updated
+        return true
+    }
+
+    public func register(texture: Texture2D, as key: String) {
+        if let original = assets.files[key]?.physicalMaterial {
+            let bound = entities.values.filter { $0.texture == key && $0.physicalMaterial == nil }
+            for object in bound { entities[object.id]?.physicalMaterial = original }
+        }
+        assets.textures[key] = texture
+        assets.files[key] = nil
+        wakePhysics()
+        invalidateOcean()
+    }
+
+    public func register(sound: AudioClip, as key: String) {
+        assets.sounds[key] = sound
+        assets.files[key] = nil
+    }
+
+    /// Run before publishing a texture set as well as when loading a file.
+    /// An inherited material can invalidate a body's density-derived mass.
+    package func materialUpdates(for asset: SceneAsset, as key: String) throws -> [Entity] {
+        if let material = asset.physicalMaterial, physicalMaterial(named: material) == nil {
+            throw SceneError.missingAsset(material)
+        }
+        var updates = [Entity]()
+        if asset.kind == "texture", assets.files[key]?.physicalMaterial != asset.physicalMaterial {
+            var files = assets.files
+            files[key] = asset
+            for e in entities.values where e.texture == key && e.physicalMaterial == nil {
+                updates.append(try resolvingMaterial(on: e, library: physicalMaterials, files: files))
+            }
+        }
+        return updates
+    }
+
+    public func register(_ asset: SceneAsset, as key: String, assetRoot: URL) throws {
+        try register(asset, as: key, assetRoot: assetRoot, mesh: nil, publish: {})
+    }
+
+    /// Validate geometry, pose dependencies and vibration solutions before
+    /// replacing a file. Publish the in-memory assets only after a successful write.
+    package func register(_ asset: SceneAsset, as key: String, assetRoot: URL, mesh: Mesh?,
+                          model: Model? = nil,
+                          publish: () throws -> Void) throws {
+        let updates = try materialUpdates(for: asset, as: key)
+        var replacement = assets
+        try replacement.register(asset, as: key, root: assetRoot, preparedModel: model, preparedMesh: mesh)
+        if asset.kind == "model", assets.models[key] != nil {
+            try installModel(replacement, as: key, publish: publish)
+        } else {
+            try replacement.prepareVibrations(in: entities, materials: physicalMaterials)
+            try publish()
+            assets = replacement
+            for updated in updates { entities[updated.id] = updated }
+            if !updates.isEmpty { spatialIndex = nil }
+            if asset.kind == "groom" { invalidateDeformations(using: key) }
+            if asset.kind == "mesh" || asset.kind == "texture" || asset.kind == "model" {
+                wakePhysics()
+                invalidateOcean()
+            }
+        }
+    }
+
+    /// Validate rig and clip dependencies before a generated GLB replaces a
+    /// project file. A failed write also leaves the in-memory model untouched.
+    func installModel(_ replacement: Assets, as key: String, publish: () throws -> Void = {}) throws {
+        if assets.models[key] != nil {
+            try avatar?.validateHierarchy(entities, assets: replacement)
+            for entity in entities.values where entity.mesh == key || entity.retarget?.source == key {
+                try replacement.validate(entity)
+            }
+            for entity in entities.values where entity.joint != nil {
+                guard entity.resolved(in: entities, models: replacement.models) != nil else {
+                    throw SceneError.invalidEntity(entity.id)
+                }
+            }
+            for (name, shot) in cutscenes {
+                try shot.validate(name: name, entities: entities, assets: replacement)
+            }
+            for (id, route) in routes { try route.validate(id, in: entities, assets: replacement) }
+        }
+        var updated = replacement
+        try updated.prepareVibrations(in: entities, materials: physicalMaterials)
+        try publish()
+        assets = updated
+        invalidateDeformations(using: key)
+        poses.removeAll(keepingCapacity: true)
+    }
+
+    /// Validate all affected masses before committing a shared material edit.
+    public func setPhysicalMaterial(_ material: PhysicalMaterial?, named key: String) throws {
+        guard Self.validMaterialName(key), material?.isValid != false,
+              material != nil || footwear != key else { throw SceneError.invalidAsset(key) }
+        var proposed = physicalMaterials
+        proposed[key] = material
+        guard proposed.count <= 4096 else { throw SceneError.invalidAsset(key) }
+        if material == nil && assets.files.values.contains(where: { $0.physicalMaterial == key }) {
+            throw SceneError.invalidAsset(key)
+        }
+        let users = try entities.values.filter { physicalMaterialName(of: $0) == key }.map {
+            try resolvingMaterial(on: $0, library: proposed)
+        }
+        try assets.prepareVibrations(in: entities, materials: proposed)
+        physicalMaterials = proposed
+        for entity in users { entities[entity.id] = entity }
+        if !users.isEmpty { wakePhysics(); spatialIndex = nil; invalidateOcean() }
+    }
+
+    public func upsert(_ entity: Entity) throws {
+        let entity = try resolvingMaterial(on: entity, library: physicalMaterials)
+        try assets.validate(entity)
+        if triggers[entity.id] != nil && entity.body?.kind != .trigger { throw SceneError.invalidEntity(entity.id) }
+        if !entity.canSlide && triggers.values.contains(where: {
+            $0.enter?.slide?.target == entity.id || $0.exit?.slide?.target == entity.id
+        }) { throw SceneError.invalidEntity(entity.id) }
+        if let old = entities[entity.id], old.mesh != entity.mesh || old.retarget != entity.retarget {
+            for shot in cutscenes.values {
+                if let keys = shot.clips?[entity.id] {
+                    try assets.validateClips(keys, on: entity, through: shot.duration)
+                }
+                if let reaches = shot.reaches?[entity.id] {
+                    try assets.validateReaches(reaches, on: entity, through: shot.duration, in: entities)
+                }
+            }
+        }
+        let old = entities.updateValue(entity, forKey: entity.id)
+        do {
+            try validateReplacement(entity, replacing: old)
+            if entity.vibration != nil || !assets.vibrations.isEmpty {
+                try assets.prepareVibrations(in: entities, materials: physicalMaterials, changing: entity.id)
+            }
+        } catch {
+            entities[entity.id] = old
+            throw error
+        }
+        refreshBindings(entity, replacing: old)
+        refreshPhysics(entity, replacing: old)
+        refreshFluid(entity, replacing: old)
+    }
+
+    // A worker can update an entire project on a small dispatch stack.
+    // Keep relationship checks, deformation caches and rigid state in
+    // separate call frames. No simulation cache changes until validation.
+    private func validateReplacement(_ entity: Entity, replacing old: Entity?) throws {
+        guard entity.resolved(in: entities, models: assets.models) != nil else {
+            throw SceneError.invalidEntity(entity.id)
+        }
+        if let avatar, entity.id == avatar.entity || entity.collides || old?.parent != entity.parent {
+            try avatar.validateHierarchy(entities, assets: assets)
+        }
+        if let old, !joints.isEmpty, old.body?.kind != entity.body?.kind || old.solid != entity.solid ||
+            old.parent != entity.parent || old.moves != entity.moves || (old.fracture != nil) != (entity.fracture != nil) {
+            // An edited ancestor can also change the owner of a joint's
+            // fixture endpoint, even when neither endpoint was edited.
+            for (name, joint) in joints { try joint.validate(name, in: entities) }
+        }
+        if (!cutscenes.isEmpty || !routes.isEmpty) && (entity.collides || old?.parent != entity.parent) {
+            let affected = old?.parent == entity.parent ? [entity.id] : subtree(entity.id)
+            for id in affected {
+                guard let child = entities[id], child.collides else { continue }
+                if !routes.isEmpty && child.hasNavigatingParent(in: entities, routes: routes) {
+                    throw SceneError.invalidEntity(id)
+                }
+                for shot in cutscenes.values {
+                    if let actors = shot.actors, child.hasStagedAncestor(in: entities, actors: actors) {
+                        throw SceneError.invalidEntity(id)
+                    }
+                }
+            }
+        }
+        if let old, old.parent != entity.parent || old.scale != entity.scale || old.position != entity.position
+            || old.pitch != entity.pitch || old.yaw != entity.yaw || old.roll != entity.roll
+            || old.mesh != entity.mesh || old.joint != entity.joint {
+            // Reparenting the root can overflow a descendant's depth or composed transform.
+            if let invalid = subtree(entity.id).dropFirst().first(where: { worldEntity($0) == nil }) {
+                throw SceneError.invalidEntity(invalid)
+            }
+        }
+    }
+
+    private func refreshBindings(_ entity: Entity, replacing old: Entity?) {
+        if old == nil { renderOrder = nil }
+        invalidateOcean()
+        if slides[entity.id] != nil && (!entity.canSlide || entity.position != old?.position) { stopSlide(entity.id) }
+        if routes[entity.id] != nil && (!entity.canNavigate || old?.position != entity.position ||
+            old?.mesh != entity.mesh || old?.retarget != entity.retarget) { routes[entity.id] = nil }
+        if old?.audio != entity.audio { emitterIDs = nil }
+        if old?.reverb != entity.reverb { roomIDs = nil }
+        if old != nil || entity.collides { spatialIndex = nil; rainField = nil }
+        let meshChanged = old?.mesh != entity.mesh
+        if meshChanged || old?.hair != entity.hair { resetHair(entity.id) }
+        if meshChanged || old?.cloth != entity.cloth { rebindCloth(from: old, to: entity) }
+        if meshChanged || old?.garment != entity.garment || old?.retarget != entity.retarget {
+            garments.reset(entity.id)
+        }
+        if meshChanged || (entity.pitch == nil && entity.roll == nil && entity.uv == nil) {
+            variants[entity.id] = nil
+        }
+    }
+
+    private func refreshFluid(_ entity: Entity, replacing old: Entity?) {
+        if old?.liquid != entity.liquid {
+            if let previous = old?.liquid, let next = entity.liquid, previous.matchesSeed(of: next) {
+                if !previous.matchesNozzle(of: next) { liquidStates[entity.id]?.resetNozzle() }
+                liquidMeshes[entity.id] = nil
+            } else { resetLiquid(entity.id) }
+        } else if entity.liquid != nil && old?.liquidMapping != entity.liquidMapping {
+            liquidMeshes[entity.id] = nil
+        }
+        if old?.basin != entity.basin {
+            if let previous = old?.basin, let next = entity.basin, previous.matchesSeed(of: next) {
+                basinMeshes[entity.id] = nil
+            } else { resetBasin(entity.id) }
+        } else if entity.basin != nil && old?.liquidMapping != entity.liquidMapping {
+            basinMeshes[entity.id] = nil
+        }
+    }
+
+    private func refreshPhysics(_ entity: Entity, replacing old: Entity?) {
+        if old?.body != entity.body || old?.position != entity.position || old?.velocity != entity.velocity ||
+            old?.scale != entity.scale || old?.yaw != entity.yaw || old?.pitch != entity.pitch || old?.roll != entity.roll {
+            dragWork[entity.id] = nil
+        }
+        if old?.collides != entity.collides { colliderIDs = nil }
+        if entity.collides || old?.collides == true || old?.position != entity.position || old?.scale != entity.scale ||
+            old?.yaw != entity.yaw || old?.pitch != entity.pitch || old?.roll != entity.roll ||
+            old?.velocity != entity.velocity || old?.spin != entity.spin || old?.parent != entity.parent {
+            wakePhysics()
+        }
+        if old?.fracture == nil && entity.fracture != nil { wallCount += 1 }
+        if old?.fracture != nil && entity.fracture == nil { wallCount -= 1 }
+        if old?.fracture != nil || old?.fragment != nil { fractureCache.remove(entity.id) }
+        if entity.moves { moving.insert(entity.id) } else { moving.remove(entity.id) }
+    }
+
+    func setVisibility(_ id: String, hidden: Bool?) {
+        if (entities[id]?.hidden == true) != (hidden == true) {
+            cachedOceanCovers = nil
+            if environment.ocean?.volume != nil || visibilityAffectsBed(id) { invalidateOcean() }
+            else {
+                invalidateOceanFrame()
+                if environment.ocean != nil { rainField = nil }
+            }
+        }
+        entities[id]?.hidden = hidden
+    }
+
+    func setRoutePose(_ id: String, position: D3, yaw: Float) {
+        entities[id]?.position = position
+        entities[id]?.yaw = yaw
+    }
+
+    /// Never leave dangling mission, shot, actor or dialogue references.
+    @discardableResult public func remove(_ id: String) -> Bool {
+        guard entities[id] != nil else { return false }
+        let keys = subtree(id)
+        let removed = Set(keys)
+        if let avatar, removed.contains(avatar.entity) { return false }
+        guard mission?.references(anyOf: removed) != true,
+              !triggers.contains(where: { !removed.contains($0.key) && $0.value.references(removed) }),
+              !joints.values.contains(where: { removed.contains($0.a) || $0.b.map(removed.contains) == true }),
+              !cutscenes.values.contains(where: { $0.references(anyOf: removed) }) else { return false }
+        for key in keys {
+            if entities[key]?.fracture != nil { wallCount -= 1 }
+            fractureCache.remove(key)
+            resetHair(key)
+            resetCloth(key)
+            garments.reset(key)
+            resetLiquid(key)
+            resetBasin(key)
+            assets.vibrations[key] = nil
+            dragWork[key] = nil
+            routes[key] = nil
+            triggers[key] = nil
+            slides[key] = nil
+            entities[key] = nil
+            variants[key] = nil
+            moving.remove(key)
+        }
+        colliderIDs = nil
+        spatialIndex = nil
+        rainField = nil
+        emitterIDs = nil
+        roomIDs = nil
+        wakePhysics()
+        renderOrder = nil
+        invalidateOcean()
+        return true
+    }
+
+    /// Called before the built-in movement integrator on each fixed tick. Not part of save data.
+    public var onTick: ((Game, Input) -> Void)?
+
+    public func step(_ input: Input = Input(), ticks: Int = 1) {
+        precondition(ticks >= 0)
+        for _ in 0..<ticks {
+            if playback?.paused == true { return }
+            FluidSoundSource.retain(self)
+            let submitted = replay == nil ? input : nextReplayInput()
+            let input = playback == nil ? submitted : Input()
+            onTick?(self, input)
+            if input.look != .zero {
+                camera.yaw = (camera.yaw + input.look.x / 60).remainder(dividingBy: 2 * .pi)
+                camera.pitch = min(.pi / 2, max(-.pi / 2, camera.pitch + input.look.y / 60))
+            }
+            if player == nil && input.move != .zero {
+                var velocity = camera.right * input.move.x + camera.forward * input.move.z
+                velocity.y += input.move.y
+                let next = camera.position + D3(velocity) * Game.timeStep
+                if next.inWorld { camera.position = next }
+            }
+            let carrier = player?.supportID.flatMap { worldEntity($0) }
+            for id in moving {
+                var body = entities[id]!
+                if body.body?.kind != .dynamic {
+                    let next = body.position + body.velocity * Game.timeStep
+                    if next.inWorld { body.position = next }
+                }
+                body.yaw = (body.yaw + body.spin / 60).remainder(dividingBy: 2 * .pi)
+                entities[id] = body
+            }
+            let sliding = Array(slides.keys)
+            for id in sliding {
+                var move = slides[id]!
+                move.tick += 1
+                let next = move.position
+                let delta = next - entities[id]!.position
+                entities[id]?.position = next
+                // The sweep needs the prescribed velocity for this tick. Do
+                // not integrate a second time or leave it on the authored body.
+                entities[id]?.velocity = delta / Game.timeStep
+                slides[id] = move.tick == move.slide.duration ? nil : move
+                physicsSleeping = false
+            }
+            let ids = colliders
+            var entries = [OceanEntry]()
+            dragWork = [:]
+            if environment.ocean?.volume != nil { prepareOceanVolume(advance:true) }
+            brokenJoints.removeAll(keepingCapacity: true)
+            if !physicsSleeping {
+                if ids.contains(where: { entities[$0]?.body != nil }) {
+                    let beds = breakerBeds, basins = physicsBasins(), surfaces = contactSurfaces()
+                    let reactions: [BasinReaction]
+                    let water = liveOcean
+                    (contacts, physicsSleeping, brokenJoints, entries, reactions, dragWork) = Physics.step(
+                        &entities, ids: ids, ground: terrain, joints: joints, rest: &physicsRest,
+                        ocean: water, seconds: Double(tick) * Self.timeStep, beds: beds,
+                        settings: physics, basins: basins, surfaces: surfaces)
+                    if !reactions.isEmpty { applyBasinReactions(reactions) }
+                    for key in brokenJoints { joints[key] = nil; jointMeshes[key] = nil }
+                    if hasFractures && !contacts.isEmpty { resolveImpacts(contacts) }
+                } else {
+                    contacts.removeAll(keepingCapacity: true)
+                    physicsSleeping = true
+                }
+            }
+            // Preserve the accepted sweep through its final tick for the
+            // tank solve. The authored collider still stops immediately.
+            var slideVelocities: [String: D3] = [:]
+            for id in sliding {
+                if liquidIDs?.isEmpty != true { slideVelocities[id] = entities[id]?.velocity }
+                entities[id]?.velocity = .zero
+                if slides[id] == nil { refreshRestingShore(id) }
+            }
+            let directing = playback != nil
+            let previousPlayer = directing ? nil : player
+            advanceRoutes()
+            if player != nil {
+                updatePlayer(input, dt: Game.timeStep, carrier: carrier)
+                if !directing && mission != nil { advanceMission() }
+            }
+            tick += 1
+            recordContactSounds()
+            discardFinishedSounds()
+            if let oldest = recentFootfalls.first, tick - oldest.tick >= 15 {
+                recentFootfalls.removeAll { tick - $0.tick >= 15 }
+            }
+            if directing { advanceCutscene(); stagedFootstep() }
+            else { advanceTriggers() }
+            advanceWeather()
+            advanceOceanSpray(from: previousPlayer, entries: entries)
+            advanceSecondaryMotion(coupleBodies: true, slideVelocities: slideVelocities)
+            if let first = fractureEvents.first, tick - first.tick >= FractureEvent.lifetime {
+                fractureEvents.removeAll { tick - $0.tick >= FractureEvent.lifetime }
+            }
+        }
+    }
+
+    /// An independent tank and sheet can solve from immutable inputs.
+    /// Join both before any caller can observe, save or render this tick.
+    func advanceSecondaryMotion(liquids: Bool = true, coupleBodies: Bool = false, slideVelocities: [String: D3] = [:]) {
+        let overlap = Self.geometryCPUs >= 8 && !clothMotion.isEmpty
+        let pending = liquids ? advanceLiquids(overlapCloth: overlap, coupleBodies: coupleBodies,
+                                               slideVelocities: slideVelocities) : nil
+        if liquids { advanceBasins() }
+        let water = FabricWaterCache(pending: pending)
+        updateGarments(water: water)
+        updateHair()
+        updateCloth(overlap: overlap, water: water)
+        if let pending { liquidStates[pending.id] = pending.task.finish() }
+    }
+
+    /// Interactive hosts cap catch-up after a suspend. Replays use `step` directly.
+    public func advance(_ input: Input, seconds: Double) {
+        guard seconds.isFinite && seconds > 0 && playback?.paused != true else { return }
+        remainder += min(0.25, seconds) * 60
+        let count = Int(remainder)
+        remainder -= Double(count)
+        step(input, ticks: count)
+    }
+
+    var orderedIDs: [String] {
+        if let renderOrder { return renderOrder }
+        let ids = entities.keys.sorted()
+        renderOrder = ids
+        return ids
+    }
+
+    var seconds: Float { Float(Double(tick) * Game.timeStep) }
+
+    private struct MeshVariant: Sendable {
+        let source, result: Mesh
+        let scale: V3
+        let pitch, roll: Float
+        let uv: UVMapping?
+
+        init(_ mesh: Mesh, scale: V3, pitch: Float, roll: Float, uv: UVMapping?) {
+            source = mesh
+            self.scale = scale
+            self.pitch = pitch
+            self.roll = roll
+            self.uv = uv
+            let mapped = uv.map { mesh.mapped($0, scale: scale) } ?? mesh
+            result = pitch != 0 || roll != 0 ? mapped.applyingTransform(scale: scale, pitch: pitch, roll: roll) : mapped
+        }
+
+        func matches(_ mesh: Mesh, scale: V3, pitch: Float, roll: Float, uv: UVMapping?) -> Bool {
+            source === mesh && self.scale == scale && self.pitch == pitch && self.roll == roll && self.uv == uv
+        }
+    }
+
+    func draw(_ entity: Entity, mesh: Mesh, material: Material, part: Int, eye: D3) -> Draw {
+        let relative = V3(entity.position - eye)
+        let scale = entity.visualScale
+        let pitch = entity.pitch ?? 0, roll = entity.roll ?? 0
+        let tilted = pitch != 0 || roll != 0
+        if !tilted && entity.uv == nil {
+            return Draw(mesh: mesh, material: material, offset: relative, scale: scale, yaw: entity.yaw)
+        }
+        let result: Mesh
+        if let variant = variants[entity.id]?[part],
+           variant.matches(mesh, scale: scale, pitch: pitch, roll: roll, uv: entity.uv) {
+            result = variant.result
+        } else {
+            let variant = MeshVariant(mesh, scale: scale, pitch: pitch, roll: roll, uv: entity.uv)
+            variants[entity.id, default: [:]][part] = variant
+            result = variant.result
+        }
+        return Draw(mesh: result, material: material, offset: relative,
+                    scale: tilted ? V3(repeating: 1) : scale, yaw: entity.yaw)
+    }
+
+    private func poseKey(for entity: Entity, clock: PoseClock, eye: D3, fovY: Float?) -> PoseKey? {
+        guard let sample = clock.sample(entity) else { return nil }
+        if poseTick != tick {
+            poses.removeAll(keepingCapacity: true)
+            poseTick = tick
+        }
+        let reduced = fovY.flatMap {
+            assets.models[entity.mesh]?.control?.fits(entity, eye: eye, fovY: $0, tolerance: currentEnvironment.geometryError ?? 1)
+        } ?? false
+        return PoseKey(model: entity.mesh, sample: sample, binding: entity.retarget, useControl: reduced)
+    }
+
+    /// Start the expensive avatar bake while assembling the rest of the scene.
+    /// Ground contacts and reach targets are sampled here on the game thread.
+    private func prepareAvatar(_ clock: PoseClock, camera: Camera) -> String? {
+        guard Self.geometryCPUs >= 8, let avatar = clock.avatar,
+              let actor = entities[avatar.id]?.resolved(in: entities, models: assets.models, clock: clock),
+              actor.hidden != true, let model = assets.models[actor.mesh],
+              model.parts.reduce(0, { $0 + $1.mesh.vertices.count }) >= 80_000,
+              let key = poseKey(for: actor, clock: clock, eye: camera.position, fovY: camera.fovY),
+              poses[key] == nil else { return nil }
+        let source = key.binding.flatMap { assets.models[$0.source] }
+        poses[key] = .pending(SceneGeometryTask {
+            model.parts(sample: key.sample, binding: key.binding, source: source, useControl: key.useControl)
+        })
+        return actor.id
+    }
+
+    // The previous draw identifies large joint attachments. Resolve the current
+    // pose and camera detail before starting work, then recheck at draw time.
+    private func prepareGrooms(_ clock: PoseClock, camera: Camera) -> [String: SceneGeometryTask<MeshVariant>] {
+        guard Self.geometryCPUs >= 12, !assets.grooms.isEmpty else { return [:] }
+        let candidates = variants.compactMap { id, parts in
+            (parts[0]?.source.vertices.count ?? 0) >= 64_000 ? id : nil
+        }.sorted()
+        var pending: [String: SceneGeometryTask<MeshVariant>] = [:]
+        for id in candidates {
+            guard let source = entities[id], source.joint != nil, let groom = assets.grooms[source.mesh],
+                  let entity = source.resolved(in: entities, models: assets.models, clock: clock),
+                  entity.hidden != true else { continue }
+            let scale = entity.visualScale, pitch = entity.pitch ?? 0, roll = entity.roll ?? 0, uv = entity.uv
+            guard pitch != 0 || roll != 0 else { continue }
+            let mesh = hairMesh(entity, rest: groom.full.mesh, eye: camera.position, fovY: camera.fovY)
+            guard mesh.vertices.count >= 64_000,
+                  variants[id]?[0]?.matches(mesh, scale: scale, pitch: pitch, roll: roll, uv: uv) != true else { continue }
+            pending[id] = SceneGeometryTask { MeshVariant(mesh, scale: scale, pitch: pitch, roll: roll, uv: uv) }
+            if pending.count == 2 { break }
+        }
+        return pending
+    }
+
+    private func prepareLiquid(_ clock: PoseClock, camera: Camera, quality: LiquidSurface.Quality?)
+        -> (id: String, quality: LiquidSurface.Quality, task: SceneGeometryTask<Mesh>)? {
+        guard Self.geometryCPUs >= 8, let liquidIDs else { return nil }
+        for id in liquidIDs {
+            guard let tank = entities[id]?.resolved(in: entities, models: assets.models, clock: clock),
+                  tank.hidden != true, let settings = tank.liquid, let state = liquidStates[id] else { continue }
+            let selected = selectedLiquidQuality(for: tank, eye: camera.position, fovY: camera.fovY, override: quality)
+            guard liquidMeshes[id]?[selected] == nil else { continue }
+            let resolved = effectiveLiquidSettings(settings), mapping = tank.liquidMapping
+            return (id, selected, SceneGeometryTask {
+                LiquidSurface.mesh(state: state, settings: resolved, quality: selected, mapping: mapping)
+            })
+        }
+        return nil
+    }
+
+    private func parts(of model: Model, for entity: Entity, eye: D3, fovY: Float?) -> [Model.Part] {
+        guard let key = poseKey(for: entity, clock: poseClock, eye: eye, fovY: fovY) else { return model.parts }
+        let parts: [Model.Part]
+        switch poses[key] {
+        case .ready(let cached): return cached
+        case .pending(let work): parts = work.finish()
+        case nil:
+            let source = key.binding.flatMap { assets.models[$0.source] }
+            parts = model.parts(sample: key.sample, binding: key.binding, source: source, useControl: key.useControl)
+        }
+        poses[key] = .ready(parts)
+        return parts
+    }
+
+    func draws(for entity: Entity, eye: D3? = nil, fovY: Float? = nil,
+               liquidQuality: LiquidSurface.Quality? = nil) -> [Draw] {
+        var output: [Draw] = []
+        appendDraws(for: entity, eye: eye ?? viewCamera.position, fovY: fovY, liquidQuality: liquidQuality, to: &output)
+        return output
+    }
+
+    private func appendDraws(for entity: Entity, eye: D3, fovY: Float?,
+                             liquidQuality: LiquidSurface.Quality?, basinFilm: BasinFilmSource? = nil,
+                             to output: inout [Draw]) {
+        let albedo = entity.texture.flatMap { assets.textures[$0] }
+        let normal = entity.normalMap.flatMap { assets.textures[$0] }
+        let orm = entity.orm.flatMap { assets.textures[$0] }
+        if entity.isFluid {
+            let mesh: Mesh?
+            var surface = Material(color: entity.liquidColor, roughness: entity.liquidRoughness,
+                                   emission: entity.emission, albedo: albedo, normalMap: normal, kind: .liquid, orm: orm)
+            if let liquid = entity.liquid {
+                let quality = selectedLiquidQuality(for: entity, eye: eye, fovY: fovY ?? viewCamera.fovY, override: liquidQuality)
+                mesh = liquidMesh(entity.id, quality: quality)
+                let resolved = effectiveLiquidSettings(liquid)
+                surface.liquidFrequencies = resolved.rippleFrequencies
+                surface.liquidStrength = LiquidSurface.rippleStrength(rates: surface.liquidFrequencies,
+                                                                      viscosity: resolved.kinematicViscosity ?? 0)
+            } else {
+                mesh = basinMesh(entity.id)
+                surface.liquidIsOpen = true
+                surface.liquidFrequencies = LiquidSurface.rippleFrequencies(gravity: Float(physics.gravity),
+                                                                            density: Float(physics.waterDensity),
+                                                                            surfaceTension: Float(physics.interfaceTension))
+                surface.liquidStrength = LiquidSurface.rippleStrength(rates: surface.liquidFrequencies,
+                                                                      viscosity: physics.kinematicViscosity)
+            }
+            guard let mesh else { return }
+            // The reconstructed surface already owns the flow projection.
+            var volume = entity
+            volume.uv = nil
+            output.append(draw(volume, mesh: mesh, material: surface, part: 0, eye: eye))
+            return
+        }
+        if let model = assets.models[entity.mesh] {
+            let posed = parts(of: model, for: entity, eye: eye, fovY: fovY)
+            let parts = garmentParts(posed, model: model, entity: entity)
+            for (i, part) in parts.enumerated() {
+                var material = part.material
+                material.color *= entity.color
+                material.emission += entity.emission
+                material.albedo = albedo ?? material.albedo
+                material.normalMap = normal ?? material.normalMap
+                material.orm = orm ?? material.orm
+                if let profile = entity.partShading?[i] ?? entity.shading { material.kind = profile.kind }
+                if let cutoff = entity.alphaCutoff { material.alphaCutoff = cutoff }
+                if material.alphaCutoff > 0 && (albedo != nil || entity.alphaCutoff != nil) {
+                    material.albedo = maskCache.filtered(material.albedo, cutoff: material.alphaCutoff)
+                }
+                if entity.metallic != 0 { material.metallic = entity.metallic }
+                if entity.roughness != 0.7 { material.roughness = entity.roughness }
+                basinFilm?.bind(&material, entity:entity, game:self)
+                if entity.garment != nil { applyFabricMoisture(to: &material, on: entity, part: i) }
+                output.append(draw(entity, mesh: part.mesh, material: material, part: i, eye: eye))
+            }
+            return
+        }
+        let isHair = assets.dynamicGuideCount(entity.mesh) != nil
+        let kind = entity.shading?.kind ?? (entity.cloth != nil ? .fabric : (isHair ? .hair : .standard))
+        let cutoff = entity.alphaCutoff ?? 0
+        let colorMap = cutoff > 0 ? maskCache.filtered(albedo, cutoff: cutoff) : albedo
+        var material = Material(color: entity.color, metallic: entity.metallic, roughness: entity.roughness,
+                                emission: entity.emission, albedo: colorMap, normalMap: normal, kind: kind,
+                                orm: orm, alphaCutoff: cutoff)
+        basinFilm?.bind(&material, entity:entity, game:self)
+        if entity.cloth != nil { applyFabricMoisture(to: &material, on: entity) }
+        if entity.fracture != nil || entity.fragment != nil {
+            output.append(contentsOf: fractureDraws(for: entity, material: material, eye: eye))
+            return
+        }
+        let rest = assets.meshes[entity.mesh]!
+        let mesh: Mesh
+        if entity.cloth != nil { mesh = clothMesh(entity, rest: rest) }
+        else if isHair { mesh = hairMesh(entity, rest: rest, eye: eye, fovY: fovY ?? viewCamera.fovY) }
+        else { mesh = rest }
+        output.append(draw(entity, mesh: mesh, material: material, part: 0, eye: eye))
+    }
+
+    /// Path tracers integrate light transport themselves and can skip the raster irradiance pass.
+    public func scene(indirect: Bool = true, from override: Camera? = nil,
+                      liquidQuality: LiquidSurface.Quality? = nil, showAvatar: Bool = false, aspect: Float? = nil) -> RenderScene {
+        let camera = override ?? viewCamera
+        var environment = currentEnvironment
+        let basinFilm = orderedBasins.isEmpty ? nil : BasinFilmSource(self, eye:camera.position)
+        precondition(camera.isValid)
+        let illuminate = indirect && (environment.indirect ?? 0) > 0
+        var clock = poseClock
+        // An external portrait lens can see the body even when the player's
+        // own first-person or retracted camera must hide it.
+        if showAvatar && clock.avatar?.hidden == true { clock.avatar = drivenActor(hide: false) }
+        let preparingAvatar = prepareAvatar(clock, camera: camera)
+        let liquid = prepareLiquid(clock, camera: camera, quality: liquidQuality)
+        let grooms = prepareGrooms(clock, camera: camera)
+        let breakerWind = environment.weather?.wind ?? .zero
+        let waterView = (breakerWind, clock.avatar?.hidden == true)
+        if oceanView != waterView {
+            invalidateOceanFrame()
+            oceanView = waterView
+        }
+        if breakerFrame?.tick != tick || breakerFrame?.camera != camera ||
+            breakerFrame?.aspect != aspect || breakerFrame?.wind != breakerWind { breakerFrame = nil }
+        let breakers = breakerFrame == nil ? environment.ocean.flatMap {
+            prepareBreakers($0,camera:camera,wind:breakerWind)
+        } : nil
+        let drainage = breakers?.water
+        let beds = breakerBeds
+        var draws = terrain?.draws(around: camera.position) ?? []
+        draws.reserveCapacity(draws.count + entities.count)
+        var water: (index: Int, task: SceneGeometryTask<OceanSurface>)?
+        let surfaceOcean = contactOcean
+        if let ocean = surfaceOcean {
+            draws.removeAll { $0.material.kind == .water }
+            let projection = ShoreProjection(camera:camera,aspect:aspect,level:ocean.level)
+            let needsSurvey = ocean.hasCoastalSurface &&
+                (oceanSurface?.viewDirection != camera.forward || oceanSurface?.eyeHeight != camera.position.y ||
+                 oceanSurface?.projection != projection)
+            if oceanSurface?.tick != tick || needsSurvey || oceanSurface?.origin.x != camera.position.x ||
+                oceanSurface?.origin.z != camera.position.z || oceanSurface?.settings != ocean {
+                let obstacles = oceanObstacles(ocean, eye: camera.position, clock: clock,
+                                               forward: camera.forward, projection: projection)
+                let wind = environment.weather?.wind ?? .zero
+                let rings = oceanSurface?.settings.sameSpectrum(as:ocean) == true ? oceanSurface?.rings : nil
+                if Self.geometryCPUs >= 8 {
+                    water = (draws.count, SceneGeometryTask { [tick, oceanSpray] in
+                        OceanSurface(ocean, eye: camera.position, tick: tick, impacts: oceanSpray, obstacles: obstacles,
+                                     viewDirection: camera.forward, wind: wind, projection: projection,
+                                     reuse: rings, concurrent: true, drainage: drainage, beds: beds)
+                    })
+                } else {
+                    oceanSurface = OceanSurface(ocean, eye: camera.position, tick: tick, impacts: oceanSpray,
+                                                obstacles: obstacles, viewDirection: camera.forward, wind: wind,
+                                                projection: projection, reuse: rings, drainage: drainage, beds: beds)
+                }
+            }
+            if water == nil, let oceanSurface { draws.append(oceanSurface.draw(eye: camera.position)) }
+        }
+        let visualScenery = illuminate ? terrain?.stableLightingGeometry(&draws) ?? [] : []
+        let destination = playback.flatMap { current -> Camera? in
+            guard let shot = cutscenes[current.name], !current.paused else { return nil }
+            let future = current.tick + 48
+            return future < shot.duration ? sequenceCamera(shot, at: future) : self.camera
+        }
+        if let terrain {
+            terrain.anticipate(camera.position, destination: destination?.position)
+            draws.append(contentsOf: Atmosphere.draws(camera: camera, time: seconds, player: player, field: terrain))
+        }
+        var flexible: [Draw] = []
+        var avatarSlot: (index: Int, entity: Entity)?
+        // First-person play can hide the actor until a cut. Prepare the
+        // same coverage mips and maps the cut will need during initial
+        // scene preparation. Never pin a full rig over an explicit budget.
+        let cinematic = player != nil && !cutscenes.isEmpty && environment.textureBudgetMiB == nil
+            ? avatar?.entity : nil
+        var actorMaps = [Texture2D]()
+        var knownMaps = Set<ObjectIdentifier>()
+        func keep(_ map: Texture2D?) {
+            if let map, knownMaps.insert(ObjectIdentifier(map)).inserted { actorMaps.append(map) }
+        }
+        for id in orderedIDs {
+            guard var entity = entities[id] else { continue }
+            if let cinematic, entity.hidden != true {
+                if id == cinematic, let model = assets.models[entity.mesh] {
+                    for part in model.parts {
+                        keep(part.material.albedo)
+                        keep(part.material.normalMap)
+                        keep(part.material.orm)
+                    }
+                } else if entity.parent == cinematic, entity.cloth != nil || assets.grooms[entity.mesh] != nil {
+                    let map = entity.texture.flatMap { assets.textures[$0] }
+                    let cutoff = entity.alphaCutoff ?? 0
+                    keep(cutoff > 0 ? maskCache.filtered(map, cutoff: cutoff) : map)
+                    keep(entity.normalMap.flatMap { assets.textures[$0] })
+                    keep(entity.orm.flatMap { assets.textures[$0] })
+                }
+            }
+            if entity.parent == nil {
+                clock.place(&entity)
+            } else {
+                guard let resolved = entity.resolved(in: entities, models: assets.models, clock: clock) else { continue }
+                entity = resolved
+            }
+            guard entity.hidden != true else { continue }
+            if let liquid, entity.liquid != nil, liquid.id == id {
+                liquidMeshes[id, default: [:]][liquid.quality] = liquid.task.finish()
+            }
+            if entity.joint != nil, let work = grooms[id] { variants[id, default: [:]][0] = work.finish() }
+            if let light = entity.light { environment.lights.append(light.attached(to: entity)) }
+            // Flexible meshes would invalidate the indirect lighting acceleration
+            // structure every tick. Direct shadows and path tracing use the posed mesh.
+            if illuminate && (entity.isFluid || entity.cloth != nil || entity.garment != nil || assets.dynamicGuideCount(entity.mesh) != nil) {
+                appendDraws(for: entity, eye: camera.position, fovY: camera.fovY,
+                            liquidQuality: liquidQuality, to: &flexible)
+                continue
+            }
+            // Keep the avatar's sorted position without waiting mid-traversal
+            // for the pose. Joint attachments use the same sampled clock.
+            if id == preparingAvatar {
+                avatarSlot = (draws.count, entity)
+                continue
+            }
+            appendDraws(for: entity, eye: camera.position, fovY: camera.fovY,
+                            liquidQuality: liquidQuality, basinFilm: basinFilm, to: &draws)
+        }
+        if let slot = avatarSlot {
+            let actor = self.draws(for: slot.entity, eye: camera.position, fovY: camera.fovY, liquidQuality: liquidQuality)
+            draws.insert(contentsOf: actor, at: slot.index)
+        }
+        if let water {
+            let surface = water.task.finish()
+            oceanSurface = surface
+            draws.insert(surface.draw(eye: camera.position), at: water.index)
+        }
+        if illuminate {
+            if irradiance == nil { irradiance = IrradianceCache() }
+            let anchor = playback != nil && player != nil ? self.camera.position : nil
+            irradiance?.illuminate(&draws, camera: camera, environment: environment, anchor: anchor)
+            for (i, var original) in visualScenery {
+                original.irradiance = draws[i].irradiance
+                draws[i] = original
+            }
+            draws.append(contentsOf: flexible)
+        } else if (environment.indirect ?? 0) == 0 { irradiance = nil }
+        if let breakers {
+            var pass = breakers.visuals.finish()
+            if let oceanSurface { pass.anchorImpacts(on:oceanSurface,camera:camera) }
+            breakerStates = pass.states
+            let wake = pass.wash.flatMap { oceanSurface?.draw(eye:camera.position,wash:$0) }
+            let film = pass.wetChart(over:oceanSurface?.contact?.texture,eye:camera.position)
+            breakerFrame = BreakerFrame(tick:tick,camera:camera,aspect:aspect,wind:breakerWind,
+                                        wake:wake,film:film,sheets:pass.draws)
+        }
+        if let breakerFrame {
+            if let wake = breakerFrame.wake, let index = draws.firstIndex(where: { $0.material.kind == .water }) {
+                draws[index] = wake
+            }
+            draws.append(contentsOf:breakerFrame.sheets)
+        }
+        if let foam = oceanSurface?.contact?.waterlineFoam { draws.append(foam) }
+        if let spray = oceanSprayDraw(camera: camera) { draws.append(spray) }
+        for id in orderedBasins {
+            if let spray = basinSprayDraw(id, camera: camera) { draws.append(spray) }
+        }
+        for event in fractureEvents { event.append(to: &draws, tick: tick, camera: camera) }
+        if !joints.isEmpty { appendJointDraws(to: &draws, eye: camera.position) }
+        if let system = environment.weatherSystem, let bolt = system.lightning?.latest(at: tick, seed: system.seed),
+           let discharge = bolt.draw(camera: camera, at: tick) { draws.append(discharge) }
+        if let player, avatar == nil {
+            draws.append(contentsOf: player.draws(camera: camera, cinematic: playback != nil, ground: self))
+        }
+        if let rain = rainDraw(camera: camera, weather: environment.weather) { draws.append(rain) }
+        var frame = RenderScene(camera: camera, draws: draws, sunDirection: normalized(environment.sunDirection),
+                                sunColor: environment.sunColor, fogDensity: environment.fogDensity,
+                                time: seconds, lights: environment.lights, waterLevel: waterLevel,
+                                weather: environment.weather, cloudOffset: V2(cloudPhase))
+        frame.shadowRadius = camera.lens?.shadowRadius ?? environment.shadowRadius
+        frame.geometryError = environment.geometryError ?? 1
+        frame.textureBudgetMiB = environment.textureBudgetMiB
+        if override == nil && environment.textureBudgetMiB == nil {
+            frame.upcomingCamera = playback == nil ? approachingCamera() : destination
+            if let playback, !playback.paused, let shot = cutscenes[playback.name],
+               (49...96).contains(shot.duration - playback.tick) {
+                frame.returnCamera = self.camera
+            }
+        }
+        frame.terrainWaterRate = Float((physics.gravity / WorldPhysics.standardGravity).squareRoot())
+        frame.ocean = surfaceOcean
+        if environment.ocean != nil { frame.shoreline = oceanSurface?.shoreline(film:breakerFrame?.film) }
+        frame.basinFilm = basinFilm?.pack(over:frame.shoreline?.atlas)
+        frame.skin = environment.skin
+        if environment.ocean != nil || (environment.weather?.wetness ?? 0) > 0 {
+            frame.shelters = surfaceShelters(around: camera.position)
+        }
+        frame.effects = environment.effects
+        if let system = environment.weatherSystem {
+            frame.cloudCover = system.cover(rain: environment.weather?.rain ?? 0)
+            frame.flash = system.lightning?.latest(at: tick, seed: system.seed)?.brightness(at: tick) ?? 0
+        }
+        if let sky = environment.skyLight, let probe = assets.probes[sky.map] {
+            frame.imageLighting = ImageLighting(probe: probe, sky: sky)
+        }
+        if player != nil && avatar == nil && !cutscenes.isEmpty { frame.residentTextures = Traveler.cinematicTextures }
+        else { frame.residentTextures = actorMaps }
+        return frame
+    }
+
+    private struct Snapshot: Codable {
+        let version: Int
+        let seed: UInt64
+        let terrain: Bool
+        let camera: Camera
+        let entities: [Entity]
+        let tick: Int
+        let remainder: Double
+        let meridianAssets: [String: SceneAsset]
+        let physics: WorldPhysics?
+        let physicalMaterials: [String: PhysicalMaterial]?
+        let footwear: String?
+        let usesRecordedAudio: Bool?
+        let environment: SceneEnvironment?
+        let environmentPresets: [String: SceneEnvironment]?
+        let player: CharacterController?
+        let avatar: PlayerAvatar?
+        let shapes: [String: ShapeRecipe]?
+        let mission: Mission?
+        let terrainEdits: [TerrainEdit]?
+        let fractures: [FractureEvent]?
+        let oceanSpray: [HullSplash]?
+        let waterDragWork: [String: WaterDragWork]?
+        let oceanVolumeState: OceanGridState?
+        let groomMotion: [String: HairMotion]?
+        let clothMotion: [String: ClothMotion]?
+        let garmentMotion: [String: GarmentMotion]?
+        let liquidStates: [String: LiquidState]?
+        let basinStates: [String: BasinState]?
+        let cutscenes: [String: Cutscene]?
+        let playback: CutscenePlayback?
+        let footstepSounds: [String: [String]]?
+        let soundEvents: [SoundEvent]?
+        let rainPhase: D3?
+        let surfaceWater: Double?
+        let cloudPhase: SIMD2<Double>?
+        let joints: [String: DistanceJoint]?
+        let physicsRest: PhysicsRest?
+        let replay: ReplayState?
+        let routes: [String: ActorRoute]?
+        let triggers: [String: TriggerBinding]?
+        let slides: [String: SlidePlayback]?
+    }
+
+    public func save() throws -> Data { try save(startingWith: playback) }
+
+    /// Author a launch sequence without moving the editor camera or playhead.
+    public func save(startingWith playback: CutscenePlayback?) throws -> Data {
+        let snapshot = try snapshot(startingWith: playback)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(snapshot)
+    }
+
+    private func snapshot(startingWith playback: CutscenePlayback?) throws -> Snapshot {
+        if let playback {
+            guard let shot = cutscenes[playback.name], (0..<shot.duration).contains(playback.tick)
+            else { throw SceneError.invalidSnapshot }
+        }
+        guard camera.isValid, environment.isValid, player?.isValid != false else { throw SceneError.invalidSnapshot }
+        if let sky = environment.skyLight, assets.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
+        return Snapshot(version: 1, seed: seed, terrain: terrain != nil, camera: camera,
+                                entities: orderedIDs.map { entities[$0]! }, tick: tick, remainder: remainder,
+                                meridianAssets: meridianAssets, physics: physics == WorldPhysics() ? nil : physics,
+                                physicalMaterials: physicalMaterials.isEmpty ? nil : physicalMaterials,
+                                footwear: footwear, usesRecordedAudio: usesRecordedAudio ? nil : false,
+                                environment: environment,
+                                environmentPresets: environmentPresets.isEmpty ? nil : environmentPresets,
+                                player: player, avatar: avatar, shapes: shapes,
+                                mission: mission, terrainEdits: terrainEdits.isEmpty ? nil : terrainEdits,
+                                fractures: fractureEvents.isEmpty ? nil : fractureEvents,
+                                oceanSpray: oceanSpray.isEmpty ? nil : oceanSpray,
+                                waterDragWork: dragWork.isEmpty ? nil : dragWork,
+                                oceanVolumeState: oceanState?.report.steps == 0 && oceanState?.edited != true ? nil : oceanState,
+                                groomMotion: groomMotion.isEmpty ? nil : groomMotion,
+                                clothMotion: clothMotion.isEmpty ? nil : clothMotion,
+                                garmentMotion: garments.motion.isEmpty ? nil : garments.motion,
+                                liquidStates: liquidStates.isEmpty ? nil : liquidStates,
+                                basinStates: basinStates.isEmpty ? nil : basinStates,
+                                cutscenes: cutscenes.isEmpty ? nil : cutscenes, playback: playback,
+                                footstepSounds: footstepSounds.isEmpty ? nil : footstepSounds,
+                                soundEvents: soundEvents.isEmpty ? nil : soundEvents,
+                                rainPhase: rainPhase == .zero ? nil : rainPhase,
+                                surfaceWater: surfaceWater == 0 ? nil : surfaceWater,
+                                cloudPhase: tick == 0 ? nil : cloudPhase,
+                                joints: joints.isEmpty ? nil : joints, physicsRest: physicsRest.isEmpty ? nil : physicsRest,
+                                replay: replay, routes: routes.isEmpty ? nil : routes,
+                                triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides)
+    }
+
+    public func load(_ data: Data, asProgress: Bool = false) throws {
+        try restore(data, root: nil)
+        if !asProgress { levelStart = nil }
+    }
+
+    /// A draft can overlay newly authored files without copying the project's
+    /// immutable assets or publishing edits before the scene has been validated.
+    public func load(_ data: Data, assetRoot: URL, overlay: URL? = nil) throws {
+        try restore(data, root: assetRoot, overlay: overlay)
+        levelStart = nil
+    }
+
+    /// Mark a host's play session after the authored level is ready. The
+    /// checkpoint shares immutable resources and never nests inside save files.
+    public func markLevelStart() throws {
+        levelStart = (try snapshot(startingWith: playback), assets)
+    }
+
+    /// Replay the opening, restore destructible geometry, physics and all
+    /// other level state. Hosts without a start marker retain mission restart.
+    @discardableResult public func playAgain() -> Bool {
+        guard playback == nil, replay == nil else { return false }
+        guard let levelStart else { return restartMission() }
+        let state = levelStart.state
+        let restored = Dictionary(uniqueKeysWithValues: state.entities.map { ($0.id, $0) })
+        install(state, library: levelStart.library, restored: restored)
+        return true
+    }
+
+    /// An independent simulation with shared immutable model, texture and
+    /// sample buffers. Host callbacks and renderer caches are intentionally local.
+    public func fork(suspendingGameplay: Bool = false) throws -> sending Game {
+        let copy = Game(seed: seed, terrain: false)
+        copy.terrain = terrain?.fork()
+        copy.install(try snapshot(startingWith: playback), library: assets, restored: entities)
+        if suspendingGameplay {
+            // Stop driving the pose, but keep the exact visibility and
+            // transforms at the inspection point, even mid-mission.
+            copy.replay = nil
+            copy.mission = nil
+            copy.stopCutscene()
+        } else { copy.levelStart = levelStart }
+        copy.lastFootfall = lastFootfall
+        copy.recentFootfalls = recentFootfalls
+        copy.recentContactSounds = recentContactSounds
+        copy.fluidSoundHistory = fluidSoundHistory
+        copy.oceanFrame = oceanFrame
+        if let grid=oceanGrid, let sea=environment.ocean { copy.oceanGrid=OceanGrid(grid.bed,sea:sea) }
+        copy.contacts = contacts
+        return copy
+    }
+
+    private func restore(_ data: Data, root: URL?, overlay: URL? = nil) throws {
+        let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
+        guard snapshot.version == 1, snapshot.camera.isValid, (0..<Int.max / 2).contains(snapshot.tick),
+              snapshot.replay?.isValid != false, snapshot.physics?.isValid != false,
+              (snapshot.rainPhase ?? .zero).absolute.max() <= RainField.side * 0.5,
+              (0...1).contains(snapshot.surfaceWater ?? 0),
+              snapshot.surfaceWater == nil || snapshot.environment?.weatherSystem != nil,
+              snapshot.cloudPhase.map({ abs($0.x) <= 1e15 && abs($0.y) <= 1e15 }) != false,
+              (0..<1).contains(snapshot.remainder) else { throw SceneError.invalidSnapshot }
+        let edits = snapshot.terrainEdits ?? []
+        let events = snapshot.fractures ?? []
+        let spray = snapshot.oceanSpray ?? []
+        if let state=snapshot.oceanVolumeState {
+            guard let box=snapshot.environment?.ocean?.volume, box.isValid, state.valid(box,at:snapshot.tick)
+            else { throw SceneError.invalidSnapshot }
+        }
+        guard spray.isEmpty || ((snapshot.environment?.ocean?.spray ?? 0) > 0 &&
+            spray.count <= HullSplash.capacity && spray.allSatisfy({ $0.valid(at: snapshot.tick) }))
+        else { throw SceneError.invalidSnapshot }
+        guard (snapshot.terrain || edits.isEmpty), edits.count <= TerrainEdit.maximumCount,
+              edits.allSatisfy(\.isValid), events.count <= FractureEvent.capacity,
+              events.allSatisfy({ $0.valid(at: snapshot.tick) }),
+              zip(events, events.dropFirst()).allSatisfy({ $0.tick <= $1.tick })
+        else { throw SceneError.invalidSnapshot }
+        var library = assets
+        guard snapshot.environment?.isValid != false, snapshot.player?.isValid != false, snapshot.player?.mode != .fly
+        else { throw SceneError.invalidSnapshot }
+        library.clearShapes()
+        if let root {
+            library.clearFiles()
+            for (key, asset) in snapshot.meridianAssets {
+                try Task.checkCancellation()
+                let draft = try overlay.flatMap { dir -> URL? in
+                    let path = try SceneAsset.resolve(asset.path, root: dir)
+                    return FileManager.default.fileExists(atPath: path.path) ? dir : nil
+                }
+                try library.register(asset, as: key, root: draft ?? root)
+            }
+        } else if snapshot.meridianAssets != library.files {
+            throw SceneError.invalidSnapshot
+        }
+        if let sky = snapshot.environment?.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
+        if let presets = snapshot.environmentPresets {
+            guard presets.count <= 128 else { throw SceneError.invalidSnapshot }
+            for (name, preset) in presets {
+                guard preset.isValid, name.count <= 160, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                else { throw SceneError.invalidSnapshot }
+                if let sky = preset.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
+            }
+        }
+        for (key, shape) in snapshot.shapes ?? [:] {
+            try Task.checkCancellation()
+            try library.build(shape, as: key)
+        }
+        let materials = snapshot.physicalMaterials ?? [:]
+        guard materials.count <= 4096, materials.allSatisfy({ Self.validMaterialName($0.key) && $0.value.isValid }),
+              snapshot.footwear.map({ Self.material($0, library: materials) != nil }) != false else {
+            throw SceneError.invalidSnapshot
+        }
+        for asset in library.files.values {
+            if let key = asset.physicalMaterial, Self.material(key, library: materials) == nil {
+                throw SceneError.missingAsset(key)
+            }
+        }
+        var restored: [String: Entity] = [:]
+        for saved in snapshot.entities {
+            let entity = try resolvingMaterial(on: saved, library: materials, files: library.files)
+            try library.validate(entity)
+            guard restored.updateValue(entity, forKey: entity.id) == nil else { throw SceneError.invalidEntity(entity.id) }
+        }
+        for entity in restored.values where entity.resolved(in: restored, models: library.models) == nil {
+            throw SceneError.invalidEntity(entity.id)
+        }
+        for (id, work) in snapshot.waterDragWork ?? [:] {
+            guard restored[id]?.body?.displacesWater == true, work.isValid else { throw SceneError.invalidSnapshot }
+        }
+        let grooms = snapshot.groomMotion ?? [:]
+        for (id, motion) in grooms {
+            guard let entity = restored[id], let count = library.dynamicGuideCount(entity.mesh),
+                  count > 0, motion.valid(guideCount: count)
+            else { throw SceneError.invalidSnapshot }
+        }
+        for (id, motion) in snapshot.clothMotion ?? [:] {
+            guard let entity = restored[id], entity.cloth != nil, let recipe = library.shapes[entity.mesh],
+                  motion.valid(for: recipe) else { throw SceneError.invalidSnapshot }
+        }
+        let shots = snapshot.cutscenes ?? [:]
+        for (id, motion) in snapshot.garmentMotion ?? [:] {
+            guard let settings = restored[id]?.garment, motion.valid(for: settings) else { throw SceneError.invalidSnapshot }
+        }
+        for (id, state) in snapshot.liquidStates ?? [:] {
+            guard let settings = restored[id]?.liquid, state.valid(for: settings) else { throw SceneError.invalidSnapshot }
+        }
+        for (id, state) in snapshot.basinStates ?? [:] {
+            guard let settings = restored[id]?.basin, state.valid(for: settings),
+                  state.hullMarks?.keys.allSatisfy({ restored[$0] != nil }) != false
+            else { throw SceneError.invalidSnapshot }
+        }
+        let routes = snapshot.routes ?? [:]
+        if let avatar = snapshot.avatar {
+            try avatar.validateHierarchy(restored, assets: library)
+            guard routes[avatar.entity] == nil else { throw SceneError.invalidEntity(avatar.entity) }
+        }
+        for (id, route) in routes { try route.validate(id, in: restored, assets: library) }
+        if !routes.isEmpty {
+            for child in restored.values where child.collides && child.hasNavigatingParent(in: restored, routes: routes) {
+                throw SceneError.invalidEntity(child.id)
+            }
+        }
+        let links = snapshot.joints ?? [:]
+        guard links.count <= 4096 else { throw SceneError.invalidSnapshot }
+        for (name, joint) in links { try joint.validate(name, in: restored) }
+        guard snapshot.physicsRest?.valid(in: restored, joints: links, terrain: snapshot.terrain) != false
+        else { throw SceneError.invalidSnapshot }
+        try library.validateFootsteps(snapshot.footstepSounds ?? [:])
+        let sounds = snapshot.soundEvents ?? []
+        guard sounds.count <= 64, Set(sounds.map(\.id)).count == sounds.count else { throw SceneError.invalidSnapshot }
+        for event in sounds {
+            guard let clip = library.sounds[event.emitter.clip], event.point.inWorld, event.emitter.isValid,
+                  !event.emitter.loop, event.playing(at: snapshot.tick, clip: clip) else { throw SceneError.invalidSnapshot }
+        }
+        guard shots.count <= 256 else { throw SceneError.invalidSnapshot }
+        for (name, shot) in shots { try shot.validate(name: name, entities: restored, assets: library) }
+        for (id, binding) in snapshot.triggers ?? [:] {
+            try binding.validate(id, in: restored, shots: shots, assets: library)
+        }
+        for (id, slide) in snapshot.slides ?? [:] { try slide.validate(id, in: restored) }
+        if let current = snapshot.playback {
+            guard let shot = shots[current.name], (0..<shot.duration).contains(current.tick)
+            else { throw SceneError.invalidSnapshot }
+        }
+        try snapshot.mission?.validate(in: restored, cutscenes: shots)
+        try library.prepareVibrations(in: restored, materials: materials, loading: true)
+        // Only commit after decoding, loading every file and checking all references.
+        install(snapshot, library: library, restored: restored)
+    }
+
+    private func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity]) {
+        assets = library
+        entities = restored
+        moving = Set(snapshot.entities.lazy.filter(\.moves).map(\.id))
+        renderOrder = nil
+        colliderIDs = nil
+        spatialIndex = nil
+        emitterIDs = nil
+        roomIDs = nil
+        soundGeneration = UUID()
+        lastFootfall = nil
+        recentFootfalls.removeAll()
+        recentContactSounds.removeAll()
+        fluidSoundHistory = nil
+        dragWork = snapshot.waterDragWork ?? [:]
+        footstepSounds = snapshot.footstepSounds ?? [:]
+        physicalMaterials = snapshot.physicalMaterials ?? [:]
+        footwear = snapshot.footwear
+        usesRecordedAudio = snapshot.usesRecordedAudio ?? true
+        soundEvents = snapshot.soundEvents ?? []
+        rainPhase = snapshot.rainPhase ?? .zero
+        rainField = nil
+        physicsSleeping = false
+        colliderMaterials = nil
+        variants.removeAll()
+        maskCache = MaskedTextures()
+        poses.removeAll()
+        wallCount = snapshot.entities.lazy.filter { $0.fracture != nil }.count
+        fractureCache = FractureCache()
+        queryCache = RayCache()
+        irradiance = nil
+        fractureEvents = snapshot.fractures ?? []
+        groomMotion = snapshot.groomMotion ?? [:]
+        groomIDs = nil
+        groomMeshes.removeAll()
+        groomRigs.removeAll()
+        groomLevels.removeAll()
+        clothMotion = snapshot.clothMotion ?? [:]
+        garments = GarmentRuntime(motion: snapshot.garmentMotion ?? [:])
+        liquidIDs = nil
+        liquidStates = snapshot.liquidStates ?? [:]
+        liquidMeshes.removeAll()
+        basinIDs = nil
+        basinStates = snapshot.basinStates ?? [:]
+        basinMeshes.removeAll()
+        clothIDs = nil
+        clothMeshes.removeAll()
+        clothGrids.removeAll()
+        mission = snapshot.mission
+        cutscenes = snapshot.cutscenes ?? [:]
+        playback = snapshot.playback
+        replay = snapshot.replay
+        routes = snapshot.routes ?? [:]
+        triggers = snapshot.triggers ?? [:]
+        slides = snapshot.slides ?? [:]
+        soundRevision &+= 1
+        contacts.removeAll()
+        joints = snapshot.joints ?? [:]
+        jointMeshes.removeAll()
+        brokenJoints.removeAll()
+        player = snapshot.player
+        avatar = snapshot.avatar
+        physics = snapshot.physics ?? WorldPhysics()
+        environment = snapshot.environment ?? SceneEnvironment()
+        oceanState = snapshot.oceanVolumeState
+        oceanSpray = snapshot.oceanSpray ?? []
+        environmentPresets = (snapshot.environmentPresets ?? [:]).mapValues(physics.binding)
+        physicsRest = snapshot.physicsRest ?? PhysicsRest()
+        invalidateOcean()
+        surfaceWater = snapshot.surfaceWater ?? 0
+        camera = snapshot.camera
+        tick = snapshot.tick
+        cloudPhase = snapshot.cloudPhase ?? SIMD2(0.012, 0.004) * (Double(tick) * Game.timeStep)
+        recordMissionStart()
+        remainder = snapshot.remainder
+        if seed != snapshot.seed || snapshot.terrain != (terrain != nil) {
+            seed = snapshot.seed
+            terrain = snapshot.terrain ? TerrainStream(seed: seed) : nil
+        }
+        let edits = snapshot.terrainEdits ?? []
+        if let terrain, terrain.edits != edits { terrain.replaceEdits(edits) }
+    }
+}

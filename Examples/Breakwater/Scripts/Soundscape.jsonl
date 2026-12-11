@@ -1,0 +1,9 @@
+{"op":"asset","name":"Sound Fender rub","kind":"audio","path":"@audio/Fenders.wav"}
+{"op":"asset","name":"Sound Hoist tackle","kind":"audio","path":"@audio/Hoist.wav"}
+{"op":"asset","name":"Sound North light horn","kind":"audio","path":"@audio/NorthLight.wav"}
+{"op":"asset","name":"Sound Gull cries","kind":"audio","path":"@audio/Gulls.wav"}
+{"op":"put","name":"Sound West fenders","position":[-2.34,-0.42,1.7],"hidden":true,"audio":{"clip":"Sound Fender rub","bus":"ambience","gain":0.29,"referenceDistance":2.25,"maxDistance":13,"occlusion":false,"doppler":false,"onlyWhenVisible":false}}
+{"op":"put","name":"Sound Boathouse pulley","position":[-6.55,3.38,-4.52],"hidden":true,"audio":{"clip":"Sound Hoist tackle","bus":"ambience","gain":0.34,"referenceDistance":3.1,"maxDistance":19,"doppler":false,"onlyWhenVisible":false}}
+{"op":"put","name":"Sound North light gallery","position":[20.1,13.15,-45.27],"hidden":true,"audio":{"clip":"Sound North light horn","bus":"ambience","gain":0.226,"referenceDistance":25,"maxDistance":175,"doppler":false,"onlyWhenVisible":false}}
+{"op":"put","name":"Sound Western gulls","position":[-13.2,7.6,-19.1],"hidden":true,"audio":{"clip":"Sound Gull cries","bus":"ambience","gain":0.172,"referenceDistance":10.5,"maxDistance":67,"doppler":false,"onlyWhenVisible":false}}
+{"op":"put","name":"Sound Boathouse interior","position":[-6.55,1.55,-8.7],"scale":[5.28,3.1,6.55],"hidden":true,"reverb":{"wet":0.26,"decay":0.81,"damping":0.64,"blend":0.86,"outdoorGain":0.48,"shelter":true}}

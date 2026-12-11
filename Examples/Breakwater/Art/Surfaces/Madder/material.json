@@ -1,0 +1,14 @@
+{
+  "color" : [
+    0.181,
+    0.023,
+    0.017
+  ],
+  "metallic" : 0,
+  "pattern" : "wool",
+  "relief" : 1.06,
+  "roughness" : 0.87,
+  "seed" : 121,
+  "size" : 512,
+  "wear" : 0.3
+}

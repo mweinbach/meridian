@@ -1,0 +1,167 @@
+# Authoring with Meridian
+
+## A first scene
+
+Studio works on the live engine model. Choose **File → New** or load a `.scene.json` project. Use the hierarchy to select an object, then edit its transform, material, animation or collision in the inspector. Select **Environment** to edit lighting, weather, audio levels and camera settings. A saved scene can include an opening sequence, mission progress, running animation, rigid bodies, damaged walls and a replay in progress.
+
+The following example works in `meridian serve` or as a JSONL file. It builds a small stage, assigns a wood floor, defines a moving camera and starts a two-second shot.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"floor","position":[0,-0.5,0],"scale":[12,1,12],"solid":true,"surface":"wood","color":[0.34,0.18,0.08]}
+{"op":"put","name":"orb","mesh":"sphere","position":[0,1,-2],"scale":[0.45,0.45,0.45],"metallic":0.68,"roughness":0.25}
+{"op":"cutscene","name":"Approach","timeline":{"duration":120,"cameras":[{"tick":0,"position":[-2,2,2],"target":"orb","fovY":0.9,"interpolation":"smooth","lens":{"fStop":2}},{"tick":120,"position":[1,1.3,0.2],"target":"orb","fovY":0.7,"lens":{"fStop":2}}],"cues":[{"tick":10,"duration":92,"caption":"The signal is back."}]}}
+{"op":"director","action":"play","name":"Approach"}
+{"op":"step","ticks":60}
+{"op":"render","width":640,"height":360,"hud":true,"png":"approach.png"}
+{"op":"director","action":"stop"}
+{"op":"view","mode":"firstPerson","feet":[0,0,3]}
+{"op":"sound","path":"steps.wav","seconds":1.2,"simulate":true,"move":[0,0,3]}
+{"op":"save","path":"stage.scene.json"}
+```
+
+Positions are in metres. The world uses +Y up, +X right and −Z forward. Angles in Swift and JSON use radians. Studio labels angles displayed in degrees. One tick is 1/60 s. World coordinates stay in Double precision until a draw becomes camera-relative.
+
+## Direct a sequence
+
+1. Frame the opening shot with the free camera. Press **Shift-Command-K**, then **+**. Name the sequence. Its first camera key is the current viewport.
+2. Set **Record at** to the destination tick. Reframe the viewport and choose **Record camera here**. Select an existing key to replace it or change its field of view and target.
+3. Choose the interpolation on the outgoing key. **Cut** holds through the frame immediately before the next key. **Linear** travels at constant speed. **Smooth** eases in and out. A final key at the duration is a valid interpolation endpoint. Playback shows ticks zero through duration minus one.
+4. Enable **Depth of field** to set aperture, sensor height and focus distance. A targeted key can follow its subject automatically. Explicit focus distances interpolate in diopters. A 24 mm sensor height is the default. For a hard change of lens, put a cut on the preceding shot.
+5. Select a visual actor and record its local pose. The regular pose stays in the authored scene. Children and objects attached to bones follow the staged parent. A staged subtree cannot contain a collision body. A separate animation track can play a native or retargeted clip, fade to another clip, freeze a pose at speed zero or hold the final frame with looping cleared.
+6. Add captions and WAV cues. A source entity makes a cue positional. Omit the source for a stereo line. Captions cannot overlap. Sound cues may overlap. In a script, a cue can set a mix `bus` independently of its position.
+7. Drag the lower timeline to scrub a paused preview. The camera jumps immediately. Studio advances a private simulation from the nearest saved point. When **Simulating…** clears, the water, clothing, poses and weather correspond to the new tick. Click the viewport in a paused ocean shot to inspect a surface. Use the transport controls to resume. Stop or press **Esc** to restore the pre-play document. Switch **Play when the scene opens** on for an opening, or choose the sequence under a mission step’s **On completion** controls.
+8. On macOS 26 or later, choose **Export movie** in Playback. The export runs on a copy, includes stereo audio and captions, and leaves the document’s playhead untouched. The status bar shows progress and cancellation.
+
+The [Stormwatch script](../Examples/stormwatch.jsonl) contains camera and actor tracks, clip transitions, lighting keys and audio cues. The `director` action accepts `play`, `pause`, `resume`, `seek`, `skip` and `stop`. A low-level `director` seek changes the sequence clock only. For the physical state, use `step` from a known starting point or supply `sequence` and `ticks` to `render` or `oceanHit` for an isolated preview.
+
+During playback, `Game.camera` is the gameplay camera and `Game.viewCamera` is the rendered eye and audio listener. `worldEntity` returns the simulation pose. `presentedEntity` includes film staging. The corresponding CLI operations are `world` and `presented`. Inspect `/camera`, `/gameplayCamera`, `/cutsceneStatus`, `/currentEnvironment` and `/cutscenes` for a live readback.
+
+## Character, hair and textures
+
+- Use glTF 2.0 or GLB for skinned meshes, joint animation and morph weights. Inspect `/models` for part count, clip names, durations and joint names. The `animate` command starts at the current tick. Use `clips` on an entity for a scheduled track, or in a sequence for local timing. Clip starts must be ordered, with no overlapping fades. Blending happens in local pose space before skinning or retargeting.
+- A child bound to a named `joint` uses the parent model’s rest coordinates. Attach hats, props or grooms there. Collision shapes belong on the gameplay skeleton or its separate proxies.
+- The hair recipe grows seven tapered fibers per lock from a disk centered at −height/2. Its guide follows one to eight XZ Bézier offsets toward +Y. Use **Guide physics** to set shape recovery, damping, gravity response and wind. Collision capsules use unscaled local coordinates. Equal endpoints make a sphere. Pin the scalp by placing the root disk at the hairline.
+- Choose a shader per object or per imported part. Skin uses wavelength-dependent diffuse wrap and backlighting. The raster optical pass diffuses nearby skin within a depth threshold. Hair uses two highlights aligned with the texture’s V axis. Fabric adds grazing sheen and soft backlighting. The fourth linear ORM channel masks the additional direct-light response. Zero also excludes the pixel from skin diffusion.
+- Color textures use sRGB decoding. Normal and ORM textures are linear data. The ORM channels are occlusion, roughness and metallic. An explicit alpha cutoff uses alpha-weighted mip filtering to reduce colored fringes. Use projected UVs for world-scale tiling. Portable texture decoders accept PNG and PPM. glTF JPEG decoding requires Apple ImageIO.
+
+### Cloth
+
+Choose **Hanging Cloth** from the hierarchy’s add menu. You can also enable **Cloth dynamics** on a nonsolid plane with 3 to 32 cells per edge. A plane starts in XZ. A pitch of 90° hangs the sheet facing +Z. Pin its top seam, left seam, two top corners or full border. The pinned particles follow the parent, including a glTF joint.
+
+Without a fabric preset the sheet uses the original stretch, diagonal and bend links. Choose cotton, canvas, wool, silk or nylon to use the physical solver. It solves tension along each yarn, shear between yarns and bending at each fold. Warp runs down V and weft across U. Air pressure depends on the moving triangle’s area, orientation and relative wind. Rain adds mass as the fibers absorb water. Shelter stops fresh wetting and lets the sheet dry.
+
+Under **Shape at rest**, set **Across** to curl a strip across its width and **Along** to give it a natural bow from the seam to the tip. Each entry describes the signed turn through one equal band of the sheet. Studio displays degrees. In JSON, `cloth.fabric.foldProfile` and `cloth.fabric.dropProfile` each take one to four angles in radians between −π and π. Positive angles bend toward the front normal. Alternate signs for an S-shaped fold. With left-edge pins, Across follows V and Along follows U. Other pin patterns use Across along U and Along along V. Use several grid cells per band.
+
+The solver eases the crosswise turn in below the seam. Gravity, collisions and wind can flatten a crease or bend it the other way. Higher `bendCompliance` makes the cloth easier to bend. Omit both profiles or set their turns to zero for the original flat rest shape. Use `preRoll` to settle a new sheet before the first shot.
+
+`closedHem` renders a front, a back and a rounded return at the fabric’s full thickness, leaving the simulated particle count unchanged. Alpha-cut fringe stays open. World contacts use terrain, spheres and oriented boxes. Local `capsules` move with the attachment. Contact is one-way. The optional `selfCollision` pass tests a bounded set of nearby triangles and can miss crossings between edges. `clothReport` measures maximum strain, speed, area, pin count and, for physical cloth, saturation and dry and wet mass.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"environment","weather":{"wind":[2,0,4],"rain":0.25,"wetness":0.4}}
+{"op":"shape","name":"Linen","kind":"plane","radius":0.6,"height":1.8,"segments":14}
+{"op":"put","name":"Banner","mesh":"Linen","pitch":1.5707963,"position":[0,0,-3],"color":[0.7,0.12,0.04],"cloth":{"pins":"top","closedHem":true,"damping":0.04,"fabric":{"preset":"cotton","foldProfile":[-0.7,1.1,-0.4],"dropProfile":[0.35,-0.45]}}}
+{"op":"preRoll","ticks":75}
+{"op":"clothReport","name":"Banner"}
+{"op":"render","width":512,"height":384,"png":"banner.png"}
+```
+
+## Lighting and weather
+
+Choose **Point Light** to place a world light or **Attached light** on an object to make a fixture. Local offsets follow the object’s rotation and scale. Cone axes rotate with it. Hiding the fixture or one of its parents turns the light off. A spotlight’s inner and outer half angles define full brightness and the smooth falloff to zero. Studio displays the two rings when a spotlight is selected.
+
+The view selects up to 32 point and spot lights. For larger sets it ranks sources by intensity, color and distance to their sphere of influence. Rasterizers use a 16 × 9 screen grid to skip lights that cannot reach a pixel. The path tracers test light visibility against geometry. Rasterization uses a sun shadow map, with local light occlusion evaluated in the indirect pass.
+
+Wind is a world velocity in metres per second. The simulation integrates cloud and rain motion, so a wind reversal changes the direction of travel continuously. Rain darkens the sky, adds moving droplets and changes outdoor sound. Solid roofs intercept drops. Wetness controls the film on materials, changes the response of hair and cloth, and adds a layer to footfalls. A scene’s repeating sky track continues while a sequence overrides its appearance.
+
+Enable `shelter` on a reverb zone to keep surfaces dry inside its oriented box. A single floor mesh can cross a doorway and remain wet outside. The acoustic blend extends beyond the walls, while the dry area stops at the walls. Surface shading uses the four room volumes nearest the camera, measured to each box’s closest point. Reflections use the same four. This limit applies only to shading. Rain geometry and physical weather queries consider every relevant shelter.
+
+### Coastal water
+
+In **Environment**, open **Breaking waves** under the ocean settings. Aim at an exposed face and choose **Probe** to identify it. **Add at center** puts a breaker at that XZ position, traveling in the sea’s current direction. Set **First tick** on the 60 Hz world clock and set **Repeat** to zero for a single impact. Use a low ledge to catch a sheet, a high wall to reflect the pressure or a moving hull for a wake.
+
+[Coastal water](CoastalWater.md) walks through an example with a rock, timber and rubber. It covers how to separate a wet film from the underlying sea and how to compare multiple shots with `oceanSurvey`.
+
+## Physics and navigation
+
+[World physics](WorldPhysics.md) controls rigid motion, wave speed, drag, precipitation, textiles and acoustic propagation. Use **Environment → World physics** to change the scene or **Test physics** for an isolated preview. **Restart** restores the same starting state with the current test settings. **Discard** restores the document. **Apply and stop** commits the world settings only.
+
+The material inspector can assign a substance directly or inherit one from a generated color map. Enter a positive solid percentage to derive mass. **Vibration** can solve a [closed part or thin sheet](MeshModes.md). A [compound body](CompoundBodies.md) can carry several contact faces with different coatings. See [basins](Basins.md) for flowing channels, [liquids](Liquids.md) for contained particles, and [coastal physics](OceanPhysics.md) for the offshore surface.
+
+Box dimensions follow entity scale. Spherical colliders use the smallest dimension as their diameter. The built-in sphere mesh fits that diameter when paired with a spherical body. A standalone sphere has unit radius before scaling. A body can be dynamic, kinematic or a non-blocking trigger. Position a dynamic body at the root. An impulse may include the point of application, which produces angular momentum. Walking into a dynamic prop transfers a bounded horizontal impulse. The player inherits the motion of a supporting platform without producing walking sounds from platform travel.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"bob","position":[1.2,1.4,0],"mesh":"sphere","scale":[0.2,0.2,0.2],"body":"dynamic","collider":"sphere"}
+{"op":"constraint","name":"pendulum","link":{"a":"bob","anchorB":[0,3,0],"length":2,"mode":"rod","wireRadius":0.012}}
+{"op":"step","ticks":60}
+{"op":"inspect","path":"/joints"}
+```
+
+A rod holds length, a rope goes slack under compression and a spring has a frequency in Hz and a damping ratio. A ratio of one requests critical damping. Anchor offsets are metres in each body’s rotating frame. Without body B, anchor B is a world point. Set `breakForce` in newtons for a breakable connection. `/brokenJoints` reports breaks on the most recent tick. A visible wire is optional.
+
+Supported groups can sleep after 24 quiet ticks even when other bodies remain in motion. The solver retains their support impulses. A new contact wakes the connected group before resolving that tick. Inspect `/sleepingBodyCount` for the number of bodies in those groups. A fully stationary world can also skip the entire solver.
+
+**Navigation** is available on a stationary visual root. Place its origin at its feet. Pick a destination on terrain or a solid floor, select walk and idle clips, then plan the route. The guide shows the collision-checked path. A facing offset of 180° adapts a model authored toward +Z. The CLI exposes `cast`, `findPath`, `navigate` and `/routes`. Use `{"op":"navigate","name":"Steward","to":null}` to stop.
+
+The path query uses the standing controller’s dimensions, support, slope limit and headroom. It can route around a new obstacle and through an actual hole in a damaged wall. It is a bounded walking search within 512 m. It does not solve arbitrary jumping, climbing, crowd avoidance or swimming.
+
+## Gameplay triggers
+
+Give a sensor a **trigger** body. In **Player trigger**, choose actions separately for entering and leaving. A crossing can reveal one visual subtree, hide another, play a positional WAV, start a sequence, or slide a kinematic root to an absolute position. Hiding geometry does not remove collision. Move the physical door to clear the opening. Enable **Require line of sight** on an objective to block interaction through solid obstacles or the terrain.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"floor","position":[0,-0.5,0],"scale":[12,1,12],"solid":true}
+{"op":"put","name":"door","body":"kinematic","position":[0,1,-2],"scale":[3,2,0.15]}
+{"op":"put","name":"sensor","body":"trigger","hidden":true,"position":[0,1,0],"scale":[3,2,3]}
+{"op":"trigger","name":"sensor","binding":{"enter":{"slide":{"target":"door","to":[0,4,-2],"duration":60}},"exit":{"slide":{"target":"door","to":[0,1,-2],"duration":60}}}}
+{"op":"view","mode":"firstPerson","feet":[0,0,0]}
+{"op":"step","ticks":31}
+{"op":"assert","path":"/entities/door/position/1","equals":2.5}
+{"op":"step","ticks":30}
+{"op":"assert","path":"/entities/door/position/1","equals":4}
+```
+
+Entry and exit are evaluated on gameplay ticks. Set `once` to finish after the first pair. Simultaneous crossings run in volume ID order. The first sequence takes camera control. A scheduled slide continues during a sequence and pauses with the simulation. A new destination starts at the current location. Use `{"op":"slide","name":"door","to":null}` to stop a move. Inspect `/triggers` and `/slides` for progress. Occupancy and motion survive save and restore.
+
+## Sound design
+
+For a fully synthesized scene, set `physics.usesRecordedAudio` to false. In **Physics preview**, select an entity and enable **Solo selected object** to isolate its physical sound. The rest of the scene still simulates. In a linked Sluice project, try these commands.
+
+```jsonl
+{"op":"acoustics","name":"Fog bell","ticks":72}
+{"op":"sound","path":"@renders/Shell.wav","solo":"Fog bell","seconds":5,"simulate":true}
+{"op":"acousticPath","from":[1.2,0.75,0.8],"to":[0.54,0.85,-0.75]}
+```
+
+The [contact model](ContactAcoustics.md) distinguishes motion at a contact from its free vibration after release. [Water sound](FluidSound.md) uses dissipated work, pressure and entrained air. A preset supplies default physical constants for unbound surfaces. Assign a custom substance when density, damping or surface relief is known.
+
+Import mono or stereo RIFF/WAVE files in Studio. Supported encodings are 8-, 16-, 24- and 32-bit PCM and 32-bit IEEE float, at 8–192 kHz. Individual clips are resident, with an upper limit of 16,777,216 source frames. The mixer produces stereo at 48 kHz.
+
+A **3D point source** follows entity and joint transforms. Level is constant inside the reference distance, falls with distance, then fades smoothly to silence at the cutoff. Solid colliders and terrain muffle the signal. Trigger volumes do not occlude it. Doppler uses relative radial motion. Disable spatial playback for a stereo music bed. Select **Mute when hidden** (`onlyWhenVisible`) to follow inherited visibility. Loops retain their position on the world clock. The mixer prioritizes up to 24 sampled voices, with eight more slots for overlapping procedural footsteps.
+
+Assign stone, wood, metal, rubber, gravel, grass, sand, snow or water to the actual supporting surface. Terrain selects a surface from height and slope. The traveler checks under each boot for both leg placement and sound. The footstep library accepts up to 32 alternatives per surface. Missing banks use procedural material sounds. Water and weather add a wet layer. Inspect `/lastFootfall` for the player’s latest contact point, side, force, surface and selected clip. `/recentFootfalls` also includes walking NPCs from the last 15 ticks.
+
+Turn on `waterline` for a spatial source on a pile or buoy. Contact pressure drives the wash sound and the source follows the struck portion of that mesh. The authored loop, distance falloff, obstruction and room response still apply. See [Breakwater’s sound recipe](../Examples/Breakwater/Scripts/Soundscape.jsonl) and [the mooring hardware](../Examples/Breakwater/Scripts/TideLine.jsonl).
+
+Create a hidden, nonsolid box and enable **Room acoustics**. Its oriented scale defines the room. Set wet gain, decay, high-frequency damping, outdoor ambience gain and exterior blend distance. Higher priority volumes take precedence where rooms overlap. The environment mixer controls master, ambience, effects, dialogue, music and interface levels.
+
+## Simulation and loading
+
+```swift
+let prepared = try await Game.prepareScene(at: sceneURL)
+let game = prepared.game
+var audio = GameSound()
+game.advance(Input(move: V3(0, 0, 4)), seconds: elapsed)
+let frame = game.scene()
+audio.update(game)
+let stereo = audio.render(frames: 800)
+```
+
+A `Game` has one writer. Publish immutable `RenderScene` and `SoundScene` values to other threads. The async loader resolves dependencies and validates the complete level before transferring ownership. The Metal player’s reload leaves the current world in place on failure. `Game.fork()` creates independent simulation state and shares immutable geometry, textures and sound assets. `Game.save()` stores state and references. Bundle the scene to move the resource files as well.
+
+A replay holds a duration and ordered keys. Each key replaces both movement and look input, with omitted axes at zero. Its optional action fires once. Available actions are `interact`, `impact`, `respawn`, `restart`, `fly`, `firstPerson` and `thirdPerson`. The [example input](../Examples/stormwatch.replay.json) exercises the same fixed-step path used by live play.
+
+`respawn()` returns to the most recent checkpoint. `restartMission()` restores mission-owned state. A host that calls `try game.markLevelStart()` after setup can use `playAgain()` for a full reset, including the opening, destructible walls and triggers. The start marker shares immutable assets and stays outside save files. Use `try game.load(saved, asProgress: true)` to keep the start marker when restoring the same level.

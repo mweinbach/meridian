@@ -1,0 +1,13 @@
+{"op":"shape","name":"Nozzle tube","kind":"tube","segments":64,"radius":0.0225,"height":0.109,"thickness":0.0075}
+{"op":"shape","name":"Copper feed","kind":"sweep","segments":28,"radius":0.013,"spine":[[-0.352,-0.366,-0.022],[-0.375,-0.377,-0.056],[-0.387,-0.377,-0.133],[-0.388,-0.36,-0.179],[-0.388,-0.314,-0.221],[-0.388,-0.285,-0.308],[-0.388,-0.203,-0.356],[-0.388,-0.095,-0.356],[-0.38,-0.078,-0.356],[-0.359,-0.07,-0.356],[0.708,-0.07,-0.356]]}
+{"op":"put","name":"Outlet","mesh":"Nozzle tube","material":"Brass","position":[-0.327326058,-0.310145054,-0.019960633],"roll":-0.402114016,"pitch":0.01762721}
+{"op":"put","name":"Jet collar","mesh":"Socket","material":"Brass","position":[-0.332217355,-0.321646213,-0.020180962],"roll":-0.402114016,"pitch":0.01762721,"color":[0.37,0.39,0.37]}
+{"op":"put","name":"Outlet base","mesh":"Gland","material":"Brass","position":[-0.349043419,-0.361210201,-0.020938893],"roll":-0.402114016,"pitch":0.01762721}
+{"op":"put","name":"Nozzle ferrule 0","mesh":"Spout band","material":"Brass","position":[-0.308347823,-0.265520556,-0.019105758],"roll":-0.402114016,"pitch":0.01762721,"color":[1,1,0.9]}
+{"op":"put","name":"Nozzle ferrule 1","mesh":"Spout band","material":"Brass","position":[-0.313434772,-0.277481762,-0.0193349],"roll":-0.402114016,"pitch":0.01762721,"color":[0.56,0.47,0.42]}
+{"op":"put","name":"Nozzle ferrule 2","mesh":"Spout band","material":"Brass","position":[-0.318521722,-0.289442968,-0.019564042],"roll":-0.402114016,"pitch":0.01762721,"color":[0.56,0.47,0.42]}
+{"op":"put","name":"Nozzle ferrule 3","mesh":"Spout band","material":"Brass","position":[-0.323608671,-0.301404173,-0.019793183],"roll":-0.402114016,"pitch":0.01762721,"color":[0.56,0.47,0.42]}
+{"op":"put","name":"Riser joint","hidden":true}
+{"op":"put","name":"Water","liquid":{"size":[1.026,0.783,0.432],"spacing":0.027,"fillMax":[1,0.077,1],"iterations":2,"substeps":4,"viscosity":0.022,"jet":{"center":[-0.306,-0.26,-0.019],"radius":0.21,"velocity":[1.11,2.61,0.05],"nozzleRadius":0.015,"turbulence":0.115},"surfaceTension":null,"aeration":0.67}}
+{"op":"camera","position":[0.275,0.255,0.852],"yaw":0.13,"pitch":-0.37,"fovY":0.75,"near":0.022,"far":950,"lens":null}
+{"op":"assert","path":"/usesRecordedAudio","equals":false}

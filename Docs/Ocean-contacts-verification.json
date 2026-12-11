@@ -1,0 +1,951 @@
+{
+  "dateUTC": "2026-12-11",
+  "project": "Breakwater",
+  "scene": "Levels/LastLight.scene.json",
+  "levelEntities": 1208,
+  "assetCount": 349,
+  "shippedAudioFiles": 7,
+  "joints": [
+    "Sea Port mooring",
+    "Sea Port pendulum",
+    "Sea Starboard mooring",
+    "Sea Starboard pendulum"
+  ],
+  "study": {
+    "startTick": 328,
+    "durationTicks": 1020,
+    "simulationHz": 60,
+    "mix": {
+      "master": 1.8,
+      "ambience": 0.29,
+      "effects": 1.44,
+      "interface": 0,
+      "music": 0,
+      "dialogue": 0
+    },
+    "recordedAudio": false,
+    "folder": "Examples/Breakwater/Review",
+    "movies": {
+      "Ocean-Contacts.mp4": {
+        "sha256": "2b6cb06dc4476c64e3cab3cd254b7b61897a3d0dec4be406dfb9b2ee257478e7",
+        "bytes": 45703908,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,
+        "seconds": 17,
+        "audio": true,
+        "camera": "moving",
+        "scheduledPackets": 3,
+        "shutterDegrees": 180,
+        "renderScale": 1.5
+      },
+      "Ocean-Uncut.mp4": {
+        "sha256": "c56c4bdc6fd45812c5879282464b8a7bb574b8ea5e0ded539666fe8efb676ee0",
+        "bytes": 44898114,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,
+        "seconds": 17,
+        "audio": true,
+        "camera": "stationary",
+        "scheduledPackets": 3,
+        "shutterDegrees": 180,
+        "renderScale": 1.5
+      },
+      "Ocean-Swell.mp4": {
+        "sha256": "69ced41ef0ee5a7c66321dffc3dbf5a61f323a986252b3472d0dd445a8b51de6",
+        "bytes": 45192351,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,
+        "seconds": 17,
+        "audio": true,
+        "camera": "stationary",
+        "scheduledPackets": 0,
+        "shutterDegrees": 180,
+        "renderScale": 1.5
+      },
+      "Ocean-Contacts-4K60.mp4": {
+        "sha256": "12dca58ef7ea2ddeb2432970881017aaa248c9a8f161a8dca8431cfe98416957",
+        "bytes": 172162859,
+        "width": 3840,
+        "height": 2160,
+        "fps": 60,
+        "seconds": 17,
+        "audio": true,
+        "camera": "moving",
+        "scheduledPackets": 3,
+        "shutterDegrees": 0,
+        "renderScale": 1.5
+      }
+    },
+    "still": {
+      "bytes": 11240654,
+      "width": 3840,
+      "height": 2160,
+      "sha256": "61b0cb43f6f44dd04423dcf98553e32f3a7a07f1262364de6608ea1b8b5d8bf1",
+      "rgbaSHA256": "52db4d3fc7c57e2b177dde05a4bf9ad2cb56ea2afb50b65bd8eed302a9f0c275",
+      "fingerprint": "435027c7a3b391c5",
+      "geometry": 644976,
+      "tick": 786,
+      "file": "Ocean-Overview.png"
+    },
+    "pcm": {
+      "sampleRate": 48000,
+      "channels": 2,
+      "bitDepth": 16,
+      "fullScaleSamples": 0,
+      "cliAndIndependentMCPHashesEqual": true,
+      "tracks": {
+        "Ocean-Contacts.wav": {
+          "frames": 816000,
+          "sha256": "b6ecb895810c168297e5ab9b1cdf979554350ff997b070adb77fd98a9d8badb6",
+          "peakDBFS": -5.97829,
+          "monoRMSdBFS": -30.34609,
+          "loudestQuarterSecond": 8.7,
+          "bytes": 3264044
+        },
+        "Ocean-Pier.wav": {
+          "frames": 816000,
+          "sha256": "a268891628f61d584febd244819b1c6a35aeabf430a71fb1360a86d1e907aba1",
+          "peakDBFS": -17.34375,
+          "monoRMSdBFS": -45.72178,
+          "loudestQuarterSecond": 5.6,
+          "bytes": 3264044
+        },
+        "Ocean-Rock.wav": {
+          "frames": 816000,
+          "sha256": "23bdb703cbeb95ad3db6784511cefb7666f8c01a093728c6af42ff36f36d9ee7",
+          "peakDBFS": -11.5286,
+          "monoRMSdBFS": -35.0721,
+          "loudestQuarterSecond": 8.15,
+          "bytes": 3264044
+        },
+        "Ocean-Buoy.wav": {
+          "frames": 816000,
+          "sha256": "89fa3034f54abc9cb195bc8d688cac113544fe9d586a6458001d8d0eb85cfbfc",
+          "peakDBFS": -9.16709,
+          "monoRMSdBFS": -42.45961,
+          "loudestQuarterSecond": 5.05,
+          "bytes": 3264044
+        },
+        "Ocean-Bell.wav": {
+          "frames": 816000,
+          "sha256": "a90d3349e8e4b39e7437e0a63cbf09d2437306888d1c00a6095e26e41a960469",
+          "peakDBFS": -6.03439,
+          "monoRMSdBFS": -37.06408,
+          "loudestQuarterSecond": 14.6,
+          "bytes": 3264044
+        },
+        "Ocean-Steel.wav": {
+          "frames": 816000,
+          "sha256": "01de86350718b5a3c174f26331877abfff006b3796cd2a898768518683a270d4",
+          "peakDBFS": -9.17166,
+          "monoRMSdBFS": -42.47612,
+          "loudestQuarterSecond": 5.05,
+          "bytes": 3264044
+        },
+        "Ocean-Fender.wav": {
+          "frames": 816000,
+          "sha256": "59f88d1fc4b899a242e8dca2f8ed11ac0531f619df905f2646ea686281a59974",
+          "peakDBFS": -31.34074,
+          "monoRMSdBFS": -64.65401,
+          "loudestQuarterSecond": 5,
+          "bytes": 3264044
+        }
+      }
+    },
+    "decodedWindows": {
+      "method": "Normalized cross-correlation of the decoded movie mono mix at 24 kHz with the 48 kHz stereo WAV folded to mono. Each window spans 0.75 s. Offsets in WAV samples.",
+      "observed": {
+        "Ocean-Contacts-4K60.mp4": [
+          {
+            "t": 0,
+            "zero": 0.995,
+            "offset": 0,
+            "best": 0.995,
+            "attack": 0.99515,
+            "end": 0.995
+          },
+          {
+            "t": 5,
+            "zero": 0.99843,
+            "offset": 0,
+            "best": 0.99843,
+            "attack": 0.99512,
+            "end": 0.99845
+          },
+          {
+            "t": 8,
+            "zero": 0.99703,
+            "offset": 0,
+            "best": 0.99703,
+            "attack": 0.99767,
+            "end": 0.99702
+          },
+          {
+            "t": 13.4,
+            "zero": 0.99903,
+            "offset": 0,
+            "best": 0.99903,
+            "attack": 0.99645,
+            "end": 0.99904
+          },
+          {
+            "t": 16.125,
+            "zero": 0.99339,
+            "offset": 0,
+            "best": 0.99339,
+            "attack": 0.99219,
+            "end": 0.99342
+          }
+        ],
+        "Ocean-Contacts.mp4": [
+          {
+            "t": 0,
+            "zero": 0.995,
+            "offset": 0,
+            "best": 0.995,
+            "attack": 0.99515,
+            "end": 0.995
+          },
+          {
+            "t": 5,
+            "zero": 0.99843,
+            "offset": 0,
+            "best": 0.99843,
+            "attack": 0.99512,
+            "end": 0.99845
+          },
+          {
+            "t": 8,
+            "zero": 0.99703,
+            "offset": 0,
+            "best": 0.99703,
+            "attack": 0.99767,
+            "end": 0.99702
+          },
+          {
+            "t": 13.4,
+            "zero": 0.99903,
+            "offset": 0,
+            "best": 0.99903,
+            "attack": 0.99645,
+            "end": 0.99904
+          },
+          {
+            "t": 16.125,
+            "zero": 0.99339,
+            "offset": 0,
+            "best": 0.99339,
+            "attack": 0.99219,
+            "end": 0.99342
+          }
+        ]
+      }
+    }
+  },
+  "measurementUnits": "Mechanical power in watts over a 60 Hz step. Pressure loads are measured before distance attenuation and voice ranking.",
+  "worker": "node Examples/VerifyOceanContacts.mjs",
+  "usesRecordedAudio": false,
+  "simultaneousSamples": 14,
+  "sampledTicks": 14,
+  "maxHullBalanceErrorJ": 8.881784197001252e-16,
+  "zeroGravitySilent": true,
+  "noOceanSilent": true,
+  "modes": {
+    "Quay Rinse pile 4": {
+      "triangles": 224,
+      "massKg": 172.49966,
+      "frequenciesHz": [
+        127.91907,
+        127.91907,
+        313.59343,
+        313.59343,
+        459.5635,
+        680.73154,
+        761.29742,
+        876.70837
+      ]
+    },
+    "Sea Skerry 107": {
+      "triangles": 6172,
+      "massKg": 11732.01195,
+      "frequenciesHz": [
+        296.57458,
+        313.18477,
+        499.17959,
+        590.88393,
+        606.47832,
+        628.41068,
+        747.20113,
+        758.03524
+      ]
+    },
+    "Sea Starboard": {
+      "triangles": 704,
+      "massKg": 205.15617,
+      "frequenciesHz": [
+        574.50152,
+        702.61539,
+        880.4337,
+        880.4337,
+        935.33202,
+        935.33202,
+        1095.51642,
+        1095.51642,
+        1278.47251,
+        1278.47251,
+        1343.97813,
+        1343.97813,
+        1664.43927,
+        1664.43927,
+        1674.68436,
+        1674.68436
+      ]
+    },
+    "Sea Starboard cup": {
+      "triangles": 4464,
+      "massKg": 32.87362,
+      "frequenciesHz": [
+        549.71046,
+        549.71046,
+        1071.82529,
+        1071.82529,
+        1127.05849,
+        1127.05849,
+        1727.19379,
+        1727.19379,
+        1766.82833,
+        1766.82833,
+        2137.25839,
+        2137.25839,
+        2426.50917,
+        2567.43088,
+        2567.43088,
+        2603.83237
+      ]
+    }
+  },
+  "pressure": [
+    {
+      "tick": 633,
+      "timeS": 5.08333,
+      "timberW": 86.47885,
+      "rockW": 5.94701,
+      "landedOnRockW": 5.9347,
+      "returnW": 1.47889,
+      "shellW": 0,
+      "tireW": 130.9773,
+      "residualDragW": 685.72185,
+      "acceptedDragW": 816.69915
+    },
+    {
+      "tick": 668,
+      "timeS": 5.66667,
+      "timberW": 244.93768,
+      "rockW": 1.14311,
+      "landedOnRockW": 1.13909,
+      "returnW": 0.49559,
+      "shellW": 0.31096,
+      "tireW": 0.9577,
+      "residualDragW": 286.44381,
+      "acceptedDragW": 287.71247
+    },
+    {
+      "tick": 735,
+      "timeS": 6.78333,
+      "timberW": 180.33211,
+      "rockW": 60.7165,
+      "landedOnRockW": 0.13597,
+      "returnW": 0.03045,
+      "shellW": 6.82124,
+      "tireW": 0,
+      "residualDragW": 195.02782,
+      "acceptedDragW": 201.84906
+    },
+    {
+      "tick": 786,
+      "timeS": 7.63333,
+      "timberW": 112.53265,
+      "rockW": 2362.9961,
+      "landedOnRockW": 2362.97853,
+      "returnW": 83.08319,
+      "shellW": 3.96657,
+      "tireW": 0.00094,
+      "residualDragW": 53.1577,
+      "acceptedDragW": 57.12521
+    },
+    {
+      "tick": 807,
+      "timeS": 7.98333,
+      "timberW": 189.84495,
+      "rockW": 3268.60101,
+      "landedOnRockW": 3268.59302,
+      "returnW": 431.95387,
+      "shellW": 5.71583,
+      "tireW": 3.58416,
+      "residualDragW": 153.62411,
+      "acceptedDragW": 162.9241
+    },
+    {
+      "tick": 816,
+      "timeS": 8.13333,
+      "timberW": 217.32763,
+      "rockW": 3038.09979,
+      "landedOnRockW": 3038.09296,
+      "returnW": 1063.63323,
+      "shellW": 17.87052,
+      "tireW": 3.17128,
+      "residualDragW": 204.0334,
+      "acceptedDragW": 225.07521
+    },
+    {
+      "tick": 825,
+      "timeS": 8.28333,
+      "timberW": 165.12176,
+      "rockW": 2660.23251,
+      "landedOnRockW": 2660.22937,
+      "returnW": 1392.49639,
+      "shellW": 1.04843,
+      "tireW": 32.49126,
+      "residualDragW": 268.76944,
+      "acceptedDragW": 302.30913
+    },
+    {
+      "tick": 853,
+      "timeS": 8.75,
+      "timberW": 194.4588,
+      "rockW": 1005.20487,
+      "landedOnRockW": 1005.19362,
+      "returnW": 1262.76655,
+      "shellW": 0.04723,
+      "tireW": 0.00019,
+      "residualDragW": 217.4816,
+      "acceptedDragW": 217.52902
+    },
+    {
+      "tick": 1144,
+      "timeS": 13.6,
+      "timberW": 106.25208,
+      "rockW": 0.00647,
+      "landedOnRockW": 0,
+      "returnW": 0,
+      "shellW": 21.97372,
+      "tireW": 146.44185,
+      "residualDragW": 547.0208,
+      "acceptedDragW": 715.43636
+    },
+    {
+      "tick": 1242,
+      "timeS": 15.23333,
+      "timberW": 123.0634,
+      "rockW": 4.97749,
+      "landedOnRockW": 2.22024,
+      "returnW": 0.48578,
+      "shellW": 22.75076,
+      "tireW": 0.00984,
+      "residualDragW": 568.04373,
+      "acceptedDragW": 590.80433
+    }
+  ],
+  "strikes": [
+    {
+      "tick": 647,
+      "face": "Sea Starboard lip 12",
+      "impulseNs": 0.20998,
+      "collisionJ": 0.0312,
+      "audioOnsetS": 5.32325,
+      "delayMs": 6.58333
+    },
+    {
+      "tick": 892,
+      "face": "Sea Starboard lip 8",
+      "impulseNs": 0.15848,
+      "collisionJ": 0.01784,
+      "audioOnsetS": 9.41781,
+      "delayMs": 17.8125
+    },
+    {
+      "tick": 1155,
+      "face": "Sea Starboard lip 1",
+      "impulseNs": 0.24319,
+      "collisionJ": 0.03836,
+      "audioOnsetS": 13.7936,
+      "delayMs": 10.27083
+    },
+    {
+      "tick": 1204,
+      "face": "Sea Starboard lip 7",
+      "impulseNs": 0.2377,
+      "collisionJ": 0.04054,
+      "audioOnsetS": 14.60992,
+      "delayMs": 9.91667
+    }
+  ],
+  "swell": [
+    {
+      "tick": 633,
+      "timberW": 92.1022,
+      "rockW": 167.03003,
+      "shellW": 0,
+      "tireW": 130.9773
+    },
+    {
+      "tick": 668,
+      "timberW": 246.93244,
+      "rockW": 19.60435,
+      "shellW": 0.31096,
+      "tireW": 0.9577
+    },
+    {
+      "tick": 888,
+      "timberW": 223.66559,
+      "rockW": 3047.14285,
+      "shellW": 3.06416,
+      "tireW": 0.07399
+    },
+    {
+      "tick": 1144,
+      "timberW": 119.44349,
+      "rockW": 42.81994,
+      "shellW": 21.97372,
+      "tireW": 146.44185
+    },
+    {
+      "tick": 1242,
+      "timberW": 126.17967,
+      "rockW": 109.4917,
+      "shellW": 22.75076,
+      "tireW": 0.00984
+    }
+  ],
+  "control": {
+    "name": "Quay Rinse pile 4",
+    "tick": 668,
+    "aliasIdentical": true,
+    "youngModulusPa": 10000000000,
+    "wood": {
+      "joules": 0.9494678200455129,
+      "impulseNs": 1.2250433728630308,
+      "position": [
+        5.47346784234047,
+        -0.9158656740188598,
+        -7.763844067752362
+      ],
+      "firstHz": 127.61951037040531,
+      "pcm": "92677984cbae30c39ba73b7182a9ae6144766302794d9de81a73c38c8652df44"
+    },
+    "quarterStiffness": {
+      "joules": 0.9494678200455129,
+      "impulseNs": 1.2250433728630308,
+      "position": [
+        5.47346784234047,
+        -0.9158656740188598,
+        -7.763844067752362
+      ],
+      "firstHz": 63.809755185202654,
+      "pcm": "0459d9bbeab692378c74210af2369abdd6e875bd0c5684dc04920cb11a1d89f4"
+    }
+  },
+  "supplementary": {
+    "receiverControl": {
+      "window": "33,600 stereo frames starting at tick 668. Hamming window and Goertzel search from 35 Hz to 1300 Hz in 0.5 Hz increments, peaks spaced by more than 13 Hz.",
+      "columns": [
+        "Hz",
+        "dB relative to full-scale frame count"
+      ],
+      "wood": [
+        [
+          126.5,
+          -86
+        ],
+        [
+          314,
+          -86
+        ],
+        [
+          333.5,
+          -88.1
+        ],
+        [
+          300.5,
+          -91.6
+        ],
+        [
+          106,
+          -94.1
+        ],
+        [
+          281.5,
+          -97
+        ]
+      ],
+      "quarterStiffness": [
+        [
+          155,
+          -80.5
+        ],
+        [
+          170.5,
+          -90.4
+        ],
+        [
+          62.5,
+          -93.9
+        ],
+        [
+          438.5,
+          -94.7
+        ],
+        [
+          141.5,
+          -94.8
+        ],
+        [
+          127,
+          -95.5
+        ]
+      ]
+    },
+    "coverage": {
+      "method": "Following each of 1,019 transitions of the live scene, sum incident power over the six named timber piles, three skerries and the starboard buoy. Count a simultaneous sample if all three groups exceed 0.1 W in that tick. Steel excludes the fender. The assembly includes the fender. Max split error is excess surface power over accepted drag in W.",
+      "ordinary": {
+        "start": 329,
+        "end": 1347,
+        "frames": 1019,
+        "timberSamples": [
+          "Quay Pier pile 12",
+          "Quay Pier pile 14",
+          "Quay Pier pile 16",
+          "Quay Rinse pile 2",
+          "Quay Rinse pile 4",
+          "Quay Rinse pile 6"
+        ],
+        "steelAndBoth": 754,
+        "assemblyAndBoth": 878,
+        "shielded": 30,
+        "steelPeakTick": 1141,
+        "rubberPeakTick": 1144,
+        "forceAt633": {
+          "tick": 633,
+          "wood": 8.98137798077057,
+          "rock": 167.0300294383061,
+          "steel": 0,
+          "rubber": 130.9772979505438
+        },
+        "maxSplitError": 0,
+        "peakTiltDegrees": 31.479845476021797
+      },
+      "withIncomingPackets": {
+        "start": 329,
+        "end": 1347,
+        "frames": 1019,
+        "timberSamples": [
+          "Quay Pier pile 12",
+          "Quay Pier pile 14",
+          "Quay Pier pile 16",
+          "Quay Rinse pile 2",
+          "Quay Rinse pile 4",
+          "Quay Rinse pile 6"
+        ],
+        "steelAndBoth": 566,
+        "assemblyAndBoth": 648,
+        "shielded": 30,
+        "steelPeakTick": 1141,
+        "rubberPeakTick": 1144,
+        "forceAt633": {
+          "tick": 633,
+          "wood": 3.361995382566827,
+          "rock": 5.947005659123679,
+          "steel": 0,
+          "rubber": 130.9772979505438
+        },
+        "maxSplitError": 0,
+        "peakTiltDegrees": 31.479845476021797
+      }
+    }
+  },
+  "profile": {
+    "environment": "Offscreen SDR presentation, 60 Hz simulation, 800 stereo frames per tick. Metal scale 1, display pacing and movie encoding excluded.",
+    "hardware": "Metal 4.1 · Apple M5 Ultra",
+    "trialInputs": {
+      "movingCamera": "Start with OceanStudy at tick 328, save and reload the active playhead. 12 warm-up frames followed by 1,008 measured frames.",
+      "gameplay": "Walkthrough.json from LastLight, 1,624 steps before 12 warm-up and 180 measured frames.",
+      "returnWindow": "OceanStudy checkpoint plus 937 ticks, 12 warm-up frames and 80 measured frames. The earlier build predates incremental map transfers, acoustic batching and compound shielding."
+    },
+    "returnBefore": {
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "mode": "offscreen SDR presentation",
+      "outputWidth": 1920,
+      "outputHeight": 1080,
+      "warmup": 12,
+      "completedFrames": 80,
+      "completedFramesPerSecond": 60.62865856061502,
+      "cpuFrameP50MS": 15.043625,
+      "cpuFrameP95MS": 17.509084,
+      "cpuFrameP99MS": 78.45825,
+      "worst": {
+        "cpuFrameMS": 78.45825,
+        "prefetchUploadBytes": 0,
+        "submissionMS": 62.135625,
+        "tick": 1348,
+        "uploadBytes": 565786804
+      }
+    },
+    "returnAfter": {
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "mode": "offscreen SDR presentation",
+      "outputWidth": 1920,
+      "outputHeight": 1080,
+      "warmup": 12,
+      "completedFrames": 80,
+      "completedFramesPerSecond": 66.89727176427206,
+      "cpuFrameP50MS": 14.664958,
+      "cpuFrameP95MS": 15.434917,
+      "cpuFrameP99MS": 22.478041,
+      "worst": {
+        "cpuFrameMS": 22.478041,
+        "prefetchUploadBytes": 0,
+        "submissionMS": 7.437541,
+        "tick": 1348,
+        "uploadBytes": 2352040
+      }
+    },
+    "study1080p": {
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "mode": "offscreen SDR presentation",
+      "outputWidth": 1920,
+      "outputHeight": 1080,
+      "warmup": 12,
+      "completedFrames": 1008,
+      "completedFramesPerSecond": 74.07761042531398,
+      "cpuFrameP50MS": 13.181833,
+      "cpuFrameP95MS": 14.680875,
+      "cpuFrameP99MS": 15.496042,
+      "worst": {
+        "cpuFrameMS": 23.075833,
+        "prefetchUploadBytes": 0,
+        "submissionMS": 8.015958,
+        "tick": 1348,
+        "uploadBytes": 2352040
+      }
+    },
+    "study2160p": {
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "mode": "offscreen SDR presentation",
+      "outputWidth": 3840,
+      "outputHeight": 2160,
+      "warmup": 12,
+      "completedFrames": 1008,
+      "completedFramesPerSecond": 72.87554062789401,
+      "cpuFrameP50MS": 13.358333,
+      "cpuFrameP95MS": 15.075833,
+      "cpuFrameP99MS": 15.688417,
+      "worst": {
+        "cpuFrameMS": 23.190292,
+        "prefetchUploadBytes": 0,
+        "submissionMS": 7.747333,
+        "tick": 1348,
+        "uploadBytes": 2352040
+      }
+    },
+    "pump1080p": {
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "mode": "offscreen SDR presentation",
+      "outputWidth": 1920,
+      "outputHeight": 1080,
+      "warmup": 12,
+      "completedFrames": 180,
+      "completedFramesPerSecond": 62.80942272626545,
+      "cpuFrameP50MS": 15.694625,
+      "cpuFrameP95MS": 17.186791,
+      "cpuFrameP99MS": 19.193875,
+      "worst": {
+        "cpuFrameMS": 24.458417,
+        "prefetchUploadBytes": 0,
+        "submissionMS": 6.744,
+        "tick": 1676,
+        "uploadBytes": 2356648
+      }
+    },
+    "isolatedCPU": {
+      "method": "Release. Mean, median, p95 and maximum milliseconds over the last 174 of 178 ticks starting at replay tick 1624. No GPU submission in this measurement.",
+      "world": [
+        4.699,
+        4.531,
+        5.921,
+        7.162
+      ],
+      "scene": [
+        6.806,
+        6.353,
+        8.677,
+        8.799
+      ],
+      "acousticSetup": [
+        1.167,
+        1.145,
+        1.444,
+        1.551
+      ],
+      "mixerUpdate": [
+        0.013,
+        0.012,
+        0.017,
+        0.018
+      ],
+      "stereoMix": [
+        0.566,
+        0.566,
+        0.626,
+        0.656
+      ]
+    }
+  },
+  "checks": {
+    "release": {
+      "MeridianTests": {
+        "passed": 976,
+        "failures": 0
+      },
+      "MeridianStudioTests": {
+        "passed": 59,
+        "failures": 0
+      },
+      "MeridianAndroidTests": {
+        "passed": 12,
+        "failures": 0
+      },
+      "MeridianAgentTests": {
+        "passed": 103,
+        "failures": 0
+      }
+    },
+    "debug": {
+      "MeridianTests": {
+        "passed": 976,
+        "failures": 0
+      },
+      "MeridianStudioTests": {
+        "passed": 59,
+        "failures": 0
+      },
+      "MeridianAndroidTests": {
+        "passed": 12,
+        "failures": 0
+      },
+      "MeridianAgentTests": {
+        "passed": 103,
+        "failures": 0
+      }
+    },
+    "gameAssertions": 44,
+    "cleanAssembly": {
+      "sameEntities": true,
+      "sameJoints": true,
+      "samePhysicalMaterials": true,
+      "sameStructuralMesh": true,
+      "preservedOriginalCheckpoints": [
+        "clothMotion",
+        "liquidStates"
+      ]
+    },
+    "totalTestsPerConfiguration": 1150,
+    "otherExamples": {
+      "materialLab": {
+        "matching": true,
+        "sha256": "210666c3c0ac6733c37d95f505877104b406a5ebecaa36c530c68dd661e23861"
+      },
+      "sluice": {
+        "matching": true,
+        "sha256": "a0324c49fba1e4d74949fce98940c13eb9cbf1f3e14e377f6897855db5744938"
+      },
+      "comparison": "JSON reports compared with those from before acoustic batching and compound shielding."
+    },
+    "platforms": {
+      "macOS": {
+        "playerPath": "dist/Breakwater.app",
+        "studioPath": "dist/Meridian Studio.app",
+        "scene": {
+          "matchedOceanEntities": 67,
+          "assetCount": 349,
+          "sceneHash": "bc52b267152c3f744c9d9744a8910e11cae765346d7aa21b6422e148a17824b8",
+          "audioClips": 7
+        },
+        "playerBinarySHA256": "5221d97bfeaa1f4091ac8e3b31d65aef2dd6a9c0c105e3c30ec5810c0f7b5e64",
+        "studioBinarySHA256": "666748087bed8673d7baab5201d35275ee7dd50a93db0229bf7f69d8432f0db6",
+        "signature": "Local ad hoc signatures. Both bundles passed codesign --verify --strict and their background launch checks.",
+        "capture": "The packaged player exported 300 ticks of High Water starting at tick 620 with its original game mix. Verified a five-second 1280 by 720 movie with audio and the skerry surge and drainage.",
+        "openGL": "Window-free 1152 by 648 smoke captures at ticks 786 and 1144 of the camera study. The local SDL link emitted an rpath and newer macOS version warning."
+      },
+      "linux": "Static x86_64 musl CLI compiled. No Linux runtime test.",
+      "iOS": "arm64 core cross-compiled for iOS 17. No device test.",
+      "android": {
+        "path": "dist/Breakwater-arm64-v8a.apk",
+        "abi": "arm64-v8a",
+        "maximumTextureSide": 512,
+        "scene": {
+          "matchedOceanEntities": 67,
+          "assetCount": 349,
+          "sceneHash": "bc52b267152c3f744c9d9744a8910e11cae765346d7aa21b6422e148a17824b8",
+          "audioClips": 7
+        },
+        "bytes": 250380863,
+        "apkSHA256": "3e3c78de60231fbf7a6cf575ef076c1aa31ee78c4bc3e1547a331add666769c9",
+        "checks": [
+          "v3 local signature",
+          "16 KB zip alignment",
+          "asset archive integrity",
+          "scene comparison"
+        ],
+        "deviceTested": false
+      }
+    },
+    "executables": {
+      "macCLI": "88649b8b26a0ef56541c7659b4021dc55e03c5bfb8bafa55ce93c9fc0af3308d",
+      "macMetal": "958e911ef3e94f193d5b5aa69ec98248d687b9a243bafe68c1131632eb89fe94",
+      "linuxCLI": "741b3c7060dd03c3c6381ee4cf5b1399df6fe16731650d2afae23d023bbc9a88"
+    },
+    "regressionCommands": [
+      "MERIDIAN_VERIFY_DENSE_SHORE=1 MERIDIAN_VERIFY_MARA=1 MERIDIAN_MEASURE_BASINS=1 MERIDIAN_VERIFY_TEXTURES=8192 swift test -c release -j 4",
+      "MERIDIAN_VERIFY_MARA=1 swift test -j 4",
+      "node Examples/VerifyOceanContacts.mjs",
+      "node Examples/VerifyWaterMaterials.mjs",
+      "node Examples/VerifyPhysics.mjs",
+      ".build/release/meridian run @scripts/Verify.jsonl --project Examples/Breakwater"
+    ],
+    "review": "Viewed frames and listened to both halves of each review film. Checked the two close-up exports against the stereo WAV at 0, 5, 8, 13.4 and 16.125 seconds."
+  },
+  "sourceSHA256": {
+    "Examples/VerifyOceanContacts.mjs": "e555ec73bf94f44409782725fec5bc932ace655474142f29ae91c53a6364c8a5",
+    "Sources/Meridian/OceanReceiver.swift": "9a603f1e8f149f7e7eee95c0bd4bdf3ea66ad34cb9ceb6eb1f272ddf9ac34bb3",
+    "Sources/Meridian/OceanPressure.swift": "a80be74ae41132bedf4c07bb1f02f77d6dc14d3e0de680f73c959c158b2def49",
+    "Sources/Meridian/OceanCover.swift": "e49375c3f36c392abe2edb1310518c186cd9f2b4a1d61115911d9ffb57f4b9eb",
+    "Sources/Meridian/OceanContact.swift": "91c82d3e8bfbd24bde99359c191751b51303c0eea27787b1053538fd79cd625b",
+    "Sources/Meridian/OceanSpray.swift": "612a5fe8fa1e1d1f2919aec5cc9707da46d149e57f741eb651e651340e51542a",
+    "Sources/Meridian/WaterDragWork.swift": "245769a6c46b0acd24ea1dccfe345564a8a034bab9897d80481d5257f5304a72",
+    "Sources/Meridian/BreakerFlow.swift": "d59a60eb2dd7d41c2b0d3b45a693df0332d868f4474ee5415069116356c87513",
+    "Sources/Meridian/ContactModes.swift": "320a8a4b98b52d72375b2b4ee4bb462c0bf909b1b4f20da6d54fc4e08600bda8",
+    "Sources/Meridian/LiquidResonance.swift": "5f888917acdf7b08fbdf365d46e5b0c779e84375e4b8a52359f078c010922ed1",
+    "Sources/Meridian/TextureResidency.swift": "7f05d462d61829e215b4b0ac64ab06c0ee348a1573a40e1c0c41df10bc0f2b07"
+  },
+  "projectSHA256": {
+    "Art/Models/Sea/Skerry Core.obj": "34ebef602c09528693ee20fd75cffe4e9970996350f484db6a2e672a0ada24cf",
+    "Scripts/OceanContacts.jsonl": "6313bbdb2bc44b7dd462fbbe140fd5d401b9d8b540392e470be6c4998d722a47",
+    "Scripts/Soundscape.jsonl": "c71892d335a4f1a804b3ea0a2a8eb4e9683ad478cfa5761d95651c44c8c89e73",
+    "Scripts/Signals.jsonl": "41d5f47238a649cbae6e655b1f3aac0d40886d04eafb67c8d5b43acc9794ea66",
+    "Scripts/Littoral.jsonl": "70187ac1caeb2362afd659f3b1ea5b5a4e9c3d5f0eecaeb21728e9029d242bad",
+    "Scripts/TideLine.jsonl": "e47fc317900ca778dd8c35002859361b25b708f7b086e6c4e7732f8e21fda480",
+    "Scripts/Assemble.jsonl": "ed6fc4c4c54945e65e60437ef5664bb7dd701cc8c03fa1f63a0c9bc37d70b79c",
+    "Scripts/Verify.jsonl": "664c5c5c2f83ba6c19df57a0b6be90f99d7d9cd61a520fcec95b2bd3bc27bea1",
+    "Scripts/Waterfront.jsonl": "fe38ce0a2217d205cccecc723081672f1dd0380700d27966285dffc0650ec1c8",
+    "Levels/LastLight.scene.json": "45b6b1da7d4abfc5d9cfe818be337bce09392b8b8ad8477482f32a14e0d434b0",
+    "Levels/Workbench.scene.json": "dce60926b900a7bf782cba325c678b1c712d48566abeb3c1d554e1d4580c83ae",
+    "Scripts/OceanStudy.jsonl": "3ad5f78a798f1c0f2ee9142932dba9d5b5c609a36fac832a4184ac1fe662bce9",
+    "Scripts/OceanFilm.jsonl": "71fd091227f872ff4098dc53abd275f5d9c492de51d18d4b44a46c27a6f9ecac",
+    "Scripts/OceanListen.jsonl": "00a978679d8610c82358f0dc6a53d200e5b7973fa85ecc91e5f0733695f372e5",
+    "Scripts/OceanSwell.jsonl": "457b46957fe065d13a6828d4993150205e9c0d2d20641fd453f83477cb80d4c9",
+    "Scripts/OceanFilm4K.jsonl": "7aeba428b7bf2ac8d8600542a2e487904cd26eec96b869b503eebd3b1ef49d53"
+  }
+}

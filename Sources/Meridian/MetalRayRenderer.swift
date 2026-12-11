@@ -1,0 +1,276 @@
+#if os(macOS)
+import MetalKit
+import QuartzCore
+
+/// One serial queue per viewport. Captures are deterministic and independent of
+/// the progressive window history. Both paths accumulate scene-linear float32 RGB.
+public final class MetalRayRenderer {
+    public let device: any MTLDevice
+    public private(set) var accumulatedSamples = 0
+    @MainActor public var onPresented: (@Sendable (CFTimeInterval) -> Void)?
+
+    private let queue: any MTLCommandQueue
+    private let library: any MTLLibrary
+    private let integrate, sky: any MTLComputePipelineState
+    private var displays = [MTLPixelFormat: any MTLRenderPipelineState]()
+    private var pending = [any MTLCommandBuffer]()
+    private var world: MetalRayWorld?
+    private var sceneTextures = MetalCache<Texture2D, any MTLTexture>()
+    private var panorama, shoreline: (any MTLTexture)?
+    private struct SeaMedium {
+        var extinction, tint: V3
+    }
+    private var seaMedium = SeaMedium(extinction: .zero, tint: .zero)
+    private var history: (any MTLTexture)?
+    private var denoiser: MetalRayDenoise?
+    private var liveFilter: MetalRayDenoise.Targets?
+    private var previous: RenderScene?
+    private var previousBounces = 0
+
+    public init() throws {
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsRaytracing,
+              device.argumentBuffersSupport == .tier2, device.readWriteTextureSupport == .tier2,
+              let queue = device.makeCommandQueue(maxCommandBufferCount: 3) else {
+            throw MetalFailure("Metal ray tracing unavailable; use --cpu-trace for a CPU capture")
+        }
+        self.device = device
+        self.queue = queue
+        let options = MTLCompileOptions()
+        options.languageVersion = .version3_1
+        let library = try device.makeLibrary(source: meridianMetalSource + meridianRaySource + meridianRayDenoiseSource,
+                                             options: options)
+        self.library = library
+        guard let background = library.makeFunction(name: "pathSky") else { throw MetalFailure("Missing Metal sky kernel") }
+        integrate = try MetalRayDenoise.integrator(library, guided: false)
+        sky = try device.makeComputePipelineState(function: background)
+    }
+
+    private func validate(_ scene: RenderScene, samples: Int, bounces: Int) throws {
+        guard scene.camera.isValid else { throw MetalFailure("Invalid path tracing camera") }
+        guard RayRenderer.sampleRange.contains(samples), RayRenderer.bounceRange.contains(bounces) else {
+            throw MetalFailure("Path tracing requires \(RayRenderer.sampleRange) samples and \(RayRenderer.bounceRange) bounces")
+        }
+    }
+
+    private func finishOldest() throws {
+        let command = pending.removeFirst()
+        command.waitUntilCompleted()
+        if let error = command.error {
+            // A failed build invalidates all acceleration structures in its batch.
+            world = nil
+            previous = nil
+            accumulatedSamples = 0
+            throw error
+        }
+    }
+
+    private func begin() throws -> any MTLCommandBuffer {
+        if pending.count == 3 { try finishOldest() }
+        guard let command = queue.makeCommandBuffer() else { throw MetalFailure("Cannot create Metal ray command buffer") }
+        return command
+    }
+
+    private func submit(_ command: any MTLCommandBuffer) {
+        command.commit()
+        pending.append(command)
+    }
+
+    private func prepare(_ scene: RenderScene) throws -> MetalRayWorld {
+        let world = try self.world ?? MetalRayWorld(device: device)
+        panorama = try scene.imageLighting.map { lighting in
+            try sceneTextures.resource(for: lighting.probe.panorama) { try metalTexture($0, device: device) }
+        }
+        shoreline = try scene.shorelineAtlas.map { chart in
+            try sceneTextures.resource(for: chart) { try metalTexture($0, device: device) }
+        }
+        seaMedium = SeaMedium(extinction: scene.ocean?.bedExtinction ?? .zero, tint: scene.ocean?.color ?? .zero)
+        sceneTextures.endFrame()
+        if world.matches(scene.allDraws) {
+            self.world = world
+            return world
+        }
+        previous = nil
+        accumulatedSamples = 0
+        let command = try begin()
+        command.label = "Build ray tracing acceleration structures"
+        // Publish the cache only after all builds are encoded and committed. A
+        // partial failure must not leave unbuilt mesh handles in the next frame.
+        self.world = nil
+        try world.rebuild(scene.allDraws, in: command)
+        submit(command)
+        self.world = world
+        return world
+    }
+
+    private func image(_ settings: RenderSettings, capture: Bool) throws -> any MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float,
+            width: settings.renderWidth, height: settings.renderHeight, mipmapped: false)
+        descriptor.storageMode = capture ? (device.hasUnifiedMemory ? .shared : .managed) : .private
+        descriptor.usage = [.shaderRead, .shaderWrite]
+        guard let image = device.makeTexture(descriptor: descriptor)
+        else { throw MetalFailure("Cannot allocate Metal path accumulation texture") }
+        return image
+    }
+
+    private func makeFilter(_ settings: RenderSettings, capture: Bool) throws -> MetalRayDenoise.Targets {
+        let program = try denoiser ?? MetalRayDenoise(library)
+        denoiser = program
+        return try MetalRayDenoise.Targets(program: program, output: image(settings, capture: capture))
+    }
+
+    private func encode(_ world: MetalRayWorld, frame: inout FrameUniforms, image: any MTLTexture,
+                        filter: MetalRayDenoise.Targets?,
+                        from: Int, samples: Int, bounces: Int, y: Int, rows: Int,
+                        in command: any MTLCommandBuffer) throws {
+        guard let encoder = command.makeComputeCommandEncoder() else { throw MetalFailure("Cannot encode Metal ray tracing") }
+        let pipeline = world.isEmpty ? sky : (filter?.program.integrate ?? integrate)
+        encoder.setComputePipelineState(pipeline)
+        encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
+        var batch = SIMD4<UInt32>(UInt32(from), UInt32(samples), UInt32(bounces), UInt32(y))
+        encoder.setBytes(&batch, length: MemoryLayout.size(ofValue: batch), index: 1)
+        world.bind(encoder)
+        encoder.setTexture(image, index: 0)
+        encoder.setTexture(panorama ?? world.white, index: 3)
+        if !world.isEmpty {
+            encoder.setTexture(shoreline ?? world.white, index: 4)
+            encoder.setBytes(&seaMedium, length: MemoryLayout<SeaMedium>.stride, index: 5)
+        }
+        filter?.bind(encoder)
+        let width = pipeline.threadExecutionWidth
+        let height = min(4, pipeline.maxTotalThreadsPerThreadgroup / width)
+        encoder.dispatchThreads(MTLSize(width: image.width, height: rows, depth: 1),
+                                threadsPerThreadgroup: MTLSize(width: width, height: height, depth: 1))
+        encoder.endEncoding()
+    }
+
+    /// Synchronous capture before display mapping, without a window or drawable.
+    /// Filtering is opt-in so HDR exports are raw Monte Carlo estimates by default.
+    public func render(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
+                       denoise: Bool = false) throws -> HDRFrame {
+        try validate(scene, samples: samples, bounces: bounces)
+        let world = try prepare(scene)
+        let filter = denoise && !world.isEmpty ? try makeFilter(settings, capture: true) : nil
+        let image = try image(settings, capture: filter == nil)
+        let output = filter?.output ?? image
+        let width = image.width, height = image.height
+        var frame = FrameUniforms(rayScene: scene, width: width, height: height)
+        // Bound GPU work per command even for large, many-bounce captures. Queue
+        // several bands ahead of the GPU; never read intermediate results on CPU.
+        let paths = (1 << 23) / ((bounces + 1) * (1 + scene.lights.count))
+        let rows = min(height, max(1, paths / width))
+        let batch = min(16, max(1, paths / (width * rows)))
+        for y in stride(from: 0, to: height, by: rows) {
+            let count = min(height - y, rows)
+            for start in stride(from: 0, to: samples, by: batch) {
+                try autoreleasepool {
+                    let command = try begin()
+                    command.label = "Integrate path samples"
+                    try encode(world, frame: &frame, image: image, filter: filter, from: start,
+                               samples: min(samples - start, batch), bounces: bounces, y: y, rows: count, in: command)
+                    let last = y + count == height && start + batch >= samples
+                    if last { try filter?.filter(image, samples: samples, camera: scene.camera, in: command) }
+                    if output.storageMode == .managed && last {
+                        guard let blit = command.makeBlitCommandEncoder() else { throw MetalFailure("Cannot read Metal capture") }
+                        blit.synchronize(resource: output)
+                        blit.endEncoding()
+                    }
+                    submit(command)
+                }
+            }
+        }
+        while !pending.isEmpty { try finishOldest() }
+        // SIMD3<Float> has a fourth padding lane matching the texture's alpha.
+        let pixels = [V3](unsafeUninitializedCapacity: width * height) { pixels, count in
+            output.getBytes(pixels.baseAddress!, bytesPerRow: width * MemoryLayout<V3>.stride,
+                            from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+            count = pixels.count
+        }
+        return HDRFrame(width: width, height: height, pixels: pixels)
+    }
+
+    private func display(_ format: MTLPixelFormat) throws -> any MTLRenderPipelineState {
+        if let result = displays[format] { return result }
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library.makeFunction(name: "fullscreen")
+        descriptor.fragmentFunction = library.makeFunction(name: "display")
+        descriptor.colorAttachments[0].pixelFormat = format
+        let result = try device.makeRenderPipelineState(descriptor: descriptor)
+        displays[format] = result
+        return result
+    }
+
+    private func matches(_ scene: RenderScene, bounces: Int) -> Bool {
+        guard let previous else { return false }
+        return previousBounces == bounces && previous.camera == scene.camera && previous.time == scene.time
+            && previous.sunDirection == scene.sunDirection && previous.sunColor == scene.sunColor
+            && previous.fogDensity == scene.fogDensity && previous.waterLevel == scene.waterLevel
+            && previous.weather == scene.weather && previous.cloudOffset == scene.cloudOffset
+            && previous.imageLighting == scene.imageLighting
+            && previous.effects == scene.effects
+            && previous.ocean == scene.ocean && previous.waterTime == scene.waterTime
+            && previous.oceanContact === scene.oceanContact
+            && BasinFilm.matches(previous.basinFilm,scene.basinFilm)
+            && previous.skin == scene.skin
+            && previous.shelters == scene.shelters
+            && previous.cloudCover == scene.cloudCover && previous.flash == scene.flash
+            && previous.lights == scene.lights && previous.clipBelowWater == scene.clipBelowWater
+    }
+
+    /// Trace one additional sample per frame until the still image reaches the
+    /// requested budget. Camera or scene changes immediately discard stale paths.
+    @MainActor public func present(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
+                                   in view: MTKView, edr: Bool, denoise: Bool = true) throws {
+        try validate(scene, samples: samples, bounces: bounces)
+        let headroom = try configureMetalView(view, device: device, edr: edr)
+        guard let drawable = view.currentDrawable else { return }
+        let world = try prepare(scene)
+        let width = settings.renderWidth, height = settings.renderHeight
+        let history: any MTLTexture
+        if let image = self.history, image.width == width, image.height == height {
+            history = image
+        } else {
+            history = try image(settings, capture: false)
+            self.history = history
+            previous = nil
+        }
+        if denoise && !world.isEmpty {
+            if liveFilter?.output.width != width || liveFilter?.output.height != height {
+                liveFilter = try makeFilter(settings, capture: false)
+                previous = nil // New guides require the unjittered center sample.
+            }
+        } else {
+            liveFilter = nil
+        }
+        let command = try begin()
+        let restart = !matches(scene, bounces: bounces) || accumulatedSamples > samples
+        let start = restart ? 0 : accumulatedSamples
+        if start < samples {
+            var frame = FrameUniforms(rayScene: scene, width: width, height: height)
+            try encode(world, frame: &frame, image: history, filter: liveFilter, from: start, samples: 1,
+                       bounces: bounces, y: 0, rows: height, in: command)
+            try liveFilter?.filter(history, samples: start + 1, camera: scene.camera, in: command)
+        }
+        let target = drawable.texture
+        let pipeline = try display(target.pixelFormat)
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass)
+        else { throw MetalFailure("Cannot present Metal path tracing result") }
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentTexture(liveFilter?.output ?? history, index: 0)
+        var params = V4(Float(width) / Float(target.width), Float(height) / Float(target.height),
+                        exp2f(settings.exposure), headroom)
+        encoder.setFragmentBytes(&params, length: MemoryLayout<V4>.stride, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        if let onPresented { drawable.addPresentedHandler { onPresented($0.presentedTime) } }
+        command.present(drawable)
+        submit(command)
+        accumulatedSamples = min(start + 1, samples)
+        previous = scene
+        previousBounces = bounces
+    }
+}
+#endif

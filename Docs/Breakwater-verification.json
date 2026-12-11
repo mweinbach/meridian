@@ -1,0 +1,884 @@
+{
+  "date": "2026-12-09",
+  "environment": "Apple M5 Ultra, macOS, offscreen. No physical Android run, window input session or speaker listening test.",
+  "testCommand": "MERIDIAN_VERIFY_MARA=1 swift test -c CONFIGURATION -j 4",
+  "tests": [
+    {
+      "configuration": "Debug",
+      "total": 742,
+      "modules": {
+        "MeridianTests": 628,
+        "MeridianStudioTests": 33,
+        "MeridianAndroidTests": 12,
+        "MeridianAgentTests": 69
+      },
+      "failures": 0,
+      "skips": 0
+    },
+    {
+      "configuration": "Release",
+      "total": 742,
+      "modules": {
+        "MeridianTests": 628,
+        "MeridianStudioTests": 33,
+        "MeridianAndroidTests": 12,
+        "MeridianAgentTests": 69
+      },
+      "failures": 0,
+      "skips": 0
+    }
+  ],
+  "parallelWaterSurveys": {
+    "simultaneousSessions": 3,
+    "probeCounts": [
+      10,
+      10,
+      256
+    ],
+    "samplesChecked": 276,
+    "order": "Forwards, reversed and permuted with repeated probes",
+    "mismatches": 0,
+    "cameraQueryMismatches": 0,
+    "ticksAfterForecast": [
+      0,
+      0,
+      0
+    ],
+    "unchangedScene": true,
+    "unchangedWorkBoard": true
+  },
+  "concurrency": {
+    "workers": 8,
+    "freshProcesses": 24,
+    "test": "WorkTests.testConcurrentReplacementAndReclaimKeepOnlyWinningRecipe",
+    "expected": "One winning update and seven stale-revision errors. Expire and reclaim the task, then verify the winning recipe."
+  },
+  "mcp": {
+    "command": "./script/meridian-mcp.sh",
+    "server": {
+      "name": "meridian",
+      "version": "2.0.0"
+    },
+    "protocol": "2025-11-25",
+    "tools": 87,
+    "resources": [
+      "meridian://engine/schema",
+      "meridian://project/files",
+      "meridian://project/overview",
+      "meridian://project/work",
+      "meridian://scene/state"
+    ],
+    "project": "Breakwater",
+    "projectPath": "Examples/Breakwater",
+    "activeScene": "Levels/LastLight.scene.json",
+    "work": {
+      "claimed": [],
+      "merged": 11,
+      "ready": [],
+      "submitted": []
+    },
+    "entities": 1185,
+    "assets": 350,
+    "shapes": 199,
+    "missing": [],
+    "actorSubtree": 8,
+    "meshParts": 48,
+    "joints": 54,
+    "clipsInSeconds": {
+      "Headway": 0.932,
+      "Hurry": 0.576,
+      "On watch": 24,
+      "Stand the watch": 5.9333334,
+      "Test the line": 3.0333333,
+      "Vault": 0.736
+    },
+    "sequences": [
+      {
+        "cameraKeys": 8,
+        "cues": 2,
+        "name": "All clear",
+        "seconds": 5.933333333333334
+      },
+      {
+        "cameraKeys": 8,
+        "cues": 0,
+        "name": "High Water",
+        "seconds": 20
+      },
+      {
+        "cameraKeys": 24,
+        "cues": 0,
+        "name": "Last Light",
+        "seconds": 30
+      },
+      {
+        "cameraKeys": 2,
+        "cues": 1,
+        "name": "The shift log",
+        "seconds": 3.05
+      },
+      {
+        "cameraKeys": 6,
+        "cues": 2,
+        "name": "Under pressure",
+        "seconds": 3.033333333333333
+      }
+    ],
+    "steps": 53,
+    "assertions": 35,
+    "worldTick": 3080,
+    "completion": {
+      "automatic": false,
+      "canInteract": false,
+      "completedCount": 4,
+      "elapsedTicks": 2339,
+      "finished": true,
+      "objective": "Expedition complete",
+      "title": "Night watch",
+      "total": 4
+    },
+    "surveyProbes": 10,
+    "postSurveyTick": 401,
+    "postFramePicksTick": 0,
+    "restored": {
+      "tick": 0,
+      "unsaved": false,
+      "missing": []
+    }
+  },
+  "identicalBytes": {
+    "LastLight": true,
+    "Workbench": true,
+    "skerry": true,
+    "linkedStudio": true,
+    "bundledPortrait": true,
+    "bundledBreakers": true,
+    "bundledBuoy": true,
+    "bundledValve": false,
+    "bundledRay": false,
+    "rebuiltCharacter": true
+  },
+  "replay": {
+    "route": "Examples/Breakwater/Scripts/Walkthrough.json",
+    "applied": "Runtime input playback and state assertions",
+    "activeObjectives": 4,
+    "bootClearance": {
+      "method": "Measured the posed rubber tread vertices from game.scene against the highest collider under each vertex. A sample means one boot at one tick. Negative clearance means below that surface. Horizontal riser overlap is measured separately at the three North Light step noses. Character position is compared at all 3,081 samples. The cinematic check covers both wrists, left thumb tip, right index tip, and both middle fingertips. Gameplay checks the vertical position of the hip joint.",
+      "ranges": [
+        [
+          742,
+          840
+        ],
+        [
+          2012,
+          2617
+        ],
+        [
+          2618,
+          2704
+        ]
+      ],
+      "before": [
+        {
+          "name": "Quay",
+          "samples": 198,
+          "below5mm": 26,
+          "minimumDistanceMm": -27.8,
+          "peakAnkleStepMm": 40,
+          "peakHipsStepMm": 10
+        },
+        {
+          "name": "Approach",
+          "samples": 1212,
+          "below5mm": 190,
+          "minimumDistanceMm": -83.95,
+          "peakAnkleStepMm": 147,
+          "peakHipsStepMm": 62
+        },
+        {
+          "name": "Stairs",
+          "samples": 174,
+          "below5mm": 85,
+          "minimumDistanceMm": -194.07,
+          "peakAnkleStepMm": 214,
+          "peakHipsStepMm": 31
+        }
+      ],
+      "after": [
+        {
+          "name": "Quay",
+          "samples": 198,
+          "below5mm": 0,
+          "minimumDistanceMm": -0.35,
+          "peakAnkleStepMm": 28,
+          "peakHipsStepMm": 10
+        },
+        {
+          "name": "Approach",
+          "samples": 1212,
+          "below5mm": 0,
+          "minimumDistanceMm": -4.96,
+          "peakAnkleStepMm": 116,
+          "peakHipsStepMm": 62
+        },
+        {
+          "name": "Stairs",
+          "samples": 174,
+          "below5mm": 0,
+          "minimumDistanceMm": -0.34,
+          "peakAnkleStepMm": 54,
+          "peakHipsStepMm": 31
+        }
+      ],
+      "controllerSamples": 3081,
+      "controllerMaxWorldDeltaM": 0
+    },
+    "handMeasurements": "Docs/Breakwater-contact.json"
+  },
+  "macOS": {
+    "signature": "Both apps verified with codesign --verify --strict. Local ad hoc signatures.",
+    "studio": "The signed editor resolved the link from outside the workspace and matched an explicit project opening. Both paused-sequence screenshots showed the same triangle counts as the release CLI.",
+    "offscreenFrames": {
+      "814": {
+        "center": [
+          0.23168945,
+          0.26538086,
+          0.30932617
+        ],
+        "fingerprint": "6411c785a75a28d9",
+        "height": 1344,
+        "meanLuminance": 0.13932237532741115,
+        "peakLuminance": 5.1959734375,
+        "renderHeight": 1344,
+        "renderWidth": 1876,
+        "renderer": "Metal 4.1 · Apple M5 Ultra",
+        "tick": 814,
+        "triangles": 478520,
+        "visibleDraws": 112,
+        "width": 1876
+      },
+      "846": {
+        "center": [
+          0.30786133,
+          0.3623047,
+          0.4321289
+        ],
+        "fingerprint": "7bbb6c32d1a748d9",
+        "height": 1344,
+        "meanLuminance": 0.1423646468760918,
+        "peakLuminance": 3.731316015625,
+        "renderHeight": 1344,
+        "renderWidth": 1876,
+        "renderer": "Metal 4.1 · Apple M5 Ultra",
+        "tick": 846,
+        "triangles": 478997,
+        "visibleDraws": 110,
+        "width": 1876
+      }
+    },
+    "native4K": {
+      "width": 3840,
+      "height": 2160,
+      "tick": 832,
+      "classicAndDirectPixelsChanged": 0,
+      "matchedSignedFrame": true
+    },
+    "pairedReadbacks": {
+      "method": "Decode PNGs to RGB8. Counts refer to pixels with any unequal channel. Bounds are inclusive X and Y minima and maxima. The two valve repetitions also show small differences between consecutive runs of the same binary.",
+      "pairs": [
+        {
+          "a": "game-Breakers.png",
+          "b": "project-Breakers.png",
+          "pixelsChanged": 0,
+          "maxChannelDelta": 0,
+          "meanAbsRGB": 0
+        },
+        {
+          "a": "game-Buoy.png",
+          "b": "project-Buoy.png",
+          "pixelsChanged": 0,
+          "maxChannelDelta": 0,
+          "meanAbsRGB": 0
+        },
+        {
+          "a": "game-Gale.png",
+          "b": "project-Gale.png",
+          "pixelsChanged": 0,
+          "maxChannelDelta": 0,
+          "meanAbsRGB": 0
+        },
+        {
+          "a": "game-Valve-1.png",
+          "b": "project-Valve-1.png",
+          "pixelsChanged": 9,
+          "maxChannelDelta": 1,
+          "meanAbsRGB": 0.0000026782981328435875,
+          "bounds": [
+            630,
+            134,
+            775,
+            193
+          ]
+        },
+        {
+          "a": "game-Valve-2.png",
+          "b": "project-Valve-2.png",
+          "pixelsChanged": 11,
+          "maxChannelDelta": 1,
+          "meanAbsRGB": 0.0000026782981328435875,
+          "bounds": [
+            630,
+            149,
+            785,
+            161
+          ]
+        },
+        {
+          "a": "game-Path.png",
+          "b": "Water-Path-Final.png",
+          "pixelsChanged": 5,
+          "maxChannelDelta": 1,
+          "meanAbsRGB": 0.0000011574074074074074,
+          "bounds": [
+            818,
+            283,
+            1399,
+            325
+          ]
+        },
+        {
+          "a": "game-Valve-1.png",
+          "b": "game-Valve-2.png",
+          "pixelsChanged": 11,
+          "maxChannelDelta": 1,
+          "meanAbsRGB": 0.0000032522191613100703,
+          "bounds": [
+            630,
+            150,
+            785,
+            193
+          ]
+        },
+        {
+          "a": "Native4K.png",
+          "b": "TrueDepth-metal4.png",
+          "pixelsChanged": 0,
+          "maxChannelDelta": 0,
+          "meanAbsRGB": 0
+        }
+      ]
+    },
+    "shadowCullStudy": {
+      "pairedHDRFrames": 783,
+      "unchangedOnFirstPass": 781,
+      "changedPixels": 4,
+      "maxLinearDelta": 0.0000152587890625,
+      "differencesAfterRepeat": 0
+    }
+  },
+  "graphics": {
+    "desktopSmoke": {
+      "resolution": [
+        1152,
+        648
+      ],
+      "tick": 572,
+      "output": "GL"
+    },
+    "portableComparison": {
+      "resolution": [
+        1280,
+        720
+      ],
+      "platform": "macOS CGL 4.1 and OpenGL ES 3 via ANGLE on the same Mac",
+      "units": "RGB8 levels",
+      "readbacksWithoutGLErrors": 8,
+      "shots": [
+        {
+          "shot": "buoy-401",
+          "meanAbsoluteRGB": 0.329,
+          "verticalFlipControl": 63.586
+        },
+        {
+          "shot": "closeup-572",
+          "meanAbsoluteRGB": 0.201,
+          "verticalFlipControl": 56.752
+        },
+        {
+          "shot": "rocks-750",
+          "meanAbsoluteRGB": 0.739,
+          "verticalFlipControl": 49.047
+        },
+        {
+          "shot": "rocks-833",
+          "meanAbsoluteRGB": 0.66,
+          "verticalFlipControl": 71.471
+        }
+      ]
+    },
+    "desktopDependency": "The separate SDL3 desktop build linked a local library targeting macOS 27 with a macOS 14 deployment target. It ran here. Earlier systems were not tested."
+  },
+  "android": [
+    "Verified using v3 scheme (APK Signature Scheme v3): true",
+    "16 KiB APK alignment passed",
+    "package: name='org.meridian.games.breakwater' versionCode='1' versionName='1.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
+    "application: label='Breakwater' icon='res/drawable-nodpi-v4/game_icon.png'",
+    "native-code: 'arm64-v8a'",
+    "Entity count 1185 asset count 350 missing [] resource files 348",
+    "Verified 5 sequences, three breaker groups and four waterline sources",
+    "17 arm64 libraries with 16 KiB-compatible LOAD segments",
+    "Hosted cooked replay and process restart successfully completed 3080 ticks"
+  ],
+  "androidValidation": {
+    "command": "Android/build.sh arm64-v8a Examples/Breakwater dist/Breakwater-arm64-v8a.apk --max-texture 512",
+    "signature": "Debug signed APK",
+    "saveTick": 1714,
+    "secondProcessTicks": 1366,
+    "finalTick": 3080,
+    "completed": 4,
+    "runType": "Two host CLI processes loaded the level and assets extracted from the APK. Native Android execution, input, memory use and performance remain unverified."
+  },
+  "mediaCheck": {
+    "method": "FFprobe checked track metadata and duration. FFmpeg fully decoded both tracks with errors fatal and measured the original stereo mix using loudnorm input values. All seven video durations match their audio tracks to within one sample.",
+    "color": "H.264, Rec. 709 primaries and YCbCr matrix with IEC 61966-2-1 transfer. The game writes already tone-mapped sRGB input.",
+    "stillComparison": "The color-tagging study preceded the final depth and droplet updates. Mean absolute RGB8 difference between the first decoded frame and the corresponding PNG for 1280 by 720 sharp, six-frame tests at 24 fps. Both use the same simulation tick and 1.25 render scale.",
+    "pairedColor": {
+      "Buoy": {
+        "oldMeanError": 2.539128689236111,
+        "taggedMeanError": 2.3691001157407405,
+        "taggedP95": 7,
+        "stillPairMaxDifference": 0
+      },
+      "Water": {
+        "oldMeanError": 2.666156684027778,
+        "taggedMeanError": 2.6222898582175924,
+        "taggedP95": 7,
+        "stillPairMaxDifference": 0
+      },
+      "Mara": {
+        "oldMeanError": 2.435671296296296,
+        "taggedMeanError": 2.0861277488425927,
+        "taggedP95": 6,
+        "stillPairMaxDifference": 1
+      }
+    },
+    "trackDurationsVerified": true
+  },
+  "artifacts": {
+    "scene": {
+      "path": "Examples/Breakwater/Levels/LastLight.scene.json",
+      "sha256": "0e65709a13ce66b7c0a5c8fba0fcac37629621755344ace53375bee482e5b234",
+      "bytes": 1129537
+    },
+    "workbench": {
+      "path": "Examples/Breakwater/Levels/Workbench.scene.json",
+      "sha256": "18ae8e273b5c2e99009fe8582dbb90ea1d166b1893b597d6c55d229b961c4eab",
+      "bytes": 1128738
+    },
+    "replay": {
+      "path": "Examples/Breakwater/Scripts/Walkthrough.json",
+      "sha256": "aa424455665434db271b90f1088f85cf8ed8cc4c7221f1f019b6067d2edeec82",
+      "bytes": 1694
+    },
+    "mara": {
+      "path": "Examples/Breakwater/Art/Models/Mara/Mara.glb",
+      "sha256": "6d307a5dbecfe9bc811582f1a9301bba30216888d1616a9d33358fbee8225ec9",
+      "bytes": 56111160
+    },
+    "skerry": {
+      "path": "Examples/Breakwater/Art/Models/Sea/Skerry Ledge.obj",
+      "sha256": "38e42f24d82bc46bd640bbc155eacd84edafec09aca47fc493ba75c78c86f7d9",
+      "bytes": 673910
+    },
+    "game": {
+      "path": "dist/Breakwater.app/Contents/MacOS/Breakwater",
+      "sha256": "8aeb00c084c0bc5931989aefe85a8bbf4dce72c898a82a807486bed69c870349",
+      "bytes": 7672512
+    },
+    "editor": {
+      "path": "dist/Meridian Studio.app/Contents/MacOS/Meridian Studio",
+      "sha256": "a93776fecce527b4831836e5408a60aaa564bdb34b1df6157aa8b1137e09579c",
+      "bytes": 13366112
+    },
+    "apk": {
+      "path": "dist/Breakwater-arm64-v8a.apk",
+      "sha256": "69635c36cb142ff1bd585a50e50e60b92168fce095826f034a62e85c8afceec9",
+      "bytes": 197657234
+    },
+    "benchmarkReport": {
+      "path": "Docs/Breakwater-benchmarks.json",
+      "sha256": "3b7a27d3817bb1c058f3a518aeda18c8b91689527b33701eec687a59c79ebd16",
+      "bytes": 10901
+    },
+    "waterRecord": {
+      "path": "Docs/Breakwater-water.json",
+      "sha256": "fc675073bd3834ed5fed55a04dc542308ad787ec12bbbf33d44cb3a652383c59",
+      "bytes": 38283
+    },
+    "contactRecord": {
+      "path": "Docs/Breakwater-contact.json",
+      "sha256": "24e8f27c6adf3a0d094af3c274bb2478b6424a19adff146f752366f3a79980b8",
+      "bytes": 19289
+    },
+    "referenceCheck": {
+      "path": "Examples/Breakwater/Scripts/CompareWater.mjs",
+      "sha256": "8728faf33141ef033fbf39fdf38c743117a9f00da64ee76af2ab0c253366c5c5",
+      "bytes": 2831
+    }
+  },
+  "previews": {
+    "Afterglow": {
+      "path": "dist/Previews/Breakwater/Afterglow.png",
+      "sha256": "0363f39fe60c4bc8021732de9f38844fa8d7d444a61f99af19d6d1cb859a98e8",
+      "bytes": 8474823,
+      "playerArguments": "--ticks 223 --preset Afterglow --size 2240x1260 --scale 1.5"
+    },
+    "Breakers-4K": {
+      "path": "dist/Previews/Breakwater/Breakers-4K.png",
+      "sha256": "9278b1f35276f090404cae1eed02e51723e738fd47f593f702334fce3f8d3b6c",
+      "bytes": 24896223
+    },
+    "Breakers": {
+      "path": "dist/Previews/Breakwater/Breakers.png",
+      "sha256": "6c84a2f31de90b6a6ed9728bf0b0f89c555c564fc4cdea7df34ba60db7f5a8f5",
+      "bytes": 6227343
+    },
+    "Breakwater": {
+      "path": "dist/Previews/Breakwater/Breakwater.png",
+      "sha256": "c1cadccb4268e3da190c39bfb17e89fd3be7be9f552f9ad1faf8f8d74d0bcfc3",
+      "bytes": 8474823,
+      "playerArguments": "--ticks 223 --size 2240x1260 --scale 1.5"
+    },
+    "Buoy": {
+      "path": "dist/Previews/Breakwater/Buoy.png",
+      "sha256": "7b79c2682c865ea6dfa9ebf83269f9d99590943ab6701f0a51c9a15cb0cdb879",
+      "bytes": 4325463
+    },
+    "Foam-Probe": {
+      "path": "dist/Previews/Breakwater/Foam-Probe.png",
+      "sha256": "464d929d7f45f9023a2c924aec2b64e03cc4bec5b0029dd53c017a87abf8f298",
+      "bytes": 4612417
+    },
+    "Gale": {
+      "path": "dist/Previews/Breakwater/Gale.png",
+      "sha256": "fdcd9b3800a1a401ecaab66221d7c6a7abcc78547e58892bcdebafde3471dcb1",
+      "bytes": 7267743
+    },
+    "Landing": {
+      "path": "dist/Previews/Breakwater/Landing.png",
+      "sha256": "533696caf970eb257ed899e902c60062d603fd11f565c71663c79cb1557c1300",
+      "bytes": 6227343,
+      "playerArguments": "--replay Examples/Breakwater/Scripts/Walkthrough.json --ticks 2677 --size 1920x1080 --scale 1.5"
+    },
+    "Last-Light": {
+      "path": "dist/Previews/Breakwater/Last-Light.png",
+      "sha256": "7a7a27fd5852116a006b9aa41edeff75278fc1d32b15d42a47435a13ddc2d99e",
+      "bytes": 11067903,
+      "playerArguments": "--ticks 572 --size 2560x1440 --scale 1.65"
+    },
+    "Mara": {
+      "path": "dist/Previews/Breakwater/Mara.png",
+      "sha256": "630016239b323463d7c46d69d54bb39765c3f8428f8e41b7db1358ed1fc3fb28",
+      "bytes": 7267743,
+      "playerArguments": "--ticks 88 --portrait --size 1440x1680 --scale 1.61"
+    },
+    "Night-watch": {
+      "path": "dist/Previews/Breakwater/Night-watch.png",
+      "sha256": "6984846dbb9240f18c3a31f6475f0dbd53e1ddca0238109707abcc6e0cde35a8",
+      "bytes": 6227343,
+      "playerArguments": "--ticks 1181 --preset \"Night watch\" --size 1920x1080 --scale 1.5"
+    },
+    "North-Light": {
+      "path": "dist/Previews/Breakwater/North-Light.png",
+      "sha256": "d12204dadad2039852ed2917c27916cbc345222bbc481a5055805d76a589f968",
+      "bytes": 6227343,
+      "playerArguments": "--ticks 999 --size 1920x1080 --scale 1.5"
+    },
+    "OpenGL": {
+      "path": "dist/Previews/Breakwater/OpenGL.png",
+      "sha256": "a1c2a47c2e29c75f410bc74b409687f2e97db92e7cd786f60f89c19247e89264",
+      "bytes": 2769183
+    },
+    "OpenGLES": {
+      "path": "dist/Previews/Breakwater/OpenGLES.png",
+      "sha256": "2473f1b551e688f0fbd00b7f87fd67b0fb71ee67da48aeb9981a7128a7f839d8",
+      "bytes": 2769183
+    },
+    "Pier": {
+      "path": "dist/Previews/Breakwater/Pier.png",
+      "sha256": "39a5d94806ee45f8108eedb31a7f4d075f16e47e310d636ec2bf031f301f42de",
+      "bytes": 6227343,
+      "playerArguments": "--sequence \"High Water\" --ticks 276 --size 1920x1080 --scale 1.65"
+    },
+    "Quay": {
+      "path": "dist/Previews/Breakwater/Quay.png",
+      "sha256": "267de0b866252ba7dc54622c22b03e4b302ab572310d67f45b0314e28be1b26e",
+      "bytes": 6227343,
+      "playerArguments": "--replay Examples/Breakwater/Scripts/Walkthrough.json --ticks 144 --size 1920x1080 --scale 1.5"
+    },
+    "Rinse": {
+      "path": "dist/Previews/Breakwater/Rinse.png",
+      "sha256": "4499383e34e3cbfa88a1b03edfcee18767fda650096e6ac8653b2c8052e861a0",
+      "bytes": 5044743,
+      "playerArguments": "--ticks 697 --size 1728x972 --scale 1.65"
+    },
+    "Shallows": {
+      "path": "dist/Previews/Breakwater/Shallows.png",
+      "sha256": "ff41d10c918cc8bc0569c0e71775c76e2c1ddb9ede05a1033ed5eaf119b192d9",
+      "bytes": 6227343,
+      "playerArguments": "--sequence \"High Water\" --ticks 475 --size 1920x1080 --scale 1.65"
+    },
+    "Signal": {
+      "path": "dist/Previews/Breakwater/Signal.png",
+      "sha256": "6af7ba0297be31c4ccae3130d57af921c414e33aeddb1cac759fa67c52ae1cee",
+      "bytes": 6227343,
+      "playerArguments": "--ticks 71 --size 1920x1080 --scale 1.66"
+    },
+    "Studio": {
+      "path": "dist/Previews/Breakwater/Studio.png",
+      "sha256": "e8eb4555f323b59f362bbfd54d1195135d23a74aabb7b7d450d404a7b3a9907e",
+      "bytes": 4663600
+    },
+    "Undertow": {
+      "path": "dist/Previews/Breakwater/Undertow.png",
+      "sha256": "2f69f347135759abeea22440c5d83a64ca65f4e87732597807ec7d93df7bb349",
+      "bytes": 6227343,
+      "playerArguments": "--sequence \"High Water\" --ticks 878 --size 1920x1080 --scale 1.65"
+    },
+    "Water-Path-Traced": {
+      "path": "dist/Previews/Breakwater/Water-Path-Traced.png",
+      "sha256": "0bfeabc68678b0fa4b9f33aaf8de8dd04276c0cd20a36d9c70d0ba8f0c8d750a",
+      "bytes": 4325463
+    },
+    "Water-Probe": {
+      "path": "dist/Previews/Breakwater/Water-Probe.png",
+      "sha256": "b87c7a458b89be81be7a2e7b25f09ef4461dc2db554fd3ea3d4399f7382d7cd8",
+      "bytes": 4617290
+    },
+    "Wave": {
+      "path": "dist/Previews/Breakwater/Wave.png",
+      "sha256": "72298a4c5321041074a0f665ee9e14d566eaf7ebe307afff2d8dfd21b6b04a90",
+      "bytes": 6227343,
+      "playerArguments": "--sequence \"High Water\" --ticks 778 --size 1920x1080 --scale 1.65"
+    }
+  },
+  "movies": {
+    "High Water": {
+      "path": "dist/Breakwater-High-Water.mp4",
+      "bytes": 53927577,
+      "sha256": "61e8d6108d44a2e4c8e3403d06274ba4b42ead51ec3443474be516481ece0a51",
+      "video": {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuv420p",
+        "color_space": "bt709",
+        "color_transfer": "iec61966-2-1",
+        "color_primaries": "bt709",
+        "r_frame_rate": "30/1",
+        "duration": "20.000000",
+        "bit_rate": "21371407",
+        "nb_frames": "600"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "sample_rate": "48000",
+        "channels": 2,
+        "r_frame_rate": "0/0",
+        "duration": "20.000000",
+        "bit_rate": "195283",
+        "nb_frames": "940"
+      },
+      "integratedLUFS": -26.32,
+      "truePeakDBTP": -10.05
+    },
+    "Last Light": {
+      "path": "dist/Breakwater.mp4",
+      "bytes": 157369229,
+      "sha256": "8fc90831b85c0a749fe5434ba131530c822c719c9883f8db864fcc713d913431",
+      "video": {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuv420p",
+        "color_space": "bt709",
+        "color_transfer": "iec61966-2-1",
+        "color_primaries": "bt709",
+        "r_frame_rate": "60/1",
+        "duration": "30.000000",
+        "bit_rate": "41763751",
+        "nb_frames": "1800"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "sample_rate": "48000",
+        "channels": 2,
+        "r_frame_rate": "0/0",
+        "duration": "30.000000",
+        "bit_rate": "195901",
+        "nb_frames": "1409"
+      },
+      "integratedLUFS": -30.58,
+      "truePeakDBTP": -13.11
+    },
+    "Night watch": {
+      "path": "dist/Breakwater-Walkthrough.mp4",
+      "bytes": 134596701,
+      "sha256": "a66950cf4ebc26c993cdd19ebc2b6fbfdd337d2c98b3fff396a579b95471253e",
+      "video": {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuv420p",
+        "color_space": "bt709",
+        "color_transfer": "iec61966-2-1",
+        "color_primaries": "bt709",
+        "r_frame_rate": "30/1",
+        "duration": "51.333333",
+        "bit_rate": "20777208",
+        "nb_frames": "1540"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "sample_rate": "48000",
+        "channels": 2,
+        "r_frame_rate": "0/0",
+        "duration": "51.333333",
+        "bit_rate": "195149",
+        "nb_frames": "2409"
+      },
+      "integratedLUFS": -25.35,
+      "truePeakDBTP": -5.56
+    },
+    "Breakers": {
+      "path": "Examples/Breakwater/Review/Breakers.mp4",
+      "bytes": 21748906,
+      "sha256": "11f97acb20fba0403caa3e737cf7b5db2ddd535d8791e5ed493e88be2927f4cd",
+      "video": {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuv420p",
+        "color_space": "bt709",
+        "color_transfer": "iec61966-2-1",
+        "color_primaries": "bt709",
+        "r_frame_rate": "24/1",
+        "duration": "10.000000",
+        "bit_rate": "17199748",
+        "nb_frames": "240"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "sample_rate": "48000",
+        "channels": 2,
+        "r_frame_rate": "0/0",
+        "duration": "10.000000",
+        "bit_rate": "194480",
+        "nb_frames": "471"
+      },
+      "integratedLUFS": -24.06,
+      "truePeakDBTP": -9.98
+    },
+    "Waterline": {
+      "path": "Examples/Breakwater/Review/Waterline.mp4",
+      "bytes": 26984965,
+      "sha256": "12a3c936b7ad2c3dea42789bd81c9ac89100fc719c7ece7717347c39c7c062f5",
+      "video": {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuv420p",
+        "color_space": "bt709",
+        "color_transfer": "iec61966-2-1",
+        "color_primaries": "bt709",
+        "r_frame_rate": "30/1",
+        "duration": "10.000000",
+        "bit_rate": "21388300",
+        "nb_frames": "300"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "sample_rate": "48000",
+        "channels": 2,
+        "r_frame_rate": "0/0",
+        "duration": "10.000000",
+        "bit_rate": "194367",
+        "nb_frames": "471"
+      },
+      "integratedLUFS": -26.86,
+      "truePeakDBTP": -11.62
+    },
+    "Under pressure": {
+      "path": "Examples/Breakwater/Review/Pressure.mp4",
+      "bytes": 17649201,
+      "sha256": "acfd70722ebccad538f219cc8b8b65e486a6057ae10cefd1a65c6b0ce0fef2d4",
+      "video": {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuv420p",
+        "color_space": "bt709",
+        "color_transfer": "iec61966-2-1",
+        "color_primaries": "bt709",
+        "r_frame_rate": "60/1",
+        "duration": "3.016667",
+        "bit_rate": "46596005",
+        "nb_frames": "181"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "sample_rate": "48000",
+        "channels": 2,
+        "r_frame_rate": "0/0",
+        "duration": "3.016667",
+        "bit_rate": "196622",
+        "nb_frames": "144"
+      },
+      "integratedLUFS": -30.45,
+      "truePeakDBTP": -5.64
+    },
+    "Fabric and grip": {
+      "path": "Examples/Breakwater/Review/Fabric-and-grip.mp4",
+      "bytes": 30298174,
+      "sha256": "e845f80cdc4acffcc83b574471bc0806d0377cd076ec668e098827b51cb7b83d",
+      "video": {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuv420p",
+        "color_space": "bt709",
+        "color_transfer": "iec61966-2-1",
+        "color_primaries": "bt709",
+        "r_frame_rate": "30/1",
+        "duration": "10.800000",
+        "bit_rate": "22241668",
+        "nb_frames": "324"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "sample_rate": "48000",
+        "channels": 2,
+        "r_frame_rate": "0/0",
+        "duration": "10.800000",
+        "bit_rate": "196105",
+        "nb_frames": "509"
+      },
+      "integratedLUFS": -30.9,
+      "truePeakDBTP": -11.86
+    }
+  }
+}

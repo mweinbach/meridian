@@ -1,0 +1,15 @@
+{
+  "entryScene" : "Levels/LastLight.scene.json",
+  "folders" : {
+    "audio" : "Sound",
+    "builds" : "Packages",
+    "environments" : "Art/Skies",
+    "models" : "Art/Models",
+    "renders" : "Review",
+    "scenes" : "Levels",
+    "scripts" : "Scripts",
+    "textures" : "Art/Surfaces"
+  },
+  "name" : "Breakwater",
+  "version" : 1
+}

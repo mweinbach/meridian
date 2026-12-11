@@ -1,0 +1,89 @@
+import Foundation
+import Meridian
+
+extension Catalog {
+    static let movie = Operation("Export the live scene as a native Metal movie with synchronized game audio. macOS 26+, meridian-metal beside the CLI. The project and playhead remain unchanged.", required: ["path"], [
+        "path": "project .mp4 or .mov destination", "sequence": "named cutscene to start from the beginning",
+        "seconds": "duration from 1/60 to 3600 seconds, omit to capture the remaining sequence or replay",
+        "fps": "24, 25, 30 or 60 fps, default 30", "width": "even output width, default 1920",
+        "shutter": "degrees of motion integration, default 0 (sharp). Use 144...360 at 24 fps, 150...360 at 25, 180...360 at 30 or 360 at 60",
+        "height": "even output height, default 1080", "exposure": "exposure offset in stops", "scale": "render scale 0.1...4",
+        "hud": "include on-screen captions and objective overlay", "mute": "omit all audio",
+        "overwrite": "replace an existing movie"
+    ])
+}
+
+extension AgentSession {
+    func renderMovie(_ a: Arguments) throws -> any Encodable {
+        #if os(macOS)
+        guard #available(macOS 26, *) else { throw Fault("Movie export requires macOS 26 or later") }
+        let project = try project(), manager = FileManager.default
+        let path = try expanded(a.string("path"))
+        let url = try project.resolve(path)
+        guard ["mp4", "mov"].contains(url.pathExtension.lowercased()) else { throw Fault("Expected .mp4 or .mov") }
+        let overwrite = try a.bool("overwrite", default: false)
+        if manager.fileExists(atPath: url.path) && !overwrite { throw Fault("Movie already exists", code: "fileExists") }
+        let width = try a.integer("width", default: 1920), height = try a.integer("height", default: 1080)
+        let fps = try a.integer("fps", default: 30)
+        let settings = try RenderSettings(width: width, height: height, scale: a.float("scale", default: 1),
+                                          exposure: a.float("exposure", default: 0))
+        guard width.isMultiple(of: 2), height.isMultiple(of: 2), [24,25,30,60].contains(fps) else {
+            throw Fault("Use even dimensions and 24, 25, 30 or 60 fps")
+        }
+        let shutter = try a.double("shutter", default: 0, in: 0...360)
+        do { try MovieShutter.validate(shutter, fps: fps) }
+        catch { throw Fault(String(describing: error)) }
+        let sequence = try a.optionalString("sequence")
+        let clip: CutscenePlayback?
+        if let sequence {
+            guard game.cutscenes[sequence] != nil else { throw Fault("No sequence named \(sequence)") }
+            clip = CutscenePlayback(name: sequence)
+        } else {
+            clip = game.playback.map { CutscenePlayback(name: $0.name, tick: $0.tick) }
+        }
+        let ticks: Int
+        if a.fields["seconds"] != nil {
+            let seconds = try a.double("seconds", default: 0, in: (1.0 / 60)...3600)
+            ticks = Int((seconds * 60).rounded())
+        } else if let clip, let shot = game.cutscenes[clip.name] {
+            ticks = shot.duration - clip.tick
+        } else if let remaining = game.replay?.remaining, remaining > 0 {
+            ticks = remaining
+        } else { throw Fault("Specify seconds or an active sequence or replay") }
+        guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { throw Fault("Missing CLI location") }
+        let player = executable.deletingLastPathComponent().appendingPathComponent("meridian-metal")
+        guard manager.isExecutableFile(atPath: player.path) else { throw Fault("Build the meridian-metal product beside meridian.") }
+        let video = try project.resolve(".meridian/captures/" + UUID().uuidString + ".scene.json")
+        try manager.createDirectory(at: video.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try game.save(startingWith: clip).write(to: video, options: .withoutOverwriting)
+        defer { try? manager.removeItem(at: video) }
+        let process = Process()
+        process.executableURL = player
+        let mute = try a.bool("mute", default: false)
+        let hud = try a.bool("hud", default: false)
+        process.arguments = ["--scene", video.path, "--movie", url.path, "--size", "\(width)x\(height)",
+                             "--fps", "\(fps)", "--duration", "\(Double(ticks) / 60)",
+                             "--scale", "\(settings.scale)", "--exposure", "\(settings.exposure)"] +
+                            (shutter > 0 ? ["--shutter", "\(shutter)"] : []) +
+                            (mute ? ["--mute"] : []) + (hud ? ["--hud"] : [])
+        // The player's actor-isolated AVFoundation export drains audio and video
+        // asynchronously. Keep both its streams out of the MCP stdout transport.
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let message = String(decoding: output.suffix(1500), as: UTF8.self)
+        guard process.terminationStatus == 0, let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
+            throw Fault("Native movie capture failed. \(message)", code: "captureFailed")
+        }
+        return JSON.object(["path": .string(path), "bytes": .integer(size), "ticks": .integer(ticks), "fps": .integer(fps),
+                             "width": .integer(width), "height": .integer(height), "audio": .bool(!mute)])
+        #else
+        throw Fault("Native movie capture requires macOS 26 or later")
+        #endif
+    }
+}

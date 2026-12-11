@@ -1,0 +1,91 @@
+{"op":"load","path":"Examples/harbor.scene.json"}
+{"op":"camera","position":[0,3.2,-81],"yaw":0,"pitch":0.005,"fovY":1.01}
+{"op":"environment","sunDirection":[-0.74,0.41,-0.57],"sunColor":[6.3,4.41,2.76],"fogDensity":0.00065,"lights":[{"position":[-2.12,3.65,-86.9],"color":[1,0.44,0.12],"intensity":22,"radius":7},{"position":[2.12,3.65,-86.9],"color":[1,0.44,0.12],"intensity":22,"radius":7},{"position":[0.86,2.49,-86.45],"color":[1,0.46,0.08],"intensity":3.5,"radius":2.9},{"position":[1.65,1.09,-105],"color":[0.09,0.96,0.85],"intensity":14,"radius":6},{"position":[14,1,-117.55],"color":[1,0.68,0.32],"intensity":12,"radius":6},{"position":[44,2,-137],"color":[0.13,0.98,0.86],"intensity":18,"radius":7},{"position":[45,7,-152],"color":[1,0.52,0.21],"intensity":10,"radius":5}]}
+{"op":"put","parent":"Windward","name":"Hull","hidden":true,"solid":true,"position":[0,0.9,0.6],"scale":[8.55,6.2,18.5]}
+{"op":"put","parent":"Windward","name":"Afterbody","hidden":true,"solid":true,"position":[0,1.2,-10.9],"scale":[6.1,6.8,5.6]}
+{"op":"put","parent":"Windward","name":"Forebody","hidden":true,"solid":true,"position":[0,0.8,11.4],"scale":[6,6,4.8]}
+{"op":"put","parent":"Windward","name":"Stem","hidden":true,"solid":true,"position":[0,1.2,14.25],"scale":[2.4,6,2.4]}
+{"op":"put","parent":"Windward","name":"Stern","hidden":true,"solid":true,"position":[0,1.4,-14.6],"scale":[3.75,7,2.5]}
+{"op":"clone","source":"Hull","name":"Second hull"}
+{"op":"put","name":"Second hull","parent":"Sundancer"}
+{"op":"clone","source":"Afterbody","name":"Second afterbody"}
+{"op":"put","name":"Second afterbody","parent":"Sundancer"}
+{"op":"clone","source":"Forebody","name":"Second forebody"}
+{"op":"put","name":"Second forebody","parent":"Sundancer"}
+{"op":"clone","source":"Stem","name":"Second stem"}
+{"op":"put","name":"Second stem","parent":"Sundancer"}
+{"op":"clone","source":"Stern","name":"Second stern"}
+{"op":"put","name":"Second stern","parent":"Sundancer"}
+{"op":"shape","name":"Brass meridian","kind":"torus","segments":48,"radius":0.29,"thickness":0.015}
+{"op":"shape","name":"Sun crystal","kind":"lathe","segments":7,"profile":[[0,-0.27],[0.132,-0.09],[0.124,0.12],[0,0.255]]}
+{"op":"shape","name":"Reliquary","kind":"lathe","segments":48,"profile":[[0.285,0],[0.285,0.035],[0.255,0.06],[0.24,0.11],[0.159,0.125],[0.11,0.22],[0.082,0.45],[0.106,0.49],[0.187,0.52],[0.2,0.568],[0.19,0.58]]}
+{"op":"put","name":"Plinth","mesh":"Reliquary","position":[0.86,1.61,-86.45],"metallic":0.71,"roughness":0.33,"color":[0.12,0.15,0.14]}
+{"op":"put","name":"Reliquary collider","parent":"Plinth","solid":true,"hidden":true,"position":[0,0.29,0],"scale":[0.46,0.58,0.46]}
+{"op":"put","name":"Sunstone","mesh":"Sun crystal","position":[0.86,2.59,-86.45],"spin":1.65,"color":[0.7,0.28,0.02],"emission":[17,5,0.35]}
+{"op":"put","name":"Gimbal","parent":"Sunstone","mesh":"Brass meridian","pitch":1.32,"metallic":0.81,"roughness":0.2,"color":[0.79,0.42,0.07],"emission":[0.56,0.21,0.01]}
+{"op":"put","name":"Solstice","parent":"Sunstone","mesh":"Brass meridian","pitch":-0.39,"roll":0.46,"metallic":0.76,"roughness":0.2,"color":[0.97,0.59,0.12],"emission":[0.56,0.21,0.01]}
+{"op":"clone","source":"Sunstone","name":"First light","offset":[44.14,4.93,-65.55]}
+{"op":"put","name":"First light","hidden":true,"scale":[3.1,3.1,3.1],"spin":0.35,"emission":[38,20,3]}
+{"op":"shape","name":"Bell buoy","kind":"lathe","segments":32,"profile":[[0.36,-0.52],[0.62,-0.14],[0.62,0.11],[0.56,0.18],[0.39,0.24],[0.18,0.57],[0.18,0.66]]}
+{"op":"put","name":"Channel buoy","mesh":"Bell buoy","position":[1.65,0.02,-105],"color":[0.77,0.056,0.012],"metallic":0.37,"roughness":0.32}
+{"op":"put","name":"Float collider","parent":"Channel buoy","hidden":true,"solid":true,"position":[0,0.23,0],"scale":[1.08,1.64,1.08]}
+{"op":"put","name":"Reflector","parent":"Channel buoy","mesh":"Brass meridian","position":[0,0.28,0],"scale":[1.32,3,1.32],"color":[0.97,0.92,0.75]}
+{"op":"put","name":"Beacon","parent":"Channel buoy","mesh":"Glass","position":[0,0.88,0],"hidden":true,"emission":[0.075,9,6]}
+{"op":"put","name":"Cowl","parent":"Channel buoy","mesh":"Shade","position":[0,1.09,0],"metallic":0.4,"color":[0.11,0.14,0.15]}
+{"op":"put","name":"Beacon ring","parent":"Channel buoy","mesh":"Brass meridian","position":[0,1.41,0],"pitch":1.57,"scale":[0.44,0.44,0.44],"color":[0.12,0.115,0.1],"metallic":0.68}
+{"op":"clone","source":"Channel buoy","name":"East buoy","offset":[31.35,0,-18]}
+{"op":"put","name":"East buoy","color":[0.035,0.36,0.22]}
+{"op":"clone","source":"Channel buoy","name":"Outer harbor","offset":[-20,0,-7]}
+{"op":"put","name":"Driftwood","position":[14,0,-117.55],"mesh":"Beveled","solid":true,"scale":[1.83,0.35,1.1],"texture":"Oak","normalMap":"Oak relief","orm":"Oak finish","yaw":0.4}
+{"op":"shape","name":"Scroll","kind":"cylinder","segments":18,"radius":0.087,"height":0.65}
+{"op":"put","name":"Star chart","mesh":"Scroll","position":[14,0.52,-117.55],"roll":1.34,"spin":0.8,"color":[0.94,0.77,0.42],"emission":[1.7,0.81,0.17]}
+{"op":"put","name":"Seal","parent":"Star chart","mesh":"Scroll","scale":[1.05,0.23,1.05],"color":[0.8,0.034,0.01]}
+{"op":"put","name":"Cap","parent":"Star chart","mesh":"Scroll","position":[0,0.328,0],"scale":[1.15,0.085,1.15],"color":[0.44,0.25,0.05],"metallic":0.8}
+{"op":"clone","source":"Cap","name":"Base","offset":[0,-0.656,0]}
+{"op":"put","name":"Landing step","mesh":"Beveled","position":[45,-1.24,-133],"scale":[4.8,0.4,0.8],"solid":true,"texture":"Oak","normalMap":"Oak relief","orm":"Oak finish"}
+{"op":"clone","source":"Landing step","name":"Tread 2","offset":[0,0.27,-0.8]}
+{"op":"clone","source":"Landing step","name":"Tread 3","offset":[0,0.54,-1.6]}
+{"op":"clone","source":"Landing step","name":"Tread 4","offset":[0,0.81,-2.4]}
+{"op":"clone","source":"Landing step","name":"Tread 5","offset":[0,1.08,-3.2]}
+{"op":"clone","source":"Landing step","name":"Tread 6","offset":[0,1.35,-4]}
+{"op":"clone","source":"Landing step","name":"Tread 7","offset":[0,1.62,-4.8]}
+{"op":"clone","source":"Landing step","name":"Tread 8","offset":[0,1.89,-5.6]}
+{"op":"clone","source":"Landing step","name":"Tread 9","offset":[0,2.16,-6.4]}
+{"op":"clone","source":"Landing step","name":"Tread 10","offset":[0,2.43,-7.2]}
+{"op":"clone","source":"Landing step","name":"Tread 11","offset":[0,2.7,-8]}
+{"op":"clone","source":"Landing step","name":"Tread 12","offset":[0,2.97,-8.8]}
+{"op":"clone","source":"Landing step","name":"Tread 13","offset":[0,3.24,-9.6]}
+{"op":"clone","source":"Landing step","name":"Tread 14","offset":[0,3.51,-10.4]}
+{"op":"clone","source":"Landing step","name":"Tread 15","offset":[0,3.78,-11.2]}
+{"op":"clone","source":"Pilings","name":"Jetty west","offset":[45,0.3,-51.6]}
+{"op":"clone","source":"Pilings","name":"Jetty east","offset":[50.05,0.3,-51.6]}
+{"op":"clone","source":"Lantern","name":"Island west","offset":[45,-0.5,-52.5]}
+{"op":"clone","source":"Lantern","name":"Island east","offset":[49.24,-0.5,-52.5]}
+{"op":"put","name":"Island jetty","position":[45,0,-133.4],"hidden":true}
+{"op":"shape","name":"Sanctuary","kind":"lathe","segments":12,"profile":[[1.1,-1.8],[1.1,-0.4],[0.9,-0.3],[0.9,-0.12],[0.7,0],[0.52,0.5],[0.5,0.9],[0.62,1],[0.62,1.15]]}
+{"op":"put","name":"Solar altar","mesh":"Sanctuary","position":[45,5.2,-152],"color":[0.08,0.135,0.151],"roughness":0.49,"metallic":0.29}
+{"op":"put","name":"Altar trim","mesh":"Brass meridian","parent":"Solar altar","position":[0,1.15,0],"scale":[2.1,5,2.1],"color":[0.77,0.57,0.22],"metallic":0.85,"roughness":0.31}
+{"op":"put","name":"Altar collider","parent":"Solar altar","hidden":true,"solid":true,"scale":[1.45,2,1.45]}
+{"op":"view","mode":"thirdPerson","feet":[0,1.6,-81]}
+{"op":"mission","title":"The Lightkeeper","steps":[{"title":"Take the sunstone","target":"Sunstone","radius":2.15,"hide":true,"reveal":"Beacon","checkpoint":true},{"title":"Swim to the signal buoy","target":"Channel buoy","radius":3.4,"automatic":true},{"title":"Recover the star chart","target":"Star chart","radius":3.2,"hide":true,"reveal":"East buoy/Beacon"},{"title":"Reach the island jetty","target":"Island jetty","radius":3.5,"automatic":true,"checkpoint":true},{"title":"Ignite the solar altar","target":"Solar altar","radius":2.75,"reveal":"First light"}]}
+{"op":"save","path":"Examples/lightkeeper.scene.json"}
+{"op":"step","ticks":60,"move":[0,0,5]}
+{"op":"interact"}
+{"op":"assert","path":"/entities/Sunstone/hidden","equals":true}
+{"op":"step","ticks":450,"move":[0,0,5]}
+{"op":"assert","path":"/player/swimming","equals":true}
+{"op":"assert","path":"/missionStatus/completedCount","equals":2}
+{"op":"step","ticks":410,"move":[2,0,1.3]}
+{"op":"interact"}
+{"op":"step","ticks":853,"move":[2.13,0,1.1]}
+{"op":"assert","path":"/missionStatus/completedCount","equals":4}
+{"op":"step","ticks":252,"move":[0,0,5]}
+{"op":"assert","path":"/player/grounded","equals":true}
+{"op":"interact"}
+{"op":"assert","path":"/missionStatus/finished","equals":true}
+{"op":"assert","path":"/entities/First light/hidden","equals":false}
+{"op":"respawn"}
+{"op":"assert","path":"/player/feet/2","min":-137,"max":-129}
+{"op":"restartMission"}
+{"op":"assert","path":"/missionStatus/completedCount","equals":0}
+{"op":"assert","path":"/entities/First light/hidden","equals":true}

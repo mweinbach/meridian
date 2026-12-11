@@ -1,0 +1,15 @@
+{
+  "color" : [
+    0.54,
+    0.319,
+    0.111
+  ],
+  "metallic" : 1,
+  "pattern" : "brushedMetal",
+  "relief" : 0.91,
+  "roughness" : 0.318,
+  "seed" : 193,
+  "size" : 256,
+  "surface" : "metal",
+  "wear" : 0.62
+}

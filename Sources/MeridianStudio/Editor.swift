@@ -1,0 +1,830 @@
+#if os(macOS)
+import AppKit
+import Meridian
+import SwiftUI
+
+enum Selection: Equatable {
+    case world, entity(String), light(Int)
+}
+
+enum PhysicsMonitor: String, CaseIterable {
+    case mix = "Mix", water = "Water", receiver = "Surface", shore = "Shore"
+}
+
+enum Tool: String, CaseIterable {
+    case select = "Select", move = "Move", rotate = "Rotate", scale = "Scale"
+    case sculpt = "Sculpt"
+
+    var icon: String {
+        switch self {
+        case .select: "cursorarrow"
+        case .move: "arrow.up.and.down.and.arrow.left.and.right"
+        case .rotate: "rotate.3d"
+        case .scale: "arrow.up.left.and.arrow.down.right"
+        case .sculpt: "mountain.2.fill"
+        }
+    }
+}
+
+enum StudioError: LocalizedError {
+    case message(String)
+    var errorDescription: String? {
+        switch self { case .message(let message): message }
+    }
+}
+
+/// Game stays on the main thread. Editing never steps the simulation. Play borrows the
+/// existing asset library and restores the whole pre-play scene, including its clock.
+@MainActor final class Editor: ObservableObject {
+    private struct Revision {
+        let data: Data
+        let selection: Selection
+        let step: Int
+        let files: [String: SceneAsset]
+        let token: UUID
+        let assetRoot: URL
+        let opening: CutscenePlayback?
+    }
+
+    private var undoStack = [Revision]()
+    private var redoStack = [Revision]()
+    private var pending: Revision?
+    private var beforePlay: Revision?
+    private var physicsOrigin: (game: Game, mode: ViewMode)?
+    private var previousImpact: ContactSoundEvent?
+    private var previousLoad: (tick: Int, load: LiquidResonance)?
+    @Published var soloSelected = false
+    @Published var physicsMonitor: PhysicsMonitor = .mix
+    var monitoredSource: String? { testingPhysics && soloSelected ? entity?.id : nil }
+    var monitoredShore: Set<String>? {
+        guard testingPhysics, physicsMonitor == .shore else { return nil }
+        if let monitoredSource { return [monitoredSource] }
+        return Set(game.oceanMembers)
+    }
+    private var sequenceClock: SequenceSimulation?
+    private(set) var sequenceSeek: Task<Void,Never>?
+    /// Nil while idle. During a seek, Play/Pause selects how to continue.
+    @Published private(set) var resumeAfterSeek: Bool?
+    private var token = UUID()
+    private var savedToken: UUID
+    private(set) var game: Game
+    let audioEnabled: Bool
+    private(set) var document: URL?
+    private(set) var documentBytes: Data?
+    private(set) var root: URL
+    let staging = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    weak var viewport: StageView?
+    weak var window: NSWindow?
+    @Published var selection: Selection = .world {
+        didSet {
+            if oldValue != selection {
+                destination = nil
+                pickingDestination = false
+                basinProbe = V2(0.25, 0.5)
+                soloSelected = false
+                previousImpact = nil
+                previousLoad = nil
+            }
+            invalidate()
+        }
+    }
+    @Published var pickingDestination = false { didSet { viewport?.refreshGuides() } }
+    @Published var destination: D3? { didSet { viewport?.refreshGuides() } }
+    @Published var basinProbe = V2(0.25, 0.5) { didSet { viewport?.refreshGuides() } }
+    @Published var tool: Tool = .move { didSet { invalidate() } }
+    @Published var brush = TerrainBrush() { didSet { viewport?.refreshGuides() } }
+    private var stroke: TerrainStroke?
+    @Published var impactRadius = 1.12
+    @Published var impactEnergy: Float = 2.5
+    @Published var showingMission = false {
+        didSet {
+            if showingMission && tool == .sculpt { tool = .move }
+            invalidate()
+        }
+    }
+    @Published var missionStep = 0 { didSet { invalidate() } }
+    @Published var showingDirector = false
+    @Published var sequenceName = ""
+    @Published var sequenceTick = 0
+    var opening: CutscenePlayback?
+    @Published var exportProgress: Double?
+    var exportTask: Task<Void, Never>?
+    @Published var loadingScene: String?
+    var loadTask: Task<Void, Never>?
+    @Published var snap = false
+    @Published var exposure: Float = 0 { didSet { invalidate() } }
+    @Published var renderScale: Float = 1 { didSet { invalidate() } }
+    @Published var mode: ViewMode = .thirdPerson {
+        didSet {
+            if playing {
+                if game.viewMode != mode { game.setView(mode) }
+                focusViewport()
+            }
+        }
+    }
+    @Published var collapsed = Set<String>()
+    @Published var stats = ""
+    @Published var textureUsage: TextureResidency?
+    @Published var message: String?
+    @Published private(set) var sceneName: String
+    var testingPhysics: Bool { physicsOrigin != nil }
+    var playing: Bool { beforePlay != nil || testingPhysics }
+    var dirty: Bool { token != savedToken }
+    var canUndo: Bool { !playing && !undoStack.isEmpty }
+    var canRedo: Bool { !playing && !redoStack.isEmpty }
+
+    init(url: URL?, audioEnabled: Bool = true) throws {
+        self.audioEnabled = audioEnabled
+        root = staging
+        savedToken = token
+        game = Game(terrain: false)
+        sceneName = "North Point"
+        if let url { try open(url) } else { try newScene(.headland) }
+    }
+
+    deinit { sequenceSeek?.cancel() }
+
+    var entity: Entity? {
+        guard case .entity(let id) = selection else { return nil }
+        return game.entities[id]
+    }
+
+    var light: PointLight? {
+        guard case .light(let index) = selection, game.environment.lights.indices.contains(index) else { return nil }
+        return game.environment.lights[index]
+    }
+
+    var worldPosition: D3? {
+        if let entity { return game.worldEntity(entity.id)?.position }
+        return light?.position
+    }
+
+    func install(_ next: Game, url: URL?, root: URL, name: String, selection: Selection) {
+        cancelSceneLoad()
+        cancelSequenceSeek()
+        if testingPhysics { stopPhysicsPreview(apply: false) }
+        if playing { beforePlay = nil; viewport?.setPlaying(false) }
+        finishGesture()
+        game = next
+        destination = nil
+        pickingDestination = false
+        opening = next.playback
+        next.stopCutscene()
+        showingDirector = false
+        sequenceName = opening?.name ?? next.cutscenes.keys.sorted().first ?? ""
+        sequenceTick = opening?.tick ?? 0
+        if tool == .sculpt { tool = .move }
+        if next.viewMode != .fly { mode = next.viewMode }
+        else if next.mission != nil { mode = .thirdPerson }
+        showingMission = url != nil && next.mission != nil
+        missionStep = next.mission?.completedCount ?? 0
+        if next.mission?.finished == true { missionStep -= 1 }
+        document = url
+        documentBytes = url.flatMap { try? Data(contentsOf: $0) }
+        self.root = root
+        sceneName = name
+        undoStack.removeAll()
+        redoStack.removeAll()
+        savedToken = token
+        collapsed = Set(next.entities.values.compactMap(\.parent))
+        if showingMission, let mission = next.mission { choose(.entity(mission.steps[missionStep].target)) }
+        else { choose(selection) }
+        changed()
+    }
+
+    func didSave(_ url: URL, root: URL) {
+        document = url
+        documentBytes = try? Data(contentsOf: url)
+        self.root = root
+        sceneName = url.deletingPathExtension().lastPathComponent
+        savedToken = token
+        changed()
+    }
+
+    func invalidate() { viewport?.needsFrame = true }
+    func focusViewport() {
+        if let viewport { window?.makeFirstResponder(viewport) }
+    }
+
+    private func changed() {
+        window?.isDocumentEdited = dirty
+        window?.title = "\(sceneName) — Meridian Studio"
+        objectWillChange.send()
+        invalidate()
+    }
+
+    func choose(_ target: Selection) {
+        if case .entity(let name) = target {
+            var parent = game.entities[name]?.parent
+            while let id = parent {
+                collapsed.remove(id)
+                parent = game.entities[id]?.parent
+            }
+        }
+        selection = target
+        if tool == .sculpt && target != .world { tool = .move }
+        if tool == .scale && entity?.isFluid == true { tool = .move }
+        if case .light = target { tool = .move }
+    }
+
+    func activate(_ next: Tool) {
+        guard !playing else { return }
+        if next == .scale && entity?.isFluid == true { return }
+        pickingDestination = false
+        focusViewport()
+        finishGesture()
+        if next == .sculpt {
+            guard game.terrainEnabled else { return }
+            showingMission = false
+            choose(.world)
+        } else if light != nil && (next == .scale || next == .rotate) { return }
+        tool = next
+    }
+
+    func report(_ error: Error) {
+        message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+    }
+
+    private func snapshot() throws -> Revision {
+        try Revision(data: game.save(), selection: selection, step: missionStep, files: game.meridianAssets,
+                     token: token, assetRoot: root, opening: opening)
+    }
+
+    private func restore(_ revision: Revision) throws {
+        // Reuse decoded models and textures. Only crossing an import boundary needs disk I/O.
+        if revision.files == game.meridianAssets { try game.load(revision.data) }
+        else {
+            try game.load(revision.data, assetRoot: revision.assetRoot)
+            root = revision.assetRoot
+        }
+        token = revision.token
+        opening = revision.opening
+        syncSequenceSelection()
+        missionStep = revision.step
+        choose(revision.selection)
+        changed()
+    }
+
+    private func record(_ old: Revision) {
+        undoStack.append(old)
+        if undoStack.count > 96 { undoStack.removeFirst() }
+        redoStack.removeAll(keepingCapacity: true)
+        token = UUID()
+    }
+
+    func undo() { travel(backwards: true) }
+    func redo() { travel(backwards: false) }
+    private func travel(backwards: Bool) {
+        guard !playing else { return }
+        focusViewport()
+        finishGesture()
+        guard let target = backwards ? undoStack.last : redoStack.last else { return }
+        do {
+            let current = try snapshot()
+            try restore(target)
+            if backwards { undoStack.removeLast(); redoStack.append(current) }
+            else { redoStack.removeLast(); undoStack.append(current) }
+        } catch { report(error) }
+    }
+
+    func beginGesture() {
+        guard !playing, pending == nil else { return }
+        do { pending = try snapshot() } catch { report(error) }
+    }
+
+    func finishGesture(cancel: Bool = false) {
+        stroke = nil
+        guard let old = pending else { return }
+        pending = nil
+        do {
+            if cancel { try restore(old) }
+            else if try game.save() != old.data { record(old); changed() }
+        } catch { report(error) }
+    }
+
+    func beginStroke() {
+        guard tool == .sculpt, game.terrainEnabled, !playing, pending == nil else { return }
+        beginGesture()
+        if pending != nil { stroke = TerrainStroke(brush: brush) }
+    }
+
+    func paint(at point: D3?, shift: Bool) {
+        guard var current = stroke else { return }
+        do {
+            let before = game.terrainEdits.count
+            try current.sample(point, shift: shift, apply: game.sculpt)
+            stroke = current
+            if game.terrainEdits.count != before { changed() }
+        } catch {
+            // Capacity or validation can fail halfway through an interpolated segment.
+            finishGesture(cancel: true)
+            report(error)
+        }
+    }
+
+    func impact(uv: V2, aspect: Float) -> DamageReport? {
+        guard pending == nil else { return nil }
+        if !playing {
+            beginGesture()
+            guard pending != nil else { return nil }
+        }
+        do {
+            let hit = try game.impact(uv: uv, aspect: aspect, radius: impactRadius, energy: impactEnergy)
+            if !playing {
+                if hit.affected.isEmpty { pending = nil }
+                else { finishGesture() }
+            }
+            return hit
+        } catch {
+            finishGesture(cancel: true)
+            report(error)
+            return nil
+        }
+    }
+
+    func edit(_ action: (Game) throws -> Void) {
+        guard !playing else { return }
+        do {
+            let old = try pending ?? snapshot()
+            do { try action(game) }
+            catch {
+                pending = nil
+                try restore(old)
+                throw error
+            }
+            if pending == nil { record(old) }
+            changed()
+        } catch { report(error) }
+    }
+
+    private func beginPlay(directing: Bool) throws {
+        pickingDestination = false
+        focusViewport()
+        finishGesture()
+        viewport?.releaseKeys()
+        let old = try snapshot()
+        do {
+            if directing {
+                // The director and movie exporter start from the authored
+                // game. Selecting a play mode must not spawn a new pawn.
+                try game.playCutscene(sequenceName)
+            } else {
+                game.setView(mode)
+                if let opening {
+                    try game.playCutscene(opening.name, at: opening.tick)
+                    game.pauseCutscene(opening.paused)
+                }
+            }
+            if game.mission != nil { try game.markLevelStart() }
+            if directing, let sequence {
+                sequenceClock = SequenceSimulation(start:try game.fork(),duration:sequence.duration)
+            }
+            beforePlay = old
+            viewport?.setPlaying(true)
+            changed()
+        } catch {
+            try restore(old)
+            throw error
+        }
+    }
+
+    /// Keep the authored game intact, including its clock, gameplay state and
+    /// asset buffers. Only explicit Apply can transfer settings back to it.
+    func testPhysics() {
+        guard !playing, !showingDirector, loadingScene == nil else { return }
+        focusViewport()
+        finishGesture()
+        viewport?.releaseKeys()
+        do {
+            let preview = try physicsCopy(of: game)
+            physicsOrigin = (game, mode)
+            game = preview
+            mode = .fly
+            viewport?.setPlaying(true)
+            changed()
+        } catch { report(error) }
+    }
+
+    private func physicsCopy(of source: Game) throws -> Game {
+        let preview = try source.fork(suspendingGameplay: true)
+        preview.setView(.fly)
+        previousImpact = nil
+        previousLoad = nil
+        // Remember the last accepted load even if the inspector redraws
+        // several simulation steps after a short impact.
+        preview.onTick = { [weak self] game, _ in
+            guard let self, self.game === game else { return }
+            if self.entity?.isFluid != true, let event = self.impactThisTick { self.previousImpact = event }
+            if let event = self.loadThisTick { self.previousLoad = event }
+        }
+        return preview
+    }
+
+    private var impactThisTick: ContactSoundEvent? {
+        guard let origin = physicsOrigin, game.tick > origin.game.tick else { return nil }
+        let selected: String? = if case .entity(let id) = selection { id } else { nil }
+        return game.contactSoundEvents.first { event in
+            event.tick == game.tick && event.excitation.impactEnergy > 0 &&
+                (selected.map { event.involves($0, in: game) } ?? true)
+        }
+    }
+
+    /// Include the final frame even if the preview is paused on the strike.
+    var previewImpact: ContactSoundEvent? { impactThisTick ?? previousImpact }
+
+    private var loadThisTick: (tick: Int, load: LiquidResonance)? {
+        guard let origin = physicsOrigin, game.tick > origin.game.tick, case .entity(let id) = selection else { return nil }
+        let tank = game.liquidResonances(involving: id)
+        let coast = game.oceanReceivers(involving: id).map(\.response)
+        guard let load = (tank + coast).max(by: { $0.input.energy < $1.input.energy }) else { return nil }
+        return (game.tick, load)
+    }
+
+    var previewLoad: (tick: Int, load: LiquidResonance)? { loadThisTick ?? previousLoad }
+
+    /// Compare the same drop or surge under a new set of parameters.
+    func restartPhysicsPreview() {
+        guard let origin = physicsOrigin else { return }
+        focusViewport()
+        do {
+            let restart = try physicsCopy(of: origin.game)
+            restart.physics = game.physics
+            restart.usesRecordedAudio = game.usesRecordedAudio
+            viewport?.releaseKeys()
+            viewport?.clearWaterReading()
+            game = restart
+            mode = .fly
+            changed()
+        } catch { report(error) }
+    }
+
+    func stopPhysicsPreview(apply: Bool) {
+        guard let origin = physicsOrigin else { return }
+        // Resign any active number field while it still targets the preview.
+        focusViewport()
+        let settings = game.physics
+        viewport?.releaseKeys()
+        viewport?.setPlaying(false)
+        physicsOrigin = nil
+        soloSelected = false
+        physicsMonitor = .mix
+        previousImpact = nil
+        previousLoad = nil
+        game = origin.game
+        mode = origin.mode
+        if apply { updatePhysics { $0 = settings } }
+        changed()
+    }
+
+    func togglePlay() {
+        if testingPhysics { stopPhysicsPreview(apply: false); return }
+        do {
+            if let old = beforePlay {
+                cancelSequenceSeek()
+                viewport?.releaseKeys()
+                try restore(old)
+                beforePlay = nil
+                viewport?.setPlaying(false)
+                changed()
+            } else if showingDirector, sequence != nil {
+                previewSequence(at:sequenceTick,paused:false)
+            } else {
+                try beginPlay(directing:false)
+            }
+        } catch { report(error) }
+    }
+
+    func cancelSequenceSeek() {
+        sequenceSeek?.cancel()
+        sequenceSeek = nil
+        sequenceClock = nil
+        resumeAfterSeek = nil
+        viewport?.clearWaterReading()
+    }
+
+    /// Move the camera immediately during a drag. Replace the provisional
+    /// pose with the exact world state only when this request still owns Play.
+    func previewSequence(at time: Int, paused: Bool, dragging: Bool = false) {
+        guard let sequence else { return }
+        let tick = max(0,min(sequence.duration-1,time))
+        do {
+            let starting = !playing
+            if starting { try beginPlay(directing:true) }
+            guard let clock = sequenceClock else { return }
+            sequenceSeek?.cancel()
+            viewport?.clearWaterReading()
+            if game.playback?.name == sequenceName { try game.seekCutscene(to:tick) }
+            else { try game.playCutscene(sequenceName,at:tick) }
+            sequenceTick = tick
+            invalidate()
+            if starting && tick == 0 {
+                game.pauseCutscene(paused)
+                return
+            }
+            game.pauseCutscene()
+            resumeAfterSeek = !paused
+            let aspect = viewport?.renderAspect
+            sequenceSeek = Task { [weak self] in
+                do {
+                    if dragging { try await Task.sleep(for:.milliseconds(85)) }
+                    let ready = try await clock.frame(at:tick,aspect:aspect)
+                    try Task.checkCancellation()
+                    guard let self, self.sequenceClock === clock, let resume = self.resumeAfterSeek else { return }
+                    ready.pauseCutscene(!resume)
+                    self.game = ready
+                    self.sequenceSeek = nil
+                    self.resumeAfterSeek = nil
+                    self.viewport?.releaseKeys()
+                    self.invalidate()
+                } catch {
+                    guard !Task.isCancelled, let self, self.sequenceClock === clock else { return }
+                    self.sequenceSeek = nil
+                    self.resumeAfterSeek = nil
+                    self.report(error)
+                }
+            }
+        } catch { report(error) }
+    }
+
+    func playOrPauseSequence() {
+        if let resumeAfterSeek {
+            self.resumeAfterSeek = !resumeAfterSeek
+        } else if playing, let playback = game.playback, playback.name == sequenceName {
+            viewport?.clearWaterReading()
+            game.pauseCutscene(!playback.paused)
+            sequenceTick = playback.tick
+            invalidate()
+        } else { previewSequence(at:playing ? 0 : sequenceTick,paused:false) }
+    }
+
+    func modify(_ change: (inout Entity) -> Void) {
+        guard var item = entity else { return }
+        let original = item
+        change(&item)
+        guard original != item else { return }
+        edit { try $0.upsert(item) }
+        if tool == .scale && entity?.isFluid == true { tool = .move }
+    }
+
+    func environment(_ change: (inout SceneEnvironment) -> Void) {
+        var env = game.environment
+        change(&env)
+        guard env != game.environment else { return }
+        guard env.isValid else { message = "Check light values, wind speed, fog and the order of the daylight keys."; return }
+        edit { $0.environment = env }
+    }
+
+    func bakeBasin(sources: [String], terrain: Bool) async throws {
+        guard !playing, let item = entity, item.basin != nil, !sources.isEmpty || terrain else { return }
+        focusViewport()
+        finishGesture()
+        let original = game, revision = token
+        let bed = try await sampleBasinBed(game.fork(), id: item.id, sources: sources, terrain: terrain)
+        try Task.checkCancellation()
+        guard game === original, token == revision, pending == nil, !playing, entity?.id == item.id else {
+            throw StudioError.message("The scene changed while baking. Bake again to use the current geometry.")
+        }
+        updateBasin { $0.bed = bed }
+    }
+
+    func modifyLight(_ change: (inout PointLight) -> Void) {
+        if var fixture = entity?.light {
+            change(&fixture)
+            modify { $0.light = fixture }
+            return
+        }
+        guard case .light(let index) = selection, light != nil else { return }
+        environment { change(&$0.lights[index]) }
+    }
+
+    func name(_ base: String, asset: Bool = false) -> String {
+        let used = asset ? Set(game.meshNames).union(game.meridianAssets.keys) : Set(game.entities.keys)
+        var result = base, number = 1
+        while used.contains(result) { number += 1; result = "\(base) \(number)" }
+        return result
+    }
+
+    func meshSize(_ key: String) -> Float {
+        if let mesh = game.mesh(key) { return mesh.radius }
+        return game.model(key)?.parts.lazy.map(\.mesh.radius).max() ?? 1
+    }
+
+    private func spawnPosition(radius: Float) -> D3 {
+        let camera = game.camera
+        let distance = max(4, 2.5 * radius / tanf(camera.fovY / 2))
+        return camera.position + D3(camera.forward * distance)
+    }
+
+    func addLight() {
+        let point = PointLight(position: spawnPosition(radius: 0.5), color: V3(1, 0.74, 0.48), intensity: 75, radius: 12)
+        appendLight(point)
+    }
+
+    private func appendLight(_ point: PointLight) {
+        let index = game.environment.lights.count
+        environment { $0.lights.append(point) }
+        if game.environment.lights.indices.contains(index) { choose(.light(index)) }
+    }
+
+    func addWall() {
+        focusViewport()
+        let camera = game.camera
+        var position = camera.position + D3(Camera(yaw: camera.yaw).forward) * 7
+        position.y = (game.groundHeight(x: position.x, z: position.z) ?? 0) + 1.5
+        var wall = Entity(id: name("Breakable wall"), mesh: "cube", position: position,
+                          scale: V3(5, 3, 0.32), color: V3(0.64, 0.30, 0.17), roughness: 0.82, solid: true)
+        wall.yaw = -camera.yaw
+        wall.fracture = Fracture()
+        edit { game in
+            try game.upsert(wall)
+            showingMission = false
+            choose(.entity(wall.id))
+            tool = .select
+            frameWall(wall)
+        }
+    }
+
+    private func frameWall(_ wall: Entity) {
+        var camera = game.camera
+        camera.yaw = -wall.yaw
+        camera.pitch = -0.12
+        let size = viewport?.bounds.size ?? CGSize(width: 1, height: 1)
+        let aspect = Float(max(1, size.width) / max(1, size.height))
+        let extent = max(wall.scale.x / aspect, wall.scale.y)
+        let distance = max(1, 0.7 * extent / tanf(camera.fovY / 2)) + wall.scale.z / 2
+        camera.position = wall.position - D3(camera.forward * distance)
+        navigate(camera)
+    }
+
+    func testWall() {
+        focusViewport()
+        guard !playing, let wall = entity, wall.fracture != nil else { return }
+        mode = .fly
+        togglePlay()
+        if playing { frameWall(wall) }
+    }
+
+    func insert(mesh: String, label: String? = nil) throws {
+        let id = name(label ?? mesh)
+        let position = spawnPosition(radius: meshSize(mesh))
+        try game.upsert(Entity(id: id, mesh: mesh, position: position))
+        choose(.entity(id))
+        tool = .move
+    }
+
+    func create(_ kind: String) {
+        var recipe = ShapeRecipe(kind: kind)
+        switch kind {
+        case "capsule": recipe.height = 2
+        case "sweep":
+            recipe.spine = [V3(-0.6, 0, 0), V3(-0.28, 0.22, 0), V3(0.12, 0.32, 0.05), V3(0.58, 0.22, 0.1)]
+            recipe.radius = 0.065
+        case "cloth": recipe = ShapeRecipe(kind: "plane", radius: 0.72, height: 1.85, segments: 14)
+        case "hair":
+            recipe.radius = 0.24
+            recipe.height = 0.78
+            recipe.thickness = 0.032
+            recipe.segments = 96
+            recipe.profile = [V2(0.08, 0), V2(-0.25, 0.1)]
+        case "extrude": recipe.profile = [V2(-0.6, -0.45), V2(0.6, -0.45), V2(0.45, 0.45), V2(-0.45, 0.45)]
+        case "lathe": recipe.profile = [V2(0.3, -0.6), V2(0.5, -0.15), V2(0.42, 0.25), V2(0.22, 0.5), V2(0.28, 0.6)]
+        default: break
+        }
+        let key = name(kind == "roundedBox" ? "Rounded Box" : kind.capitalized, asset: true)
+        edit { game in
+            try game.modelShape(recipe, as: key)
+            try insert(mesh: key)
+            if kind == "cloth", var sheet = entity {
+                sheet.cloth = ClothSettings()
+                sheet.pitch = .pi / 2
+                sheet.roughness = 0.86
+                sheet.color = V3(0.65, 0.08, 0.032)
+                try game.upsert(sheet)
+                showingMission = false
+                focus()
+            }
+            if kind == "hair", var groom = entity {
+                groom.color = V3(0.22, 0.07, 0.025)
+                groom.roughness = 0.42
+                try game.upsert(groom)
+                showingMission = false
+                focus()
+            }
+        }
+    }
+
+    func duplicate() {
+        if let item = entity {
+            let copy = name(item.id)
+            edit { game in
+                try game.clone(item.id, as: copy, offset: D3(game.camera.right) * 1.5)
+                choose(.entity(copy))
+            }
+        } else if var point = light {
+            point.position += D3(game.camera.right)
+            appendLight(point)
+        }
+    }
+
+    func deleteSelection() {
+        guard selection != .world else { return }
+        edit { game in
+            switch selection {
+            case .entity(let id):
+                guard game.remove(id) else {
+                    throw StudioError.message("A mission, trigger, joint or cutscene uses “\(id)” or one of its children. Update those references before deleting it.")
+                }
+            case .light(let index): game.environment.lights.remove(at: index)
+            case .world: break
+            }
+            choose(.world)
+        }
+    }
+
+    func rename(_ id: String, to proposed: String) {
+        let replacement = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !replacement.isEmpty, id != replacement, game.entities[id] != nil else { return }
+        guard game.entities[replacement] == nil else { message = "An object already has that name."; return }
+        edit { game in
+            // Clearing first restores visibility for a partially played scene before the copy.
+            let mission = game.mission.flatMap { mission in
+                mission.steps.contains { $0.target == id || $0.reveal == id } ? mission : nil
+            }
+            if mission != nil { try game.setMission(title: "", steps: []) }
+            guard var item = game.entities[id] else { throw SceneError.invalidEntity(id) }
+            item.id = replacement
+            try game.upsert(item)
+            for var child in game.entities.values.filter({ $0.parent == id }) {
+                child.parent = replacement
+                try game.upsert(child)
+            }
+            for (name, original) in game.cutscenes {
+                let shot = original.renamingActor(id, to: replacement)
+                if shot != original { try game.setCutscene(shot, named: name) }
+            }
+            for (name, var joint) in game.joints where joint.a == id || joint.b == id {
+                if joint.a == id { joint.a = replacement }
+                if joint.b == id { joint.b = replacement }
+                try game.setJoint(joint, named: name)
+            }
+            for (name, binding) in game.triggers {
+                let next = binding.renaming(id, to: replacement)
+                if name == id || next != binding { try game.setTrigger(next, on: name == id ? replacement : name) }
+            }
+            if let route = game.routes[id], route.status == .moving, let end = route.path.points.last {
+                try game.navigate(replacement, to: end, speed: route.speed, yawOffset: route.yawOffset,
+                                  walkClip: route.walkClip, idleClip: route.idleClip)
+            }
+            if var avatar = game.avatar, avatar.entity == id {
+                avatar.entity = replacement
+                try game.setAvatar(avatar)
+            }
+            guard game.remove(id) else { throw SceneError.invalidEntity(id) }
+            if let mission {
+                var steps = mission.steps
+                for i in steps.indices {
+                    if steps[i].target == id { steps[i].target = replacement }
+                    if steps[i].reveal == id { steps[i].reveal = replacement }
+                }
+                try game.setMission(title: mission.title, steps: steps)
+            }
+            if selection == .entity(id) { choose(.entity(replacement)) }
+        }
+    }
+
+    func focus() {
+        guard !playing, var point = worldPosition else { return }
+        var camera = game.camera
+        var radius: Float = 0.6
+        if let item = entity, let world = game.worldEntity(item.id) {
+            if let basin = item.basin {
+                point.y += Double(basin.level)
+                radius = (basin.size * basin.size).sum().squareRoot() * 0.5
+                if camera.pitch > -0.25 { camera.pitch = -0.55 }
+            } else if let tank = item.liquid {
+                radius = Meridian.length(tank.size) * 0.5
+            } else { radius = meshSize(item.mesh) * world.visualScale.max() }
+        }
+        let distance = max(1, radius * 1.3 / sinf(camera.fovY * 0.5))
+        camera.position = point - D3(camera.forward * distance)
+        navigate(camera)
+        focusViewport()
+    }
+
+    func navigate(_ camera: Camera) {
+        guard camera.isValid else { return }
+        game.camera = camera
+        if !playing && selection == .world { objectWillChange.send() }
+        invalidate()
+    }
+}
+
+/// Dense source triangles can take longer than a frame. Hand a private
+/// simulation to the worker and return only the sampled heights.
+@concurrent private func sampleBasinBed(_ copy: sending Game, id: String, sources: [String], terrain: Bool) async throws -> [Float] {
+    try Task.checkCancellation()
+    try copy.bakeBasinBed(id, from: sources, terrain: terrain)
+    guard let bed = copy.entities[id]?.basin?.bed else { throw SceneError.invalidEntity(id) }
+    return bed
+}
+#endif

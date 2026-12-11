@@ -1,0 +1,4 @@
+{"far":960,"fovY":0.881,"lens":null,"near":0.028,"op":"camera","pitch":-0.158,"position":[0.138,1.91,4.083],"yaw":0.0152}
+{"feet":[0,0,2.72],"mode":"thirdPerson","op":"view"}
+{"op":"mission","steps":[{"checkpoint":true,"cutscene":"The shift log","radius":1.63,"requiresSight":true,"target":"Watch Duty log","title":"Read the log in Slip 04"},{"checkpoint":true,"cutscene":"Under pressure","radius":1.91,"reveal":"Watch Ready lamp","target":"Pump Valve wheel collision","title":"Check the wash pump"},{"automatic":true,"checkpoint":true,"radius":2.14,"target":"Watch Causeway","title":"Follow the pier to the causeway"},{"cutscene":"All clear","radius":1.951,"target":"Watch Bronze bell","title":"Ring the bell at North Light"}],"title":"Night watch"}
+{"action":"play","name":"Last Light","op":"director"}

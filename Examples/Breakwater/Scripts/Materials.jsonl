@@ -1,0 +1,9 @@
+{"color":[0.403,0.198,0.036],"name":"Oilskin","op":"generateMaterial","pattern":"waxedCanvas","relief":0.78,"roughness":0.647,"seed":311,"size":1024,"wear":0.52}
+{"color":[0.181,0.023,0.017],"name":"Madder","op":"generateMaterial","pattern":"wool","relief":1.06,"roughness":0.87,"seed":121,"size":512,"wear":0.3}
+{"color":[0.25,0.175,0.086],"name":"Oakum","op":"generateMaterial","pattern":"rope","relief":1.28,"roughness":0.79,"seed":57,"size":512,"wear":0.52}
+{"color":[0.052,0.028,0.016],"name":"Hide","op":"generateMaterial","pattern":"leather","relief":0.88,"roughness":0.49,"seed":982,"size":512,"wear":0.56}
+{"color":[0.54,0.319,0.111],"name":"Brass","op":"generateMaterial","pattern":"brushedMetal","relief":0.91,"roughness":0.318,"seed":193,"size":256,"wear":0.62}
+{"color":[0.061,0.142,0.135],"name":"Enamel","op":"generateMaterial","pattern":"paintedSteel","relief":1.32,"roughness":0.427,"seed":370,"size":512,"wear":0.71}
+{"color":[0.197,0.119,0.062],"name":"Cedar","op":"generateMaterial","pattern":"weatheredTimber","relief":1.24,"roughness":0.76,"seed":7321,"size":512,"wear":0.72}
+{"color":[0.18,0.187,0.193],"name":"Gneiss","op":"generateMaterial","pattern":"granite","relief":1.43,"roughness":0.824,"seed":222,"size":512,"wear":0.72}
+{"color":[0.211,0.184,0.151],"name":"Cast","op":"generateMaterial","pattern":"concrete","relief":1.47,"roughness":0.788,"seed":283,"size":512,"wear":0.54}

@@ -1,0 +1,21 @@
+{"op":"load","path":"@scenes/LastLight.scene.json"}
+{"op":"replay","path":"@scripts/Walkthrough.json"}
+{"op":"step","ticks":1676}
+{"op":"clothReport","name":"Cloth · scarf"}
+{"op":"renderMovie","path":"@renders/Pressure.mp4","width":1920,"height":1080,"fps":60,"scale":1.55,"overwrite":true}
+{"op":"step","ticks":38}
+{"op":"render","backend":"metal","width":1760,"height":990,"scale":1.75,"png":"@renders/Valve.png"}
+{"op":"render","backend":"metal","width":1184,"height":876,"scale":1.765,"png":"@renders/Hand.png","viewpoint":{"position":[3.931,1.302,-9.013],"lookAt":[3.744,1.128,-9.237],"fovY":0.638,"near":0.012,"far":400,"lens":{"fStop":7.5,"focusDistance":0.324,"shadowRadius":0.54}}}
+{"op":"render","backend":"metal","width":1216,"height":864,"scale":1.7,"png":"@renders/Scarf.png","viewpoint":{"position":[2.492,1.68,-9.04],"lookAt":[3.121,1.361,-9.39],"fovY":0.719,"near":0.014,"far":400,"lens":{"fStop":7.71,"focusDistance":0.71,"shadowRadius":1.073}}}
+{"op":"jointPosition","name":"Mara","joint":"RightHand"}
+{"op":"jointPosition","name":"Mara","joint":"RightHandMiddle1"}
+{"op":"jointPosition","name":"Mara","joint":"RightHandMiddle3"}
+{"op":"jointPosition","name":"Mara","joint":"RightHandThumb2"}
+{"op":"clothReport","name":"Cloth · scarf"}
+{"op":"step","ticks":970}
+{"op":"assert","path":"/missionStatus/canInteract","equals":true}
+{"op":"step","ticks":62}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"All clear"}
+{"op":"render","backend":"metal","width":1728,"height":972,"scale":1.6,"png":"@renders/Bell.png"}
+{"op":"jointPosition","name":"Mara","joint":"LeftHand"}
+{"op":"render","backend":"metal","width":1024,"height":842,"scale":1.63,"png":"@renders/Bell-grip.png","viewpoint":{"position":[22.512,2.752,-44.113],"lookAt":[22.87,2.693,-44.4],"fovY":0.51,"lens":{"fStop":6.7,"focusDistance":0.416,"shadowRadius":0.626}}}

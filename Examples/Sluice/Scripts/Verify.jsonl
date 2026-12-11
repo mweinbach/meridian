@@ -1,0 +1,36 @@
+{"op":"load","path":"@scenes/Still-water.scene.json","details":false}
+{"op":"assert","path":"/usesRecordedAudio","equals":false}
+{"op":"assert","path":"/tick","equals":0}
+{"op":"assert","path":"/cutscenes/Tidal release/cues/0","exists":false}
+{"op":"assert","path":"/entities/No 4/velocity","equals":[0,0,0]}
+{"op":"assert","path":"/entities/Clapper/velocity","equals":[0,0,0]}
+{"op":"step","ticks":72}
+{"op":"assert","path":"/contacts","equals":[]}
+{"op":"acoustics","name":"Fog bell"}
+{"op":"step","ticks":228}
+{"op":"assert","path":"/contacts","equals":[]}
+{"op":"basinReport","name":"Tide race"}
+{"op":"load","path":"@scenes/main.scene.json","details":false}
+{"op":"assert","path":"/usesRecordedAudio","equals":false}
+{"op":"assert","path":"/tick","equals":0}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"Tidal release"}
+{"op":"assert","path":"/entities/No 4/velocity","equals":[0,0,0]}
+{"op":"assert","path":"/entities/Clapper/velocity","equals":[0,0,0]}
+{"op":"basinReport","name":"Tide race","ticks":24}
+{"op":"bodyReport","name":"No 4","ticks":60}
+{"op":"vibrationReport","name":"Fog bell","ticks":72,"point":[0.272331,0.97471,-0.008479],"direction":[0.995188,-0.097933,-0.003086]}
+{"op":"step","ticks":72}
+{"op":"assert","path":"/contacts/0/b","equals":"Clapper"}
+{"op":"assert","path":"/contacts/0/ownerA","equals":"No 4"}
+{"op":"assert","path":"/contacts/0/impactEnergy","min":0.01,"max":0.12}
+{"op":"acoustics","name":"Fog bell"}
+{"op":"step","ticks":228}
+{"op":"assert","path":"/tick","equals":300}
+{"op":"basinReport","name":"Tide race"}
+{"op":"load","path":"@scenes/main.scene.json","details":false}
+{"op":"physicalMaterial","name":"Bell bronze","youngModulus":28000000000}
+{"op":"vibrationReport","name":"Fog bell","ticks":72,"point":[0.272331,0.97471,-0.008479],"direction":[0.995188,-0.097933,-0.003086]}
+{"op":"acoustics","name":"Fog bell","ticks":72}
+{"op":"assert","path":"/tick","equals":0}
+{"op":"load","path":"@scenes/main.scene.json","details":false}
+{"op":"assert","path":"/physicalMaterials/Bell bronze/youngModulus","equals":112000000000}

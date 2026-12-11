@@ -1,0 +1,139 @@
+import Foundation
+
+/// One instant of the contact manifold. The force solver and radiation
+/// model must both use the fluid that actually covered this patch.
+struct ContactSurface {
+    let pair: ContactMaterial?
+    let water: FluidContact?
+    let wetness: Float
+    let rollingRadius, rollingLimit: Double
+}
+
+/// Immutable geometry and fluid arrays for one mechanical tick. Never
+/// query the live entity table while the solver has it open for writeback.
+struct ContactSurfaces {
+    struct Tank {
+        let id: String
+        let frame: Basis
+        let position: D3
+        let settings: LiquidSettings
+        let state: LiquidState
+    }
+
+    var profiles: [String: PhysicalMaterial] = [:]
+    var terrain: TerrainStream?
+    var wetness: Double = 0
+    var shelters: [Entity] = []
+    var sea: Ocean?
+    var seconds = 0.0
+    var settings = WorldPhysics()
+    var tanks = [Tank]()
+    var beds = BreakerBeds()
+
+    private func fluid(at point: D3, basins: [BasinDomain]) -> FluidContact? {
+        for tank in tanks {
+            let p = V3(tank.frame.inverse(point - tank.position))
+            let liquid = tank.settings
+            guard (pointwiseMax(p, -p) - liquid.size * 0.5).max() <= 0.002,
+                  let hit = tank.state.contact(at: p, settings: liquid) else { continue }
+            return FluidContact(kind: .liquid, entity: tank.id, depth: hit.depth,
+                                velocity: V3(tank.frame.rotate(D3(hit.velocity))), density: liquid.massDensity,
+                                gravity: Double(length(liquid.gravity)),
+                                surfaceTension: liquid.surfaceTension.map(Double.init) ?? settings.interfaceTension,
+                                dynamicViscosity: liquid.dynamicViscosity)
+        }
+        var highest = -Double.infinity, selection: FluidContact?
+        for basin in basins {
+            let p = basin.frame.inverse(point - basin.origin)
+            guard let s = basin.state.sample(at: V2(Float(p.x), Float(p.z)), settings: basin.grid),
+                  Double(s.bed) <= p.y + 0.002, basin.origin.y + Double(s.bed) > highest else { continue }
+            highest = basin.origin.y + Double(s.bed)
+            selection = nil
+            if s.depth > BasinState.dryDepth, p.y < Double(s.elevation) {
+                let flow = basin.frame.rotate(D3(Double(s.velocity.x), 0, Double(s.velocity.y)))
+                selection = FluidContact(kind: .basin, entity: basin.id,
+                    depth: min(s.depth, Float(Double(s.elevation) - p.y)), velocity: V3(flow),
+                    density: settings.waterDensity, gravity: settings.gravity, surfaceTension: settings.interfaceTension,
+                    dynamicViscosity: settings.dynamicViscosity)
+            }
+        }
+        if let selection { return selection }
+        var waterline = 0.0, velocity = V3.zero
+        if let sea {
+            let location = SIMD2(point.x, point.z)
+            if let field=sea.field3D,field.covers(location) { return field.contact(at:point,physics:settings) }
+            guard point.y <= sea.level + Double(sea.reach(at: location, radius: 0, seconds: seconds)) else { return nil }
+            let hit = sea.sample(x: point.x, z: point.z, seconds: seconds, beds: beds)
+            waterline = hit.elevation
+            velocity = hit.velocity
+        } else if terrain == nil { return nil }
+        guard point.y < waterline, point.y + 0.002 >= (terrain?.height(x: point.x, z: point.z) ?? -.infinity) else {
+            return nil
+        }
+        return FluidContact(kind: .ocean, entity: nil, depth: Float(waterline - point.y), velocity: velocity,
+                            density: settings.waterDensity, gravity: settings.gravity, surfaceTension: settings.interfaceTension,
+                            dynamicViscosity: settings.dynamicViscosity)
+    }
+
+    func contact(a: RigidBody, b: RigidBody, at point: D3, basins: [BasinDomain]) -> ContactSurface {
+        let water = fluid(at: point, basins: basins)
+        var film = wetness
+        if water != nil { film = 1 }
+        else if film > 0 && shelters.contains(where: { WeatherShelter($0, relativeTo: point).contains(.zero) }) {
+            film = 0
+        }
+        let lhs = profiles[a.id], rhs = profiles[b.id]
+        // Untagged dry contacts keep their authored rigid coefficients.
+        let legacy = lhs == nil && rhs == nil && film == 0 && basins.isEmpty && sea == nil
+        let ra = a.radius, rb = b.radius
+        let radius = ra > 0 && rb > 0 ? ra * rb / (ra + rb) : max(ra, rb)
+        if legacy && radius == 0 {
+            return ContactSurface(pair: nil, water: nil, wetness: 0, rollingRadius: 0, rollingLimit: 0)
+        }
+        func fallback(_ rigid: RigidBody) -> PhysicalMaterial {
+            var material = PhysicalMaterial.preset(.stone)
+            material.friction = Double(rigid.material.friction)
+            material.restitution = Double(rigid.material.restitution)
+            return material
+        }
+        let one = lhs ?? fallback(a)
+        let two = rhs ?? (b.id.isEmpty ? .preset(terrain?.footing(at: point) ?? .stone) : fallback(b))
+        let pair = ContactMaterial(one, two, wetness: film)
+        // A deformed rolling patch shifts the center of pressure forward.
+        // Bound the lever arm by local relief, material loss and traction.
+        var limit = 0.0
+        if radius > 0 && pair.roughness > 0 {
+            let slope = min(0.25, sqrt(pair.roughness / radius))
+            limit = radius * min(pair.friction, slope * pair.lossFactor)
+        }
+        return ContactSurface(pair: legacy ? nil : pair, water: water, wetness: Float(film),
+                              rollingRadius: radius, rollingLimit: limit)
+    }
+}
+
+extension Game {
+    func contactSurfaces() -> ContactSurfaces {
+        if colliderMaterials == nil {
+            var profiles: [String: PhysicalMaterial] = [:]
+            for id in colliders {
+                guard let e = entities[id], physicalMaterialName(of: e) != nil ||
+                      surfaceTag(of: e) != nil || surfaceMaterial(of: e) == .metal else { continue }
+                profiles[id] = physicalMaterial(of: e)
+            }
+            colliderMaterials = profiles
+        }
+        let moisture = Double(currentEnvironment.weather?.wetness ?? 0)
+        let rooms = moisture > 0 ? roomVolumeIDs.compactMap { id in
+            entities[id]?.reverb?.shelter == true ? presentedEntity(id) : nil
+        } : []
+        if liquidIDs == nil { liquidIDs = orderedIDs.filter { entities[$0]?.liquid != nil } }
+        let tanks = (liquidIDs ?? []).compactMap { id -> ContactSurfaces.Tank? in
+            guard let e = entities[id], let recipe = e.liquid, let state = liquidState(id) else { return nil }
+            return ContactSurfaces.Tank(id: id, frame: Basis(e), position: e.position,
+                                        settings: effectiveLiquidSettings(recipe), state: state)
+        }
+        return ContactSurfaces(profiles: colliderMaterials ?? [:], terrain: terrain, wetness: moisture,
+                               shelters: rooms, sea: liveOcean, seconds: Double(tick) * Self.timeStep,
+                               settings: physics, tanks: tanks, beds: breakerBeds)
+    }
+}

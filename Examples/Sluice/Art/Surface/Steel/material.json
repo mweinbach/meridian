@@ -1,0 +1,16 @@
+{
+  "color" : [
+    0.124,
+    0.132,
+    0.139
+  ],
+  "metallic" : 1,
+  "pattern" : "brushedMetal",
+  "physicalMaterial" : "Steel shell",
+  "relief" : 0.82,
+  "roughness" : 0.36,
+  "seed" : 461,
+  "size" : 512,
+  "surface" : "metal",
+  "wear" : 0.55
+}

@@ -1,0 +1,219 @@
+import Foundation
+
+/// A spherical interaction zone centered on an entity's world origin. Hidden entities can
+/// serve as invisible waypoints. A hide or reveal affects its whole visual subtree.
+public struct MissionStep: Codable, Equatable, Sendable {
+    public var target, title: String
+    public var radius: Double
+    public var automatic, hide: Bool
+    public var reveal: String?
+    public var checkpoint: Bool
+    public var cutscene: String?
+    public var requiresSight: Bool?
+
+    public init(target: String, title: String, radius: Double = 2, automatic: Bool = false,
+                hide: Bool = false, reveal: String? = nil, checkpoint: Bool = false, cutscene: String? = nil,
+                requiresSight: Bool? = nil) {
+        self.target = target
+        self.title = title
+        self.radius = radius
+        self.automatic = automatic
+        self.hide = hide
+        self.reveal = reveal
+        self.checkpoint = checkpoint
+        self.cutscene = cutscene
+        self.requiresSight = requiresSight
+    }
+}
+
+public struct MissionStatus: Codable, Equatable, Sendable {
+    public let title, objective: String
+    public let completedCount, total: Int
+    public let finished, automatic, canInteract: Bool
+    public let position: D3?
+    public let distance: Double?
+    public let elapsedTicks: Int
+    public let target: String?
+}
+
+fileprivate struct Spawn: Codable, Equatable, Sendable {
+    let feet: D3
+    let yaw, pitch: Float
+
+    init(_ player: CharacterController, _ camera: Camera) {
+        feet = player.feet
+        yaw = camera.yaw
+        pitch = camera.pitch
+    }
+
+    var isValid: Bool { feet.inWorld && yaw.isFinite && abs(pitch) <= .pi / 2 }
+}
+
+public struct Mission: Codable, Equatable, Sendable {
+    public static let maximumSteps = 256
+    public static let maximumTitleLength = 160
+    public static let radii = 0.05...1e6
+    public let title: String
+    public let steps: [MissionStep]
+    public fileprivate(set) var completedCount = 0
+    public fileprivate(set) var elapsedTicks = 0
+    public var finished: Bool { completedCount == steps.count }
+    public var current: MissionStep? { steps.indices.contains(completedCount) ? steps[completedCount] : nil }
+    fileprivate var start, checkpoint: Spawn?
+    // Keep authored nil distinct from explicit false across undo, save and restart.
+    fileprivate enum Visibility: String, Codable { case inherited, hidden, visible }
+    fileprivate var originals: [String: Visibility] = [:]
+
+    fileprivate init(title: String, steps: [MissionStep]) {
+        self.title = title
+        self.steps = steps
+    }
+
+    func validate(in entities: [String: Entity], cutscenes: [String: Cutscene] = [:]) throws {
+        func validText(_ text: String) -> Bool {
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= Self.maximumTitleLength
+        }
+        guard validText(title), (1...Self.maximumSteps).contains(steps.count), (0...steps.count).contains(completedCount),
+              (0...Int.max / 2).contains(elapsedTicks), start?.isValid != false, checkpoint?.isValid != false,
+              start != nil || (completedCount == 0 && elapsedTicks == 0),
+              steps.prefix(completedCount).contains(where: \.checkpoint) == (checkpoint != nil)
+        else { throw SceneError.invalidSnapshot }
+        var changed: Set<String> = []
+        for (i, step) in steps.enumerated() {
+            guard validText(step.title), Self.radii.contains(step.radius), !(step.hide && step.reveal == step.target),
+                  entities[step.target] != nil else { throw SceneError.invalidEntity(step.target) }
+            if let reveal = step.reveal, entities[reveal] == nil { throw SceneError.invalidEntity(reveal) }
+            if let shot = step.cutscene, cutscenes[shot] == nil { throw SceneError.missingAsset(shot) }
+            if i < completedCount {
+                if step.hide { changed.insert(step.target) }
+                if let reveal = step.reveal { changed.insert(reveal) }
+            }
+        }
+        guard changed == Set(originals.keys) else { throw SceneError.invalidSnapshot }
+    }
+
+    func references(anyOf ids: Set<String>) -> Bool {
+        steps.contains { ids.contains($0.target) || ($0.reveal.map(ids.contains) ?? false) }
+    }
+}
+
+extension Game {
+    /// Replacing a mission is transactional. Clear it with an empty step list.
+    public func setMission(title: String, steps: [MissionStep]) throws {
+        let next = steps.isEmpty ? nil : Mission(title: title, steps: steps)
+        try next?.validate(in: entities, cutscenes: cutscenes)
+        restoreVisibility()
+        mission = next
+        recordMissionStart()
+    }
+
+    func recordMissionStart() {
+        if let player, mission != nil, mission?.start == nil { mission?.start = Spawn(player, camera) }
+    }
+
+    // Measure from the player's vertical axis, not from the third-person camera. This
+    // lets a standing player reach objects at their feet and beside their head alike.
+    private func distanceSquared(to target: D3, from player: CharacterController) -> Double {
+        var delta = target - player.feet
+        delta.y -= min(CharacterController.height, max(0, delta.y))
+        return (delta * delta).sum()
+    }
+
+    /// Allow about a second of travel to prepare an interaction shot.
+    /// Visibility and eligibility are still decided by inReach at interaction.
+    func approachingCamera() -> Camera? {
+        guard let step = mission?.current, let name = step.cutscene, let shot = cutscenes[name],
+              let player, let target = worldEntity(step.target) else { return nil }
+        let lead = step.radius + 4
+        guard distanceSquared(to: target.position, from: player) <= lead * lead else { return nil }
+        return sequenceCamera(shot, at: 0)
+    }
+
+    private func inReach(_ step: MissionStep, target: D3, player: CharacterController) -> Bool {
+        guard distanceSquared(to: target, from: player) <= step.radius * step.radius else { return false }
+        guard step.requiresSight == true else { return true }
+        // Use the player's eye even when the shoulder camera can see around a
+        // corner. A collider on the target or one of its children is reachable.
+        let eye = player.feet + D3(0, 1.62, 0)
+        var end = target
+        if let hit = castSegment(from: eye, to: target) {
+            var id: String? = hit.id
+            while let current = id, current != step.target { id = entities[current]?.parent }
+            guard id == step.target else { return false }
+            end = hit.point
+        }
+        return terrain?.blocksSegment(from: eye, to: end) != true
+    }
+
+    public var missionStatus: MissionStatus? {
+        guard let mission else { return nil }
+        let step = mission.current
+        let position = step.flatMap { worldEntity($0.target)?.position }
+        let squared = position.flatMap { p in player.map { distanceSquared(to: p, from: $0) } }
+        let canInteract: Bool
+        if playback == nil, let step, !step.automatic, let position, let player {
+            canInteract = inReach(step, target: position, player: player)
+        } else { canInteract = false }
+        return MissionStatus(title: mission.title, objective: step?.title ?? "Expedition complete",
+                             completedCount: mission.completedCount, total: mission.steps.count,
+                             finished: mission.finished, automatic: step?.automatic ?? false, canInteract: canInteract,
+                             position: position, distance: squared?.squareRoot(), elapsedTicks: mission.elapsedTicks,
+                             target: step?.target)
+    }
+
+    func advanceMission() {
+        guard mission?.finished == false else { return }
+        mission?.elapsedTicks += 1
+        if mission?.current?.automatic == true { _ = completeObjective(automatic: true) }
+    }
+
+    /// Consume exactly one interaction. Holding a button never skips a second objective.
+    @discardableResult public func interact() -> Bool {
+        if playback != nil { return skipCutscene() }
+        return completeObjective(automatic: false)
+    }
+
+    private func completeObjective(automatic: Bool) -> Bool {
+        guard let step = mission?.current, step.automatic == automatic, let player,
+              let target = worldEntity(step.target), inReach(step, target: target.position, player: player)
+        else { return false }
+        func change(_ id: String, hidden: Bool) {
+            if mission?.originals[id] == nil {
+                mission?.originals[id] = entities[id]?.hidden.map { $0 ? .hidden : .visible } ?? .inherited
+            }
+            setVisibility(id, hidden: hidden)
+        }
+        if step.hide { change(step.target, hidden: true) }
+        if let reveal = step.reveal { change(reveal, hidden: false) }
+        if step.checkpoint { mission?.checkpoint = Spawn(player, camera) }
+        mission?.completedCount += 1
+        if let name = step.cutscene { beginPlayback(name) }
+        return true
+    }
+
+    private func restoreVisibility() {
+        guard let mission else { return }
+        for (id, state) in mission.originals {
+            setVisibility(id, hidden: state == .inherited ? nil : state == .hidden)
+        }
+    }
+
+    /// Restore position and look direction without rolling back the clock or inventory.
+    @discardableResult public func respawn() -> Bool {
+        guard playback == nil, let spawn = mission?.checkpoint ?? mission?.start else { return false }
+        camera.yaw = spawn.yaw
+        camera.pitch = spawn.pitch
+        setView(viewMode == .fly ? .thirdPerson : viewMode, at: spawn.feet)
+        return true
+    }
+
+    /// Reset mission-owned state only. Physics, animation and the world clock continue.
+    @discardableResult public func restartMission() -> Bool {
+        guard playback == nil, let previous = mission else { return false }
+        restoreVisibility()
+        mission = Mission(title: previous.title, steps: previous.steps)
+        mission?.start = previous.start
+        if previous.start != nil { respawn() }
+        return true
+    }
+}

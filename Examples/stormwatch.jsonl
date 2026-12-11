@@ -1,0 +1,82 @@
+{"op":"load","path":"Examples/foundry.scene.json"}
+{"op":"asset","kind":"texture","name":"Signal colors","path":"Examples/Textures/signal-standard.png"}
+{"op":"asset","kind":"normal","name":"Signal weave","path":"Examples/Textures/signal-weave.png"}
+{"op":"shape","name":"Pennant","kind":"plane","radius":0.566,"height":1.7,"segments":14}
+{"op":"put","name":"Signal bracket","mesh":"Beam","position":[4.79,21.43,-1.65],"scale":[0.096,0.105,0.96],"metallic":0.76,"roughness":0.36,"color":[0.46,0.24,0.083]}
+{"op":"put","name":"Signal crossbar","mesh":"Beam","position":[4.79,21.43,-1.22],"scale":[1.32,0.074,0.074],"yaw":-0.28,"metallic":0.74,"roughness":0.33,"color":[0.48,0.25,0.081]}
+{"op":"put","name":"Signal banner","mesh":"Pennant","position":[4.79,20.58,-1.22],"pitch":1.5707963,"yaw":-0.28,"texture":"Signal colors","normalMap":"Signal weave","roughness":0.83,"alphaCutoff":0.48,"cloth":{"pins":"top","windResponse":1.64,"bend":0.09,"damping":0.028}}
+{"op":"asset","kind":"audio","name":"Station bell","path":"Examples/Audio/watch-bell.wav"}
+{"op":"asset","kind":"audio","name":"Hoist","path":"Examples/Audio/hoist.wav"}
+{"op":"asset","kind":"texture","name":"Steel shutter","path":"Examples/Textures/hoist-panel.png"}
+{"op":"asset","kind":"normal","name":"Shutter relief","path":"Examples/Textures/hoist-normal.png"}
+{"op":"asset","kind":"audio","name":"Generator","path":"Examples/Audio/dynamo.wav"}
+{"op":"asset","kind":"audio","name":"Power on","path":"Examples/Audio/ignition.wav"}
+{"op":"asset","kind":"audio","name":"Board A","path":"Examples/Audio/boards-a.wav"}
+{"op":"asset","kind":"audio","name":"Board B","path":"Examples/Audio/boards-b.wav"}
+{"op":"footsteps","bank":{"wood":["Board A","Board B"]}}
+{"op":"put","name":"Furnace chamber","position":[0,20.3,-5.38],"scale":[9.6,4.3,5.9],"hidden":true,"reverb":{"wet":0.42,"decay":1.82,"damping":0.35,"outdoorGain":0.28,"blend":1.25}}
+{"op":"put","name":"Safety gate","body":"kinematic","position":[0,19.44,-5.6],"scale":[3.46,2.46,0.12],"texture":"Steel shutter","normalMap":"Shutter relief","metallic":0.53,"roughness":0.52,"surface":"metal"}
+{"op":"put","name":"Left gate rail","mesh":"Beam","position":[-1.78,20.48,-5.62],"scale":[0.15,4.56,0.21],"color":[0.13,0.21,0.23],"metallic":0.72,"roughness":0.44,"surface":"metal","solid":true}
+{"op":"clone","source":"Left gate rail","name":"Right gate rail","offset":[3.56,0,0]}
+{"op":"put","name":"Hoist motor","mesh":"Beam","position":[0,21.32,-5.49],"scale":[3.74,0.25,0.38],"metallic":0.66,"roughness":0.37,"color":[0.16,0.24,0.27]}
+{"op":"put","name":"Gate sensor","body":"trigger","position":[0,19.42,-4.13],"scale":[4.5,2.5,3.86],"hidden":true}
+{"op":"trigger","name":"Gate sensor","binding":{"once":true,"enter":{"sound":"Hoist","slide":{"target":"Safety gate","to":[0,22.08,-5.6],"duration":36}}}}
+{"op":"environment","indirect":0.48,"cycle":{"duration":14400,"keys":[{"tick":0,"sunDirection":[-0.72,0.32,0.37],"sunColor":[2.26,1.99,1.92],"fogDensity":0.005,"weather":{"wind":[3.8,0,0.5],"rain":0.68,"wetness":0.92},"interpolation":"smooth"},{"tick":2700,"sunDirection":[-0.83,0.21,-0.37],"sunColor":[4.3,2.47,1.28],"fogDensity":0.0025,"weather":{"wind":[2,0,0.6],"rain":0.08,"wetness":0.8},"interpolation":"smooth"},{"tick":5400,"sunDirection":[-0.36,0.08,-0.86],"sunColor":[3.1,1.14,0.4],"fogDensity":0.0019,"weather":{"wind":[0.7,0,0.4],"rain":0,"wetness":0.52},"interpolation":"smooth"},{"tick":8800,"sunDirection":[0.37,0.49,-0.74],"sunColor":[0.56,0.89,1.57],"fogDensity":0.004,"weather":{"wind":[-2,0,-0.6],"rain":0.05,"wetness":0.44},"interpolation":"smooth"},{"tick":12000,"sunDirection":[0.8,0.26,0.34],"sunColor":[4.3,3.42,2.44],"fogDensity":0.0014,"weather":{"wind":[0.3,0,0.15],"rain":0,"wetness":0.32},"interpolation":"smooth"}]},"lights":[{"color":[1,0.34,0.07],"intensity":14,"position":[0.21,20.76,-6.3],"radius":5.6},{"color":[1,0.46,0.125],"intensity":12,"position":[-2.36,20.72,-1.55],"radius":4},{"color":[1,0.46,0.125],"intensity":12,"position":[2.36,20.72,-1.55],"radius":4},{"color":[0.15,0.77,1],"intensity":38,"position":[-3.55,20.2,-3.61],"radius":5},{"color":[0.15,0.77,1],"intensity":38,"position":[3.55,20.2,-3.61],"radius":5},{"color":[0.15,0.75,1],"intensity":22,"position":[-0.45,19.34,-7.33],"radius":3.1}]}
+{"op":"put","name":"Boardwalk","position":[0,18.219,5.72],"scale":[4.15,0.068,6.92],"solid":true,"surface":"wood","texture":"Oak","normalMap":"Oak relief","orm":"Oak surface","roughness":0.88,"color":[0.61,0.6,0.57],"uv":{"projection":"box","scale":[0.35,0.59],"rotation":1.5707963}}
+{"op":"put","name":"Causeway","surface":"gravel"}
+{"op":"put","name":"Hearthstone","surface":"stone"}
+{"op":"put","name":"Coal bin","surface":"wood"}
+{"op":"put","name":"Counterweight","surface":"metal"}
+{"op":"put","name":"Copper mane","shading":"hair","metallic":0.055,"roughness":0.29,"hair":{"stiffness":0.48,"damping":0.17,"gravity":0.84,"windResponse":1.24,"capsules":[{"start":[0,-0.29,-0.12],"end":[0,-0.29,0.12],"radius":0.126}]}}
+{"op":"put","name":"Dynamo","spin":0,"audio":{"clip":"Generator","gain":0.06,"pitch":0.55,"referenceDistance":2.4,"maxDistance":18,"loop":true,"occlusion":true}}
+{"op":"put","name":"Reactor","scale":[0.36,0.36,0.36],"emission":[1.07,0.23,0.038],"color":[0.43,0.18,0.055],"metallic":0.48,"roughness":0.29}
+{"op":"put","name":"Corona","hidden":false,"scale":[1.24,1.24,1.24],"emission":[0.052,0.59,0.79],"color":[0.08,0.22,0.31],"metallic":0.61,"roughness":0.2}
+{"op":"put","name":"Rail bearing","mesh":"Flywheel","position":[0,19.406,-6.84],"scale":[0.53,0.35,0.53],"metallic":0.82,"roughness":0.32,"color":[0.63,0.36,0.12]}
+{"op":"put","name":"Lower rim","mesh":"Flywheel","position":[0,18.396,-6.84],"scale":[1.31,0.76,1.31],"metallic":0.88,"roughness":0.36,"color":[0.55,0.23,0.08]}
+{"op":"put","name":"Stator","mesh":"Flywheel","position":[0,19.19,-6.84],"scale":[0.62,0.43,0.62],"color":[0.085,0.21,0.28],"emission":[0.036,0.5,0.61],"roughness":0.29,"metallic":0.67,"hidden":true,"audio":{"clip":"Generator","gain":0.43,"referenceDistance":2.4,"maxDistance":28,"onlyWhenVisible":true},"light":{"position":[0,1.48,0],"color":[0.1,0.64,1],"intensity":6.2,"radius":4.8}}
+{"op":"reparent","name":"Corona","parent":"Stator"}
+{"op":"put","name":"West pendant","mesh":"Beam","position":[-2.2,22.19,-5.4],"scale":[0.036,1.67,0.036],"metallic":0.73,"roughness":0.41,"color":[0.12,0.066,0.034]}
+{"op":"clone","source":"West pendant","name":"East pendant","offset":[4.4,0,0]}
+{"op":"put","name":"West shade","mesh":"Bell","position":[-2.2,21.27,-5.4],"color":[0.16,0.095,0.058],"roughness":0.33,"metallic":0.74}
+{"op":"clone","source":"West shade","name":"East shade","offset":[4.4,0,0]}
+{"op":"put","name":"West work light","mesh":"Lens","position":[-2.2,21.26,-5.4],"emission":[6.2,3.9,1.31],"light":{"position":[0,-0.17,0],"color":[1,0.71,0.34],"intensity":32,"radius":6,"cone":{"direction":[0.38,-1,0.13],"inner":0.29,"outer":0.75}}}
+{"op":"put","name":"East work light","mesh":"Lens","position":[2.2,21.26,-5.4],"emission":[6.2,3.9,1.31],"light":{"position":[0,-0.17,0],"color":[1,0.71,0.34],"intensity":32,"radius":6,"cone":{"direction":[-0.38,-1,0.13],"inner":0.29,"outer":0.75}}}
+{"op":"reparent","name":"East work light","parent":"Stator"}
+{"op":"reparent","name":"West work light","parent":"Stator"}
+{"op":"put","name":"Inductor 1","mesh":"Beam","position":[0,18.747,-6.205],"scale":[0.094,0.56,0.082],"yaw":0,"metallic":0.7,"roughness":0.36,"color":[0.58,0.29,0.085]}
+{"op":"put","name":"Inductor 2","mesh":"Beam","position":[0.3732,18.747,-6.3263],"scale":[0.094,0.56,0.082],"yaw":-0.6283,"metallic":0.7,"roughness":0.36,"color":[0.58,0.29,0.085]}
+{"op":"put","name":"Inductor 3","mesh":"Beam","position":[0.6039,18.747,-6.6438],"scale":[0.094,0.56,0.082],"yaw":-1.2566,"metallic":0.7,"roughness":0.36,"color":[0.58,0.29,0.085]}
+{"op":"put","name":"Inductor 4","mesh":"Beam","position":[0.6039,18.747,-7.0362],"scale":[0.094,0.56,0.082],"yaw":-1.885,"metallic":0.7,"roughness":0.36,"color":[0.58,0.29,0.085]}
+{"op":"put","name":"Inductor 5","mesh":"Beam","position":[0.3732,18.747,-7.3537],"scale":[0.094,0.56,0.082],"yaw":-2.5133,"metallic":0.7,"roughness":0.36,"color":[0.58,0.29,0.085]}
+{"op":"put","name":"Inductor 6","mesh":"Beam","position":[0,18.747,-7.475],"scale":[0.094,0.56,0.082],"yaw":-3.1416,"metallic":0.7,"roughness":0.36,"color":[0.58,0.29,0.085]}
+{"op":"put","name":"Inductor 7","mesh":"Beam","position":[-0.3732,18.747,-7.3537],"scale":[0.094,0.56,0.082],"yaw":-3.7699,"metallic":0.7,"roughness":0.36,"color":[0.58,0.29,0.085]}
+{"op":"put","name":"Inductor 8","mesh":"Beam","position":[-0.6039,18.747,-7.0362],"scale":[0.094,0.56,0.082],"yaw":-4.3982,"metallic":0.7,"roughness":0.36,"color":[0.58,0.29,0.085]}
+{"op":"put","name":"Inductor 9","mesh":"Beam","position":[-0.6039,18.747,-6.6438],"scale":[0.094,0.56,0.082],"yaw":-5.0265,"metallic":0.7,"roughness":0.36,"color":[0.58,0.29,0.085]}
+{"op":"put","name":"Inductor 10","mesh":"Beam","position":[-0.3732,18.747,-6.3263],"scale":[0.094,0.56,0.082],"yaw":-5.6549,"metallic":0.7,"roughness":0.36,"color":[0.58,0.29,0.085]}
+{"op":"put","name":"Warning bell","mesh":"Bell","position":[0,21.36,-1.82],"scale":[0.82,0.87,0.82],"metallic":0.76,"roughness":0.29,"color":[0.68,0.32,0.075]}
+{"op":"put","name":"Bell clapper","mesh":"sphere","body":"dynamic","collider":"sphere","mass":0.65,"position":[0.15,21.10019238,-1.82],"scale":[0.073,0.073,0.073],"metallic":0.8,"roughness":0.25,"color":[0.54,0.25,0.06],"surface":"metal"}
+{"op":"constraint","name":"Bell pivot","link":{"a":"Bell clapper","anchorB":[0,21.36,-1.82],"length":0.3,"mode":"rod","wireRadius":0.012,"wireColor":[0.43,0.23,0.085]}}
+{"op":"navigate","name":"Steward","to":[-2.24,18.2,-1.03],"speed":1.18,"yawOffset":3.1415926,"walkClip":"Stride","idleClip":"Wave"}
+{"op":"cutscene","name":"Last shift","timeline":{"duration":480,"cameras":[{"tick":0,"position":[2.6,23.15,12.3],"target":"Clock","aimOffset":[-0.24,-1.65,0],"fovY":0.73,"interpolation":"smooth"},{"tick":143,"position":[2.82,21.36,8.84],"target":"Clock","aimOffset":[-0.41,-1.68,0],"fovY":0.73,"interpolation":"cut"},{"tick":144,"position":[-2.74,20.35,0.92],"target":"Copper mane","aimOffset":[0,-0.52,0],"fovY":0.72,"interpolation":"smooth","lens":{"fStop":1.6}},{"tick":299,"position":[-3.53,20.084,0.35],"target":"Copper mane","aimOffset":[0,-0.37,0],"fovY":0.68,"interpolation":"cut","lens":{"fStop":1.6}},{"tick":300,"position":[-0.97,19.625,9.84],"target":"Kiln wall","aimOffset":[0.13,0.3,0],"fovY":0.87,"interpolation":"smooth"},{"tick":480,"position":[-0.46,20.05,9.13],"target":"Kiln wall","fovY":0.78}],"actors":{"Steward":[{"tick":0,"position":[-4.65,18.206,-1.26],"yaw":-1.44,"interpolation":"linear"},{"tick":85,"position":[-3.68,18.206,-1.26],"yaw":-0.36,"interpolation":"smooth"},{"tick":187,"position":[-3.68,18.206,-1.26],"yaw":-0.14,"interpolation":"smooth"},{"tick":295,"position":[-3.68,18.206,-1.26],"yaw":-0.64,"interpolation":"smooth"},{"tick":480,"position":[-3.68,18.206,-1.26],"yaw":-0.36}],"Warning bell":[{"tick":0,"position":[0,21.36,-1.82],"roll":-0.36},{"tick":14,"position":[0,21.36,-1.82],"roll":0.26},{"tick":32,"position":[0,21.36,-1.82],"roll":-0.17},{"tick":54,"position":[0,21.36,-1.82],"roll":0.07},{"tick":82,"position":[0,21.36,-1.82],"roll":0}]},"cues":[{"tick":0,"duration":216,"sound":"Station bell","source":"Warning bell","gain":2.3},{"tick":24,"duration":110,"caption":"The last ferry leaves at dusk."},{"tick":152,"duration":142,"caption":"Steward   /   The flywheel stopped. The pier has gone dark."},{"tick":312,"duration":147,"caption":"Steward   /   Break through the kiln wall. I’ll hold the gate."}],"clips":{"Steward":[{"tick":0,"clip":"Stride","speed":0.75},{"tick":85,"fadeTicks":18},{"tick":128,"clip":"Wave","fadeTicks":18,"loop":false},{"tick":299,"fadeTicks":23},{"tick":392,"clip":"Wave","fadeTicks":24}]}}}
+{"op":"cutscene","name":"Current returns","timeline":{"duration":258,"cameras":[{"tick":0,"position":[-1.85,19.68,-4.7],"target":"Reactor","fovY":1.04,"interpolation":"smooth","lens":{"fStop":2.2},"aimOffset":[0,-0.38,0]},{"tick":125,"position":[1.3,20.42,-4.63],"target":"Reactor","fovY":1.06,"interpolation":"cut","lens":{"fStop":2.2},"aimOffset":[0,-0.31,0]},{"tick":126,"position":[2.84,20.54,4.75],"target":"Clock","aimOffset":[0,-1.76,0],"fovY":0.96,"interpolation":"smooth"},{"tick":258,"position":[4.02,22.15,10.96],"target":"Clock","aimOffset":[0,-1.34,0],"fovY":0.8}],"sky":[{"tick":0,"sunDirection":[-0.72,0.32,0.37],"sunColor":[2.26,1.99,1.92],"fogDensity":0.005,"weather":{"wind":[3.8,0,0.5],"rain":0.66,"wetness":0.92},"interpolation":"smooth"},{"tick":178,"sunDirection":[-0.82,0.28,0.3],"sunColor":[6.1,3.81,1.83],"fogDensity":0.0017,"weather":{"wind":[1.4,0,0.18],"rain":0.04,"wetness":0.86}}],"cues":[{"tick":0,"duration":196,"sound":"Power on","gain":0.58},{"tick":100,"duration":141,"caption":"Steward   /   There. They can see us again."}]}}
+{"op":"mission","title":"Stormwatch","steps":[{"target":"Threshold","title":"Break through the kiln wall","radius":1.13,"automatic":true,"checkpoint":true},{"target":"Reactor","title":"Restore the flywheel","reveal":"Stator","radius":2.6,"requiresSight":true,"cutscene":"Current returns"}]}
+{"op":"view","mode":"firstPerson","feet":[0.102,18.253,7.68]}
+{"op":"director","action":"play","name":"Last shift"}
+{"op":"save","path":"Examples/stormwatch.scene.json"}
+{"op":"step","ticks":168}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"Last shift"}
+{"op":"assert","path":"/cutsceneStatus/tick","equals":168}
+{"op":"assert","path":"/missionStatus/elapsedTicks","equals":0}
+{"op":"director","action":"skip"}
+{"op":"impact","radius":1.12,"energy":2.5}
+{"op":"assert","path":"/lastDamage/released","min":1}
+{"op":"step","ticks":100}
+{"op":"step","ticks":22,"move":[0,0,6]}
+{"op":"assert","path":"/lastFootfall/surface","equals":"wood"}
+{"op":"step","ticks":110,"move":[0,0,6]}
+{"op":"assert","path":"/missionStatus/completedCount","equals":1}
+{"op":"interact"}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"Current returns"}
+{"op":"step","ticks":258}
+{"op":"assert","path":"/cutsceneStatus","exists":false}
+{"op":"assert","path":"/missionStatus/finished","equals":true}

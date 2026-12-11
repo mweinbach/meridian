@@ -1,0 +1,26 @@
+{"op":"load","path":"Examples/stormwatch.scene.json"}
+{"op":"replay","path":"Examples/stormwatch.replay.json"}
+{"op":"step","ticks":460}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"Last shift"}
+{"op":"assert","path":"/entities/Signal banner/cloth/pins","equals":"top"}
+{"op":"step","ticks":57}
+{"op":"assert","path":"/entities/Kiln wall/fracture/damage","exists":true}
+{"op":"step","ticks":124}
+{"op":"assert","path":"/lastFootfall/surface","equals":"wood"}
+{"op":"assert","path":"/routes/Steward/status","equals":"arrived"}
+{"op":"assert","path":"/joints/Bell pivot/length","min":0.299,"max":0.301}
+{"op":"step","ticks":88}
+{"op":"assert","path":"/triggers/Gate sensor/inside","equals":true}
+{"op":"assert","path":"/slides/Safety gate/tick","min":1,"max":35}
+{"op":"step","ticks":23}
+{"op":"assert","path":"/entities/Safety gate/position/1","min":22.079,"max":22.081}
+{"op":"assert","path":"/missionStatus/canInteract","equals":true}
+{"op":"assert","path":"/entities/Stator/hidden","equals":true}
+{"op":"step","ticks":40}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"Current returns"}
+{"op":"assert","path":"/entities/Stator/hidden","equals":false}
+{"op":"step","ticks":318}
+{"op":"assert","path":"/missionStatus/finished","equals":true}
+{"op":"assert","path":"/replay","exists":false}
+{"op":"assert","path":"/cutsceneStatus","exists":false}
+{"op":"assert","path":"/tick","equals":1110}

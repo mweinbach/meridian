@@ -1,0 +1,3 @@
+{"op":"runScript","path":"@scripts/OceanStudy.jsonl"}
+{"op":"renderMovie","path":"@renders/Ocean-Contacts-4K60.mp4","width":3840,"height":2160,"scale":1.5,"fps":60,"shutter":0,"seconds":17,"overwrite":true}
+{"op":"assert","path":"/tick","equals":328}

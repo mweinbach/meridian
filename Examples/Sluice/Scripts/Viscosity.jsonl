@@ -1,0 +1,13 @@
+{"op":"load","path":"@scenes/main.scene.json","details":false}
+{"op":"assert","path":"/physics/dynamicViscosity","min":0.00107699,"max":0.00107701}
+{"op":"basinReport","name":"Tide race","ticks":24}
+{"op":"bodyReport","name":"No 4","ticks":72}
+{"op":"acoustics","name":"Tide race","ticks":72}
+{"op":"physics","dynamicViscosity":10}
+{"op":"basinReport","name":"Tide race","ticks":24}
+{"op":"bodyReport","name":"No 4","ticks":72}
+{"op":"acoustics","name":"Tide race","ticks":72}
+{"op":"sound","seconds":5,"simulate":true,"solo":"Tide race","path":"@renders/High-viscosity-channel.wav"}
+{"op":"renderMovie","sequence":"Tidal release","width":1920,"height":1080,"scale":1.4,"seconds":5,"fps":60,"shutter":0,"path":"@renders/High-viscosity.mp4","overwrite":true}
+{"op":"assert","path":"/tick","equals":0}
+{"op":"load","path":"@scenes/main.scene.json","details":false}

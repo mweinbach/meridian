@@ -1,0 +1,189 @@
+# Skinned garments
+
+`Entity.garment` adds secondary motion to a hanging band of an imported model.
+It suits a coat hem or skirt that surrounds the wearer in the Y-up rest pose.
+Omit the component to keep the original animation. Use `cloth` for a separate
+sheet such as a flag.
+
+## Fit a coat
+
+In Studio, select a skinned actor and open **Garment dynamics**. Choose
+the outer fabric as the **Driver**. Use **Layers** to add matching parts,
+**Fit in rest pose** to adjust the band and **Body contacts** to attach
+capsules. The same fields are available on the entity in scene JSON.
+
+1. Select the outer fabric first in `parts`. Use the zero-based indices of
+   `Model.parts`. Studio's **Per-part shaders** counts from one, so its
+   **Part 21** has index `20`. Include the matching lining, piping,
+   stitches, zip and fastenings in the same list.
+2. Set `center` to the wearer's XZ centre in model rest space. Choose a
+   `radius` large enough to include the outer layers and small enough to
+   exclude sleeves sharing a material. The selection stays attached when
+   the arms swing in front of the coat.
+3. Put `pinY` at the waistband. Vertices at or above it keep their exact
+   skinned positions. The movement allowance grows linearly to
+   `maxDisplacement` at `hemY`. Nearby trim shares the bottom row.
+   The effect fades out over the next fifth of the band height so
+   distant pieces that share the material stay still.
+4. Add body capsules using the model's joint names. Each endpoint and
+   radius is measured in model rest coordinates. The solver follows each
+   joint through clips, crossfades, retargeting and staged movement.
+
+This component fits Mara's storm coat in Breakwater. Seven layers move.
+The lining at index 26 has low vertices only in the sleeves, outside the
+selected radius.
+
+```json
+{
+  "garment": {
+    "parts": [20, 21, 22, 23, 26, 27, 28, 29],
+    "pinY": 1.025,
+    "hemY": 0.81,
+    "center": [0, -0.047],
+    "radius": 0.26,
+    "maxDisplacement": 0.042,
+    "fabric": "canvas",
+    "stiffness": 0.55,
+    "damping": 0.18,
+    "windResponse": 1,
+    "capsules": [
+      {
+        "joint": "LeftUpLeg",
+        "start": [0.095, 0.946, -0.051],
+        "end": [0.106, 0.65, -0.048],
+        "radius": 0.107
+      },
+      {
+        "joint": "RightUpLeg",
+        "start": [-0.095, 0.946, -0.053],
+        "end": [-0.106, 0.65, -0.048],
+        "radius": 0.107
+      }
+    ]
+  }
+}
+```
+
+## Tune and verify
+
+`fabric` selects `canvas` (default), `cotton`, `wool`, `silk` or `nylon`.
+The preset sets dry mass, water absorption, aerodynamic drag and contact
+thickness. Rain accumulates over time and the added mass reduces wind
+response. `stiffness` and `damping` range from 0 to 1. Higher stiffness
+holds the cut closer to the skinned pose. Higher damping suppresses
+oscillation after a sudden stop. `windResponse` ranges from 0 to 4.
+Keep `maxDisplacement` positive and no larger than the radius or band
+height. Each garment can use up to 16 joint capsules.
+
+Each fixed tick samples 20 positions on each of six rings of the outer
+fabric. Stretch, shear and bend constraints follow the animated distances
+between samples. All selected parts interpolate one displacement and
+rotation field, retaining their original topology, UVs and split normals.
+Drawing from a second camera reuses the posed meshes. Saves and forks
+retain the controls, carrier transform, velocities and absorbed water.
+
+## Ocean contact
+
+A garment or a sheet with a physical fabric preset can get wet directly
+from the sea, a [basin](Basins.md) or a [particle tank](Liquids.md), even
+under a roof. The solver samples the live surface and current once per
+tick at the garment rings or sheet vertices. Each
+submerged sample loses wind exposure. Drag acts on motion relative to the
+current, including the movement of the wearer. A broad face catches more
+water than an edge.
+
+In Studio, open a sheet’s **Material overrides** to set **Fibre · kg/m³**.
+The corresponding command field is `cloth.fabric.fiberDensity` and accepts
+100 to 20,000 kg/m³. A fibre less dense than the water floats. A denser
+one sinks. The pores can fill with water, so increasing the rendered hem
+thickness does not increase flotation. The garment cage uses the fibre
+density of its preset.
+
+Try this in a fresh, empty scene. Hang a one metre square sheet with its
+centre at sea level. The first reading should show half its area immersed.
+Raising the sheet leaves moisture in the fabric, which dries as the scene
+advances.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"environment","ocean":{"height":0}}
+{"op":"shape","name":"Panel","kind":"plane","radius":0.5,"height":1,"segments":12}
+{"op":"put","name":"Towel","mesh":"Panel","position":[0,0,-3],"pitch":1.5707963,"cloth":{"gravity":0,"fabric":{"preset":"cotton","fiberDensity":1540}}}
+{"op":"step","ticks":60}
+{"op":"clothReport","name":"Towel"}
+{"op":"put","name":"Towel","position":[0,2,-3]}
+{"op":"step","ticks":12}
+{"op":"clothReport","name":"Towel"}
+```
+
+`submergedFraction` reports the current fraction of the sheet’s rest area
+in water. `saturation` measures retained water relative to the fabric’s
+capacity. Extra moisture darkens the fabric shader and lowers roughness
+per sheet or selected garment part. Separate metal hardware keeps its
+own finish. Saves preserve both readings.
+
+## Tanks and channels
+
+Each sample uses the first particle tank containing water at that point,
+then the basin with the highest reachable bed, then the ocean. A sheet can
+span several sources. Basin samples use the containing cell and stop at
+the bed, a dry bank or the grid boundary. A tank uses its moving particles
+and the same connected water column as a gameplay contact probe. A detached
+jet above the surface adds no pressure to the pool below.
+
+Tank flow and pressure follow the tank’s orientation. For example, a
+sideways gravity override gives a sideways pressure gradient inside the
+tank. The fabric’s own weight still follows world gravity. Density sets
+the pressure and drag. With a `physicalMaterial` on the textile or its
+colour texture, the open pore fraction limits water uptake and reduces
+drag. A sealed coating can get glossy during immersion without retaining
+extra water after withdrawal. Without an explicit coating, the fabric’s
+absorbency and drag apply directly.
+
+Compare a panel in a channel and a matching panel in a particle tank.
+Both start underwater. Drain the channel and check the two readings
+again. Use a new session because `reset` clears its running scene.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"physics","gravity":0}
+{"op":"shape","name":"Panel","kind":"plane","radius":0.2,"height":0.4,"segments":12}
+{"op":"put","name":"Channel","position":[-1,0,0],"basin":{"columns":10,"rows":10,"cellSize":0.1,"level":0.5}}
+{"op":"put","name":"Tank","position":[1,0.25,0],"liquid":{"size":[1,1,1],"spacing":0.1,"fillMax":[1,0.8,1]}}
+{"op":"put","name":"Left","mesh":"Panel","position":[-1,0.25,0],"cloth":{"fabric":{"preset":"cotton"}}}
+{"op":"put","name":"Right","mesh":"Panel","position":[1,0.25,0],"cloth":{"fabric":{"preset":"cotton"}}}
+{"op":"step","ticks":30}
+{"op":"clothReport","name":"Left"}
+{"op":"clothReport","name":"Right"}
+{"op":"adjustBasin","name":"Channel","xz":[-1,0],"radius":2,"volume":-0.5}
+{"op":"step","ticks":12}
+{"op":"clothReport","name":"Left"}
+{"op":"clothReport","name":"Right"}
+```
+
+At tick 30 each 29.60 g panel should weigh about 50.49 g and read
+78.4% saturated. At tick 42 the left panel should read zero immersion
+and weigh about 50.45 g. The right should remain fully immersed and
+weigh about 53.10 g.
+
+Air and water drive the textile one way. The cloth does not push the fluid
+back or remove liquid from its volume. The visible wet finish and retained
+mass are averaged over each textile. Spray outside the solved water column
+or particle set does not contribute to absorption.
+
+## Limits and tests
+
+The cage assumes a single closed wrap with enough outer-fabric vertices
+around each ring. Open tails, self-contact, separate rigid clasps and
+world collisions are outside this model. Body contacts act at the
+controls and respect the displacement limit. A visibly intersecting
+base pose may still need skin-weight or capsule adjustments.
+
+Run `swift test -j 2 --filter GarmentTests` for seams, turns, weather,
+clip blending, retargeting and deterministic continuation. Run
+`swift test -j 2 --filter 'FabricWaterTests|FabricDomainTests'` for
+immersion, material response, mixed fluids and drying. The full Breakwater
+model is opt-in because of its size.
+To verify Mara's running
+pose and grounded legs, run
+`MERIDIAN_VERIFY_MARA=1 swift test -c release -j 2 --filter GarmentTests`.

@@ -1,0 +1,666 @@
+#if os(macOS)
+// Appended to meridianMetalSource: share the exact sky, sun disk, GGX evaluation,
+// biome, light units, camera and display transform with the raster renderer.
+let meridianRaySource = """
+
+#include <metal_raytracing>
+using namespace metal::raytracing;
+
+struct PathVertex {
+    float3 position, normal;
+    float2 uv;
+    short4 liquid;
+};
+struct PathObject {
+    Object object;
+    device const PathVertex *vertices;
+    device const uint *indices;
+    texture2d<float> albedo, normals, orm;
+    uint triangleCount;
+    float lightLimit;
+};
+struct PathHit {
+    float distance;
+    uint instance, triangle;
+    float2 bary;
+};
+
+uint pathHash(uint seed) {
+    seed = (seed ^ (seed >> 16)) * 0x7feb352du;
+    seed = (seed ^ (seed >> 15)) * 0x846ca68bu;
+    return seed ^ (seed >> 16);
+}
+float variate(thread uint &state) {
+    state += 0x9e3779b9u;
+    return float(pathHash(state) >> 8) * (1.0f / 16777216.0f);
+}
+float2 pathDisk(thread uint &state) {
+    float angle = 2 * M_PI_F * variate(state);
+    return sqrt(variate(state)) * float2(cos(angle), sin(angle));
+}
+float3x3 pathBasis(float3 n) {
+    float3 t = unit(cross(abs(n.y) < 0.99f ? float3(0, 1, 0) : float3(1, 0, 0), n));
+    return float3x3(t, cross(n, t), n);
+}
+float offsetScale(float3 p) {
+    float3 a = abs(p);
+    return max(1.5e-5f, 7e-7f * max(a.x, max(a.y, a.z)));
+}
+bool passesCutout(device const PathObject &d, uint triangle, float2 b) {
+    if (d.object.material.y <= 0) return true;
+    device const uint *i = d.indices + 3 * triangle;
+    float2 uv = d.vertices[i[0]].uv * (1 - b.x - b.y) + d.vertices[i[1]].uv * b.x + d.vertices[i[2]].uv * b.y;
+    return d.albedo.sample(tiled, uv, level(0)).a >= d.object.material.y;
+}
+
+// Opaque triangles commit in hardware. Only masked instances enter the candidate
+// loop. Rejecting a cutout resumes the same traversal, including coplanar layers.
+PathHit pathQuery(ray r, instance_acceleration_structure world, device const PathObject *objects, bool shadow, uint mask = 3u) {
+    intersection_params params;
+    params.assume_geometry_type(geometry_type::triangle);
+    params.accept_any_intersection(shadow);
+    intersection_query<triangle_data, instancing> query;
+    query.reset(r, world, shadow ? 2u : mask, params);
+    while (query.next()) {
+        if (passesCutout(objects[query.get_candidate_instance_id()], query.get_candidate_primitive_id(),
+                         query.get_candidate_triangle_barycentric_coord())) query.commit_triangle_intersection();
+    }
+    if (query.get_committed_intersection_type() == intersection_type::none) return {-1, 0, 0, float2(0)};
+    return {query.get_committed_distance(), query.get_committed_instance_id(), query.get_committed_primitive_id(),
+            query.get_committed_triangle_barycentric_coord()};
+}
+
+struct PathTriangle {
+    float3 start, edge1, edge2, normal;
+    float2 uv, du, dv;
+};
+PathTriangle pathTriangle(device const PathObject &d, uint triangle, float2 b) {
+    device const uint *i = d.indices + 3 * triangle;
+    PathVertex a = d.vertices[i[0]], u = d.vertices[i[1]], v = d.vertices[i[2]];
+    float c = d.object.offset.w, s = d.object.scale.w;
+    float3 scale = d.object.scale.xyz;
+    float2 du = u.uv - a.uv, dv = v.uv - a.uv;
+    float3 n = a.normal * (1 - b.x - b.y) + u.normal * b.x + v.normal * b.y;
+    return {yaw(a.position * scale, c, s) + d.object.offset.xyz,
+            yaw((u.position - a.position) * scale, c, s), yaw((v.position - a.position) * scale, c, s),
+            unit(yaw(n * d.object.inverseScale.xyz, c, s)), a.uv + du * b.x + dv * b.y, du, dv};
+}
+float4 pathTexel(texture2d<float> image, float2 uv, float2 footprint) {
+    float2 texels = footprint * float2(image.get_width(), image.get_height());
+    return image.sample(tiled, uv, level(log2(max(1.0f, max(texels.x, texels.y)))));
+}
+// The ocean uses albedo and ORM as world-space wash and foam charts.
+// Use the same bands and coverage as raster, with a ray cone instead
+// of screen derivatives and actual ray hits instead of a mirror buffer.
+Finish pathOcean(device const PathObject &d, float2 wave, float3 relative, float3 n,
+                 float3 face, float3 view, float coneWidth, constant Frame &f, texture2d<float> shoreline) {
+    float3 geometric = n.y < 0 ? -n : n;
+    float3 forward = f.forward.xyz;
+    float pixel = max(0.0001f,coneWidth);
+    float pixelAngle = pixel/max(0.0001f,abs(dot(relative,forward)));
+    float footprint = pixel/max(0.025f,abs(dot(geometric,view)));
+    float grainWidth = sqrt(pixel*footprint);
+    float t = f.diffuse[3].w, elapsed = f.origin.w, eyeHeight = f.effects.x;
+    float2 world = relative.xz+f.origin.xz, drift = f.climate.xy, wind = f.storm.zw;
+    float2 axis = float2(f.diffuse[1].w,f.diffuse[2].w);
+    float4 sea = f.sea, right = f.right, up = f.up;
+    float4 coast = shoreSample(relative.xz,f,shoreline);
+    float2 current = float2(0);
+    float4 pool = washSample(relative.xz,f,d.albedo,current);
+    bool hasMirror = false;
+    #define OCEAN_Z(q) 65504.0f
+    #define OCEAN_SLOPE(q) float2(0)
+    #define OCEAN_BAND(q,lod) (d.object.inverseScale.w > 0 ? d.normals.sample(tiled,q,level(lod)) : float4(0.5f))
+    #define OCEAN_FOAM(q,lod) (d.object.material.z > 0 ? d.orm.sample(tiled,q,level(lod)) : float4(0))
+    \(meridianOceanDetail)
+    #undef OCEAN_Z
+    #undef OCEAN_SLOPE
+    #undef OCEAN_BAND
+    #undef OCEAN_FOAM
+    if (n.y < 0) waterN = -waterN;
+    if (dot(waterN,view) <= 0 || dot(waterN,face) <= 0) waterN = n;
+    float rough = mix(0.13f+0.16f*smoothstep(0.074f,1.5f,footprint),0.88f,foam);
+    float scatter = 0.075f+0.78f*crest+0.72f*saturate(dot(view,-f.sun.xyz))+0.095f*(gust+length(tilt));
+    // Mask is the fraction scattered at the interface. Keep the medium
+    // independent from its foam and mix it along the refracted segment.
+    float3 profile = float3(scatter,columnAir,facetBias);
+    return {foam*float3(0.72f,0.82f,0.84f),waterN,float3(0.0204f),rough,1,waterKind,foam,profile};
+}
+Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, float3 p, float3 face, float3 v,
+                    float coneWidth, constant Frame &f, texture2d<float> shoreline) {
+    float3 n = dot(t.normal, v) < 0 ? -t.normal : t.normal;
+    if (dot(n, face) <= 0) n = face;
+    if (d.object.material.x == waterKind && f.sea.x > 1) {
+        return pathOcean(d,t.uv,p,n,face,v,coneWidth,f,shoreline);
+    }
+    float3 geometric = n;
+    // Estimate texture footprint using the ray cone and the world-space gradients
+    // of U and V. This remains well-defined on collapsed texture coordinates.
+    float area = length(cross(t.edge1, t.edge2));
+    float2 footprint = float2(length(t.edge2 * t.du.x - t.edge1 * t.dv.x),
+                              length(t.edge2 * t.du.y - t.edge1 * t.dv.y));
+    footprint *= coneWidth / max(1e-12f, area * sqrt(max(0.04f, dot(face, v))));
+    bool mappedLiquid = d.object.material.x == liquidKind && d.object.chartOrigin.w > 0;
+    float2 uv = t.uv, other = uv, flow = uv;
+    float blend = 0;
+    if (mappedLiquid) {
+        device const uint *i = d.indices + 3 * hit.triangle;
+        float2 b = hit.bary;
+        float4 motion = float4(d.vertices[i[0]].liquid) * (1 - b.x - b.y)
+                      + float4(d.vertices[i[1]].liquid) * b.x + float4(d.vertices[i[2]].liquid) * b.y;
+        motion *= float4(100,1,32,32) / 32767.0f;
+        float3 cycle = liquidCycle(f.origin.w);
+        flow = motion.xy;
+        uv -= motion.zw * cycle.x;
+        other -= motion.zw * cycle.y;
+        blend = cycle.z;
+    }
+    float4 orm = d.object.material.z > 0 ? pathTexel(d.orm, uv, footprint) : float4(1);
+    float3 base = pathTexel(d.albedo, uv, footprint).rgb;
+    if (mappedLiquid) {
+        if (d.object.material.z > 0) orm = mix(orm, pathTexel(d.orm,other,footprint), blend);
+        base = mix(base, pathTexel(d.albedo,other,footprint).rgb, blend);
+    }
+    float metalness = saturate(d.object.color.w * orm.b);
+    base *= d.object.color.rgb;
+    float roughness = d.object.emission.w * orm.g;
+    bool mapped = d.object.inverseScale.w > 0;
+    if (d.object.material.x == waterKind) {
+        if (f.sea.x > 0) base = d.object.color.rgb;
+        float2 q = p.xz + f.origin.xz;
+        float4 kx(419, 712, -1205, 3192), kz(165, -514, 733, 1453);
+        float4 phase = (q.x * kx + q.y * kz) * (2 * M_PI_F / 4096) + float4(2.61f, 3.63f, -4.61f, 7.27f) * f.diffuse[3].w;
+        float4 slope = cos(phase) * float4(0.039f, 0.035f, 0.029f, 0.022f) * rsqrt(kx * kx + kz * kz);
+        float2 tilt = float2(dot(slope, kx), dot(slope, kz));
+        float2 waterUV = f.sea.x > 0 ? q / 16.0f - f.climate.xy * 1.235f : t.uv;
+        if (mapped) {
+            tilt += 0.48f * (pathTexel(d.normals, waterUV + f.diffuse[3].w * float2(0.013f, 0.006f), footprint).xy * 2 - 1);
+        }
+        n = f.sea.x > 0 ? unit(n + float3(tilt.x,0,tilt.y)) : unit(float3(tilt.x, 1, tilt.y)) * sign(face.y);
+        return {base, dot(n, v) > 0 ? n : face, float3(0.0204f), clamp(roughness, 0.11f, 0.48f), 1,
+                waterKind, 0, float3(0)};
+    }
+    if (d.object.material.x == terrainKind) {
+        float h = f.origin.y + p.y;
+        float3 w = n * n;
+        w *= w;
+        w /= max(1e-6f, w.x + w.y + w.z);
+        float3 sides = pathTexel(d.albedo, float2(t.uv.y, h * 0.125f), footprint).rgb * w.x
+                     + pathTexel(d.albedo, float2(t.uv.x, h * 0.125f), footprint).rgb * w.z;
+        float2 beds = (float2(t.uv.x + 2 * t.uv.y, t.uv.y - 2 * t.uv.x) + h * float2(-0.125f, 0.5f)) / 128;
+        float3 layers = pathTexel(d.albedo, beds, footprint / 32).rgb;
+        float deposit = saturate(0.5f + (layers.r - 0.42f) * 3.6f);
+        base = (base * w.y + sides * d.object.color.rgb) * biomeTint(h, 1 - n.y, deposit);
+        roughness *= mix(0.36f, 1.0f, smoothstep(0.08f, 1.5f, h));
+    }
+    float3 profile = float3(0);
+    float wetness = surfaceWetness(p, f, d.object.material.x);
+    if (d.object.material.x == skinKind && f.skin.w > 0.0f && orm.a > 0) {
+        profile = makeSkinFilm(float3(f.skin.xy, wetness), orm.b, clamp(roughness, 0.05f, 1.0f), n.y);
+        metalness *= 1.0f - saturate(orm.a);
+        wetness *= 1.0f - saturate(orm.a);
+    }
+    float det = t.du.x * t.dv.y - t.du.y * t.dv.x;
+    bool cornea = d.object.material.x == eyeKind && d.object.chartOrigin.w > 0.0f && orm.a > 0.0f && abs(det) > 1e-12f;
+    if (cornea) {
+        float3 du = (t.edge1 * t.dv.y - t.edge2 * t.du.y) * sign(det);
+        float3 dv = (t.edge2 * t.du.x - t.edge1 * t.dv.x) * sign(det);
+        IrisProjection eye = projectIris(t.uv, d.object.chartOrigin.w, n, v, du, dv, roughness, dot(footprint, footprint));
+        profile = eye.profile;
+        cornea = dot(profile, profile) > 0.0f;
+        if (cornea) {
+            float3 pigment = pathTexel(d.albedo, eye.uv, footprint).rgb * d.object.color.rgb;
+            base = mix(base, pigment * eye.transmission, saturate(orm.a));
+            roughness = mix(roughness, eye.roughness, saturate(orm.a));
+            wetness = 0.0f;
+        }
+    }
+    if (mapped && abs(det) > 1e-12f) {
+        float3 map = pathTexel(d.normals, uv, footprint).rgb;
+        if (mappedLiquid) map = mix(map,pathTexel(d.normals,other,footprint).rgb,blend);
+        map = map * 2 - 1;
+        roughness = filteredRoughness(roughness, map);
+        float3 dpdu = (t.edge1 * t.dv.y - t.edge2 * t.du.y) / det;
+        float3 dpdv = (t.edge2 * t.du.x - t.edge1 * t.dv.x) / det;
+        float3 tangent = unit(dpdu - n * dot(n, dpdu));
+        float3 bitangent = cross(n, tangent);
+        float3 perturbed = unit(tangent * map.x + bitangent * (sign(dot(bitangent, dpdv)) * map.y) + n * map.z);
+        if (dot(perturbed, v) > 0 && dot(perturbed, face) > 0) n = perturbed;
+    }
+    if (d.object.material.x == liquidKind) {
+        float3 local = p - d.object.offset.xyz;
+        float4 phase = liquidPhase(local, d.object.chartDensity, f.origin.w);
+        float thin = d.object.chartOrigin.x > 0 ? 0.0f : 1.0f;
+        float4 ripple = liquidResponse(local, n, flow, phase, float4(37,86,176,355)*coneWidth, coneWidth, thin, d.object.chartSize);
+        if (dot(ripple.xyz,v) > 0 && dot(ripple.xyz,face) > 0) n = ripple.xyz;
+        roughness = mix(max(0.065f,roughness),0.54f,ripple.w);
+        return {base, n, float3(0.0204f), roughness, saturate(orm.r), liquidKind, ripple.w, float3(0)};
+    }
+    if (d.object.material.x == glassKind) {
+        return {saturate(base), n, float3(0.04258f), clamp(roughness, 0.057f, 1.0f), 1, glassKind, 0, float3(0)};
+    }
+    if (d.object.material.x == hairKind) {
+        profile = fiberDirection((t.edge2 * t.du.x - t.edge1 * t.dv.x) * sign(det), n);
+    }
+    wetSurface(base, roughness, metalness, face.y, wetness, d.object.material.x);
+    float elevation = p.y+f.effects.x;
+    if (f.sea.x > 1 && (d.object.material.x == 0 || d.object.material.x == terrainKind) &&
+        elevation < max(4.1f,1.36f*f.sea.y+0.52f)) {
+        float4 coat = shoreSample(p.xz,f,shoreline);
+        float film = shorelineFilm(coat,elevation);
+        base *= 1-0.27f*film*(1-metalness);
+        roughness = mix(roughness,min(0.145f,roughness),film);
+        float2 xz = p.xz+f.origin.xz;
+        float wash = shorelineWash(coat,float3(xz.x,elevation,xz.y),geometric,f.diffuse[3].w);
+        base = mix(base,float3(0.65f,0.76f,0.78f),wash);
+        roughness = mix(roughness,0.77f,wash);
+        metalness *= 1-wash;
+    }
+    if (f.diffuse[5].w > 0 && (d.object.material.x == 0 || d.object.material.x == terrainKind)) {
+        float3 coating = float3(d.object.chartOrigin.w,d.object.chartDensity.w,d.object.chartSize.w);
+        float2 localFilm = basinCoat(p,geometric,f,coating,shoreline);
+        base *= 1.0f-localFilm.x*(1.0f-0.54f*metalness);
+        roughness = mix(roughness,min(roughness,0.13f),localFilm.y);
+    }
+    return {base * (1 - metalness), n, mix(float3(cornea ? 0.021f : 0.04f), base, metalness), clamp(roughness, 0.05f, 1.0f),
+            saturate(orm.r), d.object.material.x, saturate(orm.a), profile};
+}
+
+// Mixture of cosine-weighted diffuse and Heitz GGX visible normals. Both
+// strategies evaluate the full BRDF and share the same mixture PDF.
+float specularChance(Finish s, float3 v) {
+    if (all(s.base == 0)) return 1;
+    float grazing = fifth(1 - saturate(dot(v, s.normal)));
+    return clamp(mix(max(s.f0.x, max(s.f0.y, s.f0.z)), 1.0f, grazing), 0.12f, 0.93f);
+}
+float pathSpecularPDF(float alpha, float nv, float nh) {
+    float a2 = alpha * alpha;
+    float d = (1 - nh * nh) + a2 * nh * nh;
+    return 0.5f * a2 / (M_PI_F * d * d * (nv + sqrt(a2 + (1 - a2) * nv * nv)));
+}
+float pathPDF(Finish s, float3 v, float3 l) {
+    float nv = max(0.001f, dot(s.normal, v)), nl = dot(s.normal, l);
+    if (nl <= 0) return 0;
+    float nh = saturate(dot(s.normal, unit(v + l)));
+    float alpha = s.roughness * s.roughness;
+    float spec = pathSpecularPDF(alpha, nv, nh);
+    if (hasSkinFilm(s)) {
+        spec = mix(spec, pathSpecularPDF(skinAlpha(alpha, s.profile), nv, nh), s.profile.x * s.mask);
+    }
+    return mix(nl / M_PI_F, spec, specularChance(s, v));
+}
+float3 samplePath(Finish s, float3 v, thread uint &state) {
+    float3x3 basis = pathBasis(s.normal);
+    float2 disk = pathDisk(state);
+    float choice = variate(state), chance = specularChance(s, v);
+    if (choice >= chance) return basis * float3(disk, sqrt(saturate(1 - dot(disk, disk))));
+    float alpha = s.roughness * s.roughness;
+    if (hasSkinFilm(s) && choice < chance * s.profile.x * s.mask) alpha = skinAlpha(alpha, s.profile);
+    float3 stretch(alpha, alpha, 1);
+    float3 vh = unit((transpose(basis) * v) * stretch);
+    float3 axis = vh.z < 0.999999f ? unit(float3(-vh.y, vh.x, 0)) : float3(1, 0, 0);
+    disk.y = mix(sqrt(saturate(1 - disk.x * disk.x)), disk.y, 0.5f * (1 + vh.z));
+    float3 h = disk.x * axis + disk.y * cross(vh, axis) + sqrt(saturate(1 - dot(disk, disk))) * vh;
+    h.z = max(0.0f, h.z);
+    return reflect(-v, basis * unit(h * stretch));
+}
+
+float3 pathLight(Finish s, float3 p, float3 face, float3 v, float3 l, float distance, bool leaf,
+                 instance_acceleration_structure world, device const PathObject *objects,
+                 thread float *visible = nullptr) {
+    float side = dot(face, l);
+    if (!leaf && s.kind < skinKind && (side <= 0 || dot(s.normal, l) <= 0)) return 0;
+    float bias = offsetScale(p);
+    if (distance <= 2 * bias) return 0;
+    ray shadow(p + face * copysign(bias, side), l, 0, distance - 2 * bias);
+    if (pathQuery(shadow, world, objects, true).distance >= 0) return 0;
+    if (visible) *visible = 1;
+    return direct(s, v, l, leaf);
+}
+float emitterPDF(device const PathObject *objects, uint index, float total, float3 areaVector, float3 l, float d2) {
+    float weight = objects[index].lightLimit - (index == 0 ? 0.0f : objects[index - 1].lightLimit);
+    float projected = 0.5f * abs(dot(areaVector, l));
+    return (weight / total) * d2 / max(1e-20f, projected * float(objects[index].triangleCount));
+}
+// Multiple importance sampling: combine explicit mesh lighting and accidental
+// emitter hits on continuation rays, without counting their energy twice.
+float powerWeight(float a, float b) {
+    float r = b / max(a, 1e-20f);
+    return 1 / (1 + r * r);
+}
+float3 sampleEmitter(Finish s, float3 p, float3 face, float3 v, bool leaf, bool continuation,
+                     instance_acceleration_structure world, device const PathObject *objects,
+                     uint count, float total, thread uint &state) {
+    float target = variate(state) * total;
+    uint lo = 0, hi = count - 1;
+    while (lo < hi) {
+        uint mid = (lo + hi) >> 1;
+        if (objects[mid].lightLimit > target) hi = mid;
+        else lo = mid + 1;
+    }
+    device const PathObject &d = objects[lo];
+    uint tri = min(uint(variate(state) * d.triangleCount), d.triangleCount - 1);
+    float u = sqrt(variate(state));
+    float2 bary = float2(u * variate(state), 0);
+    bary.y = u - bary.x;
+    if (!passesCutout(d, tri, bary)) return 0;
+    PathTriangle t = pathTriangle(d, tri, bary);
+    float3 delta = t.start + bary.x * t.edge1 + bary.y * t.edge2 - p;
+    float d2 = dot(delta, delta);
+    if (d2 < 1e-12f) return 0;
+    float3 l = delta * rsqrt(d2);
+    float pdf = emitterPDF(objects, lo, total, cross(t.edge1, t.edge2), l, d2);
+    if (pdf <= 0) return 0;
+    float weight = continuation ? powerWeight(pdf, pathPDF(s, v, l)) : 1.0f;
+    return d.object.emission.rgb * (weight / pdf) * pathLight(s, p, face, v, l, sqrt(d2), leaf, world, objects);
+}
+
+constant bool pathGuided [[function_constant(0)]];
+struct SeaMedium { float3 extinction, tint; };
+struct PathFirstHit {
+    uint2 geometry;
+    float4 material;
+};
+
+float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acceleration_structure world,
+                 device const PathObject *objects, uint count, thread uint &state,
+                 bool firstSample, thread PathFirstHit &guide, texture2d<float> panorama,
+                 texture2d<float> shoreline, constant SeaMedium &seaMedium) {
+    float3 origin = 0;
+    if (f.optics.z > 0) {
+        float2 iris = pathDisk(state) * f.optics.z;
+        origin = f.right.xyz * iris.x + f.up.xyz * iris.y;
+        direction = unit(direction / dot(direction, f.forward.xyz) - origin / f.optics.y);
+    }
+    float cosView = dot(direction, f.forward.xyz);
+    ray r(origin, direction, f.forward.w / cosView, f.sun.w / cosView);
+    float3 result = 0, throughput = 1;
+    float total = objects[count - 1].lightLimit;
+    float cone = 2 * f.up.w * f.viewport.y, width = 0, previousPDF = 0;
+    bool submerged = f.effects.x < 0 && f.effects.z > 0;
+    bool inSea = submerged && f.sea.x > 1;
+    const float3 defaultMedium(0.015f,0.09f,0.11f);
+    float3 medium = defaultMedium;
+    float3 localExtinction = float3(0.92f,0.34f,0.24f);
+    if (inSea) {
+        float3 diffuseSky = f.probeGain.w >= 0 ? probeDiffuse(float3(0,1,0),f) : float3(0.32f,0.42f,0.63f);
+        medium = seaMedium.tint * diffuseSky * 0.5f;
+    }
+    uint plates = 0;
+    float traveled = 0, foamBed = -1;
+    for (uint bounce = 0; bounce <= bounces;) {
+        PathHit hit = pathQuery(r, world, objects, false);
+        float3 start = r.origin + traveled*r.direction;
+        float segment = hit.distance-traveled;
+        if (bounce == 0 && !submerged) {
+            result += throughput * scatteredLight(start, r.direction, hit.distance < 0 ? 1e20f : segment, f);
+        }
+        if (hit.distance < 0) {
+            float mu = saturate(dot(r.direction, f.sun.xyz));
+            // The disk is sampled explicitly at each vertex. Only primary rays
+            // see it in the background; secondary rays see the sky and halo.
+            float3 skyColor = bounce > 0 && mu > 0.99994f ?
+                skylight(r.direction, mu, smoothstep(0.0f, 0.40f, f.sun.y)) + 0.14f * f.radiance.rgb :
+                atmosphere(r.direction, f);
+            if (f.probeGain.w >= 0) skyColor = bounce == 0 ? skyBackground(r.direction, f, panorama)
+                                                          : probeRadiance(r.direction, f, panorama, 0);
+            result += throughput * (submerged ? medium : skyColor);
+            break;
+        }
+        float3 p = r.origin + hit.distance * r.direction, v = -r.direction;
+        device const PathObject &d = objects[hit.instance];
+        PathTriangle t = pathTriangle(d, hit.triangle, hit.bary);
+        float3 areaVector = cross(t.edge1, t.edge2);
+        float3 face = unit(areaVector);
+        if (dot(face, v) < 0) face = -face;
+        if (submerged) {
+            float3 extinction = inSea ? seaMedium.extinction : localExtinction;
+            float3 transmission = exp(-segment * extinction);
+            result += throughput * (1 - transmission) * medium;
+            throughput *= transmission;
+        } else if (f.radiance.w > 0) {
+            float h = max(0.0f, f.origin.y + 0.5f * (start.y + p.y));
+            float transmission = exp(-f.radiance.w * segment * exp(-h * 0.0048f));
+            float mu = saturate(dot(r.direction, f.sun.xyz));
+            float3 haze = f.probeGain.w >= 0 ? probeSky(r.direction, f, panorama, 5.0f)
+                                              : skylight(r.direction, mu, smoothstep(0.0f, 0.40f, f.sun.y));
+            if (f.diffuse[0].w > 0 && transmission < 0.92f) {
+                haze = mix(haze, skyBackground(r.direction, f, panorama), smoothstep(0.08f, 0.86f, 1 - transmission));
+            }
+            result += throughput * (1 - transmission) * haze;
+            throughput *= transmission;
+        }
+        float weight = 1;
+        if (previousPDF > 0 && total > 0 && any(d.object.emission.rgb > 0)) {
+            float pdf = emitterPDF(objects, hit.instance, total, areaVector, r.direction, hit.distance * hit.distance);
+            weight = powerWeight(previousPDF, pdf);
+        }
+        result += throughput * (weight * d.object.emission.rgb);
+        width += cone * segment;
+        if (d.object.material.x == whitewaterKind) {
+            float3 N = dot(t.normal,v) >= 0 ? t.normal : -t.normal;
+            float3 R = reflect(-v,N);
+            float day = smoothstep(0.0f,0.40f,f.sun.y);
+            float3 ambient = f.probeGain.w >= 0 ? probeDiffuse(unit(N+float3(0,1.35f,0)),f)
+                                                : float3(0.32f,0.42f,0.63f)*(0.18f+0.82f*day);
+            float3 env = f.probeGain.w >= 0 ? probeSky(R,f,panorama,2.6f) : skylight(R,saturate(dot(R,f.sun.xyz)),day);
+            ray shadow(p,f.sun.xyz,offsetScale(p),f.sun.w);
+            float3 key = pathQuery(shadow,world,objects,true).distance < 0 ? f.radiance.xyz : float3(0);
+            float3 localLight = 0;
+            for (uint i = 0; i < uint(f.effects.w); ++i) {
+                float3 delta = f.lights[i].position.xyz-p;
+                float d2 = dot(delta,delta), fade = 1-saturate(d2*f.lights[i].position.w);
+                localLight += f.lights[i].power.xyz*(fade*fade*spotWeight(f.lights[i],unit(delta))/max(0.12f,d2));
+            }
+            float3 worldP = p + float3(f.origin.x,f.effects.x,f.origin.z);
+            float4 layer = whitewaterResponse(worldP,N,t.uv,d.object.color.xyz,d.object.emission.w,v,f.sun.xyz,
+                                              key,ambient,env,localLight,f.diffuse[3].w,width);
+            if (bounce == 0 && f.sea.x > 1 && f.effects.x > 0) {
+                // A single continuation finds the first solid or sea behind
+                // all the foam, excluding other sheets and transparent panes.
+                if (foamBed < 0) {
+                    ray through = r;
+                    through.min_distance = hit.distance;
+                    float back = pathQuery(through,world,objects,false,4u).distance;
+                    foamBed = back < 0 ? INFINITY : back;
+                }
+                float z = dot(p,f.forward.xyz);
+                float behind = z + (foamBed-hit.distance)*dot(r.direction,f.forward.xyz);
+                layer.a *= whitewaterContact(behind,z,2*f.up.w*f.viewport.y*z);
+            }
+            result += throughput*layer.rgb*layer.a;
+            throughput *= 1-layer.a;
+            if (max(throughput.x,max(throughput.y,throughput.z)) < 0.0001f) break;
+            // A straight-through ray must keep its original line. A
+            // normal ray bias would jump over fine, closely spaced foam.
+            traveled = hit.distance;
+            r.min_distance = nextafter(max(hit.distance,r.min_distance), INFINITY);
+            if (r.min_distance >= r.max_distance) break;
+            continue;
+        }
+        traveled = 0;
+        foamBed = -1;
+        Finish s = pathMaterial(d, t, hit, p, face, v, width, f, shoreline);
+        bool leaf = d.object.material.x == foliageKind;
+        bool water = d.object.material.x == waterKind || d.object.material.x == liquidKind;
+        bool pane = d.object.material.x == glassKind;
+        if (pathGuided && firstSample && bounce == 0 && plates == 0 && !any(d.object.emission.rgb > 0)) {
+            // The center sample is identical across all batch sizes. Reserve
+            // zero depth for the sky and self-lit surfaces; never diffuse those.
+            float3 n = float3(dot(s.normal, f.right.xyz), dot(s.normal, f.up.xyz), dot(s.normal, f.forward.xyz));
+            char4 packedNormal = char4(char3(round(n * 127)), char(0));
+            guide.geometry = uint2(as_type<uint>(packedNormal), as_type<uint>(dot(p,f.forward.xyz)));
+            float3 albedo = clamp(s.base + s.f0, 0.04f, 1.0f);
+            float diffuse = max(s.base.x, max(s.base.y, s.base.z));
+            float support = max(smoothstep(0.08f, 0.65f, s.roughness), smoothstep(0.02f, 0.20f, diffuse));
+            guide.material = float4(albedo, water ? 0.25f : support);
+        }
+        float3 waterTint = s.base;
+        bool coastal = s.kind == waterKind && f.sea.x > 1;
+        bool volume = s.kind == liquidKind;
+        float3 sky = float3(0);
+        if (coastal) {
+            sky = f.probeGain.w >= 0 ? probeDiffuse(float3(0,1,0), f) : float3(0.32f,0.42f,0.63f);
+            result += throughput * s.base * sky;
+        } else if (volume) {
+            sky = f.probeGain.w >= 0 ? probeDiffuse(s.normal,f) : float3(0.23f,0.32f,0.46f);
+            sky *= s.occlusion;
+            s.base = float3(0.61f,0.76f,0.81f) * s.mask;
+            result += throughput * s.base * sky;
+        } else if (water || pane) s.base = 0;
+        float sunVisible = 0;
+        if (any(f.radiance.rgb > 0)) {
+            float3 light = pathBasis(f.sun.xyz) * float3(pathDisk(state) * (f.viewport.w >= 0 ? f.viewport.w : 0.00465f), 1);
+            result += throughput * f.radiance.rgb * pathLight(s, p, face, v, unit(light), f.sun.w, leaf, world, objects, &sunVisible);
+        }
+        for (uint i = 0; i < uint(f.effects.w); ++i) {
+            float4 light = f.lights[i].position;
+            float3 delta = light.xyz - p;
+            float d2 = dot(delta, delta), fade = 1 - saturate(d2 * light.w);
+            if (fade <= 0 || d2 < 1e-12f) continue;
+            float cone = spotWeight(f.lights[i], unit(delta));
+            if (cone <= 0) continue;
+            float3 incident = f.lights[i].power.rgb * (cone * fade * fade / max(0.01f, d2));
+            result += throughput * incident * pathLight(s, p, face, v, unit(delta), sqrt(d2), leaf, world, objects);
+        }
+        if (total > 0 && !water && !pane) {
+            result += throughput * sampleEmitter(s, p, face, v, leaf, bounce < bounces, world, objects, count, total, state);
+        }
+        if (bounce == bounces && !pane) break;
+        float3 l;
+        if (pane) {
+            // A thin parallel plate cannot change which medium we're in.
+            float nv = saturate(dot(v, s.normal));
+            float reflectance = plateReflectance(nv);
+            bool mirror = bounce < bounces && variate(state) < reflectance;
+            float3 axis = mirror ? reflect(-v, s.normal) : -v;
+            float width = (mirror ? 0.55f : 0.105f) * s.roughness * s.roughness;
+            l = unit(pathBasis(axis) * float3(pathDisk(state) * width, 1));
+            if (mirror && dot(l, face) <= 0) l = reflect(-v, face);
+            if (!mirror) {
+                if (++plates > 16) break;
+                if (dot(l, face) >= 0) l = -v;
+                throughput *= plateTransmission(waterTint, nv);
+                if (bounce == bounces) throughput *= 1 - reflectance;
+                float3 inner = refract(-v, s.normal, 1 / 1.52f);
+                // Preserve the lateral shift of a six-millimetre plate but
+                // restart just across the front plane. Otherwise embedded
+                // fittings disappear and a pane extends the camera far clip.
+                float3 delta = inner * (0.006f / max(0.72f, -dot(inner, s.normal)));
+                float3 shift = delta - l * (dot(delta,face)/min(-0.001f,dot(l,face)));
+                float3 next = p + shift - face * offsetScale(p);
+                float limit = f.sun.w;
+                if (bounce == 0) {
+                    limit = (f.sun.w-dot(next,f.forward.xyz))/max(0.001f,dot(l,f.forward.xyz));
+                }
+                r = ray(next,l,0,max(0.0f,limit));
+                previousPDF = 0;
+                continue;
+            }
+            previousPDF = 0;
+        } else if (water) {
+            if (coastal || volume) throughput *= 1-s.mask;
+            float3 transmitted = refract(-v, s.normal, submerged ? 1.3333f : 0.75f);
+            float nv = saturate(dot(v,s.normal));
+            if (coastal && !submerged) {
+                nv = max(nv,0.29f*v.y);
+                nv = min(1.0f,sqrt(nv*nv+(1.0f-nv*nv)*s.profile.z));
+            }
+            float chance = 0.0204f + 0.9796f * fifth(1 - nv);
+            if (dot(transmitted, face) >= 0 || variate(state) < chance) {
+                l = reflect(-v, s.normal);
+                if (dot(l, face) <= 0) l = reflect(-v, face);
+                if (volume) throughput *= s.occlusion;
+            } else {
+                l = transmitted;
+                submerged = !submerged;
+                inSea = submerged && coastal;
+                if (inSea) {
+                    float3 key = f.radiance.xyz*sunVisible;
+                    medium = d.object.color.rgb*(sky*(0.38f+s.profile.x)+key*(0.038f+0.16f*s.profile.x));
+                    medium += sky*float3(0.54f,0.79f,0.88f)*s.profile.y;
+                } else if (volume && submerged) {
+                    medium = waterTint * (0.32f + sky);
+                    localExtinction = liquidAbsorption(waterTint);
+                } else {
+                    medium = defaultMedium;
+                    localExtinction = float3(0.92f,0.34f,0.24f);
+                }
+                if (!coastal && !volume) throughput *= mix(float3(1), saturate(waterTint), 0.15f);
+            }
+            previousPDF = 0;
+        } else {
+            l = samplePath(s, v, state);
+            if (dot(face, l) <= 0 || dot(s.normal, l) <= 0) break;
+            previousPDF = pathPDF(s, v, l);
+            if (previousPDF <= 0) break;
+            throughput *= direct(s, v, l, false) * (s.occlusion / previousPDF);
+            cone = max(cone, 0.08f * s.roughness * s.roughness);
+        }
+        float peak = max(throughput.x, max(throughput.y, throughput.z));
+        if (peak <= 0) break;
+        if (bounce >= 2) {
+            float survival = clamp(peak, 0.05f, 0.95f);
+            if (variate(state) >= survival) break;
+            throughput /= survival;
+        }
+        r = ray(p + face * copysign(offsetScale(p), dot(l, face)), unit(l), 0, f.sun.w);
+        ++bounce;
+    }
+    return max(float3(0), result);
+}
+
+// Pixel/ordinal seeds, not dispatch order, determine each path. Offline bands
+// and progressive presentation therefore use exactly the same sample sequence.
+float3 pathDirection(uint2 pixel, uint ordinal, constant Frame &f, thread uint &state) {
+    state = pathHash(pixel.x | (pixel.y << 16)) ^ pathHash(ordinal + 1);
+    float2 jitter = float2(0.5f);
+    if (ordinal != 0) {
+        jitter.x = variate(state);
+        jitter.y = variate(state);
+    }
+    float2 xy = (float2(pixel) + jitter) * f.viewport.xy * float2(2, -2) + float2(-1, 1);
+    return unit(f.forward.xyz + xy.x * f.right.w * f.right.xyz + xy.y * f.up.w * f.up.xyz);
+}
+void addPaths(texture2d<float, access::read_write> image, uint2 pixel, float4 sum, uint4 batch) {
+    if (batch.x > 0) sum += image.read(pixel) * float(batch.x);
+    image.write(sum / float(batch.x + batch.y), pixel);
+}
+kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
+                    texture2d<float> panorama [[texture(3)]],
+                    texture2d<float, access::read_write> image [[texture(0)]], uint2 pixel [[thread_position_in_grid]]) {
+    pixel.y += batch.w;
+    float3 sum = 0;
+    for (uint i = 0; i < batch.y; ++i) {
+        uint state;
+        float3 ray = pathDirection(pixel, batch.x + i, f, state);
+        sum += skyBackground(ray, f, panorama) + scatteredLight(float3(0), ray, 1e20f, f);
+    }
+    addPaths(image, pixel, float4(sum, 0), batch);
+}
+kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
+                          instance_acceleration_structure world [[buffer(2)]], device const PathObject *objects [[buffer(3)]],
+                          constant uint &count [[buffer(4)]], constant SeaMedium &seaMedium [[buffer(5)]],
+                          texture2d<float, access::read_write> image [[texture(0)]],
+                          texture2d<uint, access::write> guideGeometry [[texture(1), function_constant(pathGuided)]],
+                          texture2d<float, access::write> guideMaterial [[texture(2), function_constant(pathGuided)]],
+                          texture2d<float> panorama [[texture(3)]], texture2d<float> shoreline [[texture(4)]],
+                          uint2 pixel [[thread_position_in_grid]]) {
+    pixel.y += batch.w;
+    float4 sum = 0;
+    PathFirstHit guide = {uint2(0), float4(0)};
+    for (uint i = 0; i < batch.y; ++i) {
+        uint state;
+        float3 direction = pathDirection(pixel, batch.x + i, f, state);
+        float3 color = tracePath(direction, f, batch.z, world, objects, count, state, batch.x + i == 0, guide, panorama, shoreline, seaMedium);
+        float y = pathGuided ? dot(color, float3(0.2126f, 0.7152f, 0.0722f)) : 0;
+        sum += float4(color, y * y);
+    }
+    if (pathGuided && batch.x == 0) {
+        guideGeometry.write(uint4(guide.geometry, 0, 0), pixel);
+        guideMaterial.write(guide.material, pixel);
+    }
+    addPaths(image, pixel, sum, batch);
+}
+"""
+#endif

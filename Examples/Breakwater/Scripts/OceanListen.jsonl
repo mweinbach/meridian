@@ -1,0 +1,9 @@
+{"op":"runScript","path":"@scripts/OceanStudy.jsonl"}
+{"op":"sound","simulate":true,"seconds":17,"path":"@renders/Ocean-Contacts.wav"}
+{"op":"sound","simulate":true,"seconds":17,"oceanContacts":["Quay Pier pile","Quay Pier pile 10","Quay Pier pile 11","Quay Pier pile 12","Quay Pier pile 13","Quay Pier pile 14","Quay Pier pile 15","Quay Pier pile 16","Quay Pier pile 17","Quay Pier pile 18","Quay Pier pile 2","Quay Pier pile 3","Quay Pier pile 4","Quay Pier pile 5","Quay Pier pile 6","Quay Pier pile 7","Quay Pier pile 8","Quay Pier pile 9","Quay Rinse pile","Quay Rinse pile 2","Quay Rinse pile 3","Quay Rinse pile 4","Quay Rinse pile 5","Quay Rinse pile 6","Quay Slip pile","Quay Slip pile 2","Quay Slip pile 3","Quay Slip pile 4","Quay Slip pile 5","Quay Slip pile 6","Quay Slip pile 7","Quay Slip pile 8"],"path":"@renders/Ocean-Pier.wav"}
+{"op":"sound","simulate":true,"seconds":17,"oceanContacts":["Sea Skerry 107","Sea Skerry 108","Sea Skerry 109"],"path":"@renders/Ocean-Rock.wav"}
+{"op":"sound","simulate":true,"seconds":17,"oceanContacts":["Sea Starboard","Sea Starboard fender"],"path":"@renders/Ocean-Buoy.wav"}
+{"op":"sound","simulate":true,"seconds":17,"solo":"Sea Starboard cup","path":"@renders/Ocean-Bell.wav"}
+{"op":"sound","simulate":true,"seconds":17,"oceanContacts":["Sea Starboard"],"path":"@renders/Ocean-Steel.wav"}
+{"op":"sound","simulate":true,"seconds":17,"oceanContacts":["Sea Starboard fender"],"path":"@renders/Ocean-Fender.wav"}
+{"op":"assert","path":"/tick","equals":328}

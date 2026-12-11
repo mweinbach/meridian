@@ -1,0 +1,224 @@
+import Foundation
+
+public extension Game {
+    /// Bake a presented entity and its visible descendants into a static GLB.
+    /// The origin is the selected pivot, with orientation, scale, UV projection,
+    /// current skinning, cloth and hair baked into each part. Scene logic, rigs,
+    /// lights and audio stay in the editable Meridian project.
+    func exportGLB(entity id: String, descendants: Bool = true, cellSize: Float? = nil) throws -> Data {
+        guard let root = presentedEntity(id) else { throw ModelingError("No entity named \(id)") }
+        var ids = [id]
+        if descendants {
+            var children: [String: [String]] = [:]
+            for key in orderedIDs {
+                if let parent = entities[key]?.parent { children[parent, default: []].append(key) }
+            }
+            var cursor = 0
+            while cursor < ids.count {
+                ids.append(contentsOf: children[ids[cursor]] ?? [])
+                cursor += 1
+            }
+        }
+        let writer = GLBWriter()
+        for key in ids {
+            guard let entity = presentedEntity(key), key == id || entity.hidden != true else { continue }
+            var parts = draws(for: entity, eye: root.position)
+            if entity.isFluid, let volume = parts.first, !volume.material.hasLiquidMaps {
+                // Mapped volumes already have a chart. Replace only the
+                // legacy speed/air UVs of an untextured volume for glTF.
+                let vertices = volume.mesh.vertices.map { vertex in
+                    Vertex(position: vertex.position, normal: vertex.normal, uv: V2(vertex.position.x, vertex.position.z))
+                }
+                let mesh = Mesh(deforming: volume.mesh, vertices: vertices)
+                parts = [draw(entity, mesh: mesh, material: volume.material, part: 0, eye: root.position)]
+            }
+            if let cellSize {
+                parts = try parts.map { draw in
+                    let mesh = try draw.mesh.transformed(scale: draw.scale, yaw: draw.yaw).clustered(cellSize: cellSize)
+                    return Draw(mesh: mesh, material: draw.material, offset: draw.offset)
+                }
+            }
+            try writer.append(key, draws: parts)
+        }
+        return try writer.finish()
+    }
+}
+
+/// One tightly packed glTF buffer with aligned views. A map used on multiple
+/// instances is encoded only once per color space.
+final class GLBWriter {
+    typealias Object = [String: Any]
+    struct ImageKey: Hashable {
+        let texture: ObjectIdentifier
+        let sRGB: Bool
+    }
+
+    // Plan the aligned views first. Immutable mesh references let finish()
+    // pack one final GLB without a second BIN or temporary attribute arrays.
+    private var bytes = 0
+    private var aligned: Int { (bytes + 3) & ~3 }
+    private var geometry: [(offset: Int, draw: Draw, name: String)] = []
+    private var bitmaps: [(offset: Int, data: Data)] = []
+    private var views: [Object] = [], accessors: [Object] = []
+    private var meshes: [Object] = [], nodes: [Object] = []
+    private var materials: [Object] = [], images: [Object] = []
+    private var imageIndex: [ImageKey: Int] = [:]
+    private var bright = false
+
+    private func view(_ length: Int, target: Int? = nil) -> Int {
+        let start = aligned
+        var view: Object = ["buffer": 0, "byteOffset": start, "byteLength": length]
+        if let target { view["target"] = target }
+        views.append(view)
+        bytes = start + length
+        return views.count - 1
+    }
+
+    private func attribute(count: Int, components: Int, bounds: (low: V3, high: V3)? = nil) -> Int {
+        let index = view(count * components * 4, target: 34962)
+        var a: Object = ["bufferView": index, "componentType": 5126, "count": count,
+                         "type": "VEC\(components)"]
+        if let (lo, hi) = bounds {
+            a["min"] = [lo.x, lo.y, lo.z]
+            a["max"] = [hi.x, hi.y, hi.z]
+        }
+        accessors.append(a)
+        return accessors.count - 1
+    }
+
+    private func image(_ map: Texture2D, sRGB: Bool = false) -> [String: Int] {
+        let key = ImageKey(texture: ObjectIdentifier(map), sRGB: sRGB)
+        if let index = imageIndex[key] { return ["index": index] }
+        let index = images.count
+        let data = map.png(sRGB: sRGB)
+        bitmaps.append((aligned, data))
+        let imageView = view(data.count)
+        images.append(["bufferView": imageView, "mimeType": "image/png"])
+        imageIndex[key] = index
+        return ["index": index]
+    }
+
+    private func material(_ m: Material, name: String) -> Int {
+        let c = m.color
+        var pbr: Object = ["baseColorFactor": [saturate(c.x), saturate(c.y), saturate(c.z), 1],
+                           "metallicFactor": m.metallic, "roughnessFactor": m.roughness]
+        var surface: Object = ["name": name, "doubleSided": true]
+        if let map = m.albedo { pbr["baseColorTexture"] = image(map, sRGB: true) }
+        if let map = m.normalMap { surface["normalTexture"] = image(map) }
+        if let map = m.orm {
+            let texture = image(map)
+            surface["occlusionTexture"] = texture
+            pbr["metallicRoughnessTexture"] = texture
+        }
+        if m.alphaCutoff > 0 {
+            surface["alphaMode"] = "MASK"
+            surface["alphaCutoff"] = m.alphaCutoff
+        }
+        if let profile = ShadingModel.allCases.first(where: { $0.kind == m.kind }) {
+            var extras: Object = ["meridianShading": profile.rawValue]
+            if m.corneaRadius > 0 { extras["meridianIrisRadius"] = m.corneaRadius }
+            surface["extras"] = extras
+        }
+        let strength = max(1, max(m.emission.x, max(m.emission.y, m.emission.z)))
+        let e = m.emission / strength
+        surface["emissiveFactor"] = [e.x, e.y, e.z]
+        if strength > 1 {
+            bright = true
+            surface["extensions"] = ["KHR_materials_emissive_strength": ["emissiveStrength": strength]]
+        }
+        surface["pbrMetallicRoughness"] = pbr
+        materials.append(surface)
+        return materials.count - 1
+    }
+
+    func append(_ name: String, draws: [Draw]) throws {
+        var parts: [Object] = []
+        for (part, draw) in draws.enumerated() where !draw.mesh.indices.isEmpty {
+            let size = draw.mesh.vertices.count
+            let bounds: (V3, V3)
+            if draw.offset == .zero && draw.yaw == 0 && draw.scale == V3(repeating: 1) {
+                bounds = draw.mesh.bounds
+            } else {
+                var lo = V3(repeating: Float.infinity), hi = -lo
+                for v in draw.mesh.vertices {
+                    let p = draw.transform(v.position)
+                    lo = pointwiseMin(lo, p)
+                    hi = pointwiseMax(hi, p)
+                }
+                bounds = (lo, hi)
+            }
+            geometry.append((aligned, draw, name))
+            let positions = attribute(count: size, components: 3, bounds: bounds)
+            let normals = attribute(count: size, components: 3)
+            let coords = attribute(count: size, components: 2)
+            let triangles = view(draw.mesh.indices.count * 4, target: 34963)
+            accessors.append(["bufferView": triangles, "componentType": 5125, "type": "SCALAR", "count": draw.mesh.indices.count])
+            parts.append(["attributes": ["POSITION": positions, "NORMAL": normals, "TEXCOORD_0": coords],
+                          "indices": accessors.count - 1, "material": material(draw.material, name: "\(name) \(part + 1)")])
+        }
+        guard !parts.isEmpty else { return }
+        nodes.append(["name": name, "mesh": meshes.count])
+        meshes.append(["name": name, "primitives": parts])
+    }
+
+    func finish() throws -> Data {
+        guard !meshes.isEmpty else { throw ModelingError("No triangles to export") }
+        var doc: Object = ["asset": ["version": "2.0", "generator": "Meridian"], "scene": 0,
+                           "scenes": [["nodes": Array(nodes.indices)]], "nodes": nodes, "meshes": meshes,
+                           "buffers": [["byteLength": bytes]], "bufferViews": views, "accessors": accessors,
+                           "materials": materials]
+        if bright { doc["extensionsUsed"] = ["KHR_materials_emissive_strength"] }
+        if !images.isEmpty {
+            doc["images"] = images
+            doc["textures"] = images.indices.map { ["source": $0] }
+        }
+        var json = try JSONSerialization.data(withJSONObject: doc, options: [.sortedKeys, .withoutEscapingSlashes])
+        while !json.count.isMultiple(of: 4) { json.append(32) }
+        let count = 28 + json.count + aligned
+        guard count <= Int(UInt32.max) else { throw ModelingError("GLB exceeds 4 GiB") }
+        var data = Data(capacity: count)
+        func word(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        word(0x46546C67)
+        word(2)
+        word(UInt32(count))
+        word(UInt32(json.count))
+        word(0x4E4F534A)
+        data.append(json)
+        word(UInt32(aligned))
+        word(0x004E4942)
+        let base = data.count
+        data.count = count
+        try data.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+            for (offset, image) in bitmaps {
+                let start = base + offset
+                _ = image.copyBytes(to: UnsafeMutableRawBufferPointer(rebasing: raw[start..<(start + image.count)]))
+            }
+            for (offset, draw, name) in geometry {
+                // The four consecutive views use aligned 32-bit words in
+                // POSITION, NORMAL, TEXCOORD_0, then triangle index order.
+                let size = draw.mesh.vertices.count
+                let start = base + offset, lengthInBytes = 32 * size + 4 * draw.mesh.indices.count
+                let target = UnsafeMutableRawBufferPointer(rebasing: raw[start..<(start + lengthInBytes)])
+                let words = target.bindMemory(to: UInt32.self)
+                for (i, vertex) in draw.mesh.vertices.enumerated() {
+                    let p = draw.transform(vertex.position), n = draw.transformNormal(vertex.normal)
+                    guard dot(p, p).isFinite, length(n) > 0, vertex.uv.x.isFinite, vertex.uv.y.isFinite
+                    else { throw ModelingError("Invalid vertex on \(name)") }
+                    let normal = 3 * (size + i), uv = 6 * size + 2 * i
+                    words[3 * i] = p.x.bitPattern.littleEndian
+                    words[3 * i + 1] = p.y.bitPattern.littleEndian
+                    words[3 * i + 2] = p.z.bitPattern.littleEndian
+                    words[normal] = n.x.bitPattern.littleEndian
+                    words[normal + 1] = n.y.bitPattern.littleEndian
+                    words[normal + 2] = n.z.bitPattern.littleEndian
+                    words[uv] = vertex.uv.x.bitPattern.littleEndian
+                    words[uv + 1] = vertex.uv.y.bitPattern.littleEndian
+                }
+                for (i, index) in draw.mesh.indices.enumerated() {
+                    words[8 * size + i] = index.littleEndian
+                }
+            }
+        }
+        return data
+    }
+}

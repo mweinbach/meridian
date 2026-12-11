@@ -1,0 +1,10 @@
+{"op":"load","path":"@scenes/Still-water.scene.json","details":false}
+{"op":"sound","seconds":5,"simulate":true,"solo":"Fog bell","path":"@renders/Still-shell.wav"}
+{"op":"load","path":"@scenes/main.scene.json","details":false}
+{"op":"acoustics","name":"Fog bell","ticks":72}
+{"op":"sound","simulate":true,"solo":"Fog bell","seconds":5,"path":"@renders/Shell.wav"}
+{"op":"physicalMaterial","name":"Bell bronze","youngModulus":28000000000}
+{"op":"acoustics","name":"Fog bell","ticks":72}
+{"op":"sound","simulate":true,"solo":"Fog bell","seconds":5,"path":"@renders/Quarter-stiffness.wav"}
+{"op":"load","path":"@scenes/main.scene.json","details":false}
+{"op":"assert","path":"/usesRecordedAudio","equals":false}

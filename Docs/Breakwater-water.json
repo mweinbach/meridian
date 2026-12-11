@@ -1,0 +1,1481 @@
+{
+  "dateUTC": "2026-12-09",
+  "project": "Examples/Breakwater/Meridian.project.json",
+  "sceneSHA256": "0e65709a13ce66b7c0a5c8fba0fcac37629621755344ace53375bee482e5b234",
+  "frequencyHz": 60,
+  "recipe": "Examples/Breakwater/Scripts/Breakers.jsonl",
+  "video": {
+    "path": "Examples/Breakwater/Review/Breakers.mp4",
+    "sha256": "11f97acb20fba0403caa3e737cf7b5db2ddd535d8791e5ed493e88be2927f4cd",
+    "bytes": 21748906,
+    "width": 1920,
+    "height": 1080,
+    "frames": 240,
+    "shutterDegrees": 180,
+    "startTick": 356
+  },
+  "visualComparison": {
+    "method": "Both clips start at frame zero. Decode 240 frames with each clip's tagged color matrix and area-filter to 320 by 180 RGB. Both clips use the same luma weights of 0.2126, 0.7152 and 0.0722 on display RGB. Record the percent above 148 of 255, averaged in one-second windows. Boxes use top-left coordinates with exclusive right and bottom edges. Peaks are the first maximum in [1,5) and [5,10) seconds. Positive offsets mean a later engine peak.",
+    "command": "node Examples/Breakwater/Scripts/CompareWater.mjs REFERENCE.mp4",
+    "reference": {
+      "description": "User-supplied fixed view of a breaking wave on rocks",
+      "width": 1280,
+      "height": 720,
+      "frames": 240,
+      "frameRate": 24
+    },
+    "scope": "This comparison measures screen brightness and timing. Foam, spray, rock highlights and exposure can all contribute. The reference remains outside the project. Neither the simulation nor the renderer reads it.",
+    "fps": 24,
+    "width": 320,
+    "height": 180,
+    "threshold": 148,
+    "boxes": {
+      "crest": [
+        65,
+        0,
+        319,
+        67
+      ],
+      "top": [
+        94,
+        58,
+        287,
+        103
+      ],
+      "ledge": [
+        42,
+        98,
+        312,
+        150
+      ],
+      "pool": [
+        0,
+        151,
+        320,
+        180
+      ]
+    },
+    "comparison": {
+      "crest": {
+        "source": {
+          "wash": {
+            "frame": 81,
+            "seconds": 3.375,
+            "percent": 2.756
+          },
+          "surge": {
+            "frame": 170,
+            "seconds": 7.083,
+            "percent": 28.264
+          },
+          "perSecond": [
+            0.285,
+            0.797,
+            1.646,
+            2.442,
+            2.064,
+            3.6,
+            21.281,
+            15.371,
+            2.075,
+            0.792
+          ]
+        },
+        "render": {
+          "wash": {
+            "frame": 118,
+            "seconds": 4.917,
+            "percent": 1.422
+          },
+          "surge": {
+            "frame": 172,
+            "seconds": 7.167,
+            "percent": 28.035
+          },
+          "perSecond": [
+            1.273,
+            0.016,
+            0.193,
+            0.006,
+            0.527,
+            1.602,
+            10.673,
+            14.868,
+            1.415,
+            0.08
+          ]
+        },
+        "washOffsetFrames": 37,
+        "surgeOffsetFrames": 2
+      },
+      "top": {
+        "source": {
+          "wash": {
+            "frame": 48,
+            "seconds": 2,
+            "percent": 3.132
+          },
+          "surge": {
+            "frame": 181,
+            "seconds": 7.542,
+            "percent": 51.307
+          },
+          "perSecond": [
+            0,
+            0.491,
+            0.63,
+            0.08,
+            0.081,
+            0.421,
+            3.678,
+            40.177,
+            6.917,
+            0.466
+          ]
+        },
+        "render": {
+          "wash": {
+            "frame": 52,
+            "seconds": 2.167,
+            "percent": 0.311
+          },
+          "surge": {
+            "frame": 181,
+            "seconds": 7.542,
+            "percent": 48.9
+          },
+          "perSecond": [
+            0.002,
+            0,
+            0.076,
+            0.005,
+            0,
+            0.011,
+            1.334,
+            32.955,
+            9.118,
+            0.147
+          ]
+        },
+        "washOffsetFrames": 4,
+        "surgeOffsetFrames": 0
+      },
+      "ledge": {
+        "source": {
+          "wash": {
+            "frame": 54,
+            "seconds": 2.25,
+            "percent": 28.761
+          },
+          "surge": {
+            "frame": 191,
+            "seconds": 7.958,
+            "percent": 54.43
+          },
+          "perSecond": [
+            0.26,
+            8.254,
+            22.159,
+            10.037,
+            0.626,
+            0.172,
+            0.241,
+            30.09,
+            22.627,
+            2.679
+          ]
+        },
+        "render": {
+          "wash": {
+            "frame": 61,
+            "seconds": 2.542,
+            "percent": 28.511
+          },
+          "surge": {
+            "frame": 190,
+            "seconds": 7.917,
+            "percent": 53.127
+          },
+          "perSecond": [
+            2.006,
+            7.158,
+            21.619,
+            4.343,
+            3.445,
+            1.213,
+            3.69,
+            28.23,
+            27.726,
+            5.481
+          ]
+        },
+        "washOffsetFrames": 7,
+        "surgeOffsetFrames": -1
+      },
+      "pool": {
+        "source": {
+          "wash": {
+            "frame": 47,
+            "seconds": 1.958,
+            "percent": 37.489
+          },
+          "surge": {
+            "frame": 219,
+            "seconds": 9.125,
+            "percent": 59.763
+          },
+          "perSecond": [
+            4.512,
+            24.428,
+            31.719,
+            21.93,
+            14.865,
+            7.226,
+            4.957,
+            38.539,
+            54.245,
+            48.521
+          ]
+        },
+        "render": {
+          "wash": {
+            "frame": 47,
+            "seconds": 1.958,
+            "percent": 33.039
+          },
+          "surge": {
+            "frame": 215,
+            "seconds": 8.958,
+            "percent": 56.444
+          },
+          "perSecond": [
+            2.325,
+            11.777,
+            19.459,
+            22.448,
+            8.581,
+            1.762,
+            6.844,
+            25.689,
+            46.6,
+            43.323
+          ]
+        },
+        "washOffsetFrames": 0,
+        "surgeOffsetFrames": -4
+      }
+    }
+  },
+  "nativeGauges": {
+    "instructions": "Run the project ProbeWater recipe on a new load. Sample offsets share a single private simulation. Distances and levels are in metres. Velocities are in metres per second. The coverage and aeration fields are normalized fractions.",
+    "recipe": "Examples/Breakwater/Scripts/ProbeWater.jsonl",
+    "startTick": 401,
+    "probes": [
+      {
+        "sample": {
+          "contact": {
+            "aeration": 0.10839066,
+            "closingSpeed": 0,
+            "distance": 0.10950215,
+            "entity": "Sea Skerry 107",
+            "faceNormal": [
+              -0.14961684,
+              0.74146616,
+              0.6540969
+            ],
+            "point": [
+              4.182901059091091,
+              -1.6690421843528747,
+              -14.271841098666192
+            ],
+            "retention": 0.87,
+            "runUp": 0.0008073759,
+            "surface": "stone"
+          },
+          "crest": 0,
+          "elevation": -1.6675771447923033,
+          "normal": [
+            -0.057392854,
+            0.99835145,
+            -0.0006218048
+          ],
+          "velocity": [
+            -0.008672305,
+            0.21457629,
+            -0.13685215
+          ]
+        },
+        "tick": 401,
+        "xz": [
+          4.2,
+          -14.38
+        ]
+      },
+      {
+        "sample": {
+          "contact": {
+            "aeration": 0.20527764,
+            "closingSpeed": 0.3806139,
+            "distance": 0.0007966656,
+            "entity": "Quay Rinse pile 2",
+            "faceNormal": [
+              0.08019055,
+              0.021659978,
+              0.9965442
+            ],
+            "point": [
+              5.359936455860734,
+              -1.7647657611966132,
+              -5.250794127350673
+            ],
+            "retention": 1,
+            "runUp": 0.0063273436,
+            "surface": "wood"
+          },
+          "crest": 0,
+          "elevation": -1.761402473654598,
+          "normal": [
+            0.05135237,
+            0.98136526,
+            0.18516287
+          ],
+          "velocity": [
+            0.0848239,
+            0.083824255,
+            -0.39275286
+          ]
+        },
+        "tick": 401,
+        "xz": [
+          5.36,
+          -5.25
+        ]
+      },
+      {
+        "sample": {
+          "contact": {
+            "aeration": 0.20178667,
+            "closingSpeed": 0.32077792,
+            "distance": 0.11445274,
+            "entity": "Sea Starboard",
+            "faceNormal": [
+              0.23568961,
+              0.029459052,
+              0.9713817
+            ],
+            "point": [
+              6.746725582778454,
+              -1.8146541410684585,
+              -3.768711303472519
+            ],
+            "retention": 0.45,
+            "runUp": 0.0045118714,
+            "surface": "metal"
+          },
+          "crest": 0,
+          "elevation": -1.8084766605030744,
+          "normal": [
+            0.110438734,
+            0.99350876,
+            0.027269097
+          ],
+          "velocity": [
+            0.2474772,
+            -0.52898806,
+            -0.63694394
+          ]
+        },
+        "tick": 401,
+        "xz": [
+          6.72,
+          -3.88
+        ]
+      },
+      {
+        "sample": {
+          "contact": {
+            "aeration": 0.019983543,
+            "closingSpeed": 0,
+            "distance": 0.053310182,
+            "entity": "Sea Starboard fender",
+            "faceNormal": [
+              0.96134007,
+              0.094102025,
+              -0.25878555
+            ],
+            "point": [
+              7.238430173099041,
+              -1.799592643380165,
+              -4.5064896982908245
+            ],
+            "retention": 0.59,
+            "runUp": 0,
+            "surface": "rubber"
+          },
+          "crest": 0.10451928,
+          "elevation": -1.8089413636850076,
+          "normal": [
+            0.16782182,
+            0.9805997,
+            -0.101292096
+          ],
+          "velocity": [
+            0.26973775,
+            -0.6939339,
+            -0.16414301
+          ]
+        },
+        "tick": 401,
+        "xz": [
+          7.29,
+          -4.52
+        ]
+      },
+      {
+        "sample": {
+          "crest": 0,
+          "elevation": -2.2099054598808285,
+          "normal": [
+            0.107013024,
+            0.9938133,
+            -0.02972231
+          ],
+          "velocity": [
+            1.340345,
+            -0.015688308,
+            -0.8710018
+          ]
+        },
+        "tick": 401,
+        "xz": [
+          9,
+          -4.2
+        ]
+      },
+      {
+        "sample": {
+          "contact": {
+            "aeration": 0.1071193,
+            "closingSpeed": 0,
+            "distance": 0.03158856,
+            "entity": "Sea Skerry 107",
+            "faceNormal": [
+              -0.19724345,
+              0.62116647,
+              0.7584505
+            ],
+            "point": [
+              4.192565225809813,
+              -1.5921919675171374,
+              -14.349298837706447
+            ],
+            "retention": 0.87,
+            "runUp": 0.00056825817,
+            "surface": "stone"
+          },
+          "crest": 0.05961048,
+          "elevation": -1.591255966501776,
+          "normal": [
+            -0.021879824,
+            0.9996809,
+            0.012630733
+          ],
+          "runoff": [
+            {
+              "breaker": 1,
+              "film": {
+                "aeration": 0,
+                "depth": 0,
+                "entity": "Sea Skerry 107",
+                "lastWetTick": 645,
+                "point": [
+                  4.206994581222534,
+                  -1.5283308693766593,
+                  -14.398153668642044
+                ],
+                "surface": "stone",
+                "velocity": [
+                  0,
+                  0
+                ]
+              },
+              "foam": 0,
+              "impact": 0,
+              "rise": 0
+            },
+            {
+              "breaker": 2,
+              "film": {
+                "aeration": 0.6094259,
+                "depth": 0.0014532658,
+                "entity": "Sea Skerry 107",
+                "point": [
+                  4.1922527384757995,
+                  -1.537694431245327,
+                  -14.394011363983154
+                ],
+                "surface": "stone",
+                "velocity": [
+                  0.13293429,
+                  1.6617982
+                ]
+              },
+              "foam": 0,
+              "impact": 0,
+              "rise": 0
+            }
+          ],
+          "velocity": [
+            -0.085502,
+            0.16607165,
+            0.102888145
+          ]
+        },
+        "tick": 763,
+        "xz": [
+          4.2,
+          -14.38
+        ]
+      },
+      {
+        "sample": {
+          "crest": 0,
+          "elevation": -1.6585460563807282,
+          "normal": [
+            0.064553484,
+            0.99780893,
+            -0.014499024
+          ],
+          "runoff": [
+            {
+              "breaker": 2,
+              "film": {
+                "aeration": 0.7574824,
+                "depth": 0.06169981,
+                "entity": "Sea Skerry 108",
+                "lastWetTick": 814,
+                "point": [
+                  5.2464956176280975,
+                  -0.8297146105766295,
+                  -15.216509923934936
+                ],
+                "surface": "stone",
+                "velocity": [
+                  0.5797032,
+                  2.7738647
+                ]
+              },
+              "foam": 0,
+              "impact": 0,
+              "rise": 0
+            }
+          ],
+          "velocity": [
+            0.00048800668,
+            -0.22184011,
+            -0.004051575
+          ]
+        },
+        "tick": 814,
+        "xz": [
+          5.24,
+          -15.22
+        ]
+      },
+      {
+        "sample": {
+          "contact": {
+            "aeration": 0.031427138,
+            "closingSpeed": 0.043967284,
+            "distance": 0.056096442,
+            "entity": "Sea Skerry 109",
+            "faceNormal": [
+              0.011312973,
+              -0.72540104,
+              0.6882335
+            ],
+            "point": [
+              6.400638391822577,
+              -1.6988615722954272,
+              -14.94390719011426
+            ],
+            "retention": 0.87,
+            "runUp": 0.000098561795,
+            "surface": "stone"
+          },
+          "crest": 0,
+          "elevation": -1.6981349461426725,
+          "normal": [
+            -0.0006354186,
+            0.9999027,
+            0.01393596
+          ],
+          "runoff": [
+            {
+              "breaker": 2,
+              "film": {
+                "aeration": 0.6895419,
+                "depth": 0.039963003,
+                "entity": "Sea Skerry 109",
+                "lastWetTick": 814,
+                "point": [
+                  6.409434003829956,
+                  -0.9900901460647582,
+                  -15.008106098175048
+                ],
+                "surface": "stone",
+                "velocity": [
+                  1.4109006,
+                  2.4699671
+                ]
+              },
+              "foam": 0,
+              "impact": 0,
+              "rise": 0
+            }
+          ],
+          "velocity": [
+            0.096759304,
+            -0.018456765,
+            -0.09458567
+          ]
+        },
+        "tick": 814,
+        "xz": [
+          6.4,
+          -15
+        ]
+      },
+      {
+        "sample": {
+          "contact": {
+            "aeration": 0.09150719,
+            "closingSpeed": 0.10824153,
+            "distance": 0.13270086,
+            "entity": "Sea Skerry 107",
+            "faceNormal": [
+              -0.122704335,
+              0.77041394,
+              0.6256245
+            ],
+            "point": [
+              4.160068345069885,
+              -1.6876052425801753,
+              -14.253449683189393
+            ],
+            "retention": 0.87,
+            "runUp": 0.00059736136,
+            "surface": "stone"
+          },
+          "crest": 0,
+          "elevation": -1.6902165975922252,
+          "normal": [
+            0.02650329,
+            0.9996476,
+            0.001485155
+          ],
+          "runoff": [
+            {
+              "breaker": 2,
+              "film": {
+                "aeration": 0.7518829,
+                "depth": 0.026699392,
+                "entity": "Sea Skerry 107",
+                "lastWetTick": 846,
+                "point": [
+                  4.1922527384757995,
+                  -1.537694431245327,
+                  -14.394011363983154
+                ],
+                "surface": "stone",
+                "velocity": [
+                  -0.9588252,
+                  2.137343
+                ]
+              },
+              "foam": 0.000054001808,
+              "foamVelocity": [
+                -0.36624488,
+                0.40354848
+              ],
+              "impact": 0,
+              "rise": -5.2140166e-7
+            }
+          ],
+          "velocity": [
+            0.08953925,
+            -0.07950636,
+            -0.037251912
+          ]
+        },
+        "tick": 846,
+        "xz": [
+          4.2,
+          -14.38
+        ]
+      },
+      {
+        "sample": {
+          "crest": 0,
+          "elevation": -1.6550402424733328,
+          "normal": [
+            0.07531922,
+            0.99644077,
+            0.037851986
+          ],
+          "runoff": [
+            {
+              "breaker": 2,
+              "foam": 0.9361517,
+              "foamVelocity": [
+                -0.10631228,
+                0.78415674
+              ],
+              "impact": 0.448667,
+              "rise": 0.05032362
+            }
+          ],
+          "velocity": [
+            0.1559561,
+            0.0029933208,
+            -0.095443144
+          ]
+        },
+        "tick": 846,
+        "xz": [
+          5.2,
+          -14.12
+        ]
+      }
+    ],
+    "pickedStone": {
+      "request": {
+        "uv": [
+          0.2757,
+          0.6349
+        ],
+        "aspect": 1.7777777777777777
+      },
+      "result": {
+        "distance": 4.874516,
+        "faceNormal": [
+          0.34635642,
+          0.9154965,
+          0.20470318
+        ],
+        "id": "Sea Skerry 107",
+        "meshUV": [
+          0.45066705,
+          0.26989827
+        ],
+        "normal": [
+          0.13299331,
+          0.9329777,
+          0.3344628
+        ],
+        "part": 0,
+        "point": [
+          4.669418968597517,
+          -1.4558855150520054,
+          -14.483766137586048
+        ],
+        "shading": "standard",
+        "surface": "stone",
+        "triangle": 1680
+      }
+    },
+    "liveTickAfterSurvey": 401,
+    "screenPicks": [
+      {
+        "request": {
+          "sequence": "High Water",
+          "ticks": 814,
+          "uv": [
+            0.478,
+            0.346
+          ],
+          "aspect": 1.3958333333333333
+        },
+        "result": {
+          "sample": {
+            "crest": 0,
+            "elevation": -1.6592458878300385,
+            "normal": [
+              0.06353927,
+              0.9978907,
+              -0.013301424
+            ],
+            "runoff": [
+              {
+                "breaker": 2,
+                "film": {
+                  "aeration": 0.7574824,
+                  "depth": 0.06169981,
+                  "entity": "Sea Skerry 108",
+                  "lastWetTick": 814,
+                  "point": [
+                    5.2464956176280975,
+                    -0.8297146105766295,
+                    -15.216509923934936
+                  ],
+                  "surface": "stone",
+                  "velocity": [
+                    0.5797032,
+                    2.7738647
+                  ]
+                },
+                "foam": 0,
+                "impact": 0,
+                "rise": 0
+              }
+            ],
+            "velocity": [
+              0.004221836,
+              -0.21815689,
+              -0.0037346077
+            ]
+          },
+          "target": {
+            "kind": "entity",
+            "mesh": {
+              "distance": 5.043787,
+              "faceNormal": [
+                0.066298865,
+                0.91393024,
+                0.40041974
+              ],
+              "id": "Sea Skerry 108",
+              "meshUV": [
+                0.27089688,
+                0.59715056
+              ],
+              "normal": [
+                0.06250887,
+                0.90554446,
+                0.41962114
+              ],
+              "part": 0,
+              "point": [
+                5.25143006771251,
+                -0.8296093155873359,
+                -15.217568187335747
+              ],
+              "shading": "standard",
+              "surface": "stone",
+              "triangle": 613
+            },
+            "point": [
+              5.25143006771251,
+              -0.8296093155873359,
+              -15.217568187335747
+            ]
+          },
+          "tick": 814
+        },
+        "studioFrame": {
+          "center": [
+            0.23168945,
+            0.26538086,
+            0.30932617
+          ],
+          "fingerprint": "6411c785a75a28d9",
+          "height": 1344,
+          "meanLuminance": 0.13932237532741115,
+          "peakLuminance": 5.1959734375,
+          "renderHeight": 1344,
+          "renderWidth": 1876,
+          "renderer": "Metal 4.1 · Apple M5 Ultra",
+          "tick": 814,
+          "triangles": 478520,
+          "visibleDraws": 112,
+          "width": 1876
+        }
+      },
+      {
+        "request": {
+          "sequence": "High Water",
+          "ticks": 846,
+          "uv": [
+            0.44,
+            0.93
+          ],
+          "aspect": 1.3958333333333333
+        },
+        "result": {
+          "sample": {
+            "crest": 0,
+            "elevation": -1.692485780790448,
+            "normal": [
+              -0.013954479,
+              0.99815327,
+              0.05912218
+            ],
+            "runoff": [
+              {
+                "breaker": 2,
+                "foam": 0.7299225,
+                "foamVelocity": [
+                  0.20613338,
+                  0.8345716
+                ],
+                "impact": 0.12484747,
+                "rise": 0.025129247
+              }
+            ],
+            "velocity": [
+              0.23807183,
+              0.039831076,
+              -0.063009635
+            ]
+          },
+          "target": {
+            "kind": "ocean",
+            "point": [
+              5.883067090691744,
+              -1.692415959952863,
+              -13.81896276815299
+            ]
+          },
+          "tick": 846
+        },
+        "studioFrame": {
+          "center": [
+            0.30786133,
+            0.3623047,
+            0.4321289
+          ],
+          "fingerprint": "7bbb6c32d1a748d9",
+          "height": 1344,
+          "meanLuminance": 0.1423646468760918,
+          "peakLuminance": 3.731316015625,
+          "renderHeight": 1344,
+          "renderWidth": 1876,
+          "renderer": "Metal 4.1 · Apple M5 Ultra",
+          "tick": 846,
+          "triangles": 478997,
+          "visibleDraws": 110,
+          "width": 1876
+        }
+      }
+    ],
+    "liveTickAfterScreenPicks": 0,
+    "independentFixture": {
+      "recipe": "Examples/CoastalWater.jsonl",
+      "samples": [
+        {
+          "sample": {
+            "crest": 0.0993607,
+            "elevation": 0.09468793869018555,
+            "normal": [
+              0.022397233,
+              0.9975092,
+              -0.066886924
+            ],
+            "runoff": [
+              {
+                "breaker": 0,
+                "film": {
+                  "aeration": 0.8269498,
+                  "depth": 0.07195707,
+                  "entity": "Shelf",
+                  "lastWetTick": 140,
+                  "point": [
+                    0,
+                    0.4699999988079071,
+                    0.36085936427116394
+                  ],
+                  "surface": "stone",
+                  "velocity": [
+                    0.14962462,
+                    2.6330523
+                  ]
+                },
+                "foam": 0,
+                "impact": 0,
+                "rise": 0
+              }
+            ],
+            "velocity": [
+              -0.018447554,
+              -0.24564797,
+              0.24854062
+            ]
+          },
+          "tick": 140,
+          "xz": [
+            0,
+            0.36
+          ]
+        },
+        {
+          "sample": {
+            "crest": 0,
+            "elevation": -0.023461130913347006,
+            "normal": [
+              0.045247186,
+              0.9895501,
+              -0.13690606
+            ],
+            "runoff": [
+              {
+                "breaker": 0,
+                "foam": 0.9785865,
+                "foamVelocity": [
+                  0,
+                  0.85999995
+                ],
+                "impact": 0.8389515,
+                "rise": 0.036411434
+              }
+            ],
+            "velocity": [
+              0.07148341,
+              -0.21006171,
+              -0.18719228
+            ]
+          },
+          "tick": 199,
+          "xz": [
+            0,
+            1.6
+          ]
+        },
+        {
+          "sample": {
+            "contact": {
+              "aeration": 0.06336516,
+              "closingSpeed": 0,
+              "distance": 4.656613e-10,
+              "entity": "Post",
+              "faceNormal": [
+                0,
+                0,
+                1
+              ],
+              "point": [
+                -1.8200000004656613,
+                0.13553720712661743,
+                1.165
+              ],
+              "retention": 1,
+              "runUp": 0.000095124575,
+              "surface": "wood"
+            },
+            "crest": 0.16208822,
+            "elevation": 0.1337852216383908,
+            "normal": [
+              -0.056995325,
+              0.9931101,
+              0.102390505
+            ],
+            "runoff": [
+              {
+                "breaker": 0,
+                "foam": 4.7683716e-7,
+                "foamVelocity": [
+                  -0.104548275,
+                  0.106267
+                ],
+                "impact": 4.172325e-7,
+                "rise": 2.6938181e-8
+              }
+            ],
+            "velocity": [
+              0.032885406,
+              0.13874602,
+              0.3479119
+            ]
+          },
+          "tick": 140,
+          "xz": [
+            -1.82,
+            1.165
+          ]
+        },
+        {
+          "sample": {
+            "contact": {
+              "aeration": 0.014823739,
+              "closingSpeed": 0,
+              "distance": 0,
+              "entity": "Fender",
+              "faceNormal": [
+                0,
+                0,
+                1
+              ],
+              "point": [
+                1.87,
+                0.10344533622264862,
+                1.28
+              ],
+              "retention": 0.59,
+              "runUp": 0,
+              "surface": "rubber"
+            },
+            "crest": 0.05302535,
+            "elevation": 0.09052779614921747,
+            "normal": [
+              0.073726304,
+              0.99643284,
+              -0.0410603
+            ],
+            "velocity": [
+              -0.10375478,
+              -0.18666953,
+              0.19325346
+            ]
+          },
+          "tick": 140,
+          "xz": [
+            1.87,
+            1.28
+          ]
+        }
+      ]
+    }
+  },
+  "collision": {
+    "method": "Use the complete saved level and the same wave settings for both solvers. For each accepted cell transition, check the flight against intermediate bed heights at 63 sub-tick points on its gravity arc. Ignore intrusions below 0.1 mm. The production solver traverses cell faces in time order. The original solver only inspected the endpoint. Each event runs for 290 ticks. A residual measures the largest difference between supplied water and the sum remaining on the bed, retained, airborne and drained.",
+    "events": [
+      {
+        "index": 0,
+        "firstTick": 489,
+        "cellSizeM": 0.034,
+        "suppliedLiters": 19.347500893683726,
+        "oldPenetrations": 376,
+        "parcelSteps": 106894,
+        "cellTransits": 27985,
+        "penetrations": 0,
+        "maxMassResidualM3": 7.513549123150387e-10
+      },
+      {
+        "index": 1,
+        "firstTick": 510,
+        "cellSizeM": 0.034,
+        "suppliedLiters": 40.047203219747004,
+        "oldPenetrations": 72,
+        "parcelSteps": 59888,
+        "cellTransits": 15550,
+        "penetrations": 0,
+        "maxMassResidualM3": 2.5289457819543948e-9
+      },
+      {
+        "index": 2,
+        "firstTick": 716,
+        "cellSizeM": 0.0426046875,
+        "suppliedLiters": 933.7383991715154,
+        "oldPenetrations": 5058,
+        "parcelSteps": 1190557,
+        "cellTransits": 275787,
+        "penetrations": 0,
+        "maxMassResidualM3": 1.0046900311699858e-8
+      }
+    ],
+    "oldPenetrations": 5506,
+    "penetrations": 0,
+    "parcelSteps": 1357339,
+    "cellTransits": 319322,
+    "guardFixture": "A shelf feeds a 26 mm metal barrier on a 34 mm grid. Each controlled run lasts 190 ticks. Counts beyond the wall exclude half a cell of boundary uncertainty.",
+    "walls": [
+      {
+        "row": 31,
+        "windMps": 40,
+        "yawDegrees": 0,
+        "beforePenetrations": 12,
+        "beforeLandings": 1,
+        "penetrations": 0,
+        "landingsBeyond": 0,
+        "wetCellsBeyond": 0,
+        "fallSamplesBeyond": 0
+      },
+      {
+        "row": 35,
+        "windMps": 40,
+        "yawDegrees": 0,
+        "beforePenetrations": 14,
+        "beforeLandings": 0,
+        "penetrations": 0,
+        "landingsBeyond": 0,
+        "wetCellsBeyond": 0,
+        "fallSamplesBeyond": 0
+      },
+      {
+        "row": 30,
+        "windMps": 30,
+        "yawDegrees": 0,
+        "beforePenetrations": 0,
+        "beforeLandings": 0,
+        "penetrations": 0,
+        "landingsBeyond": 0,
+        "wetCellsBeyond": 0,
+        "fallSamplesBeyond": 0
+      },
+      {
+        "row": 27,
+        "windMps": 8,
+        "yawDegrees": 45,
+        "beforePenetrations": 132,
+        "beforeLandings": 26,
+        "penetrations": 0,
+        "landingsBeyond": 0,
+        "wetCellsBeyond": 0,
+        "fallSamplesBeyond": 0
+      },
+      {
+        "row": 30,
+        "windMps": 0,
+        "yawDegrees": 45,
+        "beforePenetrations": 115,
+        "beforeLandings": 36,
+        "penetrations": 0,
+        "landingsBeyond": 0,
+        "wetCellsBeyond": 0,
+        "fallSamplesBeyond": 0
+      },
+      {
+        "row": 30,
+        "windMps": 8,
+        "yawDegrees": -45,
+        "beforePenetrations": 132,
+        "beforeLandings": 31,
+        "penetrations": 0,
+        "landingsBeyond": 0,
+        "wetCellsBeyond": 0,
+        "fallSamplesBeyond": 0
+      },
+      {
+        "row": 36,
+        "windMps": 40,
+        "yawDegrees": 45,
+        "beforePenetrations": 153,
+        "beforeLandings": 39,
+        "penetrations": 0,
+        "landingsBeyond": 0,
+        "wetCellsBeyond": 0,
+        "fallSamplesBeyond": 0
+      }
+    ],
+    "caseTests": [
+      "BreakerFlightTests",
+      "BreakerCornerTests",
+      "BreakerLipTests",
+      "BreakerReturnTests",
+      "BreakerBoundaryTests",
+      "OceanTargetTests",
+      "ContactFilterTests"
+    ],
+    "pooling": {
+      "note": "Separate geometry fixtures. A continuous bridge between the two shelves still passed flow.",
+      "unsupportedCornerPeakMmBefore": 6.584,
+      "unsupportedCornerPeakMmAfter": 0,
+      "disconnectedPoolImbalanceMlBefore": 50.38,
+      "disconnectedPoolImbalanceMlAfter": 0
+    }
+  },
+  "splashContacts": {
+    "method": "Read the emitted plume vertices at selected High Water ticks. Recover the base from the center and ballistic rise and intersect a vertical ray with the full displaced ocean mesh. Compare the prior local wave estimate with the final visible anchor at the same XZ. Test the drift and each of the 16 outer vertices against the waterline cuts.",
+    "ticks": [
+      540,
+      553,
+      565,
+      567,
+      776,
+      786,
+      788,
+      799,
+      805,
+      810,
+      815,
+      817,
+      820,
+      827,
+      832,
+      835,
+      838,
+      847,
+      852,
+      858,
+      860,
+      870,
+      880,
+      885,
+      890,
+      898,
+      902,
+      907,
+      916,
+      925,
+      926,
+      940
+    ],
+    "previousHeight": {
+      "samples": 11520,
+      "maxErrorMm": 54.666763,
+      "above20mm": 212,
+      "above1mm": 8178,
+      "above0_01mm": 11484
+    },
+    "renderedHeight": {
+      "samples": 11520,
+      "maxErrorMm": 0.001322478,
+      "above20mm": 0,
+      "above1mm": 0,
+      "above0_01mm": 0
+    },
+    "unconstrainedPathsAcrossCuts": 316,
+    "emittedCentersAcrossCuts": 0,
+    "outerVertexPaths": 184320,
+    "outerPathsAcrossCuts": 0
+  },
+  "renderPrecision": {
+    "camera": "A flat emission panel at 4.61 metres was inclined 0.264 radians and measured at four vertical fields of view in classic Metal and Metal 4.1. The control compares ambient occlusion on and off over 21,812 panel pixels. A second panel creates a real step. The two renderers agreed on all checks.",
+    "panel": [
+      {
+        "fovY": 0.065,
+        "oldPixelsDarkenedOver0_002": 16400,
+        "newPixelsDarkenedOver0_002": 0,
+        "peakContactDarkening": 0.14648438
+      },
+      {
+        "fovY": 0.112,
+        "oldPixelsDarkenedOver0_002": 15416,
+        "newPixelsDarkenedOver0_002": 0,
+        "peakContactDarkening": 0.140625
+      },
+      {
+        "fovY": 0.188,
+        "oldPixelsDarkenedOver0_002": 15580,
+        "newPixelsDarkenedOver0_002": 0,
+        "peakContactDarkening": 0.103271484
+      },
+      {
+        "fovY": 0.31,
+        "oldPixelsDarkenedOver0_002": 13120,
+        "newPixelsDarkenedOver0_002": 0,
+        "peakContactDarkening": 0.096191406
+      }
+    ],
+    "contact": "Native triangle depth determines the opacity ramp for a foam film 6 mm above sloping stone. Each Metal renderer checked 462 samples with maximum error below 0.005. The GL driver checks included the open scene, a window and an overlapping pane.",
+    "contactCoverageError": {
+      "macOS_GL": 0.00051540136,
+      "macOS_ANGLE_ES3": 0.00053942204
+    },
+    "droplets": {
+      "sampleRadiusMm": 5,
+      "minimumSupportFractionBefore": 0.5773501,
+      "minimumSupportFractionAfter": 0.81649464,
+      "trianglesPerStreamDrop": 32,
+      "trianglesPerAirborneDrop": 20,
+      "scope": "A separate geometry-only study at ticks 828 through 839 compared the prior and rounded bead templates. It measured 48 warm samples per variant, including film and impacts, without GPU presentation.",
+      "priorMedianMs": 1.832583,
+      "roundedMedianMs": 1.980125,
+      "priorP95Ms": 2.00825,
+      "roundedP95Ms": 2.104416
+    }
+  },
+  "additionalFixtures": {
+    "note": "Independent development fixtures isolate the effect of individual changes. They do not measure every point in the game.",
+    "contactPressure": {
+      "barriersMm": [
+        8,
+        40
+      ],
+      "orientations": 41,
+      "samples": 1722,
+      "leaksBefore": 1722,
+      "leaksAfter": 0
+    },
+    "interpolation": {
+      "barrierMm": 8,
+      "behindMm": [
+        20,
+        180
+      ],
+      "heightAndSlopeMeasurements": 55080,
+      "remainingLeakingMeasurements": 0,
+      "verticesCorrected": 43
+    },
+    "carrier": {
+      "samples": 183,
+      "originOffsetsM": [
+        0,
+        1000000000000,
+        -1000000000000
+      ],
+      "maximumDifferenceFromEquivalentDirectMotion": 0,
+      "midpointClosingSpeedMps": 2.998889,
+      "midpointRunUpM": 0.146
+    },
+    "buoy": {
+      "sampledLaunches": 1061,
+      "maximumNormalErrorDegreesBelow": 0.035,
+      "reference": "Authored lathe profile",
+      "unchangedMooringTicks": 1100
+    },
+    "ledge": {
+      "path": "Examples/Breakwater/Art/Models/Sea/Skerry Ledge.obj",
+      "sha256": "38e42f24d82bc46bd640bbc155eacd84edafec09aca47fc493ba75c78c86f7d9",
+      "shells": 72,
+      "triangles": 7198,
+      "extraTriangles": 1920,
+      "flippedFaces": 0,
+      "intersections": 0
+    },
+    "gpuMask": {
+      "behavior": "Suppress contributions in an overflowing 25 cm bin. The CPU keeps the complete list. Above 2048 pixels on the long edge, GL retains hardware depth testing without softening the waterline.",
+      "maxEntries": 64,
+      "shaderProbes": {
+        "cgl": {
+          "initial": {
+            "across-1": 0,
+            "wrap": 0.052703857,
+            "source": 1,
+            "across-64": 0,
+            "across-65": 1,
+            "across-300": 1,
+            "full-0-x41": 0.7583008,
+            "full-401-x44": 0.7949219,
+            "full-817-x4": 0.7182617
+          },
+          "fixed": {
+            "across-1": 0,
+            "wrap": 0,
+            "source": 1,
+            "across-64": 0,
+            "across-65": 0,
+            "across-300": 0,
+            "full-0-x41": 0,
+            "full-401-x44": 0,
+            "full-817-x4": 0
+          }
+        },
+        "egl": {
+          "initial": {
+            "across-1": 0,
+            "wrap": 0.052734375,
+            "source": 1,
+            "across-64": 0,
+            "across-65": 1,
+            "across-300": 1,
+            "full-0-x41": 0.7583008,
+            "full-401-x44": 0.79589844,
+            "full-817-x4": 0.71875
+          },
+          "fixed": {
+            "across-1": 0,
+            "wrap": 0,
+            "source": 1,
+            "across-64": 0,
+            "across-65": 0,
+            "across-300": 0,
+            "full-0-x41": 0,
+            "full-401-x44": 0,
+            "full-817-x4": 0
+          }
+        }
+      }
+    },
+    "capacity": "Each breaker uses one reachable bed height per column in a fixed 128 by 128 bed and an 80 by 80 return grid. The placement of the visible surf follows the rendered ocean. The underlying motion stays independent of the view. This representation cannot resolve the interior of an arbitrary flooded cave."
+  }
+}

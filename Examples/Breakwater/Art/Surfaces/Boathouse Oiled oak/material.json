@@ -1,0 +1,15 @@
+{
+  "color" : [
+    0.225,
+    0.144,
+    0.079
+  ],
+  "metallic" : 0,
+  "pattern" : "weatheredTimber",
+  "relief" : 0.721,
+  "roughness" : 0.664,
+  "seed" : 8671,
+  "size" : 256,
+  "surface" : "wood",
+  "wear" : 0.491
+}

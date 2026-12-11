@@ -1,0 +1,3165 @@
+{
+  "validatedUTC": "2026-12-11T02:59:00.626Z",
+  "hardware": "Apple M5 Ultra",
+  "scope": "Current verification covers the release binaries, mixed and isolated water tests, delivery hashes, native rig reconstruction, gameplay replay and Metal benchmarks. The earlier acoustic tuning studies, dense authoring baseline, basin and modal preparation timings, and unchanged Sluice film metadata carry forward from 2026-12-10T17:36:04.028Z. Platform builds alone do not establish runtime performance on another device.",
+  "testRuns": {
+    "debug": {
+      "command": "(export MERIDIAN_VERIFY_MARA=1; for suite in MeridianTests MeridianStudioTests MeridianAndroidTests MeridianAgentTests; do xcrun xctest \".build/debug/$suite.xctest\" || exit 1; done)",
+      "targets": {
+        "MeridianTests": {
+          "tests": 952,
+          "failures": 0
+        },
+        "MeridianStudioTests": {
+          "tests": 57,
+          "failures": 0
+        },
+        "MeridianAndroidTests": {
+          "tests": 12,
+          "failures": 0
+        },
+        "MeridianAgentTests": {
+          "tests": 101,
+          "failures": 0
+        }
+      },
+      "total": 1122,
+      "warnings": 0,
+      "failures": 0
+    },
+    "release": {
+      "command": "MERIDIAN_VERIFY_DENSE_SHORE=1 MERIDIAN_VERIFY_MARA=1 MERIDIAN_MEASURE_BASINS=1 MERIDIAN_VERIFY_TEXTURES=8192 swift test -c release -j 4",
+      "targets": {
+        "MeridianTests": {
+          "tests": 952,
+          "failures": 0
+        },
+        "MeridianStudioTests": {
+          "tests": 57,
+          "failures": 0
+        },
+        "MeridianAndroidTests": {
+          "tests": 12,
+          "failures": 0
+        },
+        "MeridianAgentTests": {
+          "tests": 101,
+          "failures": 0
+        }
+      },
+      "total": 1122,
+      "warnings": 0,
+      "failures": 0
+    }
+  },
+  "platforms": {
+    "macOS": {
+      "applications": [
+        "Breakwater",
+        "Meridian Studio"
+      ],
+      "signing": "Local ad hoc signatures passed strict codesign verification",
+      "smoke": "Both signed applications passed hidden launch checks. The GLB, valve and four grooms matched the source project byte for byte. The Studio physics inspector was checked in a steel-panel session."
+    },
+    "GL": {
+      "smoke": "SDL3 1152x648, tick 569, 1005 draws and 20 lights",
+      "note": "pkg-config supplied a disallowed rpath flag. Homebrew SDL3 targets macOS 27 while the player targets 14.0. Only the development Mac was tested.",
+      "openGLES": "ANGLE 2.1.1, ES 3.0 over Metal on macOS. All eight 1280x720 readbacks passed orientation, finite-value and GL error checks. No physical Android device was used."
+    },
+    "iOS": {
+      "target": "arm64-apple-ios17.0",
+      "product": "Meridian",
+      "result": "Release library compiled"
+    },
+    "linux": {
+      "target": "x86_64-swift-linux-musl",
+      "product": "meridian",
+      "result": "Static release ELF linked"
+    },
+    "android": {
+      "package": "org.meridian.games.breakwater",
+      "abi": "arm64-v8a",
+      "targetSdk": 36,
+      "textureCap": 512,
+      "signing": "Development key, APK Signature Scheme v3",
+      "checks": [
+        "apksigner verify --verbose",
+        "zipalign -c -P 16 4",
+        "aapt2 dump badging",
+        "ZIP integrity",
+        "Embedded GLB readback and wheel hash"
+      ],
+      "installed": false,
+      "model": {
+        "triangles": 1099014,
+        "parts": 48,
+        "joints": 54,
+        "clips": 6,
+        "maps": 16,
+        "sha256": "4a0fbb73dd63c3b3fd49251082cda0daacc6e30257211f7679a3fec5a805e1fb"
+      }
+    }
+  },
+  "mcp": {
+    "server": {
+      "name": "meridian",
+      "version": "2.1.0"
+    },
+    "protocol": "2025-11-25",
+    "toolCount": 101,
+    "resources": [
+      "meridian://engine/schema",
+      "meridian://project/files",
+      "meridian://project/overview",
+      "meridian://project/work",
+      "meridian://scene/state"
+    ],
+    "readback": {
+      "fixtureCount": 8,
+      "dynamicOwners": 2,
+      "vibratingParts": 1,
+      "activeScene": "Levels/main.scene.json",
+      "unsavedChanges": false,
+      "missingFiles": [],
+      "script": "@scripts/Verify.jsonl",
+      "returnedErrors": 0,
+      "waterOnly": "boolean",
+      "receiverOnly": "boolean"
+    },
+    "parallel": {
+      "recipe": "Examples/ParallelPhysics.mjs",
+      "childProcesses": 5,
+      "privateUntilMerge": true,
+      "assemblyHeldUntilChildrenMerged": true,
+      "runs": [
+        {
+          "merged": 6,
+          "massKg": 21.600000381469727,
+          "firstModeHz": 36.47793791853834,
+          "triangles": 1048576,
+          "samePixels": true,
+          "renderer": "Software"
+        },
+        {
+          "merged": 6,
+          "massKg": 21.600000381469727,
+          "firstModeHz": 36.47793791853834,
+          "triangles": 1048576,
+          "samePixels": true,
+          "renderer": "Metal 4.1 · Apple M5 Ultra"
+        }
+      ]
+    },
+    "client": "Examples/MeridianMCP.mjs",
+    "breakwater": {
+      "project": "Examples/Breakwater",
+      "activeScene": "Levels/LastLight.scene.json",
+      "unsavedChanges": false,
+      "missingFiles": [],
+      "refineModel": {
+        "triangles": 1099014,
+        "sourceImages": 16,
+        "replaceImages": true
+      },
+      "verification": "Examples/VerifyMara.mjs",
+      "triangles": 1099014,
+      "parts": 48,
+      "joints": 54,
+      "clips": 6,
+      "maps": 16,
+      "privateUntilMerge": true,
+      "matchedShippedGLB": true,
+      "sha256": "f4fb10ea0a423f272e5d3efe0b28732d34de88317136732562bcf6a20eccac49"
+    }
+  },
+  "projects": {
+    "Breakwater": {
+      "operations": 53,
+      "objectives": 4,
+      "endTick": 3080,
+      "complete": true,
+      "coastalProbeOperations": 6,
+      "recordingFreeReviewOperations": 25,
+      "referencePeakSeconds": 7.4,
+      "measuredShorePeakSeconds": 7.35,
+      "shoreRmsDbfs": -28.687581786817347,
+      "collector": "WaterAudio.jsonl and PhysicalReview.jsonl",
+      "characterReview": {
+        "recipe": "Examples/Breakwater/Scripts/MaraDetail.jsonl",
+        "controlTriangles": 410628,
+        "closeTriangles": 1099014,
+        "framesAt60Hz": 2114,
+        "invertedChildren": 0,
+        "verification": "Docs/Water-materials-verification.json"
+      }
+    },
+    "Stormwatch": {
+      "operations": 26,
+      "objectives": 2,
+      "endTick": 1110,
+      "complete": true
+    },
+    "Sluice": {
+      "manifest": "Examples/Sluice/Meridian.project.json",
+      "source": "Examples/Sluice.jsonl",
+      "authoringCommands": 336,
+      "entities": 290,
+      "assetCount": 34,
+      "customMaterialNames": [
+        "Bell bronze",
+        "Coastal concrete",
+        "Soaked oak",
+        "Steel shell",
+        "Tidal granite"
+      ],
+      "recordingAssets": 0,
+      "usesRecordedAudio": false,
+      "cameras": [
+        {
+          "cameraKeys": 6,
+          "cues": 0,
+          "name": "Tidal release",
+          "seconds": 5
+        }
+      ],
+      "physics": {
+        "airPressure": 101325,
+        "airTemperature": 20,
+        "characterGravityScale": 1,
+        "dynamicViscosity": 0.001077,
+        "gravity": 9.80665,
+        "positionIterations": 10,
+        "reflectionPaths": 2,
+        "substeps": 6,
+        "velocityIterations": 24,
+        "waterDensity": 1025
+      },
+      "initialFloatMassKg": 59.00668,
+      "initialFloatVelocity": [
+        0,
+        0,
+        0
+      ],
+      "initialClapperVelocity": [
+        0,
+        0,
+        0
+      ],
+      "startingSceneDifferences": [
+        "basinStates"
+      ],
+      "cleanMCPRebuild": {
+        "filesCompared": 46,
+        "allHashesIdentical": true,
+        "sha256OfSortedInventory": "19aba064f76dd9057787c39c551168b4120bd005f8d93ed478649b2790831414",
+        "hashMethod": "SHA-256 of compact JSON from sorted relative paths and file hash pairs. Excludes README, scripts, review captures and workspace state."
+      },
+      "fullQualityBed": {
+        "index": 0,
+        "levels": [
+          {
+            "error": 0.011088158,
+            "triangles": 213222,
+            "vertices": 108148
+          },
+          {
+            "error": 0.03695536,
+            "triangles": 46432,
+            "vertices": 24753
+          },
+          {
+            "error": 0.088127494,
+            "triangles": 13150,
+            "vertices": 8112
+          }
+        ],
+        "maps": [],
+        "material": "Sea slab 1",
+        "surface": "standard",
+        "triangles": 1048576,
+        "vertices": 525825
+      },
+      "reviewFrame": {
+        "center": [
+          3.1835938,
+          2.2578125,
+          1.4355469
+        ],
+        "fingerprint": "cbbe02b91b1683f1",
+        "height": 1080,
+        "meanLuminance": 0.21076708297630747,
+        "peakLuminance": 201.48307499999999,
+        "renderHeight": 1620,
+        "renderWidth": 2880,
+        "renderer": "Metal 4.1 · Apple M5 Ultra",
+        "textureResidency": {
+          "allocatedBytes": 270714240,
+          "budgetBytes": 268435456,
+          "entries": 32,
+          "pinnedBytes": 32602600,
+          "reducedEntries": 17,
+          "requestedBytes": 594639268,
+          "residentBytes": 268433828,
+          "uploadBytes": 268433828,
+          "uploads": 32
+        },
+        "tick": 55,
+        "triangles": 1350186,
+        "visibleDraws": 204,
+        "width": 1920,
+        "path": "Examples/Sluice/Review/Sluice.png"
+      }
+    },
+    "scriptValidation": {
+      "operations": 85,
+      "assertionsPassed": 53,
+      "failed": 0
+    }
+  },
+  "causalTrials": {
+    "method": "Five seconds per run at 60 fixed ticks/s. Query the last four ticks of contact history, the float and the basin after each four steps. Count distinct nonzero impact-energy events separately from sustained friction or rolling.",
+    "changes": {
+      "calm": "Still-water.scene.json, no incoming surge",
+      "wave": "main.scene.json, 1.36 m³ and incoming horizontal velocity [1.64, 0.035] m/s at [-3.17, 0.15]",
+      "soft": "Same surge with only Young’s modulus changed from 112 GPa to 28 GPa",
+      "planet": "Same surge at 2.4516625 m/s²",
+      "viscous": "Same surge with dynamic viscosity 10 Pa·s, all optical, density and camera settings unchanged"
+    },
+    "cases": [
+      {
+        "scenario": "calm",
+        "physicalCheckpoints": 75,
+        "strikes": 0,
+        "strikeTicks": [],
+        "slidingOrRollingUpdates": 0,
+        "firstPulseMS": 0,
+        "firstPeakForceN": 0,
+        "firstWetModeHz": null,
+        "largestImpactN": 0,
+        "floatHeightRangeM": [
+          0.4380068225596501,
+          0.44036681665868105
+        ],
+        "volumeRangeM3": [
+          12.08367557625995,
+          12.083675842767226
+        ],
+        "maxDrops": 0,
+        "maxVolumeAloftML": 0,
+        "peakSampledShearHeatJ": 5.192924335650779e-13,
+        "sampledBodyAndWaterSHA256": "b775222953f833ce39f6158de7d5d4991ec3c0b1bcc0515d5f11a5973e41e779"
+      },
+      {
+        "scenario": "wave",
+        "physicalCheckpoints": 75,
+        "strikes": 8,
+        "strikeTicks": [
+          72,
+          91,
+          105,
+          152,
+          189,
+          206,
+          266,
+          283
+        ],
+        "slidingOrRollingUpdates": 0,
+        "firstPulseMS": 0.23786681070126728,
+        "firstPeakForceN": 1606.5423689804088,
+        "firstWetModeHz": 1187.6371468446582,
+        "largestImpactN": 3098.1464858495424,
+        "floatHeightRangeM": [
+          0.3431020920678909,
+          0.654866388759588
+        ],
+        "volumeRangeM3": [
+          13.443674776388532,
+          13.443676206311775
+        ],
+        "maxDrops": 1133,
+        "maxVolumeAloftML": 120.63734592906668,
+        "peakSampledShearHeatJ": 0.0011539211811504788,
+        "sampledBodyAndWaterSHA256": "fc0f37d5db4d2df59e20199d8d7d8a077a8d616e65c77854c79ce849c116f91c"
+      },
+      {
+        "scenario": "soft",
+        "physicalCheckpoints": 75,
+        "strikes": 8,
+        "strikeTicks": [
+          72,
+          91,
+          105,
+          152,
+          189,
+          206,
+          266,
+          283
+        ],
+        "slidingOrRollingUpdates": 0,
+        "firstPulseMS": 0.41415017209088156,
+        "firstPeakForceN": 922.7162882404176,
+        "firstWetModeHz": 593.8185734223291,
+        "largestImpactN": 1779.4178859176068,
+        "floatHeightRangeM": [
+          0.3431020920678909,
+          0.654866388759588
+        ],
+        "volumeRangeM3": [
+          13.443674776388532,
+          13.443676206311775
+        ],
+        "maxDrops": 1133,
+        "maxVolumeAloftML": 120.63734592906668,
+        "peakSampledShearHeatJ": 0.0011539211811504788,
+        "sampledBodyAndWaterSHA256": "fc0f37d5db4d2df59e20199d8d7d8a077a8d616e65c77854c79ce849c116f91c"
+      },
+      {
+        "scenario": "planet",
+        "physicalCheckpoints": 75,
+        "strikes": 13,
+        "strikeTicks": [
+          86,
+          110,
+          140,
+          168,
+          174,
+          198,
+          215,
+          222,
+          240,
+          264,
+          274,
+          282,
+          298
+        ],
+        "slidingOrRollingUpdates": 59,
+        "firstPulseMS": 0.27780946872617807,
+        "firstPeakForceN": 636.0521943468477,
+        "firstWetModeHz": 1187.6371468446582,
+        "largestImpactN": 3823.09856590842,
+        "floatHeightRangeM": [
+          0.31575715602482757,
+          0.7180464518427663
+        ],
+        "volumeRangeM3": [
+          13.443675617366223,
+          13.44367604335561
+        ],
+        "maxDrops": 2083,
+        "maxVolumeAloftML": 228.54971565640608,
+        "peakSampledShearHeatJ": 0.000871309954656126,
+        "sampledBodyAndWaterSHA256": "143d56da101ebe16ed7e31b75c52faa78be117ac3ade925b4c9250ce21d68ad2"
+      },
+      {
+        "scenario": "viscous",
+        "physicalCheckpoints": 75,
+        "strikes": 6,
+        "strikeTicks": [
+          71,
+          90,
+          108,
+          122,
+          144,
+          158
+        ],
+        "slidingOrRollingUpdates": 3,
+        "firstPulseMS": 0.23988293772567118,
+        "firstPeakForceN": 1526.398568600749,
+        "firstWetModeHz": 1187.6371468446582,
+        "largestImpactN": 3804.664973793593,
+        "floatHeightRangeM": [
+          0.3587545245481697,
+          0.6497148519331661
+        ],
+        "volumeRangeM3": [
+          13.443675605480848,
+          13.443676364861536
+        ],
+        "maxDrops": 9,
+        "maxVolumeAloftML": 2.43872877027776,
+        "peakSampledShearHeatJ": 7.717889262507564,
+        "sampledBodyAndWaterSHA256": "4f5bdfa1ce9d02c05a060352afabb1a3c15fa7558f627c1ce835399f2b71370c"
+      }
+    ],
+    "matchingMotionAtBothStiffnesses": true,
+    "eigenmodes": {
+      "integratedCasting": {
+        "area": 0.22233982306658043,
+        "center": [
+          0,
+          0.4427924952101705,
+          0
+        ],
+        "entity": "Fog bell",
+        "frequenciesHz": [
+          1188.3170397208924,
+          1188.3170397208924,
+          2135.286984446462,
+          2135.286984446462,
+          2403.1984974090237,
+          2403.1984974090237,
+          2946.9116285277387,
+          2946.9116285277387
+        ],
+        "geometricError": 0,
+        "mass": 12.82825500215432,
+        "mesh": "Bell",
+        "order": 10,
+        "participation": [
+          0.016915714,
+          -0.3968161,
+          0.019808004,
+          -0.24174593,
+          0.0055867187,
+          -0.15728535,
+          0.17114028,
+          0.020221215
+        ],
+        "refinement": {
+          "referenceOrder": 8,
+          "relativeFrequencyChanges": [
+            -0.035866729501137895,
+            -0.035866729501137895,
+            -0.025204281480719404,
+            -0.025204281480719404,
+            -0.04215630382467839,
+            -0.04215630382467839,
+            -0.043170840050188786,
+            -0.043170840050188786
+          ]
+        },
+        "size": [
+          0.27462,
+          0.22252502,
+          0.27462
+        ],
+        "triangles": 4864,
+        "volume": 0.0014881966359807795
+      },
+      "orderSweepHz": [
+        {
+          "order": 2,
+          "frequency": 5902.858590158639,
+          "changeFromTwoOrdersLower": null
+        },
+        {
+          "order": 3,
+          "frequency": 2094.7090208368886,
+          "changeFromTwoOrdersLower": null
+        },
+        {
+          "order": 4,
+          "frequency": 1889.551407615929,
+          "changeFromTwoOrdersLower": -0.6798921439916881
+        },
+        {
+          "order": 5,
+          "frequency": 1516.2040550142717,
+          "changeFromTwoOrdersLower": -0.27617438034018194
+        },
+        {
+          "order": 6,
+          "frequency": 1338.309410116144,
+          "changeFromTwoOrdersLower": -0.2917316751891361
+        },
+        {
+          "order": 7,
+          "frequency": 1296.8887143207046,
+          "changeFromTwoOrdersLower": -0.14464764156794385
+        },
+        {
+          "order": 8,
+          "frequency": 1232.5236314125257,
+          "changeFromTwoOrdersLower": -0.07904433601377547
+        },
+        {
+          "order": 9,
+          "frequency": 1215.4302504257384,
+          "changeFromTwoOrdersLower": -0.06281068143740698
+        },
+        {
+          "order": 10,
+          "frequency": 1188.3170397208924,
+          "changeFromTwoOrdersLower": -0.035866729501137895
+        }
+      ],
+      "retessellation": [
+        {
+          "order": 6,
+          "frequency": 1338.0618973246474,
+          "faces": 19456
+        },
+        {
+          "order": 10,
+          "frequency": 1188.104997449864,
+          "faces": 19456
+        }
+      ],
+      "limits": "The first free mode changes by 3.59% when moving from order 8 to 10. The calculation omits mounting compliance. No manufactured part was measured."
+    },
+    "spectralReadback": {
+      "method": "Evaluate a Hann-windowed DFT of the first 230 ms after onset, coarse 45…10000 Hz in 3 Hz increments, refine over ±3 Hz at 0.05 Hz steps. Stereo averaged before analysis.",
+      "shell": {
+        "onset": 1.2067083333333333,
+        "measuredPeakHz": 1187.65,
+        "windowSeconds": 0.23
+      },
+      "quarterStiffness": {
+        "onset": 1.2067083333333333,
+        "measuredPeakHz": 593.8,
+        "windowSeconds": 0.23
+      }
+    },
+    "command": "node Examples/VerifyPhysics.mjs",
+    "patchStudy": {
+      "script": "Examples/ContactPatch.jsonl",
+      "commands": 50,
+      "assertions": 18,
+      "matchedDebugAndReleaseAndMCP": true,
+      "initialEnergyJ": 10,
+      "gravityMS2": 0,
+      "massKg": 5,
+      "closingSpeedMS": 2,
+      "depthM": 0.035,
+      "results": [
+        {
+          "poolCenterXMetres": -2,
+          "zRotationRadS": 1.2541576990645248e-22,
+          "verticalSpeedMS": 1.14,
+          "centerOfPressureXMetres": 0,
+          "centerOfPressureYMetres": 7.450580569168253e-10,
+          "effectiveMassKg": 5,
+          "wetImpulseFraction": 0,
+          "liquidWorkJ": 0,
+          "solidWorkJ": 6.750999927520752,
+          "peakForceN": 51382.882078468625,
+          "remainingKineticEnergyJ": 3.2489999999999997,
+          "accountedEnergyJ": 9.99999992752075
+        },
+        {
+          "poolCenterXMetres": -0.68,
+          "zRotationRadS": 1.1399999856948853,
+          "verticalSpeedMS": 0.570000001739426,
+          "centerOfPressureXMetres": 0.03891330176630933,
+          "centerOfPressureYMetres": 7.450580569168253e-10,
+          "effectiveMassKg": 4.91201114654541,
+          "wetImpulseFraction": 0.4610867500305176,
+          "liquidWorkJ": 0.0029846363877367096,
+          "solidWorkJ": 8.899744398036091,
+          "peakForceN": 42355.14940229292,
+          "remainingKineticEnergyJ": 1.097270422985465,
+          "accountedEnergyJ": 9.999999457409293
+        },
+        {
+          "poolCenterXMetres": 0.68,
+          "zRotationRadS": -1.1399999856948853,
+          "verticalSpeedMS": 0.5699999983039621,
+          "centerOfPressureXMetres": -0.03891329120535339,
+          "centerOfPressureYMetres": 7.450580569168253e-10,
+          "effectiveMassKg": 4.91201114654541,
+          "wetImpulseFraction": 0.4610866904258728,
+          "liquidWorkJ": 0.0029846360020302364,
+          "solidWorkJ": 8.899744400881293,
+          "peakForceN": 42355.14940229292,
+          "remainingKineticEnergyJ": 1.0972704033119602,
+          "accountedEnergyJ": 9.999999440195282
+        },
+        {
+          "poolCenterXMetres": 0,
+          "zRotationRadS": -1.119900640745333e-17,
+          "verticalSpeedMS": 2.2264926437962157e-17,
+          "centerOfPressureXMetres": -4.733446624545168e-19,
+          "centerOfPressureYMetres": 7.450580569168253e-10,
+          "effectiveMassKg": 5,
+          "wetImpulseFraction": 1,
+          "liquidWorkJ": 0.006470824704299247,
+          "solidWorkJ": 9.9935291752957,
+          "peakForceN": 32727.950766053982,
+          "remainingKineticEnergyJ": 1.5144843217589742e-33,
+          "accountedEnergyJ": 10
+        }
+      ]
+    }
+  },
+  "sound": {
+    "sampleRate": 48000,
+    "channels": 2,
+    "encoding": "Signed 16-bit PCM. Measured before AAC encoding. No per-clip normalization.",
+    "independentClients": {
+      "contactCommands": 77,
+      "fluidCommands": 34,
+      "immersedCommands": 15,
+      "equalWavFiles": 17,
+      "isolatedControlMatches": 3,
+      "matchingStudyFiles": [
+        "Still-shell.wav",
+        "Shell.wav",
+        "Quarter-stiffness.wav",
+        "Tidal-release.wav",
+        "Channel.wav",
+        "Float.wav",
+        "High-viscosity-channel.wav"
+      ],
+      "totalUniqueMatchingWavFiles": 51,
+      "verifiedIndependentlyByDecodingPCM": true,
+      "matchingBreakwaterFiles": [
+        "Pump-water.wav",
+        "Shore-mix.wav",
+        "Breakers-water.wav"
+      ],
+      "breakwaterRecipe": "Examples/Breakwater/Scripts/WaterAudio.jsonl",
+      "simulationSettingsUnchanged": true,
+      "materialCommands": 58,
+      "matchingMaterialFiles": [
+        "Stream-Wood.wav",
+        "Stream-Wood-surface.wav",
+        "Stream-Wood-water.wav",
+        "Stream-Stone.wav",
+        "Stream-Stone-surface.wav",
+        "Stream-Stone-water.wav",
+        "Stream-Steel.wav",
+        "Stream-Steel-surface.wav",
+        "Stream-Steel-water.wav",
+        "Stream-Rubber.wav",
+        "Stream-Rubber-surface.wav",
+        "Stream-Rubber-water.wav",
+        "Pour-Wood.wav",
+        "Pour-Wood-surface.wav",
+        "Pour-Wood-water.wav",
+        "Pour-Stone.wav",
+        "Pour-Stone-surface.wav",
+        "Pour-Stone-water.wav",
+        "Pour-Steel.wav",
+        "Pour-Steel-surface.wav",
+        "Pour-Steel-water.wav",
+        "Pour-Rubber.wav",
+        "Pour-Rubber-surface.wav",
+        "Pour-Rubber-water.wav"
+      ],
+      "materialVerifier": "Examples/VerifyWaterMaterials.mjs"
+    },
+    "study": [
+      {
+        "name": "Still-shell.wav",
+        "frames": 240000,
+        "samplePeakDbfs": null,
+        "monoRmsDbfs": null,
+        "firstNonzeroSample": null,
+        "fullScaleSamples": 0,
+        "sha256": "c5f5b94f6900524f13910b578b94b488e506b21cfc58b718fc648d468ac1e51a"
+      },
+      {
+        "name": "Shell.wav",
+        "frames": 240000,
+        "samplePeakDbfs": -10.02783315070764,
+        "monoRmsDbfs": -30.663969118158985,
+        "firstNonzeroSample": 57922,
+        "fullScaleSamples": 0,
+        "sha256": "1291bf3ae95fb9aff54a02c46ab36c484cf794359393fbea9239eff1c55c9c97"
+      },
+      {
+        "name": "Quarter-stiffness.wav",
+        "frames": 240000,
+        "samplePeakDbfs": -9.946644287374353,
+        "monoRmsDbfs": -29.217340909380667,
+        "firstNonzeroSample": 57922,
+        "fullScaleSamples": 0,
+        "sha256": "48febbf9a893e4f6dbbca66bde22b523b175620cbf1f7b90aad0101bb852b683"
+      },
+      {
+        "name": "Channel.wav",
+        "frames": 240000,
+        "samplePeakDbfs": -8.578954719786969,
+        "monoRmsDbfs": -30.250482824248852,
+        "firstNonzeroSample": 1509,
+        "fullScaleSamples": 0,
+        "sha256": "b7a85e45d3d57626eb56a89b8542c215a3e50cf8a857eb706fd99020a1f84a12"
+      },
+      {
+        "name": "Float.wav",
+        "frames": 240000,
+        "samplePeakDbfs": -10.128483857456153,
+        "monoRmsDbfs": -30.45040389122355,
+        "firstNonzeroSample": 5360,
+        "fullScaleSamples": 0,
+        "sha256": "0664c8e169d3394ada78f40ab56835154a33e24607eab7d8d819f5e183f9619b"
+      },
+      {
+        "name": "Tidal-release.wav",
+        "frames": 240000,
+        "samplePeakDbfs": -7.8528894422454645,
+        "monoRmsDbfs": -27.381123510116684,
+        "firstNonzeroSample": 18,
+        "fullScaleSamples": 0,
+        "sha256": "59e30101e027852ef0f062a6b5bf60c23fe180b28d92debdbefcd99088956bd5"
+      },
+      {
+        "name": "High-viscosity-channel.wav",
+        "frames": 240000,
+        "samplePeakDbfs": -8.039490728459615,
+        "monoRmsDbfs": -33.12531420520895,
+        "firstNonzeroSample": 1508,
+        "fullScaleSamples": 0,
+        "sha256": "50dd41b7ffc7d3c418df7b828e2f6a04baafea2afe420897c37177ce9f4cf168"
+      }
+    ],
+    "smallTrials": [
+      {
+        "name": "Footsteps-Dry.wav",
+        "frames": 112800,
+        "samplePeakDbfs": -12.123228215949345,
+        "monoRmsDbfs": -28.869614530021046,
+        "firstNonzeroSample": 1038,
+        "fullScaleSamples": 0,
+        "sha256": "252f6a615490630bb507c3ca5040f7c2326777bf41d9a6161008f00976aff1c1"
+      },
+      {
+        "name": "Footsteps-Film.wav",
+        "frames": 112800,
+        "samplePeakDbfs": -15.745170727395424,
+        "monoRmsDbfs": -32.613773306042205,
+        "firstNonzeroSample": 1038,
+        "fullScaleSamples": 0,
+        "sha256": "b177efa43606c987606a56aa0fe51f0c2952989d4a33af6238d758b41bfc8e08"
+      },
+      {
+        "name": "Footsteps-Wading.wav",
+        "frames": 112800,
+        "samplePeakDbfs": -13.923385759744736,
+        "monoRmsDbfs": -33.50353128868242,
+        "firstNonzeroSample": 1037,
+        "fullScaleSamples": 0,
+        "sha256": "0e0ca6a513f93ac5d37141812dd735175dcc42c68c353b9df6e8bc4b69981bc5"
+      },
+      {
+        "name": "Impact-Gentle.wav",
+        "frames": 38400,
+        "samplePeakDbfs": -3.923129017088795,
+        "monoRmsDbfs": -27.599062436438384,
+        "firstNonzeroSample": 969,
+        "fullScaleSamples": 0,
+        "sha256": "d3d7dd03a10a9119ffe6fe1364107fe33b409f7440fd7f21a13479d5a1be792f"
+      },
+      {
+        "name": "Impact-Firm.wav",
+        "frames": 38400,
+        "samplePeakDbfs": -0.3516158692524915,
+        "monoRmsDbfs": -18.255119575111255,
+        "firstNonzeroSample": 969,
+        "fullScaleSamples": 0,
+        "sha256": "5e4e46070c8d663ecd6b5e2bad85f219a02d1d633ed0b01c53963961b9864ec7"
+      },
+      {
+        "name": "Impact-Steel.wav",
+        "frames": 38400,
+        "samplePeakDbfs": -1.0028291074482363,
+        "monoRmsDbfs": -12.712656814894622,
+        "firstNonzeroSample": 969,
+        "fullScaleSamples": 0,
+        "sha256": "40a0698e802afa1b5faa2659b7013bd3525fe12dea8adef49eb07ecd947c62a3"
+      },
+      {
+        "name": "Motion-Skid.wav",
+        "frames": 48000,
+        "samplePeakDbfs": -7.211393804819123,
+        "monoRmsDbfs": -25.430179030195323,
+        "firstNonzeroSample": 1018,
+        "fullScaleSamples": 0,
+        "sha256": "82981f7bdfee197e9fab2a5546b84cf6b080802a8788798b633a6a01169c8f0b"
+      },
+      {
+        "name": "Motion-Roll.wav",
+        "frames": 48000,
+        "samplePeakDbfs": -19.202272139289022,
+        "monoRmsDbfs": -33.10202386158231,
+        "firstNonzeroSample": 1019,
+        "fullScaleSamples": 0,
+        "sha256": "1b66c120a499172e3436b7fa216fb59e8d0f4a02d81ef8dd009fe004fc46a6e3"
+      },
+      {
+        "name": "Water-Still.wav",
+        "frames": 48000,
+        "samplePeakDbfs": null,
+        "monoRmsDbfs": null,
+        "firstNonzeroSample": null,
+        "fullScaleSamples": 0,
+        "sha256": "ede1f6dd33abfce7bb3a45ba79b0ab5f8baae692709dd32214a41da9af55ab13"
+      },
+      {
+        "name": "Water-Channel.wav",
+        "frames": 120000,
+        "samplePeakDbfs": -17.680123318930917,
+        "monoRmsDbfs": -41.2551263720405,
+        "firstNonzeroSample": 1199,
+        "fullScaleSamples": 0,
+        "sha256": "f7cdd34f46503c816d56531b8da6d345734d26c518fa8e73eb5eddafb837b56c"
+      },
+      {
+        "name": "Water-Distant.wav",
+        "frames": 120000,
+        "samplePeakDbfs": -28.87135855307185,
+        "monoRmsDbfs": -50.67109323324598,
+        "firstNonzeroSample": 1981,
+        "fullScaleSamples": 0,
+        "sha256": "effb551c2289e222b15feb40e56930f9e88879189b30df054c9443c342cd3b75"
+      },
+      {
+        "name": "Water-Steel.wav",
+        "frames": 52800,
+        "samplePeakDbfs": -18.766059002643857,
+        "monoRmsDbfs": -46.630794411554305,
+        "firstNonzeroSample": 13834,
+        "fullScaleSamples": 0,
+        "sha256": "2f993a20bcb6b52aef834a6f6fb351d9a9fffd3cbbd732d8b39f5256ae54d1d2"
+      },
+      {
+        "name": "Water-Rubber.wav",
+        "frames": 52800,
+        "samplePeakDbfs": -39.42763781218885,
+        "monoRmsDbfs": -66.32197422853281,
+        "firstNonzeroSample": 13834,
+        "fullScaleSamples": 0,
+        "sha256": "a87d0ab29f28c3fa5d16fa0c4703f424fdbc253f47612a65fa70f6a3855bc0ba"
+      },
+      {
+        "name": "Water-Low-Gravity.wav",
+        "frames": 52800,
+        "samplePeakDbfs": -27.467469477728663,
+        "monoRmsDbfs": -53.95205503395424,
+        "firstNonzeroSample": 28234,
+        "fullScaleSamples": 0,
+        "sha256": "3164f66631e9ef41f641c3e78ebafc313e3147eddfed96bfdb12438a523f2006"
+      },
+      {
+        "name": "Water-Jet.wav",
+        "frames": 120000,
+        "samplePeakDbfs": -11.681875689835799,
+        "monoRmsDbfs": -34.46871646122023,
+        "firstNonzeroSample": 1103,
+        "fullScaleSamples": 0,
+        "sha256": "c44b4e8f98dd7ccc92c81aeb756accb044af01e333aac557ec3bd5ff4ef98bbd"
+      },
+      {
+        "name": "Immersed.wav",
+        "frames": 67200,
+        "samplePeakDbfs": -15.225090935397589,
+        "monoRmsDbfs": -42.33156256548729,
+        "firstNonzeroSample": 842,
+        "fullScaleSamples": 0,
+        "sha256": "fcd618d4e0d0de493a8459deb1111a21a4ac1b926037ec8c5c5c50d8e3fd6651"
+      },
+      {
+        "name": "Across-surface.wav",
+        "frames": 67200,
+        "samplePeakDbfs": -44.59785251903888,
+        "monoRmsDbfs": -71.82696727686816,
+        "firstNonzeroSample": 887,
+        "fullScaleSamples": 0,
+        "sha256": "d37b38a341047f3bfafee13c27aba368579a4ef0eebd33b16ad7240a0e1b57b8"
+      }
+    ],
+    "interfaceStudy": {
+      "recipe": "Examples/ImmersedAudio.jsonl",
+      "contactTick": 1,
+      "strikePointM": [
+        0,
+        0.11999999955296517,
+        0
+      ],
+      "liquidDepthM": 0.8799999952316284,
+      "computedDirectPaths": [
+        {
+          "barriers": 0,
+          "delaySeconds": 0.0008784585919193318,
+          "distance": 1.3,
+          "interfaceCrossings": 0,
+          "interfaceLossDB": 0,
+          "liquidDistance": 1.3,
+          "loss250Hz": 0,
+          "loss4000Hz": 0,
+          "receiverSpeed": 1479.864858694874,
+          "reflections": []
+        },
+        {
+          "barriers": 0,
+          "delaySeconds": 0.0018191629045732852,
+          "distance": 1.2999999999999998,
+          "interfaceCrossings": 1,
+          "interfaceLossDB": 29.52441162330349,
+          "liquidDistance": 0.8799891880580356,
+          "loss250Hz": 29.52441162330349,
+          "loss4000Hz": 29.52441162330349,
+          "receiverSpeed": 343,
+          "reflections": []
+        },
+        {
+          "barriers": 0,
+          "delaySeconds": 0.00853371660235993,
+          "distance": 6,
+          "interfaceCrossings": 2,
+          "interfaceLossDB": 59.04882324660698,
+          "liquidDistance": 4.000061035156251,
+          "loss250Hz": 59.04882324660698,
+          "loss4000Hz": 59.04882324660698,
+          "receiverSpeed": 343,
+          "reflections": []
+        }
+      ],
+      "receivers": [
+        {
+          "file": "Immersed.wav",
+          "positionM": [
+            0,
+            0.12,
+            1.3
+          ],
+          "measuredArrivalSamplesAfterStrike": 42,
+          "monoRmsDbfs": -42.33156256548728
+        },
+        {
+          "file": "Across-surface.wav",
+          "positionM": [
+            0,
+            1.42,
+            0
+          ],
+          "measuredArrivalSamplesAfterStrike": 87,
+          "monoRmsDbfs": -71.82696727686816
+        }
+      ],
+      "measuredDifferenceDb": 29.49540471138088,
+      "limits": "Straight rays with normal-incidence energy transmission at the air-water surface. Digital comparison only."
+    },
+    "shoreline": [
+      {
+        "name": "Pump-water.wav",
+        "frames": 336000,
+        "samplePeakDbfs": -11.447026239084654,
+        "monoRmsDbfs": -37.28812742048108,
+        "firstNonzeroSample": 561,
+        "fullScaleSamples": 0,
+        "sha256": "c5e7b11af786c3a574352a6cb0e73b1aab09819872dbb5fcf45b3dde0f11134c"
+      },
+      {
+        "name": "Shore-mix.wav",
+        "frames": 480000,
+        "samplePeakDbfs": -11.448016479026222,
+        "monoRmsDbfs": -28.687581786817347,
+        "firstNonzeroSample": 2,
+        "fullScaleSamples": 0,
+        "sha256": "b8bdbec815f166c0311e8ce56670e4cba8eb8af062ef633862b77e2de4316d39"
+      },
+      {
+        "name": "Breakers-water.wav",
+        "frames": 480000,
+        "samplePeakDbfs": -11.87318898603062,
+        "monoRmsDbfs": -29.112656860478832,
+        "firstNonzeroSample": 2,
+        "fullScaleSamples": 0,
+        "sha256": "83de11a8c5402c655c180b0417cdfb8e91deb5dbe05d0deebe79baa4b6d51a14"
+      }
+    ],
+    "revision": {
+      "appliesTo": "Procedural liquid pressure, swells, breakers, hull drag, tank discharge and wet contact pressure",
+      "comparisons": {
+        "Pump": {
+          "original": {
+            "sha256": "5894dfeb7986143902d5887006a1459888ec4e6854a4ad9e927468fb8390d8f0",
+            "monoRMSdBFS": -34.78123854884436,
+            "peakdBFS": -14.989670203480081,
+            "spectralCentroidHz": 2259,
+            "energyAbove3200HzPercent": 23.24,
+            "firstNonzeroSample": 561,
+            "peakWindowStartSeconds": 5.35,
+            "durationSeconds": 7,
+            "clipping": 0
+          },
+          "tuned": {
+            "sha256": "820e2fdaedfa18329b525ba5448af07b1e5fede4cdd41c6ef60ab1276f93207a",
+            "monoRMSdBFS": -36.94167281485568,
+            "peakdBFS": -11.636216448695858,
+            "spectralCentroidHz": 1373,
+            "energyAbove3200HzPercent": 7.7,
+            "firstNonzeroSample": 561,
+            "peakWindowStartSeconds": 2.35,
+            "durationSeconds": 7,
+            "clipping": 0
+          }
+        },
+        "Shore": {
+          "original": {
+            "sha256": "f5e910637da013ab3021b20c7736e8ac9b1ec4d9b20ec4717609b58601a07fc1",
+            "monoRMSdBFS": -28.979661989278096,
+            "peakdBFS": -9.227467553384152,
+            "spectralCentroidHz": 1480,
+            "energyAbove3200HzPercent": 10.86,
+            "firstNonzeroSample": 3,
+            "peakWindowStartSeconds": 7.2,
+            "durationSeconds": 10,
+            "clipping": 0
+          },
+          "tuned": {
+            "sha256": "30f8be8d697a3ddb4810e4fac2837de197c8cae5c890b94a1217fbdbcdf87711",
+            "monoRMSdBFS": -28.96958527199147,
+            "peakdBFS": -11.128170852772485,
+            "spectralCentroidHz": 1241,
+            "energyAbove3200HzPercent": 7.99,
+            "firstNonzeroSample": 3,
+            "peakWindowStartSeconds": 7.35,
+            "durationSeconds": 10,
+            "clipping": 0
+          }
+        },
+        "Channel": {
+          "original": {
+            "sha256": "129bfcffa8d0de08310609619b8ad5419791256513649b6b2f0baee718ca6934",
+            "monoRMSdBFS": -27.070006075385397,
+            "peakdBFS": -8.973537957493846,
+            "spectralCentroidHz": 1359,
+            "energyAbove3200HzPercent": 12.2,
+            "firstNonzeroSample": 1510,
+            "peakWindowStartSeconds": 1.25,
+            "durationSeconds": 5,
+            "clipping": 0
+          },
+          "tuned": {
+            "sha256": "6237e974fa67a341ad40c2fc6456c95bf7219d27b6c057591484be8c2b17bf24",
+            "monoRMSdBFS": -29.78022290525672,
+            "peakdBFS": -9.129855123648149,
+            "spectralCentroidHz": 884,
+            "energyAbove3200HzPercent": 4.61,
+            "firstNonzeroSample": 1509,
+            "peakWindowStartSeconds": 1.25,
+            "durationSeconds": 5,
+            "clipping": 0
+          }
+        }
+      },
+      "pairMethod": "Full-length unnormalized PCM. The pump and channel use a solo source. The shore uses the same fixed camera and sea with effects, wind, wildlife and rain removed on both passes.",
+      "spectrumMethod": "Stereo midpoint, 65-tap Blackman-windowed low-pass, decimate to 24 kHz. Sum squared magnitudes from 1,024-sample Hann windows every 10 ms, ignoring DC. Percent above 3.2 kHz is relative to the retained spectrum.",
+      "matchedStereo": {
+        "path": "dist/Previews/Water-AB.wav",
+        "sampleRate": 48000,
+        "fadeSeconds": 0.01,
+        "gapSeconds": 0.25,
+        "sourceOffsets": {
+          "Pump": 0.86,
+          "Shore": 6.08,
+          "Channel": 0.21
+        },
+        "excerpts": [
+          {
+            "scene": "Pump",
+            "version": "Original",
+            "startSeconds": 0,
+            "durationSeconds": 3.75,
+            "gainDB": 6.688024717453845,
+            "rmsDBFS": -24.000003752752722,
+            "peakDBFS": -8.301587796843101
+          },
+          {
+            "scene": "Pump",
+            "version": "Tuned",
+            "startSeconds": 4,
+            "durationSeconds": 3.75,
+            "gainDB": 8.461929414320856,
+            "rmsDBFS": -24.000001171785325,
+            "peakDBFS": -3.1743354634840926
+          },
+          {
+            "scene": "Shore",
+            "version": "Original",
+            "startSeconds": 8,
+            "durationSeconds": 3.75,
+            "gainDB": 1.5943355791005398,
+            "rmsDBFS": -23.999997072669217,
+            "peakDBFS": -7.633112687104107
+          },
+          {
+            "scene": "Shore",
+            "version": "Tuned",
+            "startSeconds": 12,
+            "durationSeconds": 3.75,
+            "gainDB": 2.51227066064662,
+            "rmsDBFS": -23.999998589312433,
+            "peakDBFS": -8.61604348209976
+          },
+          {
+            "scene": "Channel",
+            "version": "Original",
+            "startSeconds": 16,
+            "durationSeconds": 3.75,
+            "gainDB": 0.9205182101194674,
+            "rmsDBFS": -23.9999981987564,
+            "peakDBFS": -8.05287835385666
+          },
+          {
+            "scene": "Channel",
+            "version": "Tuned",
+            "startSeconds": 20,
+            "durationSeconds": 3.75,
+            "gainDB": 2.5280174417993866,
+            "rmsDBFS": -24.00000402465134,
+            "peakDBFS": -6.601555832973556
+          }
+        ]
+      },
+      "unchangedPCM": [
+        "Footsteps-Dry.wav",
+        "Impact-Gentle.wav",
+        "Impact-Firm.wav",
+        "Impact-Steel.wav",
+        "Motion-Skid.wav",
+        "Motion-Roll.wav",
+        "Wind.wav",
+        "Rain.wav"
+      ],
+      "silentFramesInFlatSeaMonitor": 264000,
+      "matchedCheckpoints": 375,
+      "scope": "The receiving side of the interface and a finite specular footprint are approximations. The larger air pockets do not solve bubble-to-bubble scattering.",
+      "sustainedChecks": [
+        {
+          "name": "Thirty-stream.wav",
+          "frames": 1440000,
+          "samplePeakDbfs": -11.598853382700103,
+          "monoRmsDbfs": -34.52118011533133,
+          "firstNonzeroSample": 1103,
+          "fullScaleSamples": 0,
+          "sha256": "a0eb22463e2db844b3ab06fcf88fa62524227afc8158bb29e5ad0f58d413b794",
+          "uniqueOneSecondBlocks": 30,
+          "minimumRMSdBFS": -32.812076229142576,
+          "maximumRMSdBFS": -30.80534424870355
+        },
+        {
+          "name": "Thirty-sea.wav",
+          "frames": 1440000,
+          "samplePeakDbfs": -10.392786065673503,
+          "monoRmsDbfs": -32.84277059293397,
+          "firstNonzeroSample": 3,
+          "fullScaleSamples": 0,
+          "sha256": "31b978f7b1585190f7a5907a5234201ad2f3203ce15eb35d794cad5e2a8076b5",
+          "uniqueOneSecondBlocks": 30,
+          "minimumRMSdBFS": -35.39182761919369,
+          "maximumRMSdBFS": -28.744790453895092
+        }
+      ],
+      "sustainedConditions": "30 seconds per case, wet layer only. Recirculating outlet from FluidAudio.jsonl and 0.75 m wind sea with 10 m/s wind. Each one-second stereo PCM block hashed individually.",
+      "driver": "The earlier comparison used generated water layers from both builds. Each side excludes file playback.",
+      "basis": "Earlier high-frequency tuning, measured 2026-12-10T14:55:56.792Z. Both sides of Water-AB.wav predate the pitch refinement."
+    },
+    "pitchRefinement": {
+      "model": "Entrained populations have additional decay and a bounded rise that settles with the envelope. Liquid damping still determines the natural frequency and overdamping threshold. Single-bubble excitation is unchanged.",
+      "isolatedPulses": {
+        "baselineSourceSHA256": "6d190372e9a527ce0cbfef9a4dfb8e1ec86329c61c382eacc7fd12ff6a558fcb",
+        "refinedSourceSHA256": "dcbfa97241981b6bce3db1c62db5d422057a977dd65960d4087c30221f7e3835",
+        "regression": "WaterPressureTests.testEntrainedPulsesSettleWithoutSustainingASweptNote",
+        "method": "Use the test's stream and stop injecting air at the first nonzero sample for each seed from 1 through 1024. Linearly interpolate both directions of zero crossing. Divide the interval from crossing 1 to 5 by the interval from crossing 11 to 15 and subtract one. Compare the largest absolute pressure between crossings 11 and 15 with the largest through crossing 4. Report percentages across seeds.",
+        "measured": 1024,
+        "previous": {
+          "medianRisePercent": 11.319,
+          "p95RisePercent": 28.188,
+          "medianLatePeakPercent": 11.311,
+          "p95LatePeakPercent": 49.701
+        },
+        "refined": {
+          "medianRisePercent": 1.033,
+          "p95RisePercent": 2.414,
+          "medianLatePeakPercent": 3.201,
+          "p95LatePeakPercent": 10.182
+        }
+      },
+      "comparisons": {
+        "Pump": {
+          "previous": {
+            "sha256": "820e2fdaedfa18329b525ba5448af07b1e5fede4cdd41c6ef60ab1276f93207a",
+            "monoRmsDbfs": -36.94167281485568,
+            "samplePeakDbfs": -11.636216448695858,
+            "firstNonzeroSample": 561,
+            "fullScaleSamples": 0,
+            "peakWindowStartSeconds": 2.35,
+            "concentrationP99Percent": 56.531,
+            "meanConcentrationPercent": 26.009
+          },
+          "refined": {
+            "sha256": "c5e7b11af786c3a574352a6cb0e73b1aab09819872dbb5fcf45b3dde0f11134c",
+            "monoRmsDbfs": -37.28812742048108,
+            "samplePeakDbfs": -11.447026239084654,
+            "firstNonzeroSample": 561,
+            "fullScaleSamples": 0,
+            "peakWindowStartSeconds": 2.35,
+            "concentrationP99Percent": 52.254,
+            "meanConcentrationPercent": 24.95
+          }
+        },
+        "Shore": {
+          "previous": {
+            "sha256": "769d79191523e0a4fbff541cacb8b78b08deec0be342d8b6a512a9c28d98fbfd",
+            "monoRmsDbfs": -29.0070100321069,
+            "samplePeakDbfs": -11.625091712236673,
+            "firstNonzeroSample": 2,
+            "fullScaleSamples": 0,
+            "peakWindowStartSeconds": 7.3,
+            "concentrationP99Percent": 46.335,
+            "meanConcentrationPercent": 21.949
+          },
+          "refined": {
+            "sha256": "83de11a8c5402c655c180b0417cdfb8e91deb5dbe05d0deebe79baa4b6d51a14",
+            "monoRmsDbfs": -29.112656860478832,
+            "samplePeakDbfs": -11.87318898603062,
+            "firstNonzeroSample": 2,
+            "fullScaleSamples": 0,
+            "peakWindowStartSeconds": 7.35,
+            "concentrationP99Percent": 44.883,
+            "meanConcentrationPercent": 21.759
+          }
+        },
+        "Channel": {
+          "previous": {
+            "sha256": "6237e974fa67a341ad40c2fc6456c95bf7219d27b6c057591484be8c2b17bf24",
+            "monoRmsDbfs": -29.78022290525672,
+            "samplePeakDbfs": -9.129855123648149,
+            "firstNonzeroSample": 1509,
+            "fullScaleSamples": 0,
+            "peakWindowStartSeconds": 1.25,
+            "concentrationP99Percent": 56.586,
+            "meanConcentrationPercent": 29.978
+          },
+          "refined": {
+            "sha256": "b7a85e45d3d57626eb56a89b8542c215a3e50cf8a857eb706fd99020a1f84a12",
+            "monoRmsDbfs": -30.250482824248852,
+            "samplePeakDbfs": -8.578954719786969,
+            "firstNonzeroSample": 1509,
+            "fullScaleSamples": 0,
+            "peakWindowStartSeconds": 1.25,
+            "concentrationP99Percent": 56.063,
+            "meanConcentrationPercent": 29.139
+          }
+        }
+      },
+      "analysis": "Full-length native takes, before level matching. Concentration measures the largest sum in three consecutive bins as a share of 650–4700 Hz power. Use a 73-tap Blackman-windowed sinc to decimate the stereo midpoint to 24 kHz, then 512-sample Hann frames every 5 ms. The mean is power-weighted. The 99th percentile uses frames above one tenth of the mean band power. This is a measure of spectral peaks, separate from the pitch of an isolated pulse.",
+      "matchedStereo": {
+        "path": "dist/Previews/Water-Pitch-AB.wav",
+        "sampleRate": 48000,
+        "fadeSeconds": 0.01,
+        "gapSeconds": 0.25,
+        "sourceOffsets": {
+          "Pump": 0.86,
+          "Shore": 0.08,
+          "Channel": 0.21
+        },
+        "excerpts": [
+          {
+            "scene": "Pump",
+            "version": "Previous",
+            "startSeconds": 0,
+            "durationSeconds": 3.75,
+            "gainDB": 8.461929414320847,
+            "rmsDBFS": -24.00000117178533,
+            "peakDBFS": -3.1743354634840926
+          },
+          {
+            "scene": "Pump",
+            "version": "Refined",
+            "startSeconds": 4,
+            "durationSeconds": 3.75,
+            "gainDB": 8.8404628720588,
+            "rmsDBFS": -24.000002910932192,
+            "peakDBFS": -2.606529581350037
+          },
+          {
+            "scene": "Shore",
+            "version": "Previous",
+            "startSeconds": 8,
+            "durationSeconds": 3.75,
+            "gainDB": 6.692510910211711,
+            "rmsDBFS": -23.99999858666242,
+            "peakDBFS": -6.848188548173111
+          },
+          {
+            "scene": "Shore",
+            "version": "Refined",
+            "startSeconds": 12,
+            "durationSeconds": 3.75,
+            "gainDB": 6.857582008707741,
+            "rmsDBFS": -24.00000099937094,
+            "peakDBFS": -6.786015476663371
+          },
+          {
+            "scene": "Channel",
+            "version": "Previous",
+            "startSeconds": 16,
+            "durationSeconds": 3.75,
+            "gainDB": 2.5280174417993813,
+            "rmsDBFS": -24.000004024651336,
+            "peakDBFS": -6.601555832973556
+          },
+          {
+            "scene": "Channel",
+            "version": "Refined",
+            "startSeconds": 20,
+            "durationSeconds": 3.75,
+            "gainDB": 3.0005699115242024,
+            "rmsDBFS": -23.999999528702716,
+            "peakDBFS": -5.578253469420479
+          }
+        ]
+      },
+      "reviewMix": {
+        "interface": 0,
+        "beaconHz": 523.25,
+        "isolatedSignalPeakWindowSeconds": 3.2,
+        "previousAndRefinedWaterUseIdenticalSceneInputs": true,
+        "gameplaySettingsChanged": false,
+        "method": "Isolate the objective beacon by muting ambience and effects at tick 356. Render the same passage with the interface muted. Its WAV hash matches the revised shore mix. The water-only captures match before and after the separate interface change."
+      },
+      "silentFramesInFlatSeaMonitor": 264000,
+      "unchangedPCM": [
+        "Footsteps-Dry.wav",
+        "Impact-Gentle.wav",
+        "Impact-Firm.wav",
+        "Impact-Steel.wav",
+        "Motion-Skid.wav",
+        "Motion-Roll.wav",
+        "Water-Still.wav",
+        "Immersed.wav",
+        "Across-surface.wav"
+      ],
+      "sustainedConditions": "Water only, 30 s per case, seed 941. Recirculating jet from FluidAudio.jsonl and an open sea of height 0.75 m with 10 m/s wind. One-second stereo blocks checked for exact repeats.",
+      "sustainedChecks": [
+        {
+          "name": "Thirty-stream.wav",
+          "frames": 1440000,
+          "samplePeakDbfs": -11.681875689835799,
+          "monoRmsDbfs": -34.78399647100118,
+          "firstNonzeroSample": 1103,
+          "fullScaleSamples": 0,
+          "sha256": "3d38c7a0efe98913eec87875d1cfe82a05e61314a720981274fb2857d9eea57a",
+          "windowStart": 1.5,
+          "stereoRMS": -32.117424261530196,
+          "uniqueOneSecondBlocks": 30,
+          "minimumStereoRMSdBFS": -33.06974254733283,
+          "maximumStereoRMSdBFS": -31.106670666467913
+        },
+        {
+          "name": "Thirty-sea.wav",
+          "frames": 1440000,
+          "samplePeakDbfs": -11.945245472015847,
+          "monoRmsDbfs": -34.60229267128616,
+          "firstNonzeroSample": 6,
+          "fullScaleSamples": 0,
+          "sha256": "8f6f85104c7e7a7feb2c3dedddbc74aa0e418876606c10d3f36c6a5473e139c0",
+          "windowStart": 2.75,
+          "stereoRMS": -33.826082628437014,
+          "uniqueOneSecondBlocks": 30,
+          "minimumStereoRMSdBFS": -40.903707569502544,
+          "maximumStereoRMSdBFS": -30.87873429393479
+        }
+      ],
+      "matchingCheckpoints": 375,
+      "freshServer": "With the Breakwater project linked at tick zero, both automatic startup and explicit scene loading reproduce the release CLI's 1.5 s water-only preview. Existing server processes must restart to load the new DSP."
+    },
+    "liquidReceivers": {
+      "recipe": "Examples/WaterMaterials.jsonl",
+      "verification": "Docs/Water-materials-verification.json",
+      "comparison": "dist/Previews/Water-Materials.wav",
+      "stiffnessDemo": "dist/Previews/Panel-Stiffness.wav",
+      "panels": [
+        "Wood",
+        "Stone",
+        "Steel",
+        "Rubber"
+      ],
+      "verifiedIncomingMotion": {
+        "Stream": {
+          "ticksPerPanel": 207,
+          "activeTicks": 150,
+          "incomingSHA256": "758a8f46c0e810f1608e38355346c19cfc5485b3acdd485c977dbe0e572ef814",
+          "impulseNs": 9.676334128263477,
+          "workJ": 7.939122148171828
+        },
+        "Pour": {
+          "ticksPerPanel": 83,
+          "activeTicks": 22,
+          "incomingSHA256": "fb3e4a871d3c4b0f839cb703e2da2f97c10a0de7a9e8eab6d4d4644ee8448890",
+          "impulseNs": 1.7403118375373563,
+          "workJ": 1.7379100962906768
+        }
+      },
+      "studioMatchedFiles": 12,
+      "quarterStiffnessResponse": [
+        {
+          "event": "Stream",
+          "originalModeHz": 562.506973074984,
+          "softModeHz": 281.253486537492,
+          "identicalAfterRename": true,
+          "measuredPeaksHz": [
+            654.05,
+            489.3,
+            326.2
+          ]
+        },
+        {
+          "event": "Pour",
+          "originalModeHz": 562.766616222394,
+          "softModeHz": 281.383308111197,
+          "identicalAfterRename": true,
+          "measuredPeaksHz": [
+            652.4,
+            488.75,
+            326.2
+          ]
+        }
+      ]
+    }
+  },
+  "video": {
+    "capture": "Native engine rendering with recorded clips disabled",
+    "validation": "Timestamped picture and embedded audio checked with Video Tool. Native WAV levels independently measured. The three Breakwater movies were regenerated after the rig and shader updates.",
+    "outputs": [
+      {
+        "audio": true,
+        "bytes": 26870366,
+        "fps": 60,
+        "height": 1080,
+        "path": "Examples/Sluice/Review/Tidal-release.mp4",
+        "ticks": 300,
+        "width": 1920,
+        "verifiedDurationSeconds": 5
+      },
+      {
+        "audio": true,
+        "bytes": 26912602,
+        "fps": 60,
+        "height": 1080,
+        "path": "Examples/Sluice/Review/High-viscosity.mp4",
+        "ticks": 300,
+        "width": 1920,
+        "verifiedDurationSeconds": 5
+      },
+      {
+        "audio": true,
+        "bytes": 38757902,
+        "fps": 60,
+        "height": 1080,
+        "path": "Examples/Breakwater/Review/Watchkeeper-physical.mp4",
+        "ticks": 420,
+        "width": 1920,
+        "verifiedDurationSeconds": 7
+      },
+      {
+        "audio": true,
+        "bytes": 21800751,
+        "fps": 24,
+        "height": 1080,
+        "path": "Examples/Breakwater/Review/Breakers-physical.mp4",
+        "ticks": 600,
+        "width": 1920,
+        "verifiedDurationSeconds": 10
+      },
+      {
+        "audio": true,
+        "bytes": 18032911,
+        "fps": 30,
+        "height": 1080,
+        "path": "Examples/Breakwater/Review/Mara-Detail.mp4",
+        "ticks": 420,
+        "width": 1920,
+        "verifiedDurationSeconds": 7
+      }
+    ]
+  },
+  "performance": {
+    "method": "Offscreen SDR, no display pacing, completed GPU frames. Full internal resolution. Includes simulation, scene preparation and stereo audio output. Each Sluice run spans the initial 300 simulation ticks including warmup.",
+    "renderer": "Metal 4.1 · Apple M5 Ultra",
+    "sluice": [
+      {
+        "frames": 288,
+        "warmup": 12,
+        "size": [
+          1920,
+          1080
+        ],
+        "actualOutput": [
+          1920,
+          1080
+        ],
+        "framesCompleted": 288,
+        "elapsedSeconds": 3.878451458,
+        "completedFramesPerSecond": 74.25644051982357,
+        "cpuFrameP50MS": 13.216875,
+        "cpuFrameP95MS": 14.49725,
+        "cpuFrameP99MS": 15.490542,
+        "cpuSubmissionP50MS": 1.18225,
+        "cpuSubmissionP95MS": 1.358125,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 17.069625,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.1615,
+            "tick": 300,
+            "uploadBytes": 23591380
+          },
+          {
+            "cpuFrameMS": 16.120708,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 3.912625,
+            "tick": 121,
+            "uploadBytes": 11980588
+          },
+          {
+            "cpuFrameMS": 15.490542,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 3.854708,
+            "tick": 292,
+            "uploadBytes": 14252516
+          },
+          {
+            "cpuFrameMS": 15.060125,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.086334,
+            "tick": 85,
+            "uploadBytes": 271528
+          },
+          {
+            "cpuFrameMS": 14.8475,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.015958,
+            "tick": 84,
+            "uploadBytes": 271528
+          }
+        ]
+      },
+      {
+        "frames": 288,
+        "warmup": 12,
+        "size": [
+          1920,
+          1080
+        ],
+        "actualOutput": [
+          1920,
+          1080
+        ],
+        "framesCompleted": 288,
+        "elapsedSeconds": 3.883012416,
+        "completedFramesPerSecond": 74.16921944758468,
+        "cpuFrameP50MS": 13.212792,
+        "cpuFrameP95MS": 14.491084,
+        "cpuFrameP99MS": 14.943584,
+        "cpuSubmissionP50MS": 1.188333,
+        "cpuSubmissionP95MS": 1.362208,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 16.879833,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.121041,
+            "tick": 300,
+            "uploadBytes": 23591380
+          },
+          {
+            "cpuFrameMS": 15.874792,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 3.998542,
+            "tick": 292,
+            "uploadBytes": 14252516
+          },
+          {
+            "cpuFrameMS": 14.943584,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.308959,
+            "tick": 76,
+            "uploadBytes": 271528
+          },
+          {
+            "cpuFrameMS": 14.890584,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.441209,
+            "tick": 69,
+            "uploadBytes": 271528
+          },
+          {
+            "cpuFrameMS": 14.79175,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.269125,
+            "tick": 63,
+            "uploadBytes": 271528
+          }
+        ]
+      },
+      {
+        "frames": 288,
+        "warmup": 12,
+        "size": [
+          1920,
+          1080
+        ],
+        "actualOutput": [
+          1920,
+          1080
+        ],
+        "framesCompleted": 288,
+        "elapsedSeconds": 3.900944709,
+        "completedFramesPerSecond": 73.8282701971001,
+        "cpuFrameP50MS": 13.285417,
+        "cpuFrameP95MS": 14.642958,
+        "cpuFrameP99MS": 15.454,
+        "cpuSubmissionP50MS": 1.188417,
+        "cpuSubmissionP95MS": 1.361334,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 17.347583,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.646666,
+            "tick": 300,
+            "uploadBytes": 23591380
+          },
+          {
+            "cpuFrameMS": 15.856125,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 4.001709,
+            "tick": 292,
+            "uploadBytes": 14252516
+          },
+          {
+            "cpuFrameMS": 15.454,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 3.395375,
+            "tick": 121,
+            "uploadBytes": 11980588
+          },
+          {
+            "cpuFrameMS": 14.888166,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.216166,
+            "tick": 66,
+            "uploadBytes": 271528
+          },
+          {
+            "cpuFrameMS": 14.882416,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.251625,
+            "tick": 86,
+            "uploadBytes": 271528
+          }
+        ]
+      },
+      {
+        "frames": 288,
+        "warmup": 12,
+        "size": [
+          2560,
+          1440
+        ],
+        "actualOutput": [
+          2560,
+          1440
+        ],
+        "framesCompleted": 288,
+        "elapsedSeconds": 3.886640959,
+        "completedFramesPerSecond": 74.09997554137338,
+        "cpuFrameP50MS": 13.189541,
+        "cpuFrameP95MS": 14.628542,
+        "cpuFrameP99MS": 15.463458,
+        "cpuSubmissionP50MS": 1.194875,
+        "cpuSubmissionP95MS": 1.355416,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 17.308625,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.40975,
+            "tick": 300,
+            "uploadBytes": 23591380
+          },
+          {
+            "cpuFrameMS": 15.541333,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 3.572583,
+            "tick": 292,
+            "uploadBytes": 14252516
+          },
+          {
+            "cpuFrameMS": 15.463458,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.361542,
+            "tick": 61,
+            "uploadBytes": 271528
+          },
+          {
+            "cpuFrameMS": 15.142417,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 3.220792,
+            "tick": 121,
+            "uploadBytes": 11980588
+          },
+          {
+            "cpuFrameMS": 15.028167,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.215917,
+            "tick": 68,
+            "uploadBytes": 271528
+          }
+        ]
+      },
+      {
+        "frames": 288,
+        "warmup": 12,
+        "size": [
+          3840,
+          2160
+        ],
+        "actualOutput": [
+          3840,
+          2160
+        ],
+        "framesCompleted": 288,
+        "elapsedSeconds": 3.903179709,
+        "completedFramesPerSecond": 73.78599538625548,
+        "cpuFrameP50MS": 13.277875,
+        "cpuFrameP95MS": 14.66425,
+        "cpuFrameP99MS": 15.055417,
+        "cpuSubmissionP50MS": 1.200833,
+        "cpuSubmissionP95MS": 1.350375,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 16.995666,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.241708,
+            "tick": 300,
+            "uploadBytes": 23591380
+          },
+          {
+            "cpuFrameMS": 15.351375,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 3.453791,
+            "tick": 292,
+            "uploadBytes": 14252516
+          },
+          {
+            "cpuFrameMS": 15.055417,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.06525,
+            "tick": 34,
+            "uploadBytes": 271528
+          },
+          {
+            "cpuFrameMS": 14.96925,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 3.09825,
+            "tick": 121,
+            "uploadBytes": 11980588
+          },
+          {
+            "cpuFrameMS": 14.832667,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 1.338792,
+            "tick": 65,
+            "uploadBytes": 271528
+          }
+        ]
+      }
+    ],
+    "breakwaterPump": {
+      "frames": 180,
+      "warmup": 12,
+      "size": [
+        1920,
+        1080
+      ],
+      "actualOutput": [
+        1920,
+        1080
+      ],
+      "framesCompleted": 180,
+      "elapsedSeconds": 2.39373125,
+      "completedFramesPerSecond": 75.19641146014199,
+      "cpuFrameP50MS": 13.000125,
+      "cpuFrameP95MS": 15.041833,
+      "cpuFrameP99MS": 17.880667,
+      "cpuSubmissionP50MS": 2.826959,
+      "cpuSubmissionP95MS": 4.199333,
+      "maxInFlight": 3,
+      "slowest": [
+        {
+          "cpuFrameMS": 20.451625,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 7.781792,
+          "tick": 1676,
+          "uploadBytes": 2356648
+        },
+        {
+          "cpuFrameMS": 17.880667,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 5.174625,
+          "tick": 1758,
+          "uploadBytes": 2936864
+        },
+        {
+          "cpuFrameMS": 17.339084,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 4.725167,
+          "tick": 1760,
+          "uploadBytes": 1670056
+        },
+        {
+          "cpuFrameMS": 17.288333,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 4.151333,
+          "tick": 1759,
+          "uploadBytes": 1670056
+        },
+        {
+          "cpuFrameMS": 16.831084,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 6.535,
+          "tick": 1678,
+          "uploadBytes": 2356648
+        }
+      ],
+      "startingTick": 1624
+    },
+    "synchronousReadback": {
+      "audio": {
+        "maximum": 1.045583,
+        "mean": 0.7680585868055555,
+        "median": 0.814125,
+        "p95": 0.926416,
+        "p99": 0.98875
+      },
+      "budgetMS": 16.666666666666668,
+      "frames": 288,
+      "height": 1080,
+      "maxContacts": 2,
+      "maxDraws": 217,
+      "maxFluidVoices": 7,
+      "maxFootstepVoices": 0,
+      "maxImpactVoices": 3,
+      "maxLights": 6,
+      "maxSleepingBodies": 0,
+      "maxTriangles": 1352442,
+      "maxVoices": 0,
+      "outputHeight": 1080,
+      "outputWidth": 1920,
+      "overBudget": 288,
+      "peakSample": 0.4056837,
+      "prefetchedLoads": 0,
+      "render": {
+        "maximum": 24.905125,
+        "mean": 8.719843052083334,
+        "median": 8.604542,
+        "p95": 11.689584,
+        "p99": 16.10525
+      },
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "scene": {
+        "maximum": 7.291583,
+        "mean": 4.4295682916666665,
+        "median": 4.3465,
+        "p95": 5.283166,
+        "p99": 5.875667
+      },
+      "simulation": {
+        "maximum": 10.755125,
+        "mean": 7.264972770833333,
+        "median": 6.787791,
+        "p95": 10.322208,
+        "p99": 10.625792
+      },
+      "slowest": [
+        {
+          "renderMS": 24.905125,
+          "sceneMS": 4.613083,
+          "terrainChanged": false,
+          "tick": 76,
+          "totalMS": 38.197333
+        },
+        {
+          "renderMS": 21.790041,
+          "sceneMS": 4.297541,
+          "terrainChanged": false,
+          "tick": 31,
+          "totalMS": 34.200166
+        },
+        {
+          "renderMS": 16.10525,
+          "sceneMS": 4.703875,
+          "terrainChanged": false,
+          "tick": 64,
+          "totalMS": 30.1395
+        },
+        {
+          "renderMS": 13.380958,
+          "sceneMS": 5.558459,
+          "terrainChanged": false,
+          "tick": 40,
+          "totalMS": 30.102958
+        },
+        {
+          "renderMS": 11.129542,
+          "sceneMS": 6.125125,
+          "terrainChanged": false,
+          "tick": 58,
+          "totalMS": 28.278292
+        }
+      ],
+      "terrainLoads": 0,
+      "total": {
+        "maximum": 38.197333,
+        "mean": 21.182442701388887,
+        "median": 20.705209,
+        "p95": 25.682334,
+        "p99": 30.1395
+      },
+      "warmup": 12,
+      "width": 1920
+    },
+    "basin": {
+      "steps": 120,
+      "substeps": 240,
+      "grids": [
+        {
+          "grid": "64x32",
+          "order": "first",
+          "medianMS": 0.12604149999999997,
+          "p95MS": 0.130083,
+          "relativeVolumeDrift": 2.5558011866856464e-9
+        },
+        {
+          "grid": "64x32",
+          "order": "second",
+          "medianMS": 0.3430415,
+          "p95MS": 0.368416,
+          "relativeVolumeDrift": 5.82316065830082e-9
+        },
+        {
+          "grid": "128x64",
+          "order": "first",
+          "medianMS": 0.5213129999999999,
+          "p95MS": 0.552667,
+          "relativeVolumeDrift": 1.0836852282879668e-9
+        },
+        {
+          "grid": "128x64",
+          "order": "second",
+          "medianMS": 1.391125,
+          "p95MS": 1.468583,
+          "relativeVolumeDrift": 3.4947030348481076e-9
+        },
+        {
+          "grid": "256x128",
+          "order": "first",
+          "medianMS": 2.1398539999999997,
+          "p95MS": 2.195875,
+          "relativeVolumeDrift": 2.358470623252601e-9
+        },
+        {
+          "grid": "256x128",
+          "order": "second",
+          "medianMS": 5.5825,
+          "p95MS": 5.81625,
+          "relativeVolumeDrift": 6.169846433844315e-9
+        },
+        {
+          "grid": "256x256",
+          "order": "first",
+          "medianMS": 4.273125,
+          "p95MS": 4.353625,
+          "relativeVolumeDrift": 1.2136931165100475e-9
+        },
+        {
+          "grid": "256x256",
+          "order": "second",
+          "medianMS": 11.2353125,
+          "p95MS": 11.476833,
+          "relativeVolumeDrift": 3.2882034190648754e-9
+        }
+      ],
+      "meshing": [
+        {
+          "highResolution": false,
+          "triangles": 23506,
+          "medianMS": 1.562708,
+          "p95MS": 1.639084
+        },
+        {
+          "highResolution": true,
+          "triangles": 29162,
+          "medianMS": 2.4271665,
+          "p95MS": 2.480958
+        }
+      ],
+      "retainedAmplitudeAfterOnePeriod": [
+        0.5209876,
+        0.94647586
+      ]
+    },
+    "modalPreparation": {
+      "casting": [
+        {
+          "order": 2,
+          "faces": 4864,
+          "mass": 12.82825500215432,
+          "frequency": 5902.858590158639,
+          "latencyMS": [
+            1.8770829774439335
+          ],
+          "medianMS": 1.8770829774439335,
+          "change": null,
+          "rim": 0.3800683,
+          "crown": 0.06818529
+        },
+        {
+          "order": 3,
+          "faces": 4864,
+          "mass": 12.82825500215432,
+          "frequency": 2094.7090208368886,
+          "latencyMS": [
+            2.6551249902695417
+          ],
+          "medianMS": 2.6551249902695417,
+          "change": null,
+          "rim": 0.44681036,
+          "crown": 0.0008070825
+        },
+        {
+          "order": 4,
+          "faces": 4864,
+          "mass": 12.82825500215432,
+          "frequency": 1889.551407615929,
+          "latencyMS": [
+            4.674958006944507,
+            4.748750012367964,
+            4.50229097623378,
+            4.573917016386986,
+            4.443541984073818
+          ],
+          "medianMS": 4.573917016386986,
+          "change": -0.6798921439916881,
+          "rim": 0.43639743,
+          "crown": 0.0010777276
+        },
+        {
+          "order": 5,
+          "faces": 4864,
+          "mass": 12.82825500215432,
+          "frequency": 1516.2040550142717,
+          "latencyMS": [
+            10.218082985375077,
+            10.388875030912459,
+            10.449124965816736,
+            10.29033400118351,
+            10.185832972638309
+          ],
+          "medianMS": 10.29033400118351,
+          "change": -0.27617438034018194,
+          "rim": 0.44204208,
+          "crown": 0.000023110242000000667
+        },
+        {
+          "order": 6,
+          "faces": 4864,
+          "mass": 12.82825500215432,
+          "frequency": 1338.309410116144,
+          "latencyMS": [
+            26.989999983925372,
+            26.066999998874962,
+            26.07587503734976,
+            25.947459042072296,
+            26.897416973952204
+          ],
+          "medianMS": 26.07587503734976,
+          "change": -0.2917316751891361,
+          "rim": 0.44534448,
+          "crown": 0.0046312697
+        },
+        {
+          "order": 7,
+          "faces": 4864,
+          "mass": 12.82825500215432,
+          "frequency": 1296.8887143207046,
+          "latencyMS": [
+            68.8044170383364,
+            66.9934589532204,
+            67.00570898829028,
+            66.45383301656693,
+            69.60387498838827
+          ],
+          "medianMS": 67.00570898829028,
+          "change": -0.14464764156794385,
+          "rim": 0.44435394,
+          "crown": 0.0036585394
+        },
+        {
+          "order": 8,
+          "faces": 4864,
+          "mass": 12.82825500215432,
+          "frequency": 1232.5236314125257,
+          "latencyMS": [
+            166.71395796583965,
+            166.69991699745879,
+            168.611291970592,
+            163.4755419800058,
+            170.69458396872506
+          ],
+          "medianMS": 166.71395796583965,
+          "change": -0.07904433601377547,
+          "rim": 0.44082555,
+          "crown": 0.0043808385
+        },
+        {
+          "order": 9,
+          "faces": 4864,
+          "mass": 12.82825500215432,
+          "frequency": 1215.4302504257384,
+          "latencyMS": [
+            397.17033301712945,
+            396.22649998636916,
+            402.3675830103457,
+            397.20354200107977,
+            397.10112498141825
+          ],
+          "medianMS": 397.17033301712945,
+          "change": -0.06281068143740698,
+          "rim": 0.43789208,
+          "crown": 0.004499902
+        },
+        {
+          "order": 10,
+          "faces": 4864,
+          "mass": 12.82825500215432,
+          "frequency": 1188.3170397208924,
+          "latencyMS": [
+            861.9570420123637,
+            871.195790998172,
+            883.7149580358528,
+            867.7765000029467,
+            868.7892080051824
+          ],
+          "medianMS": 868.7892080051824,
+          "change": -0.035866729501137895,
+          "rim": 0.4352677,
+          "crown": 0.0033528411
+        }
+      ],
+      "fine": [
+        {
+          "order": 6,
+          "faces": 19456,
+          "mass": 12.833085967665511,
+          "frequency": 1338.0618973246474,
+          "latencyMS": [
+            44.52583298552781
+          ],
+          "medianMS": 44.52583298552781,
+          "change": -0.2917397007462659
+        },
+        {
+          "order": 10,
+          "faces": 19456,
+          "mass": 12.833085967665511,
+          "frequency": 1188.104997449864,
+          "latencyMS": [
+            925.6379579892382
+          ],
+          "medianMS": 925.6379579892382,
+          "change": -0.03586610875315399
+        }
+      ],
+      "strip": [
+        {
+          "order": 4,
+          "faces": 288,
+          "mass": 5.494999900572002,
+          "frequency": 52.33042529160168,
+          "latencyMS": [
+            1.9655840005725622
+          ],
+          "medianMS": 1.9655840005725622,
+          "change": -0.15871462744038234
+        },
+        {
+          "order": 6,
+          "faces": 288,
+          "mass": 5.494999900572002,
+          "frequency": 51.880446354106546,
+          "latencyMS": [
+            21.593625016976148
+          ],
+          "medianMS": 21.593625016976148,
+          "change": -0.008598801461820682
+        },
+        {
+          "order": 10,
+          "faces": 288,
+          "mass": 5.494999900572002,
+          "frequency": 51.87860722148009,
+          "latencyMS": [
+            926.5938329626806
+          ],
+          "medianMS": 926.5938329626806,
+          "change": -0.000005215554725435112
+        },
+        {
+          "order": 4,
+          "faces": 131072,
+          "mass": 5.494999900572002,
+          "frequency": 52.330425291610084,
+          "latencyMS": [
+            133.7261670269072
+          ],
+          "medianMS": 133.7261670269072,
+          "change": -0.1587146274402471
+        },
+        {
+          "order": 6,
+          "faces": 131072,
+          "mass": 5.494999900572002,
+          "frequency": 51.88044635411571,
+          "latencyMS": [
+            328.13554198946804
+          ],
+          "medianMS": 328.13554198946804,
+          "change": -0.008598801461805028
+        },
+        {
+          "order": 10,
+          "faces": 131072,
+          "mass": 5.494999900572002,
+          "frequency": 51.87860722148842,
+          "latencyMS": [
+            2029.5481669600122
+          ],
+          "medianMS": 2029.5481669600122,
+          "change": -0.000005215554727877603
+        }
+      ]
+    },
+    "breakwaterPumpRuns": [
+      {
+        "frames": 180,
+        "warmup": 12,
+        "size": [
+          1920,
+          1080
+        ],
+        "actualOutput": [
+          1920,
+          1080
+        ],
+        "framesCompleted": 180,
+        "elapsedSeconds": 2.39373125,
+        "completedFramesPerSecond": 75.19641146014199,
+        "cpuFrameP50MS": 13.000125,
+        "cpuFrameP95MS": 15.041833,
+        "cpuFrameP99MS": 17.880667,
+        "cpuSubmissionP50MS": 2.826959,
+        "cpuSubmissionP95MS": 4.199333,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 20.451625,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 7.781792,
+            "tick": 1676,
+            "uploadBytes": 2356648
+          },
+          {
+            "cpuFrameMS": 17.880667,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.174625,
+            "tick": 1758,
+            "uploadBytes": 2936864
+          },
+          {
+            "cpuFrameMS": 17.339084,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 4.725167,
+            "tick": 1760,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 17.288333,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 4.151333,
+            "tick": 1759,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 16.831084,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 6.535,
+            "tick": 1678,
+            "uploadBytes": 2356648
+          }
+        ]
+      },
+      {
+        "frames": 180,
+        "warmup": 12,
+        "size": [
+          1920,
+          1080
+        ],
+        "actualOutput": [
+          1920,
+          1080
+        ],
+        "framesCompleted": 180,
+        "elapsedSeconds": 2.396454667,
+        "completedFramesPerSecond": 75.11095556225683,
+        "cpuFrameP50MS": 12.917916,
+        "cpuFrameP95MS": 16.780042,
+        "cpuFrameP99MS": 19.182334,
+        "cpuSubmissionP50MS": 2.824583,
+        "cpuSubmissionP95MS": 4.589167,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 20.70125,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 8.09,
+            "tick": 1676,
+            "uploadBytes": 2356648
+          },
+          {
+            "cpuFrameMS": 19.182334,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 6.126792,
+            "tick": 1758,
+            "uploadBytes": 2936864
+          },
+          {
+            "cpuFrameMS": 19.123542,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.785833,
+            "tick": 1759,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 18.074916,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.2215,
+            "tick": 1760,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 17.95675,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.208458,
+            "tick": 1761,
+            "uploadBytes": 1670056
+          }
+        ]
+      },
+      {
+        "frames": 180,
+        "warmup": 12,
+        "size": [
+          1920,
+          1080
+        ],
+        "actualOutput": [
+          1920,
+          1080
+        ],
+        "framesCompleted": 180,
+        "elapsedSeconds": 2.365269834,
+        "completedFramesPerSecond": 76.10125382421802,
+        "cpuFrameP50MS": 12.827959,
+        "cpuFrameP95MS": 14.797833,
+        "cpuFrameP99MS": 18.56575,
+        "cpuSubmissionP50MS": 2.793209,
+        "cpuSubmissionP95MS": 4.125709,
+        "maxInFlight": 3,
+        "slowest": [
+          {
+            "cpuFrameMS": 21.627709,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 8.076417,
+            "tick": 1676,
+            "uploadBytes": 2356648
+          },
+          {
+            "cpuFrameMS": 18.56575,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.445417,
+            "tick": 1759,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 18.524375,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 5.357625,
+            "tick": 1758,
+            "uploadBytes": 2936864
+          },
+          {
+            "cpuFrameMS": 17.053416,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 4.625833,
+            "tick": 1760,
+            "uploadBytes": 1670056
+          },
+          {
+            "cpuFrameMS": 17.024291,
+            "prefetchUploadBytes": 0,
+            "submissionMS": 7.124875,
+            "tick": 1677,
+            "uploadBytes": 2356648
+          }
+        ]
+      }
+    ],
+    "breakwaterCut": {
+      "tick": 1676,
+      "beforeLookahead": {
+        "renderMS": 60.792667,
+        "sceneMS": 8.249916,
+        "terrainChanged": false,
+        "tick": 1676,
+        "totalMS": 74.079458,
+        "textureUploadBytes": 149675976
+      },
+      "after": {
+        "renderMS": 21.812625,
+        "sceneMS": 7.223042,
+        "terrainChanged": false,
+        "tick": 1676,
+        "totalMS": 34.165208,
+        "textureUploadBytes": 2356648
+      },
+      "live": [
+        {
+          "cpuFrameMS": 20.451625,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 7.781792,
+          "tick": 1676,
+          "uploadBytes": 2356648
+        },
+        {
+          "cpuFrameMS": 20.70125,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 8.09,
+          "tick": 1676,
+          "uploadBytes": 2356648
+        },
+        {
+          "cpuFrameMS": 21.627709,
+          "prefetchUploadBytes": 0,
+          "submissionMS": 8.076417,
+          "tick": 1676,
+          "uploadBytes": 2356648
+        }
+      ],
+      "note": "The pre-change test already had the final control topology and textures. The final build includes upcoming-view prefetch, attachment preloading, Metal 4 slot reuse and projected guide filtering. CPU cut time still exceeds one 60 Hz step."
+    },
+    "breakwaterReadback": {
+      "audio": {
+        "maximum": 0.878667,
+        "mean": 0.6983874888888889,
+        "median": 0.692708,
+        "p95": 0.796458,
+        "p99": 0.840917
+      },
+      "budgetMS": 16.666666666666668,
+      "frames": 180,
+      "height": 1080,
+      "maxContacts": 8,
+      "maxDraws": 503,
+      "maxFluidVoices": 3,
+      "maxFootstepVoices": 2,
+      "maxImpactVoices": 0,
+      "maxLights": 21,
+      "maxSleepingBodies": 0,
+      "maxTriangles": 1388244,
+      "maxVoices": 10,
+      "outputHeight": 1080,
+      "outputWidth": 1920,
+      "overBudget": 172,
+      "peakSample": 0.50054675,
+      "prefetchedLoads": 0,
+      "render": {
+        "maximum": 21.812625,
+        "mean": 9.801091688888889,
+        "median": 9.468667,
+        "p95": 13.822375,
+        "p99": 18.901584
+      },
+      "renderer": "Metal 4.1 · Apple M5 Ultra",
+      "scene": {
+        "maximum": 8.310042,
+        "mean": 5.282894883333333,
+        "median": 4.950666,
+        "p95": 7.746708,
+        "p99": 8.044916
+      },
+      "simulation": {
+        "maximum": 4.67275,
+        "mean": 4.166133583333333,
+        "median": 4.150167,
+        "p95": 4.5495,
+        "p99": 4.655542
+      },
+      "slowest": [
+        {
+          "renderMS": 21.812625,
+          "sceneMS": 7.223042,
+          "terrainChanged": false,
+          "tick": 1676,
+          "totalMS": 34.165208
+        },
+        {
+          "renderMS": 18.901584,
+          "sceneMS": 5.346875,
+          "terrainChanged": false,
+          "tick": 1677,
+          "totalMS": 29.187209
+        },
+        {
+          "renderMS": 14.790083,
+          "sceneMS": 4.764791,
+          "terrainChanged": false,
+          "tick": 1753,
+          "totalMS": 24.661333
+        },
+        {
+          "renderMS": 11.350209,
+          "sceneMS": 8.310042,
+          "terrainChanged": false,
+          "tick": 1758,
+          "totalMS": 24.274792
+        },
+        {
+          "renderMS": 14.306084,
+          "sceneMS": 5.267208,
+          "terrainChanged": false,
+          "tick": 1748,
+          "totalMS": 24.170334
+        }
+      ],
+      "terrainLoads": 0,
+      "total": {
+        "maximum": 34.165208,
+        "mean": 19.948507644444444,
+        "median": 19.447542,
+        "p95": 23.510084,
+        "p99": 29.187209
+      },
+      "warmup": 12,
+      "width": 1920
+    }
+  },
+  "artifacts": [
+    {
+      "path": "Examples/Sluice/Meridian.project.json",
+      "bytes": 335,
+      "sha256": "5dc5e695e7eabf216080e14e4d3acfe3089ca8476edb71f6253905c0b26aa9c1"
+    },
+    {
+      "path": "Examples/Sluice.jsonl",
+      "bytes": 59536,
+      "sha256": "a4ae7d59611bd8640d19bc7533c0ac3a9d648ab76093fae61cdb0de4578a22df"
+    },
+    {
+      "path": "Examples/SluiceFilm.jsonl",
+      "bytes": 906,
+      "sha256": "eb2ef5d1b968273c440f7662677d7bf440f482f041f857a5b9bf6769b6787fc4"
+    },
+    {
+      "path": "Examples/Sluice/Scripts/Verify.jsonl",
+      "bytes": 2077,
+      "sha256": "76e3c41e12dd7ebd9341ab7a45d7b20de5f15ee66c830661f6d7d65fab270b0b"
+    },
+    {
+      "path": "Examples/Sluice/Scripts/Listen.jsonl",
+      "bytes": 710,
+      "sha256": "92dcd98a2a633a4dacd4ff288f08d649ad83efbfcefcff64b3798aa9b42a1f2f"
+    },
+    {
+      "path": "Examples/Sluice/Scripts/Viscosity.jsonl",
+      "bytes": 863,
+      "sha256": "03a43d213c0fe63dd1468d43b7435b73e8031955cc68d1fc0d1b4194fba46c20"
+    },
+    {
+      "path": "Examples/Sluice/Levels/main.scene.json",
+      "bytes": 637644,
+      "sha256": "e1e4dcd1a04a149b6a9d0c6bc296305a51726c47a91d7a6cbf66980a05f0f20f"
+    },
+    {
+      "path": "Examples/Sluice/Levels/Still-water.scene.json",
+      "bytes": 246573,
+      "sha256": "a28949e85216b560f630040b59ea97167e62da8e8a7a79542b9bbea0039eca16"
+    },
+    {
+      "path": "Examples/Sluice/Review/Tidal-release.mp4",
+      "bytes": 26870366,
+      "sha256": "53c9becf2e33d94f901faa6485dc55c34ac69b07099ad30bf03bd409216ff6bd"
+    },
+    {
+      "path": "Examples/Sluice/Review/High-viscosity.mp4",
+      "bytes": 26912602,
+      "sha256": "d2a69a24d7556e0af58b10d9ae9fe9ead272d37d85ec22b0ea217ab5735ba320"
+    },
+    {
+      "path": "Examples/Sluice/Review/Sluice.png",
+      "bytes": 6227343,
+      "sha256": "b71ca8fcfb41d9cc298efc97db7cc64421d7fb4b29db08844b36462b7215285a"
+    },
+    {
+      "path": "Examples/Sluice/Review/Shell.wav",
+      "bytes": 960044,
+      "sha256": "1291bf3ae95fb9aff54a02c46ab36c484cf794359393fbea9239eff1c55c9c97"
+    },
+    {
+      "path": "Examples/Sluice/Review/Quarter-stiffness.wav",
+      "bytes": 960044,
+      "sha256": "48febbf9a893e4f6dbbca66bde22b523b175620cbf1f7b90aad0101bb852b683"
+    },
+    {
+      "path": "Examples/Sluice/Review/Still-shell.wav",
+      "bytes": 960044,
+      "sha256": "c5f5b94f6900524f13910b578b94b488e506b21cfc58b718fc648d468ac1e51a"
+    },
+    {
+      "path": "Examples/Sluice/Review/Tidal-release.wav",
+      "bytes": 960044,
+      "sha256": "59e30101e027852ef0f062a6b5bf60c23fe180b28d92debdbefcd99088956bd5"
+    },
+    {
+      "path": "Examples/Sluice/Review/Channel.wav",
+      "bytes": 960044,
+      "sha256": "b7a85e45d3d57626eb56a89b8542c215a3e50cf8a857eb706fd99020a1f84a12"
+    },
+    {
+      "path": "Examples/Sluice/Review/High-viscosity-channel.wav",
+      "bytes": 960044,
+      "sha256": "50dd41b7ffc7d3c418df7b828e2f6a04baafea2afe420897c37177ce9f4cf168"
+    },
+    {
+      "path": "Examples/Sluice/Review/Float.wav",
+      "bytes": 960044,
+      "sha256": "0664c8e169d3394ada78f40ab56835154a33e24607eab7d8d819f5e183f9619b"
+    },
+    {
+      "path": "Examples/ParallelPhysics.mjs",
+      "bytes": 5433,
+      "sha256": "b99eeac93f0f7938783f46ed5cb43350e751ac2b79640d2663984a9c940b897b"
+    },
+    {
+      "path": "Examples/ContactAudio.jsonl",
+      "bytes": 5540,
+      "sha256": "3ee9cc754a256b54baaac49b81822358047d71fd87281c5b78615cf813a52eaf"
+    },
+    {
+      "path": "Examples/FluidAudio.jsonl",
+      "bytes": 2351,
+      "sha256": "c97244d5597ea3de18bbd4a14dcdd82d747bbffa00c1eda1cacdabf93445c3e1"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/PhysicalReview.jsonl",
+      "bytes": 1562,
+      "sha256": "656f149158ef047894355cddb2f5ee1be1716cf841bf77388073c3e82277ee6d"
+    },
+    {
+      "path": "Examples/Breakwater/Levels/LastLight.scene.json",
+      "bytes": 1132078,
+      "sha256": "c37b42acc9649416d8d9a33176b0c39f8c3e15d1fcf9e69741ff7ef854733d5f"
+    },
+    {
+      "path": "Examples/Breakwater/Levels/Workbench.scene.json",
+      "bytes": 1131279,
+      "sha256": "dca4c6bd3a1f5ad5f6bc87da507bf78a4e5e74d87b0ae05c06b11487b5649761"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Watchkeeper-physical.mp4",
+      "bytes": 38757902,
+      "sha256": "aa1f694bfb7f1ef7a551fc5a6a23862c686b0f04f75db91034cd5240dc140b7d"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Breakers-physical.mp4",
+      "bytes": 21800751,
+      "sha256": "bf53c7d38ef3d053d08161ae87ebc524259d9426fa06031847ba70303dc5fbeb"
+    },
+    {
+      "path": "dist/Previews/Sluice-Studio.png",
+      "bytes": 4979904,
+      "sha256": "e7e9bf2c22deff38fa394a8ca0a07513040069ea182e27e5381aa3a4176cbf1b"
+    },
+    {
+      "path": "dist/Breakwater.app/Contents/MacOS/Breakwater",
+      "bytes": 9847728,
+      "sha256": "bdf54ac630487b621572ea52071ea5f5c6d4b12d326741b54515b562a94ea5b4"
+    },
+    {
+      "path": "dist/Meridian Studio.app/Contents/MacOS/Meridian Studio",
+      "bytes": 16801104,
+      "sha256": "ecba0c721bd0f032ebd1790b0c4c28a83b0add5d94f4cc2931659f3217e0f8a0"
+    },
+    {
+      "path": "dist/Breakwater-arm64-v8a.apk",
+      "bytes": 253252242,
+      "sha256": "f1dfb69e9b81559569f653d3b66a624adb114a366ff63e599bb4d5b4abb56e88"
+    },
+    {
+      "path": "dist/Breakwater-arm64-v8a.apk.idsig",
+      "bytes": 2004402,
+      "sha256": "89725d820dda80b63e8d32ede759567d1b72bf1fb336803243c8efc01b72619d"
+    },
+    {
+      "path": "Examples/ContactPatch.jsonl",
+      "bytes": 3674,
+      "sha256": "2dc6f68459a342f1e3a9262fed260514ae090c6c9c96473fa43f3f377fd3e922"
+    },
+    {
+      "path": "Examples/ImmersedAudio.jsonl",
+      "bytes": 1201,
+      "sha256": "1af871520ce3bdfe5f8e4b811ecb88dcb875367769fd87aa436cda9a17211d90"
+    },
+    {
+      "path": "Examples/DenseMaterial.jsonl",
+      "bytes": 1962,
+      "sha256": "209b06fdeec5bf58d463694fc856dd975f54387a3f95bd46872a3671d96fbcb8"
+    },
+    {
+      "path": "Examples/MeridianMCP.mjs",
+      "bytes": 1891,
+      "sha256": "37d6c4648940e51e40788cdae32d16b137f663e5a58d04c9fb2fe53b940e2d68"
+    },
+    {
+      "path": "Examples/VerifyPhysics.mjs",
+      "bytes": 6559,
+      "sha256": "a03d14511d176097a763be1a45e0748cd288649f9adfc6b960084fe8a7f1d645"
+    },
+    {
+      "path": "script/meridian-mcp.sh",
+      "bytes": 772,
+      "sha256": "b2d3a9c6fe4a543efe7cb625ddfcf669cebaaddbe7d6181c624aa03befd42540"
+    },
+    {
+      "path": "Docs/ContactAcoustics.md",
+      "bytes": 15891,
+      "sha256": "740b4b4dfea4ca8ec4ea6d913f8cfe9582389dc163cae9965a9166e04dadc3d5"
+    },
+    {
+      "path": "Docs/FluidSound.md",
+      "bytes": 20081,
+      "sha256": "de74e8ca9849be2f860804bf625b8270377ec7e2b2272ede5ab8c8f180f55c56"
+    },
+    {
+      "path": "Docs/MeshModes.md",
+      "bytes": 12076,
+      "sha256": "3170db30c44e4cb0be1a6841e4adce8b62ac98ca29b2bde012ddf7998341b8de"
+    },
+    {
+      "path": "Docs/DenseModels.md",
+      "bytes": 10445,
+      "sha256": "c4280e4568abbb54b62c18248d02d481175081789363f424b240660db4ea4adf"
+    },
+    {
+      "path": "Docs/HighResolutionTextures.md",
+      "bytes": 10220,
+      "sha256": "12e2643171ac46cdd592a8bb9ae861fada095bc35a012c395d886b5f310dd32b"
+    },
+    {
+      "path": "Docs/Basins.md",
+      "bytes": 15826,
+      "sha256": "cde9be771c2599a7dd28f8295c97234ae1c1a46e51d111ca400774e93da2782d"
+    },
+    {
+      "path": "Docs/WorldPhysics.md",
+      "bytes": 17448,
+      "sha256": "7d665a55fc4755721202d6646a422bbadbfc65a5ff3d140b1a6eea0944b43ee8"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Breakers-water.wav",
+      "bytes": 1920044,
+      "sha256": "83de11a8c5402c655c180b0417cdfb8e91deb5dbe05d0deebe79baa4b6d51a14"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Shore-mix.wav",
+      "bytes": 1920044,
+      "sha256": "b8bdbec815f166c0311e8ce56670e4cba8eb8af062ef633862b77e2de4316d39"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Pump-water.wav",
+      "bytes": 1344044,
+      "sha256": "c5e7b11af786c3a574352a6cb0e73b1aab09819872dbb5fcf45b3dde0f11134c"
+    },
+    {
+      "path": "dist/Previews/Water-AB.wav",
+      "bytes": 4608044,
+      "sha256": "82aad96d74586980b5c1c96e031ec2affbf4f4b5fdd94cec5b1cc95572c47fe2"
+    },
+    {
+      "path": "Examples/Breakwater/Scripts/WaterAudio.jsonl",
+      "bytes": 1314,
+      "sha256": "87ad25ba274f2b4ad71da3ef85f0138bb265ce50d08d2e74f49df8f7babca745"
+    },
+    {
+      "path": "Docs/CoastalWater.md",
+      "bytes": 21339,
+      "sha256": "36bf3400f7d045434ac0314e3c62bb34559d3dec54bde86c5c6d43c78fc430f7"
+    },
+    {
+      "path": "dist/Previews/Water-Pitch-AB.wav",
+      "bytes": 4608044,
+      "sha256": "db8f43ae629a0fcf556eb07ca3dd4b7b7a490f8b5ffa12f5845c17e52bf883e0"
+    },
+    {
+      "path": "Sources/Meridian/BubbleCloud.swift",
+      "bytes": 8348,
+      "sha256": "dcbfa97241981b6bce3db1c62db5d422057a977dd65960d4087c30221f7e3835"
+    },
+    {
+      "path": "Tests/MeridianTests/WaterPressureTests.swift",
+      "bytes": 13550,
+      "sha256": "2ce036f545073117928a885e8d02953919c65301a03e29b6a5ac364d3d7bd5b1"
+    },
+    {
+      "path": "Docs/Breakwater.md",
+      "bytes": 19982,
+      "sha256": "ca241a8e21ff1d9156faa3ddec4964ffe17d15f80e43616af2529790149121a9"
+    },
+    {
+      "path": "Docs/Water-materials-verification.json",
+      "bytes": 79680,
+      "sha256": "26036a3be9ecb5d46fe85c569cbfef9a2ee86ee759585334f8b43bb2e967d82e"
+    },
+    {
+      "path": "Examples/WaterMaterials.jsonl",
+      "bytes": 5140,
+      "sha256": "560fb46db1113f13a32358eb0641c64a867863904711aa364ea9a29cb96f0a82"
+    },
+    {
+      "path": "Examples/VerifyWaterMaterials.mjs",
+      "bytes": 8805,
+      "sha256": "3224a9698859851fad53145165bcfae929059c2720ec307132d9d1079b5ea905"
+    },
+    {
+      "path": "Examples/VerifyMara.mjs",
+      "bytes": 3894,
+      "sha256": "69761b4b4e0e2d2f3a2d923cb85f5aeb7dd99e8092b63b75c89c9d726e6fd257"
+    },
+    {
+      "path": "Docs/WaterMaterials.md",
+      "bytes": 8908,
+      "sha256": "67c1690a594d0fe98fdd7fa44f3ad6131e04d71570f6bbfc72ede97dea5a7726"
+    },
+    {
+      "path": "dist/Previews/Water-Materials.wav",
+      "bytes": 3993644,
+      "sha256": "9c20f1cffcce658071ebf42d29c69ec835ca381c4235f69e957dcaaa1934f678"
+    },
+    {
+      "path": "dist/Previews/Panel-Stiffness.wav",
+      "bytes": 921644,
+      "sha256": "ad0f7d10cd2c3bd4f22ba12af59569be96a6df7a29b2cc7be4eaac1dfe0c13a3"
+    },
+    {
+      "path": "Examples/Breakwater/Art/Models/Mara/Mara.glb",
+      "bytes": 190870488,
+      "sha256": "f4fb10ea0a423f272e5d3efe0b28732d34de88317136732562bcf6a20eccac49"
+    },
+    {
+      "path": "Examples/Breakwater/Art/Models/Mara/Mara.control.glb",
+      "bytes": 56107104,
+      "sha256": "3c796cfd61998578b3ad33b8362a5038127e1c2d0872d58e12b1ca12818ee7b7"
+    },
+    {
+      "path": "Examples/Breakwater/Review/Mara-Detail.mp4",
+      "bytes": 18032911,
+      "sha256": "3185003d2ec7a6cceff492edfa8d56753eedc4190f29a40ce0f24ffaf31e7beb"
+    }
+  ],
+  "notes": [
+    "Sampled spray extrema refer to every fourth tick. They can miss a larger value between observations.",
+    "A clapper strike requires nonzero normal impact work. Continued friction or rolling alone can make sound and is counted separately.",
+    "The renderer uses a fixed 60 Hz simulation. Offscreen throughput includes completed GPU output and is measured without display pacing.",
+    "Mesh vibration frequencies are estimates of a free structure. Their internal agreement with the waveform does not calibrate the model to measured physical hardware.",
+    "A wide patch samples discrete support points. Pressure weighting can miss a wet patch between sampled positions. Full coverage models the mixed lubrication limit."
+  ],
+  "denseAuthoring": {
+    "recipe": "Examples/DenseMaterial.jsonl",
+    "commands": 25,
+    "matchedCLIAndMCPFiles": 14,
+    "byteIdentical": true,
+    "artifactHashes": {
+      "Art/Geometry/Shelf.glb": "4021e06dcd3d4e5865cb006ed1efbae57f7b849828200a35bc028140e1c605f8",
+      "Art/Surface/Slate/color.png": "f0b829ff1a5efd40b000f795579d399b1be791c01b9d814e8a20692cbdba73cb",
+      "Art/Surface/Slate/height.png": "6127f14fa86f6d57a60a7859651f9574678fd0f5ae4cf9e3302f1ead83167d1c",
+      "Art/Surface/Slate/material.json": "b3762d4afb4bb89ba52367d6dfcfbecddcb0b3767ae396733814fdd9390ce10b",
+      "Art/Surface/Slate/normal.png": "61d65ef13d259d0bb25fe5760a5d84ef445e340eaad947c3e209e6dc9dd3e368",
+      "Art/Surface/Slate/orm.png": "b40f13458ea8b677295b23a0948d1adeeafea64cf4313d86b7fc400f7a6e67ca",
+      "Levels/main.scene.json": "0b237c078abc290607a2f6bbe6ec2d3152b7735e0716514a338deab4d41d7666",
+      "Meridian.project.json": "ec3deae256c9573eea77ea96cee0116ac8d07ae115cdcab8df2d1719bb1db249",
+      "Review/again.png": "fe79da7387180d8de50c4cb8157ae08a01c39a3b39fce4ee9e2d8090adcc61d8",
+      "Review/budget.png": "fe79da7387180d8de50c4cb8157ae08a01c39a3b39fce4ee9e2d8090adcc61d8",
+      "Review/cached.png": "657e28122e76cc80d24263391d14a8f6d6e253cabf35b6ebb1d541ce2d43b26b",
+      "Review/full.png": "657e28122e76cc80d24263391d14a8f6d6e253cabf35b6ebb1d541ce2d43b26b",
+      "Review/reopened.png": "fe79da7387180d8de50c4cb8157ae08a01c39a3b39fce4ee9e2d8090adcc61d8",
+      "Review/returned.png": "fe79da7387180d8de50c4cb8157ae08a01c39a3b39fce4ee9e2d8090adcc61d8"
+    },
+    "mesh": {
+      "bufferBytes": 235012128,
+      "fileBytes": 235013336,
+      "form": "plane",
+      "heightLOD": 2,
+      "lower": [
+        -0.5,
+        -0.0070513375,
+        -0.5
+      ],
+      "meshBytes": 302186544,
+      "name": "Shelf",
+      "path": "Art/Geometry/Shelf.glb",
+      "previewOnly": false,
+      "rings": 2048,
+      "segments": 2048,
+      "triangles": 8388608,
+      "upper": [
+        0.5,
+        0.008021239,
+        0.5
+      ],
+      "vertices": 4198401
+    },
+    "textures": [
+      {
+        "name": "Slate/color",
+        "pixels": [
+          8192,
+          8192
+        ],
+        "pixelFormat": "rgba8_srgb",
+        "mipLevels": 14,
+        "pixelBytes": 357913940
+      },
+      {
+        "name": "Slate/normal",
+        "pixels": [
+          8192,
+          8192
+        ],
+        "pixelFormat": "rgba8_unorm",
+        "mipLevels": 14,
+        "pixelBytes": 357913940
+      },
+      {
+        "name": "Slate/orm",
+        "pixels": [
+          8192,
+          8192
+        ],
+        "pixelFormat": "rgba8_unorm",
+        "mipLevels": 14,
+        "pixelBytes": 357913940
+      },
+      {
+        "name": "Slate/height",
+        "pixels": [
+          8192,
+          8192
+        ],
+        "pixelFormat": "r16_unorm",
+        "mipLevels": 14,
+        "pixelBytes": 178956970
+      }
+    ],
+    "renders": [
+      {
+        "fingerprint": "68693d19c774164f",
+        "triangles": 8388608,
+        "width": 928,
+        "height": 522,
+        "allocatedBytes": 135315456,
+        "budgetBytes": 134217728,
+        "entries": 3,
+        "pinnedBytes": 0,
+        "reducedEntries": 3,
+        "requestedBytes": 1073741820,
+        "residentBytes": 134217724,
+        "uploadBytes": 134217724,
+        "uploads": 3
+      },
+      {
+        "fingerprint": "68693d19c774164f",
+        "triangles": 8388608,
+        "width": 928,
+        "height": 522,
+        "allocatedBytes": 135315456,
+        "budgetBytes": 134217728,
+        "entries": 3,
+        "pinnedBytes": 0,
+        "reducedEntries": 3,
+        "requestedBytes": 1073741820,
+        "residentBytes": 134217724,
+        "uploadBytes": 0,
+        "uploads": 0
+      },
+      {
+        "fingerprint": "68693d19c774164f",
+        "triangles": 8388608,
+        "width": 928,
+        "height": 522,
+        "allocatedBytes": 135315456,
+        "budgetBytes": 134217728,
+        "entries": 3,
+        "pinnedBytes": 0,
+        "reducedEntries": 3,
+        "requestedBytes": 1073741820,
+        "residentBytes": 134217724,
+        "uploadBytes": 134217724,
+        "uploads": 3
+      },
+      {
+        "fingerprint": "b3bd79cef30364f",
+        "triangles": 8388608,
+        "width": 928,
+        "height": 522,
+        "allocatedBytes": 1082179584,
+        "budgetBytes": 1073741824,
+        "entries": 3,
+        "pinnedBytes": 0,
+        "reducedEntries": 0,
+        "requestedBytes": 1073741820,
+        "residentBytes": 1073741820,
+        "uploadBytes": 1073741820,
+        "uploads": 3
+      },
+      {
+        "fingerprint": "b3bd79cef30364f",
+        "triangles": 8388608,
+        "width": 928,
+        "height": 522,
+        "allocatedBytes": 1082179584,
+        "budgetBytes": 1073741824,
+        "entries": 3,
+        "pinnedBytes": 0,
+        "reducedEntries": 0,
+        "requestedBytes": 1073741820,
+        "residentBytes": 1073741820,
+        "uploadBytes": 0,
+        "uploads": 0
+      },
+      {
+        "fingerprint": "68693d19c774164f",
+        "triangles": 8388608,
+        "width": 928,
+        "height": 522,
+        "allocatedBytes": 135315456,
+        "budgetBytes": 134217728,
+        "entries": 3,
+        "pinnedBytes": 0,
+        "reducedEntries": 3,
+        "requestedBytes": 1073741820,
+        "residentBytes": 134217724,
+        "uploadBytes": 134217724,
+        "uploads": 3
+      }
+    ]
+  }
+}

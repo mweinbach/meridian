@@ -1,0 +1,198 @@
+import Foundation
+
+/// Per-instance state. Anchors and offsets are in the current model frame.
+/// Velocity includes the carrier's motion, in model units per fixed tick.
+struct GarmentMotion: Codable, Sendable {
+    struct Particle: Codable, Sendable {
+        var anchor, offset, velocity: V3
+    }
+
+    private(set) var particles = [Particle]()
+    private(set) var saturation: Float = 0
+    private(set) var soak: FabricSoak?
+    private var origin = D3.zero
+    private var angles = V3.zero
+    private var scale = V3(repeating: 1)
+
+    mutating func placeAfterCut(_ entity: Entity) {
+        origin = entity.position
+        angles = V3(entity.pitch ?? 0, entity.yaw, entity.roll ?? 0)
+    }
+
+    func valid(for settings: GarmentSettings) -> Bool {
+        guard origin.inWorld, (0...1).contains(saturation), angles.x.isFinite, angles.y.isFinite, angles.z.isFinite,
+              soak?.valid(saturation: saturation) != false,
+              scale.min() >= 0.000001, scale.max() <= 1e9, particles.count == GarmentRig.count else { return false }
+        for (i, p) in particles.enumerated() {
+            let limit = settings.maxDisplacement * Float(i / GarmentRig.columns) / Float(GarmentRig.spans)
+            guard length(p.anchor) <= 1e8, length(p.velocity) <= 1e8, length(p.offset) <= limit * 1.0001,
+                  i >= GarmentRig.columns || (p.offset == .zero && p.velocity == .zero) else { return false }
+        }
+        return true
+    }
+
+    mutating func step(_ entity: Entity, settings: GarmentSettings, rig: GarmentRig, anchors: [V3],
+                       capsules: [CollisionCapsule], weather: Weather?, worldGravity: Double = WorldPhysics.standardGravity,
+                       water: FabricWater? = nil) {
+        let width = GarmentRig.columns, count = GarmentRig.count
+        let basis = Basis(entity), prior = Basis(pitch: angles.x, yaw: angles.y, roll: angles.z)
+        let shift = V3(basis.inverse(origin - entity.position)) / entity.scale
+        let reset = particles.isEmpty || scale != entity.scale || length(shift) > max(1, 4 * settings.radius)
+        let fabric = FabricSettings(preset: settings.fabric)
+        let previousSaturation = particles.isEmpty ? nil : saturation
+        // Rebase before narrowing any world position to Float. A rotating
+        // actor carries the waistband but leaves the free hem with inertia.
+        let frame = GLTFAffine(x: V3(basis.inverse(prior.x)) * scale.x / entity.scale,
+                               y: V3(basis.inverse(prior.y)) * scale.y / entity.scale,
+                               z: V3(basis.inverse(prior.z)) * scale.z / entity.scale, t: shift)
+        origin = entity.position
+        angles = V3(entity.pitch ?? 0, entity.yaw, entity.roll ?? 0)
+        scale = entity.scale
+        if reset { particles = anchors.map { Particle(anchor: $0, offset: .zero, velocity: .zero) } }
+
+        var immersed: Float = 0
+        let samples = water.map { sea in
+            anchors.indices.map { i in
+                let local = anchors[i] + frame.direction(particles[i].offset)
+                let wet = sea.sample(V3(basis.rotate(D3(local * scale))), thickness: fabric.thickness)
+                // End rings cover half as much material as interior rings.
+                immersed += (i < width || i >= count - width) ? 0.5 * wet.fraction : wet.fraction
+                return wet
+            }
+        }
+        immersed = saturate(immersed / Float(count - width))
+        saturation = fabric.saturation(after: previousSaturation, weather: weather, immersed: immersed,
+                                       porosity: water?.porosity, soak: &soak)
+        let mass = fabric.arealDensity(at: saturation)
+        let wind = V3(basis.inverse(D3(weather?.wind ?? .zero)))
+        let gravity = V3(basis.inverse(D3(0, -worldGravity, 0)))
+        // Half the air density times the pressure coefficient, reduced for
+        // the portion of the airflow shielded by the wearer and outer folds.
+        let air = 0.27 * fabric.drag * settings.windResponse / mass
+        let attenuation = (1 - settings.damping) / (1 + 0.3 * fabric.absorbency * saturation)
+        let drape = 0.018 + 0.10 * settings.stiffness
+        let distance = settings.maxDisplacement / Float(GarmentRig.spans)
+        var points = anchors
+        var previous = anchors
+        for i in 0..<width {
+            particles[i] = Particle(anchor: anchors[i], offset: .zero, velocity: .zero)
+        }
+        for i in width..<count {
+            let p = particles[i], anchor = anchors[i]
+            let oldAnchor = reset ? anchor : frame.point(p.anchor)
+            let offset = reset ? .zero : frame.direction(p.offset)
+            let velocity = reset ? .zero : frame.direction(p.velocity)
+            previous[i] = oldAnchor + offset
+            let relative = velocity - (anchor - oldAnchor)
+            let inertia = limited(relative, to: settings.maxDisplacement * 0.65)
+            let tangent = (anchors[GarmentRig.right(i)] - anchors[GarmentRig.left(i)]) * scale
+            let vertical = (anchors[i - width] - anchors[i + width < count ? i + width : i]) * scale
+            let normal = normalized(cross(tangent, vertical))
+            let airflow = limited(wind - velocity * scale * 60, to: 28)
+            let incidence = dot(airflow, normal)
+            let pressure = normal * (incidence * abs(incidence)) + airflow * 0.45
+            let prediction: V3
+            if let wet = samples?[i], wet.fraction > 0 {
+                let load = FabricWaterLoad(material: fabric, massPerArea: mass,
+                                           waterDensity: wet.density, porosity: water?.porosity)
+                let lift = load.buoyancy * wet.fraction
+                let weight = wet.pressureGravity.map { gravity - V3(basis.inverse(D3($0))) * lift }
+                    ?? (gravity * (1 - lift))
+                let acceleration = (weight + air * pressure * (1 - wet.fraction)) / (3600 * scale)
+                let carry = anchor - oldAnchor
+                // Drag sees absolute cloth velocity, including the animated
+                // joint's travel. Return to offsets only after integration.
+                let travel = (carry + inertia * attenuation + acceleration) * scale
+                let current = V3(basis.inverse(D3(wet.current)))
+                let result = load.damp(travel, normal: normal, current: current, fraction: wet.fraction,
+                                       dt: Float(Game.timeStep))
+                prediction = offset + result / scale - carry
+            } else {
+                let acceleration = (gravity + air * pressure) / (3600 * scale)
+                prediction = offset + inertia * attenuation + acceleration
+            }
+            let depth = Float(i / width) / Float(GarmentRig.spans)
+            let delta = prediction * (1 - drape * (1.6 - depth))
+            points[i] += limited(delta, to: distance * Float(i / width))
+        }
+
+        // Project against the animated lengths. Rest-pose distances would
+        // fight the stride every time the legs separate.
+        let lengths = rig.links.map { length(anchors[$0.a] - anchors[$0.b]) }
+        for pass in 0..<4 {
+            for j in rig.links.indices {
+                let k = pass.isMultiple(of: 2) ? j : rig.links.count - 1 - j
+                let link = rig.links[k]
+                let d = points[link.a] - points[link.b]
+                let size = length(d)
+                guard size > 1e-10 else { continue }
+                let correction = d * (1 - lengths[k] / size)
+                points[link.a] -= correction * link.weightA
+                points[link.b] += correction * link.weightB
+            }
+            for i in width..<count {
+                var point = points[i]
+                for cap in capsules { point = cap.project(point, padding: 0.5 * fabric.thickness) }
+                points[i] = anchors[i] + limited(point - anchors[i], to: distance * Float(i / width))
+            }
+        }
+        for i in width..<count {
+            let offset = limited(points[i] - anchors[i], to: distance * Float(i / width))
+            particles[i] = Particle(anchor: anchors[i], offset: offset, velocity: points[i] - previous[i])
+        }
+    }
+
+    private func limited(_ vector: V3, to limit: Float) -> V3 {
+        let size = dot(vector, vector)
+        return size > limit * limit ? vector * (limit / size.squareRoot()) : vector
+    }
+
+    /// Transport the imported split normals with the cage. Interpolate the
+    /// vector part of a quaternion divided by w (the half-angle tangent).
+    /// One rotation per control preserves small folds and hard metal edges.
+    private func rotations() -> [V3] {
+        let width = GarmentRig.columns
+        var result = Array(repeating: V3.zero, count: particles.count)
+        for i in width..<particles.count {
+            let a = particles[GarmentRig.left(i)], b = particles[GarmentRig.right(i)]
+            let c = particles[i - width], d = particles[i + width < particles.count ? i + width : i]
+            let tangent = b.anchor - a.anchor, down = d.anchor - c.anchor
+            let x = normalized(tangent), z = normalized(cross(x, down)), y = cross(z, x)
+            let u = normalized(tangent + (b.offset - a.offset))
+            let w = normalized(cross(u, down + (d.offset - c.offset))), v = cross(w, u)
+            let divisor = max(0.5, 1 + dot(x, u) + dot(y, v) + dot(z, w))
+            result[i] = (cross(x, u) + cross(y, v) + cross(z, w)) / divisor
+        }
+        return result
+    }
+
+    func deform(_ parts: [Model.Part], rig: GarmentRig) -> [Model.Part] {
+        var result = parts
+        let offsets = particles.map(\.offset), rotations = self.rotations()
+        for (index, bindings, refinement) in rig.layers {
+            let part = parts[index]
+            var vertices = part.mesh.vertices
+            vertices.withUnsafeMutableBufferPointer { buffer in
+                for binding in bindings {
+                    let i = Int(binding.vertex)
+                    // Control vertices form the unchanged prefix. Bindings
+                    // are stored in increasing vertex order.
+                    if i >= buffer.count { break }
+                    let spin = binding.interpolate(rotations)
+                    let turn = cross(spin, buffer[i].normal)
+                    buffer[i].position += binding.interpolate(offsets)
+                    // Both endpoints have already moved. Only adjust a
+                    // midpoint if the garment actually drives that vertex.
+                    if let refinement, i >= refinement.baseCount {
+                        let edge = refinement.edges[i - refinement.baseCount]
+                        buffer[i].position = edge.bounded(buffer[i].position) { buffer[$0].position }
+                    }
+                    buffer[i].normal += (turn + cross(spin, turn)) * (2 / (1 + dot(spin, spin)))
+                }
+            }
+            let mesh = Mesh(deforming: part.mesh, vertices: vertices)
+            result[index] = Model.Part(mesh: mesh, material: part.material, materialName: part.materialName)
+        }
+        return result
+    }
+}

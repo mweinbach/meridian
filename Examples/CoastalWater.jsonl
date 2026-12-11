@@ -1,0 +1,9 @@
+{"op":"reset","terrain":false}
+{"op":"environment","ocean":{"level":0,"height":0.18,"wavelength":11,"chop":0.76,"foam":0.81,"spray":0.65,"windSpeed":7,"direction":[0,1],"breakers":[{"center":[0,0],"direction":[0,1],"width":3.1,"height":1.45,"duration":1.06,"firstTick":90,"interval":720,"shelter":0.23,"seed":91}]}}
+{"op":"put","name":"Shelf","position":[0,0.13,0.36],"scale":[2.8,0.68,1.88],"surface":"stone","color":[0.16,0.15,0.137]}
+{"op":"put","name":"Post","position":[-1.82,0.18,1.06],"scale":[0.21,2.2,0.21],"surface":"wood","color":[0.17,0.098,0.043]}
+{"op":"put","name":"Fender","position":[1.87,0.05,1.07],"scale":[0.42,1.5,0.42],"surface":"rubber","color":[0.032,0.029,0.04]}
+{"op":"camera","position":[0,1.55,5.35],"pitch":-0.27,"yaw":0,"fovY":0.74}
+{"op":"oceanSurvey","probes":[{"xz":[0,0.36],"ticks":140},{"xz":[0,1.6],"ticks":199},{"xz":[-1.82,1.165],"ticks":140},{"xz":[1.87,1.28],"ticks":140}]}
+{"op":"assert","path":"/tick","equals":0}
+{"op":"render","backend":"metal","width":896,"height":504,"ticks":161,"png":"Breaker.png"}

@@ -1,0 +1,69 @@
+{"op":"reset","seed":1,"terrain":true}
+{"op":"asset","kind":"model","name":"Pinnace","path":"Examples/Models/Pinnace.glb"}
+{"op":"asset","kind":"texture","name":"Oak","path":"Examples/Textures/timber_diff.png"}
+{"op":"asset","kind":"normal","name":"Oak relief","path":"Examples/Textures/timber_nor_gl.png"}
+{"op":"asset","kind":"orm","name":"Oak finish","path":"Examples/Textures/timber_arm.png"}
+{"op":"shape","kind":"roundedBox","name":"Beveled","thickness":0.015,"segments":16}
+{"op":"shape","kind":"lathe","name":"Pile","segments":24,"profile":[[0.18,-6],[0.18,0.35],[0.183,0.4],[0.18,0.52],[0.17,0.56]]}
+{"op":"shape","kind":"lathe","name":"Tie","segments":48,"profile":[[0.19,0],[0.19,0.055],[0.15,0.065],[0.099,0.11],[0.09,0.32],[0.103,0.37],[0.19,0.41],[0.19,0.45],[0.165,0.48]]}
+{"op":"shape","kind":"torus","name":"Hemp","radius":0.19,"thickness":0.026,"segments":28}
+{"op":"shape","kind":"lathe","name":"Cast iron","segments":32,"profile":[[0.24,0],[0.24,0.06],[0.22,0.08],[0.19,0.12],[0.16,0.32],[0.125,0.35],[0.075,0.42],[0.068,1.61],[0.102,1.64],[0.12,1.72],[0.16,1.81],[0.225,1.85],[0.225,1.89]]}
+{"op":"shape","kind":"lathe","name":"Shade","segments":16,"profile":[[0.24,0],[0.25,0.036],[0.2,0.074],[0.085,0.21],[0.052,0.225],[0.046,0.29],[0.027,0.32],[0,0.35]]}
+{"op":"shape","kind":"cylinder","name":"Glass","segments":16,"radius":0.148,"height":0.41}
+{"op":"shape","kind":"cylinder","name":"Rod","segments":12,"radius":0.014,"height":0.42}
+{"op":"environment","sunDirection":[0.31,0.337,-0.93],"sunColor":[5.4,3.95,2.5],"fogDensity":0.00084,"lights":[{"position":[-2.12,3.645,-86.9],"color":[1,0.44,0.12],"intensity":14,"radius":7},{"position":[2.12,3.645,-86.9],"color":[1,0.44,0.12],"intensity":14,"radius":7},{"position":[-2.12,3.645,-72.5],"color":[1,0.44,0.12],"intensity":14,"radius":7},{"position":[2.12,3.645,-72.5],"color":[1,0.44,0.12],"intensity":14,"radius":7}]}
+{"op":"put","name":"Windward","mesh":"Pinnace","position":[-15.3,0,-137.5],"yaw":-1.07,"animation":"Swell"}
+{"op":"put","name":"Sundancer","mesh":"Pinnace","position":[-88,0,-250],"yaw":0.74,"scale":[0.76,0.76,0.76],"animation":"Swell"}
+{"op":"put","name":"Pier","position":[0,1.3,-70.8],"solid":true,"scale":[4.76,0.6,33.6],"color":[0.05,0.025,0.018]}
+{"op":"put","name":"Landing","mesh":"Beveled","position":[0,1.53,-85.2],"scale":[4.8,0.16,4.8],"texture":"Oak","normalMap":"Oak relief","orm":"Oak finish","roughness":0.84}
+{"op":"clone","source":"Landing","name":"Deck A","offset":[0,0,4.8]}
+{"op":"clone","source":"Landing","name":"Deck B","offset":[0,0,9.6]}
+{"op":"clone","source":"Landing","name":"Deck C","offset":[0,0,14.4]}
+{"op":"clone","source":"Landing","name":"Deck D","offset":[0,0,19.2]}
+{"op":"clone","source":"Landing","name":"Deck E","offset":[0,0,24]}
+{"op":"clone","source":"Landing","name":"Deck F","offset":[0,0,28.8]}
+{"op":"put","name":"Mooring","mesh":"Tie","position":[-1.37,1.605,-87.25],"color":[0.08,0.105,0.12],"metallic":0.85,"roughness":0.33}
+{"op":"clone","source":"Mooring","name":"Bow line","offset":[2.74,0,0]}
+{"op":"put","name":"Pilings","mesh":"Pile","position":[-2.525,1.55,-87.21],"texture":"Oak","normalMap":"Oak relief","orm":"Oak finish"}
+{"op":"put","name":"Hawser","mesh":"Hemp","parent":"Pilings","position":[0,0.31,0],"color":[0.43,0.28,0.13]}
+{"op":"clone","source":"Hawser","name":"Coil B","offset":[0,0.052,0]}
+{"op":"clone","source":"Hawser","name":"Coil C","offset":[0,0.104,0]}
+{"op":"clone","source":"Hawser","name":"Coil D","offset":[0,0.156,0]}
+{"op":"clone","source":"Pilings","name":"Right","offset":[5.05,0,0]}
+{"op":"clone","source":"Pilings","name":"L1","offset":[0,0,4.8]}
+{"op":"clone","source":"Pilings","name":"R1","offset":[5.05,0,4.8]}
+{"op":"clone","source":"Pilings","name":"L2","offset":[0,0,9.6]}
+{"op":"clone","source":"Pilings","name":"R2","offset":[5.05,0,9.6]}
+{"op":"clone","source":"Pilings","name":"L3","offset":[0,0,14.4]}
+{"op":"clone","source":"Pilings","name":"R3","offset":[5.05,0,14.4]}
+{"op":"clone","source":"Pilings","name":"L4","offset":[0,0,19.2]}
+{"op":"clone","source":"Pilings","name":"R4","offset":[5.05,0,19.2]}
+{"op":"put","name":"Lantern","mesh":"Cast iron","position":[-2.12,1.605,-86.9],"color":[0.045,0.061,0.071],"metallic":0.64,"roughness":0.28}
+{"op":"put","name":"Lens","mesh":"Glass","parent":"Lantern","position":[0,2.095,0],"emission":[8,3.1,0.42],"color":[0.06,0.04,0.012]}
+{"op":"put","name":"Rain cap","mesh":"Shade","parent":"Lantern","position":[0,2.3,0],"color":[0.41,0.23,0.075],"metallic":0.86,"roughness":0.29}
+{"op":"put","name":"Cage","mesh":"Rod","parent":"Lantern","position":[-0.122,2.095,0.122],"color":[0.069,0.044,0.019],"metallic":0.84}
+{"op":"clone","source":"Cage","name":"Bar B","offset":[0.244,0,0]}
+{"op":"clone","source":"Cage","name":"Bar C","offset":[0.244,0,-0.244]}
+{"op":"clone","source":"Cage","name":"Bar D","offset":[0,0,-0.244]}
+{"op":"put","name":"Lamppost","parent":"Lantern","hidden":true,"solid":true,"position":[0,1.24,0],"scale":[0.34,2.48,0.34]}
+{"op":"clone","source":"Lantern","name":"East light","offset":[4.24,0,0]}
+{"op":"clone","source":"Lantern","name":"West light","offset":[0,0,14.4]}
+{"op":"clone","source":"Lantern","name":"South light","offset":[4.24,0,14.4]}
+{"op":"put","name":"Shipment","mesh":"Beveled","texture":"Oak","normalMap":"Oak relief","orm":"Oak finish","scale":[0.98,0.9,0.95],"position":[1.64,2.4,-84.25],"yaw":-0.18,"body":"dynamic","mass":10,"restitution":0.055}
+{"op":"put","name":"Strap","parent":"Shipment","mesh":"Beveled","position":[-0.34,0,0],"scale":[0.046,1.01,1.01],"metallic":0.79,"roughness":0.43,"color":[0.073,0.071,0.066]}
+{"op":"clone","source":"Strap","name":"Strap 2","offset":[0.68,0,0]}
+{"op":"clone","source":"Shipment","name":"Supply","offset":[-3.33,0,9.76]}
+{"op":"put","name":"Supply","yaw":0.26}
+{"op":"clone","source":"Shipment","name":"Freight","offset":[-3.39,0,11.12]}
+{"op":"put","name":"Freight","yaw":-0.052}
+{"op":"put","name":"Boarding zone","hidden":true,"body":"trigger","scale":[3.25,2.7,1.6],"position":[0,3,-86.8]}
+{"op":"camera","position":[-0.13,3.83,-82],"pitch":0.084,"yaw":0.065,"fovY":0.89}
+{"op":"step","ticks":102}
+{"op":"save","path":"Examples/harbor.scene.json"}
+{"op":"view","mode":"firstPerson"}
+{"op":"assert","path":"/player/grounded","equals":true}
+{"op":"step","ticks":60,"move":[0,0,4.7]}
+{"op":"assert","path":"/playerTriggers/0","equals":"Boarding zone"}
+{"op":"view","mode":"thirdPerson"}
+{"op":"step","ticks":120,"move":[0,0,4.7]}
+{"op":"assert","path":"/player/swimming","equals":true}

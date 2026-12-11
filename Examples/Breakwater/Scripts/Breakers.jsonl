@@ -1,0 +1,8 @@
+{"op":"load","path":"@scenes/LastLight.scene.json"}
+{"op":"step","ticks":356}
+{"op":"director","action":"stop"}
+{"op":"view","mode":"fly"}
+{"op":"camera","position":[7.6,-0.19,-10.8],"yaw":-0.4735975293936113,"pitch":-0.2020738849680836,"fovY":0.478,"near":0.02,"far":960,"lens":null}
+{"op":"environment","weatherSystem":{"cloudCover":0.63,"drySeconds":55,"gustPeriod":3.65,"gustSpeed":4.37,"mist":0.00118,"seed":295813,"soakSeconds":8}}
+{"op":"renderMovie","path":"@renders/Breakers.mp4","width":1920,"height":1080,"scale":1.35,"fps":24,"shutter":180,"seconds":10,"overwrite":true}
+{"op":"assert","path":"/tick","equals":356}

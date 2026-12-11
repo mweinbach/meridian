@@ -1,0 +1,15 @@
+{
+  "color" : [
+    0.211,
+    0.184,
+    0.151
+  ],
+  "metallic" : 0,
+  "pattern" : "concrete",
+  "relief" : 1.47,
+  "roughness" : 0.788,
+  "seed" : 283,
+  "size" : 512,
+  "surface" : "stone",
+  "wear" : 0.54
+}

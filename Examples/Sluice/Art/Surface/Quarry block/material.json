@@ -1,0 +1,16 @@
+{
+  "color" : [
+    0.244,
+    0.255,
+    0.24
+  ],
+  "metallic" : 0,
+  "pattern" : "concrete",
+  "physicalMaterial" : "Coastal concrete",
+  "relief" : 0.86,
+  "roughness" : 0.77,
+  "seed" : 764,
+  "size" : 1024,
+  "surface" : "stone",
+  "wear" : 0.66
+}

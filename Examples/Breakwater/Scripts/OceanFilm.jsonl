@@ -1,0 +1,7 @@
+{"op":"runScript","path":"@scripts/OceanStudy.jsonl"}
+{"op":"renderMovie","path":"@renders/Ocean-Contacts.mp4","width":1920,"height":1080,"scale":1.5,"fps":30,"shutter":180,"seconds":17,"overwrite":true}
+{"op":"assert","path":"/tick","equals":328}
+{"op":"director","action":"stop"}
+{"op":"camera","position":[11.693,0.23,-2.79],"near":0.025,"far":880,"fovY":0.727,"lens":{"fStop":9,"focusDistance":6.78,"shadowRadius":7.42},"yaw":-0.811851533655546,"pitch":-0.15088320773100342}
+{"op":"renderMovie","path":"@renders/Ocean-Uncut.mp4","width":1920,"height":1080,"scale":1.5,"fps":30,"shutter":180,"seconds":17,"overwrite":true}
+{"op":"assert","path":"/tick","equals":328}

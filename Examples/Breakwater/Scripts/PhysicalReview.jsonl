@@ -1,0 +1,25 @@
+{"op":"load","path":"@scenes/LastLight.scene.json","details":false}
+{"op":"physics","usesRecordedAudio":false}
+{"op":"environment","soundMix":{"interface":0}}
+{"op":"replay","path":"@scripts/Walkthrough.json"}
+{"op":"step","ticks":1578}
+{"op":"assert","path":"/usesRecordedAudio","equals":false}
+{"op":"clothReport","name":"Cloth · scarf"}
+{"op":"renderMovie","path":"@renders/Watchkeeper-physical.mp4","seconds":7,"width":1920,"height":1080,"scale":1.45,"fps":60,"shutter":0,"overwrite":true}
+{"op":"assert","path":"/tick","equals":1578}
+{"op":"step","ticks":136}
+{"op":"jointPosition","name":"Mara","joint":"RightHand"}
+{"op":"clothReport","name":"Cloth · scarf"}
+{"op":"step","ticks":202}
+{"op":"assert","path":"/cutsceneStatus","exists":false}
+{"op":"step","ticks":1164}
+{"op":"assert","path":"/missionStatus/finished","equals":true}
+{"op":"load","path":"@scenes/LastLight.scene.json","details":false}
+{"op":"physics","usesRecordedAudio":false}
+{"op":"step","ticks":356}
+{"op":"director","action":"stop"}
+{"op":"view","mode":"fly"}
+{"op":"camera","position":[7.6,-0.19,-10.8],"yaw":-0.4735975293936113,"pitch":-0.2020738849680836,"fovY":0.478,"near":0.02,"far":960,"lens":null}
+{"op":"environment","soundMix":{"interface":0},"weatherSystem":{"cloudCover":0.63,"drySeconds":55,"gustPeriod":3.65,"gustSpeed":4.37,"mist":0.00118,"seed":295813,"soakSeconds":8}}
+{"op":"renderMovie","path":"@renders/Breakers-physical.mp4","width":1920,"height":1080,"scale":1.35,"fps":24,"shutter":180,"seconds":10,"overwrite":true}
+{"op":"assert","path":"/tick","equals":356}

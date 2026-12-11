@@ -1,0 +1,13 @@
+{"op":"reset","terrain":false}
+{"op":"asset","kind":"mesh","name":"gem","path":"Examples/crystal.obj"}
+{"op":"asset","kind":"texture","name":"prism","path":"Examples/prism.ppm"}
+{"op":"put","name":"plinth","position":[0,-0.25,0],"scale":[4,0.5,4],"color":[0.1,0.11,0.16],"metallic":0.3}
+{"op":"put","name":"crystal","mesh":"gem","position":[0,1.25,0],"texture":"prism","metallic":0.6,"roughness":0.18,"emission":[0.02,0.15,0.35],"spin":0.7}
+{"op":"camera","position":[0,1.75,4.5],"pitch":-0.13,"fovY":0.8}
+{"op":"step","ticks":36}
+{"op":"save","path":"crystal.scene.json"}
+{"op":"reset","terrain":false}
+{"op":"load","path":"crystal.scene.json"}
+{"op":"assert","path":"/entities/crystal/texture","equals":"prism"}
+{"op":"render","width":640,"height":480,"scale":1.5,"ppm":"crystal.ppm","hdr":"crystal.hdr"}
+{"op":"assert","path":"/frame/visibleDraws","equals":2}

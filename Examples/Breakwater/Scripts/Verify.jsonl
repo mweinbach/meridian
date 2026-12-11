@@ -1,0 +1,62 @@
+{"op":"load","path":"@scenes/LastLight.scene.json"}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"Last Light"}
+{"op":"assert","path":"/viewMode","equals":"thirdPerson"}
+{"op":"assert","path":"/cutscenes/High Water/duration","equals":1200}
+{"op":"assert","path":"/entities/Cloth · scarf/cloth/closedHem","equals":true}
+{"op":"assert","path":"/entities/Mara/garment/fabric","equals":"canvas"}
+{"op":"assert","path":"/entities/Sound Boathouse interior/reverb/shelter","equals":true}
+{"op":"assert","path":"/environment/ocean/windSpeed","min":8.39,"max":8.41}
+{"op":"assert","path":"/environment/ocean/breakers/1/formation","min":0.539,"max":0.541}
+{"op":"assert","path":"/environment/ocean/breakers/2/firstTick","equals":716}
+{"op":"assert","path":"/entities/Sea Skerry 107/surface","equals":"stone"}
+{"op":"assert","path":"/entities/Quay Rinse pile 2/surface","equals":"wood"}
+{"op":"assert","path":"/entities/Sea Starboard/surface","equals":"metal"}
+{"op":"assert","path":"/entities/Sea Starboard fender/surface","equals":"rubber"}
+{"op":"assert","path":"/entities/Sea Skerry 107/physicalMaterial","equals":"stone"}
+{"op":"assert","path":"/entities/Sea Skerry 107/vibration/mesh","equals":"Skerry Core"}
+{"op":"assert","path":"/entities/Sea Skerry 107/audio","exists":false}
+{"op":"assert","path":"/entities/Quay Rinse pile 4/physicalMaterial","equals":"wood"}
+{"op":"assert","path":"/entities/Quay Pier pile 8/audio","exists":false}
+{"op":"assert","path":"/entities/Sea Starboard/audio","exists":false}
+{"op":"assert","path":"/entities/Sea Starboard/physicalMaterial","equals":"metal"}
+{"op":"assert","path":"/entities/Sea Starboard cup/physicalMaterial","equals":"Bell bronze"}
+{"op":"assert","path":"/entities/Sea Starboard clapper/body/kind","equals":"dynamic"}
+{"op":"assert","path":"/joints/Sea Starboard pendulum/mode","equals":"rod"}
+{"op":"assert","path":"/entities/Sound Starboard bell","exists":false}
+{"op":"step","ticks":790}
+{"op":"assert","path":"/recentFootfalls/0/actor","equals":"Mara"}
+{"op":"step","ticks":64}
+{"op":"assert","path":"/recentFootfalls/0/surface","equals":"wood"}
+{"op":"step","ticks":946}
+{"op":"assert","path":"/cutsceneStatus","exists":false}
+{"op":"assert","path":"/player/grounded","equals":true}
+{"op":"assert","path":"/missionStatus/completedCount","equals":0}
+{"op":"load","path":"@scenes/LastLight.scene.json"}
+{"op":"replay","path":"@scripts/Walkthrough.json"}
+{"op":"step","ticks":315}
+{"op":"assert","path":"/triggers/Watch Threshold/inside","equals":true}
+{"op":"step","ticks":525}
+{"op":"assert","path":"/missionStatus/canInteract","equals":true}
+{"op":"step","ticks":47}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"The shift log"}
+{"op":"step","ticks":788}
+{"op":"assert","path":"/missionStatus/completedCount","equals":1}
+{"op":"assert","path":"/missionStatus/canInteract","equals":true}
+{"op":"step","ticks":39}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"Under pressure"}
+{"op":"assert","path":"/missionStatus/completedCount","equals":2}
+{"op":"jointPosition","name":"Mara","joint":"RightHand"}
+{"op":"clothReport","name":"Cloth · scarf"}
+{"op":"liquidReport","name":"Pump Wash water"}
+{"op":"step","ticks":479}
+{"op":"assert","path":"/missionStatus/completedCount","equals":3}
+{"op":"step","ticks":505}
+{"op":"assert","path":"/missionStatus/canInteract","equals":true}
+{"op":"step","ticks":56}
+{"op":"assert","path":"/cutsceneStatus/name","equals":"All clear"}
+{"op":"step","ticks":326}
+{"op":"assert","path":"/missionStatus/finished","equals":true}
+{"op":"assert","path":"/missionStatus/completedCount","equals":4}
+{"op":"assert","path":"/player/feet/1","min":1.39,"max":2.12}
+{"op":"assert","path":"/cutsceneStatus","exists":false}
+{"op":"assert","path":"/replay","exists":false}

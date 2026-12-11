@@ -1,0 +1,143 @@
+{"op":"reset","terrain":false,"seed":941}
+{"op":"physics","usesRecordedAudio":false,"gravity":9.80665,"waterDensity":1000,"dynamicViscosity":0.001,"reflectionPaths":0}
+{"op":"environment","soundMix":{"ambience":0,"interface":0,"master":2,"effects":2}}
+{"op":"asset","name":"Brass/color","kind":"texture","path":"Art/Surfaces/Brass/color.png","surface":"metal"}
+{"op":"asset","name":"Brass/normal","kind":"normal","path":"Art/Surfaces/Brass/normal.png"}
+{"op":"asset","name":"Brass/orm","kind":"orm","path":"Art/Surfaces/Brass/orm.png"}
+{"op":"asset","name":"Cast/color","kind":"texture","path":"Art/Surfaces/Cast/color.png","surface":"stone"}
+{"op":"asset","name":"Cast/normal","kind":"normal","path":"Art/Surfaces/Cast/normal.png"}
+{"op":"asset","name":"Cast/orm","kind":"orm","path":"Art/Surfaces/Cast/orm.png"}
+{"op":"asset","name":"Cedar/color","kind":"texture","path":"Art/Surfaces/Cedar/color.png","surface":"wood"}
+{"op":"asset","name":"Cedar/normal","kind":"normal","path":"Art/Surfaces/Cedar/normal.png"}
+{"op":"asset","name":"Cedar/orm","kind":"orm","path":"Art/Surfaces/Cedar/orm.png"}
+{"op":"asset","name":"Enamel/color","kind":"texture","path":"Art/Surfaces/Enamel/color.png","surface":"metal"}
+{"op":"asset","name":"Enamel/normal","kind":"normal","path":"Art/Surfaces/Enamel/normal.png"}
+{"op":"asset","name":"Enamel/orm","kind":"orm","path":"Art/Surfaces/Enamel/orm.png"}
+{"op":"asset","name":"Gneiss/color","kind":"texture","path":"Art/Surfaces/Gneiss/color.png","surface":"stone"}
+{"op":"asset","name":"Gneiss/normal","kind":"normal","path":"Art/Surfaces/Gneiss/normal.png"}
+{"op":"asset","name":"Gneiss/orm","kind":"orm","path":"Art/Surfaces/Gneiss/orm.png"}
+{"op":"asset","name":"Hide/color","kind":"texture","path":"Art/Surfaces/Hide/color.png"}
+{"op":"asset","name":"Hide/normal","kind":"normal","path":"Art/Surfaces/Hide/normal.png"}
+{"op":"asset","name":"Hide/orm","kind":"orm","path":"Art/Surfaces/Hide/orm.png"}
+{"op":"asset","name":"Overcast","kind":"environment","path":"Art/Skies/Overcast.hdr"}
+{"op":"shape","name":"Fillet","kind":"roundedBox","segments":12,"height":1,"radius":0.5,"thickness":0.013}
+{"op":"shape","name":"Rim","kind":"sweep","segments":20,"radius":0.009,"spine":[[-0.501,0,-0.226],[0.506,0,-0.226],[0.521,0,-0.221],[0.524,0,-0.208],[0.524,0,0.211],[0.515,0,0.226],[0.501,0,0.226],[-0.503,0,0.226],[-0.522,0,0.219],[-0.524,0,0.2],[-0.524,0,-0.209],[-0.514,0,-0.226],[-0.5,0,-0.226]]}
+{"op":"shape","name":"Nozzle tube","kind":"tube","segments":64,"radius":0.0225,"height":0.109,"thickness":0.0064}
+{"op":"shape","name":"Socket","kind":"tube","segments":8,"radius":0.0325,"height":0.029,"thickness":0.015}
+{"op":"shape","name":"Spout band","kind":"torus","segments":36,"radius":0.0227,"thickness":0.0027}
+{"op":"shape","name":"Gland","kind":"lathe","segments":40,"profile":[[0.022,-0.027],[0.027,-0.022],[0.028,-0.016],[0.035,-0.014],[0.035,0.008],[0.028,0.011],[0.027,0.02],[0.022,0.023]]}
+{"op":"shape","name":"Button","kind":"cylinder","segments":8,"radius":0.007,"height":0.004}
+{"op":"shape","name":"Foot","kind":"cylinder","segments":32,"radius":0.016,"height":0.008}
+{"op":"shape","name":"Rod","kind":"cylinder","segments":40,"radius":0.008,"height":0.25}
+{"op":"shape","name":"Nut","kind":"cylinder","segments":6,"radius":0.013,"height":0.011}
+{"op":"shape","name":"Copper feed","kind":"sweep","segments":28,"radius":0.018,"spine":[[-0.3778146619851773,-0.2623098815613002,-0.02026372888202072],[-0.3972784488783563,-0.2838050831059517,-0.02060623484069923],[-0.413386410445125,-0.3015942154187667,-0.020889688047881445],[-0.422,-0.313,-0.031],[-0.423,-0.356,-0.061],[-0.415,-0.373,-0.123],[-0.395,-0.351,-0.18],[-0.388,-0.285,-0.308],[-0.388,-0.203,-0.356],[-0.388,-0.095,-0.356],[-0.38,-0.078,-0.356],[-0.359,-0.07,-0.356],[0.708,-0.07,-0.356]]}
+{"op":"shape","name":"Clips","kind":"tube","segments":40,"radius":0.019,"height":0.023,"thickness":0.006}
+{"op":"shape","name":"Flange","kind":"lathe","segments":40,"profile":[[0.022,0],[0.031,0.002],[0.032,0.006],[0.022,0.009],[0.017,0.015],[0.017,0.019]]}
+{"op":"put","name":"Worktop","mesh":"Fillet","material":"Cast","position":[0,-0.478,-0.09],"scale":[3.2,0.07,2.2],"color":[0.61,0.59,0.63],"uv":{"projection":"box","scale":[2.32,2.32]}}
+{"op":"put","name":"Bench board 1","mesh":"Fillet","material":"Cedar","position":[0,-0.426,0.63],"scale":[3.2,0.032,0.164],"color":[0.75,0.74,0.81],"uv":{"projection":"box","rotation":1.571,"scale":[1.31,3.07],"offset":[0,0]}}
+{"op":"put","name":"Bench board 2","mesh":"Fillet","material":"Cedar","position":[0,-0.426,0.462],"scale":[3.2,0.032,0.164],"color":[0.75,0.74,0.81],"uv":{"projection":"box","rotation":1.571,"scale":[1.31,3.07],"offset":[0.076,0.39]}}
+{"op":"put","name":"Bench board 3","mesh":"Fillet","material":"Cedar","position":[0,-0.426,0.294],"scale":[3.2,0.032,0.164],"color":[0.75,0.74,0.81],"uv":{"projection":"box","rotation":1.571,"scale":[1.31,3.07],"offset":[0.152,0.78]}}
+{"op":"put","name":"Bench board 4","mesh":"Fillet","material":"Cedar","position":[0,-0.426,0.126],"scale":[3.2,0.032,0.164],"color":[0.75,0.74,0.81],"uv":{"projection":"box","rotation":1.571,"scale":[1.31,3.07],"offset":[0.228,1.17]}}
+{"op":"put","name":"Bench board 5","mesh":"Fillet","material":"Cedar","position":[0,-0.426,-0.042],"scale":[3.2,0.032,0.164],"color":[0.75,0.74,0.81],"uv":{"projection":"box","rotation":1.571,"scale":[1.31,3.07],"offset":[0.304,1.56]}}
+{"op":"put","name":"Bench board 6","mesh":"Fillet","material":"Cedar","position":[0,-0.426,-0.21],"scale":[3.2,0.032,0.164],"color":[0.75,0.74,0.81],"uv":{"projection":"box","rotation":1.571,"scale":[1.31,3.07],"offset":[0.38,1.95]}}
+{"op":"put","name":"Bench board 7","mesh":"Fillet","material":"Cedar","position":[0,-0.426,-0.378],"scale":[3.2,0.032,0.164],"color":[0.75,0.74,0.81],"uv":{"projection":"box","rotation":1.571,"scale":[1.31,3.07],"offset":[0.456,2.34]}}
+{"op":"put","name":"Bench board 8","mesh":"Fillet","material":"Cedar","position":[0,-0.426,-0.546],"scale":[3.2,0.032,0.164],"color":[0.75,0.74,0.81],"uv":{"projection":"box","rotation":1.571,"scale":[1.31,3.07],"offset":[0.532,2.73]}}
+{"op":"put","name":"Bench board 9","mesh":"Fillet","material":"Cedar","position":[0,-0.426,-0.714],"scale":[3.2,0.032,0.164],"color":[0.75,0.74,0.81],"uv":{"projection":"box","rotation":1.571,"scale":[1.31,3.07],"offset":[0.608,3.12]}}
+{"op":"put","name":"Tank bottom","mesh":"Fillet","material":"Enamel","position":[0,-0.4,0],"scale":[1.067,0.017,0.471],"color":[1,1,1],"uv":{"projection":"box","scale":[2.32,2.32]}}
+{"op":"put","name":"Back wall","mesh":"Fillet","material":"Enamel","position":[0,-0.307,-0.226],"scale":[1.057,0.205,0.02],"color":[0.69,0.8,0.79],"uv":{"projection":"box","scale":[2.32,2.32]}}
+{"op":"put","name":"Front wall","mesh":"Fillet","material":"Enamel","position":[0,-0.307,0.226],"scale":[1.057,0.205,0.02],"color":[0.69,0.8,0.79],"uv":{"projection":"box","scale":[2.32,2.32]}}
+{"op":"put","name":"Left wall","mesh":"Fillet","material":"Enamel","position":[-0.523,-0.307,0],"scale":[0.02,0.205,0.438],"color":[1,1,1],"uv":{"projection":"box","scale":[2.32,2.32]}}
+{"op":"put","name":"Right wall","mesh":"Fillet","material":"Enamel","position":[0.523,-0.307,0],"scale":[0.02,0.205,0.438],"color":[1,1,1],"uv":{"projection":"box","scale":[2.32,2.32]}}
+{"op":"put","name":"Rolled lip","mesh":"Rim","material":"Brass","position":[0,-0.204,0],"color":[0.6,0.79,0.93]}
+{"op":"put","name":"Rivet -1 0","mesh":"Button","material":"Brass","position":[0.462,-0.23,-0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet 1 0","mesh":"Button","material":"Brass","position":[0.462,-0.23,0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet -1 1","mesh":"Button","material":"Brass","position":[0.3593,-0.23,-0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet 1 1","mesh":"Button","material":"Brass","position":[0.3593,-0.23,0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet -1 2","mesh":"Button","material":"Brass","position":[0.2566,-0.23,-0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet 1 2","mesh":"Button","material":"Brass","position":[0.2566,-0.23,0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet -1 3","mesh":"Button","material":"Brass","position":[0.1539,-0.23,-0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet 1 3","mesh":"Button","material":"Brass","position":[0.1539,-0.23,0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet -1 4","mesh":"Button","material":"Brass","position":[0.0512,-0.23,-0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet 1 4","mesh":"Button","material":"Brass","position":[0.0512,-0.23,0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet -1 5","mesh":"Button","material":"Brass","position":[-0.0515,-0.23,-0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet 1 5","mesh":"Button","material":"Brass","position":[-0.0515,-0.23,0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet -1 6","mesh":"Button","material":"Brass","position":[-0.1542,-0.23,-0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet 1 6","mesh":"Button","material":"Brass","position":[-0.1542,-0.23,0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet -1 7","mesh":"Button","material":"Brass","position":[-0.2569,-0.23,-0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet 1 7","mesh":"Button","material":"Brass","position":[-0.2569,-0.23,0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet -1 8","mesh":"Button","material":"Brass","position":[-0.3596,-0.23,-0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet 1 8","mesh":"Button","material":"Brass","position":[-0.3596,-0.23,0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet -1 9","mesh":"Button","material":"Brass","position":[-0.4623,-0.23,-0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Rivet 1 9","mesh":"Button","material":"Brass","position":[-0.4623,-0.23,0.236],"pitch":1.570796,"color":[0.61,0.67,0.61]}
+{"op":"put","name":"Riser joint","mesh":"Gland","material":"Brass","position":[-0.40600359472702263,-0.29344086310872647,-0.020759771994589598],"roll":-0.7358424599393049,"pitch":0.011810824890330921,"color":[0.58,0.62,0.69]}
+{"op":"put","name":"Outlet","mesh":"Nozzle tube","material":"Brass","position":[-0.3425784960578707,-0.2233961546270174,-0.019643674991309618],"roll":-0.7358424599393049,"pitch":0.011810824890330921}
+{"op":"put","name":"Jet collar","mesh":"Socket","material":"Brass","position":[-0.3509680593738961,-0.23266132770660855,-0.019791306870050356],"roll":-0.7358424599393049,"pitch":0.011810824890330921,"color":[0.37,0.39,0.37]}
+{"op":"put","name":"Outlet base","mesh":"Gland","material":"Brass","position":[-0.3798281571810234,-0.2645335231004021,-0.020299160532918494],"roll":-0.7358424599393049,"pitch":0.011810824890330921}
+{"op":"put","name":"Nozzle ferrule 0","mesh":"Spout band","material":"Brass","position":[-0.3100269903916922,-0.18744728307820374,-0.019070863301795554],"roll":-0.7358424599393049,"pitch":0.011810824890330921,"color":[1,1,0.9]}
+{"op":"put","name":"Nozzle ferrule 1","mesh":"Spout band","material":"Brass","position":[-0.3187521362403586,-0.19708306308097853,-0.019224400455685922],"roll":-0.7358424599393049,"pitch":0.011810824890330921,"color":[0.56,0.47,0.42]}
+{"op":"put","name":"Nozzle ferrule 2","mesh":"Spout band","material":"Brass","position":[-0.327477282089025,-0.20671884308375332,-0.01937793760957629],"roll":-0.7358424599393049,"pitch":0.011810824890330921,"color":[0.56,0.47,0.42]}
+{"op":"put","name":"Nozzle ferrule 3","mesh":"Spout band","material":"Brass","position":[-0.3362024279376914,-0.21635462308652814,-0.019531474763466658],"roll":-0.7358424599393049,"pitch":0.011810824890330921,"color":[0.56,0.47,0.42]}
+{"op":"put","name":"Supply","mesh":"Copper feed","material":"Brass","position":[0,0,0],"color":[0.83,0.78,0.72]}
+{"op":"put","name":"Stand -1 -1","mesh":"Rod","material":"Brass","position":[0.037043002,-0.251779722,-0.1],"scale":[1,1.089762222,1]}
+{"op":"put","name":"Foot -1 -1","mesh":"Flange","material":"Brass","position":[0.037043002,-0.39,-0.1]}
+{"op":"put","name":"Pad -1 -1","mesh":"Foot","material":"Hide","position":[0.037043002,-0.117559445,-0.1],"roll":-0.19}
+{"op":"put","name":"Stand -1 1","mesh":"Rod","material":"Brass","position":[0.037043002,-0.251779722,0.148],"scale":[1,1.089762222,1]}
+{"op":"put","name":"Foot -1 1","mesh":"Flange","material":"Brass","position":[0.037043002,-0.39,0.148]}
+{"op":"put","name":"Pad -1 1","mesh":"Foot","material":"Hide","position":[0.037043002,-0.117559445,0.148],"roll":-0.19}
+{"op":"put","name":"Stand 1 -1","mesh":"Rod","material":"Brass","position":[0.363068409,-0.283130299,-0.1],"scale":[1,0.838957609,1]}
+{"op":"put","name":"Foot 1 -1","mesh":"Flange","material":"Brass","position":[0.363068409,-0.39,-0.1]}
+{"op":"put","name":"Pad 1 -1","mesh":"Foot","material":"Hide","position":[0.363068409,-0.180260598,-0.1],"roll":-0.19}
+{"op":"put","name":"Stand 1 1","mesh":"Rod","material":"Brass","position":[0.363068409,-0.283130299,0.148],"scale":[1,0.838957609,1]}
+{"op":"put","name":"Foot 1 1","mesh":"Flange","material":"Brass","position":[0.363068409,-0.39,0.148]}
+{"op":"put","name":"Pad 1 1","mesh":"Foot","material":"Hide","position":[0.363068409,-0.180260598,0.148],"roll":-0.19}
+{"op":"put","name":"Cabinet 0","mesh":"Fillet","material":"Cedar","position":[-1.37,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0,0]}}
+{"op":"put","name":"Cabinet 1","mesh":"Fillet","material":"Cedar","position":[-1.129,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.089,0.126]}}
+{"op":"put","name":"Cabinet 2","mesh":"Fillet","material":"Cedar","position":[-0.888,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.178,0.252]}}
+{"op":"put","name":"Cabinet 3","mesh":"Fillet","material":"Cedar","position":[-0.647,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.267,0.378]}}
+{"op":"put","name":"Cabinet 4","mesh":"Fillet","material":"Cedar","position":[-0.406,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.356,0.504]}}
+{"op":"put","name":"Cabinet 5","mesh":"Fillet","material":"Cedar","position":[-0.165,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.445,0.63]}}
+{"op":"put","name":"Cabinet 6","mesh":"Fillet","material":"Cedar","position":[0.076,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.534,0.756]}}
+{"op":"put","name":"Cabinet 7","mesh":"Fillet","material":"Cedar","position":[0.317,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.623,0.882]}}
+{"op":"put","name":"Cabinet 8","mesh":"Fillet","material":"Cedar","position":[0.558,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.712,1.008]}}
+{"op":"put","name":"Cabinet 9","mesh":"Fillet","material":"Cedar","position":[0.799,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.801,1.134]}}
+{"op":"put","name":"Cabinet 10","mesh":"Fillet","material":"Cedar","position":[1.04,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.89,1.26]}}
+{"op":"put","name":"Cabinet 11","mesh":"Fillet","material":"Cedar","position":[1.281,0.155,-0.425],"scale":[0.239,1.38,0.053],"color":[0.097,0.257,0.35],"uv":{"projection":"box","scale":[1.53,1.08],"offset":[0.979,1.386]}}
+{"op":"put","name":"Pipe clamp 0","mesh":"Clips","material":"Brass","position":[-0.327,-0.07,-0.356],"roll":1.570796,"color":[0.41,0.41,0.35]}
+{"op":"put","name":"Pipe clamp 1","mesh":"Clips","material":"Brass","position":[-0.087,-0.07,-0.356],"roll":1.570796,"color":[0.41,0.41,0.35]}
+{"op":"put","name":"Pipe clamp 2","mesh":"Clips","material":"Brass","position":[0.153,-0.07,-0.356],"roll":1.570796,"color":[0.41,0.41,0.35]}
+{"op":"put","name":"Pipe clamp 3","mesh":"Clips","material":"Brass","position":[0.393,-0.07,-0.356],"roll":1.570796,"color":[0.41,0.41,0.35]}
+{"op":"put","name":"Pipe clamp 4","mesh":"Clips","material":"Brass","position":[0.633,-0.07,-0.356],"roll":1.570796,"color":[0.41,0.41,0.35]}
+{"op":"shape","name":"Lamp globe","kind":"capsule","segments":40,"radius":0.047,"height":0.143}
+{"op":"shape","name":"Lamp hood","kind":"lathe","segments":40,"profile":[[0.082,0.036],[0.087,0.039],[0.086,0.044],[0.055,0.051],[0.04,0.065],[0.03,0.072],[0.012,0.075]]}
+{"op":"shape","name":"Lamp wire","kind":"cylinder","segments":12,"radius":0.002,"height":0.129}
+{"op":"shape","name":"Lamp cage","kind":"torus","segments":40,"radius":0.053,"thickness":0.0028}
+{"op":"put","name":"Lamp support","mesh":"Fillet","material":"Enamel","position":[-0.442,-0.278,-0.313],"scale":[0.083,0.263,0.082],"color":[1,1,1],"uv":{"projection":"box","scale":[2.32,2.32]}}
+{"op":"put","name":"Lamp base","mesh":"Fillet","material":"Brass","position":[-0.442,-0.138,-0.313],"scale":[0.145,0.031,0.125],"color":[1,1,1],"uv":{"projection":"box","scale":[2.32,2.32]}}
+{"op":"put","name":"Globe","mesh":"Lamp globe","material":"Hide","position":[-0.442,-0.049,-0.313],"emission":[5.1,2.38,0.81]}
+{"op":"put","name":"Shade","mesh":"Lamp hood","material":"Brass","position":[-0.442,-0.021,-0.313]}
+{"op":"put","name":"Guard 0","mesh":"Lamp wire","material":"Brass","position":[-0.389,-0.058,-0.313]}
+{"op":"put","name":"Guard 1","mesh":"Lamp wire","material":"Brass","position":[-0.40895504,-0.058,-0.271562931]}
+{"op":"put","name":"Guard 2","mesh":"Lamp wire","material":"Brass","position":[-0.453793609,-0.058,-0.261328821]}
+{"op":"put","name":"Guard 3","mesh":"Lamp wire","material":"Brass","position":[-0.48975135,-0.058,-0.290004162]}
+{"op":"put","name":"Guard 4","mesh":"Lamp wire","material":"Brass","position":[-0.48975135,-0.058,-0.335995838]}
+{"op":"put","name":"Guard 5","mesh":"Lamp wire","material":"Brass","position":[-0.45379361,-0.058,-0.364671179]}
+{"op":"put","name":"Guard 6","mesh":"Lamp wire","material":"Brass","position":[-0.408955041,-0.058,-0.354437069]}
+{"op":"put","name":"Cage 0","mesh":"Lamp cage","material":"Brass","position":[-0.442,-0.107,-0.313]}
+{"op":"put","name":"Cage 1","mesh":"Lamp cage","material":"Brass","position":[-0.442,-0.058,-0.313]}
+{"op":"put","name":"Cage 2","mesh":"Lamp cage","material":"Brass","position":[-0.442,-0.009,-0.313]}
+{"op":"put","name":"Water","liquid":{"size":[1.026,0.783,0.432],"spacing":0.027,"fillMax":[1,0.077,1],"iterations":2,"substeps":4,"viscosity":0.022,"jet":{"center":[-0.306,-0.183,-0.019],"velocity":[1.648,1.82,0.029],"radius":0.3,"nozzleRadius":0.0161,"turbulence":0.001},"aeration":0.47,"surfaceTension":0.073},"color":[0.043,0.18,0.216],"roughness":0.074}
+{"op":"environment","sunDirection":[-0.47,0.73,0.67],"sunColor":[2.34,2.12,1.95],"fogDensity":0.001,"shadowRadius":1.35,"skyLight":{"map":"Overcast","intensity":0.61,"rotation":1.38,"background":0.9,"blur":0.18},"effects":{"occlusion":1.38,"sunAngle":0.11,"bloom":true,"saturation":0.91,"vignette":0.14},"lights":[{"position":[-0.386,-0.024,-0.232],"color":[1,0.478,0.19],"intensity":0.199,"radius":1.08},{"position":[0.32,0.58,-0.26],"color":[0.64,0.8,1],"intensity":1.08,"radius":1.84}]}
+{"op":"camera","fovY":0.545,"lens":{"fStop":5.1,"focusDistance":1.226,"shadowRadius":1.52},"far":950,"near":0.021,"position":[0.219,0.267,1.134],"yaw":-0.18917,"pitch":-0.32714}
+{"op":"put","name":"Panel","scale":[0.452,0.026,0.326],"position":[0.2000557055251175,-0.13291002117558634,0.024],"roll":-0.19,"solid":true,"physicalMaterial":"wood","vibration":{"order":7},"material":"Cedar","color":[1.12,0.99,0.76],"uv":{"projection":"box","scale":[1.62,1.87],"rotation":1.57},"roughness":0.47}
+{"op":"assert","path":"/usesRecordedAudio","equals":false}
+{"op":"save","path":"@scenes/Bench-Wood.scene.json"}
+{"op":"put","name":"Panel","scale":[0.452,0.026,0.326],"position":[0.2000557055251175,-0.13291002117558634,0.024],"roll":-0.19,"solid":true,"physicalMaterial":"stone","vibration":{"order":7},"material":"Gneiss","color":[0.86,0.86,0.86],"uv":{"projection":"box","scale":[1.62,1.87],"rotation":1.57},"roughness":0.61}
+{"op":"assert","path":"/usesRecordedAudio","equals":false}
+{"op":"save","path":"@scenes/Bench-Stone.scene.json"}
+{"op":"put","name":"Panel","scale":[0.452,0.026,0.326],"position":[0.2000557055251175,-0.13291002117558634,0.024],"roll":-0.19,"solid":true,"physicalMaterial":"metal","vibration":{"order":7},"material":"Brass","color":[0.84,1.34,3.48],"uv":{"projection":"box","scale":[1.62,1.87],"rotation":1.57},"roughness":0.63}
+{"op":"assert","path":"/usesRecordedAudio","equals":false}
+{"op":"save","path":"@scenes/Bench-Steel.scene.json"}
+{"op":"put","name":"Panel","scale":[0.452,0.026,0.326],"position":[0.2000557055251175,-0.13291002117558634,0.024],"roll":-0.19,"solid":true,"physicalMaterial":"rubber","vibration":{"order":7},"material":"Hide","color":[0.22,0.31,0.41],"uv":{"projection":"box","scale":[1.62,1.87],"rotation":1.57},"roughness":0.96}
+{"op":"assert","path":"/usesRecordedAudio","equals":false}
+{"op":"save","path":"@scenes/Bench-Rubber.scene.json"}
+{"op":"load","path":"@scenes/LastLight.scene.json","details":false}

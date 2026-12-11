@@ -1,0 +1,16 @@
+{
+  "color" : [
+    0.47,
+    0.252,
+    0.083
+  ],
+  "metallic" : 1,
+  "pattern" : "brushedMetal",
+  "physicalMaterial" : "Bell bronze",
+  "relief" : 0.51,
+  "roughness" : 0.34,
+  "seed" : 12,
+  "size" : 512,
+  "surface" : "metal",
+  "wear" : 0.77
+}
