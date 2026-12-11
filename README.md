@@ -9,21 +9,23 @@ Meridian is a Swift game engine with a fixed 60 Hz simulation, a macOS scene edi
 Install [Git LFS](https://git-lfs.com/) before cloning to fetch the full character models and the 4K movie. If you already cloned the project, run `git lfs install` and `git lfs pull`. The build scripts generate `dist/` locally.
 
 - [Watch and hear the ocean hit the pier, skerry and buoy in 4K60](Examples/Breakwater/Review/Ocean-Contacts-4K60.mp4). Compare [one fixed view](Examples/Breakwater/Review/Ocean-Uncut.mp4) with [ordinary swell alone](Examples/Breakwater/Review/Ocean-Swell.mp4), then [isolate each physical source](Docs/OceanContacts.md).
-- [Hear water strike wood, stone, steel and rubber](dist/Previews/Water-Materials.wav), [listen to changes in panel stiffness](dist/Previews/Panel-Stiffness.wav) or [open the controlled experiment in Studio](Docs/WaterMaterials.md). The same measured impacts drive the liquid and the surface it hits.
+- [Hear water strike wood, stone, steel and rubber](Docs/Previews/Water-Materials.wav), [listen to changes in panel stiffness](Docs/Previews/Panel-Stiffness.wav) or [open the controlled experiment in Studio](Docs/WaterMaterials.md). The same measured impacts drive the liquid and the surface it hits.
 - [Watch Mara in close-up](Examples/Breakwater/Review/Mara-Detail.mp4), inspect the [4K complexion](Examples/Breakwater/Review/Mara-detail.png) and [gloved hand](Examples/Breakwater/Review/Mara-grip.png), or [rebuild the rig and its textures with MCP](Examples/Breakwater/Scripts/Character/README.md#build-with-the-project-tools).
 - **[Watch Sluice No. 4](Examples/Sluice/Review/Tidal-release.mp4)**, [compare a thicker liquid](Examples/Sluice/Review/High-viscosity.mp4) or [open its editable project](Examples/Sluice/Meridian.project.json). A surge lifts a moored float, swings a pendulum and excites a bronze shell. The scene has no audio assets or timed strikes. [Run the controls](Docs/WorldPhysics.md).
 - [Set gravity and materials](Docs/WorldPhysics.md), [build a compound body](Docs/CompoundBodies.md), [measure mesh vibration](Docs/MeshModes.md) and [listen to contact](Docs/ContactAcoustics.md) or [fluid motion](Docs/FluidSound.md).
 - [Model a channel](Docs/Basins.md), [bake its bed and wet lines](Docs/BasinWetness.md), [drive coastal waves](Docs/OceanPhysics.md) or [shade a particle jet](Docs/FluidMaterials.md).
 - [Generate dense GLBs](Docs/DenseModels.md), [build high-resolution maps](Docs/HighResolutionTextures.md), [choose geometry detail](Docs/GeometryDetail.md) and [budget Metal mip residency](Docs/TextureResidency.md).
-- [Watch High Water](dist/Breakwater-High-Water.mp4), [inspect the rock from a fixed camera](Examples/Breakwater/Review/Breakers.mp4) or [follow the buoy and pilings](Examples/Breakwater/Review/Waterline.mp4). [Coastal water](Docs/CoastalWater.md) covers placing a wave, choosing materials and sampling the results.
+- [Run High Water](Docs/CoastalWater.md#see-the-same-event-in-a-game), [inspect the rock from a fixed camera](Examples/Breakwater/Review/Breakers.mp4) or [follow the buoy and pilings](Examples/Breakwater/Review/Waterline.mp4). [Coastal water](Docs/CoastalWater.md) covers placing a wave, choosing materials and sampling the results.
 - [Inspect the scarf and valve grip](Examples/Breakwater/Review/Fabric-and-grip.mp4) at one-fifth speed or [compare skin oil and rain](Docs/Breakwater.md#oil-and-rain-in-the-same-light).
-- [Watch the opening](dist/Breakwater.mp4) or [follow the entire playable route](dist/Breakwater-Walkthrough.mp4).
+- [Render the opening and walkthrough](Docs/Breakwater.md#render-from-the-command-line) or [replay the route](Examples/Breakwater/Scripts/Walkthrough.json).
 - [Build a project with the CLI and MCP](Docs/AgentProjects.md). [Coordinate parallel workers](Docs/ParallelAuthoring.md) through a shared assignment board and isolated drafts.
 - [Edit the character](Examples/Breakwater/Scripts/Character/README.md), [fit a skinned garment](Docs/Garments.md) or [build a liquid simulation](Docs/Liquids.md). [Asset credits](Examples/Breakwater/CREDITS.md) travel with the project.
 
 ## Try the 3D ocean
 
-The [volumetric Breakwater recipe](Examples/Breakwater/Scripts/VolumeOcean.jsonl) runs a finite-depth wind sea through the pier and skerries with the scheduled breaker list empty. It samples the moving buoy and water in a 56 × 22 × 92 grid. The open boundary supplies swell from the surrounding sea. The existing films below show the earlier coastal model.
+[Watch the 10-second simulation with sound](Examples/Breakwater/Review/VolumeOcean.mp4) or [inspect the solver and controls](Docs/VolumeOcean.md).
+
+The [volumetric Breakwater recipe](Examples/Breakwater/Scripts/VolumeOcean.jsonl) runs a finite-depth wind sea through the pier and skerries with the scheduled breaker list empty. It samples the moving buoy and water in a 56 × 22 × 92 grid. The open boundary supplies swell from the surrounding sea. The 4K contact study above uses the earlier coastal model.
 
 ```sh
 swift build -c release --product meridian

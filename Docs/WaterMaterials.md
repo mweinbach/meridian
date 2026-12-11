@@ -1,19 +1,19 @@
 # Hearing the surface under the water
 
-[Play the 48 kHz stereo comparison](../dist/Previews/Water-Materials.wav). A short pour plays on wood, stone, steel and rubber. At 6.4 seconds a steady supply starts the same order again. The comparison adds 6 dB to every take and fades the edges. No material gets a separate listening gain. The [individual WAVs](../dist/Previews/WaterMaterials) preserve the digital output of the experiment.
+[Play the 48 kHz stereo comparison](Previews/Water-Materials.wav). A short pour plays on wood, stone, steel and rubber. At 6.4 seconds a steady supply starts the same order again. The comparison adds 6 dB to every take and fades the edges. No material gets a separate listening gain. The [individual WAVs](Previews/WaterMaterials) preserve the digital output of the experiment.
 
 | Fixed panel | Pour starts | Stream starts | Mass | First wet mode | Time to decay 60 dB |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [Wood](../dist/Previews/WaterMaterials/Stream-Wood.wav) | 0.0 s | 6.4 s | 2.61 kg | 418.7 Hz | 73 ms |
-| [Stone](../dist/Previews/WaterMaterials/Stream-Stone.wav) | 1.6 s | 10.0 s | 10.19 kg | 500.6 Hz | 137 ms |
-| [Steel](../dist/Previews/WaterMaterials/Stream-Steel.wav) | 3.2 s | 13.6 s | 30.07 kg | 562.5 Hz | 915 ms |
-| [Rubber](../dist/Previews/WaterMaterials/Stream-Rubber.wav) | 4.8 s | 17.2 s | 4.29 kg | 23.1 Hz | 490 ms |
+| [Wood](Previews/WaterMaterials/Stream-Wood.wav) | 0.0 s | 6.4 s | 2.61 kg | 418.7 Hz | 73 ms |
+| [Stone](Previews/WaterMaterials/Stream-Stone.wav) | 1.6 s | 10.0 s | 10.19 kg | 500.6 Hz | 137 ms |
+| [Steel](Previews/WaterMaterials/Stream-Steel.wav) | 3.2 s | 13.6 s | 30.07 kg | 562.5 Hz | 915 ms |
+| [Rubber](Previews/WaterMaterials/Stream-Rubber.wav) | 4.8 s | 17.2 s | 4.29 kg | 23.1 Hz | 490 ms |
 
 The mode and decay columns describe the first modeled mode within the output band at tick 31 of the stream. They describe a vibrating member. The whole splash contains many frequencies. The rubber panel couples little work into sound, and its lowest mode may be hard to hear on small speakers.
 
 ### Change one property
 
-[Listen to just the vibrating panel](../dist/Previews/Panel-Stiffness.wav). At 0, 1.6 and 3.2 seconds the same litre hits the same geometry. Only Young’s modulus changes, from 200 to 112.5 to 50 GPa. All three use the density, damping, surface and mounting of the original test, plus one shared 21 dB listening gain. The last two settings are hypothetical materials.
+[Listen to just the vibrating panel](Previews/Panel-Stiffness.wav). At 0, 1.6 and 3.2 seconds the same litre hits the same geometry. Only Young’s modulus changes, from 200 to 112.5 to 50 GPa. All three use the density, damping, surface and mounting of the original test, plus one shared 21 dB listening gain. The last two settings are hypothetical materials.
 
 The verifier reads the rendered samples independently of the physics report. It averages the stereo channels, applies a Hann window and finds the largest peak from 100 to 800 Hz. It uses the last half of the pour recording for the decay and the whole stream recording for the continuing excitation.
 
@@ -29,7 +29,7 @@ For this impact position and panel shape, the second mode radiates more strongly
 
 Open one of the four Breakwater levels, [wood](../Examples/Breakwater/Levels/Bench-Wood.scene.json), [stone](../Examples/Breakwater/Levels/Bench-Stone.scene.json), [steel](../Examples/Breakwater/Levels/Bench-Steel.scene.json) or [rubber](../Examples/Breakwater/Levels/Bench-Rubber.scene.json). Select **Panel**, start **Test physics**, then enable **Solo selected object**. This removes unrelated sound from the pump reservoir. Choose **Mix** for the whole contact, **Water** for pressure in the liquid or **Surface** for vibration of the panel. Restart repeats the same simulation with the monitor selection intact. The inspector retains the most recent contact impulse, energy and first mode after the water stops.
 
-![The native physics inspector measuring a steel panel](../dist/Previews/Water-Materials-Studio.png)
+![The native physics inspector measuring a steel panel](Previews/Water-Materials-Studio.png)
 
 The [bench recipe](../Examples/Breakwater/Scripts/WaterBench.jsonl) builds the four levels with an open trough and a steadier nozzle for close inspection. It replaces those four bench files, then restores Last Light in the working session. The tank walls are the particle domain. Only the panel is an additional collider. The fixture hardware is visual.
 

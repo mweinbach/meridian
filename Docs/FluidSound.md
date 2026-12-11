@@ -29,7 +29,7 @@ The second command selects the channel in [Sluice No. 4](../Examples/Sluice/Meri
 
 ### Listen for pitch in the splash
 
-[Play the stereo pitch comparison](../dist/Previews/Water-Pitch-AB.wav). The previous tuning plays first in each pair. Listen for the short rising notes after the pump splashes, especially as the individual drops become audible between bursts. The shore excerpt starts in the quieter wash before the first crest.
+[Play the stereo pitch comparison](Previews/Water-Pitch-AB.wav). The previous tuning plays first in each pair. Listen for the short rising notes after the pump splashes, especially as the individual drops become audible between bursts. The shore excerpt starts in the quieter wash before the first crest.
 
 | Water source | Previous | Refined | Full take, mono RMS before and after |
 | --- | ---: | ---: | ---: |
@@ -43,7 +43,7 @@ The pulse check stops admitting air after the first arrival, then measures the t
 
 ### Earlier comparison of high-frequency balance
 
-[Play the earlier stereo comparison](../dist/Previews/Water-AB.wav). This preserves the first change to the wind-like noise in the water. It predates the pitch refinement and uses the same level matching and timing between excerpts.
+[Play the earlier stereo comparison](Previews/Water-AB.wav). This preserves the first change to the wind-like noise in the water. It predates the pitch refinement and uses the same level matching and timing between excerpts.
 
 | Water source | Original | Tuned | Energy above 3.2 kHz, original → tuned |
 | --- | ---: | ---: | ---: |

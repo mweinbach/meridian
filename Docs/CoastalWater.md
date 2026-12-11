@@ -2,18 +2,18 @@
 
 Start with the [current contact study](OceanContacts.md) for pressure-driven sound and spray, the moving floats, the ordinary swell control and the isolated recordings. The older captures below show development of the coastal solver.
 
-[High Water](../dist/Breakwater-High-Water.mp4) follows a swell under the pier, over the rocks and back to the buoy. The [fixed camera](../Examples/Breakwater/Review/Breakers.mp4) stays on the same three rocks for ten seconds. The [moving camera](../Examples/Breakwater/Review/Waterline.mp4) shows the intersections with the pier and the moving float.
+[High Water](CoastalWater.md#see-the-same-event-in-a-game) follows a swell under the pier, over the rocks and back to the buoy. The [fixed camera](../Examples/Breakwater/Review/Breakers.mp4) stays on the same three rocks for ten seconds. The [moving camera](../Examples/Breakwater/Review/Waterline.mp4) shows the intersections with the pier and the moving float.
 
-![Water running off the ledges in the player](../dist/Previews/Breakwater/Breakers.png)
+![Water running off the ledges in the player](Previews/Breakwater/Breakers.png)
 
-[See the same instant with 64-sample Metal path tracing](../dist/Previews/Breakwater/Water-Path-Traced.png). The [water verification record](Breakwater-water.json) includes the sampled depths, contact tests and a frame-by-frame comparison with the reference clip.
+[See the same instant with 64-sample Metal path tracing](Previews/Breakwater/Water-Path-Traced.png). The [water verification record](Breakwater-water.json) includes the sampled depths, contact tests and a frame-by-frame comparison with the reference clip.
 
 | Moment | What to look for |
 | --- | --- |
-| [Timber, tick 276](../dist/Previews/Breakwater/Pier.png) | A crest meets the posts and braces. The contact line rises on the struck face and wets the barnacles. |
-| [First approach, tick 475](../dist/Previews/Breakwater/Shallows.png) | The lip curls in from the right while the lower ledge is still visible. The next swell builds over 0.54 seconds. |
-| [Main impact, tick 778](../dist/Previews/Breakwater/Wave.png) | Spray detaches from the crest as water reaches the top of the skerry. |
-| [Return, tick 878](../dist/Previews/Breakwater/Undertow.png) | The upper slab drains to a lower one. Returning water carries bubbles into the pool. |
+| [Timber, tick 276](Previews/Breakwater/Pier.png) | A crest meets the posts and braces. The contact line rises on the struck face and wets the barnacles. |
+| [First approach, tick 475](Previews/Breakwater/Shallows.png) | The lip curls in from the right while the lower ledge is still visible. The next swell builds over 0.54 seconds. |
+| [Main impact, tick 778](Previews/Breakwater/Wave.png) | Spray detaches from the crest as water reaches the top of the skerry. |
+| [Return, tick 878](Previews/Breakwater/Undertow.png) | The upper slab drains to a lower one. Returning water carries bubbles into the pool. |
 
 ## See the same event in a game
 
@@ -63,7 +63,7 @@ Open `.build/coast/Breaker.png`. The sheet passes over the slab and pours off it
 
 In **Sequences**, select **High Water**. Drag to tick 814 (13 seconds and 34 ticks). The camera responds immediately. While **Simulating…** is visible, Studio is advancing an isolated copy of the scene. Once it finishes, click the wet rock to inspect a film or the sea to check the returning foam. A new seek clears the old reading. Stop restores the pre-play document, including its world clock and mission state.
 
-![A paused Studio preview measuring the water on the middle rock](../dist/Previews/Breakwater/Water-Probe.png)
+![A paused Studio preview measuring the water on the middle rock](Previews/Breakwater/Water-Probe.png)
 
 The following command saves Studio’s own viewport and inspector without activating a window or playing sound. The probe takes normalized image coordinates from the top left. Use a matching viewport aspect ratio to compare off-center points with another renderer.
 
@@ -74,7 +74,7 @@ The following command saves Studio’s own viewport and inspector without activa
   --sequence "High Water" --ticks 846 --probe 0.44,0.93 --smoke .build/Foam-Probe.png
 ```
 
-The [second reading](../dist/Previews/Breakwater/Foam-Probe.png) measures returning foam. Studio reports the size and triangle count of the frame used for that capture. Look at the drift speed separately from the velocity of the sea below it.
+The [second reading](Previews/Breakwater/Foam-Probe.png) measures returning foam. Studio reports the size and triangle count of the frame used for that capture. Look at the drift speed separately from the velocity of the sea below it.
 
 ### Set the material
 
@@ -204,4 +204,4 @@ The smaller first wash peaked at 1.958 seconds in the pool in both clips. It rea
 
 For a physical check, the flight replay sampled 319,322 cell transitions on the three waves. Endpoint-only collision missed 5,506 solid crossings on this fixture. The revised traversal missed zero above the 0.1 mm measurement threshold. A second check compared 11,520 emitted splash centers with vertical rays through displaced ocean triangles. The maximum height difference was below 0.002 mm on this scene.
 
-At [full 4K resolution](../dist/Previews/Breakwater/Breakers-4K.png), the camera uses the 32-bit depth surface for occlusion. The Metal renderer saves a single-channel 32-bit guide only when both a coastal ocean and whitewater are visible. It reuses this guide on both sides of a window. At 4K the guide occupies about 32 MiB. The GL path uses the captured depth texture up to its resolution limit. The sloping-stone test compares a 6 mm foam gap to its analytically expected opacity.
+At [full 4K resolution](Previews/Breakwater/Breakers-4K.png), the camera uses the 32-bit depth surface for occlusion. The Metal renderer saves a single-channel 32-bit guide only when both a coastal ocean and whitewater are visible. It reuses this guide on both sides of a window. At 4K the guide occupies about 32 MiB. The GL path uses the captured depth texture up to its resolution limit. The sloping-stone test compares a 6 mm foam gap to its analytically expected opacity.

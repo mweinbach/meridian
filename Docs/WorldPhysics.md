@@ -25,7 +25,7 @@ Compare [the isolated shell](../Examples/Sluice/Review/Shell.wav), [the same sha
 
 In Studio, select **Tide race** and start **Test physics**. Click the water or the grid to sample bed height, depth, speed and pressure. Push, drain or pour at the probe. The inspector counts water aloft separately. **Restart** resets the world to the same initial state with the current test settings. **Discard** returns to the original scene. **Apply and stop** commits only world physics. **Water** isolates the simulated liquid layer. **Surface** isolates the vibration of solids hit by particle water. **Solo selected object** narrows the selection to a single source. No monitor changes the saved physics. [Compare four materials](WaterMaterials.md).
 
-![Studio displaying pressure, speed, airborne volume and physical monitoring](../dist/Previews/Sluice-Studio.png)
+![Studio displaying pressure, speed, airborne volume and physical monitoring](Previews/Sluice-Studio.png)
 
 ## Reproduce the measurements
 

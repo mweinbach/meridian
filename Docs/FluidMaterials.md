@@ -2,7 +2,7 @@
 
 [Rebuild this pump and trough](../Examples/FluidMaterials.jsonl) from native mesh and material commands. The stream leaves a brass nozzle, hits the pool beside a solid baffle and recirculates. The strainer under the surface is a useful check on refraction.
 
-![A brass nozzle throwing a stream across a worn enamel tank toward a steel baffle](../dist/Previews/FluidMaterials.png)
+![A brass nozzle throwing a stream across a worn enamel tank toward a steel baffle](Previews/FluidMaterials.png)
 
 ## Run the example
 

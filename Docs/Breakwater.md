@@ -1,10 +1,10 @@
 # Breakwater
 
-The [ocean contact study](OceanContacts.md) follows the actual pressure on the piles, the skerry and the steel float in both shipped levels. [Watch all three at once](../Examples/Breakwater/Review/Ocean-Uncut.mp4), [move in for detail](../Examples/Breakwater/Review/Ocean-Contacts.mp4) or [remove the incoming breakers](../Examples/Breakwater/Review/Ocean-Swell.mp4). Earlier films below preserve the previous version of the game.
+The [3D ocean](VolumeOcean.md) uses wind, depth and the submerged geometry to drive the water in a bounded area. The [ocean contact study](OceanContacts.md) follows the actual pressure on the piles, the skerry and the steel float in both shipped levels. [Watch all three at once](../Examples/Breakwater/Review/Ocean-Uncut.mp4), [move in for detail](../Examples/Breakwater/Review/Ocean-Contacts.mp4) or [remove the incoming breakers](../Examples/Breakwater/Review/Ocean-Swell.mp4). Earlier films below preserve the previous version of the game.
 
-Mara takes the evening watch at a lighthouse station. The opening, the player controller and all three interactions share the same pier, moving water, character rig, weather and sound sources. The packaged player exported the [opening film](../dist/Breakwater.mp4) and [controller walkthrough](../dist/Breakwater-Walkthrough.mp4) with its stereo mix.
+Mara takes the evening watch at a lighthouse station. The opening, the player controller and all three interactions share the same pier, moving water, character rig, weather and sound sources. The packaged player can [export the opening film and controller walkthrough](#render-from-the-command-line) with its stereo mix.
 
-[High Water](../dist/Breakwater-High-Water.mp4) follows a swell under the dock, across three ledges and back to the moored buoy. The [fixed camera](../Examples/Breakwater/Review/Breakers.mp4) shows the full ten-second impact and drainage. In [Waterline](../Examples/Breakwater/Review/Waterline.mp4) the camera moves, exposing the water on both sides of the pilings.
+[High Water](CoastalWater.md#see-the-same-event-in-a-game) follows a swell under the dock, across three ledges and back to the moored buoy. The [fixed camera](../Examples/Breakwater/Review/Breakers.mp4) shows the full ten-second impact and drainage. In [Waterline](../Examples/Breakwater/Review/Waterline.mp4) the camera moves, exposing the water on both sides of the pilings.
 
 ![Mara at the harbor with the fine hairline, knitted scarf and canvas coat](../Examples/Breakwater/Review/Mara-portrait.png)
 
@@ -12,7 +12,7 @@ The [close-up sequence](../Examples/Breakwater/Review/Mara-Detail.mp4) moves acr
 
 ## Play and inspect
 
-Run `./script/build_and_run.sh` on macOS. To open an existing local build, use [Breakwater.app](../dist/Breakwater.app). Press **F** to skip the 30-second opening. Look with a mouse drag or the arrow keys, move with **WASD**, sprint with **Shift** and jump with **Space**. **2** switches to first person, **3** returns to third person and **1** enters free flight.
+Run `./script/build_and_run.sh` on macOS. To open an existing local build, use `dist/Breakwater.app`. Press **F** to skip the 30-second opening. Look with a mouse drag or the arrow keys, move with **WASD**, sprint with **Shift** and jump with **Space**. **2** switches to first person, **3** returns to third person and **1** enters free flight.
 
 1. Move up the pier to the blue boathouse on the left. The ring-marked sliding door opens on approach. Go around the bow of the dinghy to the workbench. Press **F** beside the dark blue log.
 2. Cross the pier to the tank marked RINSE. Press **F** at the red handwheel. The glove takes hold, the spokes turn, the gauge responds and a green indicator comes on.
@@ -23,10 +23,10 @@ In the Mac player, press **C** during gameplay to frame the character. Drag to o
 
 | Environment | What to inspect |
 | --- | --- |
-| [Afterglow](../dist/Previews/Breakwater/Afterglow.png) | Warm low sun, calmer waves and an almost dry coat |
-| [Gale](../dist/Previews/Breakwater/Gale.png) | Strong crosswind, dark wet cloth, beads and a heavier sea |
-| [Last light](../dist/Previews/Breakwater/Signal.png) | The default blue harbor, amber key light, rain, lightning and delayed thunder |
-| [Night watch](../dist/Previews/Breakwater/Night-watch.png) | Local lamps, the rotating optic and its visible shaft in the mist |
+| [Afterglow](Previews/Breakwater/Afterglow.png) | Warm low sun, calmer waves and an almost dry coat |
+| [Gale](Previews/Breakwater/Gale.png) | Strong crosswind, dark wet cloth, beads and a heavier sea |
+| [Last light](Previews/Breakwater/Signal.png) | The default blue harbor, amber key light, rain, lightning and delayed thunder |
+| [Night watch](Previews/Breakwater/Night-watch.png) | Local lamps, the rotating optic and its visible shaft in the mist |
 
 ## Edit the project
 
@@ -34,15 +34,15 @@ The [manifest](../Examples/Breakwater/Meridian.project.json) maps the project fo
 
 [Workbench.scene.json](../Examples/Breakwater/Levels/Workbench.scene.json) opens in free flight before the player and mission are installed. Both scenes reference the same art. Open the environment inspector to store or recall lighting, sky, fog, water and weather together.
 
-![The actual editor with the Breakwater project, actor, hierarchy and shot list](../dist/Previews/Breakwater/Studio.png)
+![The actual editor with the Breakwater project, actor, hierarchy and shot list](Previews/Breakwater/Studio.png)
 
 ### Inspect the water
 
 For a controlled listening test, open a [material bench](WaterMaterials.md#in-studio) and select **Panel**. The four small levels share the same geometry and jet. Test physics can isolate the water pressure or the solid it sets in motion.
 
-Choose **High Water** among the five sequences and drag to tick 814. When the simulation catches up, click the [wet middle rock](../dist/Previews/Breakwater/Water-Probe.png). The readout gives the material, film thickness, speed and entrained air. At tick 846 click the [water below it](../dist/Previews/Breakwater/Foam-Probe.png) for returning foam and drift. The editor simulates an independent copy of the level while seeking. Stop returns to the original document.
+Choose **High Water** among the five sequences and drag to tick 814. When the simulation catches up, click the [wet middle rock](Previews/Breakwater/Water-Probe.png). The readout gives the material, film thickness, speed and entrained air. At tick 846 click the [water below it](Previews/Breakwater/Foam-Probe.png) for returning foam and drift. The editor simulates an independent copy of the level while seeking. Stop returns to the original document.
 
-The [coastal water guide](CoastalWater.md) covers placing a breaker, matching a viewport from an agent and interpreting the [comparison measurements](Breakwater-water.json). Compare the [real-time frame](../dist/Previews/Breakwater/Breakers.png) with [64-sample path tracing](../dist/Previews/Breakwater/Water-Path-Traced.png) at tick 832.
+The [coastal water guide](CoastalWater.md) covers placing a breaker, matching a viewport from an agent and interpreting the [comparison measurements](Breakwater-water.json). Compare the [real-time frame](Previews/Breakwater/Breakers.png) with [64-sample path tracing](Previews/Breakwater/Water-Path-Traced.png) at tick 832.
 
 ### Scripted workflows
 
@@ -98,7 +98,7 @@ Use `--sequence "Under pressure"` or `--sequence "All clear"` for a single inter
 
 ![The actual controller replay at the pump](../Examples/Breakwater/Review/Valve.png)
 
-- The sleeve and body share bone weights along the armhole. A fitted back yoke, narrower hood and stitched seams replace the overlapping shoulder panels. The [waxed canvas](../dist/Previews/Breakwater/Shoulder-fit.png) keeps a broad highlight in rain. The bind mesh inverts the player’s dual-quaternion blending, and the depth filter samples a wider baseline in close shots to suppress false contour lines.
+- The sleeve and body share bone weights along the armhole. A fitted back yoke, narrower hood and stitched seams replace the overlapping shoulder panels. The [waxed canvas](Previews/Breakwater/Shoulder-fit.png) keeps a broad highlight in rain. The bind mesh inverts the player’s dual-quaternion blending, and the depth filter samples a wider baseline in close shots to suppress false contour lines.
 - A [knitted return](../Examples/Breakwater/Review/Scarf.png) comes over the lowered back edge of the collar. Its exit line is shared with a 17-particle pinned row. The wool tail is 10.8 cm wide and 32.3 cm long. Six moving capsule contacts keep it clear of the hood and back. The render mesh has a rounded 5.36 mm hem. Pose cuts carry both particle samples into the new frame so a staged position change cannot whip the sheet across the scene.
 - The [valve grip](../Examples/Breakwater/Review/Hand.png) uses a guide reach followed by an anchored reach. The wrist and finger rotations follow the moving rim. The [bell grip](../Examples/Breakwater/Review/Bell-grip.png) closes above the stopper. These are authored contacts using two-bone IK and joint curves. The fingers do not solve arbitrary objects or apply forces to the mechanism. See the [geometry measurements](Breakwater-contact.json) and [the turn in motion](../Examples/Breakwater/Review/Pressure.mp4).
 
@@ -121,7 +121,7 @@ The native [surface study](../Examples/Breakwater/Scripts/SurfaceStudy.jsonl) ho
 | Character | 1,099,014 triangles in close-up, 410,628 in the control pose. Both share 54 joints, 48 mesh parts, six clips and ten facial shapes. Grounding uses the toe and ankle to place the sole with two-bone IK. Foot sliding can still occur. |
 | Hair and skin | 6,062 groom guides across four layers, including 491 flexible guides. Fine brows, lashes and flyaways use fractional pixel coverage on Metal and GL. Fine groom strands filter the pigment map using the projected guide length. The 4K complexion and oil charts share the original UV layout. Surface oil and rain are independent. Screen-space skin diffusion has a finite radius. |
 | Clothing | Wool scarf and three nylon sheets use a fabric solver with directional stretch, shear, bending, drag, moisture and optional bounded self-contact. The [coat hem](Garments.md) uses a fitted cage over animated vertices and thigh capsules. There is no tearing or full garment-to-scene contact solve. |
-| Water | The [pump](Liquids.md) recirculates 1,368 particles through a metered nozzle. Its active floor sits 18.8 cm above the modeled pan top. The [ocean](../dist/Previews/Breakwater/Buoy.png) combines gravity waves, wind ripples, reflection, refraction and ballasted buoys. Three breakers move water over sampled ledges, across air gaps and back to sea. Each bed cell represents one reachable height. |
+| Water | The [pump](Liquids.md) recirculates 1,368 particles through a metered nozzle. Its active floor sits 18.8 cm above the modeled pan top. The [ocean](Previews/Breakwater/Buoy.png) combines gravity waves, wind ripples, reflection, refraction and ballasted buoys. Three breakers move water over sampled ledges, across air gaps and back to sea. Each bed cell represents one reachable height. |
 | Weather and light | Seeded gusts, drifting cloud cover, falling rain, retained surface water, lightning and a travel-time delay for thunder. The boathouse shelter excludes rain and wind. Surface shading uses up to four nearby shelter volumes. The beam integrates fog along the cone and clips at visible geometry. |
 | Audio | Seven 48 kHz mono clips for other harbor sounds. Wave pressure, runoff, the vibrating shoreline and both buoy bells use physical synthesis with spatial propagation. Movie exports are stereo. |
 
@@ -146,7 +146,7 @@ The synchronous opening test waited for HDR readback on every frame. Median late
 
 ### Resolution and MetalFX
 
-Each run below rendered the same 600 ticks after seeking to tick 356. The [native 4K frame](../dist/Previews/Breakwater/Breakers-4K.png) shows the waterline at tick 832. Use these numbers for this shot and machine. In particular, the CPU frame column excludes the wait to retire an earlier GPU submission.
+Each run below rendered the same 600 ticks after seeking to tick 356. The [native 4K frame](Previews/Breakwater/Breakers-4K.png) shows the waterline at tick 832. Use these numbers for this shot and machine. In particular, the CPU frame column excludes the wait to retire an earlier GPU submission.
 
 | Mode | Internal resolution | Output resolution | Completions/s | CPU frame p95 |
 | --- | ---: | ---: | ---: | ---: |
@@ -156,7 +156,7 @@ Each run below rendered the same 600 ticks after seeking to tick 356. The [nativ
 | MetalFX | 2560 × 1440 | 3840 × 2160 | 93.75 | 11.36 ms |
 | MetalFX | 1920 × 1080 | 3840 × 2160 | 93.15 | 11.39 ms |
 
-The earlier [strand study](Strand-coverage.json) measured isolated brow pixels at 1152 × 648. The [original GL frame](../dist/Previews/Breakwater/OpenGL-before.png) comes from that study. The current [OpenGL](../dist/Previews/Breakwater/OpenGL.png) and [OpenGL ES](../dist/Previews/Breakwater/OpenGLES.png) previews are matched 1280 × 720 captures at tick 572. Both were rendered on the Mac, with ANGLE supplying the ES 3 context. The desktop SDL3 library on this Mac was built for macOS 27. The separate GL player passed its smoke test here. Earlier macOS versions remain untested.
+The earlier [strand study](Strand-coverage.json) measured isolated brow pixels at 1152 × 648. The [original GL frame](Previews/Breakwater/OpenGL-before.png) comes from that study. The current [OpenGL](Previews/Breakwater/OpenGL.png) and [OpenGL ES](Previews/Breakwater/OpenGLES.png) previews are matched 1280 × 720 captures at tick 572. Both were rendered on the Mac, with ANGLE supplying the ES 3 context. The desktop SDL3 library on this Mac was built for macOS 27. The separate GL player passed its smoke test here. Earlier macOS versions remain untested.
 
 ## Verification
 
@@ -172,4 +172,4 @@ The older [verification record](Breakwater-verification.json) covers 742 tests, 
 - The packaged game and project produced identical breaker, buoy and Gale portrait frames. In the 64-sample path-traced water shot, five pixels differed by one level per 8-bit channel. Repeat valve shots varied by the same amount on up to 11 of 1,742,400 pixels near the hair.
 - All seven films passed a full decode. H.264 video uses Rec. 709 primaries and matrix with an sRGB transfer curve. The 48 kHz stereo AAC and video durations agreed within one audio sample.
 
-The Mac apps are ad hoc signed for local use. The [debug-signed Android APK](../dist/Breakwater-arm64-v8a.apk) targets arm64 and caps surface textures at 512 pixels. Its 17 libraries passed 16 KiB segment checks. One host process loaded the [cooked level](../Android/README.md) extracted from the APK and saved at tick 1,714. A second process restored that save and finished the remaining 1,366 ticks. No Android device was used. Touch, memory pressure, app lifecycle and device performance still need hardware verification. Keyboard, mouse and gamepad checks used recorded inputs and state tests. The desktop renders ran offscreen.
+The Mac apps are ad hoc signed for local use. The [debug-signed Android APK](../Android/README.md) targets arm64 and caps surface textures at 512 pixels. Its 17 libraries passed 16 KiB segment checks. One host process loaded the [cooked level](../Android/README.md) extracted from the APK and saved at tick 1,714. A second process restored that save and finished the remaining 1,366 ticks. No Android device was used. Touch, memory pressure, app lifecycle and device performance still need hardware verification. Keyboard, mouse and gamepad checks used recorded inputs and state tests. The desktop renders ran offscreen.
