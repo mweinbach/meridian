@@ -151,7 +151,7 @@ extension Inspector {
     func liquidPhysics(_ tank: LiquidSettings) -> some View {
         let world = editor.game.physics
         return VStack(alignment: .leading, spacing: 8) {
-            Toggle("Override gravity", isOn: Binding(get: { tank.gravityOverride != nil }, set: editor.setLocalGravity))
+            Toggle("Override gravity", isOn: Binding(get: { tank.gravityOverride != nil }, set: { editor.setLocalGravity($0) }))
             if let local = tank.gravityOverride {
                 vector("Tank gravity · m/s²", D3(local)) { i, v in
                     editor.updateLiquid { $0.gravityOverride?[i] = Float(v) }
@@ -160,7 +160,7 @@ extension Inspector {
                 Text("World · \(world.gravity, specifier: "%.6g") m/s² downward")
                     .font(.caption.monospacedDigit()).foregroundStyle(Ink.muted)
             }
-            Toggle("Override density", isOn: Binding(get: { tank.density != nil }, set: editor.setLocalDensity))
+            Toggle("Override density", isOn: Binding(get: { tank.density != nil }, set: { editor.setLocalDensity($0) }))
             if let density = tank.density {
                 number("Tank density · kg/m³", Double(density)) { value in
                     editor.updateLiquid { $0.density = Float(value) }

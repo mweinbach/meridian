@@ -94,7 +94,7 @@ extension Inspector {
             }
         }
         return GroupPanel("Audio mixer", "slider.horizontal.3", expanded: false) {
-            Toggle("Use recorded audio", isOn: Binding(get: { editor.game.usesRecordedAudio }, set: editor.setRecordedAudio))
+            Toggle("Use recorded audio", isOn: Binding(get: { editor.game.usesRecordedAudio }, set: { editor.setRecordedAudio($0) }))
                 .controlSize(.small)
                 .help("Turn off all recorded cues and samples while keeping the scene’s sound assets and mix settings.")
             if !editor.game.usesRecordedAudio {
@@ -137,7 +137,7 @@ extension Inspector {
                     } else {
                         slider("Bending", sheet.bend) { v in editor.modify { $0.cloth?.bend = v } }
                     }
-                    Toggle("Closed hem", isOn: Binding(get: { sheet.closedHem == true }, set: editor.setClosedHem))
+                    Toggle("Closed hem", isOn: Binding(get: { sheet.closedHem == true }, set: { editor.setClosedHem($0) }))
                         .controlSize(.small)
                         .help("Join the two faces with a rounded edge at the fabric thickness. Simple cloth uses 0.6 mm.")
                     slider("Damping", sheet.damping) { v in editor.modify { $0.cloth?.damping = v } }

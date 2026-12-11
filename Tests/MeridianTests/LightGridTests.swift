@@ -77,7 +77,7 @@ final class LightGridTests: XCTestCase {
         XCTAssertFalse(selected.contains(lights[47]))
     }
 
-    @MainActor func testThirtySecondSpotlightMatchesAStandaloneLightAcrossRenderers() throws {
+    @MainActor func testThirtySecondSpotlightMatchesAStandaloneLightAcrossRenderers() async throws {
         let camera = Camera(position: eye)
         let wall = Draw(mesh: .cube(), material: Material(), offset: V3(0, 0, -4.5), scale: V3(14, 12, 1))
         let dead = PointLight(position: eye + D3(0, 0, 2), radius: 0.01)

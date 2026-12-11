@@ -119,7 +119,7 @@ struct DirectorPanel: View {
                                 editor.sequenceTick = Int(max(0, min(Double(shot.duration), value.rounded())))
                             }
                             Toggle("Play when the scene opens", isOn: Binding(get: { editor.opening?.name == editor.sequenceName },
-                                set: editor.setOpening))
+                                set: { editor.setOpening($0) }))
                             Toggle("Allow skip", isOn: Binding(get: { shot.skippable ?? true },
                                 set: { enabled in editor.updateSequence { $0.skippable = enabled } }))
                             if #available(macOS 26, *) {

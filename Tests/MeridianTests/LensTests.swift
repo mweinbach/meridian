@@ -5,7 +5,7 @@ import func Metal.MTLCreateSystemDefaultDevice
 #endif
 
 final class LensTests: XCTestCase {
-    @MainActor func testZeroSkinMaskLeavesFineDetailIntact() throws {
+    @MainActor func testZeroSkinMaskLeavesFineDetailIntact() async throws {
         let game = Game(terrain: false)
         let stripes = (0..<64).map { i in V4(repeating: i.isMultiple(of: 2) ? 1 : 0.03) }
         game.register(texture: try Texture2D(width: 64, height: 1, pixels: stripes), as: "detail")
@@ -81,7 +81,7 @@ final class LensTests: XCTestCase {
         XCTAssertEqual(filtered[left + 1], V3(0, 0, 1))
     }
 
-    @MainActor func testDistantPointLightStaysContinuousBehindAFocusedPost() throws {
+    @MainActor func testDistantPointLightStaysContinuousBehindAFocusedPost() async throws {
         let w = 130, h = 114
         let settings = try RenderSettings(width: w, height: h)
         let camera = Camera(position: .zero, pitch: 0, fovY: 0.435,
@@ -147,7 +147,7 @@ final class LensTests: XCTestCase {
         #endif
     }
 
-    @MainActor func testDefocusReducesBackgroundContrastOnAllRenderers() throws {
+    @MainActor func testDefocusReducesBackgroundContrastOnAllRenderers() async throws {
         let game = Game(terrain: false)
         var pixels = [V4]()
         for i in 0..<64 { pixels.append(V4(repeating: (i / 4).isMultiple(of: 2) ? 1 : 0.03)) }

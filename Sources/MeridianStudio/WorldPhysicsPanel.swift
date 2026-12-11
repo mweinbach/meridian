@@ -142,7 +142,7 @@ struct PhysicsPreviewPanel: View {
                     }.controlSize(.small)
                     Toggle("Play recordings in preview", isOn: Binding(get: {
                         editor.game.usesRecordedAudio && editor.physicsMonitor == .mix && editor.monitoredSource == nil
-                    }, set: editor.setRecordedAudio)).controlSize(.small)
+                    }, set: { editor.setRecordedAudio($0) })).controlSize(.small)
                         .disabled(editor.monitoredSource != nil || editor.physicsMonitor != .mix)
                         .help("Turn off to hear only the simulation. This switch is temporary.")
                     Picker("Monitor", selection: $editor.physicsMonitor) {

@@ -13,7 +13,7 @@ final class SurfaceShelterTests: XCTestCase {
         return room
     }
 
-    @MainActor func testOneFloorStaysWetOutsideAndDryInsideAcrossRenderers() throws {
+    @MainActor func testOneFloorStaysWetOutsideAndDryInsideAcrossRenderers() async throws {
         let game = Game(terrain: false)
         game.camera = Camera(position: eye, pitch: -0.47, fovY: 0.85)
         game.environment.sunDirection = normalized(V3(-0.35, 0.95, 0.6))

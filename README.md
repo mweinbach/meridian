@@ -21,6 +21,17 @@ Install [Git LFS](https://git-lfs.com/) before cloning to fetch the full charact
 - [Build a project with the CLI and MCP](Docs/AgentProjects.md). [Coordinate parallel workers](Docs/ParallelAuthoring.md) through a shared assignment board and isolated drafts.
 - [Edit the character](Examples/Breakwater/Scripts/Character/README.md), [fit a skinned garment](Docs/Garments.md) or [build a liquid simulation](Docs/Liquids.md). [Asset credits](Examples/Breakwater/CREDITS.md) travel with the project.
 
+## Try the 3D ocean
+
+The [volumetric Breakwater recipe](Examples/Breakwater/Scripts/VolumeOcean.jsonl) runs a finite-depth wind sea through the pier and skerries with the scheduled breaker list empty. It samples the moving buoy and water in a 56 × 22 × 92 grid. The open boundary supplies swell from the surrounding sea. The existing films below show the earlier coastal model.
+
+```sh
+swift build -c release --product meridian
+.build/release/meridian run @scripts/VolumeOcean.jsonl --project Examples/Breakwater
+```
+
+In an MCP session use `runScript` with `@scripts/VolumeOcean.jsonl`, then query `oceanVolumeReport` or `oceanVolumeSample` at an XYZ point. The experiment runs in memory and leaves the saved levels unchanged.
+
 ## Run on macOS
 
 Use Swift 6.2 or newer. Run from the project root. Studio uses the same saved project selection as the CLI and MCP server. Pass `--project PATH` to the `meridian-studio` executable to choose a different project, or `--new` for a clean scene.
