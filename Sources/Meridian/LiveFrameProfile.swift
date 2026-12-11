@@ -52,9 +52,9 @@ package struct LiveFrameProfile: Encodable, Sendable {
         cpu.reserveCapacity(frames)
         submission.reserveCapacity(frames)
         var maxPending = 0
-        func batch(_ count: Int, timed: Bool) throws -> Int {
+        @MainActor func batch(_ count: Int, timed: Bool) throws -> Int {
             var completed = 0
-            func retire() throws {
+            @MainActor func retire() throws {
                 let finish = pending.removeFirst()
                 try finish()
                 completed += 1

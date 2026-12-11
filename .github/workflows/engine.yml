@@ -21,9 +21,9 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v6
+      - run: swift run -c release meridian run Examples/stormwatch-replay.jsonl > /dev/null
       - run: swift test
       - run: swift run meridian run Examples/foundry.jsonl
-      - run: swift run -c release meridian run Examples/stormwatch-replay.jsonl > /dev/null
       - run: brew install sdl3 pkgconf
       - run: swift build --package-path Desktop
   linux-player:
