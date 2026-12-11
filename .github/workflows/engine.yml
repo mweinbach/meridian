@@ -27,12 +27,16 @@ jobs:
       - run: swift build --package-path Desktop
   linux-player:
     runs-on: ubuntu-26.04
+    env:
+      SDL_VIDEO_DRIVER: offscreen
+      EGL_PLATFORM: surfaceless
+      LIBGL_ALWAYS_SOFTWARE: "1"
     steps:
       - uses: actions/checkout@v6
       - run: swift --version
-      - run: sudo apt-get update && sudo apt-get install -y libsdl3-dev pkg-config xvfb libgl1-mesa-dri
+      - run: sudo apt-get update && sudo apt-get install -y libsdl3-dev pkg-config libegl-mesa0 libgl1-mesa-dri
       - run: swift build --package-path Desktop
       - run: swift run meridian run Examples/foundry.jsonl
-      - run: xvfb-run -a Desktop/.build/debug/meridian-play --scale 0.5 --smoke /tmp/scene.ppm
-      - run: xvfb-run -a Desktop/.build/debug/meridian-play --scene Examples/foundry.scene.json --scale 0.5 --smoke /tmp/foundry.ppm
-      - run: xvfb-run -a Desktop/.build/debug/meridian-play --scene Examples/stormwatch.scene.json --ticks 220 --scale 0.5 --smoke /tmp/stormwatch.png
+      - run: Desktop/.build/debug/meridian-play --scale 0.5 --smoke /tmp/scene.ppm
+      - run: Desktop/.build/debug/meridian-play --scene Examples/foundry.scene.json --scale 0.5 --smoke /tmp/foundry.ppm
+      - run: Desktop/.build/debug/meridian-play --scene Examples/stormwatch.scene.json --ticks 220 --scale 0.5 --smoke /tmp/stormwatch.png

@@ -101,7 +101,9 @@ final class LightGridTests: XCTestCase {
         let tracer = RayRenderer()
         try check { try tracer.render($0, settings: settings, samples: 2, bounces: 1) }
         #if canImport(MetalKit)
-        XCTAssertEqual(MemoryLayout<FrameUniforms>.stride, (31 + 12) * 16 + 32 * 48 + 144 * 4)
+        let frameBytes = (31 + 12) * 16
+        let lightingBytes = 32 * 48 + 144 * 4
+        XCTAssertEqual(MemoryLayout<FrameUniforms>.stride, frameBytes + lightingBytes)
         if let device = MTLCreateSystemDefaultDevice() {
             let metal = try AppleRenderer()
             try check { try metal.render($0, settings: settings) }
