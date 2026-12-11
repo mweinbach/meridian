@@ -39,10 +39,12 @@ package struct LiveFrameProfile: Encodable, Sendable {
         }
     }
 
-    @MainActor static func run(_ game: Game, frames: Int, warmup: Int, settings: RenderSettings, renderer: String,
-                               residency: () -> TextureResidency = { TextureResidency() },
-                               now: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
-                               submit: (RenderScene, Int) throws -> MetalCompletion) throws -> Self {
+    // The timing loop runs synchronously on the caller's executor. Only
+    // measure owns a Metal renderer and its nonescaping callbacks.
+    static func run(_ game: Game, frames: Int, warmup: Int, settings: RenderSettings, renderer: String,
+                    residency: () -> TextureResidency = { TextureResidency() },
+                    now: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
+                    submit: (RenderScene, Int) throws -> MetalCompletion) throws -> Self {
         var sound = GameSound()
         sound.update(game)
         var samples = [Float](repeating: 0, count: 800 * 2)
@@ -52,9 +54,9 @@ package struct LiveFrameProfile: Encodable, Sendable {
         cpu.reserveCapacity(frames)
         submission.reserveCapacity(frames)
         var maxPending = 0
-        @MainActor func batch(_ count: Int, timed: Bool) throws -> Int {
+        func batch(_ count: Int, timed: Bool) throws -> Int {
             var completed = 0
-            @MainActor func retire() throws {
+            func retire() throws {
                 let finish = pending.removeFirst()
                 try finish()
                 completed += 1
