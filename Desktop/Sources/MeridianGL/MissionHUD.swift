@@ -45,7 +45,7 @@ final class MissionHUD {
         gl.bindVAO(vao)
         gl.bindBuffer(GLenum(GL_ARRAY_BUFFER), buffer)
         hud.strokes.withUnsafeBytes {
-            gl.bufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STREAM_DRAW))
+            gl.bufferData(GLenum(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, GLenum(GL_STREAM_DRAW))
         }
         gl.use(program.id)
         var screen = V4(2 / Float(settings.width), -2 / Float(settings.height), -1, 1)

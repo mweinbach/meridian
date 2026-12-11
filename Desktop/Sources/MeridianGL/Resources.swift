@@ -92,7 +92,7 @@ final class MeshIndices {
         gl.genBuffers(1, &name)
         gl.bindBuffer(GLenum(GL_ARRAY_BUFFER), name)
         topology.indices.withUnsafeBytes {
-            gl.bufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STATIC_DRAW))
+            gl.bufferData(GLenum(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, GLenum(GL_STATIC_DRAW))
         }
     }
 
@@ -127,7 +127,7 @@ final class Geometry {
             uploadStrands(mesh.vertices, columns: strandColumns)
         } else {
             mesh.vertices.withUnsafeBytes {
-                gl.bufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STATIC_DRAW))
+                gl.bufferData(GLenum(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, GLenum(GL_STATIC_DRAW))
             }
             let layout = MemoryLayout<Vertex>.self
             let offsets = [layout.offset(of: \.position)!, layout.offset(of: \.normal)!, layout.offset(of: \.uv)!]
@@ -162,7 +162,7 @@ final class Geometry {
                     data[i + 2] = V4(span, 4 * Float(a.strandRepeat) + side)
                 }
             }
-            gl.bufferData(GLenum(GL_ARRAY_BUFFER), data.count * size, data.baseAddress, GLenum(GL_STATIC_DRAW))
+            gl.bufferData(GLenum(GL_ARRAY_BUFFER), GLsizeiptr(data.count * size), data.baseAddress, GLenum(GL_STATIC_DRAW))
         }
         for i in 0..<3 {
             gl.enableAttribute(GLuint(i))
