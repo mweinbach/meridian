@@ -5,14 +5,20 @@
 void mo_columns(MOGrid g,const MOCell *s,const MOBed *bed,MOColumn *columns){
     int sy=plane(g),sz=g.nx+2;
     for(int z=0;z<g.nz;z++)for(int x=0;x<g.nx;x++){
-        int first=cell(g,x,0,z),last=-1;
+        int first=cell(g,x,0,z),last=-1,solidGap=0;
         MOColumn c={0};
         c.bottom=-g.layers*g.dx;
         for(int j=0,i=first;j<g.ny;j++,i+=sy){
             if(bed[i].capacity<1&&last<0)c.bottom=(j-g.layers+1-bed[i].capacity)*g.dx;
             float a=alpha(s[i]);
-            if(a<.5f)continue;
-            if(last<j-1||last<0)c.layers++;
+            if(a<.5f){
+                if(s[i].capacity<=1e-6f)solidGap=1;
+                continue;
+            }
+            // A submerged brace separates wet cells but has no free
+            // surface. Only an air gap can mark an overturning sheet.
+            if(last<0||(last<j-1&&!solidGap))c.layers++;
+            solidGap=0;
             last=j;
             float extension=alpha(s[i+sy]);
             c.highest=(j-g.layers+a+extension)*g.dx;

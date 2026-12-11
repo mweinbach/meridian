@@ -28,6 +28,28 @@ final class OceanVolumeTests: XCTestCase {
         XCTAssertFalse(game.applyFluidImpulse(at: D3(100, -0.5, 0), momentum: D3(5, 0, 0), radius: 0.4))
     }
 
+    func testSubmergedBraceDoesNotCreateAnAirPocketOrRelievePressure() throws {
+        let game = tank()
+        var brace = Entity(id: "brace", position: D3(0, -0.6, 0), scale: V3(1.2, 0.4, 1.2))
+        brace.physicalMaterial = "wood"
+        try game.upsert(brace)
+        game.step(ticks: 10)
+        func probe(_ y: Double) throws -> OceanVolumeReading {
+            try XCTUnwrap(game.oceanVolumeSample(at: D3(0, y, 0)))
+        }
+        let water = try probe(-0.1)
+        XCTAssertEqual(water.layers, 1)
+        XCTAssertEqual(water.surface, 0, accuracy: 0.00001)
+        XCTAssertEqual(water.breaking, 0)
+        XCTAssertEqual(try XCTUnwrap(game.oceanVolumeReport()).overturningColumns, 0)
+        XCTAssertEqual(try probe(0.01).pressure, 0)
+        XCTAssertEqual(try probe(-0.405).pressure, 0)
+        for depth in [0.01, 0.395, 0.805, 1.19] {
+            let expected = depth * game.physics.gravity * game.physics.waterDensity
+            XCTAssertEqual(try probe(-depth).pressure, expected, accuracy: 1)
+        }
+    }
+
     func testThreeAxisImpulseConservationAndCheckpoint() throws {
         let game = tank()
         let momentum = D3(60, 40, -20)

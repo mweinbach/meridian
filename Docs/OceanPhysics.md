@@ -1,5 +1,9 @@
 # Gravity and moving water
 
+For breaking waves driven by depth, wind and submerged geometry, use the
+[3D ocean example](VolumeOcean.md). The comparisons below use the default
+analytic ocean and its optional scheduled shore events.
+
 See [Ocean contacts](OceanContacts.md) for the current gameplay scene, including the measured force on each surface, the allocation of hull drag and the three synchronized views. The earlier checks below refer to their own captures.
 
 Set `Game.physics.gravity` in m/s² and `Game.physics.waterDensity` in kg/m³.

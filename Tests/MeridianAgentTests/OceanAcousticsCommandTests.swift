@@ -54,6 +54,20 @@ final class OceanAcousticsCommandTests: XCTestCase {
         XCTAssertEqual(session.game.tick,0)
     }
 
+    func testVolumeProbesAndOutOfBoundsImpulsesDoNotAdvanceTheLiveProject() throws {
+        try call(#"{"op":"environment","ocean":{"height":0,"volume":{"center":[0,0],"cells":[16,12,16],"cellSize":0.2,"waterLayers":6,"boundaryCells":0}}}"#)
+        let tap = try call(#"{"op":"oceanVolumeSample","point":[0,-0.01,0],"ticks":5}"#)
+        XCTAssertEqual(try XCTUnwrap(tap.at("/pressure")?.number), 98.0665, accuracy: 0.01)
+        try call(#"{"op":"fluidImpulse","point":[0,-0.4,0],"impulse":[8,14,-5],"radius":0.4}"#)
+        let before = try call(#"{"op":"oceanVolumeReport"}"#)
+        try call(#"{"op":"fluidImpulse","point":[32,-0.4,0],"impulse":[1,0,0],"radius":0.4}"#, ok: false)
+        let preview = try call(#"{"op":"oceanVolumeReport","ticks":9}"#)
+        XCTAssertEqual(try call(#"{"op":"oceanVolumeReport"}"#), before)
+        XCTAssertEqual(session.game.tick, 0)
+        try call(#"{"op":"step","ticks":9}"#)
+        XCTAssertEqual(try call(#"{"op":"oceanVolumeReport"}"#), preview)
+    }
+
     func testAuthoredInertiaAndRodDampingAreAtomic() throws {
         try call(#"{"op":"put","name":"a","body":"dynamic","mass":10,"displacement":0.5,"radiusOfGyration":[2,2,1],"waveDamping":0.8}"#)
         try call(#"{"op":"put","name":"b","body":"dynamic","position":[0,2,0]}"#)

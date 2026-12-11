@@ -105,7 +105,34 @@ final class OceanVolumeFrame: Sendable, Equatable {
                        foam:foam0+(foam1-foam0)*f.y,mixing:fade)
     }
 
-    func reading(at point:D3,density:Double) -> OceanVolumeReading? {
+    // Interpolate between pressure samples in the same liquid. The gauge
+    // pressure reaches zero at a free surface, not at the next air centre.
+    private func gaugePressure(_ cell: MOCell, _ neighbour: MOCell, offset: Float,
+                               physics: WorldPhysics) -> Double {
+        guard cell.water > 0 else { return 0 }
+        let a = cell.water / cell.capacity
+        let t = abs(offset)
+        let pressure: Float
+        if neighbour.capacity == 0 {
+            // A solid carries the load. Continue the hydrostatic gradient
+            // over the last half cell without interpolating into the wall.
+            pressure = cell.pressure - Float(physics.gravity) * box.cellSize * offset
+        } else {
+            let b = neighbour.water / neighbour.capacity
+            if a >= 0.5 && b >= 0.5 {
+                pressure = cell.pressure + (neighbour.pressure - cell.pressure) * t
+            } else if a >= 0.5 || b >= 0.5 {
+                let distance = max(0.0001, a + b - 0.5)
+                let fromWet = a >= 0.5 ? t : 1 - t
+                pressure = (a >= 0.5 ? cell.pressure : neighbour.pressure) * saturate(1 - fromWet / distance)
+            } else {
+                return 0
+            }
+        }
+        return Double(pressure) * physics.waterDensity
+    }
+
+    func reading(at point:D3,physics:WorldPhysics) -> OceanVolumeReading? {
         let scale=box.cellSize
         let p=V3(point-origin)/scale+V3(0,Float(box.waterLayers),0)
         guard p.min()>=0,p.x<Float(box.nx),p.y<Float(box.ny),p.z<Float(box.nz) else {return nil}
@@ -113,17 +140,16 @@ final class OceanVolumeFrame: Sendable, Equatable {
         let f=cells[k], c=columns[x+z*box.nx]
         let u=cells[k-1].v.x, v=cells[k-box.sy].v.y, w=cells[k-box.sz].v.z
         let flow=V3(u+(f.v.x-u)*(p.x-Float(x)),v+(f.v.y-v)*(p.y-Float(y)),w+(f.v.z-w)*(p.z-Float(z)))
-        // Interpolate gauge pressure vertically between actual cell centres.
         let a=p.y-Float(y)-0.5, j=a<0 ? k-box.sy : k+box.sy
-        let pressure=f.pressure+(cells[j].pressure-f.pressure)*abs(a)
+        let pressure=gaugePressure(f,cells[j],offset:a,physics:physics)
         return OceanVolumeReading(cell:SIMD3(Int32(x),Int32(y),Int32(z)),point:point,waterFraction:f.water,
-            solidFraction:1-f.capacity,velocity:f.capacity>0 ? flow:.zero,pressure:Double(pressure)*density,
+            solidFraction:1-f.capacity,velocity:f.capacity>0 ? flow:.zero,pressure:pressure,
             bed:origin.y+Double(c.bottom),surface:origin.y+Double(c.elevation),highest:origin.y+Double(c.highest),
             foam:c.foam,vorticity:c.vorticity,convergence:c.convergence,breaking:c.breaking,layers:Int(c.layers))
     }
 
     func contact(at p: D3, physics: WorldPhysics) -> FluidContact? {
-        guard let r=reading(at:p,density:physics.waterDensity),r.waterFraction>0.001 else {return nil}
+        guard let r=reading(at:p,physics:physics),r.waterFraction>0.001 else {return nil}
         let y=Int(r.cell.y)
         let low=origin.y+Double(y-box.waterLayers)*Double(box.cellSize)
         let a=min(1,r.waterFraction/max(0.0001,1-r.solidFraction))
@@ -217,6 +243,6 @@ extension Game {
     }
     public func oceanVolumeReport() -> OceanVolumeReport? { liveOcean?.field3D?.report }
     public func oceanVolumeSample(at point:D3) -> OceanVolumeReading? {
-        liveOcean?.field3D?.reading(at:point,density:physics.waterDensity)
+        liveOcean?.field3D?.reading(at:point,physics:physics)
     }
 }
