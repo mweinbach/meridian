@@ -150,6 +150,8 @@ extension Game {
         guard let ocean=liveOcean,let grid=oceanGrid,var state=oceanState else { return false }
         let box=grid.bed.box
         let p=V3(point-grid.bed.origin)/box.cellSize+V3(0,Float(box.waterLayers),0)
+        // Fluid contact also covers the analytic far sea, which has no face masses.
+        guard p.min()>=0, p.x<Float(box.nx), p.y<Float(box.ny), p.z<Float(box.nz) else { return false }
         let r=max(1.5,radius/box.cellSize)
         let base=physics.waterDensity*pow(Double(box.cellSize),3)
         let delta=[1,box.sy,box.sz]
