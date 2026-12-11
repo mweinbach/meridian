@@ -9,7 +9,8 @@ build_if_stale() {
     shift
     local binary=".build/release/$product"
     if [[ ! -x "$binary" || Package.swift -nt "$binary" ]] ||
-        [[ -n "$(find Sources/Meridian "$@" -type f -name '*.swift' -newer "$binary" -print)" ]]; then
+        [[ -n "$(find Sources/Meridian Sources/COcean "$@" -type f \
+            \( -name '*.swift' -o -name '*.[ch]' \) -newer "$binary" -print)" ]]; then
         swift build -c release -j 4 --product "$product" >&2
     fi
 }

@@ -8,6 +8,7 @@ jobs:
     with:
       linux_swift_versions: '["6.3"]'
       windows_swift_versions: '["6.3"]'
+      enable_windows_docker: false
       linux_build_command: swift test && swift run meridian run Examples/smoke.jsonl && swift run meridian run Examples/foundry.jsonl
       windows_build_command: |
         Invoke-Program swift test
