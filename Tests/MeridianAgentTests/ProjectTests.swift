@@ -167,6 +167,14 @@ final class ProjectTests: XCTestCase {
         XCTAssertEqual(try send(#"{"op":"projectFiles","folder":"scenes","limit":1}"#).at("/nextOffset"), .integer(1))
     }
 
+    func testStandaloneSceneLookupStopsAtTheVolumeRoot() throws {
+        try manager.createDirectory(at: level.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Game(terrain: false).save().write(to: level)
+        let location = try GameProject.locate(level)
+        XCTAssertNil(location.project)
+        XCTAssertEqual(location.scene, level.standardizedFileURL)
+    }
+
     func testAdoptAndMoveAProjectWithoutRewritingTheOriginalScene() throws {
         let levelData = try Game(terrain: false).save()
         try manager.createDirectory(at: level.deletingLastPathComponent(), withIntermediateDirectories: true)

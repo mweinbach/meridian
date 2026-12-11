@@ -143,15 +143,15 @@ public struct GameProject: Sendable {
         while !folder.path.isEmpty && folder.path != "/" {
             if FileManager.default.fileExists(atPath: folder.appendingPathComponent(filename).path) {
                 let project = try Self(opening: folder)
-                let relative = String(url.path.dropFirst(folder.path.count + 1))
+                let relative = url.pathComponents.dropFirst(folder.pathComponents.count).joined(separator: "/")
                 _ = try project.resolve(relative)
                 return (url, project)
             }
-            // A Foundation directory URL can retain "/.." beyond the volume
-            // root. Ascend by components and stop at the actual filesystem root.
-            let parent = (folder.path as NSString).deletingLastPathComponent
-            guard !parent.isEmpty, parent != folder.path else { break }
-            folder = URL(fileURLWithPath: parent, isDirectory: true)
+            // Windows drive roots can round-trip back to the same URL.
+            // Only ascend if Foundation actually removed a path component.
+            let parent = folder.deletingLastPathComponent()
+            guard parent.pathComponents.count < folder.pathComponents.count else { break }
+            folder = parent
         }
         return (url, nil)
     }
