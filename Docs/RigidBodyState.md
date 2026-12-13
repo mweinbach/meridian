@@ -29,7 +29,7 @@ Each `Game` owns one `PhysicsWorld` for as long as its scene lives. Pose and vel
 
 **Handles.** Slot 0 is the terrain. Every other collider takes the next slots in sorted-ID order, one per rigid shape; a fractured wall takes one slot per collision run. The numbering depends only on which colliders exist, so a world that kept running and one rebuilt from a save agree on it. It changes only when a collider is added, removed or re-fractured, and the kept loads are then carried across by name.
 
-**Manifolds.** Loads are cached per ordered pair of shape slots, and within a pair per `ContactFeature`, an opaque 64-bit name for the two geometric features that met. The cache never interprets it. Box faces name the reference face, the incident face and, for each corner of the clipped polygon, the two edges that cross there. Edge pairs name both edges. Terrain names the sample. Spheres have one point. The low 32 bits belong to the feature pair and the high 32 bits are reserved for a sub-shape, such as one triangle of a mesh.
+**Manifolds.** Loads are cached per ordered pair of shape slots, and within a pair per `ContactFeature`, an opaque 64-bit name for the two geometric features that met. The cache never interprets it. Box faces name the reference face, the incident face and, for each corner of the clipped polygon, the two edges that cross there. Edge pairs name both edges. Terrain names the sample. Spheres have one point. The low 32 bits belong to the feature pair and the high 32 bits name a sub-shape: the triangle of a mesh and the part of a decomposed collider. Capsules, cylinders, hulls and meshes fill the same field; their layout is in [Colliders.md](Colliders.md).
 
 **Loads, not impulses.** A point stores newtons along the normal, friction in newtons and rolling resistance in N·m in world axes. A joint stores newtons per row. A tick is split into four substeps and each substep into as many as sixteen slices at times of impact, so slices differ in length. A force resumes correctly into a slice of any length. The solver applies force × duration before its first iteration and iterates from there.
 
@@ -74,7 +74,7 @@ Agent operations, Studio, missions and fracture all reach the scene through `ups
 
 ## Benchmark
 
-`PhysicsBenchmark` builds four scenes from integers and a fixed seed and steps them through the ordinary `Game.step`. Everything it reports except wall time is identical on every run.
+`PhysicsBenchmark` builds seven scenes from integers and a fixed seed and steps them through the ordinary `Game.step`. Everything it reports except wall time is identical on every run.
 
 | Scene | Contents |
 | --- | --- |
@@ -82,6 +82,9 @@ Agent operations, Studio, missions and fracture all reach the scene through `ups
 | `pyramid` | Five levels, 55 boxes, each resting on four |
 | `chain` | Twenty 1 kg links on rigid 0.5 m rods, released horizontal from a fixed point |
 | `pile` | 200 boxes and spheres of 0.6 to 1 m and 400 kg/m³, dropped in eight layers onto generated terrain inside a walled pen nine metres square |
+| `shapes` | The pile's pen and terrain with 200 boxes, spheres, capsules, cylinders and twelve-cornered hulls in equal numbers |
+| `landscape` | The same 200 mixed bodies dropped into a 24 m dish of 4,608 triangles, a kinematic mesh collider, inside the pen walls |
+| `scatter` | 2,500 mixed bodies at three-metre pitch over a 150 m mesh floor of 20,000 triangles, released a few centimetres up, among 625 fixed posts |
 
 ```sh
 swift build -c release --product meridian
@@ -89,13 +92,13 @@ swift build -c release --product meridian
 .build/release/meridian call physicsBenchmark '{"scene":"pile","ticks":1800,"velocityIterations":12,"positionIterations":6}'
 ```
 
-`start` is `warm`, `cold` or `both`. A cold run solves every slice from zero, which is the solver as it was. `substeps`, `velocityIterations` and `positionIterations` override the open scene's settings for the run. The open scene is not touched.
+`start` is `warm`, `cold` or `both`. A cold run solves every slice from zero, which is the solver as it was. `substeps`, `velocityIterations` and `positionIterations` override the open scene's settings for the run. The open scene is not touched. `broadphase` is `automatic`, `sweep` or `tree` and forces how overlapping colliders are found; the three give the same run, checksum included, and differ only in time.
 
 | Field | Meaning |
 | --- | --- |
 | `restTick` | First tick with nothing left to solve; absent if the scene never came to rest |
 | `penetration` | Deepest overlap handed to the solver in the last five solved ticks, m. Includes one slice of free fall, about 0.17 mm |
-| `drift` | Stack and pyramid: farthest any box ends from its ideal resting place. Chain: largest rod length error at any tick. Pile: farthest any body moved in the final second. m |
+| `drift` | Stack and pyramid: farthest any box ends from its ideal resting place. Chain: largest rod length error at any tick. Pile, shapes, landscape and scatter: farthest any body moved in the final second. m |
 | `kineticEnergy`, `energyChange` | Joules of motion left, and the change in kinetic plus gravitational energy over the run |
 | `moving` | Bodies still faster than 1 cm/s |
 | `rows`, `velocityIterations`, `positionIterations` | Means per solved slice |
@@ -147,10 +150,11 @@ Three things argued against taking the 20/8 step here. `velocityIterations` also
 ## For new shapes and joints
 
 - A collider only has to fill `PhysicsHit.feature`. Keep the low 32 bits for the feature pair and put a triangle or hull-face index in the high 32. The value must be the same on the next tick for the same physical point and must not depend on array order, a position or anything else that moves.
+- What follows was the advice before the shapes existed; [Colliders.md](Colliders.md) records what was built.
 - Capsules: name the end cap or the side, and for a side contact against a face the reference face and which end of the segment. Two points per manifold are enough.
 - Convex hulls: the box scheme generalizes. Reference face index, incident face index, and per clipped vertex the two edge indices that cross.
 - Triangle meshes: one manifold per shape pair still, with the triangle index in the high bits. Sixty-four points per saved manifold is the validation limit; reduce before that.
-- A point is renamed when a corner slides past the edge of the face below, which happens constantly between equal boxes that shift by a hair. The new point starts from zero. Sharing the departed point's load among the arrivals was tried and measured: it launches bodies out of a settling pile. Matching by position within a tolerance is the next thing to try, and needs a local anchor stored per point.
+- A point is renamed when a corner slides past the edge of the face below, which happens constantly between equal boxes that shift by a hair. The new point starts from zero. Sharing the departed point's load among the arrivals was tried and measured: it launches bodies out of a settling pile. Matching by position within a tolerance, with a local anchor stored per point, was then tried on the mixed-shape scenes and measured: across the tolerances tried the resumed share fell by up to two points in `shapes` and rose by up to three in `landscape`, the bodies still creeping went from 7 to between 7 and 13 in one and from 15 to between 7 and 15 in the other, and no scene came to rest that had not. It was removed. The numbers are in [Colliders.md](Colliders.md).
 - Joints: `jointLoads[name]` is already an array, one double per row, and the save format and validation allow sixteen. A hinge would store its three point rows, two angular rows, then limit and motor. Resume a limit row only while the limit is active, and clamp a motor row to the motor's current maximum, as the rope row clamps to tension.
 - A new edit path that bypasses `upsert` must call `physicsWorld.forget(_:)` for what it moves, or `forgetAll()`.
-- Add the new shape to `PhysicsBenchmark.pile` rather than writing a second harness. The checksum will change; nothing depends on its value.
+- The new shapes went into three new scenes of the same harness, `shapes`, `landscape` and `scatter`, rather than into `pile`, so that the four original scenes keep their checksums as evidence that box and sphere behaviour did not change. Add a further shape to `PhysicsBenchmark.mixed`; those three checksums will change and nothing depends on their values.

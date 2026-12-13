@@ -1,0 +1,213 @@
+# Colliders: capsules, cylinders, hulls, triangle meshes and decompositions
+
+A rigid body collides as a box, a sphere, a capsule, a cylinder, the convex hull of its mesh, its triangle mesh, or a set of convex parts cut from its mesh. Boxes and spheres run the code they always ran: a body whose `shape` is `box`, `sphere` or absent never reaches anything described here, and every scene saved before these shapes existed loads and steps to the same bits.
+
+## Choosing a collider
+
+| `collider` | Shape | Body kinds | Options |
+| --- | --- | --- | --- |
+| `box` (default) | The entity's scaled unit cube | any | |
+| `sphere` | Diameter is the smallest scale component | any | |
+| `capsule` | Length along `colliderAxis`, diameter the smaller of the other two; the caps are inside the length | any | `colliderAxis` |
+| `cylinder` | The same dimensions with flat caps and a rim rounded by 1 cm, or a tenth of the smaller of radius and half length if that is less | any | `colliderAxis` |
+| `hull` | Convex hull of the entity's mesh at its scale | any | `hullVertices` 4...64, default 32 |
+| `decomposed` | Up to `colliderParts` convex hulls cut from the mesh | any | `colliderParts` 1...32, default 8; `hullVertices` per part |
+| `mesh` | The triangles of the entity's mesh | kinematic only | `twoSided` |
+
+```sh
+meridian call put '{"name":"log","body":"dynamic","collider":"cylinder","colliderAxis":"x","scale":[1.6,0.6,0.6]}'
+meridian call shape '{"name":"ring","kind":"torus","radius":1,"thickness":0.25}'
+meridian call put '{"name":"hoop","mesh":"ring","body":"dynamic","collider":"decomposed","colliderParts":8}'
+meridian call put '{"name":"floor","mesh":"ground","body":"kinematic","collider":"mesh"}'
+meridian call colliderReport '{"name":"hoop"}'
+```
+
+The mesh may be a built-in, an OBJ, a model (all its parts together) or a `shape` recipe. An option given to a collider that does not take it is an error. Changing the collider drops the options the new one does not take. A hull or a decomposition of a mesh that encloses no volume is refused with the reason, and so is a mesh collider on a body that is not kinematic: a triangle surface has no inside to push a moving body out of. A mesh that does not move is a kinematic body at rest.
+
+Saved fields, all optional and absent when unused, so a scene without them saves byte for byte as before:
+
+- `body.shape`: `capsule`, `cylinder`, `hull`, `mesh`, `decomposed` beside the existing `box` and `sphere`.
+- `body.collider`: `{ "axis": "x|y|z", "vertices": n, "parts": n, "twoSided": true }`, only the keys that were set.
+
+Geometry is not saved. It is rebuilt from the mesh on load, deterministically, and cached per mesh, scale and settings. Replacing a mesh under its name rebuilds the colliders that use it and wakes what rested on them.
+
+`colliderReport` returns what a hull, a decomposition or a mesh collider kept: source vertices and triangles, the parts with their vertex and face counts and volumes, a mesh's triangle count and how many of its edges can be struck, the enclosed volume, `excess` (collider volume over source volume, minus one), for a hull `error` (the farthest any source vertex was left outside because the vertex budget ran out), the centre of mass, radii of gyration and bounds. `bodyReport` gains `centerOfMass` when it is not the entity's origin.
+
+## Mass properties
+
+A capsule and a cylinder have their closed-form inertia. A hull and a decomposition integrate over their faces: volume, centre of mass and the full inertia tensor, which is then turned to principal axes. A dynamic body's geometry is stored about its centre of mass in those axes, so an impulse through the centre of mass of an L-shaped body moves it without turning it, and the entity's position remains where the mesh puts its origin. Mass itself is still the authored `mass`.
+
+## Narrowphase
+
+Pairs of boxes and spheres keep their own routines. Every other pair goes through one path:
+
+1. **GJK** finds the distance between the two shapes' cores and the closest points. A core is a point, a segment, a box, a disc-ended cylinder, a hull or a triangle, and each shape is its core grown by a radius: zero for a box or a hull, the capsule's radius, the cylinder's rim. Shallow contact is therefore a distance query, which is exact and cheap, and never needs a penetration search.
+2. **EPA** runs only when the cores themselves overlap, and returns the shortest way out.
+3. **Face clipping** turns the one axis and point pair from step 1 or 2 into a manifold. Each shape offers the feature that faces the axis: a point, the side line of a capsule or a cylinder, or a flat polygon (a box face, a hull face, a triangle, the flat of a cylinder's cap as a fixed octagon). The incident feature is clipped to the prism over the reference face, and what lies below the reference plane becomes the contact points. Two parallel side lines give the two ends of the stretch they share. If the features do not overlap, the closest-point pair stands as a single contact.
+
+This was chosen over SAT with face and edge queries because it is one algorithm for every convex pair, including round ones that SAT cannot express, and over GJK with a persistent incremental manifold because clipping gives a resting body all its contact points in the first tick it touches, with names that depend on geometry and not on history. The cost is that EPA is the weak part: it is only used for overlap deeper than the rounding radius, which resting contact between round shapes never reaches and resting contact between hulls and boxes reaches by under a millimetre.
+
+Details that matter:
+
+- A cylinder's faces lie on its rounded surface: the octagon is as wide as the flat of the cap and the side line as long as the straight of the side. With corners drawn where a sharp rim would be, a can leaning on its rim was held 4 mm off the surface by a point the distance query did not see, the contact flickered, and residual overlap in a pile read 5 mm instead of 1 mm.
+- The reference face is A's unless B's is flatter across the axis by more than 0.01 in the cosine. Two faces resting on each other are equally flat to within rounding, and a choice that followed the rounding renamed every point each tick, which made a stack of hulls creep.
+- A single clip keeps up to eight points. Above that, and for a mesh or a decomposition whose triangles or parts add up to more than four points along one direction, the points are reduced to the corners of their planar outline, at most eight, chosen by position only. Depths flicker from tick to tick and a choice that followed them would rename the contacts. Reducing to four shrank the support polygon enough to tip a tower with an off-centre load.
+
+### Feature names
+
+The low 32 bits name the pair of features, the high 32 the sub-shapes:
+
+| Bits | Meaning |
+| --- | --- |
+| 0...11 | The point: for a clipped corner the two lines that cross there, six bits each (edges of the incident face 0...31, sides of the reference face 32...63); `0xfff` is the mean-support row |
+| 12...19, 20...27 | Incident face, reference face |
+| 29 | Set when the reference face is A's |
+| 30...31 | 0 closest-point pair, 1 polygon clipped by polygon, 2 line clipped by polygon, 3 two lines |
+| 32...55 | Triangle of a mesh, as the entity's index buffer counts them |
+| 48...55, 56...63 | Part of B, part of A, for decompositions. Against a mesh the body is A, so its part and the triangle never share bits |
+
+Matching renamed points by position was tried, as the earlier notes proposed: each kept load stored its anchor in the first body's frame, and a new point with no load by name took the nearest unclaimed load within a reach of 5 mm, 2 cm, 5 cm or 10 cm. On the benchmark it did not help: the resumed share moved by under three points in either direction (shapes 600 ticks: 89.9% without, 87.6 to 89.8% with; landscape 1,800 ticks: 78.1% without, 78.8 to 81.1% with), no scene came to rest sooner, and bodies still moving and drift went up as often as down. It was removed. The rows that start from zero in a pile are new contacts, not renamed ones.
+
+## Triangle meshes
+
+A mesh collider welds the mesh's vertices, drops triangles without area, and builds a bounding hierarchy once, cached with the collider. A body is tested against the triangles whose boxes it reaches, each as a convex pair through the path above, and the points are grouped by direction and reduced.
+
+**One side or two.** A triangle faces the way its winding says. A one-sided mesh ignores a body whose centre is behind the face, which is what lets a body leave a closed mesh it started inside of, and what lets a body that is forced centre-first through a face fall through. `twoSided` collides from both sides and treats the mesh as a sheet.
+
+**Internal edges.** Each edge records whether a body can strike it from the front, and for a two-sided mesh from behind: a border edge can, a ridge can, an edge inside a flat or concave run cannot. A contact whose direction leans on an edge that cannot be struck is a ghost, left by testing triangles one at a time, and is dropped; the neighbouring triangle supplies the real one. A box slides across a tessellated floor without tripping on the seams, and a ball rolling over a ridge still feels the ridge. `colliderReport.activeEdges` counts the edges that can be struck.
+
+**Moving meshes.** A kinematic mesh that is moved or keyed carries what rests on it, as a kinematic box does: the contact sees the mesh's velocity at the point, including its turn.
+
+**Limits.** Two mesh colliders do not collide with each other. A mesh collider does not rest on terrain. Decompose a concave shape that must be dynamic.
+
+## Convex hulls and decomposition
+
+**Hull.** Quickhull over the welded vertices, starting from the extreme points, adding the farthest point outside each face until none is outside or the vertex budget is spent. Coplanar triangles are merged into one polygon per face, so a box-like hull has six faces of four corners and four contact points on each. Ties are broken by index, so the same mesh gives the same hull on every platform. `error` reports what the budget cost: 32 vertices on the built-in unit sphere leave points up to 0.13 radii outside and hold 82% of its volume.
+
+**Decomposition.** Greedy, by axis-aligned cuts. Each piece is the part of the solid inside a box of cuts; at every step the cut that removes the most empty space from the hulls is taken, until the part budget is spent, no cut is worth 2% of the first hull's volume, or the hulls hold less than 2% more than the solid. Candidate planes are the levels where the piece's own corners sit, up to eight per axis, and five even steps. A piece keeps the corners that lie on its cuts: triangles in a cut plane go to the side the solid is on, and where three cuts meet inside the solid the corner is added after a point-in-solid test a little way into the piece. Without that, pieces cut more than once lost corners and their hulls shrank below the solid.
+
+One cut is looked past: when no single cut gains, the piece is halved across each axis and the best cut of each half is counted. That is what opens a ring, a tube or a bowl, whose halves still span the hollow.
+
+How good it is, with the default 32 vertices per part:
+
+| Shape | Hull excess | Parts | Excess | Farthest source vertex outside every part |
+| --- | ---: | ---: | ---: | ---: |
+| L, U tray, stairs, plus sign, chevron (prisms) | 15% to 83% | 2 to 4 | 0 | 0 |
+| Torus, R 1 m, r 0.25 m, 1,024 triangles | 59% | 4 | 19% | 37 mm |
+| | | 8 | 3.3% | 26 mm |
+| Tube, R 0.5 m, wall 0.1 m, 256 triangles | 172% | 4 | 64% | 0 |
+| | | 8 | 17% | 0 |
+| Sphere | none | 1 | | |
+
+Shapes made of axis-aligned steps are decomposed exactly. A curve or a diagonal is followed in steps, and the 2% rule stops it at about eight parts however many are allowed. Vertices left outside are the per-part vertex budget on a curved surface, not the cuts. A torus of 1,024 triangles takes 0.6 s to decompose in a release build and about 15 s in a debug build; the result is cached. Meshes above 100,000 triangles are refused; decimate first. An open mesh is cut the same way without the inside test.
+
+## Continuous collision
+
+A body with a new shape is swept by conservative advancement: the distance query gives a gap and a direction, the body advances by the gap over the closing speed, and the tick is cut at the time of impact, as it is for boxes. Against a mesh the sweep visits the triangles the swept box reaches. Only translation is swept; a slice is also kept short enough that no point turns through more than a fraction of the body's size, so a spinning body is covered by its slices.
+
+A pair already touching at the start of a slice is judged by the velocity of the touching points, spin included. Judged by the centres alone, a spinning dart in contact with something forced slice after slice of zero length until the tick's sixteen slices were spent, and a second impact in the same tick was missed.
+
+Tested at 900 m/s against a mesh of no thickness, one- and two-sided, for a 5 cm ball, capsules, cylinders and hulls in several orientations, and for two impacts in one tick.
+
+## Queries
+
+All three see every collider kind, including the openings of fractured walls, and report the triangle of a mesh or the part of a decomposition.
+
+| Operation | API | Returns |
+| --- | --- | --- |
+| `castRay` | `Game.castSegment(from:to:excluding:includeTriggers:)` | Nearest `ColliderHit`: `id`, `point`, `normal`, `distance`, `surface`, `triangle` or `part` |
+| `castShape` | `Game.castShape(_:from:to:excluding:includeTriggers:)` | First collider a box, sphere, capsule or cylinder touches when moved without turning: `point` on that collider, `normal` facing the shape, `distance` travelled by the shape's centre |
+| `overlapShape` | `Game.overlaps(_:at:excluding:includeTriggers:)` | Every collider the shape overlaps, by name: deepest `point`, the `normal` that leads out, `depth` |
+
+`QueryShape(kind, size:, axis:, orientation:)` reads `size` as an entity's scale. Terrain is not included; use `ground` and `terrainPoint` for it. A box swept face-first reports some point of the contact area, not its centre.
+
+## The character
+
+The walking capsule stands on, is stopped by and is carried by every collider. It rides the highest point of what is under its footprint, so it walks up a mesh ramp and a dish as it walks up a tilted box. For side contact a capsule or a cylinder is a twelve-sided prism inscribed in it, so the character can come about 5 cm inside a post a metre across; a triangle sheet stops it from both sides. It pushes dynamic capsules, cylinders and hulls as it pushes boxes, and trigger volumes of any shape report it.
+
+## Broad phase
+
+Overlapping boxes are found by sorting along the axis of greatest spread and sweeping. When the sweep has compared more than 256 boxes per collider it stops and a bounds tree, built once a tick and refitted each slice, finds the pairs instead, in the same order. Which of the two ran cannot be seen in the result.
+
+Time to find the pairs, per call, release build, Apple M5 Ultra:
+
+| Scene | Colliders | Sweep | Tree |
+| --- | ---: | ---: | ---: |
+| pile | 204 | 14 µs | 43 µs |
+| shapes | 204 | 16 µs | 50 µs |
+| scatter | 3,126 | 97 µs | 1.34 ms |
+| 10,000 boxes on a grid | 10,001 | 0.82 ms | 3.36 ms |
+| 40,000 boxes on a grid | 40,001 | 7.8 ms | 15.8 ms |
+| 2,500 boxes under 200 long beams | 2,701 | 0.37 ms | 0.75 ms |
+| 2,500 boxes under 800 long beams | 3,301 | 1.46 ms | 0.85 ms |
+| 2,500 boxes under 3,200 long beams | 5,701 | 9.3 ms | 0.88 ms |
+
+Scattered bodies overlap few others along the sweep axis, and the sweep is three to fourteen times faster than the tree there, at every size measured. Long static colliders that span the axis are the sweep's bad case: it compares each with every collider, and the tree is ten times faster among 3,200 of them, where a whole tick falls from 45.5 ms to 10.9 ms. The first version of this change used the tree above 48 colliders; measuring showed that made the common case slower, and the budget replaced it. At 2,500 scattered bodies finding pairs is 0.5% of a tick with the sweep and 8% with the tree.
+
+`physicsBenchmark` takes `broadphase`: `automatic`, `sweep` or `tree`.
+
+## Benchmark
+
+Three scenes were added to `PhysicsBenchmark`; the first four are unchanged, and their checksums on this build equal those of the commit this work started from (`f904c9de3c594cf9`, `97bef404c5de61b0`, `f19d4d9da31fe9bd`, `9a663af59c1a91a`).
+
+| Scene | Contents |
+| --- | --- |
+| `shapes` | The pile's pen, terrain and drop, with 200 boxes, balls, capsules, cylinders and eight-cornered hulls in equal shares |
+| `landscape` | The same bodies and pen on a mesh collider: a dish of 4,608 triangles 24 m across with every corner up to 12 cm out of true |
+| `scatter` | 2,500 of the same bodies three metres apart on a flat mesh of 20,000 triangles, among 625 fixed posts, released 2 to 5 cm up |
+
+Release build, Apple M5 Ultra, 13 December 2026, 600 ticks, default solver settings, warm start. Times are single runs on a shared machine and vary by about 10%.
+
+| Scene | Bodies | Rest tick | Penetration, mm | Drift, mm | Energy change, J | Moving | Resumed | ms per solved tick |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| stack, before | 10 | 38 | 0.44 | 1.3 | -10.9 | 0 | 80% | 0.36 |
+| stack, after | 10 | 38 | 0.44 | 1.3 | -10.9 | 0 | 80% | 0.32 |
+| pyramid, before | 55 | 14 | 0.22 | 0.1 | -10.3 | 0 | 74% | 3.97 |
+| pyramid, after | 55 | 14 | 0.22 | 0.1 | -10.3 | 0 | 74% | 4.12 |
+| chain, before | 20 | never | 0 | 1.6 | -358.5 | 20 | 100% | 0.08 |
+| chain, after | 20 | never | 0 | 1.6 | -358.5 | 20 | 100% | 0.09 |
+| pile, before | 200 | never | 0.37 | 212 | -1.615e6 | 11 | 90% | 5.99 |
+| pile, after | 200 | never | 0.37 | 212 | -1.615e6 | 11 | 90% | 5.41 |
+| shapes | 200 | never | 0.90 | 449 | -1.801e6 | 5 | 91% | 8.28 |
+| landscape | 200 | never | 0.40 | 778 | -1.875e6 | 14 | 84% | 14.1 |
+| scatter | 2,500 | 31 | 0.21 | 0 | -1.268e5 | 0 | 93% | 75.1 |
+
+"Before" is the commit this work started from; it has only the first four scenes. Every column but time is identical before and after for them.
+
+- **shapes** costs about half as much again per tick as the pile of boxes and spheres, settles to the same residual overlap class, and like the pile never sleeps as a whole in ten seconds. After thirty seconds three bodies still move and drift is 60 mm, against six and 31 mm for the pile.
+- **landscape** costs 14 ms a tick: each body is tested against the dozen or so triangles under it. It resumes fewer rows, 84%, because bodies keep sliding and rolling off a pile on a dish: the late movement is bodies landing after a slide, not energy being added. After thirty seconds three still move.
+- **scatter** sleeps at tick 31. Warm starting takes its velocity iterations from 24 to 5.6 per slice and its time from 93 to 75 ms.
+
+A capsule or a cylinder rolls on its own radius for rolling resistance, as a ball does, so a log on the flat slows at the rate a ball does instead of rolling for ever.
+
+## What is approximate or missing
+
+- Water, buoyancy, liquids, cloth, acoustics, footsteps, navigation and the avatar inspector see a body with a new shape as the entity's box. `Body.volume(scale:)` of a hull, a mesh or a decomposition is the box's volume; `colliderReport.volume` is the real one. `wallThickness` is ignored for them.
+- Mesh against mesh gives no contact, and a mesh collider does not rest on terrain.
+- A one-sided mesh lets through a body whose centre is behind a face.
+- Rotation is not swept. It is bounded by the slice length.
+- Queries do not include terrain.
+- The decomposition cuts only across the entity's own axes and looks one cut ahead.
+- A pile of mixed shapes does not come to rest as a whole, as a pile of boxes and spheres does not: a few bodies keep creeping at centimetres per second and keep the island awake.
+- The bounds tree is rebuilt once a tick. An incrementally updated tree would be needed before it could beat the sweep for scattered bodies.
+
+## Files
+
+| File | Holds |
+| --- | --- |
+| `PhysicsShape.swift` | `ColliderSettings`, `ColliderShape`, `ConvexHull`, `ColliderReport`, primitive mass properties |
+| `PhysicsHull.swift` | Quickhull and face merging |
+| `PhysicsDecompose.swift` | Convex decomposition |
+| `PhysicsMassProperties.swift` | Volume, centre of mass and inertia of a closed surface |
+| `PhysicsMesh.swift` | `TriangleMesh`, edge flags, per-body face view |
+| `PhysicsBoundsTree.swift` | The hierarchy shared by meshes and the broad phase |
+| `PhysicsConvex.swift` | Support functions, GJK and EPA |
+| `PhysicsClip.swift` | Contact features and face clipping |
+| `PhysicsNarrowphase.swift` | Pair dispatch, mesh contact, point reduction |
+| `PhysicsShapeTerrain.swift` | New shapes on terrain |
+| `PhysicsSweep.swift` | Conservative advancement |
+| `PhysicsShapeBuild.swift` | Building, caching and validating colliders from meshes |
+| `ColliderQueries.swift`, `ColliderShapeQueries.swift` | Ray casts, shape sweeps and overlaps |
+| `PhysicsCharacterShape.swift` | The character against new shapes |
+| `PhysicsBenchmarkShapes.swift` | The three new benchmark scenes |
+| `ColliderCommands.swift` (agent) | `put` collider fields, `colliderReport`, `castRay`, `castShape`, `overlapShape` |
