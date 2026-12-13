@@ -1103,7 +1103,7 @@ public final class Game {
         return nil
     }
 
-    private func parts(of model: Model, for entity: Entity, eye: D3, fovY: Float?) -> [Model.Part] {
+    func parts(of model: Model, for entity: Entity, eye: D3, fovY: Float?) -> [Model.Part] {
         guard let key = poseKey(for: entity, clock: poseClock, eye: eye, fovY: fovY) else { return model.parts }
         let parts: [Model.Part]
         switch poses[key] {

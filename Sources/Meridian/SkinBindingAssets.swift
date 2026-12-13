@@ -9,6 +9,9 @@ struct BoundShape {
     let trailing: [PolyEdit]
     let smoothing: Float
     let data: Data
+    /// A render vertex of the built model for each cage vertex, or -1 for a
+    /// vertex no face uses.
+    let shown: [Int]
 }
 
 /// Authored skeletons and shape bindings. `built` is derived, never saved.
@@ -57,8 +60,11 @@ extension Assets {
             try poseClips[name]!.validate(name: name, model: model)
         }
         models[key] = model
+        var shown = [Int](repeating: -1, count: cage.vertexCount)
+        // Subdivision keeps the cage vertices first, so a surface index below the cage count is that vertex.
+        for (r, s) in surface.source.enumerated().reversed() where s < shown.count { shown[s] = r }
         rigging.built[key] = BoundShape(binding: binding, skeleton: skeleton, cage: cage, trailing: trailing,
-                                        smoothing: smoothing, data: data)
+                                        smoothing: smoothing, data: data, shown: shown)
     }
 
     mutating func unbind(_ key: String) {

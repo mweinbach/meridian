@@ -127,7 +127,7 @@ extension Editor {
         let euler = ["yaw", "pitch", "roll"].contains { doc.track(target, $0) != nil }
         var stored = result, keys = [(target: AnimationTarget, path: String, value: [Double])]()
         let transformable = canAnimateTransform(id)
-        for property in AnimationRegistry.properties(for: target) {
+        for property in AnimationRegistry.properties(for: target) + AnimationRegistry.shapeKeyProperties(of: base) {
             let path = property.path
             if paths.map({ !$0.contains(path) }) == true { continue }
             if path == "rotation" ? euler : (["yaw", "pitch", "roll"].contains(path) && !euler) { continue }

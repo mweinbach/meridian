@@ -105,4 +105,32 @@ final class SkinBindingTests: XCTestCase {
         let text = String(decoding: try plain.save(), as: UTF8.self)
         XCTAssertFalse(text.contains("skeletons") || text.contains("bindings"), text)
     }
+    /// The cage a weight view draws on: rest positions at rest, the posed and
+    /// keyed surface otherwise, and the smoothed vertices under subdivision.
+    func testPresentedCageFollowsThePoseKeysAndSubdivision() throws {
+        let game = try RigFixture.game()
+        let cage = try game.bindingCage("arm")
+        XCTAssertEqual(try XCTUnwrap(game.presentedCage(of: "hero")).positions, cage.positions)
+        XCTAssertNil(game.presentedCage(of: "nobody"))
+        try game.setShapeKey("lift", on: "arm", from: .offsets(vertices: [0], offsets: [V3(0, 0, 0.25)]))
+        try game.setShapeKeyValue("lift", 0.5, on: "arm", entity: "hero")
+        try game.setPoseClip(RigFixture.bend(pitch: .pi / 2), named: "Bend")
+        var hero = try XCTUnwrap(game.entities["hero"])
+        hero.animation = "Bend"
+        try game.upsert(hero)
+        game.step(Input(), ticks: 30)
+        let shown = try XCTUnwrap(game.presentedCage(of: "hero"))
+        XCTAssertEqual(shown.faceStart, cage.faceStart)
+        XCTAssertLessThan(length(shown.positions[0] - (cage.positions[0] + V3(0, 0, 0.125))), 1e-5)
+        // A vertex that follows only the forearm turns a quarter of a full bend about the elbow.
+        let tip = try XCTUnwrap(cage.positions.indices.first { cage.positions[$0].y > 1.9 })
+        XCTAssertGreaterThan(length(shown.positions[tip] - cage.positions[tip]), 0.5)
+        XCTAssertEqual(length(shown.positions[tip] - V3(0, 1, 0)), length(cage.positions[tip] - V3(0, 1, 0)), accuracy: 1e-4)
+
+        let smooth = try RigFixture.game(edits: [PolyEdit(kind: "subdivide", count: 1)])
+        let coarse = try smooth.bindingCage("arm"), limit = try XCTUnwrap(smooth.presentedCage(of: "hero"))
+        XCTAssertEqual(limit.vertexCount, coarse.vertexCount)
+        let surface = try coarse.applying([PolyEdit(kind: "subdivide", count: 1)])
+        for v in 0..<coarse.vertexCount { XCTAssertLessThan(length(limit.positions[v] - surface.positions[v]), 1e-5) }
+    }
 }

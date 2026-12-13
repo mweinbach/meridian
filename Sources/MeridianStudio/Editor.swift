@@ -128,6 +128,8 @@ enum StudioError: LocalizedError {
     var stage: PoseStage?
     /// Bone posing on a rigged object; see PoseMode.swift.
     @Published var poseMode: PoseMode? { didSet { invalidate() } }
+    /// Weight painting on a bound object; see WeightPaint.swift.
+    @Published var weightPaint: WeightPaint? { didSet { viewport?.refreshGuides() } }
     var posePreview: PosePreview?
     /// The document and key selection a timeline drag or keyed transform started from.
     var timelineOrigin: (doc: Cutscene, selection: Set<KeyRef>)?
@@ -208,6 +210,7 @@ enum StudioError: LocalizedError {
         timeline.reset()
         stage = nil
         poseMode = nil
+        weightPaint = nil
         posePreview = nil
         if tool == .sculpt { tool = .move }
         if next.viewMode != .fly { mode = next.viewMode }

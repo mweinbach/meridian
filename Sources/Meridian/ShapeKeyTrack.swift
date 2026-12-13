@@ -74,4 +74,11 @@ extension AnimationRegistry {
     static func shapeKeys(of entity: Entity) -> [PropertyAccess<Entity>] {
         (entity.shapeKeys ?? [:]).keys.sorted().compactMap { entityAccess(shapeKeyPrefix + $0) }
     }
+
+    /// The track path that animates a shape key.
+    public static func shapeKeyPath(_ name: String) -> String { shapeKeyPrefix + name }
+
+    /// An entity's own animatable properties beyond the fixed list: one per
+    /// shape key it carries. Editors that walk `properties(for:)` add these.
+    public static func shapeKeyProperties(of entity: Entity) -> [AnimatableProperty] { shapeKeys(of: entity).map(\.property) }
 }
