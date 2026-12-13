@@ -31,13 +31,15 @@ struct RenderDraft: Equatable {
     var overwrite = false
     var audio = true
     var hud = false
+    var cut = RenderCut()
 
     var rate: FrameRate { FrameRate(fps: fps) }
     var movie: Bool { output == .mov || output == .mp4 }
 
     var path: String {
-        let file: String
+        let file: String, name = cut.stem(name)
         switch output {
+        case _ where cut.contactSheet && cut.whole: file = "\(name).png"
         case .exr: file = "\(name).####.exr"
         case .png: file = "\(name).####.png"
         case .mov: file = "\(name).mov"
@@ -74,6 +76,7 @@ struct RenderDraft: Equatable {
             item.compression = compression
         }
         item.overwrite = overwrite ? true : nil
+        cut.apply(to: &item, rate: rate)
         return item
     }
 
@@ -86,7 +89,9 @@ struct RenderDraft: Equatable {
 
     /// Length in frames the job renders, given the chosen sequence.
     func frameCount(in game: Game) -> Int? {
-        if let frames { return frames }
+        if cut.contactSheet && cut.whole { return 1 }
+        if let ticks = cut.ticks(sequence: sequence, in: game, rate: rate) { return Int((Double(ticks) * Double(fps) / 60).rounded(.up)) }
+        if let frames, cut.source == .range { return frames }
         guard let name = sequence, let shot = game.cutscenes[name] else { return nil }
         let ticks = shot.duration - Int(rate.tick(frame: Double(startFrame)))
         return ticks > 0 ? Int((Double(ticks) * Double(fps) / 60).rounded(.up)) : 0

@@ -30,19 +30,22 @@ struct RenderForm: View {
                 row("Source") {
                     Menu(draft.sequence ?? "World clock") {
                         ForEach(editor.game.cutscenes.keys.sorted(), id: \.self) { name in
-                            Button(name) { draft.sequence = name; draft.frames = nil; draft.name = name }
+                            Button(name) { draft.sequence = name; draft.frames = nil; draft.name = name; draft.cut = RenderCut() }
                         }
                         Divider()
-                        Button("World clock") { draft.sequence = nil; draft.frames = draft.frames ?? 120 }
+                        Button("World clock") { draft.sequence = nil; draft.frames = draft.frames ?? 120; draft.cut = RenderCut() }
                     }.menuStyle(.borderlessButton).fixedSize()
                 }
-                row("Start frame") { NumberField(value: Double(draft.startFrame), fieldLabel: "Start frame") { draft.startFrame = max(0, Int($0)) }.frame(width: 110) }
-                if draft.sequence != nil {
-                    Toggle("Render to the end of the sequence", isOn: Binding(get: { draft.frames == nil },
-                        set: { draft.frames = $0 ? nil : draft.frameCount(in: editor.game) ?? 120 }))
-                }
-                if let frames = draft.frames {
-                    row("Frames") { NumberField(value: Double(frames), fieldLabel: "Frames") { draft.frames = max(1, Int($0)) }.frame(width: 110) }
+                RenderCutFields(editor: editor, draft: $draft)
+                if draft.cut.source == .range {
+                    row("Start frame") { NumberField(value: Double(draft.startFrame), fieldLabel: "Start frame") { draft.startFrame = max(0, Int($0)) }.frame(width: 110) }
+                    if draft.sequence != nil {
+                        Toggle("Render to the end of the sequence", isOn: Binding(get: { draft.frames == nil },
+                            set: { draft.frames = $0 ? nil : draft.frameCount(in: editor.game) ?? 120 }))
+                    }
+                    if let frames = draft.frames {
+                        row("Frames") { NumberField(value: Double(frames), fieldLabel: "Frames") { draft.frames = max(1, Int($0)) }.frame(width: 110) }
+                    }
                 }
             }
             GroupPanel("Image", "photo") {

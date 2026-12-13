@@ -83,7 +83,7 @@ struct RenderPanel: View {
     private func enqueue(_ form: RenderDraft) {
         do {
             try FileManager.default.createDirectory(at: form.folder, withIntermediateDirectories: true)
-            try queue.enqueue(form.item(), from: editor.game, base: form.folder)
+            try queue.enqueueAll(form.item(), from: editor.game, base: form.folder)
         } catch { editor.report(error) }
     }
 }
