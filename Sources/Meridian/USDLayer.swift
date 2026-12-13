@@ -18,6 +18,8 @@ indirect enum USDValue: Equatable {
         }
     }
     var numbers: [Double] { items.compactMap(\.number) }
+    /// Out-of-range or fractional entries become -1, which callers reject as an index.
+    var integers: [Int] { numbers.map { $0.isFinite && abs($0) <= 2e9 && $0.rounded() == $0 ? Int($0) : -1 } }
     var v3: D3? { let n = numbers; return n.count == 3 ? D3(n[0], n[1], n[2]) : nil }
 }
 

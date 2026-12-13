@@ -10,6 +10,13 @@ struct USDParser {
     private var i = 0
     private var token = Token.end
     private var layer = USDLayer()
+    /// Bounds recursion so a hostile file cannot exhaust the stack.
+    private var depth = 0
+
+    private mutating func nest() throws {
+        depth += 1
+        guard depth <= 128 else { throw failure("Nesting deeper than 128 levels") }
+    }
 
     static func parse(_ data: Data) throws -> USDLayer {
         if data.starts(with: Data("PXR-USDC".utf8)) {
@@ -151,6 +158,8 @@ struct USDParser {
     }
 
     private mutating func sequence(close: Character) throws -> [USDValue] {
+        try nest()
+        defer { depth -= 1 }
         try advance()
         var items: [USDValue] = []
         while !isMark(close) {
@@ -164,6 +173,8 @@ struct USDParser {
 
     /// `{ type name = value ... }`; nested dictionaries use the `dictionary` type.
     private mutating func dictionary() throws -> [String: USDValue] {
+        try nest()
+        defer { depth -= 1 }
         try advance()
         var out: [String: USDValue] = [:]
         while !isMark("}") {
@@ -211,6 +222,8 @@ struct USDParser {
     // MARK: Prims
 
     private mutating func prim(parent: USDPrim?) throws -> USDPrim? {
+        try nest()
+        defer { depth -= 1 }
         guard case .word(let specifier) = token else { throw failure("Expected a prim") }
         try advance()
         var type = ""
@@ -254,7 +267,10 @@ struct USDParser {
         }
         if word == "variantSet" {
             layer.warnings.append("\(prim.path): variant sets are ignored")
-            while !isMark("{") { try advance() }
+            while !isMark("{") {
+                guard token != .end else { throw failure("Unterminated variant set") }
+                try advance()
+            }
             try skipBlock()
             return
         }

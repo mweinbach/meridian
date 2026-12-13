@@ -10,8 +10,8 @@ enum USDImportMesh {
 
     static func obj(_ prim: USDPrim, source: USDSource, bake: USDAffine) throws -> Result {
         let points = source.value(prim, "points")?.items.compactMap(\.v3) ?? []
-        let counts = source.value(prim, "faceVertexCounts")?.numbers.map { Int($0) } ?? []
-        let indices = source.value(prim, "faceVertexIndices")?.numbers.map { Int($0) } ?? []
+        let counts = source.value(prim, "faceVertexCounts")?.integers ?? []
+        let indices = source.value(prim, "faceVertexIndices")?.integers ?? []
         guard !points.isEmpty, !counts.isEmpty, counts.allSatisfy({ $0 >= 0 }), counts.reduce(0, +) == indices.count,
               indices.allSatisfy({ (0..<points.count).contains($0) }), points.count <= 4_000_000
         else { throw USDError("\(prim.path): invalid mesh topology") }
@@ -66,7 +66,7 @@ enum USDImportMesh {
         }
         for name in candidates {
             guard let attribute = prim.attributes[name], let value = source.value(prim, name), !value.items.isEmpty else { continue }
-            let indices = source.value(prim, name + ":indices")?.numbers.map { Int($0) }
+            let indices = source.value(prim, name + ":indices")?.integers
             return (value.items, attribute.metadata["interpolation"]?.text ?? "vertex", indices)
         }
         return nil

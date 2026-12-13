@@ -268,5 +268,11 @@ final class USDImportTests: XCTestCase {
         XCTAssertTrue(layer.warnings.contains { $0.contains("references") })
         XCTAssertTrue(layer.warnings.contains { $0.contains("variant") })
         XCTAssertThrowsError(try USDParser.parse(Data("#usda 1.0\ndef Xform \"A\" {".utf8)))
+        for truncated in ["def Xform \"A\" { variantSet \"v\" = ", "def Xform \"A\" ( doc = ", "def Mesh \"M\" { int[] a = [1, 2",
+                          "def Xform \"A\" { float3 v.timeSamples = { 0: (1, 2", "(\n customData = { int n = "] {
+            XCTAssertThrowsError(try USDParser.parse(Data(("#usda 1.0\n" + truncated).utf8)), truncated)
+        }
+        let deep = "#usda 1.0\ndef Xform \"A\" { float a = " + String(repeating: "(", count: 100_000) + " }"
+        XCTAssertThrowsError(try USDParser.parse(Data(deep.utf8)))
     }
 }
