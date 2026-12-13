@@ -116,7 +116,9 @@ struct TransformSession: Equatable {
 
     /// Apply typed digits in place of the mouse. Move uses metres, rotate degrees, scale a factor.
     mutating func applyTyped(view: D3) -> Bool {
-        guard let value = Double(typed.hasPrefix(".") ? "0" + typed : typed), value.isFinite else { return false }
+        var text = typed.hasSuffix(".") ? String(typed.dropLast()) : typed
+        if text.hasPrefix(".") { text = "0" + text } else if text.hasPrefix("-.") { text = "-0" + text.dropFirst() }
+        guard let value = Double(text), value.isFinite else { return false }
         let f = frame
         switch kind {
         case .move:
