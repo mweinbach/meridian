@@ -1,0 +1,163 @@
+# Film output
+
+Render frame sequences and finishing-grade movies from a Meridian scene. A shot can be path traced, written as multi-layer OpenEXR with compositing passes, and encoded as ProRes or 10-bit HEVC with HDR colour tags. Every shot can be described as a JSON render job. The `meridian-metal` CLI runs these jobs, and an agent can submit them.
+
+Every command below runs from the repository root after a release build:
+
+```sh
+swift build -c release
+mm="$PWD/.build/release/meridian-metal"
+m="$PWD/.build/release/meridian"
+```
+
+## Path-traced shots
+
+`--raytrace` uses the Metal path tracer, and `--cpu-trace` uses the portable CPU tracer. Both trace `--samples` paths per pixel for each 60 Hz pose (default 16) with `--bounces` indirect bounces (default 3). `--denoise` applies the Metal denoiser to each pose.
+
+Accumulation restarts on every pose. Each pose is seeded from its simulation tick (`seed = tick + 1`). As a result, noise does not repeat between frames, and re-rendering a frame reproduces it bit for bit.
+
+With a nonzero `--shutter`, each output frame averages the real simulation poses inside the shutter window. No in-between poses are invented. A 180° shutter at 24 fps averages two or three 60 Hz poses per frame.
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 16 \
+  --movie /tmp/storm.mov --codec prores422HQ --transform filmicRec709 \
+  --size 1920x1080 --fps 24 --duration 4 --shutter 180
+```
+
+## Image sequences
+
+`--frames` takes a path with a single run of one to eight `#` characters. The run is replaced by the zero-padded frame number, starting at 1. The extension chooses the format:
+
+| Extension | Contents |
+| --- | --- |
+| `.exr` | Scene-linear Rec.709 RGB as 32-bit float, untouched by exposure or tone mapping. Passes go into the same file as extra layers. |
+| `.png` | 8-bit display-referred image using `filmic` (sRGB) or `filmicRec709`. Each pass is also written as its own EXR. |
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 32 \
+  --frames /tmp/storm/beauty.####.exr --passes depth,normal,albedo,emission,motion,object \
+  --size 1920x1080 --fps 24 --duration 2 --shutter 180
+```
+
+Sequences can be resumed. Running the same command again skips every frame that is already complete on disk: an EXR counts when every scanline block decodes, and a PNG counts when it ends in `IEND`. The simulation still runs through the skipped frames, so a resumed frame matches an uninterrupted render. Each file is written to a hidden `.partial` file and then renamed, so an interrupted write never leaves a half-written frame under the final name.
+
+### EXR layout
+
+The files are OpenEXR 2 scanline images with FLOAT channels and `lineOrder` increasing Y. The default compression is ZIP (16 lines per block). RLE and uncompressed files are also available. A block is stored uncompressed when compressing it would not make it smaller, as OpenEXR does. Nuke, Resolve, Blender and `exrinfo` read these files directly.
+
+| Channels | Pass | Meaning |
+| --- | --- | --- |
+| `R` `G` `B` | beauty | Scene-linear Rec.709 radiance |
+| `Z` | `depth` | Distance along the camera axis in metres. Background is `1e10`. |
+| `N.X` `N.Y` `N.Z` | `normal` | World-space unit shading normal. Background is 0. |
+| `albedo.R` `.G` `.B` | `albedo` | Base colour after textures |
+| `emission.R` `.G` `.B` | `emission` | Emitted radiance |
+| `motion.u` `motion.v` | `motion` | Screen-space motion in output pixels, defined below |
+| `CryptoObject00.RGBA`, `CryptoObject01.RGBA` | `object` | Cryptomatte object IDs with coverage, four ranks |
+
+The passes come from a CPU primary-visibility trace of the same scene the beauty pass renders, at the output resolution. They therefore match every renderer, including raster.
+
+- **Motion** is the current position minus the previous position, in pixels. `u` points right and `v` points up. It is measured from the previous 60 Hz pose to the current one, not across the shutter, so multiply by the number of ticks in your shutter if your vector blur tool expects whole-frame motion. A surface point is followed on its own object, matched by entity and draw, so animated objects carry their own motion. A point on an object that did not exist on the previous tick uses the camera motion alone. Sky pixels move with camera rotation only. `v` points up, the opposite of the image's row order, so negate it for tools that expect y-down vectors.
+- **Cryptomatte** follows the 1.2 specification. Each entity name is hashed with MurmurHash3 (x86, 32-bit, seed 0), and the exponent is clamped so the ID is a normal float. Coverage is supersampled `matteSamples²` times per pixel (default 3, giving 9 samples). The header carries `cryptomatte/3ae39a5/name` = `CryptoObject`, the `hash`, the `conversion` and a JSON `manifest` that maps every entity name to its hex ID. The Cryptomatte gizmo in Nuke, Fusion or Blender lists the entities by name.
+
+### PNG with passes
+
+A PNG sequence with passes writes each pass to its own EXR beside the frame, for example `beauty.depth.0001.exr` next to `beauty.0001.png`. The pass name goes before the number so the files sort into separate sequences. For EXR sequences, add `"passFiles": true` to a job item to get the same separate files as well as the multi-layer frame.
+
+## Movies and colour
+
+| `--codec` | Container | Bit depth | Transforms |
+| --- | --- | --- | --- |
+| `h264` (default) | .mp4 or .mov | 8-bit 4:2:0 | `filmic`, `filmicRec709` |
+| `hevc10` | .mp4 or .mov | 10-bit 4:2:0 Main10 | all except `linear` |
+| `prores422HQ` | .mov | 10-bit 4:2:2 | all except `linear` |
+| `prores4444` | .mov | 12-bit 4:4:4 | all except `linear` |
+
+The display transform is chosen explicitly with `--transform`. It is applied after exposure.
+
+| `--transform` | Tags (primaries / transfer / matrix) | Mapping |
+| --- | --- | --- |
+| `filmic` (default) | Rec.709 / sRGB / Rec.709 | ACES-fit filmic curve with the sRGB curve; the same bytes as PNG captures |
+| `filmicRec709` | Rec.709 / BT.709 / Rec.709 | Filmic curve with a pure 2.4 gamma for broadcast-style grading |
+| `pq` | Rec.2020 / SMPTE ST 2084 / Rec.2020 | Scene value 1.0 maps to 203 cd/m² (BT.2408 reference white). Highlights above 600 cd/m² roll off smoothly to a 1,000 cd/m² peak. |
+| `hlg` | Rec.2020 / ARIB STD-B67 / Rec.2020 | Scene value 1.0 maps to an HLG signal of 0.75 (BT.2408), with a soft shoulder before the signal limit |
+| `linear` | none | EXR only: scene-linear data, never display-mapped |
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 16 \
+  --movie /tmp/storm-pq.mp4 --codec hevc10 --transform pq --size 1920x1080 --fps 24 --duration 4 --shutter 180
+ffprobe -v error -show_entries stream=codec_name,profile,pix_fmt,color_primaries,color_transfer,color_space /tmp/storm-pq.mp4
+```
+
+`--hud` burns in captions. It is only allowed with SDR transforms. Mastering-display and content-light-level metadata are not written, so HDR players use their defaults.
+
+## Render jobs
+
+A render job is a JSON object holding an ordered list of `items`, at most 256. Each item is a single shot. `output` is the only required field. The job is validated as a whole before anything renders, and an unknown or misspelt field is rejected. Relative paths are resolved from the folder that holds the job file. When an agent submits a job, they are resolved from the project root.
+
+```json
+{
+  "items": [
+    {
+      "name": "storm beauty",
+      "scene": "Examples/stormwatch.scene.json",
+      "output": "renders/storm/beauty.####.exr",
+      "renderer": "metalPath", "samples": 64, "bounces": 4, "denoise": true,
+      "width": 1920, "height": 1080, "fps": 24, "shutter": 180, "ticks": 240,
+      "passes": ["depth", "normal", "motion", "object"], "compression": "zip"
+    },
+    {
+      "name": "storm review",
+      "scene": "Examples/stormwatch.scene.json",
+      "output": "renders/storm/review.mov",
+      "renderer": "metalPath", "samples": 16,
+      "codec": "prores422HQ", "transform": "filmicRec709",
+      "width": 1920, "height": 1080, "fps": 24, "shutter": 180, "ticks": 240, "overwrite": true
+    }
+  ]
+}
+```
+
+```sh
+"$mm" --job storm.job.json   # saved at the repository root
+```
+
+Progress is printed as one JSON line per frame, for example `{"progress":{"item":0,"frame":3,"frames":96,"written":true,"seconds":0.41,...}}`. The last line is `{"report":{"items":[...]}}`, which gives each item's frames written and skipped, the integrated frames, the samples, and seconds per frame. If any item fails, the runner exits with a non-zero status after printing the error.
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `output` | required | Sequence pattern (`.exr`/`.png`) or movie (`.mp4`/`.mov`) |
+| `name` | output | Label used in progress lines |
+| `scene` | live scene (agent) | Scene file, project folder or manifest |
+| `sequence`, `startTick`, `ticks` | full scene | Cutscene to play; ticks to skip before the first frame; clip length in 60 Hz ticks |
+| `width`, `height`, `scale`, `exposure` | 1920, 1080, 1, 0 | Movie sizes must be even. `exposure` does not affect `linear` EXR. |
+| `fps`, `shutter` | 30, 0 | Rates 24, 25, 30 or 60. The shutter must cover at least one tick. |
+| `renderer` | `metal` | `metal` (raster), `software`, `metalPath`, `cpuPath` |
+| `samples`, `bounces`, `denoise` | 64, 3, false | Path renderers only; `denoise` is for `metalPath` only |
+| `passes`, `passFiles`, `matteSamples` | none, false, 3 | Sequences only |
+| `codec`, `transform` | h264/filmic (movie), linear (EXR), filmic (PNG) | See above |
+| `compression` | `zip` | EXR `none`, `rle` or `zip` |
+| `firstFrame`, `resume`, `overwrite` | 1, true, false | `resume: false` fails if any frame exists, unless `overwrite` is set |
+| `audio`, `hud` | true, false | Movies only |
+
+`software` and `cpuPath` sequences also run in the portable core (`RenderSequence`) on Linux, Windows and Android. Metal renderers and movies need macOS.
+
+## Agent operations
+
+`renderJob` accepts a job inline as `job` or as a project-relative `path`. Every `output` and `scene` must stay inside the project. An item without a `scene` renders a copy of the live session, and the session itself is never advanced. Portable items run in-process. If any item needs Metal or a movie, the whole job runs through `meridian-metal --job` next to the CLI.
+
+```sh
+"$m" call renderJob '{"job":{"items":[{"output":"Renders/shot.####.exr","renderer":"cpuPath","samples":8,"width":640,"height":360,"ticks":60,"fps":24,"shutter":180,"passes":["depth","motion","object"]}]}}' --project Examples/Sluice
+```
+
+`renderMovie` takes the same film options as a job item: `renderer` (`metal`, `metalPath`, `cpuPath`), `samples`, `bounces`, `denoise`, `codec` and `transform`. Invalid combinations, such as PQ in H.264, ProRes in .mp4, or `denoise` with `cpuPath`, are rejected before any rendering starts.
+
+```sh
+"$m" call renderMovie '{"path":"Renders/shot.mov","renderer":"metalPath","samples":16,"codec":"prores4444","transform":"hlg","fps":24,"shutter":180,"ticks":120}' --project Examples/Sluice
+```
+
+## Limits
+
+- Passes come from a CPU primary trace, not from the GPU tracer's own buffers. They are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field. Movies carry no passes.
+- EXR channels are 32-bit float only. Half-float channels and PIZ/DWA compression are not written.
+- Raster (`metal`) sequences use an irradiance cache that warms up over time. A frame resumed in the middle of a raster sequence can therefore differ slightly from an uninterrupted render. The path tracers are fully deterministic.
