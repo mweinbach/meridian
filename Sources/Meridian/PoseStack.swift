@@ -83,7 +83,8 @@ public struct JointTrack: Codable, Equatable, Sendable {
 
 /// What a constraint follows. Name an entity (optionally one of its joints),
 /// a joint of the posed actor itself, or the presented camera. Offset is in
-/// the target's frame, or a world point when nothing else is named.
+/// meters along the target's axes, ignoring its scale, or a world point when
+/// nothing else is named. A joint of the actor itself uses model units.
 public struct PoseTarget: Codable, Hashable, Sendable {
     public var entity, joint: String?
     public var camera: Bool?

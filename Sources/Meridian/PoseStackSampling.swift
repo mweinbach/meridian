@@ -101,8 +101,7 @@ extension PoseClock {
         return changed || base != nil ? sample : nil
     }
 
-    /// A clock that resolves targets without stacks, so two actors that
-    /// follow each other cannot recurse.
+    /// The same clock with layers, joint keys and constraints switched off.
     var unposed: PoseClock {
         var clock = self
         clock.posing = false
@@ -115,8 +114,9 @@ extension PoseClock {
         if target.camera != true && target.entity == nil {
             return target.joint == nil ? (offset, target.rotation) : nil
         }
-        // A camera or entity can depend on this very actor's pose; resolve
-        // one level deep and treat a nested request as unavailable.
+        // A camera or entity can depend on this very actor's pose. Targets
+        // are resolved one level deep: a nested request is unavailable, so a
+        // cycle such as a hand holding a cup that follows the hand terminates.
         guard let game, !game.resolvingPoseTargets else { return nil }
         game.resolvingPoseTargets = true
         defer { game.resolvingPoseTargets = false }
@@ -125,14 +125,13 @@ extension PoseClock {
             return (eye.position + offset, TrackRotation(yaw: Double(eye.yaw), pitch: Double(eye.pitch), roll: 0))
         }
         guard let id = target.entity, let source = game.entities[id],
-              let entity = id == actor.id ? actor : source.resolved(in: game.entities, models: game.assets.models, clock: unposed)
+              let entity = id == actor.id ? actor : source.resolved(in: game.entities, models: game.assets.models, clock: self)
         else { return nil }
         var frame = (position: entity.position, rotation: TrackRotation(yaw: Double(entity.yaw), pitch: Double(entity.pitch ?? 0),
                                                                         roll: Double(entity.roll ?? 0)))
-        var scale = D3(entity.scale)
         if let joint = target.joint {
             guard let model = game.assets.models[entity.mesh], let rig = model.scene?.rig, let i = rig.byName[joint] else { return nil }
-            let clock = unposed
+            let clock = self
             let sourceModel = entity.retarget.flatMap { game.assets.models[$0.source] }
             guard let delta = model.jointDelta(joint, animation: entity.animation, retarget: entity.retarget, source: sourceModel,
                                                time: Float(worldTick) / 60, sample: clock.sample(entity)) else { return nil }
@@ -140,9 +139,8 @@ extension PoseClock {
             let parts = posed.decomposed
             frame.position = entity.position + Basis(entity).rotate(D3(parts.translation * entity.scale))
             frame.rotation = frame.rotation * TrackRotation(parts.rotation)
-            scale = D3(parts.scale * entity.scale)
         }
-        return (frame.position + frame.rotation.rotate(offset * scale), frame.rotation * target.rotation)
+        return (frame.position + frame.rotation.rotate(offset), frame.rotation * target.rotation)
     }
 
     /// Express a target in the actor's model space.

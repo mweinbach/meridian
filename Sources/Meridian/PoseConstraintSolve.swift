@@ -54,8 +54,9 @@ extension GLTFScene {
     private func resolve(_ target: ResolvedTarget, _ frames: PoseFrames) throws -> (point: V3, rotation: V4?) {
         guard let joint = target.joint else { return (target.point, target.rotation) }
         guard let rig, let i = rig.byName[joint] else { throw GLTFError("Unknown target joint \(joint)") }
-        let rotation = frames.orientation(i) * TrackRotation(target.turn)
-        return (frames.frames[i].point(target.offset), rotation.normalized.gltf)
+        let frame = frames.orientation(i)
+        let point = frames.frames[i].t + V3(frame.rotate(D3(target.offset)))
+        return (point, (frame * TrackRotation(target.turn)).normalized.gltf)
     }
 
     /// Chain links from root to tip, including helper nodes between joints.
