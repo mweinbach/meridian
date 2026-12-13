@@ -154,7 +154,7 @@ extension MCPServer {
         case "uv": return ["type": .array([.string("object"), .string("null")])]
         case "entities": return ["type": .string("array"), "items": .object(["type": .string("string")])]
         case "keepOverrides", "deforming", "camera", "lights": return ["type": .string("boolean")]
-        case "ticks": return number(0, 216_000, integer: true)
+        case "ticks": return number(0, Double(USDExportOptions.maximumTicks), integer: true)
         case "stride": return number(1, 600, integer: true)
         case "aspect": return number(0.1, 10)
         default: return ["type": .string("string")]

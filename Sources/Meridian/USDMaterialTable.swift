@@ -1,0 +1,158 @@
+import Foundation
+
+/// Deduplicated `UsdPreviewSurface` networks. Constant factors become each
+/// texture's `inputs:scale`, so a map times a factor survives the round trip:
+/// ORM channels drive occlusion (R), roughness (G) and metallic (B).
+struct USDMaterialTable {
+    struct Key: Hashable {
+        let color, emission: V3
+        let metallic, roughness, cutoff: Float
+        let albedo, normal, orm, height: ObjectIdentifier?
+        let kind: Int
+        let physical: String?
+    }
+    struct Entry {
+        let name: String
+        let material: Material
+        let height: Texture2D?
+        let physical: String?
+        let library: String?
+    }
+    private var index: [Key: Int] = [:]
+    private(set) var entries: [Entry] = []
+    private var names = USDNames()
+    private var textures: [ObjectIdentifier: String] = [:]
+    private var textureNames = USDNames()
+    private var images: [(path: String, data: Data)] = []
+
+    mutating func name(for m: Material, height: Texture2D?, physical: String?, library: String?, fallback: String) -> String {
+        let key = Key(color: m.color, emission: m.emission, metallic: m.metallic, roughness: m.roughness, cutoff: m.alphaCutoff,
+                      albedo: m.albedo.map(ObjectIdentifier.init), normal: m.normalMap.map(ObjectIdentifier.init),
+                      orm: m.orm.map(ObjectIdentifier.init), height: height.map(ObjectIdentifier.init),
+                      kind: m.kind.rawValue, physical: physical)
+        if let i = index[key] { return entries[i].name }
+        let name = names.unique(library ?? fallback)
+        index[key] = entries.count
+        entries.append(Entry(name: name, material: m, height: height, physical: physical, library: library))
+        return name
+    }
+
+    private mutating func file(_ map: Texture2D, sRGB: Bool, folder: String, keys: [ObjectIdentifier: String]) -> String {
+        let id = ObjectIdentifier(map)
+        if let path = textures[id] { return path }
+        let path = "\(folder)/\(textureNames.unique(keys[id] ?? "map")).png"
+        textures[id] = path
+        images.append((path, map.png(sRGB: sRGB)))
+        return path
+    }
+
+    mutating func write(_ out: inout USDText, folder: String, keys: [ObjectIdentifier: String] = [:]) throws -> [(path: String, data: Data)] {
+        guard !entries.isEmpty else { return [] }
+        out.open("def Scope \"Materials\"")
+        for entry in entries { writeMaterial(entry, folder: folder, keys: keys, out: &out) }
+        out.close()
+        return images
+    }
+
+    private mutating func writeMaterial(_ e: Entry, folder: String, keys: [ObjectIdentifier: String], out: inout USDText) {
+        let m = e.material, base = "/World/Materials/\(e.name)"
+        out.open("def Material \(USDNumber.quoted(e.name))")
+        out.line("token outputs:surface.connect = <\(base)/Surface.outputs:surface>")
+        if e.height != nil { out.line("token outputs:displacement.connect = <\(base)/Surface.outputs:displacement>") }
+        if let profile = ShadingModel.allCases.first(where: { $0.kind == m.kind }), profile != .standard {
+            out.line("custom token meridian:shading = \(USDNumber.quoted(profile.rawValue))")
+        }
+        if let physical = e.physical { out.line("custom string meridian:physicalMaterial = \(USDNumber.quoted(physical))") }
+        if let library = e.library { out.line("custom string meridian:visualMaterial = \(USDNumber.quoted(library))") }
+        out.open("def Shader \"Surface\"")
+        out.line("uniform token info:id = \"UsdPreviewSurface\"")
+        out.line("int inputs:useSpecularWorkflow = 0")
+        if m.albedo != nil { out.line("color3f inputs:diffuseColor.connect = <\(base)/BaseColor.outputs:rgb>") }
+        else { out.line("color3f inputs:diffuseColor = \(USDNumber.tuple(m.color))") }
+        out.line("color3f inputs:emissiveColor = \(USDNumber.tuple(m.emission))")
+        if m.orm != nil {
+            out.line("float inputs:metallic.connect = <\(base)/ORM.outputs:b>")
+            out.line("float inputs:roughness.connect = <\(base)/ORM.outputs:g>")
+            out.line("float inputs:occlusion.connect = <\(base)/ORM.outputs:r>")
+        } else {
+            out.line("float inputs:metallic = \(USDNumber.text(m.metallic))")
+            out.line("float inputs:roughness = \(USDNumber.text(m.roughness))")
+        }
+        if m.normalMap != nil { out.line("normal3f inputs:normal.connect = <\(base)/Normal.outputs:rgb>") }
+        if m.alphaCutoff > 0 {
+            if m.albedo != nil { out.line("float inputs:opacity.connect = <\(base)/BaseColor.outputs:a>") }
+            out.line("float inputs:opacityThreshold = \(USDNumber.text(m.alphaCutoff))")
+        }
+        if e.height != nil { out.line("float inputs:displacement.connect = <\(base)/Height.outputs:r>") }
+        out.line("token outputs:surface")
+        if e.height != nil { out.line("token outputs:displacement") }
+        out.close()
+        let any = m.albedo != nil || m.orm != nil || m.normalMap != nil || e.height != nil
+        if any {
+            out.open("def Shader \"PrimvarST\"")
+            out.line("uniform token info:id = \"UsdPrimvarReader_float2\"")
+            out.line("string inputs:varname = \"st\"")
+            out.line("float2 outputs:result")
+            out.close()
+        }
+        func texture(_ name: String, _ map: Texture2D, sRGB: Bool, scale: V4, bias: V4? = nil, outputs: [String]) {
+            let path = file(map, sRGB: sRGB, folder: folder, keys: keys)
+            out.open("def Shader \(USDNumber.quoted(name))")
+            out.line("uniform token info:id = \"UsdUVTexture\"")
+            out.line("asset inputs:file = @./\(path)@")
+            out.line("token inputs:sourceColorSpace = \(sRGB ? "\"sRGB\"" : "\"raw\"")")
+            out.line("float2 inputs:st.connect = <\(base)/PrimvarST.outputs:result>")
+            out.line("token inputs:wrapS = \"repeat\"")
+            out.line("token inputs:wrapT = \"repeat\"")
+            func v4(_ v: V4) -> String { "(\(USDNumber.text(v.x)), \(USDNumber.text(v.y)), \(USDNumber.text(v.z)), \(USDNumber.text(v.w)))" }
+            if scale != V4(repeating: 1) { out.line("float4 inputs:scale = \(v4(scale))") }
+            if let bias { out.line("float4 inputs:bias = \(v4(bias))") }
+            for output in outputs { out.line(output) }
+            out.close()
+        }
+        if let map = m.albedo {
+            texture("BaseColor", map, sRGB: true, scale: V4(m.color, 1), outputs: ["float3 outputs:rgb", "float outputs:a"])
+        }
+        if let map = m.orm {
+            texture("ORM", map, sRGB: false, scale: V4(1, m.roughness, m.metallic, 1),
+                    outputs: ["float outputs:r", "float outputs:g", "float outputs:b"])
+        }
+        if let map = m.normalMap {
+            texture("Normal", map, sRGB: false, scale: V4(2, 2, 2, 1), bias: V4(-1, -1, -1, 0), outputs: ["float3 outputs:rgb"])
+        }
+        if let map = e.height { texture("Height", map, sRGB: false, scale: V4(repeating: 1), outputs: ["float outputs:r"]) }
+        out.close()
+    }
+}
+
+enum USDMeshText {
+    static func write(_ samples: [(Int, USDMeshSample)], name: String, out: inout USDText) {
+        guard let first = samples.first?.1 else { return }
+        out.open("def Mesh \(USDNumber.quoted(name)) (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)")
+        out.line("uniform bool doubleSided = 1")
+        out.samples("float3[] extent", samples.map { ($0.0, extent($0.1.points)) })
+        let topology = samples.map { ($0.0, $0.1.indices) }
+        var changes: [(Int, [UInt32])] = []
+        for (time, indices) in topology where changes.last?.1 != indices { changes.append((time, indices)) }
+        out.samples("int[] faceVertexCounts", changes.map { ($0.0, "[" + repeatElement("3", count: $0.1.count / 3).joined(separator: ", ") + "]") })
+        out.samples("int[] faceVertexIndices", changes.map { ($0.0, "[" + $0.1.map(String.init).joined(separator: ", ") + "]") })
+        if !first.material.isEmpty { out.line("rel material:binding = </World/Materials/\(first.material)>") }
+        out.samples("normal3f[] normals", samples.map { ($0.0, list($0.1.normals.map(USDNumber.tuple))) }, metadata: "interpolation = \"vertex\"")
+        out.samples("point3f[] points", samples.map { ($0.0, list($0.1.points.map(USDNumber.tuple))) })
+        out.samples("texCoord2f[] primvars:st", samples.map { ($0.0, list($0.1.uvs.map(USDNumber.tuple))) }, metadata: "interpolation = \"vertex\"")
+        out.line("uniform token subdivisionScheme = \"none\"")
+        out.close()
+    }
+
+    static func list(_ items: [String]) -> String { "[" + items.joined(separator: ", ") + "]" }
+
+    static func extent(_ points: [V3]) -> String {
+        guard var low = points.first else { return "[(0, 0, 0), (0, 0, 0)]" }
+        var high = low
+        for p in points {
+            low = pointwiseMin(low, p)
+            high = pointwiseMax(high, p)
+        }
+        return "[\(USDNumber.tuple(low)), \(USDNumber.tuple(high))]"
+    }
+}
