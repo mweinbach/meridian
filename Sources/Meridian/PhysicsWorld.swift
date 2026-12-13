@@ -75,13 +75,15 @@ struct PhysicsWorld {
     private var constraints = [PhysicsConstraint]()
     private var shifts = [RigidMotion]()
     var links: [JointLink] = []
+    /// Six-axis joints and couplings: their links, rows and kept loads.
+    var mechanism = MechanismState()
     private var joints: [JointConstraint] = []
     var fixtures: [Fixture] = []
     var suppressed = Set<UInt64>()
     var jointOrder: [String] = []
     var spans: [Int32] = []
     var owners: [(Int, String)] = []
-    private(set) var broken = Set<String>()
+    var broken = Set<String>()
     private(set) var wake: String?
 
     func slot(_ i: Int) -> Int { bodies[i].owner ?? i }
@@ -173,6 +175,7 @@ struct PhysicsWorld {
                     bodies[i].advance(duration)
                 }
                 poseFixtures()
+                if !mechanism.isEmpty { mechanism.stiffen(&bodies, substep: dt, warm: warmStarts) }
                 constraints.removeAll(keepingCapacity: true)
                 if let ground {
                     for i in 1..<bodies.count where bodies[i].respondsToTerrain && !bodies[i].sleeping {
@@ -201,14 +204,22 @@ struct PhysicsWorld {
                 }
                 // A slice shorter than a quarter substep exists only because
                 // something is about to strike. Its impulses are not loads.
-                if !constraints.isEmpty || !joints.isEmpty { solve(duration, sustained: duration >= dt * 0.25) }
+                if !mechanism.isEmpty {
+                    work.resumed += mechanism.build(bodies, dt: max(dt / 64, duration), duration: duration, substep: dt,
+                                                    first: remaining == dt, warm: warmStarts)
+                }
+                if !constraints.isEmpty || !joints.isEmpty || mechanism.rowCount > 0 {
+                    solve(duration, sustained: duration >= dt * 0.25)
+                }
                 else { manifolds.removeAll() }
+                if !mechanism.isEmpty { mechanism.relax(&bodies) }
                 remaining -= duration
             }
         }
         for link in links {
             if let load = linkLoads[link.row] { jointLoads[link.name] = [load] } else { jointLoads[link.name] = nil }
         }
+        if !mechanism.isEmpty { storeMechanismLoads() }
         for i in contacts.indices { contacts[i].finishWork() }
     }
 
@@ -342,8 +353,9 @@ struct PhysicsWorld {
             joints[k].warmStart(&motion, &bodies[j].motion)
             bodies[i].motion = motion
         }
+        if mechanism.rowCount > 0 { mechanism.warmStart(&bodies) }
         work.slices += 1
-        work.rows += constraints.count + joints.count
+        work.rows += constraints.count + joints.count + mechanism.rowCount
         for _ in 0..<settings.velocityIterations {
             work.velocityIterations += 1
             var error = 0.0
@@ -359,13 +371,19 @@ struct PhysicsWorld {
                 error = max(error, joints[k].solve(&motion, &bodies[j].motion))
                 bodies[i].motion = motion
             }
+            if mechanism.rowCount > 0 {
+                error = max(error, mechanism.solve(&bodies))
+                if !mechanism.fresh.isEmpty { retireBrokenMechanisms() }
+            }
             if error < 1e-7 { break }
         }
         for row in joints where row.broken {
             broken.insert(row.link.name)
             linkLoads[row.link.row] = nil
             guard let key = filter(row.link.joint) else { continue }
-            if !links.contains(where: { !broken.contains($0.name) && filter($0.joint) == key }) { suppressed.remove(key) }
+            if !links.contains(where: { !broken.contains($0.name) && filter($0.joint) == key }), !mechanismHolds(key) {
+                suppressed.remove(key)
+            }
         }
         solved.removeAll()
         for row in constraints {
@@ -376,6 +394,7 @@ struct PhysicsWorld {
         if sustained {
             for row in joints where !row.broken { linkLoads[row.link.row] = row.force }
         }
+        if mechanism.rowCount > 0 { mechanism.keep(sustained: sustained) }
         // register() appends all rows of one pair contiguously. Keep the
         // effective mass from the same integration slice as the peak speed.
         var k = 0
@@ -396,6 +415,7 @@ struct PhysicsWorld {
             }
         }
         if shifts.isEmpty { shifts = Array(repeating: RigidMotion(), count: bodies.count) }
+        if mechanism.rowCount > 0 { mechanism.lead(&shifts) }
         for _ in 0..<settings.positionIterations {
             work.positionIterations += 1
             var error = 0.0
@@ -411,6 +431,7 @@ struct PhysicsWorld {
                 error = max(error, joints[k].project(&shift, &shifts[j]))
                 shifts[i] = shift
             }
+            if mechanism.rowCount > 0 { error = max(error, mechanism.project(&shifts)) }
             if error < 1e-8 { break }
         }
         for i in 1..<bodies.count where bodies[i].inverseMass > 0 && !bodies[i].sleeping {

@@ -5,7 +5,7 @@ extension PhysicsWorld {
     /// Returns whether no collider moves of its own accord, the precondition
     /// for the caller to stop stepping a world that has come to rest.
     mutating func seat(_ entities: [String: Entity], ids: [String], joints definitions: [String: DistanceJoint],
-                       rest: inout PhysicsRest, wet: Bool) -> Bool {
+                       mechanisms: Mechanisms = Mechanisms(), rest: inout PhysicsRest, wet: Bool) -> Bool {
         var quiet = true
         bodies.removeSubrange(1...)
         bodies.reserveCapacity(ids.count + 1)
@@ -24,7 +24,10 @@ extension PhysicsWorld {
                 for piece in fractureColliders(entity) { bodies.append(RigidBody(piece)) }
             } else {
                 let motion: RigidMotion?
-                if entity.parent == nil { motion = nil }
+                if entity.parent == nil {
+                    motion = mechanisms.prescribed.isEmpty ? nil : mechanisms.prescribed[id]
+                    if motion != nil { quiet = false }
+                }
                 else if let root = Physics.dynamicOwner(entity, in: entities) {
                     // This pose is already at the START of the dynamic
                     // step. Rewinding by its owner's velocity would lag
@@ -49,14 +52,15 @@ extension PhysicsWorld {
         let renumber = !layout.matches(ids, spans)
         if renumber || pending != nil || !forgotten.isEmpty {
             var cache = pending ?? saved()
-            cache.forget(forgotten, joints: definitions)
+            cache.forget(forgotten, joints: definitions, mechanisms: mechanisms)
             pending = nil
             forgotten.removeAll()
             if renumber { layout = PhysicsLayout(ids: ids, spans: spans) }
             adopt(cache)
         }
         bind()
-        connect(definitions)
+        connect(definitions, beside: mechanisms)
+        connect(mechanisms)
         return quiet
     }
 
@@ -74,7 +78,7 @@ extension PhysicsWorld {
         }
     }
 
-    private func anchor(_ offset: D3, on index: Int) -> D3 {
+    func anchor(_ offset: D3, on index: Int) -> D3 {
         guard let owner = bodies[index].owner else { return offset }
         let shape = bodies[index], root = bodies[owner]
         return root.basis.inverse((shape.position - root.position) + shape.basis.rotate(offset))
@@ -89,12 +93,12 @@ extension PhysicsWorld {
         return pairKey(i, j)
     }
 
-    private mutating func connect(_ definitions: [String: DistanceJoint]) {
+    private mutating func connect(_ definitions: [String: DistanceJoint], beside mechanisms: Mechanisms) {
         links.removeAll(keepingCapacity: true)
         suppressed.removeAll(keepingCapacity: true)
         if jointOrder.count != definitions.count || !jointOrder.allSatisfy({ definitions[$0] != nil }) {
             jointOrder = definitions.keys.sorted()
-            jointLoads = jointLoads.filter { definitions[$0.key] != nil }
+            jointLoads = jointLoads.filter { definitions[$0.key] != nil || mechanisms.names($0.key) }
         }
         for name in jointOrder {
             var joint = definitions[name]!
@@ -148,9 +152,9 @@ extension PhysicsWorld {
 
     /// The loads by name, in handle order, without those an edit has since
     /// invalidated. Nil when there is nothing to resume from.
-    func saved(for definitions: [String: DistanceJoint]) -> PhysicsCache? {
+    func saved(for definitions: [String: DistanceJoint], mechanisms: Mechanisms = Mechanisms()) -> PhysicsCache? {
         var cache = pending ?? saved()
-        cache.forget(forgotten, joints: definitions)
+        cache.forget(forgotten, joints: definitions, mechanisms: mechanisms)
         return cache.isEmpty ? nil : cache
     }
 
