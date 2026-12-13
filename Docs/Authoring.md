@@ -94,17 +94,56 @@ Press **Shift-Command-T** for the timeline under the viewport. Opening **Sequenc
 
 While you edit, the viewport stages the sequence at the playhead on a private copy of the scene. The free camera stays in control unless **Look through** is on. Saving writes the authored scene, never the staged pose.
 
-Choose **New loop…** in the timeline menu to make a world-clock loop. A loop is stored once it has its first key. Set its length and offset in the header, and rename or delete it with the buttons beside its name. Loops use the same editors as sequences. Loops play with the world clock in Play. The viewport doesn't pose a loop at the playhead while you edit.
+Choose **New loop…** in the timeline menu to make a world-clock loop. A loop is stored once it has its first key. Set its length and offset in the header, and rename or delete it with the buttons beside its name. Loops use the same editors as sequences. Loops play with the world clock in Play. While a loop is open, the viewport poses it at the playhead on the private copy. Every other loop is shifted by the same world time, so loops that overlap stay in step. Press **Space**, or the play button in the header, to play the loop from the playhead. It wraps at its end.
 
 ## Rendering from Studio
 
 Click the render button in the header, or press **Option-Command-R**, to open the render panel.
 
-1. Under **Shot**, choose a sequence or the world clock, a start frame and, optionally, a frame count. A sequence renders to its end by default.
+1. Under **Shot**, choose a sequence or the world clock, a start frame and, optionally, a frame count. A sequence renders to its end by default. **Cover** renders one shot, every shot of the sequence (one file each, named by shot), an edit with its transitions, or every shot an edit uses. Shot renders take handles in frames. For a whole sequence or edit, **Animatic** holds one pose per shot and **Contact sheet** writes one PNG with a frame of every shot.
 2. Under **Image**, set the size, the frame rate and the shutter angle for motion blur. Studio shows the core renderer's message if a combination is invalid, for example a shutter too short to span a 60 Hz tick.
 3. Choose a renderer. The path tracers add samples, bounces and, on Metal, denoising.
 4. Under **Output**, choose an EXR or PNG sequence or a QuickTime or MPEG-4 movie. Sequences can write depth, normal, albedo, emission, motion and object passes. EXR stays scene-linear. PNG and movies use the chosen display transform. Movies choose a codec and can include audio and the game HUD. Choose a folder and a name.
 5. Choose **Add to queue**. Jobs render one at a time in the background from a copy of the scene taken when you queue them, so you can keep editing. Each row shows the frame, progress and time left. Cancel stops after the current frame. Resume restarts a stopped or failed job; an image sequence renders only the frames still missing from disk. Reveal opens the output in Finder.
+
+## Shots, cameras and the edit in Studio
+
+[Shots, cameras and edits](Shots.md) describes the data. This section covers the Studio tools for it. Every change is one undo step, and every drag is one undo step when you let go.
+
+### Cameras
+
+1. Choose **Camera** from the **+** menu in the hierarchy. The new camera has a 35 mm lens and is placed where the viewport is, looking the same way. Select, move and rotate it like any object. Click its outline in the viewport to select it.
+2. The viewport draws every camera as a frustum with its name and an up marker. The selected camera also shows its focus plane, a dashed frame at the focus distance.
+3. The Inspector's **Camera** section sets the lens by focal length or field of view, the sensor gate, the f-stop (0 for a pinhole), and the focus. Focus is either a distance or a subject. Choose the subject from the menu, or click the target button and then click the subject in the viewport. Near and far set the clip planes. With the timeline open, each field has a key diamond and keys like any property.
+4. Click the eye in the Camera section, or press **Option-Command-C**, to look through the selected camera. The camera menu in the stage bar chooses a camera to look through, or **Free View**. While you look through a camera, the view shows its frame at the chosen aspect with a mask outside it. **Frame guides** in the Inspector add action-safe and title-safe areas, thirds, and a readout of the lens, f-stop and focus.
+5. Turn on the lock, in the stage bar or the Camera section, to fly the camera with the usual viewport navigation. Each flight is one undo step that ends a moment after you stop. A parented camera keeps its parent and moves in its parent's space. Where the timeline animates the camera, the flight keys it at the playhead. Without the lock, navigating leaves the camera and continues from its place as the free view.
+6. When the selected camera isn't the one you look through, a picture-in-picture in the corner shows its view. The button in the Camera section turns it off.
+7. **Frame** (the viewfinder button) places the camera so the other selected objects fill the frame, using the core's framing solver. With an aperture and no focus subject, it also sets the focus distance.
+8. **Camera move** keys a dolly, crane, orbit, look-at, follow, shake or focus pull on the selected camera over the active shot. With no camera selected, it keys the camera the view is looking through, or the sequence camera. Set the parameters and turn on **Preview path** to see the path in the viewport, then choose **Apply**. Each move is one undo step.
+9. **Shot report** lists what the camera sees at the playhead, largest first, with each object's share of the frame and its distance. Choose a subject to see whether it is in focus and the depth of field.
+
+### The shot list
+
+Click the stack button in the header, or choose **Edit ▸ Shots**, to show the open sequence's shots in the right panel. Each row has a thumbnail rendered in the background, the shot's name, start timecode and length, and its camera.
+
+- **+** adds a shot at the playhead. It runs to the next shot or to the end. The scissors split the shot under the playhead into two, and the second copies the first's camera and look.
+- Click a name to rename it. Edits that cut to the shot follow the new name. The arrows swap a shot with its neighbour, keeping both lengths. The animation stays on its ticks, so this recuts the sequence rather than moving what happens in it.
+- The camera menu on each row sets the shot's camera. Below the list, the active shot's panel sets its start and end in frames, exposure, look, a lens override, and which objects it hides or shows.
+- Click a row to move the playhead to that shot. With **Look through** on in the timeline, the view follows the shot's camera.
+- The pin works on one shot alone: its camera and look hold at every tick, as they do for a shot render with handles.
+
+With a sequence open, the timeline shows the shots in a lane above the tracks. Drag an edge to retime a shot. A cut between two touching shots moves both of them. Edges snap to keys within a few points, and otherwise to frames. Click a shot in the lane to move the playhead to it.
+
+### The edit
+
+Click the film button in the header, or choose **Edit ▸ Edit**, to open the edit panel under the viewport. Choose an edit from the menu, or **New Edit from Shots** to cut one from the open sequence's shots in order.
+
+- Drag a shot from the shot list onto the track to add it where you drop it. The button in the header adds the active shot after the picked clip.
+- Each clip shows a thumbnail, its shot or range, its sequence and its source timecode. Drag a clip to reorder it.
+- The mode in the header chooses what an edge drag does. **Ripple** trims a clip and moves everything after it. **Roll** moves the cut between two clips, so the edit keeps its length. **Slip** moves the source under a clip without changing its place or length. Every drag snaps to whole frames at the edit's rate.
+- Right-click a clip for a cut, a dissolve from the clip before, or a fade in or out. Drag a transition's handle on the clip's top edge to change its length. The audio row under the track shows each clip's level, so dissolves show as crossing curves.
+- The header shows record timecode from 01:00:00:00 at the edit's rate. It also sets the rate and handles, and exports a CMX 3600 EDL or an OpenTimelineIO file.
+- With the eye on, the viewport shows the edit at its playhead. Drag on the ruler or empty track to scrub. Scrubbing poses each clip's sequence on a private copy, like the timeline. Play runs the core's edit player, which simulates each clip from its sequence's start exactly as a render does. A long clip can therefore pause briefly as it starts. Neither scrubbing nor playing changes the document, and play has no sound yet.
 
 ## Character, hair and textures
 

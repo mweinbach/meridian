@@ -14,7 +14,7 @@ Everything here is deterministic. A shot or clip is a function of its sequence a
 
 ## Camera entities
 
-Any entity becomes a camera when it carries a `camera` component. Its transform places the camera: the view looks down the entity's local −Z with +Y up, so `yaw` and `pitch` match the free camera's. A camera can be parented, duplicated and animated like any entity. Camera entities are never drawn and never collide.
+Any entity becomes a camera when it carries a `camera` component. Its transform places the camera: the view looks down the entity's local −Z with +Y up, so `yaw`, `pitch` and `roll` match the view's. Roll turns the view about its axis, counter-clockwise as the camera sees it. A camera can be parented, duplicated and animated like any entity. Camera entities are never drawn and never collide.
 
 | Field | Meaning |
 | --- | --- |
@@ -68,7 +68,7 @@ A render of one shot can include handles: extra ticks before and after the shot 
 
 `cameraMove` bakes a move into ordinary property-track keys between `from` and `to`. The keys replace keys on the same paths in that range and leave the rest alone. Afterwards the move is ordinary animation: retime it, edit a key, or bake it for export.
 
-The move keys the root camera entity in `camera`. Without one, it keys the camera of the shot at `from`, or the sequence camera (`target: "camera"`). The starting pose comes from playing a copy of the sequence, so moves layer on top of existing animation.
+The move keys the camera entity in `camera`. A parented camera is keyed in its parent's space, so the path is right in the world even while the parent moves; roll is keyed when the parent's motion turns the view. Without one, it keys the camera of the shot at `from`, or the sequence camera (`target: "camera"`). The starting pose comes from playing a copy of the sequence, so moves layer on top of existing animation.
 
 | `kind` | Fields | Writes |
 | --- | --- | --- |
@@ -250,7 +250,7 @@ Loading checks shots, camera components and edits with the same rules as the com
 ## Limits
 
 - 1024 shots per sequence, 1024 clips per edit, 256 edits per scene, 256 hidden or shown entities per shot. An edit runs at most 5,184,000 ticks (24 hours).
-- The renderer's camera has no roll, so camera entities ignore roll.
-- Camera moves key root camera entities or the sequence camera; a parented camera is moved through its parent.
+- Sequence camera keys have no roll; only camera entities roll.
+- A camera attached to a joint can't be keyed by a move or flown from Studio.
 - Visibility is bounding-box coverage without occlusion.
-- `meridian-metal` renders edits offline. The live window plays sequences and shots but not edits.
+- `meridian-metal` renders edits offline. Studio's edit panel plays an edit's picture in the viewport, without sound; the live game window plays sequences and shots but not edits.
