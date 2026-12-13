@@ -14,6 +14,15 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     /// Two hundred mixed boxes and spheres dropped onto generated terrain
     /// inside a walled pen nine metres square.
     case pile
+    /// The pile again with two hundred boxes, balls, capsules, cylinders
+    /// and eight-cornered hulls in equal shares.
+    case shapes
+    /// The same two hundred bodies and pen on a dish of 4,608 uneven
+    /// triangles, 24 m across, in place of the terrain.
+    case landscape
+    /// 2,500 of them spread three metres apart over a flat sheet of 20,000
+    /// triangles among 625 fixed posts: a load on the broad phase.
+    case scatter
 
     public struct Result: Codable, Sendable, Equatable {
         public var scene: PhysicsBenchmark
@@ -25,8 +34,8 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
         /// ticks, in metres. It includes one slice of free fall.
         public var penetration: Double
         /// Stack and pyramid: largest distance of a box from where it should
-        /// rest. Chain: largest rod length error at any tick. Pile: largest
-        /// distance any body moved in the final second. Metres.
+        /// rest. Chain: largest rod length error at any tick. Every other
+        /// scene: largest distance any body moved in the final second. Metres.
         public var drift: Double
         /// Joules of motion left at the end, and the change in kinetic plus
         /// gravitational energy since the start.
@@ -62,7 +71,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     public static let ticks = 1...3600
 
     /// SplitMix64 of an index. A fixed table would not survive adding a body.
-    private static func unit(_ index: Int, _ salt: UInt64) -> Double {
+    static func unit(_ index: Int, _ salt: UInt64) -> Double {
         var z = UInt64(index) &* 0x9e37_79b9_7f4a_7c15 &+ salt
         z = (z ^ (z >> 30)) &* 0xbf58_476d_1ce4_e5b9
         z = (z ^ (z >> 27)) &* 0x94d0_49bb_1331_11eb
@@ -71,10 +80,10 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
 
     /// The scene and, where one exists, the pose each body should come to.
     public func build() throws -> (game: Game, rest: [String: D3]) {
-        let game = Game(seed: 7, terrain: self == .pile)
+        let game = Game(seed: 7, terrain: self == .pile || self == .shapes)
         var rest = [String: D3]()
         func name(_ n: Int) -> String { n < 10 ? "b00\(n)" : n < 100 ? "b0\(n)" : "b\(n)" }
-        if self != .pile && self != .chain {
+        if self == .stack || self == .pyramid {
             try game.upsert(Entity(id: "floor", position: D3(0, -0.5, 0), scale: V3(40, 1, 40), solid: true))
         }
         switch self {
@@ -108,7 +117,8 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
                                    : DistanceJoint(a: name(i), b: name(i - 1), length: 0.5)
                 try game.setJoint(joint, named: "rod" + name(i))
             }
-        case .pile:
+        case .pile, .shapes:
+            if self == .shapes { game.register(mesh: Self.gem, as: "gem") }
             var top = -Double.infinity
             for i in 0..<5 {
                 for k in 0..<5 {
@@ -124,6 +134,10 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
             for n in 0..<200 {
                 let p = D3(Double(n % 5 - 2) * 1.4 + 0.2 * (Self.unit(n, 1) - 0.5), top + 1.5 + Double(n / 25) * 1.4,
                            Double(n / 5 % 5 - 2) * 1.4 + 0.2 * (Self.unit(n, 2) - 0.5))
+                guard self == .pile else {
+                    try game.upsert(Self.mixed(n, named: name(n), at: p))
+                    continue
+                }
                 let sphere = Self.unit(n, 3) < 0.5
                 let size = sphere ? V3(repeating: Float(0.6 + 0.4 * Self.unit(n, 4)))
                                   : V3(Float(0.6 + 0.4 * Self.unit(n, 4)), Float(0.6 + 0.4 * Self.unit(n, 5)),
@@ -133,18 +147,23 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
                 entity.body?.mass = Float(400 * body.volume(scale: size))
                 try game.upsert(entity)
             }
+        case .landscape, .scatter: try buildShapes(game, name: name)
         }
         return (game, rest)
     }
 
     /// Step the scene and measure it. `warm` false solves every slice from
     /// zero, which is how the solver worked before it kept its loads.
+    /// `tree` false finds pairs by the single-axis sweep however many
+    /// colliders there are, which is how they were found before the bounds
+    /// tree. Both find the same pairs in the same order.
     public func run(physics: WorldPhysics = WorldPhysics(), ticks: Int = defaultTicks, warm: Bool = true,
-                    timed: Bool = true) throws -> Result {
+                    timed: Bool = true, tree: Bool = true) throws -> Result {
         guard physics.isValid, Self.ticks.contains(ticks) else { throw SceneError.invalidSnapshot }
         let (game, rest) = try build()
         game.physics = physics
         game.physicsWorld.warmStarts = warm
+        if !tree { game.physicsWorld.sweepLimit = .max }
         let ids = game.entities.keys.filter { game.entities[$0]?.body?.kind == .dynamic }.sorted()
         let rods = game.joints.keys.sorted().map { game.joints[$0]! }
         func energy() -> (kinetic: Double, total: Double) {

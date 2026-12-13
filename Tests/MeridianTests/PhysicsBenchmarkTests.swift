@@ -3,7 +3,7 @@ import XCTest
 
 final class PhysicsBenchmarkTests: XCTestCase {
     func testEveryWorkloadRepeatsExactlyAndReportsItsSolverWork() throws {
-        let ticks: [PhysicsBenchmark: Int] = [.stack: 90, .pyramid: 40, .chain: 180, .pile: 60]
+        let ticks: [PhysicsBenchmark: Int] = [.stack: 90, .pyramid: 40, .chain: 180, .pile: 60, .shapes: 60, .landscape: 50, .scatter: 8]
         for scene in PhysicsBenchmark.allCases {
             let first = try scene.run(ticks: ticks[scene]!, timed: false)
             let again = try scene.run(ticks: ticks[scene]!, timed: true)
@@ -11,7 +11,7 @@ final class PhysicsBenchmarkTests: XCTestCase {
             XCTAssertEqual(first.checksum, again.checksum)
             XCTAssertNil(first.millisecondsPerTick)
             XCTAssertNotNil(again.millisecondsPerTick)
-            XCTAssertEqual(first.bodies, [.stack: 10, .pyramid: 55, .chain: 20, .pile: 200][scene])
+            XCTAssertEqual(first.bodies, [.stack: 10, .pyramid: 55, .chain: 20, .pile: 200, .shapes: 200, .landscape: 200, .scatter: 2500][scene])
             XCTAssertGreaterThan(first.slices, 0)
             XCTAssertGreaterThan(first.rows, 0)
             XCTAssertLessThanOrEqual(first.velocityIterations, 24)
@@ -45,6 +45,14 @@ final class PhysicsBenchmarkTests: XCTestCase {
         XCTAssertLessThan(chain.drift, 0.5 * coldChain.drift)
         // Rods do no work. What is missing was lost to the solver.
         XCTAssertLessThan(abs(chain.energyChange), abs(coldChain.energyChange))
+    }
+
+    func testBoundsTreeAndAxisSweepGiveTheSameRun() throws {
+        for (scene, ticks) in [(PhysicsBenchmark.shapes, 45), (.scatter, 6)] {
+            let tree = try scene.run(ticks: ticks, timed: false), sweep = try scene.run(ticks: ticks, timed: false, tree: false)
+            XCTAssertEqual(tree, sweep, scene.rawValue)
+            XCTAssertGreaterThan(tree.rows, 0)
+        }
     }
 
     func testSettingsAreValidatedAndFewerIterationsDoLessWork() throws {
