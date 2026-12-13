@@ -137,3 +137,34 @@ final class PoseToolTests: XCTestCase {
         XCTAssertThrowsError(try clip.retimed(by: 0))
     }
 }
+
+extension PoseToolTests {
+    func testAnimatedGLBRoundTripsThroughTheLoader() throws {
+        let game = try PoseClipTests.game()
+        let clip = PoseClip(model: "courier", duration: 45, joints: [
+            JointCurves(joint: elbow, rotation: PoseClipTests.linear([(0, [0, 0, 0]), (45, [0.3, 1.2, 0])])),
+            JointCurves(joint: "mixamorig:Hips", translation: PoseClipTests.linear([(0, [0, 0, 0]), (45, [0, 0.05, 0.1])])),
+        ])
+        try game.setPoseClip(clip, named: "Bend")
+        let glb = try game.exportAnimatedModel("courier", assetRoot: PoseClipTests.folder)
+        XCTAssertEqual(glb.prefix(4), Data("glTF".utf8))
+        let imported = try Model(data: glb, baseURL: FileManager.default.temporaryDirectory)
+        XCTAssertEqual(imported.animations, ["Wave", "Stride", "Bend"])
+        XCTAssertEqual(try XCTUnwrap(imported.animationDurations["Bend"]), 0.75, accuracy: 1e-6)
+        let a = try XCTUnwrap(game.model("courier")?.scene), b = try XCTUnwrap(imported.scene)
+        XCTAssertEqual(a.poses.count, b.poses.count)
+        for seconds: Float in [0, 0.2, 0.5, 0.75] {
+            let x = try a.sampled(PoseSample(current: ClipSample(clip: "Bend", time: seconds, loop: false)))
+            let y = try b.sampled(PoseSample(current: ClipSample(clip: "Bend", time: seconds, loop: false)))
+            for n in x.indices {
+                XCTAssertLessThan(TrackRotation(x[n].rotation).angle(to: TrackRotation(y[n].rotation)), 1e-4)
+                XCTAssertLessThan(length(x[n].translation - y[n].translation), 1e-5)
+            }
+            let w = try a.sampled(PoseSample(current: ClipSample(clip: "Wave", time: seconds, loop: false)))
+            let v = try b.sampled(PoseSample(current: ClipSample(clip: "Wave", time: seconds, loop: false)))
+            for n in w.indices { XCTAssertLessThan(TrackRotation(w[n].rotation).angle(to: TrackRotation(v[n].rotation)), 1e-6) }
+        }
+        XCTAssertEqual(imported.parts.count, try XCTUnwrap(game.model("courier")).parts.count)
+        XCTAssertThrowsError(try game.exportAnimatedModel("courier", assetRoot: PoseClipTests.folder, clips: ["Wave"]))
+    }
+}
