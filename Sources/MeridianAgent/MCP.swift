@@ -51,6 +51,7 @@ public final class MCPServer {
                                        "select": .object(["type": .string("object")])])])]
         case "select" where operation == "shapeTopology": shape["type"] = .string("object")
         case "source" where operation == "shape": shape = ["type": .string("string"), "pattern": .string(#"\S"#)]
+        case "sourcePart" where operation == "shape": shape = ["type": .array([.string("integer"), .string("string")]), "minimum": .integer(0)]
         case "action" where operation == "shapeEdits": shape = choices(["set", "append", "insert", "replace", "remove", "clear"])
         case "index" where operation == "shapeEdits", "count" where operation == "shapeEdits",
              "upTo" where operation == "shapeTopology":

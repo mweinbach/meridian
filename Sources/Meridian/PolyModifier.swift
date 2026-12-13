@@ -159,6 +159,9 @@ extension PolyEdit {
         "deform": ["bend", "twist", "taper"], "displace": ["noise", "texture"], "array": ["linear", "radial"],
     ]
 
+    /// Every kind's `mode` choices, base kinds and modifiers together.
+    public static var editModes: [String: [String]] { modes.merging(modifierModes) { a, _ in a } }
+
     /// Checks for modifier kinds, and for modifier fields on the kinds they extend.
     func validateModifier() throws {
         let used = modifier.present()
