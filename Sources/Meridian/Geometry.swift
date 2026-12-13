@@ -31,6 +31,9 @@ public struct Camera: Codable, Sendable, Equatable {
     public var position: D3
     public var yaw, pitch, fovY, near, far: Float
     public var lens: CameraLens?
+    /// Turn about the view axis in radians, counter-clockwise as seen by the
+    /// camera. Nil is level; only camera entities set it.
+    public var roll: Float?
 
     public init(position: D3 = .zero, yaw: Float = 0, pitch: Float = 0,
                 fovY: Float = 1.05, near: Float = 0.1, far: Float = 50_000, lens: CameraLens? = nil) {
@@ -45,11 +48,15 @@ public struct Camera: Codable, Sendable, Equatable {
 
     public var isValid: Bool {
         position.inWorld && yaw.isFinite && abs(pitch) <= .pi / 2 && (0.01...3.13).contains(fovY)
-            && near >= 0.0001 && near < far && far <= 1e9 && lens?.isValid != false
+            && near >= 0.0001 && near < far && far <= 1e9 && lens?.isValid != false && (roll ?? 0).isFinite
     }
 
     public var forward: V3 { V3(sinf(yaw) * cosf(pitch), sinf(pitch), -cosf(yaw) * cosf(pitch)) }
-    public var right: V3 { V3(cosf(yaw), 0, sinf(yaw)) }
+    public var right: V3 {
+        let level = V3(cosf(yaw), 0, sinf(yaw))
+        guard let roll, roll != 0 else { return level }
+        return level * cosf(roll) + cross(level, forward) * sinf(roll)
+    }
     public var up: V3 { cross(right, forward) }
 
     /// Direction through a point in normalized top-left-origin window coordinates.

@@ -9,7 +9,7 @@ public struct CameraMove: Codable, Equatable, Sendable {
     public var kind: Kind
     /// First and last keyed tick, inside the sequence.
     public var from, to: Int
-    /// A root camera entity. Omitted: the camera of the shot at `from`, else the sequence camera.
+    /// A camera entity, keyed in its parent's frame. Omitted: the camera of the shot at `from`, else the sequence camera.
     public var camera: String?
     /// Entity to orbit, aim at, follow or hold in focus.
     public var target: String?
@@ -97,7 +97,6 @@ extension Game {
         var focusPath = "lens.focusDistance"
         if let subject {
             guard let entity = entities[subject], let rig = entity.camera else { throw TrackError("\(subject) is not a camera entity") }
-            guard entity.parent == nil else { throw TrackError("\(subject) has a parent; camera moves key root cameras") }
             if sequence.tracks?.contains(where: { $0.target == target && $0.path == "rotation" }) == true, move.kind != .focusPull {
                 throw TrackError("\(subject) has a rotation track; key yaw and pitch instead")
             }
@@ -111,20 +110,22 @@ extension Game {
         try game.playCutscene(name)
         game.step(ticks: move.from)
         let last = min(move.to, sequence.duration - 1)
-        var eyes = [Camera](), subjects = [D3]()
+        var eyes = [Camera](), subjects = [D3](), parents = [Entity?]()
+        let parent = subject.flatMap { entities[$0]?.parent }
         for tick in move.from...move.to {
             if tick > move.from && tick <= last { game.step(Input()) }
             guard let shot = game.cutscenes[name] else { throw TrackError("Sequence \(name) changed while sampling") }
             var eye = subject.flatMap { game.cameraView($0) } ?? game.keyedCamera(shot, at: min(tick, last))
             if subject == nil, let tracks = shot.tracks { tracks.apply(to: &eye, at: Double(min(tick, last))) }
             eyes.append(eye)
+            parents.append(parent.flatMap { game.presentedEntity($0) })
             subjects.append(move.target.flatMap { game.presentedEntity($0)?.position }.map { $0 + (move.offset ?? .zero) } ?? .zero)
         }
 
         let span = Double(move.to - move.from), dt = 1.0 / 60
         let alpha = (move.damping ?? 0) > 0 ? 1 - exp(-dt / move.damping!) : 1
         let start = eyes[0]
-        var position = [D3](), aim = [D3?](), yaw = [Float](), pitch = [Float](), focus = [Double]()
+        var position = [D3](), aim = [D3?](), yaw = [Float](), pitch = [Float](), roll = [Float](), focus = [Double]()
         var smoothed = subjects[0]
         let followOffset = start.position - subjects[0]
         for (i, eye) in eyes.enumerated() {
@@ -160,10 +161,20 @@ extension Game {
                 pose.yaw += peak * Float(CameraMove.noise(seed, axis: 0, at: x))
                 pose.pitch = min(.pi / 2, max(-.pi / 2, pose.pitch + peak * 0.7 * Float(CameraMove.noise(seed, axis: 1, at: x))))
             }
-            position.append(p)
             aim.append(look)
-            yaw.append(pose.yaw)
-            pitch.append(pose.pitch)
+            if let subject, parent != nil {
+                // A parented camera keys its local transform under the rig as posed at that tick.
+                pose.position = p
+                let local = try placingCamera(subject, at: pose, parent: parents[i])
+                position.append(local.position)
+                yaw.append(local.yaw)
+                pitch.append(local.pitch ?? 0)
+                roll.append(local.roll ?? 0)
+            } else {
+                position.append(p)
+                yaw.append(pose.yaw)
+                pitch.append(pose.pitch)
+            }
             let ramp = move.ease(min(1, Double(i) / max(1, min(span, 12))))
             let current = Double(eye.lens?.focusDistance ?? 5), tracked = max(0.01, (subjects[i] - eye.position).norm)
             // Rack in diopters, as camera keys do, then hold the subject.
@@ -191,6 +202,10 @@ extension Game {
         case .focusPull: values[focusPath] = ticks.map { [focus[$0]] }
         }
         if move.kind == .crane && move.target == nil { values["yaw"] = nil; values["pitch"] = nil }
+        let rest = subject.flatMap { entities[$0]?.roll } ?? 0
+        if values["yaw"] != nil, roll.contains(where: { abs($0 - rest) > 1e-6 }) {
+            values["roll"] = ticks.map { [Double(roll[$0])] }
+        }
         var updated = sequence, tracks = sequence.tracks ?? []
         let interpolation: CurveInterpolation = move.kind == .shake ? .linear : .bezier
         for path in values.keys.sorted() {

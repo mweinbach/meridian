@@ -1,8 +1,7 @@
 import Foundation
 
 /// A camera carried by an entity. The posed entity places it: local -Z looks
-/// forward and +Y is up, so an unparented camera's yaw and pitch are the view's.
-/// Roll is kept on the entity but the renderers' camera has none.
+/// forward and +Y is up, so an unparented camera's yaw, pitch and roll are the view's.
 public struct CameraRig: Codable, Equatable, Sendable {
     public static let defaultSensorHeightMM: Float = 24
     /// Vertical field of view in radians. Exclusive with `focalLength`.
@@ -111,10 +110,11 @@ extension Game {
     public func cameraView(_ id: String) -> Camera? {
         // The posed entity carries camera.* tracks as well as its transform.
         guard entities[id]?.camera != nil, let posed = presentedEntity(id), let rig = posed.camera else { return nil }
-        let forward = Basis(posed).rotate(D3(0, 0, -1))
+        let basis = Basis(posed), forward = basis.rotate(D3(0, 0, -1))
         var eye = Camera(position: posed.position, yaw: Float(atan2(forward.x, -forward.z)),
                          pitch: Float(asin(min(1, max(-1, forward.y)))), fovY: rig.verticalFieldOfView,
                          near: rig.near ?? camera.near, far: rig.far ?? camera.far)
+        eye.roll = Camera.roll(of: basis, level: eye)
         if let fStop = rig.fStop {
             var focus = rig.focusDistance ?? 5
             if let id = rig.focusTarget, let subject = presentedEntity(id) {
