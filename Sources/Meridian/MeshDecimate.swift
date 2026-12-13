@@ -36,9 +36,10 @@ public struct MeshDecimateResult: Sendable {
 public extension Mesh {
     /// Quadric-error edge collapse. Boundaries, UV seams and hard edges are
     /// features: they collapse only along themselves and their corners stay
-    /// put, so charts keep their outline and creases stay creased. A collapse
-    /// that would flip a face, fold the surface or make it non-manifold is
-    /// skipped. Interior vertices move to the point of least error and blend
+    /// put, so charts keep their outline and creases stay creased. So does a
+    /// point where attributes fan out with no seam through it. A collapse
+    /// that would flip a face, in space or in the texture, fold the surface
+    /// or make it non-manifold is skipped. Interior vertices move to the point of least error and blend
     /// their UVs and normals; everything else keeps surviving vertices as
     /// they were.
     func decimated(_ options: MeshDecimateOptions) throws -> MeshDecimateResult {
@@ -152,10 +153,13 @@ struct MeshDecimation {
             var isFeature = row.count != 2
             if row.count == 2 {
                 let second = Int(row[row.startIndex + 1])
-                // Smooth means the two faces agree on the wedge at each end.
-                isFeature = topology.isForward(first) == topology.isForward(second)
-                    || wedge[first] != wedge[topology.next(second)] || wedge[topology.next(first)] != wedge[second]
+                // A seam splits the wedges at both ends. A split at one end only
+                // fans out from that point, as at the pole of a sphere: the edge
+                // is smooth and the point is a corner that stays put.
+                let splitA = wedge[first] != wedge[topology.next(second)], splitB = wedge[topology.next(first)] != wedge[second]
+                isFeature = topology.isForward(first) == topology.isForward(second) || (splitA && splitB)
                 if let sharp, (normals[first / 3] * normals[second / 3]).sum() < sharp { isFeature = true }
+                if !isFeature && splitA != splitB { locked[Int(splitA ? a : b)] = true }
             }
             guard isFeature else { continue }
             feature.insert(Self.key(a, b))

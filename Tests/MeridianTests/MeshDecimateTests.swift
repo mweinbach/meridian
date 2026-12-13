@@ -50,6 +50,35 @@ final class MeshDecimateTests: XCTestCase {
         XCTAssertEqual(chartArea(result.mesh), chartArea(sphere), accuracy: 0.02)
     }
 
+    func testPolesDoNotPinTheRingsAroundThem() throws {
+        // Every pole triangle has its own pole vertex, so texture coordinates
+        // fan out there with no seam. Only the pole itself has to stay.
+        let sphere = Mesh.sphere(segments: 64)
+        let result = try sphere.decimated(MeshDecimateOptions(targetTriangles: 120))
+        XCTAssertTrue(result.reachedTarget)
+        XCTAssertLessThan(result.error, 0.05)
+        let report = try result.mesh.topologyReport()
+        XCTAssertTrue(report.isSolid)
+        XCTAssertEqual(report.eulerCharacteristic, 2)
+        // The poles stay exactly where they were. Free points settle just outside the sphere.
+        XCTAssertTrue(result.mesh.vertices.contains { $0.position == V3(0, 1, 0) })
+        XCTAssertTrue(result.mesh.vertices.contains { $0.position == V3(0, -1, 0) })
+        XCTAssertEqual(report.upper.y, 1, accuracy: 0.02)
+        XCTAssertEqual(report.volume, 4 / 3 * .pi, accuracy: 0.5)
+    }
+
+    func testTextureLayoutDoesNotFold() throws {
+        let torus = try ShapeRecipe(kind: "torus", radius: 1, thickness: 0.3, segments: 48).build()
+        let layout = try torus.uvUnwrapped(MeshUnwrapOptions(resolution: 512)).mesh
+        let result = try layout.decimated(MeshDecimateOptions(targetTriangles: layout.indices.count / 12))
+        XCTAssertTrue(result.reachedTarget)
+        let metrics = try result.mesh.unwrapMetrics(resolution: 512)
+        XCTAssertEqual(metrics.flippedTriangles, 0)
+        XCTAssertEqual(metrics.charts, try layout.unwrapMetrics(resolution: 512).charts)
+        XCTAssertLessThan(metrics.overlap, 0.01)
+        XCTAssertTrue(try result.mesh.topologyReport().isSolid)
+    }
+
     func testFlatRegionsCollapseCompletelyAndCornersStay() throws {
         let plane = try ShapeRecipe(kind: "plane", radius: 2, height: 3, segments: 32).build()
         let result = try plane.decimated(MeshDecimateOptions(targetTriangles: 2))

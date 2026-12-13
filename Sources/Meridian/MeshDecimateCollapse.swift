@@ -123,11 +123,23 @@ extension MeshDecimation {
             if size <= 1e-16 * longest * longest { return true }
             return was > 0 && (old * new).sum() < 0.2 * (size * was).squareRoot()
         }
+        // A face must keep its winding in the texture as well, or the layout folds over itself.
+        let pair = map[0]
+        var blended = vertices[Int(pair.1)].uv
+        if entry.blend >= 0 { blended = vertices[Int(pair.0)].uv + (blended - vertices[Int(pair.0)].uv) * Float(entry.blend) }
+        func mirrors(_ t: Int32, corner i: Int, taking w: UInt32) -> Bool {
+            let base = Int(t) * 3
+            let a = D2(vertices[Int(wedge[base + i])].uv), b = D2(vertices[Int(wedge[base + (i + 1) % 3])].uv)
+            let c = D2(vertices[Int(wedge[base + (i + 2) % 3])].uv), moved = D2(w == pair.1 ? blended : vertices[Int(w)].uv)
+            let was = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+            return was * ((b.x - moved.x) * (c.y - moved.y) - (b.y - moved.y) * (c.x - moved.x)) < 0
+        }
         for t in around {
             let base = Int(t) * 3
             if (0..<3).contains(where: { point[base + $0] == v }) { continue }
             let i = (0..<3).first { point[base + $0] == u }!
-            guard map.contains(where: { $0.0 == wedge[base + i] }), !turns(t, moving: u) else { return nil }
+            guard let heir = map.first(where: { $0.0 == wedge[base + i] }), !turns(t, moving: u),
+                  !mirrors(t, corner: i, taking: heir.1) else { return nil }
             // The moved face must not land on one that is already there.
             let b = point[base + (i + 1) % 3], c = point[base + (i + 2) % 3]
             for other in kept {
@@ -136,7 +148,10 @@ extension MeshDecimation {
             }
         }
         if entry.blend >= 0 {
-            for t in kept where !(0..<3).contains(where: { point[Int(t) * 3 + $0] == u }) && turns(t, moving: v) { return nil }
+            for t in kept where !(0..<3).contains(where: { point[Int(t) * 3 + $0] == u }) {
+                let i = (0..<3).first { point[Int(t) * 3 + $0] == v }!
+                if turns(t, moving: v) || mirrors(t, corner: i, taking: wedge[Int(t) * 3 + i]) { return nil }
+            }
         }
         return map
     }
