@@ -98,7 +98,9 @@ struct MoviePose {
         guard !respawning, game.tick == tick + 1, mode == game.viewMode else { return false }
         guard let playback else { return game.playback == nil }
         guard let next = game.playback, next.name == playback.name, next.tick == playback.tick + 1,
-              let shot = game.activeCutscene else { return false }
+              next.shot == playback.shot, let shot = game.activeCutscene else { return false }
+        // A shot boundary is a cut unless one shot is held across it.
+        if playback.shot == nil, shot.shotIndex(at: next.tick) != shot.shotIndex(at: playback.tick) { return false }
         func cut<Key: TimelineKey>(_ keys: [Key]) -> Bool {
             keys.segment(at: next.tick).0.tick == next.tick && keys.segment(at: playback.tick).0.interpolation == .cut
         }

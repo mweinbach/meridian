@@ -1,7 +1,20 @@
 import Foundation
 
 extension Game {
-    public var activeCutscene: Cutscene? { playback.flatMap { cutscenes[$0.name] } }
+    /// The playing sequence. A shot that hides or shows entities adds
+    /// visibility tracks after the sequence's own, cached per shot.
+    public var activeCutscene: Cutscene? {
+        guard let playback, let sequence = cutscenes[playback.name] else { return nil }
+        guard sequence.shots?.contains(where: \.changesVisibility) == true else { return sequence }
+        let index = shotIndex(in: sequence, playback: playback)
+        if let cached = presentedShot, cached.name == playback.name, cached.shot == index { return cached.sequence }
+        var staged = sequence
+        if let index, let shot = sequence.shots?[index], shot.changesVisibility {
+            staged.tracks = (sequence.tracks ?? []) + shot.visibilityTracks
+        }
+        presentedShot = (playback.name, index, staged)
+        return staged
+    }
 
     public var cutsceneStatus: CutsceneStatus? {
         guard let playback, let shot = activeCutscene else { return nil }
@@ -13,7 +26,11 @@ extension Game {
     public func setCutscene(_ cutscene: Cutscene?, named name: String) throws {
         if let cutscene {
             guard cutscenes.count < 256 || cutscenes[name] != nil else { throw SceneError.invalidSnapshot }
-            try cutscene.validate(name: name, entities: entities, assets: assets, lights: environment.lights.count)
+            try cutscene.validate(name: name, entities: entities, assets: assets, lights: environment.lights.count,
+                                  presets: environmentPresets)
+            try validateEdits(replacing: name, with: cutscene)
+        } else if edits.values.contains(where: { $0.clips.contains { $0.sequence == name } }) {
+            throw TrackError("An edit uses sequence \(name); remove its clips first")
         } else if mission?.steps.contains(where: { $0.cutscene == name }) == true ||
                     triggers.values.contains(where: { $0.enter?.cutscene == name || $0.exit?.cutscene == name }) {
             throw SceneError.invalidAsset(name)
@@ -57,13 +74,7 @@ extension Game {
     }
 
     private func placeCostumes(after old: Cutscene?, before new: Cutscene?) {
-        var staged = Set<String>()
-        for shot in [old, new].compactMap({ $0 }) {
-            if let actors = shot.actors { staged.formUnion(actors.keys) }
-            if let clips = shot.clips { staged.formUnion(clips.keys) }
-            if let reaches = shot.reaches { staged.formUnion(reaches.keys) }
-            if let tracks = shot.tracks { staged.formUnion(tracks.movedEntities) }
-        }
+        let staged = [old, new].compactMap { $0 }.reduce(into: Set<String>()) { $0.formUnion($1.stagedEntities) }
         if !staged.isEmpty { placeCostumes(on: staged) }
     }
 
@@ -97,6 +108,11 @@ extension Game {
         guard let current = playback, let shot = activeCutscene, !current.paused else { return }
         if current.tick + 1 >= shot.duration { stopCutscene(); return }
         playback?.tick += 1
+        // A shot boundary is a cut for everything the sequence stages.
+        if current.shot == nil, shot.shots != nil, shot.shotIndex(at: current.tick) != shot.shotIndex(at: current.tick + 1) {
+            let staged = shot.stagedEntities
+            if !staged.isEmpty { placeCostumes(on: staged) }
+        }
         if let actors = shot.actors {
             var jumps = Set<String>()
             for (id, keys) in actors {
@@ -137,12 +153,21 @@ extension Game {
     /// left alone, including first-person look, third-person spring arm and FOV.
     public var viewCamera: Camera {
         guard let shot = activeCutscene, let playback else { return camera }
-        return sequenceCamera(shot, at: playback.tick)
+        return sequenceCamera(shot, at: playback.tick, pinned: playback.shot)
     }
 
-    func sequenceCamera(_ shot: Cutscene, at tick: Int) -> Camera {
-        var eye = keyedCamera(shot, at: tick)
-        if let tracks = shot.tracks { tracks.apply(to: &eye, at: Double(tick)) }
+    /// A shot bound to a camera entity looks through it; other ticks use the
+    /// sequence's camera keys and camera tracks. The shot's lens comes last.
+    func sequenceCamera(_ shot: Cutscene, at tick: Int, pinned: String? = nil) -> Camera {
+        let index = pinned.flatMap { name in shot.shots?.firstIndex { $0.name == name } } ?? shot.shotIndex(at: tick)
+        let take = index.map { shot.shots![$0] }
+        var eye: Camera
+        if let id = take?.camera, let view = cameraView(id) { eye = view }
+        else {
+            eye = keyedCamera(shot, at: tick)
+            if let tracks = shot.tracks { tracks.apply(to: &eye, at: Double(tick)) }
+        }
+        take?.adjust(&eye)
         return eye
     }
 
@@ -184,8 +209,9 @@ extension Game {
     }
 
     var authoredEnvironment: SceneEnvironment {
-        var sky = environment
-        if let cycle = environment.cycle, cycle.duration > 0, !cycle.keys.isEmpty {
+        let take = currentShot
+        var sky = take?.base(environment, presets: environmentPresets) ?? environment
+        if let cycle = sky.cycle, cycle.duration > 0, !cycle.keys.isEmpty {
             sky = sky.applying(cycle.keys.segment(at: tick % cycle.duration, loop: cycle.duration))
         }
         for loop in orderedLoops { loop.tracks.apply(to: &sky, at: loop.time(at: Double(tick))) }
@@ -193,6 +219,7 @@ extension Game {
             sky = sky.applying(keys.segment(at: playback.tick))
         }
         if let playback, let tracks = activeCutscene?.tracks { tracks.apply(to: &sky, at: Double(playback.tick)) }
+        if let radius = take?.shadowRadius { sky.shadowRadius = radius }
         return sky
     }
 }

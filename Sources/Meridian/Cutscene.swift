@@ -133,6 +133,8 @@ public struct Cutscene: Codable, Equatable, Sendable {
     public var skippable: Bool?
     /// Property curves applied after camera, actor and sky keys, in order.
     public var tracks: [PropertyTrack]?
+    /// Ordered, non-overlapping shots, each with its own camera and look.
+    public var shots: [Shot]?
 
     public init(duration: Int, cameras: [CameraKey], actors: [String: [ActorKey]]? = nil,
                 sky: [SkyKey]? = nil, cues: [CutsceneCue]? = nil, skippable: Bool = true,
@@ -166,6 +168,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
             for i in cues.indices where cues[i].source == old { shot.cues?[i].source = name }
         }
         shot.tracks = tracks?.renamingEntity(old, to: name)
+        shot.shots = shots?.map { $0.renaming(old, to: name) }
         return shot
     }
 
@@ -178,6 +181,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
             || clips?.keys.contains(where: ids.contains) == true
             || cues?.contains { $0.source.map(ids.contains) == true } == true
             || tracks?.references(anyOf: ids) == true
+            || shots?.contains { $0.references(ids) } == true
     }
 
     /// Drop tracks of a deleted scene light and renumber later lights.
@@ -187,7 +191,8 @@ public struct Cutscene: Codable, Equatable, Sendable {
         return shot
     }
 
-    func validate(name: String, entities: [String: Entity], assets: Assets, lights: Int? = nil) throws {
+    func validate(name: String, entities: [String: Entity], assets: Assets, lights: Int? = nil,
+                  presets: [String: SceneEnvironment]? = nil) throws {
         func require(_ id: String?) throws {
             if let id, entities[id] == nil { throw SceneError.invalidEntity(id) }
         }
@@ -239,6 +244,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
                 throw TrackError("Sequence \(name): \(error.message)")
             }
         }
+        try validateShots(name: name, entities: entities, presets: presets)
     }
 }
 
@@ -257,6 +263,8 @@ public struct CutscenePlayback: Codable, Equatable, Sendable {
     public let name: String
     public internal(set) var tick: Int
     public internal(set) var paused: Bool
+    /// A shot held for the whole playback; see `Game.pinShot`.
+    public internal(set) var shot: String?
 
     public init(name: String, tick: Int = 0, paused: Bool = false) {
         self.name = name
