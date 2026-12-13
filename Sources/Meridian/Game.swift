@@ -163,6 +163,7 @@ public final class Game {
     var physicsSleeping = false
     var physicsRest = PhysicsRest()
     var physicsWorld = PhysicsWorld()
+    let colliderShapes = ColliderShapeCache()
     var colliderMaterials: [String: PhysicalMaterial]?
     private var variants: [String: [Int: MeshVariant]] = [:]
     private var wallCount = 0
@@ -903,7 +904,7 @@ public final class Game {
                     (contacts, physicsSleeping, brokenJoints, entries, reactions, dragWork) = Physics.step(
                         &entities, ids: ids, ground: terrain, joints: joints, rest: &physicsRest,
                         world: &physicsWorld, ocean: water, seconds: Double(tick) * Self.timeStep, beds: beds,
-                        settings: physics, basins: basins, surfaces: surfaces)
+                        settings: physics, basins: basins, surfaces: surfaces, shapes: colliderSource)
                     if !reactions.isEmpty { applyBasinReactions(reactions) }
                     for key in brokenJoints { joints[key] = nil; jointMeshes[key] = nil }
                     if hasFractures && !contacts.isEmpty { resolveImpacts(contacts) }

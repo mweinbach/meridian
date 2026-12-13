@@ -2,9 +2,11 @@ import Foundation
 
 /// A box with the entity's full dimensions and orientation, or an inscribed sphere
 /// whose diameter is the shortest scale component. Dimensions are in metres.
+/// A capsule or a cylinder lies along one local axis, and a hull, a mesh or a
+/// decomposition is built from the entity's own mesh. See Docs/Colliders.md.
 public struct Body: Codable, Sendable, Equatable {
     public enum Kind: String, Codable, Sendable, CaseIterable { case dynamic, kinematic, trigger }
-    public enum Shape: String, Codable, Sendable, CaseIterable { case box, sphere }
+    public enum Shape: String, Codable, Sendable, CaseIterable { case box, sphere, capsule, cylinder, hull, mesh, decomposed }
     public var kind: Kind
     public var mass, restitution, friction, gravity: Float
     /// Dynamic angular velocity in right-handed world radians/s, independent of `Entity.spin`.
@@ -30,12 +32,14 @@ public struct Body: Codable, Sendable, Equatable {
     /// Principal radii of gyration (metres, local axes) for an assembly
     /// whose mass extends beyond its collider. I = m k² for each axis.
     public var radiusOfGyration: V3?
+    /// Options of the shape: axis, hull vertex budget, part budget, two-sided mesh.
+    public var collider: ColliderSettings?
 
     public init(kind: Kind = .dynamic, mass: Float = 1, restitution: Float = 0.15,
                 friction: Float = 0.6, gravity: Float = 1, angularVelocity: V3? = nil, shape: Shape? = nil,
                 buoyancy: Float? = nil, ballast: Float? = nil, displacement: Float? = nil,
                 waterDrag: Float? = nil, solidFraction: Float? = nil, radiusOfGyration: V3? = nil,
-                waveDamping: Float? = nil) {
+                waveDamping: Float? = nil, collider: ColliderSettings? = nil) {
         self.kind = kind
         self.mass = mass
         self.restitution = restitution
@@ -50,6 +54,7 @@ public struct Body: Codable, Sendable, Equatable {
         self.waveDamping = waveDamping
         self.solidFraction = solidFraction
         self.radiusOfGyration = radiusOfGyration
+        self.collider = collider
     }
 
     public var displacesWater: Bool { (displacement ?? buoyancy ?? 0) > 0 }
@@ -65,6 +70,14 @@ public struct Body: Codable, Sendable, Equatable {
 
     public func volume(scale: V3) -> Double {
         let size = D3(scale)
+        if shape == .capsule || shape == .cylinder {
+            // A mesh-built shape has no volume without its mesh and keeps
+            // that of its box here; `colliderReport` gives the real one.
+            let axis = collider?.axis?.index ?? 1
+            let r = min(size[(axis + 1) % 3], size[(axis + 2) % 3]) * 0.5
+            if shape == .cylinder { return .pi * r * r * size[axis] }
+            return .pi * r * r * (2 * max(0, size[axis] * 0.5 - r) + 4.0 / 3 * r)
+        }
         return shape == .sphere ? Double.pi / 6 * pow(size.min(), 3) : size.x * size.y * size.z
     }
 
@@ -97,6 +110,10 @@ public struct Body: Codable, Sendable, Equatable {
             && (waveDamping.map { (displacement ?? 0) > 0 && (0...4).contains($0) } ?? true)
             && (solidFraction.map { kind == .dynamic && $0 > 0 && $0 <= 1 } ?? true)
             && (ballast.map { kind == .dynamic && (0...1).contains($0) } ?? true)
+            && (collider.map { !$0.isEmpty && $0.valid(for: shape) } ?? true)
+            // A concave surface has no inside for a moving body to be pushed
+            // out of, and no volume to sense with. Decompose it instead.
+            && (shape != .mesh || kind == .kinematic)
     }
 }
 
@@ -189,10 +206,10 @@ extension Game {
     public func applyImpulse(_ impulse: D3, to id: String, at point: D3? = nil) throws {
         guard let owner = dynamicOwner(of: id), var entity = entities[owner],
               impulse.inWorld, point?.inWorld != false else { throw SceneError.invalidEntity(id) }
-        let body = RigidBody(entity)
+        let body = rigidBody(entity)
         entity.velocity += impulse * body.inverseMass
         if let point = point ?? (owner == id ? nil : worldEntity(id)?.position) {
-            let torque = (point - entity.position).crossed(with: impulse)
+            let torque = (point - body.position).crossed(with: impulse)
             entity.body?.angularVelocity = V3(body.motion.angular + body.inverseInertia(torque))
         }
         guard entity.velocity.inWorld, entity.body?.isValid == true else { throw SceneError.invalidEntity(id) }
@@ -234,17 +251,25 @@ struct RigidBody {
     /// Set only for a massless collider rigidly attached to another slot.
     var owner: Int?
     var orbitRadius = 0.0
+    /// Geometry of anything but a box or a sphere, in this body's frame.
+    let shape: ColliderShape?
     var respondsToTerrain: Bool { inverseMass > 0 || (owner != nil && material.kind != .trigger) }
     var moving: Bool { motion.linear != .zero || motion.angular != .zero }
 
-    init(_ entity: Entity, prescribed: RigidMotion? = nil) {
+    /// `geometry` is the collider of a hull, a mesh or a decomposition.
+    /// Without it such a body falls back to its box.
+    init(_ entity: Entity, prescribed: RigidMotion? = nil, shape geometry: ColliderShape? = nil) {
         id = entity.id
         material = entity.body ?? Body(kind: .kinematic)
         inverseMass = material.kind == .dynamic ? 1 / Double(material.mass) : 0
-        half = D3(entity.scale) * 0.5
+        let shape = geometry ?? ColliderShape(primitive: entity)
+        self.shape = shape
+        half = shape?.half ?? D3(entity.scale) * 0.5
         radius = material.shape == .sphere ? half.min() : 0
         if let k = material.radiusOfGyration, inverseMass > 0 {
             inverseMoments = inverseMass / (D3(k)*D3(k))
+        } else if let shape, inverseMass > 0 {
+            inverseMoments = inverseMass / shape.gyration
         } else if let thickness = entity.wallThickness, inverseMass > 0 {
             let t = Double(thickness)
             if radius > 0 {
@@ -267,6 +292,14 @@ struct RigidBody {
         position = entity.position
         orientation = entity.rotation
         basis = Basis(entity)
+        if let shape, shape.center != .zero || shape.tilt != nil {
+            // The body's frame is the centre of mass and the principal axes.
+            position += basis.rotate(shape.center)
+            if let tilt = shape.tilt {
+                orientation = orientation * tilt
+                basis = Basis(orientation)
+            }
+        }
         motion = RigidMotion(linear: entity.velocity, angular: D3(material.angularVelocity ?? .zero))
         if inverseMass == 0 {
             // Game advances prescribed motion first. Sweep it over the same interval as
@@ -320,11 +353,15 @@ struct RigidBody {
     /// Reject free motion and require both small post-solve velocities and
     /// sub-slop displacement. An unbalanced stack can move while nearly still.
     func atRest(from entity: Entity, gravity: Double) -> Bool {
-        if motion.linear == .zero && motion.angular == .zero && !rotated && position == entity.position { return true }
+        var origin = entity.position, initial = Basis(entity)
+        if let shape, shape.center != .zero || shape.tilt != nil {
+            origin += initial.rotate(shape.center)
+            if let tilt = shape.tilt { initial = Basis(entity.rotation * tilt) }
+        }
+        if motion.linear == .zero && motion.angular == .zero && !rotated && position == origin { return true }
         let tolerance = min(0.0001, abs(Double(material.gravity)) * 0.001 * (gravity / WorldPhysics.standardGravity))
         guard motion.linear.absolute.max() < tolerance && motion.angular.absolute.max() < tolerance,
-              (position - entity.position).absolute.max() < min(1e-6, half.min() * 1e-5) else { return false }
-        let initial = Basis(entity)
+              (position - origin).absolute.max() < min(1e-6, half.min() * 1e-5) else { return false }
         return (initial.x - basis.x).absolute.max() < 1e-6 && (initial.y - basis.y).absolute.max() < 1e-6
     }
 
@@ -340,6 +377,14 @@ struct RigidBody {
     mutating func orient(_ q: Quaternion) {
         orientation = q
         basis = Basis(q)
+    }
+
+    /// Where the entity sits when its body is here. They differ only for a
+    /// shape whose centre of mass or principal axes are not the entity's.
+    var entityOrientation: Quaternion { shape?.tilt.map { orientation * $0.conjugate } ?? orientation }
+    var entityPosition: D3 {
+        guard let shape, shape.center != .zero else { return position }
+        return position - entityOrientation.rotate(shape.center)
     }
 }
 
@@ -375,13 +420,14 @@ enum Physics {
                      joints: [String: DistanceJoint], rest: inout PhysicsRest, world: inout PhysicsWorld,
                      ocean: Ocean? = nil, seconds: Double = 0, retry: Bool = false, beds: BreakerBeds = [:],
                      settings: WorldPhysics = WorldPhysics(), basins: [BasinDomain] = [],
-                     surfaces: ContactSurfaces = ContactSurfaces())
+                     surfaces: ContactSurfaces = ContactSurfaces(), shapes: ColliderSource? = nil)
         -> (contacts: [Contact], sleeping: Bool, broken: [String], entries: [OceanEntry],
             reactions: [BasinReaction], dragWork: [String: WaterDragWork]) {
         // Reuse contacts only at a fixed point of the full solver: all inputs
         // unchanged, including inherited transforms on prescribed colliders.
         world.begin(settings: settings, basins: basins, surfaces: surfaces)
-        var sleeping = world.seat(entities, ids: ids, joints: joints, rest: &rest, wet: ocean != nil || !basins.isEmpty)
+        var sleeping = world.seat(entities, ids: ids, joints: joints, rest: &rest, wet: ocean != nil || !basins.isEmpty,
+                                  shapes: shapes)
         let loads = (world.manifolds, world.jointLoads)
         world.simulate(ground: ground, ocean: ocean, seconds: seconds, beds: beds)
         if let id = world.wake {
@@ -390,7 +436,8 @@ enum Physics {
             (world.manifolds, world.jointLoads) = loads
             if retry { rest = PhysicsRest() } else { rest.wake(id) }
             return step(&entities, ids: ids, ground: ground, joints: joints, rest: &rest, world: &world, ocean: ocean,
-                        seconds: seconds, retry: true, beds: beds, settings: settings, basins: basins, surfaces: surfaces)
+                        seconds: seconds, retry: true, beds: beds, settings: settings, basins: basins, surfaces: surfaces,
+                        shapes: shapes)
         }
         world.keepSleeping(from: loads.0)
         var entries = [OceanEntry]()
@@ -411,12 +458,12 @@ enum Physics {
                let entry = OceanEntry.crossing(from: entity, to: body, sea: ocean, seconds: seconds, beds: beds) {
                 entries.append(entry)
             }
-            entity.position = body.position
+            entity.position = body.entityPosition
             entity.velocity = body.motion.linear
             if body.motion.angular != .zero || entity.body?.angularVelocity != nil {
                 entity.body?.angularVelocity = V3(body.motion.angular)
             }
-            if body.rotated { entity.orientation = body.orientation }
+            if body.rotated { entity.orientation = body.entityOrientation }
             entities[body.id] = entity
         }
         let contacts = world.contacts + rest.contacts
