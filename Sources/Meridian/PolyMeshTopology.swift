@@ -57,8 +57,8 @@ extension PolyMesh {
     }
 
     /// Dissolve by element: faces merge each connected region, edges merge
-    /// their two faces, and vertices merge their fan (or, between exactly two
-    /// edges, simply drop out of both faces).
+    /// their two faces, and vertices merge their fan; a vertex left between
+    /// exactly two edges then drops out of its faces.
     func dissolving(_ picked: PolySelection) throws -> PolyMesh {
         switch picked.element {
         case .face:
@@ -66,20 +66,18 @@ extension PolyMesh {
             return try dissolving(edges: interior)
         case .edge: return try dissolving(edges: picked.mask)
         case .vertex:
-            var fan = [Bool](repeating: false, count: edgeCount), between = [Bool](repeating: false, count: vertexCount)
-            for v in picked.indices {
-                let around = vertexEdges(v)
-                if around.count == 2 { between[v] = true } else { for e in around { fan[e] = true } }
-            }
+            var fan = [Bool](repeating: false, count: edgeCount)
+            for v in picked.indices where vertexEdges(v).count > 2 { for e in vertexEdges(v) { fan[e] = true } }
             let merged = fan.contains(true) ? try dissolving(edges: fan, keepingUnused: true) : self
-            guard between.contains(true) else { return merged }
+            let between = picked.mask.indices.map { picked.mask[$0] && merged.vertexEdges($0).count == 2 }
+            guard between.contains(true) else { return try PolyBuilder(merged, faces: true).build() }
             // Fan dissolves keep vertex numbering until the final build compacts.
             var builder = PolyBuilder(merged)
             for f in 0..<merged.faceCount {
                 var vs: [Int] = [], cs: [V2] = []
                 for h in merged.face(f) {
                     let v = merged.corners[h]
-                    if between[v] && merged.vertexEdges(v).count == 2 {
+                    if between[v] {
                         builder.inherit(merged.corners[merged.prev(h)], v, to: merged.corners[merged.prev(h)], merged.target(h))
                         continue
                     }

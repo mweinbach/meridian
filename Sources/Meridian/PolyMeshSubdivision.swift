@@ -8,6 +8,7 @@ extension PolyMesh {
     /// the same rules inside each UV chart and along chart borders, which act as
     /// creases, so seams never open and chart corners stay fixed.
     public func subdivided(levels: Int) throws -> PolyMesh {
+        guard (0...6).contains(levels) else { throw ModelingError("Expected 0...6 subdivision levels") }
         var mesh = self
         for _ in 0..<levels { mesh = try mesh.catmullClark() }
         return mesh

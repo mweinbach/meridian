@@ -130,25 +130,29 @@ extension PolyMesh {
         return try builder.build()
     }
 
-    /// Point every shell touching the selection outward (or inward): closed
-    /// shells by signed volume, open ones by area-weighted normals against
-    /// their centroid.
+    /// Point every shell touching the selection outward (or inward). A closed
+    /// shell goes by its signed volume; an open one by its area-weighted
+    /// normals against the centroid of the whole mesh.
     func orientingShells(_ faces: [Bool], inward: Bool) throws -> PolyMesh {
         let shell = shells(), count = (shell.max() ?? -1) + 1
-        var touched = [Bool](repeating: false, count: count), volume = [Double](repeating: 0, count: count)
-        var centroid = [D3](repeating: .zero, count: count), weight = [Double](repeating: 0, count: count)
+        var touched = [Bool](repeating: false, count: count), open = touched
+        var centroid = [D3](repeating: .zero, count: count + 1), weight = [Double](repeating: 0, count: count + 1)
+        for h in corners.indices where twins[h] < 0 { open[shell[cornerFaces[h]]] = true }
         for f in 0..<faceCount {
             if faces[f] { touched[shell[f]] = true }
-            let a = Double(faceArea(f))
-            centroid[shell[f]] += D3(faceCenter(f)) * a
-            weight[shell[f]] += a
+            let a = Double(faceArea(f)), c = D3(faceCenter(f)) * a
+            for s in [shell[f], count] {
+                centroid[s] += c
+                weight[s] += a
+            }
         }
-        for s in 0..<count where weight[s] > 0 { centroid[s] /= weight[s] }
+        for s in 0...count where weight[s] > 0 { centroid[s] /= weight[s] }
+        var facing = [Double](repeating: 0, count: count)
         for f in 0..<faceCount {
-            let n = D3(faceArea(vector: f)), c = D3(faceCenter(f)) - centroid[shell[f]]
-            volume[shell[f]] += (n * c).sum()
+            let n = D3(faceArea(vector: f)), c = D3(faceCenter(f)) - centroid[open[shell[f]] ? count : shell[f]]
+            facing[shell[f]] += (n * c).sum()
         }
-        let flip = (0..<faceCount).map { touched[shell[$0]] && (volume[shell[$0]] < 0) != inward }
+        let flip = (0..<faceCount).map { touched[shell[$0]] && (facing[shell[$0]] < 0) != inward }
         guard flip.contains(true) else { return self }
         return try flipped(flip)
     }

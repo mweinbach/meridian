@@ -68,16 +68,20 @@ extension PolyMesh {
             builder.face(vs, cs, part: parts[f])
         }
         // Strips, with profile rows shared by the caps.
-        var rows: [Int: [Int]] = [:]
+        var rows: [Int: [Int]] = [:], made: [EdgeKey: [Int]] = [:]
         for e in 0..<edgeCount where chosen[e] {
             let h = edgeCorners[e], t = twins[h], a = corners[h], b = target(h)
             let left = (replace[h].last!, replace[next(h)].first!), right = (replace[next(t)].first!, replace[t].last!)
             let uvLeft = (corner[h].last!, corner[next(h)].first!), uvRight = (corner[next(t)].first!, corner[t].last!)
+            // Two strips whose ends run between the same pair of points share that row.
             func row(_ start: Int, _ end: Int, _ v: Int) -> [Int] {
-                [start] + (1..<max(1, segments)).map { j in
+                if let shared = made[EdgeKey(start, end)] { return shared.first == start ? shared : shared.reversed() }
+                let row = [start] + (1..<max(1, segments)).map { j in
                     builder.vertex(bevelProfile(builder.positions[start], builder.positions[end], corner: positions[v],
                                                 step: j, of: segments, profile: profile))
                 } + [end]
+                made[EdgeKey(start, end)] = row
+                return row
             }
             let ra = row(left.0, right.0, a), rb = row(left.1, right.1, b)
             rows[2 * e] = ra
@@ -108,11 +112,19 @@ extension PolyMesh {
                 cs += [V2](repeating: corner[h].first!, count: inner.count)
             }
             var vs: [Int] = [], uv: [V2] = []
-            for (i, p) in loop.enumerated() where vs.last != p && !(i == loop.count - 1 && p == vs.first) {
+            for (p, c) in zip(loop, cs) {
+                // Walking out along a shared row and straight back encloses nothing.
+                if vs.last == p { continue }
+                if vs.count >= 2 && vs[vs.count - 2] == p { vs.removeLast(); uv.removeLast(); continue }
                 vs.append(p)
-                uv.append(cs[i])
+                uv.append(c)
             }
-            if vs.count >= 3 { builder.face(vs, uv, part: parts[cornerFaces[fan[0]]]) }
+            while vs.count >= 3 && (vs.first == vs.last || vs[1] == vs.last || vs.first == vs[vs.count - 2]) {
+                if vs.first == vs.last { vs.removeLast(); uv.removeLast() }
+                else if vs[1] == vs.last { vs.removeFirst(); uv.removeFirst() }
+                else { vs.removeLast(); uv.removeLast() }
+            }
+            if vs.count >= 3 { cap(&builder, vs, uv, around: positions[v], profile: profile, part: parts[cornerFaces[fan[0]]]) }
         }
         return try builder.build(splittingFans: true)
     }
@@ -159,8 +171,29 @@ extension PolyMesh {
                 }
             }
             if vs.first == vs.last { vs.removeLast(); cs.removeLast() }
-            builder.face(vs, cs, part: parts[cornerFaces[vertexCorners[v]]])
+            cap(&builder, vs, cs, around: positions[v], profile: profile, part: parts[cornerFaces[vertexCorners[v]]])
         }
         return try builder.build(splittingFans: true)
+    }
+
+    /// One polygon when the hole is flat and convex in its own plane; otherwise
+    /// a fan of triangles around a pole lifted from the hole's centroid toward
+    /// the old corner as far as the profile bulges at its midpoint.
+    private func cap(_ builder: inout PolyBuilder, _ vs: [Int], _ cs: [V2], around v: V3, profile: Float, part: Int) {
+        let ps = vs.map { builder.positions[$0] }, n = ps.count
+        let centroid = ps.reduce(V3.zero, +) / Float(n)
+        var normal = V3.zero
+        for i in 0..<n { normal += cross(ps[i], ps[(i + 1) % n]) }
+        normal = normalized(normal)
+        let extent = ps.map { length($0 - centroid) }.max() ?? 0
+        let flat = ps.allSatisfy { abs(dot($0 - centroid, normal)) <= 1e-4 * extent }
+        let convex = (0..<n).allSatisfy { i in
+            dot(cross(ps[i] - ps[(i + n - 1) % n], ps[(i + 1) % n] - ps[i]), normal) >= -1e-7 * extent * extent
+        }
+        guard n > 3, !(flat && convex) else { return builder.face(vs, cs, part: part) }
+        let mid = bevelProfile(V3(1, 0, 0), V3(0, 1, 0), corner: .zero, step: 1, of: 2, profile: profile)
+        let pole = builder.vertex(centroid + (v - centroid) * max(0, 1 - mid.x - mid.y))
+        let uv = cs.reduce(V2.zero, +) / Float(n)
+        for i in 0..<n { builder.face([pole, vs[i], vs[(i + 1) % n]], [uv, cs[i], cs[(i + 1) % n]], part: part) }
     }
 }
