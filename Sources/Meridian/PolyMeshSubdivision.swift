@@ -9,6 +9,10 @@ extension PolyMesh {
     /// creases, so seams never open and chart corners stay fixed.
     public func subdivided(levels: Int) throws -> PolyMesh {
         guard (0...6).contains(levels) else { throw ModelingError("Expected 0...6 subdivision levels") }
+        // Level one makes a quad per corner; each later level quadruples them.
+        if levels > 0, Double(cornerCount) * 2 * pow(4, Double(levels - 1)) > Double(PolyMesh.maximumTriangles) {
+            throw ModelingError("Subdividing \(levels) levels exceeds \(PolyMesh.maximumTriangles) triangles")
+        }
         var mesh = self
         for _ in 0..<levels { mesh = try mesh.catmullClark() }
         return mesh

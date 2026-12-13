@@ -5,7 +5,7 @@ public extension PolyMesh {
     /// millionth of the mesh extent; UV seams survive as corner UVs and split
     /// normals become sharp edges. Collapsed triangles are dropped, bowtie
     /// vertices are split, and triangle pairs that clearly form a quad merge.
-    init(_ mesh: Mesh, recoverQuads: Bool = true) throws {
+    public init(_ mesh: Mesh, recoverQuads: Bool = true) throws {
         let source = mesh.vertices, (low, high) = mesh.bounds
         let tolerance = max(1e-9, 1e-6 * max(high.x - low.x, high.y - low.y, high.z - low.z))
         var weld = [Int](repeating: 0, count: source.count), positions: [V3] = []
@@ -66,7 +66,7 @@ public extension PolyMesh {
     /// Triangulate every face and split render vertices at UV seams, part
     /// boundaries, sharp edges and, if given, edges bent more than
     /// `smoothingAngle` radians. Normals are corner-angle weighted per smooth fan.
-    func mesh(smoothingAngle: Float? = nil) throws -> Mesh {
+    public func mesh(smoothingAngle: Float? = nil) throws -> Mesh {
         guard corners.count <= Int(UInt32.max) else { throw ModelingError("Too many corners to render") }
         let normals = (0..<faceCount).map(faceNormal)
         var hard = [Bool](repeating: false, count: edgeCount)
@@ -118,7 +118,7 @@ public extension PolyMesh {
     }
 
     /// Wavefront OBJ that keeps n-gons, seams and parts (as `g part<n>` groups).
-    func exportOBJ() -> String {
+    public func exportOBJ() -> String {
         var text = ""
         for p in positions { text += "v \(p.x) \(p.y) \(p.z)\n" }
         for uv in uvs { text += "vt \(uv.x) \(1 - uv.y)\n" }

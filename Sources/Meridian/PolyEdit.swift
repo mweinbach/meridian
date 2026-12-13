@@ -8,6 +8,7 @@ public struct PolyEdit: Codable, Sendable, Equatable {
                                "bisect", "knife", "delete", "dissolve", "fill", "gridFill", "bridge", "merge", "split",
                                "rip", "flip", "recalculateNormals", "triangulate", "trisToQuads", "mirror", "array",
                                "solidify", "subdivide", "sharp", "crease", "autoSmooth", "part"]
+    public static let maximumStack = 256
 
     public var kind: String
     public var select: PolySelector?

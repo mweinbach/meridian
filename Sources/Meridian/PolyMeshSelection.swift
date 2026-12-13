@@ -12,7 +12,7 @@ public struct PolySelection: Sendable, Equatable {
     public var count: Int { mask.reduce(0) { $1 ? $0 + 1 : $0 } }
     public var isEmpty: Bool { !mask.contains(true) }
 
-    init(_ element: PolyElement, _ mask: [Bool]) {
+    public init(_ element: PolyElement, _ mask: [Bool]) {
         self.element = element
         self.mask = mask
     }

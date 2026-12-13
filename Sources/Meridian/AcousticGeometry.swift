@@ -29,7 +29,7 @@ extension Game {
     /// absent. Require near-constant outer support in all angular sectors.
     /// Bound the sample count independently of the render triangle count.
     func isRoundShell(_ key: String, _ bounds: (low: V3, high: V3)) -> Bool {
-        if let shape = shapes[key] {
+        if let shape = shapes[key], shape.edits == nil, shape.source == nil {
             return ["lathe", "tube", "cylinder", "torus"].contains(shape.kind)
         }
         let center = (bounds.low + bounds.high) * 0.5
