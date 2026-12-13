@@ -71,13 +71,8 @@ struct Assets {
     mutating func build(_ recipe: ShapeRecipe, as key: String) throws {
         guard !key.isEmpty, Self.primitives[key] == nil, files[key] == nil,
               models[key] == nil, textures[key] == nil, sounds[key] == nil else { throw SceneError.invalidAsset(key) }
-        // Edited meshes start from a primitive or a mesh file, never another shape, so load order cannot matter.
-        let source = try recipe.source.map { name -> Mesh in
-            guard shapes[name] == nil, grooms[name] == nil, let mesh = meshes[name] else { throw SceneError.missingAsset(name) }
-            return mesh
-        }
-        meshes[key] = try recipe.build(source: source)
-        shapes[key] = recipe
+        // A source is a mesh or model file, never another shape; boolean operands may be shapes, built first.
+        try buildModeled(recipe, as: key)
     }
 
     mutating func clearShapes() {
@@ -121,7 +116,7 @@ struct Assets {
             throw SceneError.invalidAsset(key)
         }
         files[key] = asset
-        for (name, shape) in shapes where shape.source == key { meshes[name] = try shape.build(source: meshes[key]) }
+        try rebuildDependants(of: key)
     }
 
     func validate(_ source: Entity) throws {

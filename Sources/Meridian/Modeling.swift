@@ -45,6 +45,8 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     public var edits: [PolyEdit]?
     public var source: String?
     public var smoothing: Float?
+    /// Kind `mesh` with a model `source`: the part to start from, by index or material name.
+    public var sourcePart: ModelPartReference?
 
     public init(kind: String, radius: Float = 0.5, height: Float = 1, thickness: Float = 0.1,
                 segments: Int = 32, profile: [V2] = [], spine: [V3]? = nil, radii: [Float]? = nil,
@@ -75,13 +77,14 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
         edits = try c.decodeIfPresent([PolyEdit].self, forKey: .edits)
         source = try c.decodeIfPresent(String.self, forKey: .source)
         smoothing = try c.decodeIfPresent(Float.self, forKey: .smoothing)
+        sourcePart = try c.decodeIfPresent(ModelPartReference.self, forKey: .sourcePart)
     }
 
     /// Generates outward-facing triangles, unit normals, and top-origin UVs.
     /// A `mesh` recipe needs its `source` mesh.
-    public func build(source base: Mesh? = nil) throws -> Mesh {
+    public func build(source base: Mesh? = nil, inputs: PolyModifierInputs = .init()) throws -> Mesh {
         guard edits != nil || source != nil || smoothing != nil || kind == "mesh" else { return try primitive() }
-        return try polygons(source: base).mesh(smoothingAngle: smoothing ?? .pi / 6)
+        return try polygons(source: base, inputs: inputs).mesh(smoothingAngle: smoothing ?? .pi / 6)
     }
 
     func primitive() throws -> Mesh {

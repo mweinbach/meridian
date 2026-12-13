@@ -301,6 +301,7 @@ public final class Game {
         try updated.prepareVibrations(in: entities, materials: physicalMaterials)
         assets = updated
         invalidateDeformations(using: key)
+        for name in ShapeDependencies.dependants(of: key, in: assets.shapes) { invalidateDeformations(using: name) }
     }
 
     public init(seed: UInt64 = 1, terrain: Bool = true) {
@@ -502,7 +503,8 @@ public final class Game {
         updated.models[key] = model
         updated.shapes[key] = nil
         updated.files[key] = nil
-        guard (try? updated.prepareVibrations(in: entities, materials: physicalMaterials)) != nil else { return false }
+        guard (try? updated.rebuildDependants(of: key)) != nil,
+              (try? updated.prepareVibrations(in: entities, materials: physicalMaterials)) != nil else { return false }
         invalidateDeformations(using: key)
         poses.removeAll(keepingCapacity: true)
         assets = updated
@@ -1545,9 +1547,10 @@ public final class Game {
                 if let sky = preset.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
             }
         }
-        for (key, shape) in snapshot.shapes ?? [:] {
+        let shapes = snapshot.shapes ?? [:]
+        for key in try ShapeDependencies.order(shapes) {
             try Task.checkCancellation()
-            try library.build(shape, as: key)
+            try library.build(shapes[key]!, as: key)
         }
         let materials = snapshot.physicalMaterials ?? [:]
         guard materials.count <= 4096, materials.allSatisfy({ Self.validMaterialName($0.key) && $0.value.isValid }),

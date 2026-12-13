@@ -1,0 +1,167 @@
+import Foundation
+
+extension Assets {
+    /// The starting mesh of a `mesh` recipe: a mesh asset, or one part of a
+    /// model asset. Shapes and grooms cannot be sources.
+    func shapeSource(_ recipe: ShapeRecipe) throws -> Mesh? {
+        guard let name = recipe.source else { return nil }
+        guard shapes[name] == nil, grooms[name] == nil else { throw SceneError.missingAsset(name) }
+        if let model = models[name] {
+            if let part = recipe.sourcePart { return model.parts[try part.resolve(in: model, named: name)].mesh }
+            guard model.parts.count == 1 else {
+                let list = model.parts.enumerated().map { "\($0.offset) \($0.element.materialName.map { "\"\($0)\"" } ?? "(unnamed)")" }
+                throw ModelingError("Model \(name) has \(model.parts.count) parts; choose one with sourcePart: \(list.joined(separator: ", "))")
+            }
+            return model.parts[0].mesh
+        }
+        guard recipe.sourcePart == nil else { throw ModelingError("sourcePart needs a model source; \(name) is not a model") }
+        guard let mesh = meshes[name] else { throw SceneError.missingAsset(name) }
+        return mesh
+    }
+
+    /// Operands and textures a recipe reads, resolved from the current assets.
+    func shapeInputs(_ recipe: ShapeRecipe) throws -> PolyModifierInputs {
+        var inputs = PolyModifierInputs()
+        for reference in recipe.references {
+            let label = "Edit \(reference.edit) (\(reference.kind == .operand ? "boolean" : "displace"))"
+            switch reference.kind {
+            case .texture:
+                guard let map = textures[reference.name] else { throw ModelingError("\(label): no texture named \(reference.name)") }
+                inputs.textures[reference.name] = map
+            case .operand:
+                inputs.operands[PolyModifierInputs.key(reference.name, reference.part)] = try operand(reference, label: label)
+            }
+        }
+        return inputs
+    }
+
+    private func operand(_ reference: ShapeReference, label: String) throws -> PolyMesh {
+        let name = reference.name
+        if shapes[name] != nil {
+            guard reference.part == nil else { throw ModelingError("\(label): operandPart needs a model; \(name) is a shape") }
+            return try shapePolygons(name)
+        }
+        let mesh: Mesh
+        if let model = models[name] {
+            if let part = reference.part { mesh = model.parts[try part.resolve(in: model, named: name)].mesh }
+            else { mesh = try Mesh.merged(model.parts.map(\.mesh)) }
+        } else if let found = meshes[name], grooms[name] == nil {
+            guard reference.part == nil else { throw ModelingError("\(label): operandPart needs a model; \(name) is a mesh") }
+            mesh = found
+        } else {
+            throw ModelingError("\(label): no shape, mesh or model named \(name)")
+        }
+        return try PolyStackCache.shared.converted(mesh)
+    }
+
+    /// The polygon mesh behind a shape, with every input resolved.
+    func shapePolygons(_ key: String, upTo: Int? = nil) throws -> PolyMesh {
+        guard let recipe = shapes[key] else { throw SceneError.missingAsset(key) }
+        return try recipe.polygons(source: shapeSource(recipe), inputs: shapeInputs(recipe), upTo: upTo)
+    }
+
+    /// Build a recipe under `key`, refusing cycles, then rebuild every shape
+    /// that reads it, operands before readers.
+    mutating func buildModeled(_ recipe: ShapeRecipe, as key: String) throws {
+        var proposed = shapes
+        proposed[key] = recipe
+        if let cycle = ShapeDependencies.cycle(from: key, in: proposed) { throw ModelingError(ShapeDependencies.describe(cycle)) }
+        let source = try shapeSource(recipe)
+        meshes[key] = try recipe.build(source: source, inputs: shapeInputs(recipe))
+        shapes[key] = recipe
+        try rebuildDependants(of: key)
+    }
+
+    /// Rebuild the shapes that read `key`, directly or through other shapes.
+    mutating func rebuildDependants(of key: String) throws {
+        for name in ShapeDependencies.dependants(of: key, in: shapes) {
+            let recipe = shapes[name]!
+            do { meshes[name] = try recipe.build(source: shapeSource(recipe), inputs: shapeInputs(recipe)) }
+            catch { throw ModelingError("Shape \(name), which reads \(key), no longer builds: \(error)") }
+        }
+    }
+}
+
+extension PolyStackCache {
+    /// A mesh welded into polygons, kept with the stack prefixes.
+    func converted(_ mesh: Mesh) throws -> PolyMesh {
+        var key = StackDigest(mesh)
+        key.mix(0x6D65_7368)
+        if let hit = lookup(key) { return hit }
+        let poly = try PolyMesh(mesh)
+        store(poly, for: key)
+        return poly
+    }
+}
+
+extension Game {
+    /// The polygon mesh of a shape after its first `upTo` edits (default all),
+    /// with boolean operands, model parts and textures resolved from the scene.
+    public func shapePolygons(_ key: String, upTo: Int? = nil) throws -> PolyMesh {
+        try assets.shapePolygons(key, upTo: upTo)
+    }
+
+    /// Shapes that read `key` through a source, operand or texture, directly or not, in build order.
+    public func shapeDependants(of key: String) -> [String] {
+        ShapeDependencies.dependants(of: key, in: assets.shapes)
+    }
+
+    /// Entities that draw or vibrate with `key`.
+    public func meshUsers(of key: String) -> [String] {
+        entities.values.filter { $0.mesh == key || $0.vibration?.mesh == key }.map(\.id).sorted()
+    }
+
+    /// Delete a shape nothing reads. Refuses with the dependent shapes and entities named.
+    public func removeShape(_ key: String) throws {
+        guard assets.shapes[key] != nil else { throw ModelingError("No shape named \(key)") }
+        let readers = shapeDependants(of: key).filter { assets.shapes[$0]?.dependencies.contains(key) == true }
+        let users = meshUsers(of: key)
+        guard readers.isEmpty, users.isEmpty else {
+            throw ModelingError("Shape \(key) is still used by "
+                + [readers.isEmpty ? nil : "shapes " + readers.joined(separator: ", "),
+                   users.isEmpty ? nil : "entities " + users.joined(separator: ", ")].compactMap { $0 }.joined(separator: " and "))
+        }
+        var updated = assets
+        updated.shapes[key] = nil
+        updated.meshes[key] = nil
+        assets = updated
+    }
+
+    /// Rename a shape and every reference to it: shapes that read it and
+    /// entities that draw or vibrate with it. Nothing changes on failure.
+    public func renameShape(_ key: String, to name: String) throws {
+        guard let recipe = assets.shapes[key] else { throw ModelingError("No shape named \(key)") }
+        guard name != key else { return }
+        guard !name.isEmpty, assets.meshes[name] == nil, assets.models[name] == nil, assets.textures[name] == nil,
+              assets.sounds[name] == nil, assets.files[name] == nil, assets.grooms[name] == nil, assets.probes[name] == nil else {
+            throw ModelingError("An asset named \(name) already exists")
+        }
+        let saved = assets
+        var updated = assets
+        updated.shapes[name] = recipe
+        updated.meshes[name] = updated.meshes[key]
+        for reader in ShapeDependencies.dependants(of: key, in: assets.shapes) where assets.shapes[reader]!.dependencies.contains(key) {
+            updated.shapes[reader] = updated.shapes[reader]!.renamingReferences(key, to: name)
+        }
+        try updated.rebuildDependants(of: name)
+        assets = updated
+        var moved: [Entity] = []
+        do {
+            for id in meshUsers(of: key) {
+                let old = entities[id]!
+                var entity = old
+                if entity.mesh == key { entity.mesh = name }
+                if entity.vibration?.mesh == key { entity.vibration?.mesh = name }
+                try upsert(entity)
+                moved.append(old)
+            }
+        } catch {
+            // Both keys still exist, so the originals validate again.
+            for old in moved.reversed() { try? upsert(old) }
+            assets = saved
+            throw error
+        }
+        assets.shapes[key] = nil
+        assets.meshes[key] = nil
+    }
+}

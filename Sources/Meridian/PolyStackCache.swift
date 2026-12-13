@@ -1,0 +1,182 @@
+import Foundation
+
+/// A 128-bit content hash. Two independent 64-bit multiply-xorshift lanes;
+/// keys are exact inputs reduced to this, so a stale hit would need a
+/// collision of both lanes at once.
+struct StackDigest: Hashable, Sendable {
+    var a: UInt64 = 0x9E37_79B9_7F4A_7C15
+    var b: UInt64 = 0xC2B2_AE3D_27D4_EB4F
+
+    mutating func mix(_ x: UInt64) {
+        a = (a ^ x) &* 0x100_0000_01B3
+        a ^= a >> 29
+        b = (b &+ x &* 0xFF51_AFD7_ED55_8CCD) ^ (b >> 31)
+        b = b &* 0x94D0_49BB_1331_11EB
+    }
+
+    mutating func mix(_ x: Int) { mix(UInt64(bitPattern: Int64(x))) }
+    mutating func mix(_ x: Float) { mix(UInt64(x.bitPattern)) }
+    mutating func mix(_ v: V3) { mix(UInt64(v.x.bitPattern) << 32 | UInt64(v.y.bitPattern)); mix(v.z) }
+    mutating func mix(_ v: V2) { mix(UInt64(v.x.bitPattern) << 32 | UInt64(v.y.bitPattern)) }
+    mutating func mix(_ d: Data) {
+        mix(d.count)
+        var word: UInt64 = 0, n = 0
+        for byte in d {
+            word = word << 8 | UInt64(byte)
+            n += 1
+            if n == 8 { mix(word); word = 0; n = 0 }
+        }
+        mix(word)
+    }
+    mutating func mix(_ other: StackDigest) { mix(other.a); mix(other.b) }
+
+    init() {}
+
+    init(_ mesh: Mesh) {
+        mix(mesh.vertices.count)
+        for v in mesh.vertices { mix(v.position); mix(v.normal); mix(v.uv) }
+        for i in mesh.indices { mix(UInt64(i)) }
+    }
+
+    init(_ mesh: PolyMesh) {
+        mix(mesh.vertexCount)
+        for p in mesh.positions { mix(p) }
+        for s in mesh.faceStart { mix(s) }
+        for c in mesh.corners { mix(c) }
+        for uv in mesh.uvs { mix(uv) }
+        for p in mesh.parts { mix(p) }
+        for e in 0..<mesh.edgeCount { mix(mesh.creases[e]); mix(mesh.sharp[e] ? 1 : 0) }
+    }
+
+    init(_ texture: Texture2D) {
+        let level = texture.levels[0]
+        mix(level.width)
+        mix(level.height)
+        for p in level.pixels { mix(V2(p.x, p.y)); mix(V2(p.z, p.w)) }
+    }
+}
+
+/// Process-wide cache of rebuilt stack prefixes. Every entry is keyed by the
+/// exact base, the encoded edits up to that step and the content of every
+/// input they read, so a hit returns the mesh the step would have built.
+/// Changing a late edit therefore reruns only from the first changed step.
+public final class PolyStackCache: @unchecked Sendable {
+    public static let shared = PolyStackCache()
+
+    private struct Entry {
+        let mesh: PolyMesh
+        let cost: Int
+        var used: UInt64
+    }
+
+    private let lock = NSLock()
+    private var entries: [StackDigest: Entry] = [:]
+    private var cost = 0, clock: UInt64 = 0
+    /// Bytes of meshes kept, roughly. Least recently used entries go first.
+    public var budget = 384 << 20
+    public var isEnabled = true
+    public private(set) var hits = 0, misses = 0
+
+    public func removeAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeAll()
+        cost = 0
+        hits = 0
+        misses = 0
+    }
+
+    static func cost(_ mesh: PolyMesh) -> Int { mesh.vertexCount * 12 + mesh.cornerCount * 44 + mesh.faceCount * 16 + mesh.edgeCount * 8 }
+
+    func lookup(_ key: StackDigest) -> PolyMesh? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isEnabled, var entry = entries[key] else { return nil }
+        clock += 1
+        entry.used = clock
+        entries[key] = entry
+        hits += 1
+        return entry.mesh
+    }
+
+    func store(_ mesh: PolyMesh, for key: StackDigest) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isEnabled else { return }
+        misses += 1
+        let size = Self.cost(mesh)
+        guard size <= budget / 4, entries[key] == nil else { return }
+        clock += 1
+        entries[key] = Entry(mesh: mesh, cost: size, used: clock)
+        cost += size
+        while cost > budget, let oldest = entries.min(by: { $0.value.used < $1.value.used }) {
+            cost -= oldest.value.cost
+            entries[oldest.key] = nil
+        }
+    }
+}
+
+extension ShapeRecipe {
+    /// Run `edits[0..<upTo]` over `start`, resuming from the longest cached prefix.
+    func runStack(_ start: () throws -> PolyMesh, base: StackDigest, upTo: Int, inputs: PolyModifierInputs,
+                  digests: [String: StackDigest], first: Int = 0) throws -> PolyMesh {
+        let stack = edits ?? [], cache = PolyStackCache.shared
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        var keys = [base]
+        for i in first..<upTo {
+            var key = keys[keys.count - 1]
+            key.mix(try encoder.encode(stack[i]))
+            for reference in ShapeRecipe(kind: kind, edits: [stack[i]]).references {
+                let name = reference.kind == .operand ? PolyModifierInputs.key(reference.name, reference.part) : "t:" + reference.name
+                key.mix(digests[name] ?? StackDigest())
+            }
+            keys.append(key)
+        }
+        var done = keys.count - 1, mesh: PolyMesh?
+        while done >= 0 {
+            if let hit = cache.lookup(keys[done]) { mesh = hit; break }
+            done -= 1
+        }
+        if mesh == nil {
+            mesh = try start()
+            done = 0
+            cache.store(mesh!, for: keys[0])
+        }
+        for k in done..<(keys.count - 1) {
+            let i = first + k, edit = stack[i]
+            do { mesh = try mesh!.applying(edit, inputs: inputs) }
+            catch { throw ModelingError("Edit \(i) (\(edit.kind)): \(error)") }
+            cache.store(mesh!, for: keys[k + 1])
+        }
+        return mesh!
+    }
+}
+
+extension ShapeRecipe {
+    /// Weld `start` into polygons and run the stack through the prefix cache.
+    /// A leading `repair` mends the triangle mesh before welding, so a source
+    /// whose winding or duplicate faces would stop the weld still loads.
+    func modeled(_ start: Mesh, inputs: PolyModifierInputs, upTo: Int) throws -> PolyMesh {
+        var plain = self
+        plain.edits = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        var base = StackDigest()
+        base.mix(try encoder.encode(plain))
+        if kind == "mesh" { base.mix(StackDigest(start)) }
+        var digests: [String: StackDigest] = [:]
+        for (key, mesh) in inputs.operands { digests[key] = StackDigest(mesh) }
+        for (key, map) in inputs.textures { digests["t:" + key] = StackDigest(map) }
+        if let lead = edits?.first, lead.kind == "repair", upTo > 0 {
+            base.mix(try encoder.encode(lead))
+            return try runStack({
+                do {
+                    try lead.validate()
+                    return try PolyMesh(try start.repaired(lead.repairOptions).mesh)
+                } catch { throw ModelingError("Edit 0 (repair): \(error)") }
+            }, base: base, upTo: upTo, inputs: inputs, digests: digests, first: 1)
+        }
+        return try runStack({ try PolyMesh(start) }, base: base, upTo: upTo, inputs: inputs, digests: digests)
+    }
+}
