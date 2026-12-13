@@ -59,6 +59,20 @@ final class ShapeStackCommandTests: XCTestCase {
         XCTAssertEqual(try session.game.shapePolygons("block"), before)
     }
 
+    func testDecimateRecoversQuadsWhenAsked() throws {
+        let sphere = #"{"op":"shape","name":"ball","kind":"sphere","segments":24,"edits":[{"kind":"subdivide"},{"kind":"decimate","ratio":0.5"#
+        try send(sphere + "}]}")
+        let paired = try send(sphere + #","quads":true}]}"#)
+        XCTAssertEqual(try paired.at("/edits/1/quads"), .bool(true))
+        let faces = { (name: String) in try self.send(#"{"op":"shapeTopology","name":""# + name + #""}"#).at("/topology/faces") }
+        let fewer = try XCTUnwrap(faces("ball")?.number)
+        try send(#"{"op":"shapeEdits","name":"ball","action":"replace","index":1,"edits":[{"kind":"decimate","ratio":0.5}]}"#)
+        XCTAssertLessThan(fewer, try XCTUnwrap(faces("ball")?.number), "pairs of triangles became quads")
+        let kinds = try send(#"{"op":"shapeModifiers","kind":"decimate"}"#)
+        XCTAssertNotNil(try kinds.at("/0/fields/quads"))
+        try send(#"{"op":"shapeEdits","name":"ball","action":"append","edits":[{"kind":"bevel","quads":true}]}"#, ok: false)
+    }
+
     func testAShapeCanStartFromAnotherAndFollowsIt() throws {
         try send(#"{"op":"shape","name":"block","kind":"box","edits":["# + extrude + "]}")
         try send(#"{"op":"shape","name":"copy","kind":"mesh","source":"block","edits":[{"kind":"transform","scale":[2,1,1]}]}"#)

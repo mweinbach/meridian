@@ -54,7 +54,7 @@ All distances are metres and all angles radians. `select` defaults to the whole 
 | kind | fields | effect |
 | --- | --- | --- |
 | `boolean` | `operand`, `operandPart`, `mode` `union` / `difference` (default) / `intersection`, `offset`, `rotation`, `scale`, `part`, `merge` | combines the mesh with a placed shape, mesh, model or one model part, exactly. The operand is scaled, rotated (XYZ Euler) and moved, in that order. Fails when the result would be empty or the operand is open. |
-| `decimate` | `ratio` or `count` triangles, `amount` maximum error, `angle`, `lock` | quadric-error edge collapse that never flips a face. Boundaries, UV seams, sharp edges, part borders and edges bent more than `angle` stay. |
+| `decimate` | `ratio` or `count` triangles, `amount` maximum error, `angle`, `lock`, `quads` | quadric-error edge collapse that never flips a face. Boundaries, UV seams, sharp edges, part borders and edges bent more than `angle` stay. `"quads":true` pairs the resulting triangles back into quads wherever `trisToQuads` would with its defaults (bend at most 0.7 rad, convex, same part, matching UVs, no crease or sharp edge between). |
 | `repair` | `amount` weld distance, `count` largest hole in edges (default 4096), `orient` (default true) | welds, fills holes and winds shells outward. As the first entry of a `mesh` shape it mends the source triangles before they are welded into polygons, so a scan with flipped or doubled faces still loads. |
 | `unwrap` | `mode` `charts` (default) / `angle` / `seams`, `select` seam edges, `seams` vertex pairs, `angle`, `stretch`, `count` relaxation rounds, `resolution`, `margin` | replaces the UVs with a packed conformal layout. Seams come from an edge selection, explicit vertex pairs, or both. |
 | `limitedDissolve` | `angle` (default 5°), `select` | merges neighbouring faces of one part that bend less than `angle` from the region's first face, across edges that are not sharp, creased or UV seams, then removes straight-border points. |
@@ -78,11 +78,11 @@ Existing kinds gain optional fields:
 
 Booleans, decimation and repair work on triangles. The stack converts back to polygons afterwards:
 
-- **Polygons.** A boolean remembers which original face each triangle came from and merges triangles of one face back together, across edges whose UVs agree, once the cut's own straight-border points are folded away. A cube cut by a cube gives back clean n-gons, not a triangle fan. `"merge":false` keeps the triangles. Decimation re-merges coplanar triangles. Repair welds by position and recovers quads the same way `PolyMesh(Mesh)` does.
+- **Polygons.** A boolean remembers which original face each triangle came from and merges triangles of one face back together, across edges whose UVs agree, once the cut's own straight-border points are folded away. A cube cut by a cube gives back clean n-gons, not a triangle fan. `"merge":false` keeps the triangles. Decimation re-merges coplanar triangles; with `quads` it also pairs curved triangles into quads. Halving a Catmull-Clark sphere (24 segments, one level) leaves 0.3% of its faces quads by default and 57.7% with `quads`; a quad grid bent across both axes goes from 0.7% to 74.5%. The flag is off by default, so saved stacks rebuild exactly as before. Repair welds by position and recovers quads the same way `PolyMesh(Mesh)` does.
 - **Parts.** Each face keeps its part. Faces from a boolean operand take the edit's `part`, or the operand's own when `part` is absent. Decimation keeps part borders.
 - **Sharp edges.** These are recomputed from the result's normals: the boolean cut, and any edge bent more than about 1.8°, is sharp.
 - **UVs.** Both boolean sides keep their UVs. Decimation and repair keep UV seams. Unwrap replaces UVs, and a face whose corners land in two charts is split into its triangles.
-- **Lost.** Creases on faces a boolean, decimation or repair rebuilt, and quads that a decimation turned into triangles off the flat regions. Crease after the boolean instead.
+- **Lost.** Creases on faces a boolean, decimation or repair rebuilt, and, without `quads`, quads that a decimation turned into triangles off the flat regions. Crease after the boolean instead.
 
 ## Dependencies
 

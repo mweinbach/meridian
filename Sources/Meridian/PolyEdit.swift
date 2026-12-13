@@ -9,6 +9,8 @@ public struct PolyEdit: Codable, Sendable, Equatable {
                                "rip", "flip", "recalculateNormals", "triangulate", "trisToQuads", "mirror", "array",
                                "solidify", "subdivide", "sharp", "crease", "autoSmooth", "part"] + modifierKinds
     public static let maximumStack = 256
+    /// Default largest bend, in radians, between two triangles that `trisToQuads` joins.
+    static let quadAngle: Float = 0.7
 
     public var kind: String
     public var select: PolySelector?
@@ -180,7 +182,7 @@ extension PolyMesh {
         case "recalculateNormals": return try orientingShells(as_(.face), inward: edit.mode == "inside")
         case "triangulate": return try triangulated(as_(.face))
         case "trisToQuads":
-            return try joining(quadPairs(in: as_(.face), maximumAngle: edit.angle ?? 0.7, requireDiagonal: false))
+            return try joining(quadPairs(in: as_(.face), maximumAngle: edit.angle ?? PolyEdit.quadAngle, requireDiagonal: false))
         case "mirror": return try mirrored(edit)
         case "array": return try arrayed(edit)
         case "solidify": return try solidified(edit)

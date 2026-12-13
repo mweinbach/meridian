@@ -11,7 +11,9 @@ extension PolyMesh {
     /// a spare vertex channel, so part borders are features that never
     /// collapse across; UV seams and sharp edges are features too. Flat
     /// same-part regions merge back into polygons afterwards. Creases do not
-    /// survive: the result has new edges.
+    /// survive: the result has new edges. With `quads`, triangle pairs on
+    /// curved regions join as `trisToQuads` would join them by default.
+    /// Off by default, so stacks saved without it rebuild exactly as before.
     func decimating(_ edit: PolyEdit) throws -> PolyMesh {
         let render = try mesh(), owner = triangleFaces()
         var vertices = render.vertices
@@ -24,7 +26,10 @@ extension PolyMesh {
         let reduced = try Mesh(vertices: vertices, indices: render.indices).decimated(options).mesh
         let part = (0..<reduced.indices.count / 3).map { Int(UInt16(bitPattern: reduced.vertices[Int(reduced.indices[3 * $0])].liquid.x)) }
         let welded = try Self.welding(reduced, parts: part).mesh
-        return try welded.dissolvingLimited([Bool](repeating: true, count: welded.faceCount), angle: 1e-3)
+        let merged = try welded.dissolvingLimited([Bool](repeating: true, count: welded.faceCount), angle: 1e-3)
+        guard edit.modifier.quads == true else { return merged }
+        let all = [Bool](repeating: true, count: merged.faceCount)
+        return try merged.joining(merged.quadPairs(in: all, maximumAngle: PolyEdit.quadAngle, requireDiagonal: false))
     }
 
     /// The polygon form of `repairMesh` for a later stack step: weld
