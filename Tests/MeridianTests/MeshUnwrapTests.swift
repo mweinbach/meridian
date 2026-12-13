@@ -283,4 +283,19 @@ final class MeshUnwrapTests: XCTestCase {
             XCTAssertTrue("\($0)".contains("do not fit"))
         }
     }
+
+    func testNeedleTrianglesFromABooleanDoNotShatterCharts() throws {
+        // A fine cylinder through a cube leaves long thin triangles on the cube's faces.
+        let drill = try ShapeRecipe(kind: "cylinder", radius: 0.25, height: 2, segments: 96).build()
+        let block = try Mesh.cube().boolean(.difference, with: drill).mesh
+        let result = try block.uvUnwrapped(MeshUnwrapOptions(method: .charts, resolution: 1024))
+        let m = result.metrics
+        XCTAssertEqual(m.flippedTriangles, 0)
+        XCTAssertEqual(m.overlap, 0)
+        XCTAssertLessThanOrEqual(m.charts, 12)
+        XCTAssertLessThan(m.stretch, 1.15)
+        XCTAssertLessThan(m.maximumAngleDistortion, 1.01)
+        XCTAssertLessThanOrEqual(m.angleDistortion, m.maximumAngleDistortion)
+        XCTAssertEqual(try result.mesh.unwrapMetrics(resolution: 1024), m)
+    }
 }

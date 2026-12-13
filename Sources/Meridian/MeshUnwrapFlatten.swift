@@ -153,13 +153,14 @@ extension MeshUnwrapSurface {
     /// Texture stretch of a chart at its own scale: the root mean square
     /// of how far a unit step in the texture travels on the surface. One
     /// for a chart that lies flat without distortion, more when parts of it
-    /// are squeezed.
+    /// are squeezed. A triangle squeezed below a hundredth of its size counts
+    /// as that, so a sliver of no area cannot condemn the chart around it.
     func stretch(_ chart: MeshUnwrapChart) -> Double {
         var sum = 0.0
         for (i, face) in chart.faces.enumerated() {
             let s = singular(reference(face), (chart.uv[Int(chart.corners[i * 3])], chart.uv[Int(chart.corners[i * 3 + 1])],
                                                chart.uv[Int(chart.corners[i * 3 + 2])]))
-            sum += area[Int(face)] * (1 / (s.x * s.x) + 1 / (s.y * s.y)) / 2
+            sum += area[Int(face)] * min(1e4, (1 / (s.x * s.x) + 1 / (s.y * s.y)) / 2)
         }
         return (sum / chart.area).squareRoot()
     }

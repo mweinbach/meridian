@@ -139,7 +139,6 @@ public extension Mesh {
         let mesh = Mesh(vertices: output, indices: order)
         var metrics = try mesh.unwrapMetrics(resolution: options.resolution)
         metrics.charts = charts.count
-        metrics.seamEdges = surface.seamEdges
         return MeshUnwrapResult(mesh: mesh, chart: chartOfFace, metrics: metrics)
     }
 }

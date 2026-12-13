@@ -3,17 +3,20 @@ import Foundation
 public struct MeshUnwrapMetrics: Codable, Sendable, Equatable {
     /// Connected pieces of the texture layout.
     public var charts = 0
-    /// Edges cut to make the charts, besides the mesh's own borders.
+    /// Edges inside the surface whose two faces disagree in texture
+    /// coordinates: the cuts between charts, not the mesh's own borders.
     public var seamEdges = 0
     public var vertices = 0
     /// How far triangles are sheared out of shape: the ratio of greatest to
-    /// least stretch, one for a conformal map. Area-weighted mean and worst.
+    /// least stretch, one for a conformal map. Area-weighted mean and worst,
+    /// over every triangle wide enough for the texture to resolve.
     public var angleDistortion = 1.0, maximumAngleDistortion = 1.0
     /// How unevenly texels are spread: each triangle's texel density against
     /// the mesh average, as a ratio of at least one. Area-weighted mean and worst.
     public var areaDistortion = 1.0, maximumAreaDistortion = 1.0
     /// Root mean square texture stretch at the average density. One when
-    /// every triangle keeps its shape and size.
+    /// every triangle keeps its shape and size. A triangle squeezed below a
+    /// hundredth of its size counts as that.
     public var stretch = 1.0
     /// Triangles wound against the rest of the layout.
     public var flippedTriangles = 0
@@ -37,7 +40,7 @@ public extension Mesh {
         metrics.vertices = vertices.count
         let count = indices.count / 3
         var surface = 0.0, layout = 0.0, signed = 0.0
-        var shapes = [SIMD4<Double>](repeating: .zero, count: count)
+        var shapes = [SIMD4<Double>](repeating: .zero, count: count), slim = [Double](repeating: 0, count: count)
         for t in 0..<count {
             let v = (0..<3).map { vertices[Int(indices[t * 3 + $0])] }
             guard v.allSatisfy({ $0.uv.x.isFinite && $0.uv.y.isFinite }) else { throw ModelingError("Mesh has non-finite texture coordinates") }
@@ -50,6 +53,8 @@ public extension Mesh {
             let c1 = s / length, c2 = (r - s * ((p * q).sum() / (length * length))) / (doubled / length)
             let aa = (c1 * c1).sum(), ab = (c1 * c2).sum(), bb = (c2 * c2).sum()
             let root = ((aa - bb) * (aa - bb) + 4 * ab * ab).squareRoot()
+            let third = q - p
+            slim[t] = doubled / max(length, (q * q).sum().squareRoot(), (third * third).sum().squareRoot())
             shapes[t] = SIMD4(((aa + bb + root) / 2).squareRoot(), (max(0, aa + bb - root) / 2).squareRoot(), doubled / 2, image)
             surface += doubled / 2
             layout += abs(image)
@@ -57,21 +62,25 @@ public extension Mesh {
         }
         guard surface > 0 else { return metrics }
         let density = layout / surface
-        var angle = 0.0, spread = 0.0, stretch = 0.0
-        for shape in shapes where shape.z > 0 {
+        var angle = 0.0, spread = 0.0, stretch = 0.0, measured = 0.0
+        for (t, shape) in shapes.enumerated() where shape.z > 0 {
             if shape.w != 0 && (shape.w < 0) != (signed < 0) { metrics.flippedTriangles += 1 }
+            let x = shape.x * shape.x / density, y = shape.y * shape.y / density
+            stretch += shape.z * min(1e4, ((x > 0 ? 1 / x : 1e4) + (y > 0 ? 1 / y : 1e4)) / 2)
+            // Float coordinates cannot place an image thinner than about 1/4096
+            // of the texture, so the shape of such a sliver's image is rounding.
+            guard slim[t] * density.squareRoot() >= 1.0 / 4096 else { continue }
             let shear = shape.y > 0 ? min(1e6, shape.x / shape.y) : 1e6
             let ratio = density > 0 ? shape.x * shape.y / density : 0
             let uneven = ratio > 0 ? min(1e6, max(ratio, 1 / ratio)) : 1e6
+            measured += shape.z
             angle += shear * shape.z
             spread += uneven * shape.z
-            stretch += shape.z * min(1e12, (shape.x > 0 ? 1 / (shape.x * shape.x) : 1e12) + (shape.y > 0 ? 1 / (shape.y * shape.y) : 1e12)) / 2
             metrics.maximumAngleDistortion = max(metrics.maximumAngleDistortion, shear)
             metrics.maximumAreaDistortion = max(metrics.maximumAreaDistortion, uneven)
         }
-        metrics.angleDistortion = angle / surface
-        metrics.areaDistortion = spread / surface
-        metrics.stretch = min(1e6, (stretch / surface * density).squareRoot())
+        if measured > 0 { (metrics.angleDistortion, metrics.areaDistortion) = (angle / measured, spread / measured) }
+        metrics.stretch = (stretch / surface).squareRoot()
         metrics.texelsPerMeter = Double(resolution) * density.squareRoot()
 
         // Charts: triangles joined across edges whose ends agree in position and texture coordinate.
@@ -93,6 +102,15 @@ public extension Mesh {
             }
         }
         for t in 0..<count where sets.find(t) == t { metrics.charts += 1 }
+        for edge in 0..<topology.edgeCount {
+            let row = topology.slots(of: edge)
+            guard row.count == 2 else { continue }
+            let first = Int(row[row.startIndex]), second = Int(row[row.startIndex + 1])
+            let same = topology.corners[second] == topology.corners[first]
+            let a = same ? second : topology.next(second), b = same ? topology.next(second) : second
+            if vertices[Int(indices[first])].uv != vertices[Int(indices[a])].uv
+                || vertices[Int(indices[topology.next(first)])].uv != vertices[Int(indices[b])].uv { metrics.seamEdges += 1 }
+        }
         (metrics.coverage, metrics.overlap) = MeshUnwrapRaster.measure(self, resolution: min(resolution, 2048))
         return metrics
     }

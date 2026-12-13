@@ -25,7 +25,6 @@ struct MeshUnwrapSurface {
     let centroid: [D3]
     /// The slot across each uncut two-sided edge, or -1.
     private(set) var mate: [Int32]
-    private(set) var seamEdges = 0
     /// Scratch: the chart-local index of a face, -1 outside the chart at hand.
     private var local: [Int32]
 
@@ -68,7 +67,6 @@ struct MeshUnwrapSurface {
         guard other >= 0 else { return false }
         mate[slot] = -1
         mate[Int(other)] = -1
-        seamEdges += 1
         return true
     }
 
