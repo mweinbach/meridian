@@ -36,6 +36,12 @@ private final class Guides: NSView {
     private var cursor: V2?
     private var feedback: (message: String, until: CFTimeInterval)?
     private var aim = false
+    /// A keyboard transform follows the pointer from where it started, without a button held.
+    private var modal: (start: V2, last: V2)?
+    private var marquee: (start: V2, end: V2)?
+    /// A plain click on an already selected object keeps the group for a drag and
+    /// reduces the selection to that object only if the mouse comes up without moving.
+    private var narrowOnRelease: Selection?
     private(set) var waterReading: (uv: V2, text: String)?
     var waterAim = false { didSet { refreshGuides() } }
     var needsFrame = true
@@ -98,7 +104,12 @@ private final class Guides: NSView {
         held.removeAll(keepingCapacity: true)
         look = .zero
         lastTime = nil
-        if drag != nil { drag = nil; editor.finishGesture() }
+        marquee = nil
+        if modal != nil { modal = nil; editor.cancelTransform() }
+        if drag != nil {
+            drag = nil
+            if editor.transform != nil { editor.confirmTransform() } else { editor.finishGesture() }
+        }
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { needsFrame = true }
@@ -233,9 +244,36 @@ private final class Guides: NSView {
         context.flushGraphics()
     }
 
+    private var flying: Bool {
+        !held.isEmpty || NSEvent.pressedMouseButtons & 0b10 != 0
+    }
+
+    /// G, R and S start a modal transform of the selection unless the camera is flying.
+    private func beginModal(_ kind: TransformKind) -> Bool {
+        guard !editor.playing, editor.tool != .sculpt, !flying, editor.beginTransform(kind) else { return false }
+        let start = cursor ?? size * 0.5
+        modal = (start, start)
+        refreshGuides()
+        return true
+    }
+
     override func keyDown(with event: NSEvent) {
         pad.showsPrompts = false
         let key = event.keyCode
+        if editor.transform != nil, !event.modifierFlags.contains(.command) {
+            let text = key == 53 ? "\u{1b}" : key == 36 || key == 76 ? "\r" : key == 51 ? "\u{7f}" : event.charactersIgnoringModifiers ?? ""
+            let constraint = editor.transform?.constraint
+            let outcome = editor.transformKey(text, shift: event.modifierFlags.contains(.shift))
+            if outcome == .confirm || outcome == .cancel {
+                modal = nil
+                drag = nil
+            } else if outcome == .handled, editor.transform?.constraint != constraint, editor.transform?.typed.isEmpty == true {
+                if let modal { editor.drive(from: modal.start, to: modal.last, view: rays) }
+                else if let drag { editor.drive(from: drag.start, to: cursor ?? drag.start, view: rays, gizmo: true) }
+            }
+            refreshGuides()
+            return
+        }
         if drag != nil && key != 53 { return }
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
         if editor.playing && editor.game.playback != nil && key != 53 {
@@ -275,11 +313,21 @@ private final class Guides: NSView {
                 editor.brush.radius = min(256, max(0.5, editor.brush.radius * (key == 30 ? 1.25 : 0.8)))
             }
         case 5:
-            if !event.isARepeat { impact() }
-        case 0, 1, 2, 12, 13, 14, 49, 123...126: held.insert(key)
+            guard !event.isARepeat else { return }
+            if event.modifierFlags.contains(.shift) || editor.playing || !beginModal(.move) { impact() }
+        case 15:
+            if !event.isARepeat { _ = beginModal(.rotate) }
+        case 1:
+            if event.isARepeat || editor.playing || !beginModal(.scale) { held.insert(key) }
+        case 4:
+            if !editor.playing && !event.isARepeat { editor.setHidden(!event.modifierFlags.contains(.option)) }
+        case 0, 2, 12, 13, 14, 49, 123...126: held.insert(key)
         default: super.keyDown(with: event)
         }
     }
+
+    override func selectAll(_ sender: Any?) { if !editor.playing { editor.selectAll() } }
+
     override func keyUp(with event: NSEvent) { held.remove(event.keyCode) }
 
     private func advance(_ dt: Double) {
@@ -355,6 +403,7 @@ private final class Guides: NSView {
     }
 
     private var size: V2 { V2(Float(bounds.width), Float(bounds.height)) }
+    private var rays: ViewRays { ViewRays(camera: editor.game.camera, size: size) }
 
     private func track(_ point: V2?) {
         cursor = point.flatMap { p in
@@ -364,7 +413,15 @@ private final class Guides: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) { track(pixel(event)) }
-    override func mouseMoved(with event: NSEvent) { track(pixel(event)) }
+    override func mouseMoved(with event: NSEvent) {
+        let p = pixel(event)
+        track(p)
+        if let current = modal {
+            modal = (current.start, p)
+            editor.drive(from: current.start, to: p, view: rays, invertIncrements: event.modifierFlags.contains(.shift))
+            refreshGuides()
+        }
+    }
     override func mouseExited(with event: NSEvent) { track(nil) }
     override func flagsChanged(with event: NSEvent) {
         if editor.tool == .sculpt && !editor.playing { refreshGuides() }
@@ -400,12 +457,12 @@ private final class Guides: NSView {
         return (d.x * d.x + d.y * d.y).squareRoot()
     }
     private func projectedAxis(_ index: Int) -> V2 {
-        let camera = editor.game.camera
-        return V2(camera.right[index], -camera.up[index])
+        let camera = editor.game.camera, axis = V3(editor.transformFrame[index])
+        return V2(Meridian.dot(camera.right, axis), -Meridian.dot(camera.up, axis))
     }
     private func axisHit(_ p: V2) -> Int? {
         guard editor.tool == .move || editor.tool == .scale,
-              let point = editor.worldPosition, let start = project(point) else { return nil }
+              let point = editor.transformPivot, let start = project(point) else { return nil }
         for index in 0..<3 {
             let dir = projectedAxis(index)
             let t = ((p.x - start.x) * dir.x + (p.y - start.y) * dir.y) / max(0.001, dir.x * dir.x + dir.y * dir.y)
@@ -563,9 +620,65 @@ private final class Guides: NSView {
                 stroke(path, .systemYellow, angle == cone.outer ? 1.2 : 0.7)
             }
         }
-        guard let world = editor.worldPosition, let p = project(world) else { return }
+        drawSelection(ring: ring, stroke: stroke, point: point, badge: badge)
+    }
+
+    /// Selection markers, the gizmo at the pivot, the 3D cursor, the marquee and the snap target.
+    private func drawSelection(ring: (V2, CGFloat, NSColor, CGFloat) -> Void, stroke: (NSBezierPath, NSColor, CGFloat) -> Void,
+                               point: (V2) -> CGPoint, badge: (String, NSColor) -> Void) {
         let tint = NSColor(srgbRed: 0.27, green: 0.93, blue: 0.81, alpha: 1)
-        if editor.tool == .select {
+        if let c = project(editor.cursor3D) {
+            ring(c, 7, .white, 1)
+            let cross = NSBezierPath()
+            for d in [V2(1, 0), V2(0, 1)] {
+                cross.move(to: point(c - d * 11)); cross.line(to: point(c - d * 4))
+                cross.move(to: point(c + d * 4)); cross.line(to: point(c + d * 11))
+            }
+            stroke(cross, .systemRed, 1)
+        }
+        if let box = marquee {
+            let rect = CGRect(x: CGFloat(min(box.start.x, box.end.x)), y: CGFloat(min(box.start.y, box.end.y)),
+                              width: CGFloat(abs(box.end.x - box.start.x)), height: CGFloat(abs(box.end.y - box.start.y)))
+            tint.withAlphaComponent(0.1).setFill()
+            NSBezierPath(rect: rect).fill()
+            let edge = NSBezierPath(rect: rect)
+            edge.setLineDash([4, 3], count: 2, phase: 0)
+            stroke(edge, tint, 1)
+        }
+        if editor.picked.count > 1 {
+            for id in editor.selectedIDs {
+                guard let world = editor.game.worldEntity(id), let p = project(world.position) else { continue }
+                let active = editor.selection == .entity(id)
+                let path = NSBezierPath()
+                for x in [Float(-1), 1] {
+                    for y in [Float(-1), 1] {
+                        path.move(to: point(p + V2(x * 4, y * 8)))
+                        path.line(to: point(p + V2(x * 8, y * 8)))
+                        path.line(to: point(p + V2(x * 8, y * 4)))
+                    }
+                }
+                stroke(path, active ? .white : tint.withAlphaComponent(editor.isLocked(id) ? 0.4 : 0.85), active ? 1.6 : 1.2)
+            }
+        }
+        for i in editor.selectedLights {
+            guard editor.game.environment.lights.indices.contains(i), let p = project(editor.game.environment.lights[i].position) else { continue }
+            ring(p, 10, editor.selection == .light(i) ? .white : tint, 1.4)
+        }
+        if let hit = editor.snapIndicator, let p = project(hit.point) {
+            ring(p, 6, .systemOrange, 2)
+            if let normal = hit.normal, let q = project(hit.point + normal * 0.5) {
+                let path = NSBezierPath()
+                path.move(to: point(p)); path.line(to: point(q))
+                stroke(path, .systemOrange, 1.2)
+            }
+            let label = NSAttributedString(string: hit.kind.rawValue, attributes: [
+                .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.systemOrange
+            ])
+            label.draw(at: CGPoint(x: CGFloat(p.x) + 10, y: CGFloat(p.y) - 16))
+        }
+        if let session = editor.transform, feedback == nil { badge(session.summary, .white) }
+        guard editor.canTransform || editor.selection != .world, let world = editor.transformPivot, let p = project(world) else { return }
+        if editor.tool == .select || !editor.canTransform {
             let path = NSBezierPath()
             for x in [Float(-1), 1] {
                 for y in [Float(-1), 1] {
@@ -592,27 +705,35 @@ private final class Guides: NSView {
                     path.line(to: point(end))
                     path.line(to: point(end - dir * 10 - wing))
                 }
-                stroke(path, [NSColor.systemRed, .systemGreen, .systemBlue][i], 2.4)
+                let lock = editor.transform?.constraint
+                let width: CGFloat = lock == .axis(i) ? 3.4 : 2.4
+                stroke(path, [NSColor.systemRed, .systemGreen, .systemBlue][i], width)
             }
             ring(p, 5, .white, 2)
         }
     }
 
     private struct Drag {
-        enum Kind { case orbit, pan, transform, sculpt }
+        enum Kind { case orbit, pan, transform, sculpt, marquee }
         let kind: Kind
         let start: V2
         let camera: Camera
         let pivot: D3
-        let item: Entity?
-        let axis: Int?
     }
 
-    private func start(_ kind: Drag.Kind, at p: V2, axis: Int? = nil) {
+    private func start(_ kind: Drag.Kind, at p: V2) {
         let camera = editor.game.camera
-        let pivot = editor.worldPosition ?? (camera.position + D3(camera.forward) * 12)
-        drag = Drag(kind: kind, start: p, camera: camera, pivot: pivot, item: editor.entity, axis: axis)
-        if kind == .transform { editor.beginGesture() }
+        let pivot = editor.transformPivot ?? editor.worldPosition ?? (camera.position + D3(camera.forward) * 12)
+        drag = Drag(kind: kind, start: p, camera: camera, pivot: pivot)
+    }
+
+    private var toolKind: TransformKind? {
+        switch editor.tool {
+        case .move: .move
+        case .rotate: .rotate
+        case .scale: .scale
+        case .select, .sculpt: nil
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -621,6 +742,7 @@ private final class Guides: NSView {
         let p = pixel(event)
         if editor.playing { inspectWater(at:p); return }
         track(p)
+        if modal != nil { modal = nil; editor.confirmTransform(); refreshGuides(); return }
         if editor.pickingDestination { editor.pickDestination(at: p / size, aspect: aspect); return }
         if event.modifierFlags.contains(.option) { start(.orbit, at: p); return }
         if editor.tool == .sculpt {
@@ -629,41 +751,68 @@ private final class Guides: NSView {
             editor.paint(at: brushHit, shift: event.modifierFlags.contains(.shift))
             return
         }
-        let axis = axisHit(p)
-        let offset = editor.worldPosition.flatMap(project).map { distance($0, p) } ?? .infinity
-        let grab = axis != nil || offset <= 8 || (editor.tool == .rotate && abs(offset - 50) < 8)
+        let mode = SelectMode(shift: event.modifierFlags.contains(.shift), command: event.modifierFlags.contains(.command))
+        let axis = mode == .replace ? axisHit(p) : nil
+        let offset = editor.transformPivot.flatMap(project).map { distance($0, p) } ?? .infinity
+        let grab = mode == .replace && editor.canTransform &&
+            (axis != nil || offset <= 8 || (editor.tool == .rotate && abs(offset - 50) < 8))
         if !grab {
             let lights = editor.game.environment.lights
-            let uv = p / size
+            let target: Selection?
             if let index = lights.indices.first(where: { i in
                 guard let pos = project(lights[i].position) else { return false }
                 return distance(p, pos) <= 8
-            }) { editor.choose(.light(index)) }
-            else if let id = editor.game.pick(uv: uv, aspect: aspect) { editor.choose(.entity(id)) }
-            else { editor.choose(.world) }
+            }) { target = .light(index) }
+            else if let id = editor.game.pick(uv: p / size, aspect: aspect) {
+                // A locked object is a backdrop: clicking it neither selects nor clears.
+                guard editor.pickable(id) else { return }
+                target = .entity(id)
+            } else { target = nil }
+            guard let target else {
+                start(.marquee, at: p)
+                marquee = (p, p)
+                return
+            }
+            if mode == .replace && editor.isSelected(target) && editor.picked.count > 1 {
+                editor.setSelection(editor.picked, active: target)
+                narrowOnRelease = target
+            } else { editor.select(target, mode: mode) }
+            if mode != .replace { return }
         }
         if event.clickCount > 1 { editor.focus() }
-        else if editor.tool != .select && editor.worldPosition != nil { start(.transform, at: p, axis: axis) }
+        else if let kind = toolKind, editor.beginTransform(kind, constraint: axis.map(Constraint.axis) ?? .free) {
+            start(.transform, at: p)
+        }
     }
 
     override func otherMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        if !editor.playing && drag == nil { start(.pan, at: pixel(event)) }
+        if !editor.playing && drag == nil && modal == nil { start(.pan, at: pixel(event)) }
     }
     override func otherMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
     override func otherMouseUp(with event: NSEvent) { mouseUp(with: event) }
-    override func rightMouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+    override func rightMouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        guard !editor.playing else { return }
+        if modal != nil || drag?.kind == .transform {
+            modal = nil
+            drag = nil
+            editor.cancelTransform()
+        } else if event.modifierFlags.contains(.shift) {
+            editor.placeCursor(uv: pixel(event) / size, aspect: aspect)
+        }
+    }
     override func rightMouseDragged(with event: NSEvent) {
         let delta = V2(Float(event.deltaX), -Float(event.deltaY)) * 0.004
         if editor.playing { look += delta; return }
-        guard drag?.kind != .sculpt else { return }
+        guard drag?.kind != .sculpt, modal == nil else { return }
         track(pixel(event))
         var camera = editor.game.camera
         turn(&camera, by: delta)
         editor.navigate(camera)
     }
     override func scrollWheel(with event: NSEvent) {
-        guard !editor.playing, drag?.kind != .sculpt else { return }
+        guard !editor.playing, drag?.kind != .sculpt, modal == nil else { return }
         var camera = editor.game.camera
         let amount = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.045 : 1.3)
         camera.position += D3(camera.forward) * Double(amount)
@@ -671,10 +820,47 @@ private final class Guides: NSView {
     }
     override func mouseUp(with event: NSEvent) {
         if event.type == .otherMouseUp && drag?.kind != .pan { return }
-        track(pixel(event))
+        let p = pixel(event)
+        track(p)
+        let finished = drag
         drag = nil
-        editor.finishGesture()
+        if finished?.kind == .marquee, let box = marquee {
+            marquee = nil
+            let extent = box.end - box.start
+            let mode = SelectMode(shift: event.modifierFlags.contains(.shift), command: event.modifierFlags.contains(.command))
+            if abs(extent.x) < 4 && abs(extent.y) < 4 {
+                if mode == .replace { editor.choose(.world) }
+            } else { boxSelect(from: box.start, to: box.end, mode: mode) }
+            refreshGuides()
+            return
+        }
+        if finished?.kind == .transform {
+            let moved = distance(finished!.start, p) >= 3
+            if moved { editor.confirmTransform() } else { editor.cancelTransform() }
+            if !moved, let only = narrowOnRelease { editor.choose(only) }
+        } else { editor.finishGesture() }
+        narrowOnRelease = nil
     }
+
+    /// Objects whose origin projects inside the rectangle. Shift adds, Command removes.
+    private func boxSelect(from a: V2, to b: V2, mode: SelectMode) {
+        let low = pointwiseMin(a, b), high = pointwiseMax(a, b)
+        func inside(_ point: D3) -> Bool {
+            guard let q = project(point) else { return false }
+            return q.x >= low.x && q.x <= high.x && q.y >= low.y && q.y <= high.y
+        }
+        var found = Set<Selection>()
+        for id in editor.game.entities.keys where editor.pickable(id) {
+            if let world = editor.game.worldEntity(id), inside(world.position) { found.insert(.entity(id)) }
+        }
+        for (i, light) in editor.game.environment.lights.enumerated() where inside(light.position) { found.insert(.light(i)) }
+        switch mode {
+        case .replace: editor.setSelection(found)
+        case .extend: editor.setSelection(editor.picked.union(found))
+        case .toggle: editor.setSelection(editor.picked.subtracting(found))
+        }
+    }
+
     override func mouseDragged(with event: NSEvent) {
         if editor.playing { rightMouseDragged(with: event); return }
         guard let drag else { return }
@@ -684,7 +870,7 @@ private final class Guides: NSView {
         var camera = drag.camera
         let relative = V3(drag.pivot - camera.position)
         let step = max(0.1, Meridian.dot(relative, camera.forward)) / max(1, focal)
-        var offset = (camera.right * delta.x - camera.up * delta.y) * step
+        let offset = (camera.right * delta.x - camera.up * delta.y) * step
         switch drag.kind {
         case .sculpt:
             editor.paint(at: brushHit, shift: event.modifierFlags.contains(.shift))
@@ -695,47 +881,13 @@ private final class Guides: NSView {
         case .pan:
             camera.position -= D3(offset)
             editor.navigate(camera)
+        case .marquee:
+            marquee = (drag.start, p)
+            refreshGuides()
         case .transform:
-            if let axis = drag.axis {
-                let dir = projectedAxis(axis)
-                let t = (delta.x * dir.x + delta.y * dir.y) / max(0.03, dir.x * dir.x + dir.y * dir.y)
-                offset = .zero
-                offset[axis] = t * step
-            }
-            let snap = editor.snap != event.modifierFlags.contains(.shift)
-            if snap {
-                for i in 0..<3 { offset[i] = (offset[i] * 4).rounded() / 4 }
-            }
-            guard let item = drag.item else {
-                editor.modifyLight { $0.position = drag.pivot + D3(offset) }
-                return
-            }
-            if editor.tool == .move, let parent = item.parent.flatMap(editor.game.worldEntity) {
-                // Undo world orientation in reverse TRS order, then remove parent scale.
-                let cy = cosf(parent.yaw), sy = sinf(parent.yaw)
-                let cp = cosf(parent.pitch ?? 0), sp = sinf(parent.pitch ?? 0)
-                let cr = cosf(parent.roll ?? 0), sr = sinf(parent.roll ?? 0)
-                let a = V3(cy * offset.x + sy * offset.z, offset.y, cy * offset.z - sy * offset.x)
-                let b = V3(a.x, cp * a.y + sp * a.z, cp * a.z - sp * a.y)
-                offset = V3(cr * b.x + sr * b.y, cr * b.y - sr * b.x, b.z) / parent.scale
-            }
-            let tool = editor.tool
-            editor.modify { value in
-                switch tool {
-                case .move: value.position = item.position + D3(offset)
-                case .rotate:
-                    let angle = delta.x * 0.012
-                    value.yaw = item.yaw + (snap ? (angle * 12 / .pi).rounded() * .pi / 12 : angle)
-                case .scale:
-                    if let axis = drag.axis { value.scale[axis] = max(0.001, item.scale[axis] + offset[axis]) }
-                    else {
-                        var factor = expf(min(8, max(-8, (delta.x - delta.y) * 0.008)))
-                        if snap { factor = max(0.1, (factor * 10).rounded() / 10) }
-                        value.scale = item.scale * factor
-                    }
-                case .select, .sculpt: break
-                }
-            }
+            if distance(drag.start, p) >= 3 { narrowOnRelease = nil }
+            editor.drive(from: drag.start, to: p, view: ViewRays(camera: drag.camera, size: size),
+                         invertIncrements: event.modifierFlags.contains(.shift), gizmo: true)
         }
     }
 }

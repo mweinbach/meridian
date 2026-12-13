@@ -3,7 +3,7 @@ import AppKit
 import Meridian
 import SwiftUI
 
-enum Selection: Equatable {
+enum Selection: Hashable {
     case world, entity(String), light(Int)
 }
 
@@ -36,20 +36,18 @@ enum StudioError: LocalizedError {
 /// Game stays on the main thread. Editing never steps the simulation. Play borrows the
 /// existing asset library and restores the whole pre-play scene, including its clock.
 @MainActor final class Editor: ObservableObject {
-    private struct Revision {
-        let data: Data
-        let selection: Selection
-        let step: Int
-        let files: [String: SceneAsset]
-        let token: UUID
-        let assetRoot: URL
-        let opening: CutscenePlayback?
+    /// The pre-edit image of the current edit or gesture. It is diffed into a compact
+    /// history record when the gesture ends and is never itself retained.
+    struct Baseline {
+        let image: Checkpoint
+        let entities: [String: Entity]
     }
 
-    private var undoStack = [Revision]()
-    private var redoStack = [Revision]()
-    private var pending: Revision?
-    private var beforePlay: Revision?
+    private(set) var history = History()
+    /// Still geometry for element snapping, gathered once per transform.
+    var snapCache: SnapScene?
+    var pending: Baseline?
+    private var beforePlay: Checkpoint?
     private var physicsOrigin: (game: Game, mode: ViewMode)?
     private var previousImpact: ContactSoundEvent?
     private var previousLoad: (tick: Int, load: LiquidResonance)?
@@ -65,7 +63,7 @@ enum StudioError: LocalizedError {
     private(set) var sequenceSeek: Task<Void,Never>?
     /// Nil while idle. During a seek, Play/Pause selects how to continue.
     @Published private(set) var resumeAfterSeek: Bool?
-    private var token = UUID()
+    var token = UUID()
     private var savedToken: UUID
     private(set) var game: Game
     let audioEnabled: Bool
@@ -75,6 +73,16 @@ enum StudioError: LocalizedError {
     let staging = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     weak var viewport: StageView?
     weak var window: NSWindow?
+    /// Every selected element. `selection` is the active one and is always a member.
+    @Published var picked = Set<Selection>() { didSet { invalidate() } }
+    /// Session-only. Locked objects cannot be picked in the viewport or transformed.
+    @Published var locked = Set<String>() { didSet { invalidate() } }
+    @Published var pivot: PivotMode = .median { didSet { invalidate() } }
+    @Published var orientation: TransformOrientation = .world { didSet { invalidate() } }
+    @Published var snapping = SnapSettings() { didSet { invalidate() } }
+    @Published var cursor3D = D3.zero { didSet { invalidate() } }
+    @Published var transform: TransformSession? { didSet { invalidate() } }
+    @Published var snapIndicator: SnapHit? { didSet { viewport?.refreshGuides() } }
     @Published var selection: Selection = .world {
         didSet {
             if oldValue != selection {
@@ -111,7 +119,10 @@ enum StudioError: LocalizedError {
     var exportTask: Task<Void, Never>?
     @Published var loadingScene: String?
     var loadTask: Task<Void, Never>?
-    @Published var snap = false
+    var snap: Bool {
+        get { snapping.increments }
+        set { snapping.increments = newValue }
+    }
     @Published var exposure: Float = 0 { didSet { invalidate() } }
     @Published var renderScale: Float = 1 { didSet { invalidate() } }
     @Published var mode: ViewMode = .thirdPerson {
@@ -130,8 +141,8 @@ enum StudioError: LocalizedError {
     var testingPhysics: Bool { physicsOrigin != nil }
     var playing: Bool { beforePlay != nil || testingPhysics }
     var dirty: Bool { token != savedToken }
-    var canUndo: Bool { !playing && !undoStack.isEmpty }
-    var canRedo: Bool { !playing && !redoStack.isEmpty }
+    var canUndo: Bool { !playing && !history.undo.isEmpty }
+    var canRedo: Bool { !playing && !history.redo.isEmpty }
 
     init(url: URL?, audioEnabled: Bool = true) throws {
         self.audioEnabled = audioEnabled
@@ -183,8 +194,9 @@ enum StudioError: LocalizedError {
         documentBytes = url.flatMap { try? Data(contentsOf: $0) }
         self.root = root
         sceneName = name
-        undoStack.removeAll()
-        redoStack.removeAll()
+        history.clear()
+        transform = nil
+        snapIndicator = nil
         savedToken = token
         collapsed = Set(next.entities.values.compactMap(\.parent))
         if showingMission, let mission = next.mission { choose(.entity(mission.steps[missionStep].target)) }
@@ -221,6 +233,7 @@ enum StudioError: LocalizedError {
                 parent = game.entities[id]?.parent
             }
         }
+        picked = target == .world ? [] : [target]
         selection = target
         if tool == .sculpt && target != .world { tool = .move }
         if tool == .scale && entity?.isFluid == true { tool = .move }
@@ -245,61 +258,136 @@ enum StudioError: LocalizedError {
         message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
     }
 
-    private func snapshot() throws -> Revision {
-        try Revision(data: game.save(), selection: selection, step: missionStep, files: game.meridianAssets,
-                     token: token, assetRoot: root, opening: opening)
+    var editorState: EditorState {
+        EditorState(selection: selection, picked: picked, step: missionStep, token: token, opening: opening)
     }
 
-    private func restore(_ revision: Revision) throws {
+    func checkpoint() throws -> Checkpoint {
+        try Checkpoint(data: game.save(), files: game.meridianAssets, root: root, state: editorState)
+    }
+
+    /// Load a full scene image. The free camera is a view, not document state, so it stays.
+    func restore(_ image: Checkpoint, keepingCamera: Bool = true) throws {
+        let camera = game.camera
         // Reuse decoded models and textures. Only crossing an import boundary needs disk I/O.
-        if revision.files == game.meridianAssets { try game.load(revision.data) }
+        if image.files == game.meridianAssets { try game.load(image.data) }
         else {
-            try game.load(revision.data, assetRoot: revision.assetRoot)
-            root = revision.assetRoot
+            try game.load(image.data, assetRoot: image.root)
+            root = image.root
         }
-        token = revision.token
-        opening = revision.opening
-        syncSequenceSelection()
-        missionStep = revision.step
-        choose(revision.selection)
-        changed()
+        if keepingCamera && camera.isValid { game.camera = camera }
+        apply(image.state)
     }
 
-    private func record(_ old: Revision) {
-        undoStack.append(old)
-        if undoStack.count > 96 { undoStack.removeFirst() }
-        redoStack.removeAll(keepingCapacity: true)
-        token = UUID()
+    func apply(_ state: EditorState) {
+        token = state.token
+        opening = state.opening
+        syncSequenceSelection()
+        missionStep = state.step
+        choose(state.selection)
+        picked = state.picked.filter(exists).union(state.selection == .world || !exists(state.selection) ? [] : [state.selection])
+        if !exists(selection) { choose(picked.sorted(by: Selection.order).first ?? .world) }
+        changed()
     }
 
     func undo() { travel(backwards: true) }
     func redo() { travel(backwards: false) }
+
+    /// Apply the next record, then move it to the opposite stack.
     private func travel(backwards: Bool) {
         guard !playing else { return }
         focusViewport()
         finishGesture()
-        guard let target = backwards ? undoStack.last : redoStack.last else { return }
+        guard var record = backwards ? history.popUndo() : history.popRedo() else { return }
         do {
-            let current = try snapshot()
-            try restore(target)
-            if backwards { undoStack.removeLast(); redoStack.append(current) }
-            else { redoStack.removeLast(); undoStack.append(current) }
-        } catch { report(error) }
+            switch record.change {
+            case .entities(let deltas, let residual):
+                let safety = try game.save()
+                do {
+                    try game.apply(deltas.map { ($0.id, backwards ? $0.before : $0.after) })
+                    guard SceneBytes.residualHash(try game.save()) == residual else {
+                        throw StudioError.message("The scene no longer matches “\(record.label)”. Nothing was changed.")
+                    }
+                } catch {
+                    let camera = game.camera
+                    try game.load(safety)
+                    game.camera = camera
+                    throw error
+                }
+                apply(backwards ? record.before : record.after)
+            case .scene(let image):
+                let current = try checkpoint()
+                try restore(image)
+                if backwards { apply(record.before) } else { apply(record.after) }
+                record.change = .scene(current)
+            }
+            if backwards { history.pushRedo(record) } else { history.pushUndo(record) }
+        } catch {
+            if backwards { history.pushUndo(record) } else { history.pushRedo(record) }
+            report(error)
+        }
+    }
+
+    /// Step through the history list to make `count` records the applied prefix.
+    func jump(toUndoCount count: Int) {
+        while history.undo.count > count, canUndo {
+            let before = history.undo.count
+            undo()
+            if history.undo.count == before { return }
+        }
+        while history.undo.count < count, canRedo {
+            let before = history.undo.count
+            redo()
+            if history.undo.count == before { return }
+        }
     }
 
     func beginGesture() {
         guard !playing, pending == nil else { return }
-        do { pending = try snapshot() } catch { report(error) }
+        do { pending = try baseline() } catch { report(error) }
     }
 
-    func finishGesture(cancel: Bool = false) {
+    private func baseline() throws -> Baseline { Baseline(image: try checkpoint(), entities: game.entities) }
+
+    func finishGesture(cancel: Bool = false, label: String? = nil) {
         stroke = nil
+        snapIndicator = nil
         guard let old = pending else { return }
         pending = nil
         do {
-            if cancel { try restore(old) }
-            else if try game.save() != old.data { record(old); changed() }
+            if cancel { try revert(to: old) }
+            else { try commit(old, label: label) }
         } catch { report(error) }
+    }
+
+    /// Return to a baseline in place when only entities changed, otherwise reload it.
+    private func revert(to old: Baseline) throws {
+        if SceneBytes.residualEqual(old.image.data, try game.save()), old.image.files == game.meridianAssets {
+            try game.apply(EntityDelta.diff(old.entities, game.entities).map { ($0.id, $0.before) })
+            apply(old.image.state)
+        } else { try restore(old.image) }
+    }
+
+    /// Record the difference since `old` as one step. Nothing is recorded for a no-op.
+    private func commit(_ old: Baseline, label: String?, coalesce: String? = nil) throws {
+        let after = try game.save()
+        let deltas = EntityDelta.diff(old.entities, game.entities)
+        let local = old.image.files == game.meridianAssets && old.image.root == root
+            && SceneBytes.residualEqual(old.image.data, after)
+        if local && deltas.isEmpty && opening == old.image.state.opening { return }
+        token = UUID()
+        let change: HistoryRecord.Change = local ? .entities(deltas, residual: SceneBytes.residualHash(after)) : .scene(old.image)
+        history.push(HistoryRecord(label: label ?? describe(deltas, local: local), change: change,
+                                   before: old.image.state, after: editorState, coalesce: local ? coalesce : nil, time: Date()))
+        changed()
+    }
+
+    private func describe(_ deltas: [EntityDelta], local: Bool) -> String {
+        guard local, let first = deltas.first else { return local ? "Edit scene" : "Edit scene settings" }
+        let added = deltas.filter { $0.before == nil }, removed = deltas.filter { $0.after == nil }
+        if added.count == deltas.count { return added.count == 1 ? "Add \(first.id)" : "Add \(added.count) objects" }
+        if removed.count == deltas.count { return removed.count == 1 ? "Delete \(first.id)" : "Delete \(removed.count) objects" }
+        return deltas.count == 1 ? "Edit \(first.id)" : "Edit \(deltas.count) objects"
     }
 
     func beginStroke() {
@@ -332,7 +420,7 @@ enum StudioError: LocalizedError {
             let hit = try game.impact(uv: uv, aspect: aspect, radius: impactRadius, energy: impactEnergy)
             if !playing {
                 if hit.affected.isEmpty { pending = nil }
-                else { finishGesture() }
+                else { finishGesture(label: "Impact") }
             }
             return hit
         } catch {
@@ -342,18 +430,20 @@ enum StudioError: LocalizedError {
         }
     }
 
-    func edit(_ action: (Game) throws -> Void) {
+    /// One undo step. Inside a gesture the change joins the gesture's step.
+    /// A `coalesce` key merges repeated edits of the same kind made in quick succession.
+    func edit(_ label: String? = nil, coalesce: String? = nil, _ action: (Game) throws -> Void) {
         guard !playing else { return }
         do {
-            let old = try pending ?? snapshot()
+            let old = try pending ?? baseline()
             do { try action(game) }
             catch {
                 pending = nil
-                try restore(old)
+                try revert(to: old)
                 throw error
             }
-            if pending == nil { record(old) }
-            changed()
+            if pending == nil { try commit(old, label: label, coalesce: coalesce) }
+            else { changed() }
         } catch { report(error) }
     }
 
@@ -362,7 +452,7 @@ enum StudioError: LocalizedError {
         focusViewport()
         finishGesture()
         viewport?.releaseKeys()
-        let old = try snapshot()
+        let old = try checkpoint()
         do {
             if directing {
                 // The director and movie exporter start from the authored
@@ -383,7 +473,7 @@ enum StudioError: LocalizedError {
             viewport?.setPlaying(true)
             changed()
         } catch {
-            try restore(old)
+            try restore(old, keepingCamera: false)
             throw error
         }
     }
@@ -482,7 +572,7 @@ enum StudioError: LocalizedError {
             if let old = beforePlay {
                 cancelSequenceSeek()
                 viewport?.releaseKeys()
-                try restore(old)
+                try restore(old, keepingCamera: false)
                 beforePlay = nil
                 viewport?.setPlaying(false)
                 changed()
@@ -713,33 +803,7 @@ enum StudioError: LocalizedError {
         }
     }
 
-    func duplicate() {
-        if let item = entity {
-            let copy = name(item.id)
-            edit { game in
-                try game.clone(item.id, as: copy, offset: D3(game.camera.right) * 1.5)
-                choose(.entity(copy))
-            }
-        } else if var point = light {
-            point.position += D3(game.camera.right)
-            appendLight(point)
-        }
-    }
-
-    func deleteSelection() {
-        guard selection != .world else { return }
-        edit { game in
-            switch selection {
-            case .entity(let id):
-                guard game.remove(id) else {
-                    throw StudioError.message("A mission, trigger, joint or cutscene uses “\(id)” or one of its children. Update those references before deleting it.")
-                }
-            case .light(let index): game.environment.lights.remove(at: index)
-            case .world: break
-            }
-            choose(.world)
-        }
-    }
+    func duplicate() { duplicateSelection() }
 
     func rename(_ id: String, to proposed: String) {
         let replacement = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -788,7 +852,12 @@ enum StudioError: LocalizedError {
                 }
                 try game.setMission(title: mission.title, steps: steps)
             }
+            let members = picked
             if selection == .entity(id) { choose(.entity(replacement)) }
+            if members.contains(.entity(id)) {
+                setSelection(Set(members.map { $0 == .entity(id) ? .entity(replacement) : $0 }), active: selection)
+            }
+            if locked.remove(id) != nil { locked.insert(replacement) }
         }
     }
 
@@ -796,7 +865,14 @@ enum StudioError: LocalizedError {
         guard !playing, var point = worldPosition else { return }
         var camera = game.camera
         var radius: Float = 0.6
-        if let item = entity, let world = game.worldEntity(item.id) {
+        if picked.count > 1 {
+            let points = selectedIDs.compactMap { game.worldEntity($0) }.map { ($0.position, meshSize($0.mesh) * $0.visualScale.max()) }
+                + selectedLights.map { (game.environment.lights[$0].position, Float(0.6)) }
+            let low = points.reduce(points[0].0) { pointwiseMin($0, $1.0 - D3(repeating: Double($1.1))) }
+            let high = points.reduce(points[0].0) { pointwiseMax($0, $1.0 + D3(repeating: Double($1.1))) }
+            point = (low + high) / 2
+            radius = Float(((high - low) * (high - low)).sum().squareRoot() / 2)
+        } else if let item = entity, let world = game.worldEntity(item.id) {
             if let basin = item.basin {
                 point.y += Double(basin.level)
                 radius = (basin.size * basin.size).sum().squareRoot() * 0.5
