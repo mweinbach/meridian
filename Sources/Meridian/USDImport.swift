@@ -1,55 +1,5 @@
 import Foundation
 
-public struct USDImportOptions: Sendable, Equatable {
-    /// Asset key prefix and the subfolder for written meshes and textures.
-    public var name: String
-    /// Project-relative folders; files go to `<folder>/<name>/`.
-    public var modelFolder = "models"
-    public var textureFolder = "textures"
-    /// Attach imported roots under this entity, keeping their world placement.
-    public var parent: String?
-    public var camera = true
-    public var lights = true
-    /// Every `Camera` prim also becomes a camera entity with its lens.
-    public var cameras = false
-    /// A `DomeLight` with a lat-long EXR or Radiance texture becomes the sky light.
-    public var dome = false
-    /// Time-sampled transforms of imported meshes and camera entities become
-    /// property tracks of a new sequence with this name.
-    public var sequence: String?
-    /// Samples read per animated prim before the import is refused.
-    public var maxSamples = 100_000
-    /// Meshes with n-gons, creases or subdivision become polygon-modelled shapes.
-    public var polygons = false
-
-    public static let maximumSamples = 1_000_000
-
-    public init(name: String, modelFolder: String = "models", textureFolder: String = "textures",
-                parent: String? = nil, camera: Bool = true, lights: Bool = true) {
-        self.name = name
-        self.modelFolder = modelFolder
-        self.textureFolder = textureFolder
-        self.parent = parent
-        self.camera = camera
-        self.lights = lights
-    }
-}
-
-public struct USDImportReport: Codable, Sendable, Equatable {
-    public var entities: [String] = []
-    public var materials: [String] = []
-    public var assets: [String] = []
-    public var lights = 0
-    public var camera = false
-    public var sun = false
-    public var warnings: [String] = []
-    /// Set only by the options that add them.
-    public var sky: Bool?
-    public var sequence: String?
-    public var tracks: Int?
-    public var shapes: [String]?
-}
-
 extension Game {
     /// Read a `.usda`, or a `.usdz` with a text root layer, into the scene.
     /// Meshes and textures become project files under `assetRoot`, materials
@@ -304,58 +254,6 @@ struct USDImportPlan {
         }
         lookNames[path] = name
         return name
-    }
-
-    func lightColor(_ prim: USDPrim) -> (V3, Float) {
-        let color = source.value(prim, "inputs:color")?.v3.map { V3(pointwiseMax($0, .zero)) } ?? V3(repeating: 1)
-        let exposure = source.number(prim, "inputs:exposure") ?? 0
-        let intensity = Float((source.number(prim, "inputs:intensity") ?? 1) * pow(2, exposure))
-        return (color, max(0, intensity))
-    }
-
-    private mutating func importLight(_ prim: USDPrim, world: USDAffine, owner: String?) throws {
-        let (color, intensity) = lightColor(prim)
-        var frame = world
-        let attach = owner.flatMap { id in entities.firstIndex { $0.id == id && $0.light == nil } }
-        if let i = attach, let p = placed[entities[i].id] {
-            let entityFrame = USDAffine(x: p.basis.x * p.scale.x, y: p.basis.y * p.scale.y, z: p.basis.z * p.scale.z, t: p.position)
-            guard let inverse = entityFrame.inverse else { return }
-            frame = world.then(inverse)
-        }
-        var light = PointLight(position: frame.t, color: color, intensity: intensity,
-                               radius: Float(source.number(prim, "meridian:range") ?? 10))
-        if let angle = source.number(prim, "inputs:shaping:cone:angle"), angle < 90 {
-            let outer = Float(min(angle, 89.9) * .pi / 180)
-            let softness = Float(source.number(prim, "inputs:shaping:cone:softness") ?? 0)
-            let inner = Float(source.number(prim, "meridian:innerAngle") ?? Double(outer * (1 - min(1, max(0, softness)))))
-            let axis = -frame.z
-            let length = (axis * axis).sum().squareRoot()
-            if length > 0 { light.cone = SpotCone(direction: V3(axis / length), inner: min(inner, outer - 0.001), outer: outer) }
-        }
-        guard light.isValid else { report.warnings.append("\(prim.path): light outside the supported range skipped"); return }
-        if let i = attach { entities[i].light = light } else { worldLights.append(light) }
-    }
-
-    private mutating func importCamera(_ prim: USDPrim, world: USDAffine) throws {
-        guard options.camera else { return }
-        guard camera == nil else { report.warnings.append("\(prim.path): only the first camera is imported"); return }
-        if source.value(prim, "projection")?.text == "orthographic" { report.warnings.append("\(prim.path): orthographic projection imported as perspective") }
-        let back = world.z / max(1e-12, (world.z * world.z).sum().squareRoot())
-        let forward = -back
-        let focal = source.number(prim, "focalLength") ?? 50
-        let aperture = source.number(prim, "verticalAperture") ?? 15.2908
-        var eye = Camera(position: world.t, yaw: Float(atan2(forward.x, -forward.z)),
-                         pitch: Float(asin(max(-1, min(1, forward.y)))), fovY: Float(2 * atan(aperture * 0.5 / max(focal, 1e-6))))
-        if let range = source.value(prim, "clippingRange")?.numbers, range.count == 2 {
-            eye.near = Float(max(0.0001, range[0] * source.metersPerUnit))
-            eye.far = Float(min(1e9, range[1] * source.metersPerUnit))
-        }
-        if let stop = source.number(prim, "fStop"), stop > 0 {
-            eye.lens = CameraLens(fStop: Float(stop), focusDistance: source.number(prim, "focusDistance").map { Float($0 * source.metersPerUnit) })
-        }
-        eye.fovY = min(3.13, max(0.01, eye.fovY))
-        guard eye.isValid else { report.warnings.append("\(prim.path): camera outside the supported range skipped"); return }
-        camera = eye
     }
 
     func apply(to game: Game, root: URL) throws {
