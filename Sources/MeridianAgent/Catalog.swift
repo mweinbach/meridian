@@ -378,7 +378,7 @@ struct Catalog: Encodable {
         "step": Operation("Apply constant input at 60 Hz. Returns tick, camera, viewMode, player, missionStatus, playerTriggers and latest body contacts {a,b,normal,point,impulse,trigger}. Normal points from b to a; empty b means terrain. Point is world-space; impulse is normal magnitude, zero for triggers.", [
             "ticks": "integer 1...3600, default 1", "move": "[right,up,forward] meters/s; positive up jumps in player modes", "look": "[yaw,pitch] radians/s"
         ]),
-        "inspect": Operation("Read seed, terrain, terrainEdits, tick, camera, gameplayCamera, viewMode, player, contacts, joints, brokenJoints, playerTriggers, triggers, slides, sleepingBodyCount, routes, mission, missionStatus, cutscenes, cutsceneStatus, replay, environment, currentEnvironment, lastFootfall, recentFootfalls, footstepSounds, entities by ID, entityCount, lastDamage, assets, meshNames, models, shapes, residentCount and latest frame metrics. Fracture damage is bottom-up row-major, 1 gone, omitted if pristine.", [
+        "inspect": Operation("Read seed, terrain, terrainEdits, tick, camera, gameplayCamera, viewMode, player, contacts, joints, bodyJoints, jointStates, couplings, ragdolls, brokenJoints, playerTriggers, triggers, slides, sleepingBodyCount, routes, mission, missionStatus, cutscenes, cutsceneStatus, replay, environment, currentEnvironment, lastFootfall, recentFootfalls, footstepSounds, entities by ID, entityCount, lastDamage, assets, meshNames, models, shapes, residentCount and latest frame metrics. Fracture damage is bottom-up row-major, 1 gone, omitted if pristine.", [
             "path": "JSON Pointer, e.g. /entities/hero/position/2; omit for full state"
         ]),
         "assert": Operation("Check state using exactly one of: equals, exists, or inclusive min/max bounds. Use bounds for floating-point values.", required: ["path"], [
@@ -435,4 +435,5 @@ struct Catalog: Encodable {
         .merging(Catalog.curveCommands) { a, _ in a }
         .merging(Catalog.poseCommands) { a, _ in a }
         .merging(Catalog.shotCommands) { a, _ in a }
+        .merging(Catalog.jointCommands) { a, _ in a }
 }

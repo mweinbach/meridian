@@ -76,6 +76,10 @@ private struct Snapshot: Encodable {
     let slides: [String: SlidePlayback]
     let sleepingBodyCount: Int
     let joints: [String: DistanceJoint]
+    let bodyJoints: [String: Joint]
+    let jointStates: [String: JointState]
+    let couplings: [String: JointCoupling]
+    let ragdolls: [String: Ragdoll]
     let brokenJoints: [String]
     let entities: [String: Entity]
     let entityCount: Int
@@ -179,6 +183,7 @@ public final class AgentSession {
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
         if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
+        if Catalog.jointCommands[op] != nil { return try jointOperation(op, a) }
         if op == "put" { return try putEntity(a) }
         return try sceneOperation(op, a)
     }
@@ -1036,7 +1041,9 @@ public final class AgentSession {
                         replay: game.replay,
                         routes: game.routes,
                         triggers: game.triggers, slides: game.slides, sleepingBodyCount: game.sleepingBodyCount,
-                        joints: game.joints, brokenJoints: game.brokenJoints,
+                        joints: game.joints, bodyJoints: game.bodyJoints,
+                        jointStates: game.bodyJoints.keys.reduce(into: [:]) { $0[$1] = game.jointState(named: $1) },
+                        couplings: game.couplings, ragdolls: game.ragdolls, brokenJoints: game.brokenJoints,
                         entities: game.entities, entityCount: game.entities.count, assets: game.meridianAssets,
                         meshNames: names, models: models, shapes: game.shapes, residentCount: game.residentCount, frame: frame)
     }
