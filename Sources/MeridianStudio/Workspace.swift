@@ -246,6 +246,7 @@ struct Workspace: View {
                 hint("Click", "Probe basin"); hint("WASD", "Move"); hint("Drag", "Look"); hint("Esc", "Discard")
             } else if editor.playing && editor.game.playback != nil {
                 if editor.canProbeSequence { hint("Click", "Probe water") }
+                if editor.caches.presenting { hint("Cached", "From the simulation cache") }
                 if editor.game.activeCutscene?.skippable != false && editor.resumeAfterSeek == nil { hint("F", "Skip") }
                 hint("Esc", "Stop")
             } else if editor.posed?.session != nil {

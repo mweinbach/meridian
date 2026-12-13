@@ -131,7 +131,7 @@ private final class Guides: NSView {
         lastTime = now
         let running = editor.playing && editor.game.playback?.paused != true
         guard needsFrame || running || !held.isEmpty else { return }
-        if editor.resumeAfterSeek == nil { advance(dt) }
+        if editor.resumeAfterSeek == nil, !editor.advanceCached(seconds: dt) { advance(dt) }
         needsFrame = false
         if editor.playing {
             if editor.testingPhysics, editor.entity?.basin != nil { refreshGuides() }
