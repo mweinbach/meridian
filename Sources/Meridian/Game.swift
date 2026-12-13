@@ -51,6 +51,8 @@ public struct Entity: Codable, Sendable, Equatable {
     public var basin: BasinSettings?
     /// Attach visual children in parent model rest space, not joint-local axes.
     public var joint: String?
+    /// Layers, joint keys and constraints over the clip, on the world clock.
+    public var poseStack: PoseStack?
     var fragment: FractureFragment?
 
     public init(id: String, mesh: String = "cube", position: D3, scale: V3 = V3(repeating: 1),
@@ -259,6 +261,8 @@ public final class Game {
     public private(set) var player: CharacterController?
     public internal(set) var avatar: PlayerAvatar?
     var footPoseCache: FootPoseCache?
+    /// Set while a pose constraint resolves its target, which may itself be posed.
+    var resolvingPoseTargets = false
     public var viewMode: ViewMode { player?.mode ?? .fly }
     public private(set) var contacts: [Contact] = []
     public internal(set) var joints: [String: DistanceJoint] = [:]
@@ -570,6 +574,14 @@ public final class Game {
 
     /// Validate rig and clip dependencies before a generated GLB replaces a
     /// project file. A failed write also leaves the in-memory model untouched.
+    /// Commit an edited pose clip library. Clips keep their names when their
+    /// curves change, so poses cached by clip name must be baked again.
+    func installPoseLibrary(_ replacement: Assets) {
+        assets = replacement
+        poses.removeAll(keepingCapacity: true)
+        footPoseCache = nil
+    }
+
     func installModel(_ replacement: Assets, as key: String, publish: () throws -> Void = {}) throws {
         if assets.models[key] != nil {
             try avatar?.validateHierarchy(entities, assets: replacement)
@@ -616,6 +628,7 @@ public final class Game {
     public func upsert(_ entity: Entity) throws {
         let entity = try resolvingMaterial(on: entity, library: physicalMaterials)
         try assets.validate(entity)
+        try assets.validatePoseReferences(entity, in: entities)
         if triggers[entity.id] != nil && entity.body?.kind != .trigger { throw SceneError.invalidEntity(entity.id) }
         if !entity.canSlide && triggers.values.contains(where: {
             $0.enter?.slide?.target == entity.id || $0.exit?.slide?.target == entity.id
@@ -628,6 +641,7 @@ public final class Game {
                 if let reaches = shot.reaches?[entity.id] {
                     try assets.validateReaches(reaches, on: entity, through: shot.duration, in: entities)
                 }
+                if let stack = shot.poses?[entity.id] { try assets.validatePoseStack(stack, on: entity, span: 0...Double(shot.duration)) }
             }
         }
         let old = entities.updateValue(entity, forKey: entity.id)
@@ -770,7 +784,9 @@ public final class Game {
               !triggers.contains(where: { !removed.contains($0.key) && $0.value.references(removed) }),
               !joints.values.contains(where: { removed.contains($0.a) || $0.b.map(removed.contains) == true }),
               !cutscenes.values.contains(where: { $0.references(anyOf: removed) }),
-              !animations.values.contains(where: { $0.references(anyOf: removed) }) else { return false }
+              !animations.values.contains(where: { $0.references(anyOf: removed) }),
+              !entities.values.contains(where: { !removed.contains($0.id) && $0.poseStack?.references(anyOf: removed) == true })
+        else { return false }
         for key in keys {
             if entities[key]?.fracture != nil { wallCount -= 1 }
             fractureCache.remove(key)
@@ -1388,6 +1404,7 @@ public final class Game {
         let triggers: [String: TriggerBinding]?
         let slides: [String: SlidePlayback]?
         var animations: [String: SceneLoop]? = nil
+        var poseClips: [String: PoseClip]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1434,7 +1451,8 @@ public final class Game {
                                 joints: joints.isEmpty ? nil : joints, physicsRest: physicsRest.isEmpty ? nil : physicsRest,
                                 replay: replay, routes: routes.isEmpty ? nil : routes,
                                 triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides,
-                                animations: animations.isEmpty ? nil : animations)
+                                animations: animations.isEmpty ? nil : animations,
+                                poseClips: assets.poseClips.isEmpty ? nil : assets.poseClips)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1543,6 +1561,7 @@ public final class Game {
             try Task.checkCancellation()
             try library.build(shape, as: key)
         }
+        try library.installPoseClips(snapshot.poseClips ?? [:])
         let materials = snapshot.physicalMaterials ?? [:]
         guard materials.count <= 4096, materials.allSatisfy({ Self.validMaterialName($0.key) && $0.value.isValid }),
               snapshot.footwear.map({ Self.material($0, library: materials) != nil }) != false else {
@@ -1562,6 +1581,7 @@ public final class Game {
         for entity in restored.values where entity.resolved(in: restored, models: library.models) == nil {
             throw SceneError.invalidEntity(entity.id)
         }
+        for id in restored.keys.sorted() { try library.validatePoseReferences(restored[id]!, in: restored) }
         for (id, work) in snapshot.waterDragWork ?? [:] {
             guard restored[id]?.body?.displacesWater == true, work.isValid else { throw SceneError.invalidSnapshot }
         }

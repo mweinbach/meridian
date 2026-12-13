@@ -90,6 +90,15 @@ struct GLTFClip: Sendable {
     let name: String
     private let channels: [Channel]
     let duration: Float
+    /// Set for clips authored in the scene library instead of imported.
+    let authored: AuthoredClip?
+
+    init(name: String, authored: AuthoredClip) {
+        self.name = name
+        channels = []
+        duration = Float(authored.ticks / 60)
+        self.authored = authored
+    }
 
     init(_ animation: GLTFDocument.Animation, name: String, poses: [GLTFPose], source: GLTFSource) throws {
         self.name = name
@@ -110,13 +119,16 @@ struct GLTFClip: Sendable {
         guard !tracks.isEmpty else { throw GLTFError("No animation targets in \(name)") }
         channels = tracks
         duration = end
+        authored = nil
     }
 
     func drives(_ nodes: Set<Int>) -> Bool {
-        channels.contains { ($0.path == .translation || $0.path == .rotation) && nodes.contains($0.node) }
+        if let authored { return authored.drives(nodes) }
+        return channels.contains { ($0.path == .translation || $0.path == .rotation) && nodes.contains($0.node) }
     }
 
     func apply(time: Float, to poses: inout [GLTFPose], skeleton: Set<Int>? = nil, loop: Bool = true) throws {
+        if let authored { return authored.apply(time: time, to: &poses, skeleton: skeleton, loop: loop) }
         var t = loop && duration > 0 ? time.truncatingRemainder(dividingBy: duration) : max(0, min(duration, time))
         if t < 0 { t += duration }
         for channel in channels {

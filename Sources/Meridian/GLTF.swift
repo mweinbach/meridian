@@ -64,7 +64,9 @@ struct GLTFScene: Sendable {
         let primitives: [GLTFPrimitive]
         let skin: Int?
     }
-    let clips: [GLTFClip]
+    var clips: [GLTFClip]
+    /// glTF node names, for morph curves on mesh nodes that are not joints.
+    let nodeNames: [String?]
     private let instances: [Instance]
     private let skins: [Int: GLTFSkin]
     private let dualAtRest: Set<Int>
@@ -126,6 +128,7 @@ struct GLTFScene: Sendable {
         }
         order = active
         parent = parents
+        nodeNames = nodes.map(\.name)
         let base = try nodes.map { node in
             let mesh = try node.mesh.map { try meshes.gltf($0, "mesh") }
             return try GLTFPose(node, mesh: mesh)

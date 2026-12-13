@@ -37,6 +37,9 @@ struct PoseSample: Hashable, Sendable {
     var weight: Float = 1
     var grounded: GroundedPose?
     var reaches: [ReachSample] = []
+    var layers: [LayerSample] = []
+    var keys: [JointSample] = []
+    var constraints: [ConstraintSample] = []
 }
 
 /// Use the same sampler for mesh skinning and joint-relative children. Only
@@ -49,6 +52,8 @@ struct PoseClock {
     var game: Game?
     /// World-clock loops with entity tracks, in name order.
     var loops: [SceneLoop] = []
+    /// Apply pose stacks. Off while resolving their targets.
+    var posing = true
 
     /// Layers in order: driven avatar, world loops, actor keys, then the
     /// sequence's property tracks. Each later layer wins for what it writes.
@@ -63,11 +68,12 @@ struct PoseClock {
             ActorKey.apply(keys.segment(at: tick), to: &entity)
         }
         if let tracks = shot?.tracks, let tick = playback?.tick { tracks.apply(to: &entity, at: Double(tick)) }
+        if game != nil { follow(&entity) }
     }
 
     func sample(_ entity: Entity) -> PoseSample? {
         var sample = motion(entity)
-        guard let game else { return sample }
+        guard let game else { return posed(sample, entity) }
         // Only sample ground on demand for this actor. Resolving the ordinary
         // colliders visited by a floor probe must never start another probe.
         if let binding = game.avatar, binding.groundFeet == true, entity.id == binding.entity,
@@ -77,12 +83,12 @@ struct PoseClock {
             place(&actor)
             sample = game.groundedPose(raw, actor: actor, avatar: binding)
         }
-        guard let tracks = shot?.reaches?[entity.id], let tick = playback?.tick else { return sample }
+        guard let tracks = shot?.reaches?[entity.id], let tick = playback?.tick else { return posed(sample, entity) }
         let reaches = reachSamples(tracks, at: tick, on: entity, game: game)
-        guard !reaches.isEmpty else { return sample }
+        guard !reaches.isEmpty else { return posed(sample, entity) }
         var adjusted = sample ?? PoseSample(current: ClipSample(clip: nil, time: 0, loop: false))
         adjusted.reaches = reaches
-        return adjusted
+        return posed(adjusted, entity)
     }
 
     func motion(_ entity: Entity) -> PoseSample? {
@@ -112,7 +118,7 @@ extension Game {
     var poseClock: PoseClock {
         let shot = activeCutscene
         return PoseClock(worldTick: tick, playback: playback, shot: shot, avatar: drivenActor(hide: playback == nil),
-                         game: avatar?.groundFeet == true || shot?.reaches != nil ? self : nil,
+                         game: avatar?.groundFeet == true || shot?.reaches != nil || posesNeedPresentation ? self : nil,
                          loops: animations.isEmpty ? [] : orderedLoops.filter { $0.tracks.animatesEntities })
     }
 
@@ -195,6 +201,7 @@ extension Model {
         } else {
             local = try scene.sampled(sample)
         }
+        try scene.layer(sample, onto: &local)
         for reach in sample.reaches {
             let goal = reach.goal
             guard let rig = scene.rig, let chain = LimbChain(rig, root: goal.root, joint: goal.joint, end: goal.end)
@@ -202,6 +209,7 @@ extension Model {
             let pose = LimbPose(rig, local: local)
             try pose.reach(chain, target: goal.target, pole: goal.pole, weight: reach.weight, local: &local)
         }
+        try scene.constrain(sample.constraints, local: &local)
         return local
     }
 

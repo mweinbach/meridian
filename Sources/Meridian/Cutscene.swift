@@ -133,6 +133,8 @@ public struct Cutscene: Codable, Equatable, Sendable {
     public var skippable: Bool?
     /// Property curves applied after camera, actor and sky keys, in order.
     public var tracks: [PropertyTrack]?
+    /// Actor IDs mapped to layers, joint keys and constraints on this clock.
+    public var poses: [String: PoseStack]?
 
     public init(duration: Int, cameras: [CameraKey], actors: [String: [ActorKey]]? = nil,
                 sky: [SkyKey]? = nil, cues: [CutsceneCue]? = nil, skippable: Bool = true,
@@ -166,6 +168,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
             for i in cues.indices where cues[i].source == old { shot.cues?[i].source = name }
         }
         shot.tracks = tracks?.renamingEntity(old, to: name)
+        shot.poses = renamingPoses(old, to: name)
         return shot
     }
 
@@ -178,6 +181,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
             || clips?.keys.contains(where: ids.contains) == true
             || cues?.contains { $0.source.map(ids.contains) == true } == true
             || tracks?.references(anyOf: ids) == true
+            || posesReference(ids)
     }
 
     /// Drop tracks of a deleted scene light and renumber later lights.
@@ -232,6 +236,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
             try require(cue.source)
             lastTick = cue.tick
         }
+        try validatePoses(entities: entities, assets: assets)
         if let tracks {
             do {
                 try tracks.validate(entities: entities, lights: lights, span: 0...Double(duration), allowsCamera: true)
