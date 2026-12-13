@@ -21,19 +21,39 @@ import CoreVideo
     public static func export(_ source: Game, to url: URL, renderer: AppleRenderer,
                               settings: RenderSettings, ticks: Int, fps: Int = 30,
                               shutter: Double = 0, hud: Bool = true, audio: Bool = true,
+                              codec: MovieCodec = .h264, transform: DisplayTransform = .filmic,
                               input: (Int, Game) throws -> Input = { _, _ in Input() }) async throws -> Report {
+        let frames = FrameRenderer(name: renderer.name, indirect: true) { scene, settings, _ in
+            try renderer.render(scene, settings: settings)
+        }
+        return try await export(source, to: url, frames: frames, settings: settings, ticks: ticks, fps: fps,
+                                shutter: shutter, hud: hud, audio: audio, codec: codec, transform: transform, input: input)
+    }
+
+    /// Any frame source, including the path tracers. Each pose is rendered from
+    /// a fresh accumulation with a seed derived from its clip tick.
+    @discardableResult
+    public static func export(_ source: Game, to url: URL, frames: FrameRenderer,
+                              settings: RenderSettings, ticks: Int, fps: Int = 30,
+                              shutter: Double = 0, hud: Bool = true, audio: Bool = true,
+                              codec: MovieCodec = .h264, transform: DisplayTransform = .filmic,
+                              input: (Int, Game) throws -> Input = { _, _ in Input() },
+                              progress: (Int, Int) -> Void = { _, _ in }) async throws -> Report {
         let w = settings.width, h = settings.height
         guard url.isFileURL, ["mp4", "mov"].contains(url.pathExtension.lowercased()),
               w.isMultiple(of: 2), h.isMultiple(of: 2), (1...216000).contains(ticks),
-              [24, 25, 30, 60].contains(fps) else { throw Failure.invalidSettings }
+              [24, 25, 30, 60].contains(fps), transform != .linear, !transform.isHDR || codec.supportsHDR,
+              !(hud && transform.isHDR), !codec.requiresMOV || url.pathExtension.lowercased() == "mov"
+        else { throw Failure.invalidSettings }
         try MovieShutter.validate(shutter, fps: fps)
         let schedule = MovieShutter(ticks: ticks, fps: fps, degrees: shutter)
         let game = try source.fork()
         let movie = url.pathExtension.lowercased() == "mov"
         let temp = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
         let files = FileManager.default
-        let videoURL = audio ? temp.deletingPathExtension().appendingPathExtension("video.mp4") : temp
+        let videoURL = audio ? temp.deletingPathExtension().appendingPathExtension(codec.requiresMOV ? "video.mov" : "video.mp4") : temp
         let audioURL = temp.deletingPathExtension().appendingPathExtension("audio.mov")
+        let deep = codec != .h264 || transform != .filmic
         defer {
             try? files.removeItem(at: temp)
             if audio {
@@ -44,26 +64,12 @@ import CoreVideo
         // A single simulation cannot supply seconds of one track ahead of
         // another. Encode independently, then interleave compressed packets
         // with a passthrough export. The current pose and exposure stay resident.
-        let writer = try AVAssetWriter(outputURL: videoURL, fileType: audio || !movie ? .mp4 : .mov)
+        let writer = try AVAssetWriter(outputURL: videoURL, fileType: codec.requiresMOV || (!audio && movie) ? .mov : .mp4)
         let soundtrack = try audio ? AVAssetWriter(outputURL: audioURL, fileType: .mov) : nil
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
-            // rgba8() has already applied the display transform. Carry
-            // that transfer curve through H.264 and the audio remux.
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
-            ],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: max(1_000_000, min(80_000_000, w * h * fps / 3)),
-                AVVideoExpectedSourceFrameRateKey: fps, AVVideoMaxKeyFrameIntervalKey: fps * 2,
-                AVVideoAllowFrameReorderingKey: false,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
-            ]
-        ])
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings(codec, transform, w, h, fps))
         guard writer.canAdd(video) else { throw Failure.unavailableEncoder }
-        let format = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
+        let pixelType = deep ? kCVPixelFormatType_64ARGB : kCVPixelFormatType_32BGRA
+        let format = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: pixelType),
                                                       size: CVImageSize(width: w, height: h))
         let pictures = writer.inputPixelBufferReceiver(for: video, pixelBufferAttributes: format)
         let sound: AVAssetWriterInput.SampleBufferReceiver?
@@ -103,7 +109,10 @@ import CoreVideo
                         let image: HDRFrame
                         if let rendered { image = rendered }
                         else {
-                            image = try autoreleasepool { try renderer.render(game.scene(aspect: settings.renderAspect), settings: settings) }
+                            image = try autoreleasepool {
+                                try frames.render(game.scene(indirect: frames.indirect, aspect: settings.renderAspect),
+                                                  settings, FrameRenderer.seed(tick: tick))
+                            }
                             rendered = image
                             renders += 1
                         }
@@ -116,11 +125,13 @@ import CoreVideo
                     // A cut closes the old shutter before the new pose can
                     // contribute. Tone mapping and UI run once per output.
                     let pixels = try autoreleasepool {
+                        if deep { return try deepBuffer(pool, exposure.image, overlay: overlay, settings: settings, transform: transform) }
                         var rgba = exposure.image.rgba8(settings: settings)
                         if let overlay { _ = try MissionOverlay.composite(overlay, into: &rgba, settings: settings, movie: true) }
                         return try pixelBuffer(pool, rgba: &rgba, width: w, height: h)
                     }
                     try await pictures.append(pixels, with: CMTime(value: Int64(frame), timescale: Int32(fps)))
+                    progress(frame, schedule.frames)
                     if exposure.samples > 1 { integrated += 1 }
                     exposure = MovieExposure()
                     previous = nil

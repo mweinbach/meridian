@@ -20,16 +20,20 @@ public struct FrameRenderer {
 
     /// The portable renderers. Metal variants are supplied by Apple hosts.
     public static func portable(_ plan: RenderJobPlan) throws -> FrameRenderer {
-        switch plan.renderer {
+        try portable(plan.renderer, samples: plan.samples, bounces: plan.bounces)
+    }
+
+    public static func portable(_ renderer: RenderJobRenderer, samples: Int, bounces: Int) throws -> FrameRenderer {
+        switch renderer {
         case .software:
             let raster = SoftwareRenderer()
             return FrameRenderer(name: "Software", indirect: true) { scene, settings, _ in raster.render(scene, settings: settings) }
         case .cpuPath:
-            let tracer = RayRenderer(), samples = plan.samples, bounces = plan.bounces
+            let tracer = RayRenderer()
             return FrameRenderer(name: "CPU path tracing", indirect: false, samples: samples, bounces: bounces) {
                 try tracer.render($0, settings: $1, samples: samples, bounces: bounces, seed: $2)
             }
-        case .metal, .metalPath: throw RenderJobError("The \(plan.renderer.rawValue) renderer needs meridian-metal on macOS")
+        case .metal, .metalPath: throw RenderJobError("The \(renderer.rawValue) renderer needs Metal on macOS")
         }
     }
 
@@ -42,6 +46,15 @@ public struct RenderProgress: Codable, Sendable {
     public let frame, frames: Int
     public let written: Bool
     public let seconds: Double
+
+    public init(item: Int, name: String, frame: Int, frames: Int, written: Bool, seconds: Double) {
+        self.item = item
+        self.name = name
+        self.frame = frame
+        self.frames = frames
+        self.written = written
+        self.seconds = seconds
+    }
 }
 
 public struct RenderItemReport: Codable, Sendable {
@@ -51,6 +64,18 @@ public struct RenderItemReport: Codable, Sendable {
     public let passes: [RenderPass]
     public let secondsPerFrame: Double?
     public let seconds: Double
+}
+
+extension RenderItemReport {
+    /// Summary of a finished movie; every frame is written.
+    public static func movie(_ plan: RenderJobPlan, renderer: FrameRenderer, ticks: Int, frames: Int,
+                             integrated: Int, renders: Int, seconds: Double) -> Self {
+        RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: plan.settings.width,
+                         height: plan.settings.height, fps: plan.fps, ticks: ticks, frames: frames, written: frames,
+                         skipped: 0, renderedPoses: renders, integratedFrames: integrated, samples: renderer.samples,
+                         bounces: renderer.bounces, passes: [], secondsPerFrame: frames > 0 ? seconds / Double(frames) : nil,
+                         seconds: seconds)
+    }
 }
 
 public struct RenderJobReport: Codable, Sendable {
