@@ -220,7 +220,10 @@ struct RigidBody {
     let radius: Double
     let inverseMass: Double
     let inverseMoments: D3
-    var basis: Basis
+    /// The quaternion is the state; the basis is its matrix, refreshed on
+    /// every turn so that contact code never pays for the conversion.
+    private(set) var orientation: Quaternion
+    private(set) var basis: Basis
     var position: D3
     var motion: RigidMotion
     /// Velocity contributed by external loads in this integration slice.
@@ -262,6 +265,7 @@ struct RigidBody {
             inverseMoments = (3 * inverseMass) / D3(h.y + h.z, h.z + h.x, h.x + h.y)
         }
         position = entity.position
+        orientation = entity.rotation
         basis = Basis(entity)
         motion = RigidMotion(linear: entity.velocity, angular: D3(material.angularVelocity ?? .zero))
         if inverseMass == 0 {
@@ -326,17 +330,16 @@ struct RigidBody {
 
     /// Exponential map, left-multiplied because angular velocity is in world space.
     mutating func rotate(_ vector: D3) {
-        let angle = vector.norm
         // Resting friction can leave nonzero residuals whose squared norm
-        // underflows to zero. Never divide by that norm to form a unit axis.
-        guard angle > 0 else { return }
-        let axis = vector / angle
-        let c = cos(angle), s = sin(angle)
-        func turn(_ v: D3) -> D3 {
-            v * c + axis.crossed(with: v) * s + axis * ((1 - c) * axis.projected(on: v))
-        }
-        basis = Basis(x: turn(basis.x), y: turn(basis.y), z: turn(basis.z))
+        // underflows to zero. Such a turn is the identity at any precision.
+        guard vector.norm > 0 else { return }
+        orient(orientation.turned(by: vector))
         rotated = true
+    }
+
+    mutating func orient(_ q: Quaternion) {
+        orientation = q
+        basis = Basis(q)
     }
 }
 
@@ -444,7 +447,7 @@ enum Physics {
             if body.motion.angular != .zero || entity.body?.angularVelocity != nil {
                 entity.body?.angularVelocity = V3(body.motion.angular)
             }
-            if body.rotated { body.basis.apply(to: &entity) }
+            if body.rotated { entity.orientation = body.orientation }
             entities[body.id] = entity
         }
         let contacts = world.contacts + rest.contacts

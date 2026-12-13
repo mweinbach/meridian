@@ -120,6 +120,7 @@ struct Assets {
     func validate(_ entity: Entity) throws {
         guard !entity.id.isEmpty, entity.position.inWorld, entity.velocity.inWorld,
               entity.yaw.isFinite, entity.spin.isFinite, (entity.pitch ?? 0).isFinite, (entity.roll ?? 0).isFinite,
+              entity.orientation?.isValid != false,
               entity.body?.isValid != false, entity.body?.kind != .dynamic || entity.parent == nil,
               entity.uv?.isValid != false, entity.fragment?.isValid != false,
               (0...1).contains(entity.alphaCutoff ?? 0),

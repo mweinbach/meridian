@@ -15,7 +15,7 @@ public struct Entity: Codable, Sendable, Equatable {
     public var id, mesh: String
     public var position: D3
     public var scale: V3
-    public var yaw: Float
+    public var yaw: Float { didSet { if yaw != oldValue, orientation != nil { orientation = nil } } }
     public var velocity: D3
     public var spin: Float
     public var color, emission: V3
@@ -25,7 +25,24 @@ public struct Entity: Codable, Sendable, Equatable {
     public var hidden, solid: Bool?
     public var animation, orm: String?
     public var clips: [AnimationKey]?
-    public var pitch, roll: Float?
+    public var pitch: Float? { didSet { if pitch != oldValue, orientation != nil { orientation = nil } } }
+    public var roll: Float? { didSet { if roll != oldValue, orientation != nil { orientation = nil } } }
+    /// Rotation in the parent's space as a unit quaternion. When present it
+    /// is authoritative and the angles mirror it in single precision for
+    /// renderers and tools. Writing an angle authors Euler rotation again.
+    public var orientation: Quaternion? {
+        didSet {
+            guard let q = orientation else { return }
+            let angles = q.euler
+            let pitch = Float(angles.pitch), roll = Float(angles.roll)
+            yaw = Float(angles.yaw)
+            self.pitch = pitch == 0 ? nil : pitch
+            self.roll = roll == 0 ? nil : roll
+            // Each assignment above read as an edit of the angles and dropped
+            // the quaternion. Restore it; an observer never re-enters itself.
+            orientation = q
+        }
+    }
     public var body: Body?
     public var fracture: Fracture?
     public var retarget: Retarget?
@@ -821,7 +838,7 @@ public final class Game {
                     let next = body.position + body.velocity * Game.timeStep
                     if next.inWorld { body.position = next }
                 }
-                body.yaw = (body.yaw + body.spin / 60).remainder(dividingBy: 2 * .pi)
+                body.turn(yaw: body.spin / 60)
                 entities[id] = body
             }
             let sliding = Array(slides.keys)

@@ -417,7 +417,7 @@ public final class AgentSession {
             try game.register(asset, as: key, assetRoot: base)
             return changed(asset)
         case "world":
-            return try worldEntity(a.string("name"))
+            return try WorldPose(entity: worldEntity(a.string("name")))
         case "presented":
             let name = try a.string("name")
             guard let entity = game.presentedEntity(name) else { throw Fault("No entity named \(name)", code: "notFound") }
@@ -872,6 +872,20 @@ public final class AgentSession {
         e.yaw = try a.float("yaw", default: e.yaw)
         if a.fields["pitch"] != nil { e.pitch = try a.float("pitch", default: 0) }
         if a.fields["roll"] != nil { e.roll = try a.float("roll", default: 0) }
+        if let value = a.fields["orientation"] {
+            // Null returns to the angles, which already mirror the rotation.
+            if value == .null { e.orientation = nil } else {
+                guard a.fields["yaw"] == nil, a.fields["pitch"] == nil, a.fields["roll"] == nil else {
+                    throw Fault("Give orientation or yaw, pitch and roll, not both")
+                }
+                let v: SIMD4<Double> = try value.vector("orientation")
+                let q = Quaternion(x: v.x, y: v.y, z: v.z, w: v.w)
+                guard (1e-6...1e6).contains(q.lengthSquared), let unit = q.normalized else {
+                    throw Fault("orientation must be a nonzero quaternion [x,y,z,w]")
+                }
+                e.orientation = unit
+            }
+        }
         e.velocity = try a.vector("velocity", default: e.velocity)
         e.spin = try a.float("spin", default: e.spin)
         e.color = try a.vector("color", default: e.color)

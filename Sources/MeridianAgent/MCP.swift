@@ -477,6 +477,9 @@ public final class MCPServer {
         case "color", "emission", "position", "scale", "velocity", "move", "feet", "offset", "sunDirection", "sunColor",
              "angularVelocity", "impulse", "point":
             shape = vector(3)
+        case "orientation":
+            shape = vector(4)
+            shape["type"] = .array([.string("array"), .string("null")])
         case "center", "xz":
             shape = vector(2)
             if brush || operation == "oceanSample" { shape["items"] = .object(number(-1e13, 1e13)) }

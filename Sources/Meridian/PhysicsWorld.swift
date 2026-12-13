@@ -36,7 +36,7 @@ private struct ContactKey: Hashable {
 private struct Fixture {
     let index, owner: Int
     let offset: D3
-    let axes: Basis
+    let rotation: Quaternion
 }
 
 struct PhysicsWorld {
@@ -78,9 +78,8 @@ struct PhysicsWorld {
             guard let owner = slots[id] else { continue }
             let parent = bodies[owner], child = bodies[index]
             let offset = parent.basis.inverse(child.position - parent.position)
-            let axes = Basis(x: parent.basis.inverse(child.basis.x), y: parent.basis.inverse(child.basis.y),
-                             z: parent.basis.inverse(child.basis.z))
-            fixtures.append(Fixture(index: index, owner: owner, offset: offset, axes: axes))
+            let rotation = parent.orientation.conjugate * child.orientation
+            fixtures.append(Fixture(index: index, owner: owner, offset: offset, rotation: rotation))
             bodies[index].owner = owner
             bodies[index].orbitRadius = offset.norm
             bodies[index].sleeping = parent.sleeping
@@ -91,10 +90,8 @@ struct PhysicsWorld {
         for fixture in fixtures {
             let p = bodies[fixture.owner]
             let arm = p.basis.rotate(fixture.offset)
-            let basis = Basis(x: p.basis.rotate(fixture.axes.x), y: p.basis.rotate(fixture.axes.y),
-                              z: p.basis.rotate(fixture.axes.z))
             bodies[fixture.index].position = p.position + arm
-            bodies[fixture.index].basis = basis
+            bodies[fixture.index].orient(p.orientation * fixture.rotation)
             bodies[fixture.index].motion = RigidMotion(linear: p.motion.velocity(at: arm), angular: p.motion.angular)
         }
     }
