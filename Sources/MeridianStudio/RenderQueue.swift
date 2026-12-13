@@ -17,6 +17,8 @@ import Meridian
     @Published fileprivate(set) var written = 0
     @Published fileprivate(set) var skipped = 0
     @Published fileprivate(set) var renderSeconds = 0.0
+    /// Why the item's cache would fail, found when it was queued.
+    @Published var cacheWarning: String?
 
     fileprivate init(plan: RenderJobPlan, base: URL, scene: Game, frames: Int) {
         self.plan = plan

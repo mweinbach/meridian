@@ -67,7 +67,7 @@ struct CacheBakeProgress: Equatable {
 /// in flight and the offline settings for the next one. Nothing here is saved
 /// with the scene; caches live in the project's `Caches` folder.
 @MainActor final class CacheSession: ObservableObject {
-    static let folderName = "Caches"
+    nonisolated static let folderName = "Caches"
 
     @Published private(set) var lanes = [String: CacheLaneState]()
     /// The editor token and file date each lane was computed for.
@@ -87,10 +87,10 @@ struct CacheBakeProgress: Equatable {
     var opening: SequenceSimulation?
     var remainder = 0.0
 
-    static func folder(root: URL) -> URL { root.appendingPathComponent(folderName, isDirectory: true) }
+    nonisolated static func folder(root: URL) -> URL { root.appendingPathComponent(folderName, isDirectory: true) }
 
     /// Where a sequence's cache lives, named as render jobs and baked playback name it.
-    static func url(root: URL, sequence: String) -> URL {
+    nonisolated static func url(root: URL, sequence: String) -> URL {
         let name = String(sequence.map { "/\\:".contains($0) ? "_" : $0 })
         return folder(root: root).appendingPathComponent(name + "." + SimulationCache.fileExtension)
     }
@@ -121,7 +121,6 @@ struct CacheBakeProgress: Equatable {
         let modified = Self.modified(url)
         if let last = checked[name], last.token == token, last.modified == modified, lanes[name] != nil { return }
         guard let scene = try? editor.game.fork() else { return }
-        if lanes[name] == nil { lanes[name] = CacheLaneState(kind: .checking, needed: sequence.duration + 1) }
         let status = await Self.status(url, scene: scene, sequence: name)
         guard !Task.isCancelled, editor.token == token, editor.sequenceName == name, bake?.sequence != name else { return }
         lanes[name] = CacheLaneState(status, needed: sequence.duration + 1)
@@ -132,7 +131,7 @@ struct CacheBakeProgress: Equatable {
         SimulationCache.status(of: url, scene: scene, source: SimulationCacheSource(sequence: sequence))
     }
 
-    static func modified(_ url: URL) -> Date? {
+    nonisolated static func modified(_ url: URL) -> Date? {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 }

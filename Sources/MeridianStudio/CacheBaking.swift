@@ -58,8 +58,9 @@ extension CacheSession {
             self.bake = nil
             self.bakeTask = nil
             self.forget(name)
-            if let failure { editor.report(failure) }
-            await self.refresh(editor)
+            if let failure, !(failure is CancellationError) { editor.report(failure) }
+            // A cancelled bake's task is cancelled too; check the file it left in a fresh one.
+            await Task { await self.refresh(editor) }.value
         }
     }
 

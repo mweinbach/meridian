@@ -32,6 +32,7 @@ struct RenderDraft: Equatable {
     var audio = true
     var hud = false
     var cut = RenderCut()
+    var timing = RenderTiming()
 
     var rate: FrameRate { FrameRate(fps: fps) }
     var movie: Bool { output == .mov || output == .mp4 }
@@ -77,6 +78,7 @@ struct RenderDraft: Equatable {
         }
         item.overwrite = overwrite ? true : nil
         cut.apply(to: &item, rate: rate)
+        timing.apply(to: &item)
         return item
     }
 

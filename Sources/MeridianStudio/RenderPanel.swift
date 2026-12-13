@@ -81,9 +81,21 @@ struct RenderPanel: View {
     }
 
     private func enqueue(_ form: RenderDraft) {
+        let item = form.item(), base = form.folder
+        guard item.cache != nil, item.bake != true else { return add(item, base: base, warnings: []) }
+        Task {
+            // Check the cache off the main actor first, so the row is flagged before the job starts.
+            guard let scene = try? editor.game.fork() else { return add(item, base: base, warnings: []) }
+            let warnings = await RenderCacheCheck.warnings(item, base: base, scene: scene)
+            add(item, base: base, warnings: warnings)
+        }
+    }
+
+    private func add(_ item: RenderJobItem, base: URL, warnings: [String?]) {
         do {
-            try FileManager.default.createDirectory(at: form.folder, withIntermediateDirectories: true)
-            try queue.enqueueAll(form.item(), from: editor.game, base: form.folder)
+            try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            let entries = try queue.enqueueAll(item, from: editor.game, base: base)
+            for (entry, warning) in zip(entries, warnings) { entry.cacheWarning = warning }
         } catch { editor.report(error) }
     }
 }
@@ -110,6 +122,10 @@ struct RenderRow: View {
                     GlyphButton("magnifyingglass", "Reveal in Finder") { queue.reveal(entry) }
                     GlyphButton("trash", "Remove from the queue") { queue.remove(entry) }
                 }
+            }
+            if let warning = entry.cacheWarning, entry.status == .queued || entry.status == .running {
+                Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(Ink.gold).font(.system(size: 10.5))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             ProgressView(value: entry.fraction).tint(tint)
             HStack {
