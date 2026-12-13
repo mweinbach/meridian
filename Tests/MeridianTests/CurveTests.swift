@@ -88,6 +88,11 @@ final class CurveTests: XCTestCase {
     }
 
     func testInsertionPreservesShapeAndDeletionRetimeBake() {
+        var lone = Curve(constant: 3)
+        XCTAssertEqual(lone.insertKey(at: 45), 1)
+        XCTAssertEqual(lone.insertKey(at: -10), 0)
+        XCTAssertEqual(lone.keys.map(\.value), [3, 3, 3])
+        XCTAssertTrue(lone.keys.allSatisfy { $0.handleMode == nil && $0.inHandle == nil && $0.outHandle == nil })
         for shape in [CurveInterpolation.bezier, .linear, .constant] {
             var curve = Curve(keys: [CurveKey(tick: 0, value: 0, interpolation: shape), CurveKey(tick: 12, value: 4, interpolation: shape),
                                      CurveKey(tick: 30, value: -2, interpolation: shape), CurveKey(tick: 50, value: 1, interpolation: shape)],

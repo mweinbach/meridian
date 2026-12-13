@@ -222,7 +222,8 @@ extension Arguments {
                         try validate(shoal, operation: Catalog.shoal, at: "\(nested)[\(i)]")
                     }
                 case "lens": try validate(item, operation: Catalog.lens, at: nested)
-                case "tracks", "channels", "keys" where path.hasPrefix("channels"):
+                case "tracks", "channels",
+                     "keys" where path.hasPrefix("channels"):
                     let schema = name == "tracks" ? Catalog.propertyTrack : (name == "channels" ? Catalog.curve : Catalog.curveKey)
                     for (i, entry) in try args.array(name).enumerated() {
                         try validate(entry, operation: schema, at: "\(name)[\(i)]")

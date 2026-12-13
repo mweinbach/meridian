@@ -87,8 +87,11 @@ extension Curve {
         for (j, handles) in old.enumerated() {
             let k = moved(j)
             guard k != new, keys.indices.contains(k) else { continue }
+            // An end key's outer handle shaped nothing before the edit.
             let current = self.handles(at: k)
-            if current.in != handles.in || current.out != handles.out { setHandle(at: k, resolved: handles) }
+            if (j > 0 && current.in != handles.in) || (j < old.count - 1 && current.out != handles.out) {
+                setHandle(at: k, resolved: handles)
+            }
         }
     }
 
