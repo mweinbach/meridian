@@ -145,7 +145,7 @@ private final class Guides: NSView {
         } else { guides.needsDisplay = true }
         do {
             let settings = try settings()
-            let scene = editor.game.scene(aspect: settings.renderAspect)
+            let scene = editor.presentedScene(aspect: settings.renderAspect)
             try renderer.present(scene, settings: settings, in: metal, edr: false)
             lastError = nil
             frames += 1
@@ -178,7 +178,7 @@ private final class Guides: NSView {
     /// every seek. Publish the count from the exact frame being captured.
     func prepareCapture() throws -> (RenderScene,RenderSettings) {
         let settings = try settings()
-        let scene = editor.game.scene(aspect:settings.renderAspect)
+        let scene = editor.presentedScene(aspect:settings.renderAspect)
         describe(scene,settings:settings)
         return (scene,settings)
     }
@@ -321,6 +321,8 @@ private final class Guides: NSView {
             if event.isARepeat || editor.playing || !beginModal(.scale) { held.insert(key) }
         case 4:
             if !editor.playing && !event.isARepeat { editor.setHidden(!event.modifierFlags.contains(.option)) }
+        case 34:
+            if !editor.playing && !event.isARepeat { editor.insertKeys() }
         case 0, 2, 12, 13, 14, 49, 123...126: held.insert(key)
         default: super.keyDown(with: event)
         }

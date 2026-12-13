@@ -18,8 +18,8 @@ extension Editor {
     var transformFrame: Mat3 { transform?.frame ?? session(.move)?.frame ?? .identity }
 
     private func session(_ kind: TransformKind) -> TransformSession? {
-        TransformSession(kind: kind, ids: movableIDs, lights: selectedLights, entities: game.entities,
-                         environment: game.environment.lights, active: selection, pivot: pivot,
+        TransformSession(kind: kind, ids: movableIDs, lights: selectedLights, entities: transformEntities,
+                         environment: shownEnvironment.lights, active: selection, pivot: pivot,
                          orientation: orientation, camera: game.camera, cursor: cursor3D)
     }
 
@@ -32,6 +32,7 @@ extension Editor {
         finishGesture()
         beginGesture()
         guard pending != nil else { return false }
+        if keyingActive, let doc = timelineDocument { timelineOrigin = (doc, timeline.selection) }
         snapCache = nil
         transform = next
         return true
@@ -100,10 +101,11 @@ extension Editor {
         transform = next
         let result = next.result()
         edit { game in
-            for item in result.entities where game.entities[item.id] != item { try game.upsert(item) }
-            if !result.lights.isEmpty {
+            let (entities, lights) = try keyTransform(result.entities, lights: result.lights)
+            for item in entities where game.entities[item.id] != item { try game.upsert(item) }
+            if !lights.isEmpty {
                 var env = game.environment
-                for light in result.lights { env.lights[light.index].position = light.position }
+                for light in lights { env.lights[light.index].position = light.position }
                 if env != game.environment { game.environment = env }
             }
         }
