@@ -109,7 +109,8 @@ extension Game {
 
     /// The view through a camera entity at its presented pose, or nil.
     public func cameraView(_ id: String) -> Camera? {
-        guard let rig = entities[id]?.camera, let posed = presentedEntity(id) else { return nil }
+        // The posed entity carries camera.* tracks as well as its transform.
+        guard entities[id]?.camera != nil, let posed = presentedEntity(id), let rig = posed.camera else { return nil }
         let forward = Basis(posed).rotate(D3(0, 0, -1))
         var eye = Camera(position: posed.position, yaw: Float(atan2(forward.x, -forward.z)),
                          pitch: Float(asin(min(1, max(-1, forward.y)))), fovY: rig.verticalFieldOfView,
