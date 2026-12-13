@@ -71,6 +71,12 @@ struct PhysicsWorld {
     private var reports = [UInt64: Int]()
     private var bounds = [Bounds]()
     private var pairs = [(Int, Int)]()
+    /// The broad phase of a crowded world: a tree over every box, the boxes
+    /// by collider, each collider's place in the sorted order, and whether
+    /// it can start a pair.
+    private var tree = BoundsTree(), planted = false
+    private var lows = [D3](), highs = [D3](), rank = [Int32](), live = [Bool]()
+    private var overlapping = [UInt64]()
     private var patch = ContactPatch()
     private var constraints = [PhysicsConstraint]()
     private var shifts = [RigidMotion]()
@@ -103,6 +109,7 @@ struct PhysicsWorld {
         broken.removeAll(keepingCapacity: true)
         wake = nil
         work = SolverWork()
+        planted = false
         // Working storage is sized by the bodies and joints of one tick.
         shifts.removeAll(keepingCapacity: true)
         joints.removeAll(keepingCapacity: true)
@@ -242,28 +249,95 @@ struct PhysicsWorld {
         let y = (x + 1) % 3, z = (x + 2) % 3
         bounds.sort { $0.low[x] < $1.low[x] }
         var fraction = 1.0
-        for index in bounds.indices {
-            let one = bounds[index]
-            for k in (index + 1)..<bounds.count {
-                let two = bounds[k]
-                if two.low[x] > one.high[x] { break }
-                if two.low[y] > one.high[y] || two.high[y] < one.low[y]
-                    || two.low[z] > one.high[z] || two.high[z] < one.low[z] { continue }
-                let i = min(one.index, two.index), j = max(one.index, two.index)
-                let a = bodies[i], b = bodies[j]
-                let left = a.owner ?? i, right = b.owner ?? j
-                if left == right { continue }
-                if !suppressed.isEmpty && suppressed.contains(pairKey(i, j)) { continue }
-                let trigger = a.material.kind == .trigger || b.material.kind == .trigger
-                if !trigger && bodies[left].inverseMass == 0 && bodies[right].inverseMass == 0 { continue }
-                if !trigger && (a.sleeping || (bodies[left].inverseMass == 0 && !a.moving)) &&
-                    (b.sleeping || (bodies[right].inverseMass == 0 && !b.moving)) { continue }
-                if trigger && reports[pairKey(i, j)] != nil { continue }
-                pairs.append((i, j))
-                fraction = min(fraction, physicsSweep(a, b, duration: duration))
+        if bounds.count <= PhysicsWorld.sweepLimit {
+            for index in bounds.indices {
+                let one = bounds[index]
+                for k in (index + 1)..<bounds.count {
+                    let two = bounds[k]
+                    if two.low[x] > one.high[x] { break }
+                    if two.low[y] > one.high[y] || two.high[y] < one.low[y]
+                        || two.low[z] > one.high[z] || two.high[z] < one.low[z] { continue }
+                    fraction = min(fraction, admit(one.index, two.index, duration: duration))
+                }
+            }
+        } else {
+            overlaps()
+            for key in overlapping {
+                fraction = min(fraction, admit(bounds[Int(key >> 32)].index, bounds[Int(key & 0xffff_ffff)].index,
+                                               duration: duration))
             }
         }
         return duration * fraction
+    }
+
+    /// Below this many colliders the sorted sweep along one axis is the
+    /// faster way to find overlapping boxes. Both ways find the same pairs
+    /// in the same order, so the limit changes speed and nothing else.
+    static let sweepLimit = 48
+
+    /// Every pair of overlapping boxes in which something can happen, as
+    /// two positions in the sorted `bounds`, in ascending order: exactly the
+    /// order in which the sweep along one axis visits them, and so the order
+    /// of the solver's rows whichever of the two found the pairs.
+    private mutating func overlaps() {
+        let count = bounds.count
+        if lows.count != count {
+            lows = Array(repeating: .zero, count: count)
+            highs = lows
+            rank = Array(repeating: 0, count: count)
+            live = Array(repeating: false, count: count)
+            planted = false
+        }
+        for (place, box) in bounds.enumerated() {
+            let body = bodies[box.index]
+            lows[box.index - 1] = box.low
+            highs[box.index - 1] = box.high
+            rank[box.index - 1] = Int32(place)
+            // Two colliders that are both asleep or both fixed never make a
+            // pair, so only the others need to look for partners.
+            live[place] = body.material.kind == .trigger
+                || !(body.sleeping || (bodies[body.owner ?? box.index].inverseMass == 0 && !body.moving))
+        }
+        // One tree per tick. Within a tick the boxes shift a little from
+        // slice to slice, and fitting the same tree around them again is
+        // much cheaper than sorting them into a new one.
+        if planted { tree.refit(low: lows, high: highs) } else { tree = BoundsTree(low: lows, high: highs) }
+        planted = true
+        var found = [UInt64]()
+        swap(&found, &overlapping)
+        found.removeAll(keepingCapacity: true)
+        let tree = tree, rank = rank, live = live, bounds = bounds
+        for place in 0..<count where live[place] {
+            let one = bounds[place]
+            tree.overlapping(one.low, one.high) { item in
+                let other = Int(rank[item])
+                // A pair of two live colliders is found from its earlier one.
+                if other == place || (other < place && live[other]) { return }
+                let two = bounds[other]
+                guard two.low.x <= one.high.x, two.high.x >= one.low.x, two.low.y <= one.high.y, two.high.y >= one.low.y,
+                      two.low.z <= one.high.z, two.high.z >= one.low.z else { return }
+                found.append(UInt64(min(place, other)) << 32 | UInt64(max(place, other)))
+            }
+        }
+        found.sort()
+        swap(&found, &overlapping)
+    }
+
+    /// Keep a pair of overlapping boxes if contact between them could
+    /// matter, and return how far the slice may run before they touch.
+    private mutating func admit(_ one: Int, _ two: Int, duration: Double) -> Double {
+        let i = min(one, two), j = max(one, two)
+        let a = bodies[i], b = bodies[j]
+        let left = a.owner ?? i, right = b.owner ?? j
+        if left == right { return 1 }
+        if !suppressed.isEmpty && suppressed.contains(pairKey(i, j)) { return 1 }
+        let trigger = a.material.kind == .trigger || b.material.kind == .trigger
+        if !trigger && bodies[left].inverseMass == 0 && bodies[right].inverseMass == 0 { return 1 }
+        if !trigger && (a.sleeping || (bodies[left].inverseMass == 0 && !a.moving)) &&
+            (b.sleeping || (bodies[right].inverseMass == 0 && !b.moving)) { return 1 }
+        if trigger && reports[pairKey(i, j)] != nil { return 1 }
+        pairs.append((i, j))
+        return physicsSweep(a, b, duration: duration)
     }
 
     private mutating func register(_ i: Int, _ j: Int, duration: Double) {
