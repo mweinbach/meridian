@@ -76,7 +76,7 @@ extension Editor {
                     throw StudioError.message("A mission, trigger, joint or cutscene uses “\(id)” or one of its children. Update those references before deleting it.")
                 }
             }
-            for index in lights.sorted(by: >) { game.environment.lights.remove(at: index) }
+            for index in lights.sorted(by: >) { try game.removeLight(at: index) }
             choose(.world)
         }
     }

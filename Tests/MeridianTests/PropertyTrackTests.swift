@@ -146,6 +146,26 @@ final class PropertyTrackTests: XCTestCase {
         XCTAssertTrue(game.remove("shade"))
     }
 
+    func testRemovingASceneLightRenumbersSequenceAndLoopTracks() throws {
+        let game = Game(terrain: false)
+        game.environment.lights = [PointLight(position: .zero, intensity: 1), PointLight(position: .zero, intensity: 2),
+                                   PointLight(position: .zero, intensity: 3)]
+        func dim(_ light: Int) -> PropertyTrack {
+            PropertyTrack(target: .light(light), path: "intensity", keys: [(0, [1]), (60, [4])])
+        }
+        try game.setCutscene(Cutscene(duration: 60, cameras: [CameraKey(tick: 0, position: .zero)], tracks: [dim(0), dim(2)]),
+                             named: "shot")
+        try game.setLoop(SceneLoop(duration: 60, tracks: [dim(0)]), named: "gone")
+        try game.setLoop(SceneLoop(duration: 60, tracks: [dim(1)]), named: "kept")
+        try game.removeLight(at: 0)
+        XCTAssertEqual(game.environment.lights.map(\.intensity), [2, 3])
+        XCTAssertEqual(game.cutscenes["shot"]?.tracks?.map(\.target), [.light(1)])
+        XCTAssertNil(game.animations["gone"])
+        XCTAssertEqual(game.animations["kept"]?.tracks.map(\.target), [.light(0)])
+        XCTAssertNoThrow(try game.load(game.save()))
+        XCTAssertThrowsError(try game.removeLight(at: 2))
+    }
+
     func testLoopsPlayOnTheWorldClockWithoutTouchingPhysics() throws {
         let game = try stage()
         try game.upsert(Entity(id: "crate", position: D3(0, 3, 0), body: Body(kind: .dynamic)))

@@ -68,6 +68,23 @@ extension Game {
         }
     }
 
+    /// Delete a scene light. Its tracks go with it and later lights renumber
+    /// in every sequence and loop. A loop left without tracks is removed.
+    public func removeLight(at index: Int) throws {
+        guard environment.lights.indices.contains(index) else { throw SceneError.invalidSnapshot }
+        environment.lights.remove(at: index)
+        for (name, shot) in cutscenes where shot.tracks != nil {
+            var next = shot.removingLight(index)
+            if next.tracks?.isEmpty == true { next.tracks = nil }
+            cutscenes[name] = next
+        }
+        for (name, loop) in animations {
+            var next = loop
+            next.tracks = loop.tracks.removingLight(index)
+            animations[name] = next.tracks.isEmpty ? nil : next
+        }
+    }
+
     /// Loops in name order, so overlapping loops resolve deterministically.
     var orderedLoops: [SceneLoop] {
         animations.isEmpty ? [] : animations.keys.sorted().map { animations[$0]! }

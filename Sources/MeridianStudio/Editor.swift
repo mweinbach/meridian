@@ -827,6 +827,7 @@ enum StudioError: LocalizedError {
                 let shot = original.renamingActor(id, to: replacement)
                 if shot != original { try game.setCutscene(shot, named: name) }
             }
+            game.renameLoopTargets(id, to: replacement)
             for (name, var joint) in game.joints where joint.a == id || joint.b == id {
                 if joint.a == id { joint.a = replacement }
                 if joint.b == id { joint.b = replacement }
