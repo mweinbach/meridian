@@ -99,3 +99,24 @@ extension Game {
     /// The glTF bytes of a bound shape's model, as an exporter's source file.
     func boundSource(_ key: String) -> Data? { assets.rigging.built[key]?.data }
 }
+
+extension Game {
+    /// Bind `shape` to `skeleton` as model `key` with automatic weights. A
+    /// binding already under `key` keeps its shape keys and skinning mode when
+    /// it skins the same shape; its weights are replaced.
+    @discardableResult
+    public func bind(shape: String, to skeleton: String, as key: String, weights auto: AutoWeights = AutoWeights(),
+                     skinning: SkinBinding.Skinning? = nil) throws -> AutoWeights.Report {
+        guard let rig = assets.rigging.skeletons[skeleton] else { throw ModelingError("No skeleton named \(skeleton)") }
+        let cage = try assets.cage(of: shape).cage
+        let (table, report) = try auto.weights(cage: cage, skeleton: rig)
+        var binding = assets.rigging.bindings[key].flatMap { $0.shape == shape ? $0 : nil }
+            ?? SkinBinding(shape: shape, skeleton: skeleton, vertices: cage.vertexCount)
+        binding.skeleton = skeleton
+        binding.vertices = cage.vertexCount
+        binding.weights = table.groups
+        if let skinning { binding.skinning = skinning == .linear ? nil : skinning }
+        try setBinding(binding, named: key)
+        return report
+    }
+}
