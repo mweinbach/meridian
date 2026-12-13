@@ -258,6 +258,7 @@ private func fail(_ error: Error) -> Never {
         file.addItem(.separator())
         item(file, "Import OBJ / glTF…", "i", #selector(importModel))
         item(file, "Import WAV…", "i", #selector(importAudio), shift: true)
+        editor.materialStudio.menu.install(in: file, editor: editor)
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = submenu("Edit")
         item(edit, "Undo", "z", #selector(undo))

@@ -74,7 +74,8 @@ public struct PropertyTrack: Codable, Equatable, Sendable {
     }
 
     /// Check the target, path, channel layout, keys and values.
-    func validate(entities: [String: Entity], lights: Int?, span: ClosedRange<Double>, allowsCamera: Bool) throws {
+    func validate(entities: [String: Entity], lights: Int?, span: ClosedRange<Double>, allowsCamera: Bool,
+                  materials: [String: VisualMaterial]? = nil) throws {
         switch target {
         case .entity(let id):
             guard let entity = entities[id] else { throw TrackError("No entity named '\(id)' for track \(label)") }
@@ -89,6 +90,10 @@ public struct PropertyTrack: Codable, Equatable, Sendable {
         case .camera:
             guard allowsCamera else { throw TrackError("Camera tracks play only inside a sequence") }
         case .environment: break
+        case .material(let name):
+            if let materials, materials[name] == nil {
+                throw TrackError("No library material named '\(name)' for track \(label). Copy a preset into the library to animate it.")
+            }
         }
         guard let property else {
             let known = AnimationRegistry.properties(for: target).map(\.path).joined(separator: ", ")
@@ -126,13 +131,14 @@ public struct PropertyTrack: Codable, Equatable, Sendable {
 
 extension Array where Element == PropertyTrack {
     /// Validate a list together: unique paths and no two tracks writing one value.
-    func validate(entities: [String: Entity], lights: Int?, span: ClosedRange<Double>, allowsCamera: Bool) throws {
+    func validate(entities: [String: Entity], lights: Int?, span: ClosedRange<Double>, allowsCamera: Bool,
+                  materials: [String: VisualMaterial]? = nil) throws {
         guard count <= PropertyTrack.maximumPerTimeline else {
             throw TrackError("At most \(PropertyTrack.maximumPerTimeline) property tracks")
         }
         var seen = Set<String>()
         for track in self {
-            try track.validate(entities: entities, lights: lights, span: span, allowsCamera: allowsCamera)
+            try track.validate(entities: entities, lights: lights, span: span, allowsCamera: allowsCamera, materials: materials)
             guard seen.insert(track.label).inserted else { throw TrackError("\(track.label) appears twice") }
             for other in AnimationRegistry.overlaps[track.path] ?? [] where seen.contains("\(track.target).\(other)") {
                 throw TrackError("\(track.label) conflicts with \(track.target).\(other)")

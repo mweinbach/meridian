@@ -8,6 +8,7 @@ public enum AnimationRegistry {
         case .light: light.map(\.property)
         case .environment: environment.map(\.property)
         case .camera: camera.map(\.property)
+        case .material: material.map(\.property)
         }
     }
 
@@ -17,6 +18,7 @@ public enum AnimationRegistry {
         case .light: lightPaths[path]?.property
         case .environment: environmentPaths[path]?.property
         case .camera: cameraPaths[path]?.property
+        case .material: materialPaths[path]?.property
         }
     }
 
@@ -170,7 +172,16 @@ public enum AnimationRegistry {
         }
     ]
 
-    static let entityPaths = index(entity), lightPaths = index(light)
+    /// Shared library material fields, addressed as `material:<name>`. Every
+    /// user of the material follows; inline per-entity overrides still apply.
+    static let material: [PropertyAccess<VisualMaterial>] = [
+        triple("color", .color, 0...65504, "linear RGB base color", { $0.color }, { $0.color = $1 }),
+        triple("emission", .color, 0...65504, "linear RGB radiance", { $0.emission }, { $0.emission = $1 }),
+        scalar("metallic", 0...1, "metalness", { $0.metallic }, { $0.metallic = $1 }),
+        scalar("roughness", 0...1, "roughness", { $0.roughness }, { $0.roughness = $1 })
+    ]
+
+    static let entityPaths = index(entity), lightPaths = index(light), materialPaths = index(material)
     static let environmentPaths = index(environment), cameraPaths = index(camera)
 
     private static func index<S>(_ table: [PropertyAccess<S>]) -> [String: PropertyAccess<S>] {

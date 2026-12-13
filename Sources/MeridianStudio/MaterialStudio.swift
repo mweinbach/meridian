@@ -1,0 +1,126 @@
+#if os(macOS)
+import AppKit
+import Meridian
+import SwiftUI
+
+/// Editor state that outlives the panels: rendered material swatches and the
+/// USD transfer in progress. Swatches render off the main actor and are keyed
+/// by the material's content, so an edit shows the previous image until the
+/// new one is ready.
+@MainActor final class MaterialStudio: ObservableObject {
+    @Published private(set) var swatches: [String: CGImage] = [:]
+    /// The material open in the library panel.
+    @Published var focused: String?
+    @Published var transfer: String?
+    var transferTask: Task<Void, Never>?
+    private var latest: [String: CGImage] = [:]
+    private var rendering = Set<String>()
+    lazy var menu = InterchangeMenu()
+
+    func swatch(_ key: String, name: String) -> CGImage? { swatches[key] ?? latest[name] }
+
+    /// Render a swatch unless it is cached or already in flight.
+    func prepare(_ key: String, name: String, look: VisualMaterial, albedo: Texture2D?) async {
+        guard swatches[key] == nil, rendering.insert(key).inserted else { return }
+        defer { rendering.remove(key) }
+        let image = await MaterialStudio.render(look, albedo: albedo, size: 96)
+        guard let image else { return }
+        if swatches.count > 512 { swatches.removeAll(keepingCapacity: true) }
+        swatches[key] = image
+        latest[name] = image
+    }
+
+    /// A content key: the encoded material and the identity of its albedo map.
+    static func key(_ look: VisualMaterial, albedo: Texture2D?) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let body = (try? encoder.encode(look)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return body + (albedo.map { "#\(ObjectIdentifier($0).hashValue)" } ?? "")
+    }
+
+    /// A lit sphere: key and fill lights, a sky-to-ground ambient, GGX specular and the albedo map in sphere UVs.
+    @concurrent nonisolated static func render(_ m: VisualMaterial, albedo: Texture2D?, size: Int) async -> CGImage? {
+        let level = albedo?.levels.last { $0.width >= 48 && $0.height >= 48 } ?? albedo?.levels.first
+        var bytes = [UInt8](repeating: 0, count: size * size * 4)
+        let keyLight = normalized(V3(-0.55, 0.7, 0.55)), fill = normalized(V3(0.8, 0.1, 0.4))
+        let r = max(0.045, m.roughness), a2 = r * r * r * r
+        let glass = m.shading == .glass
+        for py in 0..<size {
+            for px in 0..<size {
+                let x = (Float(px) + 0.5) / Float(size) * 2 - 1, y = 1 - (Float(py) + 0.5) / Float(size) * 2
+                let d2 = x * x + y * y
+                let coverage = min(1, max(0, (1 - sqrtf(d2)) * Float(size) * 0.5 + 0.5))
+                guard coverage > 0 else { continue }
+                let n = V3(x, y, sqrtf(max(0, 1 - min(1, d2))))
+                var base = m.color
+                if let level {
+                    let u = atan2f(n.x, n.z) / (2 * .pi) + 0.5, v = acosf(max(-1, min(1, n.y))) / .pi
+                    let tx = min(level.width - 1, Int(u * Float(level.width))), ty = min(level.height - 1, Int(v * Float(level.height)))
+                    let t = level[ty * level.width + tx]
+                    base *= V3(t.x, t.y, t.z)
+                }
+                let diffuse = base * (1 - m.metallic) * (glass ? 0.35 : 1)
+                let f0 = V3(repeating: 0.04) * (1 - m.metallic) + base * m.metallic
+                func lobe(_ l: V3, _ intensity: Float) -> V3 {
+                    let nl = max(0, dot(n, l))
+                    guard nl > 0 else { return .zero }
+                    let h = normalized(l + V3(0, 0, 1)), nh = max(0, dot(n, h)), nv = max(0.02, n.z)
+                    let dd = nh * nh * (a2 - 1) + 1, distribution = a2 / (.pi * dd * dd)
+                    let k = (r + 1) * (r + 1) / 8, g = nv / (nv * (1 - k) + k) * nl / (nl * (1 - k) + k)
+                    let fresnel = f0 + (V3(repeating: 1) - f0) * powf(1 - max(0, dot(h, V3(0, 0, 1))), 5)
+                    let specular = fresnel * (distribution * g / (4 * nv * nl + 1e-4))
+                    return (diffuse / .pi + specular) * (nl * intensity)
+                }
+                let sky = V3(0.55, 0.62, 0.72) * (0.5 + 0.5 * n.y) + V3(0.22, 0.2, 0.18) * (0.5 - 0.5 * n.y)
+                let reflected = 2 * n.z * n - V3(0, 0, 1)
+                let horizon = V3(0.6, 0.61, 0.63) * (0.55 + 0.45 * reflected.y)
+                let blur = horizon * (1 - r) + sky * r
+                var c = lobe(keyLight, 3.2) + lobe(fill, 0.8) + diffuse * sky * 0.55 + f0 * blur * (1 + 1.2 * (1 - r)) + m.emission
+                // Extended Reinhard on luminance, white point 4: keeps hue and saturation, so gold reads as gold.
+                let luminance = max(1e-5, dot(c, V3(0.2126, 0.7152, 0.0722)))
+                c = c * ((1 + luminance / 16) / (1 + luminance))
+                let alpha = coverage * (glass ? 0.75 : 1)
+                let o = (py * size + px) * 4
+                for i in 0..<3 {
+                    let lin = max(0, min(1, c[i]))
+                    let srgb = lin <= 0.0031308 ? lin * 12.92 : 1.055 * powf(lin, 1 / 2.4) - 0.055
+                    bytes[o + i] = UInt8(max(0, min(255, srgb * alpha * 255 + 0.5)))
+                }
+                bytes[o + 3] = UInt8(alpha * 255 + 0.5)
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+}
+
+/// A material's preview sphere. Renders in the background and keeps the last image while a new one is prepared.
+struct MaterialSwatch: View {
+    @ObservedObject var studio: MaterialStudio
+    let name: String
+    let look: VisualMaterial
+    let albedo: Texture2D?
+    var size: CGFloat = 34
+
+    var body: some View {
+        let key = MaterialStudio.key(look, albedo: albedo)
+        ZStack {
+            Circle().fill(Ink.inset).overlay(Circle().strokeBorder(Ink.border))
+            if let image = studio.swatch(key, name: name) {
+                Image(decorative: image, scale: 1).resizable().interpolation(.high)
+            }
+        }.frame(width: size, height: size)
+            .task(id: key) { await studio.prepare(key, name: name, look: look, albedo: albedo) }
+            .accessibilityHidden(true)
+    }
+}
+
+extension Editor {
+    func swatch(_ name: String, size: CGFloat = 34) -> MaterialSwatch? {
+        guard let look = shownMaterial(name) ?? game.visualMaterial(named: name) else { return nil }
+        return MaterialSwatch(studio: materialStudio, name: name, look: look, albedo: look.texture.flatMap(game.texture), size: size)
+    }
+}
+#endif

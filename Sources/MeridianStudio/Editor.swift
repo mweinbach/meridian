@@ -113,6 +113,9 @@ enum StudioError: LocalizedError {
     @Published var missionStep = 0 { didSet { invalidate() } }
     @Published var showingDirector = false
     @Published var showingHistory = false
+    @Published var showingMaterials = false
+    /// Material swatches and USD transfers; see MaterialStudio.swift.
+    let materialStudio = MaterialStudio()
     @Published var sequenceName = "" { didSet { invalidate() } }
     @Published var sequenceTick = 0 { didSet { invalidate() } }
     @Published var showingTimeline = false { didSet { invalidate() } }
@@ -394,7 +397,7 @@ enum StudioError: LocalizedError {
         token = UUID()
         let change: HistoryRecord.Change = local ? .entities(deltas, residual: SceneBytes.residualHash(after)) : .scene(old.image)
         history.push(HistoryRecord(label: label ?? describe(deltas, local: local), change: change,
-                                   before: old.image.state, after: editorState, coalesce: local ? coalesce : nil, time: Date()))
+                                   before: old.image.state, after: editorState, coalesce: coalesce, time: Date()))
         changed()
     }
 
@@ -460,6 +463,17 @@ enum StudioError: LocalizedError {
             }
             if pending == nil { try commit(old, label: label, coalesce: coalesce) }
             else { changed() }
+        } catch { report(error) }
+    }
+
+    /// Swap in a scene prepared off the main thread, such as an import, as one undo step.
+    func adopt(_ next: Game, label: String) {
+        guard !playing else { return }
+        do {
+            let old = try pending ?? baseline()
+            pending = nil
+            game = next
+            try commit(old, label: label)
         } catch { report(error) }
     }
 

@@ -16,7 +16,8 @@ extension Game {
     }
 
     /// Validate maps, the physical link and every user's derived mass before
-    /// committing. Deleting a referenced material is rejected.
+    /// committing. Deleting a referenced material is rejected; deleting an
+    /// unreferenced one also drops its sequence and loop tracks.
     public func setVisualMaterial(_ material: VisualMaterial?, named key: String) throws {
         guard VisualMaterial.validName(key) else { throw SceneError.invalidAsset(key) }
         var proposed = assets
@@ -42,10 +43,11 @@ extension Game {
             for entity in previous.1 { try? upsert(entity) }
             throw error
         }
+        if material == nil { removeMaterialTracks(key) }
         if !users.isEmpty { wakePhysics(); invalidateOcean() }
     }
 
-    /// Rename a library material and rebind every user in one step.
+    /// Rename a library material and rebind every user and track in one step.
     public func renameVisualMaterial(_ key: String, to name: String) throws {
         guard let material = assets.materials[key], VisualMaterial.validName(name), assets.materials[name] == nil
         else { throw SceneError.invalidAsset(name) }
@@ -57,6 +59,7 @@ extension Game {
             try upsert(entity)
         }
         assets.materials[key] = nil
+        renameMaterialTracks(key, to: name)
     }
 
     /// Bind entities to a material. `keepOverrides` false clears their inline

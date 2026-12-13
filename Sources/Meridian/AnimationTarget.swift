@@ -1,14 +1,16 @@
 import Foundation
 
 /// What a property track drives, written as `entity:<id>`, `light:<index>`
-/// for a scene light, `environment` or `camera`.
+/// for a scene light, `environment`, `camera` or `material:<name>` for a
+/// shared library material.
 public enum AnimationTarget: Hashable, Sendable, Codable, CustomStringConvertible {
-    case entity(String), light(Int), environment, camera
+    case entity(String), light(Int), environment, camera, material(String)
 
     public init?(_ text: String) {
         if text == "environment" { self = .environment }
         else if text == "camera" { self = .camera }
         else if text.hasPrefix("entity:"), text.count > 7 { self = .entity(String(text.dropFirst(7))) }
+        else if text.hasPrefix("material:"), text.count > 9 { self = .material(String(text.dropFirst(9))) }
         else if text.hasPrefix("light:"), let i = Int(text.dropFirst(6)), i >= 0, String(i) == text.dropFirst(6) {
             self = .light(i)
         } else { return nil }
@@ -19,7 +21,7 @@ public enum AnimationTarget: Hashable, Sendable, Codable, CustomStringConvertibl
         let text = try c.decode(String.self)
         guard let target = Self(text) else {
             throw DecodingError.dataCorruptedError(in: c, debugDescription:
-                "Unknown animation target '\(text)'. Use entity:<id>, light:<index>, environment or camera.")
+                "Unknown animation target '\(text)'. Use entity:<id>, light:<index>, environment, camera or material:<name>.")
         }
         self = target
     }
@@ -35,11 +37,17 @@ public enum AnimationTarget: Hashable, Sendable, Codable, CustomStringConvertibl
         case .light(let i): "light:\(i)"
         case .environment: "environment"
         case .camera: "camera"
+        case .material(let name): "material:\(name)"
         }
     }
 
     public var entityID: String? {
         if case .entity(let id) = self { return id }
+        return nil
+    }
+
+    public var materialName: String? {
+        if case .material(let name) = self { return name }
         return nil
     }
 }
