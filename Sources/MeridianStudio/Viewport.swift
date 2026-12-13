@@ -342,7 +342,7 @@ private final class Guides: NSView {
 
     /// Edit ▸ Copy and Paste copy the pose while posing; elsewhere they stay off.
     override func responds(to selector: Selector!) -> Bool {
-        if selector == #selector(NSText.copy(_:)) || selector == #selector(NSText.paste(_:)) { return editor.posed != nil }
+        if selector == #selector(NSText.copy(_:)) || selector == #selector(NSText.paste(_:)) { return MainActor.assumeIsolated { editor.posed != nil } }
         return super.responds(to: selector)
     }
     @objc func copy(_ sender: Any?) { editor.copyPose() }
