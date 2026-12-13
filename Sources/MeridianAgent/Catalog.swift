@@ -256,6 +256,7 @@ struct Catalog: Encodable {
             "name": "entity ID", "mesh": "cube | sphere | mesh, shape or model key", "position": "[x,y,z] local to parent",
             "material": "apply a generateMaterial set by name, then apply any explicit map, color or finish overrides",
             "physicalMaterial": "shared material key for contact mechanics and sound. Null clears it. A binding supplies friction and restitution.",
+            "visualMaterial": "material library key or preset, or null. Inline color tints, emission adds and other set appearance fields override it.",
             "wallThickness": "hollow wall gauge in metres or null. Changes inertia, material volume and structural vibration.",
             "vibration": "calculate a structure's vibration from connected triangles. Use {} for the current mesh, or null to restore analytic modes",
             "solidFraction": "occupied volume fraction in (0,1] for density-derived mass, requiring a dynamic body and physicalMaterial. Null or explicit mass selects manual mass.",
@@ -418,6 +419,8 @@ struct Catalog: Encodable {
         ])
     ].merging(Catalog.projectCommands) { a, _ in a }
         .merging(Catalog.mechanicalCommands) { a, _ in a }
+        .merging(Catalog.materialCommands) { a, _ in a }
+        .merging(Catalog.usdCommands) { a, _ in a }
         .merging(Catalog.authoringCommands) { a, _ in a }
         .merging(Catalog.workCommands) { a, _ in a }
         .merging(Catalog.curveCommands) { a, _ in a }

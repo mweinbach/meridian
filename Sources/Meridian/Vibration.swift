@@ -134,7 +134,8 @@ extension Assets {
                 error = max(error, Double(level.error * e.visualScale.max()))
             }
             let material: PhysicalMaterial
-            if let key = e.physicalMaterial ?? e.texture.flatMap({ files[$0]?.physicalMaterial }) {
+            let look = appearance(e)
+            if let key = look.physicalMaterial ?? look.texture.flatMap({ files[$0]?.physicalMaterial }) {
                 guard let value = Game.material(key, library: materials) else { throw SceneError.missingAsset(key) }
                 material = value
             } else {
@@ -154,7 +155,8 @@ extension Assets {
         vibrations = prepared
     }
 
-    func defaultSurface(of entity: Entity) -> FootstepSurface {
+    func defaultSurface(of source: Entity) -> FootstepSurface {
+        let entity = appearance(source)
         if let tag = entity.surface ?? entity.texture.flatMap({ files[$0]?.surface }) { return tag }
         let parts = models[entity.mesh]?.parts
         let part = parts?.count == 1 ? parts?.first?.material : nil

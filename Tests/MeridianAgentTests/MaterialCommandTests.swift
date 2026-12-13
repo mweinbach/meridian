@@ -1,0 +1,86 @@
+import Foundation
+import XCTest
+import Meridian
+@testable import MeridianAgent
+
+final class MaterialCommandTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var session: AgentSession!
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        session = try AgentSession(workspace: root)
+        try call(#"{"op":"createProject","path":"Works","remember":false}"#)
+    }
+
+    override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
+
+    @discardableResult private func call(_ command: String, ok: Bool = true,
+                                        file: StaticString = #filePath, line: UInt = #line) throws -> JSON {
+        let response = try session.execute(Data(command.utf8))
+        XCTAssertEqual(response.ok, ok, String(decoding: response.response.prefix(768), as: UTF8.self), file: file, line: line)
+        let body = try JSONDecoder().decode(JSON.self, from: response.response)
+        return try body.at(ok ? "/result" : "/error") ?? .null
+    }
+
+    /// The rendered material, read back through the public GLB exporter.
+    private func look(_ id: String) throws -> Material {
+        try XCTUnwrap(Model(data: session.game.exportGLB(entity: id), baseURL: root).parts.first?.material)
+    }
+
+    func testCreateAssignEditRenameAndDeleteThroughOperations() throws {
+        try call(#"{"op":"generateMaterial","name":"Rust","pattern":"paintedSteel","size":64}"#)
+        let made = try call(#"{"op":"material","action":"set","name":"Hull","base":"steel","color":[0.2,0.3,0.4],"texture":"Rust/color"}"#)
+        XCTAssertEqual(try made.at("/metallic"), .integer(1))
+        XCTAssertEqual(try made.at("/physicalMaterial"), .string("metal"))
+        try call(#"{"op":"material","action":"set","name":"steel","color":[1,1,1]}"#, ok: false)
+        try call(#"{"op":"material","action":"set","name":"Bad","texture":"Missing"}"#, ok: false)
+        try call(#"{"op":"material","action":"set","name":"Bad","roughness":3}"#, ok: false)
+        try call(#"{"op":"put","name":"A","visualMaterial":"Hull"}"#)
+        try call(#"{"op":"put","name":"B","position":[2,0,0]}"#)
+        try call(#"{"op":"put","name":"C","visualMaterial":"Nope"}"#, ok: false)
+        try call(#"{"op":"material","action":"assign","name":"Hull","entities":["B"],"keepOverrides":false}"#)
+        XCTAssertEqual(try call(#"{"op":"material","action":"users","name":"Hull"}"#), .array([.string("A"), .string("B")]))
+        try call(#"{"op":"material","action":"set","name":"Hull","roughness":0.15}"#)
+        try call(#"{"op":"assert","path":"/visualMaterials/Hull/roughness","equals":0.15}"#)
+        XCTAssertEqual(try look("B").roughness, 0.15)
+        try call(#"{"op":"material","action":"remove","name":"Hull"}"#, ok: false)
+        try call(#"{"op":"material","action":"rename","name":"Hull","to":"Shell"}"#)
+        try call(#"{"op":"assert","path":"/entities/A/visualMaterial","equals":"Shell"}"#)
+        let listing = try call(#"{"op":"material","action":"list"}"#)
+        XCTAssertEqual(try listing.at("/users/Shell"), .array([.string("A"), .string("B")]))
+        XCTAssertNotNil(try listing.at("/presets/0"))
+        try call(#"{"op":"material","action":"assign","name":null,"entities":["A","B"]}"#)
+        try call(#"{"op":"material","action":"remove","name":"Shell"}"#)
+        try call(#"{"op":"material","action":"get","name":"Shell"}"#, ok: false)
+        try call(#"{"op":"material","action":"rename","name":"Shell","to":"X","color":[1,1,1]}"#, ok: false)
+    }
+
+    func testExtractPersistsWithTheProjectAndReloads() throws {
+        try call(#"{"op":"put","name":"Lamp","color":[0.9,0.8,0.1],"emission":[3,2,1],"roughness":0.25,"shading":"glass"}"#)
+        let extracted = try call(#"{"op":"material","action":"extract","name":"Amber","entity":"Lamp"}"#)
+        XCTAssertEqual(try extracted.at("/shading"), .string("glass"))
+        try call(#"{"op":"assert","path":"/entities/Lamp/visualMaterial","equals":"Amber"}"#)
+        try call(#"{"op":"assert","path":"/entities/Lamp/roughness","equals":0.7}"#)
+        try call(#"{"op":"save"}"#)
+        let path = try XCTUnwrap(session.link?.scene)
+        try call(#"{"op":"reset"}"#)
+        try call(#"{"op":"load","path":"\#(path)"}"#)
+        try call(#"{"op":"assert","path":"/visualMaterials/Amber/emission/0","equals":3}"#)
+        XCTAssertEqual(try look("Lamp").kind, .glass)
+        XCTAssertEqual(try look("Lamp").roughness, 0.25)
+    }
+
+    func testMCPDescribesMaterialFields() throws {
+        let server = MCPServer(session: session)
+        func request(_ method: String, _ parameters: String = "{}") throws -> JSON {
+            let json = #"{"jsonrpc":"2.0","id":1,"method":"\#(method)","params":\#(parameters)}"#
+            return try JSONDecoder().decode(JSON.self, from: XCTUnwrap(server.execute(Data(json.utf8))))
+        }
+        _ = try request("initialize", #"{"protocolVersion":"2025-11-25"}"#)
+        guard case .array(let tools) = try request("tools/list").at("/result/tools") else { return XCTFail("No tools") }
+        let tool = try XCTUnwrap(tools.first { (try? $0.at("/name")) == .string("material") })
+        XCTAssertEqual(try tool.at("/inputSchema/properties/keepOverrides/type"), .string("boolean"))
+        XCTAssertEqual(try tool.at("/inputSchema/properties/entities/type"), .string("array"))
+    }
+}

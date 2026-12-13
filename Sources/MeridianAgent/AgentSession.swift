@@ -57,6 +57,7 @@ private struct Snapshot: Encodable {
     let missionStatus: MissionStatus?
     let physics: WorldPhysics
     let physicalMaterials: [String: PhysicalMaterial]
+    let visualMaterials: [String: VisualMaterial]
     let footwear: String?
     let usesRecordedAudio: Bool
     let environment: SceneEnvironment
@@ -226,6 +227,9 @@ public final class AgentSession {
             fields["kinematicViscosity"] = .real(physics.kinematicViscosity)
             return fields
         case "physicalMaterial": return try physicalMaterial(a)
+        case "material": return try material(a)
+        case "exportUSD": return try exportUSD(a)
+        case "importUSD": return try importUSD(a)
         case "acoustics":
             return try MechanicalReport(previewGame(a), filter: a.optionalString("name"))
         case "vibrationReport":
@@ -889,6 +893,7 @@ public final class AgentSession {
         e.alphaCutoff = try a.patch("alphaCutoff", e.alphaCutoff)
         e.surface = try a.patch("surface", e.surface)
         e.physicalMaterial = try a.mapName("physicalMaterial", keeping: e.physicalMaterial)
+        e.visualMaterial = try a.mapName("visualMaterial", keeping: e.visualMaterial)
         e.wallThickness = try a.patch("wallThickness", e.wallThickness)
         e.vibration = try a.patch("vibration", e.vibration, schema: Catalog.vibration)
         e.audio = try a.patch("audio", e.audio, schema: Catalog.emitter)
@@ -998,7 +1003,8 @@ public final class AgentSession {
                         lastDamage: lastDamage, tick: game.tick, camera: game.viewCamera,
                         viewMode: game.viewMode, player: game.player, avatar: game.avatar, contacts: game.contacts,
                         playerTriggers: game.playerTriggers, mission: game.mission, missionStatus: game.missionStatus,
-                        physics: game.physics, physicalMaterials: game.physicalMaterials, footwear: game.footwear,
+                        physics: game.physics, physicalMaterials: game.physicalMaterials,
+                        visualMaterials: game.visualMaterials, footwear: game.footwear,
                         usesRecordedAudio: game.usesRecordedAudio, environment: game.environment, environmentPresets: game.environmentPresets,
                         currentEnvironment: game.currentEnvironment, gameplayCamera: game.camera,
                         cutscenes: game.cutscenes, animations: game.animations, cutsceneStatus: game.cutsceneStatus,

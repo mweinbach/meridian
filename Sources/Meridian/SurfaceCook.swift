@@ -8,7 +8,8 @@ struct SurfaceCook {
 
     mutating func run(game: Game, stage: URL) throws {
         var cutoffs: [String: Float] = [:]
-        for entity in game.entities.values {
+        for source in game.entities.values {
+            let entity = game.appearance(of: source)
             guard let name = entity.texture else { continue }
             // An albedo override inherits the model's alpha test unless the
             // entity supplies one. Fit the strictest use of each shared map.

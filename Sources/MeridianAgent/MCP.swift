@@ -42,6 +42,7 @@ public final class MCPServer {
             return .object(shape)
         }
         switch name {
+        case _ where Self.interchangeOperations.contains(operation): shape = interchangeShape(name, operation: operation)
         case "volume" where operation == "ocean":
             return schema(Catalog.oceanVolume,name:"oceanVolume",nullable:true,description:description)
         case "cells" where operation == "oceanVolume":
@@ -59,7 +60,7 @@ public final class MCPServer {
             shape=number(2,1024,integer:true)
         case "depths" where operation == "soundings":
             shape=["type":.string("array"),"items":.object(number(-512,512)),"maxItems":.integer(1048576)]
-        case "physicalMaterial", "footwear":
+        case "physicalMaterial", "footwear", "visualMaterial":
             shape["type"] = .array([.string("string"), .string("null")])
         case "vibration": return schema(Catalog.vibration, name: name, nullable: true, description: description)
         case "order" where operation == "vibration": shape = number(2, Double(MeshModes.maximumOrder), integer: true)

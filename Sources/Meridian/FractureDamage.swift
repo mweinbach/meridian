@@ -139,7 +139,7 @@ extension Game {
             var next = entity
             next.fracture = wall
             edits.append((entity, next))
-            color += entity.color
+            color += appearance(of: entity).color
             let grid = MasonryGrid(wall.columns, wall.rows)
             let budget = hit.direction == nil ? hit.energy * 720 : hit.energy * 12
             let total = releases.reduce(Float(0)) { $0 + $1.energy }
