@@ -15,6 +15,34 @@ public struct USDExportOptions: Sendable, Equatable {
     public var lights = true
     /// Image aspect used for the camera apertures.
     public var aspect: Float = 16.0 / 9.0
+    /// A shot of `sequence`: its range, camera and look, pinned throughout.
+    public var shot: String?
+    /// A world-clock loop, sampled over one cycle that closes on its first sample.
+    public var loop: String?
+    /// Tick range `start..<end` on the sequence, shot or loop clock, or in
+    /// ticks after the current state. Overrides a shot's own range, for handles.
+    public var start: Int?
+    public var end: Int?
+    /// Sample at this many frames per second on the clock's frame grid
+    /// (frame f at tick f·60/fps) and write time codes in frames.
+    public var frameRate: Int?
+    /// Error bound for dropping samples, relative to each value above 1.
+    /// Giving it or any range option samples every channel: animated lights,
+    /// material inputs, sun and sky, with held segments kept stepped.
+    public var tolerance: Double?
+    /// Camera entities become `UsdGeomCamera` prims, and every camera uses
+    /// focal length and apertures in tenths of a stage unit, as USD defines them.
+    public var cameras = false
+    /// Rigged models become `UsdSkel` skeletons, skinned meshes and blend shapes,
+    /// with their posed joints sampled into a `SkelAnimation`.
+    public var skeletons = false
+    /// Polygon-modelled shapes keep their n-gon faces and creases.
+    public var polygons = false
+    /// With `polygons`, a stack ending in subdivision exports its cage with
+    /// `subdivisionScheme = "catmullClark"` instead of the refined faces.
+    public var subdivision = false
+
+    public static let defaultTolerance = 1e-6
 
     public init(root: String? = nil, ticks: Int? = nil, sequence: String? = nil, stride: Int = 1,
                 deforming: Bool = false, camera: Bool = true, lights: Bool = true, aspect: Float = 16.0 / 9.0) {
@@ -62,26 +90,21 @@ extension Game {
     /// Simulate on a fork and write the transform hierarchy, meshes, materials,
     /// camera and lights. The caller's scene, clock and caches are never touched.
     public func exportUSD(_ options: USDExportOptions = USDExportOptions(), textureFolder: String = "textures") throws -> USDPackage {
-        guard (1...600).contains(options.stride), options.ticks.map({ (0...USDExportOptions.maximumTicks).contains($0) }) != false,
-              (0.1...10).contains(options.aspect) else { throw ModelingError("Use stride 1...600, ticks 0...216000 and aspect 0.1...10") }
+        let plan = try options.plan(for: self)
         if let root = options.root, entities[root] == nil { throw ModelingError("No entity named \(root)") }
         let copy = try fork()
-        var total = options.ticks ?? 0
-        if let name = options.sequence {
-            guard let shot = copy.cutscenes[name] else { throw ModelingError("No sequence named \(name)") }
+        if let name = plan.sequence {
             try copy.playCutscene(name)
-            total = min(options.ticks ?? shot.duration - 1, shot.duration - 1)
+            if let shot = plan.shot { try copy.pinShot(shot) }
         }
         var stage = USDStageWriter(options: options, textureFolder: textureFolder, game: copy)
-        var time = 0
-        while true {
-            try stage.capture(copy, time: time)
-            if time >= total { break }
-            let n = min(options.stride, total - time)
-            copy.step(ticks: n)
-            time += n
+        var at = 0
+        for (tick, code) in zip(plan.ticks, plan.codes) {
+            if tick > at { copy.step(ticks: tick - at) }
+            at = tick
+            try stage.capture(copy, time: code)
         }
-        return try stage.finish(endTime: time)
+        return try stage.finish(plan: plan)
     }
 
     /// Entities in parent-before-child order with siblings sorted by ID.
