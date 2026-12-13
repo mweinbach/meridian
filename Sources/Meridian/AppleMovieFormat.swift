@@ -45,18 +45,33 @@ extension AppleMovie {
         return settings
     }
 
+    /// The HUD drawn over an 8-bit RGBA frame. AppKit draws it on the main
+    /// actor; the frame around it can be encoded anywhere.
+    nonisolated(nonsending) static func heads(_ overlay: MissionOverlay.Snapshot, over rgba: [UInt8],
+                                              settings: RenderSettings) async throws -> [UInt8] {
+        try await MainActor.run {
+            var drawn = rgba
+            _ = try MissionOverlay.composite(overlay, into: &drawn, settings: settings, movie: true)
+            return drawn
+        }
+    }
+
+    /// A HUD for a deep frame: the 8-bit transform without and with it drawn.
+    nonisolated(nonsending) static func deepHeads(_ overlay: MissionOverlay.Snapshot, _ image: HDRFrame, settings: RenderSettings,
+                                                  transform: DisplayTransform) async throws -> (plain: [UInt8], drawn: [UInt8]) {
+        let base = transform.rgb8(image, settings: settings)
+        var plain = [UInt8](repeating: 255, count: base.count / 3 * 4)
+        for p in 0..<(base.count / 3) { for c in 0..<3 { plain[p * 4 + c] = base[p * 3 + c] } }
+        return (plain, try await heads(overlay, over: plain, settings: settings))
+    }
+
     /// 16-bit big-endian ARGB with the transform applied. A HUD is SDR: it is
     /// drawn over the same transform at 8 bits and only its pixels are replaced.
-    static func deepBuffer(_ pool: CVMutablePixelBuffer.Pool, _ image: HDRFrame, overlay: MissionOverlay.Snapshot?,
+    static func deepBuffer(_ pool: CVMutablePixelBuffer.Pool, _ image: HDRFrame, hud: (plain: [UInt8], drawn: [UInt8])?,
                            settings: RenderSettings, transform: DisplayTransform) throws -> CVReadOnlyPixelBuffer {
         var rgb = transform.rgb16(image, settings: settings)
-        if let overlay {
-            let base = transform.rgb8(image, settings: settings)
-            var rgba = [UInt8](repeating: 255, count: base.count / 3 * 4)
-            for p in 0..<(base.count / 3) { for c in 0..<3 { rgba[p * 4 + c] = base[p * 3 + c] } }
-            let plain = rgba
-            _ = try MissionOverlay.composite(overlay, into: &rgba, settings: settings, movie: true)
-            for p in 0..<(base.count / 3) where rgba[p * 4..<p * 4 + 3] != plain[p * 4..<p * 4 + 3] {
+        if let (plain, rgba) = hud {
+            for p in 0..<(plain.count / 4) where rgba[p * 4..<p * 4 + 3] != plain[p * 4..<p * 4 + 3] {
                 for c in 0..<3 { rgb[p * 3 + c] = UInt16(rgba[p * 4 + c]) * 257 }
             }
         }

@@ -47,10 +47,10 @@ import Meridian
     }
 }
 
-/// Runs queued shots one at a time. Sequences render on a worker thread with
-/// a forked scene; movies encode on the main actor between frames, as the
-/// movie writer requires. Cancel stops after the current frame; resume skips
-/// sequence frames already complete on disk.
+/// Runs queued shots one at a time, strictly in order. Every job simulates,
+/// renders and encodes on a worker thread with a forked scene, so the editor
+/// stays responsive. Cancel stops after the current frame and leaves no
+/// partial movie; resume skips sequence frames already complete on disk.
 @MainActor final class RenderQueue: ObservableObject {
     @Published private(set) var entries = [RenderEntry]()
     private var worker: Task<Void, Never>?
@@ -135,24 +135,28 @@ import Meridian
 
     private static func render(_ entry: RenderEntry) async throws {
         let plan = entry.plan, base = entry.base
-        if plan.format == .movie {
-            if RenderEdit.handles(plan) { try await editMovie(entry); return }
-            let (game, ticks) = try RenderSequence.prepare(plan, base: base, game: try entry.scene.fork())
-            try await movie(entry, game: game, ticks: ticks)
+        let raster = plan.renderer == .metal ? try AppleRenderer() : nil
+        let report: @Sendable (RenderProgress) -> Void = { progress in Task { @MainActor in entry.record(progress) } }
+        guard plan.format == .movie else {
+            try await sequence(plan, scene: try entry.scene.fork(), base: base, raster: raster, progress: report)
             return
         }
-        let raster = plan.renderer == .metal ? RasterBox(try AppleRenderer()) : nil
-        let report: @Sendable (RenderProgress) -> Void = { progress in Task { @MainActor in entry.record(progress) } }
-        try await sequence(plan, scene: try entry.scene.fork(), base: base, raster: raster, progress: report)
+        let target = entry.outputURL, files = FileManager.default
+        if files.fileExists(atPath: target.path) && !plan.overwrite {
+            throw RenderJobError("\(target.lastPathComponent) exists. Turn on Replace existing to overwrite it.")
+        }
+        try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if RenderEdit.handles(plan) { try await editMovie(plan, scene: try entry.scene.fork(), to: target, raster: raster, progress: report) }
+        else { try await movie(plan, scene: try entry.scene.fork(), base: base, to: target, raster: raster, progress: report) }
     }
 
-    /// Prepare and render on a worker thread, so a long start tick or trace never stalls the editor.
-    @concurrent private static func sequence(_ plan: RenderJobPlan, scene: sending Game, base: URL, raster: RasterBox?,
-                                             progress: @escaping @Sendable (RenderProgress) -> Void) async throws {
+    /// Frames for a job on a worker thread. The raster renderer lives on the
+    /// main actor and is borrowed one frame at a time; a cancel stops before the next frame.
+    nonisolated static func frames(_ plan: RenderJobPlan, raster: AppleRenderer?) throws -> FrameRenderer {
         let inner: FrameRenderer
         if let raster {
             inner = FrameRenderer(name: "Metal raster", indirect: true) { scene, settings, _ in
-                try DispatchQueue.main.sync { try MainActor.assumeIsolated { try raster.renderer.render(scene, settings: settings) } }
+                try DispatchQueue.main.sync { try MainActor.assumeIsolated { try raster.render(scene, settings: settings) } }
             }
         } else if plan.renderer == .metalPath {
             let tracer = try MetalRayRenderer()
@@ -163,10 +167,28 @@ import Meridian
         } else {
             inner = try FrameRenderer.portable(plan)
         }
-        let frames = FrameRenderer(name: inner.name, indirect: inner.indirect, samples: inner.samples, bounces: inner.bounces) {
+        return FrameRenderer(name: inner.name, indirect: inner.indirect, samples: inner.samples, bounces: inner.bounces) {
             try Task.checkCancellation()
             return try inner.render($0, $1, $2)
         }
+    }
+
+    /// Progress for each encoded movie frame, timed from the one before.
+    nonisolated static func movieProgress(_ plan: RenderJobPlan, _ report: @escaping @Sendable (RenderProgress) -> Void) -> (Int, Int) -> Void {
+        let clock = ContinuousClock()
+        var last = clock.now
+        return { frame, count in
+            let now = clock.now, elapsed = now - last
+            last = now
+            report(RenderProgress(item: 0, name: plan.name, frame: frame, frames: count, written: true,
+                                  seconds: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) * 1e-18))
+        }
+    }
+
+    /// Prepare and render on a worker thread, so a long start tick or trace never stalls the editor.
+    @concurrent private static func sequence(_ plan: RenderJobPlan, scene: sending Game, base: URL, raster: AppleRenderer?,
+                                             progress: @escaping @Sendable (RenderProgress) -> Void) async throws {
+        let frames = try frames(plan, raster: raster)
         if RenderEdit.handles(plan) {
             _ = try RenderSequence.render(plan, base: base, live: scene, renderer: frames, progress: progress)
             return
@@ -175,48 +197,16 @@ import Meridian
         _ = try RenderSequence.run(plan, game: game, ticks: ticks, base: base, renderer: frames, progress: progress)
     }
 
-    private static func movie(_ entry: RenderEntry, game: Game, ticks: Int) async throws {
+    /// Simulate, render and encode a movie on a worker thread. The movie
+    /// appears only once complete; a cancel or failure leaves nothing behind.
+    @concurrent private static func movie(_ plan: RenderJobPlan, scene: sending Game, base: URL, to target: URL, raster: AppleRenderer?,
+                                          progress: @escaping @Sendable (RenderProgress) -> Void) async throws {
         guard #available(macOS 26, *) else { throw RenderJobError("Movie output needs macOS 26 or later") }
-        let plan = entry.plan
-        let target = entry.outputURL
-        let files = FileManager.default
-        if files.fileExists(atPath: target.path) && !plan.overwrite {
-            throw RenderJobError("\(target.lastPathComponent) exists. Turn on Replace existing to overwrite it.")
-        }
-        try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let inner: FrameRenderer
-        switch plan.renderer {
-        case .metal:
-            let raster = try AppleRenderer()
-            inner = FrameRenderer(name: raster.name, indirect: true) { scene, settings, _ in try raster.render(scene, settings: settings) }
-        case .metalPath:
-            let tracer = try MetalRayRenderer()
-            inner = FrameRenderer(name: "Metal path tracing", indirect: false, samples: plan.samples, bounces: plan.bounces) {
-                try tracer.render($0, settings: $1, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, seed: $2)
-            }
-        default: inner = try FrameRenderer.portable(plan)
-        }
-        let clock = ContinuousClock()
-        var last = clock.now
-        let frames = FrameRenderer(name: inner.name, indirect: inner.indirect) {
-            try Task.checkCancellation()
-            return try inner.render($0, $1, $2)
-        }
+        let (game, ticks) = try RenderSequence.prepare(plan, base: base, game: scene)
         let shot = plan.item.shot == nil ? nil : game.currentShot
-        try await AppleMovie.export(game, to: target, frames: frames, settings: plan.settings(for: shot), ticks: ticks, fps: plan.fps,
-                                    shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
-                                    transform: plan.transform(for: shot), progress: { frame, count in
-            let now = clock.now, elapsed = now - last
-            last = now
-            entry.record(RenderProgress(item: 0, name: plan.name, frame: frame, frames: count, written: true,
-                                        seconds: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) * 1e-18))
-        })
+        try await AppleMovie.export(game, to: target, frames: frames(plan, raster: raster), settings: plan.settings(for: shot), ticks: ticks,
+                                    fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
+                                    transform: plan.transform(for: shot), progress: movieProgress(plan, progress))
     }
-}
-
-/// The raster renderer lives on the main actor; a worker borrows it one frame at a time.
-private final class RasterBox: @unchecked Sendable {
-    let renderer: AppleRenderer
-    init(_ renderer: AppleRenderer) { self.renderer = renderer }
 }
 #endif

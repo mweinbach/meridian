@@ -6,9 +6,10 @@ import CoreVideo
 /// Movie export of an edit: clips mixed in scene-linear light, then tone
 /// mapped once per frame; the soundtrack carries each clip's own mix.
 @available(macOS 26, *)
-@MainActor public enum AppleEditMovie {
+public enum AppleEditMovie {
+    /// Runs on the caller's actor, so a host can encode off the main thread.
     @discardableResult
-    public static func export(_ player: EditPlayer, base: Game, to url: URL, frames: FrameRenderer, settings: RenderSettings,
+    nonisolated(nonsending) public static func export(_ player: EditPlayer, base: Game, to url: URL, frames: FrameRenderer, settings: RenderSettings,
                               fps: Int = 24, shutter: Double = 0, audio: Bool = true, codec: MovieCodec = .h264,
                               transform: DisplayTransform = .filmic, animatic: Bool = false,
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> AppleMovie.Report {
@@ -83,7 +84,7 @@ import CoreVideo
                         }
                     }
                     let pixels = try autoreleasepool {
-                        if deep { return try AppleMovie.deepBuffer(pool, exposure.image, overlay: nil, settings: settings, transform: transform) }
+                        if deep { return try AppleMovie.deepBuffer(pool, exposure.image, hud: nil, settings: settings, transform: transform) }
                         var rgba = exposure.image.rgba8(settings: settings)
                         return try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h)
                     }

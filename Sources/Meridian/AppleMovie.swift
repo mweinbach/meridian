@@ -7,7 +7,7 @@ import CoreVideo
 /// Offline capture runs on the simulation clock. The encoder provides
 /// backpressure, so slow shots take longer to export without losing frames.
 @available(macOS 26, *)
-@MainActor public enum AppleMovie {
+public enum AppleMovie {
     public enum Failure: Error { case invalidSettings, unavailableEncoder, missingBuffer, conversionFailed, incomplete }
 
     public struct Report: Sendable {
@@ -17,7 +17,7 @@ import CoreVideo
     /// Capture a copy and atomically publish it after the video and audio
     /// encoders have both drained. Zero degrees preserves point sampling.
     /// A nonzero shutter must cover at least one 60 Hz simulation interval.
-    @discardableResult
+    @discardableResult @MainActor
     public static func export(_ source: Game, to url: URL, renderer: AppleRenderer,
                               settings: RenderSettings, ticks: Int, fps: Int = 30,
                               shutter: Double = 0, hud: Bool = true, audio: Bool = true,
@@ -31,9 +31,10 @@ import CoreVideo
     }
 
     /// Any frame source, including the path tracers. Each pose is rendered from
-    /// a fresh accumulation with a seed derived from its clip tick.
+    /// a fresh accumulation with a seed derived from its clip tick. Runs on
+    /// the caller's actor, so a host can encode off the main thread.
     @discardableResult
-    public static func export(_ source: Game, to url: URL, frames: FrameRenderer,
+    nonisolated(nonsending) public static func export(_ source: Game, to url: URL, frames: FrameRenderer,
                               settings: RenderSettings, ticks: Int, fps: Int = 30,
                               shutter: Double = 0, hud: Bool = true, audio: Bool = true,
                               codec: MovieCodec = .h264, transform: DisplayTransform = .filmic,
@@ -124,11 +125,16 @@ import CoreVideo
                     }
                     // A cut closes the old shutter before the new pose can
                     // contribute. Tone mapping and UI run once per output.
-                    let pixels = try autoreleasepool {
-                        if deep { return try deepBuffer(pool, exposure.image, overlay: overlay, settings: settings, transform: transform) }
-                        var rgba = exposure.image.rgba8(settings: settings)
-                        if let overlay { _ = try MissionOverlay.composite(overlay, into: &rgba, settings: settings, movie: true) }
-                        return try pixelBuffer(pool, rgba: &rgba, width: w, height: h)
+                    let image = exposure.image
+                    let pixels: CVReadOnlyPixelBuffer
+                    if deep {
+                        var hud: (plain: [UInt8], drawn: [UInt8])?
+                        if let overlay { hud = try await deepHeads(overlay, image, settings: settings, transform: transform) }
+                        pixels = try autoreleasepool { try deepBuffer(pool, image, hud: hud, settings: settings, transform: transform) }
+                    } else {
+                        var rgba = image.rgba8(settings: settings)
+                        if let overlay { rgba = try await heads(overlay, over: rgba, settings: settings) }
+                        pixels = try autoreleasepool { try pixelBuffer(pool, rgba: &rgba, width: w, height: h) }
                     }
                     try await pictures.append(pixels, with: CMTime(value: Int64(frame), timescale: Int32(fps)))
                     progress(frame, schedule.frames)

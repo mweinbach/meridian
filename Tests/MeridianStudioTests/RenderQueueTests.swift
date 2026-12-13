@@ -128,5 +128,51 @@ final class RenderQueueTests: XCTestCase {
         XCTAssertEqual(rerun.written, 1, "only the missing frame renders again")
         XCTAssertEqual(rerun.skipped, 3)
     }
+
+    @MainActor func testMoviesEncodeOffTheMainThreadAndACancelLeavesNothingBehind() async throws {
+        guard #available(macOS 26, *) else { throw XCTSkip("Movie output needs macOS 26") }
+        let out = try folder(), files = FileManager.default
+        let game = Game(terrain: false)
+        try game.upsert(Entity(id: "Box", position: D3(0, 0, -3), velocity: D3(0.2, 0, 0)))
+        try game.setCutscene(Cutscene(duration: 3_600, cameras: [CameraKey(tick: 0, position: D3(0, 0, 2))]), named: "Long")
+        try game.setEdit(Edit(clips: [EditClip(sequence: "Long")]), named: "Whole")
+        func movie(_ name: String) -> RenderDraft {
+            var draft = RenderDraft(sequence: "Long", folder: out)
+            draft.name = name
+            draft.output = .mp4
+            draft.renderer = .software
+            draft.width = 32
+            draft.height = 18
+            draft.fps = 60
+            return draft
+        }
+        var whole = movie("Cut")
+        whole.cut.source = .edit("Whole")
+        var short = movie("Next")
+        short.frames = 30
+        let queue = RenderQueue()
+        let cut = try queue.enqueue(whole.item(), from: game, base: out)
+        let next = try queue.enqueue(short.item(), from: game, base: out)
+        let deadline = Date().addingTimeInterval(20)
+        while cut.frame == 0 && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertGreaterThan(cut.frame, 0, "progress reaches the panel")
+        XCTAssertEqual(next.status, .queued, "jobs run one at a time, in order")
+
+        // Hold the main thread: an encoder that needed it could not write a byte.
+        func written() -> Int {
+            ((try? files.contentsOfDirectory(at: out, includingPropertiesForKeys: [.fileSizeKey])) ?? [])
+                .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        }
+        let before = written()
+        var grew = false
+        while !grew && Date() < deadline { usleep(2_000); grew = written() > before }
+        XCTAssertTrue(grew, "the movie keeps encoding while the main thread is busy")
+
+        queue.cancel(cut)
+        await queue.idle()
+        XCTAssertEqual(cut.status, .cancelled)
+        XCTAssertEqual(next.status, .done, "a cancelled job does not stop the next")
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: out.path), ["Next.mp4"], "no partial movie or temporary file is left")
+    }
 }
 #endif
