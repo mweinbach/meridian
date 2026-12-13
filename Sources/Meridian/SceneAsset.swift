@@ -128,7 +128,8 @@ struct Assets {
         if let key = source.visualMaterial, VisualMaterial.named(key, library: materials) == nil {
             throw SceneError.missingAsset(key)
         }
-        guard source.color.validRadiance, source.emission.validRadiance else { throw SceneError.invalidEntity(source.id) }
+        guard source.color.validRadiance, source.emission.validRadiance,
+              source.materialOverrides.map(Entity.validOverrides) != false else { throw SceneError.invalidEntity(source.id) }
         let entity = appearance(source)
         guard !entity.id.isEmpty, entity.position.inWorld, entity.velocity.inWorld,
               entity.yaw.isFinite, entity.spin.isFinite, (entity.pitch ?? 0).isFinite, (entity.roll ?? 0).isFinite,

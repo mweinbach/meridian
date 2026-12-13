@@ -107,6 +107,7 @@ Limits:
 | `light:<index>` | the entity light paths without `light.` |
 | `environment` | `sunDirection`, `sunColor`, `fogDensity`, `weather.wind`, `weather.rain`, `weather.wetness`, `indirect`, `shadowRadius`, `effects.saturation`, `effects.vignette`, `effects.occlusion`, `effects.sunAngle`, `skyLight.intensity`, `skyLight.rotation`, `skyLight.tint`, `skyLight.background` |
 | `camera` | `position`, `yaw`, `pitch`, `fovY`, `aim`, `lens.fStop`, `lens.focusDistance`, `lens.sensorHeightMM`, `lens.shadowRadius` |
+| `material:<name>` | `color`, `emission`, `metallic`, `roughness` of a library material, for every user at once |
 
 Kinds and channel counts:
 
@@ -151,6 +152,14 @@ The environment is layered in this order:
 3. sequence sky keys
 4. sequence tracks
 
+Library materials are layered in this order, and every user resolves against the result:
+
+1. the stored library value
+2. scene loops, by name
+3. sequence tracks
+
+Material tracks change only what is drawn, never the library, the save or gameplay.
+
 The sequence camera evaluates its camera keys, then its camera tracks. `aim` is applied last and sets the yaw and pitch.
 
 Scene loops:
@@ -165,6 +174,7 @@ Scene loops:
 - Removing an entity that any track or loop references fails.
 - `Cutscene.removingLight(_:)` drops tracks for a deleted scene light and shifts the indices above it.
 - Sequences validate light indices against the environment when they are set.
+- A `material:<name>` track must name a library material, not a preset. Renaming the material (`Game.renameVisualMaterial`) rewrites its tracks in every sequence and loop. Deleting it removes them, and a loop left with no tracks is removed.
 
 ## Converting keys
 

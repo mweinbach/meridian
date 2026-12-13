@@ -234,7 +234,8 @@ public struct Cutscene: Codable, Equatable, Sendable {
         }
         if let tracks {
             do {
-                try tracks.validate(entities: entities, lights: lights, span: 0...Double(duration), allowsCamera: true)
+                try tracks.validate(entities: entities, lights: lights, span: 0...Double(duration), allowsCamera: true,
+                                    materials: assets.materials)
             } catch let error as TrackError {
                 throw TrackError("Sequence \(name): \(error.message)")
             }

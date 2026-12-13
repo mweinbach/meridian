@@ -4,7 +4,8 @@ import Foundation
 /// `Entity.visualMaterial`; their inline appearance fields then act as
 /// per-entity overrides, combined by `VisualMaterial.resolve`:
 /// color multiplies (white is neutral), emission adds, metallic overrides
-/// when nonzero, roughness when it differs from 0.7, and every optional map,
+/// when nonzero, roughness when it differs from 0.7 (either also when listed
+/// in `Entity.materialOverrides`), and every optional map,
 /// shading model, alpha cutoff, UV mapping or physical binding overrides
 /// when set. Model parts apply the same rules on top of their own materials.
 public struct VisualMaterial: Codable, Sendable, Equatable {
@@ -100,8 +101,8 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         var e = entity
         e.color = m.color * entity.color
         e.emission = m.emission + entity.emission
-        if entity.metallic == 0 { e.metallic = m.metallic }
-        if entity.roughness == 0.7 { e.roughness = m.roughness }
+        if entity.metallic == 0 && entity.materialOverrides?.contains("metallic") != true { e.metallic = m.metallic }
+        if entity.roughness == 0.7 && entity.materialOverrides?.contains("roughness") != true { e.roughness = m.roughness }
         e.texture = entity.texture ?? m.texture
         e.normalMap = entity.normalMap ?? m.normalMap
         e.orm = entity.orm ?? m.orm
@@ -129,6 +130,7 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         e.shading = nil
         e.alphaCutoff = nil
         e.uv = nil
+        e.materialOverrides = nil
         return (m, e)
     }
 }

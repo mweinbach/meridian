@@ -24,7 +24,7 @@ public struct SceneLoop: Codable, Equatable, Sendable {
         return min(span, max(0, t - span * (t / span).rounded(.down)))
     }
 
-    func validate(name: String, entities: [String: Entity], lights: Int?) throws {
+    func validate(name: String, entities: [String: Entity], lights: Int?, materials: [String: VisualMaterial]? = nil) throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 160 else {
             throw TrackError("A loop needs a nonblank name of up to 160 characters")
         }
@@ -33,7 +33,8 @@ public struct SceneLoop: Codable, Equatable, Sendable {
         }
         guard !tracks.isEmpty else { throw TrackError("Loop \(name) has no tracks") }
         do {
-            try tracks.validate(entities: entities, lights: lights, span: 0...Double(duration), allowsCamera: false)
+            try tracks.validate(entities: entities, lights: lights, span: 0...Double(duration), allowsCamera: false,
+                                materials: materials)
         } catch let error as TrackError {
             throw TrackError("Loop \(name): \(error.message)")
         }
@@ -55,7 +56,7 @@ extension Game {
             guard animations.count < SceneLoop.maximumCount || animations[name] != nil else {
                 throw TrackError("At most \(SceneLoop.maximumCount) loops")
             }
-            try loop.validate(name: name, entities: entities, lights: environment.lights.count)
+            try loop.validate(name: name, entities: entities, lights: environment.lights.count, materials: assets.materials)
         }
         if animations[name]?.tracks.movedEntities != loop?.tracks.movedEntities { invalidateOcean() }
         animations[name] = loop
@@ -101,6 +102,7 @@ extension Game {
             return environment.lights.indices.contains(i) ? values(AnimationRegistry.light, environment.lights[i]) : nil
         case .environment: return values(AnimationRegistry.environment, environment)
         case .camera: return values(AnimationRegistry.camera, camera)
+        case .material(let name): return assets.materials[name].map { values(AnimationRegistry.material, $0) }
         }
     }
 }

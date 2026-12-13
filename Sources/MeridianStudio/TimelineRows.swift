@@ -114,6 +114,7 @@ enum TimelineRows {
         case .light(let i): "Point light \(i + 1)"
         case .environment: "Environment"
         case .camera: "Camera"
+        case .material(let name): "Material · \(name)"
         }
     }
 
@@ -123,6 +124,7 @@ enum TimelineRows {
         case .light: "lightbulb"
         case .environment: "sun.max"
         case .camera: "video"
+        case .material: "circle.lefthalf.filled"
         }
     }
 

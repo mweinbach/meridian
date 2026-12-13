@@ -51,6 +51,9 @@ public struct Entity: Codable, Sendable, Equatable {
     public var basin: BasinSettings?
     /// Scene library material or preset. The inline look above overrides it; see VisualMaterial.
     public var visualMaterial: String?
+    /// Inline `metallic` or `roughness` kept even at its neutral value while a
+    /// material is bound, so an override can be exactly 0 or 0.7. Sorted, unique.
+    public var materialOverrides: [String]?
     /// Attach visual children in parent model rest space, not joint-local axes.
     public var joint: String?
     var fragment: FractureFragment?
@@ -168,6 +171,8 @@ public final class Game {
     var basinStates: [String: BasinState] = [:]
     var basinMeshes: [String: Mesh] = [:]
     private var maskCache = MaskedTextures()
+    /// The animated material library for the frame being built; see `presentedVisualMaterials`.
+    var materialStage: [String: VisualMaterial]?
 
     public func worldEntity(_ id: String) -> Entity? {
         guard let entity = entities[id] else { return nil }
@@ -1066,7 +1071,7 @@ public final class Game {
                              to output: inout [Draw]) {
         let first = output.count
         defer { ObjectMatte.tag(&output, from: first, entity: source.id) }
-        let entity = appearance(of: source)
+        let entity = VisualMaterial.resolve(source, library: materialStage ?? presentedVisualMaterials)
         let albedo = entity.texture.flatMap { assets.textures[$0] }
         let normal = entity.normalMap.flatMap { assets.textures[$0] }
         let orm = entity.orm.flatMap { assets.textures[$0] }
@@ -1150,6 +1155,8 @@ public final class Game {
         precondition(camera.isValid)
         let illuminate = indirect && (environment.indirect ?? 0) > 0
         var clock = poseClock
+        materialStage = presentedVisualMaterials
+        defer { materialStage = nil }
         // An external portrait lens can see the body even when the player's
         // own first-person or retracted camera must hide it.
         if showAvatar && clock.avatar?.hidden == true { clock.avatar = drivenActor(hide: false) }
@@ -1626,7 +1633,8 @@ public final class Game {
         for (name, shot) in shots { try shot.validate(name: name, entities: restored, assets: library) }
         guard (snapshot.animations?.count ?? 0) <= SceneLoop.maximumCount else { throw SceneError.invalidSnapshot }
         for (name, loop) in snapshot.animations ?? [:] {
-            try loop.validate(name: name, entities: restored, lights: snapshot.environment?.lights.count ?? 0)
+            try loop.validate(name: name, entities: restored, lights: snapshot.environment?.lights.count ?? 0,
+                              materials: library.materials)
         }
         for (id, binding) in snapshot.triggers ?? [:] {
             try binding.validate(id, in: restored, shots: shots, assets: library)

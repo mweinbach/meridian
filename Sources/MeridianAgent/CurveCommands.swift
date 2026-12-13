@@ -15,7 +15,7 @@ extension Catalog {
         "after": "hold (default) | linear | cycle | cycleOffset | pingPong"
     ])
     static let propertyTrack = Operation("Animate one property. List paths with animatable.", required: ["target", "path", "channels"], [
-        "target": "entity:<id> | light:<index> | environment | camera (sequences only)",
+        "target": "entity:<id> | light:<index> | material:<name> | environment | camera (sequences only)",
         "path": "property path such as position, rotation, light.intensity or lens.fStop",
         "channels": "one curve per channel: 1 for scalar, angle and toggle; 3 for vector, color and rotation"
     ])
@@ -25,11 +25,11 @@ extension Catalog {
     ])
     private static let place: [String: String] = [
         "sequence": "cutscene holding the track", "loop": "scene loop holding the track",
-        "target": "entity:<id> | light:<index> | environment | camera", "path": "property path"
+        "target": "entity:<id> | light:<index> | material:<name> | environment | camera", "path": "property path"
     ]
     static let curveCommands: [String: Operation] = [
         "animatable": Operation("List a target's animatable properties with kind, range and current value.", required: ["target"], [
-            "target": "entity:<id> | light:<index> | environment | camera"
+            "target": "entity:<id> | light:<index> | material:<name> | environment | camera"
         ]),
         "sceneLoop": Operation("Set named world-clock property loops, or remove them with null. Visual only.", required: ["name", "loop"], [
             "name": "unique loop name", "loop": "sceneLoop object or null"
@@ -125,7 +125,7 @@ extension AgentSession {
     private func animationTarget(_ a: Arguments) throws -> AnimationTarget {
         let text = try a.string("target")
         guard let target = AnimationTarget(text) else {
-            throw Fault("Unknown animation target '\(text)'. Use entity:<id>, light:<index>, environment or camera.")
+            throw Fault("Unknown animation target '\(text)'. Use entity:<id>, light:<index>, material:<name>, environment or camera.")
         }
         return target
     }

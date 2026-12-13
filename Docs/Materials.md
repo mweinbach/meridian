@@ -34,13 +34,25 @@ An entity's inline look is applied on top of its material, field by field. The d
 | --- | --- |
 | `color` | Multiplies the material colour; white is neutral |
 | `emission` | Adds to the material emission |
-| `metallic` | Overrides when nonzero |
-| `roughness` | Overrides when it is not 0.7 |
+| `metallic` | Overrides when nonzero, or when pinned |
+| `roughness` | Overrides when it is not 0.7, or when pinned |
 | `texture`, `normalMap`, `orm`, `shading`, `alphaCutoff`, `uv`, `physicalMaterial` | Override when set |
 
 For example, `{"visualMaterial":"Hull","color":[1,0.5,0.5]}` reddens one hull while it keeps the shared maps and roughness. A model part's own GLB material resolves first, and the entity's resolved look then applies on top with the same rules.
 
-A nonzero material metallic cannot be overridden back to 0 on a single entity, because an inline 0 means "inherit". Make a separate material instead.
+An inline metallic of 0 or roughness of 0.7 normally means "inherit". To override a material with exactly those values, pin the field with `materialOverrides`, a sorted list of field names:
+
+```json
+{"id":"Rail","visualMaterial":"steel","metallic":0,"materialOverrides":["metallic"]}
+```
+
+Only `metallic` and `roughness` can be pinned, because every other field already has a neutral value that can't be mistaken for an override. The list must be nonempty, sorted and free of duplicates. Scenes without pins don't write the key, so existing scenes load, resolve and save exactly as before. `extract` and `assign` with `keepOverrides:false` clear pins along with the rest of the inline look.
+
+## Animation
+
+A sequence or loop can animate a library material with the target `material:<name>`. The `color`, `emission`, `metallic` and `roughness` fields are animatable, and every user of the material changes together. Material tracks change only what is drawn. The stored library value, saves and gameplay are untouched. Loops apply first, in name order, and the active sequence's tracks apply on top. Presets can't be animated directly; copy one into the library first.
+
+Renaming a material retargets its tracks. Deleting it removes them, and a loop left with no tracks is removed too. Scenes without material tracks save exactly as before.
 
 ## Operations
 
