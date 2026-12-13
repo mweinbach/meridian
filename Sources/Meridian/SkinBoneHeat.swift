@@ -136,7 +136,10 @@ struct Stiffness {
     }
 
     /// Solve (L + D) x = b by conjugate gradients with a diagonal
-    /// preconditioner, to a relative residual of 1e-9.
+    /// preconditioner, until no vertex's own correction exceeds 1e-10. The
+    /// test is per row because a vertex lying on a bone carries a heat term
+    /// many orders larger than its neighbours', and a residual measured
+    /// against the whole right-hand side would pass before anything diffused.
     func solve(_ b: [Double]) -> (x: [Double], iterations: Int) {
         func apply(_ x: [Double]) -> [Double] {
             (0..<count).map { a in
@@ -154,9 +157,8 @@ struct Stiffness {
         var x = [Double](repeating: 0, count: count), r = b
         var z = (0..<count).map { inverse[$0] * r[$0] }, p = z
         var rz = dot(r, z)
-        let target = 1e-18 * dot(b, b)
         var iterations = 0
-        while iterations < 20 * count + 100, dot(r, r) > target {
+        while iterations < 20 * count + 100, z.contains(where: { abs($0) > 1e-10 }) {
             let q = apply(p), pq = dot(p, q)
             guard pq > 0 else { break }
             let alpha = rz / pq

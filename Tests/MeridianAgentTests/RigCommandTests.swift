@@ -144,6 +144,11 @@ final class RigCommandTests: XCTestCase {
 
         // The binding is a model: an entity draws it and a clip poses it.
         try send(#"{"op":"put","name":"hero","mesh":"arm","position":[0,0,0]}"#)
+        let query = #""op":"weights","binding":"arm","entity":"hero","select":{"kind":"nearest","element":"vertex","point":[0,1.5,0.2]}"#
+        let still = try send("{\(query)}")
+        for axis in 0..<3 {
+            XCTAssertEqual(try number(still, "/result/entries/0/posed/\(axis)"), try number(still, "/result/entries/0/position/\(axis)"), accuracy: 1e-6)
+        }
         let curve = { (value: Double) in #"{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":\#(value),"interpolation":"linear"}]}"# }
         try send(#"{"op":"poseClip","name":"Bend","clip":{"model":"arm","duration":60,"loop":false,"joints":[{"joint":"lower","rotation":[\#(curve(0)),\#(curve(1.5707963)),\#(curve(0))]}]}}"#)
         try send(#"{"op":"put","name":"hero","animation":"Bend"}"#)
@@ -154,6 +159,15 @@ final class RigCommandTests: XCTestCase {
         // A quarter turn in pitch swings the hand from straight up to level with the elbow.
         XCTAssertEqual(try number(hand, "/world/translation/1"), 1, accuracy: 1e-4)
         XCTAssertEqual(abs(try number(hand, "/world/translation/2")), 1, accuracy: 1e-4)
+        // The same query reports where the pose puts a cage vertex, now or at a tick.
+        let bent = try send("{\(query)}")
+        XCTAssertEqual(try number(bent, "/result/entries/0/position/1"), 1.5, accuracy: 1e-5)
+        XCTAssertLessThan(try number(bent, "/result/entries/0/posed/1"), 1.3)
+        XCTAssertGreaterThan(abs(try number(bent, "/result/entries/0/posed/2")), 0.4)
+        XCTAssertEqual(try send("{\(query),\"tick\":0}").at("/result/entries/0/posed"), try still.at("/result/entries/0/posed"))
+        XCTAssertNil(try send(#"{"op":"weights","binding":"arm","limit":1}"#).at("/result/entries/0/posed"))
+        try send(#"{"op":"weights","binding":"arm","tick":3}"#, ok: false)
+        try send(#"{"op":"weights","binding":"arm","entity":"nobody"}"#, ok: false)
 
         try send(#"{"op":"bind","name":"arm","binding":null}"#, ok: false)
         try send(#"{"op":"skeleton","name":"rig","skeleton":null}"#, ok: false)

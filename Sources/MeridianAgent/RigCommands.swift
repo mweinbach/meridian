@@ -63,8 +63,11 @@ extension Catalog {
             "joints": "joints allowed to carry weight, default all", "skinning": "linear (default) | dualQuaternion",
             "binding": "skinBinding or null"
         ]),
-        "weights": Operation("Read a binding's cage vertex weights and per-joint totals.", required: ["binding"], [
-            "binding": "binding name", "select": "PolySelector on the cage, default every vertex", "limit": "vertices listed, 0...4096, default 64"
+        "weights": Operation("Read a binding's cage vertex weights and per-joint totals, and where an entity's pose puts each vertex.",
+                             required: ["binding"], [
+            "binding": "binding name", "select": "PolySelector on the rest cage, default every vertex", "limit": "vertices listed, 0...4096, default 64",
+            "entity": "an entity drawing the binding: each vertex also reports posed, its world position as presented",
+            "sequence": "sequence the pose is read on, with entity", "tick": "sequence or world tick, default now"
         ]),
         "editWeights": Operation("Apply weight edits in order as one change.", required: ["binding", "edits"], [
             "binding": "binding name", "edits": "array of weightEdit, at most \(maximumWeightEdits)"

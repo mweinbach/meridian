@@ -37,7 +37,16 @@ private struct WeightListing: Encodable {
     let vertices: Int
     let matched: Int
     let joints: [JointTotal]
-    let entries: [VertexWeights]
+    let entries: [WeightEntry]
+}
+
+/// A cage vertex's weights, with its world position on an entity when one was asked for.
+private struct WeightEntry: Encodable {
+    let vertex: Int
+    let position: V3
+    let joints: [String]
+    let weights: [Float]
+    let posed: D3?
 }
 
 private struct KeySummary: Encodable {
@@ -222,8 +231,18 @@ extension AgentSession {
         guard let binding = game.bindings[key] else { throw Fault("No binding named \(key)", code: "notFound") }
         let selector: PolySelector? = try a.patch("select", nil)
         let entries = try game.weights(of: key, select: selector)
+        var posed: [D3]?
+        if let id = try a.optionalString("entity") {
+            guard game.entities[id]?.mesh == key else { throw Fault("\(id) does not draw binding \(key)") }
+            let tick = a.fields["tick"] == nil ? nil : try a.integer("tick", default: 0)
+            posed = try game.posedCage(of: id, sequence: a.optionalString("sequence"), tick: tick)
+        } else if a.fields["sequence"] != nil || a.fields["tick"] != nil {
+            throw Fault("sequence and tick need an entity")
+        }
         return WeightListing(binding: key, vertices: binding.vertices, matched: entries.count, joints: totals(binding),
-                             entries: Array(entries.prefix(limit)))
+                             entries: entries.prefix(limit).map {
+            WeightEntry(vertex: $0.vertex, position: $0.position, joints: $0.joints, weights: $0.weights, posed: posed?[$0.vertex])
+        })
     }
 
     private func keys(_ key: String, unmatched: Int? = nil) throws -> KeyListing {
