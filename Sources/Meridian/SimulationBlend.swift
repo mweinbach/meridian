@@ -1,0 +1,213 @@
+import Foundation
+
+/// The state between two ticks, built from both ticks' columns. Values that
+/// line up are interpolated: Floats and Doubles linearly, rotations by slerp
+/// on the short arc, angles named yaw, pitch and roll the short way round.
+/// Everything discrete (integers, strings, flags, data) comes from the
+/// nearer tick. Where the structure differs, so that values cannot be
+/// paired, matching proceeds as far as it can: keyed containers key by key,
+/// arrays of records by their `id`, and anything else is taken whole from
+/// the nearer tick. A particle that jumps further in a tick than its speed
+/// allows was reborn elsewhere; it follows its old velocity until the
+/// midpoint and its new one after, instead of streaking across the domain.
+enum SimulationBlend {
+    static func blend(_ a: SimulationColumns, _ b: SimulationColumns, _ t: Double) throws -> SimulationColumns {
+        if t <= 0 { return a }
+        if t >= 1 { return b }
+        let walk = try Walk(ColumnReader(a), ColumnReader(b), t)
+        _ = try walk.value(0, 0)
+        return walk.out
+    }
+
+    final class Walk {
+        let a, b: ColumnReader
+        let t: Double
+        var out = SimulationColumns()
+        var nearA: Bool { t < 0.5 }
+
+        init(_ a: ColumnReader, _ b: ColumnReader, _ t: Double) {
+            self.a = a
+            self.b = b
+            self.t = t
+        }
+
+        /// Copy the value at `i` of one side; returns the index after it.
+        @discardableResult func copy(_ r: ColumnReader, _ i: Int) throws -> Int {
+            let end = try r.skip(i)
+            let c = r.columns
+            for k in i..<end {
+                let token = r.tokens[k], tag = r.tag(k)
+                out.shape.append(token.tag)
+                switch tag {
+                case .string, .key:
+                    SimulationColumns.appendVarint(Int(token.b), to: &out.shape)
+                    out.shape.append(contentsOf: c.shape[Int(token.a)..<Int(token.a + token.b)])
+                case .float: out.floats.append(c.floats[Int(token.a)])
+                case .double: out.doubles.append(c.doubles[Int(token.a)])
+                case .int, .uint: out.ints.append(c.ints[Int(token.a)])
+                case .data:
+                    SimulationColumns.appendVarint(Int(token.b), to: &out.shape)
+                    out.bytes.append(contentsOf: c.bytes[Int(token.a)..<Int(token.a + token.b)])
+                default: break
+                }
+            }
+            return end
+        }
+
+        func near(_ i: Int, _ j: Int) throws { try nearA ? copy(a, i) : copy(b, j) }
+
+        func lerp(_ x: Double, _ y: Double) -> Double {
+            guard x.isFinite, y.isFinite else { return nearA ? x : y }
+            return x + (y - x) * t
+        }
+
+        func value(_ i: Int, _ j: Int, angle: Bool = false) throws {
+            let ta = a.tag(i), tb = b.tag(j)
+            guard ta == tb else { return try near(i, j) }
+            switch ta {
+            case .rotation:
+                guard let p = rotation(a, i), let q = rotation(b, j) else { return try near(i, j) }
+                let r = p.slerp(to: q, t).normalized ?? (nearA ? p : q)
+                out.shape.append(contentsOf: [SimulationColumns.Tag.rotation.rawValue, SimulationColumns.Tag.unkeyed.rawValue])
+                for v in [r.x, r.y, r.z, r.w] {
+                    out.shape.append(SimulationColumns.Tag.double.rawValue)
+                    out.doubles.append(v.bitPattern)
+                }
+                out.shape.append(SimulationColumns.Tag.unkeyedEnd.rawValue)
+            case .float:
+                let x = Double(try a.float(i)), y = Double(try b.float(j))
+                var v = lerp(x, y)
+                if angle, x.isFinite, y.isFinite { v = x + remainder(y - x, 2 * .pi) * t }
+                out.shape.append(ta.rawValue)
+                out.floats.append(Float(v).bitPattern)
+            case .double:
+                let x = try a.double(i), y = try b.double(j)
+                var v = lerp(x, y)
+                if angle, x.isFinite, y.isFinite { v = x + remainder(y - x, 2 * .pi) * t }
+                out.shape.append(ta.rawValue)
+                out.doubles.append(v.bitPattern)
+            case .keyed: try keyed(i, j)
+            case .unkeyed: try unkeyed(i, j)
+            default: try near(i, j)
+            }
+        }
+
+        func rotation(_ r: ColumnReader, _ i: Int) -> Quaternion? {
+            let k = i + 1
+            guard r.tag(k) == .unkeyed, Int(r.tokens[k].a) == k + 5, (1...4).allSatisfy({ r.tag(k + $0) == .double }) else { return nil }
+            let d = (1...4).map { Double(bitPattern: r.columns.doubles[Int(r.tokens[k + $0].a)]) }
+            return Quaternion(x: d[0], y: d[1], z: d[2], w: d[3])
+        }
+
+        func entries(_ r: ColumnReader, _ i: Int) throws -> [(key: String, value: Int)] {
+            var list = [(key: String, value: Int)]()
+            var k = i + 1
+            while k < Int(r.tokens[i].a) {
+                list.append((r.string(k), k + 1))
+                k = try r.skip(k + 1)
+            }
+            return list
+        }
+
+        func keyed(_ i: Int, _ j: Int) throws {
+            let ea = try entries(a, i), eb = try entries(b, j)
+            let (lead, other) = nearA ? (ea, eb) : (eb, ea)
+            let lookup = Dictionary(other.map { ($0.key, $0.value) }, uniquingKeysWith: { x, _ in x })
+            let particles = try particleJumps(ea, eb)
+            out.shape.append(SimulationColumns.Tag.keyed.rawValue)
+            for entry in lead {
+                let bytes = Array(entry.key.utf8)
+                out.shape.append(SimulationColumns.Tag.key.rawValue)
+                SimulationColumns.appendVarint(bytes.count, to: &out.shape)
+                out.shape.append(contentsOf: bytes)
+                guard let match = lookup[entry.key] else {
+                    try copy(nearA ? a : b, entry.value)
+                    continue
+                }
+                let (x, y) = nearA ? (entry.value, match) : (match, entry.value)
+                if entry.key == "positions", let particles { try reborn(x, y, particles) }
+                else { try value(x, y, angle: ["yaw", "pitch", "roll"].contains(entry.key)) }
+            }
+            out.shape.append(SimulationColumns.Tag.keyedEnd.rawValue)
+        }
+
+        func elements(_ r: ColumnReader, _ i: Int) throws -> [Int] {
+            var list = [Int](), k = i + 1
+            while k < Int(r.tokens[i].a) {
+                list.append(k)
+                k = try r.skip(k)
+            }
+            return list
+        }
+
+        func unkeyed(_ i: Int, _ j: Int) throws {
+            let xa = try elements(a, i), xb = try elements(b, j)
+            if xa.count != xb.count {
+                // Records with ids, such as entities, pair by id across a change of count.
+                let ids = (try xa.map { try id(a, $0) }, try xb.map { try id(b, $0) })
+                guard !xa.isEmpty, !xb.isEmpty, !ids.0.contains(nil), !ids.1.contains(nil) else { return try near(i, j) }
+                let (lead, leadIDs, otherIDs, other) = nearA ? (xa, ids.0, ids.1, xb) : (xb, ids.1, ids.0, xa)
+                let lookup = Dictionary(zip(otherIDs.map { $0! }, other), uniquingKeysWith: { x, _ in x })
+                out.shape.append(SimulationColumns.Tag.unkeyed.rawValue)
+                for (k, element) in lead.enumerated() {
+                    if let match = lookup[leadIDs[k]!] { try nearA ? value(element, match) : value(match, element) }
+                    else { try copy(nearA ? a : b, element) }
+                }
+                out.shape.append(SimulationColumns.Tag.unkeyedEnd.rawValue)
+                return
+            }
+            out.shape.append(SimulationColumns.Tag.unkeyed.rawValue)
+            for (x, y) in zip(xa, xb) { try value(x, y) }
+            out.shape.append(SimulationColumns.Tag.unkeyedEnd.rawValue)
+        }
+
+        func id(_ r: ColumnReader, _ i: Int) throws -> String? {
+            guard r.tag(i) == .keyed else { return nil }
+            for e in try entries(r, i) where e.key == "id" && r.tag(e.value) == .string { return r.string(e.value) }
+            return nil
+        }
+
+        func vectors(_ r: ColumnReader, _ i: Int) throws -> [V3]? {
+            guard r.tag(i) == .unkeyed else { return nil }
+            var list = [V3]()
+            for k in try elements(r, i) {
+                guard r.tag(k) == .unkeyed, Int(r.tokens[k].a) == k + 4 else { return nil }
+                list.append(V3(try r.float(k + 1), try r.float(k + 2), try r.float(k + 3)))
+            }
+            return list
+        }
+
+        /// For a record with `positions` and `velocities` of equal length on
+        /// both sides, which particles moved further than they could have.
+        func particleJumps(_ ea: [(key: String, value: Int)], _ eb: [(key: String, value: Int)]) throws
+            -> (pa: [V3], pb: [V3], va: [V3], vb: [V3], jumped: [Bool])? {
+            func find(_ e: [(key: String, value: Int)], _ key: String) -> Int? { e.first { $0.key == key }?.value }
+            guard let p0 = find(ea, "positions"), let p1 = find(eb, "positions"),
+                  let v0 = find(ea, "velocities"), let v1 = find(eb, "velocities"),
+                  let pa = try vectors(a, p0), let pb = try vectors(b, p1),
+                  let va = try vectors(a, v0), let vb = try vectors(b, v1),
+                  pa.count == pb.count, va.count == pa.count, vb.count == pa.count else { return nil }
+            let dt = Float(Game.timeStep)
+            let jumped = pa.indices.map { k in
+                length(pb[k] - pa[k]) > (length(va[k]) + length(vb[k])) * dt * 2 + 0.05
+            }
+            return jumped.contains(true) ? (pa, pb, va, vb, jumped) : nil
+        }
+
+        func reborn(_ i: Int, _ j: Int, _ p: (pa: [V3], pb: [V3], va: [V3], vb: [V3], jumped: [Bool])) throws {
+            let t = Float(self.t), dt = Float(Game.timeStep)
+            out.shape.append(SimulationColumns.Tag.unkeyed.rawValue)
+            for k in p.pa.indices {
+                let v: V3
+                if p.jumped[k] { v = t < 0.5 ? p.pa[k] + p.va[k] * (t * dt) : p.pb[k] - p.vb[k] * ((1 - t) * dt) }
+                else { v = p.pa[k] + (p.pb[k] - p.pa[k]) * t }
+                out.shape.append(contentsOf: [SimulationColumns.Tag.unkeyed.rawValue, SimulationColumns.Tag.float.rawValue,
+                                              SimulationColumns.Tag.float.rawValue, SimulationColumns.Tag.float.rawValue,
+                                              SimulationColumns.Tag.unkeyedEnd.rawValue])
+                out.floats.append(contentsOf: [v.x.bitPattern, v.y.bitPattern, v.z.bitPattern])
+            }
+            out.shape.append(SimulationColumns.Tag.unkeyedEnd.rawValue)
+            _ = (i, j)
+        }
+    }
+}
