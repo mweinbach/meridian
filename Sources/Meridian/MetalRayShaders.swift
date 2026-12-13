@@ -612,8 +612,9 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
 
 // Pixel/ordinal seeds, not dispatch order, determine each path. Offline bands
 // and progressive presentation therefore use exactly the same sample sequence.
-float3 pathDirection(uint2 pixel, uint ordinal, constant Frame &f, thread uint &state) {
-    state = pathHash(pixel.x | (pixel.y << 16)) ^ pathHash(ordinal + 1);
+// A sequence seed of zero keeps the still-capture streams unchanged.
+float3 pathDirection(uint2 pixel, uint ordinal, uint seed, constant Frame &f, thread uint &state) {
+    state = pathHash(pixel.x | (pixel.y << 16)) ^ pathHash(ordinal + 1) ^ (seed == 0 ? 0u : pathHash(seed ^ 0x5bd1e995u));
     float2 jitter = float2(0.5f);
     if (ordinal != 0) {
         jitter.x = variate(state);
@@ -627,13 +628,13 @@ void addPaths(texture2d<float, access::read_write> image, uint2 pixel, float4 su
     image.write(sum / float(batch.x + batch.y), pixel);
 }
 kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
-                    texture2d<float> panorama [[texture(3)]],
+                    constant uint &seed [[buffer(6)]], texture2d<float> panorama [[texture(3)]],
                     texture2d<float, access::read_write> image [[texture(0)]], uint2 pixel [[thread_position_in_grid]]) {
     pixel.y += batch.w;
     float3 sum = 0;
     for (uint i = 0; i < batch.y; ++i) {
         uint state;
-        float3 ray = pathDirection(pixel, batch.x + i, f, state);
+        float3 ray = pathDirection(pixel, batch.x + i, seed, f, state);
         sum += skyBackground(ray, f, panorama) + scatteredLight(float3(0), ray, 1e20f, f);
     }
     addPaths(image, pixel, float4(sum, 0), batch);
@@ -641,7 +642,7 @@ kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buf
 kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
                           instance_acceleration_structure world [[buffer(2)]], device const PathObject *objects [[buffer(3)]],
                           constant uint &count [[buffer(4)]], constant SeaMedium &seaMedium [[buffer(5)]],
-                          texture2d<float, access::read_write> image [[texture(0)]],
+                          constant uint &seed [[buffer(6)]], texture2d<float, access::read_write> image [[texture(0)]],
                           texture2d<uint, access::write> guideGeometry [[texture(1), function_constant(pathGuided)]],
                           texture2d<float, access::write> guideMaterial [[texture(2), function_constant(pathGuided)]],
                           texture2d<float> panorama [[texture(3)]], texture2d<float> shoreline [[texture(4)]],
@@ -651,7 +652,7 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
     PathFirstHit guide = {uint2(0), float4(0)};
     for (uint i = 0; i < batch.y; ++i) {
         uint state;
-        float3 direction = pathDirection(pixel, batch.x + i, f, state);
+        float3 direction = pathDirection(pixel, batch.x + i, seed, f, state);
         float3 color = tracePath(direction, f, batch.z, world, objects, count, state, batch.x + i == 0, guide, panorama, shoreline, seaMedium);
         float y = pathGuided ? dot(color, float3(0.2126f, 0.7152f, 0.0722f)) : 0;
         sum += float4(color, y * y);

@@ -27,13 +27,15 @@ public final class RayRenderer {
     /// Bounces count scattering events after the primary hit. One bounce
     /// includes direct lighting there and one reflected or transmitted ray.
     /// Parallel transmission through a thin pane preserves the bounce budget.
-    public func render(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int) throws -> HDRFrame {
+    /// Seed 0 is the still-image sequence; sequences pass a per-frame seed.
+    public func render(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
+                       seed: UInt32 = 0) throws -> HDRFrame {
         guard Self.sampleRange.contains(samples) else { throw RayRenderError.invalidSamples }
         guard Self.bounceRange.contains(bounces) else { throw RayRenderError.invalidBounces }
         guard scene.camera.isValid else { throw RayRenderError.invalidCamera }
         let width = settings.renderWidth, height = settings.renderHeight
         let world = cache.world(scene.allDraws)
-        let pass = RayPass(scene, world: world, width: width, height: height, samples: samples, bounces: bounces)
+        let pass = RayPass(scene, world: world, width: width, height: height, samples: samples, bounces: bounces, seed: seed)
         let side = 16, columns = (width + side - 1) / side
         let tiles = columns * ((height + side - 1) / side)
         let frost = SoftwareFrost(width: width, height: height, side: side, draws: scene.draws)
@@ -67,14 +69,16 @@ private struct RayPass: Sendable {
     let lighting: SoftwareLighting
     let lights: RayLights
     let samples, bounces: Int
+    let seed: UInt32
     let center: V2
     let pixelSize, spread, near, far, fog: Float
     let optics: V4
     let clip: Float?
     let softContact: Bool
 
-    init(_ scene: RenderScene, world: RayWorld, width: Int, height: Int, samples: Int, bounces: Int) {
+    init(_ scene: RenderScene, world: RayWorld, width: Int, height: Int, samples: Int, bounces: Int, seed: UInt32) {
         self.world = world
+        self.seed = seed
         self.samples = samples
         self.bounces = bounces
         let camera = scene.camera
@@ -103,8 +107,8 @@ private struct RayPass: Sendable {
         var transmitted = V4.zero, transmission = V3.zero, covered = 0
         let corner = V2(Float(x), Float(y)) - center
         for s in 0..<samples {
-            var rng = RaySampler(pixel: index, sample: s)
-            let p = (corner + RaySampler.offset(pixel: index, sample: s, samples: samples)) * pixelSize
+            var rng = RaySampler(pixel: index, sample: s, seed: seed)
+            let p = (corner + RaySampler.offset(pixel: index, sample: s, samples: samples, seed: seed)) * pixelSize
             var ray = lighting.forward + lighting.right * p.x - lighting.up * p.y
             var aperture = V3.zero
             if optics.z > 0 {
