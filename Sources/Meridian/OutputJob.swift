@@ -107,6 +107,17 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     /// Replace an existing movie, or re-render complete frames. Default false.
     public var overwrite: Bool?
     public var audio, hud: Bool?
+    /// A shot of `sequence`, or `*` for every shot of the sequence or edit.
+    /// `{sequence}`, `{shot}` and `{edit}` in `output` name each render.
+    public var shot: String?
+    /// Render a named edit with its transitions instead of one sequence.
+    public var edit: String?
+    /// Extra ticks rendered before and after a shot, for conforming.
+    public var handles: Int?
+    /// Render one pose per shot or clip and hold it: a fast timing preview.
+    public var animatic: Bool?
+    /// One PNG tiling a frame from every shot of the sequence or clip of the edit.
+    public var contactSheet: Bool?
 
     public init(output: String) { self.output = output }
 
@@ -136,6 +147,10 @@ public struct RenderJobPlan: Sendable, Equatable {
     public let codec: MovieCodec
     public let transform: DisplayTransform
     public let compression: EXRCompression
+    public let handles: Int
+    public let animatic, contactSheet: Bool
+    /// True when `transform` was left to the shot's own.
+    public let defaultTransform: Bool
 
     public static func == (a: Self, b: Self) -> Bool { a.item == b.item }
 
@@ -167,6 +182,11 @@ public struct RenderJobPlan: Sendable, Equatable {
         ticks = item.ticks
         if let ticks { try check((1...216_000).contains(ticks), "ticks must be 1...216000") }
         try check(item.sequence?.isEmpty != true, "sequence must not be empty")
+        try Self.checkShots(item, format: format)
+        handles = item.handles ?? 0
+        animatic = item.animatic ?? false
+        contactSheet = item.contactSheet ?? false
+        defaultTransform = item.transform == nil
         renderer = item.renderer ?? .metal
         samples = item.samples ?? 64
         bounces = item.bounces ?? 3
@@ -195,8 +215,12 @@ public struct RenderJobPlan: Sendable, Equatable {
         try check(compression.isAvailable, "\(compression.rawValue) compression is unavailable on this platform")
         switch format {
         case .exr, .png:
-            try check(output.contains("#"), "sequence output needs a #### frame-number pattern")
-            try check(Self.digits(output) != nil, "use one run of 1...8 # characters for the frame number")
+            if item.contactSheet == true {
+                try check(!output.contains("#"), "a contact sheet is one image; remove the # pattern")
+            } else {
+                try check(output.contains("#"), "sequence output needs a #### frame-number pattern")
+                try check(Self.digits(output) != nil, "use one run of 1...8 # characters for the frame number")
+            }
             try check(item.codec == nil && item.audio == nil && item.hud == nil, "codec, audio and hud apply to movies")
             transform = item.transform ?? (format == .exr ? .linear : .filmic)
             if format == .exr {
@@ -240,4 +264,73 @@ public struct RenderJobPlan: Sendable, Equatable {
 
     /// Frames for a clip of this many ticks at this plan's rate.
     public func frames(ticks: Int) -> Int { MovieShutter(ticks: ticks, fps: fps, degrees: shutter).frames }
+}
+
+extension RenderJobPlan {
+    /// Shot, edit, handle, animatic and contact-sheet fields, checked before the scene loads.
+    static func checkShots(_ item: RenderJobItem, format: Format) throws {
+        func check(_ condition: Bool, _ message: String) throws { if !condition { throw RenderJobError(message) } }
+        let every = item.shot == "*"
+        try check(item.shot?.isEmpty != true && item.edit?.isEmpty != true, "shot and edit must not be empty")
+        if item.shot != nil { try check(item.sequence != nil || (every && item.edit != nil), "shot needs a sequence, or * with an edit") }
+        if item.edit != nil { try check(item.sequence == nil, "give an edit or a sequence, not both") }
+        if item.shot != nil || item.edit != nil {
+            try check(item.startTick == nil && item.ticks == nil, "shots and edits set their own range; omit startTick and ticks")
+        }
+        try check((0...216_000).contains(item.handles ?? 0), "handles must be 0...216000 ticks")
+        try check(item.handles == nil || item.shot != nil, "handles apply to shot renders")
+        if every { try check(item.output.contains("{shot}"), "rendering every shot needs {shot} in output") }
+        let composite = item.edit != nil && item.shot == nil
+        if composite || item.animatic == true {
+            try check(item.passes == nil && item.passFiles == nil && item.matteSamples == nil,
+                      "passes need single-shot renders; an edit mixes several")
+        }
+        if item.animatic == true {
+            try check(item.edit != nil || item.sequence != nil, "animatic needs an edit or a sequence")
+            try check(item.shot == nil, "an animatic covers the whole edit or sequence; omit shot")
+            try check((item.shutter ?? 0) == 0, "an animatic holds still frames; omit shutter")
+        }
+        if item.contactSheet == true {
+            try check(format == .png, "a contact sheet is one .png")
+            try check(item.edit != nil || item.sequence != nil, "contactSheet needs an edit or a sequence")
+            try check(item.shot == nil && item.animatic == nil && item.shutter == nil && item.fps == nil,
+                      "a contact sheet takes one frame per shot; omit shot, animatic, fps and shutter")
+        }
+    }
+
+    /// The ticks a shot render covers: the shot plus handles, inside the sequence.
+    public func range(of shot: Shot, in sequence: Cutscene) -> Range<Int> {
+        max(0, shot.start - handles)..<min(sequence.duration, shot.end + handles)
+    }
+
+    /// Shots render with their own transform unless the item names one.
+    public func transform(for shot: Shot?) -> DisplayTransform {
+        guard defaultTransform, format != .exr, let preferred = shot?.transform else { return transform }
+        if format == .png { return preferred == .filmicRec709 ? .filmicRec709 : .filmic }
+        return !preferred.isHDR || codec.supportsHDR ? preferred : transform
+    }
+
+    /// The output exposure for a shot: the item's plus the shot's, when displayed.
+    public func settings(for shot: Shot?) throws -> RenderSettings {
+        guard format != .exr, let ev = shot?.exposure, ev != 0 else { return settings }
+        return try RenderSettings(width: settings.width, height: settings.height, scale: settings.scale,
+                                  exposure: min(24, max(-24, settings.exposure + ev)))
+    }
+}
+
+extension RenderJobItem {
+    /// Replace `{sequence}`, `{shot}` and `{edit}` in the output. Path
+    /// separators in names become underscores so a render stays in its folder.
+    public func naming(sequence: String?, shot: String?, edit: String?) -> RenderJobItem {
+        func safe(_ name: String) -> String {
+            var text = String(name.map { "/\\:".contains($0) ? "_" : $0 })
+            if text.hasPrefix(".") { text = "_" + text.dropFirst() }
+            return text
+        }
+        var copy = self
+        for (token, value) in [("{sequence}", sequence), ("{shot}", shot), ("{edit}", edit)] {
+            if let value { copy.output = copy.output.replacingOccurrences(of: token, with: safe(value)) }
+        }
+        return copy
+    }
 }

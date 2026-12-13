@@ -1,0 +1,256 @@
+# Shots, cameras and edits
+
+Cut a sequence into shots, look through camera entities, key camera moves, and assemble shots from several sequences into an edit with dissolves and fades. Edits are saved with the scene. The same edit renders as an EXR or PNG sequence or a movie, and exports as a CMX 3600 EDL or OpenTimelineIO timeline that conforms the per-shot renders in Resolve, Premiere, Nuke Studio or any OTIO tool.
+
+Every command below runs from the repository root after a release build:
+
+```sh
+swift build -c release
+mm="$PWD/.build/release/meridian-metal"
+m="$PWD/.build/release/meridian"
+```
+
+Everything here is deterministic. A shot or clip is a function of its sequence and tick, so the same shot renders the same pixels on its own, as part of any edit, and after a resumed render.
+
+## Camera entities
+
+Any entity becomes a camera when it carries a `camera` component. Its transform places the camera: the view looks down the entity's local −Z with +Y up, so `yaw` and `pitch` match the free camera's. A camera can be parented, duplicated and animated like any entity. Camera entities are never drawn and never collide.
+
+| Field | Meaning |
+| --- | --- |
+| `fovY` | Vertical field of view in radians, 0.01...3.13. Default 1.05. |
+| `focalLength` | Focal length in mm, 1...5000. Use instead of `fovY`. |
+| `sensorHeightMM` | Vertical gate in mm, 1...70. Default 24 (full frame). |
+| `fStop` | Aperture, 0.7...64. Omit for a pinhole camera with everything sharp. |
+| `focusDistance` | Focus in metres. Default 5. |
+| `focusTarget`, `focusOffset` | Entity to hold in focus, with an offset in metres. Focus is measured along the view axis. |
+| `near`, `far` | Clip planes in metres. Default the game camera's. |
+
+```json
+{"op":"put","name":"Mane cam","position":[-2.74,20.35,0.92],
+ "camera":{"focalLength":50,"fStop":2,"focusTarget":"Copper mane"}}
+```
+
+The component is animatable. Property tracks use `camera.fovY`, `camera.focalLength`, `camera.sensorHeightMM`, `camera.fStop` and `camera.focusDistance` on `entity:<id>`. A rig with a focal length keys `focalLength`, not `fovY`. A camera that a shot uses, or that a track animates, keeps its component. An entity that a camera focuses on cannot be removed.
+
+The sequence's own camera keys (`cameras`) and `camera` property tracks work exactly as before. A camera entity is an alternative, not a replacement.
+
+## Shots
+
+A sequence's `shots` divide its ticks into named shots. Shots are in order and never overlap; ticks outside every shot play as before. A sequence without shots plays exactly as it did before shots existed.
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Unique within the sequence, at most 160 characters, no `/`. |
+| `start`, `end` | First tick and the tick after the last. `end` is at most the sequence duration. |
+| `camera` | Camera entity to look through. Omitted: the sequence's camera keys and tracks. |
+| `environment` | Environment preset during the shot. Ocean, lights and weather stay the scene's. |
+| `exposure` | Display exposure in stops, −24...24. Applies to PNG and movie output, not to scene-linear EXR. |
+| `transform` | Display transform for the shot's PNG and movie renders: `filmic`, `filmicRec709`, `pq` or `hlg`. A transform given in the render job wins. |
+| `lens` | Lens override. Without `focusDistance` the camera keeps its own focus. |
+| `shadowRadius` | Sun shadow half-width in metres, 0.1...1000. |
+| `hide`, `show` | Entities hidden or shown for the shot only. Saved entities never change. |
+
+A shot boundary is a cut. The camera switches on the first tick of the next shot. Cloth, garments and hair on entities staged by the sequence are placed fresh, as they are when a sequence starts, so nothing swings in from the last shot. A motion-blur shutter closes at the cut and never averages poses from two shots.
+
+```json
+{"op":"shot","sequence":"Last shift","name":"mane",
+ "shot":{"name":"mane","start":144,"end":300,"camera":"Mane cam","exposure":0.5}}
+```
+
+`shot` sets, replaces or removes (`"shot": null`) one shot and keeps the list sorted. Shots can also be given in full with `cutscene`'s `timeline.shots`.
+
+### Pinned shots and handles
+
+A render of one shot can include handles: extra ticks before and after the shot for an editor to trim into. Handles play through the shot's own camera, lens, look and visibility, as though the shot ran on. `Game.pinShot(_:)` does this for any playback. While a shot is pinned, the next shot's cut does not happen.
+
+## Camera moves
+
+`cameraMove` bakes a move into ordinary property-track keys between `from` and `to`. The keys replace keys on the same paths in that range and leave the rest alone. Afterwards the move is ordinary animation: retime it, edit a key, or bake it for export.
+
+The move keys the root camera entity in `camera`. Without one, it keys the camera of the shot at `from`, or the sequence camera (`target: "camera"`). The starting pose comes from playing a copy of the sequence, so moves layer on top of existing animation.
+
+| `kind` | Fields | Writes |
+| --- | --- | --- |
+| `dolly` | `distance` metres along the view (negative pulls back) | `position` |
+| `crane` | `height` metres up, optional `target` to keep framed | `position` (and `yaw`, `pitch` with a target) |
+| `orbit` | `target`, `degrees` counter-clockwise from above | `position`, `yaw`, `pitch` |
+| `lookAt` | `target`, optional `offset`, `damping` seconds | `yaw`, `pitch` |
+| `follow` | `target`, optional `offset` (default: keep the current offset), `damping` seconds | `position`, `yaw`, `pitch` |
+| `shake` | `amplitude` degrees, `frequency` Hz (default 2), `seed` (default 1) | `yaw`, `pitch` |
+| `focusPull` | `target` | `camera.focusDistance` or `lens.focusDistance` |
+
+Moves ease in and out (`"easing": "linear"` for constant speed) and key every 4 ticks with automatic Bézier handles (`step` changes the spacing). Shake keys every 2 ticks with linear segments. Its noise comes from the seed alone, so the same seed always shakes the same way. A focus pull racks from the current focus to the subject in diopters over the first 12 ticks, then holds the subject. A camera whose `focusTarget` already drives focus cannot be pulled.
+
+```json
+{"op":"cameraMove","sequence":"Last shift","kind":"dolly","camera":"Mane cam","from":144,"to":299,"distance":1.2}
+{"op":"cameraMove","sequence":"Last shift","kind":"shake","from":300,"to":479,"amplitude":0.6,"frequency":3,"seed":42}
+```
+
+## Framing and checking a shot
+
+`frameShot` places a camera so a group of entities fills a fraction of the frame. It takes the bounding sphere of the entities' geometry, places the camera along `direction` (pointing from the subject toward the camera; default the current direction), aims at the centre and focuses there. `fill` is the sphere's share of the narrower frame axis. With `apply`, it moves a root camera entity, or writes a camera key at `tick` of the sequence.
+
+`shotReport` answers two questions about a frame:
+
+- **What is in frame.** Each entity's draw bounds are clipped to the near plane and projected. `coverage` is the bounds' share of the frame, `x` and `y` place their centre (−1...1, left to right, bottom to top) and `distance` is the nearest point along the view. Bounds are not tested for occlusion: an entity behind a wall is still listed.
+- **Is the subject sharp.** A thin-lens model with the camera's gate gives the circle of confusion at the subject's centre, the near and far limits of acceptable focus, and `inFocus`. The acceptable circle defaults to the gate height ÷ 800 (0.03 mm on a 24 mm gate). A pinhole camera is always in focus.
+
+```json
+{"op":"shotReport","sequence":"Last shift","shot":"mane","subjects":["Copper mane","Clock"]}
+```
+
+The tick defaults to the middle of the shot.
+
+## Edits
+
+An edit is an ordered list of clips, stored with the scene under `edits`. Each clip shows a shot of a sequence, or a tick range of any sequence, with optional trims and a transition in.
+
+| Field | Meaning |
+| --- | --- |
+| `sequence` | Source sequence. |
+| `shot`, or `start` and `end` | The shot, or the source range. Without either, the whole sequence. |
+| `trimStart`, `trimEnd` | Ticks removed from the head and tail. |
+| `dissolve` | Cross-dissolve ticks from the previous clip. |
+| `fadeIn`, `fadeOut` | Ticks fading up from black and down to black. |
+| `name` | Label for reports and conform files. |
+
+The edit's `fps` (24, 25, 30 or 60, default 24) sets the conform frame rate. `handles` (ticks) is the default for shot renders and conform exports.
+
+```json
+{"op":"edit","name":"Cut A","edit":{"fps":30,"handles":12,"clips":[
+  {"sequence":"Current returns","start":0,"end":120,"fadeIn":12},
+  {"sequence":"Last shift","shot":"clock","trimStart":30,"dissolve":24},
+  {"sequence":"Last shift","shot":"mane"},
+  {"sequence":"Last shift","shot":"kiln","trimEnd":60,"fadeOut":24}]}}
+```
+
+A dissolve starts at the cut. The incoming clip starts at its in point. The outgoing clip plays on past its out point for the length of the dissolve, as in an editor, so the outgoing sequence must have that much material after the out point. A clip cannot both dissolve and fade in, and a clip that fades out cannot dissolve into the next one.
+
+Pictures mix in scene-linear light before tone mapping. Inside a dissolve, the weight of the incoming clip at edit tick *t* is (*t* + ½) ÷ *D*. Fades multiply by the same ramp toward black. Shot exposure applies to each clip before the mix.
+
+Sound keeps playing across cuts. Each clip runs its own mix, which is warmed for 30 ticks before the clip starts, so reverb and looping emitters are already running at the first frame. Dissolves cross-fade at equal power. A hard cut overlaps the outgoing sound for one tick so the join never clicks. Fades ramp the sound with the picture.
+
+`sampleEdit` lists the clips on the record timeline. With a `tick`, it also lists which source ticks are on screen and in the mix, with their weights and gains. With `sequence` in place of `name`, it uses the sequence's shots in order. That is also what renders and exports do for a sequence.
+
+### Playing an edit
+
+`EditPlayer` plays an edit on the 60 Hz clock. Each clip runs on its own copy of the base game: its sequence starts at tick zero, its shot is pinned, and the copy steps to the clip's first source tick. The base game is never stepped or changed, so an edit can play beside live gameplay. `picture(_:settings:display:)` returns the mixed frame and `sound()` returns 800 stereo samples at 48 kHz for the current tick; `step()` advances one tick.
+
+## Rendering shots and edits
+
+Render-job items take five more fields:
+
+| Field | Meaning |
+| --- | --- |
+| `shot` | A shot of `sequence`, rendered with its handles. `*` renders every shot of the sequence, or every distinct shot of an `edit`, as separate items. |
+| `edit` | Render a stored edit with its transitions. Give `edit` or `sequence`, not both. |
+| `handles` | Ticks before and after a shot, 0...216000. Default the edit's, else 0. |
+| `animatic` | Render one pose per clip, from the middle of its source, and hold it. The timing, transitions and sound are the edit's. |
+| `contactSheet` | Write one PNG tiling a frame from every shot of the sequence, or every clip of the edit. |
+
+`output` can use `{sequence}`, `{shot}` and `{edit}`. A clip with a tick range is named after its sequence. `/`, `\` and `:` in names become `_`. `*` requires `{shot}` in `output`. Shots and edits set their own range, so `startTick` and `ticks` are refused. Edits and animatics write beauty only (no passes).
+
+Each shot item reports `shot` and `startTick`, the sequence tick of its first frame including handles. Metal raster, Metal path tracing and both portable renderers all accept shots and edits. Movies of edits need `meridian-metal`; frame sequences and contact sheets also run in-process through the agent's `renderJob`.
+
+The same items are available as flags. `--shot` renders one shot of `--sequence`, or `*` for each. `--edit` renders an edit, and `--animatic` holds one pose per clip:
+
+```sh
+"$mm" --scene .meridian/shots/stormwatch-shots.scene.json --sequence "Last shift" --shot '*' \
+  --frames '.meridian/shots/renders/{shot}/{shot}.####.exr' --size 1920x1080 --fps 30
+"$mm" --scene .meridian/shots/stormwatch-shots.scene.json --edit "Cut A" \
+  --movie .meridian/shots/renders/cut-a.mov --codec prores422HQ --transform filmicRec709 --size 1920x1080 --fps 30
+"$mm" --scene .meridian/shots/stormwatch-shots.scene.json --edit "Cut A" --animatic \
+  --movie .meridian/shots/renders/cut-a-animatic.mp4 --size 960x540 --fps 30
+```
+
+## Conforming in an editor
+
+`exportEdit` writes the edit as a `.edl` (CMX 3600) or `.otio` (OpenTimelineIO JSON) file that points at shot renders. `media` is the render's output pattern with `{sequence}`, `{shot}` and `{edit}`. Use the same pattern and handles as the render job. A pattern with `#` describes an image sequence, numbered from `firstFrame` (default 1).
+
+- Source timecode counts frames from the start of each render, handles included. Record timecode starts at 01:00:00:00, non-drop.
+- The EDL uses the `AX` reel with `* FROM CLIP NAME` and `* SOURCE FILE` comments. Dissolves are `D` events; fades dissolve from or to `BL`.
+- The OTIO timeline has one video track. Clips reference an `ExternalReference` for movies or an `ImageSequenceReference` for frame patterns. Dissolves and fades are `SMPTE_Dissolve` transitions; a fade dissolves to or from a gap. `metadata.meridian` on each clip names its sequence and shot.
+
+Every cut, trim, transition and handle must land on a frame at the edit's `fps`. At 30 fps, that is every 2 ticks; at 24 fps, every 5; at 25, every 12. The export names the first value that does not fit. It also checks that the handles hold the material a dissolve plays after a clip's out point.
+
+## Worked example: three shots and a cut of Stormwatch
+
+[`Examples/stormwatch-shots.jsonl`](../Examples/stormwatch-shots.jsonl) adds a 50 mm camera on the steward's copper mane, frames it, splits *Last shift* into three shots, keys a dolly and a handheld shake, builds a four-clip edit from both Stormwatch sequences, exports the conform files and saves the result:
+
+```sh
+mkdir -p .meridian/shots
+"$m" run Examples/stormwatch-shots.jsonl
+```
+
+| Shot | Ticks | Camera | Overrides |
+| --- | --- | --- | --- |
+| `clock` | 0...143 | sequence keys | |
+| `mane` | 144...299 | `Mane cam`, dolly 1.2 m | +0.5 EV display exposure |
+| `kiln` | 300...479 | sequence keys, seeded shake | hides `Signal banner`, f/2.8 |
+
+*Cut A* runs 510 ticks (8.5 s, 255 frames at 30 fps): 2 s of *Current returns* fading up over 6 frames, a 12-frame dissolve into `clock`, then a cut to `mane` at frame 117, a cut to `kiln` at frame 195, and a 12-frame fade to black.
+
+Render every shot with handles, the edit as frames and a movie, an animatic and a contact sheet with one job:
+
+```sh
+cat > .meridian/shots/job.json <<'EOF'
+{"items":[
+ {"scene":"stormwatch-shots.scene.json","sequence":"Last shift","shot":"*","handles":12,
+  "output":"renders/{shot}/{shot}.####.exr","width":1920,"height":1080,"fps":30},
+ {"scene":"stormwatch-shots.scene.json","edit":"Cut A","output":"renders/cut-a/cut.####.png","width":960,"height":540,"fps":30},
+ {"scene":"stormwatch-shots.scene.json","edit":"Cut A","output":"renders/cut-a.mp4","width":960,"height":540,"fps":30},
+ {"scene":"stormwatch-shots.scene.json","edit":"Cut A","animatic":true,"output":"renders/cut-a-animatic.mp4","width":960,"height":540,"fps":30},
+ {"scene":"stormwatch-shots.scene.json","sequence":"Last shift","contactSheet":true,"output":"renders/sheet.png","width":480,"height":270}
+]}
+EOF
+"$mm" --job .meridian/shots/job.json
+```
+
+Paths in a job resolve beside the job file; assets resolve from the working directory. The shot items report `startTick` 0, 132 and 288. `clock` has no handle before tick 0, and `kiln`'s tail handle stops at the sequence's end. The 255-frame edit renders 267 poses: the 12 frames inside the dissolve render both clips. Frame 118 of the edit is pixel-identical to frame 7 of the `mane` render, the same source tick 144. The animatic renders 4 poses.
+
+Then import `.meridian/shots/cut-a.otio` with `renders/{shot}/{shot}.####.exr` media, or relink `cut-a.edl` to the shot renders.
+
+## Agent operations
+
+| Operation | Purpose |
+| --- | --- |
+| `put` with `camera` | Add, change or remove (`null`) a camera component. |
+| `shot` | Set, replace or remove one shot of a sequence. |
+| `cameraMove` | Bake a dolly, crane, orbit, look-at, follow, shake or focus pull into tracks. |
+| `frameShot` | Place a camera so entities fill part of the frame; optionally apply it. |
+| `shotReport` | Entities in frame by coverage, and depth of field at subjects. |
+| `edit` | Set or remove a named edit. |
+| `sampleEdit` | Clips on the record timeline, and what is on screen and in the mix at a tick. |
+| `exportEdit` | Write a CMX 3600 EDL or OpenTimelineIO file. |
+| `renderJob` | Render shots, edits, animatics and contact sheets with the fields above. |
+
+## API for hosts
+
+A shot panel or exporter works from the core types:
+
+- **Cameras.** `Entity.camera` (`CameraRig`), `Game.cameraIDs`, `Game.cameraView(_:)` for the presented view through a camera, `CameraRig.problem` for validation.
+- **Shots.** `Cutscene.shots`, `Cutscene.shotIndex(at:)`, `Cutscene.shot(named:)`, `Game.setShot(_:named:in:)`, `Game.currentShot`, `Game.pinShot(_:)`, `Game.posed(sequence:at:shot:)` for a copy at any tick.
+- **Moves and queries.** `Game.applyCameraMove(_:in:)` with `CameraMove`; `Game.framing(_:fill:direction:from:aspect:)`, `Game.visibleEntities(from:aspect:minimum:)`, `Game.focus(on:from:acceptableMM:)` and `Game.bounds(of:scene:)`.
+- **Edits.** `Game.edits`, `Game.setEdit(_:named:)`, `Edit.timeline(_:)` → `EditTimeline` with `spans`, `layers(at:)` and `audio(at:)`, and `EditPlayer` for playback. `Edit.shots(of:in:)` builds the edit implied by a sequence.
+- **Exports and renders.** `EditExport.events(_:sequences:conform:)` gives every clip on whole frames, with its media path and range, for a USD or OTIO writer. `EditExport.edl` and `EditExport.otio` write the files. `RenderJob.expandingShots(base:live:)` and `RenderSequence.render(_:base:live:renderer:item:progress:)` run shots and edits.
+
+A USD exporter can write one `UsdGeomCamera` per camera entity from `cameraView` at each tick (focal length and gate from `CameraRig`, `fStop` and `focusDistance` from the view's lens), and use `EditExport.events` to place each shot's time range.
+
+## Saved data
+
+Three optional fields were added; every existing scene loads and saves unchanged.
+
+- `entities[].camera`: the camera component.
+- `cutscenes.<name>.shots`: the shot list.
+- `edits`: named edits.
+
+Loading checks shots, camera components and edits with the same rules as the commands, and refuses a scene that breaks them.
+
+## Limits
+
+- 1024 shots per sequence, 1024 clips per edit, 256 edits per scene, 256 hidden or shown entities per shot. An edit runs at most 5,184,000 ticks (24 hours).
+- The renderer's camera has no roll, so camera entities ignore roll.
+- Camera moves key root camera entities or the sequence camera; a parented camera is moved through its parent.
+- Visibility is bounding-box coverage without occlusion.
+- `meridian-metal` renders edits offline. The live window plays sequences and shots but not edits.

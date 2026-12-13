@@ -64,6 +64,9 @@ public struct RenderItemReport: Codable, Sendable {
     public let passes: [RenderPass]
     public let secondsPerFrame: Double?
     public let seconds: Double
+    /// The shot rendered, and the sequence tick of its first frame, handles included.
+    public var shot: String? = nil
+    public var startTick: Int? = nil
 }
 
 extension RenderItemReport {
@@ -111,8 +114,16 @@ public enum RenderSequence {
             try game.openScene(at: URL(fileURLWithPath: scene, relativeTo: base).standardizedFileURL)
         }
         if let sequence = plan.item.sequence {
-            guard game.cutscenes[sequence] != nil else { throw RenderJobError("\(plan.name): no sequence named \(sequence)") }
+            guard let timeline = game.cutscenes[sequence] else { throw RenderJobError("\(plan.name): no sequence named \(sequence)") }
             try game.playCutscene(sequence)
+            if let name = plan.item.shot {
+                guard let shot = timeline.shot(named: name) else { throw RenderJobError("\(plan.name): \(sequence) has no shot \(name)") }
+                // Handles run past the shot through its own camera and look.
+                try game.pinShot(name)
+                let range = plan.range(of: shot, in: timeline)
+                game.step(ticks: range.lowerBound)
+                return (game, range.count)
+            }
         }
         if existing == nil, game.mission != nil { try game.markLevelStart() }
         game.step(ticks: plan.startTick)
@@ -128,6 +139,9 @@ public enum RenderSequence {
         guard plan.format != .movie else { throw RenderJobError("\(plan.name): movies need meridian-metal") }
         let clock = ContinuousClock(), began = clock.now
         let settings = plan.settings
+        let shot = plan.item.shot == nil ? nil : game.currentShot
+        let look = (transform: plan.transform(for: shot), settings: try plan.settings(for: shot))
+        let startTick = game.playback?.tick
         let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter)
         let files = FileManager.default
         func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
@@ -184,7 +198,7 @@ public enum RenderSequence {
                 }
                 if !skipping {
                     if exposure.samples > 1 { integrated += 1 }
-                    try write(exposure.image, passes: data, frame: frame, plan: plan, url: url)
+                    try write(exposure.image, passes: data, frame: frame, plan: plan, url: url, look: look)
                     written += 1
                     renderSeconds += (clock.now - started).seconds
                 }
@@ -199,15 +213,21 @@ public enum RenderSequence {
             game.step(Input())
         }
         guard frame == schedule.frames else { throw RenderJobError("\(plan.name): incomplete sequence") }
-        return RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name,
+        var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name,
                                 width: settings.width, height: settings.height, fps: plan.fps, ticks: ticks,
                                 frames: frame, written: written, skipped: frame - written, renderedPoses: renders,
                                 integratedFrames: integrated, samples: renderer.samples, bounces: renderer.bounces,
                                 passes: plan.passes, secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil,
                                 seconds: (clock.now - began).seconds)
+        if let shot {
+            report.shot = shot.name
+            report.startTick = startTick
+        }
+        return report
     }
 
-    static func write(_ image: HDRFrame, passes: PassFrame?, frame: Int, plan: RenderJobPlan, url: (String) -> URL) throws {
+    static func write(_ image: HDRFrame, passes: PassFrame?, frame: Int, plan: RenderJobPlan, url: (String) -> URL,
+                      look: (transform: DisplayTransform, settings: RenderSettings)? = nil) throws {
         let settings = plan.settings
         switch plan.format {
         case .exr:
@@ -216,7 +236,7 @@ public enum RenderSequence {
             passes?.write(into: &layers)
             try layers.writeEXR(to: url(plan.path(frame: frame)), compression: plan.compression)
         case .png:
-            let rgb = plan.transform.rgb8(image, settings: settings)
+            let rgb = (look?.transform ?? plan.transform).rgb8(image, settings: look?.settings ?? settings)
             let data = HDRFrame.png(width: settings.width, height: settings.height, rgb: rgb, compress: true)
             try data.write(to: url(plan.path(frame: frame)), options: .atomic)
         case .movie: throw RenderJobError("movies are not frame sequences")

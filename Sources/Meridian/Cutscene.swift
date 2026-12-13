@@ -135,6 +135,8 @@ public struct Cutscene: Codable, Equatable, Sendable {
     public var tracks: [PropertyTrack]?
     /// Actor IDs mapped to layers, joint keys and constraints on this clock.
     public var poses: [String: PoseStack]?
+    /// Ordered, non-overlapping shots, each with its own camera and look.
+    public var shots: [Shot]?
 
     public init(duration: Int, cameras: [CameraKey], actors: [String: [ActorKey]]? = nil,
                 sky: [SkyKey]? = nil, cues: [CutsceneCue]? = nil, skippable: Bool = true,
@@ -169,6 +171,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
         }
         shot.tracks = tracks?.renamingEntity(old, to: name)
         shot.poses = renamingPoses(old, to: name)
+        shot.shots = shots?.map { $0.renaming(old, to: name) }
         return shot
     }
 
@@ -182,6 +185,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
             || cues?.contains { $0.source.map(ids.contains) == true } == true
             || tracks?.references(anyOf: ids) == true
             || posesReference(ids)
+            || shots?.contains { $0.references(ids) } == true
     }
 
     /// Drop tracks of a deleted scene light and renumber later lights.
@@ -191,7 +195,8 @@ public struct Cutscene: Codable, Equatable, Sendable {
         return shot
     }
 
-    func validate(name: String, entities: [String: Entity], assets: Assets, lights: Int? = nil) throws {
+    func validate(name: String, entities: [String: Entity], assets: Assets, lights: Int? = nil,
+                  presets: [String: SceneEnvironment]? = nil) throws {
         func require(_ id: String?) throws {
             if let id, entities[id] == nil { throw SceneError.invalidEntity(id) }
         }
@@ -244,6 +249,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
                 throw TrackError("Sequence \(name): \(error.message)")
             }
         }
+        try validateShots(name: name, entities: entities, presets: presets)
     }
 }
 
@@ -262,6 +268,8 @@ public struct CutscenePlayback: Codable, Equatable, Sendable {
     public let name: String
     public internal(set) var tick: Int
     public internal(set) var paused: Bool
+    /// A shot held for the whole playback; see `Game.pinShot`.
+    public internal(set) var shot: String?
 
     public init(name: String, tick: Int = 0, paused: Bool = false) {
         self.name = name

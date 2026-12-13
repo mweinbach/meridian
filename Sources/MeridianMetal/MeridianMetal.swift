@@ -9,7 +9,7 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--metal4 | --classic] [--metalfx] [--view fly|firstPerson|thirdPerson] [--ticks N]
   [--raytrace | --cpu-trace] [--samples 1...4096] [--bounces 1...16] [--denoise | --raw]
   [--capture PATH.png|PATH.hdr|PATH.pfm|PATH.exr --size WIDTHxHEIGHT] [--portrait] [--hud] [--mute]
-  [--sequence NAME] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps 24|25|30|60 --duration SECONDS --shutter DEGREES]
+  [--sequence NAME [--shot NAME|*] | --edit NAME [--animatic]] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps 24|25|30|60 --duration SECONDS --shutter DEGREES]
   [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|pq|hlg|linear]
   [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object]
   [--job PATH.json] [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
@@ -34,6 +34,8 @@ clock and resumes by skipping complete frames. --job runs a JSON render job; see
 --shutter 0 (default) samples a single pose. For motion integration, use 144...360° at 24 fps,
 150...360° at 25, 180...360° at 30 or 360° at 60. The renderer samples actual 60 Hz poses.
 The default duration is the remaining sequence. F skips a skippable sequence during live play.
+--shot renders one shot of --sequence, or * for each, with its camera and look; --edit renders a stored
+edit with its transitions, and --animatic holds one pose per clip. Both need --movie or --frames.
 --benchmark measures offscreen frames including HDR readback, with JSON timings in milliseconds.
 --benchmark-live measures completed offscreen SDR frames with up to three GPU submissions in flight.
 CPU submission times cover rendering commands. CPU frame times also include simulation, scene and audio.
@@ -61,6 +63,8 @@ private struct Options {
     var ticks = 0
     var capture: URL?
     var sequence: String?
+    var shot, edit: String?
+    var animatic = false
     var preset: String?
     var replay: URL?
     var movie: URL?
@@ -126,6 +130,10 @@ private struct Options {
             case "--sequence":
                 guard let name = args.next(), !name.isEmpty else { throw UsageError() }
                 sequence = name
+            case "--shot", "--edit":
+                guard let name = args.next(), !name.isEmpty else { throw UsageError() }
+                if flag == "--shot" { shot = name } else { edit = name }
+            case "--animatic": animatic = true
             case "--preset":
                 guard let name = args.next(), !name.isEmpty else { throw UsageError() }
                 preset = name
@@ -195,6 +203,11 @@ private struct Options {
         if movie == nil && frames == nil && (duration != nil || fps != nil || shutter != nil) { throw UsageError() }
         if movie == nil && (codec != nil || (transform != nil && frames == nil)) { throw UsageError() }
         if passes != nil && frames == nil { throw UsageError() }
+        if shot != nil || edit != nil || animatic {
+            guard movie != nil || frames != nil, ticks == 0, duration == nil, replay == nil, viewMode == nil, preset == nil,
+                  (shot == nil) != (edit == nil) || animatic, !(animatic && shot != nil) else { throw UsageError() }
+            if shot == "*" && !(movie?.path ?? frames ?? "").contains("{shot}") { throw UsageError() }
+        }
         if let shutter { try MovieShutter.validate(shutter, fps: fps ?? 30) }
         if benchmark != nil && (trace != nil || movie != nil || capture != nil || smoke || edr || mute) { throw UsageError() }
         if warmup != nil && benchmark == nil { throw UsageError() }
@@ -235,7 +248,9 @@ private struct Options {
     /// The movie or sequence these options describe, as a render-job item.
     func item(ticks: Int?) -> RenderJobItem {
         var item = RenderJobItem(output: movie?.path ?? frames ?? "")
-        item.ticks = ticks
+        item.ticks = shot == nil && edit == nil ? ticks : nil
+        (item.shot, item.edit, item.animatic) = (shot, edit, animatic ? true : nil)
+        if shot != nil || edit != nil || animatic { (item.scene, item.sequence) = (scene?.path, edit == nil ? sequence : nil) }
         (item.width, item.height, item.scale, item.exposure) = (width, height, scale, exposure)
         (item.fps, item.shutter, item.codec, item.transform) = (fps, shutter, codec, transform)
         switch trace {
@@ -257,6 +272,7 @@ private struct Options {
 
     /// Movies and frame sequences share the render-job path after these options prepare the game.
     @MainActor func export() async throws {
+        if shot != nil || edit != nil || animatic { return try await exportShots() }
         let game = Game(terrain: scene == nil)
         try prepare(game)
         guard let count = duration ?? game.replay?.remaining ?? game.cutsceneStatus.map({ $0.duration - $0.tick }) else { throw UsageError() }
@@ -271,6 +287,21 @@ private struct Options {
         print("\(report.renderer)\(quality) · \(width)×\(height) · \(report.fps) fps · \(count) ticks\(sampling)\(skipped) · \(plan.output)")
     }
 
+
+    /// Shots and edits run as a render job, so they match `--job` output exactly.
+    @MainActor func exportShots() async throws {
+        let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        for (index, plan) in try RenderJob(items: [item(ticks: nil)]).expandingShots(base: directory).plans().enumerated() {
+            let report: RenderItemReport
+            if RenderEdit.handles(plan) { report = try await renderEdit(plan, base: directory, item: index) }
+            else {
+                let (game, ticks) = try RenderSequence.prepare(plan, base: directory)
+                report = try await renderItem(plan, game: game, ticks: ticks, base: directory, item: index, backend: backend, metalFX: metalFX)
+            }
+            let range = report.startTick.map { " · ticks \($0)..<\($0 + report.ticks)" } ?? " · \(report.ticks) ticks"
+            print("\(report.renderer) · \(report.width)×\(report.height) · \(report.fps) fps · \(report.frames) frames\(range) · \(plan.output)")
+        }
+    }
 
     @MainActor func profile(_ frames: Int) throws {
         let game = Game(terrain: scene == nil)

@@ -55,6 +55,8 @@ public struct Entity: Codable, Sendable, Equatable {
     public var joint: String?
     /// Layers, joint keys and constraints over the clip, on the world clock.
     public var poseStack: PoseStack?
+    /// Makes this entity a camera that shots can look through. Never drawn.
+    public var camera: CameraRig?
     var fragment: FractureFragment?
 
     public init(id: String, mesh: String = "cube", position: D3, scale: V3 = V3(repeating: 1),
@@ -192,7 +194,11 @@ public final class Game {
     private var poseTick = -1
     private var poses: [PoseKey: BakedPose] = [:]
     public internal(set) var mission: Mission?
-    public internal(set) var cutscenes: [String: Cutscene] = [:]
+    public internal(set) var cutscenes: [String: Cutscene] = [:] { didSet { presentedShot = nil } }
+    /// The playing sequence with its current shot's visibility tracks.
+    var presentedShot: (name: String, shot: Int?, sequence: Cutscene)?
+    /// Named edits of sequences and shots, with transitions.
+    public internal(set) var edits: [String: Edit] = [:]
     /// Visual property loops on the world clock, keyed by name.
     public internal(set) var animations: [String: SceneLoop] = [:]
     public internal(set) var environmentPresets: [String: SceneEnvironment] = [:]
@@ -631,6 +637,7 @@ public final class Game {
         let entity = try resolvingMaterial(on: entity, library: physicalMaterials)
         try assets.validate(entity)
         try assets.validatePoseReferences(entity, in: entities)
+        try validateCamera(entity)
         if triggers[entity.id] != nil && entity.body?.kind != .trigger { throw SceneError.invalidEntity(entity.id) }
         if !entity.canSlide && triggers.values.contains(where: {
             $0.enter?.slide?.target == entity.id || $0.exit?.slide?.target == entity.id
@@ -787,7 +794,8 @@ public final class Game {
               !joints.values.contains(where: { removed.contains($0.a) || $0.b.map(removed.contains) == true }),
               !cutscenes.values.contains(where: { $0.references(anyOf: removed) }),
               !animations.values.contains(where: { $0.references(anyOf: removed) }),
-              !entities.values.contains(where: { !removed.contains($0.id) && $0.poseStack?.references(anyOf: removed) == true })
+              !entities.values.contains(where: { !removed.contains($0.id) && $0.poseStack?.references(anyOf: removed) == true }),
+              !entities.values.contains(where: { !removed.contains($0.id) && $0.camera?.focusTarget.map(removed.contains) == true })
         else { return false }
         for key in keys {
             if entities[key]?.fracture != nil { wallCount -= 1 }
@@ -1261,7 +1269,7 @@ public final class Game {
                 guard let resolved = entity.resolved(in: entities, models: assets.models, clock: clock) else { continue }
                 entity = resolved
             }
-            guard entity.hidden != true else { continue }
+            guard entity.hidden != true, entity.camera == nil else { continue }
             if let liquid, entity.liquid != nil, liquid.id == id {
                 liquidMeshes[id, default: [:]][liquid.quality] = liquid.task.finish()
             }
@@ -1410,6 +1418,7 @@ public final class Game {
         var animations: [String: SceneLoop]? = nil
         var visualMaterials: [String: VisualMaterial]? = nil
         var poseClips: [String: PoseClip]? = nil
+        var edits: [String: Edit]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1458,7 +1467,8 @@ public final class Game {
                                 triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides,
                                 animations: animations.isEmpty ? nil : animations,
                                 visualMaterials: assets.materials.isEmpty ? nil : assets.materials,
-                                poseClips: assets.poseClips.isEmpty ? nil : assets.poseClips)
+                                poseClips: assets.poseClips.isEmpty ? nil : assets.poseClips,
+                                edits: edits.isEmpty ? nil : edits)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1594,6 +1604,7 @@ public final class Game {
             throw SceneError.invalidEntity(entity.id)
         }
         for id in restored.keys.sorted() { try library.validatePoseReferences(restored[id]!, in: restored) }
+        for id in restored.keys.sorted() { try restored[id]!.camera?.validate(on: restored[id]!, in: restored) }
         for (id, work) in snapshot.waterDragWork ?? [:] {
             guard restored[id]?.body?.displacesWater == true, work.isValid else { throw SceneError.invalidSnapshot }
         }
@@ -1648,6 +1659,7 @@ public final class Game {
         for (name, loop) in snapshot.animations ?? [:] {
             try loop.validate(name: name, entities: restored, lights: snapshot.environment?.lights.count ?? 0)
         }
+        for (name, edit) in snapshot.edits ?? [:] { try edit.validate(name: name, sequences: shots) }
         for (id, binding) in snapshot.triggers ?? [:] {
             try binding.validate(id, in: restored, shots: shots, assets: library)
         }
@@ -1713,6 +1725,7 @@ public final class Game {
         mission = snapshot.mission
         cutscenes = snapshot.cutscenes ?? [:]
         animations = snapshot.animations ?? [:]
+        edits = snapshot.edits ?? [:]
         playback = snapshot.playback
         replay = snapshot.replay
         routes = snapshot.routes ?? [:]

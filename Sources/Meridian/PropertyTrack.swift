@@ -81,6 +81,7 @@ public struct PropertyTrack: Codable, Equatable, Sendable {
             if path.hasPrefix("light."), entity.light == nil { throw TrackError("\(label) needs a light on \(id)") }
             if path.hasPrefix("light.cone."), entity.light?.cone == nil { throw TrackError("\(label) needs a spot cone on \(id)") }
             if path.hasPrefix("audio."), entity.audio == nil { throw TrackError("\(label) needs an audio emitter on \(id)") }
+            if path.hasPrefix("camera."), let problem = CameraRig.trackProblem(path, on: entity) { throw TrackError(problem) }
         case .light(let index):
             if let lights, index >= lights {
                 throw TrackError("\(target) does not exist; the environment has \(lights) light\(lights == 1 ? "" : "s")")

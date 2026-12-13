@@ -135,7 +135,8 @@ extension Catalog {
         "clips": "entity IDs mapped to arrays of animation keys",
         "reaches": "entity IDs mapped to arrays of reachTrack objects applied in order",
         "sky": "optional sky keys", "cues": "ordered captions and sounds", "skippable": "allow interact to skip, default true",
-        "tracks": "property curves applied after camera, actor and sky keys, in order"
+        "tracks": "property curves applied after camera, actor and sky keys, in order",
+        "shots": "ordered, non-overlapping shot objects; boundaries are cuts"
     ])
     static let emitter = Operation("Point source following the entity, including joint transforms.", required: ["clip"], [
         "bus": "mix channel, default effects", "spatial": "false preserves the stereo image without distance falloff",
@@ -222,6 +223,8 @@ extension Arguments {
                         try validate(shoal, operation: Catalog.shoal, at: "\(nested)[\(i)]")
                     }
                 case "lens": try validate(item, operation: Catalog.lens, at: nested)
+                case "shots":
+                    for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.shot, at: "shots[\(i)]") }
                 case "tracks", "channels",
                      "keys" where path.hasPrefix("channels"):
                     let schema = name == "tracks" ? Catalog.propertyTrack : (name == "channels" ? Catalog.curve : Catalog.curveKey)
@@ -240,6 +243,8 @@ extension Arguments {
                     for (i, entry) in try args.array(name).enumerated() {
                         try validate(entry, operation: schema, at: "\(name)[\(i)]")
                     }
+                case "clips" where path == "edit":
+                    for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editClip, at: "clips[\(i)]") }
                 case "actors", "clips", "reaches":
                     guard case .object(let tracks) = item else { throw Fault("\(name) must be an object") }
                     let schema = name == "actors" ? Catalog.actorKey : (name == "clips" ? Catalog.animationKey : Catalog.reachTrack)

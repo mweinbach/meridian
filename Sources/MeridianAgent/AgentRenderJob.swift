@@ -24,7 +24,11 @@ extension Catalog {
         "codec": "movie codec h264, hevc10, prores422HQ or prores4444", "transform": "filmic, filmicRec709, pq, hlg or linear (EXR default)",
         "compression": "EXR none, rle or zip (default zip where available)", "firstFrame": "number of the first frame, default 1",
         "resume": "skip complete frames, default true", "overwrite": "re-render existing frames or replace a movie, default false",
-        "audio": "movie soundtrack, default true", "hud": "movie captions and objectives, SDR only"
+        "audio": "movie soundtrack, default true", "hud": "movie captions and objectives, SDR only",
+        "shot": "shot of sequence with its handles, or * for every shot of the sequence or edit; name outputs with {shot}",
+        "edit": "named edit to render with its transitions, instead of a sequence",
+        "handles": "extra ticks before and after a shot, 0...216000; default the edit's",
+        "animatic": "hold one pose per clip for a fast timing preview", "contactSheet": "one .png tiling a frame of every shot or clip"
     ])
 }
 
@@ -49,7 +53,11 @@ extension AgentSession {
             if let scene = job.items[i].scene { job.items[i].scene = try project.resolve(expanded(scene)).path }
         }
         let plans: [RenderJobPlan]
-        do { plans = try job.plans() } catch let error as RenderJobError { throw Fault(error.message) }
+        do {
+            _ = try job.plans()
+            job = try job.expandingShots(base: project.root, live: game)
+            plans = try job.plans()
+        } catch let error as RenderJobError { throw Fault(error.message) }
         let native = plans.contains { $0.format == .movie || $0.renderer == .metal || $0.renderer == .metalPath }
         let started = Date()
         let report: RenderJobReport
@@ -58,11 +66,9 @@ extension AgentSession {
         } else {
             var items = [RenderItemReport]()
             for (index, plan) in plans.enumerated() {
-                let (copy, ticks) = try RenderSequence.prepare(plan, base: project.root,
-                                                               game: plan.item.scene == nil ? game.fork() : nil)
                 do {
-                    items.append(try RenderSequence.run(plan, game: copy, ticks: ticks, base: project.root,
-                                                        renderer: FrameRenderer.portable(plan), item: index))
+                    items.append(try RenderSequence.render(plan, base: project.root, live: plan.item.scene == nil ? game : nil,
+                                                           renderer: FrameRenderer.portable(plan), item: index))
                 } catch let error as RenderJobError { throw Fault(error.message, code: "renderFailed") }
             }
             report = RenderJobReport(items: items)

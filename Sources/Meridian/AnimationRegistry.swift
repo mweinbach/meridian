@@ -86,6 +86,19 @@ public enum AnimationRegistry {
         scalar("audio.gain", 0...4, "emitter volume", { $0.audio?.gain }, { $0.audio?.gain = $1 }),
         scalar("audio.pitch", 0.25...4, "emitter playback rate", { $0.audio?.pitch }, { $0.audio?.pitch = $1 })
     ] + light.map { $0.lifted("light.", note: " of the attached light", get: { $0.light }, set: { $0.light = $1 }) }
+        + rig.map { $0.lifted("camera.", note: " of the camera component", get: { $0.camera }, set: { $0.camera = $1 }) }
+
+    static let rig: [PropertyAccess<CameraRig>] = [
+        scalar("fovY", 0.01...3.13, "vertical field of view in radians", { $0.focalLength == nil ? $0.verticalFieldOfView : nil }) {
+            $0.fovY = $1
+        },
+        scalar("focalLength", 1...5000, "focal length in mm", { $0.focalLength }) { $0.focalLength = $1 },
+        scalar("sensorHeightMM", 1...70, "vertical gate in mm", { $0.gate }) { $0.sensorHeightMM = $1 },
+        scalar("fStop", 0.7...64, "aperture; sets one if absent", { $0.fStop }) { $0.fStop = $1 },
+        scalar("focusDistance", 0.01...1e9, "focus in meters when there is no focus target", { $0.focusDistance ?? 5 }) {
+            $0.focusDistance = $1
+        }
+    ]
 
     static let environment: [PropertyAccess<SceneEnvironment>] = [
         triple("sunDirection", .vector, -1...1, "direction toward the sun, normalized when applied", { $0.sunDirection }) {

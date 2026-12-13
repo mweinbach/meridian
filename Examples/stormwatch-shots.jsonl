@@ -1,0 +1,15 @@
+{"op":"load","path":"Examples/stormwatch.scene.json"}
+{"op":"put","name":"Mane cam","position":[-2.74,20.35,0.92],"camera":{"focalLength":50,"fStop":2,"focusTarget":"Copper mane"}}
+{"op":"frameShot","entities":["Copper mane"],"fill":0.5,"camera":"Mane cam","sequence":"Last shift","tick":150,"apply":true}
+{"op":"shot","sequence":"Last shift","name":"clock","shot":{"name":"clock","start":0,"end":144}}
+{"op":"shot","sequence":"Last shift","name":"mane","shot":{"name":"mane","start":144,"end":300,"camera":"Mane cam","exposure":0.5}}
+{"op":"shot","sequence":"Last shift","name":"kiln","shot":{"name":"kiln","start":300,"end":480,"hide":["Signal banner"],"lens":{"fStop":2.8}}}
+{"op":"cameraMove","sequence":"Last shift","kind":"dolly","camera":"Mane cam","from":144,"to":299,"distance":1.2}
+{"op":"cameraMove","sequence":"Last shift","kind":"shake","from":300,"to":479,"amplitude":0.6,"frequency":3,"seed":42}
+{"op":"edit","name":"Cut A","edit":{"fps":30,"handles":12,"clips":[{"sequence":"Current returns","start":0,"end":120,"fadeIn":12},{"sequence":"Last shift","shot":"clock","trimStart":30,"dissolve":24},{"sequence":"Last shift","shot":"mane"},{"sequence":"Last shift","shot":"kiln","trimEnd":60,"fadeOut":24}]}}
+{"op":"assert","path":"/cutscenes/Last shift/shots/1/camera","equals":"Mane cam"}
+{"op":"sampleEdit","name":"Cut A","tick":125}
+{"op":"shotReport","sequence":"Last shift","shot":"mane","subjects":["Copper mane"]}
+{"op":"exportEdit","name":"Cut A","path":".meridian/shots/cut-a.edl","media":"renders/{shot}.mov"}
+{"op":"exportEdit","name":"Cut A","path":".meridian/shots/cut-a.otio","media":"renders/{shot}/{shot}.####.exr"}
+{"op":"save","path":".meridian/shots/stormwatch-shots.scene.json"}

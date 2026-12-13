@@ -177,6 +177,7 @@ public final class AgentSession {
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
+        if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
         if op == "put" { return try putEntity(a) }
         return try sceneOperation(op, a)
     }
@@ -944,6 +945,7 @@ public final class AgentSession {
         }
         e.parent = try a.mapName("parent", keeping: e.parent)
         e.joint = try a.mapName("joint", keeping: e.joint)
+        e.camera = try a.patch("camera", e.camera, schema: Catalog.cameraRig)
         if a.fields["hidden"] != nil { e.hidden = try a.bool("hidden", default: false) }
         if a.fields["solid"] != nil { e.solid = try a.bool("solid", default: false) }
         if a.fields["body"] == .null {
