@@ -66,6 +66,9 @@ extension PolyEdit {
         "recalculateNormals": "Recalculate normals", "triangulate": "Triangulate", "trisToQuads": "Tris to quads",
         "mirror": "Mirror", "array": "Array", "solidify": "Solidify", "subdivide": "Subdivide",
         "sharp": "Mark sharp", "crease": "Crease", "autoSmooth": "Auto smooth", "part": "Assign part",
+        "boolean": "Boolean", "decimate": "Decimate", "repair": "Repair", "unwrap": "Unwrap",
+        "limitedDissolve": "Limited dissolve", "spin": "Spin", "extrudeAlong": "Extrude along path",
+        "deform": "Deform", "displace": "Displace",
     ]
 
     static let symbols: [String: String] = [
@@ -78,6 +81,9 @@ extension PolyEdit {
         "triangulate": "triangle", "trisToQuads": "square", "mirror": "arrow.left.and.right.righttriangle.left.righttriangle.right",
         "array": "square.grid.3x1.below.line.grid.1x2", "solidify": "cube", "subdivide": "square.grid.3x3",
         "sharp": "angle", "crease": "line.diagonal", "autoSmooth": "circle.lefthalf.filled", "part": "paintpalette",
+        "boolean": "square.on.circle", "decimate": "triangle.inset.filled", "repair": "bandage", "unwrap": "map",
+        "limitedDissolve": "square.dashed.inset.filled", "spin": "arrow.triangle.2.circlepath",
+        "extrudeAlong": "point.topleft.down.to.point.bottomright.curvepath", "deform": "wave.3.right", "displace": "water.waves",
     ]
 
     var title: String {

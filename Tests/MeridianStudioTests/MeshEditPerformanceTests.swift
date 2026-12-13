@@ -62,7 +62,8 @@ final class MeshEditPerformanceTests: XCTestCase {
         XCTAssertEqual(try session(editor).edits.count, 0)
 
         for (name, spent) in report { print(String(format: "MESH PERF  %-32@ %9.2f ms", name as NSString, spent)) }
-        let limits = ["hover pick, vertex": 20.0, "hover pick, edge": 20, "hover pick, face": 20, "click select one face": 100,
+        // An edge pick takes 16 ms alone in a debug build; the limit leaves room for a parallel test run.
+        let limits = ["hover pick, vertex": 40.0, "hover pick, edge": 40, "hover pick, face": 40, "click select one face": 100,
                       "project after a camera move": 2_000, "draw the overlay": 2_000, "move preview step": 3_000]
         for (name, spent) in report { if let limit = limits[name] { XCTAssertLessThan(spent, limit, name) } }
     }

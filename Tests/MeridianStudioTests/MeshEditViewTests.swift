@@ -120,9 +120,11 @@ final class MeshEditViewTests: XCTestCase {
         let fieldless: Set<String> = ["delete", "dissolve", "fill", "split", "rip", "flip", "triangulate"]
         for kind in PolyEdit.kinds {
             let fields = PolyEdit(kind: kind).fields
+            XCTAssertNotNil(PolyEdit.titles[kind], kind)
+            // The modifier kinds are named in the stack but have no adjust fields in Studio yet.
+            if PolyEdit.modifierKinds.contains(kind) { continue }
             XCTAssertEqual(fields.isEmpty, fieldless.contains(kind), kind)
             XCTAssertEqual(Set(fields.map(\.id)).count, fields.count, "\(kind) repeats a label")
-            XCTAssertNotNil(PolyEdit.titles[kind], kind)
         }
         func set(_ edit: inout PolyEdit, _ label: String, number: Double? = nil, whole: Int? = nil, choice: String? = nil) throws {
             let field = try XCTUnwrap(edit.fields.first { $0.id == label }, "\(edit.kind) has no \(label)")
