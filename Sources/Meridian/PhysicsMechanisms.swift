@@ -90,6 +90,9 @@ struct MechanismState {
         links.removeAll(keepingCapacity: true)
         loads.removeAll(keepingCapacity: true)
         breakable.removeAll(keepingCapacity: true)
+        // Rows belong to one slice of the links they were built from.
+        rows.removeAll(keepingCapacity: true)
+        couplingRows.removeAll(keepingCapacity: true)
         var mark = [Int]()
         mark.reserveCapacity(names.count * 2)
         var position = [String: Int]()

@@ -125,8 +125,11 @@ struct MechanismLink {
         let kept = loads.map { D3($0[base], $0[base + 1], $0[base + 2]) }
         for (k, axis) in [axes.0, axes.1, axes.2].enumerated() {
             var row = JointRow(link: index, slot: base + k, i: i, j: j, a, b, about: axis)
-            guard row.free > 1e-30 else { continue }
-            row.reduced = min(row.free, max(values[k], row.free * 1e-6))
+            // About an axis the joint's own locks hold there is nothing to
+            // drive, and a row there would answer every stray speed between
+            // the iteration's lock solves a million times over.
+            guard row.free > 1e-30, values[k] > row.free * 1e-4 else { continue }
+            row.reduced = min(row.free, values[k])
             guard row.spring(drive.spring, error: error.projected(on: axis), dt: dt) else { continue }
             row.vector = true
             if let kept { row.impulse = min(row.upper, max(row.lower, kept.projected(on: axis) * dt)) }
