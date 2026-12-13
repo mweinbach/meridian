@@ -121,6 +121,27 @@ final class EditTests: XCTestCase {
         XCTAssertEqual(try seek.game(clip: 1).save(), try EditPlayer.prepare(game, span: seek.timeline.spans[1], at: 80).save())
     }
 
+    func testCachedClipsAreReadyInOneStepAndMatchSteppedSources() throws {
+        let game = try ShotTests.staged()
+        let url = CacheStage.temporary("edit")
+        let length = try XCTUnwrap(game.cutscenes["scene"]).duration
+        try SimulationCache.bake(game, source: SimulationCacheSource(sequence: "scene"), frames: length, to: url)
+        let cached = try EditPlayer(game, edit: cut()), stepped = try EditPlayer(game, edit: cut())
+        cached.caches["scene"] = try SimulationCachePlayer(url: url, scene: game)
+        XCTAssertEqual(cached.upcoming?.steps, 1, "a cached start only forks")
+        XCTAssertGreaterThan(stepped.upcoming?.steps ?? 0, 1, "an uncached start steps from the sequence's first tick")
+        while !stepped.finished {
+            try cached.prepareAhead(steps: 1)
+            if [0, 49, 50, 53, 80].contains(stepped.tick) {
+                XCTAssertEqual(cached.primary?.clip, stepped.primary?.clip)
+                XCTAssertEqual(try cached.primary?.game.save(), try stepped.primary?.game.save(), "tick \(stepped.tick)")
+            }
+            if stepped.tick == 40 { XCTAssertNil(cached.upcoming, "the next clip was ready a tick after it came up") }
+            try cached.step()
+            try stepped.step()
+        }
+    }
+
     func testRenderJobsExpandShotsWithHandlesAndRenderEditsAndContactSheets() throws {
         let game = try ShotTests.staged()
         try game.setEdit(cut(), named: "cut")
