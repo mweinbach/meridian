@@ -113,8 +113,18 @@ enum StudioError: LocalizedError {
     @Published var missionStep = 0 { didSet { invalidate() } }
     @Published var showingDirector = false
     @Published var showingHistory = false
-    @Published var sequenceName = ""
-    @Published var sequenceTick = 0
+    @Published var sequenceName = "" { didSet { invalidate() } }
+    @Published var sequenceTick = 0 { didSet { invalidate() } }
+    @Published var showingTimeline = false { didSet { invalidate() } }
+    @Published var showingRenders = false
+    @Published var renderDraft: RenderDraft?
+    @Published var timeline = TimelineState() { didSet { invalidate() } }
+    /// The scene posed at the playhead for the viewport, rebuilt after each committed edit.
+    var stage: PoseStage?
+    /// The document and key selection a timeline drag or keyed transform started from.
+    var timelineOrigin: (doc: Cutscene, selection: Set<KeyRef>)?
+    var keyClipboard: KeyClipboard?
+    let renders = RenderQueue()
     var opening: CutscenePlayback?
     @Published var exportProgress: Double?
     var exportTask: Task<Void, Never>?
@@ -185,6 +195,8 @@ enum StudioError: LocalizedError {
         showingDirector = false
         sequenceName = opening?.name ?? next.cutscenes.keys.sorted().first ?? ""
         sequenceTick = opening?.tick ?? 0
+        timeline.reset()
+        stage = nil
         if tool == .sculpt { tool = .move }
         if next.viewMode != .fly { mode = next.viewMode }
         else if next.mission != nil { mode = .thirdPerson }
@@ -352,6 +364,7 @@ enum StudioError: LocalizedError {
 
     func finishGesture(cancel: Bool = false, label: String? = nil) {
         stroke = nil
+        timelineOrigin = nil
         snapIndicator = nil
         guard let old = pending else { return }
         pending = nil
@@ -458,6 +471,8 @@ enum StudioError: LocalizedError {
             if directing {
                 // The director and movie exporter start from the authored
                 // game. Selecting a play mode must not spawn a new pawn.
+                // Mute and solo shape only this preview; Stop restores the shot.
+                if let shot = sequence, shot.mixed(timeline) != shot { try game.setCutscene(shot.mixed(timeline), named: sequenceName) }
                 try game.playCutscene(sequenceName)
             } else {
                 game.setView(mode)
@@ -650,6 +665,7 @@ enum StudioError: LocalizedError {
 
     func modify(_ change: (inout Entity) -> Void) {
         guard var item = entity else { return }
+        if modifyKeyed(item, change) { return }
         let original = item
         change(&item)
         guard original != item else { return }
@@ -658,6 +674,7 @@ enum StudioError: LocalizedError {
     }
 
     func environment(_ change: (inout SceneEnvironment) -> Void) {
+        if environmentKeyed(change) { return }
         var env = game.environment
         change(&env)
         guard env != game.environment else { return }

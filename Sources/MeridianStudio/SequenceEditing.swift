@@ -16,7 +16,7 @@ extension Editor {
         finishGesture()
         syncSequenceSelection()
         showingDirector.toggle()
-        if showingDirector { showingMission = false }
+        if showingDirector { showingMission = false; showingTimeline = true; timeline.loop = nil }
         if tool == .sculpt { tool = .move }
     }
 
