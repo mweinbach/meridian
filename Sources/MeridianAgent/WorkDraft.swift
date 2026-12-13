@@ -71,7 +71,8 @@ extension AgentSession {
         let allowed: Set<String> = ["view", "avatar", "sculpt", "replaceTerrainEdits", "camera", "environment", "environmentPreset", "shape", "asset",
             "put", "trigger", "cutscene", "animate", "footsteps", "constraint", "clone", "reparent", "remove",
             "mission", "assert", "importAsset", "writeMesh", "writeGroom", "generateMaterial", "generateHairAtlas", "paintTexture",
-            "bakeORM", "exportModel", "refineModel", "generateMesh", "physics", "physicalMaterial", "bakeBasinBed"]
+            "bakeORM", "exportModel", "refineModel", "generateMesh", "physics", "physicalMaterial", "bakeBasinBed",
+            "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh"]
         for (i, entry) in commands.enumerated() {
             do {
                 let (name, args) = try child.scriptCommand(entry.command, line: entry.line, script: true)
