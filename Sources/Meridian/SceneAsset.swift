@@ -41,7 +41,11 @@ public struct SceneAsset: Codable, Sendable, Equatable {
 struct Assets {
     private static let primitives = ["cube": Mesh.cube(), "sphere": Mesh.sphere()]
     var meshes = Assets.primitives
-    var models: [String: Model] = [:]
+    var models: [String: Model] = [:] { didSet { attachPoseClips() } }
+    /// Authored skeletal clips by name, compiled into their models' clip lists.
+    var poseClips: [String: PoseClip] = [:] {
+        didSet { attachPoseClips(forcing: Set(oldValue.values.map(\.model) + poseClips.values.map(\.model))) }
+    }
     var grooms: [String: BoundGroom] = [:]
     var shapes: [String: ShapeRecipe] = [:]
     var textures: [String: Texture2D] = [:]
@@ -187,6 +191,7 @@ struct Assets {
             throw SceneError.missingAsset(clip)
         }
         if let keys = entity.clips { try validateClips(keys, on: entity) }
+        if let stack = entity.poseStack { try validatePoseStack(stack, on: entity) }
         let height = entity.visualMaterial.flatMap { VisualMaterial.named($0, library: materials) }?.height
         for (name, kind) in [(entity.texture,"texture"), (entity.normalMap,"normal"), (entity.orm,"orm"), (height,"height")] {
             guard let key = name else { continue }

@@ -1,0 +1,76 @@
+import Meridian
+
+extension MCPServer {
+    /// Input shapes for pose operations and their nested clip, stack and constraint objects.
+    func poseParameter(_ name: String, operation: String) -> [String: JSON]? {
+        guard Catalog.poseCommands[operation] != nil || Catalog.poseSchemas[operation] != nil else { return nil }
+        func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
+            ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
+        }
+        func choices(_ values: [String]) -> [String: JSON] { ["type": .string("string"), "enum": .array(values.map(JSON.string))] }
+        func vector(_ low: Double = -1e9, _ high: Double = 1e9) -> [String: JSON] {
+            ["type": .string("array"), "items": .object(number(low, high)), "minItems": .integer(3), "maxItems": .integer(3)]
+        }
+        func object(_ schema: String, nullable: Bool = false) -> [String: JSON] {
+            guard case .object(var shape) = filmSchema(Catalog.poseSchemas[schema]!, name: schema) else { return [:] }
+            if nullable { shape["type"] = .array([.string("object"), .string("null")]) }
+            return shape
+        }
+        func list(_ schema: String, max: Int) -> [String: JSON] {
+            ["type": .string("array"), "items": .object(object(schema)), "maxItems": .integer(max)]
+        }
+        let strings: [String: JSON] = ["type": .string("array"), "items": .object(["type": .string("string")])]
+        let channels: [String: JSON] = ["type": .string("array"), "items": filmSchema(Catalog.curve, name: "curve"),
+                                        "minItems": .integer(3), "maxItems": .integer(3)]
+        let curve = filmSchema(Catalog.curve, name: "curve")
+        let boolean: [String: JSON] = ["type": .string("boolean")]
+        switch (operation, name) {
+        case ("poseClip", "clip"): return object("poseClip", nullable: true)
+        case ("poseStack", "stack"): return object("poseStack", nullable: true)
+        case (_, "tolerance"): return object("poseTolerance")
+        case ("poseClip", "duration"): return number(1, PoseClip.maximumTicks)
+        case ("poseClip", "joints"): return list("jointCurves", max: PoseClip.maximumJoints)
+        case ("poseClip", "morphs"): return list("morphCurve", max: PoseClip.maximumMorphs)
+        case ("poseClip", "rootMotion"): return object("rootMotion")
+        case ("poseStack", "layers"): return list("poseLayer", max: PoseStack.maximumLayers)
+        case ("poseStack", "joints"): return list("jointTrack", max: PoseStack.maximumJointTracks)
+        case ("poseStack", "constraints"): return list("poseConstraint", max: PoseStack.maximumConstraints)
+        case ("poseConstraint", "limits"): return list("jointLimit", max: PoseClip.maximumJoints)
+        case ("poseLayer", "mask"): return object("poseMask")
+        case ("poseConstraint", "target"), ("poseConstraint", "pole"): return object("poseTarget")
+        case ("jointCurves", "rotation"), ("jointCurves", "translation"), ("jointCurves", "scale"),
+             ("jointTrack", "rotation"), ("jointTrack", "translation"), ("jointTrack", "scale"): return channels
+        case ("poseLayer", "weight"), ("jointTrack", "weight"), ("poseConstraint", "influence"), ("morphCurve", "curve"):
+            if case .object(let shape) = curve { return shape }
+            return nil
+        case ("morphCurve", "target"): return number(0, 255, integer: true)
+        case ("rootMotion", "mode"): return choices(PoseRootMotion.Mode.allCases.map(\.rawValue))
+        case ("poseConstraint", "kind"): return choices(PoseConstraintKind.allCases.map(\.rawValue))
+        case (_, "blend"): return choices(PoseBlend.allCases.map(\.rawValue))
+        case ("poseConstraint", "position"), ("poseConstraint", "rotation"), ("poseTarget", "camera"), (_, "mirror"), (_, "delete"),
+             (_, "overwrite"), (_, "loop"): return boolean
+        case ("poseConstraint", "iterations"): return number(1, 64, integer: true)
+        case ("poseConstraint", "axis"), ("poseConstraint", "up"), ("poseTarget", "offset"): return vector()
+        case ("poseTarget", "turn"): return vector(-1000, 1000)
+        case ("jointLimit", "min"), ("jointLimit", "max"): return vector(-2 * .pi, 2 * .pi)
+        case ("poseMask", "include"), ("poseMask", "exclude"), ("capturePose", "joints"), ("exportAnimatedModel", "clips"): return strings
+        case ("poseMask", "weights"): return ["type": .string("object"), "additionalProperties": .object(number(0, 1))]
+        case ("poseLayer", "speed"): return number(-16, 16)
+        case ("poseLayer", "offset"): return number(-1e6, 1e6)
+        case ("poseLayer", "start"): return number(-1e9, 1e9, integer: true)
+        case ("poseTolerance", _): return number(0, 1)
+        case ("jointKey", "rotation"): return vector(-PoseClip.rotationLimit, PoseClip.rotationLimit)
+        case ("jointKey", "translation"): return vector(-PoseClip.translationLimit, PoseClip.translationLimit)
+        case ("jointKey", "scale"): return vector(PoseClip.scaleRange.lowerBound, PoseClip.scaleRange.upperBound)
+        case ("jointKey", "tick"), (_, "at"): return number(0, Curve.tickLimit)
+        case (_, "tick"), (_, "from"), (_, "to"): return number(0, 1e9, integer: true)
+        case (_, "interpolation"): return choices(CurveInterpolation.allCases.map(\.rawValue))
+        case ("editClip", "trimFrom"), ("editClip", "trimTo"), ("editClip", "loopMatch"): return number(0, PoseClip.maximumTicks)
+        case ("editClip", "retime"): return number(1e-3, 1e3)
+        case ("capturePose", "into"): return ["type": .string("string"), "pattern": .string("^(world|clip:.+|sequence:.+)$")]
+        case (_, "joint"), (_, "entity"), (_, "model"), (_, "clip"), (_, "sequence"), (_, "name"), (_, "node"), (_, "path"):
+            return ["type": .string("string")]
+        default: return nil
+        }
+    }
+}

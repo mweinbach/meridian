@@ -21,7 +21,8 @@ extension Game {
         if playback?.name == name { stopCutscene() }
         let old = cutscenes[name]
         if old?.actors?.keys != cutscene?.actors?.keys || old?.clips?.keys != cutscene?.clips?.keys ||
-            old?.reaches?.keys != cutscene?.reaches?.keys || old?.tracks != cutscene?.tracks { invalidateOcean() }
+            old?.reaches?.keys != cutscene?.reaches?.keys || old?.tracks != cutscene?.tracks ||
+            old?.poses?.keys != cutscene?.poses?.keys { invalidateOcean() }
         cutscenes[name] = cutscene
     }
 
@@ -63,6 +64,7 @@ extension Game {
             if let clips = shot.clips { staged.formUnion(clips.keys) }
             if let reaches = shot.reaches { staged.formUnion(reaches.keys) }
             if let tracks = shot.tracks { staged.formUnion(tracks.movedEntities) }
+            if let poses = shot.poses { staged.formUnion(poses.keys) }
         }
         if !staged.isEmpty { placeCostumes(on: staged) }
     }
@@ -124,7 +126,7 @@ extension Game {
         guard let entity = entities[id] else { return nil }
         // Property tracks can move an ancestor, so take the posed path for them.
         let tracked = activeCutscene?.tracks?.animatesEntities == true
-            || animations.values.contains { $0.tracks.animatesEntities }
+            || animations.values.contains { $0.tracks.animatesEntities } || posesNeedPresentation
         if !tracked && entity.parent == nil && avatar?.entity != id && activeCutscene?.actors?[id] == nil { return entity }
         if !tracked && avatar == nil && activeCutscene?.actors == nil && activeCutscene?.clips == nil
             && activeCutscene?.reaches == nil {

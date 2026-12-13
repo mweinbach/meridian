@@ -66,6 +66,7 @@ extension Game {
         for (key, loop) in animations where loop.references(anyOf: [old]) {
             animations[key] = loop.renamingEntity(old, to: name)
         }
+        renamePoseTargets(old, to: name)
     }
 
     /// Delete a scene light. Its tracks go with it and later lights renumber

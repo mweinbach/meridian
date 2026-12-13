@@ -1,0 +1,161 @@
+import Foundation
+import Meridian
+
+extension Catalog {
+    static let poseClip = Operation("An editable skeletal clip. Curves are offsets from rest; keys lie in 0...duration.",
+                                    required: ["model", "duration", "joints"], [
+        "model": "skinned model asset key", "duration": "ticks, 1...216000", "loop": "default true; false holds the last frame",
+        "joints": "array of jointCurves", "morphs": "array of morphCurve", "rootMotion": "optional rootMotion"
+    ])
+    static let jointCurves = Operation("Curves for one joint. Omitted channels stay at rest.", required: ["joint"], [
+        "joint": "rig joint name", "rotation": "3 curves: yaw, pitch, roll radians in the joint's axes, sharing key ticks",
+        "translation": "3 curves: meters added to the rest offset in the parent's space", "scale": "3 curves multiplying rest scale"
+    ])
+    static let morphCurve = Operation("One morph target weight.", required: ["node", "target", "curve"], [
+        "node": "glTF mesh node name", "target": "morph target index", "curve": "weight curve, -100...100"
+    ])
+    static let rootMotion = Operation("Horizontal travel of a root joint.", required: ["joint", "mode"], [
+        "joint": "joint with translation curves", "mode": "inPlace | accumulate"
+    ])
+    static let poseStack = Operation("Layers, joint keys and constraints, applied in that order after the clip.", [
+        "layers": "array of poseLayer", "joints": "array of jointTrack", "constraints": "array of poseConstraint"
+    ])
+    static let poseLayer = Operation("A clip blended over the motion below.", required: ["clip"], [
+        "clip": "clip name on the actor's model", "blend": "override (default) | additive", "mask": "optional poseMask",
+        "weight": "0...1 curve on the owner's clock", "start": "owner tick where clip time is zero",
+        "speed": "-16...16, default 1", "offset": "seconds added to clip time", "loop": "default true"
+    ])
+    static let poseMask = Operation("Joints a layer affects.", [
+        "include": "subtree root joints, default every joint", "exclude": "subtree root joints to leave out",
+        "weights": "object of joint name to 0...1 factor"
+    ])
+    static let jointTrack = Operation("FK keys for one joint as offsets from rest.", required: ["joint"], [
+        "joint": "rig joint name", "blend": "override (default) | additive",
+        "rotation": "3 curves of yaw, pitch, roll", "translation": "3 curves in meters", "scale": "3 factor curves",
+        "weight": "0...1 influence curve"
+    ])
+    static let poseConstraint = Operation("Runs after FK in authored order.", required: ["kind"], [
+        "kind": "chain | aim | copyTransform | limitRotation", "joint": "tip or constrained joint; copyTransform without it moves the whole entity",
+        "root": "chain root joint, an ancestor within 32 links", "target": "poseTarget", "pole": "poseTarget the chain bends towards",
+        "axis": "aim axis in the joint's space", "up": "up axis kept towards world up", "position": "copy position, default true",
+        "rotation": "copy rotation, default true", "limits": "array of jointLimit", "iterations": "chain passes 1...64, default 16",
+        "influence": "0...1 curve on the owner's clock"
+    ])
+    static let poseTarget = Operation("What a constraint follows.", [
+        "entity": "entity ID", "joint": "joint of that entity, or of the actor itself without entity",
+        "camera": "true for the presented camera", "offset": "[x,y,z] meters in the target's axes, or a world point alone",
+        "turn": "[yaw,pitch,roll] radians in the target's frame"
+    ])
+    static let jointLimit = Operation("Yaw, pitch and roll bounds from rest in radians.", required: ["joint", "min", "max"], [
+        "joint": "rig joint name", "min": "[yaw,pitch,roll] ≥ -2π", "max": "[yaw,pitch,roll] ≤ 2π"
+    ])
+    static let poseTolerance = Operation("Key reduction bounds, each 0...1.", [
+        "rotation": "radians, default 0.002", "translation": "meters, default 0.0005", "scale": "ratio, default 0.001",
+        "weight": "morph weight, default 0.001"
+    ])
+    private static let owner: [String: String] = [
+        "entity": "actor entity ID", "sequence": "cutscene whose clock to use; default the world clock"
+    ]
+    static let poseCommands: [String: Operation] = [
+        "poseClip": Operation("Get, set or remove (clip: null) an authored clip. It plays anywhere a model clip name does.",
+                              required: ["name"], ["name": "clip name, unique among the model's clips", "clip": "poseClip or null"]),
+        "poseStack": Operation("Get, set or clear (stack: null) an actor's layers, joint keys and constraints.",
+                               required: ["entity"], owner.merging(["stack": "poseStack or null"]) { a, _ in a }),
+        "jointKey": Operation("Key or delete one joint's offsets at a tick in a clip, or in an actor's joint tracks.",
+                              required: ["joint", "tick"], owner.merging([
+            "clip": "authored clip to key instead of an actor", "joint": "rig joint name", "tick": "clip or owner tick ≥ 0",
+            "rotation": "[yaw,pitch,roll] radians from rest", "translation": "[x,y,z] meters from rest", "scale": "[x,y,z] factors",
+            "interpolation": "constant | linear | bezier (default)", "delete": "remove keys at this tick from the given channels or all"
+        ]) { a, _ in a }),
+        "joints": Operation("List rig joints with parents and rest, local, model and world transforms as presented.", owner.merging([
+            "model": "list a model's joint names instead of an actor's pose", "tick": "sequence or world tick, default now"
+        ]) { a, _ in a }),
+        "capturePose": Operation("Return the presented pose as offsets from rest, and optionally key it.", required: ["entity"], owner.merging([
+            "tick": "sequence or world tick, default now", "joints": "joint names, default every joint off rest",
+            "mirror": "swap left and right first", "into": "clip:<name> | world | sequence:<name> to key the pose",
+            "at": "key tick, default tick or 0", "interpolation": "constant | linear | bezier (default)"
+        ]) { a, _ in a }),
+        "convertClip": Operation("Sample a model clip at 60 Hz into an editable clip with error-bounded key reduction.",
+                                 required: ["model", "clip", "name"], [
+            "model": "skinned model asset key", "clip": "clip to convert", "name": "new authored clip name", "tolerance": "poseTolerance"
+        ]),
+        "bakePose": Operation("Replace an actor's joint constraints with override joint keys over a tick range.", required: ["entity"], owner.merging([
+            "from": "first tick, default 0", "to": "last tick, default the sequence end or the current world tick", "tolerance": "poseTolerance"
+        ]) { a, _ in a }),
+        "mirrorClip": Operation("Store a left/right mirror of an authored clip.", required: ["clip", "name"], [
+            "clip": "authored clip", "name": "new clip name"
+        ]),
+        "editClip": Operation("Trim, then retime, then loop-match an authored clip.", required: ["clip"], [
+            "clip": "authored clip", "name": "store under a new name, default replace", "trimFrom": "first kept tick",
+            "trimTo": "last kept tick", "retime": "duration factor, e.g. 2 plays half as fast",
+            "loopMatch": "ticks over which the end eases into the start; 0 snaps", "loop": "set the loop flag"
+        ]),
+        "exportAnimatedModel": Operation("Write a skinned model with its authored clips as a GLB for Blender.", required: ["model"], [
+            "model": "model asset key", "path": "default @models/<model>-animated.glb", "clips": "authored clip names, default all",
+            "overwrite": "replace an existing file with different contents"
+        ])
+    ]
+
+    /// Nested object schemas, for MCP and for checking unknown fields.
+    static let poseSchemas: [String: Operation] = [
+        "poseClip": poseClip, "jointCurves": jointCurves, "morphCurve": morphCurve, "rootMotion": rootMotion,
+        "poseStack": poseStack, "poseLayer": poseLayer, "poseMask": poseMask, "jointTrack": jointTrack,
+        "poseConstraint": poseConstraint, "poseTarget": poseTarget, "jointLimit": jointLimit, "poseTolerance": poseTolerance
+    ]
+
+    /// Reject misspelled fields at any depth before decoding.
+    static func checkPose(_ value: JSON, _ schema: String, at path: String) throws {
+        let operation = poseSchemas[schema]!
+        try operation.decode(value, at: path) { args in
+            for name in args.fields.keys.sorted() {
+                let item = args.fields[name]!, nested = path + "." + name
+                func each(_ child: String) throws {
+                    for (i, entry) in try args.array(name).enumerated() { try checkPose(entry, child, at: "\(nested)[\(i)]") }
+                }
+                switch (schema, name) {
+                case ("poseClip", "joints"): try each("jointCurves")
+                case ("poseClip", "morphs"): try each("morphCurve")
+                case ("poseClip", "rootMotion"): try checkPose(item, "rootMotion", at: nested)
+                case ("poseStack", "layers"): try each("poseLayer")
+                case ("poseStack", "joints"): try each("jointTrack")
+                case ("poseStack", "constraints"): try each("poseConstraint")
+                case ("poseLayer", "mask"): try checkPose(item, "poseMask", at: nested)
+                case ("poseConstraint", "target"), ("poseConstraint", "pole"): try checkPose(item, "poseTarget", at: nested)
+                case ("poseConstraint", "limits"): try each("jointLimit")
+                case (_, "rotation") where schema != "poseConstraint" && schema != "poseTolerance",
+                     (_, "translation") where schema != "poseTolerance", (_, "scale") where schema != "poseTolerance":
+                    _ = try decodeChannels(item, at: nested)
+                case (_, "weight") where schema != "poseTolerance", (_, "influence"), (_, "curve"):
+                    _ = try decodeChannels(.array([item]), at: nested)
+                default: break
+                }
+            }
+        }
+    }
+
+    static func decodePose<T: Decodable>(_ value: JSON, _ schema: String, at path: String) throws -> T {
+        try checkPose(value, schema, at: path)
+        do { return try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value)) }
+        catch { throw Fault("Invalid \(path): \(error)") }
+    }
+}
+
+struct ClipSummary: Encodable {
+    let name: String
+    let duration: Double
+    let joints: Int
+    let keys: Int
+    let morphs: Int
+
+    init(_ name: String, _ clip: PoseClip) {
+        self.name = name
+        duration = clip.duration
+        joints = clip.joints.count
+        keys = clip.joints.reduce(0) { $0 + $1.channelKeyCount }
+        morphs = clip.morphs?.count ?? 0
+    }
+}
+
+extension JointCurves {
+    var channelKeyCount: Int { [rotation, translation, scale].compactMap { $0?.first?.keys.count }.reduce(0, +) }
+}

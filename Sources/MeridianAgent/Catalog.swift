@@ -430,4 +430,5 @@ struct Catalog: Encodable {
         .merging(Catalog.authoringCommands) { a, _ in a }
         .merging(Catalog.workCommands) { a, _ in a }
         .merging(Catalog.curveCommands) { a, _ in a }
+        .merging(Catalog.poseCommands) { a, _ in a }
 }
