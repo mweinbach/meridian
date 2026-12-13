@@ -108,7 +108,7 @@ final class JointCommandTests: XCTestCase {
     func testRagdollIsBuiltDroppedKeyedAndRemoved() throws {
         try send(#"{"op":"reset","terrain":false}"#)
         try send(#"{"op":"asset","name":"courier","kind":"model","path":"Courier.gltf"}"#)
-        try send(#"{"op":"put","name":"floor","position":[0,-0.5,0],"scale":[20,1,20]}"#)
+        try send(#"{"op":"put","name":"floor","solid":true,"position":[0,-0.5,0],"scale":[20,1,20]}"#)
         try send(#"{"op":"put","name":"hero","mesh":"courier","position":[0,0,0]}"#)
         try send(#"{"op":"ragdoll","entity":"hero"}"#, error: "hero has no ragdoll; build one with preset")
         let preset = try send(#"{"op":"ragdollPreset","model":"courier","mass":60}"#)
@@ -163,6 +163,15 @@ final class JointCommandTests: XCTestCase {
         XCTAssertTrue(session.game.bodyJoints.isEmpty)
         XCTAssertEqual(Set(session.game.entities.keys), ["floor", "hero"])
         try send(#"{"op":"remove","name":"hero"}"#)
+    }
+
+    func testBenchmarkMeasuresJointedScenesWithEitherSolver() throws {
+        let block = try send(#"{"op":"physicsBenchmark","scene":"bridge","ticks":40}"#)
+        let rows = try send(#"{"op":"physicsBenchmark","scene":"bridge","ticks":40,"joints":"rows"}"#)
+        XCTAssertEqual(try block.at("/warm/0/bodies"), .integer(36))
+        XCTAssertLessThan(try XCTUnwrap(block.at("/warm/0/drift")?.number), try XCTUnwrap(rows.at("/warm/0/drift")?.number))
+        XCTAssertNotEqual(try block.at("/warm/0/checksum"), try rows.at("/warm/0/checksum"))
+        try send(#"{"op":"physicsBenchmark","scene":"cart","ticks":10,"joints":"loose"}"#, error: "joints must be block or rows")
     }
 
     func testToolSchemasDescribeEveryNestedField() throws {
