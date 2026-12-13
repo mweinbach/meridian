@@ -64,7 +64,8 @@ struct RenderDraft: Equatable {
             item.denoise = denoise ? true : nil
         }
         item.passes = passes.isEmpty || movie ? nil : passes.sorted()
-        item.transform = transform
+        // EXR keeps scene-linear values; display transforms apply to PNG and movies.
+        item.transform = output == .exr ? nil : transform
         if movie {
             item.codec = codec
             item.audio = audio

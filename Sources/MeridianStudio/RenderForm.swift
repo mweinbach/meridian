@@ -82,10 +82,12 @@ struct RenderForm: View {
                     Picker("", selection: $draft.output) { ForEach(RenderDraft.Output.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                         .labelsHidden().frame(width: 150)
                 }
-                row("Colour") {
-                    Picker("", selection: $draft.transform) {
-                        ForEach(DisplayTransform.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }.labelsHidden().frame(width: 150)
+                if draft.output != .exr {
+                    row("Colour") {
+                        Picker("", selection: $draft.transform) {
+                            ForEach(DisplayTransform.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }.labelsHidden().frame(width: 150)
+                    }
                 }
                 if draft.movie {
                     row("Codec") {

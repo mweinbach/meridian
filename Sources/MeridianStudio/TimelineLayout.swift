@@ -61,7 +61,7 @@ struct GraphLayout {
     static func extent(_ curve: Curve) -> [Double] {
         curve.keys.indices.flatMap { i -> [Double] in
             let key = curve.keys[i]
-            guard key.interpolation == .bezier || i > 0 && curve.keys[i - 1].interpolation == .bezier else { return [key.value] }
+            guard key.shape == .bezier || i > 0 && curve.keys[i - 1].shape == .bezier else { return [key.value] }
             let h = curve.handles(at: i)
             return [key.value, key.value + h.in.value, key.value + h.out.value]
         }
@@ -92,10 +92,10 @@ struct GraphLayout {
     func handleEnds(_ channel: Channel, _ i: Int) -> [(HandleSide, CGPoint)] {
         let keys = channel.curve.keys, key = keys[i], h = channel.curve.handles(at: i)
         var ends = [(HandleSide, CGPoint)]()
-        if i > 0 && keys[i - 1].interpolation == .bezier {
+        if i > 0 && keys[i - 1].shape == .bezier {
             ends.append((.incoming, point(channel, key.tick + h.in.ticks, key.value + h.in.value)))
         }
-        if i < keys.count - 1 && key.interpolation == .bezier {
+        if i < keys.count - 1 && key.shape == .bezier {
             ends.append((.outgoing, point(channel, key.tick + h.out.ticks, key.value + h.out.value)))
         }
         return ends
