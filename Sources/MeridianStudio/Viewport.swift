@@ -44,6 +44,7 @@ private final class Guides: NSView {
     private var narrowOnRelease: Selection?
     private(set) var waterReading: (uv: V2, text: String)?
     var waterAim = false { didSet { refreshGuides() } }
+    private(set) lazy var meshInput = MeshEditInput(editor: editor)
     var needsFrame = true
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -105,6 +106,7 @@ private final class Guides: NSView {
         look = .zero
         lastTime = nil
         marquee = nil
+        meshInput.cancel()
         if modal != nil { modal = nil; editor.cancelTransform() }
         if drag != nil {
             drag = nil
@@ -260,6 +262,7 @@ private final class Guides: NSView {
     override func keyDown(with event: NSEvent) {
         pad.showsPrompts = false
         let key = event.keyCode
+        if meshInput.keyDown(event, view: rays, flying: flying) { refreshGuides(); return }
         if editor.transform != nil, !event.modifierFlags.contains(.command) {
             let text = key == 53 ? "\u{1b}" : key == 36 || key == 76 ? "\r" : key == 51 ? "\u{7f}" : event.charactersIgnoringModifiers ?? ""
             let constraint = editor.transform?.constraint
@@ -418,6 +421,7 @@ private final class Guides: NSView {
     override func mouseMoved(with event: NSEvent) {
         let p = pixel(event)
         track(p)
+        meshInput.mouseMoved(event, at: p, view: rays)
         if let current = modal {
             modal = (current.start, p)
             editor.drive(from: current.start, to: p, view: rays, invertIncrements: event.modifierFlags.contains(.shift))
@@ -622,6 +626,7 @@ private final class Guides: NSView {
                 stroke(path, .systemYellow, angle == cone.outer ? 1.2 : 0.7)
             }
         }
+        if meshInput.draw(view: rays, in: bounds, backing: window?.backingScaleFactor) { return }
         drawSelection(ring: ring, stroke: stroke, point: point, badge: badge)
     }
 
@@ -744,6 +749,7 @@ private final class Guides: NSView {
         let p = pixel(event)
         if editor.playing { inspectWater(at:p); return }
         track(p)
+        if meshInput.mouseDown(event, at: p, view: rays) { refreshGuides(); return }
         if modal != nil { modal = nil; editor.confirmTransform(); refreshGuides(); return }
         if editor.pickingDestination { editor.pickDestination(at: p / size, aspect: aspect); return }
         if event.modifierFlags.contains(.option) { start(.orbit, at: p); return }
@@ -796,6 +802,7 @@ private final class Guides: NSView {
     override func rightMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         guard !editor.playing else { return }
+        if meshInput.rightMouseDown(event, view: rays) { refreshGuides(); return }
         if modal != nil || drag?.kind == .transform {
             modal = nil
             drag = nil
@@ -815,6 +822,7 @@ private final class Guides: NSView {
     }
     override func scrollWheel(with event: NSEvent) {
         guard !editor.playing, drag?.kind != .sculpt, modal == nil else { return }
+        if meshInput.scroll(event) { refreshGuides(); return }
         var camera = editor.game.camera
         let amount = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.045 : 1.3)
         camera.position += D3(camera.forward) * Double(amount)
@@ -824,6 +832,7 @@ private final class Guides: NSView {
         if event.type == .otherMouseUp && drag?.kind != .pan { return }
         let p = pixel(event)
         track(p)
+        if event.type == .leftMouseUp, meshInput.mouseUp(event, at: p, view: rays) { refreshGuides(); return }
         let finished = drag
         drag = nil
         if finished?.kind == .marquee, let box = marquee {
@@ -865,6 +874,7 @@ private final class Guides: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         if editor.playing { rightMouseDragged(with: event); return }
+        if event.type == .leftMouseDragged, meshInput.mouseDragged(event, at: pixel(event), view: rays) { refreshGuides(); return }
         guard let drag else { return }
         let p = pixel(event)
         track(p)
