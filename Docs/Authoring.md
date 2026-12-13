@@ -106,6 +106,37 @@ Click the render button in the header, or press **Option-Command-R**, to open th
 4. Under **Output**, choose an EXR or PNG sequence or a QuickTime or MPEG-4 movie. Sequences can write depth, normal, albedo, emission, motion and object passes. EXR stays scene-linear. PNG and movies use the chosen display transform. Movies choose a codec and can include audio and the game HUD. Choose a folder and a name.
 5. Choose **Add to queue**. Jobs render one at a time in the background from a copy of the scene taken when you queue them, so you can keep editing. Each row shows the frame, progress and time left. Cancel stops after the current frame. Resume restarts a stopped or failed job; an image sequence renders only the frames still missing from disk. Reveal opens the output in Finder.
 
+## Materials in Studio
+
+Click **Materials** at the top of the Inspector to open the material library. Each row shows a lit swatch, the material's name and how many objects use it. A waveform badge marks a material that a sequence or loop animates. Swatches render in the background and update whenever the material changes. Type in the filter field to search by name, and use the sort menu to order by name or by number of users.
+
+- **New material** creates an empty material, copies one of the presets, or turns the selected object's own surface into a material (**From Selected Object**). That object, and any other selected objects, then use it and look the same as before.
+- Click a row to edit the material below the list. You can rename it, duplicate it, or delete it. Renaming rebinds every user and retargets the material's animation tracks. **Delete…** asks what should happen to the objects that use it: keep their current look, use another material, or show their own surface. Deleting also removes the material's tracks.
+- The editor covers every field: shader, base colour, metallic, roughness, emission and cutout; albedo, normal, ORM and height maps, each with an import button; UV mapping; and the physical material. An edit applies live to every user. A drag or a run of edits to one field is a single undo step.
+- The select button on a row, or **Select Users** in its context menu, selects every object that uses the material.
+
+To give an object a material, drag a row onto the object in the viewport or onto its row in the outliner. If the object is part of the selection, the whole selection gets the material. You can also choose it in the **Shared material** section of the object Inspector, which works on a multiple selection as well.
+
+An object's own surface fields apply on top of its material. Each field that does so shows a gold dot and a button that clears it. Metallic and roughness can be pinned to any value, including 0 metallic on a metallic material. The section's menu offers:
+
+- **Make Unique**, which gives the selection its own copy of the material;
+- **Save as New Material**, which bakes the current look into a new material;
+- **Clear All Overrides**, which returns the selection to the material's exact look.
+
+While the timeline is open, the material editor shows key diamonds beside colour, metallic, roughness and emission. They key the `material:<name>` target at the playhead, following the same rules as object properties. A field with a track keys whenever you edit it, and auto-key starts new tracks. Built-in presets can't be animated; choose **Copy to library** first.
+
+## USD in Studio
+
+The **File** menu has three USD commands:
+
+- **Import USD…** reads a `.usda` or `.usdz` file into the open scene as one undo step. Meshes and textures are copied into the project's model and texture folders, and the imported objects are selected. Choose whether to place them under the selected object, and whether to bring in lights and the first USD camera. Studio then shows a summary of what came in and lists every prim it skipped or approximated.
+- **Export Scene as USD…** writes the whole scene. **Export Selection as USD…** writes the selected object and its children; select exactly one object.
+- Both exports choose USDA (a text layer beside a texture folder) or USDZ (a single package). They also choose the time range (the current state, a sequence, or a simulated stretch of ticks), whether deforming meshes are time-sampled, and whether to include the camera, lights and sky.
+
+Imports and exports run in the background, and the status bar shows their progress with a Cancel button. If you edit the scene while an import is still reading, Studio drops the import and removes the files it copied, so your edit is never overwritten.
+
+The Outliner's add menu also has **Editable Mesh**, which adds a cube, a sphere or one of the project's OBJ models as a `"mesh"` shape source. The shape fields then show the source and a smoothing angle that sets which edges render smooth.
+
 ## Character, hair and textures
 
 - Use glTF 2.0 or GLB for skinned meshes, joint animation and morph weights. Inspect `/models` for part count, clip names, durations and joint names. The `animate` command starts at the current tick. Use `clips` on an entity for a scheduled track, or in a sequence for local timing. Clip starts must be ordered, with no overlapping fades. Blending happens in local pose space before skinning or retargeting.
