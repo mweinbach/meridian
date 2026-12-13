@@ -89,7 +89,8 @@ extension Game {
         liquidMeshes.removeAll(keepingCapacity: true)
         for id in liquidIDs {
             guard let tank = worldEntity(id), let recipe = tank.liquid else { continue }
-            let settings = simulationQuality.map { $0.liquid(effectiveLiquidSettings(recipe)) } ?? effectiveLiquidSettings(recipe)
+            let authored = effectiveLiquidSettings(recipe)
+            let settings = simulationQuality.map { $0.liquid(authored) } ?? authored
             var obstacles: [LiquidObstacle] = []
             var bodies: [LiquidBody] = []
             if settings.collisions {
@@ -138,7 +139,7 @@ extension Game {
                     return next
                 })
             } else {
-                liquidStates[id, default: LiquidState(settings: settings)].step(
+                liquidStates[id, default: LiquidState(settings: authored)].step(
                     settings: settings, obstacles: obstacles, bodies: &bodies, velocityIterations: physics.velocityIterations)
                 // Commit in collider order before gathering the next tank.
                 // A single body may intersect several adjacent domains.
