@@ -96,8 +96,10 @@ extension Editor {
         let valid = items.filter { $0 != .world && exists($0) }
         let lead = active.flatMap { valid.contains($0) ? $0 : nil }
             ?? (valid.contains(selection) ? selection : valid.sorted(by: Selection.order).first) ?? .world
+        let keep = tool
         choose(lead)
         picked = valid
+        if valid.contains(where: { $0.entityID != nil }) && keep != .sculpt { tool = keep }
         if valid.count > 1, tool == .scale, valid.contains(where: { $0.entityID.flatMap { game.entities[$0]?.isFluid } == true }) {
             tool = .move
         }

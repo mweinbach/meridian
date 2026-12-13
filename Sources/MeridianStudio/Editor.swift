@@ -112,6 +112,7 @@ enum StudioError: LocalizedError {
     }
     @Published var missionStep = 0 { didSet { invalidate() } }
     @Published var showingDirector = false
+    @Published var showingHistory = false
     @Published var sequenceName = ""
     @Published var sequenceTick = 0
     var opening: CutscenePlayback?
@@ -250,7 +251,7 @@ enum StudioError: LocalizedError {
             guard game.terrainEnabled else { return }
             showingMission = false
             choose(.world)
-        } else if light != nil && (next == .scale || next == .rotate) { return }
+        } else if selectedIDs.isEmpty && light != nil && (next == .scale || next == .rotate) { return }
         tool = next
     }
 

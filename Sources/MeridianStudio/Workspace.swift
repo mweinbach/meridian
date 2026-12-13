@@ -157,6 +157,9 @@ struct Workspace: View {
                 Divider().frame(height: 16).padding(.horizontal, 5)
                 GlyphButton("arrow.uturn.backward", "Undo  ⌘Z", action: editor.undo).disabled(!editor.canUndo)
                 GlyphButton("arrow.uturn.forward", "Redo  ⇧⌘Z", action: editor.redo).disabled(!editor.canRedo)
+                GlyphButton("clock.arrow.circlepath", "Undo history  ⌥⌘Z", active: editor.showingHistory) { editor.showingHistory.toggle() }
+                    .disabled(editor.history.isEmpty)
+                    .popover(isPresented: $editor.showingHistory, arrowEdge: .bottom) { HistoryList(editor: editor) }
                 Divider().frame(height: 16).padding(.horizontal, 5)
                 GlyphButton("film.stack", "Sequences  ⇧⌘K", active: editor.showingDirector, action: editor.toggleDirector)
             }.disabled(editor.playing)
@@ -192,12 +195,13 @@ struct Workspace: View {
                 ForEach(Tool.allCases, id: \.self) { tool in
                     GlyphButton(tool.icon, tool == .sculpt ? "Sculpt terrain  5" : tool.rawValue, active: tool == editor.tool) {
                         editor.activate(tool)
-                    }.disabled((editor.light != nil && (tool == .scale || tool == .rotate)) ||
+                    }.disabled((editor.selectedIDs.isEmpty && editor.light != nil && (tool == .scale || tool == .rotate)) ||
                                (tool == .sculpt && !editor.game.terrainEnabled) ||
                                (tool == .scale && editor.entity?.isFluid == true))
                 }
                 Divider().frame(height: 16).padding(.horizontal, 6)
-                GlyphButton("grid", "Snap · 25 cm / 15° / 10%  (Shift inverts)", active: editor.snap) { editor.snap.toggle() }
+                TransformBar(editor: editor)
+                Divider().frame(height: 16).padding(.horizontal, 6)
                 GlyphButton("scope", "Frame selection  F", action: editor.focus).disabled(editor.selection == .world)
                 GlyphButton("rectangle.split.3x3", "Create a breakable wall", action: editor.addWall)
             }
@@ -239,7 +243,14 @@ struct Workspace: View {
             } else if editor.tool == .sculpt {
                 hint("Drag", "Sculpt"); hint("[ ]", "Radius"); hint("RMB", "Look"); hint("Esc", "Cancel")
             } else {
-                hint("WASD", "Fly"); hint("RMB", "Look"); hint("⌥ drag", "Orbit"); hint("1–5", "Tools"); hint("F", "Frame"); hint("G", "Impact")
+                if editor.transform != nil {
+                    hint("X Y Z", "Axis"); hint("⇧ X Y Z", "Plane"); hint("0–9", "Value"); hint("↩", "Confirm"); hint("Esc", "Cancel")
+                } else if editor.picked.isEmpty {
+                    hint("WASD", "Fly"); hint("RMB", "Look"); hint("⌥ drag", "Orbit"); hint("Drag", "Box select"); hint("F", "Frame"); hint("G", "Impact")
+                } else {
+                    hint("G R S", "Transform"); hint("⇧ click", "Extend"); hint("⌘A", "All"); hint("H", "Hide")
+                    hint("RMB", "Look"); hint("⌥ drag", "Orbit"); hint("F", "Frame"); hint("⇧G", "Impact")
+                }
             }
         }.lineLimit(1).minimumScaleFactor(0.85).padding(.horizontal, 8).frame(maxWidth: .infinity)
             .frame(height: 33).background(Ink.inset)
@@ -288,14 +299,15 @@ private struct Outliner: View {
                 ScrollView {
                     LazyVStack(spacing: 1) {
                         row("Environment", symbol: "sun.max", target: .world, color: Ink.gold)
+                        let order = rows.map { Selection.entity($0.id) } + editor.game.environment.lights.indices.map(Selection.light)
                         ForEach(rows) { node in
                             let wall = editor.game.entities[node.id]?.fracture != nil
                             let symbol = wall ? "rectangle.split.3x3" : node.branch ? "square.stack.3d.up" : "cube"
                             row(node.id, symbol: symbol, target: .entity(node.id),
-                                color: wall ? Ink.gold : node.branch ? Ink.text : Ink.muted, node: node).id(node.id)
+                                color: wall ? Ink.gold : node.branch ? Ink.text : Ink.muted, node: node, order: order).id(node.id)
                         }
                         ForEach(editor.game.environment.lights.indices, id: \.self) { index in
-                            row("Point light \(index + 1)", symbol: "lightbulb", target: .light(index), color: Ink.gold)
+                            row("Point light \(index + 1)", symbol: "lightbulb", target: .light(index), color: Ink.gold, order: order)
                         }
                     }.padding(.horizontal, 7).padding(.bottom, 10)
                 }.onChange(of: editor.selection) { _, value in
@@ -348,9 +360,20 @@ private struct Outliner: View {
         return result
     }
 
-    private func row(_ title: String, symbol: String, target: Selection, color: Color, node: Node? = nil) -> some View {
-        let selected = editor.selection == target
+    /// Click selects, Shift-click selects the range from the active row, Command-click toggles.
+    private func pick(_ target: Selection, order: [Selection]) {
+        let flags = NSEvent.modifierFlags
+        if target == .world { editor.choose(.world); return }
+        if flags.contains(.shift) { editor.selectRange(to: target, in: order, extend: flags.contains(.command)) }
+        else { editor.select(target, mode: flags.contains(.command) ? .toggle : .replace) }
+    }
+
+    private func row(_ title: String, symbol: String, target: Selection, color: Color, node: Node? = nil,
+                     order: [Selection] = []) -> some View {
+        let active = editor.selection == target
+        let selected = active || editor.picked.contains(target)
         let hidden = node.flatMap { editor.game.entities[$0.id]?.hidden } == true
+        let locked = node.map { editor.locked.contains($0.id) } == true
         return HStack(spacing: 5) {
             if let node, node.branch {
                 Button {
@@ -362,11 +385,11 @@ private struct Outliner: View {
             } else { Color.clear.frame(width: 11) }
             Button {
                 editor.focusViewport()
-                editor.choose(target)
+                pick(target, order: order)
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: symbol).frame(width: 16).foregroundStyle(selected ? Ink.mint : color)
-                    Text(title).lineLimit(1).fontWeight(selected ? .semibold : .regular)
+                    Text(title).lineLimit(1).fontWeight(active ? .semibold : .regular)
                     Spacer(minLength: 0)
                 }.opacity(hidden ? 0.5 : 1).contentShape(Rectangle())
             }.buttonStyle(.plain).help(title)
@@ -375,8 +398,26 @@ private struct Outliner: View {
                         Button { editor.addObjective(node.id) } label: {
                             Label("Add to Mission", systemImage: "flag.badge.plus")
                         }
+                        Divider()
+                        Button("Select Children") {
+                            if !editor.picked.contains(target) { editor.choose(target) }
+                            editor.selectChildren()
+                        }.disabled(!node.branch)
+                        Button("Select Hierarchy") {
+                            if !editor.picked.contains(target) { editor.choose(target) }
+                            editor.selectHierarchy()
+                        }.disabled(!node.branch)
+                        Button("Group Selection", action: editor.groupSelection).disabled(editor.selectedIDs.isEmpty)
+                        Button("Unparent, Keep Transform", action: editor.unparentSelection)
+                            .disabled(!editor.selectedIDs.contains { editor.game.entities[$0]?.parent != nil })
                     }
                 }
+            if let node {
+                Button { editor.toggleLock(node.id) } label: {
+                    Image(systemName: locked ? "lock.fill" : "lock.open").font(.system(size: 10))
+                        .foregroundStyle(Ink.muted.opacity(locked ? 1 : selected ? 0.48 : 0.0001)).frame(width: 16, height: 24)
+                }.buttonStyle(.plain).help(locked ? "Unlock: allow viewport picks and transforms" : "Lock: ignore in viewport picks and transforms")
+            }
             if node != nil {
                 Button {
                     guard var item = editor.game.entities[title] else { return }
@@ -389,7 +430,7 @@ private struct Outliner: View {
             }
         }.padding(.leading, CGFloat(min(6, node?.depth ?? 0) * 13 + 6)).padding(.trailing, 7).frame(height: 28)
             .foregroundStyle(selected ? Ink.mint : Ink.text)
-            .background(selected ? Ink.mint.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(active ? Ink.mint.opacity(0.18) : selected ? Ink.mint.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 5))
     }
 }
 

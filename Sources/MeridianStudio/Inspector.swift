@@ -176,11 +176,13 @@ struct Inspector: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if editor.tool == .sculpt { BrushPanel(editor: editor); world }
+                        else if editor.selectedIDs.count > 1 { MultiInspector(editor: editor) }
                         else if let item = editor.entity { object(item).id(item.id) }
                         else if let light = editor.light { illumination(light) }
                         else { world }
                     }.padding(.bottom, 14)
-                }.id(editor.tool == .sculpt ? "brush" : (editor.entity.map { "entity:\($0.id)" } ?? "scene"))
+                }.id(editor.tool == .sculpt ? "brush" : editor.selectedIDs.count > 1 ? "multi"
+                     : (editor.entity.map { "entity:\($0.id)" } ?? "scene"))
             }
         }
     }

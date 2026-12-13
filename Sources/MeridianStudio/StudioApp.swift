@@ -233,10 +233,13 @@ private func fail(_ error: Error) -> Never {
             item.submenu = menu
             return menu
         }
-        func item(_ parent: NSMenu, _ name: String, _ key: String, _ action: Selector, shift: Bool = false) {
+        func item(_ parent: NSMenu, _ name: String, _ key: String, _ action: Selector, shift: Bool = false,
+                  option: Bool = false, tag: Int = 0) {
             let command = parent.addItem(withTitle: name, action: action, keyEquivalent: key)
             if shift { command.keyEquivalentModifierMask = [.shift, .command] }
+            if option { command.keyEquivalentModifierMask = key.isEmpty ? [] : [.option, .command] }
             command.target = self
+            command.tag = tag
         }
         let app = submenu("Meridian Studio")
         app.addItem(withTitle: "Hide Meridian Studio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -259,6 +262,7 @@ private func fail(_ error: Error) -> Never {
         let edit = submenu("Edit")
         item(edit, "Undo", "z", #selector(undo))
         item(edit, "Redo", "z", #selector(redo), shift: true)
+        item(edit, "Undo History…", "z", #selector(history), option: true)
         edit.addItem(.separator())
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
@@ -266,6 +270,26 @@ private func fail(_ error: Error) -> Never {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         item(edit, "Duplicate", "d", #selector(duplicate))
+        item(edit, "Group", "g", #selector(group))
+        item(edit, "Unparent, Keep Transform", "p", #selector(unparent), option: true)
+        let select = submenu("Select")
+        item(select, "Deselect All", "a", #selector(selectNone), shift: true)
+        item(select, "Invert Selection", "i", #selector(invertSelection))
+        select.items.last?.keyEquivalentModifierMask = [.control, .command]
+        select.addItem(.separator())
+        item(select, "Select Children", "", #selector(selectChildren))
+        item(select, "Select Hierarchy", "", #selector(selectHierarchy))
+        select.addItem(.separator())
+        let arrange = NSMenu(title: "Align & Distribute")
+        for axis in 0..<3 {
+            for (i, edge) in AlignEdge.allCases.enumerated() {
+                item(arrange, "Align \(["X", "Y", "Z"][axis]) · \(edge.rawValue)", "", #selector(align(_:)), tag: axis * 4 + i)
+            }
+            arrange.addItem(.separator())
+        }
+        for axis in 0..<3 { item(arrange, "Distribute along \(["X", "Y", "Z"][axis])", "", #selector(distribute(_:)), tag: axis) }
+        select.addItem(withTitle: "Align & Distribute", action: nil, keyEquivalent: "").submenu = arrange
+        item(select, "Cursor to Selection", "", #selector(cursorToSelection))
         item(edit, "Frame Selection", "f", #selector(frameSelection))
         item(edit, "Add Selection to Mission", "m", #selector(addObjective), shift: true)
         item(edit, "Sequences", "k", #selector(director), shift: true)
@@ -281,6 +305,9 @@ private func fail(_ error: Error) -> Never {
         case #selector(redo): return editor.canRedo
         case #selector(addObjective): return !editor.playing && editor.entity != nil
         case #selector(duplicate), #selector(frameSelection): return !editor.playing && editor.selection != .world
+        case #selector(history): return !editor.playing && !editor.history.isEmpty
+        case #selector(group), #selector(cursorToSelection): return !editor.playing && editor.canTransform
+        case #selector(align(_:)), #selector(distribute(_:)): return !editor.playing && editor.picked.count > 1
         default: return !editor.playing
         }
     }
@@ -299,6 +326,16 @@ private func fail(_ error: Error) -> Never {
     @objc private func undo() { editor.undo() }
     @objc private func redo() { editor.redo() }
     @objc private func duplicate() { editor.duplicate() }
+    @objc private func history() { editor.showingHistory = true }
+    @objc private func group() { editor.groupSelection() }
+    @objc private func unparent() { editor.unparentSelection() }
+    @objc private func selectNone() { editor.selectNone() }
+    @objc private func invertSelection() { editor.invertSelection() }
+    @objc private func selectChildren() { editor.selectChildren() }
+    @objc private func selectHierarchy() { editor.selectHierarchy() }
+    @objc private func cursorToSelection() { editor.cursorToSelection() }
+    @objc private func align(_ sender: NSMenuItem) { editor.align(axis: sender.tag / 4, to: AlignEdge.allCases[sender.tag % 4]) }
+    @objc private func distribute(_ sender: NSMenuItem) { editor.distribute(axis: sender.tag) }
     @objc private func frameSelection() { editor.focus() }
     @objc private func addObjective() {
         editor.focusViewport()
