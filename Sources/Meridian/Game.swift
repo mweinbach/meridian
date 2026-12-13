@@ -250,6 +250,11 @@ public final class Game {
     var recentContactSounds: [ContactSoundEvent] = []
     var fluidSoundHistory: FluidSoundHistory?
     var dragWork: [String: WaterDragWork] = [:]
+    /// Offline solver settings for a simulation-cache bake. Never saved or forked.
+    var simulationQuality: SimulationQuality?
+    /// Presentation time past `tick`, 0..<1, for sub-tick rendering. Cameras,
+    /// curves and clips sample at the exact time; simulation never reads it.
+    public internal(set) var presentationFraction: Double = 0
     /// Physics belongs to the world. A change of sky or a director key must
     /// never change the gravity used by the waves, the player, or the props.
     public var physics = WorldPhysics() {
@@ -903,7 +908,7 @@ public final class Game {
                     (contacts, physicsSleeping, brokenJoints, entries, reactions, dragWork) = Physics.step(
                         &entities, ids: ids, ground: terrain, joints: joints, rest: &physicsRest,
                         world: &physicsWorld, ocean: water, seconds: Double(tick) * Self.timeStep, beds: beds,
-                        settings: physics, basins: basins, surfaces: surfaces)
+                        settings: simulationQuality?.physics(physics) ?? physics, basins: basins, surfaces: surfaces)
                     if !reactions.isEmpty { applyBasinReactions(reactions) }
                     for key in brokenJoints { joints[key] = nil; jointMeshes[key] = nil }
                     if hasFractures && !contacts.isEmpty { resolveImpacts(contacts) }
@@ -1394,12 +1399,12 @@ public final class Game {
         return frame
     }
 
-    private struct Snapshot: Codable {
+    struct Snapshot: Codable {
         let version: Int
         let seed: UInt64
         let terrain: Bool
         let camera: Camera
-        let entities: [Entity]
+        var entities: [Entity]
         let tick: Int
         let remainder: Double
         let meridianAssets: [String: SceneAsset]
@@ -1453,7 +1458,7 @@ public final class Game {
         return try encoder.encode(snapshot)
     }
 
-    private func snapshot(startingWith playback: CutscenePlayback?) throws -> Snapshot {
+    func snapshot(startingWith playback: CutscenePlayback?) throws -> Snapshot {
         if let playback {
             guard let shot = cutscenes[playback.name], (0..<shot.duration).contains(playback.tick)
             else { throw SceneError.invalidSnapshot }
@@ -1547,7 +1552,12 @@ public final class Game {
     }
 
     private func restore(_ data: Data, root: URL?, overlay: URL? = nil) throws {
-        let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
+        try restore(JSONDecoder().decode(Snapshot.self, from: data), root: root, overlay: overlay)
+    }
+
+    /// A simulation cache restores decoded state; `sharedShapes` keeps the
+    /// built shape library when the snapshot's recipes are the live ones.
+    func restore(_ snapshot: Snapshot, root: URL?, overlay: URL? = nil, sharedShapes: Bool = false) throws {
         guard snapshot.version == 1, snapshot.camera.isValid, (0..<Int.max / 2).contains(snapshot.tick),
               snapshot.replay?.isValid != false, snapshot.physics?.isValid != false,
               (snapshot.rainPhase ?? .zero).absolute.max() <= RainField.side * 0.5,
@@ -1573,7 +1583,8 @@ public final class Game {
         var library = assets
         guard snapshot.environment?.isValid != false, snapshot.player?.isValid != false, snapshot.player?.mode != .fly
         else { throw SceneError.invalidSnapshot }
-        library.clearShapes()
+        let keepShapes = sharedShapes && root == nil && (snapshot.shapes ?? [:]) == library.shapes
+        if !keepShapes { library.clearShapes() }
         if let root {
             library.clearFiles()
             for (key, asset) in snapshot.meridianAssets {
@@ -1596,7 +1607,7 @@ public final class Game {
                 if let sky = preset.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
             }
         }
-        for (key, shape) in snapshot.shapes ?? [:] {
+        for (key, shape) in snapshot.shapes ?? [:] where !keepShapes {
             try Task.checkCancellation()
             try library.build(shape, as: key)
         }
@@ -1698,7 +1709,7 @@ public final class Game {
         install(snapshot, library: library, restored: restored)
     }
 
-    private func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity]) {
+    func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity]) {
         assets = library
         entities = restored
         moving = Set(snapshot.entities.lazy.filter(\.moves).map(\.id))

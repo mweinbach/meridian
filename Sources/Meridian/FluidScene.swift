@@ -89,7 +89,7 @@ extension Game {
         liquidMeshes.removeAll(keepingCapacity: true)
         for id in liquidIDs {
             guard let tank = worldEntity(id), let recipe = tank.liquid else { continue }
-            let settings = effectiveLiquidSettings(recipe)
+            let settings = simulationQuality.map { $0.liquid(effectiveLiquidSettings(recipe)) } ?? effectiveLiquidSettings(recipe)
             var obstacles: [LiquidObstacle] = []
             var bodies: [LiquidBody] = []
             if settings.collisions {
