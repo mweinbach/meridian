@@ -10,6 +10,19 @@ public struct USDImportOptions: Sendable, Equatable {
     public var parent: String?
     public var camera = true
     public var lights = true
+    /// Every `Camera` prim also becomes a camera entity with its lens.
+    public var cameras = false
+    /// A `DomeLight` with a lat-long EXR or Radiance texture becomes the sky light.
+    public var dome = false
+    /// Time-sampled transforms of imported meshes and camera entities become
+    /// property tracks of a new sequence with this name.
+    public var sequence: String?
+    /// Samples read per animated prim before the import is refused.
+    public var maxSamples = 100_000
+    /// Meshes with n-gons, creases or subdivision become polygon-modelled shapes.
+    public var polygons = false
+
+    public static let maximumSamples = 1_000_000
 
     public init(name: String, modelFolder: String = "models", textureFolder: String = "textures",
                 parent: String? = nil, camera: Bool = true, lights: Bool = true) {
@@ -30,6 +43,11 @@ public struct USDImportReport: Codable, Sendable, Equatable {
     public var camera = false
     public var sun = false
     public var warnings: [String] = []
+    /// Set only by the options that add them.
+    public var sky: Bool?
+    public var sequence: String?
+    public var tracks: Int?
+    public var shapes: [String]?
 }
 
 extension Game {
@@ -42,6 +60,15 @@ extension Game {
             throw USDError("Choose an unused import name without slashes")
         }
         if let parent = options.parent, entities[parent] == nil { throw USDError("No entity named \(parent)") }
+        if let name = options.sequence {
+            guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 160 else {
+                throw USDError("A sequence needs a nonblank name of up to 160 characters")
+            }
+            guard cutscenes[name] == nil else { throw USDError("Sequence \(name) already exists") }
+        }
+        guard (1...USDImportOptions.maximumSamples).contains(options.maxSamples) else {
+            throw USDError("maxSamples must be 1...\(USDImportOptions.maximumSamples)")
+        }
         let source = try USDSource(url: url)
         var plan = try USDImportPlan(source: source, game: self, options: options)
         var written: [URL] = []
@@ -54,6 +81,7 @@ extension Game {
         }
         do {
             for mesh in plan.meshes { try write(Data(mesh.obj.utf8), mesh.path) }
+            for file in plan.environments { try write(file.data, file.path) }
             for file in plan.textures.files {
                 try write(file.data, "\(options.textureFolder)/\(options.name)/\(file.key.dropFirst(options.name.count + 1)).\(file.ext)")
             }
@@ -82,14 +110,21 @@ struct USDImportPlan {
     var sun: (direction: V3, color: V3)?
     var camera: Camera?
     var report = USDImportReport()
-    private let source: USDSource
-    private var worlds: [String: USDAffine] = [:]
-    private var placed: [String: (position: D3, basis: Basis, scale: D3)] = [:]
-    private var lookNames: [String: String?] = [:]
-    private var meshKeys: [String: String] = [:]
-    private var meshNames = USDNames()
-    private var ids: Set<String>
-    private var library: [String: VisualMaterial]
+    var environments: [(key: String, path: String, data: Data)] = []
+    var sky: SkyLight?
+    var shapes: [(key: String, recipe: ShapeRecipe)] = []
+    var cameraIDs: [String] = []
+    var sequence: Cutscene?
+    /// The prim whose world transform is each imported entity's frame.
+    var frames: [String: String] = [:]
+    let source: USDSource
+    var worlds: [String: USDAffine] = [:]
+    var placed: [String: (position: D3, basis: Basis, scale: D3)] = [:]
+    var lookNames: [String: String?] = [:]
+    var meshKeys: [String: String] = [:]
+    var meshNames = USDNames()
+    var ids: Set<String>
+    var library: [String: VisualMaterial]
 
     init(source: USDSource, game: Game, options: USDImportOptions) throws {
         self.source = source
@@ -106,15 +141,22 @@ struct USDImportPlan {
         for prim in source.layer.prims {
             try visit(prim, parentWorld: source.stage, entity: parent?.id, invisible: false, game: game)
         }
-        if entities.isEmpty && worldLights.isEmpty && camera == nil && sun == nil {
+        if options.sequence != nil { try animate(game: game) }
+        if entities.isEmpty && worldLights.isEmpty && camera == nil && sun == nil && sky == nil {
             throw USDError("The stage has no meshes, cameras or lights to import")
         }
         report.entities = entities.map(\.id)
         report.materials = materials.map(\.name)
-        report.assets = meshes.map(\.key) + textures.files.map(\.key)
+        report.assets = meshes.map(\.key) + textures.files.map(\.key) + environments.map(\.key)
         report.lights = worldLights.count + entities.filter { $0.light != nil }.count
         report.camera = camera != nil
         report.sun = sun != nil
+        if options.dome { report.sky = sky != nil }
+        if options.polygons { report.shapes = shapes.map(\.key) }
+        if let name = options.sequence, let sequence {
+            report.sequence = name
+            report.tracks = sequence.tracks?.count ?? 0
+        }
     }
 
     private mutating func visit(_ prim: USDPrim, parentWorld: USDAffine, entity parent: String?, invisible: Bool, game: Game) throws {
@@ -141,6 +183,11 @@ struct USDImportPlan {
             return
         case "Camera":
             try importCamera(prim, world: world)
+            if options.cameras {
+                let owner = try cameraEntity(prim, world: world, parent: parent, hidden: hidden) ?? parent
+                for child in prim.children { try visit(child, parentWorld: world, entity: owner, invisible: hidden, game: game) }
+                return
+            }
         case "DistantLight":
             guard options.lights else { break }
             if sun != nil { report.warnings.append("\(prim.path): only the first distant light becomes the sun"); break }
@@ -151,6 +198,8 @@ struct USDImportPlan {
             guard options.lights else { break }
             if prim.type != "SphereLight" { report.warnings.append("\(prim.path): \(prim.type) approximated as a point light") }
             try importLight(prim, world: world, owner: parent)
+        case "DomeLight" where options.dome && options.lights:
+            try importDome(prim, world: world)
         case "DomeLight":
             report.warnings.append("\(prim.path): dome lights are not imported; set an environment map instead")
         default:
@@ -173,7 +222,8 @@ struct USDImportPlan {
             report.warnings.append("\(prim.path): transform outside the world limits skipped")
             return nil
         }
-        let geometry = try USDImportMesh.obj(mesh, source: source, bake: meshWorld.then(inverse))
+        let bake = meshWorld.then(inverse)
+        let geometry = try USDImportMesh.obj(mesh, source: source, bake: bake)
         if geometry.skipped > 0 { report.warnings.append("\(mesh.path): skipped \(geometry.skipped) degenerate faces") }
         let key: String
         if let existing = meshKeys[geometry.obj] { key = existing } else {
@@ -182,23 +232,13 @@ struct USDImportPlan {
             meshKeys[geometry.obj] = key
             meshes.append(MeshFile(key: key, path: "\(options.modelFolder)/\(options.name)/\(stem).obj", obj: geometry.obj))
         }
-        var id = (prim.metadata["customData"].flatMap { if case .dictionary(let d) = $0 { d["meridianId"]?.text } else { nil } }) ?? prim.name
-        if id.isEmpty || id.count > 160 { id = prim.name }
-        var n = 2
-        let base = id
-        while ids.contains(id) { id = "\(base)_\(n)"; n += 1 }
-        ids.insert(id)
-        var e = Entity(id: id, mesh: key, position: position, scale: V3(scale))
+        let id = uniqueID(prim)
+        var e = Entity(id: id, mesh: try polygonShape(mesh, key: key, geometry: geometry.obj, bake: bake), position: position, scale: V3(scale))
         e.parent = parent
         // Meridian children inherit a hidden parent, so only mark where visibility starts.
         if hidden && parent.flatMap({ p in entities.first { $0.id == p } })?.hidden != true { e.hidden = true }
-        basis.apply(to: &e)
-        if let parent, let p = placed[parent] {
-            e.position = p.basis.inverse(position - p.position) / p.scale
-            e.scale = V3(scale / p.scale)
-            p.basis.compose(&e, relative: true)
-        }
-        placed[id] = (position, basis, scale)
+        place(&e, position: position, basis: basis, scale: scale)
+        frames[id] = prim.path
         if let path = binding(mesh) {
             e.visualMaterial = look(path, game: game)
         } else if let tint = source.value(mesh, "primvars:displayColor").flatMap({ $0.items.first?.v3 ?? $0.v3 }) {
@@ -206,6 +246,30 @@ struct USDImportPlan {
         }
         entities.append(e)
         return id
+    }
+
+    /// The saved Meridian ID, or the prim name, made unique in the scene.
+    mutating func uniqueID(_ prim: USDPrim) -> String {
+        var id = (prim.metadata["customData"].flatMap { if case .dictionary(let d) = $0 { d["meridianId"]?.text } else { nil } }) ?? prim.name
+        if id.isEmpty || id.count > 160 { id = prim.name }
+        var n = 2
+        let base = id
+        while ids.contains(id) { id = "\(base)_\(n)"; n += 1 }
+        ids.insert(id)
+        return id
+    }
+
+    /// Set an entity's transform from a world placement, relative to its parent's.
+    mutating func place(_ e: inout Entity, position: D3, basis: Basis, scale: D3, record: Bool = true) {
+        e.position = position
+        e.scale = V3(scale)
+        basis.apply(to: &e)
+        if let parent = e.parent, let p = placed[parent] {
+            e.position = p.basis.inverse(position - p.position) / p.scale
+            e.scale = V3(scale / p.scale)
+            p.basis.compose(&e, relative: true)
+        }
+        if record { placed[e.id] = (position, basis, scale) }
     }
 
     /// The nearest bound material path, walking up from the mesh.
@@ -242,7 +306,7 @@ struct USDImportPlan {
         return name
     }
 
-    private func lightColor(_ prim: USDPrim) -> (V3, Float) {
+    func lightColor(_ prim: USDPrim) -> (V3, Float) {
         let color = source.value(prim, "inputs:color")?.v3.map { V3(pointwiseMax($0, .zero)) } ?? V3(repeating: 1)
         let exposure = source.number(prim, "inputs:exposure") ?? 0
         let intensity = Float((source.number(prim, "inputs:intensity") ?? 1) * pow(2, exposure))
@@ -296,6 +360,8 @@ struct USDImportPlan {
 
     func apply(to game: Game, root: URL) throws {
         for mesh in meshes { try game.register(SceneAsset(kind: "mesh", path: mesh.path), as: mesh.key, assetRoot: root) }
+        for file in environments { try game.register(SceneAsset(kind: "environment", path: file.path), as: file.key, assetRoot: root) }
+        for (key, recipe) in shapes { try game.modelShape(recipe, as: key) }
         for file in textures.files {
             let path = "\(options.textureFolder)/\(options.name)/\(file.key.dropFirst(options.name.count + 1)).\(file.ext)"
             try game.register(SceneAsset(kind: file.kind, path: path), as: file.key, assetRoot: root)
@@ -308,10 +374,12 @@ struct USDImportPlan {
             environment.sunDirection = sun.direction
             environment.sunColor = sun.color
         }
+        if let sky { environment.skyLight = sky }
         if environment != game.environment {
             guard environment.isValid else { throw USDError("The imported lights are outside the supported range") }
             game.environment = environment
         }
         if let camera { game.camera = camera }
+        if let name = options.sequence, let sequence { try game.setCutscene(sequence, named: name) }
     }
 }
