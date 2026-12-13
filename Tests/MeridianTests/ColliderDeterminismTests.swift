@@ -89,8 +89,8 @@ final class ColliderDeterminismTests: XCTestCase {
     }
 
     func testBoundsTreeAndAxisSweepFindTheSamePairsInTheSameOrder() throws {
-        // Sixty bodies is past the point where the tree takes over; forcing
-        // either way must not change one bit of the outcome.
+        // The sweep hands over to the tree when it has too much to compare;
+        // forcing either way must not change one bit of the outcome.
         let tree = try scene(count: 60), sweep = try scene(count: 60), chosen = try scene(count: 60)
         tree.physicsWorld.sweepLimit = 0
         sweep.physicsWorld.sweepLimit = .max

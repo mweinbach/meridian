@@ -67,6 +67,10 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    /// The broad phase: a sweep along one axis that hands over to the bounds
+    /// tree when too many boxes overlap along it, or one of the two alone.
+    public enum PairSearch: String, CaseIterable, Sendable { case automatic, sweep, tree }
+
     public static let defaultTicks = 600
     public static let ticks = 1...3600
 
@@ -154,16 +158,15 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
 
     /// Step the scene and measure it. `warm` false solves every slice from
     /// zero, which is how the solver worked before it kept its loads.
-    /// `tree` false finds pairs by the single-axis sweep however many
-    /// colliders there are, which is how they were found before the bounds
-    /// tree. Both find the same pairs in the same order.
+    /// `pairs` chooses how overlapping colliders are found. Every way finds
+    /// the same pairs in the same order, so only the time differs.
     public func run(physics: WorldPhysics = WorldPhysics(), ticks: Int = defaultTicks, warm: Bool = true,
-                    timed: Bool = true, tree: Bool = true) throws -> Result {
+                    timed: Bool = true, pairs: PairSearch = .automatic) throws -> Result {
         guard physics.isValid, Self.ticks.contains(ticks) else { throw SceneError.invalidSnapshot }
         let (game, rest) = try build()
         game.physics = physics
         game.physicsWorld.warmStarts = warm
-        if !tree { game.physicsWorld.sweepLimit = .max }
+        if pairs != .automatic { game.physicsWorld.sweepLimit = pairs == .sweep ? .max : 0 }
         let ids = game.entities.keys.filter { game.entities[$0]?.body?.kind == .dynamic }.sorted()
         let rods = game.joints.keys.sorted().map { game.joints[$0]! }
         func energy() -> (kinetic: Double, total: Double) {

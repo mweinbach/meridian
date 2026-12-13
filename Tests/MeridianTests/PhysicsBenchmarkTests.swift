@@ -49,9 +49,11 @@ final class PhysicsBenchmarkTests: XCTestCase {
 
     func testBoundsTreeAndAxisSweepGiveTheSameRun() throws {
         for (scene, ticks) in [(PhysicsBenchmark.shapes, 45), (.scatter, 6)] {
-            let tree = try scene.run(ticks: ticks, timed: false), sweep = try scene.run(ticks: ticks, timed: false, tree: false)
-            XCTAssertEqual(tree, sweep, scene.rawValue)
-            XCTAssertGreaterThan(tree.rows, 0)
+            let chosen = try scene.run(ticks: ticks, timed: false)
+            XCTAssertGreaterThan(chosen.rows, 0)
+            for pairs in [PhysicsBenchmark.PairSearch.sweep, .tree] {
+                XCTAssertEqual(try scene.run(ticks: ticks, timed: false, pairs: pairs), chosen, "\(scene) \(pairs)")
+            }
         }
     }
 

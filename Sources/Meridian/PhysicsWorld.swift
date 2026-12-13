@@ -249,31 +249,46 @@ struct PhysicsWorld {
         let y = (x + 1) % 3, z = (x + 2) % 3
         bounds.sort { $0.low[x] < $1.low[x] }
         var fraction = 1.0
-        if bounds.count <= sweepLimit {
-            for index in bounds.indices {
-                let one = bounds[index]
-                for k in (index + 1)..<bounds.count {
-                    let two = bounds[k]
-                    if two.low[x] > one.high[x] { break }
-                    if two.low[y] > one.high[y] || two.high[y] < one.low[y]
-                        || two.low[z] > one.high[z] || two.high[z] < one.low[z] { continue }
-                    fraction = min(fraction, admit(one.index, two.index, duration: duration))
-                }
-            }
-        } else {
-            overlaps()
-            for key in overlapping {
-                fraction = min(fraction, admit(bounds[Int(key >> 32)].index, bounds[Int(key & 0xffff_ffff)].index,
-                                               duration: duration))
-            }
+        if !sweep(x, y, z) { overlaps() }
+        for key in overlapping {
+            fraction = min(fraction, admit(bounds[Int(key >> 32)].index, bounds[Int(key & 0xffff_ffff)].index,
+                                           duration: duration))
         }
         return duration * fraction
     }
 
-    /// Below this many colliders the sorted sweep along one axis is the
-    /// faster way to find overlapping boxes. Both ways find the same pairs
-    /// in the same order, so the limit changes speed and nothing else.
-    var sweepLimit = 48
+    /// How many boxes the sweep along one axis may compare per collider
+    /// before the bounds tree takes over. Scattered bodies overlap few
+    /// others along the axis and the sweep finds their pairs several times
+    /// faster than the tree. Long walls and floors overlap everything along
+    /// it, the sweep compares each with every collider, and past a few
+    /// hundred comparisons each the tree is faster, tenfold among 1,600
+    /// walls. Both find the same pairs in the same order, so the limit
+    /// changes speed and nothing else.
+    var sweepLimit = 256
+
+    /// Pairs of boxes that overlap, as two positions in the sorted `bounds`
+    /// in ascending order, by walking the boxes along the axis they are
+    /// sorted on. False when that took more comparisons than allowed.
+    private mutating func sweep(_ x: Int, _ y: Int, _ z: Int) -> Bool {
+        let (product, overflow) = sweepLimit.multipliedReportingOverflow(by: bounds.count)
+        let allowed = overflow ? Int.max : product
+        var checks = 0
+        overlapping.removeAll(keepingCapacity: true)
+        for index in bounds.indices {
+            let one = bounds[index]
+            for k in (index + 1)..<bounds.count {
+                let two = bounds[k]
+                if two.low[x] > one.high[x] { break }
+                checks += 1
+                if two.low[y] > one.high[y] || two.high[y] < one.low[y]
+                    || two.low[z] > one.high[z] || two.high[z] < one.low[z] { continue }
+                overlapping.append(UInt64(index) << 32 | UInt64(k))
+            }
+            if checks > allowed { return false }
+        }
+        return true
+    }
 
     /// Every pair of overlapping boxes in which something can happen, as
     /// two positions in the sorted `bounds`, in ascending order: exactly the

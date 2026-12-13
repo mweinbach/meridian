@@ -7,7 +7,7 @@ extension Catalog {
             "scene": PhysicsBenchmark.allCases.map(\.rawValue).joined(separator: " | ") + ". Default runs all",
             "ticks": "ticks per scene, default \(PhysicsBenchmark.defaultTicks)",
             "start": "warm (default) resumes kept contact and joint loads | cold solves every slice from zero | both",
-            "broadphase": "tree (default) finds pairs with the bounds tree | sweep with the single-axis sweep alone. Same pairs, same result; only the time differs",
+            "broadphase": "automatic (default) sweeps one axis and turns to the bounds tree when too many boxes overlap along it | sweep | tree. Same pairs, same result; only the time differs",
             "substeps": "1...16, default from the open scene",
             "velocityIterations": "1...64, default from the open scene",
             "positionIterations": "1...48, default from the open scene"
@@ -40,11 +40,11 @@ extension AgentSession {
         guard ["warm", "cold", "both"].contains(start) else { throw Fault("start must be warm, cold or both") }
         var report = PhysicsBenchmarkReport(substeps: physics.substeps, velocityIterations: physics.velocityIterations,
                                             positionIterations: physics.positionIterations)
-        let broadphase = try a.optionalString("broadphase") ?? "tree"
-        guard ["tree", "sweep"].contains(broadphase) else { throw Fault("broadphase must be tree or sweep") }
-        let tree = broadphase == "tree"
-        if start != "cold" { report.warm = try scenes.map { try $0.run(physics: physics, ticks: ticks, tree: tree) } }
-        if start != "warm" { report.cold = try scenes.map { try $0.run(physics: physics, ticks: ticks, warm: false, tree: tree) } }
+        guard let pairs = try PhysicsBenchmark.PairSearch(rawValue: a.optionalString("broadphase") ?? "automatic") else {
+            throw Fault("broadphase must be automatic, sweep or tree")
+        }
+        if start != "cold" { report.warm = try scenes.map { try $0.run(physics: physics, ticks: ticks, pairs: pairs) } }
+        if start != "warm" { report.cold = try scenes.map { try $0.run(physics: physics, ticks: ticks, warm: false, pairs: pairs) } }
         return report
     }
 }
