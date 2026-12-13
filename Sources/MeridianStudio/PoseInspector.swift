@@ -104,7 +104,7 @@ struct PoseInspector: View {
             Text(title).font(.system(size: 11)).foregroundStyle(Ink.muted)
             HStack(spacing: 5) {
                 ForEach(0..<3, id: \.self) { i in
-                    NumberField(value: (values[i] * 1e4).rounded() / 1e4, axis: i, labels: labels, fieldLabel: title) { change(i, $0) }
+                    NumberField(value: (values[i] * 1e4).rounded() / 1e4 + 0, axis: i, labels: labels, fieldLabel: title) { change(i, $0) }
                 }
             }
         }

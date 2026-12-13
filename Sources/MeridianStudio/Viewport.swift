@@ -340,6 +340,14 @@ private final class Guides: NSView {
         if editor.posed != nil { editor.selectAllBones(); refreshGuides() } else if !editor.playing { editor.selectAll() }
     }
 
+    /// Edit ▸ Copy and Paste copy the pose while posing; elsewhere they stay off.
+    override func responds(to selector: Selector!) -> Bool {
+        if selector == #selector(NSText.copy(_:)) || selector == #selector(NSText.paste(_:)) { return editor.posed != nil }
+        return super.responds(to: selector)
+    }
+    @objc func copy(_ sender: Any?) { editor.copyPose() }
+    @objc func paste(_ sender: Any?) { editor.pastePose() }
+
     override func keyUp(with event: NSEvent) { held.remove(event.keyCode) }
 
     private func advance(_ dt: Double) {

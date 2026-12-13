@@ -4,7 +4,7 @@ import AppKit
 import Meridian
 import SwiftUI
 
-private let usage = "Usage: meridian-studio [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--metalfx]"
+private let usage = "Usage: meridian-studio [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME [--pose BONE]] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--metalfx]"
 
 private struct Options {
     var scene: URL?
@@ -18,6 +18,7 @@ private struct Options {
     var probe: V2?
     var sculpt = false
     var selection: String?
+    var pose: String?
     var metalFX = false
 
     init() throws {
@@ -52,12 +53,16 @@ private struct Options {
             case "--select":
                 guard let name = args.next(), !name.isEmpty else { throw StudioError.message(usage) }
                 selection = name
+            case "--pose":
+                guard let name = args.next(), !name.isEmpty else { throw StudioError.message(usage) }
+                pose = name
             case "--metalfx": metalFX = true
             case "--help", "-h": print(usage); exit(EXIT_SUCCESS)
             default: throw StudioError.message(usage)
             }
         }
         if [world, mission, director, sculpt, selection != nil].filter({ $0 }).count > 1 { throw StudioError.message(usage) }
+        if pose != nil && selection == nil { throw StudioError.message(usage) }
         let capturing = sequence != nil || physics
         if capturing && smoke == nil || (probe != nil || ticks != nil) && !capturing ||
             physics && (mission || director || sculpt) {
@@ -120,6 +125,13 @@ private func fail(_ error: Error) -> Never {
             editor.showingMission = false
             editor.choose(.entity(name))
             editor.activate(.select)
+            if let bone = options.pose {
+                editor.enterPoseMode()
+                guard editor.posed != nil, editor.presentedRig()?[bone] != nil else { throw StudioError.message("\(name) has no bone \(bone)") }
+                editor.frameBones()
+                editor.clickBone(bone, mode: .replace)
+                editor.activate(.rotate)
+            }
         }
         if options.metalFX { editor.renderScale = 0.75 }
         let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)

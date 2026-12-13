@@ -52,11 +52,6 @@ extension Editor {
                 dot.fill()
             }
         }
-        if let name = mode.hover, let bone = rig[name], let p = view.project(bone.head) {
-            label(PoseLane.short(name), at: point(p) + CGPoint(x: 9, y: -18), color: gold)
-        } else if let name = mode.active, let bone = rig[name], let p = view.project(bone.head), mode.session == nil {
-            label(PoseLane.short(name), at: point(p) + CGPoint(x: 9, y: -18), color: .white)
-        }
         if case .marquee(let a, let b) = mode.press {
             let rect = CGRect(x: CGFloat(min(a.x, b.x)), y: CGFloat(min(a.y, b.y)), width: CGFloat(abs(b.x - a.x)), height: CGFloat(abs(b.y - a.y)))
             mint.withAlphaComponent(0.1).setFill()
@@ -75,6 +70,12 @@ extension Editor {
             badge(session.summary(view: view), .white)
         } else if tool != .select, let active = mode.active, let bone = rig[active] {
             drawGizmo(bone, mode: mode, view: view, stroke: stroke)
+        }
+        // Names go over the gizmo so its rings never cover them.
+        if let name = mode.hover, let bone = rig[name], let p = view.project(bone.head) {
+            label(PoseLane.short(name), at: point(p) + CGPoint(x: 9, y: -18), color: gold)
+        } else if let name = mode.active, let bone = rig[name], let p = view.project(bone.head), mode.session == nil {
+            label(PoseLane.short(name), at: point(p) + CGPoint(x: 9, y: -18), color: .white)
         }
     }
 
