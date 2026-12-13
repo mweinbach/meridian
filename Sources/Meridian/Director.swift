@@ -13,7 +13,7 @@ extension Game {
     public func setCutscene(_ cutscene: Cutscene?, named name: String) throws {
         if let cutscene {
             guard cutscenes.count < 256 || cutscenes[name] != nil else { throw SceneError.invalidSnapshot }
-            try cutscene.validate(name: name, entities: entities, assets: assets)
+            try cutscene.validate(name: name, entities: entities, assets: assets, lights: environment.lights.count)
         } else if mission?.steps.contains(where: { $0.cutscene == name }) == true ||
                     triggers.values.contains(where: { $0.enter?.cutscene == name || $0.exit?.cutscene == name }) {
             throw SceneError.invalidAsset(name)
@@ -21,7 +21,7 @@ extension Game {
         if playback?.name == name { stopCutscene() }
         let old = cutscenes[name]
         if old?.actors?.keys != cutscene?.actors?.keys || old?.clips?.keys != cutscene?.clips?.keys ||
-            old?.reaches?.keys != cutscene?.reaches?.keys { invalidateOcean() }
+            old?.reaches?.keys != cutscene?.reaches?.keys || old?.tracks != cutscene?.tracks { invalidateOcean() }
         cutscenes[name] = cutscene
     }
 
@@ -62,6 +62,7 @@ extension Game {
             if let actors = shot.actors { staged.formUnion(actors.keys) }
             if let clips = shot.clips { staged.formUnion(clips.keys) }
             if let reaches = shot.reaches { staged.formUnion(reaches.keys) }
+            if let tracks = shot.tracks { staged.formUnion(tracks.movedEntities) }
         }
         if !staged.isEmpty { placeCostumes(on: staged) }
     }
@@ -106,14 +107,27 @@ extension Game {
             }
             if !jumps.isEmpty { placeCostumes(on: jumps) }
         }
+        if let tracks = shot.tracks {
+            // A constant key is a cut: settle cloth and hair at the new pose.
+            let jumps = Set(tracks.compactMap { track -> String? in
+                guard let id = track.movesEntity, let curve = track.channels.first else { return nil }
+                let i = curve.segment(containing: Double(current.tick + 1))
+                return curve.keys[i].tick == Double(current.tick + 1) && i > 0 && curve.keys[i - 1].shape == .constant ? id : nil
+            })
+            if !jumps.isEmpty { placeCostumes(on: jumps) }
+        }
     }
 
     /// Resolve staging through parents and joint attachments. Gameplay queries
     /// continue to use worldEntity, independent of temporary visual blocking.
     public func presentedEntity(_ id: String) -> Entity? {
         guard let entity = entities[id] else { return nil }
-        if entity.parent == nil && avatar?.entity != id && activeCutscene?.actors?[id] == nil { return entity }
-        if avatar == nil && activeCutscene?.actors == nil && activeCutscene?.clips == nil && activeCutscene?.reaches == nil {
+        // Property tracks can move an ancestor, so take the posed path for them.
+        let tracked = activeCutscene?.tracks?.animatesEntities == true
+            || animations.values.contains { $0.tracks.animatesEntities }
+        if !tracked && entity.parent == nil && avatar?.entity != id && activeCutscene?.actors?[id] == nil { return entity }
+        if !tracked && avatar == nil && activeCutscene?.actors == nil && activeCutscene?.clips == nil
+            && activeCutscene?.reaches == nil {
             return worldEntity(id)
         }
         return entity.resolved(in: entities, models: assets.models, clock: poseClock)
@@ -127,6 +141,12 @@ extension Game {
     }
 
     func sequenceCamera(_ shot: Cutscene, at tick: Int) -> Camera {
+        var eye = keyedCamera(shot, at: tick)
+        if let tracks = shot.tracks { tracks.apply(to: &eye, at: Double(tick)) }
+        return eye
+    }
+
+    func keyedCamera(_ shot: Cutscene, at tick: Int) -> Camera {
         let (a, b, t) = shot.cameras.segment(at: tick)
         var eye = a.camera(in: self)
         if t == 0 { return eye }
@@ -168,9 +188,11 @@ extension Game {
         if let cycle = environment.cycle, cycle.duration > 0, !cycle.keys.isEmpty {
             sky = sky.applying(cycle.keys.segment(at: tick % cycle.duration, loop: cycle.duration))
         }
+        for loop in orderedLoops { loop.tracks.apply(to: &sky, at: loop.time(at: Double(tick))) }
         if let playback, let keys = activeCutscene?.sky {
             sky = sky.applying(keys.segment(at: playback.tick))
         }
+        if let playback, let tracks = activeCutscene?.tracks { tracks.apply(to: &sky, at: Double(playback.tick)) }
         return sky
     }
 }

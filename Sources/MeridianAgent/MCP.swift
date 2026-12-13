@@ -328,6 +328,31 @@ public final class MCPServer {
         case "wireColor": shape = vector(3)
         case "anchorA", "anchorB": shape = vector(3)
         case "timeline": return schema(Catalog.timeline, name: name, nullable: true, description: description)
+        case "tracks": shape = track(Catalog.propertyTrack, "propertyTrack", max: PropertyTrack.maximumPerTimeline)
+        case "channels":
+            shape = track(Catalog.curve, "curve", max: 3)
+            if operation == "track" { shape["type"] = .array([.string("array"), .string("null")]) }
+        case "keys" where operation == "curve": shape = track(Catalog.curveKey, "curveKey", max: Curve.maximumKeys)
+        case "before", "after": shape = choices(Extrapolation.allCases.map(\.rawValue))
+        case "interpolation" where operation == "curveKey" || operation == "trackKey":
+            shape = choices(CurveInterpolation.allCases.map(\.rawValue))
+        case "easing": shape = choices(CurveEasing.allCases.map(\.rawValue))
+        case "handleMode": shape = choices(HandleMode.allCases.map(\.rawValue))
+        case "inHandle", "outHandle": shape = vector(2)
+        case "loop" where operation == "sceneLoop": return schema(Catalog.sceneLoop, name: "sceneLoop", nullable: true, description: description)
+        case "value" where operation == "curveKey": shape["type"] = .string("number")
+        case "value" where operation == "trackKey":
+            shape = ["type": .array([.string("number"), .string("array")]), "items": .object(["type": .string("number")]),
+                     "maxItems": .integer(3)]
+        case "tick" where operation == "curveKey" || operation == "trackKey" || operation == "sampleTrack",
+             "from" where Catalog.curveCommands[operation] != nil, "to" where Catalog.curveCommands[operation] != nil,
+             "pivot", "step" where Catalog.curveCommands[operation] != nil, "offset" where Catalog.curveCommands[operation] != nil:
+            shape["type"] = .string(name == "step" && operation == "convertTrack" ? "integer" : "number")
+        case "offset" where operation == "sceneLoop": shape = number(-5184000, 5184000, integer: true)
+        case "duration" where operation == "sceneLoop" || operation == "track" || operation == "trackKey":
+            shape = number(1, 5184000, integer: true)
+        case "scale" where operation == "retimeTrack": shape = ["type": .string("number"), "exclusiveMinimum": .integer(0)]
+        case "camera" where operation == "convertTrack", "delete" where operation == "trackKey": shape["type"] = .string("boolean")
         case "lens": return schema(Catalog.lens, name: name, nullable: operation == "camera", description: description)
         case "fStop": shape = number(0.7, 64)
         case "focusDistance": shape = number(0.01, 1e9)
