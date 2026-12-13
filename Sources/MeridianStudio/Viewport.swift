@@ -106,6 +106,7 @@ private final class Guides: NSView {
         lastTime = nil
         marquee = nil
         if modal != nil { modal = nil; editor.cancelTransform() }
+        editor.cancelBoneSession()
         if drag != nil {
             drag = nil
             if editor.transform != nil { editor.confirmTransform() } else { editor.finishGesture() }
@@ -260,6 +261,13 @@ private final class Guides: NSView {
     override func keyDown(with event: NSEvent) {
         pad.showsPrompts = false
         let key = event.keyCode
+        let flags = event.modifierFlags
+        if !editor.playing, editor.poseKey(code: key, text: event.charactersIgnoringModifiers ?? "", shift: flags.contains(.shift),
+                                           command: flags.contains(.command), option: flags.contains(.option),
+                                           repeating: event.isARepeat, cursor: cursor ?? size * 0.5, view: rays) {
+            refreshGuides()
+            return
+        }
         if editor.transform != nil, !event.modifierFlags.contains(.command) {
             let text = key == 53 ? "\u{1b}" : key == 36 || key == 76 ? "\r" : key == 51 ? "\u{7f}" : event.charactersIgnoringModifiers ?? ""
             let constraint = editor.transform?.constraint
@@ -328,7 +336,17 @@ private final class Guides: NSView {
         }
     }
 
-    override func selectAll(_ sender: Any?) { if !editor.playing { editor.selectAll() } }
+    override func selectAll(_ sender: Any?) {
+        if editor.posed != nil { editor.selectAllBones(); refreshGuides() } else if !editor.playing { editor.selectAll() }
+    }
+
+    /// Edit ▸ Copy and Paste copy the pose while posing; elsewhere they stay off.
+    override func responds(to selector: Selector!) -> Bool {
+        if selector == #selector(NSText.copy(_:)) || selector == #selector(NSText.paste(_:)) { return MainActor.assumeIsolated { editor.posed != nil } }
+        return super.responds(to: selector)
+    }
+    @objc func copy(_ sender: Any?) { editor.copyPose() }
+    @objc func paste(_ sender: Any?) { editor.pastePose() }
 
     override func keyUp(with event: NSEvent) { held.remove(event.keyCode) }
 
@@ -418,6 +436,7 @@ private final class Guides: NSView {
     override func mouseMoved(with event: NSEvent) {
         let p = pixel(event)
         track(p)
+        if editor.posePointerMoved(p, view: rays) { refreshGuides() }
         if let current = modal {
             modal = (current.start, p)
             editor.drive(from: current.start, to: p, view: rays, invertIncrements: event.modifierFlags.contains(.shift))
@@ -622,6 +641,7 @@ private final class Guides: NSView {
                 stroke(path, .systemYellow, angle == cone.outer ? 1.2 : 0.7)
             }
         }
+        if editor.posed != nil { editor.drawPose(view: rays, badge: badge); return }
         drawSelection(ring: ring, stroke: stroke, point: point, badge: badge)
     }
 
@@ -744,6 +764,9 @@ private final class Guides: NSView {
         let p = pixel(event)
         if editor.playing { inspectWater(at:p); return }
         track(p)
+        let flags = event.modifierFlags
+        if editor.posePointerDown(p, view: rays, shift: flags.contains(.shift), command: flags.contains(.command),
+                                  option: flags.contains(.option)) { refreshGuides(); return }
         if modal != nil { modal = nil; editor.confirmTransform(); refreshGuides(); return }
         if editor.pickingDestination { editor.pickDestination(at: p / size, aspect: aspect); return }
         if event.modifierFlags.contains(.option) { start(.orbit, at: p); return }
@@ -796,6 +819,7 @@ private final class Guides: NSView {
     override func rightMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         guard !editor.playing else { return }
+        if editor.posed?.session != nil { editor.cancelBoneSession(); refreshGuides(); return }
         if modal != nil || drag?.kind == .transform {
             modal = nil
             drag = nil
@@ -824,6 +848,8 @@ private final class Guides: NSView {
         if event.type == .otherMouseUp && drag?.kind != .pan { return }
         let p = pixel(event)
         track(p)
+        if editor.posePointerUp(p, view: rays, shift: event.modifierFlags.contains(.shift),
+                                command: event.modifierFlags.contains(.command)) { refreshGuides(); return }
         let finished = drag
         drag = nil
         if finished?.kind == .marquee, let box = marquee {
@@ -865,6 +891,7 @@ private final class Guides: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         if editor.playing { rightMouseDragged(with: event); return }
+        if editor.posePointerDragged(pixel(event), view: rays) { track(pixel(event)); refreshGuides(); return }
         guard let drag else { return }
         let p = pixel(event)
         track(p)

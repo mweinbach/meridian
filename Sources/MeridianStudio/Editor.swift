@@ -124,6 +124,9 @@ enum StudioError: LocalizedError {
     @Published var timeline = TimelineState() { didSet { invalidate() } }
     /// The scene posed at the playhead for the viewport, rebuilt after each committed edit.
     var stage: PoseStage?
+    /// Bone posing on a rigged object; see PoseMode.swift.
+    @Published var poseMode: PoseMode? { didSet { invalidate() } }
+    var posePreview: PosePreview?
     /// The document and key selection a timeline drag or keyed transform started from.
     var timelineOrigin: (doc: Cutscene, selection: Set<KeyRef>)?
     var keyClipboard: KeyClipboard?
@@ -200,6 +203,8 @@ enum StudioError: LocalizedError {
         sequenceTick = opening?.tick ?? 0
         timeline.reset()
         stage = nil
+        poseMode = nil
+        posePreview = nil
         if tool == .sculpt { tool = .move }
         if next.viewMode != .fly { mode = next.viewMode }
         else if next.mission != nil { mode = .thirdPerson }

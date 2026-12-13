@@ -13,7 +13,7 @@ extension Cutscene {
 
     private func isRotation(_ lane: KeyLane) -> Bool {
         guard let (target, path) = lane.track else { return false }
-        return track(target, path)?.property?.kind == .rotation
+        return track(target, path)?.isRotation == true
     }
 
     /// Change selected curve keys in place, matched by lane and tick.
@@ -149,7 +149,7 @@ extension Cutscene {
             guard case .channel(let target, let path, let c) = lane, let i = trackIndex(lane) else { continue }
             if isRotation(lane) {
                 guard done.insert(i).inserted else { continue }
-                shot.tracks![i].insertKey(at: tick)
+                shot.tracks![i].insertKeyKeepingPoses(at: tick)
                 added.formUnion((0..<3).map { KeyRef(lane: .channel(target, path, $0), tick: tick) })
             } else {
                 shot.tracks![i].channels[c].insertKey(at: tick)

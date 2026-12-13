@@ -7,7 +7,8 @@ import Meridian
 extension Editor {
     /// The sequence, or the chosen loop presented as a sequence without director keys.
     var timelineDocument: TimelineDocument? {
-        guard let name = timeline.loop else { return sequence }
+        if let clip = poseTimelineClip, let mode = poseMode { return game.poseClips[clip]?.document(on: mode.entity) }
+        guard let name = timeline.loop else { return sequence?.presentingPoses() }
         if let loop = game.animations[name] { return Cutscene(duration: loop.duration, cameras: [], tracks: loop.tracks) }
         if let draft = timeline.draft, draft.name == name { return Cutscene(duration: draft.duration, cameras: [], tracks: nil) }
         return nil
@@ -19,13 +20,14 @@ extension Editor {
         if showingTimeline && sequence == nil, let first = game.cutscenes.keys.sorted().first { sequenceName = first; sequenceTick = 0 }
     }
 
-    var timelineName: String { timeline.loop ?? sequenceName }
-    var playhead: Int { timeline.loop == nil ? sequenceTick : timeline.loopTick }
+    var timelineName: String { poseTimelineClip ?? timeline.loop ?? sequenceName }
+    var playhead: Int { poseTimelineClip != nil ? poseMode?.clipTick ?? 0 : timeline.loop == nil ? sequenceTick : timeline.loopTick }
 
     /// Move the playhead. A running sequence preview seeks through its simulation.
     func setPlayhead(_ tick: Int, dragging: Bool = false) {
         guard let doc = timelineDocument else { return }
         let t = max(0, min(doc.duration, tick))
+        if poseTimelineClip != nil { setClipTick(t); return }
         if timeline.loop != nil { timeline.loopTick = t; return }
         if playing && game.playback != nil && !testingPhysics {
             previewSequence(at: t, paused: resumeAfterSeek.map { !$0 } ?? (game.playback?.paused ?? true), dragging: dragging)
@@ -41,6 +43,7 @@ extension Editor {
 
     /// Store a document without recording; callers sit inside `edit` or a gesture.
     func storeTimeline(_ doc: TimelineDocument) throws {
+        if let name = poseTimelineClip, let clip = game.poseClips[name] { try game.setPoseClip(clip.storing(doc), named: name); return }
         if let name = timeline.loop {
             if let tracks = doc.tracks, !tracks.isEmpty {
                 try game.setLoop(SceneLoop(duration: doc.duration, tracks: tracks, offset: game.animations[name]?.offset), named: name)
@@ -52,7 +55,7 @@ extension Editor {
             }
             return
         }
-        do { try game.setCutscene(doc, named: sequenceName) }
+        do { try game.setCutscene(doc.storingPoses(), named: sequenceName) }
         catch SceneError.invalidSnapshot {
             throw StudioError.message("Keep keys inside the sequence, the first camera key at the start and captions in order.")
         } catch SceneError.invalidEntity(let id) {
@@ -244,6 +247,7 @@ extension Editor {
     // MARK: Sequences and loops
 
     func chooseSequenceTimeline(_ name: String) {
+        if poseTimelineClip != nil { setPoseTarget(.sequence) }
         timeline.loop = nil
         timeline.selection = []
         timeline.rows = []
