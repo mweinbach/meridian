@@ -110,9 +110,9 @@ extension MeshTool {
         .edit("repair", in: .modifiers, whole: true),
         .edit("unwrap", in: .modifiers, whole: true) { edit, session in
             // Selected edges become seams; a face or vertex selection says nothing about seams.
-            if session.element == .edge { edit.select = session.selector }
+            edit.select = session.element == .edge ? session.selector : nil
         },
-        .edit("limitedDissolve", in: .modifiers, whole: true) { edit, session in edit.select = session.selector },
+        .edit("limitedDissolve", in: .modifiers, whole: true),
         .edit("spin", in: .modifiers) { edit, session in
             // A quarter turn about an axis in the faces' plane, just past the selection's side.
             let frame = session.selectionFrame, n = frame.normal
@@ -128,14 +128,12 @@ extension MeshTool {
             let across = normalized(cross(n, abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0)))
             edit.modifier.path = [.zero, n * frame.size, n * (frame.size * 1.5) + across * (frame.size * 0.5)]
         },
-        .edit("deform", in: .modifiers, whole: true) { edit, session in
-            edit.select = session.selector
+        .edit("deform", in: .modifiers, whole: true) { edit, _ in
             edit.mode = "twist"
             edit.axis = "y"
             edit.modifier.sweep = .pi / 4
         },
         .edit("displace", in: .modifiers, whole: true) { edit, session in
-            edit.select = session.selector
             let size = session.selectionFrame.size
             edit.amount = 0.1 * size
             edit.modifier.size = 0.5 * size

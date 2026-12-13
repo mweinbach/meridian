@@ -103,7 +103,7 @@ Selecting is not an undo step. Each undo step remembers the selection it had.
 | **N**, **Shift-N** | Flip normals, recalculate them outward | |
 | **Command-T** | Triangulate | |
 
-The **Tools** group lists every edit: subdivide edges, grid fill, bridge, tris to quads, mark or clear sharp, crease, auto smooth, assign part, subdivide, mirror, array and solidify. **Return**, **Space** or a click confirms a tool. **Esc** or a right-click cancels it and restores the mesh. Each tool is one undo step.
+The **Tools** group lists every edit: subdivide edges, grid fill, bridge, tris to quads, mark or clear sharp, crease, auto smooth, assign part, subdivide, mirror, array, solidify and the modifiers below. **Return**, **Space** or a click confirms a tool. **Esc** or a right-click cancels it and restores the mesh. Each tool is one undo step.
 
 The scene shows the result while you drag. On a mesh of more than 20,000 faces only the overlay follows the pointer, and the shaded surface updates when you confirm.
 
@@ -122,6 +122,20 @@ The **Edit stack** group lists the base shape and each edit with its values and 
 - The core has no way to switch an edit off, so the stack has no disable toggle. Use roll back to compare, or remove the edit and undo.
 
 **Shading** sets the angle past which edges stay hard. **Topology** counts vertices, edges, faces, triangles and shells, gives the volume of a closed mesh, and lists open edges, inward-facing shells, separate shells and faces with more than four sides.
+
+### Modifiers in the edit stack
+
+The **Modifiers** group of **Tools** adds the non-destructive modifiers described in [Modifiers](Modifiers.md): boolean, decimate, repair, unwrap, limited dissolve, spin, extrude along a path, deform and displace. Each one goes into the stack like any other edit, with first values that change a plain box: decimate keeps half the triangles, deform twists 45° about Y, displace adds noise, spin sweeps the selected faces a quarter turn, and extrude along bends the selected faces along a three-point path. Spin and extrude along need selected faces. Deform, displace and limited dissolve act on the selection, or on the whole mesh when nothing is selected. Unwrap takes selected edges as seams. The rest always act on the whole mesh.
+
+- **Boolean** never enters the stack without an operand. It reads the first shape in the scene that it may, or else a mesh or model, and places it on the mesh's top corner at half the mesh's size, so the cut shows at once. Pick another operand from the list. The list leaves out the shape being edited and every shape that reads it, because either would make a dependency cycle. A model operand also offers its parts.
+- **Displace** reads noise unless you pick a texture under **Source**. **Seed** has a button for a fresh one.
+- **Extrude along** edits its path point by point. Add a point, remove one, move it earlier, or type its offset from the faces' centre.
+- **Unwrap** shows how many seam edges it has. **From selection** takes the selected edges as seams while the mesh on show is the one just before or just after the unwrap. Roll back to the unwrap first if later edits come after it. **Clear** removes them.
+- Mirror can clip at its plane. Array has a radial layout and a scale step. Solidify sets the side of the shell, even thickness and whether open edges get a rim.
+
+Every value clamps to the range the core accepts. If the core still refuses a change, such as a cut that leaves nothing, the stack stays as it was and the message appears under that edit's row. If an edit fails on its own, for example when the texture it reads is gone, its row shows the core's message and a red mark, and the viewport shows the rest of the stack without it. Fix or remove that edit to save further changes, because the scene only stores a stack that builds.
+
+When another shape reads the edited shape as its operand, each change rebuilds that shape too, and the viewport shows it at once. A change that would break a shape that reads this one is refused with the core's message.
 
 ### How selections are saved
 

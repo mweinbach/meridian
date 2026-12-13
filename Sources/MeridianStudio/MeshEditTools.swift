@@ -25,7 +25,8 @@ import Meridian
         self.run = run
     }
 
-    /// An edit applied at once, with values the adjust panel can change afterwards.
+    /// An edit applied at once, with values the adjust panel can change afterwards. `whole`
+    /// lets it run with nothing selected, on the whole mesh.
     static func edit(_ kind: String, id: String? = nil, _ title: String? = nil, keys: String = "", in group: Group, whole: Bool = false,
                      _ configure: @escaping @MainActor (inout PolyEdit, MeshEdit) -> Void = { _, _ in }) -> MeshTool {
         MeshTool(id ?? kind, title ?? PolyEdit.titles[kind] ?? kind, keys: keys, symbol: PolyEdit.symbols[kind], in: group) {

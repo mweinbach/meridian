@@ -29,6 +29,9 @@ struct PolyEditField: Identifiable {
 
 extension PolyEdit {
     static let degrees = 180 / Double.pi
+    /// The core compares angles as `Float`, where π rounds below `Double.pi`; limits in degrees
+    /// come from the `Float` values so a clamped angle never lands a hair past them.
+    static let halfTurn = Double(Float.pi) * degrees
     typealias Field = PolyEditField
 
     static func number(_ label: String, _ path: WritableKeyPath<PolyEdit, Float?>, default fallback: Float = 0,
@@ -91,19 +94,20 @@ extension PolyEdit {
             let how = Self.mode("Weld", ["distance", "center", "collapse"])
             return mode ?? "distance" == "distance" ? [how, Self.number("Distance · m", \.amount, default: 1e-4, in: 0...1e6)] : [how]
         case "recalculateNormals": return [Self.mode("Point", ["outside", "inside"])]
-        case "trisToQuads": return [Self.number("Angle · °", \.angle, default: 0.7, in: 0...180, scale: Self.degrees)]
+        case "trisToQuads": return [Self.number("Angle · °", \.angle, default: 0.7, in: 0...Self.halfTurn, scale: Self.degrees)]
         case "mirror":
             return [Field(id: "Axis", control: .choice(["x", "y", "z"], { $0.axis ?? "x" }, { $0.axis = $1 })),
-                    Self.vector("Plane point · m", \.point), Self.number("Weld · m", \.amount, default: 1e-4, in: 0...1e6),
+                    Self.bounded("Plane point · m", \.point), Self.number("Weld · m", \.amount, default: 1e-4, in: 0...1e6),
                     Self.flag("Clip at the plane", \.modifier.clip, default: false)]
         case "array":
-            return [Self.integer("Copies", 1...256), Self.vector("Step · m", \.offset), Self.vector("Turn · °", \.rotation, scale: Self.degrees),
+            return [Self.integer("Copies", 1...256), Self.bounded("Step · m", \.offset),
+                    Self.bounded("Turn · °", \.rotation, limit: 2 * Self.halfTurn, scale: Self.degrees),
                     Self.number("Weld · m", \.amount, default: 1e-4, in: 0...1e6)] + arrayFields
         case "solidify": return [Self.number("Thickness · m", \.amount, default: 0.1)] + solidifyFields
         case "subdivide": return [Self.integer("Levels", 1...6)]
         case "sharp": return [Self.mode("Edges", ["mark", "clear"])]
         case "crease": return [Self.number("Crease", \.amount, in: 0...1)]
-        case "autoSmooth": return [Self.number("Angle · °", \.angle, in: 0...180, scale: Self.degrees)]
+        case "autoSmooth": return [Self.number("Angle · °", \.angle, in: 0...Self.halfTurn, scale: Self.degrees)]
         case "part":
             return [Field(id: "Part", control: .integer(0...65535, { $0.part ?? 0 }, { $0.part = min(65535, max(0, $1)) }))]
         default: return modifierFields

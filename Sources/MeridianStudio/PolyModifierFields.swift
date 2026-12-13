@@ -24,11 +24,11 @@ extension PolyEdit {
     /// An angle in degrees that is nil at zero, for "off unless set" angles.
     static func optionalAngle(_ label: String, _ path: WritableKeyPath<PolyEdit, Float?>) -> Field {
         Field(id: label, control: .number({ Double($0[keyPath: path] ?? 0) * degrees }, {
-            $0[keyPath: path] = $1 > 0 ? Float(min(180, $1) / degrees) : nil
+            $0[keyPath: path] = $1 > 0 ? Float(min(halfTurn, $1) / degrees) : nil
         }))
     }
 
-    static let sweepLimit = 1440.0
+    static let sweepLimit = Double(8 * Float.pi) * degrees
     static func sweep(_ label: String, default fallback: Float) -> Field {
         number(label, \.modifier.sweep, default: fallback, in: -sweepLimit...sweepLimit, scale: degrees)
     }
@@ -45,7 +45,7 @@ extension PolyEdit {
                         $0.modifier.operand = $1
                     })),
                     Field(id: "Model part", control: .modelPart({ $0.modifier.operand }, { $0.modifier.operandPart }, { $0.modifier.operandPart = $1 })),
-                    Self.bounded("Offset · m", \.offset), Self.bounded("Rotate · °", \.rotation, limit: 360, scale: Self.degrees),
+                    Self.bounded("Offset · m", \.offset), Self.bounded("Rotate · °", \.rotation, limit: 2 * Self.halfTurn, scale: Self.degrees),
                     Field(id: "Scale", control: .vector({ D3($0.scale ?? V3(repeating: 1)) }, { edit, v in
                         func size(_ x: Double) -> Float { Float((x < 0 ? -1 : 1) * min(1e6, max(1e-3, abs(x)))) }
                         let next = V3(size(v.x), size(v.y), size(v.z))
@@ -80,7 +80,7 @@ extension PolyEdit {
         case "unwrap":
             let method = mode ?? "charts"
             var all = [Self.mode("Method", ["charts", "angle", "seams"])]
-            if method != "seams" { all.append(Self.number("Angle · °", \.angle, default: .pi / 3, in: 0...180, scale: Self.degrees)) }
+            if method != "seams" { all.append(Self.number("Angle · °", \.angle, default: .pi / 3, in: 0...Self.halfTurn, scale: Self.degrees)) }
             if method == "charts" { all.append(Self.number("Most stretch", \.modifier.stretch, default: 1.15, in: 1...1000)) }
             all += [Self.whole("Relax rounds", \.count, 0...1000, default: 0),
                     Field(id: "Texture size · px", control: .integer(16...16384, { $0.modifier.resolution ?? 1024 }, { edit, size in
@@ -93,7 +93,7 @@ extension PolyEdit {
                     })),
                     Field(id: "Seams", control: .seams({ $0.modifier.seams?.count ?? 0 }))]
             return all
-        case "limitedDissolve": return [Self.number("Angle · °", \.angle, default: 0.0873, in: 0...180, scale: Self.degrees)]
+        case "limitedDissolve": return [Self.number("Angle · °", \.angle, default: 0.0873, in: 0...Self.halfTurn, scale: Self.degrees)]
         case "spin":
             return [Self.sweep("Angle · °", default: 2 * .pi), Self.whole("Steps", \.count, 1...1024, default: 12),
                     Field(id: "Axis", control: .vector({ D3($0.normal ?? V3(0, 1, 0)) }, { edit, v in
@@ -187,7 +187,6 @@ extension PolyEdit {
         case "boolean":
             parts.append("\(mode ?? "difference") with \(modifier.operand ?? "nothing")")
             if let part = modifier.operandPart { parts.append(part.description) }
-            if let scale, scale != V3(repeating: 1) { parts.append("× \(Self.vector(scale))") }
         case "decimate":
             if let ratio = modifier.ratio { parts.append(String(format: "keep %.3g%%", ratio * 100)) }
             if let count { parts.append("keep \(count) triangles") }
