@@ -24,7 +24,11 @@ extension Catalog {
         "codec": "movie codec h264, hevc10, prores422HQ or prores4444", "transform": "filmic, filmicRec709, pq, hlg or linear (EXR default)",
         "compression": "EXR none, rle or zip (default zip where available)", "firstFrame": "number of the first frame, default 1",
         "resume": "skip complete frames, default true", "overwrite": "re-render existing frames or replace a movie, default false",
-        "audio": "movie soundtrack, default true", "hud": "movie captions and objectives, SDR only"
+        "audio": "movie soundtrack, default true", "hud": "movie captions and objectives, SDR only",
+        "shot": "shot of sequence with its handles, or * for every shot of the sequence or edit; name outputs with {shot}",
+        "edit": "named edit to render with its transitions, instead of a sequence",
+        "handles": "extra ticks before and after a shot, 0...216000; default the edit's",
+        "animatic": "hold one pose per clip for a fast timing preview", "contactSheet": "one .png tiling a frame of every shot or clip"
     ])
 }
 

@@ -263,6 +263,7 @@ struct Catalog: Encodable {
             "velocity": "[x,y,z] units/s", "spin": "radians/s",
             "parent": "parent ID or null; keeps local coordinates (use reparent to preserve world pose)",
             "joint": "joint name on the parent model (see /models/<key>/jointNames), or null to clear. Author local transforms in the parent model's rest space. No colliders on the attached subtree.",
+            "camera": "camera component object making this a viewpoint for shots, or null to remove",
             "hidden": "boolean; hide this subtree", "solid": "boolean; enable collision with full dimensions given by scale",
             "fracture": "fracture object to reset a stationary solid root cube as a wall (no body, pitch or roll), or null to clear",
             "body": "dynamic (no parent) | kinematic | trigger | null to clear; implies collision",
@@ -421,4 +422,5 @@ struct Catalog: Encodable {
         .merging(Catalog.authoringCommands) { a, _ in a }
         .merging(Catalog.workCommands) { a, _ in a }
         .merging(Catalog.curveCommands) { a, _ in a }
+        .merging(Catalog.shotCommands) { a, _ in a }
 }
