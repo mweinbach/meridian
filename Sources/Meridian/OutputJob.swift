@@ -234,7 +234,7 @@ public struct RenderJobPlan: Sendable, Equatable {
         let padded = String(repeating: "0", count: max(0, count - number.count)) + number
         let prefix = String(output[..<range.lowerBound]) + (pass.map { $0.rawValue + "." } ?? "")
         var suffix = String(output[range.upperBound...])
-        if pass != nil && format == .png { suffix = (suffix as NSString).deletingPathExtension + ".exr" }
+        if pass != nil && format == .png { suffix = suffix.dropLast(4) + ".exr" }
         return prefix + padded + suffix
     }
 
