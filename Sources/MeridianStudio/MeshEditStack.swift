@@ -96,40 +96,34 @@ extension Editor {
         setMeshStack([], label: "Clear \(session.key) edits")
     }
 
-    /// Bake the stack: write the result as an OBJ among the scene's assets and restart the
-    /// shape from that mesh with no edits. Triangles and quads survive; n-gons are stored
-    /// triangulated, and sharp edges, creases and parts are not part of an OBJ mesh source.
-    @discardableResult func collapseMeshStack() -> Bool {
+    /// Apply the stack, or its first `count` entries: their result becomes the shape's base
+    /// polygons with every n-gon, crease, sharp edge, part and UV kept, and they leave the
+    /// stack. The shape looks exactly as before; undo brings the entries back.
+    @discardableResult func collapseMeshStack(upTo count: Int? = nil) -> Bool {
         guard let session = meshSession, session.operation == nil else { return false }
         finishGesture()
-        let key = session.key, asset = name("\(key) mesh", asset: true), stamp = token
-        do {
-            let recipe = session.recipe
-            let mesh = try game.polygons(of: recipe)
-            let folder = (try? GameProject(opening: root)).flatMap { try? $0.manifest.expand("@models") } ?? "Assets"
-            let relative = folder + "/\(UUID().uuidString)/\(asset).obj"
-            let destination = try SceneAsset.resolve(relative, root: root)
-            defer {
-                if game.meridianAssets[asset]?.path != relative {
-                    try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
-                }
-            }
-            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try mesh.exportOBJ().write(to: destination, atomically: true, encoding: .utf8)
-            let baked = ShapeRecipe(kind: "mesh", edits: [], source: asset, smoothing: recipe.smoothing)
-            edit("Collapse \(key) edits") { game in
-                try game.register(SceneAsset(kind: "mesh", path: relative), as: asset, assetRoot: root)
-                try game.modelShape(baked, as: key)
-            }
-            guard token != stamp, game.shapes[key] == baked else { return false }
-            session.last = nil
-            session.inspected = nil
-            refreshMesh(session, rollback: nil)
-            return true
-        } catch {
-            report(error)
-            return false
+        let key = session.key, stamp = token, applied = count ?? session.edits.count
+        edit("Apply \(applied == session.edits.count ? "" : "\(applied) ")\(key) edit\(applied == 1 ? "" : "s")") {
+            try $0.applyShapeEdits(key, upTo: applied)
         }
+        guard token != stamp, game.shapes[key]?.kind == "polygons" else { return false }
+        session.last = nil
+        session.inspected = nil
+        refreshMesh(session, rollback: session.rollback.flatMap { $0 > applied ? $0 - applied : nil })
+        return true
+    }
+
+    /// Turn an entry off or back on as one undo step; it keeps its place and values. When a later
+    /// entry no longer builds without it, nothing changes and that entry's row shows why.
+    func setMeshEditEnabled(_ index: Int, _ enabled: Bool) {
+        guard let session = meshSession, session.edits.indices.contains(index), session.edits[index].disabled == enabled else { return }
+        var edits = session.edits
+        edits[index].disabled = !enabled
+        message = nil
+        let label = (enabled ? "Turn on " : "Turn off ") + edits[index].title.lowercased()
+        guard !setMeshStack(edits, label: label, rollback: session.rollback, inspect: session.inspected), let message else { return }
+        let failing = message.range(of: #"^Edit \d+"#, options: .regularExpression).flatMap { Int(message[$0].dropFirst(5)) }
+        session.refused = (failing ?? index, Self.entryMessage(message))
     }
 }
 #endif

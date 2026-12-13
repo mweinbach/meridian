@@ -4,13 +4,15 @@ import Meridian
 extension Catalog {
     static let polyEditGuide = "polygon modeling steps, each {kind, select?, ...}; kinds " + PolyEdit.kinds.joined(separator: ", ")
         + ". select is a PolySelector {kind, element?, ...}: " + PolySelector.kinds.joined(separator: ", ")
-        + ". Field meanings per kind are in Docs/PolygonModeling.md."
+        + ". disabled: true keeps an entry in place but skips it. Field meanings per kind are in Docs/PolygonModeling.md."
     static let shapeEdits = Operation("Change the polygon modeling stack of a shape and rebuild it. Returns the stack length and topology.",
                                       required: ["name", "action"], [
-        "name": "shape key", "action": "set | append | insert | replace | remove | clear",
-        "edits": polyEditGuide, "index": "zero-based stack position for insert, replace and remove",
-        "count": "edits to remove from index, default 1"
+        "name": "shape key", "action": "set | append | insert | replace | remove | clear | disable | enable | apply",
+        "edits": polyEditGuide, "index": "zero-based stack position for insert, replace, remove, disable and enable",
+        "count": "edits to remove from index, default 1",
+        "upTo": "apply: entries to apply from the start, default all. Their result becomes the shape's base polygons, losslessly, and they leave the stack."
     ])
+    static let stackActions = ["set", "append", "insert", "replace", "remove", "clear", "disable", "enable", "apply"]
     static let shapeTopology = Operation("Inspect a shape's polygon mesh after its whole stack or its first upTo edits, and resolve a selection on it.",
                                          required: ["name"], [
         "name": "shape key", "upTo": "edits to apply, default all",
@@ -62,6 +64,7 @@ extension AgentSession {
         guard ["set", "append", "insert", "replace"].contains(action) == !given.isEmpty || action == "set" else {
             throw Fault(given.isEmpty ? "\(action) needs edits" : "\(action) takes no edits")
         }
+        if action == "apply" { return try applyShapeEdits(name, a) }
         switch action {
         case "set": stack = given
         case "append": stack += given
@@ -75,7 +78,11 @@ extension AgentSession {
             guard i < stack.count, count >= 1, i + count <= stack.count else { throw Fault("Nothing to remove there") }
             stack.removeSubrange(i..<i + count)
         case "clear": stack = []
-        default: throw Fault("Use set, append, insert, replace, remove or clear")
+        case "disable", "enable":
+            let i = try position(0...max(0, stack.count - 1))
+            guard i < stack.count else { throw Fault("The stack is empty") }
+            stack[i].disabled = action == "disable"
+        default: throw Fault("Use " + Catalog.stackActions.joined(separator: ", "))
         }
         recipe.edits = stack.isEmpty && recipe.kind != "mesh" && action == "clear" ? nil : stack
         try game.modelShape(recipe, as: name)
@@ -85,6 +92,19 @@ extension AgentSession {
             let topology: PolyStats
         }
         return changed(Result(edits: stack.count, topology: PolyStats(mesh)))
+    }
+
+    /// Bake the first `upTo` entries into the shape's base polygons.
+    private func applyShapeEdits(_ name: String, _ a: Arguments) throws -> any Encodable {
+        let recipe = try editedShape(name), total = recipe.edits?.count ?? 0
+        let upTo = try a.integer("upTo", default: total)
+        guard (0...total).contains(upTo) else { throw Fault("upTo must be within 0...\(total)") }
+        do { try game.applyShapeEdits(name, upTo: upTo) } catch let error as ModelingError { throw Fault(error.description) }
+        struct Result: Encodable {
+            let edits, applied: Int
+            let topology: PolyStats
+        }
+        return changed(Result(edits: total - upTo, applied: upTo, topology: PolyStats(try game.shapePolygons(name))))
     }
 
     func shapeTopology(_ a: Arguments) throws -> any Encodable {

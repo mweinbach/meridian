@@ -126,6 +126,13 @@ extension ShapeRecipe {
         var keys = [base]
         for i in first..<upTo {
             var key = keys[keys.count - 1]
+            // A disabled entry changes nothing, so it shares the key of the step before it.
+            // It is still checked here, since a cache hit would never reach it.
+            guard !stack[i].disabled else {
+                do { try stack[i].validate() } catch { throw ModelingError("Edit \(i) (\(stack[i].kind)): \(error)") }
+                keys.append(key)
+                continue
+            }
             key.mix(try encoder.encode(stack[i]))
             for reference in ShapeRecipe(kind: kind, edits: [stack[i]]).references {
                 let name = reference.kind == .operand ? PolyModifierInputs.key(reference.name, reference.part) : "t:" + reference.name
@@ -154,29 +161,37 @@ extension ShapeRecipe {
 }
 
 extension ShapeRecipe {
-    /// Weld `start` into polygons and run the stack through the prefix cache.
-    /// A leading `repair` mends the triangle mesh before welding, so a source
-    /// whose winding or duplicate faces would stop the weld still loads.
-    func modeled(_ start: Mesh, inputs: PolyModifierInputs, upTo: Int) throws -> PolyMesh {
+    /// Weld `start` into polygons, or take it as it is, and run the stack through
+    /// the prefix cache. A leading `repair` mends a triangle mesh before welding,
+    /// so a source whose winding or duplicate faces would stop the weld still loads.
+    func modeled(_ start: ShapeStart, inputs: PolyModifierInputs, upTo: Int) throws -> PolyMesh {
         var plain = self
         plain.edits = nil
+        plain.base = nil
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         var base = StackDigest()
         base.mix(try encoder.encode(plain))
-        if kind == "mesh" { base.mix(StackDigest(start)) }
         var digests: [String: StackDigest] = [:]
         for (key, mesh) in inputs.operands { digests[key] = StackDigest(mesh) }
         for (key, map) in inputs.textures { digests["t:" + key] = StackDigest(map) }
-        if let lead = edits?.first, lead.kind == "repair", upTo > 0 {
-            base.mix(try encoder.encode(lead))
-            return try runStack({
-                do {
-                    try lead.validate()
-                    return try PolyMesh(try start.repaired(lead.repairOptions).mesh)
-                } catch { throw ModelingError("Edit 0 (repair): \(error)") }
-            }, base: base, upTo: upTo, inputs: inputs, digests: digests, first: 1)
+        switch start {
+        case .polygons(let polygons):
+            base.mix(0x706F_6C79)
+            base.mix(StackDigest(polygons))
+            return try runStack({ polygons }, base: base, upTo: upTo, inputs: inputs, digests: digests)
+        case .mesh(let mesh):
+            if kind == "mesh" { base.mix(StackDigest(mesh)) }
+            if let lead = edits?.first, lead.kind == "repair", !lead.disabled, upTo > 0 {
+                base.mix(try encoder.encode(lead))
+                return try runStack({
+                    do {
+                        try lead.validate()
+                        return try PolyMesh(try mesh.repaired(lead.repairOptions).mesh)
+                    } catch { throw ModelingError("Edit 0 (repair): \(error)") }
+                }, base: base, upTo: upTo, inputs: inputs, digests: digests, first: 1)
+            }
+            return try runStack({ try PolyMesh(mesh) }, base: base, upTo: upTo, inputs: inputs, digests: digests)
         }
-        return try runStack({ try PolyMesh(start) }, base: base, upTo: upTo, inputs: inputs, digests: digests)
     }
 }

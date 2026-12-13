@@ -1,6 +1,7 @@
 import Foundation
 
-/// A polygon-modelled shape as `UsdGeomMesh` n-gons in its entity's frame:
+/// A polygon-modelled shape as `UsdGeomMesh` n-gons in its entity's frame
+/// (one with edits, applied base polygons or another shape as its source):
 /// the faces as modelled, per-corner UVs, edge creases and corner sharpness
 /// in subdivision levels (Meridian crease × 10, so crease 1 is USD's
 /// infinitely sharp 10). As a cage, a stack ending in `subdivide` is written
@@ -19,11 +20,13 @@ struct USDPolygonMesh {
 
     /// Nil unless the entity draws exactly one polygon-edited shape.
     init?(_ e: Entity, draws: [Draw], world: USDAffine, game: Game, cage: Bool) throws {
-        guard draws.count == 1, let recipe = game.shapes[e.mesh], let stack = recipe.edits, !stack.isEmpty,
+        guard draws.count == 1, let recipe = game.shapes[e.mesh], recipe.hasPolygons(in: game.shapes),
               game.model(e.mesh) == nil, !USDStageWriter.deforms(e, in: game), let inverse = world.inverse else { return nil }
-        let refined = cage && stack.last?.kind == "subdivide"
+        // Disabled entries build nothing, so the cage ends before the last enabled one.
+        let stack = recipe.edits ?? [], last = stack.lastIndex { !$0.disabled }
+        let refined = cage && last.map { stack[$0].kind == "subdivide" } == true
         // Through the scene, so boolean operands, model parts and textures resolve.
-        let poly = try game.shapePolygons(e.mesh, upTo: refined ? stack.count - 1 : nil)
+        let poly = try game.shapePolygons(e.mesh, upTo: refined ? last : nil)
         let draw = draws[0]
         points = poly.positions.map { V3(inverse.direction(D3(draw.transform($0)))) }
         for f in 0..<poly.faceCount {
@@ -45,7 +48,7 @@ struct USDPolygonMesh {
             let values = creased.map { poly.creases[$0] }
             corners.append((v, values.contains { $0 >= 1 } ? 10 : 10 * values.reduce(0, +) / Float(values.count)))
         }
-        if refined { levels = stack.last?.count ?? 1 }
+        if refined, let last { levels = stack[last].count ?? 1 }
         else {
             normals = Self.cornerNormals(poly, smoothing: recipe.smoothing).map { normal in
                 let n = D3(draw.transformNormal(normal))

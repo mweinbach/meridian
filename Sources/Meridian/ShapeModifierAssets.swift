@@ -1,11 +1,20 @@
 import Foundation
 
 extension Assets {
-    /// The starting mesh of a `mesh` recipe: a mesh asset, or one part of a
-    /// model asset. Shapes and grooms cannot be sources.
-    func shapeSource(_ recipe: ShapeRecipe) throws -> Mesh? {
+    /// Where a `mesh` recipe's stack starts: another shape's polygons as they
+    /// are, a mesh asset, or one part of a model asset. Grooms cannot be sources.
+    func shapeStart(_ recipe: ShapeRecipe) throws -> ShapeStart? {
         guard let name = recipe.source else { return nil }
-        guard shapes[name] == nil, grooms[name] == nil else { throw SceneError.missingAsset(name) }
+        guard let shape = shapes[name] else { return try shapeSource(recipe).map(ShapeStart.mesh) }
+        guard recipe.sourcePart == nil else { throw ModelingError("sourcePart needs a model source; \(name) is a shape") }
+        guard shape.kind != "hair" else { throw ModelingError("Shape \(name) is hair and has no polygons to start from") }
+        do { return .polygons(try shapePolygons(name)) }
+        catch { throw ModelingError("Source shape \(name) does not build: \(error)") }
+    }
+
+    private func shapeSource(_ recipe: ShapeRecipe) throws -> Mesh? {
+        guard let name = recipe.source else { return nil }
+        guard grooms[name] == nil else { throw SceneError.missingAsset(name) }
         if let model = models[name] {
             if let part = recipe.sourcePart { return model.parts[try part.resolve(in: model, named: name)].mesh }
             guard model.parts.count == 1 else {
@@ -57,7 +66,7 @@ extension Assets {
     /// The polygon mesh behind a shape, with every input resolved.
     func shapePolygons(_ key: String, upTo: Int? = nil) throws -> PolyMesh {
         guard let recipe = shapes[key] else { throw SceneError.missingAsset(key) }
-        return try recipe.polygons(source: shapeSource(recipe), inputs: shapeInputs(recipe), upTo: upTo)
+        return try recipe.polygons(start: shapeStart(recipe), inputs: shapeInputs(recipe), upTo: upTo)
     }
 
     /// Build a recipe under `key`, refusing cycles, then rebuild every shape
@@ -66,8 +75,7 @@ extension Assets {
         var proposed = shapes
         proposed[key] = recipe
         if let cycle = ShapeDependencies.cycle(from: key, in: proposed) { throw ModelingError(ShapeDependencies.describe(cycle)) }
-        let source = try shapeSource(recipe)
-        meshes[key] = try recipe.build(source: source, inputs: shapeInputs(recipe))
+        meshes[key] = try recipe.build(start: shapeStart(recipe), inputs: shapeInputs(recipe))
         shapes[key] = recipe
         try rebuildDependants(of: key)
     }
@@ -76,7 +84,7 @@ extension Assets {
     mutating func rebuildDependants(of key: String) throws {
         for name in ShapeDependencies.dependants(of: key, in: shapes) {
             let recipe = shapes[name]!
-            do { meshes[name] = try recipe.build(source: shapeSource(recipe), inputs: shapeInputs(recipe)) }
+            do { meshes[name] = try recipe.build(start: shapeStart(recipe), inputs: shapeInputs(recipe)) }
             catch { throw ModelingError("Shape \(name), which reads \(key), no longer builds: \(error)") }
         }
     }
@@ -125,6 +133,16 @@ extension Game {
         updated.shapes[key] = nil
         updated.meshes[key] = nil
         assets = updated
+    }
+
+    /// Make the result of a shape's first `upTo` entries (default all) its base
+    /// polygons, losing nothing `PolyMesh` carries, and drop those entries.
+    /// The shape builds exactly the mesh it did before.
+    public func applyShapeEdits(_ key: String, upTo: Int? = nil) throws {
+        guard let recipe = assets.shapes[key] else { throw ModelingError("No shape named \(key)") }
+        guard recipe.kind != "hair", recipe.isPolygonal else { throw ModelingError("Shape \(key) has no polygon stack to apply") }
+        let count = upTo ?? recipe.edits?.count ?? 0
+        try modelShape(recipe.applying(shapePolygons(key, upTo: count), through: count), as: key)
     }
 
     /// Rename a shape and every reference to it: shapes that read it and

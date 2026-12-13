@@ -31,7 +31,7 @@ extension Editor {
         case .loopCut, .knife, .bisect: break
         }
         guard session.edits.count < PolyEdit.maximumStack else {
-            message = "This shape already has \(PolyEdit.maximumStack) edits. Collapse the stack to keep editing."
+            message = "This shape already has \(PolyEdit.maximumStack) edits. Apply the stack to keep editing."
             return false
         }
         finishGesture()

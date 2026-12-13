@@ -34,6 +34,8 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var ratio: Float?
     /// `decimate`: keep open boundaries in place.
     public var lock: Bool?
+    /// `decimate`: pair triangles back into quads where trisToQuads would, so curved quad surfaces stay quads.
+    public var quads: Bool?
     /// `repair`: wind every shell outward (default true).
     public var orient: Bool?
     /// `unwrap`: modifier seams as pairs of vertex indices of the mesh at this step.
@@ -49,7 +51,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case operand, operandPart, merge, clip, side, even, rim, sweep, path, texture, seed, size, midlevel, ratio, lock,
-             orient, seams, stretch, resolution, margin
+             orient, seams, stretch, resolution, margin, quads
     }
 
     static let keys = CodingKeys.allCases.map(\.rawValue)
@@ -61,7 +63,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
         "boolean": [.operand, .operandPart, .merge], "mirror": [.clip], "array": [.sweep],
         "solidify": [.side, .even, .rim], "spin": [.sweep], "extrudeAlong": [.path, .sweep],
         "deform": [.sweep], "displace": [.texture, .seed, .size, .midlevel],
-        "decimate": [.ratio, .lock], "repair": [.orient], "unwrap": [.seams, .stretch, .resolution, .margin],
+        "decimate": [.ratio, .lock, .quads], "repair": [.orient], "unwrap": [.seams, .stretch, .resolution, .margin],
     ]
 
     func present() -> Set<CodingKeys> {
@@ -70,7 +72,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
             (.side, side != nil), (.even, even != nil), (.rim, rim != nil), (.sweep, sweep != nil), (.path, path != nil),
             (.texture, texture != nil), (.seed, seed != nil), (.size, size != nil), (.midlevel, midlevel != nil),
             (.ratio, ratio != nil), (.lock, lock != nil), (.orient, orient != nil), (.seams, seams != nil),
-            (.stretch, stretch != nil), (.resolution, resolution != nil), (.margin, margin != nil),
+            (.stretch, stretch != nil), (.resolution, resolution != nil), (.margin, margin != nil), (.quads, quads != nil),
         ]
         return Set(flags.filter(\.1).map(\.0))
     }
@@ -133,7 +135,8 @@ extension PolyEdit {
                     "merge": "merge cut triangles back into polygons, default true"],
         "decimate": ["ratio": "fraction of triangles to keep", "count": "or the triangle budget",
                      "amount": "maximum quadric error in meters", "angle": "also keep edges bent more than this",
-                     "lock": "keep boundary vertices in place"],
+                     "lock": "keep boundary vertices in place",
+                     "quads": "pair triangles back into quads within trisToQuads' default limits, default false"],
         "repair": ["amount": "weld distance in meters, default 0", "count": "fill holes of at most this many edges, default 4096",
                    "orient": "wind every shell outward, default true"],
         "unwrap": ["mode": "charts | angle | seams", "select": "edge selector marking seams", "seams": "vertex index pairs marking seams",
@@ -285,6 +288,7 @@ extension PolyEdit {
         try c.encodeIfPresent(part, forKey: .part)
         try c.encodeIfPresent(angle, forKey: .angle)
         try c.encodeIfPresent(fill, forKey: .fill)
+        if disabled { try c.encode(true, forKey: .disabled) }
         if !modifier.isEmpty { try modifier.encode(to: encoder) }
     }
 }

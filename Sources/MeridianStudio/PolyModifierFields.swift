@@ -71,7 +71,8 @@ extension PolyEdit {
                 let alone = edit.modifier.ratio == nil && edit.count == nil
                 edit.amount = alone ? Float(min(1e6, max(1e-6, value))) : value > 0 ? Float(min(1e6, value)) : nil
             })))
-            all += [Self.optionalAngle("Keep edges past · °", \.angle), Self.flag("Lock open edges", \.modifier.lock, default: false)]
+            all += [Self.optionalAngle("Keep edges past · °", \.angle), Self.flag("Lock open edges", \.modifier.lock, default: false),
+                    Self.flag("Recover quads", \.modifier.quads, default: false)]
             return all
         case "repair":
             return [Field(id: "Weld · m", control: .number({ Double($0.amount ?? 0) }, { $0.amount = $1 > 0 ? Float(min(1e6, $1)) : nil })),

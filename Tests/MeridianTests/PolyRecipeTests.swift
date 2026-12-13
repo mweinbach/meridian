@@ -63,7 +63,10 @@ final class PolyRecipeTests: XCTestCase {
         try game.modelShape(pole, as: "pebble")
         let camp = ShapeRecipe(kind: "mesh", edits: [PolyEdit(kind: "solidify", amount: 0.05)], source: "tent")
         try game.modelShape(camp, as: "camp")
-        XCTAssertThrowsError(try game.modelShape(ShapeRecipe(kind: "mesh", edits: [], source: "crate"), as: "nested"))
+        // Another shape is a source too: its polygons start the stack as they are.
+        try game.modelShape(ShapeRecipe(kind: "mesh", edits: [], source: "crate"), as: "nested")
+        XCTAssertEqual(try game.shapePolygons("nested"), try game.shapePolygons("crate"))
+        try game.removeShape("nested")
         XCTAssertThrowsError(try game.modelShape(ShapeRecipe(kind: "mesh", edits: [], source: "missing"), as: "nothing"))
         for (i, key) in ["crate", "pebble", "camp"].enumerated() {
             try game.upsert(Entity(id: key, mesh: key, position: D3(Double(i) * 3, 1, 0)))

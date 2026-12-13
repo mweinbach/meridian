@@ -8,6 +8,12 @@ extension Editor {
         ["cube", "sphere"] + game.meridianAssets.filter { $0.value.kind == "mesh" }.keys.sorted()
     }
 
+    /// Other shapes `key` may start from: the boolean operand rules, so a shape that reads `key`
+    /// is never offered and no cycle can form.
+    func shapeSources(for key: String) -> [String] {
+        meshOperands(for: key).filter { game.shapes[$0] != nil }
+    }
+
     /// A polygon-editable shape built from a mesh asset or primitive, placed as a new object.
     func createEditableMesh(from source: String) {
         guard !playing, editableMeshSources.contains(source) else { return }
@@ -47,12 +53,12 @@ struct MeshSourceFields: View {
     let recipe: ShapeRecipe
 
     var body: some View {
-        choice("Source", value: recipe.source, options: editor.editableMeshSources, optional: false) { source in
+        choice("Source", value: recipe.source, options: editor.editableMeshSources + editor.shapeSources(for: key), optional: false) { source in
             guard let source, source != recipe.source else { return }
             var next = recipe
             next.source = source
             editor.setShape(key, next)
-        }.help("Built-in cube or sphere, or an OBJ mesh in the project. The shape rebuilds when the file changes.")
+        }.help("Built-in cube or sphere, an OBJ mesh in the project, or another shape. The shape rebuilds when its source changes.")
         if let edits = recipe.edits, !edits.isEmpty {
             Text("\(edits.count) polygon edit\(edits.count == 1 ? "" : "s") run on this source.")
                 .font(.system(size: 10)).foregroundStyle(Ink.muted)

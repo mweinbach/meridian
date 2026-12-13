@@ -5,6 +5,6 @@ extension Game {
     /// `upTo` edits (default all), with its source, boolean operands and
     /// textures resolved. For a recipe that is being edited and not stored yet.
     public func polygons(of recipe: ShapeRecipe, upTo: Int? = nil) throws -> PolyMesh {
-        try recipe.polygons(source: assets.shapeSource(recipe), inputs: assets.shapeInputs(recipe), upTo: upTo)
+        try recipe.polygons(start: assets.shapeStart(recipe), inputs: assets.shapeInputs(recipe), upTo: upTo)
     }
 }
