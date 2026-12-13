@@ -267,6 +267,7 @@ struct Catalog: Encodable {
             "vibration": "calculate a structure's vibration from connected triangles. Use {} for the current mesh, or null to restore analytic modes",
             "solidFraction": "occupied volume fraction in (0,1] for density-derived mass, requiring a dynamic body and physicalMaterial. Null or explicit mass selects manual mass.",
             "scale": "[x,y,z] positive", "yaw": "float", "pitch": "float", "roll": "float",
+            "orientation": "[x,y,z,w] rotation quaternion in parent space, normalized on entry, instead of yaw, pitch and roll. It is stored in double precision and the angles then mirror it. Null returns to the angles. Physics writes it for every dynamic body that turns.",
             "velocity": "[x,y,z] units/s", "spin": "radians/s",
             "parent": "parent ID or null; keeps local coordinates (use reparent to preserve world pose)",
             "joint": "joint name on the parent model (see /models/<key>/jointNames), or null to clear. Author local transforms in the parent model's rest space. No colliders on the attached subtree.",
@@ -303,7 +304,7 @@ struct Catalog: Encodable {
             "texture": "texture key or null to clear", "normalMap": "normal key or null to clear",
             "orm": "occlusion (R), roughness (G), metallic (B) map key or null to clear"
         ]),
-        "world": Operation("Read an entity in world coordinates after applying its ancestors.", required: ["name"], ["name": "entity ID"]),
+        "world": Operation("Read an entity in world coordinates after applying its ancestors. Always reports orientation, the world rotation as a quaternion [x,y,z,w].", required: ["name"], ["name": "entity ID"]),
         "presented": Operation("Read the current visual world pose, including cutscene staging.", required: ["name"], ["name": "entity ID"]),
         "cast": Operation("Nearest collider on a segment, including openings in fractured walls. Returns null on a miss.", required: ["from", "to"], [
             "from": "world start", "to": "world end", "excluding": "entity to ignore", "includeTriggers": "default false"
@@ -428,6 +429,7 @@ struct Catalog: Encodable {
         .merging(Catalog.mechanicalCommands) { a, _ in a }
         .merging(Catalog.materialCommands) { a, _ in a }
         .merging(Catalog.usdCommands) { a, _ in a }
+        .merging(Catalog.benchmarkCommands) { a, _ in a }
         .merging(Catalog.authoringCommands) { a, _ in a }
         .merging(Catalog.workCommands) { a, _ in a }
         .merging(Catalog.curveCommands) { a, _ in a }

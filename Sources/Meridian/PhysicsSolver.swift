@@ -38,6 +38,14 @@ private struct RollingResistance {
         arm = contact.rollingLimit * (1 - slip / (before * radius))
     }
 
+    /// Resume from the moment carried last time, about the present axis and
+    /// within the present bound.
+    mutating func begin(_ a: inout RigidMotion, _ b: inout RigidMotion, _ moment: D3, load: Double) {
+        impulse = min(arm * load, max(-arm * load, moment.projected(on: axis)))
+        a.angular += responseA * impulse
+        b.angular -= responseB * impulse
+    }
+
     mutating func solve(_ a: inout RigidMotion, _ b: inout RigidMotion, load: Double) -> Double {
         let speed = axis.projected(on: a.angular - b.angular)
         let next = min(arm * load, max(-arm * load, impulse - speed / inverse))
@@ -66,7 +74,13 @@ struct PhysicsConstraint {
     }
 
     let i, j, report: Int
+    /// Manifold key of the two shapes, which may be fixtures of i and j.
+    let shapes: UInt64
     let point: D3
+    private let feature: ContactFeature
+    private let warm: ContactLoad?
+    /// The approach is no faster than the loads driving it: support, not a blow.
+    private let steady: Bool
     private let localA: V3
     private let localB: V3?
     private let ra, rb: D3
@@ -83,10 +97,14 @@ struct PhysicsConstraint {
     private(set) var impulse = 0.0
 
     init(_ i: Int, _ j: Int, report: Int, a: RigidBody, b: RigidBody, hit: PhysicsHit,
-         point: D3, surface: ContactSurface, localA: V3, localB: V3?, duration: Double) {
+         point: D3, surface: ContactSurface, localA: V3, localB: V3?, duration: Double,
+         shapes: UInt64 = 0, warm: ContactLoad? = nil) {
         self.i = i
         self.j = j
         self.report = report
+        self.shapes = shapes
+        self.warm = warm
+        feature = hit.feature
         self.point = point
         self.localA = localA
         self.localB = localB
@@ -112,6 +130,7 @@ struct PhysicsConstraint {
         // A nearby CCD split can be arbitrarily short. Use the fixed
         // clock for the noise floor so that it cannot mask a real blow.
         supportSpeed = touching ? bias + slop / Game.timeStep : 1e-6
+        steady = -speed <= supportSpeed
         let other = j == 0 ? a.material : b.material
         let restitution = pair?.restitution ?? Double(min(a.material.restitution, other.restitution))
         bounce = speed < -max(0.5, supportSpeed) ? -speed * restitution : 0
@@ -193,6 +212,45 @@ struct PhysicsConstraint {
         b.linear -= force * massB
         a.angular += normal.angularA * delta
         b.angular -= normal.angularB * delta
+    }
+
+    /// Start the solve from the load this point carried last time instead of
+    /// from zero. In a resting stack that is already the answer, and each
+    /// iteration only corrects what changed. Friction and rolling resume in
+    /// world axes and are clamped to the cone of the resumed normal load.
+    mutating func warmStart(_ a: inout RigidMotion, _ b: inout RigidMotion, duration: Double) {
+        guard let warm, warm.normal > 0 else { return }
+        impulse = warm.normal * duration
+        push(impulse, &a, &b)
+        rolling?.begin(&a, &b, warm.rolling * duration, load: impulse)
+        guard friction > 0, warm.friction != .zero else { return }
+        var next = SIMD2(warm.friction.projected(on: u.axis), warm.friction.projected(on: v.axis)) * duration
+        let limit = friction * impulse
+        let squared = (next * next).sum()
+        if squared > limit * limit { next *= limit / squared.squareRoot() }
+        slide = next
+        let drag = u.axis * next.x + v.axis * next.y
+        a.linear += drag * massA
+        b.linear -= drag * massB
+        a.angular += u.angularA * next.x + v.angularA * next.y
+        b.angular -= u.angularB * next.x + v.angularB * next.y
+    }
+
+    /// The sustained load to resume from. A blow, or a slice that continuous
+    /// collision cut short, measures an impulse and not the steady force, so
+    /// it may not raise the estimate. It may lower it: when the solver took
+    /// back part of what was resumed, the point no longer bears that much,
+    /// and resuming the old figure again would push the bodies apart.
+    func load(over duration: Double, sustained: Bool) -> ContactLoad? {
+        guard impulse > 0 else { return nil }
+        let scale = 1 / duration
+        if !(steady && sustained) {
+            guard let warm else { return nil }
+            if impulse * scale >= warm.normal { return warm }
+        }
+        return ContactLoad(feature: feature, normal: impulse * scale,
+                           friction: (u.axis * slide.x + v.axis * slide.y) * scale,
+                           rolling: rolling.map { $0.axis * ($0.impulse * scale) } ?? .zero)
     }
 
     /// Sequential impulses with unilateral normal constraints. Project the total

@@ -15,7 +15,7 @@ public struct Entity: Codable, Sendable, Equatable {
     public var id, mesh: String
     public var position: D3
     public var scale: V3
-    public var yaw: Float
+    public var yaw: Float { didSet { if yaw != oldValue, orientation != nil { orientation = nil } } }
     public var velocity: D3
     public var spin: Float
     public var color, emission: V3
@@ -25,7 +25,24 @@ public struct Entity: Codable, Sendable, Equatable {
     public var hidden, solid: Bool?
     public var animation, orm: String?
     public var clips: [AnimationKey]?
-    public var pitch, roll: Float?
+    public var pitch: Float? { didSet { if pitch != oldValue, orientation != nil { orientation = nil } } }
+    public var roll: Float? { didSet { if roll != oldValue, orientation != nil { orientation = nil } } }
+    /// Rotation in the parent's space as a unit quaternion. When present it
+    /// is authoritative and the angles mirror it in single precision for
+    /// renderers and tools. Writing an angle authors Euler rotation again.
+    public var orientation: Quaternion? {
+        didSet {
+            guard let q = orientation else { return }
+            let angles = q.euler
+            let pitch = Float(angles.pitch), roll = Float(angles.roll)
+            yaw = Float(angles.yaw)
+            self.pitch = pitch == 0 ? nil : pitch
+            self.roll = roll == 0 ? nil : roll
+            // Each assignment above read as an edit of the angles and dropped
+            // the quaternion. Restore it; an observer never re-enters itself.
+            orientation = q
+        }
+    }
     public var body: Body?
     public var fracture: Fracture?
     public var retarget: Retarget?
@@ -145,6 +162,7 @@ public final class Game {
     var soundGeneration = UUID()
     var physicsSleeping = false
     var physicsRest = PhysicsRest()
+    var physicsWorld = PhysicsWorld()
     var colliderMaterials: [String: PhysicalMaterial]?
     private var variants: [String: [Int: MeshVariant]] = [:]
     private var wallCount = 0
@@ -239,6 +257,7 @@ public final class Game {
             guard physics.isValid else { physics = oldValue; return }
             guard physics != oldValue else { return }
             wakePhysics()
+            physicsWorld.forgetAll()
             if physics.gravity != oldValue.gravity || physics.waterDensity != oldValue.waterDensity
                 || physics.airDensity != oldValue.airDensity || physics.surfaceTension != oldValue.surfaceTension
                 || physics.dynamicViscosity != oldValue.dynamicViscosity {
@@ -570,7 +589,7 @@ public final class Game {
             try replacement.prepareVibrations(in: entities, materials: physicalMaterials)
             try publish()
             assets = replacement
-            for updated in updates { entities[updated.id] = updated }
+            for updated in updates { entities[updated.id] = updated; physicsWorld.forget(updated.id) }
             if !updates.isEmpty { spatialIndex = nil }
             if asset.kind == "groom" { invalidateDeformations(using: key) }
             if asset.kind == "mesh" || asset.kind == "texture" || asset.kind == "model" {
@@ -629,7 +648,7 @@ public final class Game {
         }
         try assets.prepareVibrations(in: entities, materials: proposed)
         physicalMaterials = proposed
-        for entity in users { entities[entity.id] = entity }
+        for entity in users { entities[entity.id] = entity; physicsWorld.forget(entity.id) }
         if !users.isEmpty { wakePhysics(); spatialIndex = nil; invalidateOcean() }
     }
 
@@ -755,6 +774,7 @@ public final class Game {
             dragWork[entity.id] = nil
         }
         if old?.collides != entity.collides { colliderIDs = nil }
+        if let old { forgetLoads(of: entity, replacing: old) }
         if entity.collides || old?.collides == true || old?.position != entity.position || old?.scale != entity.scale ||
             old?.yaw != entity.yaw || old?.pitch != entity.pitch || old?.roll != entity.roll ||
             old?.velocity != entity.velocity || old?.spin != entity.spin || old?.parent != entity.parent {
@@ -807,6 +827,7 @@ public final class Game {
             resetBasin(key)
             assets.vibrations[key] = nil
             dragWork[key] = nil
+            physicsWorld.forget(key)
             routes[key] = nil
             triggers[key] = nil
             slides[key] = nil
@@ -853,7 +874,7 @@ public final class Game {
                     let next = body.position + body.velocity * Game.timeStep
                     if next.inWorld { body.position = next }
                 }
-                body.yaw = (body.yaw + body.spin / 60).remainder(dividingBy: 2 * .pi)
+                body.turn(yaw: body.spin / 60)
                 entities[id] = body
             }
             let sliding = Array(slides.keys)
@@ -881,7 +902,7 @@ public final class Game {
                     let water = liveOcean
                     (contacts, physicsSleeping, brokenJoints, entries, reactions, dragWork) = Physics.step(
                         &entities, ids: ids, ground: terrain, joints: joints, rest: &physicsRest,
-                        ocean: water, seconds: Double(tick) * Self.timeStep, beds: beds,
+                        world: &physicsWorld, ocean: water, seconds: Double(tick) * Self.timeStep, beds: beds,
                         settings: physics, basins: basins, surfaces: surfaces)
                     if !reactions.isEmpty { applyBasinReactions(reactions) }
                     for key in brokenJoints { joints[key] = nil; jointMeshes[key] = nil }
@@ -1411,6 +1432,7 @@ public final class Game {
         let cloudPhase: SIMD2<Double>?
         let joints: [String: DistanceJoint]?
         let physicsRest: PhysicsRest?
+        let physicsCache: PhysicsCache?
         let replay: ReplayState?
         let routes: [String: ActorRoute]?
         let triggers: [String: TriggerBinding]?
@@ -1463,6 +1485,7 @@ public final class Game {
                                 surfaceWater: surfaceWater == 0 ? nil : surfaceWater,
                                 cloudPhase: tick == 0 ? nil : cloudPhase,
                                 joints: joints.isEmpty ? nil : joints, physicsRest: physicsRest.isEmpty ? nil : physicsRest,
+                                physicsCache: physicsWorld.saved(for: joints),
                                 replay: replay, routes: routes.isEmpty ? nil : routes,
                                 triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides,
                                 animations: animations.isEmpty ? nil : animations,
@@ -1644,7 +1667,8 @@ public final class Game {
         let links = snapshot.joints ?? [:]
         guard links.count <= 4096 else { throw SceneError.invalidSnapshot }
         for (name, joint) in links { try joint.validate(name, in: restored) }
-        guard snapshot.physicsRest?.valid(in: restored, joints: links, terrain: snapshot.terrain) != false
+        guard snapshot.physicsRest?.valid(in: restored, joints: links, terrain: snapshot.terrain) != false,
+              snapshot.physicsCache?.valid(in: restored, joints: links, terrain: snapshot.terrain) != false
         else { throw SceneError.invalidSnapshot }
         try library.validateFootsteps(snapshot.footstepSounds ?? [:])
         let sounds = snapshot.soundEvents ?? []
@@ -1744,6 +1768,8 @@ public final class Game {
         oceanSpray = snapshot.oceanSpray ?? []
         environmentPresets = (snapshot.environmentPresets ?? [:]).mapValues(physics.binding)
         physicsRest = snapshot.physicsRest ?? PhysicsRest()
+        physicsWorld = PhysicsWorld()
+        physicsWorld.pending = snapshot.physicsCache
         invalidateOcean()
         surfaceWater = snapshot.surfaceWater ?? 0
         camera = snapshot.camera

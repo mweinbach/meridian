@@ -130,7 +130,7 @@ public final class MCPServer {
         case "airPressure": shape = number(1000, 500_000)
         case "reflectionPaths": shape = number(0, 4, integer: true)
         case "characterGravityScale": shape = number(0, 10)
-        case "substeps" where operation == "physics": shape = number(1, 16, integer: true)
+        case "substeps" where operation == "physics" || operation == "physicsBenchmark": shape = number(1, 16, integer: true)
         case "velocityIterations": shape = number(1, 64, integer: true)
         case "positionIterations": shape = number(1, 48, integer: true)
         case "reset", "previewOnly", "twoWay", "highResolution": shape["type"] = .string("boolean")
@@ -528,6 +528,9 @@ public final class MCPServer {
         case "color", "emission", "position", "scale", "velocity", "move", "feet", "offset", "sunDirection", "sunColor",
              "angularVelocity", "impulse", "point":
             shape = vector(3)
+        case "orientation":
+            shape = vector(4)
+            shape["type"] = .array([.string("array"), .string("null")])
         case "center", "xz":
             shape = vector(2)
             if brush || operation == "oceanSample" { shape["items"] = .object(number(-1e13, 1e13)) }

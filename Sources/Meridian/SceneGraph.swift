@@ -12,7 +12,7 @@ struct Basis {
     }
 
     init(_ e: Entity) {
-        self.init(pitch: e.pitch ?? 0, yaw: e.yaw, roll: e.roll ?? 0)
+        if let q = e.orientation { self.init(q) } else { self.init(pitch: e.pitch ?? 0, yaw: e.yaw, roll: e.roll ?? 0) }
     }
 
     init(pitch: Float, yaw: Float, roll: Float) {
@@ -32,13 +32,35 @@ struct Basis {
         Basis(x: rotate(local.x), y: rotate(local.y), z: rotate(local.z)).apply(to: &e)
     }
 
-    func apply(to e: inout Entity) {
+    /// Pitch within ±π/2. Looking straight up or down leaves yaw and roll
+    /// about the same axis, so the whole turn is reported as yaw.
+    var angles: (pitch: Double, yaw: Double, roll: Double) {
         let vertical = abs(z.y) > 1 - 1e-12
-        e.yaw = Float(vertical ? atan2(x.z, x.x) : atan2(-z.x, z.z))
-        let pitch = Float(asin(-max(-1, min(1, z.y))))
-        let roll = vertical ? Float.zero : Float(atan2(x.y, y.y))
+        return (asin(-max(-1, min(1, z.y))), vertical ? atan2(x.z, x.x) : atan2(-z.x, z.z),
+                vertical ? 0 : atan2(x.y, y.y))
+    }
+
+    /// Author the rotation as single-precision angles, the legacy form.
+    func apply(to e: inout Entity) {
+        let angles = self.angles
+        e.yaw = Float(angles.yaw)
+        let pitch = Float(angles.pitch), roll = Float(angles.roll)
         e.pitch = pitch == 0 ? nil : pitch
         e.roll = roll == 0 ? nil : roll
+    }
+}
+
+extension Entity {
+    /// Combine with a parent's rotation, or express relative to it. A scene
+    /// authored in angles keeps composing in angles exactly as before. Once
+    /// either side carries a quaternion the result does too, so a fixture on
+    /// a tumbling body is never rounded through single-precision angles.
+    mutating func compose(under parent: Entity, relative: Bool) {
+        guard orientation != nil || parent.orientation != nil else {
+            return Basis(parent).compose(&self, relative: relative)
+        }
+        let frame = parent.rotation
+        orientation = ((relative ? frame.conjugate : frame) * rotation).normalized ?? rotation
     }
 }
 
@@ -49,7 +71,7 @@ extension Entity {
         let basis = Basis(anchor)
         child.scale /= anchor.scale
         child.position = basis.inverse(position - anchor.position) / D3(anchor.scale)
-        basis.compose(&child, relative: true)
+        child.compose(under: anchor, relative: true)
         return child
     }
 
@@ -80,7 +102,7 @@ extension Entity {
             child.position = root.position + basis.rotate(child.position * D3(root.scale))
             child.scale *= root.scale
             guard child.position.inWorld, child.scale.max() <= 1e9, child.scale.min() >= 0.000001 else { return nil }
-            basis.compose(&child, relative: false)
+            child.compose(under: root, relative: false)
             if root.hidden == true { child.hidden = true }
             root = child
         }

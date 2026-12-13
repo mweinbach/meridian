@@ -7,6 +7,8 @@ struct PhysicsHit {
     let arm: D3
     let depth: Double
     var meanSupport = false
+    /// Which features of the two shapes met. See `ContactFeature`.
+    var feature: ContactFeature = 0
 }
 
 extension Basis {
@@ -24,6 +26,15 @@ private extension RigidBody {
             offset += basis[i] * copysign(half[i], direction.projected(on: basis[i]))
         }
         return offset
+    }
+
+    /// Two bits naming which of the four parallel edges `edgeCenter` chose.
+    func edge(_ index: Int, toward direction: D3) -> ContactFeature {
+        var bits: ContactFeature = 0
+        for i in 0..<3 where i != index {
+            bits = bits << 1 | (direction.projected(on: basis[i]) < 0 ? 1 : 0)
+        }
+        return bits
     }
 }
 
@@ -132,6 +143,11 @@ func physicsSweep(_ a: RigidBody, _ b: RigidBody, duration: Double) -> Double {
 struct ContactPatch {
     var hits = [PhysicsHit]()
     private var polygon = [D3](), clipped = [D3]()
+    /// Each polygon vertex is where two lines cross: the edge arriving and the
+    /// edge leaving, three bits each. 0...3 are the incident face's own edges
+    /// and 4...7 the reference side planes. The pair survives small motion,
+    /// where a position or an array index would not.
+    private var corners = [UInt8](), clippedCorners = [UInt8]()
 
     mutating func intersect(_ a: RigidBody, _ b: RigidBody) {
         hits.removeAll(keepingCapacity: true)
@@ -178,7 +194,9 @@ struct ContactPatch {
                 let t = min(b.half[j], max(-b.half[j], d * min(a.half[i], max(-a.half[i], s)) - v))
                 let one = p + x * min(a.half[i], max(-a.half[i], d * t + u))
                 let two = q + y * t
-                hits.append(PhysicsHit(normal: test.normal, arm: (one + two) * 0.5, depth: test.depth))
+                let feature = 1 << 20 | ContactFeature(test.feature) << 4
+                    | a.edge(i, toward: -test.normal) << 2 | b.edge(j, toward: test.normal)
+                hits.append(PhysicsHit(normal: test.normal, arm: (one + two) * 0.5, depth: test.depth, feature: feature))
             }
         }
     }
@@ -201,15 +219,22 @@ struct ContactPatch {
         polygon.append(center + side - up)
         polygon.append(center + side + up)
         polygon.append(center - side + up)
+        corners.removeAll(keepingCapacity: true)
+        for k: UInt8 in 0..<4 { corners.append(((k + 3) % 4) << 3 | k) }
+        var plane: UInt8 = 4
         for axis in 0..<3 where axis != face {
-            clip(reference.basis[axis], reference.half[axis])
-            clip(-reference.basis[axis], reference.half[axis])
+            clip(reference.basis[axis], reference.half[axis], plane: plane)
+            clip(-reference.basis[axis], reference.half[axis], plane: plane + 1)
+            plane += 2
         }
-        for vertex in polygon {
+        // The reference face and its side, then the incident face and its side.
+        let faces = ContactFeature(test.feature) << 1 | (out.projected(on: reference.basis[face]) < 0 ? 1 : 0)
+        let pair = (faces << 3 | ContactFeature(i) << 1 | (alignment[i] < 0 ? 1 : 0)) << 7
+        for (vertex, corner) in zip(polygon, corners) {
             let depth = reference.half[face] - vertex.projected(on: out)
             if depth < -test.margin { continue }
             let arm = vertex + out * (depth * 0.5) - (first ? .zero : delta)
-            hits.append(PhysicsHit(normal: test.normal, arm: arm, depth: depth))
+            hits.append(PhysicsHit(normal: test.normal, arm: arm, depth: depth, feature: pair | ContactFeature(corner)))
         }
         // Solve the patch's mean pressure before its corners. On a flat stack
         // this transfers the load through the centres without first introducing
@@ -221,24 +246,35 @@ struct ContactPatch {
                 depth += hit.depth
             }
             let count = Double(hits.count)
-            hits.append(PhysicsHit(normal: test.normal, arm: arm / count, depth: depth / count, meanSupport: true))
+            hits.append(PhysicsHit(normal: test.normal, arm: arm / count, depth: depth / count, meanSupport: true,
+                                   feature: pair | 0x7f))
             hits.swapAt(0, hits.count - 1)
         }
     }
 
-    private mutating func clip(_ normal: D3, _ bound: Double) {
-        guard var previous = polygon.last else { return }
+    private mutating func clip(_ normal: D3, _ bound: Double, plane: UInt8) {
+        guard var previous = polygon.last, var edge = corners.last.map({ $0 & 7 }) else { return }
         var distance = previous.projected(on: normal) - bound
         clipped.removeAll(keepingCapacity: true)
-        for point in polygon {
+        clippedCorners.removeAll(keepingCapacity: true)
+        for (point, corner) in zip(polygon, corners) {
             let next = point.projected(on: normal) - bound
             if (distance > 0) != (next > 0) {
+                // `edge` runs from the previous vertex to this one. Leaving
+                // the half-space the outline continues along the plane;
+                // returning, it arrives along the plane.
                 clipped.append(previous + (point - previous) * (distance / (distance - next)))
+                clippedCorners.append(distance > 0 ? plane << 3 | edge : edge << 3 | plane)
             }
-            if next <= 0 { clipped.append(point) }
+            if next <= 0 {
+                clipped.append(point)
+                clippedCorners.append(corner)
+            }
             previous = point
+            edge = corner & 7
             distance = next
         }
         swap(&polygon, &clipped)
+        swap(&corners, &clippedCorners)
     }
 }

@@ -1,0 +1,156 @@
+# Rigid-body state: orientation, kept loads and the solver benchmark
+
+Three things changed under the rigid-body solver. Entities can hold their orientation as a quaternion, so a tumbling body is no longer rounded through three Float angles sixty times a second. The solver keeps the load on every touching point and every joint from one solve to the next and starts from it. A fixed set of workloads measures the result. Scenes written before any of this load unchanged and save without new keys until they use the new state.
+
+## Orientation
+
+`Entity.orientation` is an optional unit quaternion, saved as `[x, y, z, w]` in doubles. `yaw`, `pitch` and `roll` remain and still mean R = Ry(−yaw) · Rx(pitch) · Rz(roll), with yaw turning about −Y as `spin` does.
+
+- An entity authored in angles has no `orientation`, and its JSON is byte-identical to what earlier builds wrote.
+- Setting `orientation` rewrites the three angles as the nearest Float decomposition, so renderers, garments and every other reader of the angles keep working.
+- Setting any angle to a different value clears `orientation`. The angles are then authoritative again.
+- `Entity.rotation` reads whichever is stored and always returns a quaternion. Assigning it stores one.
+- A dynamic body that rotates in a tick writes its quaternion back. A body that never turns keeps its angles and its file format.
+- Parent and child compose as quaternions when either has one. Two angle-only entities take the earlier matrix path and produce the same Floats as before.
+
+`Quaternion` is public: `identity`, `init(axis:angle:)`, `init(rotationVector:)`, `init(pitch:yaw:roll:)`, `*`, `conjugate`, `rotate(_:)`, `turned(by:)`, `rotationVector`, `slerp(to:_:)`, `normalized`, `axes` and `euler`. `slerp` takes the short arc. `isValid` accepts lengths within 1e-6 of one; a scene with any other value is rejected on load.
+
+Over the agent interface, `put` accepts `"orientation":[x,y,z,w]` and normalizes it, or `null` to return to angles. The squared length must lie between 1e-6 and 1e6. Giving it together with `yaw`, `pitch` or `roll` is an error. `world` always reports `orientation`, derived from the angles when none is stored.
+
+```sh
+m="$PWD/.build/release/meridian"
+"$m" call put '{"name":"arm","position":[0,2,0],"orientation":[0.7071,0,0,0.7071]}'
+"$m" call world '{"name":"arm"}'
+```
+
+## What the solver keeps
+
+Each `Game` owns one `PhysicsWorld` for as long as its scene lives. Pose and velocity are still read from the entities at the start of every tick, because the entity table is what tools edit and what a save records. What persists is everything the solver accumulates.
+
+**Handles.** Slot 0 is the terrain. Every other collider takes the next slots in sorted-ID order, one per rigid shape; a fractured wall takes one slot per collision run. The numbering depends only on which colliders exist, so a world that kept running and one rebuilt from a save agree on it. It changes only when a collider is added, removed or re-fractured, and the kept loads are then carried across by name.
+
+**Manifolds.** Loads are cached per ordered pair of shape slots, and within a pair per `ContactFeature`, an opaque 64-bit name for the two geometric features that met. The cache never interprets it. Box faces name the reference face, the incident face and, for each corner of the clipped polygon, the two edges that cross there. Edge pairs name both edges. Terrain names the sample. Spheres have one point. The low 32 bits belong to the feature pair and the high 32 bits are reserved for a sub-shape, such as one triangle of a mesh.
+
+**Loads, not impulses.** A point stores newtons along the normal, friction in newtons and rolling resistance in N·m in world axes. A joint stores newtons per row. A tick is split into four substeps and each substep into as many as sixteen slices at times of impact, so slices differ in length. A force resumes correctly into a slice of any length. The solver applies force × duration before its first iteration and iterates from there.
+
+**When a load is updated.** A slice of at least a quarter substep in which the point was merely supported replaces the estimate. A blow, or a slice cut short by an impact, may lower the estimate but never raise it. Only the same pair of features resumes; a renamed point starts from zero. A pair that stops touching is dropped. A sleeping island is not solved, so it keeps the loads it fell asleep with, and wakes already bearing its weight.
+
+**Determinism.** A wake that replays the tick first restores the loads the tick began with. A tick in which nothing moved leaves the loads as they were, so a reloaded copy, which steps once more than the original, repeats that tick exactly.
+
+## Saved state
+
+A save gains one optional key, `physicsCache`, only when there is something to resume.
+
+```json
+"physicsCache": {
+  "manifolds": [
+    { "a": "crate", "b": "", "points": [ { "feature": 4, "normal": 12.26 } ] },
+    { "a": "crate", "b": "wall", "partB": 2,
+      "points": [ { "feature": 2305, "normal": 4.9, "friction": [0.3, 0, 0] } ] }
+  ],
+  "joints": { "rope": [-58.8] }
+}
+```
+
+Shapes are named by entity. `partA` and `partB` give the run of a fractured wall and are omitted for the first. The empty name is terrain. Manifolds are written in handle order and never in hash order. A file without the key loads and starts cold, as every file did before. `fork()` carries the same state without encoding it.
+
+Loading validates before replacing anything: every named shape must be a collider, a part needs a fractured entity, a manifold has 1 to 64 points, loads are finite and at most 1e18, normal loads are not negative, joints must exist and have 1 to 16 rows. A file that fails leaves the live scene untouched. Points for a pair that no longer touches are harmless and are discarded at the first tick.
+
+## Edits between ticks
+
+Edits cannot know handles, so they name what they invalidate and the world applies it at the next tick or the next save, whichever comes first.
+
+| Edit | Forgotten |
+| --- | --- |
+| Position, scale, rotation, parent, `solid`, body other than velocity, wall thickness, fracture or physical material of an entity | Every manifold and joint row touching that entity or anything parented under it |
+| Linear or angular velocity only | Nothing |
+| Removing an entity | Its manifolds and joints |
+| A physical material redefined | Every entity bound to it |
+| `setJoint`, including replacement and removal | That joint's rows |
+| World physics settings | Everything |
+| Adding a collider | Nothing; handles are renumbered and loads carried by name |
+
+Agent operations, Studio, missions and fracture all reach the scene through `upsert`, `remove` and `setJoint`, which is where these hooks live.
+
+## Benchmark
+
+`PhysicsBenchmark` builds four scenes from integers and a fixed seed and steps them through the ordinary `Game.step`. Everything it reports except wall time is identical on every run.
+
+| Scene | Contents |
+| --- | --- |
+| `stack` | Ten 1 m, 1 kg boxes, each released two centimetres above the one below |
+| `pyramid` | Five levels, 55 boxes, each resting on four |
+| `chain` | Twenty 1 kg links on rigid 0.5 m rods, released horizontal from a fixed point |
+| `pile` | 200 boxes and spheres of 0.6 to 1 m and 400 kg/m³, dropped in eight layers onto generated terrain inside a walled pen nine metres square |
+
+```sh
+swift build -c release --product meridian
+.build/release/meridian call physicsBenchmark '{"start":"both"}'
+.build/release/meridian call physicsBenchmark '{"scene":"pile","ticks":1800,"velocityIterations":12,"positionIterations":6}'
+```
+
+`start` is `warm`, `cold` or `both`. A cold run solves every slice from zero, which is the solver as it was. `substeps`, `velocityIterations` and `positionIterations` override the open scene's settings for the run. The open scene is not touched.
+
+| Field | Meaning |
+| --- | --- |
+| `restTick` | First tick with nothing left to solve; absent if the scene never came to rest |
+| `penetration` | Deepest overlap handed to the solver in the last five solved ticks, m. Includes one slice of free fall, about 0.17 mm |
+| `drift` | Stack and pyramid: farthest any box ends from its ideal resting place. Chain: largest rod length error at any tick. Pile: farthest any body moved in the final second. m |
+| `kineticEnergy`, `energyChange` | Joules of motion left, and the change in kinetic plus gravitational energy over the run |
+| `moving` | Bodies still faster than 1 cm/s |
+| `rows`, `velocityIterations`, `positionIterations` | Means per solved slice |
+| `resumed` | Fraction of rows that started from a kept load |
+| `millisecondsPerTick` | Wall time of a whole `Game.step`, averaged over ticks that solved contacts |
+| `checksum` | FNV-1a of every final position |
+
+### Measured
+
+Release build, Apple M5 Ultra, 13 December 2026. "Before" is commit `e140d48` with the same benchmark and counters added and nothing else changed. A cold run of the current build reproduces its numbers; on the chain the two agree to the last bit. Time is the best of five runs and covers the whole `Game.step`. The two numbers after each label are velocity and position iterations.
+
+| Scene, ticks | Solver | Rest tick | Penetration, mm | Drift, mm | Kinetic, J | Energy change, J | Moving | Resumed | ms per solved tick |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| stack, 600 | Before, 24/10 | never | 0.58 | 1.99 | 0.00974 | -10.92 | 10 | 0% | 0.319 |
+| stack, 600 | After, 24/10 | 38 | 0.44 | 1.31 | 0 | -10.88 | 0 | 80% | 0.318 |
+| stack, 600 | After, 20/8 | 38 | 0.55 | 1.89 | 0 | -10.92 | 0 | 75% | 0.263 |
+| stack, 600 | After, 16/8 | never | 0.86 | 3.53 | 0.0267 | -11 | 10 | 29% | 0.244 |
+| stack, 600 | After, 12/6 | never | 1.38 | 41.71 | 0.0542 | -11.1 | 10 | 25% | 0.204 |
+| pyramid, 600 | Before, 24/10 | 11 | 0.23 | 0.08 | 0 | -10.32 | 0 | 0% | 3.634 |
+| pyramid, 600 | After, 24/10 | 14 | 0.22 | 0.08 | 0 | -10.32 | 0 | 74% | 3.968 |
+| pyramid, 600 | After, 20/8 | 30 | 0.23 | 0.10 | 0 | -10.33 | 0 | 83% | 3.893 |
+| pyramid, 600 | After, 16/8 | 30 | 0.23 | 0.10 | 0 | -10.33 | 0 | 78% | 3.394 |
+| pyramid, 600 | After, 12/6 | 30 | 0.26 | 0.12 | 0 | -10.33 | 0 | 75% | 2.806 |
+| chain, 600 | Before, 24/10 | never | 0.00 | 6.78 | 456 | -567.8 | 20 | 0% | 0.080 |
+| chain, 600 | After, 24/10 | never | 0.00 | 1.56 | 585 | -358.5 | 20 | 100% | 0.083 |
+| chain, 600 | After, 20/8 | never | 0.00 | 2.13 | 584 | -355.6 | 20 | 100% | 0.074 |
+| chain, 600 | After, 16/8 | never | 0.00 | 2.52 | 582 | -355.8 | 20 | 100% | 0.068 |
+| chain, 600 | After, 12/6 | never | 0.00 | 3.17 | 577 | -364 | 20 | 100% | 0.060 |
+| pile, 1800 | Before, 24/10 | never | 0.83 | 73.73 | 1.99 | -1.645e6 | 12 | 0% | 6.048 |
+| pile, 1800 | After, 24/10 | never | 0.60 | 31.33 | 1.4 | -1.648e6 | 6 | 93% | 5.834 |
+| pile, 1800 | After, 20/8 | never | 0.58 | 31.87 | 0.056 | -1.646e6 | 1 | 89% | 5.248 |
+| pile, 1800 | After, 16/8 | never | 0.48 | 37.80 | 0.101 | -1.65e6 | 5 | 90% | 4.811 |
+| pile, 1800 | After, 12/6 | never | 0.41 | 505.01 | 1.34 | -1.639e6 | 7 | 88% | 4.325 |
+
+- **Stack.** Before, ten boxes never came to rest in ten seconds; they kept 0.01 J of jitter and every tick was solved. Now they sleep at tick 38, 1.3 mm from ideal. The run costs 34 solved ticks in place of 597.
+- **Pyramid.** Unchanged within noise. It rests in under a quarter second either way. Its time averages only the 9 to 28 ticks of landing, which differ in how many slices they hold, so that column is not comparable between rows.
+- **Chain.** The largest rod error falls from 6.8 mm to 1.6 mm, and the energy the solver removes from a swing that should conserve it falls from 568 J to 358 J.
+- **Pile.** No clear change in thirty seconds: fewer bodies still creep, 6 against 12, at about the same cost. A jumble of two hundred bodies renames its contact points constantly, which is the limit of feature matching described below.
+- **Cost.** Keeping and resuming loads is within a few percent per solved tick: 4% more on twenty joints, 4% less on the pile.
+
+### Iteration counts
+
+The early exit at 1e-7 almost never fires, with or without resumed loads, so kept loads buy accuracy at the same count, not fewer iterations by themselves. The defaults stay at 24 velocity and 10 position iterations.
+
+The measured headroom is 20 and 8. With those as defaults every existing test and all four replay and verification scripts pass, the stack still sleeps at tick 38, and a solved tick costs 10 to 17% less on the stack, the chain and the pile. At 16 velocity iterations the stack never comes to rest and at 12 it leans by 42 mm. Position iterations are less sensitive: the stack rests at tick 38 with as few as 4.
+
+Three things argued against taking the 20/8 step here. `velocityIterations` also limits the liquid coupling passes, which these scenes do not measure. A scene saved with default physics omits the settings and would silently run at the new counts. And the margin to the cliff at 16 is one step. To take it, change the two defaults in `WorldPhysics.init` and the two "default" strings in the `physics` operation.
+
+## For new shapes and joints
+
+- A collider only has to fill `PhysicsHit.feature`. Keep the low 32 bits for the feature pair and put a triangle or hull-face index in the high 32. The value must be the same on the next tick for the same physical point and must not depend on array order, a position or anything else that moves.
+- Capsules: name the end cap or the side, and for a side contact against a face the reference face and which end of the segment. Two points per manifold are enough.
+- Convex hulls: the box scheme generalizes. Reference face index, incident face index, and per clipped vertex the two edge indices that cross.
+- Triangle meshes: one manifold per shape pair still, with the triangle index in the high bits. Sixty-four points per saved manifold is the validation limit; reduce before that.
+- A point is renamed when a corner slides past the edge of the face below, which happens constantly between equal boxes that shift by a hair. The new point starts from zero. Sharing the departed point's load among the arrivals was tried and measured: it launches bodies out of a settling pile. Matching by position within a tolerance is the next thing to try, and needs a local anchor stored per point.
+- Joints: `jointLoads[name]` is already an array, one double per row, and the save format and validation allow sixteen. A hinge would store its three point rows, two angular rows, then limit and motor. Resume a limit row only while the limit is active, and clamp a motor row to the motor's current maximum, as the rope row clamps to tension.
+- A new edit path that bypasses `upsert` must call `physicsWorld.forget(_:)` for what it moves, or `forgetAll()`.
+- Add the new shape to `PhysicsBenchmark.pile` rather than writing a second harness. The checksum will change; nothing depends on its value.

@@ -1,0 +1,59 @@
+import XCTest
+@testable import Meridian
+
+final class PhysicsBenchmarkTests: XCTestCase {
+    func testEveryWorkloadRepeatsExactlyAndReportsItsSolverWork() throws {
+        let ticks: [PhysicsBenchmark: Int] = [.stack: 90, .pyramid: 40, .chain: 180, .pile: 60]
+        for scene in PhysicsBenchmark.allCases {
+            let first = try scene.run(ticks: ticks[scene]!, timed: false)
+            let again = try scene.run(ticks: ticks[scene]!, timed: true)
+            XCTAssertEqual(first, again, scene.rawValue)
+            XCTAssertEqual(first.checksum, again.checksum)
+            XCTAssertNil(first.millisecondsPerTick)
+            XCTAssertNotNil(again.millisecondsPerTick)
+            XCTAssertEqual(first.bodies, [.stack: 10, .pyramid: 55, .chain: 20, .pile: 200][scene])
+            XCTAssertGreaterThan(first.slices, 0)
+            XCTAssertGreaterThan(first.rows, 0)
+            XCTAssertLessThanOrEqual(first.velocityIterations, 24)
+            XCTAssertLessThanOrEqual(first.positionIterations, 10)
+            XCTAssertTrue(first.penetration.isFinite && first.penetration < 0.1, "\(scene) \(first.penetration)")
+            XCTAssertTrue(first.kineticEnergy.isFinite && first.energyChange.isFinite)
+            let cold = try scene.run(ticks: ticks[scene]!, warm: false, timed: false)
+            XCTAssertEqual(cold.resumed, 0)
+            XCTAssertGreaterThan(first.resumed, 0.5, scene.rawValue)
+            XCTAssertNotEqual(cold.checksum, first.checksum)
+        }
+    }
+
+    func testKeptLoadsSettleTheStackAndHoldTheChainTogether() throws {
+        let stack = try PhysicsBenchmark.stack.run(ticks: 240, timed: false)
+        let rest = try XCTUnwrap(stack.restTick)
+        XCTAssertLessThan(rest, 120)
+        XCTAssertEqual(stack.kineticEnergy, 0)
+        XCTAssertEqual(stack.moving, 0)
+        XCTAssertLessThan(stack.drift, 0.005)
+        let coldStack = try PhysicsBenchmark.stack.run(ticks: 240, warm: false, timed: false)
+        XCTAssertGreaterThan(coldStack.restTick ?? .max, rest)
+
+        let pyramid = try PhysicsBenchmark.pyramid.run(ticks: 60, timed: false)
+        XCTAssertNotNil(pyramid.restTick)
+        XCTAssertLessThan(pyramid.drift, 0.001)
+
+        let chain = try PhysicsBenchmark.chain.run(ticks: 600, timed: false)
+        let coldChain = try PhysicsBenchmark.chain.run(ticks: 600, warm: false, timed: false)
+        XCTAssertLessThan(chain.drift, 0.004)
+        XCTAssertLessThan(chain.drift, 0.5 * coldChain.drift)
+        // Rods do no work. What is missing was lost to the solver.
+        XCTAssertLessThan(abs(chain.energyChange), abs(coldChain.energyChange))
+    }
+
+    func testSettingsAreValidatedAndFewerIterationsDoLessWork() throws {
+        XCTAssertThrowsError(try PhysicsBenchmark.stack.run(ticks: 0))
+        XCTAssertThrowsError(try PhysicsBenchmark.stack.run(ticks: 3601))
+        XCTAssertThrowsError(try PhysicsBenchmark.stack.run(physics: WorldPhysics(velocityIterations: 65), ticks: 10))
+        let lean = try PhysicsBenchmark.stack.run(physics: WorldPhysics(velocityIterations: 8, positionIterations: 4),
+                                                  ticks: 60, timed: false)
+        XCTAssertLessThanOrEqual(lean.velocityIterations, 8)
+        XCTAssertLessThanOrEqual(lean.positionIterations, 4)
+    }
+}

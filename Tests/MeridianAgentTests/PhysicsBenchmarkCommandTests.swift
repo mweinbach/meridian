@@ -1,0 +1,40 @@
+import Foundation
+import XCTest
+import Meridian
+@testable import MeridianAgent
+
+final class PhysicsBenchmarkCommandTests: XCTestCase {
+    private func send(_ session: AgentSession, _ request: String, ok: Bool = true) throws -> JSON {
+        let response = try session.execute(Data(request.utf8))
+        XCTAssertEqual(response.ok, ok, String(decoding: response.response.prefix(360), as: UTF8.self))
+        return try JSONDecoder().decode(JSON.self, from: response.response).at("/result") ?? .null
+    }
+
+    func testReportsWarmAndColdRunsWithoutTouchingTheOpenScene() throws {
+        let s = try AgentSession(workspace: FileManager.default.temporaryDirectory)
+        _ = try send(s, #"{"op":"reset","terrain":false}"#)
+        _ = try send(s, #"{"op":"put","name":"crate","position":[0,4,0],"body":"dynamic"}"#)
+        let before = s.game.entities, tick = s.game.tick
+        let report = try send(s, #"{"op":"physicsBenchmark","scene":"stack","ticks":60,"start":"both","velocityIterations":16}"#)
+        XCTAssertEqual(try report.at("/velocityIterations"), .integer(16))
+        XCTAssertEqual(try report.at("/substeps"), .integer(4))
+        XCTAssertEqual(try report.at("/warm/0/scene"), .string("stack"))
+        XCTAssertEqual(try report.at("/warm/0/bodies"), .integer(10))
+        XCTAssertGreaterThan(try XCTUnwrap(try report.at("/warm/0/resumed")?.number), 0.5)
+        XCTAssertEqual(try XCTUnwrap(try report.at("/cold/0/resumed")?.number), 0)
+        XCTAssertNotNil(try report.at("/warm/0/millisecondsPerTick")?.number)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(try report.at("/warm/0/velocityIterations")?.number), 16)
+        XCTAssertEqual(s.game.entities, before)
+        XCTAssertEqual(s.game.tick, tick)
+
+        let warm = try send(s, #"{"op":"physicsBenchmark","scene":"chain","ticks":20}"#)
+        XCTAssertNil(try warm.at("/cold"))
+        XCTAssertEqual(try warm.at("/velocityIterations"), .integer(24))
+        _ = try send(s, #"{"op":"physicsBenchmark","scene":"tower"}"#, ok: false)
+        _ = try send(s, #"{"op":"physicsBenchmark","ticks":0}"#, ok: false)
+        _ = try send(s, #"{"op":"physicsBenchmark","start":"lukewarm"}"#, ok: false)
+        _ = try send(s, #"{"op":"physicsBenchmark","substeps":17}"#, ok: false)
+        let schema = try send(s, #"{"op":"schema"}"#)
+        XCTAssertNotNil(try schema.at("/operations/physicsBenchmark/fields/start"))
+    }
+}
