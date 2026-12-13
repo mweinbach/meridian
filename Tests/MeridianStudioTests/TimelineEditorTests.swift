@@ -186,6 +186,29 @@ final class TimelineEditorTests: XCTestCase {
         XCTAssertEqual(editor.timelineName, "Shot")
     }
 
+    @MainActor func testUndoAndRedoKeepTheTimelineOnTheSameLoop() throws {
+        let editor = try animatingEditor()
+        editor.newLoop("Spin", seconds: 2)
+        editor.timeline.autoKey = true
+        editor.setPlayhead(60)
+        editor.modify { $0.roughness = 0.9 }
+        editor.renameLoop(to: "Turn")
+        editor.undo()
+        XCTAssertNotNil(editor.game.animations["Spin"])
+        XCTAssertEqual(editor.timelineName, "Spin", "undoing a rename follows the loop back")
+        XCTAssertNotNil(editor.timelineDocument)
+        editor.redo()
+        XCTAssertEqual(editor.timelineName, "Turn")
+        editor.undo()
+        editor.undo()
+        XCTAssertTrue(editor.game.animations.isEmpty)
+        XCTAssertEqual(editor.timelineName, "Spin", "a loop without keys stays open as a draft")
+        XCTAssertEqual(editor.timelineDocument?.duration, 120)
+        editor.redo()
+        XCTAssertEqual(editor.game.animations["Spin"]?.tracks.first?.path, "roughness")
+        XCTAssertNil(editor.timeline.draft)
+    }
+
     @MainActor func testStagingNeverChangesTheSavedScene() throws {
         let editor = try animatingEditor()
         editor.insertKeys(.location)

@@ -312,6 +312,8 @@ enum StudioError: LocalizedError {
         focusViewport()
         finishGesture()
         guard var record = backwards ? history.popUndo() : history.popRedo() else { return }
+        let loops = game.animations
+        defer { followLoop(from: loops) }
         do {
             switch record.change {
             case .entities(let deltas, let residual):

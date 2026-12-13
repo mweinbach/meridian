@@ -288,6 +288,20 @@ extension Editor {
         timeline.loop = name
     }
 
+    /// Undo and redo can rename or remove the chosen loop. Follow a rename by
+    /// content; a loop that lost its last track stays open as a draft.
+    func followLoop(from loops: [String: SceneLoop]) {
+        if let draft = timeline.draft, game.animations[draft.name] != nil { timeline.draft = nil }
+        guard let name = timeline.loop, game.animations[name] == nil, timeline.draft?.name != name else { return }
+        if let old = loops[name] {
+            if let renamed = game.animations.keys.sorted().first(where: { loops[$0] == nil && game.animations[$0] == old }) {
+                timeline.loop = renamed
+            } else { timeline.draft = TimelineState.LoopDraft(name: name, duration: old.duration) }
+        } else { timeline.loop = nil }
+        timeline.loopTick = min(timeline.loopTick, timelineDocument?.duration ?? 0)
+        pruneSelection()
+    }
+
     func setLoopTiming(duration: Int? = nil, offset: Int? = nil) {
         guard let name = timeline.loop else { return }
         guard var loop = game.animations[name] else {
