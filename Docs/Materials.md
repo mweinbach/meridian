@@ -1,0 +1,101 @@
+# Share surface materials across a scene
+
+A visual material is a named look saved with the scene. Entities bind it with `visualMaterial`. When you edit the material, every user changes on the next frame in the Metal raster, CPU and Metal path tracers, the software renderer, desktop GL and Android. GLB and USD exports, `packageScene`, footsteps, vibration, fracture debris and asset validation all read it through `VisualMaterial.resolve`, the same function the renderers use.
+
+Scenes saved before material libraries existed load and render exactly as before. The library is stored under an optional `visualMaterials` key, which is written only when the library is not empty. An entity's `visualMaterial` field is likewise omitted until you set it.
+
+## What a material holds
+
+| Field | Range | Meaning |
+| --- | --- | --- |
+| `color` | linear RGB radiance, ≥ 0 | Base colour; multiplies `texture` |
+| `emission` | linear RGB radiance, ≥ 0 | Emitted radiance |
+| `metallic`, `roughness` | 0…1 | Factors; multiply the ORM map's blue and green channels |
+| `texture` | sRGB `texture` asset | Colour map; alpha drives `alphaCutoff` |
+| `normalMap` | `normal` asset | Tangent-space normal map |
+| `orm` | `orm` asset | Occlusion, roughness and metalness in red, green and blue |
+| `height` | `height` asset | Height in metres. It is validated, bundled and exported as USD displacement, but renderers do not displace with it yet |
+| `shading` | `standard`, `foliage`, `skin`, `hair`, `fabric`, `eye`, `glass` | Shading model |
+| `alphaCutoff` | 0…1 | Alpha test threshold |
+| `uv` | `uvMapping` object | Projection, scale, offset and rotation |
+| `physicalMaterial` | scene or built-in physical material | Density, friction and sound for contact mechanics |
+
+Texture keys must name registered assets of the right kind. `physicalMaterial` must exist in the scene's physical library or among the built-ins. A key may be at most 160 characters. The library holds at most 4,096 materials.
+
+### Presets
+
+These presets are always available and cannot be redefined: `matte`, `plastic`, `rubber`, `steel`, `gold`, `glass`, `stone`, `wood`, `skin` and `lamp`. `steel` and `gold` link to the `metal` physical material. `rubber`, `stone` and `wood` link to the physical material of the same name. Bind a preset directly with `"visualMaterial":"steel"`, or copy it with `base` and change the copy.
+
+## Precedence
+
+An entity's inline look is applied on top of its material, field by field. The defaults leave the material unchanged:
+
+| Inline field | Rule |
+| --- | --- |
+| `color` | Multiplies the material colour; white is neutral |
+| `emission` | Adds to the material emission |
+| `metallic` | Overrides when nonzero |
+| `roughness` | Overrides when it is not 0.7 |
+| `texture`, `normalMap`, `orm`, `shading`, `alphaCutoff`, `uv`, `physicalMaterial` | Override when set |
+
+For example, `{"visualMaterial":"Hull","color":[1,0.5,0.5]}` reddens one hull while it keeps the shared maps and roughness. A model part's own GLB material resolves first, and the entity's resolved look then applies on top with the same rules.
+
+A nonzero material metallic cannot be overridden back to 0 on a single entity, because an inline 0 means "inherit". Make a separate material instead.
+
+## Operations
+
+`material` takes an `action`, which is one of the following:
+
+- `list`: materials, preset names and the users of each material.
+- `get`: one material or preset.
+- `set`: create or update a material. Start from `base`, then apply only the fields you pass.
+- `rename`: rename a material and rebind its users.
+- `remove`: delete a material. Rejected while any entity uses it.
+- `assign`: bind `entities`. `keepOverrides:false` also resets their inline looks to neutral. `name:null` unbinds them.
+- `users`: list the entities that use a material.
+- `extract`: turn an entity's inline look into a new material and bind it.
+
+Every change is validated before anything commits. A rejected edit leaves the library, its users and their derived masses untouched.
+
+```sh
+m="$PWD/.build/release/meridian"
+ws="$(mktemp -d)"
+cat > "$ws/materials.jsonl" <<'EOF'
+{"op":"createProject","path":"Yard","remember":false}
+{"op":"generateMaterial","name":"Rust","pattern":"paintedSteel","size":128}
+{"op":"material","action":"set","name":"Hull","base":"steel","roughness":0.35,"texture":"Rust/color","normalMap":"Rust/normal","orm":"Rust/orm"}
+{"op":"put","name":"Bow","position":[0,1,0],"visualMaterial":"Hull"}
+{"op":"put","name":"Stern","position":[3,1,0],"visualMaterial":"Hull","color":[1,0.6,0.6]}
+{"op":"material","action":"set","name":"Hull","roughness":0.2}
+{"op":"assert","path":"/visualMaterials/Hull/roughness","equals":0.2}
+{"op":"put","name":"Lamp","mesh":"sphere","position":[1.5,2,0],"emission":[6,5,3],"roughness":0.3}
+{"op":"material","action":"extract","name":"Warm lamp","entity":"Lamp"}
+{"op":"material","action":"users","name":"Hull"}
+{"op":"save"}
+EOF
+"$m" run "$ws/materials.jsonl" --workspace "$ws"
+```
+
+`users` returns `["Bow","Stern"]`. After `extract`, `Lamp` binds `Warm lamp` and its inline fields return to neutral, so its render does not change. Reloading `Scenes/main.scene.json` restores the library and every binding.
+
+### Physical links
+
+A material's `physicalMaterial` becomes the default contact material for each user whose own field is not set. Mass, friction, footsteps and impact sounds follow it. Changing the link recomputes the derived mass of every dynamic user in the same transaction. A texture asset's own physical material is used only when neither the entity nor its visual material names one.
+
+### Agents and MCP
+
+`put` accepts `visualMaterial` (a string, or `null` to unbind). `inspect` and `assert` expose the library at `/visualMaterials/<name>/<field>`. The MCP tool schema types each field, including the action enum, ranges and nullable map keys.
+
+## Swift API
+
+```swift
+try game.setVisualMaterial(VisualMaterial(color: V3(0.8, 0.7, 0.6), roughness: 0.4, texture: "Planks"), named: "Deck")
+var deck = Entity(id: "Deck", position: D3(0, 1, 0))
+deck.visualMaterial = "Deck"
+try game.upsert(deck)
+try game.renameVisualMaterial("Deck", to: "Teak")
+try game.assignVisualMaterial("steel", to: ["Rail"], keepOverrides: false)
+let look = game.appearance(of: game.entities["Deck"]!)   // the resolved Entity every renderer draws
+```
+
+`setVisualMaterial(nil, named:)` deletes a material and throws while it has users. `visualMaterialUsers(_:)` returns sorted IDs.
