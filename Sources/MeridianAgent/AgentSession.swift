@@ -408,11 +408,13 @@ public final class AgentSession {
             let recipe = try shapeRecipe(a)
             try game.modelShape(recipe, as: a.string("name"))
             return changed(recipe)
+        case "shapeEdits": return try shapeEdits(a)
+        case "shapeTopology": return try shapeTopology(a)
         case "exportOBJ":
             let path = try a.string("path")
             let url = try file(path, suffix: ".obj")
-            let mesh = try exportMesh(a)
-            try mesh.exportOBJ().write(to: url, atomically: true, encoding: .utf8)
+            let text = try a.bool("polygons", default: false) ? try polygonOBJ(a) : try exportMesh(a).exportOBJ()
+            try text.write(to: url, atomically: true, encoding: .utf8)
             return ["path": path]
         case "asset":
             let key = try a.string("name")
@@ -764,6 +766,9 @@ public final class AgentSession {
                 try point.vector("profile[\(i)]")
             }
         }
+        recipe.edits = try a.patch("edits", nil)
+        recipe.source = try a.optionalString("source")
+        if a.fields["smoothing"] != nil { recipe.smoothing = try a.float("smoothing", default: 0) }
         return recipe
     }
 

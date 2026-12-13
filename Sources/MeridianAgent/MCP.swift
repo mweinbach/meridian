@@ -43,6 +43,20 @@ public final class MCPServer {
         }
         switch name {
         case _ where Self.interchangeOperations.contains(operation): shape = interchangeShape(name, operation: operation)
+        case "edits" where operation == "shape" || operation == "shapeEdits":
+            shape = ["type": .string("array"), "maxItems": .integer(PolyEdit.maximumStack), "items": .object([
+                "type": .string("object"), "required": .array([.string("kind")]),
+                "properties": .object(["kind": .object(choices(PolyEdit.kinds)),
+                                       "select": .object(["type": .string("object")])])])]
+        case "select" where operation == "shapeTopology": shape["type"] = .string("object")
+        case "source" where operation == "shape": shape = ["type": .string("string"), "pattern": .string(#"\S"#)]
+        case "action" where operation == "shapeEdits": shape = choices(["set", "append", "insert", "replace", "remove", "clear"])
+        case "index" where operation == "shapeEdits", "count" where operation == "shapeEdits",
+             "upTo" where operation == "shapeTopology":
+            shape = ["type": .string("integer"), "minimum": .integer(0)]
+        case "limit" where operation == "shapeTopology": shape = number(0, 4096, integer: true)
+        case "polygons" where operation == "exportOBJ": shape["type"] = .string("boolean")
+        case "smoothing" where operation == "shape": shape = number(0, Double.pi)
         case "volume" where operation == "ocean":
             return schema(Catalog.oceanVolume,name:"oceanVolume",nullable:true,description:description)
         case "cells" where operation == "oceanVolume":
@@ -489,7 +503,7 @@ public final class MCPServer {
         case "seed", "part": shape = ["type": .string("integer"), "minimum": .integer(0)]
         case "mode": shape = choices(brush ? TerrainEdit.Mode.allCases.map(\.rawValue) : ["fly", "firstPerson", "thirdPerson"])
         case "kind":
-            let kinds = operation == "shape" ? ShapeRecipe.kinds : ["mesh", "model", "groom", "environment", "texture", "normal", "orm", "height", "audio"]
+            let kinds = operation == "shape" ? ShapeRecipe.kinds + ["mesh"] : ["mesh", "model", "groom", "environment", "texture", "normal", "orm", "height", "audio"]
             shape = choices(kinds)
         case "body":
             shape = ["type": .array([.string("string"), .string("null")]),

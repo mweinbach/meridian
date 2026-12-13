@@ -232,7 +232,10 @@ struct Catalog: Encodable {
             "sequence": "optional cutscene for the private simulation"
         ]),
         "shape": Operation("Build a reusable mesh in meters. Use its name as put.mesh. Saved scenes include the recipe.", required: ["name", "kind"], [
-            "name": "mesh key", "kind": ShapeRecipe.kinds.joined(separator: " | "),
+            "name": "mesh key", "kind": (ShapeRecipe.kinds + ["mesh"]).joined(separator: " | "),
+            "edits": "optional " + Catalog.polyEditGuide,
+            "source": "mesh kind only: cube, sphere or an OBJ mesh asset key whose polygons the edits start from",
+            "smoothing": "auto-smooth angle of an edited shape in radians, 0...π, default 0.5236",
             "radius": "XZ radius, half-width, hair root disk radius or torus centerline radius, default 0.5",
             "height": "Y span (capsule at least diameter), hair rise along +Y or plane Z depth, default 1",
             "thickness": "torus tube radius, tube wall, hair lock diameter or roundedBox bevel, default 0.1",
@@ -241,7 +244,10 @@ struct Catalog: Encodable {
             "radii": "optional radius at every sweep point, otherwise uses radius",
             "profile": "extrude: simple [x,z] polygon, either winding; lathe: [radius,y] bottom to top, auto-capped (up to 1024 points); hair: 1...8 [x,z] Bézier offsets from root in meters, last is tip"
         ]),
+        "shapeEdits": Catalog.shapeEdits,
+        "shapeTopology": Catalog.shapeTopology,
         "exportOBJ": Operation("Write local geometry of a mesh, generated shape or one model part to OBJ.", required: ["name", "path"], [
+            "polygons": "true writes a shape's modeled quads and n-gons with part groups instead of render triangles",
             "reach": "two-bone limb target with named joints and model-space goal",
             "name": "mesh key", "path": "*.obj", "part": "zero-based part index, required for multi-part models",
             "animation": "model clip to pose; incompatible with retarget", "retarget": "retarget object to pose using another skeleton's clip",

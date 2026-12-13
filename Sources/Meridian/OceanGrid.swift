@@ -61,7 +61,7 @@ private struct OceanHulls {
                 let ring=Int32(rings.count)
                 var factor: Float=1
                 let half=part.visualScale*0.5
-                if let shape=game.shapes[part.mesh],shape.kind=="lathe" {
+                if let shape=game.shapes[part.mesh],shape.kind=="lathe",shape.edits==nil {
                     var sum=0.0
                     for (p,q) in zip(shape.profile,shape.profile.dropFirst()) {
                         sum+=Double(q.y-p.y)*Double(p.x*p.x+p.x*q.x+q.x*q.x)

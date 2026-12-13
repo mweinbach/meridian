@@ -46,7 +46,8 @@ public struct ClothSettings: Codable, Equatable, Sendable {
     }
 
     func valid(for recipe: ShapeRecipe?) -> Bool {
-        guard let recipe, recipe.kind == "plane", recipe.segments <= 32 else { return false }
+        guard let recipe, recipe.kind == "plane", recipe.segments <= 32, recipe.edits == nil, recipe.smoothing == nil
+        else { return false }
         return (0...1).contains(bend) && (0...1).contains(damping) &&
             (0...4).contains(gravity) && (0...4).contains(windResponse) &&
             (capsules?.count ?? 0) <= 16 && capsules?.allSatisfy(\.isValid) != false && fabric?.isValid != false
