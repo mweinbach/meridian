@@ -40,6 +40,7 @@ struct PoseSample: Hashable, Sendable {
     var layers: [LayerSample] = []
     var keys: [JointSample] = []
     var constraints: [ConstraintSample] = []
+    var ragdoll: RagdollSample?
 }
 
 /// Use the same sampler for mesh skinning and joint-relative children. Only
@@ -52,6 +53,8 @@ struct PoseClock {
     var game: Game?
     /// World-clock loops with entity tracks, in name order.
     var loops: [SceneLoop] = []
+    /// The game whose ragdoll bodies pose their actors. Nil shows animation alone.
+    var simulated: Game?
     /// Apply pose stacks. Off while resolving their targets.
     var posing = true
 
@@ -119,7 +122,8 @@ extension Game {
         let shot = activeCutscene
         return PoseClock(worldTick: tick, playback: playback, shot: shot, avatar: drivenActor(hide: playback == nil),
                          game: avatar?.groundFeet == true || shot?.reaches != nil || posesNeedPresentation ? self : nil,
-                         loops: animations.isEmpty ? [] : orderedLoops.filter { $0.tracks.animatesEntities })
+                         loops: animations.isEmpty ? [] : orderedLoops.filter { $0.tracks.animatesEntities },
+                         simulated: ragdolls.isEmpty ? nil : self)
     }
 
     /// Runtime state change. Keep the previous key only while it can contribute
@@ -210,6 +214,7 @@ extension Model {
             try pose.reach(chain, target: goal.target, pole: goal.pole, weight: reach.weight, local: &local)
         }
         try scene.constrain(sample.constraints, local: &local)
+        if let ragdoll = sample.ragdoll { scene.apply(ragdoll, to: &local) }
         return local
     }
 

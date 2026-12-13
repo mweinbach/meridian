@@ -445,6 +445,15 @@ public final class Game {
         if dt > 0 { recordFootfall(from: previous, input: input, carry: carry) }
     }
 
+    /// Step-time writes by code that owns a collider between ticks, as the
+    /// physics step owns dynamic bodies: no checks, and no cache but rest.
+    func carry(_ id: String, _ change: (inout Entity) -> Void) {
+        guard entities[id] != nil else { return }
+        change(&entities[id]!)
+        spatialIndex = nil
+        physicsSleeping = false
+    }
+
     func setMotion(_ id: String, velocity: D3, angular: V3?) {
         invalidateOceanFrame()
         entities[id]?.velocity = velocity

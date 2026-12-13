@@ -14,7 +14,7 @@ extension Mechanisms {
             guard links[name] == nil, joints[name] == nil else { throw JointError("Coupling \(name): a joint already has this name") }
             try coupling.validate(name, joints: joints)
         }
-        for (name, ragdoll) in ragdolls { try ragdoll.validate(name, in: entities, joints: joints, assets: assets) }
+        for (name, ragdoll) in ragdolls { try ragdoll.validate(name, in: entities, joints: joints, assets: assets, others: ragdolls) }
         self.init(joints: joints, couplings: couplings, ragdolls: ragdolls)
     }
 
@@ -142,7 +142,7 @@ extension Game {
     }
 
     func mechanismsReference(_ removed: Set<String>) -> Bool {
-        mechanisms.references(removed) || ragdolls.values.contains { removed.contains($0.actor) }
+        mechanisms.references(removed) || ragdolls.contains { removed.contains($0.key) || $0.value.bones.contains { removed.contains($0.body) } }
     }
 
     /// A broken joint leaves the scene, and takes the couplings on it along.

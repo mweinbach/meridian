@@ -61,7 +61,7 @@ extension PoseClock {
     }
 
     /// Add layers, joint keys and constraints to a base sample.
-    func posed(_ base: PoseSample?, _ entity: Entity) -> PoseSample? {
+    func stacked(_ base: PoseSample?, _ entity: Entity) -> PoseSample? {
         let stacks = stacks(for: entity.id, entity: entity)
         guard !stacks.isEmpty else { return base }
         var sample = base ?? PoseSample(current: ClipSample(clip: nil, time: 0, loop: false))

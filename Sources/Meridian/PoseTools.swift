@@ -43,7 +43,7 @@ extension Game {
             let at = tick ?? (playback?.name == sequence ? playback!.tick : 0)
             guard (0...shot.duration).contains(at) else { throw TrackError("Tick \(at) is outside sequence \(sequence)") }
             clock = PoseClock(worldTick: self.tick, playback: CutscenePlayback(name: sequence, tick: at), shot: shot,
-                              game: self, loops: clock.loops)
+                              game: self, loops: clock.loops, simulated: tick == nil ? clock.simulated : nil)
         } else if let tick {
             clock = PoseClock(worldTick: tick, game: self, loops: clock.loops)
         }
