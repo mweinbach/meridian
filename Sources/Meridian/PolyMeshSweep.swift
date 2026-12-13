@@ -97,9 +97,21 @@ extension PolyMesh {
             if v2.count > 1 && v2.first == v2.last { v2.removeLast(); c2.removeLast() }
             if Set(v2).count >= 3 && Set(v2).count == v2.count { builder.face(v2, c2, part: part) }
         }
+        // A region touching no other face is a loose profile: it gets a cap at each end, and its
+        // faces turn round when the sweep leaves through their back, so the solid faces outward.
+        var sheet = [Bool](repeating: true, count: center.count), lead = [Float](repeating: 0, count: center.count)
+        for f in 0..<faceCount where region[f] >= 0 {
+            let r = region[f], normal = faceArea(vector: f)
+            if face(f).contains(where: { twins[$0] >= 0 && region[cornerFaces[twins[$0]]] < 0 }) { sheet[r] = false }
+            for v in faceVertices(f) { lead[r] += dot(steps[0](center[r], positions[v]) - positions[v], normal) }
+        }
+        let flip = (0..<center.count).map { sheet[$0] && lead[$0] < 0 }
+        func emit(_ vs: [Int], _ cs: [V2], part: Int, region r: Int) {
+            flip[r] ? emit(Array(vs.reversed()), Array(cs.reversed()), part: part) : emit(vs, cs, part: part)
+        }
         var moved = [Bool](repeating: false, count: n)
         for f in 0..<faceCount where region[f] >= 0 {
-            for h in face(f) where isRegionBorder(h, region) { _ = rings(region[f], corners[h]); _ = rings(region[f], target(h)) }
+            for h in face(f) where sheet[region[f]] || isRegionBorder(h, region) { _ = rings(region[f], corners[h]); _ = rings(region[f], target(h)) }
         }
         for f in 0..<faceCount {
             let r = region[f]
@@ -110,7 +122,8 @@ extension PolyMesh {
                 let lift = span > 0 ? V2(d.y, -d.x) / span : .zero
                 let ta = travel[r * n + a]!, tb = travel[r * n + b]!
                 for k in 1...steps.count {
-                    emit([ra[k - 1], rb[k - 1], rb[k], ra[k]], [ua + lift * ta[k - 1], ub + lift * tb[k - 1], ub + lift * tb[k], ua + lift * ta[k]], part: parts[f])
+                    emit([ra[k - 1], rb[k - 1], rb[k], ra[k]], [ua + lift * ta[k - 1], ub + lift * tb[k - 1], ub + lift * tb[k], ua + lift * ta[k]],
+                         part: parts[f], region: r)
                 }
                 builder.inherit(a, b, to: ra[steps.count], rb[steps.count])
             }
@@ -121,7 +134,10 @@ extension PolyMesh {
                 if !moved[v] { builder.positions[v] = steps[steps.count - 1](center[r], positions[v]); moved[v] = true }
                 vs.append(v)
             }
-            builder.face(vs, Array(uvs[face(f)]), part: parts[f])
+            emit(vs, Array(uvs[face(f)]), part: parts[f], region: r)
+            if sheet[r] {
+                emit(faceVertices(f).map { ring[r * n + $0]![0] }.reversed(), uvs[face(f)].reversed(), part: parts[f], region: r)
+            }
         }
         return try builder.build()
     }
