@@ -116,7 +116,8 @@ extension Game {
     }
 
     public func physicalMaterialName(of entity: Entity) -> String? {
-        entity.physicalMaterial ?? entity.texture.flatMap { assets.files[$0]?.physicalMaterial }
+        let look = appearance(of: entity)
+        return look.physicalMaterial ?? look.texture.flatMap { assets.files[$0]?.physicalMaterial }
     }
 
     public var footwearMaterial: PhysicalMaterial {
@@ -146,9 +147,10 @@ extension Game {
     /// Resolve derived mass once when dimensions or material properties
     /// change. Every consumer, including joints and buoyancy, sees this mass.
     func resolvingMaterial(on source: Entity, library: [String: PhysicalMaterial],
-                           files: [String: SceneAsset]? = nil) throws -> Entity {
-        let inherited = source.texture.flatMap { (files ?? assets.files)[$0]?.physicalMaterial }
-        guard let key = source.physicalMaterial ?? inherited else {
+                           files: [String: SceneAsset]? = nil, looks: [String: VisualMaterial]? = nil) throws -> Entity {
+        let look = VisualMaterial.resolve(source, library: looks ?? assets.materials)
+        let inherited = look.texture.flatMap { (files ?? assets.files)[$0]?.physicalMaterial }
+        guard let key = look.physicalMaterial ?? inherited else {
             if source.body?.solidFraction != nil { throw SceneError.invalidEntity(source.id) }
             return source
         }

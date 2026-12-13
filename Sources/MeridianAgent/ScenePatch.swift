@@ -13,7 +13,7 @@ struct ScenePatch {
     private static let groups: Set<String> = [
         "entities", "environment", "meridianAssets", "shapes", "cutscenes", "joints",
         "routes", "triggers", "slides", "footstepSounds", "clothMotion", "groomMotion", "liquidStates",
-        "garmentMotion", "basinStates", "environmentPresets", "physics", "physicalMaterials"
+        "garmentMotion", "basinStates", "environmentPresets", "physics", "physicalMaterials", "visualMaterials"
     ]
     let changes: [Change]
     let conflicts: [String]

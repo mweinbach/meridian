@@ -6,7 +6,7 @@ public enum FootstepSurface: String, Codable, CaseIterable, Sendable {
 
 extension Game {
     func surfaceTag(of entity: Entity) -> FootstepSurface? {
-        entity.surface ?? entity.texture.flatMap { assets.files[$0]?.surface }
+        entity.surface ?? appearance(of: entity).texture.flatMap { assets.files[$0]?.surface }
     }
 
     /// Shared by footfalls, collider queries and water contacts. The ORM
@@ -17,8 +17,9 @@ extension Game {
 
     /// A single collider cannot identify a part of a mixed model. A mesh
     /// intersection can use the exact material the renderer resolved.
-    func surfaceMaterial(of entity: Entity, part: Material?) -> FootstepSurface {
-        if let surface = surfaceTag(of: entity) { return surface }
+    func surfaceMaterial(of source: Entity, part: Material?) -> FootstepSurface {
+        if let surface = surfaceTag(of: source) { return surface }
+        let entity = appearance(of: source)
         let metal = entity.metallic != 0 ? entity.metallic : (part?.metallic ?? 0)
         return entity.orm == nil && part?.orm == nil && metal > 0.75 ? .metal : .stone
     }

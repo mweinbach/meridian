@@ -49,6 +49,8 @@ public struct Entity: Codable, Sendable, Equatable {
     public var garment: GarmentSettings?
     public var liquid: LiquidSettings?
     public var basin: BasinSettings?
+    /// Scene library material or preset. The inline look above overrides it; see VisualMaterial.
+    public var visualMaterial: String?
     /// Attach visual children in parent model rest space, not joint-local axes.
     public var joint: String?
     var fragment: FractureFragment?
@@ -113,7 +115,7 @@ public final class Game {
     public var residentCount: Int { terrain?.residentCount ?? 0 }
     public var meridianAssets: [String: SceneAsset] { assets.files }
     public var terrainEnabled: Bool { terrain != nil }
-    private(set) var assets = Assets()
+    var assets = Assets()
     private var remainder = 0.0
     private var levelStart: (state: Snapshot, library: Assets)?
     private var moving = Set<String>()
@@ -507,7 +509,7 @@ public final class Game {
 
     public func register(texture: Texture2D, as key: String) {
         if let original = assets.files[key]?.physicalMaterial {
-            let bound = entities.values.filter { $0.texture == key && $0.physicalMaterial == nil }
+            let bound = entities.values.filter { appearance(of: $0).texture == key && appearance(of: $0).physicalMaterial == nil }
             for object in bound { entities[object.id]?.physicalMaterial = original }
         }
         assets.textures[key] = texture
@@ -531,7 +533,7 @@ public final class Game {
         if asset.kind == "texture", assets.files[key]?.physicalMaterial != asset.physicalMaterial {
             var files = assets.files
             files[key] = asset
-            for e in entities.values where e.texture == key && e.physicalMaterial == nil {
+            for e in entities.values where appearance(of: e).texture == key && appearance(of: e).physicalMaterial == nil {
                 updates.append(try resolvingMaterial(on: e, library: physicalMaterials, files: files))
             }
         }
@@ -1003,7 +1005,7 @@ public final class Game {
         var pending: [String: SceneGeometryTask<MeshVariant>] = [:]
         for id in candidates {
             guard let source = entities[id], source.joint != nil, let groom = assets.grooms[source.mesh],
-                  let entity = source.resolved(in: entities, models: assets.models, clock: clock),
+                  let entity = source.resolved(in: entities, models: assets.models, clock: clock).map(appearance),
                   entity.hidden != true else { continue }
             let scale = entity.visualScale, pitch = entity.pitch ?? 0, roll = entity.roll ?? 0, uv = entity.uv
             guard pitch != 0 || roll != 0 else { continue }
@@ -1053,9 +1055,10 @@ public final class Game {
         return output
     }
 
-    private func appendDraws(for entity: Entity, eye: D3, fovY: Float?,
+    private func appendDraws(for source: Entity, eye: D3, fovY: Float?,
                              liquidQuality: LiquidSurface.Quality?, basinFilm: BasinFilmSource? = nil,
                              to output: inout [Draw]) {
+        let entity = appearance(of: source)
         let albedo = entity.texture.flatMap { assets.textures[$0] }
         let normal = entity.normalMap.flatMap { assets.textures[$0] }
         let orm = entity.orm.flatMap { assets.textures[$0] }
@@ -1220,6 +1223,7 @@ public final class Game {
                         keep(part.material.orm)
                     }
                 } else if entity.parent == cinematic, entity.cloth != nil || assets.grooms[entity.mesh] != nil {
+                    let entity = appearance(of: entity)
                     let map = entity.texture.flatMap { assets.textures[$0] }
                     let cutoff = entity.alphaCutoff ?? 0
                     keep(cutoff > 0 ? maskCache.filtered(map, cutoff: cutoff) : map)
@@ -1379,6 +1383,7 @@ public final class Game {
         let routes: [String: ActorRoute]?
         let triggers: [String: TriggerBinding]?
         let slides: [String: SlidePlayback]?
+        var visualMaterials: [String: VisualMaterial]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1424,7 +1429,8 @@ public final class Game {
                                 cloudPhase: tick == 0 ? nil : cloudPhase,
                                 joints: joints.isEmpty ? nil : joints, physicsRest: physicsRest.isEmpty ? nil : physicsRest,
                                 replay: replay, routes: routes.isEmpty ? nil : routes,
-                                triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides)
+                                triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides,
+                                visualMaterials: assets.materials.isEmpty ? nil : assets.materials)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1543,9 +1549,15 @@ public final class Game {
                 throw SceneError.missingAsset(key)
             }
         }
+        library.materials = snapshot.visualMaterials ?? [:]
+        guard library.materials.count <= 4096 else { throw SceneError.invalidSnapshot }
+        for (name, look) in library.materials {
+            guard VisualMaterial.validName(name) else { throw SceneError.invalidSnapshot }
+            try library.validate(look, named: name, physical: materials)
+        }
         var restored: [String: Entity] = [:]
         for saved in snapshot.entities {
-            let entity = try resolvingMaterial(on: saved, library: materials, files: library.files)
+            let entity = try resolvingMaterial(on: saved, library: materials, files: library.files, looks: library.materials)
             try library.validate(entity)
             guard restored.updateValue(entity, forKey: entity.id) == nil else { throw SceneError.invalidEntity(entity.id) }
         }

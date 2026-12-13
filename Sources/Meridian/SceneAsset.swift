@@ -49,6 +49,7 @@ struct Assets {
     var sounds: [String: AudioClip] = [:]
     var files: [String: SceneAsset] = [:]
     var vibrations: [String: PreparedVibration] = [:]
+    var materials: [String: VisualMaterial] = [:]
 
     func dynamicGuideCount(_ key: String) -> Int? {
         if let groom = grooms[key] { return groom.binding.points.count / GroomRig.knots }
@@ -117,7 +118,12 @@ struct Assets {
         files[key] = asset
     }
 
-    func validate(_ entity: Entity) throws {
+    func validate(_ source: Entity) throws {
+        if let key = source.visualMaterial, VisualMaterial.named(key, library: materials) == nil {
+            throw SceneError.missingAsset(key)
+        }
+        guard source.color.validRadiance, source.emission.validRadiance else { throw SceneError.invalidEntity(source.id) }
+        let entity = appearance(source)
         guard !entity.id.isEmpty, entity.position.inWorld, entity.velocity.inWorld,
               entity.yaw.isFinite, entity.spin.isFinite, (entity.pitch ?? 0).isFinite, (entity.roll ?? 0).isFinite,
               entity.body?.isValid != false, entity.body?.kind != .dynamic || entity.parent == nil,
@@ -175,7 +181,8 @@ struct Assets {
             throw SceneError.missingAsset(clip)
         }
         if let keys = entity.clips { try validateClips(keys, on: entity) }
-        for (name, kind) in [(entity.texture,"texture"), (entity.normalMap,"normal"), (entity.orm,"orm")] {
+        let height = entity.visualMaterial.flatMap { VisualMaterial.named($0, library: materials) }?.height
+        for (name, kind) in [(entity.texture,"texture"), (entity.normalMap,"normal"), (entity.orm,"orm"), (height,"height")] {
             guard let key = name else { continue }
             if textures[key] == nil || (files[key] != nil && files[key]?.kind != kind) {
                 throw SceneError.missingAsset(key)

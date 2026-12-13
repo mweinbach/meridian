@@ -85,7 +85,8 @@ extension AgentSession {
             nodes.append(.init(id: id, mesh: entity.mesh, parent: entity.parent, joint: entity.joint,
                                components: Component.allCases.filter { $0.matches(entity, in: game) },
                                hidden: posed.hidden == true, worldPosition: posed.position, childCount: descendants.count,
-                               texture: entity.texture, normalMap: entity.normalMap, orm: entity.orm,
+                               texture: game.appearance(of: entity).texture, normalMap: game.appearance(of: entity).normalMap,
+                               orm: game.appearance(of: entity).orm,
                                audioClip: entity.audio?.clip, retargetSource: entity.retarget?.source,
                                physicalMaterial: game.physicalMaterialName(of: entity), dynamicOwner: game.dynamicOwner(of: id),
                                vibrationMesh: entity.vibration.map { $0.mesh ?? entity.mesh }))

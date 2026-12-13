@@ -172,7 +172,8 @@ extension Game {
         if let pending { clothMotion[pending.id] = pending.task.finish() }
     }
 
-    func clothMesh(_ entity: Entity, rest: Mesh) -> Mesh {
+    func clothMesh(_ source: Entity, rest: Mesh) -> Mesh {
+        let entity = appearance(of: source)
         guard let settings = entity.cloth, let recipe = shapes[entity.mesh] else { return rest }
         var hem: ClothHem?
         if settings.closedHem == true {
