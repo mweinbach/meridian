@@ -1,0 +1,129 @@
+#if os(macOS)
+import Foundation
+import Meridian
+
+/// What the stack panel reports about the mesh on show.
+struct MeshTopology: Equatable {
+    var vertices, edges, faces, triangles, shells, open, sharp: Int
+    var closed: Bool
+    var volume: Float
+    /// Conditions worth a second look. None of them stops the shape from rendering.
+    var notes: [String]
+
+    init(_ mesh: PolyMesh) {
+        vertices = mesh.vertexCount
+        edges = mesh.edgeCount
+        faces = mesh.faceCount
+        triangles = mesh.triangleCount
+        shells = Set(mesh.shells()).count
+        open = (0..<mesh.edgeCount).reduce(0) { $0 + (mesh.isBoundary(edge: $1) ? 1 : 0) }
+        sharp = mesh.sharp.reduce(0) { $0 + ($1 ? 1 : 0) }
+        closed = mesh.isClosed
+        volume = closed ? mesh.volume : 0
+        notes = []
+        if faces == 0 { notes.append("The mesh has no faces.") }
+        if open > 0 { notes.append("\(open) open edge\(open == 1 ? "" : "s"): the surface is not watertight.") }
+        if closed, volume < 0 { notes.append("Faces point inward. Recalculate normals to turn them out.") }
+        if shells > 1 { notes.append("\(shells) separate shells.") }
+        let ngons = (0..<faces).reduce(0) { $0 + (mesh.face($1).count > 4 ? 1 : 0) }
+        if ngons > 0 { notes.append("\(ngons) face\(ngons == 1 ? " has" : "s have") more than four sides.") }
+        if triangles > PolyMesh.maximumTriangles * 3 / 4 { notes.append("Close to the \(PolyMesh.maximumTriangles) triangle limit.") }
+    }
+}
+
+extension Editor {
+    /// Replace the edit stack as one undo step. The new stack is built first, so a stack the
+    /// core rejects reports its message and leaves the scene and the session alone.
+    @discardableResult func setMeshStack(_ edits: [PolyEdit], label: String, rollback: Int? = nil, inspect: Int? = nil) -> Bool {
+        guard let session = meshSession, session.operation == nil else { return false }
+        finishGesture()
+        var recipe = session.recipe
+        recipe.edits = edits
+        let stamp = token, count = rollback.flatMap { $0 < edits.count ? $0 : nil }
+        do {
+            let full = try recipe.polygons(source: meshSource(recipe))
+            let mesh = try count.map { try recipe.polygons(source: meshSource(recipe), upTo: $0) } ?? full
+            edit(label) { try $0.modelShape(recipe, as: session.key) }
+            guard token != stamp, game.shapes[session.key] == recipe else { return false }
+            session.show(mesh, recipe: recipe, rollback: count, token: token)
+            session.inspected = inspect.flatMap { edits.indices.contains($0) ? $0 : nil }
+            session.last = nil
+            meshChanged()
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    func moveMeshEdit(from source: Int, to target: Int) {
+        guard let session = meshSession, session.edits.indices.contains(source), session.edits.indices.contains(target), source != target else { return }
+        var edits = session.edits
+        let moved = edits.remove(at: source)
+        edits.insert(moved, at: target)
+        setMeshStack(edits, label: "Reorder \(moved.title.lowercased())", rollback: session.rollback, inspect: target)
+    }
+
+    func deleteMeshEdit(_ index: Int) {
+        guard let session = meshSession, session.edits.indices.contains(index) else { return }
+        var edits = session.edits
+        let removed = edits.remove(at: index)
+        let rollback = session.rollback.map { index < $0 ? $0 - 1 : $0 }
+        setMeshStack(edits, label: "Remove \(removed.title.lowercased())", rollback: rollback,
+                     inspect: session.inspected.flatMap { $0 == index ? nil : $0 > index ? $0 - 1 : $0 })
+    }
+
+    /// Change the values of any edit in the stack. The newest edit goes through the adjust
+    /// path so repeated changes stay one undo step.
+    func changeMeshEdit(_ index: Int, _ change: (inout PolyEdit) -> Void) {
+        guard let session = meshSession, session.edits.indices.contains(index) else { return }
+        if let last = meshAdjustable, last.index == index { adjustMeshEdit(change); return }
+        var edits = session.edits
+        change(&edits[index])
+        guard edits[index] != session.edits[index] else { return }
+        setMeshStack(edits, label: "Change \(edits[index].title.lowercased())", rollback: session.rollback, inspect: index)
+    }
+
+    /// Remove every edit. A parametric shape returns to its plain recipe.
+    func clearMeshStack() {
+        guard let session = meshSession, !session.edits.isEmpty else { return }
+        setMeshStack([], label: "Clear \(session.key) edits")
+    }
+
+    /// Bake the stack: write the result as an OBJ among the scene's assets and restart the
+    /// shape from that mesh with no edits. Triangles and quads survive; n-gons are stored
+    /// triangulated, and sharp edges, creases and parts are not part of an OBJ mesh source.
+    @discardableResult func collapseMeshStack() -> Bool {
+        guard let session = meshSession, session.operation == nil else { return false }
+        finishGesture()
+        let key = session.key, asset = name("\(key) mesh", asset: true), stamp = token
+        do {
+            let recipe = session.recipe
+            let mesh = try recipe.polygons(source: meshSource(recipe))
+            let folder = (try? GameProject(opening: root)).flatMap { try? $0.manifest.expand("@models") } ?? "Assets"
+            let relative = folder + "/\(UUID().uuidString)/\(asset).obj"
+            let destination = try SceneAsset.resolve(relative, root: root)
+            defer {
+                if game.meridianAssets[asset]?.path != relative {
+                    try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
+                }
+            }
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try mesh.exportOBJ().write(to: destination, atomically: true, encoding: .utf8)
+            let baked = ShapeRecipe(kind: "mesh", edits: [], source: asset, smoothing: recipe.smoothing)
+            edit("Collapse \(key) edits") { game in
+                try game.register(SceneAsset(kind: "mesh", path: relative), as: asset, assetRoot: root)
+                try game.modelShape(baked, as: key)
+            }
+            guard token != stamp, game.shapes[key] == baked else { return false }
+            session.last = nil
+            session.inspected = nil
+            refreshMesh(session, rollback: nil)
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+}
+#endif
