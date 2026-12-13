@@ -38,7 +38,7 @@ Three horizontal cuts divide the wall into four 25 mm bands. The top is inset 5 
 
 ## How a stack runs
 
-The base is the shape's primitive, or with `"kind":"mesh"` the mesh named by `source`: `cube`, `sphere` or a registered OBJ mesh asset. A shape cannot use another shape as its source, so load order never matters. When the source file changes, every shape built from it rebuilds.
+The base is the shape's primitive, or with `"kind":"mesh"` the mesh named by `source`: `cube`, `sphere`, a registered OBJ mesh asset, or one part of a model chosen by `sourcePart` (index or material name). A shape cannot use another shape as its source. It can read other shapes as [boolean operands](Modifiers.md#dependencies); those load first, and changing one rebuilds every shape that reads it. When the source file changes, every shape built from it rebuilds.
 
 Conversion welds vertices closer than a millionth of the mesh extent. It keeps UV seams as per-corner coordinates and marks an edge sharp where the triangles' normals disagree. Triangle pairs that clearly form a flat, convex quad across their longest edge merge. Collapsed triangles are dropped and bowtie vertices are split.
 
@@ -98,14 +98,15 @@ All distances are metres and all angles radians. Unless a row says otherwise, `s
 | `recalculateNormals` | `mode` `outside` / `inside` | orients every touched shell by signed volume, or open shells by their normals |
 | `triangulate` | | splits n-gons into triangles in the face plane |
 | `trisToQuads` | `angle` (default 0.7) | joins triangle pairs into convex quads |
-| `mirror` | `axis`, `point`, `amount` weld distance | reflects a copy and shares vertices on the plane |
-| `array` | `count`, `offset`, `rotation`, `pivot`, `amount` weld distance | repeats the mesh, each copy stepped further |
-| `solidify` | `amount` (default 0.1) | adds an inner offset shell and rims on open boundaries |
+| `mirror` | `axis`, `point`, `amount` weld distance, `clip` | reflects a copy and shares vertices on the plane |
+| `array` | `count`, `offset`, `rotation`, `pivot`, `amount` weld distance, `mode` `linear` / `radial`, `scale` | repeats the mesh, each copy stepped further |
+| `solidify` | `amount` (default 0.1), `side`, `even`, `rim` | adds an inner offset shell and rims on open boundaries |
 | `subdivide` | `count` levels 1–6 | Catmull-Clark with boundary, crease and corner rules |
 | `sharp` | `mode` `mark` / `clear` | sets the edges' sharp flag |
 | `crease` | `amount` 0…1 | 1 keeps an edge through subdivision; smaller values soften after `10 × amount` levels |
 | `autoSmooth` | `angle` | marks edges bent more than `angle` sharp |
 | `part` | `part` 0–65535 | assigns faces to a material part |
+| `boolean`, `decimate`, `repair`, `unwrap`, `limitedDissolve`, `spin`, `extrudeAlong`, `deform`, `displace` | see [Modifiers](Modifiers.md) | non-destructive modifiers, and the extra `mirror`, `array` and `solidify` fields |
 
 Subdivision smooths UVs within each chart and holds chart borders like creases, so seams never open. Corners of a single face, and vertices on three or more creases, stay in place.
 
@@ -115,9 +116,10 @@ Subdivision smooths UVs within each chart and holds chart borders like creases, 
 - `shapeEdits` changes the stack of an existing shape: `set`, `append`, `insert` at `index`, `replace` at `index`, `remove` `count` edits from `index`, or `clear`. It returns the stack length and topology.
 - `shapeTopology` reports vertex, edge, face and triangle counts, Euler characteristic, shells, open and sharp edges, bounds, area, enclosed volume and parts. `upTo` stops after that many edits; `select` resolves a selector on the result.
 - `exportOBJ` with `"polygons":true` writes a shape's quads and n-gons with `g part<n>` groups.
+- `shapeDependencies`, `shapeRename`, `shapeRemove` and `shapeModifiers` are described in [Modifiers](Modifiers.md#agent-operations).
 
 ## Swift API
 
 `PolyMesh` is an immutable half-edge mesh with constant-time adjacency: `next`, `prev`, `twins`, `edges`, `outgoing(_:)`, `vertexFaces(_:)`, `edgeFaces(_:)` and geometric helpers such as `faceNormal`, `dihedral` and `volume`. Create one from a `Mesh` with `PolyMesh(_:)` or from explicit polygons with `PolyMesh(positions:faces:uvs:parts:)`. `select(_:)` resolves a `PolySelector`; `converting(_:to:)` changes element. `applying(_:)` runs one `PolyEdit` or a stack; `mesh(smoothingAngle:)` triangulates for rendering; `exportOBJ()` writes polygons. `ShapeRecipe.polygons(source:upTo:)` returns the polygon mesh behind an edited shape, which is what an interactive edit mode should display and pick against before it appends the edit through `Game.modelShape`.
 
-Booleans, seam-based UV unwrapping and decimation are separate mesh tools and are not part of this stack.
+Booleans, UV unwrapping, decimation and repair are also stack entries; see [Modifiers](Modifiers.md). The [mesh tools](MeshTools.md) apply them once to a mesh or model and register the result.

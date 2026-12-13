@@ -4,6 +4,8 @@ Five operations work on triangle meshes that already exist in a project. `boolea
 
 A source is a built-in `cube` or `sphere`, a `shape`, a mesh asset or a model asset, read at rest. A result is a static GLB registered as a model under a new key, ready for `put.mesh` and for the next tool. The same request always writes the same bytes. Every operation runs through the CLI, as an MCP tool and inside a [worker draft](ParallelAuthoring.md).
 
+These tools bake a result once. To keep a boolean, repair, unwrap or reduction live inside a shape, rerunning when the shape or its operand changes, use the matching [modifier](Modifiers.md) stack entry instead: `boolean`, `repair`, `unwrap` or `decimate`.
+
 ## Cut a sheave
 
 This turns a disc into a rope sheave: bore the axle hole, cut the rope groove with a torus, lay out the texture and make a lighter copy.
@@ -141,6 +143,7 @@ Steps run in that order. A planar hole is filled by ear clipping, any other with
 | --- | --- | --- |
 | `method` | `charts` | `charts` grows charts from seed faces while face normals stay within `angle` of the chart's direction, then splits any chart that stretches more than `maximumStretch`. `angle` cuts every edge sharper than `angle`. `seams` cuts only the listed edges. |
 | `seams` | none | Edges as `[vertex, vertex]` pairs of indices into one part. Every method honours them. |
+| `seamSelect` | none | Edges picked by an edge [`PolySelector`](PolygonModeling.md#selections) on one part, welded into polygons first, added to `seams`. For example `{"kind":"box","element":"edge","low":[-1,0.49,-1],"high":[1,0.51,1]}` cuts around the top of a unit cube. |
 | `angle` | 60 | Degrees, 0 to 180 |
 | `maximumStretch` | 1.15 | `charts` only, 1 to 1000 |
 | `relax` | 0 | Rounds of as-rigid-as-possible relaxation after flattening. Evens out texel density at some cost in angles. |
@@ -233,9 +236,9 @@ No layout in these runs had overlap or a flipped triangle. Large charts dominate
 
 ## Limits
 
-- Booleans need closed operands that do not intersect themselves. They do not resolve self-intersections or merge the triangles of a cut face back together.
+- Booleans need closed operands that do not intersect themselves. They do not resolve self-intersections. `booleanMesh` leaves a cut face as triangles; the `boolean` stack entry merges them back into polygons.
 - Result positions are floats. Exact intersection points round to the nearest one, and slivers thinner than that are dropped while the surface stays closed. Two sheets closer than float resolution could in principle round through each other. No test has produced it.
 - `maximumError` bounds the quadric error, not the Hausdorff distance.
 - Chart packing places bounding rectangles, so coverage is typically 40% to 75%. Growing charts by normal direction splits a developable surface such as a cylinder wall that a smarter cut would keep whole. Use `method: "seams"` or `angle` when you know better.
-- Seams are named by vertex index, which suits generated meshes more than hand selection.
+- `seams` names vertices by index, which suits generated meshes. `seamSelect` picks edges by position, normal or topology instead.
 - Results are static. A rigged model is read at rest and loses its skin.
