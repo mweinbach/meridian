@@ -2,8 +2,11 @@
 import Meridian
 import SwiftUI
 
-/// Numeric fields for one edit. `change` re-runs the edit with the new value.
+/// Fields for one edit. `change` re-runs the edit with the new value; `index` is its place in
+/// the stack, for the controls that read the scene or the selection.
 struct MeshEditFields: View {
+    let editor: Editor
+    let index: Int
     let edit: PolyEdit
     let change: ((inout PolyEdit) -> Void) -> Void
 
@@ -32,6 +35,40 @@ struct MeshEditFields: View {
                 }
             case .toggle(let get, let set):
                 Toggle(field.id, isOn: Binding(get: { get(edit) }, set: { on in change { set(&$0, on) } })).controlSize(.small)
+            case .asset(let list, let none, let get, let set):
+                let options = list == .operand ? editor.meshShown.map { editor.meshOperands(for: $0.key) } ?? [] : editor.game.textureNames
+                let value = get(edit)
+                choice(field.id, value: value.map { options.contains($0) ? $0 : "\($0) (missing)" }, options: options,
+                       optional: none != nil, fallback: none ?? "Choose…") { picked in change { set(&$0, picked) } }
+            case .modelPart(let asset, let get, let set):
+                if let name = asset(edit), let model = editor.game.model(name) {
+                    let parts = model.parts.enumerated().map { "\($0.offset) \($0.element.materialName ?? "(unnamed)")" }
+                    let value = get(edit).flatMap { part in (try? part.resolve(in: model, named: name)).map { parts[$0] } ?? part.description }
+                    choice(field.id, value: value, options: parts, fallback: "All parts") { picked in
+                        change { set(&$0, picked.flatMap { parts.firstIndex(of: $0) }.map(ModelPartReference.index)) }
+                    }
+                }
+            case .points(let range, let get, let set):
+                MeshPointList(label: field.id, points: get(edit), range: range) { points in change { set(&$0, points) } }
+            case .seed(let get, let set):
+                HStack(spacing: 4) {
+                    Text(field.id).foregroundStyle(Ink.muted)
+                    Spacer()
+                    NumberField(value: Double(get(edit)), fieldLabel: field.id) { v in
+                        guard let whole = Int(exactly: v.rounded()), (0...Int(Int32.max)).contains(whole) else { NSSound.beep(); return }
+                        change { set(&$0, whole) }
+                    }.frame(width: 80)
+                    GlyphButton("dice", "Another seed") { change { set(&$0, Int.random(in: 1...Int(Int32.max))) } }
+                }
+            case .seams(let count):
+                let n = count(edit)
+                HStack(spacing: 6) {
+                    Text("\(n) seam edge\(n == 1 ? "" : "s")").foregroundStyle(Ink.muted)
+                    Spacer()
+                    Button("From selection") { editor.setUnwrapSeams(index) }.controlSize(.mini)
+                        .help("Use the selected edges as seams. Pick them on the mesh just before or after this unwrap.")
+                    Button("Clear") { change { $0.modifier.seams = nil } }.controlSize(.mini).disabled(n == 0)
+                }
             }
         }
     }

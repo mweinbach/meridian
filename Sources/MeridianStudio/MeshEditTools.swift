@@ -2,12 +2,11 @@
 import Foundation
 import Meridian
 
-/// One entry of the edit-mode tool list. The list is data, so other mesh tools (booleans,
-/// unwrapping, decimation) can join it by appending to `all`.
+/// One entry of the edit-mode tool list. The list is data: a tool joins it by appending to `all`.
 @MainActor struct MeshTool: Identifiable {
     enum Group: String, CaseIterable {
         case build = "Build", cut = "Cut", join = "Join", remove = "Remove", normals = "Normals"
-        case shading = "Shading", generate = "Generate"
+        case shading = "Shading", generate = "Generate", modifiers = "Modifiers"
     }
     nonisolated let id: String
     let title: String
@@ -76,7 +75,7 @@ import Meridian
             edit.offset = V3(max(0.01, bounds.high.x - bounds.low.x), 0, 0)
         },
         .edit("solidify", in: .generate, whole: true) { edit, _ in edit.amount = 0.1 },
-    ]
+    ] + modifiers
 
     static func named(_ id: String) -> MeshTool? { all.first { $0.id == id } }
 }

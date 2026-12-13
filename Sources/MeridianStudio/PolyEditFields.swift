@@ -10,30 +10,42 @@ struct PolyEditField: Identifiable {
         case vector((PolyEdit) -> D3, (inout PolyEdit, D3) -> Void)
         case choice([String], (PolyEdit) -> String, (inout PolyEdit, String) -> Void)
         case toggle((PolyEdit) -> Bool, (inout PolyEdit, Bool) -> Void)
+        /// Another asset of the scene. `none` names the choice of no asset; without it one is required.
+        case asset(AssetList, none: String?, (PolyEdit) -> String?, (inout PolyEdit, String?) -> Void)
+        /// One part of the model the edit reads, or all of them. Shown only when that asset is a model.
+        case modelPart((PolyEdit) -> String?, (PolyEdit) -> ModelPartReference?, (inout PolyEdit, ModelPartReference?) -> Void)
+        /// Points edited by number, added, removed and reordered.
+        case points(ClosedRange<Int>, (PolyEdit) -> [V3], (inout PolyEdit, [V3]) -> Void)
+        /// A whole number that only varies a pattern, with a button for a fresh one.
+        case seed((PolyEdit) -> Int, (inout PolyEdit, Int) -> Void)
+        /// Unwrap seams: a count, set from the edge selection or cleared.
+        case seams((PolyEdit) -> Int)
     }
+    /// Which assets an asset field offers.
+    enum AssetList { case operand, texture }
     let id: String
     let control: Control
 }
 
 extension PolyEdit {
-    private static let degrees = 180 / Double.pi
-    private typealias Field = PolyEditField
+    static let degrees = 180 / Double.pi
+    typealias Field = PolyEditField
 
-    private static func number(_ label: String, _ path: WritableKeyPath<PolyEdit, Float?>, default fallback: Float = 0,
+    static func number(_ label: String, _ path: WritableKeyPath<PolyEdit, Float?>, default fallback: Float = 0,
                                in range: ClosedRange<Double> = -1e6...1e6, scale: Double = 1) -> Field {
         Field(id: label, control: .number({ Double($0[keyPath: path] ?? fallback) * scale },
                                           { $0[keyPath: path] = Float(min(range.upperBound, max(range.lowerBound, $1)) / scale) }))
     }
 
-    private static func integer(_ label: String, _ range: ClosedRange<Int>, default fallback: Int = 1) -> Field {
+    static func integer(_ label: String, _ range: ClosedRange<Int>, default fallback: Int = 1) -> Field {
         Field(id: label, control: .integer(range, { $0.count ?? fallback }, { $0.count = min(range.upperBound, max(range.lowerBound, $1)) }))
     }
 
-    private static func vector(_ label: String, _ path: WritableKeyPath<PolyEdit, V3?>, default fallback: V3 = .zero, scale: Double = 1) -> Field {
+    static func vector(_ label: String, _ path: WritableKeyPath<PolyEdit, V3?>, default fallback: V3 = .zero, scale: Double = 1) -> Field {
         Field(id: label, control: .vector({ D3($0[keyPath: path] ?? fallback) * scale }, { $0[keyPath: path] = V3($1 / scale) }))
     }
 
-    private static func mode(_ label: String, _ options: [String]) -> Field {
+    static func mode(_ label: String, _ options: [String]) -> Field {
         Field(id: label, control: .choice(options, { $0.mode ?? options[0] }, { $0.mode = $1 }))
     }
 
@@ -82,18 +94,19 @@ extension PolyEdit {
         case "trisToQuads": return [Self.number("Angle · °", \.angle, default: 0.7, in: 0...180, scale: Self.degrees)]
         case "mirror":
             return [Field(id: "Axis", control: .choice(["x", "y", "z"], { $0.axis ?? "x" }, { $0.axis = $1 })),
-                    Self.vector("Plane point · m", \.point), Self.number("Weld · m", \.amount, default: 1e-4, in: 0...1e6)]
+                    Self.vector("Plane point · m", \.point), Self.number("Weld · m", \.amount, default: 1e-4, in: 0...1e6),
+                    Self.flag("Clip at the plane", \.modifier.clip, default: false)]
         case "array":
             return [Self.integer("Copies", 1...256), Self.vector("Step · m", \.offset), Self.vector("Turn · °", \.rotation, scale: Self.degrees),
-                    Self.number("Weld · m", \.amount, default: 1e-4, in: 0...1e6)]
-        case "solidify": return [Self.number("Thickness · m", \.amount, default: 0.1)]
+                    Self.number("Weld · m", \.amount, default: 1e-4, in: 0...1e6)] + arrayFields
+        case "solidify": return [Self.number("Thickness · m", \.amount, default: 0.1)] + solidifyFields
         case "subdivide": return [Self.integer("Levels", 1...6)]
         case "sharp": return [Self.mode("Edges", ["mark", "clear"])]
         case "crease": return [Self.number("Crease", \.amount, in: 0...1)]
         case "autoSmooth": return [Self.number("Angle · °", \.angle, in: 0...180, scale: Self.degrees)]
         case "part":
             return [Field(id: "Part", control: .integer(0...65535, { $0.part ?? 0 }, { $0.part = min(65535, max(0, $1)) }))]
-        default: return []
+        default: return modifierFields
         }
     }
 }

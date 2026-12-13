@@ -16,6 +16,10 @@ struct MeshStackList: View {
                 base
                 ForEach(Array(edits.enumerated()), id: \.offset) { index, edit in
                     row(index, edit, of: edits.count)
+                    if let problem = session.problem(index) {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(Ink.axes[0])
+                            .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 7).padding(.bottom, 2)
+                    }
                     if session.inspected == index { detail(index, edit, of: edits.count) }
                 }
             }
@@ -52,7 +56,8 @@ struct MeshStackList: View {
     }
 
     private func row(_ index: Int, _ edit: PolyEdit, of count: Int) -> some View {
-        let chosen = session.inspected == index, applied = index < session.shown, mark = session.rollback == index + 1
+        let chosen = session.inspected == index, mark = session.rollback == index + 1
+        let applied = index < session.shown && session.problems[index] == nil
         return Button {
             session.inspected = chosen ? nil : index
             editor.meshChanged()
@@ -66,6 +71,10 @@ struct MeshStackList: View {
                     if !detail.isEmpty { Text(detail).font(.system(size: 10)).foregroundStyle(Ink.muted).lineLimit(1).truncationMode(.tail) }
                 }
                 Spacer(minLength: 0)
+                if session.problems[index] != nil {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(Ink.axes[0])
+                        .help("Skipped: this edit fails, so the mesh shows the stack without it")
+                }
                 if edit.select?.isIndexed == true {
                     Image(systemName: "number").font(.system(size: 9)).foregroundStyle(Ink.gold).help("Chosen by element number")
                 }
@@ -90,7 +99,7 @@ struct MeshStackList: View {
                 Spacer()
                 GlyphButton("trash", "Remove this edit") { editor.deleteMeshEdit(index) }
             }
-            MeshEditFields(edit: edit) { change in editor.changeMeshEdit(index, change) }
+            MeshEditFields(editor: editor, index: index, edit: edit) { change in editor.changeMeshEdit(index, change) }
             MeshEditTarget(edit: edit)
         }.padding(8).background(Ink.inset.opacity(0.6), in: RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Ink.border)).padding(.bottom, 3)

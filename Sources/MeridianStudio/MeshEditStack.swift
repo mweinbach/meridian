@@ -74,14 +74,20 @@ extension Editor {
     }
 
     /// Change the values of any edit in the stack. The newest edit goes through the adjust
-    /// path so repeated changes stay one undo step.
+    /// path so repeated changes stay one undo step. A change the core refuses leaves the stack
+    /// as it was and keeps the core's message on that entry's row.
     func changeMeshEdit(_ index: Int, _ change: (inout PolyEdit) -> Void) {
         guard let session = meshSession, session.edits.indices.contains(index) else { return }
-        if let last = meshAdjustable, last.index == index { adjustMeshEdit(change); return }
-        var edits = session.edits
-        change(&edits[index])
-        guard edits[index] != session.edits[index] else { return }
-        setMeshStack(edits, label: "Change \(edits[index].title.lowercased())", rollback: session.rollback, inspect: index)
+        message = nil
+        let applied: Bool
+        if let last = meshAdjustable, last.index == index { applied = adjustMeshEdit(change) }
+        else {
+            var edits = session.edits
+            change(&edits[index])
+            guard edits[index] != session.edits[index] else { return }
+            applied = setMeshStack(edits, label: "Change \(edits[index].title.lowercased())", rollback: session.rollback, inspect: index)
+        }
+        if !applied, let message { session.refused = (index, message) }
     }
 
     /// Remove every edit. A parametric shape returns to its plain recipe.
