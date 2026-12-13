@@ -14,7 +14,7 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object]
   [--job PATH.json] [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
   [--cache PATH.mcache [--bake-cache]] [--subtick nearest|blend|velocity] [--shutter-samples 1...64]
-  [--shutter-curve box|triangle|cosine] [--frame-range FIRST-LAST]
+  [--shutter-curve box|triangle|cosine] [--frame-range FIRST-LAST] [--baked DIR]
 1 free flight, 2 first person, 3 third person. WASD move, Shift sprint, Space jump, Q/E fly down/up.
 F interact, Backspace return to checkpoint, Return restart completed mission. --hud includes UI in PNG captures.
 T cycles authored environments. H hides or shows the interface. --view overrides a saved opening sequence.
@@ -39,7 +39,8 @@ The default duration is the remaining sequence. F skips a skippable sequence dur
 --cache plays a --sequence from a baked simulation cache instead of stepping it; --bake-cache bakes or resumes it
 first. --shutter-samples renders that many stratified times per frame between 60 Hz ticks (--subtick blend by
 default), so any --shutter from 0 to 360° works; --frame-range renders part of a --frames sequence, for splitting
-a render across processes. See Docs/SimulationCache.md.
+a render across processes. --baked plays each sequence from DIR/NAME.mcache when it matches the sequence's start,
+and simulates live otherwise. See Docs/SimulationCache.md.
 --shot renders one shot of --sequence, or * for each, with its camera and look; --edit renders a stored
 edit with its transitions, and --animatic holds one pose per clip. Both need --movie or --frames.
 --benchmark measures offscreen frames including HDR readback, with JSON timings in milliseconds.
@@ -91,6 +92,7 @@ private struct Options {
     var shutterSamples: Int?
     var shutterCurve: ShutterCurve?
     var frameRange: [Int]?
+    var baked: URL?
     var timed: Bool { cache != nil || subTick != nil || shutterSamples != nil || frameRange != nil }
 
     init() throws {
@@ -199,6 +201,9 @@ private struct Options {
                 guard let path = args.next(), !path.isEmpty else { throw UsageError() }
                 cache = path
             case "--bake-cache": bakeCache = true
+            case "--baked":
+                guard let path = args.next(), !path.isEmpty else { throw UsageError() }
+                baked = URL(fileURLWithPath: path, isDirectory: true)
             case "--subtick":
                 guard let raw = args.next(), let mode = SubTickMode(rawValue: raw) else { throw UsageError() }
                 subTick = mode
@@ -260,6 +265,7 @@ private struct Options {
     }
 
     func applyOptions(_ game: Game) throws {
+        if let baked { game.playBakedSequences(from: baked) }
         if let preset { try game.applyEnvironment(named: preset) }
         if portrait || viewMode != nil { game.stopCutscene() }
         if let viewMode { game.setView(viewMode) }

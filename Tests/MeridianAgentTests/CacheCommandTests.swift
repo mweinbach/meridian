@@ -84,6 +84,19 @@ final class CacheCommandTests: XCTestCase {
         try send(#"{"op":"bakeCache","path":"Caches/drop.mcache","sequence":"drop","frames":5,"replace":true}"#)
     }
 
+    func testBakedPlaybackPresentsCachedTicksInTheLiveSession() throws {
+        try stage()
+        try send(#"{"op":"bakeCache","path":"Caches/drop.mcache","sequence":"drop","frames":10}"#)
+        XCTAssertEqual(try send(#"{"op":"bakedPlayback","folder":"Caches"}"#).at("/presented"), .integer(0))
+        try send(#"{"op":"director","action":"play","name":"drop"}"#)
+        try send(#"{"op":"step","ticks":15}"#)
+        let report = try send(#"{"op":"bakedPlayback"}"#)
+        XCTAssertEqual(try report.at("/presented"), .integer(9))
+        XCTAssertNil(try report.at("/fallback"))
+        XCTAssertNotNil(try report.at("/folder"))
+        XCTAssertNil(try send(#"{"op":"bakedPlayback","folder":null}"#).at("/folder"))
+    }
+
     func testCacheArgumentsAreChecked() throws {
         try stage()
         for bad in [#""path":"c.bin","sequence":"drop""#, #""path":"c.mcache","sequence":"nope""#,

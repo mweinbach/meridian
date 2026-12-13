@@ -252,6 +252,8 @@ public final class Game {
     var dragWork: [String: WaterDragWork] = [:]
     /// Offline solver settings for a simulation-cache bake. Never saved or forked.
     var simulationQuality: SimulationQuality?
+    /// Sequences presented from baked caches; see SimulationPlayback.swift.
+    public internal(set) var bakedPlayback: BakedPlayback?
     /// Presentation time past `tick`, 0..<1, for sub-tick rendering. Cameras,
     /// curves and clips sample at the exact time; simulation never reads it.
     public internal(set) var presentationFraction: Double = 0
@@ -858,6 +860,7 @@ public final class Game {
         precondition(ticks >= 0)
         for _ in 0..<ticks {
             if playback?.paused == true { return }
+            if bakedPlayback != nil, advanceBaked() { continue }
             FluidSoundSource.retain(self)
             let submitted = replay == nil ? input : nextReplayInput()
             let input = playback == nil ? submitted : Input()

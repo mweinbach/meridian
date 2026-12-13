@@ -19,6 +19,9 @@ extension Catalog {
             "replace": "discard a stale or damaged cache and bake again, default false"
         ]) { _, new in new }),
         "cacheStatus": Operation("Check a simulation cache against a scene: missing, stale (with every reason, such as an edited entity or solver setting), damaged, or ready with its frame count. Also returns the cache's source, quality, size and bake time.", required: ["path"], Catalog.cacheSource),
+        "bakedPlayback": Operation("Play sequences in the live session from baked caches: a sequence named X uses folder/X.mcache when its first tick matches the cache's first frame exactly, presenting each cached tick instead of simulating it, and simulates on live where the cache ends. Missing, stale, lossy or offline-quality caches play live; fallback says why. Not saved with the scene.", [
+            "folder": "project-relative folder of {sequence}.mcache files; null stops baked playback"
+        ]),
         "cacheSample": Operation("Read the cached simulation at a time without stepping or changing the live session: the state at that tick, or blended between ticks for a fractional time, as a timeline scrubs. Returns the sequence tick and each requested entity's position, rotation and velocity. The cache must have been baked from the live session.", required: ["path", "time"], [
             "path": "project-relative .mcache file",
             "time": "ticks after the cache's start; fractions blend neighbouring ticks",
@@ -42,6 +45,12 @@ struct CacheStatusReport: Encodable {
     var sessions: Int?
 }
 
+struct BakedPlaybackReport: Encodable {
+    let folder, playing: String?
+    let presented: Int
+    let fallback: String?
+}
+
 struct CacheSampleReport: Encodable {
     struct Body: Encodable {
         let id: String
@@ -58,6 +67,7 @@ struct CacheSampleReport: Encodable {
 extension AgentSession {
     func cacheOperation(_ op: String, _ a: Arguments) throws -> any Encodable {
         let project = try project()
+        if op == "bakedPlayback" { return try bakedPlayback(project, a) }
         let path = try a.string("path")
         guard path.lowercased().hasSuffix("." + SimulationCache.fileExtension) else {
             throw Fault("path must end in .\(SimulationCache.fileExtension)")
@@ -124,6 +134,17 @@ extension AgentSession {
             report.sessions = info.sessions
         }
         return report
+    }
+
+    private func bakedPlayback(_ project: GameProject, _ a: Arguments) throws -> any Encodable {
+        if a.fields["folder"] != nil, a.fields["folder"] != .null {
+            game.playBakedSequences(from: try project.resolve(expanded(a.string("folder"))))
+        } else if a.fields["folder"] == .null {
+            game.playBakedSequences(from: nil)
+        }
+        let baked = game.bakedPlayback
+        return BakedPlaybackReport(folder: baked?.folder.path, playing: baked?.playing, presented: baked?.presented ?? 0,
+                                   fallback: baked?.fallback)
     }
 
     private func cacheSample(_ url: URL, _ a: Arguments) throws -> any Encodable {

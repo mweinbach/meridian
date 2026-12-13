@@ -233,3 +233,61 @@ final class SimulationCacheTests: XCTestCase {
     }
 }
 
+
+final class BakedPlaybackTests: XCTestCase {
+    func testSequencesPlayFromTheirCacheAndContinueLiveWhereItEnds() throws {
+        let scene = try CacheStage.workshop()
+        let folder = CacheStage.temporary().deletingLastPathComponent()
+        try SimulationCache.bake(scene, source: SimulationCacheSource(sequence: "take"), frames: 40, to: folder.appendingPathComponent("take.mcache"))
+        let live = try scene.fork(), baked = try scene.fork()
+        baked.playBakedSequences(from: folder)
+        try live.playCutscene("take")
+        try baked.playCutscene("take")
+        let clock = ContinuousClock()
+        var stepping = Duration.zero, presenting = Duration.zero
+        for tick in 1...60 {
+            stepping += clock.measure { live.step() }
+            presenting += clock.measure { baked.step() }
+            if tick == 39 { XCTAssertEqual(baked.bakedPlayback?.playing, "take") }
+            if tick % 13 == 0 || tick == 39 || tick == 40 { XCTAssertEqual(try baked.save(), try live.save(), "tick \(tick)") }
+        }
+        XCTAssertEqual(try baked.save(), try live.save())
+        XCTAssertEqual(baked.bakedPlayback?.presented, 39)
+        XCTAssertNil(baked.bakedPlayback?.playing)
+        XCTAssertNil(baked.bakedPlayback?.fallback)
+        print("baked playback: stepping \(stepping / 60) per tick, cached \(presenting / 60) per tick (first 39 cached)")
+    }
+
+    func testMissingOrStaleCachesFallBackToLiveSimulation() throws {
+        let scene = try CacheStage.workshop(ocean: false)
+        let folder = CacheStage.temporary().deletingLastPathComponent()
+        let game = try scene.fork()
+        game.playBakedSequences(from: folder)
+        try game.playCutscene("take")
+        game.step(ticks: 2)
+        XCTAssertEqual(game.bakedPlayback?.presented, 0)
+        XCTAssertTrue(game.bakedPlayback?.fallback?.hasPrefix("no cache at") == true)
+
+        try SimulationCache.bake(scene, source: SimulationCacheSource(sequence: "take"), frames: 10, to: folder.appendingPathComponent("take.mcache"))
+        let edited = try scene.fork(), reference = try scene.fork()
+        for game in [edited, reference] {
+            var crate = try XCTUnwrap(game.entities["crate2"])
+            crate.position.y += 0.3
+            try game.upsert(crate)
+        }
+        edited.playBakedSequences(from: folder)
+        try edited.playCutscene("take")
+        try reference.playCutscene("take")
+        edited.step(ticks: 12)
+        reference.step(ticks: 12)
+        XCTAssertEqual(edited.bakedPlayback?.presented, 0)
+        XCTAssertEqual(edited.bakedPlayback?.fallback, "take.mcache was baked from a different start")
+        XCTAssertEqual(try edited.save(), try reference.save())
+        // Started mid-sequence: no cache frame matches, so it runs live.
+        let late = try scene.fork()
+        late.playBakedSequences(from: folder)
+        try late.playCutscene("take", at: 5)
+        late.step(ticks: 3)
+        XCTAssertEqual(late.bakedPlayback?.presented, 0)
+    }
+}
