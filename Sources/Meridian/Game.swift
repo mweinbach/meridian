@@ -189,6 +189,8 @@ public final class Game {
     private var poses: [PoseKey: BakedPose] = [:]
     public internal(set) var mission: Mission?
     public internal(set) var cutscenes: [String: Cutscene] = [:]
+    /// Visual property loops on the world clock, keyed by name.
+    public internal(set) var animations: [String: SceneLoop] = [:]
     public internal(set) var environmentPresets: [String: SceneEnvironment] = [:]
     public internal(set) var replay: ReplayState?
     public internal(set) var playback: CutscenePlayback? {
@@ -659,7 +661,7 @@ public final class Game {
             // fixture endpoint, even when neither endpoint was edited.
             for (name, joint) in joints { try joint.validate(name, in: entities) }
         }
-        if (!cutscenes.isEmpty || !routes.isEmpty) && (entity.collides || old?.parent != entity.parent) {
+        if (!cutscenes.isEmpty || !routes.isEmpty || !animations.isEmpty) && (entity.collides || old?.parent != entity.parent) {
             let affected = old?.parent == entity.parent ? [entity.id] : subtree(entity.id)
             for id in affected {
                 guard let child = entities[id], child.collides else { continue }
@@ -670,6 +672,9 @@ public final class Game {
                     if let actors = shot.actors, child.hasStagedAncestor(in: entities, actors: actors) {
                         throw SceneError.invalidEntity(id)
                     }
+                }
+                if child.carriedByTracks(cutscenes.values.map(\.tracks) + animations.values.map(\.tracks), in: entities) {
+                    throw SceneError.invalidEntity(id)
                 }
             }
         }
@@ -764,7 +769,8 @@ public final class Game {
         guard mission?.references(anyOf: removed) != true,
               !triggers.contains(where: { !removed.contains($0.key) && $0.value.references(removed) }),
               !joints.values.contains(where: { removed.contains($0.a) || $0.b.map(removed.contains) == true }),
-              !cutscenes.values.contains(where: { $0.references(anyOf: removed) }) else { return false }
+              !cutscenes.values.contains(where: { $0.references(anyOf: removed) }),
+              !animations.values.contains(where: { $0.references(anyOf: removed) }) else { return false }
         for key in keys {
             if entities[key]?.fracture != nil { wallCount -= 1 }
             fractureCache.remove(key)
@@ -1379,6 +1385,7 @@ public final class Game {
         let routes: [String: ActorRoute]?
         let triggers: [String: TriggerBinding]?
         let slides: [String: SlidePlayback]?
+        var animations: [String: SceneLoop]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1424,7 +1431,8 @@ public final class Game {
                                 cloudPhase: tick == 0 ? nil : cloudPhase,
                                 joints: joints.isEmpty ? nil : joints, physicsRest: physicsRest.isEmpty ? nil : physicsRest,
                                 replay: replay, routes: routes.isEmpty ? nil : routes,
-                                triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides)
+                                triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides,
+                                animations: animations.isEmpty ? nil : animations)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1602,6 +1610,10 @@ public final class Game {
         }
         guard shots.count <= 256 else { throw SceneError.invalidSnapshot }
         for (name, shot) in shots { try shot.validate(name: name, entities: restored, assets: library) }
+        guard (snapshot.animations?.count ?? 0) <= SceneLoop.maximumCount else { throw SceneError.invalidSnapshot }
+        for (name, loop) in snapshot.animations ?? [:] {
+            try loop.validate(name: name, entities: restored, lights: snapshot.environment?.lights.count ?? 0)
+        }
         for (id, binding) in snapshot.triggers ?? [:] {
             try binding.validate(id, in: restored, shots: shots, assets: library)
         }
@@ -1666,6 +1678,7 @@ public final class Game {
         clothGrids.removeAll()
         mission = snapshot.mission
         cutscenes = snapshot.cutscenes ?? [:]
+        animations = snapshot.animations ?? [:]
         playback = snapshot.playback
         replay = snapshot.replay
         routes = snapshot.routes ?? [:]

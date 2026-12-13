@@ -47,16 +47,22 @@ struct PoseClock {
     var shot: Cutscene?
     var avatar: DrivenActor?
     var game: Game?
+    /// World-clock loops with entity tracks, in name order.
+    var loops: [SceneLoop] = []
 
+    /// Layers in order: driven avatar, world loops, actor keys, then the
+    /// sequence's property tracks. Each later layer wins for what it writes.
     func place(_ entity: inout Entity) {
         if let avatar, avatar.id == entity.id {
             entity.position = avatar.feet
             entity.yaw = avatar.yaw
             if avatar.hidden { entity.hidden = true }
         }
+        for loop in loops { loop.tracks.apply(to: &entity, at: loop.time(at: Double(worldTick))) }
         if let keys = shot?.actors?[entity.id], let tick = playback?.tick {
             ActorKey.apply(keys.segment(at: tick), to: &entity)
         }
+        if let tracks = shot?.tracks, let tick = playback?.tick { tracks.apply(to: &entity, at: Double(tick)) }
     }
 
     func sample(_ entity: Entity) -> PoseSample? {
@@ -106,7 +112,8 @@ extension Game {
     var poseClock: PoseClock {
         let shot = activeCutscene
         return PoseClock(worldTick: tick, playback: playback, shot: shot, avatar: drivenActor(hide: playback == nil),
-                         game: avatar?.groundFeet == true || shot?.reaches != nil ? self : nil)
+                         game: avatar?.groundFeet == true || shot?.reaches != nil ? self : nil,
+                         loops: animations.isEmpty ? [] : orderedLoops.filter { $0.tracks.animatesEntities })
     }
 
     /// Runtime state change. Keep the previous key only while it can contribute

@@ -131,10 +131,13 @@ public struct Cutscene: Codable, Equatable, Sendable {
     public var sky: [SkyKey]?
     public var cues: [CutsceneCue]?
     public var skippable: Bool?
+    /// Property curves applied after camera, actor and sky keys, in order.
+    public var tracks: [PropertyTrack]?
 
     public init(duration: Int, cameras: [CameraKey], actors: [String: [ActorKey]]? = nil,
                 sky: [SkyKey]? = nil, cues: [CutsceneCue]? = nil, skippable: Bool = true,
-                clips: [String: [AnimationKey]]? = nil, reaches: [String: [ReachTrack]]? = nil) {
+                clips: [String: [AnimationKey]]? = nil, reaches: [String: [ReachTrack]]? = nil,
+                tracks: [PropertyTrack]? = nil) {
         self.duration = duration
         self.cameras = cameras
         self.actors = actors
@@ -143,6 +146,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
         self.sky = sky
         self.cues = cues
         self.skippable = skippable
+        self.tracks = tracks
     }
 
     /// Update all references together when an entity is renamed.
@@ -161,6 +165,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
         if let cues {
             for i in cues.indices where cues[i].source == old { shot.cues?[i].source = name }
         }
+        shot.tracks = tracks?.renamingEntity(old, to: name)
         return shot
     }
 
@@ -172,9 +177,17 @@ public struct Cutscene: Codable, Equatable, Sendable {
             || actors?.keys.contains(where: ids.contains) == true
             || clips?.keys.contains(where: ids.contains) == true
             || cues?.contains { $0.source.map(ids.contains) == true } == true
+            || tracks?.references(anyOf: ids) == true
     }
 
-    func validate(name: String, entities: [String: Entity], assets: Assets) throws {
+    /// Drop tracks of a deleted scene light and renumber later lights.
+    public func removingLight(_ index: Int) -> Self {
+        var shot = self
+        shot.tracks = tracks?.removingLight(index)
+        return shot
+    }
+
+    func validate(name: String, entities: [String: Entity], assets: Assets, lights: Int? = nil) throws {
         func require(_ id: String?) throws {
             if let id, entities[id] == nil { throw SceneError.invalidEntity(id) }
         }
@@ -218,6 +231,13 @@ public struct Cutscene: Codable, Equatable, Sendable {
             if let sound = cue.sound, assets.sounds[sound] == nil { throw SceneError.missingAsset(sound) }
             try require(cue.source)
             lastTick = cue.tick
+        }
+        if let tracks {
+            do {
+                try tracks.validate(entities: entities, lights: lights, span: 0...Double(duration), allowsCamera: true)
+            } catch let error as TrackError {
+                throw TrackError("Sequence \(name): \(error.message)")
+            }
         }
     }
 }
