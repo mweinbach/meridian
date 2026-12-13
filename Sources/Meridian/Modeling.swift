@@ -81,24 +81,10 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     /// A `mesh` recipe needs its `source` mesh.
     public func build(source base: Mesh? = nil) throws -> Mesh {
         guard edits != nil || source != nil || smoothing != nil || kind == "mesh" else { return try primitive() }
-        guard kind != "hair" else { throw ModelingError("Hair cannot carry polygon edits") }
-        guard (kind == "mesh") == (source != nil) else { throw ModelingError("Only a mesh recipe names a source") }
-        let smoothing = self.smoothing ?? .pi / 6
-        guard (0...Float.pi).contains(smoothing) else { throw ModelingError("Smoothing must be 0...π radians") }
-        guard (edits?.count ?? 0) <= PolyEdit.maximumStack else {
-            throw ModelingError("Expected at most \(PolyEdit.maximumStack) edits")
-        }
-        let start: Mesh
-        if kind == "mesh" {
-            guard let base else { throw ModelingError("Mesh source \(source ?? "") is not loaded") }
-            start = base
-        } else {
-            start = try primitive()
-        }
-        return try PolyMesh(start).applying(edits ?? []).mesh(smoothingAngle: smoothing)
+        return try polygons(source: base).mesh(smoothingAngle: smoothing ?? .pi / 6)
     }
 
-    private func primitive() throws -> Mesh {
+    func primitive() throws -> Mesh {
         let sizes: ClosedRange<Float> = 0.0001...1_000_000
         guard sizes.contains(radius), sizes.contains(height), sizes.contains(thickness) else {
             throw ModelingError("Dimensions must be between 0.0001 and 1000000 meters")
