@@ -22,6 +22,48 @@ The following example works in `meridian serve` or as a JSONL file. It builds a 
 
 Positions are in metres. The world uses +Y up, +X right and −Z forward. Angles in Swift and JSON use radians. Studio labels angles displayed in degrees. One tick is 1/60 s. World coordinates stay in Double precision until a draw becomes camera-relative.
 
+## Selection, snapping and undo
+
+Studio selects a set of objects and lights. One member of the set is active. The inspector edits the active object, and the gizmo and Local orientation follow it.
+
+- **Click** replaces the selection. **Shift-click** adds an object. Shift-click on a selected but inactive object makes it active. Shift-click on the active object removes it. **Command-click** toggles an object without changing the active one.
+- Drag across empty space to box-select. Shift adds the boxed objects, and Command removes them. **Command-A** selects every visible, unlocked object and light. **Shift-Command-A** clears the selection. **Control-Command-I** inverts it.
+- In the hierarchy, Shift-click selects a range and Command-click toggles a row. **Select Children** and **Select Hierarchy** are in the row's context menu and in the **Select** menu.
+- **H** hides the selection and **Option-H** reveals hidden objects. The padlock in a hierarchy row locks the object. The viewport and box selection skip hidden and locked objects and their children. The hierarchy can still select them.
+- The selection survives undo, redo and renaming.
+
+When more than one object is selected, the inspector shows the fields they share. A field whose values differ shows **—**. A change to it applies to every selected object as one undo step.
+
+### Transform a selection
+
+Press **G**, **R** or **S** in the viewport to move, rotate or scale the selection with the pointer. You can also drag the gizmo. While the transform runs:
+
+- **X**, **Y** or **Z** constrains it to an axis. A second press switches between the bar's orientation and World. A third press clears the constraint. **Shift-X**, **Shift-Y** and **Shift-Z** exclude that axis and constrain the transform to the plane of the other two.
+- Type a value: metres to move, degrees to rotate, a factor to scale. **-** flips the sign and **Backspace** edits the value.
+- **Return**, **Space** or a click confirms. **Esc** or a right-click cancels and restores every object.
+- Hold **Shift** to invert the increment setting for the drag.
+
+The transform bar sets the pivot: **Median point**, **Bounding box centre**, **Active element**, **Individual origins** or the **3D cursor**. Shift-right-click places the cursor on a surface, and **Select → Cursor to Selection** moves it to the pivot. The orientation can be **World**, **Local** (the active object) or **View**. A child moves once when its parent is also selected. Fracture fields and fluids keep their up axis upright.
+
+**Edit → Duplicate** (Command-D) copies the selection. **Delete** removes it. **Group** (Command-G) puts the selection under a new locator at the pivot. **Unparent, Keep Transform** (Option-Command-P) moves the selection to the top level without moving it in the world. **Select → Align & Distribute** lines up the selection on an axis, to the low edge, centre, high edge or active object, or spaces it evenly.
+
+### Snapping
+
+The magnet menu enables snapping targets. Snapping applies while you move the selection:
+
+- **Vertex**, **Edge midpoint** and **Bounds** take the nearest point on another object within 14 pixels of the pointer.
+- **Face** places the selection on the surface under the pointer. **Align to surface** also turns the selection's local up axis onto the surface normal.
+- **Terrain** places the selection on the ground under the pointer.
+- **Grid** rounds the position on the constrained plane to the grid step.
+
+A ring in the viewport marks the snapped point, the target type and the surface normal. With the increment button on, moves round to 0.25 m, rotations to 15° and scale to steps of 0.1 unless a target applies. Set these steps in the magnet menu. An axis or plane constraint applies to the snapped point too.
+
+### Undo history
+
+An edit that only changes objects stores the objects as they were before and after the edit. It does not store a copy of the scene. Rapid repeated changes to the same field merge into one step. An edit to scene settings, the mission, sequences, terrain, assets or physics stores a full scene image. Studio keeps up to 2,000 steps and drops the oldest scene images after 192 MiB. Undo doesn't move the free camera.
+
+**Edit → Undo History…** (Option-Command-Z) lists every step and its size. Click a row to go back or forward to that step. Play, physics preview and sequence scrubbing happen on a separate copy of the scene, so the history doesn't change while they run. Undo and redo are unavailable until you stop. Opening a scene clears the history. Saving marks the current step as clean, and returning to that step with undo or redo marks the document as unedited again. If an undo step no longer matches the scene, Studio leaves the scene unchanged and shows a message.
+
 ## Direct a sequence
 
 1. Frame the opening shot with the free camera. Press **Shift-Command-K**, then **+**. Name the sequence. Its first camera key is the current viewport.
