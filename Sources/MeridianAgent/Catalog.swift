@@ -438,4 +438,5 @@ struct Catalog: Encodable {
         .merging(Catalog.poseCommands) { a, _ in a }
         .merging(Catalog.shotCommands) { a, _ in a }
         .merging(Catalog.modifierCommands) { a, _ in a }
+        .merging(Catalog.rigCommands) { a, _ in a }
 }

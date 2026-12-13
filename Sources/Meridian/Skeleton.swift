@@ -39,6 +39,18 @@ public struct SkeletonJoint: Codable, Sendable, Equatable {
         self.limit = limit
     }
 
+    /// A joint at its parent's origin needs only a name.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        parent = try c.decodeIfPresent(String.self, forKey: .parent)
+        position = try c.decodeIfPresent(V3.self, forKey: .position) ?? .zero
+        rotation = try c.decodeIfPresent(Quaternion.self, forKey: .rotation)
+        scale = try c.decodeIfPresent(V3.self, forKey: .scale)
+        tail = try c.decodeIfPresent(V3.self, forKey: .tail)
+        limit = try c.decodeIfPresent(Limit.self, forKey: .limit)
+    }
+
     var local: GLTFAffine {
         let q = rotation ?? .identity
         return .trs(position, V4(Float(q.x), Float(q.y), Float(q.z), Float(q.w)), scale ?? V3(repeating: 1))

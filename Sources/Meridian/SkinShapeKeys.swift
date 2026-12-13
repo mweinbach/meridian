@@ -171,6 +171,14 @@ extension Game {
             return try setShapeKey(name, on: key, value: value)
         }
         guard var entity = entities[id], entity.mesh == key else { throw ModelingError("Entity \(id) does not draw \(key)") }
+        if value == nil {
+            // A track reads and writes the entity's own value.
+            let path = AnimationRegistry.shapeKeyPrefix + name
+            let tracks = cutscenes.values.flatMap { $0.tracks ?? [] } + animations.values.flatMap(\.tracks)
+            guard !tracks.contains(where: { $0.path == path && $0.target.entityID == id }) else {
+                throw ModelingError("A track animates shape key '\(name)' on \(id); remove the track first")
+            }
+        }
         var values = entity.shapeKeys ?? [:]
         values[name] = value
         entity.shapeKeys = values.isEmpty ? nil : values
