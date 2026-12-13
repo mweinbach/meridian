@@ -285,6 +285,7 @@ extension PolyEdit {
         try c.encodeIfPresent(part, forKey: .part)
         try c.encodeIfPresent(angle, forKey: .angle)
         try c.encodeIfPresent(fill, forKey: .fill)
+        if disabled { try c.encode(true, forKey: .disabled) }
         if !modifier.isEmpty { try modifier.encode(to: encoder) }
     }
 }

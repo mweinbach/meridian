@@ -118,8 +118,9 @@ The **Edit stack** group lists the base shape and each edit with its values and 
 - Click an edit to open its values. Changing a value rebuilds the shape as one undo step.
 - The arrows move an edit earlier or later, and the bin removes it. Studio builds the new stack first. If a later edit fails on the new result, Studio reports the failing edit and keeps the old stack.
 - The clock button rolls back to that edit. The viewport shows the mesh as it stood right after the edit, tinted, and the later rows dim. An edit made while rolled back goes in at that point, before the later edits. **Show all** returns to the whole stack. Rolling back changes the view only. The scene, Play and render always use every edit.
-- **Clear** removes every edit. **Collapse…** saves the result as an OBJ asset among the project's models and restarts the shape from it with an empty stack. Collapsing stores faces with more than four sides as triangles and drops sharp edges, creases and parts. A stack holds up to 256 edits.
-- The core has no way to switch an edit off, so the stack has no disable toggle. Use roll back to compare, or remove the edit and undo.
+- The eye on each row turns that edit off without removing it, as one undo step; the row dims and the mesh shows the stack without it. Click it again to turn the edit back on. If a later edit no longer fits without it, for example one that picks faces by number, nothing changes and that later row shows the reason.
+- **Clear** removes every edit. **Apply…** makes the result of the whole stack the shape's base polygons and empties the stack; the open edit's **Apply up to here** button does the same for that edit and the ones before it, keeping the later ones. Applying keeps n-gons, creases, sharp edges, parts and UVs, writes no file, and the shape looks exactly the same. Undo restores the stack. A stack holds up to 256 edits.
+- A mesh shape's **Source** menu also lists other shapes, except those that read this one, so no loop can form.
 
 **Shading** sets the angle past which edges stay hard. **Topology** counts vertices, edges, faces, triangles and shells, gives the volume of a closed mesh, and lists open edges, inward-facing shells, separate shells and faces with more than four sides.
 
@@ -148,7 +149,7 @@ An edit stores a selector, not a list of element numbers, so it can survive chan
 5. The elements nearest up to 32 picked points.
 6. Element numbers.
 
-Vertex and edge selections use forms 2 and 3 when they are exactly the corners or borders of such faces or chains. Forms 1 and 2 by direction or part follow the shape through any earlier change. Shells, flat regions, loops, rings and nearest picks start from a point in the shape's own space, and boxes are fixed in that space. They survive earlier edits that add or remove geometry elsewhere, but not an earlier edit that moves the picked elements away from the point. Element numbers are the last resort for a large irregular selection. The stack marks such an edit with **#**, because any earlier change to the topology makes it act on different elements. Shape the base and the early edits before making such selections, or collapse the stack first.
+Vertex and edge selections use forms 2 and 3 when they are exactly the corners or borders of such faces or chains. Forms 1 and 2 by direction or part follow the shape through any earlier change. Shells, flat regions, loops, rings and nearest picks start from a point in the shape's own space, and boxes are fixed in that space. They survive earlier edits that add or remove geometry elsewhere, but not an earlier edit that moves the picked elements away from the point. Element numbers are the last resort for a large irregular selection. The stack marks such an edit with **#**, because any earlier change to the topology makes it act on different elements. Shape the base and the early edits before making such selections, or apply the stack first.
 
 ## Direct a sequence
 

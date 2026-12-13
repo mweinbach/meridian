@@ -51,7 +51,10 @@ extension Editor {
 
     /// The core's message without the "Edit 3 (boolean): " prefix the row already shows.
     static func entryMessage(_ error: Error) -> String {
-        let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        entryMessage((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+    }
+
+    static func entryMessage(_ text: String) -> String {
         guard let range = text.range(of: #"^Edit \d+ \([A-Za-z]+\): "#, options: .regularExpression) else { return text }
         return String(text[range.upperBound...])
     }

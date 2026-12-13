@@ -38,13 +38,15 @@ Three horizontal cuts divide the wall into four 25 mm bands. The top is inset 5 
 
 ## How a stack runs
 
-The base is the shape's primitive, or with `"kind":"mesh"` the mesh named by `source`: `cube`, `sphere`, a registered OBJ mesh asset, or one part of a model chosen by `sourcePart` (index or material name). A shape cannot use another shape as its source. It can read other shapes as [boolean operands](Modifiers.md#dependencies); those load first, and changing one rebuilds every shape that reads it. When the source file changes, every shape built from it rebuilds.
+The base is the shape's primitive, or with `"kind":"mesh"` the mesh named by `source`: `cube`, `sphere`, a registered OBJ mesh asset, one part of a model chosen by `sourcePart` (index or material name), or another shape. A shape source hands over its polygons exactly as its own stack left them, n-gons, creases, sharp edges, parts and UVs included, so "start from that shape and keep editing" needs no copy. Shapes can also be read as [boolean operands](Modifiers.md#dependencies). Sources and operands load first, changing one rebuilds every shape that reads it, and a loop through either is refused. When the source file changes, every shape built from it rebuilds. Kind `polygons` starts from `base`, the polygons an [applied stack](#applying-a-stack) left behind.
 
 Conversion welds vertices closer than a millionth of the mesh extent. It keeps UV seams as per-corner coordinates and marks an edge sharp where the triangles' normals disagree. Triangle pairs that clearly form a flat, convex quad across their longest edge merge. Collapsed triangles are dropped and bowtie vertices are split.
 
 Each edit resolves its `select` against the mesh produced by the steps before it, then rebuilds a validated mesh: every face has at least three distinct corners, each edge has at most two faces used in opposite directions, and positions stay within ±1,000 km. The first failure stops the stack and names it, for example `Edit 3 (bridge): Bridge needs edges on exactly two open loops with equal edge counts`. A failed operation leaves the previous shape untouched.
 
 Rendering triangulates each face in its own plane. Normals are corner-angle weighted within smooth fans. A fan breaks at sharp edges, UV seams, part boundaries and edges bent more than `smoothing` radians (default 30°). Faces keep their `part` number as an OBJ group in polygon export.
+
+An entry with `"disabled": true` stays in the stack with its values but is skipped wherever the stack runs: the shape's build, `upTo` prefixes, the step cache (a skipped entry adds nothing to the key, so turning one off reuses the cached prefix), USD export (a cage ends before the last enabled `subdivide`) and Studio's view. It is still validated. Later entries that pick elements by number may no longer fit without it; such an entry fails with the usual message naming it, `Edit 4 (part): face 9 does not exist; the mesh has 6`, and the change is refused. A disabled `boolean` still counts as a dependency, so its operand cannot be removed or renamed out from under it. The field is written only when true.
 
 Limits: 256 edits, 2,097,152 triangles after any step and six subdivision levels. A plain recipe without `edits`, `source` or `smoothing` builds exactly as before and saves without those fields, so existing scenes load unchanged. Cloth needs an unedited plane, hair cannot carry edits, and ocean and acoustic code treats an edited lathe as general geometry.
 
@@ -110,16 +112,22 @@ All distances are metres and all angles radians. Unless a row says otherwise, `s
 
 Subdivision smooths UVs within each chart and holds chart borders like creases, so seams never open. Corners of a single face, and vertices on three or more creases, stay in place.
 
+## Applying a stack
+
+Applying the whole stack, or its first `upTo` entries, makes their result the shape's base polygons and removes them. The recipe becomes `"kind":"polygons"` with a `base` and the remaining entries; `smoothing` stays. Nothing is lost: vertex order, n-gons, creases, sharp edges, parts and per-corner UVs come back bit for bit, and the shape builds the identical mesh. Disabled entries among the applied ones simply go. A plain primitive without a stack has nothing to apply.
+
+`base` is embedded in the recipe rather than written as a project file, so a scene stays one self-contained, loadable file and undo needs no file bookkeeping. It is compact: each array is little-endian binary in base64 (`positions` float32 x, y, z; `faces` uint32 corner counts; `corners` uint32 vertices; optional `uvs` float32 per corner, `parts` uint16 per face, `creases` as uint32 vertex pair plus float32, `sharp` as uint32 vertex pairs). That is about 16 bytes per corner plus 16 per vertex, roughly half of the same numbers as JSON text on curved geometry, and floats survive exactly. Loading rebuilds the mesh through the same checks as any edit, so damaged data is refused rather than drawn. `PolyMesh` is `Codable` in this form.
+
 ## Agent operations
 
 - `shape` accepts `edits`, `source` and `smoothing` alongside the usual recipe fields. Kind `mesh` needs a `source`.
-- `shapeEdits` changes the stack of an existing shape: `set`, `append`, `insert` at `index`, `replace` at `index`, `remove` `count` edits from `index`, or `clear`. It returns the stack length and topology.
+- `shapeEdits` changes the stack of an existing shape: `set`, `append`, `insert` at `index`, `replace` at `index`, `remove` `count` edits from `index`, `clear`, `disable` or `enable` the entry at `index`, or `apply` the first `upTo` entries (default all). It returns the stack length and topology; `apply` also returns how many entries it applied. Every edit object accepts `disabled`.
 - `shapeTopology` reports vertex, edge, face and triangle counts, Euler characteristic, shells, open and sharp edges, bounds, area, enclosed volume and parts. `upTo` stops after that many edits; `select` resolves a selector on the result.
 - `exportOBJ` with `"polygons":true` writes a shape's quads and n-gons with `g part<n>` groups.
 - `shapeDependencies`, `shapeRename`, `shapeRemove` and `shapeModifiers` are described in [Modifiers](Modifiers.md#agent-operations).
 
 ## Swift API
 
-`PolyMesh` is an immutable half-edge mesh with constant-time adjacency: `next`, `prev`, `twins`, `edges`, `outgoing(_:)`, `vertexFaces(_:)`, `edgeFaces(_:)` and geometric helpers such as `faceNormal`, `dihedral` and `volume`. Create one from a `Mesh` with `PolyMesh(_:)` or from explicit polygons with `PolyMesh(positions:faces:uvs:parts:)`. `select(_:)` resolves a `PolySelector`; `converting(_:to:)` changes element. `applying(_:)` runs one `PolyEdit` or a stack; `mesh(smoothingAngle:)` triangulates for rendering; `exportOBJ()` writes polygons. `ShapeRecipe.polygons(source:upTo:)` returns the polygon mesh behind an edited shape, which is what an interactive edit mode should display and pick against before it appends the edit through `Game.modelShape`.
+`PolyMesh` is an immutable half-edge mesh with constant-time adjacency: `next`, `prev`, `twins`, `edges`, `outgoing(_:)`, `vertexFaces(_:)`, `edgeFaces(_:)` and geometric helpers such as `faceNormal`, `dihedral` and `volume`. Create one from a `Mesh` with `PolyMesh(_:)` or from explicit polygons with `PolyMesh(positions:faces:uvs:parts:)`. `select(_:)` resolves a `PolySelector`; `converting(_:to:)` changes element. `applying(_:)` runs one `PolyEdit` or a stack; `mesh(smoothingAngle:)` triangulates for rendering; `exportOBJ()` writes polygons. `ShapeRecipe.polygons(source:upTo:)`, or `polygons(sourcePolygons:upTo:)` for a shape source, returns the polygon mesh behind an edited shape, which is what an interactive edit mode should display and pick against before it appends the edit through `Game.modelShape`. `Game.applyShapeEdits(_:upTo:)` applies a stack; `ShapeRecipe.applying(_:through:)` builds the applied recipe from a prefix's result.
 
 Booleans, UV unwrapping, decimation and repair are also stack entries; see [Modifiers](Modifiers.md). The [mesh tools](MeshTools.md) apply them once to a mesh or model and register the result.

@@ -75,7 +75,7 @@ struct Assets {
     mutating func build(_ recipe: ShapeRecipe, as key: String) throws {
         guard !key.isEmpty, Self.primitives[key] == nil, files[key] == nil,
               models[key] == nil, textures[key] == nil, sounds[key] == nil else { throw SceneError.invalidAsset(key) }
-        // A source is a mesh or model file, never another shape; boolean operands may be shapes, built first.
+        // Sources and boolean operands may be shapes; scenes build them first, in dependency order.
         try buildModeled(recipe, as: key)
     }
 

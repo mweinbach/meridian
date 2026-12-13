@@ -85,7 +85,7 @@ public extension ShapeRecipe {
 
 /// Build order of shapes that read one another.
 public enum ShapeDependencies {
-    /// Shapes in an order where every operand shape precedes its readers;
+    /// Shapes in an order where every source or operand shape precedes its readers;
     /// ties go by name. A cycle is an error naming its members in order.
     public static func order(_ shapes: [String: ShapeRecipe]) throws -> [String] {
         var readers: [String: [String]] = [:], pending: [String: Int] = [:]
@@ -113,7 +113,7 @@ public enum ShapeDependencies {
         return order
     }
 
-    /// The first cycle through shape operands reachable from `start`, as a closed path.
+    /// The first cycle through shape sources and operands reachable from `start`, as a closed path.
     public static func cycle(from start: String, in shapes: [String: ShapeRecipe]) -> [String]? {
         var path: [String] = [], onPath = Set<String>(), done = Set<String>()
         func visit(_ name: String) -> [String]? {

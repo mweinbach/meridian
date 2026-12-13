@@ -734,7 +734,7 @@ private struct ShapeFields: View {
     var body: some View {
         Text("\(recipe.kind.capitalized) · Edits apply to every instance.").font(.system(size: 10)).foregroundStyle(Ink.muted)
         if recipe.kind == "mesh" { MeshSourceFields(editor: editor, key: key, recipe: recipe) }
-        else { primitiveFields }
+        else if recipe.base == nil { primitiveFields }
         if recipe.kind != "hair" { SmoothingField(editor: editor, key: key, recipe: recipe) }
     }
 

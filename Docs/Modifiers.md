@@ -86,17 +86,17 @@ Booleans, decimation and repair work on triangles. The stack converts back to po
 
 ## Dependencies
 
-A shape reads its `source`, its boolean operands and its displacement textures. When one of those changes, every shape that reads it rebuilds, operands before readers, and entities drawing them pick up the new meshes. A shape that cannot rebuild stops the change: `Shape block, which reads cutter, no longer builds: …`. The same order is used when a scene loads.
+A shape reads its `source` (which may be another shape), its boolean operands and its displacement textures, disabled entries included. When one of those changes, every shape that reads it rebuilds, operands before readers, and entities drawing them pick up the new meshes. A shape that cannot rebuild stops the change: `Shape block, which reads cutter, no longer builds: …`. The same order is used when a scene loads.
 
 A shape may not read itself, directly or through others. The refusal names the loop, with each arrow meaning "reads": `Shapes form a dependency cycle: cutter → slab → block → cutter`. A missing operand is named with its edit: `Edit 0 (boolean): no shape, mesh or model named nothing`. A saved scene with either fails to load with the same message.
 
-`shapeRename` renames a shape and updates every boolean operand and entity that uses it, or changes nothing. `shapeRemove` refuses while anything reads or draws the shape and names the users.
+`shapeRename` renames a shape and updates every source, boolean operand and entity that uses it, or changes nothing. `shapeRemove` refuses while anything reads or draws the shape and names the users.
 
-A `mesh` shape's `source` may be a model: `sourcePart` picks one part by zero-based index or by material name. A model with several parts and no `sourcePart` is refused with the parts listed. Shapes still cannot be sources; to start from another shape, combine with it by `boolean` `union`.
+A `mesh` shape's `source` may be a model: `sourcePart` picks one part by zero-based index or by material name. A model with several parts and no `sourcePart` is refused with the parts listed. Another shape can be a source too; it hands over its polygons unchanged (see [Polygon modeling](PolygonModeling.md#how-a-stack-runs)). `sourcePart` and hair shapes are refused there.
 
 ## Caching
 
-Every step's result is cached under a 128-bit digest of the base, the encoded edits up to that step and the exact contents of every operand and texture they read. Changing a late entry reruns the stack only from the first changed step. The cache is process-wide, holds about 384 MB, and evicts least recently used entries. A hit is the mesh the step would have built. `PolyStackCache.shared.isEnabled = false` turns it off, and the results stay the same.
+Every step's result is cached under a 128-bit digest of the base, the encoded edits up to that step and the exact contents of every operand and texture they read. Changing a late entry reruns the stack only from the first changed step. A disabled entry adds nothing to the key, and a shape source is keyed by the exact polygons it hands over, so neither can return a stale mesh. The cache is process-wide, holds about 384 MB, and evicts least recently used entries. A hit is the mesh the step would have built. `PolyStackCache.shared.isEnabled = false` turns it off, and the results stay the same.
 
 ## Measured costs
 

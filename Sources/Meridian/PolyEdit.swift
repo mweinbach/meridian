@@ -36,6 +36,9 @@ public struct PolyEdit: Codable, Sendable, Equatable {
     public var part: Int?
     public var angle: Float?
     public var fill: Bool?
+    /// Turned off: the stack skips this entry but keeps it, its values and its place.
+    /// Saved only when true, so an older stack encodes exactly as before.
+    public var disabled = false
     /// Fields of the modifier kinds, saved flat beside the ones above (see `PolyModifierFields`).
     public var modifier = PolyModifierFields()
 
@@ -66,7 +69,7 @@ public struct PolyEdit: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case kind, select, amount, depth, count, profile, offset, scale, rotation, pivot, radius, falloff, point,
-             normal, axis, mode, part, angle, fill
+             normal, axis, mode, part, angle, fill, disabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,6 +94,7 @@ public struct PolyEdit: Codable, Sendable, Equatable {
         part = try c.decodeIfPresent(Int.self, forKey: .part)
         angle = try c.decodeIfPresent(Float.self, forKey: .angle)
         fill = try c.decodeIfPresent(Bool.self, forKey: .fill)
+        disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
         modifier = try PolyModifierFields(from: decoder)
     }
 
@@ -143,9 +147,10 @@ public struct PolyEdit: Codable, Sendable, Equatable {
 }
 
 extension PolyMesh {
-    /// Apply one edit, then validate the result.
+    /// Apply one edit, then validate the result. A disabled edit leaves the mesh as it is.
     public func applying(_ edit: PolyEdit, inputs: PolyModifierInputs = .init()) throws -> PolyMesh {
         try edit.validate()
+        if edit.disabled { return self }
         let all = PolySelection(.face, [Bool](repeating: true, count: faceCount))
         let picked = try edit.select.map(select) ?? all
         if edit.usesModifier { return try modified(edit, picked, inputs: inputs) }

@@ -45,7 +45,7 @@ extension Editor {
         guard let session = meshSession, session.operation == nil else { return false }
         finishGesture()
         guard session.edits.count < PolyEdit.maximumStack else {
-            message = "This shape already has \(PolyEdit.maximumStack) edits. Collapse the stack to keep editing."
+            message = "This shape already has \(PolyEdit.maximumStack) edits. Apply the stack to keep editing."
             return false
         }
         let base = session.mesh, before = session.selection, index = session.shown, stamp = token

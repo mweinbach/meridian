@@ -28,9 +28,10 @@ public struct ModelingError: LocalizedError, CustomStringConvertible, Sendable {
 /// after an implicit (0, 0) root; the last point is the nominal tip offset.
 ///
 /// Optional `edits` run a polygon modeling stack over the built shape (see
-/// `PolyEdit`); kind `mesh` starts the stack from the mesh asset named by
-/// `source` instead. Edited shapes render with `smoothing` radians as the
-/// auto-smooth angle (default 30°).
+/// `PolyEdit`); kind `mesh` starts the stack from the mesh, model or other
+/// shape named by `source` instead, and kind `polygons` from `base`, the
+/// polygons an applied stack left behind. Edited shapes render with
+/// `smoothing` radians as the auto-smooth angle (default 30°).
 public struct ShapeRecipe: Codable, Sendable, Equatable {
     public static let kinds = ["box", "roundedBox", "sphere", "cylinder", "cone", "torus", "plane",
                                "capsule", "tube", "extrude", "lathe", "sweep", "hair"]
@@ -47,6 +48,8 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     public var smoothing: Float?
     /// Kind `mesh` with a model `source`: the part to start from, by index or material name.
     public var sourcePart: ModelPartReference?
+    /// Kind `polygons`: the starting polygon mesh, with every attribute it carries.
+    public var base: PolyMesh?
 
     public init(kind: String, radius: Float = 0.5, height: Float = 1, thickness: Float = 0.1,
                 segments: Int = 32, profile: [V2] = [], spine: [V3]? = nil, radii: [Float]? = nil,
@@ -78,13 +81,23 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
         source = try c.decodeIfPresent(String.self, forKey: .source)
         smoothing = try c.decodeIfPresent(Float.self, forKey: .smoothing)
         sourcePart = try c.decodeIfPresent(ModelPartReference.self, forKey: .sourcePart)
+        base = try c.decodeIfPresent(PolyMesh.self, forKey: .base)
+    }
+
+    /// Whether the shape builds through polygons and the stack, rather than as a plain primitive.
+    public var isPolygonal: Bool {
+        edits != nil || source != nil || sourcePart != nil || smoothing != nil || kind == "mesh" || kind == "polygons"
     }
 
     /// Generates outward-facing triangles, unit normals, and top-origin UVs.
     /// A `mesh` recipe needs its `source` mesh.
     public func build(source base: Mesh? = nil, inputs: PolyModifierInputs = .init()) throws -> Mesh {
-        guard edits != nil || source != nil || sourcePart != nil || smoothing != nil || kind == "mesh" else { return try primitive() }
-        return try polygons(source: base, inputs: inputs).mesh(smoothingAngle: smoothing ?? .pi / 6)
+        try build(start: base.map(ShapeStart.mesh), inputs: inputs)
+    }
+
+    func build(start: ShapeStart?, inputs: PolyModifierInputs) throws -> Mesh {
+        guard isPolygonal else { return try primitive() }
+        return try polygons(start: start, inputs: inputs).mesh(smoothingAngle: smoothing ?? .pi / 6)
     }
 
     func primitive() throws -> Mesh {

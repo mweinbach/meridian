@@ -54,13 +54,14 @@ public final class MCPServer {
             shape = ["type": .string("array"), "maxItems": .integer(PolyEdit.maximumStack), "items": .object([
                 "type": .string("object"), "required": .array([.string("kind")]),
                 "properties": .object(["kind": .object(choices(PolyEdit.kinds)),
-                                       "select": .object(["type": .string("object")])])])]
+                                       "select": .object(["type": .string("object")]),
+                                       "disabled": .object(["type": .string("boolean")])])])]
         case "select" where operation == "shapeTopology": shape["type"] = .string("object")
         case "source" where operation == "shape": shape = ["type": .string("string"), "pattern": .string(#"\S"#)]
         case "sourcePart" where operation == "shape": shape = ["type": .array([.string("integer"), .string("string")]), "minimum": .integer(0)]
-        case "action" where operation == "shapeEdits": shape = choices(["set", "append", "insert", "replace", "remove", "clear"])
+        case "action" where operation == "shapeEdits": shape = choices(Catalog.stackActions)
         case "index" where operation == "shapeEdits", "count" where operation == "shapeEdits",
-             "upTo" where operation == "shapeTopology":
+             "upTo" where operation == "shapeTopology" || operation == "shapeEdits":
             shape = ["type": .string("integer"), "minimum": .integer(0)]
         case "limit" where operation == "shapeTopology": shape = number(0, 4096, integer: true)
         case "polygons" where operation == "exportOBJ": shape["type"] = .string("boolean")

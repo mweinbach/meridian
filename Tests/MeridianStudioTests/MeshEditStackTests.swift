@@ -118,38 +118,69 @@ final class MeshEditStackTests: XCTestCase {
         XCTAssertEqual(editor.game.shapes["crate"], saved)
     }
 
-    @MainActor func testCollapsingBakesTheStackIntoAMeshSource() throws {
+    @MainActor func testApplyingKeepsEveryAttributeAndUndoRestoresTheStack() throws {
         let editor = try stacked()
-        let mode = try session(editor), before = mode.mesh
+        let mode = try session(editor), before = mode.mesh, built = try XCTUnwrap(editor.game.mesh("crate"))
+        let assets = editor.game.meridianAssets
         XCTAssertTrue(editor.collapseMeshStack())
         let baked = try XCTUnwrap(editor.game.shapes["crate"])
-        XCTAssertEqual(baked.kind, "mesh")
-        XCTAssertEqual(baked.edits, [])
-        let source = try XCTUnwrap(baked.source)
-        XCTAssertEqual(source, "crate mesh")
-        let asset = try XCTUnwrap(editor.game.meridianAssets[source])
-        XCTAssertEqual(asset.kind, "mesh")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: try SceneAsset.resolve(asset.path, root: editor.root).path))
-        XCTAssertEqual(mode.mesh.vertexCount, before.vertexCount)
-        // An OBJ source stores triangles; the core pairs back the quads it can tell apart.
-        XCTAssertEqual(mode.mesh.triangleCount, before.triangleCount)
-        XCTAssertGreaterThanOrEqual(mode.mesh.faceCount, before.faceCount)
-        XCTAssertLessThan(mode.mesh.faceCount, before.triangleCount)
-        XCTAssertEqual(mode.mesh.bounds.high, before.bounds.high)
-        XCTAssertEqual(Set(mode.mesh.positions.map { [$0.x, $0.y, $0.z] }), Set(before.positions.map { [$0.x, $0.y, $0.z] }))
+        XCTAssertEqual(baked.kind, "polygons")
+        XCTAssertNil(baked.edits)
+        XCTAssertEqual(baked.base, before, "n-gons, sharp edges, parts and UVs come through unchanged")
+        XCTAssertEqual(mode.mesh, before)
+        XCTAssertTrue(same(try XCTUnwrap(editor.game.mesh("crate")), built), "the render mesh is unchanged")
+        XCTAssertEqual(editor.game.meridianAssets, assets, "no file is written")
         XCTAssertTrue(mode.edits.isEmpty)
-        XCTAssertEqual(editor.history.undo.last?.label, "Collapse crate edits")
-        // The collapsed shape keeps editing, and saving and loading keeps it.
+        XCTAssertEqual(editor.history.undo.last?.label, "Apply crate edits")
+        // The applied shape keeps editing, and saving and loading keeps it.
         try selectFaces(editor, facing: V3(0, -1, 0))
         XCTAssertTrue(editor.applyMeshEdit(PolyEdit(kind: "inset", select: mode.selector, amount: 0.1)))
         let reloaded = Game(terrain: false)
         try reloaded.load(try editor.game.save(), assetRoot: editor.root)
         XCTAssertEqual(reloaded.shapes["crate"], editor.game.shapes["crate"])
-        XCTAssertEqual(reloaded.mesh("crate")?.indices.count, editor.game.mesh("crate")?.indices.count)
+        XCTAssertTrue(same(try XCTUnwrap(reloaded.mesh("crate")), try XCTUnwrap(editor.game.mesh("crate"))))
         editor.undo()
         editor.undo()
         XCTAssertEqual(try session(editor).edits.count, 3)
         XCTAssertEqual(try session(editor).mesh, before)
+        // Applying part of the stack keeps the later entries running on the result.
+        XCTAssertTrue(editor.collapseMeshStack(upTo: 1))
+        XCTAssertEqual(try session(editor).edits.map(\.kind), ["inset", "sharp"])
+        XCTAssertEqual(try session(editor).mesh, before)
+        XCTAssertEqual(editor.history.undo.last?.label, "Apply 1 crate edit")
+    }
+
+    private func same(_ a: Mesh, _ b: Mesh) -> Bool {
+        a.indices == b.indices && a.vertices.map(\.position) == b.vertices.map(\.position)
+            && a.vertices.map(\.normal) == b.vertices.map(\.normal) && a.vertices.map(\.uv) == b.vertices.map(\.uv)
+    }
+
+    @MainActor func testEyeTurnsAnEntryOffAsOneUndoStepAndRefusesWhatALaterEntryNeeds() throws {
+        let editor = try stacked()
+        let mode = try session(editor), before = mode.mesh, steps = editor.history.undo.count
+        editor.setMeshEditEnabled(2, false)
+        XCTAssertEqual(mode.edits.map(\.disabled), [false, false, true])
+        XCTAssertEqual(mode.edits.count, 3, "turned off, not removed")
+        XCTAssertEqual(mode.mesh, try XCTUnwrap(editor.game.shapes["crate"]).polygons(upTo: 2))
+        XCTAssertLessThan(mode.mesh.sharp.filter { $0 }.count, before.sharp.filter { $0 }.count)
+        XCTAssertEqual(editor.history.undo.count, steps + 1)
+        XCTAssertEqual(editor.history.undo.last?.label, "Turn off mark sharp")
+        editor.setMeshEditEnabled(2, false)
+        XCTAssertEqual(editor.history.undo.count, steps + 1, "already off: nothing to do")
+        editor.setMeshEditEnabled(2, true)
+        XCTAssertEqual(mode.mesh, before)
+        editor.undo()
+        XCTAssertEqual(try session(editor).edits[2].disabled, true)
+        editor.undo()
+        XCTAssertEqual(try session(editor).mesh, before)
+        // An inset that picks face 9 by number needs the faces the extrude made.
+        editor.changeMeshEdit(1) { $0.select = PolySelector(kind: "index", element: .face, indices: [9]) }
+        let saved = editor.game.shapes["crate"]
+        XCTAssertEqual(saved?.edits?[1].select?.indices, [9])
+        editor.setMeshEditEnabled(0, false)
+        XCTAssertEqual(editor.game.shapes["crate"], saved)
+        XCTAssertNotNil(try session(editor).problem(1), "the inset's row says why")
+        XCTAssertNil(try session(editor).problem(0))
     }
 
     @MainActor func testTopologyReportsCountsAndConditions() throws {
