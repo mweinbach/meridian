@@ -54,6 +54,8 @@ struct MechanismState {
     /// Links outwards from an anchor, island after island.
     private var order: [Int] = [], islands: [Range<Int>] = [], island: [Int] = []
     private var signature: [Int] = []
+    /// Whether a joint holds the body in each slot.
+    private var jointed: [Bool] = []
     private var dead: [Bool] = []
     private var spans: [Range<Int>] = [], extent: [Range<Int>] = []
     private var blocks: [JointBlock] = []
@@ -75,6 +77,7 @@ struct MechanismState {
     }
 
     func alive(_ index: Int) -> Bool { !dead[index] }
+    func binds(_ body: Int) -> Bool { body < jointed.count && jointed[body] }
 
     /// Bind the definitions to this tick's bodies. `resolve` returns the two
     /// body slots and the joint with its frames moved onto them, or nil when
@@ -141,6 +144,8 @@ struct MechanismState {
         order.removeAll(keepingCapacity: true)
         islands.removeAll(keepingCapacity: true)
         island = Array(repeating: 0, count: links.count)
+        jointed = Array(repeating: false, count: (signature.max() ?? -1) + 1)
+        for body in signature where body >= 0 { jointed[body] = true }
         var visited = Array(repeating: false, count: links.count)
         func grow(from seed: Int) {
             let start = order.count

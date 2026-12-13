@@ -271,7 +271,14 @@ struct PhysicsWorld {
                     (b.sleeping || (bodies[right].inverseMass == 0 && !b.moving)) { continue }
                 if trigger && reports[pairKey(i, j)] != nil { continue }
                 pairs.append((i, j))
-                fraction = min(fraction, physicsSweep(a, b, duration: duration))
+                var sweep = physicsSweep(a, b, duration: duration)
+                // The sweep sees only how the centres travel. Two limbs that
+                // pivot about their contact approach by that measure for as
+                // long as they turn, and would stop time. A pair already in
+                // contact is held by its rows instead.
+                if sweep < 1, !mechanism.isEmpty, mechanism.binds(left) || mechanism.binds(right),
+                   reports[pairKey(i, j)] != nil || !manifolds.loads(ManifoldCache.key(i, j)).isEmpty { sweep = 1 }
+                fraction = min(fraction, sweep)
             }
         }
         return duration * fraction
