@@ -80,6 +80,7 @@ extension Game {
         }
         joints[name] = joint
         jointMeshes[name] = nil
+        physicsWorld.forget(joint: name)
         wakePhysics()
     }
 }
@@ -125,11 +126,15 @@ struct JointConstraint {
     let correction, bias, softness: Double
     private var displacement = 0.0
     private(set) var impulse = 0.0
-    private let limit: Double
+    private let limit, dt, warm: Double
     private(set) var broken = false
+    /// Newtons along the axis over this slice, the load to resume from.
+    var force: Double { impulse / dt }
 
-    init(_ link: JointLink, _ a: RigidBody, _ b: RigidBody, duration dt: Double) {
+    init(_ link: JointLink, _ a: RigidBody, _ b: RigidBody, duration dt: Double, warm: Double = 0) {
         self.link = link
+        self.dt = dt
+        self.warm = warm
         let joint = link.joint
         limit = (joint.breakForce ?? .infinity) * dt
         ra = a.basis.rotate(joint.anchorA)
@@ -161,6 +166,17 @@ struct JointConstraint {
         b.linear -= axis.axis * (massB * delta)
         a.angular += axis.angularA * delta
         b.angular -= axis.angularB * delta
+    }
+
+    /// Resume from the tension of the previous solve. A rope still cannot
+    /// push, and a resumed load alone never breaks the connection.
+    mutating func warmStart(_ a: inout RigidMotion, _ b: inout RigidMotion) {
+        var start = warm * dt
+        if link.joint.mode == .rope { start = min(0, start) }
+        start = max(-limit, min(limit, start))
+        guard start != 0 else { return }
+        impulse = start
+        push(start, &a, &b)
     }
 
     mutating func solve(_ a: inout RigidMotion, _ b: inout RigidMotion) -> Double {

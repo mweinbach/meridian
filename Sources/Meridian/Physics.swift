@@ -372,58 +372,27 @@ enum Physics {
     }
 
     static func step(_ entities: inout [String: Entity], ids: [String], ground: TerrainStream?,
-                     joints: [String: DistanceJoint], rest: inout PhysicsRest, ocean: Ocean? = nil,
-                     seconds: Double = 0, retry: Bool = false, beds: BreakerBeds = [:],
+                     joints: [String: DistanceJoint], rest: inout PhysicsRest, world: inout PhysicsWorld,
+                     ocean: Ocean? = nil, seconds: Double = 0, retry: Bool = false, beds: BreakerBeds = [:],
                      settings: WorldPhysics = WorldPhysics(), basins: [BasinDomain] = [],
                      surfaces: ContactSurfaces = ContactSurfaces())
         -> (contacts: [Contact], sleeping: Bool, broken: [String], entries: [OceanEntry],
             reactions: [BasinReaction], dragWork: [String: WaterDragWork]) {
         // Reuse contacts only at a fixed point of the full solver: all inputs
         // unchanged, including inherited transforms on prescribed colliders.
-        var sleeping = true
-        var world = PhysicsWorld(settings: settings, basins: basins)
-        world.surfaces = surfaces
-        world.bodies.reserveCapacity(ids.count + 1)
-        var fixtures: [(Int, String)] = []
-        for id in ids {
-            guard let entity = entities[id]?.resolved(in: entities) else { continue }
-            if entity.moves { sleeping = false }
-            var parent = entity.parent
-            while sleeping, let key = parent, let ancestor = entities[key] {
-                if ancestor.moves { sleeping = false }
-                parent = ancestor.parent
-            }
-            if entity.fracture != nil {
-                for piece in fractureColliders(entity) { world.bodies.append(RigidBody(piece)) }
-            } else {
-                let motion: RigidMotion?
-                if entity.parent == nil { motion = nil }
-                else if let root = dynamicOwner(entity, in: entities) {
-                    // This pose is already at the START of the dynamic
-                    // step. Rewinding by its owner's velocity would lag
-                    // one tick behind and miss a fast advancing fixture.
-                    fixtures.append((world.bodies.count, root))
-                    motion = RigidMotion()
-                } else { motion = inheritedMotion(entity, in: entities) }
-                var body = RigidBody(entity, prescribed: motion)
-                if ocean != nil || !basins.isEmpty, body.material.displacesWater {
-                    sleeping = false
-                    if rest.sleeping(id) { rest.wake(id) }
-                }
-                body.sleeping = rest.sleeping(id)
-                world.bodies.append(body)
-            }
-        }
-        world.bind(fixtures)
-        world.connect(joints)
+        world.begin(settings: settings, basins: basins, surfaces: surfaces)
+        var sleeping = world.seat(entities, ids: ids, joints: joints, rest: &rest, wet: ocean != nil || !basins.isEmpty)
+        let loads = (world.manifolds, world.jointLoads)
         world.simulate(ground: ground, ocean: ocean, seconds: seconds, beds: beds)
         if let id = world.wake {
             // No results have been committed. Replay this tick with the actual
             // masses of the sleeping group, including the incoming collision.
+            (world.manifolds, world.jointLoads) = loads
             if retry { rest = PhysicsRest() } else { rest.wake(id) }
-            return step(&entities, ids: ids, ground: ground, joints: joints, rest: &rest, ocean: ocean,
+            return step(&entities, ids: ids, ground: ground, joints: joints, rest: &rest, world: &world, ocean: ocean,
                         seconds: seconds, retry: true, beds: beds, settings: settings, basins: basins, surfaces: surfaces)
         }
+        world.keepSleeping(from: loads.0)
         var entries = [OceanEntry]()
         for body in world.bodies where body.inverseMass > 0 && !body.sleeping {
             guard body.position.inWorld, body.motion.linear.inWorld, body.motion.angular.inWorld,
@@ -453,6 +422,11 @@ enum Physics {
         let contacts = world.contacts + rest.contacts
         if !sleeping { rest.settle(world, entities: &entities, joints: joints) }
         let reactions = world.basins.compactMap { $0.reaction.momentum.isEmpty ? nil : $0.reaction }
-        return (contacts, sleeping && world.broken.isEmpty, world.broken.sorted(), entries, reactions, world.dragWork)
+        let still = sleeping && world.broken.isEmpty
+        // The caller stops stepping a world that changed nothing, but a
+        // reloaded copy steps once more. Keep the loads this tick started
+        // from, so that the extra step repeats this one exactly.
+        if still { (world.manifolds, world.jointLoads) = loads }
+        return (contacts, still, world.broken.sorted(), entries, reactions, world.dragWork)
     }
 }

@@ -22,68 +22,87 @@ private struct Bounds {
     }
 }
 
-private struct ContactKey: Hashable {
-    let a, b: String
-
-    init(a: String, b: String) {
-        self.a = min(a,b)
-        self.b = max(a,b)
-    }
-}
-
 /// A rigid attachment contributes collision geometry and a contact
 /// material. The root owns the single mass, inertia and velocity state.
-private struct Fixture {
+struct Fixture {
     let index, owner: Int
     let offset: D3
     let rotation: Quaternion
 }
 
+/// What the solver spent on one tick and the deepest overlap it was handed.
+/// Reported by the benchmark, never fed back into the simulation.
+struct SolverWork: Equatable {
+    var slices = 0, rows = 0, resumed = 0, velocityIterations = 0, positionIterations = 0
+    var depth = 0.0
+}
+
+/// The rigid-body world lives as long as its scene. Pose and velocity are
+/// read from the scene every tick, because the scene is what tools edit and
+/// what a save records. Everything the solver accumulates stays here: the
+/// handles, the loads of every touching manifold and joint, and the working
+/// storage of each phase.
 struct PhysicsWorld {
-    let settings: WorldPhysics
-    var basins: [BasinDomain]
+    var settings = WorldPhysics()
+    var basins: [BasinDomain] = []
     var dragWork: [String: WaterDragWork] = [:]
     var surfaces = ContactSurfaces()
-
-    init(settings: WorldPhysics = WorldPhysics(), basins: [BasinDomain] = []) {
-        self.settings = settings
-        self.basins = basins
-    }
 
     // Slot zero represents the immovable terrain. All other slots retain stable
     // scene order; sorting proxies never changes contact orientation or writeback.
     var bodies = [RigidBody(Entity(id: "", position: .zero))]
+    var layout = PhysicsLayout()
+    /// Loads solved in the latest slice. They are the first guess of the
+    /// next one, whether that is the next substep or the next tick.
+    var manifolds = ManifoldCache()
+    var jointLoads: [String: [Double]] = [:]
+    /// A loaded cache waits here until the first tick assigns handles.
+    var pending: PhysicsCache?
+    var forgotten = Set<String>()
+    /// Measurement only. A cold world solves every slice from zero, as the
+    /// solver did before loads were kept.
+    var warmStarts = true
+    private(set) var work = SolverWork()
+    private var solved = ManifoldCache()
     private(set) var contacts = [Contact]()
-    private var reports = [ContactKey: Int]()
+    private var reports = [UInt64: Int]()
     private var bounds = [Bounds]()
     private var pairs = [(Int, Int)]()
     private var patch = ContactPatch()
     private var constraints = [PhysicsConstraint]()
     private var shifts = [RigidMotion]()
-    private var links: [JointLink] = []
+    var links: [JointLink] = []
     private var joints: [JointConstraint] = []
-    private var fixtures: [Fixture] = []
-    private var suppressed = Set<ContactKey>()
+    var fixtures: [Fixture] = []
+    var suppressed = Set<UInt64>()
+    var jointOrder: [String] = []
+    var spans: [Int32] = []
+    var owners: [(Int, String)] = []
     private(set) var broken = Set<String>()
     private(set) var wake: String?
 
-    private func slot(_ i: Int) -> Int { bodies[i].owner ?? i }
+    func slot(_ i: Int) -> Int { bodies[i].owner ?? i }
 
-    mutating func bind(_ children: [(Int, String)]) {
-        guard !children.isEmpty else { return }
-        var slots = [String: Int]()
-        for i in bodies.indices where bodies[i].inverseMass > 0 { slots[bodies[i].id] = i }
-        fixtures.reserveCapacity(children.count)
-        for (index, id) in children {
-            guard let owner = slots[id] else { continue }
-            let parent = bodies[owner], child = bodies[index]
-            let offset = parent.basis.inverse(child.position - parent.position)
-            let rotation = parent.orientation.conjugate * child.orientation
-            fixtures.append(Fixture(index: index, owner: owner, offset: offset, rotation: rotation))
-            bodies[index].owner = owner
-            bodies[index].orbitRadius = offset.norm
-            bodies[index].sleeping = parent.sleeping
-        }
+    /// Unordered pair of colliders. Every run of a fractured wall shares it.
+    func pairKey(_ i: Int, _ j: Int) -> UInt64 {
+        let a = layout.group[i], b = layout.group[j]
+        return ManifoldCache.key(min(a, b), max(a, b))
+    }
+
+    /// Clear what one tick reports. Handles and loads carry over.
+    mutating func begin(settings: WorldPhysics, basins: [BasinDomain], surfaces: ContactSurfaces) {
+        self.settings = settings
+        self.basins = basins
+        self.surfaces = surfaces
+        dragWork.removeAll(keepingCapacity: true)
+        contacts.removeAll(keepingCapacity: true)
+        reports.removeAll(keepingCapacity: true)
+        broken.removeAll(keepingCapacity: true)
+        wake = nil
+        work = SolverWork()
+        // Working storage is sized by the bodies and joints of one tick.
+        shifts.removeAll(keepingCapacity: true)
+        joints.removeAll(keepingCapacity: true)
     }
 
     private mutating func poseFixtures() {
@@ -96,32 +115,8 @@ struct PhysicsWorld {
         }
     }
 
-    private func anchor(_ offset: D3, on index: Int) -> D3 {
-        guard let owner = bodies[index].owner else { return offset }
-        let shape = bodies[index], root = bodies[owner]
-        return root.basis.inverse((shape.position - root.position) + shape.basis.rotate(offset))
-    }
-
-    mutating func connect(_ definitions: [String: DistanceJoint]) {
-        guard !definitions.isEmpty else { return }
-        var slots = [String: Int]()
-        for i in bodies.indices { slots[bodies[i].id] = i }
-        for name in definitions.keys.sorted() {
-            var joint = definitions[name]!
-            guard let i = slots[joint.a], let j = slots[joint.b ?? ""] else { continue }
-            joint.anchorA = anchor(joint.anchorA, on: i)
-            joint.anchorB = anchor(joint.anchorB, on: j)
-            links.append(JointLink(name: name, joint: joint, i: slot(i), j: slot(j)))
-            if j != 0 && !joint.collideConnected {
-                // Filter just the named endpoint shapes. A pendulum
-                // attached to a frame can still strike its side walls.
-                suppressed.insert(ContactKey(a: joint.a, b: joint.b!))
-            }
-        }
-    }
-
     mutating func simulate(ground: TerrainStream?, ocean: Ocean? = nil, seconds: Double = 0, beds: BreakerBeds = [:]) {
-        guard bodies.count > 1 else { return }
+        guard bodies.count > 1 else { return manifolds.removeAll() }
         let dt = Game.timeStep / Double(settings.substeps)
         bounds.reserveCapacity(bodies.count - 1)
         for step in 0..<settings.substeps {
@@ -195,10 +190,16 @@ struct PhysicsWorld {
                 if !links.isEmpty {
                     joints.removeAll(keepingCapacity: true)
                     for link in links where !broken.contains(link.name) {
-                        joints.append(JointConstraint(link, bodies[link.i], bodies[link.j], duration: max(dt / 64, duration)))
+                        let warm = warmStarts ? jointLoads[link.name]?.first : nil
+                        joints.append(JointConstraint(link, bodies[link.i], bodies[link.j], duration: max(dt / 64, duration),
+                                                      warm: warm ?? 0))
+                        if warm != nil { work.resumed += 1 }
                     }
                 }
-                if !constraints.isEmpty || !joints.isEmpty { solve() }
+                // A slice shorter than a quarter substep exists only because
+                // something is about to strike. Its impulses are not loads.
+                if !constraints.isEmpty || !joints.isEmpty { solve(duration, sustained: duration >= dt * 0.25) }
+                else { manifolds.removeAll() }
                 remaining -= duration
             }
         }
@@ -246,12 +247,12 @@ struct PhysicsWorld {
                 let a = bodies[i], b = bodies[j]
                 let left = a.owner ?? i, right = b.owner ?? j
                 if left == right { continue }
-                if !suppressed.isEmpty && suppressed.contains(ContactKey(a: a.id, b: b.id)) { continue }
+                if !suppressed.isEmpty && suppressed.contains(pairKey(i, j)) { continue }
                 let trigger = a.material.kind == .trigger || b.material.kind == .trigger
                 if !trigger && bodies[left].inverseMass == 0 && bodies[right].inverseMass == 0 { continue }
                 if !trigger && (a.sleeping || (bodies[left].inverseMass == 0 && !a.moving)) &&
                     (b.sleeping || (bodies[right].inverseMass == 0 && !b.moving)) { continue }
-                if trigger && reports[ContactKey(a: a.id, b: b.id)] != nil { continue }
+                if trigger && reports[pairKey(i, j)] != nil { continue }
                 pairs.append((i, j))
                 fraction = min(fraction, physicsSweep(a, b, duration: duration))
             }
@@ -261,7 +262,7 @@ struct PhysicsWorld {
 
     private mutating func register(_ i: Int, _ j: Int, duration: Double) {
         let a = bodies[i], b = bodies[j]
-        let key = ContactKey(a: a.id, b: b.id)
+        let key = pairKey(i, j)
         let trigger = a.material.kind == .trigger || b.material.kind == .trigger
         let report: Int
         if let index = reports[key] {
@@ -285,6 +286,7 @@ struct PhysicsWorld {
         let ma = bodies[left].inverseMass, mb = bodies[right].inverseMass
         let correction = j == 0 ? 1 : 0.5 * (ma - mb) / (ma + mb)
         let start = constraints.count
+        let shapes = ManifoldCache.key(i, j), cached = warmStarts ? manifolds.loads(shapes) : []
         var mean: ContactSurface?
         var mixed = false
         for hit in patch.hits {
@@ -297,15 +299,21 @@ struct PhysicsWorld {
             } else if let mean, mean.wetness != surface.wetness || (mean.water == nil) != (surface.water == nil) {
                 mixed = true
             }
-            let offset = PhysicsHit(normal: hit.normal, arm: origin + hit.arm, depth: hit.depth)
+            let offset = PhysicsHit(normal: hit.normal, arm: origin + hit.arm, depth: hit.depth, feature: hit.feature)
             // Preserve both actual material coordinates. The arithmetic
             // midpoint can be inside both objects during a finite step.
             let halfGap = j == 0 ? D3.zero : hit.normal * (0.5 * hit.depth)
             let localA = V3(a.basis.inverse(hit.arm - halfGap))
             let localB = j == 0 ? nil : V3(b.basis.inverse((a.position - b.position) + (hit.arm + halfGap)))
+            // Only the very same pair of features resumes. Sharing a departed
+            // point's load among new ones was measured: it launches bodies
+            // out of a settling pile.
+            let warm = cached.first { $0.feature == hit.feature }
             constraints.append(PhysicsConstraint(left, right, report: report, a: bodies[left], b: bodies[right],
                                                  hit: offset, point: probe, surface: surface, localA: localA, localB: localB,
-                                                 duration: duration))
+                                                 duration: duration, shapes: shapes, warm: warm))
+            work.depth = max(work.depth, hit.depth)
+            if warm != nil { work.resumed += 1 }
         }
         // The optional centroid row stabilizes uniform stacks. Giving it
         // a dry rebound across a wet edge would suppress the edge's load
@@ -313,8 +321,25 @@ struct PhysicsWorld {
         if mixed { constraints.remove(at: start) }
     }
 
-    private mutating func solve() {
+    private mutating func solve(_ duration: Double, sustained: Bool) {
+        // Every row captured its incident velocity when it was built, so the
+        // resumed loads below cannot be mistaken for part of the approach.
+        for k in constraints.indices {
+            let i = constraints[k].i, j = constraints[k].j
+            var motion = bodies[i].motion
+            constraints[k].warmStart(&motion, &bodies[j].motion, duration: duration)
+            bodies[i].motion = motion
+        }
+        for k in joints.indices {
+            let i = joints[k].link.i, j = joints[k].link.j
+            var motion = bodies[i].motion
+            joints[k].warmStart(&motion, &bodies[j].motion)
+            bodies[i].motion = motion
+        }
+        work.slices += 1
+        work.rows += constraints.count + joints.count
         for _ in 0..<settings.velocityIterations {
+            work.velocityIterations += 1
             var error = 0.0
             for k in constraints.indices {
                 let i = constraints[k].i, j = constraints[k].j
@@ -332,12 +357,18 @@ struct PhysicsWorld {
         }
         for row in joints where row.broken {
             broken.insert(row.link.name)
-            guard !row.link.joint.collideConnected, let b = row.link.joint.b else { continue }
-            let key = ContactKey(a: row.link.joint.a, b: b)
-            if !links.contains(where: { link in
-                guard !broken.contains(link.name), !link.joint.collideConnected, let other = link.joint.b else { return false }
-                return ContactKey(a: link.joint.a, b: other) == key
-            }) { suppressed.remove(key) }
+            jointLoads[row.link.name] = nil
+            guard let key = filter(row.link.joint) else { continue }
+            if !links.contains(where: { !broken.contains($0.name) && filter($0.joint) == key }) { suppressed.remove(key) }
+        }
+        solved.removeAll()
+        for row in constraints {
+            if let load = row.load(over: duration, sustained: sustained) { solved.append(load, to: row.shapes) }
+        }
+        solved.close()
+        swap(&manifolds, &solved)
+        if sustained {
+            for row in joints where !row.broken { jointLoads[row.link.name] = [row.force] }
         }
         // register() appends all rows of one pair contiguously. Keep the
         // effective mass from the same integration slice as the peak speed.
@@ -360,6 +391,7 @@ struct PhysicsWorld {
         }
         if shifts.isEmpty { shifts = Array(repeating: RigidMotion(), count: bodies.count) }
         for _ in 0..<settings.positionIterations {
+            work.positionIterations += 1
             var error = 0.0
             for k in constraints.indices {
                 let i = constraints[k].i, j = constraints[k].j
@@ -379,87 +411,6 @@ struct PhysicsWorld {
             bodies[i].position += shifts[i].linear
             bodies[i].rotate(shifts[i].angular)
             shifts[i] = RigidMotion()
-        }
-    }
-}
-
-private extension TerrainStream {
-    /// For fast motion sample the path, not just its far endpoint. Refine the
-    /// first crossing so a rebound can use the remaining time in the tick.
-    func timeToImpact(_ body: RigidBody, _ duration: Double) -> Double {
-        let travel = body.motion.linear * duration
-        let step = max(0.05, min(0.5, body.half.min()))
-        if travel.absolute.max() <= step { return duration }
-        let arm: D3
-        if body.radius > 0 {
-            arm = D3(0, -body.radius, 0)
-        } else {
-            let n = body.basis.inverse(D3(0, -1, 0))
-            let a = n.absolute
-            let i = a.x >= max(a.y, a.z) ? 0 : (a.y >= a.z ? 1 : 2)
-            arm = body.basis[i] * copysign(body.half[i], n[i])
-        }
-        let origin = body.position + arm
-        func above(_ t: Double) -> Bool {
-            let p = origin + travel * t
-            return p.y > height(x: p.x, z: p.z)
-        }
-        guard above(0) else { return duration }
-        let count = Int(min(32, max(1, ceil(hypot(travel.x, travel.z) / step))))
-        var start = 0.0
-        for sample in 1...count {
-            var end = Double(sample) / Double(count)
-            if !above(end) {
-                for _ in 0..<14 {
-                    let mid = (start + end) * 0.5
-                    if above(mid) { start = mid } else { end = mid }
-                }
-                return duration * end
-            }
-            start = end
-        }
-        return duration
-    }
-}
-
-private extension ContactPatch {
-    mutating func terrain(_ body: RigidBody, _ ground: TerrainStream) {
-        hits.removeAll(keepingCapacity: true)
-        func normal(at p: D3) -> D3 {
-            let step = 0.05
-            let dx = ground.height(x: p.x - step, z: p.z) - ground.height(x: p.x + step, z: p.z)
-            let dz = ground.height(x: p.x, z: p.z - step) - ground.height(x: p.x, z: p.z + step)
-            let n = D3(dx, 2 * step, dz)
-            return n / n.norm
-        }
-        if body.radius > 0 {
-            let n = normal(at: body.position)
-            let arm = -n * body.radius
-            let p = body.position + arm
-            let depth = ground.height(x: p.x, z: p.z) - p.y
-            if depth >= 0 { hits.append(PhysicsHit(normal: n, arm: arm, depth: depth * n.y)) }
-            return
-        }
-        // Solve the downward face centers before the corners, just as for
-        // a box manifold. On flat ground the normal load can then pass
-        // through the center without transient corner torques each tick.
-        for sample in 0..<11 {
-            let i = sample < 3 ? sample + 8 : sample - 3
-            let arm: D3
-            if i < 8 {
-                let signs = D3(i & 1 == 0 ? -1 : 1, i & 2 == 0 ? -1 : 1, i & 4 == 0 ? -1 : 1)
-                arm = body.basis.rotate(signs * body.half)
-            } else {
-                let axis = body.basis[i - 8]
-                if abs(axis.y) < 1e-6 { continue }
-                arm = axis * -copysign(body.half[i - 8], axis.y)
-            }
-            let p = body.position + arm
-            let depth = ground.height(x: p.x, z: p.z) - p.y
-            if depth >= 0 {
-                let n = normal(at: p)
-                hits.append(PhysicsHit(normal: n, arm: arm, depth: depth * n.y))
-            }
         }
     }
 }
