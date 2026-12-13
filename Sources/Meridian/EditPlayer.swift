@@ -18,6 +18,9 @@ public final class EditPlayer {
     public let warmup: Int
     private let base: Game
     private var sources: [Int: Source] = [:]
+    /// Simulation caches by sequence. A clip whose first tick is cached
+    /// starts there instead of stepping from the sequence's start.
+    public var caches: [String: SimulationCachePlayer] = [:]
 
     public init(_ base: Game, edit: Edit, warmup: Int = 30) throws {
         timeline = try edit.timeline(base.cutscenes)
@@ -72,10 +75,16 @@ public final class EditPlayer {
         let span = timeline.spans[clip]
         var mixer = GameSound()
         let warm = max(0, sourceTick - warmup)
-        let game = try Self.prepare(base, span: span, at: sourceTick) { game, t in
-            guard t >= warm else { return }
-            mixer.update(game)
-            _ = mixer.render(frames: 800)
+        let game: Game
+        if let cache = caches[span.clip.sequence], sourceTick < cache.frames {
+            game = try cache.seek(sourceTick).fork()
+            if game.playback?.shot != span.clip.shot { try game.pinShot(span.clip.shot) }
+        } else {
+            game = try Self.prepare(base, span: span, at: sourceTick) { game, t in
+                guard t >= warm else { return }
+                mixer.update(game)
+                _ = mixer.render(frames: 800)
+            }
         }
         let created = Source(game)
         created.sound = mixer

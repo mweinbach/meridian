@@ -94,6 +94,30 @@ final class SimulationRenderTests: XCTestCase {
         XCTAssertEqual(try frames(base, "ray"), try frames(base, "rayCached"))
     }
 
+    func testEditClipsStartFromTheCacheAndMatchStepping() throws {
+        let scene = try CacheStage.workshop(ocean: false), base = try folder()
+        try scene.setEdit(Edit(clips: [EditClip(sequence: "take", start: 50, end: 62), EditClip(sequence: "take", start: 90, end: 100)]),
+                          named: "cut")
+        func edit(_ output: String, _ change: (inout RenderJobItem) -> Void = { _ in }) -> RenderJobItem {
+            var item = RenderJobItem(output: output)
+            (item.edit, item.width, item.height, item.renderer) = ("cut", 64, 36, .software)
+            change(&item)
+            return item
+        }
+        func run(_ item: RenderJobItem) throws -> RenderItemReport {
+            try RenderSequence.render(try item.plan(), base: base, live: scene, renderer: FrameRenderer.portable(item.plan()))
+        }
+        try run(edit("stepped.####.exr"))
+        let player = try RenderEdit.player(try edit("x.####.exr").plan(), game: scene)
+        XCTAssertTrue(player.caches.isEmpty)
+        try run(edit("cached.####.exr") { $0.cache = "{sequence}.mcache"; $0.bake = true })
+        XCTAssertEqual(SimulationCache.status(of: base.appendingPathComponent("take.mcache"), scene: scene, source: .init(sequence: "take")),
+                       .ready(frames: 100, finished: true))
+        let stepped = try frames(base, "stepped")
+        XCTAssertEqual(stepped.count, 11)
+        XCTAssertEqual(try frames(base, "cached"), stepped)
+    }
+
     func testShutterTimesAreExactStratifiedAndRepeatable() {
         let sampler = ShutterSampler(fps: 24, degrees: 180, samples: 4)
         XCTAssertEqual((0..<5).map(sampler.open), [0, 2.5, 5, 7.5, 10])

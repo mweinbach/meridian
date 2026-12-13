@@ -34,6 +34,8 @@ extension RenderJobPlan {
             try check(item.contactSheet != true && item.animatic != true, "contact sheets and animatics do not read caches")
         }
         try check(item.bake == nil || item.cache != nil, "bake needs a cache")
+        let timed = (item.cache != nil && !edit) || samplesTime(item) || item.frameRange != nil
+        try check(!timed || item.hud != true, "the HUD draws whole ticks; omit hud for cached and sub-tick renders")
     }
 
     /// Rendered through `RenderTimed`: from a cache, between ticks or as a frame range.
@@ -268,5 +270,21 @@ public enum RenderTimed {
         report.timeSamples = sampler.samples
         report.cache = plan.item.sequence.flatMap { plan.cacheURL(base: base, sequence: $0)?.path }
         return report
+    }
+}
+
+extension RenderEdit {
+    /// Clips whose sequence has a cache start from it instead of stepping
+    /// from the sequence's first tick; they step live from there.
+    public static func attachCaches(_ plan: RenderJobPlan, player: EditPlayer, game: Game, base: URL) throws {
+        guard plan.item.cache != nil else { return }
+        let needed = Dictionary(player.timeline.spans.map { ($0.clip.sequence, $0.source.upperBound) }, uniquingKeysWith: max)
+        for (sequence, frames) in needed.sorted(by: { $0.key < $1.key }) {
+            guard let url = plan.cacheURL(base: base, sequence: sequence) else { continue }
+            if plan.item.bake != true && !FileManager.default.fileExists(atPath: url.path) { continue }
+            if let cache = try RenderTimed.player(plan, scene: game, sequence: sequence, base: base, through: frames) {
+                player.caches[sequence] = cache
+            }
+        }
     }
 }
