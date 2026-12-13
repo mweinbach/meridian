@@ -6,6 +6,10 @@ public struct ColliderHit: Codable, Equatable, Sendable {
     public let normal: V3
     public let distance: Double
     public let surface: FootstepSurface
+    /// On a triangle mesh, the triangle struck, counted through the entity's
+    /// mesh as its index buffer lists them. On a decomposition, the part.
+    public var triangle: Int? = nil
+    public var part: Int? = nil
 }
 
 /// Static geometry only needs repartitioning after an edit. Movers and every
@@ -15,8 +19,15 @@ struct ColliderIndex {
         let entity: Entity
         let low, high: D3
 
-        init(_ entity: Entity) {
+        init(_ entity: Entity, _ collider: ColliderShape? = nil) {
             self.entity = entity
+            if let collider {
+                // A hull or a mesh is as large as its geometry, not its scale.
+                let body = RigidBody(entity, prescribed: RigidMotion(), shape: collider)
+                low = body.position - body.extent
+                high = body.position + body.extent
+                return
+            }
             let shape = CharacterObstacle(entity)
             let basis = shape.basis, h = shape.half
             let extent = shape.sphere > 0 ? D3(repeating: shape.sphere) :
@@ -43,7 +54,7 @@ struct ColliderIndex {
     func samplingMotion(in game: Game) -> Self {
         guard !moving.isEmpty, posed == nil else { return self }
         var index = self
-        index.posed = moving.compactMap { game.worldEntity($0).map(Proxy.init) }
+        index.posed = moving.compactMap { id in game.worldEntity(id).map { Proxy($0, game.colliderShape(of: $0)) } }
         return index
     }
 
@@ -55,8 +66,8 @@ struct ColliderIndex {
             }
             if ancestor != nil { moving.append(id); continue }
             guard let entity = game.worldEntity(id) else { continue }
-            if entity.fracture == nil { fixed.append(Proxy(entity)) }
-            else { fixed.append(contentsOf: fractureColliders(entity).map(Proxy.init)) }
+            if entity.fracture == nil { fixed.append(Proxy(entity, game.colliderShape(of: entity))) }
+            else { fixed.append(contentsOf: fractureColliders(entity).map { Proxy($0) }) }
         }
         if !fixed.isEmpty { build(fixed.indices) }
     }
@@ -97,7 +108,8 @@ struct ColliderIndex {
         }
         for id in moving {
             guard let entity = game.worldEntity(id) else { continue }
-            let r = D3(repeating: D3(entity.scale).norm * 0.5)
+            var r = D3(repeating: D3(entity.scale).norm * 0.5)
+            if let collider = game.colliderShape(of: entity) { r = D3(repeating: collider.half.norm + collider.center.norm) }
             if intersects(entity.position - r, entity.position + r) { body(entity) }
         }
     }
@@ -122,6 +134,17 @@ extension Game {
         var result: ColliderHit?
         collisionIndex.visit(self, low: mid - half, high: mid + half) { entity in
             guard entity.id != excluding, includeTriggers || entity.body?.kind != .trigger else { return }
+            if let collider = colliderShape(of: entity) {
+                var cast = ShapeCast()
+                let target = RigidBody(entity, prescribed: RigidMotion(), shape: collider)
+                guard let hit = cast.strike(ConvexProxy(point: origin - target.position), travel: segment, on: target)
+                else { return }
+                let distance = segment.norm * hit.fraction
+                if let result, result.distance < distance || (result.distance == distance && result.id <= entity.id) { return }
+                result = ColliderHit(id: entity.id, point: target.position + hit.point, normal: V3(hit.normal), distance: distance,
+                                     surface: surfaceMaterial(of: entity), triangle: hit.triangle, part: hit.part)
+                return
+            }
             let shape = CharacterObstacle(entity)
             guard let (fraction, normal) = shape.intersect(origin: origin, segment: segment) else { return }
             let distance = segment.norm * fraction
@@ -135,6 +158,7 @@ extension Game {
 
 extension CharacterObstacle {
     func intersect(origin: D3, segment: D3) -> (Double, D3)? {
+        if let solid { return solid.entry(origin - center, segment, margin: 0).map { ($0.fraction, $0.normal) } }
         let p = basis.inverse(origin - center), d = basis.inverse(segment)
         if sphere > 0 {
             let gap = p.projected(on: p) - sphere * sphere

@@ -249,7 +249,7 @@ struct PhysicsWorld {
         let y = (x + 1) % 3, z = (x + 2) % 3
         bounds.sort { $0.low[x] < $1.low[x] }
         var fraction = 1.0
-        if bounds.count <= PhysicsWorld.sweepLimit {
+        if bounds.count <= sweepLimit {
             for index in bounds.indices {
                 let one = bounds[index]
                 for k in (index + 1)..<bounds.count {
@@ -273,7 +273,7 @@ struct PhysicsWorld {
     /// Below this many colliders the sorted sweep along one axis is the
     /// faster way to find overlapping boxes. Both ways find the same pairs
     /// in the same order, so the limit changes speed and nothing else.
-    static let sweepLimit = 48
+    var sweepLimit = 48
 
     /// Every pair of overlapping boxes in which something can happen, as
     /// two positions in the sorted `bounds`, in ascending order: exactly the

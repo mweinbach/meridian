@@ -51,7 +51,8 @@ extension ColliderShape {
                     corners += [a, b, c]
                 }
             }
-            hulls = ConvexDecomposition.hulls(corners, parts: settings?.parts ?? ColliderSettings.defaultParts, vertices: budget)
+            hulls = ConvexDecomposition.hulls(corners, parts: settings?.parts ?? ColliderSettings.defaultParts, vertices: budget,
+                                              enclosed: report.sourceVolume)
         } else if let built = ConvexHull.build(surface?.vertices ?? positions, budget: budget) {
             hulls = [built.hull]
             report.error = built.error
@@ -165,6 +166,22 @@ extension Game {
 
     /// The rigid body of a world-space entity with its real collider.
     func rigidBody(_ world: Entity) -> RigidBody { RigidBody(world, shape: colliderShape(of: world)) }
+
+    /// A hull, a decomposition or a mesh collider must be buildable from
+    /// the entity's mesh at its world scale, or the entity is not accepted.
+    func validateCollider(_ entity: Entity, in entities: [String: Entity], assets: Assets) throws {
+        guard entity.body?.shape?.needsMesh == true else { return }
+        guard let world = entity.resolved(in: entities, models: assets.models) else { return }
+        do { _ = try colliderShapes.built(for: world, in: assets) } catch { throw SceneError.invalidEntity(entity.id) }
+    }
+
+    /// A mesh was replaced under its name. Colliders built from it are
+    /// rebuilt on demand; what was indexed or asleep around them is stale.
+    func refreshColliders(using key: String) {
+        guard entities.values.contains(where: { $0.mesh == key && $0.body?.shape?.needsMesh == true }) else { return }
+        spatialIndex = nil
+        wakePhysics()
+    }
 
     /// Why the entity's collider cannot be built, before it is stored.
     public func colliderFault(for entity: Entity) -> ColliderFault? {

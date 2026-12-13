@@ -305,7 +305,7 @@ public final class Game {
         var ids = [String]()
         let margin = D3(0.31, 0, 0.31)
         collisionIndex.visit(self, low: player.feet - margin, high: player.feet + margin + D3(0, CharacterController.height, 0)) { box in
-            if box.body?.kind == .trigger && player.overlapsTrigger(box) { ids.append(box.id) }
+            if box.body?.kind == .trigger && player.overlapsTrigger(box, colliders: colliderSource) { ids.append(box.id) }
         }
         return ids.sorted()
     }
@@ -368,7 +368,7 @@ public final class Game {
         } else {
             let p = camera.position
             let ground = groundHeight(x: p.x, z: p.z).map { max($0, -1.25) }
-            let platform = CharacterController.spawnHeight(under: p, obstacles: playerObstacles)
+            let platform = CharacterController.spawnHeight(under: p, obstacles: playerObstacles, colliders: colliderSource)
             let height = max(ground ?? -.infinity, platform ?? -.infinity)
             let y = height.isFinite ? height : max(-1e13, p.y - 1.7)
             player = CharacterController(mode: mode, feet: D3(p.x, y, p.z))
@@ -435,7 +435,7 @@ public final class Game {
                                  let sample = state.sample(at: basin.basinPoint(SIMD2(x,z)), settings: settings)
                            else { return ground }
                            return max(ground ?? -.infinity, basin.position.y + Double(sample.bed))
-                       }, obstacles: obstacles,
+                       }, obstacles: obstacles, colliders: colliderSource,
                        waterLevel: water, carry: carry,
                        strideLengths: avatar.map { V2($0.walkStride, $0.run == nil ? $0.walkStride : $0.runStride) },
                        physics: physics, current: flow)
@@ -536,6 +536,7 @@ public final class Game {
         invalidateDeformations(using: key)
         poses.removeAll(keepingCapacity: true)
         assets = updated
+        refreshColliders(using: key)
         return true
     }
 
@@ -676,6 +677,7 @@ public final class Game {
         let old = entities.updateValue(entity, forKey: entity.id)
         do {
             try validateReplacement(entity, replacing: old)
+            try validateCollider(entity, in: entities, assets: assets)
             if entity.vibration != nil || !assets.vibrations.isEmpty {
                 try assets.prepareVibrations(in: entities, materials: physicalMaterials, changing: entity.id)
             }
@@ -1665,6 +1667,7 @@ public final class Game {
                 throw SceneError.invalidEntity(child.id)
             }
         }
+        for entity in restored.values { try validateCollider(entity, in: restored, assets: library) }
         let links = snapshot.joints ?? [:]
         guard links.count <= 4096 else { throw SceneError.invalidSnapshot }
         for (name, joint) in links { try joint.validate(name, in: restored) }

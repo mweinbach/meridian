@@ -128,8 +128,13 @@ struct ConvexContacts {
         var patch = false
         if faceA.points.count > 1 && faceB.points.count > 1 {
             if faceA.polygon || faceB.polygon {
-                // Clip against the face that lies flatter across the axis.
-                let first = faceA.polygon && (!faceB.polygon || abs((faceA.normal * n).sum()) >= abs((faceB.normal * n).sum()))
+                // Clip against the face that lies flatter across the axis:
+                // A's, unless B's is clearly flatter. Two faces resting on
+                // one another are equally flat to within rounding, and a
+                // choice that followed the rounding would rename every
+                // point of the patch from tick to tick.
+                let first = faceA.polygon && (!faceB.polygon
+                    || abs((faceA.normal * n).sum()) >= abs((faceB.normal * n).sum()) - 0.01)
                 clip(reference: first ? faceA : faceB, incident: first ? faceB : faceA, out: first ? -n : n, normal: n,
                      margin: margin, tag: tag | (first ? 1 << 29 : 0))
                 patch = faceA.polygon && faceB.polygon
@@ -223,23 +228,8 @@ struct ConvexContacts {
             found.append(PhysicsHit(normal: normal, arm: point + out * (depth * 0.5), depth: depth,
                                     feature: pair | ContactFeature(name)))
         }
-        guard found.count > 4 else { return }
-        // Four points span a patch. Take the extremes along axes fixed in
-        // the reference face, never the deepest, so that the choice does not
-        // flicker with the depths.
-        var u = ring[1] - ring[0]
-        u /= u.norm
-        let v = m.crossed(with: u)
-        var keep = [Int]()
-        for (axis, sign) in [(u, 1.0), (v, 1.0), (u, -1.0), (v, -1.0)] {
-            var best = 0, reach = -Double.infinity
-            for (i, hit) in found.enumerated() {
-                let d = (hit.arm * axis).sum() * sign
-                if d > reach { reach = d; best = i }
-            }
-            if !keep.contains(best) { keep.append(best) }
-        }
-        let chosen = keep.sorted().map { found[$0] }
+        guard found.count > 8 else { return }
+        let chosen = ContactPatch.spread(found, normal: m).map { found[$0] }
         found.removeAll(keepingCapacity: true)
         found.append(contentsOf: chosen)
     }

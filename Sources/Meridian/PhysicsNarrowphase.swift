@@ -123,9 +123,69 @@ extension ContactPatch {
                         witness: real, into: &hits)
     }
 
+    /// The corners of the outline of many coplanar points, at most eight,
+    /// in their original order. What is dropped lies inside the outline or
+    /// along its sides and carried nothing the corners cannot. Only where
+    /// the points are decides, never how deep: depths flicker from tick to
+    /// tick, and a choice that follows them would rename the contacts.
+    static func spread(_ points: [PhysicsHit], normal n: D3) -> [Int] {
+        let tangent = abs(n.x) > 0.7 ? D3(n.y, -n.x, 0) : D3(0, n.z, -n.y)
+        let u = tangent / tangent.norm, v = n.crossed(with: u)
+        var flat = points.map { SIMD2(($0.arm * u).sum(), ($0.arm * v).sum()) }
+        func farthest(from origin: SIMD2<Double>) -> Int {
+            var best = 0, reach = -1.0
+            for (i, p) in flat.enumerated() {
+                let d = (p - origin) * (p - origin)
+                if d.sum() > reach { reach = d.sum(); best = i }
+            }
+            return best
+        }
+        // Measure along the longest span, so that points in one line sort
+        // by where they are on it and not by the rounding across it.
+        let end = farthest(from: flat[0]), span = flat[farthest(from: flat[end])] - flat[end]
+        let size = (span * span).sum().squareRoot()
+        guard size > 0 else { return [0] }
+        let along = span / size
+        flat = flat.map { SIMD2($0.x * along.x + $0.y * along.y, $0.y * along.x - $0.x * along.y) }
+        let order = flat.indices.sorted { flat[$0].x != flat[$1].x ? flat[$0].x < flat[$1].x : (flat[$0].y != flat[$1].y ? flat[$0].y < flat[$1].y : $0 < $1) }
+        let first = order[0]
+        // A point this close to the line between its neighbours is on it.
+        let slack = size * size * 1e-6
+        var outline = [Int]()
+        func turn(_ a: Int, _ b: Int, _ c: Int) -> Double {
+            let ab = flat[b] - flat[a], ac = flat[c] - flat[a]
+            return ab.x * ac.y - ab.y * ac.x
+        }
+        // Andrew's chain: the lower side left to right, then the upper side back.
+        for pass in 0..<2 {
+            let start = outline.count
+            for i in pass == 0 ? order : order.reversed() {
+                while outline.count >= start + 2, turn(outline[outline.count - 2], outline[outline.count - 1], i) <= slack {
+                    outline.removeLast()
+                }
+                outline.append(i)
+            }
+            outline.removeLast()
+        }
+        if outline.isEmpty { outline = [first] }
+        guard outline.count > 8 else { return outline.sorted() }
+        // Still too many: a round patch. Keep the farthest along eight directions.
+        var chosen = [Int]()
+        let s = 0.7071067811865476
+        for d in [SIMD2(1, 0), SIMD2(s, s), SIMD2(0, 1), SIMD2(-s, s), SIMD2(-1, 0), SIMD2(-s, -s), SIMD2(0, -1), SIMD2(s, -s)] {
+            var best = outline[0], reach = -Double.infinity
+            for i in outline {
+                let along = flat[i].x * d.x + flat[i].y * d.y
+                if along > reach { reach = along; best = i }
+            }
+            if !chosen.contains(best) { chosen.append(best) }
+        }
+        return chosen.sorted()
+    }
+
     /// Many triangles or parts give many points, most of them redundant.
-    /// Group them by direction, drop repeats, and keep the four of each group
-    /// that reach farthest along fixed axes. Never the deepest: depths flicker.
+    /// Group them by direction, drop repeats, and keep the corners of each
+    /// group's outline.
     private mutating func reduce(_ scale: PairScale, mean: Bool, from first: Int = 0) {
         var groups = [(normal: D3, members: [Int])]()
         let near = scale.size * scale.size * 1e-10
@@ -148,22 +208,10 @@ extension ContactPatch {
         }
         var kept = [PhysicsHit]()
         for group in groups {
-            var members = group.members
+            let members = group.members.map { hits[$0] }
             if members.count > 4 {
-                let n = group.normal, tangent = abs(n.x) > 0.7 ? D3(n.y, -n.x, 0) : D3(0, n.z, -n.y)
-                let u = tangent / tangent.norm, v = n.crossed(with: u)
-                var chosen = [Int]()
-                for (axis, sign) in [(u, 1.0), (v, 1.0), (u, -1.0), (v, -1.0)] {
-                    var best = members[0], reach = -Double.infinity
-                    for i in members {
-                        let d = (hits[i].arm * axis).sum() * sign
-                        if d > reach { reach = d; best = i }
-                    }
-                    if !chosen.contains(best) { chosen.append(best) }
-                }
-                members = chosen.sorted()
-            }
-            for i in members { kept.append(hits[i]) }
+                for i in ContactPatch.spread(members, normal: group.normal) { kept.append(members[i]) }
+            } else { kept.append(contentsOf: members) }
         }
         // One flat patch gets the mean row that steadies a box on a face.
         if mean, groups.count == 1, kept.count >= 3 {

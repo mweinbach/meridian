@@ -379,6 +379,12 @@ struct RigidBody {
         basis = Basis(q)
     }
 
+    /// A point given in the entity's axes, in the body's.
+    func local(_ offset: D3) -> D3 {
+        guard let shape, shape.center != .zero || shape.tilt != nil else { return offset }
+        return shape.tilt.map { $0.conjugate.rotate(offset - shape.center) } ?? offset - shape.center
+    }
+
     /// Where the entity sits when its body is here. They differ only for a
     /// shape whose centre of mass or principal axes are not the entity's.
     var entityOrientation: Quaternion { shape?.tilt.map { orientation * $0.conjugate } ?? orientation }

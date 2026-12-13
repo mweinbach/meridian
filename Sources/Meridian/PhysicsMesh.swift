@@ -10,6 +10,8 @@ final class TriangleMesh: Sendable {
     /// Three welded vertex indices per triangle, counter-clockwise about the front.
     let corners: [Int32]
     let normals: [D3]
+    /// For each triangle kept, its ordinal among the triangles handed in.
+    let source: [Int32]
     /// Bit k set: the edge from corner k to corner k+1 can be struck from
     /// the front. Bit k+4: from behind, which matters to a two-sided mesh.
     let active: [UInt8]
@@ -33,7 +35,7 @@ final class TriangleMesh: Sendable {
             remap.append(Int32(welded.count))
             welded.append(p)
         }
-        var corners = [Int32](), normals = [D3](), lows = [D3](), highs = [D3]()
+        var corners = [Int32](), normals = [D3](), lows = [D3](), highs = [D3](), source = [Int32]()
         var lower = D3(repeating: .infinity), upper = -lower
         for t in stride(from: 0, to: indices.count - 2, by: 3) {
             let i = remap[Int(indices[t])], j = remap[Int(indices[t + 1])], k = remap[Int(indices[t + 2])]
@@ -44,6 +46,7 @@ final class TriangleMesh: Sendable {
             guard i != j, j != k, k != i, area > 1e-12 * longest * longest, area > 0 else { continue }
             corners += [i, j, k]
             normals.append(n / area)
+            source.append(Int32(t / 3))
             let lo = pointwiseMin(a, pointwiseMin(b, c)), hi = pointwiseMax(a, pointwiseMax(b, c))
             lows.append(lo)
             highs.append(hi)
@@ -91,6 +94,7 @@ final class TriangleMesh: Sendable {
         vertices = welded
         self.corners = corners
         self.normals = normals
+        self.source = source
         self.active = active
         self.twoSided = twoSided
         tree = BoundsTree(low: lows, high: highs)

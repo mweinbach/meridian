@@ -8,6 +8,9 @@ struct CharacterObstacle {
     let basis: Basis
     let sphere: Double
     let upright: Bool
+    /// Geometry of a collider that is neither a box nor a sphere. Without
+    /// it such a collider is the box of its scale, and a mesh is nothing.
+    var solid: ObstacleSolid?
 
     init(_ entity: Entity) {
         id = entity.id
@@ -16,6 +19,17 @@ struct CharacterObstacle {
         basis = Basis(entity)
         sphere = entity.body?.shape == .sphere ? half.min() : 0
         upright = (entity.pitch ?? 0) == 0 && (entity.roll ?? 0) == 0
+        if entity.body?.shape == .mesh { solid = ObstacleSolid() }
+    }
+
+    init(_ body: RigidBody, _ solid: ObstacleSolid) {
+        id = body.id
+        center = body.position
+        half = body.half
+        basis = body.basis
+        sphere = 0
+        upright = false
+        self.solid = solid
     }
 
     private func edges(_ visit: (D3, D3) -> Void) {
@@ -34,6 +48,9 @@ struct CharacterObstacle {
     /// lie on a clipped edge or on the steepest point of a face inside the disk.
     func span(_ point: D3, _ radius: Double) -> (clearance: Double, top: Double)? {
         let p = D3(point.x - center.x, 0, point.z - center.z)
+        if let solid {
+            return solid.span(p, radius).map { (center.y + $0.bottom - CharacterController.height, center.y + $0.top) }
+        }
         if sphere > 0 {
             let d = max(0, p.norm - radius)
             guard d < sphere else { return nil }
@@ -92,6 +109,7 @@ struct CharacterObstacle {
     func separation(_ point: D3, _ radius: Double) -> D3 {
         let p = point - center
         let reach = radius + 0.00001
+        if let solid { return solid.separation(p, reach, height: CharacterController.height) }
         if sphere > 0 {
             let y = max(0, p.y, -p.y - CharacterController.height)
             let bound = max(0, sphere * sphere - y * y).squareRoot() + reach
@@ -150,6 +168,7 @@ struct CharacterObstacle {
 
     /// Segment against the shape expanded by the camera's near-plane clearance.
     func entry(from point: D3, along arm: D3, margin: Double) -> Double {
+        if let solid { return solid.entry(point - center, arm, margin: margin)?.fraction ?? 1 }
         let p = basis.inverse(point - center), d = basis.inverse(arm)
         if sphere > 0 {
             let bound = sphere + margin

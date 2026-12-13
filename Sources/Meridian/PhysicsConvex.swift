@@ -44,6 +44,13 @@ struct ConvexProxy {
         }
     }
 
+    /// A bare point, as a ray's moving end.
+    init(point: D3) {
+        core = .point
+        origin = point
+        basis = Basis(x: D3(1, 0, 0), y: D3(0, 1, 0), z: D3(0, 0, 1))
+    }
+
     init(triangle a: D3, _ b: D3, _ c: D3, index: Int) {
         core = .triangle(a, b, c)
         origin = .zero

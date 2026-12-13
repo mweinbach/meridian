@@ -76,7 +76,7 @@ extension PhysicsWorld {
     }
 
     private func anchor(_ offset: D3, on index: Int) -> D3 {
-        guard let owner = bodies[index].owner else { return offset }
+        guard let owner = bodies[index].owner else { return bodies[index].local(offset) }
         let shape = bodies[index], root = bodies[owner]
         return root.basis.inverse((shape.position - root.position) + shape.basis.rotate(offset))
     }
@@ -200,6 +200,7 @@ extension Entity {
         return position != old.position || scale != old.scale || rotation != old.rotation || parent != old.parent
             || solid != old.solid || body != self.body || wallThickness != old.wallThickness
             || fracture != old.fracture || physicalMaterial != old.physicalMaterial
+            || (mesh != old.mesh && self.body?.shape?.needsMesh == true)
     }
 }
 
