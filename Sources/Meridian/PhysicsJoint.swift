@@ -89,6 +89,8 @@ struct JointLink {
     let name: String
     let joint: DistanceJoint
     let i, j: Int
+    /// Position among the links of this tick, for the load it resumes from.
+    var row = 0
 
     /// The velocity of A relative to the rotating carrier at the *same*
     /// point gives the angular velocity times the lever arm. Equal and

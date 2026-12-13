@@ -56,6 +56,9 @@ struct PhysicsWorld {
     /// next one, whether that is the next substep or the next tick.
     var manifolds = ManifoldCache()
     var jointLoads: [String: [Double]] = [:]
+    /// The same loads by link while a tick runs, so that a slice neither
+    /// hashes a name nor allocates. Written back by name when the tick ends.
+    var linkLoads: [Double?] = []
     /// A loaded cache waits here until the first tick assigns handles.
     var pending: PhysicsCache?
     var forgotten = Set<String>()
@@ -190,7 +193,7 @@ struct PhysicsWorld {
                 if !links.isEmpty {
                     joints.removeAll(keepingCapacity: true)
                     for link in links where !broken.contains(link.name) {
-                        let warm = warmStarts ? jointLoads[link.name]?.first : nil
+                        let warm = warmStarts ? linkLoads[link.row] : nil
                         joints.append(JointConstraint(link, bodies[link.i], bodies[link.j], duration: max(dt / 64, duration),
                                                       warm: warm ?? 0))
                         if warm != nil { work.resumed += 1 }
@@ -202,6 +205,9 @@ struct PhysicsWorld {
                 else { manifolds.removeAll() }
                 remaining -= duration
             }
+        }
+        for link in links {
+            if let load = linkLoads[link.row] { jointLoads[link.name] = [load] } else { jointLoads[link.name] = nil }
         }
         for i in contacts.indices { contacts[i].finishWork() }
     }
@@ -357,7 +363,7 @@ struct PhysicsWorld {
         }
         for row in joints where row.broken {
             broken.insert(row.link.name)
-            jointLoads[row.link.name] = nil
+            linkLoads[row.link.row] = nil
             guard let key = filter(row.link.joint) else { continue }
             if !links.contains(where: { !broken.contains($0.name) && filter($0.joint) == key }) { suppressed.remove(key) }
         }
@@ -368,7 +374,7 @@ struct PhysicsWorld {
         solved.close()
         swap(&manifolds, &solved)
         if sustained {
-            for row in joints where !row.broken { jointLoads[row.link.name] = [row.force] }
+            for row in joints where !row.broken { linkLoads[row.link.row] = row.force }
         }
         // register() appends all rows of one pair contiguously. Keep the
         // effective mass from the same integration slice as the peak speed.

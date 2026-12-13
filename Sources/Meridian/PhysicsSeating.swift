@@ -101,9 +101,11 @@ extension PhysicsWorld {
             guard let i = layout.first[joint.a], let j = joint.b.map({ layout.first[$0] }) ?? 0 else { continue }
             joint.anchorA = anchor(joint.anchorA, on: i)
             joint.anchorB = anchor(joint.anchorB, on: j)
-            links.append(JointLink(name: name, joint: joint, i: slot(i), j: slot(j)))
+            links.append(JointLink(name: name, joint: joint, i: slot(i), j: slot(j), row: links.count))
             if let key = filter(joint) { suppressed.insert(key) }
         }
+        linkLoads.removeAll(keepingCapacity: true)
+        for link in links { linkLoads.append(jointLoads[link.name]?.first) }
     }
 
     /// A sleeping island is not solved, so nothing would store its loads
