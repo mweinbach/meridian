@@ -24,10 +24,18 @@ extension Game {
 
     /// Restore a cached state with the scene's own validation. The asset
     /// library and built shapes are shared when the cache's match them.
-    func restoreSimulation(_ columns: SimulationColumns) throws {
-        let snapshot: Snapshot
+    /// `blended` marks a state made between two ticks. Its quaternions were
+    /// turned or slerped on their own, so the angles renderers read are
+    /// mirrored from them again rather than taken from the lerped values.
+    func restoreSimulation(_ columns: SimulationColumns, blended: Bool = false) throws {
+        var snapshot: Snapshot
         do { snapshot = try columns.decode(Snapshot.self) }
         catch { throw SimulationCacheError.corrupt("a cached frame does not decode as scene state: \(error)") }
+        if blended {
+            for i in snapshot.entities.indices {
+                if let q = snapshot.entities[i].orientation { snapshot.entities[i].orientation = q }
+            }
+        }
         do { try restore(snapshot, root: nil, sharedShapes: true) }
         catch { throw SimulationCacheError.corrupt("a cached frame does not fit this scene: \(error)") }
     }

@@ -185,8 +185,8 @@ public final class SteppedTimeSource: SimulationTimeSource {
             return view
         }
         let a = try columns(n), b = try columns(n + 1)
-        try view.restoreSimulation(SimulationBlend.blend(a, b, f, velocity: mode == .velocity))
-        view.presentationFraction = f
+        try view.restoreSimulation(SimulationBlend.blend(a, b, f, velocity: mode == .velocity), blended: true)
+        view.presentationFraction = SimulationBlend.offset(f)
         return view
     }
 }

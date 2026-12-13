@@ -122,9 +122,9 @@ public final class SimulationCachePlayer {
         if f == 0 || n + 1 >= frames { return try seek(n) }
         if time == t && blendedByVelocity == velocity { return game }
         let a = try columns(at: n), b = try columns(at: n + 1)
-        try game.restoreSimulation(SimulationBlend.blend(a, b, f, velocity: velocity))
+        try game.restoreSimulation(SimulationBlend.blend(a, b, f, velocity: velocity), blended: true)
         blendedByVelocity = velocity
-        game.presentationFraction = f
+        game.presentationFraction = SimulationBlend.offset(f)
         frame = nil
         time = t
         return game

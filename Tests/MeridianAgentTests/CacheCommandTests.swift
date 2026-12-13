@@ -55,6 +55,9 @@ final class CacheCommandTests: XCTestCase {
         let sample = try send(#"{"op":"cacheSample","path":"Caches/drop.mcache","time":12.25,"entities":["box2"]}"#)
         XCTAssertEqual(try sample.at("/sequenceTick"), .integer(12))
         XCTAssertEqual(try sample.at("/fraction"), .real(0.25))
+        let late = try send(#"{"op":"cacheSample","path":"Caches/drop.mcache","time":12.75,"entities":["box2"]}"#)
+        XCTAssertEqual(try late.at("/sequenceTick"), .integer(12), "past the midpoint the blend keeps tick 13's counters")
+        XCTAssertEqual(try late.at("/fraction"), .real(0.75))
         guard case .real(let height)? = try sample.at("/entities/0/position/1") else { return XCTFail("position") }
         XCTAssertLessThan(height, 3, "box2 has fallen")
         XCTAssertEqual(session.game.tick, tick)

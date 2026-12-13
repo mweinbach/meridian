@@ -16,6 +16,10 @@ import Foundation
 /// `orientation` turns by its angular velocity from both ends, so a body
 /// spinning more than half a turn per tick still turns the right way.
 enum SimulationBlend {
+    /// The presentation offset of a blend at `t` from the tick whose
+    /// discrete state (counters, playback, contacts) the blend keeps.
+    static func offset(_ t: Double) -> Double { t < 0.5 ? t : t - 1 }
+
     static func blend(_ a: SimulationColumns, _ b: SimulationColumns, _ t: Double,
                       velocity: Bool = false) throws -> SimulationColumns {
         if t <= 0 { return a }

@@ -98,7 +98,11 @@ struct PoseClock {
     func motion(_ entity: Entity) -> PoseSample? {
         let staged = shot?.actors?[entity.id] != nil || shot?.clips?[entity.id] != nil
         if !staged, let avatar, entity.id == avatar.id { return avatar.sample }
-        let tick = staged ? (playback?.tick ?? worldTick) : worldTick
+        let presented = staged ? (playback?.tick ?? worldTick) : worldTick
+        // A blended state keeps the nearer tick's counters, so the fraction
+        // may be negative; keys are looked up at the tick the time falls in.
+        let tick = self.fraction == 0 ? presented : Int((Double(presented) + self.fraction).rounded(.down))
+        let fraction = Double(presented) + self.fraction - Double(tick)
         let base = entity.animation ?? entity.retarget?.clip
         let initial = ClipSample(clip: base, time: Float((Double(tick) + fraction) / 60), loop: true)
         guard let track = shot?.clips?[entity.id] ?? entity.clips, let first = track.first, first.tick <= tick else {

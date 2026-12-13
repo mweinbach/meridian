@@ -169,8 +169,11 @@ extension AgentSession {
                 return .init(id: id, position: [e.position.x, e.position.y, e.position.z], rotation: [q.x, q.y, q.z, q.w],
                              velocity: [e.velocity.x, e.velocity.y, e.velocity.z])
             }
-            return CacheSampleReport(time: time, frames: player.frames, sequence: shown.playback?.name,
-                                     sequenceTick: shown.playback?.tick, fraction: shown.presentationFraction, entities: states)
+            // The blend keeps the nearer tick's counters; report the tick the time falls in.
+            let exact = shown.playback.map { Double($0.tick) + shown.presentationFraction }
+            let tick = exact.map { Int($0.rounded(.down)) }
+            return CacheSampleReport(time: time, frames: player.frames, sequence: shown.playback?.name, sequenceTick: tick,
+                                     fraction: exact.map { $0 - $0.rounded(.down) } ?? time - time.rounded(.down), entities: states)
         } catch let error as SimulationCacheError { throw Fault(error.localizedDescription, code: "cacheFailed") }
     }
 }

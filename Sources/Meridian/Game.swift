@@ -254,7 +254,8 @@ public final class Game {
     var simulationQuality: SimulationQuality?
     /// Sequences presented from baked caches; see SimulationPlayback.swift.
     public internal(set) var bakedPlayback: BakedPlayback?
-    /// Presentation time past `tick`, 0..<1, for sub-tick rendering. Cameras,
+    /// Presentation time relative to `tick` for sub-tick rendering, in
+    /// -0.5..<0.5: a blended state keeps the nearer tick's counters. Cameras,
     /// curves and clips sample at the exact time; simulation never reads it.
     public internal(set) var presentationFraction: Double = 0
     /// Physics belongs to the world. A change of sky or a director key must

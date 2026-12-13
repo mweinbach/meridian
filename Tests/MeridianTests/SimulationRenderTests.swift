@@ -157,9 +157,13 @@ final class SimulationRenderTests: XCTestCase {
         let b = try game.simulationColumns(), after = try XCTUnwrap(game.entities["spinner"])
         let view = try game.fork()
         func spin(_ columns: SimulationColumns) throws -> (Quaternion, D3) {
-            try view.restoreSimulation(columns)
+            try view.restoreSimulation(columns, blended: true)
             let e = try XCTUnwrap(view.entities["spinner"])
-            return (try XCTUnwrap(e.orientation), e.position)
+            let q = try XCTUnwrap(e.orientation)
+            // Renderers read the angles; they must show the same turn.
+            let shown = Quaternion(pitch: Double(e.pitch ?? 0), yaw: Double(e.yaw), roll: Double(e.roll ?? 0))
+            XCTAssertLessThan(abs(abs(shown.x * q.x + shown.y * q.y + shown.z * q.z + shown.w * q.w) - 1), 1e-5)
+            return (q, e.position)
         }
         let w = D3(try XCTUnwrap(after.body?.angularVelocity))
         let start = before.orientation ?? .identity
@@ -170,6 +174,24 @@ final class SimulationRenderTests: XCTestCase {
         XCTAssertLessThan(angle(fast, expected), 0.05)
         XCTAssertGreaterThan(angle(short, expected), 1, "slerp takes the short way round")
         XCTAssertEqual(position.x, (before.position.x + after.position.x) / 2, accuracy: 1e-6)
+    }
+
+    /// A blend past the midpoint keeps the later tick's counters; the camera
+    /// must still sit at the exact time, not a tick ahead of it.
+    func testSubTickCamerasMoveSmoothlyThroughAWhip() throws {
+        let game = Game(terrain: false)
+        try game.upsert(Entity(id: "box", position: D3(0, 2, 0), body: Body(mass: 1, gravity: 0)))
+        try game.setCutscene(Cutscene(duration: 24, cameras: [
+            CameraKey(tick: 0, position: D3(0, 2, 7), yaw: 0, pitch: 0, interpolation: .linear),
+            CameraKey(tick: 20, position: D3(0, 2, 7), yaw: -2, pitch: 0)]), named: "whip")
+        try game.playCutscene("whip")
+        for mode in [SubTickMode.blend, .velocity] {
+            let source = SteppedTimeSource(try game.fork(), ticks: 24, mode: mode)
+            for t in stride(from: 4.0, through: 8.0, by: 0.125) {
+                let yaw = Double(try source.present(at: t).viewCamera.yaw)
+                XCTAssertEqual(yaw, -0.1 * t, accuracy: 1e-5, "\(mode) at \(t)")
+            }
+        }
     }
 
     func testTimingFieldsAreValidated() {
@@ -194,5 +216,32 @@ final class SimulationRenderTests: XCTestCase {
                        "sub-tick sampling renders a sequence or a shot; edits, animatics and contact sheets step whole ticks")
         let json = #"{"items":[{"output":"a.####.exr","sequence":"take","shutterSampels":4}]}"#
         XCTAssertThrowsError(try JSONDecoder().decode(RenderJob.self, from: Data(json.utf8)))
+    }
+}
+
+/// Writes the motion-blur comparison stage: MERIDIAN_BLUR_STAGE=/path/blur.scene.json.
+final class BlurStageTests: XCTestCase {
+    func testWriteBlurStage() throws {
+        guard let path = ProcessInfo.processInfo.environment["MERIDIAN_BLUR_STAGE"] else {
+            throw XCTSkip("Set MERIDIAN_BLUR_STAGE to write the blur stage")
+        }
+        let game = Game(terrain: false)
+        try game.upsert(Entity(id: "floor", position: D3(0, -0.5, 0), scale: V3(40, 1, 40), solid: true))
+        for i in -6...6 {
+            try game.upsert(Entity(id: "post\(i + 6)", position: D3(Double(i) * 1.5, 1.5, -6), scale: V3(0.25, 3, 0.25), solid: true))
+        }
+        // A propeller at 60 rad/s (one radian a tick) and one at 240 rad/s (four radians a tick).
+        for (name, x, spin) in [("prop", -2.2, Float(60)), ("rotor", 2.2, Float(240))] {
+            var blade = Entity(id: name, position: D3(x, 2, 0), scale: V3(2.6, 0.22, 0.12), body: Body(mass: 1, gravity: 0))
+            blade.body?.angularVelocity = V3(0, 0, spin)
+            try game.upsert(blade)
+        }
+        // Hold, whip right through 1.2 rad in six ticks, hold.
+        try game.setCutscene(Cutscene(duration: 72, cameras: [
+            CameraKey(tick: 0, position: D3(0, 2, 7), yaw: 0, pitch: -0.05, interpolation: .linear),
+            CameraKey(tick: 36, position: D3(0, 2, 7), yaw: 0, pitch: -0.05, interpolation: .linear),
+            CameraKey(tick: 42, position: D3(0, 2, 7), yaw: -1.2, pitch: -0.05, interpolation: .linear),
+            CameraKey(tick: 71, position: D3(0, 2, 7), yaw: -1.2, pitch: -0.05)]), named: "whip")
+        try game.save().write(to: URL(fileURLWithPath: path))
     }
 }
