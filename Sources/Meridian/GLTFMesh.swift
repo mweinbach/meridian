@@ -371,3 +371,13 @@ struct GLTFPrimitive: Sendable {
         return Model.Part(mesh: mesh, material: material, materialName: materialName)
     }
 }
+
+extension GLTFPrimitive {
+    /// Bind-pose geometry, joint influences and morph offsets, for exporters
+    /// that skin elsewhere. `normals` is false when the source had none.
+    var bindData: (vertices: [Vertex], indices: [UInt32], normals: Bool, joints: [[SIMD4<UInt16>]], weights: [[V4]],
+                   targets: [(positions: [V3]?, normals: [V3]?)], material: Material) {
+        (vertices, indices, !flat, influences.map(\.joints), influences.map(\.weights),
+         targets.map { ($0.positions, $0.normals) }, material)
+    }
+}

@@ -323,13 +323,19 @@ struct USDParser {
             case ".timeSamples":
                 try expect("{")
                 while !isMark("}") {
-                    guard case .number(let time) = token else { throw failure("Expected a time code") }
+                    guard case .number(let time) = token, time.isFinite else { throw failure("Expected a finite time code") }
                     try advance()
                     try expect(":")
                     attribute.samples.append((time, try value()))
                     if isMark(",") { try advance() }
                 }
                 try advance()
+                // Readers bisect by time; a repeated time keeps its last value, as USD does.
+                var sorted: [(time: Double, value: USDValue)] = []
+                for sample in attribute.samples.enumerated().sorted(by: { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }).map(\.element) {
+                    if sorted.last?.time == sample.time { sorted[sorted.count - 1] = sample } else { sorted.append(sample) }
+                }
+                attribute.samples = sorted
             case ".spline":
                 layer.warnings.append("\(prim.path).\(name): splines are ignored")
                 try skipBlock()

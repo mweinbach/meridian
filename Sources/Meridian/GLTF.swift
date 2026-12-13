@@ -280,3 +280,10 @@ struct GLTFScene: Sendable {
         return result
     }
 }
+
+extension GLTFScene {
+    /// Each baked part's node, skin and primitive, in bake order, for exporters.
+    var exportParts: [(node: Int, skin: GLTFSkin?, primitive: GLTFPrimitive)] {
+        instances.flatMap { instance in instance.primitives.map { (instance.node, instance.skin.flatMap { skins[$0] }, $0) } }
+    }
+}

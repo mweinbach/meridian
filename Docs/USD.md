@@ -45,11 +45,36 @@ Both checks print `Success!`. `usdchecker`, `usdcat`, `usdtree` and `usdzip` shi
 | `alphaCutoff` | `opacity` ← BaseColor `a`, `opacityThreshold` |
 | `shading`, physical material, library name | `meridian:shading`, `meridian:physicalMaterial`, `meridian:visualMaterial` |
 | View or sequence camera | `Camera` with focal length from `fovY`, `aspect` aperture, clipping range, lens `fStop` and `focusDistance` |
+| Camera entity (`cameras`) | `Camera` prim in place of the entity's `Xform`, lens in tenths of a stage unit |
+| Animated skinned model (`skeletons`) | `SkelRoot` › `Skeleton` › `SkelAnimation "Motion"`, skinned `Mesh` with `BlendShape` children |
+| Modelled shape (`polygons`) | n-gon `Mesh` with creases and corners, or its `catmullClark` cage with `subdivision` |
 | Sun | `DistantLight "Sun"`; the brightest channel of the radiance becomes `intensity` |
 | Entity and scene lights | `SphereLight` with `treatAsPoint`; spots add `ShapingAPI`; `meridian:range` and `meridian:innerAngle` |
 | Sky light | `DomeLight "Sky"` with a lat-long EXR of the environment probe |
 
-Animated channels are written only when they change. A static crate keeps a single default transform even in a 600-tick export. Visibility is time-sampled when an entity appears, hides or is spawned mid-shot. Meshes are captured once unless `deforming` is set. In that case cloth, garments, hair, liquids, fracture pieces and skinned or animated models time-sample their points, normals and UVs, and their topology when it changes.
+### Shots, loops, ranges and frame rates
+
+These options sample the posed scene at a frame rate and keep only the samples a straight line between their neighbours cannot reproduce:
+
+```json
+{"op":"exportUSD","path":"@builds/mane.usda","sequence":"Last shift","shot":"mane","fps":24,"cameras":true}
+{"op":"exportUSD","path":"@builds/spin.usda","loop":"Beacon","fps":30}
+{"op":"exportUSD","path":"@builds/storm.usda","start":120,"end":600,"fps":24,"tolerance":0.001,"skeletons":true}
+```
+
+- `shot` exports one shot of `sequence`, through the shot's camera, exposure, hides and lens. `start` and `end` give a tick range of the sequence, or of the world clock without one. `loop` exports one cycle of a scene loop from its local time 0.
+- `fps` (1…60) sets `timeCodesPerSecond`, `framesPerSecond` and the frame grid. Frame *f* is the posed state at tick ⌊*f* × 60 / fps⌋, the tick Meridian's own movie render shows for it, so `startTimeCode` and `endTimeCode` are frames of that clock. A shot from tick 144 to 300 at 24 fps runs from frame 58 to 119. Without `fps`, time codes stay ticks at `stride`.
+- `tolerance` (0…1, default 1e-6, relative above 1) bounds the error of each dropped sample, per channel. A static channel becomes one default value. Linear motion keeps its two ends. A held value keeps its last frame before the jump, so USD's linear interpolation still steps. At rates that do not divide 60, such as 24, frames fall on alternating 2- and 3-tick steps. Steady motion then keeps every frame.
+- Any of these options samples every channel: transforms (parented ones too), visibility, lights (colour, intensity, range and cone), the sun and sky, the view camera and its lens, and material factors. An entity whose colour, emission, metallic, roughness or cutoff animates gets its own `<entity>_<part>_animated` material with sampled `diffuseColor`, `emissiveColor`, `metallic`, `roughness`, `opacityThreshold`, and texture `inputs:scale`.
+- Without these options the export is byte for byte what it was before they existed.
+
+### Cameras, skeletons and polygons
+
+- `cameras` writes each camera entity as a `Camera` prim with its sampled transform, focal length, gate (`sensorHeightMM`, default 24 mm), `fStop`, `focusDistance` and clipping range. The lens is in tenths of a stage unit, as the schema defines it, so a 50 mm lens is `focalLength = 0.5`. The view or sequence camera switches to the same units. `fStop = 0` means a pinhole.
+- `skeletons` writes each animated skinned model as a `SkelRoot`. It holds a `Skeleton` with every rig joint, its bind and rest transforms, and a `SkelAnimation` named `Motion`. `Motion` holds sampled translations, quaternion rotations, scales and morph `blendShapeWeights`. Skinned meshes are written in bind pose with `primvars:skel:jointIndices` and `jointWeights`, and each morph target becomes a `BlendShape`. `usdrecord` poses them as Meridian does. Without `skeletons`, skinned models stay baked meshes, deforming only with `deforming`.
+- `polygons` writes a single-part entity drawn from a modelled shape as polygons, not triangles. These are n-gons with face-varying normals and UVs, `creaseIndices` with `creaseSharpnesses` (10 × crease), and `cornerIndices` where three or more creased edges meet. With `subdivision` too, a stack that ends in `subdivide` writes its cage with `subdivisionScheme = "catmullClark"`, `interpolateBoundary = "edgeAndCorner"`, `faceVaryingLinearInterpolation = "cornersPlus1"` and `meridian:subdivisionLevels`. USD renderers then subdivide to the limit surface that Meridian approximates.
+
+Without these options, animated channels are written only when they change. A static crate keeps a single default transform even in a 600-tick export. Visibility is time-sampled when an entity appears, hides or is spawned mid-shot. Meshes are captured once unless `deforming` is set. In that case cloth, garments, hair, liquids, fracture pieces and skinned or animated models time-sample their points, normals and UVs, and their topology when it changes.
 
 Meridian composes child scale per axis, not as a matrix. Each `xformOp:transform` is therefore the entity's world matrix multiplied by its exported parent's inverse world matrix. Composing the USD stage reproduces Meridian's world placement exactly, even under non-uniform parent scale.
 
@@ -64,7 +89,7 @@ Meridian composes child scale per axis, not as a matrix. Each `xformOp:transform
 
 `name` is the asset key prefix and the subfolder for written files. Meshes are written to `@models/<name>/*.obj` and textures to `@textures/<name>/*`. A name already used by registered files is refused, so a second import never overwrites the first. All files are written and the import is rehearsed on a copy of the scene before anything commits. On failure the scene is unchanged and the new files are removed. The result lists the entities, materials and assets that were created, the light count, whether a camera or sun was set, and any warnings.
 
-- **Stage:** `upAxis` Y or Z, and `metersPerUnit` (USD's default is 0.01 when unset). Each prim's value is read at `startTimeCode`, or from its default value or first sample. Animation is not imported.
+- **Stage:** `upAxis` Y or Z, and `metersPerUnit` (USD's default is 0.01 when unset). Each prim's value is read at `startTimeCode`, or from its default value or first sample. Time samples are imported only into a `sequence` (see below).
 - **Transforms:** `transform`, `translate`, `scale`, `rotateX/Y/Z`, the six `rotateXYZ` orders and `orient`, including `!invert!` and `!resetXformStack!`. Each entity keeps the closest rotation and per-axis scale. Shear, mirroring and units are baked into its mesh, so scale is in metres.
 - **Hierarchy:** an `Xform` with exactly one `Mesh` child becomes one entity, which is the layout Meridian exports. Other meshes become their own entities. Pure group `Xform`s and `Scope`s are flattened: their children attach to the nearest ancestor entity, or to `parent` when one is given, and keep their world placement. `customData.meridianId` restores the original ID. IDs that collide with the scene get a `_2` suffix. An invisible prim hides its entity.
 - **Meshes:** points, `faceVertexCounts` and `faceVertexIndices`, with `orientation`. Normals are `normals` or `primvars:normals`, with vertex, face-varying, uniform or constant interpolation and optional indices. UVs come from `primvars:st` or another `texCoord2f[]` primvar. Polygons of any size go through the engine's OBJ reader and polygon triangulator. Zero-area faces are skipped with a warning. Identical meshes share one asset.
@@ -80,8 +105,12 @@ Meridian composes child scale per axis, not as a matrix. Each `xformOp:transform
   - `SphereLight` becomes a point light; `DiskLight`, `RectLight` and `CylinderLight` are approximated as point lights. `ShapingAPI` cones become spots, and `exposure` scales the intensity.
   - A light inside an imported entity's `Xform` becomes that entity's light. Other lights join `environment.lights`.
 - **Camera:** the first `Camera` becomes the view camera. Its focal length and vertical aperture set `fovY`. Its clipping range and focus distance are converted to metres, and its fStop becomes the lens aperture.
+- **Camera entities** (`cameras`): every `Camera` prim also becomes a camera entity. It keeps the prim's placement, focal length, gate, fStop, focus distance and clipping range. The lens is read in tenths of a stage unit, unless that gives a gate outside 1…70 mm. Then it is read in millimetres, as Meridian's default export and many DCCs write it. A lens Meridian cannot hold keeps only its field of view, with a warning. Children of the camera prim attach to the camera entity.
+- **Dome light** (`dome`, with `lights`): the first `latlong` `DomeLight` with an `.exr` or Radiance `.hdr` map becomes `environment.skyLight`. Its map is written to `@textures/<name>/sky.hdr` and registered as an environment. Rotation about Y, colour × intensity × 2^exposure and tint come from the light. The map must be 2:1.
+- **Animation** (`sequence`): time samples on an imported entity's transform ops, its ancestors' ops up to its parent entity, its `visibility`, and a camera entity's `focalLength`, `verticalAperture`, `fStop` and `focusDistance` become property tracks of a new sequence. Ticks are 60 a second from `startTimeCode` (default the first sample), using `timeCodesPerSecond`. Each sample is a linear key; visibility is a constant `hidden` key. Channels that do not change, within 1e-6, get no track. The sequence gets a camera key at tick 0 from the view camera, and a shot through the first camera entity. The rest pose is the stage at `startTimeCode`. The import is refused before any change if the stage has more distinct sample times than `maxSamples` (default 100,000, at most 1,000,000), runs past 216,000 ticks, or names an existing sequence. A stage with nothing animated warns and creates no sequence. Time samples on a mesh under its entity's `Xform` are baked at the start time, with a warning.
+- **Polygons** (`polygons`): a mesh with `creaseIndices`, or an authored `subdivisionScheme = "catmullClark"`, becomes a modelled shape over its OBJ asset (key `<asset>_shape`). Creases become `crease` edits on the welded polygon edges, grouped by sharpness / 10, and the scheme becomes a `subdivide` edit of `meridian:subdivisionLevels` levels, or 2 with a warning. Corners are implied by creases in Meridian, so authored `cornerIndices` are reported and dropped. Triangle pairs are recovered as quads, but larger n-gons are triangulated in the asset, so only the cage's quads and triangles survive as editable faces.
 
-References, payloads, sublayers, inherits, specializes, variant sets, splines, `DomeLight`, `PointInstancer`, skeletons and implicit shapes such as `Cube` and `Sphere` are reported as warnings and skipped. A `.usdz` must have a text root layer, which is its first entry. `usdcat --flatten` rewrites asset paths as absolute paths, which are not read; package with `usdzip` from the original layer instead.
+Time samples are sorted, a repeated time keeps its last value, and a non-finite time code is a parse error. References, payloads, sublayers, inherits, specializes, variant sets, splines, `DomeLight` (without `dome`), `PointInstancer`, UsdSkel skeletons (a `SkelRoot` imports its meshes in bind pose) and implicit shapes such as `Cube` and `Sphere` are reported as warnings and skipped. A `.usdz` must have a text root layer, which is its first entry. `usdcat --flatten` rewrites asset paths as absolute paths, which are not read; package with `usdzip` from the original layer instead.
 
 ## Round trip
 
@@ -92,12 +121,37 @@ Export, then import into an empty project:
 - The light position, colour × intensity, range and cone are preserved, as are the sun and the camera.
 - Inline looks come back as library materials named `<entity>_<part>`. Library and preset bindings keep their names.
 - Generated shapes and models come back as OBJ mesh assets. A model with several parts comes back as one entity per part.
-- Bodies, scripts, sounds and other gameplay data are not part of USD, and animation comes back as its first sample.
+- Bodies, scripts, sounds and other gameplay data are not part of USD. Animation comes back as its first sample, or as sequence tracks with `sequence`. A camera entity's focus target comes back as a sampled focus distance.
+
+### Worked example: a stormwatch shot and its camera
+
+[USDShotRoundTrip.jsonl](../Examples/USDShotRoundTrip.jsonl) frames the copper mane in the stormwatch scene through a new `Mane cam` entity (50 mm, f/2), makes the `mane` shot and dollies the camera through it. It exports that shot at 24 fps with camera entities and skeletons, then imports the file into a fresh project as the `Mane return` sequence:
+
+```json
+{"op":"exportUSD","path":".build/stormwatch-mane.usda","sequence":"Last shift","shot":"mane","fps":24,"cameras":true,"skeletons":true}
+{"op":"createProject","path":".build/stormwatch-mane-return","remember":false}
+{"op":"importUSD","source":".build/stormwatch-mane.usda","name":"Mane","cameras":true,"sequence":"Mane return"}
+```
+
+Run it from the repository root, because the scene loads its assets from `Examples/`. Delete `.build/stormwatch-mane-return` before running it again:
+
+```sh
+swift run meridian run Examples/USDShotRoundTrip.jsonl
+usdchecker .build/stormwatch-mane.usda
+usdrecord --frames 58:119x30 --camera /World/Mane_cam .build/stormwatch-mane.usda mane_###.png
+```
+
+The stage spans frames 58 to 119 at 24 per second. The re-imported `Mane cam` has its 50 mm lens and f/2. Its dolly and focus pull are tracks of `Mane return`, which runs 153 ticks with one shot through `Mane cam`. Moving parts such as the bell clapper and the corona come back as position and rotation tracks.
 
 ## Swift API
 
 ```swift
 let package = try game.exportUSD(USDExportOptions(sequence: "Approach", stride: 4))
+var shot = USDExportOptions(sequence: "Last shift")
+shot.shot = "mane"; shot.frameRate = 24; shot.cameras = true; shot.skeletons = true
+try game.exportUSD(shot).write(to: URL(fileURLWithPath: "mane.usda"))
+var back = USDImportOptions(name: "Mane")
+back.cameras = true; back.dome = true; back.sequence = "Mane return"; back.polygons = true
 try package.write(to: URL(fileURLWithPath: "approach.usdz"))
 let report = try game.importUSD(from: URL(fileURLWithPath: "pier.usdz"), assetRoot: projectRoot,
                                 options: USDImportOptions(name: "Pier", modelFolder: "Models", textureFolder: "Textures"))

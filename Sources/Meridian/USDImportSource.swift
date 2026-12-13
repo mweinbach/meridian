@@ -67,6 +67,12 @@ struct USDSource {
         prim.attributes[name]?.value(at: time)
     }
 
+    /// A value at a time code, interpolated linearly between numeric samples.
+    func value(_ prim: USDPrim, _ name: String, at time: Double?) -> USDValue? {
+        guard let time else { return value(prim, name) }
+        return prim.attributes[name]?.interpolated(at: time)
+    }
+
     func number(_ prim: USDPrim, _ name: String) -> Double? { value(prim, name)?.number }
 
     /// Connected source prim and output name, e.g. `</M/Tex.outputs:rgb>`.
@@ -78,7 +84,7 @@ struct USDSource {
     }
 
     /// The prim's local transform from its `xformOpOrder`, as USD row vectors.
-    func local(_ prim: USDPrim) throws -> USDAffine {
+    func local(_ prim: USDPrim, at time: Double? = nil) throws -> USDAffine {
         var matrix = USDAffine.identity
         guard let order = value(prim, "xformOpOrder")?.items.compactMap(\.text) else { return matrix }
         // Points pass through the last op first.
@@ -86,7 +92,7 @@ struct USDSource {
             let invert = raw.hasPrefix("!invert!")
             let name = invert ? String(raw.dropFirst(8)) : raw
             if name == "!resetXformStack!" { continue }
-            guard let v = value(prim, name) else { throw USDError("\(prim.path): missing \(name)") }
+            guard let v = value(prim, name, at: time) else { throw USDError("\(prim.path): missing \(name)") }
             var op = try Self.operation(name, v, path: prim.path)
             if invert { guard let inverse = op.inverse else { throw USDError("\(prim.path): singular \(name)") }; op = inverse }
             matrix = matrix.then(op)

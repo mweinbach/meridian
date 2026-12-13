@@ -1,0 +1,14 @@
+{"op":"load","path":"Examples/stormwatch.scene.json"}
+{"op":"put","name":"Mane cam","position":[-2.74,20.35,0.92],"camera":{"focalLength":50,"fStop":2,"focusTarget":"Copper mane"}}
+{"op":"frameShot","entities":["Copper mane"],"fill":0.5,"camera":"Mane cam","sequence":"Last shift","tick":150,"apply":true}
+{"op":"shot","sequence":"Last shift","name":"mane","shot":{"name":"mane","start":144,"end":300,"camera":"Mane cam","exposure":0.5}}
+{"op":"cameraMove","sequence":"Last shift","kind":"dolly","camera":"Mane cam","from":144,"to":299,"distance":1.2}
+{"op":"exportUSD","path":".build/stormwatch-mane.usda","sequence":"Last shift","shot":"mane","fps":24,"cameras":true,"skeletons":true}
+{"op":"createProject","path":".build/stormwatch-mane-return","remember":false}
+{"op":"importUSD","source":".build/stormwatch-mane.usda","name":"Mane","cameras":true,"sequence":"Mane return"}
+{"op":"assert","path":"/entities/Mane cam/camera/focalLength","min":49.99,"max":50.01}
+{"op":"assert","path":"/entities/Mane cam/camera/fStop","equals":2}
+{"op":"assert","path":"/cutscenes/Mane return/shots/0/camera","equals":"Mane cam"}
+{"op":"assert","path":"/cutscenes/Mane return/duration","equals":153}
+{"op":"assert","path":"/cutscenes/Mane return/tracks/1/target","equals":"entity:Mane cam"}
+{"op":"save"}

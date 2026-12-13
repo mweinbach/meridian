@@ -35,6 +35,28 @@ struct USDAttribute {
         if let value, value != .none { return value }
         return samples.last { $0.time <= time }?.value ?? samples.first?.value
     }
+
+    /// Samples win over a default here, as USD resolves them, and numbers
+    /// between two samples blend linearly; anything else holds.
+    func interpolated(at time: Double) -> USDValue? {
+        guard !samples.isEmpty else { return value }
+        guard let next = samples.firstIndex(where: { $0.time > time }) else { return samples.last?.value }
+        guard next > 0 else { return samples[0].value }
+        let a = samples[next - 1], b = samples[next]
+        let u = (time - a.time) / (b.time - a.time)
+        return u.isFinite ? Self.blend(a.value, b.value, u) : a.value
+    }
+
+    static func blend(_ a: USDValue, _ b: USDValue, _ u: Double) -> USDValue {
+        switch (a, b) {
+        case (.number(let x), .number(let y)): return .number(x + (y - x) * u)
+        case (.tuple(let x), .tuple(let y)) where x.count == y.count: return .tuple(zip(x, y).map { blend($0, $1, u) })
+        case (.list(let x), .list(let y)) where x.count == y.count: return .list(zip(x, y).map { blend($0, $1, u) })
+        default: return a
+        }
+    }
+
+    var sampleTimes: [Double] { samples.map(\.time) }
 }
 
 final class USDPrim {

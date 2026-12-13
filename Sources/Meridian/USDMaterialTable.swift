@@ -17,6 +17,8 @@ struct USDMaterialTable {
         let height: Texture2D?
         let physical: String?
         let library: String?
+        /// Sampled constant factors: color, emission, metallic, roughness, cutoff.
+        var curve: USDCurve? = nil
     }
     private var index: [Key: Int] = [:]
     private(set) var entries: [Entry] = []
@@ -35,6 +37,23 @@ struct USDMaterialTable {
         index[key] = entries.count
         entries.append(Entry(name: name, material: m, height: height, physical: physical, library: library))
         return name
+    }
+
+    /// A material of its own for a part whose constant factors animate.
+    mutating func animated(_ m: Material, height: Texture2D?, physical: String?, fallback: String, tolerance: Double?) -> Int {
+        entries.append(Entry(name: names.unique(fallback), material: m, height: height, physical: physical, library: nil,
+                             curve: USDCurve(tolerance: tolerance)))
+        return entries.count - 1
+    }
+
+    mutating func sample(_ entry: Int, time: Int, _ m: Material) {
+        entries[entry].curve?.add(time, Self.factors(m))
+    }
+
+    func name(of entry: Int) -> String { entries[entry].name }
+
+    static func factors(_ m: Material) -> [Double] {
+        [m.color.x, m.color.y, m.color.z, m.emission.x, m.emission.y, m.emission.z, m.metallic, m.roughness, m.alphaCutoff].map(Double.init)
     }
 
     private mutating func file(_ map: Texture2D, sRGB: Bool, folder: String, keys: [ObjectIdentifier: String]) -> String {
@@ -67,21 +86,28 @@ struct USDMaterialTable {
         out.open("def Shader \"Surface\"")
         out.line("uniform token info:id = \"UsdPreviewSurface\"")
         out.line("int inputs:useSpecularWorkflow = 0")
+        // Animated factors are written as samples where a constant would be.
+        func put(_ declaration: String, _ text: String, _ pick: @escaping ([Double]) -> String) {
+            if let curve = e.curve { out.curve(declaration, curve, format: pick) } else { out.line("\(declaration) = \(text)") }
+        }
+        func pick(_ range: Range<Int>) -> ([Double]) -> String {
+            { v in range.count == 1 ? USDFormat.float([v[range.lowerBound]]) : USDFormat.float3(Array(v[range])) }
+        }
         if m.albedo != nil { out.line("color3f inputs:diffuseColor.connect = <\(base)/BaseColor.outputs:rgb>") }
-        else { out.line("color3f inputs:diffuseColor = \(USDNumber.tuple(m.color))") }
-        out.line("color3f inputs:emissiveColor = \(USDNumber.tuple(m.emission))")
+        else { put("color3f inputs:diffuseColor", USDNumber.tuple(m.color), pick(0..<3)) }
+        put("color3f inputs:emissiveColor", USDNumber.tuple(m.emission), pick(3..<6))
         if m.orm != nil {
             out.line("float inputs:metallic.connect = <\(base)/ORM.outputs:b>")
             out.line("float inputs:roughness.connect = <\(base)/ORM.outputs:g>")
             out.line("float inputs:occlusion.connect = <\(base)/ORM.outputs:r>")
         } else {
-            out.line("float inputs:metallic = \(USDNumber.text(m.metallic))")
-            out.line("float inputs:roughness = \(USDNumber.text(m.roughness))")
+            put("float inputs:metallic", USDNumber.text(m.metallic), pick(6..<7))
+            put("float inputs:roughness", USDNumber.text(m.roughness), pick(7..<8))
         }
         if m.normalMap != nil { out.line("normal3f inputs:normal.connect = <\(base)/Normal.outputs:rgb>") }
         if m.alphaCutoff > 0 {
             if m.albedo != nil { out.line("float inputs:opacity.connect = <\(base)/BaseColor.outputs:a>") }
-            out.line("float inputs:opacityThreshold = \(USDNumber.text(m.alphaCutoff))")
+            put("float inputs:opacityThreshold", USDNumber.text(m.alphaCutoff), pick(8..<9))
         }
         if e.height != nil { out.line("float inputs:displacement.connect = <\(base)/Height.outputs:r>") }
         out.line("token outputs:surface")
@@ -95,7 +121,8 @@ struct USDMaterialTable {
             out.line("float2 outputs:result")
             out.close()
         }
-        func texture(_ name: String, _ map: Texture2D, sRGB: Bool, scale: V4, bias: V4? = nil, outputs: [String]) {
+        func texture(_ name: String, _ map: Texture2D, sRGB: Bool, scale: V4, bias: V4? = nil, outputs: [String],
+                     animated: (([Double]) -> String)? = nil) {
             let path = file(map, sRGB: sRGB, folder: folder, keys: keys)
             out.open("def Shader \(USDNumber.quoted(name))")
             out.line("uniform token info:id = \"UsdUVTexture\"")
@@ -105,17 +132,20 @@ struct USDMaterialTable {
             out.line("token inputs:wrapS = \"repeat\"")
             out.line("token inputs:wrapT = \"repeat\"")
             func v4(_ v: V4) -> String { "(\(USDNumber.text(v.x)), \(USDNumber.text(v.y)), \(USDNumber.text(v.z)), \(USDNumber.text(v.w)))" }
-            if scale != V4(repeating: 1) { out.line("float4 inputs:scale = \(v4(scale))") }
+            if let animated, let curve = e.curve { out.curve("float4 inputs:scale", curve, format: animated) }
+            else if scale != V4(repeating: 1) { out.line("float4 inputs:scale = \(v4(scale))") }
             if let bias { out.line("float4 inputs:bias = \(v4(bias))") }
             for output in outputs { out.line(output) }
             out.close()
         }
         if let map = m.albedo {
-            texture("BaseColor", map, sRGB: true, scale: V4(m.color, 1), outputs: ["float3 outputs:rgb", "float outputs:a"])
+            texture("BaseColor", map, sRGB: true, scale: V4(m.color, 1), outputs: ["float3 outputs:rgb", "float outputs:a"],
+                    animated: { v in "(\(USDNumber.text(Float(v[0]))), \(USDNumber.text(Float(v[1]))), \(USDNumber.text(Float(v[2]))), 1)" })
         }
         if let map = m.orm {
             texture("ORM", map, sRGB: false, scale: V4(1, m.roughness, m.metallic, 1),
-                    outputs: ["float outputs:r", "float outputs:g", "float outputs:b"])
+                    outputs: ["float outputs:r", "float outputs:g", "float outputs:b"],
+                    animated: { v in "(1, \(USDNumber.text(Float(v[7]))), \(USDNumber.text(Float(v[6]))), 1)" })
         }
         if let map = m.normalMap {
             texture("Normal", map, sRGB: false, scale: V4(2, 2, 2, 1), bias: V4(-1, -1, -1, 0), outputs: ["float3 outputs:rgb"])
