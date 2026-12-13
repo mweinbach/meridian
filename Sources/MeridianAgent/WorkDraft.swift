@@ -72,7 +72,8 @@ extension AgentSession {
             "put", "trigger", "cutscene", "animate", "footsteps", "constraint", "clone", "reparent", "remove",
             "mission", "assert", "importAsset", "writeMesh", "writeGroom", "generateMaterial", "generateHairAtlas", "paintTexture",
             "bakeORM", "exportModel", "refineModel", "generateMesh", "physics", "physicalMaterial", "bakeBasinBed",
-            "sceneLoop", "track", "trackKey", "retimeTrack", "bakeTrack", "convertTrack"]
+            "sceneLoop", "track", "trackKey", "retimeTrack", "bakeTrack", "convertTrack",
+            "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh"]
         for (i, entry) in commands.enumerated() {
             do {
                 let (name, args) = try child.scriptCommand(entry.command, line: entry.line, script: true)
