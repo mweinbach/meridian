@@ -36,7 +36,7 @@ public final class MCPServer {
             ["type": .string("array"), "items": schema(definition, name: label), "maxItems": .integer(max)]
         }
         let brush = operation == "sculpt" || operation == "terrainEdit"
-        if let film = filmParameter(name, operation: operation) {
+        if let film = filmParameter(name, operation: operation) ?? poseParameter(name, operation: operation) {
             shape = film
             shape["description"] = .string(description)
             return .object(shape)

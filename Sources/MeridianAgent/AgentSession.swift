@@ -175,6 +175,7 @@ public final class AgentSession {
         }
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
+        if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
         if op == "put" { return try putEntity(a) }
         return try sceneOperation(op, a)
     }

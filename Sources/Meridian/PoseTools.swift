@@ -24,6 +24,8 @@ public struct JointInfo: Codable, Equatable, Sendable {
     public var offset: JointOffset
 }
 
+public enum PoseChannel: String, Codable, Sendable, CaseIterable { case rotation, translation, scale }
+
 /// Where captured keys go: an authored clip at a clip tick, or an actor's
 /// joint keys on the world clock or a sequence's clock.
 public enum PoseKeyDestination: Sendable {
@@ -107,19 +109,28 @@ extension Game {
     }
 
     /// Write offsets as keys at one tick. Clips key on clip ticks; stacks
-    /// add or update override joint tracks on their owner's clock.
+    /// add or update override joint tracks on their owner's clock. Without
+    /// channels, rotation is always keyed, and translation and scale when they
+    /// leave rest or are already animated. Delete removes the keys instead.
     public func keyPose(_ offsets: [String: JointOffset], into destination: PoseKeyDestination, at tick: Double,
-                        interpolation: CurveInterpolation? = nil) throws {
+                        channels: Set<PoseChannel>? = nil, interpolation: CurveInterpolation? = nil, delete: Bool = false) throws {
         guard tick.isFinite, tick >= 0 else { throw TrackError("Key ticks must be finite and not negative") }
         func key(_ rotation: inout [Curve]?, _ translation: inout [Curve]?, _ scale: inout [Curve]?, _ offset: JointOffset) {
             func set(_ curves: inout [Curve]?, _ values: [Double]) {
+                if delete {
+                    guard var list = curves, list[0].keys.contains(where: { $0.tick == tick }) else { return }
+                    for c in list.indices { list[c].keys.removeAll { $0.tick == tick } }
+                    curves = list[0].keys.isEmpty ? nil : list
+                    return
+                }
                 var list = curves ?? values.map { _ in Curve(keys: []) }
                 for c in 0..<3 { list[c].setKey(CurveKey(tick: tick, value: values[c], interpolation: interpolation)) }
                 curves = list
             }
-            set(&rotation, offset.rotation)
-            if translation != nil || offset.translation.contains(where: { abs($0) > 1e-7 }) { set(&translation, offset.translation) }
-            if scale != nil || offset.scale.contains(where: { abs($0 - 1) > 1e-7 }) { set(&scale, offset.scale) }
+            func wanted(_ channel: PoseChannel, _ auto: Bool) -> Bool { channels?.contains(channel) ?? (delete || auto) }
+            if wanted(.rotation, true) { set(&rotation, offset.rotation) }
+            if wanted(.translation, translation != nil || offset.translation.contains(where: { abs($0) > 1e-7 })) { set(&translation, offset.translation) }
+            if wanted(.scale, scale != nil || offset.scale.contains(where: { abs($0 - 1) > 1e-7 })) { set(&scale, offset.scale) }
         }
         switch destination {
         case .clip(let name):
@@ -130,6 +141,7 @@ extension Game {
                 key(&entry.rotation, &entry.translation, &entry.scale, offsets[joint]!)
                 if let i = clip.joints.firstIndex(where: { $0.joint == joint }) { clip.joints[i] = entry } else { clip.joints.append(entry) }
             }
+            clip.joints.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
             try setPoseClip(clip, named: name)
         case .stack(let id, let sequence):
             guard let entity = entities[id] else { throw SceneError.invalidEntity(id) }
@@ -141,7 +153,8 @@ extension Game {
                 key(&track.rotation, &track.translation, &track.scale, offsets[joint]!)
                 if let i { tracks[i] = track } else { tracks.append(track) }
             }
-            stack.joints = tracks
+            tracks.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
+            stack.joints = tracks.isEmpty ? nil : tracks
             if let sequence { try setPoseStack(stack, on: id, in: sequence) } else { try setPoseStack(stack, on: id) }
         }
     }
