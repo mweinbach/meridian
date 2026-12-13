@@ -50,8 +50,8 @@ extension Editor {
         }
         let base = session.mesh, before = session.selection, index = session.shown, stamp = token
         do {
-            let result = try base.applying(edit)
             let recipe = meshRecipe(session, placing: edit, at: index), name = label ?? edit.label
+            let result = try base.applying(edit, inputs: game.modifierInputs(of: recipe))
             self.edit(name) { try $0.modelShape(recipe, as: session.key) }
             guard token != stamp, game.shapes[session.key] == recipe else { return false }
             session.show(result, recipe: recipe, rollback: session.rollback.map { $0 + 1 }, token: token,
@@ -72,8 +72,8 @@ extension Editor {
         change(&edit)
         guard edit != last.edit else { return true }
         do {
-            let result = try last.base.applying(edit)
             let recipe = meshRecipe(session, placing: edit, at: last.index, replace: true)
+            let result = try last.base.applying(edit, inputs: game.modifierInputs(of: recipe))
             guard amend(label: edit.label, { try $0.modelShape(recipe, as: session.key) }) else { return false }
             last.edit = edit
             last.label = edit.label

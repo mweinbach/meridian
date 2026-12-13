@@ -96,7 +96,7 @@ private struct MeshLastOperation: View {
                 }
                 if last.edit.fields.isEmpty {
                     Text("Nothing to adjust.").font(.system(size: 10)).foregroundStyle(Ink.muted)
-                } else { MeshEditFields(edit: last.edit) { change in editor.adjustMeshEdit(change) } }
+                } else { MeshEditFields(editor: editor, index: last.index, edit: last.edit) { change in editor.changeMeshEdit(last.index, change) } }
                 MeshEditTarget(edit: last.edit)
             }
         }

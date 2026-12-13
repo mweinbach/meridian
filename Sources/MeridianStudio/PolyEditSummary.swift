@@ -100,9 +100,9 @@ extension PolyEdit {
 
     var symbol: String { Self.symbols[kind] ?? "square.dashed" }
 
-    private static func metres(_ x: Float) -> String { String(format: "%.3g m", x) }
-    private static func degrees(_ x: Float) -> String { String(format: "%.3g°", x * 180 / .pi) }
-    private static func vector(_ v: V3, _ format: String = "%.3g") -> String {
+    static func metres(_ x: Float) -> String { String(format: "%.3g m", x) }
+    static func degrees(_ x: Float) -> String { String(format: "%.3g°", x * 180 / .pi) }
+    static func vector(_ v: V3, _ format: String = "%.3g") -> String {
         [v.x, v.y, v.z].map { String(format: format, $0) }.joined(separator: ", ")
     }
 
@@ -148,22 +148,32 @@ extension PolyEdit {
         case "mirror":
             parts.append("across \((axis ?? "x").uppercased())")
             if let point { parts.append("at \(PolySelector.point(point))") }
+            if modifier.clip == true { parts.append("clipped") }
         case "array":
             parts.append("\(count ?? 1) copies")
+            if mode == "radial" {
+                parts.append("around \((axis ?? "y").uppercased())")
+                if let sweep = modifier.sweep, abs(abs(sweep) - 2 * .pi) > 1e-4 { parts.append("over \(Self.degrees(sweep))") }
+            }
             if let offset, length(offset) > 0 { parts.append("step \(Self.vector(offset)) m") }
             if let rotation, length(rotation) > 0 { parts.append("turn \(Self.vector(rotation * (180 / .pi), "%.4g"))°") }
-        case "solidify": parts.append(Self.metres(amount ?? 0.1))
+            if let scale { parts.append("× \(Self.vector(scale)) each") }
+        case "solidify":
+            parts.append(Self.metres(amount ?? 0.1))
+            if let side = modifier.side, side != -1 { parts.append(side == 0 ? "centered" : side == 1 ? "outside" : String(format: "side %.2g", side)) }
+            if modifier.even == true { parts.append("even") }
+            if modifier.rim == false { parts.append("no rim") }
         case "subdivide": parts.append("\(count ?? 1) level\(count ?? 1 == 1 ? "" : "s")")
         case "crease": parts.append(String(format: "%.2g", amount ?? 0))
         case "autoSmooth": parts.append("past \(Self.degrees(angle ?? 0))")
         case "part": parts.append("part \(part ?? 0)")
-        default: break
+        default: parts += modifierValues
         }
         return parts.joined(separator: " · ")
     }
 
     /// Kinds that always act on the whole mesh and never read `select`.
-    static let whole: Set<String> = ["mirror", "array", "solidify", "subdivide"]
+    static let whole: Set<String> = ["mirror", "array", "solidify", "subdivide", "boolean", "decimate", "repair"]
 
     /// One line for a stack row: values, then what the edit acts on.
     var detail: String {

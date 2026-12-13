@@ -121,8 +121,6 @@ final class MeshEditViewTests: XCTestCase {
         for kind in PolyEdit.kinds {
             let fields = PolyEdit(kind: kind).fields
             XCTAssertNotNil(PolyEdit.titles[kind], kind)
-            // The modifier kinds are named in the stack but have no adjust fields in Studio yet.
-            if PolyEdit.modifierKinds.contains(kind) { continue }
             XCTAssertEqual(fields.isEmpty, fieldless.contains(kind), kind)
             XCTAssertEqual(Set(fields.map(\.id)).count, fields.count, "\(kind) repeats a label")
         }

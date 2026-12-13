@@ -2,12 +2,11 @@
 import Foundation
 import Meridian
 
-/// One entry of the edit-mode tool list. The list is data, so other mesh tools (booleans,
-/// unwrapping, decimation) can join it by appending to `all`.
+/// One entry of the edit-mode tool list. The list is data: a tool joins it by appending to `all`.
 @MainActor struct MeshTool: Identifiable {
     enum Group: String, CaseIterable {
         case build = "Build", cut = "Cut", join = "Join", remove = "Remove", normals = "Normals"
-        case shading = "Shading", generate = "Generate"
+        case shading = "Shading", generate = "Generate", modifiers = "Modifiers"
     }
     nonisolated let id: String
     let title: String
@@ -26,7 +25,8 @@ import Meridian
         self.run = run
     }
 
-    /// An edit applied at once, with values the adjust panel can change afterwards.
+    /// An edit applied at once, with values the adjust panel can change afterwards. `whole`
+    /// lets it run with nothing selected, on the whole mesh.
     static func edit(_ kind: String, id: String? = nil, _ title: String? = nil, keys: String = "", in group: Group, whole: Bool = false,
                      _ configure: @escaping @MainActor (inout PolyEdit, MeshEdit) -> Void = { _, _ in }) -> MeshTool {
         MeshTool(id ?? kind, title ?? PolyEdit.titles[kind] ?? kind, keys: keys, symbol: PolyEdit.symbols[kind], in: group) {
@@ -76,7 +76,7 @@ import Meridian
             edit.offset = V3(max(0.01, bounds.high.x - bounds.low.x), 0, 0)
         },
         .edit("solidify", in: .generate, whole: true) { edit, _ in edit.amount = 0.1 },
-    ]
+    ] + modifiers
 
     static func named(_ id: String) -> MeshTool? { all.first { $0.id == id } }
 }

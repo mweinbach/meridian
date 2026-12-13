@@ -217,6 +217,9 @@ final class MeshEditToolTests: XCTestCase {
             ("sharp", grid, [], .edge, line), ("sharpClear", box, [], .edge, .all(.edge)), ("crease", box, [], .edge, .all(.edge)),
             ("autoSmooth", box, [], .face, nil), ("part", box, [], .face, top), ("subdivide", box, [], .face, nil),
             ("mirror", box, [PolyEdit(kind: "transform", offset: V3(1, 0, 0))], .face, nil), ("array", box, [], .face, nil), ("solidify", grid, [], .face, nil),
+            ("decimate", box, [], .face, nil), ("repair", box, [PolyEdit(kind: "delete", select: top)], .face, nil),
+            ("unwrap", box, [], .face, nil), ("limitedDissolve", grid, [], .face, nil), ("spin", box, [], .face, top),
+            ("extrudeAlong", box, [], .face, top), ("deform", box, [], .face, nil), ("displace", box, [], .face, nil),
         ]
         for (id, recipe, first, element, select) in cases {
             var start = recipe
@@ -232,6 +235,7 @@ final class MeshEditToolTests: XCTestCase {
             let edit = try XCTUnwrap(mode.edits.last, id)
             XCTAssertEqual(mode.edits.count, first.count + 1, id)
             XCTAssertEqual(mode.mesh, try before.applying(edit), id)
+            if PolyEdit.modifierKinds.contains(edit.kind) { XCTAssertNotEqual(mode.mesh, before, "\(id) changes the mesh") }
             XCTAssertEqual(editor.history.undo.count, 1, id)
             XCTAssertEqual(editor.history.undo.last?.label, edit.label, id)
             XCTAssertNotNil(editor.meshAdjustable, id)
@@ -245,9 +249,10 @@ final class MeshEditToolTests: XCTestCase {
         XCTAssertNotNil(editor.message)
         XCTAssertTrue(try session(editor).edits.isEmpty)
         reached.insert("bridge")
-        // Modifier kinds (boolean, decimate, spin and the rest) take operands and paths the tool
-        // list cannot give yet; they join it with the modifier controls.
-        XCTAssertEqual(reached, Set(PolyEdit.kinds).subtracting(PolyEdit.modifierKinds))
+        // A boolean reads another asset; it is checked with one in the modifier tests.
+        XCTAssertNotNil(MeshTool.named("boolean"))
+        reached.insert("boolean")
+        XCTAssertEqual(reached, Set(PolyEdit.kinds))
         // A tool that needs a selection says so instead of acting on the whole mesh.
         editor.message = nil
         editor.meshSelectNone()

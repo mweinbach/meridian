@@ -1,0 +1,223 @@
+import Foundation
+import Meridian
+
+/// Fields of the modifier kinds, and of the modifier options of mirror, array and solidify.
+/// Every setter clamps to what `PolyEdit.validate` accepts, so a typed value never makes the
+/// core refuse the stack; optional values return to nil at their default to keep saves small.
+extension PolyEdit {
+    static func flag(_ label: String, _ path: WritableKeyPath<PolyEdit, Bool?>, default fallback: Bool) -> Field {
+        Field(id: label, control: .toggle({ $0[keyPath: path] ?? fallback }, { $0[keyPath: path] = $1 == fallback ? nil : $1 }))
+    }
+
+    static func whole(_ label: String, _ path: WritableKeyPath<PolyEdit, Int?>, _ range: ClosedRange<Int>, default fallback: Int) -> Field {
+        Field(id: label, control: .integer(range, { $0[keyPath: path] ?? fallback }, { $0[keyPath: path] = min(range.upperBound, max(range.lowerBound, $1)) }))
+    }
+
+    /// A vector kept within `limit` per axis, in display units.
+    static func bounded(_ label: String, _ path: WritableKeyPath<PolyEdit, V3?>, default fallback: V3 = .zero,
+                        limit: Double = 1e6, scale: Double = 1) -> Field {
+        Field(id: label, control: .vector({ D3($0[keyPath: path] ?? fallback) * scale }, {
+            $0[keyPath: path] = V3(D3(min(limit, max(-limit, $1.x)), min(limit, max(-limit, $1.y)), min(limit, max(-limit, $1.z))) / scale)
+        }))
+    }
+
+    /// An angle in degrees that is nil at zero, for "off unless set" angles.
+    static func optionalAngle(_ label: String, _ path: WritableKeyPath<PolyEdit, Float?>) -> Field {
+        Field(id: label, control: .number({ Double($0[keyPath: path] ?? 0) * degrees }, {
+            $0[keyPath: path] = $1 > 0 ? Float(min(halfTurn, $1) / degrees) : nil
+        }))
+    }
+
+    static let sweepLimit = Double(8 * Float.pi) * degrees
+    static func sweep(_ label: String, default fallback: Float) -> Field {
+        number(label, \.modifier.sweep, default: fallback, in: -sweepLimit...sweepLimit, scale: degrees)
+    }
+
+    static let axes = ["x", "y", "z"]
+
+    var modifierFields: [PolyEditField] {
+        switch kind {
+        case "boolean":
+            return [Field(id: "Operation", control: .choice(["difference", "union", "intersection"],
+                                                           { $0.mode ?? "difference" }, { $0.mode = $1 == "difference" ? nil : $1 })),
+                    Field(id: "Operand", control: .asset(.operand, none: nil, { $0.modifier.operand }, {
+                        if $0.modifier.operand != $1 { $0.modifier.operandPart = nil }
+                        $0.modifier.operand = $1
+                    })),
+                    Field(id: "Model part", control: .modelPart({ $0.modifier.operand }, { $0.modifier.operandPart }, { $0.modifier.operandPart = $1 })),
+                    Self.bounded("Offset · m", \.offset), Self.bounded("Rotate · °", \.rotation, limit: 2 * Self.halfTurn, scale: Self.degrees),
+                    Field(id: "Scale", control: .vector({ D3($0.scale ?? V3(repeating: 1)) }, { edit, v in
+                        func size(_ x: Double) -> Float { Float((x < 0 ? -1 : 1) * min(1e6, max(1e-3, abs(x)))) }
+                        let next = V3(size(v.x), size(v.y), size(v.z))
+                        edit.scale = next == V3(repeating: 1) ? nil : next
+                    })),
+                    // −1 keeps the parts the operand's faces already have.
+                    Field(id: "Part of cut faces", control: .integer(-1...65535, { $0.part ?? -1 }, { $0.part = $1 < 0 ? nil : min(65535, $1) })),
+                    Self.flag("Merge into polygons", \.modifier.merge, default: true)]
+        case "decimate":
+            let by = Field(id: "Reduce by", control: .choice(["share", "triangles", "error"], { $0.decimateTarget }, { edit, target in
+                edit.modifier.ratio = target == "share" ? edit.modifier.ratio ?? 0.5 : nil
+                edit.count = target == "triangles" ? edit.count ?? 100 : nil
+                if target == "error" { edit.amount = edit.amount ?? 0.01 }
+            }))
+            var all = [by]
+            switch decimateTarget {
+            case "share": all.append(Self.number("Keep · %", \.modifier.ratio, default: 0.5, in: 0.1...100, scale: 100))
+            case "triangles": all.append(Self.whole("Triangles", \.count, 0...Int(Int32.max), default: 100))
+            default: break
+            }
+            // Only the error bound limits an error-only decimate, so it cannot switch off there.
+            all.append(Field(id: "Most error · m", control: .number({ Double($0.amount ?? 0) }, { edit, value in
+                let alone = edit.modifier.ratio == nil && edit.count == nil
+                edit.amount = alone ? Float(min(1e6, max(1e-6, value))) : value > 0 ? Float(min(1e6, value)) : nil
+            })))
+            all += [Self.optionalAngle("Keep edges past · °", \.angle), Self.flag("Lock open edges", \.modifier.lock, default: false)]
+            return all
+        case "repair":
+            return [Field(id: "Weld · m", control: .number({ Double($0.amount ?? 0) }, { $0.amount = $1 > 0 ? Float(min(1e6, $1)) : nil })),
+                    Self.whole("Fill holes up to · edges", \.count, 0...1_000_000, default: 4096),
+                    Self.flag("Wind outward", \.modifier.orient, default: true)]
+        case "unwrap":
+            let method = mode ?? "charts"
+            var all = [Self.mode("Method", ["charts", "angle", "seams"])]
+            if method != "seams" { all.append(Self.number("Angle · °", \.angle, default: .pi / 3, in: 0...Self.halfTurn, scale: Self.degrees)) }
+            if method == "charts" { all.append(Self.number("Most stretch", \.modifier.stretch, default: 1.15, in: 1...1000)) }
+            all += [Self.whole("Relax rounds", \.count, 0...1000, default: 0),
+                    Field(id: "Texture size · px", control: .integer(16...16384, { $0.modifier.resolution ?? 1024 }, { edit, size in
+                        let next = min(16384, max(16, size))
+                        edit.modifier.resolution = next
+                        if let margin = edit.modifier.margin { edit.modifier.margin = min(margin, next / 4) }
+                    })),
+                    Field(id: "Margin · px", control: .integer(0...4096, { $0.modifier.margin ?? 4 }, { edit, margin in
+                        edit.modifier.margin = min((edit.modifier.resolution ?? 1024) / 4, max(0, margin))
+                    })),
+                    Field(id: "Seams", control: .seams({ $0.modifier.seams?.count ?? 0 }))]
+            return all
+        case "limitedDissolve": return [Self.number("Angle · °", \.angle, default: 0.0873, in: 0...Self.halfTurn, scale: Self.degrees)]
+        case "spin":
+            return [Self.sweep("Angle · °", default: 2 * .pi), Self.whole("Steps", \.count, 1...1024, default: 12),
+                    Field(id: "Axis", control: .vector({ D3($0.normal ?? V3(0, 1, 0)) }, { edit, v in
+                        // A zero axis has no direction; keep the last one.
+                        let next = V3(D3(min(1e6, max(-1e6, v.x)), min(1e6, max(-1e6, v.y)), min(1e6, max(-1e6, v.z))))
+                        if length(next) > 0 { edit.normal = next }
+                    })),
+                    Self.bounded("Axis point · m", \.pivot)]
+        case "extrudeAlong":
+            return [Field(id: "Path · m", control: .points(2...4096, { $0.modifier.path ?? [] }, { edit, points in
+                        edit.modifier.path = points.map { V3(min(1e6, max(-1e6, $0.x)), min(1e6, max(-1e6, $0.y)), min(1e6, max(-1e6, $0.z))) }
+                    })),
+                    Field(id: "Twist · °", control: .number({ Double($0.modifier.sweep ?? 0) * Self.degrees }, {
+                        $0.modifier.sweep = $1 == 0 ? nil : Float(min(Self.sweepLimit, max(-Self.sweepLimit, $1)) / Self.degrees)
+                    })),
+                    Self.number("End scale", \.amount, default: 1, in: 1e-3...1000)]
+        case "deform":
+            let how = mode ?? "twist"
+            var all = [Field(id: "Deform", control: .choice(["twist", "bend", "taper"], { $0.mode ?? "twist" }, { edit, next in
+                           edit.mode = next
+                           if next == "taper" { edit.amount = edit.amount ?? 0.5; edit.modifier.sweep = nil }
+                           else { edit.modifier.sweep = edit.modifier.sweep ?? .pi / 4; edit.amount = nil }
+                           if next != "bend" { edit.normal = nil }
+                       })),
+                       Field(id: "Along", control: .choice(Self.axes, { $0.axis ?? "y" }, { $0.axis = $1 }))]
+            all.append(how == "taper" ? Self.number("End scale", \.amount, default: 0.5, in: 0...1000)
+                                      : Self.sweep("Angle · °", default: .pi / 4))
+            if how == "bend" {
+                // The core bends toward the next axis unless told otherwise.
+                var next = V3.zero
+                next[(Self.axes.firstIndex(of: axis ?? "y")! + 1) % 3] = 1
+                all.append(Self.bounded("Bend toward", \.normal, default: next))
+            }
+            // Without a fixed center the deformation runs through the middle of what it moves.
+            all.append(Field(id: "Fixed center", control: .toggle({ $0.pivot != nil }, { $0.pivot = $1 ? $0.pivot ?? .zero : nil })))
+            if pivot != nil { all.append(Self.bounded("Center · m", \.pivot)) }
+            return all
+        case "displace":
+            var all = [Field(id: "Source", control: .asset(.texture, none: "Noise", { $0.modifier.texture }, { edit, name in
+                           edit.modifier.texture = name
+                           edit.mode = name == nil ? nil : "texture"
+                           edit.modifier.midlevel = nil
+                           if name != nil { edit.modifier.seed = nil; edit.modifier.size = nil; edit.count = nil }
+                       })),
+                       Self.number("Strength · m", \.amount, default: 0.1)]
+            if mode == "texture" {
+                all.append(Self.number("Midlevel", \.modifier.midlevel, default: 0.5))
+            } else {
+                all += [Self.number("Feature size · m", \.modifier.size, default: 1, in: 1e-6...1e6),
+                        Self.whole("Octaves", \.count, 1...8, default: 3),
+                        Field(id: "Seed", control: .seed({ $0.modifier.seed ?? 0 }, { $0.modifier.seed = $1 == 0 ? nil : $1 })),
+                        Self.number("Offset", \.modifier.midlevel)]
+            }
+            return all
+        default: return []
+        }
+    }
+
+    /// What limits a decimate: a share of the triangles, a triangle budget, or only the error.
+    var decimateTarget: String { count != nil ? "triangles" : modifier.ratio != nil ? "share" : amount != nil ? "error" : "share" }
+
+    var arrayFields: [PolyEditField] {
+        var all = [Field(id: "Layout", control: .choice(["linear", "radial"], { $0.mode ?? "linear" }, { edit, next in
+                       edit.mode = next == "linear" ? nil : next
+                       if next == "radial" { edit.count = edit.count ?? 6 } else { edit.modifier.sweep = nil; edit.axis = nil }
+                   })),
+                   Field(id: "Scale step", control: .vector({ D3($0.scale ?? V3(repeating: 1)) }, { edit, v in
+                       func size(_ x: Double) -> Float { Float(min(1e6, max(1e-3, x))) }
+                       let next = V3(size(v.x), size(v.y), size(v.z))
+                       edit.scale = next == V3(repeating: 1) ? nil : next
+                   }))]
+        if mode == "radial" {
+            all += [Self.sweep("Angle · °", default: 2 * .pi),
+                    Field(id: "Around", control: .choice(Self.axes, { $0.axis ?? "y" }, { $0.axis = $1 })),
+                    Self.bounded("Center · m", \.pivot)]
+        }
+        return all
+    }
+
+    var solidifyFields: [PolyEditField] {
+        [Self.number("Side", \.modifier.side, default: -1, in: -1...1), Self.flag("Even thickness", \.modifier.even, default: false),
+         Self.flag("Close open edges", \.modifier.rim, default: true)]
+    }
+}
+
+extension PolyEdit {
+    /// The `values` words of the modifier kinds.
+    var modifierValues: [String] {
+        var parts = [String]()
+        switch kind {
+        case "boolean":
+            parts.append("\(mode ?? "difference") with \(modifier.operand ?? "nothing")")
+            if let part = modifier.operandPart { parts.append(part.description) }
+        case "decimate":
+            if let ratio = modifier.ratio { parts.append(String(format: "keep %.3g%%", ratio * 100)) }
+            if let count { parts.append("keep \(count) triangles") }
+            if let amount { parts.append("error ≤ \(Self.metres(amount))") }
+            if modifier.lock == true { parts.append("open edges locked") }
+        case "repair":
+            if let amount, amount > 0 { parts.append("weld \(Self.metres(amount))") }
+            parts.append(count == 0 ? "no hole filling" : "holes ≤ \(count ?? 4096) edges")
+            if modifier.orient == false { parts.append("winding kept") }
+        case "unwrap":
+            parts.append(mode ?? "charts")
+            if let seams = modifier.seams, !seams.isEmpty { parts.append("\(seams.count) seam\(seams.count == 1 ? "" : "s")") }
+            if let size = modifier.resolution { parts.append("\(size) px") }
+        case "limitedDissolve": parts.append("under \(Self.degrees(angle ?? 0.0873))")
+        case "spin":
+            let steps = count ?? 12
+            parts.append("\(Self.degrees(modifier.sweep ?? 2 * .pi)) · \(steps) step\(steps == 1 ? "" : "s")")
+        case "extrudeAlong":
+            parts.append("\(modifier.path?.count ?? 0) points")
+            if let sweep = modifier.sweep, sweep != 0 { parts.append("twist \(Self.degrees(sweep))") }
+            if let amount, amount != 1 { parts.append(String(format: "end × %.3g", amount)) }
+        case "deform":
+            let along = "along \((axis ?? "y").uppercased())"
+            if mode == "taper" { parts.append(String(format: "taper to %.3g", amount ?? 1) + " " + along) }
+            else { parts.append("\(mode ?? "twist") \(Self.degrees(modifier.sweep ?? 0)) \(along)") }
+        case "displace":
+            parts.append(mode == "texture" ? "texture \(modifier.texture ?? "")" : "noise")
+            parts.append(Self.metres(amount ?? 0))
+            if mode != "texture", let seed = modifier.seed { parts.append("seed \(seed)") }
+        default: break
+        }
+        return parts
+    }
+}

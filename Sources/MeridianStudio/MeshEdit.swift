@@ -35,6 +35,10 @@ struct MeshAdjustment {
     var last: MeshAdjustment?
     /// The edit whose values the stack panel shows.
     var inspected: Int?
+    /// Stack entries the shown mesh skips because they fail, with the core's message.
+    private(set) var problems: [Int: String] = [:]
+    /// The last change to an entry that the core refused, shown on that entry's row.
+    var refused: (index: Int, message: String)?
     /// Overlay caches compare these to know when to redraw.
     private(set) var revision = 0
     private(set) var selectionRevision = 0
@@ -71,8 +75,11 @@ struct MeshAdjustment {
     }
 
     /// Show another mesh for the same shape: after an edit, an undo or a roll back.
-    func show(_ mesh: PolyMesh, recipe: ShapeRecipe, rollback: Int?, token: UUID, keep: PolySelection? = nil, active: Int? = nil) {
+    func show(_ mesh: PolyMesh, recipe: ShapeRecipe, rollback: Int?, token: UUID, keep: PolySelection? = nil, active: Int? = nil,
+              problems: [Int: String] = [:]) {
         self.recipe = recipe
+        self.problems = problems
+        refused = nil
         self.rollback = rollback.flatMap { $0 < (recipe.edits?.count ?? 0) ? $0 : nil }
         geometry = MeshGeometry(mesh)
         revision += 1
@@ -119,13 +126,14 @@ extension Editor {
         return meshEdit
     }
 
-    /// Rebuild the shown mesh from the scene. On failure the session ends with the core's message.
+    /// Rebuild the shown mesh from the scene. Entries that fail are skipped and keep their
+    /// message; only a base shape that cannot build ends the session with the core's message.
     func refreshMesh(_ session: MeshEdit, rollback: Int?) {
         guard let recipe = game.shapes[session.key] else { meshEdit = nil; return }
         let count = rollback.flatMap { $0 < (recipe.edits?.count ?? 0) ? $0 : nil }
         do {
-            let mesh = try game.polygons(of: recipe, upTo: count)
-            session.show(mesh, recipe: recipe, rollback: count, token: token)
+            let shown = try meshPreview(recipe, upTo: count)
+            session.show(shown.mesh, recipe: recipe, rollback: count, token: token, problems: shown.problems)
             objectWillChange.send()
             invalidate()
         } catch {
@@ -178,8 +186,9 @@ extension Editor {
         }
         guard let recipe = game.shapes[key] else { return }
         do {
-            let session = MeshEdit(entity: item.id, key: key, recipe: recipe, mesh: try game.polygons(of: recipe))
-            session.remember(token)
+            let shown = try meshPreview(recipe)
+            let session = MeshEdit(entity: item.id, key: key, recipe: recipe, mesh: shown.mesh)
+            session.show(shown.mesh, recipe: recipe, rollback: nil, token: token, problems: shown.problems)
             if tool == .sculpt { tool = .move }
             showingMission = false
             meshEdit = session
