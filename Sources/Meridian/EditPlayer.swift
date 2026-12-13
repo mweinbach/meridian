@@ -18,6 +18,7 @@ public final class EditPlayer {
     public let warmup: Int
     private let base: Game
     private var sources: [Int: Source] = [:]
+    private var ahead: [Int: Pending] = [:]
 
     public init(_ base: Game, edit: Edit, warmup: Int = 30) throws {
         timeline = try edit.timeline(base.cutscenes)
@@ -54,42 +55,98 @@ public final class EditPlayer {
         return base.cutscenes[span.clip.sequence]?.shot(named: shot)?.exposure ?? 0
     }
 
-    /// Fork, start the clip's sequence, pin its shot and step to the tick.
-    static func prepare(_ base: Game, span: EditTimeline.Span, at tick: Int,
-                        each: ((Game, Int) -> Void)? = nil) throws -> Game {
+    /// Fork, start the clip's sequence and pin its shot.
+    static func start(_ base: Game, span: EditTimeline.Span) throws -> Game {
         let game = try base.fork()
         try game.playCutscene(span.clip.sequence)
         if let shot = span.clip.shot { try game.pinShot(shot) }
-        for t in 0..<tick {
-            each?(game, t)
-            game.step(Input())
-        }
         return game
+    }
+
+    /// A started clip stepped to a source tick.
+    static func prepare(_ base: Game, span: EditTimeline.Span, at tick: Int) throws -> Game {
+        let game = try start(base, span: span)
+        for _ in 0..<tick { game.step(Input()) }
+        return game
+    }
+
+    /// A clip's source on its way to a source tick, warming its mix over the
+    /// last `warmup` ticks. A cold start runs it to the end at once; looking
+    /// ahead runs the same steps in slices before the clip starts.
+    final class Pending {
+        let source: Source
+        let target, warm: Int
+        private(set) var stepped = 0
+        init(_ source: Source, target: Int, warm: Int) {
+            self.source = source
+            self.target = target
+            self.warm = warm
+        }
+
+        var ready: Bool { stepped == target }
+
+        func advance(_ steps: Int) {
+            for _ in 0..<max(0, min(steps, target - stepped)) {
+                if stepped >= warm {
+                    source.sound.update(source.game)
+                    _ = source.sound.render(frames: 800)
+                }
+                source.game.step(Input())
+                stepped += 1
+            }
+        }
+    }
+
+    private func pending(_ clip: Int, at sourceTick: Int) throws -> Pending {
+        Pending(Source(try Self.start(base, span: timeline.spans[clip])), target: sourceTick, warm: max(0, sourceTick - warmup))
     }
 
     private func source(_ clip: Int, at sourceTick: Int) throws -> Source {
         if let live = sources[clip] { return live }
-        let span = timeline.spans[clip]
-        var mixer = GameSound()
-        let warm = max(0, sourceTick - warmup)
-        let game = try Self.prepare(base, span: span, at: sourceTick) { game, t in
-            guard t >= warm else { return }
-            mixer.update(game)
-            _ = mixer.render(frames: 800)
+        let early = ahead.removeValue(forKey: clip).flatMap { $0.target == sourceTick ? $0 : nil }
+        let made = try early ?? pending(clip, at: sourceTick)
+        made.advance(made.target - made.stepped)
+        sources[clip] = made.source
+        return made.source
+    }
+
+    /// The next clip to start whose source is not ready, the steps it still
+    /// needs and the ticks until it starts. Nil when nothing is left to prepare.
+    public var upcoming: (clip: Int, steps: Int, startsIn: Int)? {
+        guard let current = timeline.span(at: tick)?.index,
+              ahead.values.filter(\.ready).count < 2 else { return nil }
+        for span in timeline.spans[current...] where span.record.lowerBound >= tick && sources[span.index] == nil {
+            let early = ahead[span.index]
+            if early?.ready == true { continue }
+            return (span.index, span.source.lowerBound - (early?.stepped ?? 0) + (early == nil ? 1 : 0), span.record.lowerBound - tick)
         }
-        let created = Source(game)
-        created.sound = mixer
-        sources[clip] = created
-        return created
+        return nil
+    }
+
+    /// Spend up to `steps` ticks of stepping on the next clip before it starts,
+    /// so starting it costs no more than a normal tick. Forking counts as one
+    /// step. The source is the one a cold start prepares; only the work moves.
+    public func prepareAhead(steps: Int) throws {
+        guard steps > 0, let clip = upcoming?.clip else { return }
+        var budget = steps
+        let early: Pending
+        if let started = ahead[clip] { early = started } else {
+            early = try pending(clip, at: timeline.spans[clip].source.lowerBound)
+            ahead[clip] = early
+            budget -= 1
+        }
+        early.advance(budget)
     }
 
     /// Mixed scene-linear picture at the current tick. Shot exposure is a
     /// display gain, applied only when `display` is true (PNG and movies).
-    public func picture(_ renderer: FrameRenderer, settings: RenderSettings, display: Bool) throws -> HDRFrame {
+    /// `view` adjusts each clip's camera, as a viewport widens it to its frame.
+    public func picture(_ renderer: FrameRenderer, settings: RenderSettings, display: Bool,
+                        view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
         var pixels: [V3]?
         for layer in layers where layer.weight > 0 {
             let game = try source(layer.clip, at: layer.tick).game
-            let image = try renderer.render(game.scene(indirect: renderer.indirect, aspect: settings.renderAspect),
+            let image = try renderer.render(game.scene(indirect: renderer.indirect, from: view(game.viewCamera), aspect: settings.renderAspect),
                                             settings, FrameRenderer.seed(tick: layer.tick))
             let gain = Float(layer.weight) * (display ? exp2f(exposure(clip: layer.clip)) : 1)
             if pixels == nil { pixels = image.pixels.map { $0 * gain } }
@@ -137,6 +194,7 @@ public final class EditPlayer {
     public func skip() {
         tick += 1
         sources.removeAll()
+        ahead = ahead.filter { timeline.spans[$0.key].record.lowerBound >= tick }
     }
 
     /// Advance one tick. Clips that stay on screen or in the mix step their
