@@ -17,6 +17,8 @@ import Meridian
     @Published fileprivate(set) var written = 0
     @Published fileprivate(set) var skipped = 0
     @Published fileprivate(set) var renderSeconds = 0.0
+    /// Why the item's cache would fail, found when it was queued.
+    @Published var cacheWarning: String?
 
     fileprivate init(plan: RenderJobPlan, base: URL, scene: Game, frames: Int) {
         self.plan = plan
@@ -146,7 +148,7 @@ import Meridian
             throw RenderJobError("\(target.lastPathComponent) exists. Turn on Replace existing to overwrite it.")
         }
         try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if RenderEdit.handles(plan) { try await editMovie(plan, scene: try entry.scene.fork(), to: target, raster: raster, progress: report) }
+        if RenderEdit.handles(plan) { try await editMovie(plan, scene: try entry.scene.fork(), base: base, to: target, raster: raster, progress: report) }
         else { try await movie(plan, scene: try entry.scene.fork(), base: base, to: target, raster: raster, progress: report) }
     }
 
@@ -203,6 +205,12 @@ import Meridian
                                           progress: @escaping @Sendable (RenderProgress) -> Void) async throws {
         guard #available(macOS 26, *) else { throw RenderJobError("Movie output needs macOS 26 or later") }
         let (game, ticks) = try RenderSequence.prepare(plan, base: base, game: scene)
+        // A cache, sub-tick sampling or a frame range needs frames at exact times, not whole ticks.
+        if plan.timed {
+            try await AppleTimedMovie.export(plan, game: game, ticks: ticks, base: base, to: target, frames: frames(plan, raster: raster),
+                                             progress: movieProgress(plan, progress))
+            return
+        }
         let shot = plan.item.shot == nil ? nil : game.currentShot
         try await AppleMovie.export(game, to: target, frames: frames(plan, raster: raster), settings: plan.settings(for: shot), ticks: ticks,
                                     fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,

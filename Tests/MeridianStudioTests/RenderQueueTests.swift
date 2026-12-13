@@ -1,4 +1,5 @@
 #if os(macOS)
+import AVFoundation
 import XCTest
 import Meridian
 @testable import MeridianStudio
@@ -173,6 +174,53 @@ final class RenderQueueTests: XCTestCase {
         XCTAssertEqual(cut.status, .cancelled)
         XCTAssertEqual(next.status, .done, "a cancelled job does not stop the next")
         XCTAssertEqual(try files.contentsOfDirectory(atPath: out.path), ["Next.mp4"], "no partial movie or temporary file is left")
+    }
+
+    @MainActor func testMovieJobsSampleBetweenTicks() async throws {
+        guard #available(macOS 26, *) else { throw XCTSkip("Movie output needs macOS 26") }
+        let out = try folder()
+        let game = Game(terrain: false)
+        // Half a tick is half a metre at this speed: several pixels at this size.
+        try game.upsert(Entity(id: "Box", position: D3(-12.5, 0, -4), velocity: D3(60, 0, 0)))
+        try game.setCutscene(Cutscene(duration: 60, cameras: [CameraKey(tick: 0, position: D3(0, 0, 2))]), named: "Pass")
+        func movie(_ name: String, blend: Bool) -> RenderDraft {
+            var draft = RenderDraft(sequence: "Pass", folder: out)
+            draft.name = name
+            draft.output = .mp4
+            draft.renderer = .software
+            draft.width = 128
+            draft.height = 72
+            draft.fps = 24
+            draft.frames = 30
+            draft.timing.subTick = blend ? .blend : nil
+            return draft
+        }
+        let queue = RenderQueue()
+        let stepped = try queue.enqueue(movie("Stepped", blend: false).item(), from: game, base: out)
+        let blended = try queue.enqueue(movie("Blended", blend: true).item(), from: game, base: out)
+        await queue.idle()
+        XCTAssertEqual(stepped.status, .done)
+        XCTAssertEqual(blended.status, .done)
+
+        /// Where the box is in frame 5, which falls at tick 12.5: the mean column of the pixels darker than the sky.
+        func box(_ name: String) async throws -> Double {
+            let reader = AVAssetImageGenerator(asset: AVURLAsset(url: out.appendingPathComponent("\(name).mp4")))
+            reader.requestedTimeToleranceBefore = .zero
+            reader.requestedTimeToleranceAfter = .zero
+            let image = try await reader.image(at: CMTime(value: 5, timescale: 24)).image
+            var gray = [UInt8](repeating: 0, count: image.width * image.height)
+            let context = try XCTUnwrap(CGContext(data: &gray, width: image.width, height: image.height, bitsPerComponent: 8,
+                                                  bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let darkest = Int(try XCTUnwrap(gray.min()))
+            let columns = gray.indices.filter { Int(gray[$0]) < darkest + 12 }.map { Double($0 % image.width) }
+            XCTAssertGreaterThan(columns.count, 20, "the box is in view")
+            return columns.reduce(0, +) / Double(columns.count)
+        }
+        let whole = try await box("Stepped"), between = try await box("Blended")
+        XCTAssertGreaterThan(abs(whole - between), 1.5, "a blended frame shows tick 12.5; whole ticks show 12 or 13")
+        XCTAssertEqual(between, 64, accuracy: 2, "at tick 12.5 the box is in the middle of the view")
     }
 }
 #endif

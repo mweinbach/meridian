@@ -29,6 +29,10 @@ struct TimelinePanel: View {
                         ShotLane(editor: editor, sequence: sequence, axis: framing.axis)
                         Divider()
                     }
+                    if editor.timeline.loop == nil, let sequence = editor.sequence {
+                        CacheLane(editor: editor, sequence: sequence, axis: editor.timeline.mode == .graph ? nil : framing.axis)
+                        Divider()
+                    }
                     HStack(spacing: 0) {
                         TrackList(editor: editor, doc: doc, rows: rows, scroll: framing.scroll).frame(width: 250)
                         Divider()

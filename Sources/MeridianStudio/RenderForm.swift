@@ -68,6 +68,7 @@ struct RenderForm: View {
                     }.labelsHidden().frame(width: 100).help("Motion blur: the share of each frame the shutter is open")
                 }
             }
+            RenderTimingFields(editor: editor, draft: $draft)
             GroupPanel("Renderer", "cpu") {
                 row("Renderer") {
                     Picker("", selection: $draft.renderer) {

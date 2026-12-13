@@ -12,10 +12,12 @@ extension RenderQueue {
     }
 
     /// An edit or animatic movie: clips mixed in scene-linear light, encoded on a worker thread.
-    @concurrent static func editMovie(_ plan: RenderJobPlan, scene: sending Game, to target: URL, raster: AppleRenderer?,
+    @concurrent static func editMovie(_ plan: RenderJobPlan, scene: sending Game, base: URL, to target: URL, raster: AppleRenderer?,
                                       progress: @escaping @Sendable (RenderProgress) -> Void) async throws {
         guard #available(macOS 26, *) else { throw RenderJobError("Movie output needs macOS 26 or later") }
         let player = try RenderEdit.player(plan, game: scene)
+        // Clips start from their sequences' caches when the job names one, as the command line does.
+        try RenderEdit.attachCaches(plan, player: player, game: scene, base: base)
         try await AppleEditMovie.export(player, base: scene, to: target, frames: frames(plan, raster: raster), settings: plan.settings,
                                         fps: plan.fps, shutter: plan.shutter, audio: plan.audio, codec: plan.codec,
                                         transform: plan.transform, animatic: plan.animatic, progress: movieProgress(plan, progress))

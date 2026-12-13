@@ -59,7 +59,7 @@ enum StudioError: LocalizedError {
         if let monitoredSource { return [monitoredSource] }
         return Set(game.oceanMembers)
     }
-    private var sequenceClock: SequenceSimulation?
+    private(set) var sequenceClock: SequenceSimulation?
     private(set) var sequenceSeek: Task<Void,Never>?
     /// Nil while idle. During a seek, Play/Pause selects how to continue.
     @Published private(set) var resumeAfterSeek: Bool?
@@ -133,6 +133,7 @@ enum StudioError: LocalizedError {
     var timelineOrigin: (doc: Cutscene, selection: Set<KeyRef>)?
     var keyClipboard: KeyClipboard?
     let renders = RenderQueue()
+    let caches = CacheSession()
     @Published var shots = ShotSession() { didSet { invalidate() } }
     let shotCache = ShotCache()
     var opening: CutscenePlayback?
@@ -536,8 +537,9 @@ enum StudioError: LocalizedError {
             }
             if game.mission != nil { try game.markLevelStart() }
             if directing, let sequence {
-                sequenceClock = SequenceSimulation(start:try game.fork(),duration:sequence.duration)
+                sequenceClock = SequenceSimulation(start:try game.fork(),duration:sequence.duration,cache:previewCache)
             }
+            game.playBakedSequences(from: directing ? nil : bakedPlaybackFolder)
             beforePlay = old
             viewport?.setPlaying(true)
             changed()
@@ -688,10 +690,12 @@ enum StudioError: LocalizedError {
                 do {
                     if dragging { try await Task.sleep(for:.milliseconds(85)) }
                     let ready = try await clock.frame(at:tick,aspect:aspect)
+                    let cached = await clock.cached
                     try Task.checkCancellation()
                     guard let self, self.sequenceClock === clock, let resume = self.resumeAfterSeek else { return }
                     ready.pauseCutscene(!resume)
                     self.game = ready
+                    self.caches.presenting = cached
                     self.sequenceSeek = nil
                     self.resumeAfterSeek = nil
                     self.viewport?.releaseKeys()
