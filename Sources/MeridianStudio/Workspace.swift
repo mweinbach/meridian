@@ -96,8 +96,8 @@ struct Workspace: View {
                     Divider()
                     Viewport(editor: editor, renderer: renderer).frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Ink.inset)
-                    if editor.showingDirector, let shot = editor.sequence {
-                        SequenceStrip(editor: editor, shot: shot)
+                    if editor.showingTimeline {
+                        TimelinePanel(editor: editor)
                     }
                     shortcuts
                 }
@@ -162,7 +162,9 @@ struct Workspace: View {
                     .popover(isPresented: $editor.showingHistory, arrowEdge: .bottom) { HistoryList(editor: editor) }
                 Divider().frame(height: 16).padding(.horizontal, 5)
                 GlyphButton("film.stack", "Sequences  ⇧⌘K", active: editor.showingDirector, action: editor.toggleDirector)
+                GlyphButton("timeline.selection", "Timeline  ⇧⌘T", active: editor.showingTimeline, action: editor.toggleTimeline)
             }.disabled(editor.playing)
+            RenderButton(editor: editor, renderer: renderer)
             Divider().frame(height: 22).padding(.horizontal, 7)
             HStack(spacing: 2) {
                 modeButton(.fly, "paperplane", "Fly")
@@ -230,8 +232,9 @@ struct Workspace: View {
                 if editor.canProbeSequence { hint("Click", "Probe water") }
                 if editor.game.activeCutscene?.skippable != false && editor.resumeAfterSeek == nil { hint("F", "Skip") }
                 hint("Esc", "Stop")
-            } else if editor.showingDirector && editor.sequence != nil {
-                hint("Drag", "Scrub timeline"); hint("⇧⌘K", "Close sequences")
+            } else if editor.showingTimeline && editor.timelineDocument != nil {
+                hint("I", "Key"); hint("K", "Key curves"); hint("M", "Marker"); hint("⌥ Drag", "Pan"); hint("⌘ Scroll", "Zoom")
+                if editor.timeline.autoKey { hint("Auto-key", "On") }
             } else if editor.playing {
                 hint("WASD", "Move"); hint("Drag", "Look"); hint("Space", "Jump")
                 hint("G", "Impact")

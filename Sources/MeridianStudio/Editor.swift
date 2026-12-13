@@ -116,6 +116,8 @@ enum StudioError: LocalizedError {
     @Published var sequenceName = "" { didSet { invalidate() } }
     @Published var sequenceTick = 0 { didSet { invalidate() } }
     @Published var showingTimeline = false { didSet { invalidate() } }
+    @Published var showingRenders = false
+    @Published var renderDraft: RenderDraft?
     @Published var timeline = TimelineState() { didSet { invalidate() } }
     /// The scene posed at the playhead for the viewport, rebuilt after each committed edit.
     var stage: PoseStage?

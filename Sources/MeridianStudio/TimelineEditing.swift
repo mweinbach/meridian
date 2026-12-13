@@ -13,6 +13,12 @@ extension Editor {
         return nil
     }
 
+    func toggleTimeline() {
+        finishGesture()
+        showingTimeline.toggle()
+        if showingTimeline && sequence == nil, let first = game.cutscenes.keys.sorted().first { sequenceName = first; sequenceTick = 0 }
+    }
+
     var timelineName: String { timeline.loop ?? sequenceName }
     var playhead: Int { timeline.loop == nil ? sequenceTick : timeline.loopTick }
 

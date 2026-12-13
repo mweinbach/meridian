@@ -293,6 +293,8 @@ private func fail(_ error: Error) -> Never {
         item(edit, "Frame Selection", "f", #selector(frameSelection))
         item(edit, "Add Selection to Mission", "m", #selector(addObjective), shift: true)
         item(edit, "Sequences", "k", #selector(director), shift: true)
+        item(edit, "Timeline", "t", #selector(timeline), shift: true)
+        item(edit, "Render Queue…", "r", #selector(renderQueue), option: true)
         item(edit, "Play / Stop", "\r", #selector(play))
         NSApp.mainMenu = root
     }
@@ -300,6 +302,7 @@ private func fail(_ error: Error) -> Never {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(play): return editor.loadingScene == nil
+        case #selector(renderQueue): return true
         case #selector(reloadScene): return !editor.playing && editor.document != nil && editor.loadingScene == nil
         case #selector(undo): return editor.canUndo
         case #selector(redo): return editor.canRedo
@@ -323,6 +326,8 @@ private func fail(_ error: Error) -> Never {
     @objc private func importModel() { editor.importPanel() }
     @objc private func importAudio() { editor.importPanel(kind: "audio", assign: false) }
     @objc private func director() { editor.toggleDirector() }
+    @objc private func timeline() { editor.toggleTimeline() }
+    @objc private func renderQueue() { editor.showingRenders = true }
     @objc private func undo() { editor.undo() }
     @objc private func redo() { editor.redo() }
     @objc private func duplicate() { editor.duplicate() }
