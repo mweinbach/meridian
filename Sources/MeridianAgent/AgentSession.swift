@@ -64,6 +64,7 @@ private struct Snapshot: Encodable {
     let currentEnvironment: SceneEnvironment
     let gameplayCamera: Camera
     let cutscenes: [String: Cutscene]
+    let animations: [String: SceneLoop]
     let cutsceneStatus: CutsceneStatus?
     let lastFootfall: Footfall?
     let recentFootfalls: [Footfall]
@@ -173,6 +174,7 @@ public final class AgentSession {
             try openProject(pendingProject.path)
         }
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
+        if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
         if op == "put" { return try putEntity(a) }
         return try sceneOperation(op, a)
     }
@@ -998,7 +1000,7 @@ public final class AgentSession {
                         physics: game.physics, physicalMaterials: game.physicalMaterials, footwear: game.footwear,
                         usesRecordedAudio: game.usesRecordedAudio, environment: game.environment, environmentPresets: game.environmentPresets,
                         currentEnvironment: game.currentEnvironment, gameplayCamera: game.camera,
-                        cutscenes: game.cutscenes, cutsceneStatus: game.cutsceneStatus,
+                        cutscenes: game.cutscenes, animations: game.animations, cutsceneStatus: game.cutsceneStatus,
                         lastFootfall: game.lastFootfall, recentFootfalls: game.recentFootfalls, footstepSounds: game.footstepSounds,
                         replay: game.replay,
                         routes: game.routes,

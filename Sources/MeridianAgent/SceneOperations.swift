@@ -134,7 +134,8 @@ extension Catalog {
         "duration": "length in ticks at 60 Hz", "cameras": "camera keys", "actors": "entity IDs mapped to arrays of actor keys",
         "clips": "entity IDs mapped to arrays of animation keys",
         "reaches": "entity IDs mapped to arrays of reachTrack objects applied in order",
-        "sky": "optional sky keys", "cues": "ordered captions and sounds", "skippable": "allow interact to skip, default true"
+        "sky": "optional sky keys", "cues": "ordered captions and sounds", "skippable": "allow interact to skip, default true",
+        "tracks": "property curves applied after camera, actor and sky keys, in order"
     ])
     static let emitter = Operation("Point source following the entity, including joint transforms.", required: ["clip"], [
         "bus": "mix channel, default effects", "spatial": "false preserves the stereo image without distance falloff",
@@ -221,6 +222,11 @@ extension Arguments {
                         try validate(shoal, operation: Catalog.shoal, at: "\(nested)[\(i)]")
                     }
                 case "lens": try validate(item, operation: Catalog.lens, at: nested)
+                case "tracks", "channels", "keys" where path.hasPrefix("channels"):
+                    let schema = name == "tracks" ? Catalog.propertyTrack : (name == "channels" ? Catalog.curve : Catalog.curveKey)
+                    for (i, entry) in try args.array(name).enumerated() {
+                        try validate(entry, operation: schema, at: "\(name)[\(i)]")
+                    }
                 case "keys", "sky", "cameras", "capsules", "cues":
                     let schema: Operation
                     switch name {
