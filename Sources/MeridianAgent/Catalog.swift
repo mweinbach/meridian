@@ -181,6 +181,7 @@ struct Catalog: Encodable {
             "name": "preset name", "action": "store, apply or remove"
         ]),
         "renderMovie": Catalog.movie,
+        "renderJob": Catalog.renderJob,
         "liquidReport": Operation("Inspect liquid particles, volume, gravity, density, bounds, world center, speed, momentum and energy.", required: ["name"], [
             "name": "liquid entity", "ticks": "preview ticks without mutating the current simulation"
         ]),

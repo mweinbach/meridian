@@ -300,6 +300,7 @@ public final class AgentSession {
         case "oceanSurvey": return try oceanSurvey(a)
         case "previewAsset": return try previewAsset(a, renderer: renderer)
         case "renderMovie": return try renderMovie(a)
+        case "renderJob": return try renderJob(a)
         case "generateMaterial": return try generateMaterial(a)
         case "generateMesh": return try generateMesh(a)
         case "refineModel": return try refineModel(a)

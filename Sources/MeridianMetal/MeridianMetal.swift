@@ -10,7 +10,9 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--raytrace | --cpu-trace] [--samples 1...4096] [--bounces 1...16] [--denoise | --raw]
   [--capture PATH.png|PATH.hdr|PATH.pfm|PATH.exr --size WIDTHxHEIGHT] [--portrait] [--hud] [--mute]
   [--sequence NAME] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps 24|25|30|60 --duration SECONDS --shutter DEGREES]
-  [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
+  [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|pq|hlg|linear]
+  [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object]
+  [--job PATH.json] [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
 1 free flight, 2 first person, 3 third person. WASD move, Shift sprint, Space jump, Q/E fly down/up.
 F interact, Backspace return to checkpoint, Return restart completed mission. --hud includes UI in PNG captures.
 T cycles authored environments. H hides or shows the interface. --view overrides a saved opening sequence.
@@ -25,6 +27,10 @@ Metal path tracing denoises live images by default (--raw disables); captures ar
 The ray player accumulates one sample per frame up to --samples (default 64) while the scene is still.
 Capture renders without a window. PNG is display mapped, HDR formats preserve linear values.
 Movie export uses raster Metal and the 48 kHz game mix on macOS 26 or later. Use --hud for subtitles.
+--raytrace or --cpu-trace renders movies and --frames sequences with --samples per pose (default 16).
+--codec defaults to h264 (8-bit). hevc10 and ProRes accept --transform pq or hlg (Rec.2020); ProRes needs .mov.
+--frames writes an EXR (scene-linear, multi-layer passes) or PNG sequence with the --fps/--duration/--shutter
+clock and resumes by skipping complete frames. --job runs a JSON render job; see Docs/FilmOutput.md.
 --shutter 0 (default) samples a single pose. For motion integration, use 144...360° at 24 fps,
 150...360° at 25, 180...360° at 30 or 360° at 60. The renderer samples actual 60 Hz poses.
 The default duration is the remaining sequence. F skips a skippable sequence during live play.
@@ -58,6 +64,11 @@ private struct Options {
     var preset: String?
     var replay: URL?
     var movie: URL?
+    var frames: String?
+    var job: URL?
+    var passes: [RenderPass]?
+    var codec: MovieCodec?
+    var transform: DisplayTransform?
     var fps: Int?
     var shutter: Double?
     var duration: Int?
@@ -124,6 +135,24 @@ private struct Options {
             case "--movie":
                 guard let path = args.next(), !path.isEmpty else { throw UsageError() }
                 movie = URL(fileURLWithPath: path)
+            case "--frames":
+                guard let pattern = args.next(), !pattern.isEmpty else { throw UsageError() }
+                frames = pattern
+            case "--job":
+                guard let path = args.next(), !path.isEmpty else { throw UsageError() }
+                job = URL(fileURLWithPath: path)
+            case "--passes":
+                guard let list = args.next() else { throw UsageError() }
+                passes = try list.split(separator: ",").map { name in
+                    guard let pass = RenderPass(rawValue: String(name)) else { throw UsageError() }
+                    return pass
+                }
+            case "--codec":
+                guard let raw = args.next(), let value = MovieCodec(rawValue: raw) else { throw UsageError() }
+                codec = value
+            case "--transform":
+                guard let raw = args.next(), let value = DisplayTransform(rawValue: raw) else { throw UsageError() }
+                transform = value
             case "--fps":
                 guard let raw = args.next(), let rate = Int(raw), [24, 25, 30, 60].contains(rate) else { throw UsageError() }
                 fps = rate
@@ -149,23 +178,29 @@ private struct Options {
             default: throw UsageError()
             }
         }
+        if job != nil && CommandLine.arguments.count != 3 { throw UsageError() }
+        let offline = capture != nil || movie != nil || frames != nil
         if denoise != nil && trace != .metal { throw UsageError() }
         if let trace {
-            guard backend == .automatic, !metalFX, trace != .cpu || capture != nil else { throw UsageError() }
-            if !explicitScale && capture == nil { scale = 0.5 }
-            if !explicitSamples && capture != nil { samples = 16 }
+            guard backend == .automatic, !metalFX, trace != .cpu || offline else { throw UsageError() }
+            if !explicitScale && !offline { scale = 0.5 }
+            if !explicitSamples && offline { samples = 16 }
         } else if explicitSamples || explicitBounces { throw UsageError() }
         if metalFX && !explicitScale { scale = 2.0 / 3.0 }
         if metalFX && (scale >= 1 || backend == .classic) { throw UsageError() }
         if capture != nil && smoke { throw UsageError() }
         if portrait && (capture == nil || sequence != nil || replay != nil) { throw UsageError() }
-        if movie != nil && (capture != nil || smoke || trace != nil || edr) { throw UsageError() }
-        if movie == nil && (duration != nil || fps != nil || shutter != nil) { throw UsageError() }
+        if movie != nil && (capture != nil || smoke || edr || frames != nil) { throw UsageError() }
+        if frames != nil && (capture != nil || smoke || edr || hud || codec != nil) { throw UsageError() }
+        if movie == nil && frames == nil && (duration != nil || fps != nil || shutter != nil) { throw UsageError() }
+        if movie == nil && (codec != nil || (transform != nil && frames == nil)) { throw UsageError() }
+        if passes != nil && frames == nil { throw UsageError() }
         if let shutter { try MovieShutter.validate(shutter, fps: fps ?? 30) }
         if benchmark != nil && (trace != nil || movie != nil || capture != nil || smoke || edr || mute) { throw UsageError() }
         if warmup != nil && benchmark == nil { throw UsageError() }
         if hud && capture?.pathExtension.lowercased() != "png" && movie == nil { throw UsageError() }
         _ = try settings()
+        if movie != nil || frames != nil { _ = try item(ticks: 1).plan() }
     }
 
     func settings() throws -> RenderSettings {
@@ -197,20 +232,45 @@ private struct Options {
         return next
     }
 
-    @MainActor func export(to url: URL) async throws {
-        guard #available(macOS 26, *) else { throw MovieError.requiresMacOS26 }
+    /// The movie or sequence these options describe, as a render-job item.
+    func item(ticks: Int?) -> RenderJobItem {
+        var item = RenderJobItem(output: movie?.path ?? frames ?? "")
+        item.ticks = ticks
+        (item.width, item.height, item.scale, item.exposure) = (width, height, scale, exposure)
+        (item.fps, item.shutter, item.codec, item.transform) = (fps, shutter, codec, transform)
+        switch trace {
+        case .metal: item.renderer = .metalPath
+        case .cpu: item.renderer = .cpuPath
+        case nil: item.renderer = .metal
+        }
+        if trace != nil { (item.samples, item.bounces) = (samples, bounces) }
+        if trace == .metal, denoise == true { item.denoise = true }
+        if movie != nil {
+            item.audio = !mute
+            item.hud = hud
+            item.overwrite = true
+        } else {
+            item.passes = passes
+        }
+        return item
+    }
+
+    /// Movies and frame sequences share the render-job path after these options prepare the game.
+    @MainActor func export() async throws {
         let game = Game(terrain: scene == nil)
         try prepare(game)
         guard let count = duration ?? game.replay?.remaining ?? game.cutsceneStatus.map({ $0.duration - $0.tick }) else { throw UsageError() }
-        let renderer = try AppleRenderer(backend: backend, metalFX: metalFX)
-        let report = try await AppleMovie.export(game, to: url, renderer: renderer, settings: settings(),
-                                                 ticks: count, fps: fps ?? 30, shutter: shutter ?? 0, hud: hud, audio: !mute)
+        let plan = try item(ticks: count).plan()
+        let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        let report = try await renderItem(plan, game: game, ticks: count, base: directory, item: 0,
+                                                     backend: backend, metalFX: metalFX)
         let sampling = (shutter ?? 0) > 0
             ? " · \(report.integratedFrames)/\(report.frames) frames integrated from \(report.renderedPoses) native poses" : ""
-        print("\(renderer.name) · \(width)×\(height) · \(fps ?? 30) fps · \(count) ticks\(sampling) · \(url.path)")
+        let quality = report.samples.map { " · \($0) spp · \(report.bounces ?? 0) bounces" } ?? ""
+        let skipped = report.skipped > 0 ? " · \(report.skipped) complete frames kept" : ""
+        print("\(report.renderer)\(quality) · \(width)×\(height) · \(report.fps) fps · \(count) ticks\(sampling)\(skipped) · \(plan.output)")
     }
 
-    enum MovieError: Error { case requiresMacOS26 }
 
     @MainActor func profile(_ frames: Int) throws {
         let game = Game(terrain: scene == nil)
@@ -667,7 +727,8 @@ private struct Options {
                 try options.render(to: url)
                 return
             }
-            if let movie = options.movie { try await options.export(to: movie); return }
+            if let job = options.job { try await runJob(at: job); return }
+            if options.movie != nil || options.frames != nil { try await options.export(); return }
             if let frames = options.benchmark { try options.profile(frames); return }
             try play(options)
         } catch is Options.UsageError {

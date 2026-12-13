@@ -1,4 +1,3 @@
-#if os(macOS)
 import Foundation
 
 /// A shutter opens at the exact output timestamp. Every real 60 Hz pose
@@ -107,4 +106,3 @@ struct MoviePose {
             shot.sky.map(cut) != true && shot.reaches?.values.contains { $0.contains { cut($0.keys) } } != true
     }
 }
-#endif

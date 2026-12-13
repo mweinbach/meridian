@@ -5,11 +5,13 @@ struct RaySampler {
 
     // Each path has its own stream. Tile order, early termination and the number
     // of workers never influence the samples of another path.
-    init(pixel: Int, sample: Int) {
-        state = Self.hash(UInt32(pixel)) &+ (UInt32(sample) &* 0x9e3779b9)
+    // A nonzero frame seed decorrelates sequences; hash(0) is zero, so seed 0
+    // reproduces the original still-image streams bit for bit.
+    init(pixel: Int, sample: Int, seed: UInt32 = 0) {
+        state = Self.hash(UInt32(pixel)) &+ (UInt32(sample) &* 0x9e3779b9) &+ Self.hash(seed)
     }
 
-    private static func hash(_ value: UInt32) -> UInt32 {
+    static func hash(_ value: UInt32) -> UInt32 {
         var v = (value ^ (value >> 16)) &* 0x7feb352d
         v = (v ^ (v >> 15)) &* 0x846ca68b
         return v ^ (v >> 16)
@@ -21,11 +23,11 @@ struct RaySampler {
     }
 
     // A randomly shifted low-discrepancy R2 sequence within the pixel.
-    static func offset(pixel: Int, sample: Int, samples: Int) -> V2 {
+    static func offset(pixel: Int, sample: Int, samples: Int, seed: UInt32 = 0) -> V2 {
         if samples == 1 { return V2(repeating: 0.5) }
         let p = UInt32(pixel), s = UInt32(sample)
-        let x = hash(p) &+ (s &* 0xc13fa9a9)
-        let y = hash(p ^ 0xa511e9b3) &+ (s &* 0x91e10da5)
+        let x = hash(p) &+ (s &* 0xc13fa9a9) &+ hash(seed)
+        let y = hash(p ^ 0xa511e9b3) &+ (s &* 0x91e10da5) &+ hash(seed &* 0x2545f491)
         return V2(Float(x >> 8), Float(y >> 8)) * 0x1p-24
     }
 }

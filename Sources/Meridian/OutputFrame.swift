@@ -38,15 +38,29 @@ public struct HDRFrame: Sendable {
     func encode(_ settings: RenderSettings, into output: UnsafeMutableBufferPointer<UInt8>, components: Int) {
         let gain = exp2f(settings.exposure)
         let transfer = DisplayTransfer.shared
-        @inline(__always) func put(_ color: V3, at index: Int) {
+        resample(to: settings) { color, pixel in
+            let index = pixel * components
             output[index] = transfer.byte(color.x * gain)
             output[index + 1] = transfer.byte(color.y * gain)
             output[index + 2] = transfer.byte(color.z * gain)
             if components == 4 { output[index + 3] = 255 }
         }
+    }
 
+    /// Linear-light reconstruction at the output size, without exposure.
+    public func resampled(to settings: RenderSettings) -> HDRFrame {
+        if width == settings.width && height == settings.height { return self }
+        let pixels = [V3](unsafeUninitializedCapacity: settings.width * settings.height) { buffer, count in
+            resample(to: settings) { buffer[$1] = $0 }
+            count = buffer.count
+        }
+        return HDRFrame(width: settings.width, height: settings.height, pixels: pixels)
+    }
+
+    /// Visit every output pixel once with its linear reconstruction.
+    @inline(__always) func resample(to settings: RenderSettings, _ put: (V3, Int) -> Void) {
         if width == settings.width && height == settings.height {
-            for i in pixels.indices { put(pixels[i], at: i * components) }
+            for i in pixels.indices { put(pixels[i], i) }
             return
         }
 
@@ -55,8 +69,8 @@ public struct HDRFrame: Sendable {
         let byColumn = height == settings.height || (width > settings.width && height < settings.height)
         let lineSize = byColumn ? height : width
         let sourceStep = byColumn ? width : 1
-        let outputStep = byColumn ? settings.width * components : components
-        let lineStep = byColumn ? components : settings.width * components
+        let outputStep = byColumn ? settings.width : 1
+        let lineStep = byColumn ? 1 : settings.width
         let first = Filter.plan(from: byColumn ? width : height,
                                 to: byColumn ? settings.width : settings.height,
                                 stride: byColumn ? 1 : width)
@@ -64,7 +78,7 @@ public struct HDRFrame: Sendable {
         if lineSize == targetSize {
             for (i, filter) in first.enumerated() {
                 for j in 0..<lineSize {
-                    put(filter.sample(pixels, base: j * sourceStep), at: i * lineStep + j * outputStep)
+                    put(filter.sample(pixels, base: j * sourceStep), i * lineStep + j * outputStep)
                 }
             }
             return
@@ -74,7 +88,7 @@ public struct HDRFrame: Sendable {
         for (i, filter) in first.enumerated() {
             for j in line.indices { line[j] = filter.sample(pixels, base: j * sourceStep) }
             for (j, tap) in second.enumerated() {
-                put(tap.sample(line, base: 0), at: i * lineStep + j * outputStep)
+                put(tap.sample(line, base: 0), i * lineStep + j * outputStep)
             }
         }
     }
