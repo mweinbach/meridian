@@ -58,10 +58,9 @@ struct ShotPanel: View {
                         Button(id) { editor.updateShot(shot.name, label: "Camera of \(shot.name)") { $0.camera = id } }
                     }
                 } label: {
-                    Label(shot.camera ?? "Sequence camera", systemImage: "video").font(.system(size: 10)).lineLimit(1)
-                }.menuStyle(.borderlessButton).fixedSize()
-            }
-            Spacer(minLength: 0)
+                    Label(shot.camera ?? "Sequence camera", systemImage: "video").font(.system(size: 10)).lineLimit(1).truncationMode(.tail)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 0) {
                 GlyphButton(editor.shots.pinned == shot.name ? "pin.fill" : "pin", "Pin: work on \(shot.name) alone",
                             active: editor.shots.pinned == shot.name) { editor.pin(shot.name) }

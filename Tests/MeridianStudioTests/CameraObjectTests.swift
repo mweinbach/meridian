@@ -21,6 +21,19 @@ final class CameraObjectTests: XCTestCase {
         XCTAssertTrue(editor.game.cameraIDs.isEmpty)
     }
 
+    @MainActor func testPictureInPictureShowsTheSelectedCameraOnlyFromElsewhere() throws {
+        let editor = try ShotFixture.editor()
+        editor.setSelection([.entity("cam A")])
+        XCTAssertEqual(editor.pictureCamera, "cam A")
+        editor.lookThrough("cam A")
+        XCTAssertNil(editor.pictureCamera, "not while looking through it")
+        editor.lookThrough(nil)
+        try editor.game.setEdit(Edit(clips: [EditClip(sequence: "scene", shot: "wide")]), named: "cut")
+        editor.openEditNamed("cut")
+        XCTAssertNotNil(editor.previewedEdit)
+        XCTAssertNil(editor.pictureCamera, "not over an edit preview")
+    }
+
     @MainActor func testLookingThroughSyncsTheViewAndRestoresTheFreeCamera() throws {
         let editor = try ShotFixture.editor()
         editor.showingTimeline = false

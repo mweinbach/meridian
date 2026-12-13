@@ -52,7 +52,7 @@ extension Editor {
 
     /// The camera the picture-in-picture shows: the selected camera, when the view is elsewhere.
     var pictureCamera: String? {
-        guard shots.pictureInPicture, !playing, let id = cameraEntity?.id, id != shots.camera, id != steeredCamera else { return nil }
+        guard shots.pictureInPicture, !playing, previewedEdit == nil, let id = cameraEntity?.id, id != shots.camera, id != steeredCamera else { return nil }
         return id
     }
 
