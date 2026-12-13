@@ -135,7 +135,7 @@ Sound keeps playing across cuts. Each clip runs its own mix, which is warmed for
 
 ### Playing an edit
 
-`EditPlayer` plays an edit on the 60 Hz clock. Each clip runs on its own copy of the base game: its sequence starts at tick zero, its shot is pinned, and the copy steps to the clip's first source tick. The base game is never stepped or changed, so an edit can play beside live gameplay. `picture(_:settings:display:)` returns the mixed frame and `sound()` returns 800 stereo samples at 48 kHz for the current tick; `step()` advances one tick.
+`EditPlayer` plays an edit on the 60 Hz clock. Each clip runs on its own copy of the base game: its sequence starts at tick zero, its shot is pinned, and the copy steps to the clip's first source tick. The base game is never stepped or changed, so an edit can play beside live gameplay. `picture(_:settings:display:)` returns the mixed frame and `sound()` returns 800 stereo samples at 48 kHz for the current tick; `step()` advances one tick. A clip's copy is prepared when the clip starts. A player can do that work earlier instead: `upcoming` names the next clip, the steps it needs and the ticks until it starts, and `prepareAhead(steps:)` takes up to that many steps on it, so playback through a cut doesn't stall. The result is identical to a clip prepared when it starts.
 
 ## Rendering shots and edits
 
@@ -253,4 +253,4 @@ Loading checks shots, camera components and edits with the same rules as the com
 - Sequence camera keys have no roll; only camera entities roll.
 - A camera attached to a joint can't be keyed by a move or flown from Studio.
 - Visibility is bounding-box coverage without occlusion.
-- `meridian-metal` renders edits offline. Studio's edit panel plays an edit's picture in the viewport, without sound; the live game window plays sequences and shots but not edits.
+- `meridian-metal` renders edits offline. Studio's edit panel plays an edit's picture and sound in the viewport; the live game window plays sequences and shots but not edits.
