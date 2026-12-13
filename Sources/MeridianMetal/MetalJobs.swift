@@ -43,10 +43,15 @@ struct JobFailure: Error, CustomStringConvertible {
     let job: RenderJob
     do { job = try JSONDecoder().decode(RenderJob.self, from: Data(contentsOf: url)) }
     catch { throw JobFailure(description: "Cannot read render job \(url.path): \(error)") }
-    let plans = try job.plans()
     let base = url.deletingLastPathComponent()
+    _ = try job.plans()
+    let plans = try job.expandingShots(base: base).plans()
     var reports = [RenderItemReport]()
     for (index, plan) in plans.enumerated() {
+        if RenderEdit.handles(plan) {
+            reports.append(try await renderEdit(plan, base: base, item: index))
+            continue
+        }
         let (game, ticks) = try RenderSequence.prepare(plan, base: base)
         reports.append(try await renderItem(plan, game: game, ticks: ticks, base: base, item: index))
     }
@@ -63,25 +68,64 @@ struct JobFailure: Error, CustomStringConvertible {
         }
     }
     guard #available(macOS 26, *) else { throw JobFailure(description: "Movie export requires macOS 26 or later") }
+    let shot = plan.item.shot == nil ? nil : game.currentShot, startTick = game.playback?.tick
+    let target = try movieTarget(plan, base: base)
+    let clock = ContinuousClock(), start = clock.now
+    var last = start
+    let made = try await AppleMovie.export(game, to: target, frames: frames, settings: plan.settings(for: shot), ticks: ticks,
+                                           fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio,
+                                           codec: plan.codec, transform: plan.transform(for: shot), progress: { frame, count in
+        JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
+                                                  seconds: lap(clock, &last)))
+    })
+    var report = RenderItemReport.movie(plan, renderer: frames, ticks: ticks, frames: made.frames, integrated: made.integratedFrames,
+                                        renders: made.renderedPoses, seconds: (clock.now - start).jobSeconds)
+    if let shot {
+        report.shot = shot.name
+        report.startTick = startTick
+    }
+    return report
+}
+
+/// Edits, animatics and contact sheets: several clips mixed in scene-linear light.
+@MainActor func renderEdit(_ plan: RenderJobPlan, base: URL, item: Int) async throws -> RenderItemReport {
+    let frames = try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise)
+    guard plan.format == .movie else {
+        return try RenderSequence.render(plan, base: base, renderer: frames, item: item) { JobOutput.emit("progress", $0) }
+    }
+    guard #available(macOS 26, *) else { throw JobFailure(description: "Movie export requires macOS 26 or later") }
+    let game = try RenderEdit.scene(plan, base: base)
+    let player = try RenderEdit.player(plan, game: game)
+    let target = try movieTarget(plan, base: base)
+    let clock = ContinuousClock(), start = clock.now
+    var last = start
+    let made = try await AppleEditMovie.export(player, base: game, to: target, frames: frames, settings: plan.settings, fps: plan.fps,
+                                               shutter: plan.shutter, audio: plan.audio, codec: plan.codec,
+                                               transform: plan.transform, animatic: plan.animatic, progress: { frame, count in
+        JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
+                                                  seconds: lap(clock, &last)))
+    })
+    return .movie(plan, renderer: frames, ticks: player.duration, frames: made.frames, integrated: made.integratedFrames,
+                  renders: made.renderedPoses, seconds: (clock.now - start).jobSeconds)
+}
+
+private func movieTarget(_ plan: RenderJobPlan, base: URL) throws -> URL {
     let target = URL(fileURLWithPath: plan.output, relativeTo: base).standardizedFileURL
     let files = FileManager.default
     if files.fileExists(atPath: target.path) && !plan.overwrite {
         throw JobFailure(description: "\(target.path) exists; set overwrite to replace it")
     }
     try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let clock = ContinuousClock(), start = clock.now
-    var last = start
-    let report = try await AppleMovie.export(game, to: target, frames: frames, settings: plan.settings, ticks: ticks,
-                                             fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio,
-                                             codec: plan.codec, transform: plan.transform, progress: { frame, count in
-        let now = clock.now, elapsed = now - last
-        last = now
-        JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
-                                                  seconds: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) * 1e-18))
-    })
-    let elapsed = clock.now - start
-    return .movie(plan, renderer: frames, ticks: ticks, frames: report.frames, integrated: report.integratedFrames,
-                  renders: report.renderedPoses,
-                  seconds: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) * 1e-18)
+    return target
+}
+
+private func lap(_ clock: ContinuousClock, _ last: inout ContinuousClock.Instant) -> Double {
+    let now = clock.now, elapsed = now - last
+    last = now
+    return elapsed.jobSeconds
+}
+
+private extension Duration {
+    var jobSeconds: Double { Double(components.seconds) + Double(components.attoseconds) * 1e-18 }
 }
 #endif

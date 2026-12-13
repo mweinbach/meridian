@@ -168,7 +168,7 @@ import CoreVideo
         return Report(frames: frame, integratedFrames: integrated, renderedPoses: renders)
     }
 
-    private static func combine(video: URL, audio: URL, end: CMTime, destination: URL, type: AVFileType) async throws {
+    static func combine(video: URL, audio: URL, end: CMTime, destination: URL, type: AVFileType) async throws {
         let composition = AVMutableComposition()
         let range = CMTimeRange(start: .zero, end: end)
         for (url, mediaType) in [(video, AVMediaType.video), (audio, AVMediaType.audio)] {
@@ -183,7 +183,7 @@ import CoreVideo
         try await export.export(to: destination, as: type)
     }
 
-    private static func pixelBuffer(_ pool: CVMutablePixelBuffer.Pool, rgba: inout [UInt8],
+    static func pixelBuffer(_ pool: CVMutablePixelBuffer.Pool, rgba: inout [UInt8],
                                     width: Int, height: Int) throws -> CVReadOnlyPixelBuffer {
         var output = try pool.makeMutablePixelBuffer()
         try output.accessUnsafeMutableRawPlaneBytes { planes in
@@ -199,7 +199,7 @@ import CoreVideo
         return CVReadOnlyPixelBuffer(output)
     }
 
-    private static func audioBuffer(_ samples: [Float], format: CMAudioFormatDescription, tick: Int) throws
+    static func audioBuffer(_ samples: [Float], format: CMAudioFormatDescription, tick: Int) throws
         -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent> {
         let data = try CMBlockBuffer(length: samples.count * MemoryLayout<Float>.stride)
         try samples.withUnsafeBytes { try data.replaceDataBytes(with: $0) }
