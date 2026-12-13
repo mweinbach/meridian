@@ -71,6 +71,13 @@ final class USDAnimationExportTests: XCTestCase {
         XCTAssertEqual(crate.samples.last?.value.items.last?.numbers[1] ?? 0, 3 * 118.0 / 120, accuracy: 1e-9)
     }
 
+    func testCameraEntityExportsNoGeometryWithoutTheCamerasOption() throws {
+        let (stage, _) = try layer(try scene(), options { $0.sequence = "Pan"; $0.frameRate = 30 })
+        let lens = try XCTUnwrap(stage.index["/World/Lens"])
+        XCTAssertEqual(lens.type, "Xform")
+        XCTAssertTrue(lens.children.isEmpty, "the renderer never draws a camera entity, so the stage has no mesh for it")
+    }
+
     func testCameraEntityLensIsInTenthsOfAStageUnit() throws {
         let game = try scene()
         let (stage, _) = try layer(game, options { $0.sequence = "Pan"; $0.frameRate = 30; $0.cameras = true; $0.aspect = 2 })
