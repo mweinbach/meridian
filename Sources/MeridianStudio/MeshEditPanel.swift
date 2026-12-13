@@ -5,7 +5,7 @@ import SwiftUI
 extension Editor {
     /// The session for views: the same check as `meshSession`, without changing anything.
     var meshShown: MeshEdit? {
-        meshEdit.flatMap { !playing && selection == .entity($0.entity) && game.shapes[$0.key] != nil ? $0 : nil }
+        meshEdit.flatMap { !playing && tool != .sculpt && selection == .entity($0.entity) && game.shapes[$0.key] != nil ? $0 : nil }
     }
 }
 

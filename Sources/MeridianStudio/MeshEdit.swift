@@ -105,10 +105,11 @@ struct MeshAdjustment {
 }
 
 extension Editor {
-    /// The edit session, refreshed if undo, redo or another panel changed its shape.
+    /// The edit session, refreshed if undo, redo or another panel changed its shape. Play, the
+    /// sculpt brush and selecting something else end it.
     var meshSession: MeshEdit? {
         guard let session = meshEdit else { return nil }
-        guard !playing, selection == .entity(session.entity), game.entities[session.entity]?.mesh == session.key,
+        guard !playing, tool != .sculpt, selection == .entity(session.entity), game.entities[session.entity]?.mesh == session.key,
               let recipe = game.shapes[session.key] else {
             meshEdit = nil
             return nil

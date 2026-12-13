@@ -90,7 +90,14 @@ final class MeshEditModeTests: XCTestCase {
         XCTAssertTrue(editor.playing)
         XCTAssertNil(editor.meshEdit, "play sees the authored scene, never the editing session")
         editor.togglePlay()
-        XCTAssertFalse(editor.canEnterMeshEdit == false && editor.playing)
+        XCTAssertFalse(editor.playing)
+        editor.choose(.entity("crate"))
+        editor.tool = .sculpt
+        editor.enterMeshEdit()
+        XCTAssertEqual(editor.tool, .move, "entering puts the sculpt brush away")
+        XCTAssertNotNil(editor.meshSession)
+        editor.tool = .sculpt
+        XCTAssertNil(editor.meshSession, "the terrain brush and element picks cannot share the pointer")
     }
 
     @MainActor func testLeavingAndReenteringKeepsTheStack() throws {

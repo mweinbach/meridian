@@ -95,17 +95,26 @@ extension MeshProjection {
             let score = distance + min(1, depth / 1e4)
             if distance <= radius, score < best?.score ?? .infinity { best = (score, i) }
         }
+        func vertex(_ v: Int) {
+            guard view[v].z > near else { return }
+            let gap = pixels[v] / scale - point, distance = (gap.x * gap.x + gap.y * gap.y).squareRoot()
+            if distance <= radius, xray || vertexVisible(v) { consider(v, distance, view[v].z) }
+        }
+        func edge(_ e: Int) {
+            guard let found = approach(geometry.ends[e], to: point), found.distance <= radius else { return }
+            if xray || visible(found.pixel, depth: found.depth) { consider(e, found.distance, found.depth) }
+        }
+        // A visible vertex or edge belongs to a face drawn beside it, so the faces showing
+        // round the pointer name every candidate without a pass over the whole mesh. Only a
+        // pointer with no face near it, or x-ray, looks at everything.
+        let mesh = geometry.mesh, drawn = xray || element == .face ? [] : shown(near: point, within: radius + 2)
         switch element {
         case .vertex:
-            for v in view.indices where view[v].z > near {
-                let gap = pixels[v] / scale - point, distance = (gap.x * gap.x + gap.y * gap.y).squareRoot()
-                if distance <= radius, xray || vertexVisible(v) { consider(v, distance, view[v].z) }
-            }
+            if drawn.isEmpty { for v in view.indices { vertex(v) } }
+            else { for v in Set(drawn.flatMap { mesh.face($0).map { mesh.corners[$0] } }) { vertex(v) } }
         case .edge:
-            for e in geometry.ends.indices {
-                guard let found = approach(geometry.ends[e], to: point), found.distance <= radius else { continue }
-                if xray || visible(found.pixel, depth: found.depth) { consider(e, found.distance, found.depth) }
-            }
+            if drawn.isEmpty { for e in geometry.ends.indices { edge(e) } }
+            else { for e in Set(drawn.flatMap { mesh.face($0).map { mesh.edges[$0] } }) { edge(e) } }
         case .face:
             if !xray { return face(at: point) }
             for f in 0..<geometry.mesh.faceCount {
@@ -117,6 +126,20 @@ extension MeshProjection {
             return best?.index ?? face(at: point)
         }
         return best?.index
+    }
+
+    /// The faces drawn within `reach` points of a view point.
+    func shown(near point: V2, within reach: Float) -> Set<Int> {
+        let r = Int((reach * scale).rounded(.up)), cx = Int((point.x * scale).rounded(.down)), cy = Int((point.y * scale).rounded(.down))
+        var found = Set<Int>()
+        guard cx + r >= 0, cy + r >= 0, cx - r < width, cy - r < height else { return found }
+        for y in max(0, cy - r)...min(height - 1, cy + r) {
+            for x in max(0, cx - r)...min(width - 1, cx + r) where (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r {
+                let face = faces[y * width + x]
+                if face >= 0 { found.insert(Int(face)) }
+            }
+        }
+        return found
     }
 
     /// Every element of one kind inside a region. Vertices lie inside it; edges lie wholly inside,
