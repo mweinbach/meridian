@@ -51,8 +51,8 @@ extension Editor {
         caches.remainder = 0
         Task { [weak self] in
             let player = await clock.playbackPlayer()
+            // `opening` stays set, so a clock without a usable cache is asked only once.
             guard let self, self.sequenceClock === clock else { return }
-            self.caches.opening = nil
             if let player { self.caches.playback = (clock, player) }
         }
         return nil

@@ -84,6 +84,7 @@ struct CacheBakeProgress: Equatable {
     @Published var presenting = false
     /// The main actor's player for cached play, tied to the play session's clock.
     var playback: (clock: SequenceSimulation, player: SimulationCachePlayer)?
+    /// The clock last asked for a player, so a missing cache is not asked again each frame.
     var opening: SequenceSimulation?
     var remainder = 0.0
 

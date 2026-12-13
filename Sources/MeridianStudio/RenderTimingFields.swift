@@ -2,6 +2,7 @@
 import AppKit
 import Meridian
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension SubTickMode {
     var title: String {
@@ -92,8 +93,7 @@ struct RenderTimingFields: View {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = []
-        panel.allowsOtherFileTypes = true
+        panel.allowedContentTypes = [UTType(filenameExtension: SimulationCache.fileExtension) ?? .data]
         panel.directoryURL = CacheSession.folder(root: editor.root)
         panel.prompt = "Use Cache"
         if panel.runModal() == .OK, let url = panel.url { draft.timing.cache = .file(url) }
