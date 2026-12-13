@@ -1,0 +1,214 @@
+import Foundation
+
+/// An ordered list of shots to render offline. Every field except `output` is
+/// optional; `plan()` applies the documented defaults and rejects anything
+/// out of range before a frame is rendered.
+public struct RenderJob: Codable, Sendable, Equatable {
+    public static let maximumItems = 256
+    public var items: [RenderJobItem]
+
+    public init(items: [RenderJobItem]) { self.items = items }
+
+    public func plans() throws -> [RenderJobPlan] {
+        guard (1...Self.maximumItems).contains(items.count) else {
+            throw RenderJobError("A job needs 1...\(Self.maximumItems) items")
+        }
+        let plans = try items.enumerated().map { i, item in
+            do { return try item.plan() } catch let error as RenderJobError { throw RenderJobError("items[\(i)]: \(error.message)") }
+        }
+        var outputs = Set<String>()
+        for plan in plans where !outputs.insert(plan.output).inserted {
+            throw RenderJobError("Two items write \(plan.output)")
+        }
+        return plans
+    }
+}
+
+public enum RenderJobRenderer: String, Codable, CaseIterable, Sendable {
+    /// Metal rasterization (macOS), the movie default.
+    case metal
+    /// Portable CPU rasterization.
+    case software
+    /// Metal hardware path tracing (macOS, ray-tracing GPU).
+    case metalPath
+    /// Portable CPU path tracing.
+    case cpuPath
+
+    public var traces: Bool { self == .metalPath || self == .cpuPath }
+}
+
+/// Movie codecs. HEVC is 10-bit Main10; both ProRes flavours are 10-bit or deeper.
+public enum MovieCodec: String, Codable, CaseIterable, Sendable {
+    case h264, hevc10, prores422HQ, prores4444
+
+    public var supportsHDR: Bool { self != .h264 }
+    public var requiresMOV: Bool { self == .prores422HQ || self == .prores4444 }
+}
+
+public struct RenderJobItem: Codable, Sendable, Equatable {
+    public var name: String?
+    /// Scene file, project folder or project manifest, relative to the job file.
+    public var scene: String?
+    /// Cutscene to play from its first tick.
+    public var sequence: String?
+    /// Simulation ticks to advance before the first frame, 0...216000.
+    public var startTick: Int?
+    /// Clip length in 60 Hz ticks. Omit for the remaining sequence or replay.
+    public var ticks: Int?
+    public var width, height: Int?
+    public var scale, exposure: Float?
+    public var fps: Int?
+    public var shutter: Double?
+    public var renderer: RenderJobRenderer?
+    public var samples, bounces: Int?
+    public var denoise: Bool?
+    public var passes: [RenderPass]?
+    /// Also write each pass to its own EXR beside the frame.
+    public var passFiles: Bool?
+    /// Matte coverage samples per pixel axis, 1...8.
+    public var matteSamples: Int?
+    /// `name.####.exr`/`.png` sequence pattern, or a `.mov`/`.mp4` movie.
+    public var output: String
+    public var codec: MovieCodec?
+    public var transform: DisplayTransform?
+    public var compression: EXRCompression?
+    public var firstFrame: Int?
+    /// Skip sequence frames already complete on disk. Default true.
+    public var resume: Bool?
+    /// Replace an existing movie, or re-render complete frames. Default false.
+    public var overwrite: Bool?
+    public var audio, hud: Bool?
+
+    public init(output: String) { self.output = output }
+
+    public func plan() throws -> RenderJobPlan { try RenderJobPlan(self) }
+}
+
+public struct RenderJobError: Error, LocalizedError, Equatable, Sendable {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
+}
+
+/// A validated item with every default applied.
+public struct RenderJobPlan: Sendable, Equatable {
+    public enum Format: String, Sendable { case exr, png, movie }
+
+    public let item: RenderJobItem
+    public let name, output: String
+    public let format: Format
+    public let settings: RenderSettings
+    public let fps, startTick, samples, bounces, matteSamples, firstFrame: Int
+    public let ticks: Int?
+    public let shutter: Double
+    public let renderer: RenderJobRenderer
+    public let denoise, passFiles, resume, overwrite, audio, hud: Bool
+    public let passes: [RenderPass]
+    public let codec: MovieCodec
+    public let transform: DisplayTransform
+    public let compression: EXRCompression
+
+    public static func == (a: Self, b: Self) -> Bool { a.item == b.item }
+
+    init(_ item: RenderJobItem) throws {
+        func check(_ condition: Bool, _ message: @autoclosure () -> String) throws {
+            if !condition { throw RenderJobError(message()) }
+        }
+        self.item = item
+        output = item.output
+        let ext = (output as NSString).pathExtension.lowercased()
+        switch ext {
+        case "exr": format = .exr
+        case "png": format = .png
+        case "mov", "mp4": format = .movie
+        default: throw RenderJobError("output must end in .exr, .png, .mov or .mp4")
+        }
+        name = item.name ?? ((output as NSString).lastPathComponent as NSString).deletingPathExtension
+        try check(!output.isEmpty && !output.contains("\0"), "output must be a path")
+        let width = item.width ?? 1920, height = item.height ?? 1080
+        do {
+            settings = try RenderSettings(width: width, height: height, scale: item.scale ?? 1, exposure: item.exposure ?? 0)
+        } catch { throw RenderJobError(error.localizedDescription) }
+        fps = item.fps ?? 30
+        try check([24, 25, 30, 60].contains(fps), "fps must be 24, 25, 30 or 60")
+        shutter = item.shutter ?? 0
+        do { try MovieShutter.validate(shutter, fps: fps) } catch { throw RenderJobError(String(describing: error)) }
+        startTick = item.startTick ?? 0
+        try check((0...216_000).contains(startTick), "startTick must be 0...216000")
+        ticks = item.ticks
+        if let ticks { try check((1...216_000).contains(ticks), "ticks must be 1...216000") }
+        try check(item.sequence?.isEmpty != true, "sequence must not be empty")
+        renderer = item.renderer ?? .metal
+        samples = item.samples ?? 64
+        bounces = item.bounces ?? 3
+        denoise = item.denoise ?? false
+        if !renderer.traces {
+            try check(item.samples == nil && item.bounces == nil && item.denoise == nil,
+                      "samples, bounces and denoise need the metalPath or cpuPath renderer")
+        }
+        try check(RayRenderer.sampleRange.contains(samples), "samples must be \(RayRenderer.sampleRange)")
+        try check(RayRenderer.bounceRange.contains(bounces), "bounces must be \(RayRenderer.bounceRange)")
+        try check(!denoise || renderer == .metalPath, "denoise needs the metalPath renderer")
+        passes = Array(Set(item.passes ?? [])).sorted()
+        try check(passes.count == item.passes?.count ?? 0, "passes must not repeat")
+        passFiles = item.passFiles ?? (format == .png && !passes.isEmpty)
+        matteSamples = item.matteSamples ?? 3
+        try check((1...8).contains(matteSamples), "matteSamples must be 1...8")
+        try check(item.matteSamples == nil || passes.contains(.object), "matteSamples needs the object pass")
+        firstFrame = item.firstFrame ?? 1
+        try check((0...9_999_999).contains(firstFrame), "firstFrame must be 0...9999999")
+        resume = item.resume ?? true
+        overwrite = item.overwrite ?? false
+        audio = item.audio ?? (format == .movie)
+        hud = item.hud ?? false
+        codec = item.codec ?? .h264
+        compression = item.compression ?? .preferred
+        try check(compression.isAvailable, "\(compression.rawValue) compression is unavailable on this platform")
+        switch format {
+        case .exr, .png:
+            try check(output.contains("#"), "sequence output needs a #### frame-number pattern")
+            try check(Self.digits(output) != nil, "use one run of 1...8 # characters for the frame number")
+            try check(item.codec == nil && item.audio == nil && item.hud == nil, "codec, audio and hud apply to movies")
+            transform = item.transform ?? (format == .exr ? .linear : .filmic)
+            if format == .exr {
+                try check(transform == .linear, "EXR stores scene-linear values; use transform linear or a PNG/movie output")
+            } else {
+                try check(transform == .filmic || transform == .filmicRec709, "PNG uses filmic or filmicRec709")
+                try check(item.compression == nil, "compression applies to EXR")
+            }
+        case .movie:
+            try check(!output.contains("#"), "movies are one file; remove the # pattern")
+            try check(passes.isEmpty && item.passFiles == nil, "write passes with an EXR or PNG sequence")
+            try check(item.compression == nil && item.firstFrame == nil && item.resume == nil,
+                      "compression, firstFrame and resume apply to sequences")
+            try check(width.isMultiple(of: 2) && height.isMultiple(of: 2), "movies need even dimensions")
+            try check(!codec.requiresMOV || ext == "mov", "ProRes needs a .mov output")
+            transform = item.transform ?? .filmic
+            try check(transform != .linear, "movies need a display transform; write EXR for scene-linear output")
+            try check(!transform.isHDR || codec.supportsHDR, "PQ and HLG need hevc10, prores422HQ or prores4444")
+            try check(!hud || !transform.isHDR, "the HUD is SDR; omit hud for PQ or HLG")
+        }
+    }
+
+    /// Length of the single run of `#` characters, or nil.
+    static func digits(_ pattern: String) -> Int? {
+        let runs = pattern.split(omittingEmptySubsequences: true) { $0 != "#" }
+        guard runs.count == 1, let run = runs.first, (1...8).contains(run.count) else { return nil }
+        return run.count
+    }
+
+    /// Frame file path; a pass name is inserted just before the number.
+    public func path(frame index: Int, pass: RenderPass? = nil) -> String {
+        let count = Self.digits(output) ?? 4
+        let range = output.range(of: String(repeating: "#", count: count))!
+        let number = String(firstFrame + index)
+        let padded = String(repeating: "0", count: max(0, count - number.count)) + number
+        let prefix = String(output[..<range.lowerBound]) + (pass.map { $0.rawValue + "." } ?? "")
+        var suffix = String(output[range.upperBound...])
+        if pass != nil && format == .png { suffix = (suffix as NSString).deletingPathExtension + ".exr" }
+        return prefix + padded + suffix
+    }
+
+    /// Frames for a clip of this many ticks at this plan's rate.
+    public func frames(ticks: Int) -> Int { MovieShutter(ticks: ticks, fps: fps, degrees: shutter).frames }
+}

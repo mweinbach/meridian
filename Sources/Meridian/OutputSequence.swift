@@ -1,0 +1,225 @@
+import Foundation
+
+/// One renderer behind a sequence or movie. Raster renderers want the game's
+/// indirect irradiance pass; path tracers integrate light themselves. The seed
+/// is a pure function of the pose's clip tick, so a re-rendered frame matches.
+public struct FrameRenderer {
+    public let name: String
+    public let indirect: Bool
+    public let samples, bounces: Int?
+    public let render: (RenderScene, RenderSettings, UInt32) throws -> HDRFrame
+
+    public init(name: String, indirect: Bool, samples: Int? = nil, bounces: Int? = nil,
+                render: @escaping (RenderScene, RenderSettings, UInt32) throws -> HDRFrame) {
+        self.name = name
+        self.indirect = indirect
+        self.samples = samples
+        self.bounces = bounces
+        self.render = render
+    }
+
+    /// The portable renderers. Metal variants are supplied by Apple hosts.
+    public static func portable(_ plan: RenderJobPlan) throws -> FrameRenderer {
+        switch plan.renderer {
+        case .software:
+            let raster = SoftwareRenderer()
+            return FrameRenderer(name: "Software", indirect: true) { scene, settings, _ in raster.render(scene, settings: settings) }
+        case .cpuPath:
+            let tracer = RayRenderer(), samples = plan.samples, bounces = plan.bounces
+            return FrameRenderer(name: "CPU path tracing", indirect: false, samples: samples, bounces: bounces) {
+                try tracer.render($0, settings: $1, samples: samples, bounces: bounces, seed: $2)
+            }
+        case .metal, .metalPath: throw RenderJobError("The \(plan.renderer.rawValue) renderer needs meridian-metal on macOS")
+        }
+    }
+
+    public static func seed(tick: Int) -> UInt32 { UInt32(truncatingIfNeeded: tick + 1) }
+}
+
+public struct RenderProgress: Codable, Sendable {
+    public let item: Int
+    public let name: String
+    public let frame, frames: Int
+    public let written: Bool
+    public let seconds: Double
+}
+
+public struct RenderItemReport: Codable, Sendable {
+    public let name, output, renderer: String
+    public let width, height, fps, ticks, frames, written, skipped, renderedPoses, integratedFrames: Int
+    public let samples, bounces: Int?
+    public let passes: [RenderPass]
+    public let secondsPerFrame: Double?
+    public let seconds: Double
+}
+
+public struct RenderJobReport: Codable, Sendable {
+    public let items: [RenderItemReport]
+    public var frames: Int { items.reduce(0) { $0 + $1.frames } }
+    public var written: Int { items.reduce(0) { $0 + $1.written } }
+    public var seconds: Double { items.reduce(0) { $0 + $1.seconds } }
+
+    public init(items: [RenderItemReport]) { self.items = items }
+
+    enum CodingKeys: String, CodingKey { case items, frames, written, seconds }
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(items, forKey: .items)
+        try c.encode(frames, forKey: .frames)
+        try c.encode(written, forKey: .written)
+        try c.encode(seconds, forKey: .seconds)
+    }
+    public init(from decoder: any Decoder) throws {
+        items = try decoder.container(keyedBy: CodingKeys.self).decode([RenderItemReport].self, forKey: .items)
+    }
+}
+
+public enum RenderSequence {
+    /// Load the item's scene (relative to `base`), start its sequence and advance
+    /// to `startTick`. Returns the game and clip length in ticks.
+    public static func prepare(_ plan: RenderJobPlan, base: URL, game existing: Game? = nil) throws -> (Game, Int) {
+        let game: Game
+        if let existing { game = existing }
+        else {
+            guard let scene = plan.item.scene else { throw RenderJobError("\(plan.name): scene is required") }
+            game = Game(terrain: false)
+            try game.openScene(at: URL(fileURLWithPath: scene, relativeTo: base).standardizedFileURL)
+        }
+        if let sequence = plan.item.sequence {
+            guard game.cutscenes[sequence] != nil else { throw RenderJobError("\(plan.name): no sequence named \(sequence)") }
+            try game.playCutscene(sequence)
+        }
+        if existing == nil, game.mission != nil { try game.markLevelStart() }
+        game.step(ticks: plan.startTick)
+        guard let ticks = plan.ticks ?? game.replay?.remaining ?? game.cutsceneStatus.map({ $0.duration - $0.tick }),
+              ticks > 0 else { throw RenderJobError("\(plan.name): specify ticks, a sequence or a replay") }
+        return (game, ticks)
+    }
+
+    /// Render an EXR or PNG sequence. The simulation always advances through
+    /// every tick so that frames skipped on resume leave later frames unchanged.
+    public static func run(_ plan: RenderJobPlan, game: Game, ticks: Int, base: URL, renderer: FrameRenderer,
+                           item: Int = 0, progress: (RenderProgress) -> Void = { _ in }) throws -> RenderItemReport {
+        guard plan.format != .movie else { throw RenderJobError("\(plan.name): movies need meridian-metal") }
+        let clock = ContinuousClock(), began = clock.now
+        let settings = plan.settings
+        let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter)
+        let files = FileManager.default
+        func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
+        let passes = Set(plan.passes)
+        func outputs(_ frame: Int) -> [URL] {
+            [url(plan.path(frame: frame))] + (plan.passFiles ? plan.passes.map { url(plan.path(frame: frame, pass: $0)) } : [])
+        }
+        var skip = [Bool](repeating: false, count: schedule.frames)
+        for frame in 0..<schedule.frames {
+            let existing = outputs(frame).filter { files.fileExists(atPath: $0.path) }
+            if existing.isEmpty || plan.overwrite { continue }
+            guard plan.resume else { throw RenderJobError("\(existing[0].path) exists; set resume or overwrite") }
+            skip[frame] = outputs(frame).allSatisfy(FrameFile.isComplete)
+        }
+        try files.createDirectory(at: url(plan.path(frame: 0)).deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Motion needs the pose one tick before each rendered frame opens.
+        let motionTicks = passes.contains(.motion)
+            ? Set((0..<schedule.frames).filter { !skip[$0] }.map { schedule[$0].first - 1 }.filter { $0 >= 0 }) : []
+        var priorScenes = [Int: RenderScene]()
+        let tracer = passes.isEmpty ? nil : PassTracer()
+        let names = game.entities.keys.sorted()
+        var frame = 0, written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
+        var exposure = MovieExposure(), previous: MoviePose?, data: PassFrame?
+        var started = clock.now
+        for tick in 0..<ticks {
+            var scene: RenderScene?
+            func current() -> RenderScene {
+                if let scene { return scene }
+                let next = game.scene(indirect: renderer.indirect, aspect: settings.renderAspect)
+                scene = next
+                return next
+            }
+            var rendered: HDRFrame?
+            while frame < schedule.frames, schedule[frame].first <= tick {
+                let window = schedule[frame], skipping = skip[frame]
+                if previous?.continues(into: game) != false {
+                    if !skipping {
+                        if exposure.samples == 0 {
+                            started = clock.now
+                            data = tracer?.render(current(), previous: priorScenes.removeValue(forKey: tick),
+                                                  width: settings.width, height: settings.height, passes: passes,
+                                                  matteSamples: plan.matteSamples, names: names)
+                        }
+                        if rendered == nil {
+                            rendered = try renderer.render(current(), settings, FrameRenderer.seed(tick: tick))
+                            renders += 1
+                        }
+                        exposure.add(rendered!, weight: window.weight(at: tick))
+                    }
+                    if tick < window.last {
+                        previous = MoviePose(game)
+                        break
+                    }
+                }
+                if !skipping {
+                    if exposure.samples > 1 { integrated += 1 }
+                    try write(exposure.image, passes: data, frame: frame, plan: plan, url: url)
+                    written += 1
+                    renderSeconds += (clock.now - started).seconds
+                }
+                progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: schedule.frames,
+                                        written: !skipping, seconds: skipping ? 0 : (clock.now - started).seconds))
+                exposure = MovieExposure()
+                previous = nil
+                data = nil
+                frame += 1
+            }
+            if motionTicks.contains(tick) { priorScenes[tick + 1] = current() }
+            game.step(Input())
+        }
+        guard frame == schedule.frames else { throw RenderJobError("\(plan.name): incomplete sequence") }
+        return RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name,
+                                width: settings.width, height: settings.height, fps: plan.fps, ticks: ticks,
+                                frames: frame, written: written, skipped: frame - written, renderedPoses: renders,
+                                integratedFrames: integrated, samples: renderer.samples, bounces: renderer.bounces,
+                                passes: plan.passes, secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil,
+                                seconds: (clock.now - began).seconds)
+    }
+
+    static func write(_ image: HDRFrame, passes: PassFrame?, frame: Int, plan: RenderJobPlan, url: (String) -> URL) throws {
+        let settings = plan.settings
+        switch plan.format {
+        case .exr:
+            var layers = ImageLayers(width: settings.width, height: settings.height)
+            layers.set(rgb: nil, image.resampled(to: settings).pixels)
+            passes?.write(into: &layers)
+            try layers.writeEXR(to: url(plan.path(frame: frame)), compression: plan.compression)
+        case .png:
+            let rgb = plan.transform.rgb8(image, settings: settings)
+            let data = HDRFrame.png(width: settings.width, height: settings.height, rgb: rgb, compress: true)
+            try data.write(to: url(plan.path(frame: frame)), options: .atomic)
+        case .movie: throw RenderJobError("movies are not frame sequences")
+        }
+        guard let passes, plan.passFiles else { return }
+        for pass in plan.passes {
+            var single = passes
+            for other in RenderPass.allCases where other != pass { single.clear(other) }
+            var layers = ImageLayers(width: settings.width, height: settings.height)
+            single.write(into: &layers)
+            try layers.writeEXR(to: url(plan.path(frame: frame, pass: pass)), compression: plan.compression)
+        }
+    }
+}
+
+extension PassFrame {
+    mutating func clear(_ pass: RenderPass) {
+        switch pass {
+        case .depth: depth = []
+        case .normal: normal = []
+        case .albedo: albedo = []
+        case .emission: emission = []
+        case .motion: motion = []
+        case .object: matte = []
+        }
+    }
+}
+
+extension Duration {
+    var seconds: Double { Double(components.seconds) + Double(components.attoseconds) * 1e-18 }
+}
