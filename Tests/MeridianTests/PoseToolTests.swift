@@ -59,6 +59,37 @@ final class PoseToolTests: XCTestCase {
         XCTAssertThrowsError(try game.keyPose(pose, into: .clip("Held"), at: 31))
     }
 
+    func testJointKeysAndConstraintsPoseARetargetedActor() throws {
+        let game = try PoseClipTests.game()
+        try game.register(SceneAsset(kind: "model", path: "Atlas.gltf"), as: "atlas", assetRoot: PoseClipTests.folder)
+        var atlas = Entity(id: "atlas", mesh: "atlas", position: D3(2, 0, 0))
+        atlas.retarget = Retarget(source: "courier", clip: "Wave")
+        try game.upsert(atlas)
+        let names = try game.jointNames(model: "atlas")
+        let before = try game.capturePose(of: "atlas", tick: 30)
+        XCTAssertFalse(before.isEmpty, "the retargeted pose is reported, not rest")
+        // Key a joint the retarget drives and check the key lands on top of it.
+        let joint = try XCTUnwrap(names.first { before[$0] != nil })
+        let was = try XCTUnwrap(game.joints(of: "atlas", tick: 30).first { $0.name == joint })
+        try game.keyPose([joint: JointOffset(rotation: [0, 1.1, 0])], into: .stack(entity: "atlas", sequence: nil), at: 0)
+        let now = try XCTUnwrap(game.joints(of: "atlas", tick: 30).first { $0.name == joint })
+        XCTAssertEqual(now.offset.turn.angle(to: TrackRotation(yaw: 0, pitch: 1.1, roll: 0)), 0, accuracy: 1e-4)
+        XCTAssertGreaterThan(was.offset.turn.angle(to: now.offset.turn), 0.05)
+        // The posed mesh moves with it, and unkeyed joints keep the retargeted motion.
+        let other = try XCTUnwrap(names.first { $0 != joint && before[$0] != nil })
+        let kept = try XCTUnwrap(game.capturePose(of: "atlas", tick: 30)[other])
+        XCTAssertEqual(kept.turn.angle(to: try XCTUnwrap(before[other]).turn), 0, accuracy: 1e-4)
+        let model = try XCTUnwrap(game.model("atlas")), source = try XCTUnwrap(game.model("courier"))
+        let entity = try XCTUnwrap(game.entities["atlas"])
+        let sample = try XCTUnwrap(try game.evaluationClock(sequence: nil, tick: 30).sample(entity))
+        var plain = sample
+        plain.keys = []
+        let a = model.parts(sample: plain, binding: entity.retarget, source: source)
+        let b = model.parts(sample: sample, binding: entity.retarget, source: source)
+        let moved = zip(a, b).map { zip($0.mesh.vertices, $1.mesh.vertices).map { length($0.position - $1.position) }.max() ?? 0 }.max()
+        XCTAssertGreaterThan(try XCTUnwrap(moved), 0.02)
+    }
+
     func testBakeReplacesConstraintsWithKeysThatMatch() throws {
         let game = try PoseClipTests.game()
         var shot = Cutscene(duration: 60, cameras: [CameraKey(tick: 0, position: D3(0, 1.5, 4))])

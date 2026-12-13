@@ -196,6 +196,14 @@ extension Model {
         if let binding {
             guard let source else { throw GLTFError("Missing retarget source") }
             local = try RetargetPose(binding, source: source, target: self).localPose(sample)
+            // A retarget returns its joints as matrices, which layers, joint keys
+            // and constraints skip as fixed. It only turns and moves a rest
+            // transform, so the components can be recovered without loss.
+            if !sample.layers.isEmpty || !sample.keys.isEmpty || !sample.constraints.isEmpty {
+                for n in local.indices where local[n].matrix != nil && scene.poses[n].matrix == nil {
+                    local[n].setLocal(local[n].transform)
+                }
+            }
         } else if let grounded = sample.grounded, grounded.skeleton === scene.rig?.plans {
             local = grounded.local
         } else {

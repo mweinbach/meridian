@@ -94,7 +94,10 @@ public struct JointOffset: Codable, Equatable, Sendable {
         self.scale = scale
     }
 
-    init(rest: GLTFPose, posed: GLTFPose) {
+    init(rest: GLTFPose, posed source: GLTFPose) {
+        // A retargeted joint arrives as a matrix; read its components.
+        var posed = source
+        if posed.matrix != nil && rest.matrix == nil { posed.setLocal(posed.transform) }
         let r = TrackRotation(rest.rotation).conjugate * TrackRotation(posed.rotation)
         rotation = r.normalized.angles
         translation = (0..<3).map { Double(posed.translation[$0] - rest.translation[$0]) }
