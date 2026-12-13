@@ -147,11 +147,17 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
     }
 
     public var isValid: Bool {
+        (1...8).contains(iterations) && (1...6).contains(substeps) && solverValid
+    }
+
+    /// The solver's own limits. An offline SimulationQuality may multiply
+    /// the authored counts past `isValid`'s ranges for a single run.
+    var solverValid: Bool {
         guard (1...4096).contains(particleCount), length(initialVelocity) <= 100,
               length(gravity) <= 100, (1...20_000).contains(massDensity),
               (0...1000).contains(dynamicViscosity ?? 0),
               (0...1).contains(viscosity), (0...1).contains(aeration ?? 0), (0...1).contains(surfaceTension ?? 0),
-              (1...8).contains(iterations), (1...6).contains(substeps) else { return false }
+              (1...32).contains(iterations), (1...96).contains(substeps) else { return false }
         guard let jet else { return true }
         let turbulence = jet.turbulence ?? 0
         guard (0...0.25).contains(turbulence), turbulence == 0 || jet.nozzleRadius != nil else { return false }
@@ -199,7 +205,7 @@ public struct LiquidState: Codable, Equatable, Sendable {
     }
 
     public func valid(for settings: LiquidSettings) -> Bool {
-        guard settings.isValid, positions.count == settings.particleCount,
+        guard settings.solverValid, positions.count == settings.particleCount,
               positions.count == velocities.count else { return false }
         if let nozzlePhase, !(0..<1).contains(nozzlePhase) { return false }
         if nozzleSequence != nil && nozzlePhase == nil { return false }

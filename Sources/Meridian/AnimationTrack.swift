@@ -19,8 +19,10 @@ public struct AnimationKey: Codable, Hashable, Sendable {
         self.loop = loop
     }
 
-    func sample(at tick: Int) -> ClipSample {
-        let seconds = Float(Double(tick - self.tick) / 60)
+    func sample(at tick: Int) -> ClipSample { sample(at: Double(tick)) }
+
+    func sample(at time: Double) -> ClipSample {
+        let seconds = Float((time - Double(tick)) / 60)
         return ClipSample(clip: clip, time: (offset ?? 0) + seconds * (speed ?? 1), loop: loop ?? true)
     }
 }
@@ -54,6 +56,8 @@ struct PoseClock {
     var loops: [SceneLoop] = []
     /// Apply pose stacks. Off while resolving their targets.
     var posing = true
+    /// Presentation between ticks: curves and clips sample this far past the tick.
+    var fraction: Double = 0
 
     /// Layers in order: driven avatar, world loops, actor keys, then the
     /// sequence's property tracks. Each later layer wins for what it writes.
@@ -63,11 +67,11 @@ struct PoseClock {
             entity.yaw = avatar.yaw
             if avatar.hidden { entity.hidden = true }
         }
-        for loop in loops { loop.tracks.apply(to: &entity, at: loop.time(at: Double(worldTick))) }
+        for loop in loops { loop.tracks.apply(to: &entity, at: loop.time(at: Double(worldTick) + fraction)) }
         if let keys = shot?.actors?[entity.id], let tick = playback?.tick {
-            ActorKey.apply(keys.segment(at: tick), to: &entity)
+            ActorKey.apply(fraction == 0 ? keys.segment(at: tick) : keys.segment(at: Double(tick) + fraction), to: &entity)
         }
-        if let tracks = shot?.tracks, let tick = playback?.tick { tracks.apply(to: &entity, at: Double(tick)) }
+        if let tracks = shot?.tracks, let tick = playback?.tick { tracks.apply(to: &entity, at: Double(tick) + fraction) }
         if game != nil { follow(&entity) }
     }
 
@@ -94,9 +98,13 @@ struct PoseClock {
     func motion(_ entity: Entity) -> PoseSample? {
         let staged = shot?.actors?[entity.id] != nil || shot?.clips?[entity.id] != nil
         if !staged, let avatar, entity.id == avatar.id { return avatar.sample }
-        let tick = staged ? (playback?.tick ?? worldTick) : worldTick
+        let presented = staged ? (playback?.tick ?? worldTick) : worldTick
+        // A blended state keeps the nearer tick's counters, so the fraction
+        // may be negative; keys are looked up at the tick the time falls in.
+        let tick = self.fraction == 0 ? presented : Int((Double(presented) + self.fraction).rounded(.down))
+        let fraction = Double(presented) + self.fraction - Double(tick)
         let base = entity.animation ?? entity.retarget?.clip
-        let initial = ClipSample(clip: base, time: Float(Double(tick) / 60), loop: true)
+        let initial = ClipSample(clip: base, time: Float((Double(tick) + fraction) / 60), loop: true)
         guard let track = shot?.clips?[entity.id] ?? entity.clips, let first = track.first, first.tick <= tick else {
             return base == nil ? nil : PoseSample(current: initial)
         }
@@ -105,11 +113,11 @@ struct PoseClock {
             let mid = (i + end) / 2
             if track[mid].tick <= tick { i = mid } else { end = mid }
         }
-        let key = track[i], age = tick - key.tick, fade = key.fadeTicks ?? 0
-        let now = key.sample(at: tick)
-        if age >= fade { return PoseSample(current: now) }
-        let prior = i == 0 ? initial : track[i - 1].sample(at: tick)
-        let t = Float(age) / Float(fade)
+        let key = track[i], age = Double(tick - key.tick) + fraction, fade = key.fadeTicks ?? 0
+        let now = key.sample(at: Double(tick) + fraction)
+        if age >= Double(fade) { return PoseSample(current: now) }
+        let prior = i == 0 ? initial : track[i - 1].sample(at: Double(tick) + fraction)
+        let t = fraction == 0 ? Float(tick - key.tick) / Float(fade) : Float(age / Double(fade))
         return PoseSample(current: now, previous: prior, weight: t * t * (3 - 2 * t))
     }
 }
@@ -119,7 +127,8 @@ extension Game {
         let shot = activeCutscene
         return PoseClock(worldTick: tick, playback: playback, shot: shot, avatar: drivenActor(hide: playback == nil),
                          game: avatar?.groundFeet == true || shot?.reaches != nil || posesNeedPresentation ? self : nil,
-                         loops: animations.isEmpty ? [] : orderedLoops.filter { $0.tracks.animatesEntities })
+                         loops: animations.isEmpty ? [] : orderedLoops.filter { $0.tracks.animatesEntities },
+                         fraction: presentationFraction)
     }
 
     /// Runtime state change. Keep the previous key only while it can contribute

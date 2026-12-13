@@ -13,6 +13,8 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|pq|hlg|linear]
   [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object]
   [--job PATH.json] [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
+  [--cache PATH.mcache [--bake-cache]] [--subtick nearest|blend|velocity] [--shutter-samples 1...64]
+  [--shutter-curve box|triangle|cosine] [--frame-range FIRST-LAST] [--baked DIR]
 1 free flight, 2 first person, 3 third person. WASD move, Shift sprint, Space jump, Q/E fly down/up.
 F interact, Backspace return to checkpoint, Return restart completed mission. --hud includes UI in PNG captures.
 T cycles authored environments. H hides or shows the interface. --view overrides a saved opening sequence.
@@ -34,6 +36,11 @@ clock and resumes by skipping complete frames. --job runs a JSON render job; see
 --shutter 0 (default) samples a single pose. For motion integration, use 144...360° at 24 fps,
 150...360° at 25, 180...360° at 30 or 360° at 60. The renderer samples actual 60 Hz poses.
 The default duration is the remaining sequence. F skips a skippable sequence during live play.
+--cache plays a --sequence from a baked simulation cache instead of stepping it; --bake-cache bakes or resumes it
+first. --shutter-samples renders that many stratified times per frame between 60 Hz ticks (--subtick blend by
+default), so any --shutter from 0 to 360° works; --frame-range renders part of a --frames sequence, for splitting
+a render across processes. --baked plays each sequence from DIR/NAME.mcache when it matches the sequence's start,
+and simulates live otherwise. See Docs/SimulationCache.md.
 --shot renders one shot of --sequence, or * for each, with its camera and look; --edit renders a stored
 edit with its transitions, and --animatic holds one pose per clip. Both need --movie or --frames.
 --benchmark measures offscreen frames including HDR readback, with JSON timings in milliseconds.
@@ -79,6 +86,14 @@ private struct Options {
     var benchmark, warmup: Int?
     var benchmarkLive = false
     var width = 1920, height = 1080
+    var cache: String?
+    var bakeCache = false
+    var subTick: SubTickMode?
+    var shutterSamples: Int?
+    var shutterCurve: ShutterCurve?
+    var frameRange: [Int]?
+    var baked: URL?
+    var timed: Bool { cache != nil || subTick != nil || shutterSamples != nil || frameRange != nil }
 
     init() throws {
         var args = CommandLine.arguments.dropFirst().makeIterator()
@@ -182,6 +197,26 @@ private struct Options {
                       let w = Int(size[0]), let h = Int(size[1]) else { throw UsageError() }
                 width = w
                 height = h
+            case "--cache":
+                guard let path = args.next(), !path.isEmpty else { throw UsageError() }
+                cache = path
+            case "--bake-cache": bakeCache = true
+            case "--baked":
+                guard let path = args.next(), !path.isEmpty else { throw UsageError() }
+                baked = URL(fileURLWithPath: path, isDirectory: true)
+            case "--subtick":
+                guard let raw = args.next(), let mode = SubTickMode(rawValue: raw) else { throw UsageError() }
+                subTick = mode
+            case "--shutter-samples":
+                guard let raw = args.next(), let n = Int(raw), (1...64).contains(n) else { throw UsageError() }
+                shutterSamples = n
+            case "--shutter-curve":
+                guard let raw = args.next(), let curve = ShutterCurve(rawValue: raw) else { throw UsageError() }
+                shutterCurve = curve
+            case "--frame-range":
+                guard let raw = args.next()?.split(separator: "-"), raw.count == 2,
+                      let first = Int(raw[0]), let last = Int(raw[1]) else { throw UsageError() }
+                frameRange = [first, last]
             case "--help", "-h": print(usage); exit(EXIT_SUCCESS)
             default: throw UsageError()
             }
@@ -208,7 +243,11 @@ private struct Options {
                   (shot == nil) != (edit == nil) || animatic, !(animatic && shot != nil) else { throw UsageError() }
             if shot == "*" && !(movie?.path ?? frames ?? "").contains("{shot}") { throw UsageError() }
         }
-        if let shutter { try MovieShutter.validate(shutter, fps: fps ?? 30) }
+        if timed {
+            guard movie != nil || frames != nil, sequence != nil || edit != nil, ticks == 0, replay == nil, viewMode == nil,
+                  preset == nil, !bakeCache || cache != nil else { throw UsageError() }
+        } else if bakeCache || shutterCurve != nil { throw UsageError() }
+        if let shutter, shutterSamples == nil, subTick == nil || subTick == .nearest { try MovieShutter.validate(shutter, fps: fps ?? 30) }
         if benchmark != nil && (trace != nil || movie != nil || capture != nil || smoke || edr || mute) { throw UsageError() }
         if warmup != nil && benchmark == nil { throw UsageError() }
         if hud && capture?.pathExtension.lowercased() != "png" && movie == nil { throw UsageError() }
@@ -226,6 +265,7 @@ private struct Options {
     }
 
     func applyOptions(_ game: Game) throws {
+        if let baked { game.playBakedSequences(from: baked) }
         if let preset { try game.applyEnvironment(named: preset) }
         if portrait || viewMode != nil { game.stopCutscene() }
         if let viewMode { game.setView(viewMode) }
@@ -250,7 +290,9 @@ private struct Options {
         var item = RenderJobItem(output: movie?.path ?? frames ?? "")
         item.ticks = shot == nil && edit == nil ? ticks : nil
         (item.shot, item.edit, item.animatic) = (shot, edit, animatic ? true : nil)
-        if shot != nil || edit != nil || animatic { (item.scene, item.sequence) = (scene?.path, edit == nil ? sequence : nil) }
+        if shot != nil || edit != nil || animatic || timed { (item.scene, item.sequence) = (scene?.path, edit == nil ? sequence : nil) }
+        (item.cache, item.bake, item.subTick) = (cache, bakeCache ? true : nil, subTick)
+        (item.shutterSamples, item.shutterCurve, item.frameRange) = (shutterSamples, shutterCurve, frameRange)
         (item.width, item.height, item.scale, item.exposure) = (width, height, scale, exposure)
         (item.fps, item.shutter, item.codec, item.transform) = (fps, shutter, codec, transform)
         switch trace {
@@ -272,7 +314,7 @@ private struct Options {
 
     /// Movies and frame sequences share the render-job path after these options prepare the game.
     @MainActor func export() async throws {
-        if shot != nil || edit != nil || animatic { return try await exportShots() }
+        if shot != nil || edit != nil || animatic || timed { return try await exportShots() }
         let game = Game(terrain: scene == nil)
         try prepare(game)
         guard let count = duration ?? game.replay?.remaining ?? game.cutsceneStatus.map({ $0.duration - $0.tick }) else { throw UsageError() }
@@ -291,7 +333,7 @@ private struct Options {
     /// Shots and edits run as a render job, so they match `--job` output exactly.
     @MainActor func exportShots() async throws {
         let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        for (index, plan) in try RenderJob(items: [item(ticks: nil)]).expandingShots(base: directory).plans().enumerated() {
+        for (index, plan) in try RenderJob(items: [item(ticks: duration)]).expandingShots(base: directory).plans().enumerated() {
             let report: RenderItemReport
             if RenderEdit.handles(plan) { report = try await renderEdit(plan, base: directory, item: index) }
             else {
@@ -299,7 +341,10 @@ private struct Options {
                 report = try await renderItem(plan, game: game, ticks: ticks, base: directory, item: index, backend: backend, metalFX: metalFX)
             }
             let range = report.startTick.map { " · ticks \($0)..<\($0 + report.ticks)" } ?? " · \(report.ticks) ticks"
-            print("\(report.renderer) · \(report.width)×\(report.height) · \(report.fps) fps · \(report.frames) frames\(range) · \(plan.output)")
+            let times = report.timeSamples.map { $0 > 1 ? " · \($0) time samples" : "" } ?? ""
+            let cached = report.cache.map { " · from \(($0 as NSString).lastPathComponent)" } ?? ""
+            let seconds = report.secondsPerFrame.map { String(format: " · %.3f s/frame", $0) } ?? ""
+            print("\(report.renderer) · \(report.width)×\(report.height) · \(report.fps) fps · \(report.frames) frames\(range)\(times)\(cached)\(seconds) · \(plan.output)")
         }
     }
 

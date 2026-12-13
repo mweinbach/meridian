@@ -8,6 +8,9 @@ public struct FrameRenderer {
     public let indirect: Bool
     public let samples, bounces: Int?
     public let render: (RenderScene, RenderSettings, UInt32) throws -> HDRFrame
+    /// Path tracers: render with a given sample count, so a motion-blurred
+    /// frame spreads its samples across the shutter's time strata.
+    public var traced: ((RenderScene, RenderSettings, UInt32, Int) throws -> HDRFrame)? = nil
 
     public init(name: String, indirect: Bool, samples: Int? = nil, bounces: Int? = nil,
                 render: @escaping (RenderScene, RenderSettings, UInt32) throws -> HDRFrame) {
@@ -30,9 +33,11 @@ public struct FrameRenderer {
             return FrameRenderer(name: "Software", indirect: true) { scene, settings, _ in raster.render(scene, settings: settings) }
         case .cpuPath:
             let tracer = RayRenderer()
-            return FrameRenderer(name: "CPU path tracing", indirect: false, samples: samples, bounces: bounces) {
+            var frames = FrameRenderer(name: "CPU path tracing", indirect: false, samples: samples, bounces: bounces) {
                 try tracer.render($0, settings: $1, samples: samples, bounces: bounces, seed: $2)
             }
+            frames.traced = { try tracer.render($0, settings: $1, samples: $3, bounces: bounces, seed: $2) }
+            return frames
         case .metal, .metalPath: throw RenderJobError("The \(renderer.rawValue) renderer needs Metal on macOS")
         }
     }
@@ -67,6 +72,9 @@ public struct RenderItemReport: Codable, Sendable {
     /// The shot rendered, and the sequence tick of its first frame, handles included.
     public var shot: String? = nil
     public var startTick: Int? = nil
+    /// Time samples per frame and the cache played, for sub-tick renders.
+    public var timeSamples: Int? = nil
+    public var cache: String? = nil
 }
 
 extension RenderItemReport {
@@ -113,6 +121,8 @@ public enum RenderSequence {
             game = Game(terrain: false)
             try game.openScene(at: URL(fileURLWithPath: scene, relativeTo: base).standardizedFileURL)
         }
+        // A cached clip seeks instead of stepping; the scene stays at its start.
+        if plan.item.cache != nil { return (game, try RenderTimed.clipTicks(plan, game: game)) }
         if let sequence = plan.item.sequence {
             guard let timeline = game.cutscenes[sequence] else { throw RenderJobError("\(plan.name): no sequence named \(sequence)") }
             try game.playCutscene(sequence)
@@ -136,6 +146,7 @@ public enum RenderSequence {
     /// every tick so that frames skipped on resume leave later frames unchanged.
     public static func run(_ plan: RenderJobPlan, game: Game, ticks: Int, base: URL, renderer: FrameRenderer,
                            item: Int = 0, progress: (RenderProgress) -> Void = { _ in }) throws -> RenderItemReport {
+        if plan.timed { return try RenderTimed.run(plan, game: game, ticks: ticks, base: base, renderer: renderer, item: item, progress: progress) }
         guard plan.format != .movie else { throw RenderJobError("\(plan.name): movies need meridian-metal") }
         let clock = ContinuousClock(), began = clock.now
         let settings = plan.settings

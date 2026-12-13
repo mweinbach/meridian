@@ -118,6 +118,18 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var animatic: Bool?
     /// One PNG tiling a frame from every shot of the sequence or clip of the edit.
     public var contactSheet: Bool?
+    /// A baked simulation cache to play instead of stepping; `{sequence}`
+    /// names one per sequence. See Docs/SimulationCache.md.
+    public var cache: String?
+    /// Bake or resume `cache` before rendering when it is missing, partial or stale.
+    public var bake: Bool?
+    /// Presentation between 60 Hz ticks: nearest, blend or velocity.
+    public var subTick: SubTickMode?
+    /// Stratified time samples per frame across the shutter, 1...64.
+    public var shutterSamples: Int?
+    public var shutterCurve: ShutterCurve?
+    /// Render only frames `[first, last]`, numbered as in the output files.
+    public var frameRange: [Int]?
 
     public init(output: String) { self.output = output }
 
@@ -176,7 +188,9 @@ public struct RenderJobPlan: Sendable, Equatable {
         fps = item.fps ?? 30
         try check([24, 25, 30, 60].contains(fps), "fps must be 24, 25, 30 or 60")
         shutter = item.shutter ?? 0
-        do { try MovieShutter.validate(shutter, fps: fps) } catch { throw RenderJobError(String(describing: error)) }
+        do { if !Self.samplesTime(item) { try MovieShutter.validate(shutter, fps: fps) } }
+        catch { throw RenderJobError(String(describing: error)) }
+        try Self.checkTiming(item, format: format)
         startTick = item.startTick ?? 0
         try check((0...216_000).contains(startTick), "startTick must be 0...216000")
         ticks = item.ticks

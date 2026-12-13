@@ -31,6 +31,28 @@ extension MCPServer {
         case "matteSamples" where item: return number(1, 8, integer: true)
         case "firstFrame" where item: return number(0, 9_999_999, integer: true)
         case "passFiles" where item, "resume" where item, "audio" where item: return ["type": .string("boolean")]
+        case "bake" where item, "replace" where operation == "bakeCache": return ["type": .string("boolean")]
+        case "subTick" where item: return choices(SubTickMode.allCases.map(\.rawValue))
+        case "subTick" where operation == "cacheSample": return choices(["blend", "velocity"])
+        case "entities" where operation == "cacheSample":
+            return ["type": .string("array"), "maxItems": .integer(256), "items": .object(["type": .string("string")])]
+        case "shutterCurve" where item: return choices(ShutterCurve.allCases.map(\.rawValue))
+        case "shutterSamples" where item: return number(1, 64, integer: true)
+        case "frameRange" where item:
+            return ["type": .string("array"), "minItems": .integer(2), "maxItems": .integer(2),
+                    "items": .object(number(0, 9_999_999, integer: true))]
+        case "cache" where item: return ["type": .string("string"), "pattern": .string(#"\.mcache$"#)]
+        case "frames" where operation == "bakeCache": return number(1, 216_001, integer: true)
+        case "seconds" where operation == "bakeCache": return number(1.0 / 60, 3600)
+        case "floatBits" where operation == "bakeCache": return number(4, 22, integer: true)
+        case "keyInterval" where operation == "bakeCache": return number(1, 600, integer: true)
+        case "time" where operation == "cacheSample": return number(0, 216_000)
+        case "quality" where operation == "bakeCache":
+            let knob: [String: JSON] = ["type": .string("integer"), "minimum": .integer(1), "maximum": .integer(64)]
+            return ["type": .string("object"), "additionalProperties": .bool(false), "properties": .object([
+                "rate": .object(number(1, 16, integer: true)), "substeps": .object(number(1, 16, integer: true)),
+                "velocityIterations": .object(number(1, 64, integer: true)), "positionIterations": .object(number(1, 48, integer: true)),
+                "liquidIterations": .object(knob), "fabricSubsteps": .object(knob)])]
         default: return nil
         }
     }

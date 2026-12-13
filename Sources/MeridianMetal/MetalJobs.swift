@@ -15,11 +15,17 @@ import Meridian
     case .metalPath:
         let tracer = try MetalRayRenderer()
         let name = "Metal path tracing · \(tracer.device.name)" + (denoise ? " · denoised" : "")
-        return FrameRenderer(name: name, indirect: false, samples: samples, bounces: bounces) { scene, settings, seed in
+        var frames = FrameRenderer(name: name, indirect: false, samples: samples, bounces: bounces) { scene, settings, seed in
             try autoreleasepool {
                 try tracer.render(scene, settings: settings, samples: samples, bounces: bounces, denoise: denoise, seed: seed)
             }
         }
+        frames.traced = { scene, settings, seed, count in
+            try autoreleasepool {
+                try tracer.render(scene, settings: settings, samples: count, bounces: bounces, denoise: denoise, seed: seed)
+            }
+        }
+        return frames
     case .software, .cpuPath: return try FrameRenderer.portable(kind, samples: samples, bounces: bounces)
     }
 }
@@ -68,6 +74,20 @@ struct JobFailure: Error, CustomStringConvertible {
         }
     }
     guard #available(macOS 26, *) else { throw JobFailure(description: "Movie export requires macOS 26 or later") }
+    if plan.timed {
+        let target = try movieTarget(plan, base: base)
+        let clock = ContinuousClock(), start = clock.now
+        var last = start
+        let made = try await AppleTimedMovie.export(plan, game: game, ticks: ticks, base: base, to: target, frames: frames) { frame, count in
+            JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
+                                                      seconds: lap(clock, &last)))
+        }
+        var report = RenderItemReport.movie(plan, renderer: frames, ticks: ticks, frames: made.frames, integrated: made.integratedFrames,
+                                            renders: made.renderedPoses, seconds: (clock.now - start).jobSeconds)
+        report.timeSamples = plan.sampler.samples
+        report.cache = plan.item.sequence.flatMap { plan.cacheURL(base: base, sequence: $0)?.path }
+        return report
+    }
     let shot = plan.item.shot == nil ? nil : game.currentShot, startTick = game.playback?.tick
     let target = try movieTarget(plan, base: base)
     let clock = ContinuousClock(), start = clock.now
@@ -96,6 +116,7 @@ struct JobFailure: Error, CustomStringConvertible {
     guard #available(macOS 26, *) else { throw JobFailure(description: "Movie export requires macOS 26 or later") }
     let game = try RenderEdit.scene(plan, base: base)
     let player = try RenderEdit.player(plan, game: game)
+    try RenderEdit.attachCaches(plan, player: player, game: game, base: base)
     let target = try movieTarget(plan, base: base)
     let clock = ContinuousClock(), start = clock.now
     var last = start

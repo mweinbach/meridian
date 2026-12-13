@@ -154,26 +154,26 @@ extension Game {
     /// left alone, including first-person look, third-person spring arm and FOV.
     public var viewCamera: Camera {
         guard let shot = activeCutscene, let playback else { return camera }
-        return sequenceCamera(shot, at: playback.tick, pinned: playback.shot)
+        return sequenceCamera(shot, at: playback.tick, pinned: playback.shot, fraction: presentationFraction)
     }
 
     /// A shot bound to a camera entity looks through it; other ticks use the
     /// sequence's camera keys and camera tracks. The shot's lens comes last.
-    func sequenceCamera(_ shot: Cutscene, at tick: Int, pinned: String? = nil) -> Camera {
+    func sequenceCamera(_ shot: Cutscene, at tick: Int, pinned: String? = nil, fraction: Double = 0) -> Camera {
         let index = pinned.flatMap { name in shot.shots?.firstIndex { $0.name == name } } ?? shot.shotIndex(at: tick)
         let take = index.map { shot.shots![$0] }
         var eye: Camera
         if let id = take?.camera, let view = cameraView(id) { eye = view }
         else {
-            eye = keyedCamera(shot, at: tick)
-            if let tracks = shot.tracks { tracks.apply(to: &eye, at: Double(tick)) }
+            eye = keyedCamera(shot, at: tick, fraction: fraction)
+            if let tracks = shot.tracks { tracks.apply(to: &eye, at: Double(tick) + fraction) }
         }
         take?.adjust(&eye)
         return eye
     }
 
-    func keyedCamera(_ shot: Cutscene, at tick: Int) -> Camera {
-        let (a, b, t) = shot.cameras.segment(at: tick)
+    func keyedCamera(_ shot: Cutscene, at tick: Int, fraction: Double = 0) -> Camera {
+        let (a, b, t) = fraction == 0 ? shot.cameras.segment(at: tick) : shot.cameras.segment(at: Double(tick) + fraction)
         var eye = a.camera(in: self)
         if t == 0 { return eye }
         let end = b.camera(in: self)
@@ -215,11 +215,12 @@ extension Game {
         if let cycle = sky.cycle, cycle.duration > 0, !cycle.keys.isEmpty {
             sky = sky.applying(cycle.keys.segment(at: tick % cycle.duration, loop: cycle.duration))
         }
-        for loop in orderedLoops { loop.tracks.apply(to: &sky, at: loop.time(at: Double(tick))) }
+        let f = presentationFraction
+        for loop in orderedLoops { loop.tracks.apply(to: &sky, at: loop.time(at: Double(tick) + f)) }
         if let playback, let keys = activeCutscene?.sky {
-            sky = sky.applying(keys.segment(at: playback.tick))
+            sky = sky.applying(f == 0 ? keys.segment(at: playback.tick) : keys.segment(at: Double(playback.tick) + f))
         }
-        if let playback, let tracks = activeCutscene?.tracks { tracks.apply(to: &sky, at: Double(playback.tick)) }
+        if let playback, let tracks = activeCutscene?.tracks { tracks.apply(to: &sky, at: Double(playback.tick) + f) }
         if let radius = take?.shadowRadius { sky.shadowRadius = radius }
         return sky
     }

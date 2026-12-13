@@ -1,0 +1,196 @@
+import Foundation
+
+public struct SimulationBakeOptions: Codable, Equatable, Sendable {
+    public var quality: SimulationQuality?
+    /// Mantissa bits a changed Float keeps, 4...22. Nil stores every value exactly.
+    public var floatBits: Int?
+    /// Frames between key frames, 1...600. Random access decodes at most this many.
+    public var keyInterval: Int?
+    /// Replace a stale or damaged cache instead of failing.
+    public var replace: Bool?
+
+    public init(quality: SimulationQuality? = nil, floatBits: Int? = nil, keyInterval: Int? = nil, replace: Bool? = nil) {
+        self.quality = quality
+        self.floatBits = floatBits
+        self.keyInterval = keyInterval
+        self.replace = replace
+    }
+
+    public func validate() throws {
+        try quality?.validate()
+        guard (4...22).contains(floatBits ?? 4) else { throw SimulationCacheError.invalid("floatBits must be 4...22") }
+        guard (1...600).contains(keyInterval ?? 1) else { throw SimulationCacheError.invalid("keyInterval must be 1...600") }
+    }
+
+    /// The quality a manifest records: nil when the bake is gameplay-exact.
+    var effectiveQuality: SimulationQuality? { quality?.isExact == false ? quality : nil }
+}
+
+public struct SimulationBakeReport: Codable, Equatable, Sendable {
+    public let path, key: String
+    public let source: SimulationCacheSource
+    /// Frames the cache holds now; frame n is n ticks after the start.
+    public let frames: Int
+    /// Frames written by this session, and the first of them when it resumed a partial cache.
+    public let baked: Int
+    public let resumedAt: Int?
+    public let bytes: Int
+    /// File bytes per second of simulation at 60 Hz.
+    public let bytesPerSecond: Double
+    /// Wall seconds of this session, and per second of simulation it baked.
+    public let seconds, secondsPerSecond: Double
+    /// Wall seconds over every session of this cache.
+    public let totalSeconds: Double
+    public let lossless: Bool
+    public let quality: SimulationQuality?
+    /// Why an existing cache was discarded, when `replace` allowed it.
+    public let replaced: [String]?
+}
+
+/// Writes frames as a fork of the scene steps through them. A cache that
+/// already holds frames of the same key resumes after its last exact frame:
+/// the last frame of a lossless cache, or the last key frame of a lossy one.
+public final class SimulationBake {
+    public let url: URL
+    public let manifest: SimulationCacheManifest
+    public private(set) var frames = 0
+    public var source: SimulationCacheSource { manifest.source }
+    private let game: Game
+    private let options: SimulationBakeOptions
+    private var handle: FileHandle
+    private var entries: [SimulationCacheFile.Entry] = []
+    private var previous: SimulationColumns?
+    private var offset: UInt64
+    private var stats: SimulationBakeStats
+    private var resumedAt: Int?
+    private var replaced: [String]?
+    private var written = 0
+    private var started = ContinuousClock.now
+    private var closed = false
+
+    /// Open or create the cache for `source` played from `scene`, which is not changed.
+    public init(scene: Game, source: SimulationCacheSource, url: URL, options: SimulationBakeOptions = SimulationBakeOptions()) throws {
+        try options.validate()
+        self.url = url
+        self.options = options
+        game = try scene.cacheStart(source)
+        game.simulationQuality = options.effectiveQuality
+        let start = try game.simulationColumns()
+        manifest = SimulationCacheManifest(format: SimulationCacheManifest.format,
+                                           key: try SimulationCacheKey.key(start: start, source: source,
+                                                                           quality: options.effectiveQuality, floatBits: options.floatBits),
+                                           source: source, quality: options.effectiveQuality, floatBits: options.floatBits,
+                                           keyInterval: options.keyInterval ?? 30, sections: try SimulationCacheKey.sections(start))
+        let files = FileManager.default
+        var resume: SimulationCacheReader?
+        if files.fileExists(atPath: url.path) {
+            do {
+                let reader = try SimulationCacheReader(url: url)
+                if reader.manifest.key == manifest.key && reader.manifest.keyInterval == manifest.keyInterval {
+                    resume = reader
+                } else {
+                    let why = reader.manifest.key == manifest.key ? ["it uses key frames every \(reader.manifest.keyInterval) ticks"]
+                        : SimulationCacheKey.reasons(cached: reader.manifest, current: manifest)
+                    guard options.replace == true else { throw SimulationCacheError.stale(path: url.path, reasons: why) }
+                    replaced = why
+                }
+            } catch let error as SimulationCacheError {
+                if case .stale = error { throw error }
+                guard options.replace == true else { throw error }
+                replaced = [error.localizedDescription]
+            }
+        }
+        try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let reader = resume, reader.frameCount > 0 {
+            var keep = reader.frameCount - 1
+            if manifest.floatBits != nil { while !reader.entries[keep].key { keep -= 1 } }
+            let columns = try reader.columns(at: keep)
+            try game.restoreSimulation(columns)
+            previous = columns
+            entries = Array(reader.entries[...keep])
+            frames = keep + 1
+            offset = keep + 1 < reader.entries.count ? reader.entries[keep + 1].offset : reader.validEnd
+            stats = reader.stats
+            resumedAt = frames
+            handle = try FileHandle(forUpdating: url)
+            try handle.truncate(atOffset: offset)
+        } else {
+            let json = Array(try JSONEncoder().encode(manifest))
+            let head = SimulationCacheFile.header(json) + json
+            try Data(head).write(to: url)
+            handle = try FileHandle(forUpdating: url)
+            offset = UInt64(head.count)
+            stats = SimulationBakeStats()
+            previous = start
+            try append(start)
+        }
+        stats.sessions += 1
+    }
+
+    deinit { if !closed { try? finish() } }
+
+    private func append(_ columns: SimulationColumns) throws {
+        let frame = entries.count, key = frame % manifest.keyInterval == 0
+        let (payload, decoded) = SimulationFrameCodec.encode(columns, previous: key ? nil : previous,
+                                                            floatBits: manifest.floatBits)
+        let (codec, stored) = SimulationFrameCodec.compress(payload, codec: SimulationFrameCodec.preferred)
+        let chunk = SimulationCacheFile.chunk(frame: frame, key: key, codec: codec, stored: stored, raw: payload.count)
+        try handle.seek(toOffset: offset)
+        try handle.write(contentsOf: chunk)
+        entries.append(.init(offset: offset, key: key))
+        offset += UInt64(chunk.count)
+        previous = key && manifest.floatBits != nil ? columns : decoded
+        frames = entries.count
+        written += 1
+    }
+
+    /// Simulate and store one more tick.
+    public func step() throws {
+        guard !closed else { throw SimulationCacheError.invalid("The bake of \(url.path) has finished") }
+        guard frames < SimulationCacheLimits().maximumFrames else { throw SimulationCacheError.limit("a cache holds at most \(SimulationCacheLimits().maximumFrames) frames") }
+        game.step(Input())
+        try append(game.simulationColumns())
+    }
+
+    /// Bake until the cache holds frame `last`. `cancelled` is checked between ticks.
+    public func bake(through last: Int, progress: (Int) -> Void = { _ in }, cancelled: () -> Bool = { false }) throws {
+        while frames <= last && !cancelled() {
+            try step()
+            progress(frames - 1)
+        }
+    }
+
+    /// Write the index. A bake that never finishes is still resumable.
+    @discardableResult public func finish() throws -> SimulationBakeReport {
+        let elapsed = (ContinuousClock.now - started).seconds
+        if !closed {
+            stats.seconds += elapsed
+            try handle.seek(toOffset: offset)
+            try handle.write(contentsOf: SimulationCacheFile.index(entries, stats: stats, at: offset))
+            try handle.truncate(atOffset: try handle.offset())
+            try handle.close()
+            closed = true
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        let simulated = Double(max(1, frames - 1)) / 60, session = Double(max(1, written)) / 60
+        return SimulationBakeReport(path: url.path, key: manifest.key, source: manifest.source, frames: frames, baked: written,
+                                    resumedAt: resumedAt, bytes: size, bytesPerSecond: Double(size) / simulated,
+                                    seconds: elapsed, secondsPerSecond: elapsed / session, totalSeconds: stats.seconds,
+                                    lossless: manifest.floatBits == nil, quality: manifest.quality, replaced: replaced)
+    }
+}
+
+extension SimulationCache {
+    /// Bake `source` of `scene` until the cache at `url` holds `frames` frames, resuming what is there.
+    @discardableResult
+    public static func bake(_ scene: Game, source: SimulationCacheSource, frames: Int, to url: URL,
+                            options: SimulationBakeOptions = SimulationBakeOptions(),
+                            progress: (Int) -> Void = { _ in }, cancelled: () -> Bool = { false }) throws -> SimulationBakeReport {
+        guard (1...SimulationCacheLimits().maximumFrames).contains(frames) else {
+            throw SimulationCacheError.invalid("frames must be 1...\(SimulationCacheLimits().maximumFrames)")
+        }
+        let bake = try SimulationBake(scene: scene, source: source, url: url, options: options)
+        try bake.bake(through: frames - 1, progress: progress, cancelled: cancelled)
+        return try bake.finish()
+    }
+}
