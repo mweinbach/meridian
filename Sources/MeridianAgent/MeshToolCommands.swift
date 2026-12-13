@@ -35,6 +35,7 @@ extension Catalog {
         "unwrapMesh": Operation("Give a mesh its own texture layout and register the result as a model: cut seams, flatten each chart conformally, pack charts into the unit square at one texel density. Vertices are split along seams. Reports distortion, overlap and coverage.", required: ["name", "source"], input.merging(output) { a, _ in a }.merging([
             "method": "charts (default) grows charts and splits any that stretch, angle cuts creases, seams cuts only the listed edges",
             "seams": "edges to cut as [vertex, vertex] index pairs into one part, honored by every method",
+            "seamSelect": "edges to cut chosen by a PolySelector with element edge on one part's welded polygons, added to seams",
             "angle": "degrees, 0...180, default 60: the crease angle for angle, or how far a face may lean from its chart for charts",
             "maximumStretch": "charts only: split a chart whose root-mean-square texture stretch exceeds this, 1...1000, default 1.15",
             "relax": "rounds of as-rigid-as-possible relaxation, 0...1000, default 0. Evens out texel density at some cost in angles",
@@ -77,6 +78,7 @@ extension Catalog {
         case "method": shape = ["type": .string("string"), "enum": .array(MeshUnwrapOptions.Method.allCases.map { .string($0.rawValue) })]
         case "operation": shape = ["type": .string("string"), "enum": .array(MeshBooleanOperation.allCases.map { .string($0.rawValue) })]
         case "seams": shape = ["type": .string("array"), "items": .object(vector(2, ["type": .string("integer"), "minimum": .integer(0)]))]
+        case "seamSelect": shape = ["type": .string("object")]
         case "position", "scale": shape = vector(3, ["type": .string("number")])
         case "yaw", "pitch", "roll": shape = ["type": .string("number")]
         default: shape = ["type": .string("string")]
@@ -269,6 +271,10 @@ extension AgentSession {
                 }
                 seams.append(SIMD2(x, y))
             }
+        }
+        if a.fields["seamSelect"] != nil {
+            guard source.count == 1 else { throw Fault("seamSelect chooses edges of one part. Specify part") }
+            seams += try selectedSeams(a, mesh: source[0].part.mesh)
         }
         let options = try MeshUnwrapOptions(method: method, seams: seams, angle: a.float("angle", default: 60),
                                             maximumStretch: a.float("maximumStretch", default: 1.15), relaxIterations: a.integer("relax", default: 0),

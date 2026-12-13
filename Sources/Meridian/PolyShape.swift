@@ -4,9 +4,10 @@ extension ShapeRecipe {
     /// The polygon mesh an edited recipe renders: its primitive (or, for kind
     /// `mesh`, the `source` mesh) welded into polygons, then the first `upTo`
     /// edits (default all). Studio edit mode and agent queries inspect this.
-    public func polygons(source base: Mesh? = nil, upTo: Int? = nil) throws -> PolyMesh {
+    public func polygons(source base: Mesh? = nil, inputs: PolyModifierInputs = .init(), upTo: Int? = nil) throws -> PolyMesh {
         guard kind != "hair" else { throw ModelingError("Hair cannot carry polygon edits") }
         guard (kind == "mesh") == (source != nil) else { throw ModelingError("Only a mesh recipe names a source") }
+        guard sourcePart == nil || kind == "mesh" else { throw ModelingError("Only a mesh recipe names a source part") }
         guard smoothing.map({ (0...Float.pi).contains($0) }) != false else {
             throw ModelingError("Smoothing must be 0...π radians")
         }
@@ -22,6 +23,6 @@ extension ShapeRecipe {
         } else {
             start = try primitive()
         }
-        return try PolyMesh(start).applying(Array(stack.prefix(upTo ?? stack.count)))
+        return try modeled(start, inputs: inputs, upTo: upTo ?? stack.count)
     }
 }

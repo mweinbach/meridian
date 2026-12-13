@@ -234,7 +234,8 @@ struct Catalog: Encodable {
         "shape": Operation("Build a reusable mesh in meters. Use its name as put.mesh. Saved scenes include the recipe.", required: ["name", "kind"], [
             "name": "mesh key", "kind": (ShapeRecipe.kinds + ["mesh"]).joined(separator: " | "),
             "edits": "optional " + Catalog.polyEditGuide,
-            "source": "mesh kind only: cube, sphere or an OBJ mesh asset key whose polygons the edits start from",
+            "source": "mesh kind only: cube, sphere, an OBJ mesh asset key or a model whose polygons the edits start from",
+            "sourcePart": "mesh kind with a model source: the part to start from, a zero-based index or a material name",
             "smoothing": "auto-smooth angle of an edited shape in radians, 0...π, default 0.5236",
             "radius": "XZ radius, half-width, hair root disk radius or torus centerline radius, default 0.5",
             "height": "Y span (capsule at least diameter), hair rise along +Y or plane Z depth, default 1",
@@ -435,4 +436,5 @@ struct Catalog: Encodable {
         .merging(Catalog.curveCommands) { a, _ in a }
         .merging(Catalog.poseCommands) { a, _ in a }
         .merging(Catalog.shotCommands) { a, _ in a }
+        .merging(Catalog.modifierCommands) { a, _ in a }
 }

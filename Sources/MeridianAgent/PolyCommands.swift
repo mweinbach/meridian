@@ -45,12 +45,6 @@ struct PolyStats: Encodable {
 }
 
 extension AgentSession {
-    func shapeSource(_ recipe: ShapeRecipe) throws -> Mesh? {
-        guard let name = recipe.source else { return nil }
-        guard let mesh = game.mesh(name) else { throw Fault("No mesh named \(name)", code: "notFound") }
-        return mesh
-    }
-
     func editedShape(_ name: String) throws -> ShapeRecipe {
         guard let recipe = game.shapes[name] else { throw Fault("No shape named \(name)", code: "notFound") }
         return recipe
@@ -85,7 +79,7 @@ extension AgentSession {
         }
         recipe.edits = stack.isEmpty && recipe.kind != "mesh" && action == "clear" ? nil : stack
         try game.modelShape(recipe, as: name)
-        let mesh = try recipe.polygons(source: shapeSource(recipe))
+        let mesh = try game.shapePolygons(name)
         struct Result: Encodable {
             let edits: Int
             let topology: PolyStats
@@ -107,12 +101,12 @@ extension AgentSession {
             let topology: PolyStats
             let selection: Picked?
         }
-        let recipe = try editedShape(a.string("name"))
+        let name = try a.string("name"), recipe = try editedShape(name)
         let total = recipe.edits?.count ?? 0, upTo = try a.integer("upTo", default: total)
         let limit = try a.integer("limit", default: 64)
         guard (0...4096).contains(limit) else { throw Fault("limit must be within 0...4096") }
         let mesh: PolyMesh
-        do { mesh = try recipe.polygons(source: shapeSource(recipe), upTo: upTo) }
+        do { mesh = try game.shapePolygons(name, upTo: upTo) }
         catch let error as ModelingError { throw Fault(error.description) }
         var picked: Picked?
         if let selector: PolySelector = try a.patch("select", nil) {
@@ -129,12 +123,13 @@ extension AgentSession {
 
     /// N-gon OBJ of a shape's polygon mesh, with `g part<n>` groups.
     func polygonOBJ(_ a: Arguments) throws -> String {
-        let recipe = try editedShape(a.string("name"))
+        let name = try a.string("name")
+        _ = try editedShape(name)
         guard a.fields["part"] == nil, a.fields["animation"] == nil, a.fields["retarget"] == nil,
               a.fields["time"] == nil, a.fields["reach"] == nil else {
             throw Fault("polygons exports a shape as modeled; part, animation, retarget, reach and time do not apply")
         }
-        do { return try recipe.polygons(source: shapeSource(recipe)).exportOBJ() }
+        do { return try game.shapePolygons(name).exportOBJ() }
         catch let error as ModelingError { throw Fault(error.description) }
     }
 }

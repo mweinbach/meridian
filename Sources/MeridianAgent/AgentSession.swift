@@ -414,6 +414,7 @@ public final class AgentSession {
             return changed(recipe)
         case "shapeEdits": return try shapeEdits(a)
         case "shapeTopology": return try shapeTopology(a)
+        case "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers": return try modifierCommand(op, a)
         case "exportOBJ":
             let path = try a.string("path")
             let url = try file(path, suffix: ".obj")
@@ -772,6 +773,7 @@ public final class AgentSession {
         }
         recipe.edits = try a.patch("edits", nil)
         recipe.source = try a.optionalString("source")
+        recipe.sourcePart = try a.patch("sourcePart", nil)
         if a.fields["smoothing"] != nil { recipe.smoothing = try a.float("smoothing", default: 0) }
         return recipe
     }

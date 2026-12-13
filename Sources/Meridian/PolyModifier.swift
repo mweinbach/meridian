@@ -1,0 +1,290 @@
+import Foundation
+
+/// Parameters of the modifier entries of a polygon stack. They are saved flat
+/// in the edit's JSON beside the shared `PolyEdit` fields and are absent when
+/// unused, so an older stack encodes exactly as before.
+public struct PolyModifierFields: Codable, Sendable, Equatable {
+    /// `boolean`: a shape, mesh asset or model asset, placed by `offset`, `rotation` and `scale`.
+    public var operand: String?
+    /// `boolean`: one part of a model operand, by index or material name.
+    public var operandPart: ModelPartReference?
+    /// `boolean`: merge the cut triangles of each source face back into polygons (default true).
+    public var merge: Bool?
+    /// `mirror`: cut away whatever lies across the plane before reflecting, so the halves meet cleanly.
+    public var clip: Bool?
+    /// `solidify`: where the shell sits, −1 entirely inside the surface (default) to 1 entirely outside.
+    public var side: Float?
+    /// `solidify`: hold the thickness constant across sharp corners.
+    public var even: Bool?
+    /// `solidify`: close open boundaries with rims (default true).
+    public var rim: Bool?
+    /// Angular extent in radians: `spin` (default 2π), radial `array` (default 2π), `deform` bend and twist.
+    public var sweep: Float?
+    /// `extrudeAlong`: offsets from each region's centroid, starting with the region's own position.
+    public var path: [V3]?
+    /// `displace` with mode `texture`: a texture asset sampled at each vertex's UV.
+    public var texture: String?
+    /// `displace` noise seed.
+    public var seed: Int?
+    /// `displace` noise feature size in meters (default 1).
+    public var size: Float?
+    /// `displace`: the texture value that does not move (default 0.5) or the noise offset (default 0).
+    public var midlevel: Float?
+    /// `decimate`: fraction of triangles to keep.
+    public var ratio: Float?
+    /// `decimate`: keep open boundaries in place.
+    public var lock: Bool?
+    /// `repair`: wind every shell outward (default true).
+    public var orient: Bool?
+    /// `unwrap`: modifier seams as pairs of vertex indices of the mesh at this step.
+    public var seams: [[Int]]?
+    /// `unwrap`: split a chart whose texture stretch exceeds this (default 1.15).
+    public var stretch: Float?
+    /// `unwrap`: texture width in texels (default 1024).
+    public var resolution: Int?
+    /// `unwrap`: texels between charts (default 4).
+    public var margin: Int?
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case operand, operandPart, merge, clip, side, even, rim, sweep, path, texture, seed, size, midlevel, ratio, lock,
+             orient, seams, stretch, resolution, margin
+    }
+
+    static let keys = CodingKeys.allCases.map(\.rawValue)
+
+    var isEmpty: Bool { self == PolyModifierFields() }
+
+    /// The modifier fields each kind reads; any other is refused so a typo cannot pass silently.
+    static let accepted: [String: Set<CodingKeys>] = [
+        "boolean": [.operand, .operandPart, .merge], "mirror": [.clip], "array": [.sweep],
+        "solidify": [.side, .even, .rim], "spin": [.sweep], "extrudeAlong": [.path, .sweep],
+        "deform": [.sweep], "displace": [.texture, .seed, .size, .midlevel],
+        "decimate": [.ratio, .lock], "repair": [.orient], "unwrap": [.seams, .stretch, .resolution, .margin],
+    ]
+
+    func present() -> Set<CodingKeys> {
+        let flags: [(CodingKeys, Bool)] = [
+            (.operand, operand != nil), (.operandPart, operandPart != nil), (.merge, merge != nil), (.clip, clip != nil),
+            (.side, side != nil), (.even, even != nil), (.rim, rim != nil), (.sweep, sweep != nil), (.path, path != nil),
+            (.texture, texture != nil), (.seed, seed != nil), (.size, size != nil), (.midlevel, midlevel != nil),
+            (.ratio, ratio != nil), (.lock, lock != nil), (.orient, orient != nil), (.seams, seams != nil),
+            (.stretch, stretch != nil), (.resolution, resolution != nil), (.margin, margin != nil),
+        ]
+        return Set(flags.filter(\.1).map(\.0))
+    }
+}
+
+/// A part of a glTF model asset, by zero-based index or by material name.
+public enum ModelPartReference: Codable, Sendable, Hashable, CustomStringConvertible {
+    case index(Int)
+    case name(String)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let i = try? c.decode(Int.self) { self = .index(i) }
+        else { self = .name(try c.decode(String.self)) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .index(let i): try c.encode(i)
+        case .name(let s): try c.encode(s)
+        }
+    }
+
+    public var description: String {
+        switch self {
+        case .index(let i): "part \(i)"
+        case .name(let s): "part \"\(s)\""
+        }
+    }
+
+    /// The matching part of a model, or an error that lists the parts it has.
+    public func resolve(in model: Model, named key: String) throws -> Int {
+        let names = model.parts.enumerated().map { "\($0.offset) \($0.element.materialName.map { "\"\($0)\"" } ?? "(unnamed)")" }
+        switch self {
+        case .index(let i) where model.parts.indices.contains(i): return i
+        case .name(let s):
+            let hits = model.parts.indices.filter { model.parts[$0].materialName == s }
+            if hits.count == 1 { return hits[0] }
+            if hits.count > 1 { throw ModelingError("Model \(key) has \(hits.count) parts named \"\(s)\"; use an index: \(names.joined(separator: ", "))") }
+        default: break
+        }
+        throw ModelingError("Model \(key) has no \(self); its parts are \(names.joined(separator: ", "))")
+    }
+}
+
+extension PolyEdit {
+    /// Stack entries added by the modifier lane. They run like any other edit;
+    /// `boolean` and texture `displace` read other assets through `PolyModifierInputs`.
+    public static let modifierKinds = ["boolean", "decimate", "repair", "unwrap", "limitedDissolve", "spin",
+                                       "extrudeAlong", "deform", "displace"]
+
+    /// One line per field a modifier kind reads, for editors and agents that list kinds generically.
+    public static let modifierParameters: [String: [String: String]] = [
+        "boolean": ["mode": "union | difference | intersection (default difference)",
+                    "operand": "shape, mesh or model asset to combine with",
+                    "operandPart": "model part index or material name", "offset": "operand translation",
+                    "rotation": "operand XYZ Euler rotation", "scale": "operand scale",
+                    "part": "part number for faces that come from the operand",
+                    "merge": "merge cut triangles back into polygons, default true"],
+        "decimate": ["ratio": "fraction of triangles to keep", "count": "or the triangle budget",
+                     "amount": "maximum quadric error in meters", "angle": "also keep edges bent more than this",
+                     "lock": "keep boundary vertices in place"],
+        "repair": ["amount": "weld distance in meters, default 0", "count": "fill holes of at most this many edges, default 4096",
+                   "orient": "wind every shell outward, default true"],
+        "unwrap": ["mode": "charts | angle | seams", "select": "edge selector marking seams", "seams": "vertex index pairs marking seams",
+                   "angle": "radians, crease or chart cone angle, default 60°", "stretch": "charts split above this stretch",
+                   "count": "relaxation rounds", "resolution": "texture width in texels", "margin": "texels between charts"],
+        "limitedDissolve": ["angle": "merge faces bent less than this, default 0.0873", "select": "faces that may merge"],
+        "spin": ["select": "faces or open edges to sweep", "normal": "axis direction, default +Y", "pivot": "a point on the axis",
+                 "sweep": "total angle, default 2π", "count": "steps, default 12"],
+        "extrudeAlong": ["select": "faces to extrude", "path": "offsets from each region's centroid",
+                         "sweep": "twist over the whole path", "amount": "scale at the end of the path, default 1"],
+        "deform": ["mode": "bend | twist | taper", "axis": "x | y | z the deformation runs along", "sweep": "bend or twist angle",
+                   "amount": "taper end scale", "normal": "bend direction", "pivot": "bend line", "select": "vertices to move"],
+        "displace": ["mode": "noise | texture", "amount": "strength in meters", "size": "noise feature size", "seed": "noise seed",
+                     "count": "noise octaves", "texture": "texture asset", "midlevel": "value that stays put", "select": "vertices to move"],
+        "mirror": ["clip": "cut away what crosses the plane before reflecting"],
+        "array": ["mode": "linear | radial", "scale": "scale step per copy", "sweep": "radial: total angle, default 2π",
+                  "pivot": "radial center", "axis": "radial axis"],
+        "solidify": ["side": "−1 inside … 1 outside", "even": "even thickness", "rim": "close open boundaries, default true"],
+    ]
+
+    static let modifierModes: [String: [String]] = [
+        "boolean": MeshBooleanOperation.allCases.map(\.rawValue), "unwrap": MeshUnwrapOptions.Method.allCases.map(\.rawValue),
+        "deform": ["bend", "twist", "taper"], "displace": ["noise", "texture"], "array": ["linear", "radial"],
+    ]
+
+    /// Every kind's `mode` choices, base kinds and modifiers together.
+    public static var editModes: [String: [String]] { modes.merging(modifierModes) { a, _ in a } }
+
+    /// Checks for modifier kinds, and for modifier fields on the kinds they extend.
+    func validateModifier() throws {
+        let used = modifier.present()
+        if let unknown = used.subtracting(PolyModifierFields.accepted[kind] ?? []).map(\.rawValue).sorted().first {
+            throw ModelingError("\(kind) does not use \(unknown)")
+        }
+        let e = modifier
+        func range(_ x: Float?, _ r: ClosedRange<Float>, _ name: String) throws {
+            if let x, !(x.isFinite && r.contains(x)) { throw ModelingError("\(kind) \(name) must be within \(r.lowerBound)...\(r.upperBound)") }
+        }
+        try range(e.sweep, -8 * .pi...8 * .pi, "sweep")
+        try range(e.side, -1...1, "side")
+        try range(e.size, 1e-6...1e6, "size")
+        try range(e.midlevel, -1e6...1e6, "midlevel")
+        try range(e.stretch, 1...1000, "stretch")
+        if let ratio = e.ratio, !(ratio > 0 && ratio <= 1) { throw ModelingError("decimate ratio must be above 0 and at most 1") }
+        if let r = e.resolution, !(16...16384).contains(r) { throw ModelingError("unwrap resolution must be 16...16384") }
+        if let m = e.margin, !(0...(e.resolution ?? 1024) / 4).contains(m) { throw ModelingError("unwrap margin must be 0...resolution/4") }
+        if let seams = e.seams, !seams.allSatisfy({ $0.count == 2 && $0.allSatisfy { $0 >= 0 } }) {
+            throw ModelingError("unwrap seams must be pairs of vertex indices")
+        }
+        if let path = e.path {
+            guard (2...4096).contains(path.count), path.allSatisfy({ max(abs($0.x), abs($0.y), abs($0.z)) <= 1e6 }) else {
+                throw ModelingError("extrudeAlong path needs 2...4096 points within ±1000000 meters")
+            }
+        }
+        if let name = e.operand ?? e.texture, name.trimmingCharacters(in: .whitespaces).isEmpty {
+            throw ModelingError("\(kind) needs a non-empty asset name")
+        }
+        if case .index(let i)? = e.operandPart, i < 0 { throw ModelingError("operandPart must not be negative") }
+        guard Self.modifierKinds.contains(kind) else {
+            if kind == "array", mode == "radial", count == nil { throw ModelingError("array needs a count") }
+            if kind == "array", let s = scale, min(s.x, s.y, s.z) <= 0 { throw ModelingError("array scale step must be positive") }
+            return
+        }
+        try select?.validate()
+        func finite(_ v: V3?, _ limit: Float = 1e6) -> Bool { v.map { max(abs($0.x), abs($0.y), abs($0.z)) <= limit } != false }
+        func size(_ x: Float?) -> Bool { x.map { $0.isFinite && abs($0) <= 1e6 } != false }
+        guard size(amount), size(depth), size(radius), finite(offset), finite(pivot), finite(point), finite(normal),
+              finite(rotation, 2 * .pi), finite(scale), angle.map({ (0...Float.pi).contains($0) }) != false,
+              part.map({ (0...65535).contains($0) }) != false, axis.map({ ["x", "y", "z"].contains($0) }) != false else {
+            throw ModelingError("\(kind) has an out-of-range parameter")
+        }
+        if let mode, Self.modifierModes[kind]?.contains(mode) != true { throw ModelingError("\(kind) does not support mode \(mode)") }
+        let counts: [String: ClosedRange<Int>] = ["decimate": 0...Int(Int32.max), "repair": 0...1_000_000, "unwrap": 0...1000,
+                                                  "spin": 1...1024, "displace": 1...8]
+        if let count, counts[kind]?.contains(count) != true { throw ModelingError("\(kind) count is out of range") }
+        switch kind {
+        case "boolean":
+            guard e.operand != nil else { throw ModelingError("boolean needs an operand") }
+            guard scale.map({ min(abs($0.x), abs($0.y), abs($0.z)) >= 1e-6 }) != false else { throw ModelingError("boolean scale is too small") }
+        case "decimate":
+            guard e.ratio != nil || count != nil || amount != nil else { throw ModelingError("decimate needs ratio, count or amount") }
+            guard e.ratio == nil || count == nil else { throw ModelingError("decimate takes ratio or count, not both") }
+            guard amount.map({ $0 >= 0 }) != false else { throw ModelingError("decimate amount must not be negative") }
+        case "repair": guard amount.map({ $0 >= 0 }) != false else { throw ModelingError("repair weld distance must not be negative") }
+        case "spin": guard normal.map({ length($0) > 0 }) != false else { throw ModelingError("spin axis must not be zero") }
+        case "extrudeAlong": guard e.path != nil else { throw ModelingError("extrudeAlong needs a path") }
+        case "deform":
+            guard let mode else { throw ModelingError("deform needs a mode: bend, twist or taper") }
+            guard axis != nil else { throw ModelingError("deform needs an axis") }
+            if mode == "taper" { guard amount != nil else { throw ModelingError("taper needs an amount") } }
+            else { guard e.sweep != nil else { throw ModelingError("\(mode) needs a sweep angle") } }
+        case "displace":
+            guard amount != nil else { throw ModelingError("displace needs an amount") }
+            guard (mode == "texture") == (e.texture != nil) else { throw ModelingError("displace mode texture needs a texture, and only it") }
+        default: break
+        }
+    }
+}
+
+extension PolyMesh {
+    /// Run a modifier kind, or an extended form of mirror, array or solidify.
+    func modified(_ edit: PolyEdit, _ picked: PolySelection, inputs: PolyModifierInputs) throws -> PolyMesh {
+        func as_(_ element: PolyElement) -> [Bool] { converting(picked, to: element).mask }
+        switch edit.kind {
+        case "boolean": return try boolean(edit, inputs: inputs)
+        case "decimate": return try decimating(edit)
+        case "repair": return try repairing(edit)
+        case "unwrap": return try unwrapping(edit, seams: edit.select == nil ? nil : as_(.edge))
+        case "limitedDissolve": return try dissolvingLimited(as_(.face), angle: edit.angle ?? 0.0873)
+        case "spin", "extrudeAlong":
+            if picked.element == .edge { return try sweeping(edges: picked.mask, edit) }
+            return try sweeping(faces: as_(.face), edit)
+        case "deform": return try deformed(as_(.vertex), edit)
+        case "displace": return try displaced(as_(.vertex), edit, inputs: inputs)
+        case "mirror": return try mirroredClipped(edit)
+        case "array": return try arrayedStepped(edit)
+        default: return try solidifiedShell(edit)
+        }
+    }
+}
+
+extension PolyEdit {
+    /// Whether the modifier code runs this edit: a modifier kind, or mirror,
+    /// array and solidify with a field only the extended forms read. Older
+    /// stacks never take this path, so they rebuild exactly as before.
+    var usesModifier: Bool {
+        Self.modifierKinds.contains(kind) || !modifier.isEmpty || (kind == "array" && (mode != nil || scale != nil))
+    }
+
+    /// The shared fields in declaration order, as synthesis would write them, then the modifier fields.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(kind, forKey: .kind)
+        try c.encodeIfPresent(select, forKey: .select)
+        try c.encodeIfPresent(amount, forKey: .amount)
+        try c.encodeIfPresent(depth, forKey: .depth)
+        try c.encodeIfPresent(count, forKey: .count)
+        try c.encodeIfPresent(profile, forKey: .profile)
+        try c.encodeIfPresent(offset, forKey: .offset)
+        try c.encodeIfPresent(scale, forKey: .scale)
+        try c.encodeIfPresent(rotation, forKey: .rotation)
+        try c.encodeIfPresent(pivot, forKey: .pivot)
+        try c.encodeIfPresent(radius, forKey: .radius)
+        try c.encodeIfPresent(falloff, forKey: .falloff)
+        try c.encodeIfPresent(point, forKey: .point)
+        try c.encodeIfPresent(normal, forKey: .normal)
+        try c.encodeIfPresent(axis, forKey: .axis)
+        try c.encodeIfPresent(mode, forKey: .mode)
+        try c.encodeIfPresent(part, forKey: .part)
+        try c.encodeIfPresent(angle, forKey: .angle)
+        try c.encodeIfPresent(fill, forKey: .fill)
+        if !modifier.isEmpty { try modifier.encode(to: encoder) }
+    }
+}

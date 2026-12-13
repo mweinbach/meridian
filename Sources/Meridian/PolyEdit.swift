@@ -7,7 +7,7 @@ public struct PolyEdit: Codable, Sendable, Equatable {
     public static let kinds = ["transform", "extrude", "inset", "bevel", "loopCut", "edgeSlide", "subdivideEdges",
                                "bisect", "knife", "delete", "dissolve", "fill", "gridFill", "bridge", "merge", "split",
                                "rip", "flip", "recalculateNormals", "triangulate", "trisToQuads", "mirror", "array",
-                               "solidify", "subdivide", "sharp", "crease", "autoSmooth", "part"]
+                               "solidify", "subdivide", "sharp", "crease", "autoSmooth", "part"] + modifierKinds
     public static let maximumStack = 256
 
     public var kind: String
@@ -36,6 +36,8 @@ public struct PolyEdit: Codable, Sendable, Equatable {
     public var part: Int?
     public var angle: Float?
     public var fill: Bool?
+    /// Fields of the modifier kinds, saved flat beside the ones above (see `PolyModifierFields`).
+    public var modifier = PolyModifierFields()
 
     public init(kind: String, select: PolySelector? = nil, amount: Float? = nil, depth: Float? = nil,
                 count: Int? = nil, profile: Float? = nil, offset: V3? = nil, scale: V3? = nil, rotation: V3? = nil,
@@ -68,7 +70,7 @@ public struct PolyEdit: Codable, Sendable, Equatable {
     }
 
     public init(from decoder: Decoder) throws {
-        try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "edit")
+        try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue) + PolyModifierFields.keys, in: "edit")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(kind: try c.decode(String.self, forKey: .kind))
         select = try c.decodeIfPresent(PolySelector.self, forKey: .select)
@@ -89,18 +91,20 @@ public struct PolyEdit: Codable, Sendable, Equatable {
         part = try c.decodeIfPresent(Int.self, forKey: .part)
         angle = try c.decodeIfPresent(Float.self, forKey: .angle)
         fill = try c.decodeIfPresent(Bool.self, forKey: .fill)
+        modifier = try PolyModifierFields(from: decoder)
     }
 
     static let modes: [String: [String]] = [
         "extrude": ["region", "individual"], "inset": ["region", "individual"],
         "bisect": ["split", "above", "below"], "merge": ["distance", "center", "collapse"],
-        "recalculateNormals": ["outside", "inside"], "sharp": ["mark", "clear"],
+        "recalculateNormals": ["outside", "inside"], "sharp": ["mark", "clear"], "array": ["linear", "radial"],
     ]
 
     /// Ranges that need no mesh: sizes within ±1000 km, angles within ±2π,
     /// counts bounded per kind so a single step cannot explode the budget.
     public func validate() throws {
         guard Self.kinds.contains(kind) else { throw ModelingError("Unknown edit: \(kind)") }
+        if Self.modifierKinds.contains(kind) { return try validateModifier() }
         try select?.validate()
         func finite(_ v: V3?, _ limit: Float = 1e6) -> Bool { v.map { max(abs($0.x), abs($0.y), abs($0.z)) <= limit } != false }
         func size(_ x: Float?) -> Bool { x.map { $0.isFinite && abs($0) <= 1e6 } != false }
@@ -134,15 +138,17 @@ public struct PolyEdit: Codable, Sendable, Equatable {
             guard scale.map({ min(abs($0.x), abs($0.y), abs($0.z)) >= 1e-6 }) != false else { throw ModelingError("transform scale is too small") }
         default: break
         }
+        try validateModifier()
     }
 }
 
 extension PolyMesh {
     /// Apply one edit, then validate the result.
-    public func applying(_ edit: PolyEdit) throws -> PolyMesh {
+    public func applying(_ edit: PolyEdit, inputs: PolyModifierInputs = .init()) throws -> PolyMesh {
         try edit.validate()
         let all = PolySelection(.face, [Bool](repeating: true, count: faceCount))
         let picked = try edit.select.map(select) ?? all
+        if edit.usesModifier { return try modified(edit, picked, inputs: inputs) }
         func as_(_ element: PolyElement) -> [Bool] { converting(picked, to: element).mask }
         switch edit.kind {
         case "transform": return try transformed(as_(.vertex), edit)
@@ -179,10 +185,10 @@ extension PolyMesh {
     }
 
     /// Apply edits in order. Errors name the failing step.
-    public func applying(_ edits: [PolyEdit]) throws -> PolyMesh {
+    public func applying(_ edits: [PolyEdit], inputs: PolyModifierInputs = .init()) throws -> PolyMesh {
         var mesh = self
         for (i, edit) in edits.enumerated() {
-            do { mesh = try mesh.applying(edit) }
+            do { mesh = try mesh.applying(edit, inputs: inputs) }
             catch { throw ModelingError("Edit \(i) (\(edit.kind)): \(error)") }
         }
         return mesh
