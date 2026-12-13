@@ -175,6 +175,8 @@ public final class Game {
     var oceanSpray: [HullSplash] = []
     private var irradiance: IrradianceCache?
     var lightingMetrics: IrradianceMetrics? { irradiance?.metrics }
+    /// Drop raster light history: the next scene's indirect light is traced from this state alone.
+    func forgetLighting() { irradiance = nil }
     var queryCache = RayCache()
     var groomIDs: [String]?
     var groomMotion: [String: HairMotion] = [:]

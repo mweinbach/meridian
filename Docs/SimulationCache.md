@@ -60,7 +60,7 @@ mm=.build/release/meridian-metal
   --frames /tmp/release.####.exr --fps 24 --shutter 180 --shutter-samples 8 --frame-range 49-96
 ```
 
-- **Exactness.** A frame rendered from a lossless cache equals the frame rendered by stepping, byte for byte, with every renderer. The tests check this on EXR and PNG output from the software rasterizer and the CPU path tracer, for whole-tick, blended and motion-blurred frames, and for edits.
+- **Exactness.** A frame rendered from a lossless cache equals the frame rendered by stepping, byte for byte, with every renderer. The tests check this on EXR and PNG output from the software rasterizer and the CPU path tracer, for whole-tick, blended and motion-blurred frames, and for edits. `RenderRepeatTests` checks it with every renderer on a shot whose sequence stages hair.
 - **Any order, any process.** With a cache, each frame costs one restore: decoding at most one key interval, then installing the state. `frameRange` renders part of a sequence, so a render can be split across processes or machines. Each range is written to the same pattern, and existing complete frames are skipped. To re-render one frame, delete it and run the job again.
 - **Shots and handles.** A cache of the sequence serves every shot and range of that sequence. The shot is pinned on each frame, so handles render through the shot's own camera and look.
 - **Edits.** Give an edit item `cache` with `{sequence}` in the path. Each clip whose sequence has a cache starts from the cached frame at its first tick instead of stepping from the sequence's start, then steps live. `bake: true` bakes any missing caches first.

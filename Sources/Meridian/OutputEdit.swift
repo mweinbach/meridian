@@ -96,7 +96,7 @@ public enum RenderEdit {
         try player.timeline.spans.map { span in
             let tick = span.source.lowerBound + span.source.count / 2
             let game = try EditPlayer.prepare(base, span: span, at: tick)
-            let image = try renderer.render(game.scene(indirect: renderer.indirect, aspect: settings.renderAspect),
+            let image = try renderer.render(game.frameScene(indirect: renderer.indirect, aspect: settings.renderAspect),
                                             settings, FrameRenderer.seed(tick: tick))
             let gain = display ? exp2f(player.exposure(clip: span.index)) : 1
             return gain == 1 ? image : HDRFrame(width: image.width, height: image.height, pixels: image.pixels.map { $0 * gain })

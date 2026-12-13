@@ -10,7 +10,7 @@ mm="$PWD/.build/release/meridian-metal"
 m="$PWD/.build/release/meridian"
 ```
 
-Everything here is deterministic. A shot or clip is a function of its sequence and tick, so the same shot renders the same pixels on its own, as part of any edit, and after a resumed render.
+Everything here is deterministic. A shot or clip is a function of its sequence and tick, so the same shot renders the same pixels on its own, as part of any edit, and after a resumed render. [FilmOutput.md](FilmOutput.md#repeatability) lists exactly what repeats.
 
 ## Camera entities
 
@@ -62,7 +62,7 @@ A shot boundary is a cut. The camera switches on the first tick of the next shot
 
 ### Pinned shots and handles
 
-A render of one shot can include handles: extra ticks before and after the shot for an editor to trim into. Handles play through the shot's own camera, lens, look and visibility, as though the shot ran on. `Game.pinShot(_:)` does this for any playback. While a shot is pinned, the next shot's cut does not happen.
+A render of one shot can include handles: extra ticks before and after the shot for an editor to trim into. Handles play through the shot's own camera, lens, look and visibility, as though the shot ran on. `Game.pinShot(_:)` does this for any playback. While a shot is pinned, the camera does not cut to the next shot. A pin changes only the view: the simulation runs as the sequence does, and staged cloth and hair are still placed at each shot boundary. A shot, a clip of an edit and a cache of the sequence therefore hold the same state on every tick.
 
 ## Camera moves
 

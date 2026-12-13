@@ -98,7 +98,7 @@ public final class EditPlayer {
         var pixels: [V3]?
         for layer in layers where layer.weight > 0 {
             let game = try source(layer.clip, at: layer.tick).game
-            let image = try renderer.render(game.scene(indirect: renderer.indirect, aspect: settings.renderAspect),
+            let image = try renderer.render(game.frameScene(indirect: renderer.indirect, aspect: settings.renderAspect),
                                             settings, FrameRenderer.seed(tick: layer.tick))
             let gain = Float(layer.weight) * (display ? exp2f(exposure(clip: layer.clip)) : 1)
             if pixels == nil { pixels = image.pixels.map { $0 * gain } }

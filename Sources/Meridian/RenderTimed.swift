@@ -185,7 +185,7 @@ public enum RenderTimed {
         let spp = max(1, (renderer.samples ?? 1) / times.count)
         var exposure = MovieExposure()
         for (i, time) in times.enumerated() {
-            let scene = try source.present(at: time).scene(indirect: renderer.indirect, aspect: settings.renderAspect)
+            let scene = try source.present(at: time).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
             let seed = seed(frame: frame, sample: i, count: times.count, time: time)
             exposure.add(try split.map { try $0(scene, settings, seed, spp) } ?? renderer.render(scene, settings, seed), weight: 1)
         }
@@ -241,9 +241,9 @@ public enum RenderTimed {
                 var previous: RenderScene?
                 if passes.contains(.motion), before >= 0,
                    !(Int(before.rounded(.down))..<Int(open.rounded(.up))).contains(where: cuts.after) {
-                    previous = try source.present(at: before).scene(indirect: renderer.indirect, aspect: settings.renderAspect)
+                    previous = try source.present(at: before).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
                 }
-                let now = try source.present(at: open).scene(indirect: renderer.indirect, aspect: settings.renderAspect)
+                let now = try source.present(at: open).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
                 data = tracer.render(now, previous: previous, width: settings.width, height: settings.height, passes: passes,
                                      matteSamples: plan.matteSamples, names: names)
             }

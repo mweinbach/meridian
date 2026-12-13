@@ -162,9 +162,36 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 "$m" call renderMovie '{"path":"Renders/shot.mov","renderer":"metalPath","samples":16,"codec":"prores4444","transform":"hlg","fps":24,"shutter":180,"ticks":120}' --project Examples/Sluice
 ```
 
+## Repeatability
+
+A frame is a function of the scene, the sequence, the frame's time and the job's settings. Rendering it again gives the same bytes, with every renderer (`metal`, `software`, `metalPath` with or without `denoise`, `cpuPath`), with and without `shutterSamples`:
+
+| The same frame, rendered… | PNG and EXR frames |
+| --- | --- |
+| again, in the same process or another one | identical bytes |
+| by a debug build and by a release build | identical bytes |
+| after a resume, or alone through `frameRange` or a later `startTick` | identical bytes |
+| by stepping and from a lossless simulation cache | identical bytes |
+| as an edit, with or without caches | identical bytes |
+
+Three things make this hold. They matter when changing the engine:
+
+- **One rounding in every build.** The core calls sine, cosine and `pow` through `StableMath.swift`. An optimised build otherwise pairs `cosf(x)` and `sinf(x)` into one `sincos` call and rewrites some `pow` calls, each of which can round the last bit differently. That made generated foliage, transforms and simulation state differ between a debug and a release build.
+- **Raster light without history.** The raster renderers' indirect light is refined from one built scene to the next in the game and the editor. An offline frame builds its scene with `Game.frameScene`, which traces that light from the frame's state alone. On Stormwatch at 640×360 a `metal` frame takes 39 ms instead of 15 ms.
+- **A pin changes the view, not the simulation.** Staged cloth, garments and hair are placed at every shot boundary whether or not a shot is pinned, so a shot render, an edit's clip and a cache of the whole sequence hold the same state on every tick.
+
+What is not promised:
+
+- **Movie files.** Two encodes of the same frames differ in container metadata, such as creation times. The decoded pictures are identical; compare them with `ffmpeg -i a.mov -f framemd5 -`.
+- **Another machine.** Bytes are only compared on one machine and one OS version. A different GPU, OS or C math library may round differently.
+- **Lossy caches.** A cache baked with `floatBits` approximates the simulation between key frames, so frames from it differ from stepped frames.
+- **A whole sequence against its shots.** A sequence item renders every tick with the item's own look. A shot item adds the shot's exposure and look, so its pixels differ from the sequence's by that grade and nothing else.
+- **Interactive views.** The game window, the Studio viewport and single stills keep raster light history for speed.
+
+`RenderRepeatTests` renders a small frame three times with each renderer, resumes it and renders it from a cache, and compares the bytes.
+
 ## Limits
 
 - Passes come from a CPU primary trace, not from the GPU tracer's own buffers. They are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field. Movies carry no passes.
 - EXR channels are 32-bit float only. Half-float channels and PIZ/DWA compression are not written.
 - Sub-tick sampling, caches for whole shots and `frameRange` apply to sequence and shot renders. Edits use caches only to start each clip.
-- Raster (`metal`) sequences use an irradiance cache that warms up over time. A frame resumed in the middle of a raster sequence can therefore differ slightly from an uninterrupted render. The path tracers are fully deterministic.

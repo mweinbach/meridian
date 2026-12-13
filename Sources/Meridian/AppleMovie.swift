@@ -110,7 +110,7 @@ import CoreVideo
                         if let rendered { image = rendered }
                         else {
                             image = try autoreleasepool {
-                                try frames.render(game.scene(indirect: frames.indirect, aspect: settings.renderAspect),
+                                try frames.render(game.frameScene(indirect: frames.indirect, aspect: settings.renderAspect),
                                                   settings, FrameRenderer.seed(tick: tick))
                             }
                             rendered = image

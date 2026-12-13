@@ -181,7 +181,7 @@ public enum RenderSequence {
             var scene: RenderScene?
             func current() -> RenderScene {
                 if let scene { return scene }
-                let next = game.scene(indirect: renderer.indirect, aspect: settings.renderAspect)
+                let next = game.frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
                 scene = next
                 return next
             }
