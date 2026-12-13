@@ -55,7 +55,7 @@ extension Editor {
         let next: Edit?
         do { next = try change(current) } catch { report(error); return }
         guard next != current else { return }
-        shotCache.player = nil
+        shotCache.preview = nil
         edit(label) { game in
             do { try game.setEdit(next, named: name) } catch let error as TrackError { throw StudioError.message(error.message) }
         }
@@ -106,7 +106,7 @@ extension Editor {
     func dragEdit(from start: Edit, _ change: (Edit) throws -> Edit) {
         if pending == nil { beginGesture() }
         guard let name = shots.edit, let next = try? change(start), next != game.edits[name] else { return }
-        shotCache.player = nil
+        shotCache.preview = nil
         edit(nil) { try $0.setEdit(next, named: name) }
     }
 

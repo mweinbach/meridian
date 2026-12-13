@@ -8,9 +8,10 @@ import CoreVideo
 /// samples) and the soundtrack from a copy of the clip stepped on the 60 Hz
 /// clock, since sound is mixed from the live simulation's events.
 @available(macOS 26, *)
-@MainActor public enum AppleTimedMovie {
+public enum AppleTimedMovie {
+    /// Runs on the caller's thread, like the other movie writers, so an editor can encode in the background.
     @discardableResult
-    public static func export(_ plan: RenderJobPlan, game: Game, ticks: Int, base: URL, to url: URL, frames: FrameRenderer,
+    nonisolated(nonsending) public static func export(_ plan: RenderJobPlan, game: Game, ticks: Int, base: URL, to url: URL, frames: FrameRenderer,
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> AppleMovie.Report {
         let shot = plan.item.sequence.flatMap { game.cutscenes[$0] }.flatMap { s in plan.item.shot.flatMap { s.shot(named: $0) } }
         let settings = try plan.settings(for: shot), transform = plan.transform(for: shot)
@@ -55,7 +56,7 @@ import CoreVideo
                 renders += samples
                 if samples > 1 { integrated += 1 }
                 let pixels = try autoreleasepool {
-                    if deep { return try AppleMovie.deepBuffer(pool, image, overlay: nil, settings: settings, transform: transform) }
+                    if deep { return try AppleMovie.deepBuffer(pool, image, hud: nil, settings: settings, transform: transform) }
                     var rgba = image.rgba8(settings: settings)
                     return try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h)
                 }
@@ -93,7 +94,7 @@ import CoreVideo
         return copy
     }
 
-    static func soundtrack(_ game: Game, ticks: Int, to url: URL, end: CMTime) async throws {
+    nonisolated(nonsending) static func soundtrack(_ game: Game, ticks: Int, to url: URL, end: CMTime) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let track = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192000

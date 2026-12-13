@@ -22,6 +22,7 @@ private final class Guides: NSView {
     private let metal: MTKView
     private let renderer: AppleRenderer
     private let guides = Guides()
+    private let mix = EditMixView(frame: .zero)
     private let objectives = MissionOverlay(frame: .zero)
     private var sound: AppleSound?
     private var completed: Int?
@@ -60,7 +61,7 @@ private final class Guides: NSView {
         guides.wantsLayer = true
         guides.clipsToBounds = true
         objectives.isHidden = true
-        for view in [metal as NSView, guides, objectives] {
+        for view in [metal as NSView, mix, guides, objectives] {
             view.autoresizingMask = [.width, .height]
             addSubview(view)
         }
@@ -78,6 +79,7 @@ private final class Guides: NSView {
             clearWaterReading()
             metal.frame = bounds
             guides.frame = bounds
+            mix.frame = bounds
             objectives.frame = bounds
             needsFrame = true
         }
@@ -119,7 +121,7 @@ private final class Guides: NSView {
 
     private func settings() throws -> RenderSettings {
         try RenderSettings(width: Int(metal.drawableSize.width), height: Int(metal.drawableSize.height),
-                           scale: editor.renderScale, exposure: editor.exposure)
+                           scale: editor.renderScale, exposure: max(-24, min(24, editor.exposure + editor.editExposure)))
     }
 
     var renderAspect: Float { (try? settings().renderAspect) ?? aspect }
@@ -149,7 +151,9 @@ private final class Guides: NSView {
         do {
             let settings = try settings()
             let scene = editor.presentedScene(aspect: settings.renderAspect)
-            try renderer.present(scene, settings: settings, in: metal, edr: false)
+            let mixed = try editor.editMix(renderer, settings: settings)
+            mix.show(mixed)
+            if mixed == nil { try renderer.present(scene, settings: settings, in: metal, edr: false) }
             editor.updatePictureInPicture(renderer: renderer)
             lastError = nil
             frames += 1
@@ -211,6 +215,7 @@ private final class Guides: NSView {
     /// the status line before the host snapshots the surrounding controls.
     func renderCapture() throws -> (HDRFrame, RenderSettings) {
         let (scene, settings) = try prepareCapture()
+        if let mixed = try editor.editMix(renderer, settings: settings) { return mixed }
         let frame = try renderer.render(scene, settings: settings)
         publishTextureUsage()
         return (frame, settings)

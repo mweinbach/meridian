@@ -31,6 +31,9 @@ struct ShotSession: Equatable {
     /// The viewport shows the edit at its playhead.
     var previewEdit = true
     var playingEdit = false
+    /// Edit play is silent, or starts over at the end.
+    var muteEdit = false
+    var loopEdit = false
     var playingLoop = false
     /// Camera move tool parameters, and whether its path shows in the viewport.
     var move = CameraMoveDraft()
@@ -45,9 +48,9 @@ struct ShotSession: Equatable {
     let thumbnails = ShotThumbnails()
     var transport: Timer?
     var lastTransport: CFTimeInterval?
-    var player: (edit: String, token: UUID, player: EditPlayer)?
-    /// Posed copies for edit scrubbing, one per sequence, rebuilt after an edit.
-    var editStages: (token: UUID, games: [String: (game: Game, pose: String)]) = (UUID(), [:])
+    var preview: EditPreview?
+    var soundOutput: (any EditSoundOutput)?
+    var makeSoundOutput: () throws -> any EditSoundOutput = { try AppleSound() }
     var flyEnd: Task<Void, Never>?
     var path: (key: String, points: [D3])?
     var pip: (image: CGImage, camera: String, time: CFTimeInterval)?

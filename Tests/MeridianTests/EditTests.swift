@@ -93,6 +93,34 @@ final class EditTests: XCTestCase {
         }
     }
 
+    func testLookingAheadPreparesTheSameSourcesEarly() throws {
+        let game = try ShotTests.staged()
+        let renderer = try FrameRenderer.portable(.software, samples: 1, bounces: 1)
+        let settings = try RenderSettings(width: 16, height: 10)
+        let cold = try EditPlayer(game, edit: cut()), warm = try EditPlayer(game, edit: cut())
+        XCTAssertEqual(warm.upcoming?.clip, 0, "the first clip is prepared like any other")
+        while !cold.finished {
+            try warm.prepareAhead(steps: 3)
+            if warm.tick == 49 { XCTAssertNil(warm.upcoming, "the dissolve's clip is ready before it starts") }
+            if [0, 50, 53, 80].contains(cold.tick) {
+                XCTAssertEqual(try warm.picture(renderer, settings: settings, display: true).pixels,
+                               try cold.picture(renderer, settings: settings, display: true).pixels, "tick \(cold.tick)")
+            }
+            if cold.tick == 50 { XCTAssertEqual(try warm.game(clip: 1).save(), try cold.game(clip: 1).save()) }
+            XCTAssertEqual(try warm.sound(), try cold.sound(), "tick \(cold.tick)")
+            try cold.step()
+            try warm.step()
+        }
+        XCTAssertNil(warm.upcoming)
+
+        // A seek past a prepared clip drops it; one that lands mid-clip starts cold.
+        let seek = try EditPlayer(game, edit: cut())
+        for _ in 0..<30 { try seek.prepareAhead(steps: 100) }
+        for _ in 0..<70 { seek.skip() }
+        XCTAssertNil(seek.upcoming)
+        XCTAssertEqual(try seek.game(clip: 1).save(), try EditPlayer.prepare(game, span: seek.timeline.spans[1], at: 80).save())
+    }
+
     func testRenderJobsExpandShotsWithHandlesAndRenderEditsAndContactSheets() throws {
         let game = try ShotTests.staged()
         try game.setEdit(cut(), named: "cut")

@@ -44,6 +44,9 @@ struct EditPanel: View {
             GlyphButton("backward.end", "Go to start") { editor.setEditTick(0) }.disabled(cut == nil)
             GlyphButton(editor.shots.playingEdit ? "pause.fill" : "play.fill", "Play the edit in the viewport",
                         active: editor.shots.playingEdit, action: editor.toggleEditPlayback).disabled(cut == nil || editor.playing)
+            GlyphButton("repeat", "Loop play", active: editor.shots.loopEdit) { editor.shots.loopEdit.toggle() }
+            GlyphButton(editor.shots.muteEdit ? "speaker.slash.fill" : "speaker.wave.2.fill", "Mute the edit's sound",
+                        active: editor.shots.muteEdit) { editor.shots.muteEdit.toggle() }
             Text("\(EditExport.record(editor.shots.editTick, fps: fps)) / \(EditExport.timecode(duration * fps / 60, fps: fps))")
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text)
             GlyphButton("eye", "Show the edit in the viewport", active: editor.shots.previewEdit) { editor.shots.previewEdit.toggle() }
