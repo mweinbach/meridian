@@ -82,6 +82,8 @@ enum StudioError: LocalizedError {
     @Published var snapping = SnapSettings() { didSet { invalidate() } }
     @Published var cursor3D = D3.zero { didSet { invalidate() } }
     @Published var transform: TransformSession? { didSet { invalidate() } }
+    /// Polygon edit mode for the selected object's shape. Never part of the saved scene.
+    @Published var meshEdit: MeshEdit? { didSet { invalidate() } }
     @Published var snapIndicator: SnapHit? { didSet { viewport?.refreshGuides() } }
     @Published var selection: Selection = .world {
         didSet {
@@ -219,6 +221,7 @@ enum StudioError: LocalizedError {
         sceneName = name
         history.clear()
         transform = nil
+        meshEdit = nil
         snapIndicator = nil
         savedToken = token
         collapsed = Set(next.entities.values.compactMap(\.parent))
@@ -484,7 +487,34 @@ enum StudioError: LocalizedError {
         } catch { report(error) }
     }
 
+    /// Rewrite what the newest undo step produced and keep it one step: undo still returns
+    /// to the scene before it. Only a step that stored a scene image can be amended.
+    @discardableResult func amend(label: String? = nil, _ action: (Game) throws -> Void) -> Bool {
+        guard !playing, pending == nil, var record = history.popUndo() else { return false }
+        guard case .scene = record.change, record.after.token == token else { history.pushUndo(record); return false }
+        do {
+            let safety = try checkpoint()
+            do { try action(game) }
+            catch {
+                try restore(safety)
+                throw error
+            }
+            token = UUID()
+            record.after = editorState
+            record.label = label ?? record.label
+            record.time = Date()
+            history.push(record)
+            changed()
+            return true
+        } catch {
+            history.pushUndo(record)
+            report(error)
+            return false
+        }
+    }
+
     private func beginPlay(directing: Bool) throws {
+        leaveMeshEdit()
         pickingDestination = false
         focusViewport()
         finishGesture()
@@ -521,6 +551,7 @@ enum StudioError: LocalizedError {
     /// asset buffers. Only explicit Apply can transfer settings back to it.
     func testPhysics() {
         guard !playing, !showingDirector, loadingScene == nil else { return }
+        leaveMeshEdit()
         focusViewport()
         finishGesture()
         viewport?.releaseKeys()

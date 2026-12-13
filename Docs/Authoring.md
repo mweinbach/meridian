@@ -64,6 +64,78 @@ An edit that only changes objects stores the objects as they were before and aft
 
 **Edit → Undo History…** (Option-Command-Z) lists every step and its size. Click a row to go back or forward to that step. Play, physics preview and sequence scrubbing happen on a separate copy of the scene, so the history doesn't change while they run. Undo and redo are unavailable until you stop. Opening a scene clears the history. Saving marks the current step as clean, and returning to that step with undo or redo marks the document as unedited again. If an undo step no longer matches the scene, Studio leaves the scene unchanged and shows a message.
 
+## Mesh edit mode
+
+Select one object and press **Tab**, or click the cube button in the stage bar or **Edit mesh** in the inspector's Geometry group. Studio then edits the vertices, edges and faces of the object's shape. **Tab** or **Esc** leaves. Every change becomes an edit in the shape's stack, described in [Polygon modeling](PolygonModeling.md), so the scene file stores the edits and not a baked mesh.
+
+- A parametric shape keeps its recipe and gains the stack with the first edit. A plain mesh becomes a shape named `<mesh> edit` that starts from that mesh. This is one undo step.
+- A shape used by several objects changes in all of them. The panel says how many.
+- Models with skeletons, grooms, hair, cloth, breakable walls and liquids cannot be edited. The inspector says why.
+- The other objects stay visible, but clicks only pick elements of the edited shape. Play, sequence preview and render end edit mode and show the shape with its edits and without the overlay.
+
+### Select elements
+
+**1**, **2** and **3** switch between vertices, edges and faces. The selection converts when you switch. The overlay draws edges over the shaded surface, with sharp edges in cyan, creased edges in pink and the selection in gold. The active element is white, and the element under the pointer is outlined in mint.
+
+- **Click** replaces the selection, **Shift-click** adds or changes the active element, and **Command-click** toggles. A click on empty space clears the selection.
+- Drag to box-select. **Control-drag** draws a lasso. Shift adds the region and Command removes it. An edge is taken when it lies wholly inside the region. If none do, edges that cross it are taken.
+- **Double-click** or **Option-click** an edge selects its loop. **Control-Option-click** selects its ring. On a face, the same clicks select the strip of faces through the nearest edge.
+- **Command-A** selects everything and **Shift-Command-A** clears. **Control-I** inverts. **=** and **-** grow and shrink. **L** selects everything linked to the selection.
+- The **Select** menu in the stage bar also selects sharp edges, open edges, coplanar faces, faces with the active face's normal and faces of its part.
+- Hidden elements cannot be picked or boxed. **Z** turns on x-ray, which shows them dimmed and makes them selectable.
+
+Selecting is not an undo step. Each undo step remembers the selection it had.
+
+### Transform and tools
+
+**G**, **R** and **S** move, rotate and scale the selection with the same axis keys, typed values, increments and snapping targets as an object transform. You can also drag the gizmo with the Move, Rotate or Scale tool. The pivot and orientation come from the transform bar. Scale always uses the object's own axes. **Individual origins** behaves as **Median point**. Press **G** again while moving vertices or edges to slide them along their edges.
+
+| Key | Tool | While it runs |
+| --- | --- | --- |
+| **E** | Extrude along the normal | Move the pointer or type a distance |
+| **I** | Inset | Move the pointer or type a width |
+| **Command-B** | Bevel edges or vertices | Wheel or **↑ ↓** sets segments, with Shift the profile |
+| **Command-R** | Loop cut | Point at an edge, wheel sets the cut count, click to place, then slide and click. Right-click leaves the cut centred |
+| **K**, **Shift-K** | Knife, bisect | Drag a line across the mesh. The cut plane passes through the line and the camera |
+| **X**, **Control-X** | Delete, dissolve | |
+| **F**, **M** | Fill open loops, merge at the centre | |
+| **V**, **Y** | Rip edges, split faces off | |
+| **N**, **Shift-N** | Flip normals, recalculate them outward | |
+| **Command-T** | Triangulate | |
+
+The **Tools** group lists every edit: subdivide edges, grid fill, bridge, tris to quads, mark or clear sharp, crease, auto smooth, assign part, subdivide, mirror, array and solidify. **Return**, **Space** or a click confirms a tool. **Esc** or a right-click cancels it and restores the mesh. Each tool is one undo step.
+
+The scene shows the result while you drag. On a mesh of more than 20,000 faces only the overlay follows the pointer, and the shaded surface updates when you confirm.
+
+After an edit, **Last operation** shows its values. Changing one re-runs the edit with the new value as the same undo step. This works until you make another change or undo.
+
+If the core rejects an edit, Studio shows its message and changes nothing. A tool that cannot build its preview, such as a bevel wider than the face, shows the message in the viewport and keeps the last good preview.
+
+### The edit stack
+
+The **Edit stack** group lists the base shape and each edit with its values and what it acts on.
+
+- Click an edit to open its values. Changing a value rebuilds the shape as one undo step.
+- The arrows move an edit earlier or later, and the bin removes it. Studio builds the new stack first. If a later edit fails on the new result, Studio reports the failing edit and keeps the old stack.
+- The clock button rolls back to that edit. The viewport shows the mesh as it stood right after the edit, tinted, and the later rows dim. An edit made while rolled back goes in at that point, before the later edits. **Show all** returns to the whole stack. Rolling back changes the view only. The scene, Play and render always use every edit.
+- **Clear** removes every edit. **Collapse…** saves the result as an OBJ asset among the project's models and restarts the shape from it with an empty stack. Collapsing stores faces with more than four sides as triangles and drops sharp edges, creases and parts. A stack holds up to 256 edits.
+- The core has no way to switch an edit off, so the stack has no disable toggle. Use roll back to compare, or remove the edit and undo.
+
+**Shading** sets the angle past which edges stay hard. **Topology** counts vertices, edges, faces, triangles and shells, gives the volume of a closed mesh, and lists open edges, inward-facing shells, separate shells and faces with more than four sides.
+
+### How selections are saved
+
+An edit stores a selector, not a list of element numbers, so it can survive changes to earlier edits. Studio tries these forms in order and keeps the first one that selects exactly what you picked:
+
+1. Everything, all sharp edges or all open edges.
+2. Faces facing one direction, a whole part, a whole connected shell, or a flat region around a face.
+3. Edge loops or rings through the edge nearest a point.
+4. A box that holds the selection and nothing else, when more than four elements are selected.
+5. The elements nearest up to 32 picked points.
+6. Element numbers.
+
+Vertex and edge selections use forms 2 and 3 when they are exactly the corners or borders of such faces or chains. Forms 1 and 2 by direction or part follow the shape through any earlier change. Shells, flat regions, loops, rings and nearest picks start from a point in the shape's own space, and boxes are fixed in that space. They survive earlier edits that add or remove geometry elsewhere, but not an earlier edit that moves the picked elements away from the point. Element numbers are the last resort for a large irregular selection. The stack marks such an edit with **#**, because any earlier change to the topology makes it act on different elements. Shape the base and the early edits before making such selections, or collapse the stack first.
+
 ## Direct a sequence
 
 1. Frame the opening shot with the free camera. Press **Shift-Command-K**, then **+**. Name the sequence. Its first camera key is the current viewport.

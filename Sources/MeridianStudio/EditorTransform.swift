@@ -25,7 +25,7 @@ extension Editor {
 
     /// Start a group transform as one gesture. Returns false when nothing can move.
     @discardableResult func beginTransform(_ kind: TransformKind, constraint: Constraint = .free) -> Bool {
-        guard !playing, transform == nil, canTransform else { return false }
+        guard !playing, transform == nil, meshEdit == nil, canTransform else { return false }
         if kind != .move && movableIDs.isEmpty { return false }
         guard var next = session(kind) else { return false }
         next.constraint = constraint

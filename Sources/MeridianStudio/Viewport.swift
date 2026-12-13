@@ -44,6 +44,7 @@ private final class Guides: NSView {
     private var narrowOnRelease: Selection?
     private(set) var waterReading: (uv: V2, text: String)?
     var waterAim = false { didSet { refreshGuides() } }
+    private(set) lazy var meshInput = MeshEditInput(editor: editor)
     var needsFrame = true
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -105,6 +106,7 @@ private final class Guides: NSView {
         look = .zero
         lastTime = nil
         marquee = nil
+        meshInput.cancel()
         if modal != nil { modal = nil; editor.cancelTransform() }
         editor.cancelBoneSession()
         if drag != nil {
@@ -269,6 +271,7 @@ private final class Guides: NSView {
             refreshGuides()
             return
         }
+        if meshInput.keyDown(event, view: rays, flying: flying) { refreshGuides(); return }
         if editor.transform != nil, !event.modifierFlags.contains(.command) {
             let text = key == 53 ? "\u{1b}" : key == 36 || key == 76 ? "\r" : key == 51 ? "\u{7f}" : event.charactersIgnoringModifiers ?? ""
             let constraint = editor.transform?.constraint
@@ -439,6 +442,7 @@ private final class Guides: NSView {
         let p = pixel(event)
         track(p)
         if editor.posePointerMoved(p, view: rays) { refreshGuides() }
+        meshInput.mouseMoved(event, at: p, view: rays)
         if let current = modal {
             modal = (current.start, p)
             editor.drive(from: current.start, to: p, view: rays, invertIncrements: event.modifierFlags.contains(.shift))
@@ -644,6 +648,7 @@ private final class Guides: NSView {
             }
         }
         CameraOverlay.draw(editor, size: bounds.size)
+        if meshInput.draw(view: rays, in: bounds, backing: window?.backingScaleFactor) { return }
         if editor.posed != nil { editor.drawPose(view: rays, badge: badge); return }
         drawSelection(ring: ring, stroke: stroke, point: point, badge: badge)
     }
@@ -770,6 +775,7 @@ private final class Guides: NSView {
         let flags = event.modifierFlags
         if editor.posePointerDown(p, view: rays, shift: flags.contains(.shift), command: flags.contains(.command),
                                   option: flags.contains(.option)) { refreshGuides(); return }
+        if meshInput.mouseDown(event, at: p, view: rays) { refreshGuides(); return }
         if modal != nil { modal = nil; editor.confirmTransform(); refreshGuides(); return }
         if editor.pickingDestination { editor.pickDestination(at: p / size, aspect: aspect); return }
         if editor.shots.pickingFocus != nil { editor.pickFocusTarget(uv: p / size, aspect: aspect); refreshGuides(); return }
@@ -825,6 +831,7 @@ private final class Guides: NSView {
         window?.makeFirstResponder(self)
         guard !editor.playing else { return }
         if editor.posed?.session != nil { editor.cancelBoneSession(); refreshGuides(); return }
+        if meshInput.rightMouseDown(event, view: rays) { refreshGuides(); return }
         if modal != nil || drag?.kind == .transform {
             modal = nil
             drag = nil
@@ -844,6 +851,7 @@ private final class Guides: NSView {
     }
     override func scrollWheel(with event: NSEvent) {
         guard !editor.playing, drag?.kind != .sculpt, modal == nil else { return }
+        if meshInput.scroll(event) { refreshGuides(); return }
         var camera = editor.game.camera
         let amount = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.045 : 1.3)
         camera.position += D3(camera.forward) * Double(amount)
@@ -855,6 +863,7 @@ private final class Guides: NSView {
         track(p)
         if editor.posePointerUp(p, view: rays, shift: event.modifierFlags.contains(.shift),
                                 command: event.modifierFlags.contains(.command)) { refreshGuides(); return }
+        if event.type == .leftMouseUp, meshInput.mouseUp(event, at: p, view: rays) { refreshGuides(); return }
         let finished = drag
         drag = nil
         if finished?.kind == .marquee, let box = marquee {
@@ -897,6 +906,7 @@ private final class Guides: NSView {
     override func mouseDragged(with event: NSEvent) {
         if editor.playing { rightMouseDragged(with: event); return }
         if editor.posePointerDragged(pixel(event), view: rays) { track(pixel(event)); refreshGuides(); return }
+        if event.type == .leftMouseDragged, meshInput.mouseDragged(event, at: pixel(event), view: rays) { refreshGuides(); return }
         guard let drag else { return }
         let p = pixel(event)
         track(p)

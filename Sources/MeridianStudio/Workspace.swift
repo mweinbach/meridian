@@ -116,6 +116,8 @@ struct Workspace: View {
                         MissionRun(editor: editor, mission: mission)
                     } else if editor.posed != nil {
                         PoseInspector(editor: editor)
+                    } else if editor.meshShown != nil {
+                        MeshEditPanel(editor: editor)
                     } else { Inspector(editor: editor).disabled(editor.playing) }
                 }.frame(width: 295)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -215,6 +217,7 @@ struct Workspace: View {
                 Divider().frame(height: 16).padding(.horizontal, 6)
                 TransformBar(editor: editor)
                 Divider().frame(height: 16).padding(.horizontal, 6)
+                MeshEditBar(editor: editor)
                 GlyphButton("scope", "Frame selection  F", action: editor.focus).disabled(editor.selection == .world)
                 GlyphButton("rectangle.split.3x3", "Create a breakable wall", action: editor.addWall)
                 GlyphButton("figure.stand", "Pose the selected rig  P", action: editor.enterPoseMode).disabled(!editor.canPose)
@@ -250,6 +253,8 @@ struct Workspace: View {
             } else if editor.posed != nil {
                 hint("G R S", "Pose"); hint("I", "Key"); hint("⌥ G R S", "Clear"); hint("[ ]", "Parent/child"); hint("M", "Mirror")
                 hint("⌘C ⌘V ⇧⌘V", "Copy/paste"); hint("F", "Frame"); hint("P", "Leave")
+            } else if let session = editor.meshShown {
+                MeshEditHints(session: session)
             } else if editor.showingTimeline && editor.timelineDocument != nil {
                 hint("I", "Key"); hint("K", "Key curves"); hint("M", "Marker"); hint("⌥ Drag", "Pan"); hint("⌘ Scroll", "Zoom")
                 if editor.timeline.autoKey { hint("Auto-key", "On") }
