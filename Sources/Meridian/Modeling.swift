@@ -83,7 +83,7 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     /// Generates outward-facing triangles, unit normals, and top-origin UVs.
     /// A `mesh` recipe needs its `source` mesh.
     public func build(source base: Mesh? = nil, inputs: PolyModifierInputs = .init()) throws -> Mesh {
-        guard edits != nil || source != nil || smoothing != nil || kind == "mesh" else { return try primitive() }
+        guard edits != nil || source != nil || sourcePart != nil || smoothing != nil || kind == "mesh" else { return try primitive() }
         return try polygons(source: base, inputs: inputs).mesh(smoothingAngle: smoothing ?? .pi / 6)
     }
 
