@@ -141,6 +141,8 @@ usdchecker .build/stormwatch-mane.usda
 usdrecord --frames 58:119x30 --camera /World/Mane_cam .build/stormwatch-mane.usda mane_###.png
 ```
 
+Run it from the repository root. It will not overwrite an earlier run: remove `.build/stormwatch-mane-return` before running it again.
+
 The stage spans frames 58 to 119 at 24 per second. The re-imported `Mane cam` has its 50 mm lens and f/2. Its dolly and focus pull are tracks of `Mane return`, which runs 153 ticks with one shot through `Mane cam`. Moving parts such as the bell clapper and the corona come back as position and rotation tracks.
 
 ## Swift API
