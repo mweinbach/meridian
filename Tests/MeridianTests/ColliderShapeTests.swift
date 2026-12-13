@@ -124,12 +124,12 @@ final class ColliderShapeTests: XCTestCase {
     }
 
     func testCylinderAgainstBoxSphereCapsuleAndCylinder() {
-        // Standing: eight points round the rim of the lower cap.
+        // Standing: eight points round the flat of the lower cap, which ends a centimetre inside the rounded rim.
         var hits = manifold(rigid(.cylinder, at: D3(0.2, 1.49, 0), scale: V3(0.6, 2, 0.6)), slab)
         check(hits, count: 8, normal: up, depth: 0.01)
         for hit in hits {
             XCTAssertEqual(hit.arm.y, -0.995, accuracy: 1e-9)
-            XCTAssertEqual((hit.arm.x * hit.arm.x + hit.arm.z * hit.arm.z).squareRoot(), 0.3, accuracy: 1e-6)
+            XCTAssertEqual((hit.arm.x * hit.arm.x + hit.arm.z * hit.arm.z).squareRoot(), 0.29, accuracy: 1e-6)
         }
         XCTAssertLessThan(hits.reduce(D3.zero) { $0 + $1.arm }.x.magnitude, 1e-6)
         // Lying: the two ends of the line it rests on.

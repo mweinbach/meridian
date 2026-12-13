@@ -123,6 +123,26 @@ final class ColliderDynamicsTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(game.entities["pill"]).velocity.x, try XCTUnwrap(game.entities["drum"]).velocity.x)
     }
 
+    func testRollingLogAndPillSlowDownOnTheFlatAsABallDoes() throws {
+        let game = Game(terrain: false)
+        try game.upsert(Entity(id: "floor", position: D3(0, -0.5, 0), scale: V3(60, 1, 20), solid: true))
+        try game.upsert(Entity(id: "ball", mesh: "sphere", position: D3(0, 0.25, -4), scale: V3(repeating: 0.5), velocity: D3(1, 0, 0),
+                               body: Body(angularVelocity: V3(0, 0, -4), shape: .sphere)))
+        for (id, shape, z) in [("log", Body.Shape.cylinder, 0.0), ("pill", .capsule, 4)] {
+            try game.upsert(Entity(id: id, position: D3(0, 0.25, z), scale: V3(0.5, 0.5, 1), velocity: D3(1, 0, 0),
+                                   body: Body(angularVelocity: V3(0, 0, -4), shape: shape, collider: ColliderSettings(axis: .z))))
+        }
+        game.step(ticks: 300)
+        // Rolling resistance acts on the radius a body rolls on, whatever its ends look like.
+        let ball = try XCTUnwrap(game.entities["ball"]).velocity.x
+        XCTAssertEqual(ball, 0.95, accuracy: 0.005)
+        for id in ["log", "pill"] {
+            let entity = try XCTUnwrap(game.entities[id])
+            XCTAssertEqual(entity.velocity.x, ball, accuracy: 0.006, id)
+            XCTAssertLessThan(abs(entity.position.z - (id == "log" ? 0 : 4)), 0.01, id)
+        }
+    }
+
     func testRollingCylinderCrossesAMeshWithoutLosingItsLineOrSpeed() throws {
         let game = try stage(sheet: 24, size: 48)
         try game.upsert(Entity(id: "drum", position: D3(-10, 0.3, 0.37), scale: V3(0.6, 0.6, 1.4), velocity: D3(3, 0, 0),

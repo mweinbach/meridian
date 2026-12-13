@@ -12,8 +12,9 @@ struct ContactFace {
     var polygon = false
 }
 
-/// Corners of a cylinder's cap, fixed in its own frame. Eight are enough to
-/// stand on, and being fixed they name the same points every tick.
+/// Corners of the flat of a cylinder's cap, fixed in its own frame. Eight
+/// are enough to stand on, and being fixed they name the same points every
+/// tick.
 private let rim: [(Double, Double)] = [
     (1, 0), (0.7071067811865476, 0.7071067811865476), (0, 1), (-0.7071067811865476, 0.7071067811865476),
     (-1, 0), (-0.7071067811865476, -0.7071067811865476), (0, -1), (0.7071067811865476, -0.7071067811865476)]
@@ -44,12 +45,16 @@ extension ConvexProxy {
             f.face = ContactFeature(i * 2 + (s < 0 ? 1 : 0))
             f.polygon = true
         case .cylinder(let axis, let half, let r):
+            // The rim is rounded, so the flat of a cap is as wide as the
+            // core and the straight of the side as long. A corner drawn
+            // where a sharp rim would be lies outside the shape the
+            // distance is measured to, and a can leaning on its rim would
+            // be held off the surface by a point that is not there.
             var l = basis.inverse(d)
-            let height = half + radius, around = r + radius
             if abs(l[axis]) >= 0.7 {
                 let s = l[axis] < 0 ? -1.0 : 1.0
-                let c = origin + basis[axis] * (s * height)
-                let u = basis[(axis + 1) % 3] * (s * around), v = basis[(axis + 2) % 3] * around
+                let c = origin + basis[axis] * (s * (half + radius))
+                let u = basis[(axis + 1) % 3] * (s * r), v = basis[(axis + 2) % 3] * r
                 for (x, y) in rim { f.points.append(c + u * x + v * y) }
                 f.normal = basis[axis] * s
                 f.face = s < 0 ? 1 : 0
@@ -57,8 +62,8 @@ extension ConvexProxy {
             } else {
                 l[axis] = 0
                 let out = basis.rotate(l / l.norm)
-                f.points.append(origin + out * around - basis[axis] * height)
-                f.points.append(origin + out * around + basis[axis] * height)
+                f.points.append(origin + out * (r + radius) - basis[axis] * half)
+                f.points.append(origin + out * (r + radius) + basis[axis] * half)
                 f.normal = out
                 f.face = 2
             }

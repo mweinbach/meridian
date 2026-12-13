@@ -1,6 +1,15 @@
 import Foundation
 
 extension RigidBody {
+    /// The radius a body rolls on: a ball's, or that of a capsule or a
+    /// cylinder about its axis. Zero for a body that has only flat sides.
+    var rollingRadius: Double {
+        switch shape?.form {
+        case .capsule(_, _, let radius), .cylinder(_, _, let radius): return radius
+        default: return radius
+        }
+    }
+
     var mesh: TriangleMesh? {
         if case .mesh(let surface) = shape?.form { return surface }
         return nil

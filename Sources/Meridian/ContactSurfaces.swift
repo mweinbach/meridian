@@ -85,7 +85,7 @@ struct ContactSurfaces {
         let lhs = profiles[a.id], rhs = profiles[b.id]
         // Untagged dry contacts keep their authored rigid coefficients.
         let legacy = lhs == nil && rhs == nil && film == 0 && basins.isEmpty && sea == nil
-        let ra = a.radius, rb = b.radius
+        let ra = a.rollingRadius, rb = b.rollingRadius
         let radius = ra > 0 && rb > 0 ? ra * rb / (ra + rb) : max(ra, rb)
         if legacy && radius == 0 {
             return ContactSurface(pair: nil, water: nil, wetness: 0, rollingRadius: 0, rollingLimit: 0)
