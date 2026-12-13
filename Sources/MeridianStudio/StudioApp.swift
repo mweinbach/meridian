@@ -295,6 +295,10 @@ private func fail(_ error: Error) -> Never {
         item(edit, "Sequences", "k", #selector(director), shift: true)
         item(edit, "Timeline", "t", #selector(timeline), shift: true)
         item(edit, "Render Queue…", "r", #selector(renderQueue), option: true)
+        item(edit, "Look Through Camera", "c", #selector(lookThroughCamera), option: true)
+        item(edit, "Lock Camera to View", "", #selector(lockCameraToView))
+        item(edit, "Shots", "", #selector(shotList))
+        item(edit, "Edit", "", #selector(editPanel))
         item(edit, "Play / Stop", "\r", #selector(play))
         NSApp.mainMenu = root
     }
@@ -328,6 +332,10 @@ private func fail(_ error: Error) -> Never {
     @objc private func director() { editor.toggleDirector() }
     @objc private func timeline() { editor.toggleTimeline() }
     @objc private func renderQueue() { editor.showingRenders = true }
+    @objc private func lookThroughCamera() { editor.toggleLookThrough() }
+    @objc private func lockCameraToView() { editor.shots.lockToView.toggle() }
+    @objc private func shotList() { editor.shots.showingShots.toggle() }
+    @objc private func editPanel() { editor.shots.showingEdit.toggle() }
     @objc private func undo() { editor.undo() }
     @objc private func redo() { editor.redo() }
     @objc private func duplicate() { editor.duplicate() }

@@ -1,0 +1,147 @@
+#if os(macOS)
+import AppKit
+import Meridian
+
+/// Viewport drawing for cameras: gizmos with names, the selected camera's focus
+/// plane, the move path preview, and while looking through a camera its mask,
+/// safe areas, thirds and lens readout, plus the picture-in-picture.
+@MainActor enum CameraOverlay {
+    static func draw(_ editor: Editor, size: CGSize) {
+        guard !editor.playing else { return }
+        let eye = editor.game.camera, source = editor.stagedGame() ?? editor.game
+        func project(_ p: D3) -> CGPoint? { CameraGuides.project(p, eye: eye, size: size) }
+        let selected = editor.cameraEntity?.id
+        for id in editor.game.cameraIDs where id != editor.steeredCamera {
+            guard let view = source.cameraView(id), let item = editor.game.entities[id] else { continue }
+            let tint: NSColor = id == selected ? .systemOrange : NSColor.white.withAlphaComponent(0.75)
+            let corners = CameraGuides.frustum(view, aspect: editor.shots.guides.aspect, distance: CameraGuides.gizmoDistance(item.scale))
+            guard let apex = project(view.position) else { continue }
+            let points = corners.compactMap(project)
+            guard points.count == 4 else { continue }
+            let path = NSBezierPath()
+            for corner in points { path.move(to: apex); path.line(to: corner) }
+            path.move(to: points[3])
+            for corner in points { path.line(to: corner) }
+            // The up marker: a small triangle over the top edge.
+            let top = CGPoint(x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2)
+            let lift = CGPoint(x: (points[0].x - points[3].x) * 0.25, y: (points[0].y - points[3].y) * 0.25)
+            path.move(to: CGPoint(x: top.x * 0.8 + points[0].x * 0.2, y: top.y * 0.8 + points[0].y * 0.2))
+            path.line(to: CGPoint(x: top.x + lift.x, y: top.y + lift.y))
+            path.line(to: CGPoint(x: top.x * 0.8 + points[1].x * 0.2, y: top.y * 0.8 + points[1].y * 0.2))
+            stroke(path, tint, id == selected ? 1.5 : 1)
+            label(id, at: CGPoint(x: apex.x + 6, y: apex.y + 4), tint: tint)
+            if id == selected, let focus = view.lens?.focusDistance ?? item.camera?.focusDistance, focus > 0 {
+                let plane = CameraGuides.frustum(view, aspect: editor.shots.guides.aspect, distance: Double(focus)).compactMap(project)
+                if plane.count == 4 {
+                    let outline = NSBezierPath()
+                    outline.move(to: plane[3])
+                    for corner in plane { outline.line(to: corner) }
+                    outline.setLineDash([5, 4], count: 2, phase: 0)
+                    stroke(outline, .systemTeal, 1)
+                    label(String(format: "focus %.2f m", focus), at: CGPoint(x: plane[0].x + 4, y: plane[0].y + 4), tint: .systemTeal)
+                }
+            }
+        }
+        if editor.shots.previewMove, let points = editor.shotCache.path?.points, points.count > 1 {
+            let path = NSBezierPath()
+            var connected = false
+            for point in points {
+                guard let p = project(point) else { connected = false; continue }
+                if connected { path.line(to: p) } else { path.move(to: p) }
+                connected = true
+            }
+            stroke(path, .systemPink, 1.5)
+            for (point, color) in [(points.first!, NSColor.systemGreen), (points.last!, NSColor.systemRed)] {
+                if let p = project(point) { stroke(NSBezierPath(ovalIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)), color, 1.5) }
+            }
+        }
+        if editor.lookingThrough { drawFrame(editor, size: size) }
+        if let pip = editor.shotCache.pip, editor.pictureCamera == pip.camera { drawPicture(pip.image, name: pip.camera, size: size) }
+        if let id = editor.shots.pickingFocus { badge("Click what \(id) focuses on  ·  Esc to cancel", size: size) }
+    }
+
+    private static func drawFrame(_ editor: Editor, size: CGSize) {
+        let guides = editor.shots.guides, frame = editor.outputFrame(in: size)
+        if guides.mask {
+            let mask = NSBezierPath(rect: CGRect(origin: .zero, size: size))
+            mask.append(NSBezierPath(rect: frame))
+            mask.windingRule = .evenOdd
+            NSColor.black.withAlphaComponent(0.62).setFill()
+            mask.fill()
+        }
+        stroke(NSBezierPath(rect: frame), NSColor.white.withAlphaComponent(0.55), 1)
+        if guides.safe {
+            for (share, alpha) in [(CameraGuides.actionSafe, 0.45), (CameraGuides.titleSafe, 0.3)] {
+                let path = NSBezierPath(rect: CameraGuides.inset(frame, keeping: share))
+                path.setLineDash([3, 3], count: 2, phase: 0)
+                stroke(path, NSColor.white.withAlphaComponent(alpha), 0.8)
+            }
+        }
+        if guides.thirds {
+            let path = NSBezierPath()
+            for (a, b) in CameraGuides.thirds(frame) { path.move(to: a); path.line(to: b) }
+            stroke(path, NSColor.white.withAlphaComponent(0.35), 0.7)
+        }
+        guard guides.focus else { return }
+        let source = editor.stagedGame() ?? editor.game
+        var parts: [String] = []
+        if let edit = editor.previewedEdit, let timeline = editor.openEditTimeline {
+            let fps = edit.edit.fps ?? 24
+            parts.append(edit.name)
+            if let span = timeline.span(at: editor.shots.editTick) { parts.append(span.clip.label) }
+            parts.append(EditExport.record(editor.shots.editTick, fps: fps))
+        } else if let id = editor.steeredCamera, let rig = source.entities[id]?.camera ?? editor.game.entities[id]?.camera {
+            parts.append(id + (editor.shots.lockToView ? "  ·  locked" : ""))
+            parts.append(String(format: "%.0f mm", CameraRig.focalLength(fovY: rig.verticalFieldOfView, sensorHeightMM: rig.gate)))
+            if let stop = rig.fStop { parts.append(String(format: "f/%.1f", stop)) }
+            if let focus = source.cameraView(id)?.lens?.focusDistance { parts.append(String(format: "focus %.2f m", focus)) }
+            if let target = rig.focusTarget { parts.append("on \(target)") }
+        } else {
+            parts.append("Sequence camera" + (editor.shots.lockToView ? "  ·  locked" : ""))
+        }
+        label(parts.joined(separator: "   "), at: CGPoint(x: frame.minX + 6, y: frame.maxY + 6), tint: .white)
+    }
+
+    private static func drawPicture(_ image: CGImage, name: String, size: CGSize) {
+        let width = min(288.0, size.width * 0.3), height = width * Double(image.height) / Double(max(1, image.width))
+        let rect = CGRect(x: size.width - width - 14, y: size.height - height - 14, width: width, height: height)
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        // The view is flipped; CGImage draws bottom up.
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
+        context.restoreGState()
+        stroke(NSBezierPath(rect: rect), .systemOrange, 1)
+        label(name, at: CGPoint(x: rect.minX + 4, y: rect.minY - 16), tint: .systemOrange)
+    }
+
+    private static func stroke(_ path: NSBezierPath, _ color: NSColor, _ width: CGFloat) {
+        path.lineWidth = width + 2
+        NSColor.black.withAlphaComponent(0.45).setStroke()
+        path.stroke()
+        path.lineWidth = width
+        color.setStroke()
+        path.stroke()
+    }
+
+    private static func label(_ text: String, at point: CGPoint, tint: NSColor) {
+        let shadow = NSShadow()
+        shadow.shadowColor = .black
+        shadow.shadowBlurRadius = 2
+        NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium), .foregroundColor: tint, .shadow: shadow,
+        ]).draw(at: point)
+    }
+
+    private static func badge(_ message: String, size: CGSize) {
+        let text = NSAttributedString(string: message, attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white,
+        ])
+        let box = CGRect(x: 14, y: size.height - text.size().height - 26, width: text.size().width + 20, height: text.size().height + 12)
+        NSColor.black.withAlphaComponent(0.75).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+        text.draw(at: CGPoint(x: box.minX + 10, y: box.minY + 6))
+    }
+}
+#endif

@@ -25,6 +25,10 @@ struct TimelinePanel: View {
                 Divider()
                 if let doc {
                     let rows = TimelineRows.build(doc, expanded: editor.timeline.expanded)
+                    if editor.timeline.loop == nil, let sequence = editor.sequence, editor.timeline.mode != .graph {
+                        ShotLane(editor: editor, sequence: sequence, axis: framing.axis)
+                        Divider()
+                    }
                     HStack(spacing: 0) {
                         TrackList(editor: editor, doc: doc, rows: rows, scroll: framing.scroll).frame(width: 250)
                         Divider()
@@ -113,6 +117,9 @@ struct TimelineHeader: View {
                             active: running, action: editor.playOrPauseSequence).disabled(editor.sequence == nil)
                 GlyphButton("stop.fill", "End preview and restore the scene", action: editor.togglePlay)
                     .disabled(!editor.playing || editor.testingPhysics)
+            } else {
+                GlyphButton(editor.shots.playingLoop ? "pause.fill" : "play.fill", editor.shots.playingLoop ? "Pause loop" : "Play loop",
+                            active: editor.shots.playingLoop, action: editor.toggleLoopPlayback).disabled(doc == nil)
             }
             GlyphButton("chevron.right", "Next frame  →") { editor.setPlayhead(Int(rate.step(Double(editor.playhead), by: 1))) }
                 .disabled(doc == nil)

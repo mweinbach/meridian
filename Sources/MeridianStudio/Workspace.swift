@@ -99,6 +99,7 @@ struct Workspace: View {
                     if editor.showingTimeline {
                         TimelinePanel(editor: editor)
                     }
+                    if editor.shots.showingEdit && !editor.playing { EditPanel(editor: editor) }
                     shortcuts
                 }
                 Divider()
@@ -107,6 +108,8 @@ struct Workspace: View {
                         PhysicsPreviewPanel(editor: editor)
                     } else if editor.showingDirector {
                         DirectorPanel(editor: editor, renderer: renderer)
+                    } else if editor.shots.showingShots && !editor.playing {
+                        ShotPanel(editor: editor)
                     } else if editor.playing, let mission = editor.game.mission {
                         MissionRun(editor: editor, mission: mission)
                     } else { Inspector(editor: editor).disabled(editor.playing) }
@@ -163,6 +166,7 @@ struct Workspace: View {
                 Divider().frame(height: 16).padding(.horizontal, 5)
                 GlyphButton("film.stack", "Sequences  ⇧⌘K", active: editor.showingDirector, action: editor.toggleDirector)
                 GlyphButton("timeline.selection", "Timeline  ⇧⌘T", active: editor.showingTimeline, action: editor.toggleTimeline)
+                ShotButtons(editor: editor)
             }.disabled(editor.playing)
             RenderButton(editor: editor, renderer: renderer)
             Divider().frame(height: 22).padding(.horizontal, 7)
@@ -206,6 +210,7 @@ struct Workspace: View {
                 Divider().frame(height: 16).padding(.horizontal, 6)
                 GlyphButton("scope", "Frame selection  F", action: editor.focus).disabled(editor.selection == .world)
                 GlyphButton("rectangle.split.3x3", "Create a breakable wall", action: editor.addWall)
+                CameraBar(editor: editor)
             }
             Spacer(minLength: 6)
             Menu {
@@ -288,6 +293,7 @@ private struct Outliner: View {
                     Button("Shallow Basin", action: editor.addBasin)
                     Button("Breakable Wall", action: editor.addWall)
                     Button("Point Light", action: editor.addLight)
+                    Button("Camera", action: editor.addCamera)
                     Button("Import OBJ / glTF…") { editor.importPanel() }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.mint)

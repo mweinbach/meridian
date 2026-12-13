@@ -268,6 +268,7 @@ struct Inspector: View {
         } else if item.mesh == "cube", item.fracture == nil {
             liquidPanel(item)
         }
+        if item.camera != nil { CameraPanel(editor: editor, item: item) }
         GroupPanel("Transform", "move.3d") {
             vector("Position · m", item.position) { axis, value in editor.modify { $0.position[axis] = value } }
                 .keyable(editor, .entity(item.id), "position")

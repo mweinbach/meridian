@@ -109,10 +109,12 @@ extension Editor {
     }
 
     func writeScene(to destination: URL) throws {
-        if let project = try GameProject.locate(destination).project {
-            try project.withExclusiveAccess { try commitScene(to: destination, project: project) }
-        } else {
-            try commitScene(to: destination, project: nil)
+        try withFreeCamera {
+            if let project = try GameProject.locate(destination).project {
+                try project.withExclusiveAccess { try commitScene(to: destination, project: project) }
+            } else {
+                try commitScene(to: destination, project: nil)
+            }
         }
     }
 
