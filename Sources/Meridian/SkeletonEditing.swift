@@ -9,65 +9,82 @@ extension Skeleton {
         return try restWorld[joint(parent)].inverted().applied(to: world)
     }
 
+    /// Apply an edit to a copy, so a failed edit leaves the skeleton as it was.
+    private mutating func commit(_ edit: (inout Skeleton) throws -> Void) throws {
+        var next = self
+        try edit(&next)
+        self = try next.validated()
+    }
+
     /// Add a joint. `head` places it in model space instead of by its local position.
     public mutating func add(_ joint: SkeletonJoint, head: V3? = nil) throws {
-        var added = joint
-        if let head {
-            var world = added.parent == nil ? added.local : try restWorld[self.joint(added.parent!)].applied(to: added.local)
-            world.t = head
-            added.setLocal(try local(world, under: added.parent))
+        try commit { s in
+            var added = joint
+            if let head {
+                var world = added.parent == nil ? added.local : try s.restWorld[s.joint(added.parent!)].applied(to: added.local)
+                world.t = head
+                added.setLocal(try s.local(world, under: added.parent))
+            }
+            s.joints.append(added)
         }
-        joints.append(added)
-        self = try validated()
     }
 
     /// Put a new joint between `child` and its parent. It sits at `head` in
     /// model space, or halfway along the bone, with the parent's orientation.
     public mutating func insert(_ name: String, above child: String, head: V3? = nil) throws {
-        let c = try joint(child), world = restWorld, parent = joints[c].parent
-        var frame = try parent.map { world[try joint($0)] } ?? .identity
-        frame.t = head ?? (parent == nil ? world[c].t : (frame.t + world[c].t) * 0.5)
-        var added = SkeletonJoint(name: name, parent: parent)
-        added.setLocal(try local(frame, under: parent))
-        joints.insert(added, at: c)
-        joints[c + 1].parent = name
-        joints[c + 1].setLocal(try frame.inverted().applied(to: world[c]))
-        self = try validated()
+        try commit { s in
+            let c = try s.joint(child), world = s.restWorld, parent = s.joints[c].parent
+            var frame = try parent.map { world[try s.joint($0)] } ?? .identity
+            frame.t = head ?? (parent == nil ? world[c].t : (frame.t + world[c].t) * 0.5)
+            var added = SkeletonJoint(name: name, parent: parent)
+            added.setLocal(try s.local(frame, under: parent))
+            s.joints.insert(added, at: c)
+            s.joints[c + 1].parent = name
+            s.joints[c + 1].setLocal(try frame.inverted().applied(to: world[c]))
+        }
     }
 
     /// Remove a joint. Its children move to its parent and stay where they
     /// are in model space. Returns the parent, which takes over its weights.
     @discardableResult
     public mutating func remove(_ name: String) throws -> String? {
-        let i = try joint(name), world = restWorld, parent = joints[i].parent
-        guard joints.count > 1 else { throw ModelingError("A skeleton keeps at least one joint") }
-        for c in joints.indices where joints[c].parent == name {
-            joints[c].parent = parent
-            joints[c].setLocal(try local(world[c], under: parent))
+        let parent = joints[try joint(name)].parent
+        try commit { s in
+            let i = try s.joint(name), world = s.restWorld
+            guard s.joints.count > 1 else { throw ModelingError("A skeleton keeps at least one joint") }
+            for c in s.joints.indices where s.joints[c].parent == name {
+                s.joints[c].parent = parent
+                s.joints[c].setLocal(try s.local(world[c], under: parent))
+            }
+            s.joints.remove(at: i)
         }
-        joints.remove(at: i)
-        self = try validated()
         return parent
     }
 
     public mutating func rename(_ name: String, to new: String) throws {
-        let i = try joint(name)
         guard new != name else { return }
-        joints[i].name = new
-        for c in joints.indices where joints[c].parent == name { joints[c].parent = new }
-        self = try validated()
+        try commit { s in
+            let i = try s.joint(name)
+            s.joints[i].name = new
+            for c in s.joints.indices where s.joints[c].parent == name { s.joints[c].parent = new }
+        }
     }
 
     /// Move a joint under another parent, or make it a root, in place.
     public mutating func reparent(_ name: String, to parent: String?) throws {
-        let i = try joint(name), world = restWorld
-        if let parent {
-            let p = try joint(parent)
-            guard !descendants(of: i).contains(p) else { throw ModelingError("'\(parent)' is '\(name)' or one of its descendants") }
+        try commit { s in
+            let i = try s.joint(name), world = s.restWorld
+            if let parent {
+                let p = try s.joint(parent)
+                guard !s.descendants(of: i).contains(p) else { throw ModelingError("'\(parent)' is '\(name)' or one of its descendants") }
+            }
+            // The new parent may come later in the list; order it first so its rest frame can be read.
+            let placed = world[i]
+            s.joints[i].parent = parent
+            s = Skeleton(joints: try s.validated().joints)
+            let moved = try s.joint(name)
+            s.joints[moved].setLocal(try s.local(placed, under: parent))
         }
-        joints[i].parent = parent
-        joints[i].setLocal(try local(world[i], under: parent))
-        self = try validated()
     }
 
     /// Change a joint's rest transform. `head` is a model-space position and
@@ -75,25 +92,27 @@ extension Skeleton {
     /// space unless `childrenFollow` carries the subtree along.
     public mutating func move(_ name: String, head: V3? = nil, position: V3? = nil, rotation: Quaternion? = nil,
                               scale: V3? = nil, childrenFollow: Bool = false) throws {
-        let i = try joint(name), world = restWorld
-        if let position { joints[i].position = position }
-        if let rotation {
-            guard let unit = rotation.normalized else { throw ModelingError("A rotation needs a direction") }
-            joints[i].rotation = unit == .identity ? nil : unit
-        }
-        if let scale { joints[i].scale = scale == V3(repeating: 1) ? nil : scale }
-        if let head {
-            var frame = joints[i].parent == nil ? joints[i].local : try world[joint(joints[i].parent!)].applied(to: joints[i].local)
-            frame.t = head
-            joints[i].setLocal(try local(frame, under: joints[i].parent))
-        }
-        if !childrenFollow {
-            let moved = restWorld[i]
-            for c in joints.indices where joints[c].parent == name {
-                joints[c].setLocal(try moved.inverted().applied(to: world[c]))
+        try commit { s in
+            let i = try s.joint(name), world = s.restWorld
+            if let position { s.joints[i].position = position }
+            if let rotation {
+                guard let unit = rotation.normalized else { throw ModelingError("A rotation needs a direction") }
+                s.joints[i].rotation = unit == .identity ? nil : unit
+            }
+            if let scale { s.joints[i].scale = scale == V3(repeating: 1) ? nil : scale }
+            if let head {
+                let parent = s.joints[i].parent
+                var frame = try parent.map { world[try s.joint($0)].applied(to: s.joints[i].local) } ?? s.joints[i].local
+                frame.t = head
+                s.joints[i].setLocal(try s.local(frame, under: parent))
+            }
+            if !childrenFollow {
+                let moved = s.restWorld[i]
+                for c in s.joints.indices where s.joints[c].parent == name {
+                    s.joints[c].setLocal(try moved.inverted().applied(to: world[c]))
+                }
             }
         }
-        self = try validated()
     }
 }
 

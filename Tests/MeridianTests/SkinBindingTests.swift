@@ -88,6 +88,17 @@ final class SkinBindingTests: XCTestCase {
         XCTAssertEqual(try RigFixture.posed(fork).map(\.position), expected)
         XCTAssertEqual(try copy.save(), try game.save())
 
+        // Loading over a scene whose binding has the same name but other joints replaces it whole.
+        let other = try RigFixture.game()
+        try other.renameJoint("lower", to: "forearm", in: "rig")
+        try other.setPoseClip(RigFixture.bend(joint: "forearm"), named: "Bend")
+        let different = try other.save()
+        try copy.load(different, assetRoot: FileManager.default.temporaryDirectory)
+        XCTAssertEqual(try copy.save(), different)
+        XCTAssertEqual(copy.model("arm")?.animations, ["Bend"])
+        try copy.load(saved, assetRoot: FileManager.default.temporaryDirectory)
+        XCTAssertEqual(try copy.save(), saved)
+
         // A scene that never used rigging keeps its exact saved form.
         let plain = Game(terrain: false)
         try plain.modelShape(RigFixture.tube(), as: "tube")

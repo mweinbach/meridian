@@ -17,14 +17,9 @@ extension Game {
     public func cage(ofShape shape: String) throws -> PolyMesh { try assets.cage(of: shape).cage }
 
     /// Publish assets in which the bound models `names` were rebuilt. Every
-    /// clip, entity, sequence and route that uses one is checked first; on a
-    /// failure nothing changes.
+    /// entity, sequence and route that uses one is checked first; on a
+    /// failure nothing changes. Their clips were checked when they were built.
     func installBound(_ updated: Assets, models names: [String]) throws {
-        for name in names {
-            for clip in updated.poseClips.keys.sorted() where updated.poseClips[clip]!.model == name {
-                try updated.poseClips[clip]!.validate(name: clip, model: updated.models[name])
-            }
-        }
         let saved = assets
         do {
             for name in names { try installModel(updated, as: name) }
@@ -45,11 +40,15 @@ extension Game {
     /// rebuilt with the new rest pose: the surface stays where it is and
     /// follows the moved joints from then on. Removing one in use fails.
     public func setSkeleton(_ skeleton: Skeleton?, named key: String) throws {
-        try setSkeleton(skeleton, named: key) { _, _ in }
+        try setSkeleton(skeleton, named: key) { _, _ in [:] }
     }
 
     /// Replace a skeleton and adjust what depends on it in the same step.
-    func setSkeleton(_ skeleton: Skeleton?, named key: String, adjusting: (inout Assets, [String]) throws -> Void) throws {
+    /// `adjusting` sees the bindings that use the skeleton and may take pose
+    /// clips out of the library; the clips it returns are put back once the
+    /// models are rebuilt, so a clip and its model change together.
+    func setSkeleton(_ skeleton: Skeleton?, named key: String,
+                     adjusting: (inout Assets, [String]) throws -> [String: PoseClip]) throws {
         var updated = assets
         let users = updated.rigging.bindings.keys.filter { updated.rigging.bindings[$0]!.skeleton == key }.sorted()
         if let skeleton {
@@ -63,8 +62,12 @@ extension Game {
             guard users.isEmpty else { throw ModelingError("Skeleton \(key) is still used by bindings \(users.joined(separator: ", "))") }
             updated.rigging.skeletons[key] = nil
         }
-        try adjusting(&updated, users)
+        let clips = try adjusting(&updated, users)
         for name in users { try updated.bind(updated.rigging.bindings[name]!, as: name) }
+        for name in clips.keys.sorted() {
+            try clips[name]!.validate(name: name, model: updated.models[clips[name]!.model])
+            updated.poseClips[name] = clips[name]
+        }
         try installBound(updated, models: users)
     }
 

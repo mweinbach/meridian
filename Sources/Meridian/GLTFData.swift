@@ -104,12 +104,23 @@ struct GLTFDocument: Decodable {
         let extras: Extras?
     }
     struct Node: Decodable {
+        /// A joint's own rotation limits, written for authored skeletons.
+        struct Extras: Decodable {
+            struct Limit: Decodable { let min, max: [Double] }
+            let limit: Limit?
+            enum Key: CodingKey { case meridianLimit }
+            init(from decoder: Decoder) {
+                let fields = try? decoder.container(keyedBy: Key.self)
+                limit = try? fields?.decode(Limit.self, forKey: .meridianLimit)
+            }
+        }
         let name: String?
         let mesh, skin: Int?
         let children: [Int]?
         let translation, scale: V3?
         let rotation: V4?
         let matrix, weights: [Float]?
+        let extras: Extras?
     }
     struct Scene: Decodable { let nodes: [Int]? }
     struct Skin: Decodable {

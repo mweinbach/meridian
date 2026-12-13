@@ -50,7 +50,13 @@ extension Assets {
            built.trailing == trailing, built.smoothing == smoothing, models[key] != nil { return }
         let surface = try SkinnedSurface(binding, cage: cage, trailing: trailing, smoothing: smoothing, skeleton: skeleton)
         let data = try SkinnedGLB.data(surface, skeleton: skeleton, name: key, skinning: binding.skinning ?? .linear)
-        models[key] = try Model(data: data, baseURL: URL(fileURLWithPath: "/"))
+        let model = try Model(data: data, baseURL: URL(fileURLWithPath: "/"))
+        // A model must fit its authored clips before it is published:
+        // attaching drops a clip that does not fit and then never settles.
+        for name in poseClips.keys.sorted() where poseClips[name]!.model == key {
+            try poseClips[name]!.validate(name: name, model: model)
+        }
+        models[key] = model
         rigging.built[key] = BoundShape(binding: binding, skeleton: skeleton, cage: cage, trailing: trailing,
                                         smoothing: smoothing, data: data)
     }
@@ -83,7 +89,12 @@ extension Assets {
         guard skeletons.count <= SkinBinding.maximumCount, bindings.count <= SkinBinding.maximumCount else {
             throw ModelingError("At most \(SkinBinding.maximumCount) skeletons and bindings")
         }
-        for key in rigging.built.keys where bindings[key] == nil { unbind(key) }
+        // Clips of the outgoing scene must not veto the incoming bindings;
+        // the caller installs the new scene's clips next.
+        for name in poseClips.keys.sorted() where rigging.built[poseClips[name]!.model] != nil || bindings[poseClips[name]!.model] != nil {
+            poseClips[name] = nil
+        }
+        for key in rigging.built.keys.sorted() where bindings[key] == nil { unbind(key) }
         // Rebuilt below; a binding that was not built again must not linger.
         rigging.bindings = [:]
         rigging.skeletons = [:]
