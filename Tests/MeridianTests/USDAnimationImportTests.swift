@@ -1,0 +1,217 @@
+import XCTest
+@testable import Meridian
+
+final class USDAnimationImportTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("meridian-usd-anim-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+
+    private func write(_ text: String, _ name: String = "stage.usda") throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    private func load(_ url: URL, into game: Game = Game(seed: 5, terrain: false), _ edit: (inout USDImportOptions) -> Void) throws -> (Game, USDImportReport) {
+        var options = USDImportOptions(name: "In")
+        edit(&options)
+        let project = folder.appendingPathComponent("project-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        return (game, try game.importUSD(from: url, assetRoot: project, options: options))
+    }
+
+    func testCameraEntityLensAndPlacementRoundTrip() throws {
+        let game = Game(seed: 3, terrain: false)
+        try game.upsert(Entity(id: "Post", position: D3(0, 1, 0)))
+        var cam = Entity(id: "Lens", position: D3(1, 2, 6), yaw: 0.3, pitch: -0.2)
+        cam.camera = CameraRig(focalLength: 35, sensorHeightMM: 20, fStop: 2.8, focusDistance: 4, near: 0.05, far: 500)
+        try game.upsert(cam)
+        var options = USDExportOptions()
+        options.cameras = true
+        let url = folder.appendingPathComponent("lens.usda")
+        try game.exportUSD(options).write(to: url)
+        let (imported, report) = try load(url) { $0.cameras = true }
+        XCTAssertTrue(report.entities.contains("Lens"))
+        let rig = try XCTUnwrap(imported.entities["Lens"]?.camera)
+        XCTAssertEqual(rig.focalLength ?? 0, 35, accuracy: 1e-3)
+        XCTAssertEqual(rig.gate, 20, accuracy: 1e-3)
+        XCTAssertEqual(rig.fStop ?? 0, 2.8, accuracy: 1e-5)
+        XCTAssertEqual(rig.focusDistance ?? 0, 4, accuracy: 1e-5)
+        XCTAssertEqual(rig.near ?? 0, 0.05, accuracy: 1e-6)
+        let a = try XCTUnwrap(game.cameraView("Lens")), b = try XCTUnwrap(imported.cameraView("Lens"))
+        XCTAssertLessThan(length(V3(a.position - b.position)), 1e-5)
+        XCTAssertLessThan(length(a.forward - b.forward), 1e-5)
+        XCTAssertEqual(a.fovY, b.fovY, accuracy: 1e-5)
+
+        // The default export writes millimetres; the gate gives them away.
+        let legacy = folder.appendingPathComponent("legacy.usda")
+        try game.exportUSD().write(to: legacy)
+        let (old, _) = try load(legacy) { $0.cameras = true }
+        let view = try XCTUnwrap(old.entities["Camera"]?.camera)
+        XCTAssertEqual(view.gate, 24, accuracy: 1e-4)
+        XCTAssertEqual(view.verticalFieldOfView, game.camera.fovY, accuracy: 1e-5)
+    }
+
+    func testDomeLightBecomesTheSkyLight() throws {
+        let game = Game(seed: 3, terrain: false)
+        let pixels = (0..<128).map { i in V3(Float(i % 16) / 4, 1, Float(i / 16) / 2) }
+        try HDRFrame(width: 16, height: 8, pixels: pixels).radiance().write(to: folder.appendingPathComponent("sky.hdr"))
+        try game.register(SceneAsset(kind: "environment", path: "sky.hdr"), as: "Dawn", assetRoot: folder)
+        game.environment.skyLight = SkyLight(map: "Dawn", rotation: 0.7, intensity: 1.5, tint: V3(1, 0.5, 0.25))
+        try game.upsert(Entity(id: "Post", position: D3(0, 1, 0)))
+        let url = folder.appendingPathComponent("dome.usda")
+        try game.exportUSD().write(to: url)
+        let (plain, skipped) = try load(url) { _ in }
+        XCTAssertNil(plain.environment.skyLight)
+        XCTAssertNil(skipped.sky)
+        let (imported, report) = try load(url) { $0.dome = true }
+        XCTAssertEqual(report.sky, true)
+        let sky = try XCTUnwrap(imported.environment.skyLight)
+        XCTAssertEqual(sky.rotation, 0.7, accuracy: 1e-5)
+        XCTAssertEqual(sky.intensity * sky.tint.x, 1.5, accuracy: 1e-4)
+        XCTAssertEqual(sky.tint.z / sky.tint.x, 0.25, accuracy: 1e-4)
+        let a = try XCTUnwrap(game.environmentProbe("Dawn")).panorama.levels[0].pixels
+        let b = try XCTUnwrap(imported.environmentProbe(sky.map)).panorama.levels[0].pixels
+        XCTAssertEqual(a.count, b.count)
+        for (x, y) in zip(a, b) {
+            let gap = [x.x - y.x, x.y - y.y, x.z - y.z].map { Swift.abs($0) }.max() ?? 0
+            XCTAssertLessThan(gap, 0.02 * Swift.max(1, x.x, x.y, x.z))
+        }
+    }
+
+    private let door = """
+    #usda 1.0
+    (
+        metersPerUnit = 1
+        upAxis = "Y"
+        startTimeCode = 10
+        timeCodesPerSecond = 24
+    )
+    def Xform "Door"
+    {
+        double3 xformOp:translate.timeSamples = { 34: (0, 2, 0), 10: (0, 0, 0), 10: (5, 5, 5) }
+        float xformOp:rotateY.timeSamples = { 10: 0, 34: 90 }
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+        token visibility.timeSamples = { 10: "inherited", 22: "invisible" }
+        def Mesh "Panel"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        }
+        def Camera "Eye"
+        {
+            float focalLength.timeSamples = { 10: 50, 34: 85 }
+            float verticalAperture = 24
+            float horizontalAperture = 36
+            double3 xformOp:translate = (0, 1, 3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    """
+
+    func testTimeSamplesBecomeASequenceWithAShot() throws {
+        let url = try write(door)
+        let (game, report) = try load(url) { $0.cameras = true; $0.sequence = "Open" }
+        XCTAssertEqual(report.sequence, "Open")
+        let cut = try XCTUnwrap(game.cutscenes["Open"])
+        // 24 time codes at 24 per second are one second, 60 ticks.
+        XCTAssertEqual(cut.duration, 60)
+        XCTAssertEqual(cut.shots?.first?.camera, "Eye")
+        let tracks = try XCTUnwrap(cut.tracks)
+        XCTAssertEqual(report.tracks, tracks.count)
+        let paths = Set(tracks.map(\.label))
+        XCTAssertEqual(paths, ["entity:Door.position", "entity:Door.rotation", "entity:Door.hidden", "entity:Eye.camera.focalLength"])
+        let position = try XCTUnwrap(tracks.first { $0.label == "entity:Door.position" })
+        // A repeated time keeps its last value, samples sort by time, and the
+        // visibility sample at code 22 adds a key on every channel of the prim.
+        XCTAssertEqual(position.channels[1].keys.map(\.tick), [0, 30, 60])
+        XCTAssertEqual(position.channels[1].keys.map(\.value), [5, 3.5, 2])
+        XCTAssertEqual(position.sample(at: 30)?[1] ?? 0, 3.5, accuracy: 1e-9)
+        let hidden = try XCTUnwrap(tracks.first { $0.label == "entity:Door.hidden" })
+        XCTAssertEqual(hidden.sample(at: 29), [0])
+        XCTAssertEqual(hidden.sample(at: 31), [1])
+        let focal = try XCTUnwrap(tracks.first { $0.label == "entity:Eye.camera.focalLength" })
+        XCTAssertEqual(focal.sample(at: 60)?[0] ?? 0, 85, accuracy: 1e-6)
+        let yaw = try XCTUnwrap(tracks.first { $0.label == "entity:Door.rotation" })
+        XCTAssertEqual(abs(yaw.sample(at: 60)?[0] ?? 0), Double.pi / 2, accuracy: 1e-6)
+        // The rest pose is the stage's start time.
+        XCTAssertEqual(game.entities["Door"]?.position.y ?? 9, 5, accuracy: 1e-9)
+
+        let (plain, quiet) = try load(url) { _ in }
+        XCTAssertTrue(plain.cutscenes.isEmpty)
+        XCTAssertNil(quiet.sequence)
+    }
+
+    func testAnimationImportIsBoundedAndValidated() throws {
+        let url = try write(door)
+        XCTAssertThrowsError(try load(url) { $0.sequence = "Open"; $0.maxSamples = 2 })
+        XCTAssertThrowsError(try load(url) { $0.sequence = "Open"; $0.maxSamples = 0 })
+        XCTAssertThrowsError(try load(url) { $0.sequence = " " })
+        let game = Game(seed: 5, terrain: false)
+        try game.setCutscene(Cutscene(duration: 10, cameras: [CameraKey(tick: 0, position: .zero)]), named: "Open")
+        XCTAssertThrowsError(try load(url, into: game) { $0.sequence = "Open" })
+        XCTAssertNil(game.entities["Door"])
+        let long = door.replacingOccurrences(of: "34: 90", with: "1000000: 90")
+        XCTAssertThrowsError(try load(try write(long, "long.usda")) { $0.sequence = "Long" })
+        let infinite = door.replacingOccurrences(of: "34: 90", with: "1e999: 90")
+        XCTAssertThrowsError(try load(try write(infinite, "inf.usda")) { _ in })
+        let still = door.replacingOccurrences(of: ".timeSamples = { 10: 0, 34: 90 }", with: " = 0")
+        let (quiet, report) = try load(try write(still.replacingOccurrences(of: "visibility.timeSamples", with: "visibility")
+            .replacingOccurrences(of: "{ 10: \"inherited\", 22: \"invisible\" }", with: "\"inherited\"")
+            .replacingOccurrences(of: "double3 xformOp:translate.timeSamples = { 34: (0, 2, 0), 10: (0, 0, 0), 10: (5, 5, 5) }", with: "double3 xformOp:translate = (0, 0, 0)"), "still.usda")) { $0.sequence = "Still" }
+        XCTAssertNil(quiet.cutscenes["Still"])
+        XCTAssertTrue(report.warnings.contains { $0.contains("not created") }, "\(report.warnings)")
+    }
+
+    func testForeignSubdivisionMeshBecomesAModelledShape() throws {
+        let url = try write("""
+        #usda 1.0
+        (
+            metersPerUnit = 1
+            upAxis = "Y"
+        )
+        def Mesh "Cage"
+        {
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+            point3f[] points = [(-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (-0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5)]
+            int[] creaseIndices = [0, 1, 3]
+            int[] creaseLengths = [3]
+            float[] creaseSharpnesses = [5]
+            int[] cornerIndices = [0]
+            float[] cornerSharpnesses = [10]
+            uniform token subdivisionScheme = "catmullClark"
+        }
+        def Mesh "Plain"
+        {
+            int[] faceVertexCounts = [5]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4]
+            point3f[] points = [(0, 0, 2), (1, 0, 2), (1.3, 1, 2), (0.5, 1.6, 2), (-0.3, 1, 2)]
+            uniform token subdivisionScheme = "none"
+        }
+        """)
+        let (game, report) = try load(url) { $0.polygons = true }
+        XCTAssertEqual(report.shapes?.count, 1)
+        let key = try XCTUnwrap(report.shapes?.first)
+        XCTAssertEqual(game.entities["Cage"]?.mesh, key)
+        XCTAssertEqual(game.entities["Plain"]?.mesh, "In/Plain")
+        let edits = try XCTUnwrap(game.shapes[key]?.edits)
+        XCTAssertEqual(edits.map(\.kind), ["crease", "subdivide"])
+        XCTAssertEqual(edits[0].amount ?? 0, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(edits[0].select?.indices?.count, 2)
+        XCTAssertEqual(edits[1].count, 2)
+        XCTAssertTrue(report.warnings.contains { $0.contains("2 subdivision levels") })
+        XCTAssertTrue(report.warnings.contains { $0.contains("corners") })
+        // 6 quads at two levels: 96 quads, 192 triangles.
+        XCTAssertEqual(game.mesh(key)?.indices.count, 192 * 3)
+        let (flat, none) = try load(url) { _ in }
+        XCTAssertNil(none.shapes)
+        XCTAssertEqual(flat.entities["Cage"]?.mesh, "In/Cage")
+    }
+}

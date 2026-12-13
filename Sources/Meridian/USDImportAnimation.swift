@@ -66,7 +66,10 @@ extension USDImportPlan {
             guard let samples = keys[e.id], samples.count > 1 else { continue }
             let prim = frames[e.id].flatMap { source.layer.index[$0] }
             func add(_ path: String, _ values: [[Double]], _ interpolation: CurveInterpolation = .linear) {
-                guard Set(values).count > 1 else { return }
+                // Float noise in a static channel, such as cos 90°, is not motion.
+                guard let first = values.first, values.contains(where: { v in
+                    zip(v, first).contains { abs($0 - $1) > 1e-6 * max(1, abs($1)) }
+                }) else { return }
                 tracks.append(PropertyTrack(target: .entity(e.id), path: path, keys: zip(samples, values).map { ($0.0, $1) }, interpolation: interpolation))
             }
             add("position", samples.map { $0.1.position.channels })

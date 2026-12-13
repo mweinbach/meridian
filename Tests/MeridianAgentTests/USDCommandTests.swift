@@ -73,6 +73,32 @@ final class USDCommandTests: XCTestCase {
         try call(#"{"op":"assert","path":"/entities/Buoy/position/1","equals":6}"#)
     }
 
+    func testShotExportWithCamerasReimportsAsASequence() throws {
+        try call(#"{"op":"put","name":"Post","position":[0,1,0]}"#)
+        try call(#"{"op":"put","name":"Lens","position":[0,1.5,6],"camera":{"focalLength":40,"fStop":2}}"#)
+        try call(#"{"op":"cutscene","name":"Push","timeline":{"duration":120,"cameras":[{"tick":0,"position":[0,2,8]}]}}"#)
+        try call(#"{"op":"shot","sequence":"Push","name":"in","shot":{"name":"in","start":0,"end":120,"camera":"Lens"}}"#)
+        try call(#"{"op":"cameraMove","sequence":"Push","kind":"dolly","camera":"Lens","from":0,"to":119,"distance":2}"#)
+        let result = try call(#"{"op":"exportUSD","path":"push.usda","sequence":"Push","shot":"in","fps":30,"cameras":true,"tolerance":0.0001}"#)
+        XCTAssertEqual(try result.at("/samples"), .integer(60))
+        let text = try String(contentsOf: root.appendingPathComponent("Works/push.usda"), encoding: .utf8)
+        XCTAssertTrue(text.contains("timeCodesPerSecond = 30"))
+        XCTAssertTrue(text.contains("def Camera \"Lens\""))
+        try call(#"{"op":"exportUSD","path":"x.usda","fps":0}"#, ok: false)
+        try call(#"{"op":"exportUSD","path":"x.usda","tolerance":2}"#, ok: false)
+        try call(#"{"op":"exportUSD","path":"x.usda","subdivision":true}"#, ok: false)
+        try call(#"{"op":"exportUSD","path":"x.usda","shot":"in"}"#, ok: false)
+
+        try call(#"{"op":"save"}"#)
+        try call(#"{"op":"createProject","path":"Back","remember":false}"#)
+        try call(#"{"op":"importUSD","source":"Works/push.usda","name":"Push","sequence":"Back","maxSamples":0}"#, ok: false)
+        let report = try call(#"{"op":"importUSD","source":"Works/push.usda","name":"Push","cameras":true,"sequence":"Back","maxSamples":1000}"#)
+        XCTAssertEqual(try report.at("/sequence"), .string("Back"))
+        try call(#"{"op":"assert","path":"/entities/Lens/camera/focalLength","min":39.999,"max":40.001}"#)
+        try call(#"{"op":"assert","path":"/cutscenes/Back/shots/0/camera","equals":"Lens"}"#)
+        try call(#"{"op":"assert","path":"/cutscenes/Back/duration","equals":118}"#)
+    }
+
     func testBinaryUSDAndMissingFilesReportClearly() throws {
         try Data("PXR-USDC".utf8).write(to: root.appendingPathComponent("prop.usdc"))
         let fault = try call(#"{"op":"importUSD","source":"prop.usdc","name":"Prop"}"#, ok: false)
@@ -97,5 +123,11 @@ final class USDCommandTests: XCTestCase {
         let load = try XCTUnwrap(tools.first { (try? $0.at("/name")) == .string("importUSD") })
         XCTAssertEqual(try load.at("/inputSchema/properties/source/type"), .string("string"))
         XCTAssertEqual(try load.at("/inputSchema/properties/camera/type"), .string("boolean"))
+        XCTAssertEqual(try export.at("/inputSchema/properties/fps/type"), .string("integer"))
+        XCTAssertEqual(try export.at("/inputSchema/properties/tolerance/type"), .string("number"))
+        XCTAssertEqual(try export.at("/inputSchema/properties/skeletons/type"), .string("boolean"))
+        XCTAssertEqual(try load.at("/inputSchema/properties/sequence/type"), .string("string"))
+        XCTAssertEqual(try load.at("/inputSchema/properties/maxSamples/type"), .string("integer"))
+        XCTAssertEqual(try load.at("/inputSchema/properties/dome/type"), .string("boolean"))
     }
 }
