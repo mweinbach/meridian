@@ -361,6 +361,7 @@ struct Inspector: View {
                 if let shape = editor.game.shapes[item.mesh], shape.kind != "hair" {
                     ShapeFields(editor: editor, key: item.mesh, recipe: shape)
                 }
+                MeshEditEntry(editor: editor, item: item)
             }
         } else if let model = editor.game.model(item.mesh) {
             ModelGeometryPanel(model: model)

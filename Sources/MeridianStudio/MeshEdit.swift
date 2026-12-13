@@ -39,6 +39,7 @@ struct MeshAdjustment {
     private(set) var revision = 0
     private(set) var selectionRevision = 0
     private var remembered: [UUID: (PolySelection, Int?)] = [:]
+    private var counted: (revision: Int, value: MeshTopology)?
 
     var mesh: PolyMesh { geometry.mesh }
     var edits: [PolyEdit] { recipe.edits ?? [] }
@@ -87,6 +88,15 @@ struct MeshAdjustment {
         geometry = MeshGeometry(mesh)
         revision += 1
         select(keep)
+    }
+
+    /// Counts and warnings for the mesh on show. A preview keeps the last committed counts,
+    /// so a drag never pays for them.
+    var topology: MeshTopology {
+        if let counted, counted.revision == revision || operation != nil { return counted.value }
+        let value = MeshTopology(mesh)
+        counted = (revision, value)
+        return value
     }
 
     /// Meshes above this many faces preview an operation in the overlay only: rebuilding the

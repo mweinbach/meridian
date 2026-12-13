@@ -62,7 +62,7 @@ import Meridian
         .edit("delete", keys: "X", in: .remove),
         .edit("dissolve", keys: "⌃X", in: .remove),
         .edit("flip", keys: "N", in: .normals, whole: true),
-        .edit("recalculateNormals", keys: "⇧N", in: .normals, whole: true) { edit, _ in edit.mode = "outside" },
+        .edit("recalculateNormals", "Recalculate", keys: "⇧N", in: .normals, whole: true) { edit, _ in edit.mode = "outside" },
         .edit("sharp", in: .shading) { edit, _ in edit.mode = "mark" },
         .edit("sharp", id: "sharpClear", "Clear sharp", in: .shading) { edit, _ in edit.mode = "clear" },
         .edit("crease", in: .shading) { edit, _ in edit.amount = 1 },

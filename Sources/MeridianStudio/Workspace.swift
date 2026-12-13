@@ -109,6 +109,8 @@ struct Workspace: View {
                         DirectorPanel(editor: editor, renderer: renderer)
                     } else if editor.playing, let mission = editor.game.mission {
                         MissionRun(editor: editor, mission: mission)
+                    } else if editor.meshShown != nil {
+                        MeshEditPanel(editor: editor)
                     } else { Inspector(editor: editor).disabled(editor.playing) }
                 }.frame(width: 295)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -204,6 +206,7 @@ struct Workspace: View {
                 Divider().frame(height: 16).padding(.horizontal, 6)
                 TransformBar(editor: editor)
                 Divider().frame(height: 16).padding(.horizontal, 6)
+                MeshEditBar(editor: editor)
                 GlyphButton("scope", "Frame selection  F", action: editor.focus).disabled(editor.selection == .world)
                 GlyphButton("rectangle.split.3x3", "Create a breakable wall", action: editor.addWall)
             }
@@ -232,6 +235,8 @@ struct Workspace: View {
                 if editor.canProbeSequence { hint("Click", "Probe water") }
                 if editor.game.activeCutscene?.skippable != false && editor.resumeAfterSeek == nil { hint("F", "Skip") }
                 hint("Esc", "Stop")
+            } else if let session = editor.meshShown {
+                MeshEditHints(session: session)
             } else if editor.showingTimeline && editor.timelineDocument != nil {
                 hint("I", "Key"); hint("K", "Key curves"); hint("M", "Marker"); hint("⌥ Drag", "Pan"); hint("⌘ Scroll", "Zoom")
                 if editor.timeline.autoKey { hint("Auto-key", "On") }
