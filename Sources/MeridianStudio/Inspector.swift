@@ -631,7 +631,7 @@ struct Inspector: View {
 
     func slider(_ title: String, _ value: Float, maximum: Float = 1, update: @escaping (Float) -> Void) -> some View {
         HStack(spacing: 7) {
-            Text(title).frame(width: 66, alignment: .leading).foregroundStyle(Ink.muted)
+            Text(title).lineLimit(1).minimumScaleFactor(0.8).frame(width: 66, alignment: .leading).foregroundStyle(Ink.muted)
             Slider(value: Binding(get: { value }, set: { update($0) }), in: 0...maximum, step: 0.01) { changing in
                 if changing { editor.beginGesture() } else { editor.finishGesture() }
             }.controlSize(.small).accessibilityLabel(title)

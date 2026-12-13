@@ -23,7 +23,7 @@ enum TimelineDrawing {
             }
             context.fill(Path(CGRect(x: x, y: mark.major ? height - 9 : height - 4, width: 1, height: mark.major ? 9 : 4)),
                          with: .color(Ink.muted.opacity(mark.major ? 0.8 : 0.4)))
-            if mark.major {
+            if mark.major && abs(x - axis.x(Double(time))) > 30 {
                 context.draw(Text("\(mark.frame)").font(.system(size: 9.5, design: .monospaced)).foregroundStyle(Ink.muted),
                              at: CGPoint(x: x + 3, y: 8), anchor: .leading)
             }

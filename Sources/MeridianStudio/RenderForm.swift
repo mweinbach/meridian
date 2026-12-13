@@ -36,13 +36,13 @@ struct RenderForm: View {
                         Button("World clock") { draft.sequence = nil; draft.frames = draft.frames ?? 120 }
                     }.menuStyle(.borderlessButton).fixedSize()
                 }
-                row("Start frame") { NumberField(value: Double(draft.startFrame), fieldLabel: "Start frame") { draft.startFrame = max(0, Int($0)) } }
+                row("Start frame") { NumberField(value: Double(draft.startFrame), fieldLabel: "Start frame") { draft.startFrame = max(0, Int($0)) }.frame(width: 110) }
                 if draft.sequence != nil {
                     Toggle("Render to the end of the sequence", isOn: Binding(get: { draft.frames == nil },
                         set: { draft.frames = $0 ? nil : draft.frameCount(in: editor.game) ?? 120 }))
                 }
                 if let frames = draft.frames {
-                    row("Frames") { NumberField(value: Double(frames), fieldLabel: "Frames") { draft.frames = max(1, Int($0)) } }
+                    row("Frames") { NumberField(value: Double(frames), fieldLabel: "Frames") { draft.frames = max(1, Int($0)) }.frame(width: 110) }
                 }
             }
             GroupPanel("Image", "photo") {
@@ -53,8 +53,8 @@ struct RenderForm: View {
                         }
                     }.menuStyle(.borderlessButton).fixedSize()
                 }
-                row("Width") { NumberField(value: Double(draft.width), fieldLabel: "Width") { draft.width = Int($0) } }
-                row("Height") { NumberField(value: Double(draft.height), fieldLabel: "Height") { draft.height = Int($0) } }
+                row("Width") { NumberField(value: Double(draft.width), fieldLabel: "Width") { draft.width = Int($0) }.frame(width: 110) }
+                row("Height") { NumberField(value: Double(draft.height), fieldLabel: "Height") { draft.height = Int($0) }.frame(width: 110) }
                 row("Frame rate") {
                     Picker("", selection: $draft.fps) { ForEach(FrameRate.choices, id: \.self) { Text("\($0) fps").tag($0) } }
                         .labelsHidden().frame(width: 100)
@@ -72,8 +72,8 @@ struct RenderForm: View {
                     }.labelsHidden().frame(width: 150)
                 }
                 if draft.renderer.traces {
-                    row("Samples") { NumberField(value: Double(draft.samples), fieldLabel: "Samples") { draft.samples = Int($0) } }
-                    row("Bounces") { NumberField(value: Double(draft.bounces), fieldLabel: "Bounces") { draft.bounces = Int($0) } }
+                    row("Samples") { NumberField(value: Double(draft.samples), fieldLabel: "Samples") { draft.samples = Int($0) }.frame(width: 110) }
+                    row("Bounces") { NumberField(value: Double(draft.bounces), fieldLabel: "Bounces") { draft.bounces = Int($0) }.frame(width: 110) }
                     if draft.renderer == .metalPath { Toggle("Denoise", isOn: $draft.denoise) }
                 }
             }
