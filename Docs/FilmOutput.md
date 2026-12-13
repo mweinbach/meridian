@@ -18,6 +18,8 @@ Accumulation restarts on every pose. Each pose is seeded from its simulation tic
 
 With a nonzero `--shutter`, each output frame averages the real simulation poses inside the shutter window. No in-between poses are invented. A 180° shutter at 24 fps averages two or three 60 Hz poses per frame.
 
+With `--shutter-samples N`, frames instead open at their exact times (2.5 ticks apart at 24 fps), and each frame integrates N stratified time samples between ticks. Any shutter angle from 0 to 360° then works, and the path tracers split `--samples` across the time samples. `--cache` renders from a baked simulation cache instead of stepping. See [SimulationCache.md](SimulationCache.md).
+
 ```sh
 "$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 16 \
   --movie /tmp/storm.mov --codec prores422HQ --transform filmicRec709 \
@@ -57,7 +59,7 @@ The files are OpenEXR 2 scanline images with FLOAT channels and `lineOrder` incr
 
 The passes come from a CPU primary-visibility trace of the same scene the beauty pass renders, at the output resolution. They therefore match every renderer, including raster.
 
-- **Motion** is the current position minus the previous position, in pixels. `u` points right and `v` points up. It is measured from the previous 60 Hz pose to the current one, not across the shutter, so multiply by the number of ticks in your shutter if your vector blur tool expects whole-frame motion. A surface point is followed on its own object, matched by entity and draw, so animated objects carry their own motion. A point on an object that did not exist on the previous tick uses the camera motion alone. Sky pixels move with camera rotation only. `v` points up, the opposite of the image's row order, so negate it for tools that expect y-down vectors.
+- **Motion** is the current position minus the previous position, in pixels. `u` points right and `v` points up. It is measured from the previous 60 Hz pose to the current one, not across the shutter, so multiply by the number of ticks in your shutter if your vector blur tool expects whole-frame motion. Items rendered at exact times (`cache`, `subTick`, `shutterSamples` or `frameRange`) measure it over one exact frame interval instead, from the frame before to this frame's opening time. A surface point is followed on its own object, matched by entity and draw, so animated objects carry their own motion. A point on an object that did not exist on the previous tick uses the camera motion alone. Sky pixels move with camera rotation only. `v` points up, the opposite of the image's row order, so negate it for tools that expect y-down vectors.
 - **Cryptomatte** follows the 1.2 specification. Each entity name is hashed with MurmurHash3 (x86, 32-bit, seed 0), and the exponent is clamped so the ID is a normal float. Coverage is supersampled `matteSamples²` times per pixel (default 3, giving 9 samples). The header carries `cryptomatte/3ae39a5/name` = `CryptoObject`, the `hash`, the `conversion` and a JSON `manifest` that maps every entity name to its hex ID. The Cryptomatte gizmo in Nuke, Fusion or Blender lists the entities by name.
 
 ### PNG with passes
@@ -131,7 +133,7 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `scene` | live scene (agent) | Scene file, project folder or manifest |
 | `sequence`, `startTick`, `ticks` | full scene | Cutscene to play; ticks to skip before the first frame; clip length in 60 Hz ticks |
 | `width`, `height`, `scale`, `exposure` | 1920, 1080, 1, 0 | Movie sizes must be even. `exposure` does not affect `linear` EXR. |
-| `fps`, `shutter` | 30, 0 | Rates 24, 25, 30 or 60. The shutter must cover at least one tick. |
+| `fps`, `shutter` | 30, 0 | Rates 24, 25, 30 or 60. Without `shutterSamples`, the shutter must cover at least one tick. |
 | `renderer` | `metal` | `metal` (raster), `software`, `metalPath`, `cpuPath` |
 | `samples`, `bounces`, `denoise` | 64, 3, false | Path renderers only; `denoise` is for `metalPath` only |
 | `passes`, `passFiles`, `matteSamples` | none, false, 3 | Sequences only |
@@ -139,6 +141,10 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `compression` | `zip` | EXR `none`, `rle` or `zip` |
 | `firstFrame`, `resume`, `overwrite` | 1, true, false | `resume: false` fails if any frame exists, unless `overwrite` is set |
 | `audio`, `hud` | true, false | Movies only |
+| `cache`, `bake` | none, false | Play a baked `.mcache` instead of stepping. `{sequence}` names one cache per sequence, and is required for edits. `bake` bakes or resumes it first. |
+| `subTick` | `nearest` | `nearest`, `blend` or `velocity` between 60 Hz ticks. `blend` is the default with `shutterSamples` above 1. |
+| `shutterSamples`, `shutterCurve` | 1, `box` | Stratified time samples per frame (1…64), and `box`, `triangle` or `cosine` weighting. Any shutter from 0 to 360° then works. |
+| `frameRange` | all | `[first, last]` frame numbers, for splitting a sequence across processes |
 
 `software` and `cpuPath` sequences also run in the portable core (`RenderSequence`) on Linux, Windows and Android. Metal renderers and movies need macOS.
 
@@ -160,4 +166,5 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 
 - Passes come from a CPU primary trace, not from the GPU tracer's own buffers. They are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field. Movies carry no passes.
 - EXR channels are 32-bit float only. Half-float channels and PIZ/DWA compression are not written.
+- Sub-tick sampling, caches for whole shots and `frameRange` apply to sequence and shot renders. Edits use caches only to start each clip.
 - Raster (`metal`) sequences use an irradiance cache that warms up over time. A frame resumed in the middle of a raster sequence can therefore differ slightly from an uninterrupted render. The path tracers are fully deterministic.
