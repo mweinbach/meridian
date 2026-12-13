@@ -225,6 +225,8 @@ public struct Draw: Sendable {
     public let yaw: Float
     /// Directional diffuse light in scaled object space, shared by both raster views.
     public internal(set) var irradiance: Irradiance?
+    /// Cryptomatte hash of the owning entity ID, or 0 for terrain, water and effects.
+    public internal(set) var object: UInt32 = 0
     private let cosine, sine: Float
 
     public init(mesh: Mesh, material: Material, offset: V3, scale: V3 = V3(repeating: 1), yaw: Float = 0) {

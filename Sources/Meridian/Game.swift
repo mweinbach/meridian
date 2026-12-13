@@ -1056,6 +1056,8 @@ public final class Game {
     private func appendDraws(for entity: Entity, eye: D3, fovY: Float?,
                              liquidQuality: LiquidSurface.Quality?, basinFilm: BasinFilmSource? = nil,
                              to output: inout [Draw]) {
+        let first = output.count
+        defer { ObjectMatte.tag(&output, from: first, entity: entity.id) }
         let albedo = entity.texture.flatMap { assets.textures[$0] }
         let normal = entity.normalMap.flatMap { assets.textures[$0] }
         let orm = entity.orm.flatMap { assets.textures[$0] }
