@@ -2,11 +2,11 @@
 import AppKit
 import Meridian
 
-/// Scrubbing and playing an edit in the viewport. Scrubbing poses one copy per
-/// sequence at the clip's source tick, as the timeline poses a sequence: fast
-/// and without stepping. Play runs the core's EditPlayer, which steps a fork
-/// per clip from its sequence's start, exactly as a render does. Neither
-/// touches the document.
+/// Scrubbing and playing an edit in the viewport. Both run the edit's
+/// preview, the core's EditPlayer stepping a fork per clip from its
+/// sequence's start exactly as a render does, so a paused frame is the
+/// played frame. Play hands each tick's sound to the live output; scrubbing
+/// while paused is silent. Neither touches the document.
 extension Editor {
     /// The open edit, when the edit panel previews it in the viewport.
     var previewedEdit: (name: String, edit: Edit)? {
@@ -16,35 +16,32 @@ extension Editor {
 
     var openEditTimeline: EditTimeline? { shots.edit.flatMap { game.edits[$0] }.flatMap { try? $0.timeline(game.cutscenes) } }
 
-    func editPresentation() -> (game: Game, camera: Camera?)? {
-        guard let (name, edit) = previewedEdit else { return nil }
-        if shots.playingEdit, let live = shotCache.player, live.edit == name, live.token == token {
-            guard let primary = live.player.primary else { return nil }
-            return present(primary.game, through: primary.game.viewCamera)
-        }
-        guard let timeline = try? edit.timeline(game.cutscenes), timeline.duration > 0,
-              let layer = timeline.layers(at: min(max(0, shots.editTick), timeline.duration - 1)).max(by: { $0.weight < $1.weight }),
-              let posed = posedClip(timeline.spans[layer.clip], at: layer.tick) else { return nil }
-        return present(posed, through: posed.viewCamera)
+    /// The open edit's preview, rebuilt after the document changes.
+    func editPreview() -> EditPreview? {
+        guard let name = shots.edit, let edit = game.edits[name] else { return nil }
+        if let live = shotCache.preview, live.edit == name, live.token == token { return live }
+        let made = try? EditPreview(game, name: name, edit: edit, token: token, at: shots.editTick)
+        shotCache.preview = made
+        return made
     }
 
-    /// A sequence posed at a source tick with a clip's shot pinned, cached per sequence.
-    private func posedClip(_ span: EditTimeline.Span, at tick: Int) -> Game? {
-        if shotCache.editStages.token != token { shotCache.editStages = (token, [:]) }
-        let key = "\(tick)/\(span.clip.shot ?? "")", sequence = span.clip.sequence
-        if let cached = shotCache.editStages.games[sequence], cached.pose == key { return cached.game }
-        guard let copy = shotCache.editStages.games[sequence]?.game ?? (try? game.fork()),
-              (try? copy.playCutscene(sequence, at: tick)) != nil else { return nil }
-        try? copy.pinShot(span.clip.shot)
-        copy.pauseCutscene()
-        shotCache.editStages.games[sequence] = (copy, key)
-        return copy
+    /// The clip with most weight, through its camera: what picks and guides line up with.
+    func editPresentation() -> (game: Game, camera: Camera?)? {
+        guard previewedEdit != nil, let preview = editPreview() else { return nil }
+        guard (try? preview.seek(to: shots.editTick)) != nil, let primary = preview.player.primary else { return nil }
+        return present(primary.game, through: primary.game.viewCamera)
+    }
+
+    /// The shot exposure the viewport adds to its own when one clip fills the frame.
+    var editExposure: Float {
+        guard previewedEdit != nil, let preview = editPreview(), (try? preview.seek(to: shots.editTick)) != nil,
+              let single = preview.single else { return 0 }
+        return preview.player.exposure(clip: single.clip)
     }
 
     func setEditTick(_ tick: Int) {
         let duration = openEditTimeline?.duration ?? 0
         shots.editTick = max(0, min(tick, max(0, duration - 1)))
-        shotCache.player = nil
     }
 
     func toggleEditPlayback() {
@@ -53,33 +50,59 @@ extension Editor {
         if shots.editTick >= timeline.duration - 1 { shots.editTick = 0 }
         shots.previewEdit = true
         shots.playingEdit = true
+        // Two ticks of silence ahead of the first, so timer jitter never starves the output.
+        editSoundOutput()?.play([Float](repeating: 0, count: 3_200))
         runTransport()
     }
 
     func stopEditPlayback() {
         shots.playingEdit = false
-        shotCache.player = nil
+        shotCache.soundOutput?.pause()
+        // Release the output once its ramp has played, unless play resumed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.shots.playingEdit else { return }
+                self.shotCache.soundOutput = nil
+            }
+        }
     }
 
-    /// Step the live player by wall-clock ticks. A new player seeks by skipping,
-    /// which runs nothing; each clip pays for its own preparation when it starts.
+    /// Play wall-clock ticks of the edit and hand their sound to the output.
     func advanceEdit(by ticks: Int) {
-        guard let name = shots.edit, let edit = game.edits[name], !playing else { stopEditPlayback(); return }
-        if shotCache.player.map({ $0.edit != name || $0.token != token }) ?? true {
-            guard let player = try? EditPlayer(game, edit: edit, warmup: 0) else { stopEditPlayback(); return }
-            for _ in 0..<min(shots.editTick, player.duration) { player.skip() }
-            shotCache.player = (name, token, player)
-        }
-        guard let player = shotCache.player?.player else { return }
-        for _ in 0..<ticks where !player.finished {
-            if (try? player.step()) == nil { stopEditPlayback(); return }
-        }
-        if player.finished {
-            shots.editTick = max(0, player.duration - 1)
+        guard !playing, let preview = editPreview() else { stopEditPlayback(); return }
+        var sound = [Float]()
+        do {
+            try preview.seek(to: shots.editTick)
+            for _ in 0..<ticks where !preview.player.finished { sound += try preview.advance(looping: shots.loopEdit) }
+        } catch { report(error); stopEditPlayback(); return }
+        if !sound.isEmpty { editSoundOutput()?.play(shots.muteEdit ? [Float](repeating: 0, count: sound.count) : sound) }
+        if preview.player.finished {
+            shots.editTick = max(0, preview.duration - 1)
             stopEditPlayback()
         } else {
-            shots.editTick = player.tick
+            shots.editTick = preview.tick
         }
     }
+
+    /// The live output for the edit's sound, opened on first use. Muted play
+    /// still hands silence of the same length, so unmuting stays in sync.
+    private func editSoundOutput() -> (any EditSoundOutput)? {
+        if let output = shotCache.soundOutput { return output }
+        guard audioEnabled else { return nil }
+        do { shotCache.soundOutput = try shotCache.makeSoundOutput() }
+        catch { report(StudioError.message("Audio unavailable: \(error.localizedDescription)")) }
+        return shotCache.soundOutput
+    }
+}
+
+/// Where the edit preview's sound goes: the live speaker, or a recorder in tests.
+@MainActor protocol EditSoundOutput: AnyObject {
+    func play(_ samples: [Float])
+    func pause()
+}
+
+extension AppleSound: EditSoundOutput {
+    func play(_ samples: [Float]) { enqueue(samples) }
+    func pause() { drain() }
 }
 #endif

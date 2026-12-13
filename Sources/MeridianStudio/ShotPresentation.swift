@@ -24,13 +24,19 @@ extension Editor {
 
     /// Show `source` through `eye`, holding the free view to come back to.
     func present(_ source: Game, through eye: Camera) -> (game: Game, camera: Camera?) {
-        var eye = eye
+        let eye = framed(eye)
         if shotCache.freeCamera == nil { shotCache.freeCamera = game.camera }
+        if game.camera != eye { game.camera = eye }
+        return (source, eye)
+    }
+
+    /// A camera's eye widened so its output frame fits the view.
+    func framed(_ eye: Camera) -> Camera {
+        var eye = eye
         if let size = viewport?.bounds.size, size.height > 0 {
             eye.fovY = CameraGuides.viewFOV(eye.fovY, frame: outputFrame(in: size), in: size)
         }
-        if game.camera != eye { game.camera = eye }
-        return (source, eye)
+        return eye
     }
 
     /// Run with the free view in place of a looked-through eye, so saves store the user's view.
