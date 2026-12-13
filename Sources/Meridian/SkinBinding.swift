@@ -99,9 +99,8 @@ public struct SkinBinding: Codable, Sendable, Equatable {
         guard keys.count <= Self.maximumKeys else { throw fail("at most \(Self.maximumKeys) shape keys") }
         var names = Set<String>()
         for key in keys {
-            guard key.name.contains(where: { !$0.isWhitespace }), key.name.count <= 160, !key.name.contains("."),
-                  names.insert(key.name).inserted else {
-                throw fail("shape key names are unique, non-empty and have no '.'")
+            guard key.name.contains(where: { !$0.isWhitespace }), key.name.count <= 160, names.insert(key.name).inserted else {
+                throw fail("shape key names are unique, non-empty and at most 160 characters")
             }
             guard key.vertices.count == key.offsets.count, ascending(key.vertices),
                   key.offsets.allSatisfy({ $0.within(1e6) }) else {

@@ -83,6 +83,9 @@ public struct PropertyTrack: Codable, Equatable, Sendable {
             if path.hasPrefix("light.cone."), entity.light?.cone == nil { throw TrackError("\(label) needs a spot cone on \(id)") }
             if path.hasPrefix("audio."), entity.audio == nil { throw TrackError("\(label) needs an audio emitter on \(id)") }
             if path.hasPrefix("camera."), let problem = CameraRig.trackProblem(path, on: entity) { throw TrackError(problem) }
+            if let key = AnimationRegistry.shapeKeyName(path), entity.shapeKeys?[key] == nil {
+                throw TrackError("\(label) needs shape key '\(key)' set on \(id); give the entity a value for it first")
+            }
         case .light(let index):
             if let lights, index >= lights {
                 throw TrackError("\(target) does not exist; the environment has \(lights) light\(lights == 1 ? "" : "s")")
@@ -179,7 +182,7 @@ extension Array where Element == PropertyTrack {
 
     func apply(to entity: inout Entity, at time: Double) {
         for track in self where track.target.entityID == entity.id {
-            guard let access = AnimationRegistry.entityPaths[track.path], let values = track.sample(at: time) else { continue }
+            guard let access = AnimationRegistry.entityAccess(track.path), let values = track.sample(at: time) else { continue }
             access.apply(values, to: &entity)
         }
     }

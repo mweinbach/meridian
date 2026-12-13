@@ -67,6 +67,8 @@ struct GLTFScene: Sendable {
     var clips: [GLTFClip]
     /// glTF node names, for morph curves on mesh nodes that are not joints.
     let nodeNames: [String?]
+    /// Morph target names of each node's mesh, empty where the file names none.
+    let morphNames: [[String]]
     private let instances: [Instance]
     private let skins: [Int: GLTFSkin]
     private let dualAtRest: Set<Int>
@@ -134,6 +136,10 @@ struct GLTFScene: Sendable {
             return try GLTFPose(node, mesh: mesh)
         }
         poses = base
+        morphNames = nodes.indices.map { i in
+            let names = nodes[i].mesh.flatMap { meshes[$0].extras?.targetNames } ?? []
+            return names.count == base[i].weights.count ? names : []
+        }
 
         let materials = GLTFMaterials(source)
         var cache: [Int: [GLTFPrimitive]] = [:]

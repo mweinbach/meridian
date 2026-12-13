@@ -98,7 +98,7 @@ extension Game {
             table.map { AnimatableValue(property: $0.property, value: $0.read(subject)) }
         }
         switch target {
-        case .entity(let id): return entities[id].map { values(AnimationRegistry.entity, $0) }
+        case .entity(let id): return entities[id].map { values(AnimationRegistry.entity + AnimationRegistry.shapeKeys(of: $0), $0) }
         case .light(let i):
             return environment.lights.indices.contains(i) ? values(AnimationRegistry.light, environment.lights[i]) : nil
         case .environment: return values(AnimationRegistry.environment, environment)

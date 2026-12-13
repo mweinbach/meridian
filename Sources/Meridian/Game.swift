@@ -75,6 +75,8 @@ public struct Entity: Codable, Sendable, Equatable {
     public var joint: String?
     /// Layers, joint keys and constraints over the clip, on the world clock.
     public var poseStack: PoseStack?
+    /// Shape key values on this entity, by key name, over the model's own.
+    public var shapeKeys: [String: Float]?
     /// Makes this entity a camera that shots can look through. Never drawn.
     public var camera: CameraRig?
     var fragment: FractureFragment?

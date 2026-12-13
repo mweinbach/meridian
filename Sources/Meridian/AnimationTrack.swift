@@ -42,6 +42,8 @@ struct PoseSample: Hashable, Sendable {
     var layers: [LayerSample] = []
     var keys: [JointSample] = []
     var constraints: [ConstraintSample] = []
+    /// Shape key values set on the entity, in name order.
+    var shapeKeys: [ShapeKeySample] = []
 }
 
 /// Use the same sampler for mesh skinning and joint-relative children. Only
@@ -227,6 +229,7 @@ extension Model {
             try pose.reach(chain, target: goal.target, pole: goal.pole, weight: reach.weight, local: &local)
         }
         try scene.constrain(sample.constraints, local: &local)
+        scene.apply(sample.shapeKeys, to: &local)
         return local
     }
 

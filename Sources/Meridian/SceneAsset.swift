@@ -193,6 +193,7 @@ struct Assets {
         }
         if let keys = entity.clips { try validateClips(keys, on: entity) }
         if let stack = entity.poseStack { try validatePoseStack(stack, on: entity) }
+        if let keys = entity.shapeKeys { try validateShapeKeys(keys, on: entity) }
         let height = entity.visualMaterial.flatMap { VisualMaterial.named($0, library: materials) }?.height
         for (name, kind) in [(entity.texture,"texture"), (entity.normalMap,"normal"), (entity.orm,"orm"), (height,"height")] {
             guard let key = name else { continue }

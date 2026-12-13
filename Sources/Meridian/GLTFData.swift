@@ -89,7 +89,20 @@ struct GLTFDocument: Decodable {
         let targets: [[String: Int]]?
         let extras: Extras?
     }
-    struct Geometry: Decodable { let primitives: [Primitive]; let weights: [Float]? }
+    struct Geometry: Decodable {
+        /// `extras.targetNames`, the convention exporters use to name morph targets.
+        struct Extras: Decodable {
+            let targetNames: [String]?
+            enum Key: CodingKey { case targetNames }
+            init(from decoder: Decoder) {
+                let fields = try? decoder.container(keyedBy: Key.self)
+                targetNames = try? fields?.decode([String].self, forKey: .targetNames)
+            }
+        }
+        let primitives: [Primitive]
+        let weights: [Float]?
+        let extras: Extras?
+    }
     struct Node: Decodable {
         let name: String?
         let mesh, skin: Int?

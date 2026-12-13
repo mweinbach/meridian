@@ -14,7 +14,7 @@ public enum AnimationRegistry {
 
     public static func property(_ path: String, on target: AnimationTarget) -> AnimatableProperty? {
         switch target {
-        case .entity: entityPaths[path]?.property
+        case .entity: entityAccess(path)?.property
         case .light: lightPaths[path]?.property
         case .environment: environmentPaths[path]?.property
         case .camera: cameraPaths[path]?.property
