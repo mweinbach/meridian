@@ -98,6 +98,22 @@ A `mesh` shape's `source` may be a model: `sourcePart` picks one part by zero-ba
 
 Every step's result is cached under a 128-bit digest of the base, the encoded edits up to that step and the exact contents of every operand and texture they read. Changing a late entry reruns the stack only from the first changed step. The cache is process-wide, holds about 384 MB, and evicts least recently used entries. A hit is the mesh the step would have built. `PolyStackCache.shared.isEnabled = false` turns it off, and the results stay the same.
 
+## Measured costs
+
+Release build, Apple silicon, `MERIDIAN_MESH_BENCHMARK=1 swift test -c release --filter PolyModifierBenchmarks`:
+
+| step | time |
+| --- | --- |
+| `boolean` difference of two 101,760-triangle spheres, then a `part` entry, cold | 0.42 s |
+| the same stack with only the `part` entry changed | 0.044 s |
+| the same stack rebuilt unchanged | 0.028 s |
+| the operand sphere changed: operand and reader rebuilt | 0.54 s |
+| the same stack with the cache off | 0.67 s |
+| `PolyMesh(Mesh)` of a 261,120-triangle sphere, with quad recovery | 0.33 s |
+| `PolyMesh.mesh()` of the resulting 131,072 quads | 0.060 s |
+
+The boolean result has 51,654 polygons on 103,712 triangles.
+
 ## Agent operations
 
 - `shape`, `shapeEdits` and `shapeTopology` take the new kinds and fields in `edits`. `shape` also accepts `sourcePart`.

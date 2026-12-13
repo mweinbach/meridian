@@ -8,8 +8,13 @@ public extension PolyMesh {
     public init(_ mesh: Mesh, recoverQuads: Bool = true) throws {
         let source = mesh.vertices, (low, high) = mesh.bounds
         let tolerance = max(1e-9, 1e-6 * max(high.x - low.x, high.y - low.y, high.z - low.z))
-        var weld = [Int](repeating: 0, count: source.count), positions: [V3] = []
-        var cells: [SIMD3<Int64>: [Int]] = [:]
+        // Each cell keeps a linked list of welded points (head per cell, next per point),
+        // so a vertex costs 27 lookups and no allocation. The weld takes the lowest
+        // matching index, as a scan in any order would.
+        var weld = [Int](repeating: 0, count: source.count), positions: [V3] = [], next: [Int] = []
+        var heads: [SIMD3<Int64>: Int] = [:]
+        heads.reserveCapacity(source.count)
+        positions.reserveCapacity(source.count)
         let cell = Double(tolerance) * 2
         func key(_ p: V3) -> SIMD3<Int64> {
             SIMD3(Int64((Double(p.x) / cell).rounded(.down)), Int64((Double(p.y) / cell).rounded(.down)),
@@ -19,30 +24,35 @@ public extension PolyMesh {
             let p = vertex.position, home = key(p)
             var match = Int.max
             for dx in -1...1 { for dy in -1...1 { for dz in -1...1 {
-                for j in cells[home &+ SIMD3(Int64(dx), Int64(dy), Int64(dz))] ?? [] where j < match {
-                    if length(positions[j] - p) <= tolerance { match = j }
+                var j = heads[home &+ SIMD3(Int64(dx), Int64(dy), Int64(dz))] ?? -1
+                while j >= 0 {
+                    if j < match && length(positions[j] - p) <= tolerance { match = j }
+                    j = next[j]
                 }
             } } }
             if match == .max {
                 match = positions.count
                 positions.append(p)
-                cells[home, default: []].append(match)
+                next.append(heads[home] ?? -1)
+                heads[home] = match
             }
             weld[i] = match
         }
         var builder = PolyBuilder(positions: positions), ends: [(V3, V3)] = []
         let indices = mesh.indices
+        ends.reserveCapacity(indices.count)
         for t in stride(from: 0, to: indices.count, by: 3) {
-            let r = (0..<3).map { Int(indices[t + $0]) }, v = r.map { weld[$0] }
-            guard v[0] != v[1], v[1] != v[2], v[2] != v[0] else { continue }
-            builder.face(v, r.map { source[$0].uv }, part: 0)
-            for j in 0..<3 {
-                let a = source[r[j]], b = source[r[(j + 1) % 3]]
-                ends.append((a.normal, b.normal))
-            }
+            let r0 = Int(indices[t]), r1 = Int(indices[t + 1]), r2 = Int(indices[t + 2])
+            let v0 = weld[r0], v1 = weld[r1], v2 = weld[r2]
+            guard v0 != v1, v1 != v2, v2 != v0 else { continue }
+            builder.face([v0, v1, v2], [source[r0].uv, source[r1].uv, source[r2].uv], part: 0)
+            ends.append((source[r0].normal, source[r1].normal))
+            ends.append((source[r1].normal, source[r2].normal))
+            ends.append((source[r2].normal, source[r0].normal))
         }
         // A hard edge is any edge whose two sides disagree on an endpoint normal.
         var seen: [Int: Int] = [:]
+        seen.reserveCapacity(builder.corners.count)
         let n = positions.count
         for h in builder.corners.indices {
             let f = h / 3, a = builder.corners[h], b = builder.corners[f * 3 + (h + 1) % 3]
