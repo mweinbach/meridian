@@ -148,6 +148,7 @@ private final class Guides: NSView {
             let settings = try settings()
             let scene = editor.presentedScene(aspect: settings.renderAspect)
             try renderer.present(scene, settings: settings, in: metal, edr: false)
+            editor.updatePictureInPicture(renderer: renderer)
             lastError = nil
             frames += 1
             let elapsed = now - reportTime
@@ -295,6 +296,7 @@ private final class Guides: NSView {
         case 53:
             if editor.playing { editor.togglePlay() }
             else if editor.pickingDestination { editor.pickingDestination = false }
+            else if editor.shots.pickingFocus != nil { editor.shots.pickingFocus = nil }
             else if drag != nil { drag = nil; editor.finishGesture(cancel: true) }
             else if editor.tool == .sculpt { editor.activate(.move) }
             else { editor.choose(.world) }
@@ -641,6 +643,7 @@ private final class Guides: NSView {
                 stroke(path, .systemYellow, angle == cone.outer ? 1.2 : 0.7)
             }
         }
+        CameraOverlay.draw(editor, size: bounds.size)
         if editor.posed != nil { editor.drawPose(view: rays, badge: badge); return }
         drawSelection(ring: ring, stroke: stroke, point: point, badge: badge)
     }
@@ -769,6 +772,7 @@ private final class Guides: NSView {
                                   option: flags.contains(.option)) { refreshGuides(); return }
         if modal != nil { modal = nil; editor.confirmTransform(); refreshGuides(); return }
         if editor.pickingDestination { editor.pickDestination(at: p / size, aspect: aspect); return }
+        if editor.shots.pickingFocus != nil { editor.pickFocusTarget(uv: p / size, aspect: aspect); refreshGuides(); return }
         if event.modifierFlags.contains(.option) { start(.orbit, at: p); return }
         if editor.tool == .sculpt {
             start(.sculpt, at: p)
@@ -788,6 +792,7 @@ private final class Guides: NSView {
                 guard let pos = project(lights[i].position) else { return false }
                 return distance(p, pos) <= 8
             }) { target = .light(index) }
+            else if let id = editor.cameraHit(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)), size: bounds.size) { target = .entity(id) }
             else if let id = editor.game.pick(uv: p / size, aspect: aspect) {
                 // A locked object is a backdrop: clicking it neither selects nor clears.
                 guard editor.pickable(id) else { return }

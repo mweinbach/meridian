@@ -38,6 +38,7 @@ public struct CameraKey: Codable, Equatable, Sendable, TimelineKey {
         result.pitch = pitch ?? 0
         result.fovY = fovY ?? game.camera.fovY
         result.lens = lens
+        result.roll = nil
         if let anchor, let parent = game.presentedEntity(anchor) {
             let p = parent.position + Basis(parent).rotate(position)
             result.position = p.inWorld ? p : parent.position

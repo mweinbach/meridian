@@ -10,7 +10,7 @@ import Meridian
     let id = UUID()
     let plan: RenderJobPlan
     let base: URL
-    fileprivate let scene: Game
+    let scene: Game
     @Published fileprivate(set) var status = Status.queued
     @Published fileprivate(set) var frame = 0
     @Published fileprivate(set) var frames: Int
@@ -40,7 +40,7 @@ import Meridian
         return URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL
     }
 
-    fileprivate func record(_ progress: RenderProgress) {
+    func record(_ progress: RenderProgress) {
         frame = progress.frame + 1
         frames = progress.frames
         if progress.written { written += 1; renderSeconds += progress.seconds } else { skipped += 1 }
@@ -65,16 +65,13 @@ import Meridian
         if entries.contains(where: { $0.active && URL(fileURLWithPath: $0.plan.output, relativeTo: $0.base).standardizedFileURL.path == output }) {
             throw RenderJobError("Another queued shot already writes \(plan.output)")
         }
-        let length: Int
-        if let ticks = plan.ticks { length = ticks }
-        else if let name = item.sequence, let shot = game.cutscenes[name] { length = shot.duration - plan.startTick }
-        else { throw RenderJobError("Give the shot a length, or render a sequence") }
+        let length = try plan.length(in: game)
         guard length > 0 else { throw RenderJobError("The shot starts after the sequence ends") }
         if let name = item.sequence, game.cutscenes[name] == nil { throw RenderJobError("No sequence named \(name)") }
         let copy = try game.fork()
         copy.stopCutscene()
         let ticks = length
-        let entry = RenderEntry(plan: plan, base: base, scene: copy, frames: plan.frames(ticks: ticks))
+        let entry = RenderEntry(plan: plan, base: base, scene: copy, frames: plan.contactSheet ? 1 : plan.frames(ticks: ticks))
         entries.append(entry)
         startNext()
         return entry
@@ -139,6 +136,7 @@ import Meridian
     private static func render(_ entry: RenderEntry) async throws {
         let plan = entry.plan, base = entry.base
         if plan.format == .movie {
+            if RenderEdit.handles(plan) { try await editMovie(entry); return }
             let (game, ticks) = try RenderSequence.prepare(plan, base: base, game: try entry.scene.fork())
             try await movie(entry, game: game, ticks: ticks)
             return
@@ -151,7 +149,6 @@ import Meridian
     /// Prepare and render on a worker thread, so a long start tick or trace never stalls the editor.
     @concurrent private static func sequence(_ plan: RenderJobPlan, scene: sending Game, base: URL, raster: RasterBox?,
                                              progress: @escaping @Sendable (RenderProgress) -> Void) async throws {
-        let (game, ticks) = try RenderSequence.prepare(plan, base: base, game: scene)
         let inner: FrameRenderer
         if let raster {
             inner = FrameRenderer(name: "Metal raster", indirect: true) { scene, settings, _ in
@@ -170,6 +167,11 @@ import Meridian
             try Task.checkCancellation()
             return try inner.render($0, $1, $2)
         }
+        if RenderEdit.handles(plan) {
+            _ = try RenderSequence.render(plan, base: base, live: scene, renderer: frames, progress: progress)
+            return
+        }
+        let (game, ticks) = try RenderSequence.prepare(plan, base: base, game: scene)
         _ = try RenderSequence.run(plan, game: game, ticks: ticks, base: base, renderer: frames, progress: progress)
     }
 
@@ -200,9 +202,10 @@ import Meridian
             try Task.checkCancellation()
             return try inner.render($0, $1, $2)
         }
-        try await AppleMovie.export(game, to: target, frames: frames, settings: plan.settings, ticks: ticks, fps: plan.fps,
+        let shot = plan.item.shot == nil ? nil : game.currentShot
+        try await AppleMovie.export(game, to: target, frames: frames, settings: plan.settings(for: shot), ticks: ticks, fps: plan.fps,
                                     shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
-                                    transform: plan.transform, progress: { frame, count in
+                                    transform: plan.transform(for: shot), progress: { frame, count in
             let now = clock.now, elapsed = now - last
             last = now
             entry.record(RenderProgress(item: 0, name: plan.name, frame: frame, frames: count, written: true,

@@ -131,6 +131,8 @@ enum StudioError: LocalizedError {
     var timelineOrigin: (doc: Cutscene, selection: Set<KeyRef>)?
     var keyClipboard: KeyClipboard?
     let renders = RenderQueue()
+    @Published var shots = ShotSession() { didSet { invalidate() } }
+    let shotCache = ShotCache()
     var opening: CutscenePlayback?
     @Published var exportProgress: Double?
     var exportTask: Task<Void, Never>?
@@ -928,7 +930,7 @@ enum StudioError: LocalizedError {
     }
 
     func navigate(_ camera: Camera) {
-        guard camera.isValid else { return }
+        guard camera.isValid, !steerCamera(camera) else { return }
         game.camera = camera
         if !playing && selection == .world { objectWillChange.send() }
         invalidate()

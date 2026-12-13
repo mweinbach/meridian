@@ -81,7 +81,7 @@ enum TimelineDrawing {
         case (124, [.shift]): editor.jumpToMarker(forward: true)
         case (115, []): editor.setPlayhead(0)
         case (119, []): editor.setPlayhead(editor.timelineDocument?.duration ?? 0)
-        case (49, []): if editor.timeline.loop == nil { editor.playOrPauseSequence() }
+        case (49, []): if editor.timeline.loop == nil { editor.playOrPauseSequence() } else { editor.toggleLoopPlayback() }
         case (53, []): editor.timeline.selection = []
         default:
             switch (key, flags) {
