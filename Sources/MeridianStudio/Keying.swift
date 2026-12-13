@@ -29,7 +29,7 @@ extension Editor {
         case .light(let i): shownEnvironment.lights.indices.contains(i) ? AnimationRegistry.value(path, of: shownEnvironment.lights[i]) : nil
         case .environment: AnimationRegistry.value(path, of: shownEnvironment)
         case .camera: AnimationRegistry.value(path, of: game.camera)
-        case .material(let name): game.visualMaterials[name].flatMap { AnimationRegistry.value(path, of: $0) }
+        case .material(let name): shownMaterial(name).flatMap { AnimationRegistry.value(path, of: $0) }
         }
     }
 

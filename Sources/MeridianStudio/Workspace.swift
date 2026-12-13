@@ -124,6 +124,7 @@ struct Workspace: View {
                     Button("Cancel", action: editor.cancelSceneLoad).controlSize(.mini)
                     Divider().frame(height: 13)
                 }
+                InterchangeStatus(studio: editor.materialStudio)
                 if let progress = editor.exportProgress {
                     ProgressView(value: progress).frame(width: 110)
                     Text("Exporting \(progress, format: .percent.precision(.fractionLength(0)))")
@@ -282,6 +283,7 @@ private struct Outliner: View {
                     ForEach(ShapeRecipe.kinds, id: \.self) { kind in
                         Button(kind == "roundedBox" ? "Rounded Box" : kind.capitalized) { editor.create(kind) }
                     }
+                    EditableMeshMenu(editor: editor)
                     Divider()
                     Button("Hanging Cloth") { editor.create("cloth") }
                     Button("Liquid Tank", action: editor.addLiquid)
@@ -434,6 +436,7 @@ private struct Outliner: View {
         }.padding(.leading, CGFloat(min(6, node?.depth ?? 0) * 13 + 6)).padding(.trailing, 7).frame(height: 28)
             .foregroundStyle(selected ? Ink.mint : Ink.text)
             .background(active ? Ink.mint.opacity(0.18) : selected ? Ink.mint.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .materialDrop(editor, id: node?.id)
     }
 }
 

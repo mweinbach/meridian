@@ -158,6 +158,7 @@ struct Inspector: View {
             HStack(spacing: 1) {
                 tab("Inspector", "slider.horizontal.3", mission: false)
                 tab("Mission", "flag", mission: true)
+                MaterialsTab(editor: editor)
                 Spacer()
                 if editor.showingMission, editor.game.mission != nil {
                     Button(action: editor.testMission) {
@@ -165,13 +166,15 @@ struct Inspector: View {
                             .padding(.horizontal, 9).frame(height: 25).foregroundStyle(Ink.mint)
                             .background(Ink.mint.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
                     }.buttonStyle(.plain).help("Test the mission from the beginning. Esc restores your scene.")
-                } else if !editor.showingMission && editor.selection != .world {
+                } else if !editor.showingMission && !editor.showingMaterials && editor.selection != .world {
                     GlyphButton("plus.square.on.square", "Duplicate  ⌘D", action: editor.duplicate)
                     GlyphButton("trash", "Delete object and descendants", action: editor.deleteSelection)
                 }
             }.padding(.horizontal, 9).frame(height: 42)
             if editor.showingMission {
                 MissionPanel(editor: editor)
+            } else if editor.showingMaterials {
+                ScrollView { MaterialLibraryPanel(editor: editor, studio: editor.materialStudio).padding(.bottom, 14) }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -188,8 +191,9 @@ struct Inspector: View {
     }
 
     private func tab(_ label: String, _ symbol: String, mission: Bool) -> some View {
-        let selected = mission == editor.showingMission
+        let selected = mission == editor.showingMission && (mission || !editor.showingMaterials)
         return Button {
+            editor.showingMaterials = false
             if mission { editor.showMission() }
             else { editor.focusViewport(); editor.showingMission = false }
         } label: {
@@ -290,7 +294,8 @@ struct Inspector: View {
         }
         if !item.isFluid {
             PhysicalMaterialPanel(editor: editor, item: item)
-            materialPanel(item)
+            MaterialAssignmentPanel(editor: editor, item: item)
+            if item.visualMaterial == nil { materialPanel(item) }
         } else {
             GroupPanel("Liquid surface", "drop") {
                 tint("Base color", item.liquidColor) { color in editor.modify { $0.color = color } }
@@ -726,6 +731,12 @@ private struct ShapeFields: View {
 
     var body: some View {
         Text("\(recipe.kind.capitalized) · Edits apply to every instance.").font(.system(size: 10)).foregroundStyle(Ink.muted)
+        if recipe.kind == "mesh" { MeshSourceFields(editor: editor, key: key, recipe: recipe) }
+        else { primitiveFields }
+        if recipe.kind != "hair" { SmoothingField(editor: editor, key: key, recipe: recipe) }
+    }
+
+    @ViewBuilder private var primitiveFields: some View {
         if !["lathe", "extrude"].contains(recipe.kind) && recipe.radii == nil {
             number(recipe.kind == "hair" ? "Root radius · m" : "Radius · m", Double(recipe.radius)) { v in change { $0.radius = Float(v) } }
         }

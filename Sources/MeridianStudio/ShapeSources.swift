@@ -1,0 +1,85 @@
+#if os(macOS)
+import Meridian
+import SwiftUI
+
+extension Editor {
+    /// Sources a `"mesh"` shape can start from: the built-in cube and sphere, then the project's OBJ meshes.
+    var editableMeshSources: [String] {
+        ["cube", "sphere"] + game.meridianAssets.filter { $0.value.kind == "mesh" }.keys.sorted()
+    }
+
+    /// A polygon-editable shape built from a mesh asset or primitive, placed as a new object.
+    func createEditableMesh(from source: String) {
+        guard !playing, editableMeshSources.contains(source) else { return }
+        let base = source.split(separator: "/").last.map(String.init) ?? source
+        let key = name("Editable " + (base.prefix(1).uppercased() + base.dropFirst()), asset: true)
+        edit("Add \(key)") { game in
+            try game.modelShape(ShapeRecipe(kind: "mesh", source: source), as: key)
+            try insert(mesh: key)
+        }
+    }
+
+    func setShape(_ key: String, _ recipe: ShapeRecipe) {
+        edit { game in
+            do { try game.modelShape(recipe, as: key) }
+            catch let error as ModelingError { throw StudioError.message(error.description) }
+        }
+    }
+}
+
+/// The hierarchy's “Editable Mesh” submenu.
+struct EditableMeshMenu: View {
+    @ObservedObject var editor: Editor
+
+    var body: some View {
+        Menu("Editable Mesh") {
+            ForEach(editor.editableMeshSources, id: \.self) { source in
+                Button(source == "cube" || source == "sphere" ? source.capitalized : source) { editor.createEditableMesh(from: source) }
+            }
+        }.help("A shape that starts from a mesh and can carry a polygon edit stack")
+    }
+}
+
+/// The source of a `"mesh"` shape recipe.
+struct MeshSourceFields: View {
+    let editor: Editor
+    let key: String
+    let recipe: ShapeRecipe
+
+    var body: some View {
+        choice("Source", value: recipe.source, options: editor.editableMeshSources, optional: false) { source in
+            guard let source, source != recipe.source else { return }
+            var next = recipe
+            next.source = source
+            editor.setShape(key, next)
+        }.help("Built-in cube or sphere, or an OBJ mesh in the project. The shape rebuilds when the file changes.")
+        if let edits = recipe.edits, !edits.isEmpty {
+            Text("\(edits.count) polygon edit\(edits.count == 1 ? "" : "s") run on this source.")
+                .font(.system(size: 10)).foregroundStyle(Ink.muted)
+        }
+    }
+}
+
+/// Auto-smooth angle: faces bent more than this meet at a hard edge.
+struct SmoothingField: View {
+    let editor: Editor
+    let key: String
+    let recipe: ShapeRecipe
+
+    var body: some View {
+        HStack {
+            number("Smoothing · °", Double(recipe.smoothing ?? .pi / 6) * 180 / .pi) { degrees in
+                guard (0...180).contains(degrees) else { editor.message = "Use a smoothing angle from 0° to 180°."; return }
+                var next = recipe
+                next.smoothing = Float(degrees * .pi / 180)
+                editor.setShape(key, next)
+            }
+            GlyphButton("arrow.uturn.backward", "Restore the default 30° and, without edits, the original primitive") {
+                var next = recipe
+                next.smoothing = nil
+                editor.setShape(key, next)
+            }.disabled(recipe.smoothing == nil)
+        }.help("Edges bent more than this angle render sharp. Setting it rebuilds a primitive as polygons; the default is 30°.")
+    }
+}
+#endif

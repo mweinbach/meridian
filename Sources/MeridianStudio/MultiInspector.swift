@@ -70,6 +70,7 @@ struct MultiInspector: View {
                 editor.modifyAll("Set scale") { if !$0.isFluid { $0.scale[axis] = Float(max(0.001, v)) } }
             }
         }
+        MultiMaterialPanel(editor: editor)
         GroupPanel("Material", "circle.lefthalf.filled") {
             color()
             level("Metallic", { $0.metallic }) { v in editor.modifyAll("Set metallic") { $0.metallic = v } }

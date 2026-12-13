@@ -90,6 +90,16 @@ struct History {
             undo[undo.count - 1] = last
             return
         }
+        // A continuous scene-level edit, such as dragging a shared material's colour,
+        // keeps the oldest image so one undo returns to before the whole adjustment.
+        if let key = record.coalesce, var last = undo.last, last.coalesce == key,
+           record.time.timeIntervalSince(last.time) < Self.coalesceWindow,
+           case .scene = last.change, case .scene = record.change {
+            last.after = record.after
+            last.time = record.time
+            undo[undo.count - 1] = last
+            return
+        }
         undo.append(record)
         trim()
     }
