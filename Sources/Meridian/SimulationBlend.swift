@@ -10,11 +10,18 @@ import Foundation
 /// the nearer tick. A particle that jumps further in a tick than its speed
 /// allows was reborn elsewhere; it follows its old velocity until the
 /// midpoint and its new one after, instead of streaking across the domain.
+///
+/// In `velocity` mode a record with a `position` and a `velocity` moves on
+/// the cubic through both ticks' positions and velocities, and its
+/// `orientation` turns by its angular velocity from both ends, so a body
+/// spinning more than half a turn per tick still turns the right way.
 enum SimulationBlend {
-    static func blend(_ a: SimulationColumns, _ b: SimulationColumns, _ t: Double) throws -> SimulationColumns {
+    static func blend(_ a: SimulationColumns, _ b: SimulationColumns, _ t: Double,
+                      velocity: Bool = false) throws -> SimulationColumns {
         if t <= 0 { return a }
         if t >= 1 { return b }
         let walk = try Walk(ColumnReader(a), ColumnReader(b), t)
+        walk.velocity = velocity
         _ = try walk.value(0, 0)
         return walk.out
     }
@@ -23,6 +30,7 @@ enum SimulationBlend {
         let a, b: ColumnReader
         let t: Double
         var out = SimulationColumns()
+        var velocity = false
         var nearA: Bool { t < 0.5 }
 
         init(_ a: ColumnReader, _ b: ColumnReader, _ t: Double) {
@@ -114,21 +122,115 @@ enum SimulationBlend {
             let (lead, other) = nearA ? (ea, eb) : (eb, ea)
             let lookup = Dictionary(other.map { ($0.key, $0.value) }, uniquingKeysWith: { x, _ in x })
             let particles = try particleJumps(ea, eb)
+            let motion = velocity ? try rigidMotion(ea, eb) : nil
             out.shape.append(SimulationColumns.Tag.keyed.rawValue)
+            var turned = false
             for entry in lead {
                 let bytes = Array(entry.key.utf8)
                 out.shape.append(SimulationColumns.Tag.key.rawValue)
                 SimulationColumns.appendVarint(bytes.count, to: &out.shape)
                 out.shape.append(contentsOf: bytes)
                 guard let match = lookup[entry.key] else {
-                    try copy(nearA ? a : b, entry.value)
+                    if let motion, entry.key == "orientation", let p = try attitude(a, ea), let q = try attitude(b, eb) {
+                        write(turn(p, motion.wa, q, motion.wb))
+                        turned = true
+                    } else { try copy(nearA ? a : b, entry.value) }
                     continue
                 }
                 let (x, y) = nearA ? (entry.value, match) : (match, entry.value)
                 if entry.key == "positions", let particles { try reborn(x, y, particles) }
-                else { try value(x, y, angle: ["yaw", "pitch", "roll"].contains(entry.key)) }
+                else if let motion, entry.key == "position", let pa = d3(a, x), let pb = d3(b, y) {
+                    write(hermite(pa, motion.va, pb, motion.vb))
+                } else if let motion, entry.key == "orientation", let p = try attitude(a, ea), let q = try attitude(b, eb) {
+                    write(turn(p, motion.wa, q, motion.wb))
+                    turned = true
+                } else { try value(x, y, angle: ["yaw", "pitch", "roll"].contains(entry.key)) }
+            }
+            // A body that starts turning gains a stored orientation; keep the turn.
+            if let motion, !turned, motion.wa != .zero || motion.wb != .zero,
+               let p = try attitude(a, ea), let q = try attitude(b, eb) {
+                let bytes = Array("orientation".utf8)
+                out.shape.append(SimulationColumns.Tag.key.rawValue)
+                SimulationColumns.appendVarint(bytes.count, to: &out.shape)
+                out.shape.append(contentsOf: bytes)
+                write(turn(p, motion.wa, q, motion.wb))
             }
             out.shape.append(SimulationColumns.Tag.keyedEnd.rawValue)
+        }
+
+        /// A record's rotation: its stored quaternion, or the one its angles describe.
+        func attitude(_ r: ColumnReader, _ e: [(key: String, value: Int)]) throws -> Quaternion? {
+            if let q = e.first(where: { $0.key == "orientation" }) {
+                return r.tag(q.value) == .rotation ? rotation(r, q.value) : nil
+            }
+            func angle(_ key: String) throws -> Double? {
+                guard let v = e.first(where: { $0.key == key })?.value else { return 0 }
+                switch r.tag(v) {
+                case .float: return Double(try r.float(v))
+                case .double: return try r.double(v)
+                case .null: return 0
+                default: return nil
+                }
+            }
+            guard e.contains(where: { $0.key == "yaw" }), let yaw = try angle("yaw"), let pitch = try angle("pitch"),
+                  let roll = try angle("roll") else { return nil }
+            return Quaternion(pitch: pitch, yaw: yaw, roll: roll)
+        }
+
+        func d3(_ r: ColumnReader, _ i: Int) -> D3? {
+            guard r.tag(i) == .unkeyed, Int(r.tokens[i].a) == i + 4, (1...3).allSatisfy({ r.tag(i + $0) == .double }) else { return nil }
+            let d = (1...3).map { Double(bitPattern: r.columns.doubles[Int(r.tokens[i + $0].a)]) }
+            return D3(d[0], d[1], d[2])
+        }
+
+        func v3(_ r: ColumnReader, _ i: Int) -> D3? {
+            guard r.tag(i) == .unkeyed, Int(r.tokens[i].a) == i + 4, (1...3).allSatisfy({ r.tag(i + $0) == .float }) else { return nil }
+            let d = (1...3).map { Double(Float(bitPattern: r.columns.floats[Int(r.tokens[i + $0].a)])) }
+            return D3(d[0], d[1], d[2])
+        }
+
+        /// Linear and angular velocity at both ends of a rigid record.
+        func rigidMotion(_ ea: [(key: String, value: Int)], _ eb: [(key: String, value: Int)]) throws
+            -> (va: D3, vb: D3, wa: D3, wb: D3)? {
+            func find(_ e: [(key: String, value: Int)], _ key: String) -> Int? { e.first { $0.key == key }?.value }
+            guard find(ea, "position") != nil, let i = find(ea, "velocity"), let j = find(eb, "velocity"),
+                  let va = d3(a, i), let vb = d3(b, j) else { return nil }
+            func spin(_ r: ColumnReader, _ e: [(key: String, value: Int)]) throws -> D3 {
+                guard let body = find(e, "body"), r.tag(body) == .keyed,
+                      let w = try entries(r, body).first(where: { $0.key == "angularVelocity" }) else { return .zero }
+                return v3(r, w.value) ?? .zero
+            }
+            return (va, vb, try spin(a, ea), try spin(b, eb))
+        }
+
+        func hermite(_ pa: D3, _ va: D3, _ pb: D3, _ vb: D3) -> D3 {
+            let s = t, s2 = s * s, s3 = s2 * s, dt = Game.timeStep
+            let h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s, h01 = -2 * s3 + 3 * s2, h11 = s3 - s2
+            let v = pa * h00 + va * (h10 * dt) + pb * h01 + vb * (h11 * dt)
+            return all(v .== v) && v.x.isFinite && v.y.isFinite && v.z.isFinite ? v : (nearA ? pa : pb)
+        }
+
+        /// Turn forward from one tick and back from the next, then meet between.
+        func turn(_ p: Quaternion, _ wa: D3, _ q: Quaternion, _ wb: D3) -> Quaternion {
+            let dt = Game.timeStep
+            let forward = p.turned(by: wa * (t * dt)), back = q.turned(by: wb * (-(1 - t) * dt))
+            return forward.slerp(to: back, t).normalized ?? (nearA ? p : q)
+        }
+
+        func write(_ v: D3) {
+            out.shape.append(contentsOf: [SimulationColumns.Tag.unkeyed.rawValue, SimulationColumns.Tag.double.rawValue,
+                                          SimulationColumns.Tag.double.rawValue, SimulationColumns.Tag.double.rawValue,
+                                          SimulationColumns.Tag.unkeyedEnd.rawValue])
+            out.doubles.append(contentsOf: [v.x.bitPattern, v.y.bitPattern, v.z.bitPattern])
+        }
+
+        func write(_ r: Quaternion) {
+            out.shape.append(contentsOf: [SimulationColumns.Tag.rotation.rawValue, SimulationColumns.Tag.unkeyed.rawValue])
+            for v in [r.x, r.y, r.z, r.w] {
+                out.shape.append(SimulationColumns.Tag.double.rawValue)
+                out.doubles.append(v.bitPattern)
+            }
+            out.shape.append(SimulationColumns.Tag.unkeyedEnd.rawValue)
         }
 
         func elements(_ r: ColumnReader, _ i: Int) throws -> [Int] {

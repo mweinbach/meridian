@@ -52,6 +52,7 @@ public final class SimulationCachePlayer {
     public let game: Game
     public private(set) var frame: Int?
     public private(set) var time: Double?
+    private var blendedByVelocity = false
 
     public var frames: Int { reader.frameCount }
     /// True when every frame is exact, so a restored frame equals the stepped state.
@@ -91,16 +92,18 @@ public final class SimulationCachePlayer {
     }
 
     /// The game presented at a fractional tick: cached states on either
-    /// side blended, curves and cameras evaluated at the exact time.
-    @discardableResult public func present(at t: Double) throws -> Game {
+    /// side blended, curves and cameras evaluated at the exact time. With
+    /// `velocity`, rigid bodies follow their velocities between the ticks.
+    @discardableResult public func present(at t: Double, velocity: Bool = false) throws -> Game {
         guard t.isFinite, t >= 0, t <= Double(frames - 1) else {
             throw SimulationCacheError.range("time \(t) is outside the cache's 0...\(frames - 1)")
         }
         let n = Int(t.rounded(.down)), f = t - Double(n)
         if f == 0 || n + 1 >= frames { return try seek(n) }
-        if time == t { return game }
+        if time == t && blendedByVelocity == velocity { return game }
         let a = try columns(at: n), b = try columns(at: n + 1)
-        try game.restoreSimulation(SimulationBlend.blend(a, b, f))
+        try game.restoreSimulation(SimulationBlend.blend(a, b, f, velocity: velocity))
+        blendedByVelocity = velocity
         game.presentationFraction = f
         frame = nil
         time = t
