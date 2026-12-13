@@ -1,0 +1,165 @@
+# Authored pose animation
+
+Skinned characters can be animated inside Meridian, not only with clips imported from glTF. There are four layers:
+
+- **Pose clips** live in the scene's asset library (`Game.poseClips`, saved as `poseClips`). A clip holds per-joint rotation, translation and scale curves and morph-weight curves. It plays anywhere an imported clip name does: `put.animation`, animation keys, avatar bindings, retarget sources, foot grounding and pose layers.
+- **Pose stacks** add layers, joint keys and constraints over an actor's clip. An entity's stack (`Entity.poseStack`) plays on the world clock. A sequence's stack (`Cutscene.poses[id]`) plays on the sequence clock.
+- **Constraints** cover N-bone chain IK with a pole and joint limits, aim, copy-transform and limit-rotation. Each one has a keyable influence.
+- **Tools** capture the presented pose as keys, convert an imported clip to an editable one, bake constraints to keys, mirror left and right, retime, trim and loop-match clips, and export everything as GLB.
+
+Curves are the [animation curves](AnimationCurves.md): 60 Hz ticks, `constant`, `linear` or `bezier` keys, easing presets and extrapolation. Rotation is three channels of yaw, pitch and roll that must share key ticks. It is interpolated on the sphere: slerp for linear keys and squad for Bézier keys.
+
+Like property tracks, everything here changes only what is presented and what joint-attached children follow. Physics colliders, `worldEntity` and the gameplay clock never see it.
+
+## A reach on the example rig
+
+Paste these commands into `.build/release/meridian serve`, run from the repository root. You can also send them over MCP, using each `op` as the tool name. The rig is `Examples/Models/Courier.gltf`, which uses Mixamo joint names.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"asset","name":"courier","kind":"model","path":"Examples/Models/Courier.gltf"}
+{"op":"put","name":"Courier","mesh":"courier","position":[0,0,0]}
+{"op":"put","name":"Lamp","mesh":"sphere","position":[0.35,1.25,0.45],"scale":[0.1,0.1,0.1]}
+{"op":"poseClip","name":"Point","clip":{"model":"courier","duration":60,"joints":[{"joint":"mixamorig:RightArm","rotation":[{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":0.3}]},{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":0.9}]},{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":0}]}]}]}}
+{"op":"put","name":"Courier","animation":"Stride"}
+{"op":"poseStack","entity":"Courier","stack":{"layers":[{"clip":"Point","blend":"override","mask":{"include":["mixamorig:RightArm"]}}],"constraints":[{"kind":"aim","joint":"mixamorig:Head","target":{"entity":"Lamp"}}]}}
+{"op":"cutscene","name":"Reach","timeline":{"duration":120,"cameras":[{"tick":0,"position":[0,1.5,4]}]}}
+{"op":"poseStack","entity":"Courier","sequence":"Reach","stack":{"constraints":[{"kind":"chain","joint":"mixamorig:LeftHand","root":"mixamorig:Spine1","target":{"entity":"Lamp"},"pole":{"joint":"mixamorig:Spine1","offset":[0,-1,-1]},"influence":{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":1}]}}]}}
+{"op":"joints","entity":"Courier","sequence":"Reach","tick":90}
+{"op":"bakePose","entity":"Courier","sequence":"Reach","tolerance":{"rotation":0.003}}
+{"op":"joints","entity":"Courier","sequence":"Reach","tick":90}
+{"op":"capturePose","entity":"Courier","sequence":"Reach","tick":90,"joints":["mixamorig:LeftArm","mixamorig:LeftForeArm"],"mirror":true,"into":"clip:Point","at":60}
+{"op":"convertClip","model":"courier","clip":"Wave","name":"WaveEdit","tolerance":{"rotation":0.004,"translation":0.001}}
+{"op":"mirrorClip","clip":"WaveEdit","name":"WaveLeft"}
+{"op":"editClip","clip":"WaveLeft","trimFrom":0,"trimTo":30,"retime":1.5,"loopMatch":8}
+{"op":"exportAnimatedModel","model":"courier","path":"pose-demo/courier-animated.glb","overwrite":true}
+```
+
+What happens:
+
+1. `Point` is an authored clip that raises the right arm over one second.
+2. The entity's world-clock stack plays it as an override layer, masked to the right arm's subtree, over the imported `Stride` walk. It also aims the head at the lamp.
+3. The `Reach` sequence adds a chain constraint from the chest to the left hand. The influence ramps from 0 to 1 over the first second. The pole is a point in the chest's own frame, so the elbow bends down and back.
+4. `joints` at tick 90 reports the left hand's world position as (0.35000020, 1.25000024, 0.45000046). That is the lamp's centre to within 5e-7 m.
+5. `bakePose` replaces the chain with override keys on `Spine1`, `LeftArm`, `LeftForeArm` and `LeftHand`. After the bake, the hand reads (0.35000011, 1.25000012, 0.45000044).
+6. `capturePose` mirrors the left-arm reach onto the right arm and keys it into `Point` at tick 60.
+7. `convertClip` turns the imported 145-tick `Wave` into an editable clip. It keeps 70 rotation and translation keys across 7 joints, down from 146 samples per channel.
+8. `mirrorClip` makes a left-handed copy of the converted wave.
+9. `editClip` keeps that copy's first 30 ticks, slows it to 45 ticks and eases the last 8 ticks back into the first frame.
+10. `exportAnimatedModel` writes a 102 KB GLB. It holds the rig and all four authored clips next to `Wave` and `Stride`.
+
+## Pose clips
+
+`poseClip` with `clip` sets or replaces a clip. With `clip: null` it removes the clip. With neither, it returns the clip. A clip is:
+
+| Field | Meaning |
+| --- | --- |
+| `model` | Model asset key whose rig the joint names refer to. |
+| `duration` | Length in ticks, 1...216000. Keys lie in 0...duration. |
+| `loop` | Default true. A clip that does not loop holds its last frame. |
+| `joints` | `{joint, rotation?, translation?, scale?}`. Each channel set is three curves. |
+| `morphs` | `{node, target, curve}`: a morph weight on a named mesh node, in -100...100. |
+| `rootMotion` | `{joint, mode}`. `inPlace` removes the joint's horizontal travel. `accumulate` carries each completed loop's travel forward. |
+
+All channels are offsets from the rest pose:
+
+- **rotation** turns the joint in its own axes, in radians within ±1000.
+- **translation** is meters added to the rest offset, in the parent's space, within ±1e4.
+- **scale** multiplies the rest scale, in 1e-4...1e4.
+
+Omitted joints and channels stay at rest, so a clip only lists what it moves.
+
+A clip's name must not clash with an imported clip on the same model. Joints driven by a fixed glTF matrix can't be keyed. Editing or removing a clip first re-validates every entity, sequence, route and avatar binding that plays it. Removing a clip that is in use fails. A clip edited under the same name refreshes the pose cache at once.
+
+## Pose stacks
+
+`poseStack` gets, sets or clears (`stack: null`) a stack. Give `sequence` for a sequence's stack. Every stack is evaluated in a fixed order after the base clip, cross-fade and retarget:
+
+1. **Layers**, in order. Each plays a clip with its own `start` tick, `speed`, `offset` seconds and `loop`.
+   - `override` (the default) blends towards the clip.
+   - `additive` adds the clip's offset from rest.
+   - `mask.include` and `mask.exclude` name subtree roots. The deeper one wins.
+   - `mask.weights` scales single joints.
+   - `weight` is a 0...1 curve on the owner's clock.
+2. **Joint keys**, in order: at most one track per joint.
+   - An `override` track replaces only its keyed channels.
+   - An `additive` track turns, moves and scales on top of the pose below.
+3. **Reach tracks** from the sequence. They are unchanged.
+4. **Constraints**, in order, each blended by its `influence` curve.
+
+When an entity has its own stack and also a stack in the active sequence, the entity's stack runs first.
+
+Limits:
+
+- 16 layers;
+- 256 joint tracks;
+- 32 constraints.
+
+Sequence stack keys lie within the sequence's duration.
+
+### Constraints
+
+| Kind | Effect |
+| --- | --- |
+| `chain` | FABRIK IK from `root` to `joint`, at most 32 links. Bone lengths are kept, and the tip keeps its orientation. `pole` turns each interior joint about the root-to-tip axis towards a point. `limits` clamp each joint's yaw, pitch and roll from rest. When limits are given, the solver runs four solve-and-clamp passes. `iterations` is 1...64, default 16. |
+| `aim` | Turns `joint` so its `axis` points at the target. The default axis is whichever local axis points along the model's +Z at rest. With `up`, the twist is kept so that axis stays near world up. |
+| `copyTransform` | Copies the target's `position` and `rotation` onto `joint`, or onto the whole entity when no joint is named, as with a prop held in a hand. Whole-entity copies need an unparented entity without a collider. |
+| `limitRotation` | Clamps each listed joint to its `limits`. |
+
+A target, which can also serve as a `pole`, is one of:
+
+- `{entity, joint?}`: another entity, or one of its joints as it is posed.
+- `{joint}`: a joint of the actor itself, in model units.
+- `{camera: true}`: the presented camera.
+- `{offset}` alone: a world point.
+
+`offset` is in meters along the target's axes, ignoring its scale. `turn` adds yaw, pitch and roll in the target's frame, for copied orientation.
+
+Targets are resolved one level deep. If a cup follows a hand and the hand copies the cup, the second request finds no target and does nothing, so the cycle stops.
+
+Stacks that follow other entities, the camera or a sequence evaluate on the presentation clock. Removing an entity that a stack targets fails. Renaming one, including through Studio, updates every stack that names it.
+
+## Tools
+
+| Operation | Swift API | Effect |
+| --- | --- | --- |
+| `joints` | `jointNames(model:)`, `joints(of:sequence:tick:)` | Each joint's name and parent, with its rest transform (local and model space), its current local, model and world transforms, and its current offset from rest. |
+| `capturePose` | `capturePose(of:sequence:tick:joints:)` | The presented pose as offsets from rest: the named joints, or every joint off rest. `mirror` swaps sides first. `into` keys the result into a clip or into the world or sequence stack at tick `at`. |
+| `jointKey` | `keyPose(_:into:at:channels:interpolation:delete:)` | Sets or deletes one joint's keys in a clip or a stack. Only the given channels are written. |
+| `convertClip` | `convertClip(_:model:as:tolerance:)` | Samples a clip at every tick into an authored clip. Douglas–Peucker reduction keeps linear keys within `tolerance`. Joints and morph weights that never leave rest are dropped. |
+| `bakePose` | `bakePose(of:sequence:from:through:tolerance:)` | Replaces joint constraints with override joint tracks holding their result on every tick of the range. Outside a partial range, a 0/1 weight curve switches the tracks off. |
+| `mirrorClip` | `mirrorClip(_:as:)`, `mirroredPose(_:model:)` | Swaps left and right joint names: `Left`/`Right`, `.L`/`.R`, `_L`/`_R`, `L_`/`R_` and the like. Each key is reflected across the model's YZ plane. |
+| `editClip` | `PoseClip.trimmed(from:through:)`, `retimed(by:)`, `loopMatched(blend:)` | Trims the clip, retimes it, then eases its end into its first frame. |
+| `exportAnimatedModel` | `exportAnimatedModel(_:assetRoot:clips:)` | Writes a GLB that Blender and other tools can read. |
+
+How the tools work:
+
+- **Key reduction.** Tolerances are rotation in radians (default 0.002), translation in meters (0.0005), a scale ratio (0.001) and a morph weight (0.001). Every dropped sample stays within its bound, because linear keys evaluate exactly as the reduction measured them.
+- **Mirroring** is exact for any rig whose parents mirror to parents. For joint j and its mirror m, C = (S Wⱼ S)⁻¹ Wₘ, where S flips x and W is the rest orientation in model space. A turn δ in j's axes becomes C⁻¹ (S δ S) C in m's axes. Translations map through the parent's C. Mirroring twice returns the original clip.
+- **Trimming** inserts keys at both ends, so the motion inside is unchanged.
+- **Retiming** scales keys and their handles.
+- **Loop matching** offsets the keys in the last `blend` ticks by a smoothstep share of the end-to-start gap. Rotation does this on the sphere.
+- **Export** keeps the source file's meshes, skins, materials, imported clips and extensions as written. Images and external buffers are embedded. Authored clips are appended as glTF animations sampled at 60 Hz: absolute local TRS and morph weights with LINEAR interpolation. Tests re-import the file through Meridian's own glTF loader and compare poses.
+
+## For a Studio pose mode
+
+A pose editor needs only the public `Game` API:
+
+- **Read the rig:** `jointNames(model:)` and `joints(of:sequence:tick:)`.
+- **Pose with FK:** `keyPose([joint: JointOffset], into: .stack(entity:sequence:), at:)` for scene or sequence keys, or `.clip(name)` for a clip.
+- **Edit clips:** `setPoseClip(_:named:)`, `poseClips`, and the `PoseClip` methods `trimmed`, `retimed` and `loopMatched`.
+- **Rig controls:** `setPoseStack(_:on:)` and `setPoseStack(_:on:in:)`, with `PoseConstraint` values for IK handles, aim and props.
+- **Bake and capture:** `capturePose`, `bakePose`, `mirroredPose`, `mirrorClip` and `convertClip`.
+- **Export:** `exportAnimatedModel(_:assetRoot:clips:)`.
+
+`JointOffset.rotation` is yaw, pitch and roll in the entity convention, so a gizmo can reuse the entity rotation widgets.
+
+## Saved scenes
+
+`poseClips`, `Entity.poseStack` and `Cutscene.poses` are optional. Scenes without them load and play exactly as before.
+
+On load:
+
+- clips install after models;
+- clips and stacks are validated against their rigs;
+- references to other entities are checked once every entity exists.
