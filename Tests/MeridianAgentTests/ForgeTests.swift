@@ -61,7 +61,7 @@ final class ForgeTests: XCTestCase {
         try send(#"{"op":"put","name":"ball","mesh":"sphere","position":[0,0,-3],"body":"dynamic","collider":"sphere","mass":2,"gravity":0,"angularVelocity":[0,1,0]}"#)
         try send(#"{"op":"render","width":12,"height":9}"#)
         try send(#"{"op":"put","name":"ball","body":null,"collider":"box"}"#, succeeds: false)
-        try send(#"{"op":"put","name":"ball","collider":"capsule"}"#, succeeds: false)
+        try send(#"{"op":"put","name":"ball","collider":"blob"}"#, succeeds: false)
         try send(#"{"op":"impulse","name":"ball","impulse":[4,0,0],"point":[0,1]}"#, succeeds: false)
         try send(#"{"op":"assert","path":"/frame","exists":true}"#)
         try send(#"{"op":"impulse","name":"ball","impulse":[4,0,0],"point":[0,0.5,-3]}"#)

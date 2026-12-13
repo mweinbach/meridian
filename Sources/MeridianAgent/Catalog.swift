@@ -275,7 +275,9 @@ struct Catalog: Encodable {
             "hidden": "boolean; hide this subtree", "solid": "boolean; enable collision with full dimensions given by scale",
             "fracture": "fracture object to reset a stationary solid root cube as a wall (no body, pitch or roll), or null to clear",
             "body": "dynamic (no parent) | kinematic | trigger | null to clear; implies collision",
-            "collider": "body shape: box (default) | sphere (diameter is smallest scale component); inspect body.shape",
+            "collider": "body shape: box (default) | sphere (diameter is smallest scale component) | capsule | cylinder (length along colliderAxis, diameter the smaller of the other two) | hull (convex hull of the entity's mesh) | decomposed (convex parts of a concave mesh, for a dynamic body) | mesh (the mesh's own triangles, kinematic only); inspect body.shape and colliderReport",
+            "colliderAxis": Catalog.colliderFields["colliderAxis"]!, "hullVertices": Catalog.colliderFields["hullVertices"]!,
+            "colliderParts": Catalog.colliderFields["colliderParts"]!, "twoSided": Catalog.colliderFields["twoSided"]!,
             "angularVelocity": "body [x,y,z] in world radians/s, right-handed",
             "mass": "body mass in 0.001...1e6, default 1", "restitution": "body bounce in 0...1, default 0.15",
             "buoyancy": "dynamic body maximum lift relative to its weight, 0...20. At 2 it floats half submerged. Null disables.",
@@ -433,6 +435,7 @@ struct Catalog: Encodable {
         .merging(Catalog.authoringCommands) { a, _ in a }
         .merging(Catalog.workCommands) { a, _ in a }
         .merging(Catalog.curveCommands) { a, _ in a }
+        .merging(Catalog.colliderCommands) { a, _ in a }
         .merging(Catalog.poseCommands) { a, _ in a }
         .merging(Catalog.shotCommands) { a, _ in a }
 }

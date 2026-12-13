@@ -177,6 +177,7 @@ public final class AgentSession {
         }
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
+        if Catalog.colliderCommands[op] != nil { return try colliderOperation(op, a) }
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
         if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
         if op == "put" { return try putEntity(a) }
@@ -187,6 +188,7 @@ public final class AgentSession {
     /// Keep nested graph validation off the general command switch's stack.
     private func putEntity(_ args: Arguments) throws -> any Encodable {
         let entity = try editedEntity(args)
+        if let fault = game.colliderFault(for: entity) { throw Fault(fault.message) }
         try game.upsert(entity)
         return changed(game.entities[entity.id])
     }
@@ -995,13 +997,10 @@ public final class AgentSession {
                 body.radiusOfGyration = radii == .null ? nil : try radii.vector("radiusOfGyration")
             }
             if let velocity = a.fields["angularVelocity"] { body.angularVelocity = try velocity.vector("angularVelocity") }
-            if a.fields["collider"] != nil {
-                guard let shape = try Body.Shape(rawValue: a.string("collider")) else { throw Fault("Unknown collider shape") }
-                body.shape = shape
-            }
+            try editCollider(&body, a)
             e.body = body
-        } else if ["mass", "restitution", "friction", "gravity", "angularVelocity", "collider", "buoyancy", "ballast",
-                   "displacement", "waterDrag", "waveDamping", "solidFraction", "radiusOfGyration"]
+        } else if (["mass", "restitution", "friction", "gravity", "angularVelocity", "collider", "buoyancy", "ballast",
+                    "displacement", "waterDrag", "waveDamping", "solidFraction", "radiusOfGyration"] + Catalog.colliderFields.keys)
             .contains(where: { a.fields[$0] != nil }) {
             throw Fault("Physics properties require a body")
         }
