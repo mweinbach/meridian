@@ -226,6 +226,8 @@ public final class AgentSession {
             return fields
         case "physicalMaterial": return try physicalMaterial(a)
         case "material": return try material(a)
+        case "exportUSD": return try exportUSD(a)
+        case "importUSD": return try importUSD(a)
         case "acoustics":
             return try MechanicalReport(previewGame(a), filter: a.optionalString("name"))
         case "vibrationReport":

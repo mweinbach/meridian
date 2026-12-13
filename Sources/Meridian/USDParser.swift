@@ -1,68 +1,5 @@
 import Foundation
 
-indirect enum USDValue: Equatable {
-    case number(Double), string(String), asset(String), path(String), token(String)
-    case tuple([USDValue]), list([USDValue]), dictionary([String: USDValue]), none
-
-    var number: Double? { if case .number(let v) = self { v } else { nil } }
-    var text: String? {
-        switch self {
-        case .string(let s), .token(let s), .asset(let s), .path(let s): s
-        default: nil
-        }
-    }
-    var items: [USDValue] {
-        switch self {
-        case .tuple(let v), .list(let v): v
-        default: []
-        }
-    }
-    var numbers: [Double] { items.compactMap(\.number) }
-    var v3: D3? { let n = numbers; return n.count == 3 ? D3(n[0], n[1], n[2]) : nil }
-}
-
-struct USDAttribute {
-    var type = ""
-    var value: USDValue?
-    var samples: [(time: Double, value: USDValue)] = []
-    var connections: [String] = []
-    var metadata: [String: USDValue] = [:]
-
-    /// The authored default, else the sample at or before `time`, else the first sample.
-    func value(at time: Double) -> USDValue? {
-        if let value, value != .none { return value }
-        return samples.last { $0.time <= time }?.value ?? samples.first?.value
-    }
-}
-
-final class USDPrim {
-    let specifier, type, name, path: String
-    var metadata: [String: USDValue] = [:]
-    var attributes: [String: USDAttribute] = [:]
-    var relationships: [String: [String]] = [:]
-    var children: [USDPrim] = []
-    weak var parent: USDPrim?
-
-    init(specifier: String, type: String, name: String, path: String) {
-        self.specifier = specifier
-        self.type = type
-        self.name = name
-        self.path = path
-    }
-}
-
-struct USDLayer {
-    var metadata: [String: USDValue] = [:]
-    var prims: [USDPrim] = []
-    var warnings: [String] = []
-    var index: [String: USDPrim] = [:]
-}
-
-public struct USDError: Error, CustomStringConvertible, Equatable {
-    public let description: String
-    init(_ description: String) { self.description = description }
-}
-
 /// A reader for the text `.usda` syntax. Composition arcs (references,
 /// payloads, sublayers, variants) are reported, not resolved.
 struct USDParser {
@@ -199,7 +136,11 @@ struct USDParser {
         switch token {
         case .number(let v): try advance(); return .number(v)
         case .string(let s): try advance(); return .string(s)
-        case .asset(let s): try advance(); return .asset(s)
+        case .asset(let s):
+            try advance()
+            // A reference may name a prim inside the asset: @file.usda@</Prim>.
+            if case .path = token { try advance() }
+            return .asset(s)
         case .path(let s): try advance(); return .path(s)
         case .word(let w): try advance(); return w == "None" ? .none : w == "true" ? .number(1) : w == "false" ? .number(0) : .token(w)
         case .mark(UInt8(ascii: "(")): return .tuple(try sequence(close: ")"))

@@ -1,0 +1,101 @@
+import Foundation
+import XCTest
+import Meridian
+@testable import MeridianAgent
+
+final class USDCommandTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var session: AgentSession!
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        session = try AgentSession(workspace: root)
+        try call(#"{"op":"createProject","path":"Works","remember":false}"#)
+    }
+
+    override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
+
+    @discardableResult private func call(_ command: String, ok: Bool = true,
+                                        file: StaticString = #filePath, line: UInt = #line) throws -> JSON {
+        let response = try session.execute(Data(command.utf8))
+        XCTAssertEqual(response.ok, ok, String(decoding: response.response.prefix(768), as: UTF8.self), file: file, line: line)
+        let body = try JSONDecoder().decode(JSON.self, from: response.response)
+        return try body.at(ok ? "/result" : "/error") ?? .null
+    }
+
+    private func world(_ id: String) throws -> (D3, V3) {
+        let e = try XCTUnwrap(session.game.entities[id])
+        return (e.position, e.scale)
+    }
+
+    func testExportThenImportIntoAFreshProject() throws {
+        try call(#"{"op":"generateMaterial","name":"Rust","pattern":"paintedSteel","size":64}"#)
+        try call(#"{"op":"material","action":"set","name":"Hull","base":"steel","roughness":0.3,"texture":"Rust/color","orm":"Rust/orm"}"#)
+        try call(#"{"op":"put","name":"Hull","position":[1,2,3],"scale":[2,1,1],"yaw":0.5,"visualMaterial":"Hull"}"#)
+        try call(#"{"op":"put","name":"Mast","mesh":"sphere","position":[0,1.5,0],"parent":"Hull","color":[0.9,0.2,0.1]}"#)
+        try call(#"{"op":"put","name":"Buoy","mesh":"sphere","position":[4,6,0],"body":"dynamic"}"#)
+        let hull = try world("Hull")
+        let animated = try call(#"{"op":"exportUSD","path":"shot.usda","ticks":10,"stride":5}"#)
+        XCTAssertEqual(try animated.at("/samples"), .integer(3))
+        let text = try String(contentsOf: root.appendingPathComponent("Works/shot.usda"), encoding: .utf8)
+        XCTAssertTrue(text.contains("timeSamples"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Works/shot_textures").path))
+        try call(#"{"op":"assert","path":"/entities/Buoy/position/1","equals":6}"#)
+        try call(#"{"op":"exportUSD","path":"still.usdz","root":"Hull","camera":false}"#)
+        try call(#"{"op":"exportUSD","path":"still.obj"}"#, ok: false)
+        try call(#"{"op":"exportUSD","path":"x.usda","stride":0}"#, ok: false)
+        try call(#"{"op":"exportUSD","path":"x.usda","sequence":"Missing"}"#, ok: false)
+
+        try call(#"{"op":"save"}"#)
+        try call(#"{"op":"createProject","path":"Fresh","remember":false}"#)
+        let report = try call(#"{"op":"importUSD","source":"Works/still.usdz","name":"Hull"}"#)
+        XCTAssertEqual(try report.at("/entities"), .array([.string("Hull"), .string("Mast")]))
+        XCTAssertEqual(try report.at("/camera"), .bool(false))
+        let imported = try world("Hull")
+        XCTAssertLessThan((imported.0 - hull.0).max(), 1e-9)
+        XCTAssertLessThan((hull.0 - imported.0).max(), 1e-9)
+        XCTAssertEqual(imported.1, hull.1)
+        try call(#"{"op":"assert","path":"/entities/Mast/parent","equals":"Hull"}"#)
+        try call(#"{"op":"assert","path":"/visualMaterials/Hull/roughness","equals":0.3}"#)
+        try call(#"{"op":"assert","path":"/visualMaterials/Hull/metallic","equals":1}"#)
+        try call(#"{"op":"assert","path":"/visualMaterials/Hull/physicalMaterial","equals":"metal"}"#)
+        XCTAssertNotNil(session.game.visualMaterial(named: "Hull")?.orm)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Fresh/models/Hull/Hull.obj").path))
+        try call(#"{"op":"save"}"#)
+        let scene = try XCTUnwrap(session.link?.scene)
+        try call(#"{"op":"reset"}"#)
+        try call(#"{"op":"load","path":"\#(scene)"}"#)
+        try call(#"{"op":"assert","path":"/entities/Mast/visualMaterial","equals":"Mast_0"}"#)
+        try call(#"{"op":"assert","path":"/visualMaterials/Mast_0/color/0","equals":0.9}"#)
+        // Reusing the name would overwrite the first import's files.
+        try call(#"{"op":"importUSD","source":"Works/still.usdz","name":"Hull"}"#, ok: false)
+        try call(#"{"op":"importUSD","source":"Works/shot.usda","name":"Shot","camera":false,"lights":false}"#)
+        try call(#"{"op":"assert","path":"/entities/Buoy/position/1","equals":6}"#)
+    }
+
+    func testBinaryUSDAndMissingFilesReportClearly() throws {
+        try Data("PXR-USDC".utf8).write(to: root.appendingPathComponent("prop.usdc"))
+        let fault = try call(#"{"op":"importUSD","source":"prop.usdc","name":"Prop"}"#, ok: false)
+        guard case .string(let message) = try fault.at("/message") else { return XCTFail("\(fault)") }
+        XCTAssertTrue(message.contains("Binary USD (.usdc) is not supported"), message)
+        try call(#"{"op":"importUSD","source":"missing.usda","name":"Prop"}"#, ok: false)
+        try call(#"{"op":"importUSD","source":"prop.usdc","name":"A/B"}"#, ok: false)
+    }
+
+    func testMCPDescribesUSDFields() throws {
+        let server = MCPServer(session: session)
+        func request(_ method: String, _ parameters: String = "{}") throws -> JSON {
+            let json = #"{"jsonrpc":"2.0","id":1,"method":"\#(method)","params":\#(parameters)}"#
+            return try JSONDecoder().decode(JSON.self, from: XCTUnwrap(server.execute(Data(json.utf8))))
+        }
+        _ = try request("initialize", #"{"protocolVersion":"2025-11-25"}"#)
+        guard case .array(let tools) = try request("tools/list").at("/result/tools") else { return XCTFail("No tools") }
+        let export = try XCTUnwrap(tools.first { (try? $0.at("/name")) == .string("exportUSD") })
+        XCTAssertEqual(try export.at("/inputSchema/properties/ticks/type"), .string("integer"))
+        XCTAssertEqual(try export.at("/inputSchema/properties/deforming/type"), .string("boolean"))
+        XCTAssertEqual(try export.at("/inputSchema/required"), .array([.string("path")]))
+        let load = try XCTUnwrap(tools.first { (try? $0.at("/name")) == .string("importUSD") })
+        XCTAssertEqual(try load.at("/inputSchema/properties/source/type"), .string("string"))
+        XCTAssertEqual(try load.at("/inputSchema/properties/camera/type"), .string("boolean"))
+    }
+}
