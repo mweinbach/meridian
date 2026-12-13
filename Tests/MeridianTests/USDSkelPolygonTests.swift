@@ -127,6 +127,22 @@ final class USDSkelPolygonTests: XCTestCase {
         XCTAssertEqual(flat.attributes["normals"]?.metadata["interpolation"]?.text, "faceVarying")
         XCTAssertEqual(try game.exportUSD(options).layer, try game.exportUSD(options).layer)
     }
+
+    func testShapeCutByAnotherShapeExportsItsPolygons() throws {
+        let game = Game(seed: 1, terrain: false)
+        try game.modelShape(ShapeRecipe(kind: "box"), as: "Cutter")
+        var cut = PolyEdit(kind: "boolean", offset: V3(0.5, 0.5, 0.5), mode: "difference")
+        cut.modifier.operand = "Cutter"
+        try game.modelShape(ShapeRecipe(kind: "box", edits: [cut]), as: "Notched")
+        try game.upsert(Entity(id: "Notched", mesh: "Notched", position: D3(0, 1, 0)))
+        var options = USDExportOptions()
+        options.polygons = true
+        let stage = try USDParser.parse(Data(try game.exportUSD(options).layer.utf8))
+        let mesh = try XCTUnwrap(stage.index["/World/Notched"]?.children.first { $0.type == "Mesh" })
+        let counts = try XCTUnwrap(mesh.attributes["faceVertexCounts"]?.value?.integers)
+        XCTAssertEqual(counts.count, try game.shapePolygons("Notched").faceCount)
+        XCTAssertTrue(counts.contains(6), "the notched faces go out as hexagons, not triangles")
+    }
 }
 
 private extension USDPrim {

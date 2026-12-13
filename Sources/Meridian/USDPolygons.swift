@@ -21,12 +21,9 @@ struct USDPolygonMesh {
     init?(_ e: Entity, draws: [Draw], world: USDAffine, game: Game, cage: Bool) throws {
         guard draws.count == 1, let recipe = game.shapes[e.mesh], let stack = recipe.edits, !stack.isEmpty,
               game.model(e.mesh) == nil, !USDStageWriter.deforms(e, in: game), let inverse = world.inverse else { return nil }
-        let base = try recipe.source.map { name -> Mesh in
-            guard let mesh = game.mesh(name) else { throw ModelingError("Shape \(e.mesh) needs mesh \(name)") }
-            return mesh
-        }
         let refined = cage && stack.last?.kind == "subdivide"
-        let poly = try recipe.polygons(source: base, upTo: refined ? stack.count - 1 : nil)
+        // Through the scene, so boolean operands, model parts and textures resolve.
+        let poly = try game.shapePolygons(e.mesh, upTo: refined ? stack.count - 1 : nil)
         let draw = draws[0]
         points = poly.positions.map { V3(inverse.direction(D3(draw.transform($0)))) }
         for f in 0..<poly.faceCount {
