@@ -106,7 +106,8 @@ struct USDStageWriter {
             if track.skeleton != nil { try track.skeleton?.capture(world, in: game, time: time) }
             let restyled = full && (track.animatedLooks != nil || USDTrack.lookKey(world) != track.lookKey)
             if track.parts.isEmpty || track.deforms || restyled {
-                let draws = game.draws(for: world, eye: world.position)
+                // A camera is never drawn; its placeholder mesh would enclose the lens.
+                let draws = track.camera != nil ? [] : game.draws(for: world, eye: world.position)
                 let look = game.appearance(of: source)
                 let height = look.visualMaterial.flatMap(game.visualMaterial(named:))?.height.flatMap(game.texture)
                 if track.looks.isEmpty { track.looks = draws.map(\.material) }

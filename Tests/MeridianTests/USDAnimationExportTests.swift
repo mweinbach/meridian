@@ -76,6 +76,8 @@ final class USDAnimationExportTests: XCTestCase {
         let (stage, _) = try layer(game, options { $0.sequence = "Pan"; $0.frameRate = 30; $0.cameras = true; $0.aspect = 2 })
         let lens = try XCTUnwrap(stage.index["/World/Lens"])
         XCTAssertEqual(lens.type, "Camera")
+        // The entity's placeholder cube is never drawn, and would enclose the lens.
+        XCTAssertTrue(lens.children.isEmpty)
         let focal = try XCTUnwrap(lens.attributes["focalLength"])
         XCTAssertEqual(focal.samples.first?.value.number ?? 0, 0.35, accuracy: 1e-6)
         XCTAssertEqual(focal.samples.last?.value.number ?? 0, 0.35 + 0.5 * 118 / 120, accuracy: 1e-6)
