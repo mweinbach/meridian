@@ -79,6 +79,7 @@ extension Assets {
             do { meshes[name] = try recipe.build(source: shapeSource(recipe), inputs: shapeInputs(recipe)) }
             catch { throw ModelingError("Shape \(name), which reads \(key), no longer builds: \(error)") }
         }
+        try rebind(shapes: [key] + ShapeDependencies.dependants(of: key, in: shapes))
     }
 }
 
@@ -115,11 +116,12 @@ extension Game {
     public func removeShape(_ key: String) throws {
         guard assets.shapes[key] != nil else { throw ModelingError("No shape named \(key)") }
         let readers = shapeDependants(of: key).filter { assets.shapes[$0]?.dependencies.contains(key) == true }
-        let users = meshUsers(of: key)
-        guard readers.isEmpty, users.isEmpty else {
+        let users = meshUsers(of: key), bound = assets.bindings(of: key)
+        guard readers.isEmpty, users.isEmpty, bound.isEmpty else {
             throw ModelingError("Shape \(key) is still used by "
                 + [readers.isEmpty ? nil : "shapes " + readers.joined(separator: ", "),
-                   users.isEmpty ? nil : "entities " + users.joined(separator: ", ")].compactMap { $0 }.joined(separator: " and "))
+                   users.isEmpty ? nil : "entities " + users.joined(separator: ", "),
+                   bound.isEmpty ? nil : "bindings " + bound.joined(separator: ", ")].compactMap { $0 }.joined(separator: " and "))
         }
         var updated = assets
         updated.shapes[key] = nil
@@ -143,6 +145,7 @@ extension Game {
         for reader in ShapeDependencies.dependants(of: key, in: assets.shapes) where assets.shapes[reader]!.dependencies.contains(key) {
             updated.shapes[reader] = updated.shapes[reader]!.renamingReferences(key, to: name)
         }
+        for bound in assets.bindings(of: key) { updated.rigging.bindings[bound]?.shape = name }
         try updated.rebuildDependants(of: name)
         assets = updated
         var moved: [Entity] = []

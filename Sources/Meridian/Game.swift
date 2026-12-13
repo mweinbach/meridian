@@ -341,7 +341,7 @@ public final class Game {
         var updated = assets
         try updated.build(recipe, as: key)
         try updated.prepareVibrations(in: entities, materials: physicalMaterials)
-        assets = updated
+        try installShapes(updated, changed: key)
         invalidateDeformations(using: key)
         for name in ShapeDependencies.dependants(of: key, in: assets.shapes) { invalidateDeformations(using: name) }
     }
@@ -1459,6 +1459,8 @@ public final class Game {
         var visualMaterials: [String: VisualMaterial]? = nil
         var poseClips: [String: PoseClip]? = nil
         var edits: [String: Edit]? = nil
+        var skeletons: [String: Skeleton]? = nil
+        var bindings: [String: SkinBinding]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1509,7 +1511,9 @@ public final class Game {
                                 animations: animations.isEmpty ? nil : animations,
                                 visualMaterials: assets.materials.isEmpty ? nil : assets.materials,
                                 poseClips: assets.poseClips.isEmpty ? nil : assets.poseClips,
-                                edits: edits.isEmpty ? nil : edits)
+                                edits: edits.isEmpty ? nil : edits,
+                                skeletons: assets.rigging.skeletons.isEmpty ? nil : assets.rigging.skeletons,
+                                bindings: assets.rigging.bindings.isEmpty ? nil : assets.rigging.bindings)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1625,6 +1629,7 @@ public final class Game {
             try Task.checkCancellation()
             try library.build(shapes[key]!, as: key)
         }
+        try library.installRigging(skeletons: snapshot.skeletons ?? [:], bindings: snapshot.bindings ?? [:], keeping: keepShapes)
         try library.installPoseClips(snapshot.poseClips ?? [:])
         let materials = snapshot.physicalMaterials ?? [:]
         guard materials.count <= 4096, materials.allSatisfy({ Self.validMaterialName($0.key) && $0.value.isValid }),

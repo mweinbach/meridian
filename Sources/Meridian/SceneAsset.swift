@@ -48,6 +48,8 @@ struct Assets {
     }
     var grooms: [String: BoundGroom] = [:]
     var shapes: [String: ShapeRecipe] = [:]
+    /// Authored skeletons and the shapes bound to them; each binding owns a model.
+    var rigging = Rigging()
     var textures: [String: Texture2D] = [:]
     var probes: [String: EnvironmentProbe] = [:]
     var sounds: [String: AudioClip] = [:]
@@ -82,6 +84,8 @@ struct Assets {
     mutating func clearShapes() {
         for key in shapes.keys { meshes[key] = nil }
         shapes.removeAll()
+        // Bindings are installed again once their shapes are rebuilt.
+        rigging.bindings.removeAll()
     }
 
     mutating func register(_ asset: SceneAsset, as key: String, root: URL, preparedModel: Model? = nil,
