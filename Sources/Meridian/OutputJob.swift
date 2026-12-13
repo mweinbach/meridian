@@ -24,6 +24,35 @@ public struct RenderJob: Codable, Sendable, Equatable {
     }
 }
 
+extension RenderJob {
+    private struct Key: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(_ string: String) { stringValue = string }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    /// Unknown fields are errors, so a misspelt setting never renders silently with its default.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        if let key = container.allKeys.first(where: { $0.stringValue != "items" }) {
+            throw RenderJobError("Unexpected job field \(key.stringValue)")
+        }
+        let known = Set(Mirror(reflecting: RenderJobItem(output: "")).children.compactMap(\.label))
+        var list = try container.nestedUnkeyedContainer(forKey: Key("items"))
+        var items = [RenderJobItem]()
+        while !list.isAtEnd {
+            let element = try list.superDecoder()
+            if let key = try element.container(keyedBy: Key.self).allKeys.first(where: { !known.contains($0.stringValue) }) {
+                throw RenderJobError("items[\(items.count)]: unexpected field \(key.stringValue)")
+            }
+            items.append(try RenderJobItem(from: element))
+        }
+        self.items = items
+    }
+}
+
 public enum RenderJobRenderer: String, Codable, CaseIterable, Sendable {
     /// Metal rasterization (macOS), the movie default.
     case metal

@@ -1,0 +1,121 @@
+import Foundation
+import Meridian
+
+extension Catalog {
+    static let renderJob = Operation("Run an ordered render job: EXR or PNG frame sequences with optional passes, and movies. Items without a scene render a copy of the live session. Sequences resume by skipping complete frames. Software and cpuPath sequences run in-process on any platform; Metal renderers and movies use meridian-metal beside the CLI. Returns per-item frames written, skipped, seconds per frame and samples. See Docs/FilmOutput.md.", [
+        "job": "renderJob object {items:[renderJobItem]}; paths are project-relative",
+        "path": "project-relative .json render job file; use instead of job"
+    ])
+
+    static let renderJobItem = Operation("One shot of a render job. Only output is required.", required: ["output"], [
+        "output": "frame pattern ending .exr or .png with one run of # for the number (e.g. @renders/shot.####.exr), or a .mov/.mp4 movie",
+        "name": "label for progress and the report", "scene": "scene, project folder or manifest; omit for the live session",
+        "sequence": "cutscene to play from its start", "startTick": "ticks to advance before the first frame, 0...216000",
+        "ticks": "clip length in 60 Hz ticks, 1...216000; omit for the remaining sequence or replay",
+        "width": "output pixels, default 1920", "height": "output pixels, default 1080",
+        "scale": "render scale 0.1...4, default 1", "exposure": "stops, default 0; not applied to linear EXR",
+        "fps": "24, 25, 30 or 60, default 30", "shutter": "degrees, default 0; 144...360 at 24 fps, 150 at 25, 180 at 30, 360 at 60",
+        "renderer": "metal (default), software, metalPath or cpuPath",
+        "samples": "path samples per pose \(RayRenderer.sampleRange), default 64", "bounces": "path bounces \(RayRenderer.bounceRange), default 3",
+        "denoise": "denoise metalPath poses, default false",
+        "passes": "any of depth, normal, albedo, emission, motion, object (Cryptomatte) for sequences",
+        "passFiles": "also write each pass as its own EXR (always on for PNG sequences with passes)",
+        "matteSamples": "object coverage samples per pixel axis 1...8, default 3",
+        "codec": "movie codec h264, hevc10, prores422HQ or prores4444", "transform": "filmic, filmicRec709, pq, hlg or linear (EXR default)",
+        "compression": "EXR none, rle or zip (default zip where available)", "firstFrame": "number of the first frame, default 1",
+        "resume": "skip complete frames, default true", "overwrite": "re-render existing frames or replace a movie, default false",
+        "audio": "movie soundtrack, default true", "hud": "movie captions and objectives, SDR only"
+    ])
+}
+
+extension AgentSession {
+    func renderJob(_ a: Arguments) throws -> any Encodable {
+        let project = try project()
+        var job: RenderJob
+        do {
+            switch (a.fields["job"], a.fields["path"]) {
+            case (.some(let value), nil):
+                job = try JSONDecoder().decode(RenderJob.self, from: JSONEncoder().encode(value))
+            case (nil, .some):
+                let url = try project.resolve(expanded(a.string("path")))
+                job = try JSONDecoder().decode(RenderJob.self, from: Data(contentsOf: url))
+            default: throw Fault("Specify exactly one of job or path")
+            }
+        } catch let error as DecodingError { throw Fault("Invalid render job: \(error)") }
+        catch let error as RenderJobError { throw Fault(error.message) }
+        // Pin every path inside the project before anything is rendered.
+        for i in job.items.indices {
+            job.items[i].output = try project.resolve(expanded(job.items[i].output)).path
+            if let scene = job.items[i].scene { job.items[i].scene = try project.resolve(expanded(scene)).path }
+        }
+        let plans: [RenderJobPlan]
+        do { plans = try job.plans() } catch let error as RenderJobError { throw Fault(error.message) }
+        let native = plans.contains { $0.format == .movie || $0.renderer == .metal || $0.renderer == .metalPath }
+        let started = Date()
+        let report: RenderJobReport
+        if native {
+            report = try nativeJob(job, project: project)
+        } else {
+            var items = [RenderItemReport]()
+            for (index, plan) in plans.enumerated() {
+                let (copy, ticks) = try RenderSequence.prepare(plan, base: project.root,
+                                                               game: plan.item.scene == nil ? game.fork() : nil)
+                do {
+                    items.append(try RenderSequence.run(plan, game: copy, ticks: ticks, base: project.root,
+                                                        renderer: FrameRenderer.portable(plan), item: index))
+                } catch let error as RenderJobError { throw Fault(error.message, code: "renderFailed") }
+            }
+            report = RenderJobReport(items: items)
+        }
+        return JSON.object([
+            "items": try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(report.items)),
+            "frames": .integer(report.frames), "written": .integer(report.written),
+            "seconds": .real(Date().timeIntervalSince(started))
+        ])
+    }
+
+    private func nativeJob(_ job: RenderJob, project: GameProject) throws -> RenderJobReport {
+        #if os(macOS)
+        let manager = FileManager.default
+        guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { throw Fault("Missing CLI location") }
+        let player = executable.deletingLastPathComponent().appendingPathComponent("meridian-metal")
+        guard manager.isExecutableFile(atPath: player.path) else { throw Fault("Build the meridian-metal product beside meridian.") }
+        let captures = try project.resolve(".meridian/captures")
+        try manager.createDirectory(at: captures, withIntermediateDirectories: true)
+        var job = job, temporary = [URL]()
+        defer { for url in temporary { try? manager.removeItem(at: url) } }
+        // The player cannot see this session, so live items render a saved copy.
+        if job.items.contains(where: { $0.scene == nil }) {
+            let live = captures.appendingPathComponent(UUID().uuidString + ".scene.json")
+            try game.save(startingWith: game.playback.map { CutscenePlayback(name: $0.name, tick: $0.tick) })
+                .write(to: live, options: .withoutOverwriting)
+            temporary.append(live)
+            for i in job.items.indices where job.items[i].scene == nil { job.items[i].scene = live.path }
+        }
+        let file = captures.appendingPathComponent(UUID().uuidString + ".job.json")
+        try JSONEncoder().encode(job).write(to: file, options: .withoutOverwriting)
+        temporary.append(file)
+        let process = Process()
+        process.executableURL = player
+        process.arguments = ["--job", file.path]
+        process.currentDirectoryURL = project.root
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let lines = output.split(separator: UInt8(ascii: "\n"))
+        struct Line: Decodable { let report: RenderJobReport }
+        guard process.terminationStatus == 0, let last = lines.last,
+              let line = try? JSONDecoder().decode(Line.self, from: Data(last)) else {
+            let message = String(decoding: output.suffix(1500), as: UTF8.self)
+            throw Fault("Native render job failed. \(message)", code: "renderFailed")
+        }
+        return line.report
+        #else
+        throw Fault("Metal renderers and movies require macOS; use software or cpuPath sequences", code: "unavailable")
+        #endif
+    }
+}

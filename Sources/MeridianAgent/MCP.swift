@@ -36,6 +36,11 @@ public final class MCPServer {
             ["type": .string("array"), "items": schema(definition, name: label), "maxItems": .integer(max)]
         }
         let brush = operation == "sculpt" || operation == "terrainEdit"
+        if let film = filmParameter(name, operation: operation) {
+            shape = film
+            shape["description"] = .string(description)
+            return .object(shape)
+        }
         switch name {
         case "volume" where operation == "ocean":
             return schema(Catalog.oceanVolume,name:"oceanVolume",nullable:true,description:description)
@@ -498,6 +503,8 @@ public final class MCPServer {
         shape["description"] = .string(description)
         return .object(shape)
     }
+
+    func filmSchema(_ action: Operation, name: String) -> JSON { schema(action, name: name) }
 
     private func schema(_ action: Operation, name: String, nullable: Bool = false, description: String? = nil) -> JSON {
         var properties: [String: JSON] = [:]
