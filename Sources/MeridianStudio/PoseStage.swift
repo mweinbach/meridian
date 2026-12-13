@@ -27,6 +27,7 @@ extension Editor {
 
     /// The game the viewport draws.
     var presented: (game: Game, camera: Camera?) {
+        if let preview = posePreviewGame() { return (preview, game.camera) }
         guard let staged = stagedGame() else { return (game, nil) }
         return (staged, timeline.lookThrough ? nil : game.camera)
     }

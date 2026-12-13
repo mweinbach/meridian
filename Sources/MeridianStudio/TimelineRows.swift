@@ -143,6 +143,10 @@ enum TimelineRows {
         }
         if doc.sky?.isEmpty == false { lane(.sky, "Sky", "cloud.sun") }
         if doc.cues?.isEmpty == false { lane(.cues, "Captions & audio", "waveform") }
+        func poseTitle(_ lane: PoseLane, _ target: AnimationTarget) -> String {
+            let stack = target.entityID.flatMap { doc.poses?[$0] }
+            return lane.title(layers: stack?.layers ?? [], constraints: stack?.constraints ?? [])
+        }
         var order = [AnimationTarget]()
         for track in doc.tracks ?? [] where !order.contains(track.target) { order.append(track.target) }
         for target in order {
@@ -156,12 +160,12 @@ enum TimelineRows {
             for track in tracks {
                 let channels = track.channels.indices.map { KeyLane.channel(track.target, track.path, $0) }
                 let id = "\(target).\(track.path)", multi = channels.count > 1, show = expanded.contains(id)
-                rows.append(TimelineRow(id: id, title: track.path, symbol: "point.topleft.down.to.point.bottomright.curvepath",
+                rows.append(TimelineRow(id: id, title: track.poseLane.map { poseTitle($0, target) } ?? track.path, symbol: "point.topleft.down.to.point.bottomright.curvepath",
                                         depth: 1, kind: .track, lanes: channels, ticks: merged(channels.map(doc.ticks)),
                                         expandable: multi, expanded: show, channel: multi ? nil : 0))
                 guard multi && show else { continue }
                 for (c, lane) in channels.enumerated() {
-                    rows.append(TimelineRow(id: "\(id)#\(c)", title: channelName(track.property?.kind, c), symbol: "",
+                    rows.append(TimelineRow(id: "\(id)#\(c)", title: channelName(track.channelKind, c), symbol: "",
                                             depth: 2, kind: .lane, lanes: [lane], ticks: doc.ticks(in: lane), channel: c))
                 }
             }

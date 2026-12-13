@@ -35,7 +35,7 @@ extension Cutscene {
         var result = Set<KeyRef>()
         for ref in refs where !ref.lane.readOnly {
             if case .channel(let target, let path, _) = ref.lane, let track = track(target, path),
-               track.property?.kind == .rotation {
+               track.isRotation {
                 for c in track.channels.indices { result.insert(KeyRef(lane: .channel(target, path, c), tick: ref.tick)) }
             } else { result.insert(ref) }
         }
