@@ -28,6 +28,26 @@ public enum SimulationCache {
         } catch { return .damaged(error.localizedDescription) }
     }
 
+    /// What a cache file holds, without checking it against a scene.
+    public struct Info: Codable, Equatable, Sendable {
+        public let source: SimulationCacheSource
+        public let quality: SimulationQuality?
+        public let lossless, finished: Bool
+        public let frames: Int
+        public let bytes: UInt64
+        /// Wall seconds over every bake session the index records.
+        public let bakeSeconds: Double
+        public let sessions: Int
+    }
+
+    public static func info(of url: URL) -> Info? {
+        guard let reader = try? SimulationCacheReader(url: url) else { return nil }
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0
+        return Info(source: reader.manifest.source, quality: reader.manifest.quality, lossless: reader.manifest.floatBits == nil,
+                    finished: reader.finalized, frames: reader.frameCount, bytes: bytes ?? 0,
+                    bakeSeconds: reader.stats.seconds, sessions: reader.stats.sessions)
+    }
+
     /// The manifest a fresh bake of `source` would write, for comparing keys.
     static func expected(scene: Game, source: SimulationCacheSource, quality: SimulationQuality?,
                          floatBits: Int?) throws -> SimulationCacheManifest {
@@ -108,5 +128,14 @@ public final class SimulationCachePlayer {
         frame = nil
         time = t
         return game
+    }
+}
+
+extension Game {
+    /// Take on another copy's simulated state and presentation time, as a
+    /// timeline scrubs to a cached frame. Both must come from the same scene.
+    public func adoptSimulation(from other: Game) throws {
+        try restoreSimulation(other.simulationColumns())
+        presentationFraction = other.presentationFraction
     }
 }

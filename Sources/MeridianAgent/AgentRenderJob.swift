@@ -28,7 +28,13 @@ extension Catalog {
         "shot": "shot of sequence with its handles, or * for every shot of the sequence or edit; name outputs with {shot}",
         "edit": "named edit to render with its transitions, instead of a sequence",
         "handles": "extra ticks before and after a shot, 0...216000; default the edit's",
-        "animatic": "hold one pose per clip for a fast timing preview", "contactSheet": "one .png tiling a frame of every shot or clip"
+        "animatic": "hold one pose per clip for a fast timing preview", "contactSheet": "one .png tiling a frame of every shot or clip",
+        "cache": "project-relative .mcache to play instead of stepping (see bakeCache); {sequence} names one per sequence, required for edits",
+        "bake": "bake or resume cache first when it is missing, short or stale",
+        "subTick": "between 60 Hz ticks: nearest (legacy), blend, or velocity (rigid bodies follow their velocities)",
+        "shutterSamples": "stratified times per frame across the shutter, 1...64; any shutter 0...360 then works",
+        "shutterCurve": "box (default), triangle or cosine shutter weighting",
+        "frameRange": "[first, last] frame numbers to render, for splitting a sequence across processes"
     ])
 }
 
@@ -51,6 +57,7 @@ extension AgentSession {
         for i in job.items.indices {
             job.items[i].output = try project.resolve(expanded(job.items[i].output)).path
             if let scene = job.items[i].scene { job.items[i].scene = try project.resolve(expanded(scene)).path }
+            if let cache = job.items[i].cache { job.items[i].cache = try project.resolve(expanded(cache)).path }
         }
         let plans: [RenderJobPlan]
         do {
