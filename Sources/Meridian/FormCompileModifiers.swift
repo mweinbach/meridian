@@ -52,9 +52,12 @@ extension FormCompiler {
             var normal = V3.zero
             normal[up] = cosf(dip)
             normal[side] = sinf(dip)
+            // The groove at a seam is three cells wide a side unless told otherwise, so that the mesh can hold it.
+            let groove = try measure(node, "blend", node.blend, default: min(thickness * 0.5, max(thickness * 0.125, detail * 3)), in: 0...thickness * 0.5)
             relief += Swift.abs(amplitude)
             if plain { return child }
-            return FormStrata(child: child, normal: normal, thickness: thickness, amplitude: amplitude, seed: (node.seed ?? 1) &+ seed &* 0x85eb_ca6b)
+            return FormStrata(child: child, normal: normal, thickness: thickness, amplitude: amplitude, seed: (node.seed ?? 1) &+ seed &* 0x85eb_ca6b,
+                              seam: groove / (thickness * 0.5))
         case "fracture":
             guard child.bounds.isFinite else { throw fail(node, "cannot fracture a solid with no end, such as a bare plane") }
             let count = Int(node.count?.values.first ?? 8)
