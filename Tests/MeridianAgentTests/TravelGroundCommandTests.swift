@@ -109,4 +109,27 @@ final class TravelGroundCommandTests: XCTestCase {
         XCTAssertEqual(session.game.cutscenes["Go"]?.clips?["Dog"]?.first?.clip, "Dog.travel")
         XCTAssertNotNil(session.game.poseClips["Dog.travel"])
     }
+
+    /// Up three stairs taken two at a time: the swinging toe clears the
+    /// nosing of the tread it passes over instead of clipping it.
+    func testSwingClearsStairNosings() throws {
+        try scene(model: "courier", entity: "Walker")
+        for n in 1...3 {
+            let h = 0.17 * Double(n)
+            try send(#"{"op":"put","name":"Step\#(n)","solid":true,"position":[0,\#(h / 2),\#(1.95 + 0.3 * Double(n))],"scale":[1.2,\#(h),1.8]}"#)
+        }
+        let made = try travel("Walker", #"{"points":[[0,0,0],[0,0.51,3.3]]}"#)
+        try assertPlanted(made, "stairs")
+    }
+
+    /// A run around a crate's corner: the root brakes for the bend instead
+    /// of cutting inside it, so no swinging foot passes through the crate.
+    func testRunSlowsForCornersAndMissesObstacles() throws {
+        try scene(model: "courier", entity: "Walker")
+        try send(#"{"op":"put","name":"Crate","solid":true,"position":[0,0.5,3],"scale":[2.4,1,1]}"#)
+        let made = try travel("Walker", #"{"to":[0,0,14],"speeds":[[0,1.3],[3,4],[11,4],[14,1.3]]}"#)
+        try assertPlanted(made, "corner")
+        guard case .array(let changes)? = try made.at("/gaits") else { return XCTFail("no gaits") }
+        XCTAssertTrue(changes.contains { (try? $0.at("/gait")) == .string("run") }, "Still runs on the straight")
+    }
 }

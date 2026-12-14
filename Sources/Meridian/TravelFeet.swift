@@ -97,17 +97,18 @@ struct TravelFeet {
         let ahead = (to - from) * D3(1, 0, 1)
         let dir = norm(ahead) > 1e-6 ? ahead / norm(ahead) : D3(0, 0, 0)
         let reach = body.quadruped ? 0.03 * scale : body.body.toeFront * scale
+        let back = body.quadruped ? 0.03 * scale : body.body.heelBack * scale
         var u = 0.05
-        while u <= 0.951 {
+        while u <= 0.9501 {
             let e = progress(u, rise: to.y - from.y)
             var sole = from + (to - from) * e.along
             sole.y = from.y + (to.y - from.y) * e.up
-            for p in [sole, sole + dir * reach, sole - dir * reach * 0.5] {
+            for p in [sole, sole + dir * reach, sole - dir * back] {
                 // Full clearance mid-swing, none where the foot leaves or meets its own ground.
                 let top = ground.height(p, near: max(from.y, to.y)) + 0.025 * scale * min(1, min(u, 1 - u) / 0.25)
                 need = max(need, (top - sole.y) / Self.bump(u))
             }
-            u += 0.05
+            u += 0.0125
         }
         return min(need, 0.7 * body.legLength * scale)
     }

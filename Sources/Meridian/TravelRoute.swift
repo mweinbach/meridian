@@ -30,6 +30,27 @@ struct TravelRouteSim {
         return recipe.speed ?? gaits.cruise
     }
 
+    /// The fastest the root may go at route distance `s` and still follow
+    /// the bends ahead within the turn rate: each bend's speed is the turn
+    /// rate times its radius, and the root brakes in time to reach it.
+    func cornerSpeed(from s: Double, speed v: Double, turnRate: Double, decel: Double) -> Double {
+        let chord = 0.25, window = v * v / (2 * decel) + 1
+        var best = Double.infinity, a = s, last: Double?
+        while a + chord <= min(path.total, s + window) {
+            let d = (path.point(at: a + chord) - path.point(at: a)) * D3(1, 0, 1)
+            if norm(d) > 1e-6 {
+                let yaw = headingYaw(d)
+                if let last {
+                    let bend = abs(wrapAngle(yaw - last))
+                    if bend > 1e-4 { best = min(best, (pow(turnRate * chord / bend, 2) + 2 * decel * max(0, a - s)).squareRoot()) }
+                }
+                last = yaw
+            }
+            a += chord
+        }
+        return best
+    }
+
     /// Simulate from the entity's place and facing until the root stops at the end.
     func run(start: D3, yaw startYaw: Double, lookAt: D3?) throws -> TravelRoot {
         let dt = 1.0 / 60
@@ -94,6 +115,7 @@ struct TravelRouteSim {
             let slopeFactor = slope > 0 ? max(0.55, 1 / (1 + 1.6 * slope)) : max(0.7, 1 / (1 - 0.8 * slope))
             let align = max(0, cos(headingError)), body = (recipe.facing ?? .path) == .path ? max(0, cos(facingError)) : 1
             var cap = cruise(at: s) * slopeFactor * align * align * body
+            cap = min(cap, cornerSpeed(from: s, speed: v, turnRate: turnRate, decel: decel))
             if stop { cap = min(cap, (2 * decel * max(0, remaining - 0.004)).squareRoot()) }
             v = v < cap ? min(cap, v + accel * dt) : max(cap, v - decel * 1.5 * dt)
             root.position.append(p)
