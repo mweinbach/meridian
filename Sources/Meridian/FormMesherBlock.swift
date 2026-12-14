@@ -195,7 +195,37 @@ struct FormBlockMesher {
                 result.positions.append(p)
                 result.normals.append(normal)
             }
+            if sheets.count > 1 { separate(&result, sheets.packed, sheets.count, crossings, SIMD3(i, j, k), field, origin) }
         } } }
         return result
+    }
+
+    /// Two sheets closer together than a cell can both be sent to the same
+    /// corner of it, which would weld them into one pinched surface. Each then
+    /// takes the middle of its own crossings instead, which are never shared.
+    private func separate(_ result: inout FormBlock, _ packed: UInt32, _ sheets: Int, _ crossings: UInt16,
+                          _ cell: SIMD3<Int>, _ field: FormField, _ origin: SIMD3<Int32>) {
+        let first = result.positions.count - sheets, near = grid.cell * 0.01
+        var touching = false
+        for a in 0..<sheets { for b in 0..<a {
+            let d = result.positions[first + a] - result.positions[first + b]
+            if dot(d, d) < near * near { touching = true }
+        } }
+        guard touching else { return }
+        for sheet in 0..<sheets {
+            var sum = V3.zero, count: Float = 0
+            for e in 0..<12 where crossings >> UInt16(e) & 1 == 1 && Int(packed >> UInt32(2 * e) & 3) == sheet {
+                let axis = e / 4
+                var corner = cell
+                corner[(axis + 1) % 3] += e & 1
+                corner[(axis + 2) % 3] += e >> 1 & 1
+                sum += crossing(field, origin, corner, axis).0
+                count += 1
+            }
+            guard count > 0 else { continue }
+            let p = sum / count, normal = formGradient(field, p, grid.cell * 0.02)
+            result.positions[first + sheet] = p
+            if normal != .zero { result.normals[first + sheet] = normal }
+        }
     }
 }

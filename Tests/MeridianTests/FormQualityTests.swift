@@ -39,4 +39,21 @@ final class FormQualityTests: XCTestCase {
         XCTAssertLessThan(Double(all.prefix { $0 < 0.02 }.count) / Double(all.count), 0.002)
         XCTAssertGreaterThan(all[all.count / 100], 0.15)
     }
+
+    /// An eyeball in a socket barely larger than it: the two surfaces run
+    /// through the same cells, and must stay two surfaces.
+    func testSurfacesCloserThanACellStaySeparate() throws {
+        for (socket, ball) in [(0.105, 0.092), (0.1, 0.097), (0.11, 0.1)] {
+            let json = """
+            {"form":{"kind":"union","children":[
+              {"kind":"subtract","blend":0.025,"children":[
+                {"kind":"ellipsoid","radii":[0.4,0.5,0.45]},
+                {"kind":"sphere","radius":\(socket),"position":[0.2,0.15,0.43]}]},
+              {"kind":"sphere","radius":\(ball),"position":[0.2,0.15,0.42]}]},
+             "detail":0.0058}
+            """
+            let (_, report) = try FormTesting.solid(json)
+            XCTAssertGreaterThan(report.triangles, 100_000)
+        }
+    }
 }
