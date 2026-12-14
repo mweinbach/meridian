@@ -132,12 +132,15 @@ struct TravelPlanner {
                 let planted = plan.steps[i].last!.position, now = neutral(i, root, k + 1)
                 let behind = body.quadruped && moving && f1 < d
                     && norm((D3(planted[0], planted[1], planted[2]) - now) * D3(1, 0, 1)) > body.stanceReach * scale
-                guard f1 >= d || behind, cycle != lastCycle[i], advance, moving || !settled[i] else { continue }
+                // A paw that landed late in its cycle lifts once it has stood a whole stance.
+                let overdue = body.quadruped && moving && f1 >= d && cycle == lastCycle[i]
+                    && Double(k + 1) - plan.steps[i].last!.land >= d / g.rate * 60
+                guard f1 >= d || behind, cycle != lastCycle[i] || overdue, advance, moving || !settled[i] else { continue }
                 lastCycle[i] = cycle
                 let f0 = a - a.rounded(.down)
-                let crossing = f0 < d && b > a && !behind ? Double(k) + (d - f0) / (b - a) : Double(k)
-                early[i] = behind
-                let swing = behind ? 0.8 * (1 - d) / g.rate * 60 : (1 - f1) / g.rate * 60 + Double(k + 1) - crossing
+                let crossing = f0 < d && b > a && !behind && !overdue ? Double(k) + (d - f0) / (b - a) : Double(k)
+                early[i] = behind || overdue
+                let swing = behind || overdue ? 0.8 * (1 - d) / g.rate * 60 : (1 - f1) / g.rate * 60 + Double(k + 1) - crossing
                 let landGuess = crossing + max(swing, 0.7 * (1 - d) / g.rate * 60)
                 let mid = Int((landGuess + d / g.rate * 30).rounded())
                 if mid + 2 >= root.count { root.extend(to: mid + 3) }
@@ -206,14 +209,14 @@ struct TravelPlanner {
     func footprint(_ p: D3, yaw: Double, near y: Double) -> (point: D3, normal: [Double]?, support: String?) {
         let ahead = headingDirection(yaw + bodyYaw)
         let back = body.quadruped ? 0.02 * scale : body.body.heelBack * scale, front = body.quadruped ? 0.02 * scale : body.body.toeFront * scale
-        func fits(_ q: D3) -> (Bool, Double, TravelGround.Spot) {
+        func fits(_ q: D3) -> (Bool, [Double], TravelGround.Spot) {
             let h = ground.probe(q.x - ahead.x * back, q.z - ahead.z * back, near: y)
             let m = ground.probe(q.x, q.z, near: y)
             let t = ground.probe(q.x + ahead.x * front, q.z + ahead.z * front, near: y)
             let top = max(h.height, m.height, t.height)
             let flat = top - min(h.height, m.height, t.height) < 0.012
             let ramp = abs((h.height + t.height) / 2 - m.height) < 0.008 && abs(t.height - h.height) / (back + front) < 0.5
-            return (flat || ramp, top, m)
+            return (flat || ramp, [h.height, m.height, t.height], m)
         }
         var chosen = p, result = fits(p)
         if !result.0 {
@@ -232,6 +235,12 @@ struct TravelPlanner {
         let tilt = acos(min(1, max(-1, normal.y)))
         if tilt > 0.45 { normal = TrackRotation.arc(D3(0, 1, 0), normal).slerp(.identity, 1 - 0.45 / tilt).rotate(D3(0, 1, 0)) }
         let tilted = normal.y < 1 - 1e-9
-        return (D3(chosen.x, result.1, chosen.z), tilted ? [normal.x, normal.y, normal.z] : nil, result.2.support)
+        // Stand the tilted sole as low as it goes with heel, middle and toe
+        // all on or above the ground under them: on an even ramp that is the
+        // middle's height, and it lifts the foot clear where the slope changes.
+        let rise = tilted ? -dotD(normal, ahead) / normal.y : 0
+        let heights = result.1
+        let height = max(heights[0] + back * rise, heights[1], heights[2] - front * rise)
+        return (D3(chosen.x, height, chosen.z), tilted ? [normal.x, normal.y, normal.z] : nil, result.2.support)
     }
 }
