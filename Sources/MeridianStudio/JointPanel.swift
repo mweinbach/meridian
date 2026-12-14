@@ -2,22 +2,64 @@
 import Meridian
 import SwiftUI
 
+/// Every joint on the selected entity: six-axis joints with their live state
+/// and handles, the older distance joints, and the couplings between joints.
 struct JointPanel: View {
     @ObservedObject var editor: Editor
     let item: Entity
+    /// What a new joint connects to. Nil is the world.
+    @State private var target: String?
+    @State private var targetChosen = false
+
+    /// Shown for a dynamic body and for anything a joint already uses.
+    static func shows(_ item: Entity, in game: Game) -> Bool {
+        item.body?.kind == .dynamic || game.joints.values.contains { $0.a == item.id || $0.b == item.id }
+            || game.bodyJoints.values.contains { $0.a == item.id || $0.b == item.id }
+    }
 
     var body: some View {
-        let joints = editor.game.joints
+        let joints = editor.game.joints, game = editor.game
         let names = joints.keys.filter { joints[$0]?.a == item.id || joints[$0]?.b == item.id }.sorted()
-        GroupPanel("Joints", "link", expanded: !names.isEmpty) {
+        let six = game.bodyJoints.filter { $0.value.a == item.id || $0.value.b == item.id }.keys.sorted()
+        let broken = editor.physicsTools.memory.brokenJoints(of: item.id, in: game, playing: editor.playing)
+        GroupPanel("Joints", "link", expanded: !names.isEmpty || !six.isEmpty) {
+            ForEach(six, id: \.self) { name in
+                if let joint = game.bodyJoints[name] {
+                    BodyJointFields(editor: editor, name: name, joint: joint, owner: item.id)
+                    Divider()
+                }
+            }
+            ForEach(broken, id: \.self) { name in
+                Label("\(name) broke", systemImage: "bolt.horizontal.circle").foregroundStyle(.red)
+                    .help("The load passed its break force or torque. Stop playing to bring it back.")
+            }
             ForEach(names, id: \.self) { name in
                 if let link = joints[name] {
                     JointFields(editor: editor, name: name, link: link)
                     Divider()
                 }
             }
+            adding
+            CouplingSection(editor: editor, joints: six)
+        }
+    }
+
+    @ViewBuilder private var adding: some View {
+        let candidates = JointAuthoring.candidates(for: item.id, in: editor.game)
+        // With two objects selected, the other one is the natural partner.
+        let partner = targetChosen ? target : editor.selectedIDs.first { $0 != item.id && candidates.contains($0) }
+        choice("Connect to", value: partner, options: candidates, fallback: "World") { id in
+            target = id
+            targetChosen = true
+        }.help("The second object of a new joint. World holds it in place.")
+        HStack {
+            Menu("Add joint") {
+                ForEach(Joint.Kind.allCases, id: \.self) { kind in
+                    Button(JointAuthoring.title(kind)) { editor.addBodyJoint(kind, a: item.id, b: partner) }
+                }
+            }.help("Anchored halfway between the two objects, or at this object's origin, with the axis along its own X.")
             if item.body?.kind == .dynamic {
-                Menu("Add joint") {
+                Menu("Add rope or spring") {
                     ForEach(DistanceJoint.Mode.allCases, id: \.self) { mode in
                         Button(mode.rawValue.capitalized) {
                             let base = "\(item.id) \(mode.rawValue)"
@@ -27,10 +69,12 @@ struct JointPanel: View {
                             editor.edit { try $0.setJoint(joint, named: name) }
                         }
                     }
-                }.controlSize(.small)
+                }
             }
-        }
+        }.controlSize(.small)
     }
+
+    private var joints: [String: DistanceJoint] { editor.game.joints }
 }
 
 private struct JointFields: View {
