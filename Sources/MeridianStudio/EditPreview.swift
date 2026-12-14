@@ -91,7 +91,7 @@ import Meridian
     /// The mixed scene-linear frame at the playhead, with each shot's exposure,
     /// as an edit render mixes it. `view` frames each clip's camera.
     func picture(_ renderer: FrameRenderer, settings: RenderSettings, view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
-        try player.picture(renderer, settings: settings, display: true, view: view)
+        try player.picture(renderer, settings: settings, display: true, fresh: false, view: view)
     }
 }
 #endif

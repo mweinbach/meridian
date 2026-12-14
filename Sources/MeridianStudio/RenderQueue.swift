@@ -214,7 +214,7 @@ import Meridian
         let shot = plan.item.shot == nil ? nil : game.currentShot
         try await AppleMovie.export(game, to: target, frames: frames(plan, raster: raster), settings: plan.settings(for: shot), ticks: ticks,
                                     fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
-                                    transform: plan.transform(for: shot), progress: movieProgress(plan, progress))
+                                    transform: plan.transform(for: shot), hdr: plan.hdr, progress: movieProgress(plan, progress))
     }
 }
 #endif

@@ -96,7 +96,7 @@ public enum RenderEdit {
         try player.timeline.spans.map { span in
             let tick = span.source.lowerBound + span.source.count / 2
             let game = try EditPlayer.prepare(base, span: span, at: tick)
-            let image = try renderer.render(game.scene(indirect: renderer.indirect, aspect: settings.renderAspect),
+            let image = try renderer.render(game.frameScene(indirect: renderer.indirect, aspect: settings.renderAspect),
                                             settings, FrameRenderer.seed(tick: tick))
             let gain = display ? exp2f(player.exposure(clip: span.index)) : 1
             return gain == 1 ? image : HDRFrame(width: image.width, height: image.height, pixels: image.pixels.map { $0 * gain })
@@ -188,6 +188,7 @@ extension RenderSequence {
         }
         let game = try RenderEdit.scene(plan, base: base, game: live)
         if plan.contactSheet { return try RenderContactSheet.run(plan, game: game, base: base, renderer: renderer, item: item) }
+        if plan.timed { return try RenderEdit.runTimed(plan, game: game, base: base, renderer: renderer, item: item, progress: progress) }
         let player = try RenderEdit.player(plan, game: game)
         try RenderEdit.attachCaches(plan, player: player, game: game, base: base)
         return try RenderEdit.run(plan, player: player, game: game, base: base,

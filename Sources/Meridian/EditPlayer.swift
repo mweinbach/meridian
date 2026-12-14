@@ -158,11 +158,14 @@ public final class EditPlayer {
     /// Mixed scene-linear picture at the current tick. Shot exposure is a
     /// display gain, applied only when `display` is true (PNG and movies).
     /// `view` adjusts each clip's camera, as a viewport widens it to its frame.
-    public func picture(_ renderer: FrameRenderer, settings: RenderSettings, display: Bool,
+    /// A fresh frame traces its indirect light from this state alone, so a
+    /// render repeats; a live preview passes false and keeps refining it.
+    public func picture(_ renderer: FrameRenderer, settings: RenderSettings, display: Bool, fresh: Bool = true,
                         view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
         var pixels: [V3]?
         for layer in layers where layer.weight > 0 {
             let game = try source(layer.clip, at: layer.tick).game
+            if fresh { game.forgetLighting() }
             let image = try renderer.render(game.scene(indirect: renderer.indirect, from: view(game.viewCamera), aspect: settings.renderAspect),
                                             settings, FrameRenderer.seed(tick: layer.tick))
             let gain = Float(layer.weight) * (display ? exp2f(exposure(clip: layer.clip)) : 1)

@@ -21,8 +21,16 @@ extension Catalog {
         "passes": "any of depth, normal, albedo, emission, motion, object (Cryptomatte) for sequences",
         "passFiles": "also write each pass as its own EXR (always on for PNG sequences with passes)",
         "matteSamples": "object coverage samples per pixel axis 1...8, default 3",
+        "passSamples": "rays per pixel 1...256 for passes sampled like the beauty: its sub-pixel offsets, lens and shutter samples; omit for pixel centres",
         "codec": "movie codec h264, hevc10, prores422HQ or prores4444", "transform": "filmic, filmicRec709, pq, hlg or linear (EXR default)",
-        "compression": "EXR none, rle or zip (default zip where available)", "firstFrame": "number of the first frame, default 1",
+        "compression": "EXR none, rle, zip or piz (default zip where available)",
+        "pixelType": "store every EXR channel as half or float; omit for half colour and normals with float depth and motion (Cryptomatte is always float)",
+        "masteringPrimaries": "mastering display gamut rec709, p3D65 or rec2020 with D65 white, for a pq or hlg movie; needs masteringLuminance",
+        "masteringChromaticities": "instead of masteringPrimaries: CIE xy of red, green, blue and white, eight numbers 0...1",
+        "masteringLuminance": "[black, peak] of the mastering display in cd/m², for example [0.005, 1000]",
+        "maxCLL": "content light level in cd/m² for a pq or hlg movie, with maxFALL", "maxFALL": "frame-average light level in cd/m², with maxCLL",
+        "measureLightLevel": "compute maxCLL and maxFALL from the encoded frames instead; the report states them",
+        "firstFrame": "number of the first frame, default 1",
         "resume": "skip complete frames, default true", "overwrite": "re-render existing frames or replace a movie, default false",
         "audio": "movie soundtrack, default true", "hud": "movie captions and objectives, SDR only",
         "shot": "shot of sequence with its handles, or * for every shot of the sequence or edit; name outputs with {shot}",
@@ -31,10 +39,10 @@ extension Catalog {
         "animatic": "hold one pose per clip for a fast timing preview", "contactSheet": "one .png tiling a frame of every shot or clip",
         "cache": "project-relative .mcache to play instead of stepping (see bakeCache); {sequence} names one per sequence, required for edits",
         "bake": "bake or resume cache first when it is missing, short or stale",
-        "subTick": "between 60 Hz ticks: nearest (legacy), blend, or velocity (rigid bodies follow their velocities)",
-        "shutterSamples": "stratified times per frame across the shutter, 1...64; any shutter 0...360 then works",
+        "subTick": "between 60 Hz ticks: nearest (legacy), blend, or velocity (rigid bodies follow their velocities); sequences, shots and edits",
+        "shutterSamples": "stratified times per frame across the shutter, 1...64; any shutter 0...360 then works, in edits too",
         "shutterCurve": "box (default), triangle or cosine shutter weighting",
-        "frameRange": "[first, last] frame numbers to render, for splitting a sequence across processes"
+        "frameRange": "[first, last] frame numbers to render, for splitting a sequence or shot across processes"
     ])
 }
 

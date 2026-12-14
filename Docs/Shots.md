@@ -10,7 +10,7 @@ mm="$PWD/.build/release/meridian-metal"
 m="$PWD/.build/release/meridian"
 ```
 
-Everything here is deterministic. A shot or clip is a function of its sequence and tick, so the same shot renders the same pixels on its own, as part of any edit, and after a resumed render.
+Everything here is deterministic. A shot or clip is a function of its sequence and tick, so the same shot renders the same pixels on its own, as part of any edit, and after a resumed render. [FilmOutput.md](FilmOutput.md#repeatability) lists exactly what repeats.
 
 ## Camera entities
 
@@ -62,7 +62,7 @@ A shot boundary is a cut. The camera switches on the first tick of the next shot
 
 ### Pinned shots and handles
 
-A render of one shot can include handles: extra ticks before and after the shot for an editor to trim into. Handles play through the shot's own camera, lens, look and visibility, as though the shot ran on. `Game.pinShot(_:)` does this for any playback. While a shot is pinned, the next shot's cut does not happen.
+A render of one shot can include handles: extra ticks before and after the shot for an editor to trim into. Handles play through the shot's own camera, lens, look and visibility, as though the shot ran on. `Game.pinShot(_:)` does this for any playback. While a shot is pinned, the camera does not cut to the next shot. A pin changes only the view: the simulation runs as the sequence does, and staged cloth and hair are still placed at each shot boundary. A shot, a clip of an edit and a cache of the sequence therefore hold the same state on every tick.
 
 ## Camera moves
 
@@ -151,6 +151,8 @@ Render-job items take five more fields:
 
 `output` can use `{sequence}`, `{shot}` and `{edit}`. A clip with a tick range is named after its sequence. `/`, `\` and `:` in names become `_`. `*` requires `{shot}` in `output`. Shots and edits set their own range, so `startTick` and `ticks` are refused. Edits and animatics write beauty only (no passes).
 
+An edit takes `subTick`, `shutterSamples` and `shutterCurve` like a sequence: every clip is sampled at exact times between ticks, a dissolve mixes two moving clips at each shutter sample, and the shutter closes at a hard cut and at a cut inside a clip. `cache` then plays each clip from its sequence's cache. Animatics and contact sheets hold whole ticks. See [Simulation cache](SimulationCache.md#motion-blur).
+
 Each shot item reports `shot` and `startTick`, the sequence tick of its first frame including handles. Metal raster, Metal path tracing and both portable renderers all accept shots and edits. Movies of edits need `meridian-metal`; frame sequences and contact sheets also run in-process through the agent's `renderJob`.
 
 The same items are available as flags. `--shot` renders one shot of `--sequence`, or `*` for each. `--edit` renders an edit, and `--animatic` holds one pose per clip:
@@ -162,6 +164,9 @@ The same items are available as flags. `--shot` renders one shot of `--sequence`
   --movie .meridian/shots/renders/cut-a.mov --codec prores422HQ --transform filmicRec709 --size 1920x1080 --fps 30
 "$mm" --scene .meridian/shots/stormwatch-shots.scene.json --edit "Cut A" --animatic \
   --movie .meridian/shots/renders/cut-a-animatic.mp4 --size 960x540 --fps 30
+"$mm" --scene .meridian/shots/stormwatch-shots.scene.json --edit "Cut A" --shutter 180 --shutter-samples 8 \
+  --cache '.meridian/shots/caches/{sequence}.mcache' --bake-cache \
+  --movie .meridian/shots/renders/cut-a-blur.mov --codec prores422HQ --transform filmicRec709 --size 1920x1080 --fps 24
 ```
 
 ## Conforming in an editor

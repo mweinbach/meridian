@@ -109,8 +109,10 @@ extension Game {
         guard let current = playback, let shot = activeCutscene, !current.paused else { return }
         if current.tick + 1 >= shot.duration { stopCutscene(); return }
         playback?.tick += 1
-        // A shot boundary is a cut for everything the sequence stages.
-        if current.shot == nil, shot.shots != nil, shot.shotIndex(at: current.tick) != shot.shotIndex(at: current.tick + 1) {
+        // A shot boundary is a cut for everything the sequence stages, with
+        // or without a pinned shot: a pin changes the view, never the
+        // simulation, so a shot, a clip and a cache of the sequence agree.
+        if shot.shots != nil, shot.shotIndex(at: current.tick) != shot.shotIndex(at: current.tick + 1) {
             let staged = shot.stagedEntities
             if !staged.isEmpty { placeCostumes(on: staged) }
         }

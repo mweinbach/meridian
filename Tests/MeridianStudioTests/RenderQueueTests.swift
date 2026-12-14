@@ -222,5 +222,61 @@ final class RenderQueueTests: XCTestCase {
         XCTAssertGreaterThan(abs(whole - between), 1.5, "a blended frame shows tick 12.5; whole ticks show 12 or 13")
         XCTAssertEqual(between, 64, accuracy: 2, "at tick 12.5 the box is in the middle of the view")
     }
+
+    /// Where the darkest thing in a movie's frame 5 is: the mean column of the pixels darker than the sky.
+    private static func darkColumn(_ url: URL) async throws -> Double {
+        let reader = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        reader.requestedTimeToleranceBefore = .zero
+        reader.requestedTimeToleranceAfter = .zero
+        let image = try await reader.image(at: CMTime(value: 5, timescale: 24)).image
+        var gray = [UInt8](repeating: 0, count: image.width * image.height)
+        let context = try XCTUnwrap(CGContext(data: &gray, width: image.width, height: image.height, bitsPerComponent: 8,
+                                              bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+                                              bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let darkest = Int(try XCTUnwrap(gray.min()))
+        let columns = gray.indices.filter { Int(gray[$0]) < darkest + 12 }.map { Double($0 % image.width) }
+        XCTAssertGreaterThan(columns.count, 20, "the box is in view")
+        return columns.reduce(0, +) / Double(columns.count)
+    }
+
+    @MainActor func testEditMovieJobsSampleBetweenTicksAndCarryHDRMetadata() async throws {
+        guard #available(macOS 26, *) else { throw XCTSkip("Movie output needs macOS 26") }
+        let out = try folder()
+        let game = Game(terrain: false)
+        try game.upsert(Entity(id: "Box", position: D3(-12.5, 0, -4), velocity: D3(60, 0, 0)))
+        try game.setCutscene(Cutscene(duration: 60, cameras: [CameraKey(tick: 0, position: D3(0, 0, 2))]), named: "Pass")
+        try game.setEdit(Edit(clips: [EditClip(sequence: "Pass")]), named: "Cut")
+        func movie(_ name: String, blend: Bool) -> RenderJobItem {
+            var draft = RenderDraft(sequence: "Pass", folder: out)
+            draft.name = name
+            draft.output = .mp4
+            draft.renderer = .software
+            draft.width = 128
+            draft.height = 72
+            draft.fps = 24
+            draft.cut.source = .edit("Cut")
+            draft.timing.subTick = blend ? .blend : nil
+            return draft.item()
+        }
+        var graded = movie("Graded", blend: true)
+        graded.codec = .hevc10
+        graded.transform = .pq
+        graded.masteringPrimaries = .p3D65
+        graded.masteringLuminance = [0.005, 1000]
+        graded.maxCLL = 800
+        graded.maxFALL = 120
+        let queue = RenderQueue()
+        let jobs = try [movie("Stepped", blend: false), movie("Blended", blend: true), graded].map { try queue.enqueue($0, from: game, base: out) }
+        await queue.idle()
+        XCTAssertEqual(jobs.map(\.status), [.done, .done, .done], "\(jobs.map(\.status))")
+        let whole = try await Self.darkColumn(out.appendingPathComponent("Stepped.mp4"))
+        let between = try await Self.darkColumn(out.appendingPathComponent("Blended.mp4"))
+        XCTAssertGreaterThan(abs(whole - between), 1.5, "a blended edit frame shows tick 12.5; whole ticks show 12 or 13")
+        XCTAssertEqual(between, 64, accuracy: 2, "at tick 12.5 the box is in the middle of the view")
+        let carried = try await AppleMovie.hdr(of: out.appendingPathComponent("Graded.mp4"))
+        XCTAssertEqual(carried.light, ContentLight(maxCLL: 800, maxFALL: 120))
+        XCTAssertEqual(carried.mastering?.maxLuminance, 1000)
+    }
 }
 #endif

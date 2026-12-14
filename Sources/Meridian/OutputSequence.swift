@@ -75,6 +75,9 @@ public struct RenderItemReport: Codable, Sendable {
     /// Time samples per frame and the cache played, for sub-tick renders.
     public var timeSamples: Int? = nil
     public var cache: String? = nil
+    /// Light levels measured from a movie's frames, in cd/m².
+    public var maxCLL: Int? = nil
+    public var maxFALL: Int? = nil
 }
 
 extension RenderItemReport {
@@ -176,12 +179,13 @@ public enum RenderSequence {
         let names = game.entities.keys.sorted()
         var frame = 0, written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
         var exposure = MovieExposure(), previous: MoviePose?, data: PassFrame?
+        var sampled: PassSamples?, prior: RenderScene?
         var started = clock.now
         for tick in 0..<ticks {
             var scene: RenderScene?
             func current() -> RenderScene {
                 if let scene { return scene }
-                let next = game.scene(indirect: renderer.indirect, aspect: settings.renderAspect)
+                let next = game.frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
                 scene = next
                 return next
             }
@@ -192,9 +196,18 @@ public enum RenderSequence {
                     if !skipping {
                         if exposure.samples == 0 {
                             started = clock.now
-                            data = tracer?.render(current(), previous: priorScenes.removeValue(forKey: tick),
-                                                  width: settings.width, height: settings.height, passes: passes,
-                                                  matteSamples: plan.matteSamples, names: names)
+                            prior = priorScenes.removeValue(forKey: tick)
+                            if plan.passSamples != nil && tracer != nil {
+                                sampled = PassSamples(width: settings.width, height: settings.height, passes: passes)
+                            } else {
+                                data = tracer?.render(current(), previous: prior, width: settings.width, height: settings.height,
+                                                      passes: passes, matteSamples: plan.matteSamples, names: names)
+                            }
+                        }
+                        if let tracer, let n = plan.passSamples {
+                            // Every pose the exposure integrates, with its seed and weight.
+                            sampled?.add(tracer, scene: current(), previous: prior, motionScale: 1 / Float(tick - window.first + 1),
+                                         samples: n, seed: FrameRenderer.seed(tick: tick), weight: window.weight(at: tick))
                         }
                         if rendered == nil {
                             rendered = try renderer.render(current(), settings, FrameRenderer.seed(tick: tick))
@@ -209,7 +222,7 @@ public enum RenderSequence {
                 }
                 if !skipping {
                     if exposure.samples > 1 { integrated += 1 }
-                    try write(exposure.image, passes: data, frame: frame, plan: plan, url: url, look: look)
+                    try write(exposure.image, passes: sampled?.frame(names: names) ?? data, frame: frame, plan: plan, url: url, look: look)
                     written += 1
                     renderSeconds += (clock.now - started).seconds
                 }
@@ -218,6 +231,7 @@ public enum RenderSequence {
                 exposure = MovieExposure()
                 previous = nil
                 data = nil
+                sampled = nil
                 frame += 1
             }
             if motionTicks.contains(tick) { priorScenes[tick + 1] = current() }
@@ -245,6 +259,7 @@ public enum RenderSequence {
             var layers = ImageLayers(width: settings.width, height: settings.height)
             layers.set(rgb: nil, image.resampled(to: settings).pixels)
             passes?.write(into: &layers)
+            layers.store(plan.pixelType)
             try layers.writeEXR(to: url(plan.path(frame: frame)), compression: plan.compression)
         case .png:
             let rgb = (look?.transform ?? plan.transform).rgb8(image, settings: look?.settings ?? settings)
@@ -258,6 +273,7 @@ public enum RenderSequence {
             for other in RenderPass.allCases where other != pass { single.clear(other) }
             var layers = ImageLayers(width: settings.width, height: settings.height)
             single.write(into: &layers)
+            layers.store(plan.pixelType)
             try layers.writeEXR(to: url(plan.path(frame: frame, pass: pass)), compression: plan.compression)
         }
     }

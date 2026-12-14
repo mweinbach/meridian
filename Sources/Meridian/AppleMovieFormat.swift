@@ -68,8 +68,10 @@ extension AppleMovie {
     /// 16-bit big-endian ARGB with the transform applied. A HUD is SDR: it is
     /// drawn over the same transform at 8 bits and only its pixels are replaced.
     static func deepBuffer(_ pool: CVMutablePixelBuffer.Pool, _ image: HDRFrame, hud: (plain: [UInt8], drawn: [UInt8])?,
-                           settings: RenderSettings, transform: DisplayTransform) throws -> CVReadOnlyPixelBuffer {
+                           settings: RenderSettings, transform: DisplayTransform,
+                           meter: LightMeter? = nil) throws -> CVReadOnlyPixelBuffer {
         var rgb = transform.rgb16(image, settings: settings)
+        meter?.add(rgb)
         if let (plain, rgba) = hud {
             for p in 0..<(plain.count / 4) where rgba[p * 4..<p * 4 + 3] != plain[p * 4..<p * 4 + 3] {
                 for c in 0..<3 { rgb[p * 3 + c] = UInt16(rgba[p * 4 + c]) * 257 }

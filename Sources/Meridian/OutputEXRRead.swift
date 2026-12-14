@@ -1,8 +1,9 @@
 import Foundation
 
 extension ImageLayers {
-    /// Reads single-part scanline OpenEXR files of FLOAT channels without
-    /// compression, or with RLE or ZIP: every file this engine writes.
+    /// Reads single-part scanline OpenEXR files of HALF and FLOAT channels
+    /// without compression, or with RLE, ZIP or PIZ: every file this engine
+    /// writes. `half` names the channels the file stored as HALF.
     public init(exr data: Data) throws {
         let bytes = [UInt8](data)
         var cursor = 0
@@ -20,7 +21,7 @@ extension ImageLayers {
             throw EXRFailure.unsupported("tiled, deep or multi-part files")
         }
         cursor = 8
-        var names = [String](), compression = EXRCompression.none
+        var names = [String](), words = [Int](), compression = EXRCompression.none
         var window: (Int, Int, Int, Int)?
         var strings = [String: String]()
         while cursor < bytes.count, bytes[cursor] != 0 {
@@ -35,9 +36,11 @@ extension ImageLayers {
                 while at < value + size, bytes[at] != 0 {
                     guard let end = bytes[at..<(value + size)].firstIndex(of: 0) else { throw fail("channel list") }
                     names.append(String(decoding: bytes[at..<end], as: UTF8.self))
-                    guard try u32(end + 1) == 2, try u32(end + 9) == 1, try u32(end + 13) == 1 else {
-                        throw EXRFailure.unsupported("non-float or subsampled channels")
+                    let type = try u32(end + 1)
+                    guard type == 1 || type == 2, try u32(end + 9) == 1, try u32(end + 13) == 1 else {
+                        throw EXRFailure.unsupported("integer or subsampled channels")
                     }
+                    words.append(Int(type))
                     at = end + 17
                 }
             case ("compression", "compression"):
@@ -64,25 +67,29 @@ extension ImageLayers {
             let at = cursor + block * 8
             guard at + 8 <= bytes.count else { throw fail("truncated offset table") }
             let offset = Int(try u32(at)) | Int(try u32(at + 4)) << 32
-            let top = block * lines, rows = min(lines, height - top)
+            let top = block * lines, shape = EXRBlock(width: width, rows: min(lines, height - top), words: words)
             let size = Int(try u32(offset + 4))
             guard Int(Int32(bitPattern: try u32(offset))) == top + window.1, size >= 0,
                   offset + 8 + size <= bytes.count else { throw fail("scanline block \(block)") }
-            let expected = rows * names.count * width * 4
-            guard let raw = compression.decompress(bytes[(offset + 8)..<(offset + 8 + size)], size: expected)
+            guard let raw = compression.decompress(bytes[(offset + 8)..<(offset + 8 + size)], size: shape.bytes, block: shape)
             else { throw fail("scanline block \(block) does not decode") }
             var i = 0
-            for y in top..<(top + rows) {
+            for y in top..<(top + shape.rows) {
                 for c in names.indices {
                     for x in 0..<width {
-                        let bits = UInt32(raw[i]) | UInt32(raw[i + 1]) << 8 | UInt32(raw[i + 2]) << 16 | UInt32(raw[i + 3]) << 24
-                        planes[c][y * width + x] = Float(bitPattern: bits)
-                        i += 4
+                        if words[c] == 1 {
+                            planes[c][y * width + x] = HalfFloat.value(UInt16(raw[i]) | UInt16(raw[i + 1]) << 8)
+                        } else {
+                            let bits = UInt32(raw[i]) | UInt32(raw[i + 1]) << 8 | UInt32(raw[i + 2]) << 16 | UInt32(raw[i + 3]) << 24
+                            planes[c][y * width + x] = Float(bitPattern: bits)
+                        }
+                        i += words[c] * 2
                     }
                 }
             }
         }
         for (name, plane) in zip(names, planes) { set(name, plane) }
+        half = Set(zip(names, words).filter { $0.1 == 1 }.map(\.0))
     }
 }
 

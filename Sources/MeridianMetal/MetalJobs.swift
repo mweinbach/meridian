@@ -86,6 +86,7 @@ struct JobFailure: Error, CustomStringConvertible {
                                             renders: made.renderedPoses, seconds: (clock.now - start).jobSeconds)
         report.timeSamples = plan.sampler.samples
         report.cache = plan.item.sequence.flatMap { plan.cacheURL(base: base, sequence: $0)?.path }
+        (report.maxCLL, report.maxFALL) = (made.light?.maxCLL, made.light?.maxFALL)
         return report
     }
     let shot = plan.item.shot == nil ? nil : game.currentShot, startTick = game.playback?.tick
@@ -94,12 +95,14 @@ struct JobFailure: Error, CustomStringConvertible {
     var last = start
     let made = try await AppleMovie.export(game, to: target, frames: frames, settings: plan.settings(for: shot), ticks: ticks,
                                            fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio,
-                                           codec: plan.codec, transform: plan.transform(for: shot), progress: { frame, count in
+                                           codec: plan.codec, transform: plan.transform(for: shot), hdr: plan.hdr,
+                                           progress: { frame, count in
         JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
                                                   seconds: lap(clock, &last)))
     })
     var report = RenderItemReport.movie(plan, renderer: frames, ticks: ticks, frames: made.frames, integrated: made.integratedFrames,
                                         renders: made.renderedPoses, seconds: (clock.now - start).jobSeconds)
+    (report.maxCLL, report.maxFALL) = (made.light?.maxCLL, made.light?.maxFALL)
     if let shot {
         report.shot = shot.name
         report.startTick = startTick
@@ -115,19 +118,36 @@ struct JobFailure: Error, CustomStringConvertible {
     }
     guard #available(macOS 26, *) else { throw JobFailure(description: "Movie export requires macOS 26 or later") }
     let game = try RenderEdit.scene(plan, base: base)
-    let player = try RenderEdit.player(plan, game: game)
-    try RenderEdit.attachCaches(plan, player: player, game: game, base: base)
     let target = try movieTarget(plan, base: base)
     let clock = ContinuousClock(), start = clock.now
     var last = start
+    if plan.timed {
+        let edit = try TimedEdit(plan, game: game, base: base)
+        let made = try await AppleTimedMovie.export(edit, to: target, frames: frames) { frame, count in
+            JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
+                                                      seconds: lap(clock, &last)))
+        }
+        var report = RenderItemReport.movie(plan, renderer: frames, ticks: edit.timeline.duration, frames: made.frames,
+                                            integrated: made.integratedFrames, renders: made.renderedPoses,
+                                            seconds: (clock.now - start).jobSeconds)
+        (report.timeSamples, report.cache) = (plan.sampler.samples, edit.cache)
+        (report.maxCLL, report.maxFALL) = (made.light?.maxCLL, made.light?.maxFALL)
+        return report
+    }
+    let player = try RenderEdit.player(plan, game: game)
+    try RenderEdit.attachCaches(plan, player: player, game: game, base: base)
     let made = try await AppleEditMovie.export(player, base: game, to: target, frames: frames, settings: plan.settings, fps: plan.fps,
                                                shutter: plan.shutter, audio: plan.audio, codec: plan.codec,
-                                               transform: plan.transform, animatic: plan.animatic, progress: { frame, count in
+                                               transform: plan.transform, hdr: plan.hdr, animatic: plan.animatic,
+                                               progress: { frame, count in
         JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
                                                   seconds: lap(clock, &last)))
     })
-    return .movie(plan, renderer: frames, ticks: player.duration, frames: made.frames, integrated: made.integratedFrames,
-                  renders: made.renderedPoses, seconds: (clock.now - start).jobSeconds)
+    var report = RenderItemReport.movie(plan, renderer: frames, ticks: player.duration, frames: made.frames,
+                                        integrated: made.integratedFrames, renders: made.renderedPoses,
+                                        seconds: (clock.now - start).jobSeconds)
+    (report.maxCLL, report.maxFALL) = (made.light?.maxCLL, made.light?.maxFALL)
+    return report
 }
 
 private func movieTarget(_ plan: RenderJobPlan, base: URL) throws -> URL {
@@ -148,5 +168,10 @@ private func lap(_ clock: ContinuousClock, _ last: inout ContinuousClock.Instant
 
 private extension Duration {
     var jobSeconds: Double { Double(components.seconds) + Double(components.attoseconds) * 1e-18 }
+}
+
+extension RenderItemReport {
+    /// The measured light levels of an HDR movie, for the one-line summary.
+    var lightLevels: String { maxCLL.map { " · MaxCLL \($0) · MaxFALL \(maxFALL ?? 0) cd/m²" } ?? "" }
 }
 #endif

@@ -16,8 +16,8 @@ extension RenderJobPlan {
         }
         if samplesTime(item) {
             try check((0...360).contains(item.shutter ?? 0), "shutter must be 0...360°")
-            try check(!edit && item.animatic != true && item.contactSheet != true,
-                      "sub-tick sampling renders a sequence or a shot; edits, animatics and contact sheets step whole ticks")
+            try check(item.animatic != true && item.contactSheet != true,
+                      "sub-tick sampling renders a sequence, a shot or an edit; animatics and contact sheets hold whole ticks")
         }
         try check(item.shutterCurve == nil || item.shutterSamples != nil, "shutterCurve needs shutterSamples")
         if let range = item.frameRange {
@@ -38,7 +38,8 @@ extension RenderJobPlan {
         try check(!timed || item.hud != true, "the HUD draws whole ticks; omit hud for cached and sub-tick renders")
     }
 
-    /// Rendered through `RenderTimed`: from a cache, between ticks or as a frame range.
+    /// Rendered at exact frame times: from a cache, between ticks or as a frame range.
+    /// An edit is timed only when it samples between ticks; its caches alone just start each clip.
     public var timed: Bool { (item.cache != nil && item.edit == nil) || Self.samplesTime(item) || item.frameRange != nil }
 
     public var subTick: SubTickMode { item.subTick ?? ((item.shutterSamples ?? 1) > 1 ? .blend : .nearest) }
@@ -126,23 +127,29 @@ public enum RenderTimed {
 
     /// Exposure times of every frame, cut short where the sequence cuts.
     public static func times(_ plan: RenderJobPlan, game: Game, ticks: Int, frame: Int) -> [Double] {
+        times(plan, ticks: ticks, frame: frame, cut: Cuts(plan, game: game).after)
+    }
+
+    /// Exposure times of one frame of a clip of `ticks`, where `cut(n)` says ticks `n` and `n + 1` are two sides of a cut.
+    /// The shutter closes on the last tick before a cut: nothing between the two sides is ever part of an exposure.
+    static func times(_ plan: RenderJobPlan, ticks: Int, frame: Int, cut: (Int) -> Bool) -> [Double] {
         let sampler = plan.sampler, open = sampler.open(frame)
-        let cuts = Cuts(plan, game: game)
         var close = min(open + sampler.exposure, Double(ticks - 1))
-        var k = Int(open.rounded(.down)) + 1
-        while Double(k) <= close {
-            if cuts.after(k - 1) {
-                close = max(open, Double(k - 1))
+        var n = Int(open.rounded(.up))
+        if Double(n) > open, cut(n - 1) { close = open }
+        while Double(n) < close {
+            if cut(n) {
+                close = Double(n)
                 break
             }
-            k += 1
+            n += 1
         }
         let mode = plan.subTick
         return sampler.times(frame, close: close).map { time in
             let t = min(max(time, 0), Double(ticks - 1)), n = t.rounded(.down), f = t - n
             if mode == .nearest { return n }
-            // A time between the two sides of a cut shows the nearer side.
-            if f > 0, cuts.after(Int(n)) { return f < 0.5 ? n : n + 1 }
+            // A frame that opens between the two sides of a cut shows the nearer side.
+            if f > 0, cut(Int(n)) { return f < 0.5 ? n : n + 1 }
             return t
         }
     }
@@ -157,6 +164,13 @@ public enum RenderTimed {
             sequence = plan.item.sequence.flatMap { game.cutscenes[$0] }
             pinned = plan.item.shot
             start = RenderTimed.clipStart(plan, game: game)
+        }
+
+        /// Cuts by sequence tick, for a clip of an edit.
+        init(sequence: Cutscene?, pinned: String?) {
+            self.sequence = sequence
+            self.pinned = pinned
+            start = 0
         }
 
         func after(_ n: Int) -> Bool {
@@ -178,15 +192,18 @@ public enum RenderTimed {
     }
 
     /// Render one frame from `source`: the shutter's samples averaged in scene-linear light.
+    /// `each` sees every time sample's scene, time, seed and the number of samples, for sampled passes.
     public static func frame(_ plan: RenderJobPlan, source: SimulationTimeSource, game: Game, frame: Int,
-                             renderer: FrameRenderer, settings: RenderSettings) throws -> (image: HDRFrame, renders: Int) {
+                             renderer: FrameRenderer, settings: RenderSettings,
+                             each: ((RenderScene, Double, UInt32, Int) -> Void)? = nil) throws -> (image: HDRFrame, renders: Int) {
         let times = self.times(plan, game: game, ticks: source.ticks, frame: frame)
         let split = times.count > 1 ? renderer.traced : nil
         let spp = max(1, (renderer.samples ?? 1) / times.count)
         var exposure = MovieExposure()
         for (i, time) in times.enumerated() {
-            let scene = try source.present(at: time).scene(indirect: renderer.indirect, aspect: settings.renderAspect)
+            let scene = try source.present(at: time).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
             let seed = seed(frame: frame, sample: i, count: times.count, time: time)
+            each?(scene, time, seed, times.count)
             exposure.add(try split.map { try $0(scene, settings, seed, spp) } ?? renderer.render(scene, settings, seed), weight: 1)
         }
         return (exposure.image, times.count)
@@ -234,20 +251,32 @@ public enum RenderTimed {
                 progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: false, seconds: 0))
                 continue
             }
-            var data: PassFrame?
+            var data: PassFrame?, sampled: PassSamples?, each: ((RenderScene, Double, UInt32, Int) -> Void)?
             if let tracer {
                 // Motion covers one exact frame interval, unless a cut lies inside it.
                 let open = min(sampler.open(frame), Double(ticks - 1)), before = open - sampler.interval
                 var previous: RenderScene?
                 if passes.contains(.motion), before >= 0,
                    !(Int(before.rounded(.down))..<Int(open.rounded(.up))).contains(where: cuts.after) {
-                    previous = try source.present(at: before).scene(indirect: renderer.indirect, aspect: settings.renderAspect)
+                    previous = try source.present(at: before).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
                 }
-                let now = try source.present(at: open).scene(indirect: renderer.indirect, aspect: settings.renderAspect)
-                data = tracer.render(now, previous: previous, width: settings.width, height: settings.height, passes: passes,
-                                     matteSamples: plan.matteSamples, names: names)
+                if let n = plan.passSamples {
+                    // The beauty's own time samples: its scenes, seeds and split of the sample count.
+                    let into = PassSamples(width: settings.width, height: settings.height, passes: passes)
+                    sampled = into
+                    each = { scene, time, seed, count in
+                        into.add(tracer, scene: scene, previous: previous, motionScale: Float(sampler.interval / (time - before)),
+                                 samples: max(1, n / count), seed: seed)
+                    }
+                } else {
+                    let now = try source.present(at: open).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
+                    data = tracer.render(now, previous: previous, width: settings.width, height: settings.height, passes: passes,
+                                         matteSamples: plan.matteSamples, names: names)
+                }
             }
-            let (image, samples) = try self.frame(plan, source: source, game: game, frame: frame, renderer: renderer, settings: settings)
+            let (image, samples) = try self.frame(plan, source: source, game: game, frame: frame, renderer: renderer,
+                                                  settings: settings, each: each)
+            data = sampled?.frame(names: names) ?? data
             renders += samples
             if samples > 1 { integrated += 1 }
             try RenderSequence.write(image, passes: data, frame: frame, plan: plan, url: url, look: look)
@@ -270,21 +299,5 @@ public enum RenderTimed {
         report.timeSamples = sampler.samples
         report.cache = plan.item.sequence.flatMap { plan.cacheURL(base: base, sequence: $0)?.path }
         return report
-    }
-}
-
-extension RenderEdit {
-    /// Clips whose sequence has a cache start from it instead of stepping
-    /// from the sequence's first tick; they step live from there.
-    public static func attachCaches(_ plan: RenderJobPlan, player: EditPlayer, game: Game, base: URL) throws {
-        guard plan.item.cache != nil else { return }
-        let needed = Dictionary(player.timeline.spans.map { ($0.clip.sequence, $0.source.upperBound) }, uniquingKeysWith: max)
-        for (sequence, frames) in needed.sorted(by: { $0.key < $1.key }) {
-            guard let url = plan.cacheURL(base: base, sequence: sequence) else { continue }
-            if plan.item.bake != true && !FileManager.default.fileExists(atPath: url.path) { continue }
-            if let cache = try RenderTimed.player(plan, scene: game, sequence: sequence, base: base, through: frames) {
-                player.caches[sequence] = cache
-            }
-        }
     }
 }

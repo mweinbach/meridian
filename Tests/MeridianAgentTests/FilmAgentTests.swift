@@ -95,6 +95,14 @@ final class FilmAgentTests: XCTestCase {
         XCTAssertEqual(try item.at("/properties/passes/items/enum"), .array(RenderPass.allCases.map { .string($0.rawValue) }))
         XCTAssertEqual(try item.at("/properties/compression/enum"), .array(EXRCompression.allCases.map { .string($0.rawValue) }))
         XCTAssertEqual(try item.at("/properties/matteSamples/maximum"), .integer(8))
+        XCTAssertEqual(try item.at("/properties/passSamples/maximum"), .integer(256))
+        XCTAssertEqual(try item.at("/properties/pixelType/enum"), .array([.string("half"), .string("float")]))
+        XCTAssertEqual(try item.at("/properties/masteringPrimaries/enum"), .array(MasteringPrimaries.allCases.map { .string($0.rawValue) }))
+        XCTAssertEqual(try item.at("/properties/masteringChromaticities/minItems"), .integer(8))
+        XCTAssertEqual(try item.at("/properties/masteringLuminance/maxItems"), .integer(2))
+        XCTAssertEqual(try item.at("/properties/maxCLL/maximum"), .integer(65535))
+        XCTAssertEqual(try item.at("/properties/maxFALL/type"), .string("integer"))
+        XCTAssertEqual(try item.at("/properties/measureLightLevel/type"), .string("boolean"))
         XCTAssertEqual(try fields("renderJob").at("/job/properties/items/maxItems"), .integer(RenderJob.maximumItems))
     }
 }
