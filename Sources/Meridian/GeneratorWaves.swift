@@ -105,10 +105,11 @@ extension TrackRecipe {
 
     /// A hand-held operator: a slow sway from breathing and balance with a
     /// faster, smaller jitter on top. `amplitude` is the sway in meters on a
-    /// position or aim track, default 0.03; the jitter is a fifth of it.
-    /// `frequency` scales both rates, default 1.
-    func handheldValues(_ ticks: [Double], channels: Int, origin: Double) -> [[Double]] {
-        let amp = amplitude ?? RecipeValues(0.03), rate = frequency ?? 1, seed = self.seed ?? 1
+    /// position or aim track, default 0.03, or radians on a roll track,
+    /// default 0.008; the jitter is a fifth of it. `frequency` scales both
+    /// rates, default 1.
+    func handheldValues(_ ticks: [Double], channels: Int, origin: Double, angle: Bool = false) -> [[Double]] {
+        let amp = amplitude ?? RecipeValues(angle ? 0.008 : 0.03), rate = frequency ?? 1, seed = self.seed ?? 1
         var sway = self, jitter = self
         sway.kind = .noise; sway.amplitude = amp; sway.frequency = 0.3 * rate; sway.octaves = 2; sway.offset = nil
         sway.correlation = correlation ?? 0.3

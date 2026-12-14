@@ -56,7 +56,9 @@ extension TrackRecipe {
         case .lookAt: return try lookValues(context)
         case .frame: return try frameValues(context)
         case .focus: return try focusValues(context)
-        case .handheld: return copy.handheldValues(context.ticks, channels: context.channels, origin: start ?? context.origin)
+        case .handheld:
+            return copy.handheldValues(context.ticks, channels: context.channels, origin: start ?? context.origin,
+                                       angle: context.path == "roll")
         }
     }
 
