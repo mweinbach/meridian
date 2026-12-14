@@ -328,6 +328,7 @@ How the wood is built and what to expect:
 | `profiles` | Instead of `profile`: 2...64 profiles to loft through. All need the same number of corners in the same order. | |
 | `at` | Where each profile sits along the path, rising from 0 to 1. | evenly spread |
 | `smooth` | Extra rings on a curve through each span, 0...64. | 0, straight spans |
+| `fillet` | Instead of `smooth`: round every corner of the spine with a circular arc of this radius in metres, one ring every 11.25 degrees of turn. Where the spans beside a corner are shorter than twice the arc's reach, the radius shrinks to fit. | none, mitred corners |
 | `scales` | Size of the profile at each spine point, or two values for start and end, 0.0001...10000. | 1 |
 | `twist` | Turn of the profile about the path from start to end. | 0 |
 | `up` | The way the profile's y axis leans at the start. | world up, or −Z on a vertical start |
@@ -352,7 +353,7 @@ How the mesh is made:
 
 A sweep costs two triangles for each profile corner on each ring. The pipe in `PipeRun.jsonl` has 40 corners and 2,316 triangles.
 
-Limits: at most 8,192 rings after smoothing. A spine that turns back on itself by more than 150 degrees is refused; add points to round the corner. `smooth` lays a curve through the spine points, which swings wide of a sharp corner: 7 cm past a right angle between 1 m spans in the tests. For an exact elbow, put the arc's points in the spine as `PipeRun.jsonl` does.
+Limits: at most 8,192 rings after smoothing. A spine that turns back on itself by more than 150 degrees is refused; add points to round the corner. `smooth` lays a curve through the spine points, which swings wide of a sharp corner: 7 cm past a right angle between 1 m spans in the tests. For an exact elbow, give `fillet` instead: a 2 m by 2 m bend with `"fillet": 0.5` follows the quarter circle to within 0.2 percent of its length.
 
 ## scatter
 

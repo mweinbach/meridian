@@ -28,7 +28,7 @@ extension Catalog {
         case "metallic", "roughness", "align": shape = number(0, 1)
         case "sources": shape = list(["type": .string("string")], 1, 64)
         case "count": shape = number(1, Double(ScatterRecipe.maximumPlacements), integer: true)
-        case "density", "spacing": shape = ["type": .string("number"), "exclusiveMinimum": .integer(0)]
+        case "density", "spacing", "fillet": shape = ["type": .string("number"), "exclusiveMinimum": .integer(0)]
         case "slope", "height", "yaw", "scale": shape = pair
         case "tilt": shape = number(0, Double.pi)
         case "maskChannel": shape = ["type": .string("string"), "enum": .array(["r", "g", "b", "a"].map(JSON.string))]

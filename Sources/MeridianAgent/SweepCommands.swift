@@ -11,6 +11,7 @@ extension Catalog {
             "at": "where each of the profiles sits along the path, rising from 0 at the start to 1 at the end. Default evenly spread",
             "spine": "the path: 2...4096 points [x,y,z]. End on the first point again to make a closed loop with no ends",
             "smooth": "extra rings laid on a curve through each span of the spine, 0...64. Default 0 keeps the spans straight with mitred corners",
+            "fillet": "round every corner of the spine with a circular arc of this radius in metres, one ring every 11.25 degrees; shrunk where the spans beside a corner are shorter than twice its reach. Not with smooth",
             "scales": "size of the profile at each spine point, or two values for the start and the end, 0.0001...10000. Default 1",
             "twist": "turn of the profile about the path from start to end. A closed loop takes whole turns only",
             "up": "the way the profile's y axis leans at the start of the path [x,y,z]. Default world up, or -Z when the path starts vertically",
@@ -62,7 +63,7 @@ extension AgentSession {
         let target = try generatedModelDestination(a), material = try generatedMaterial(a)
         guard (a.fields["profile"] == nil) != (a.fields["profiles"] == nil) else { throw Fault("Give profile, or profiles to loft through, one of them") }
         var fields: [String: JSON] = [:]
-        for key in ["at", "spine", "smooth", "scales", "twist", "up", "caps", "sharpAngle"] { fields[key] = a.fields[key] }
+        for key in ["at", "spine", "smooth", "fillet", "scales", "twist", "up", "caps", "sharpAngle"] { fields[key] = a.fields[key] }
         fields["profiles"] = a.fields["profiles"] ?? .array([a.fields["profile"]!])
         guard case .array = fields["profiles"], case .array = fields["spine"] else { throw Fault("profiles and spine must be arrays") }
         let recipe: SweepRecipe

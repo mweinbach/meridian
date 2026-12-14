@@ -97,6 +97,9 @@ public struct SweepRecipe: Codable, Sendable, Equatable {
     public var spine: [V3]
     /// Extra rings laid on a curve through each span of the spine, 0...64. Default 0: straight spans.
     public var smooth: Int?
+    /// Round every corner of the spine with a circular arc of this radius in
+    /// metres, shrunk where the spans beside it are too short. Not with `smooth`.
+    public var fillet: Float?
     /// Size of the profile at each spine point, or two values for the start and the end. Default 1.
     public var scales: [Float]?
     /// Turn of the profile about the path from start to end.
