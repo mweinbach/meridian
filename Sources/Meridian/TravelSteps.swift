@@ -136,11 +136,16 @@ struct TravelPlanner {
                 let overdue = body.multi && moving && f1 >= d && cycle == lastCycle[i]
                     && Double(k + 1) - plan.steps[i].last!.land >= d / g.rate * 60
                 guard f1 >= d || behind, cycle != lastCycle[i] || overdue, advance, moving || !settled[i] else { continue }
-                // Six legs keep a tripod down: a leg waits while lifting it would leave fewer than three planted.
-                if body.hexapod, (0..<legs).filter({ !swinging[$0] }).count <= 3 { continue }
-                lastCycle[i] = cycle
                 let f0 = a - a.rounded(.down)
                 let crossing = f0 < d && b > a && !behind && !overdue ? Double(k) + (d - f0) / (b - a) : Double(k)
+                // Six legs keep a tripod down: a leg waits while lifting it would leave fewer than three
+                // others standing at the first whole tick of its swing.
+                if body.hexapod {
+                    let tick = crossing.rounded(.up)
+                    let standing = (0..<legs).filter { $0 != i && !swinging[$0] && plan.steps[$0].last!.land <= tick }.count
+                    if standing < 3 { continue }
+                }
+                lastCycle[i] = cycle
                 early[i] = behind || overdue
                 let swing = behind || overdue ? 0.8 * (1 - d) / g.rate * 60 : (1 - f1) / g.rate * 60 + Double(k + 1) - crossing
                 let landGuess = crossing + max(swing, 0.7 * (1 - d) / g.rate * 60)
