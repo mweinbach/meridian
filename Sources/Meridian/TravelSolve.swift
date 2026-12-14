@@ -75,14 +75,14 @@ struct TravelSolver {
         // Lean into turns and acceleration, pivoting about the ground under the hips.
         let a = inverse.rotate(acceleration[min(k, acceleration.count - 1)])
         let push = norm(a), lean = min(0.35, atan(push / 9.81) * bank)
-        let tilt = push > 1e-6 ? TrackRotation(axis: cross3(b.up, a / push), angle: lean * (body.quadruped ? 0.5 : 1)) : .identity
+        let tilt = push > 1e-6 ? TrackRotation(axis: cross3(b.up, a / push), angle: lean * (body.hexapod ? 0.3 : body.quadruped ? 0.5 : 1)) : .identity
         // Slope under the body, for leaning uphill.
         let ahead = root.position[root.at(k + 15)], behind = root.position[root.at(k - 15)]
         let run = norm((ahead - behind) * D3(1, 0, 1))
         let slope = run > 0.05 ? atan((ahead.y - behind.y) / run) : 0
-        let hind = girdle(0)
+        let hind = body.hexapod ? Array(body.legs.indices) : girdle(0)
         var hips = b.up * ((support(hind) - p.y) / scale + rise(hind))
-        if !body.quadruped {
+        if !body.multi {
             hips += b.left * (g.sway * m * cos(tau * (f0 - g.duty / 2)))
         }
         rig.move(body.limbs.hips, by: hips)
@@ -92,6 +92,8 @@ struct TravelSolver {
         rig.turnWorld(body.limbs.hips, by: tilt)
         if body.quadruped {
             poseQuadruped(&rig, tick: k, states: states, g: g, phi: phi, m: m, slope: slope, model: model)
+        } else if body.hexapod {
+            poseHexapod(&rig, tick: k, states: states, g: g, m: m, model: model)
         } else {
             let twist = -g.twist * m * cos(tau * f0)
             rig.turnWorld(body.limbs.hips, by: b.yaw(twist) * b.roll(0.25 * g.twist * m * sin(tau * (f0 - g.duty / 2))))
@@ -108,12 +110,13 @@ struct TravelSolver {
         for (i, leg) in body.legs.enumerated() {
             let s = states[i]
             let knee = rig.position(leg.shin)
-            rig.reach(root: leg.thigh, joint: leg.shin, end: leg.foot, goal: model(s.ankle),
-                      pole: knee + b.forward * (b.legLength * leg.pole))
+            // A sprawled leg bends toward its own direction; others along the body's forward axis.
+            let pole = leg.bend.map { knee + $0 * leg.length } ?? knee + b.forward * (b.legLength * leg.pole)
+            rig.reach(root: leg.thigh, joint: leg.shin, end: leg.foot, goal: model(s.ankle), pole: pole)
             rig.orient(leg.foot, to: (inverse * s.turn).normalized * b.rest[leg.foot].q)
-            if let toe = leg.toe, s.rolled < 0 || body.quadruped { rig.orient(toe, to: (inverse * s.ground).normalized * b.rest[toe].q) }
+            if let toe = leg.toe, s.rolled < 0 || body.multi { rig.orient(toe, to: (inverse * s.ground).normalized * b.rest[toe].q) }
         }
-        if !body.quadruped { poseArms(&rig, g: g, f0: f0, m: m) }
+        if !body.multi { poseArms(&rig, g: g, f0: f0, m: m) }
         return states
     }
 
@@ -134,10 +137,10 @@ struct TravelSolver {
             let reach = 0.985 * leg.length
             let room = reach * reach - dotD(horizontal, horizontal)
             // A four-legged body bobs, never collapses: a paw out of reach leaves its leg straight.
-            if body.quadruped, room <= 0 { continue }
+            if body.multi, room <= 0 { continue }
             drop = max(drop, dotD(thigh - goal, b.up) - max(0, room).squareRoot())
         }
-        if body.quadruped { drop = min(drop, 0.2 * (legs.map { body.legs[$0].length }.max() ?? 0)) }
+        if body.multi { drop = min(drop, 0.2 * (legs.map { body.legs[$0].length }.max() ?? 0)) }
         if drop > 0 { rig.move(body.limbs.hips, by: b.up * -drop) }
     }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A looping four-legged cycle: one period of steady travel at constant
+/// A looping four- or six-legged cycle: one period of steady travel at constant
 /// speed, planned and solved by the same footstep machinery as
 /// `generateTravel`, then held in place (or carried as root motion).
 struct QuadrupedCycle {
@@ -12,26 +12,50 @@ struct QuadrupedCycle {
 }
 
 extension Game {
-    /// Whether a clip recipe makes a four-legged cycle: the quadruped gaits
-    /// always; a walk only when `legs` asks for four (or auto finds them).
-    static func fourLegged(_ recipe: ClipRecipe, rig: ClipRig) throws -> Bool {
+    /// Whether a clip recipe makes a many-legged cycle, and on how many legs:
+    /// trot, pace, canter and gallop on four; tripod and ripple on six; a walk
+    /// on four only when `legs` asks (or auto finds four); a wave on six only
+    /// when `legs` asks for six (or auto finds six), otherwise it is the hand gesture.
+    static func manyLegged(_ recipe: ClipRecipe, rig: ClipRig) throws -> TravelRecipe.Legs? {
+        func found(_ legs: TravelRecipe.Legs) -> Bool {
+            (try? TravelBody(rig, joints: recipe.joints, forward: recipe.forward, legs: legs)) != nil
+        }
         switch recipe.kind {
-        case .trot, .pace, .canter, .gallop: return true
+        case .trot, .pace, .canter, .gallop:
+            if recipe.legs == .hexapod { throw TrackError("\(recipe.kind.rawValue) is a four-legged gait; six legs use tripod, ripple or wave") }
+            return .quadruped
+        case .tripod, .ripple:
+            if recipe.legs == .quadruped || recipe.legs == .biped {
+                throw TrackError("\(recipe.kind.rawValue) is a six-legged gait; legs must be hexapod or auto")
+            }
+            return .hexapod
+        case .wave:
+            switch recipe.legs {
+            case .hexapod?: return .hexapod
+            case .auto?: return found(.hexapod) ? .hexapod : nil
+            case .quadruped?: throw TrackError("wave on legs is a six-legged gait; four legs walk, trot, pace, canter or gallop")
+            default: return nil
+            }
         case .walk:
             switch recipe.legs {
-            case nil, .biped?: return false
-            case .quadruped?: return true
-            case .auto?: return (try? TravelBody(rig, joints: recipe.joints, forward: recipe.forward, legs: .quadruped)) != nil
+            case nil, .biped?: return nil
+            case .quadruped?: return .quadruped
+            case .hexapod?: throw TrackError("Six legs walk with wave, ripple or tripod")
+            case .auto?:
+                if found(.hexapod) { throw TrackError("This rig has six legs; it walks with wave, ripple or tripod") }
+                return found(.quadruped) ? .quadruped : nil
             }
         case .jog, .run, .sneak:
             if recipe.legs == .quadruped { throw TrackError("A quadruped walks, trots, paces, canters or gallops") }
-            return false
-        default: return false
+            if recipe.legs == .hexapod { throw TrackError("Six legs walk with wave, ripple or tripod") }
+            return nil
+        default: return nil
         }
     }
 
-    /// Sample one cycle of a quadruped gait into `samples`, ticks 0...period.
-    func quadrupedCycle(_ rig: inout ClipRig, recipe: ClipRecipe, joints: [Int], into samples: inout [JointSamples]) throws -> QuadrupedCycle {
+    /// Sample one cycle of a four- or six-legged gait into `samples`, ticks 0...period.
+    func leggedCycle(_ rig: inout ClipRig, recipe: ClipRecipe, legs: TravelRecipe.Legs, joints: [Int],
+                     into samples: inout [JointSamples]) throws -> QuadrupedCycle {
         var travel = TravelRecipe()
         switch recipe.kind {
         case .walk: travel.gait = .walk
@@ -39,14 +63,18 @@ extension Game {
         case .pace: travel.gait = .pace
         case .canter: travel.gait = .canter
         case .gallop: travel.gait = .gallop
-        default: throw TrackError("\(recipe.kind.rawValue) is not a four-legged cycle")
+        case .tripod: travel.gait = .tripod
+        case .ripple: travel.gait = .ripple
+        case .wave: travel.gait = .wave
+        default: throw TrackError("\(recipe.kind.rawValue) is not a many-legged cycle")
         }
-        travel.legs = .quadruped
+        travel.legs = legs
         travel.joints = recipe.joints
         travel.forward = recipe.forward
         travel.stepHeight = recipe.stepHeight
         travel.lean = recipe.lean
-        let body = try TravelBody(rig, joints: recipe.joints, forward: recipe.forward, legs: .quadruped)
+        travel.mood = recipe.mood
+        let body = try TravelBody(rig, joints: recipe.joints, forward: recipe.forward, legs: legs)
         let gaits = try TravelGaits(travel, body: body)
         let ground = TravelGround(game: self, enabled: false, exclude: nil, above: 0, below: 0, floor: 0)
         let planner = TravelPlanner(body: body, gaits: gaits, ground: ground, recipe: travel, scale: 1)

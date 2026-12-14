@@ -9,9 +9,9 @@ public struct TravelRecipe: Codable, Equatable, Sendable {
     /// Which way the body faces while it travels.
     public enum Facing: String, Codable, Sendable, CaseIterable { case path, target, fixed }
     public enum GaitName: String, Codable, Sendable, CaseIterable {
-        case auto, walk, jog, run, sneak, trot, pace, canter, gallop
+        case auto, walk, jog, run, sneak, trot, pace, canter, gallop, wave, ripple, tripod
     }
-    public enum Legs: String, Codable, Sendable, CaseIterable { case auto, biped, quadruped }
+    public enum Legs: String, Codable, Sendable, CaseIterable { case auto, biped, quadruped, hexapod }
 
     // Route.
     /// World points to pass through, starting near the entity.
@@ -46,8 +46,13 @@ public struct TravelRecipe: Codable, Equatable, Sendable {
     public var jogAbove, runAbove: Double?
     /// Quadruped speeds where a walk becomes a trot, a canter and a gallop.
     public var trotAbove, canterAbove, gallopAbove: Double?
+    /// Hexapod speeds where a wave becomes a ripple and a ripple a tripod.
+    public var rippleAbove, tripodAbove: Double?
     public var joints: [String: String]?
     public var forward: [Double]?
+    /// Model-space direction the middle joints of the left legs bend toward
+    /// (the right legs mirror it), default from each leg's rest pose.
+    public var bend: [Double]?
     public var mood: ClipRecipe.Mood?
     public var stepHeight, lean, bank: Double?
     /// Spine flexion and extension in a canter or gallop, radians.
@@ -130,6 +135,13 @@ public struct GeneratedTravel: Codable, Equatable, Sendable {
     public var float: Double
     public var kneeBackwards: Int
     public var limitViolations: Int
+    /// Per leg: knee-frames bent against the leg's own bend, and the deepest
+    /// sink and most float of that leg's sole (four and six legs).
+    public var legKneeBackwards: [Int]?
+    public var legPenetration: [Double]?
+    public var legFloat: [Double]?
+    /// The fewest feet planted at any tick while the body moves (four and six legs).
+    public var fewestPlanted: Int?
     public var end: [Double]
     public var endYaw: Double
     public var tracks: [GeneratedTrack]

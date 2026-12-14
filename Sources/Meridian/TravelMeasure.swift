@@ -77,7 +77,7 @@ extension Game {
         let soles: [[V3]] = body.legs.map { leg in
             let frame = rest.frames[leg.foot]
             let ankle = b.rest[leg.foot].t
-            let points: [D3] = body.quadruped ? [leg.contact]
+            let points: [D3] = body.multi ? [leg.contact]
                 : [ankle - b.up * b.ankleHeight - b.forward * b.heelBack, ankle - b.up * b.ankleHeight + b.forward * b.toeFront]
             return points.map { p in
                 let d = V3(p) - frame.t
@@ -86,6 +86,8 @@ extension Game {
         }
         var slide = Array(repeating: 0.0, count: body.legs.count), anchors: [D3?] = Array(repeating: nil, count: body.legs.count)
         var sink = 0.0, float = 0.0, backwards = 0, violations = 0
+        let n = body.legs.count
+        var legSink = Array(repeating: 0.0, count: n), legFloat = legSink, legBack = Array(repeating: 0, count: n)
         for k in 0...duration {
             let clock = try evaluationClock(sequence: request.sequence, tick: request.at + k)
             let (entity, _, local) = try evaluatedPose(request.entity, clock: clock)
@@ -99,22 +101,19 @@ extension Game {
                 for p in points {
                     let h = ground.height(p, near: p.y)
                     sink = max(sink, h - p.y)
+                    legSink[i] = max(legSink[i], h - p.y)
                     lowest = min(lowest, p.y - h)
                 }
                 if feet.state(i, at: Double(k)).flat {
                     float = max(float, lowest)
+                    legFloat[i] = max(legFloat[i], lowest)
                     let p = world(frame.t)
                     if let a = anchors[i] { slide[i] = max(slide[i], norm(p - a)) } else { anchors[i] = p }
                 } else {
                     anchors[i] = nil
                 }
                 let hip = D3(frames.frames[leg.thigh].t), knee = D3(frames.frames[leg.shin].t), ankle = D3(frame.t)
-                let line = ankle - hip, n = norm(line)
-                if n > 1e-9 {
-                    let off = knee - hip - line * (dotD(knee - hip, line) / (n * n))
-                    // Which way the middle joint bends about the body's side axis, whatever the leg's angle.
-                    if dotD(cross3(line, off), b.left) / n * leg.pole > 0.005 * leg.length { backwards += 1 }
-                }
+                if leg.bentBackwards(hip: hip, knee: knee, ankle: ankle, left: b.left) { backwards += 1; legBack[i] += 1 }
             }
             for limit in scene.jointLimits {
                 guard let i = rig.byName[limit.joint] else { continue }
@@ -127,5 +126,22 @@ extension Game {
         report.float = max(0, float)
         report.kneeBackwards = backwards
         report.limitViolations = violations
+        if body.multi {
+            report.legPenetration = legSink.map { max(0, $0) }
+            report.legFloat = legFloat.map { max(0, $0) }
+            report.legKneeBackwards = legBack
+            report.fewestPlanted = Self.fewestPlanted(feet, legs: n)
+        }
+    }
+
+    /// The fewest feet planted at any tick between the first lift and the last landing.
+    static func fewestPlanted(_ feet: TravelFeet, legs n: Int) -> Int {
+        let lifts = feet.steps.compactMap { $0.dropFirst().first?.lift }, lands = feet.steps.compactMap { $0.last?.land }
+        guard let first = lifts.min(), let last = lands.max(), last > first else { return n }
+        var fewest = n
+        for k in Int(first.rounded(.down))...Int(last.rounded(.up)) {
+            fewest = min(fewest, (0..<n).filter { feet.state($0, at: Double(k)).stance != nil }.count)
+        }
+        return fewest
     }
 }

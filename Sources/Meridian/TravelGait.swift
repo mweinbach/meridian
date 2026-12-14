@@ -15,6 +15,9 @@ struct TravelGaitState {
     /// +1 when the hips rise over the planted leg (walking), -1 when they sink into it (running).
     var vault: Double
     var spineFlex: Double
+    /// Many legs: tail lift (radians, up), how far the paws fold in swing (1 as tuned),
+    /// and the rocking pitch of a canter (radians each way).
+    var tail = 0.0, fold = 1.0, rock = 0.0
     /// Speed at which this gait was tuned.
     var natural: Double
     /// How far ahead of the body a foot lands at that speed: half the planted excursion.
@@ -35,6 +38,7 @@ struct TravelGaitState {
         out.twist = mix(a.twist, b.twist); out.armSwing = mix(a.armSwing, b.armSwing); out.elbow = mix(a.elbow, b.elbow)
         out.lean = mix(a.lean, b.lean); out.crouch = mix(a.crouch, b.crouch); out.heel = mix(a.heel, b.heel); out.toe = mix(a.toe, b.toe)
         out.headPitch = mix(a.headPitch, b.headPitch); out.vault = mix(a.vault, b.vault); out.spineFlex = mix(a.spineFlex, b.spineFlex)
+        out.tail = mix(a.tail, b.tail); out.fold = mix(a.fold, b.fold); out.rock = mix(a.rock, b.rock)
         out.natural = mix(a.natural, b.natural)
         out.baseRate = mix(a.baseRate, b.baseRate)
         return out
@@ -49,33 +53,10 @@ struct TravelGaits {
 
     init(_ recipe: TravelRecipe, body: TravelBody) throws {
         let l = body.legLength
-        if body.quadruped {
-            // Rates and speeds scale like a pendulum of the leg's length (Froude similarity).
-            let k = (l / 0.5).squareRoot()
-            func q(_ name: String, _ rate: Double, _ speed: Double, _ duty: Double, _ offsets: [Double], bounce: Double,
-                   height: Double, flex: Double, lean: Double, vault: Double) -> TravelGaitState {
-                TravelGaitState(name: name, rate: rate / k, duty: duty, offsets: offsets, stepHeight: height * l, bounce: bounce * l,
-                                sway: 0.01 * l, twist: 0.04, armSwing: 0, elbow: 0, lean: lean, crouch: 0.03 * l, heel: 0, toe: 0,
-                                headPitch: 0, vault: vault, spineFlex: recipe.spineFlex ?? flex, natural: speed * k)
-            }
-            // Leg order: hind left, hind right, front left, front right.
-            let walk = q("walk", 1.05, 0.95, 0.66, [0, 0.5, 0.25, 0.75], bounce: 0.02, height: 0.16, flex: 0.02, lean: 0, vault: 1)
-            let trot = q("trot", 1.7, 2.2, 0.42, [0, 0.5, 0.5, 0], bounce: 0.05, height: 0.22, flex: 0.03, lean: 0, vault: -1)
-            let pace = q("pace", 1.6, 2.0, 0.45, [0, 0.5, 0, 0.5], bounce: 0.04, height: 0.2, flex: 0.02, lean: 0, vault: -1)
-            let canter = q("canter", 1.9, 3.3, 0.4, [0.3, 0, 0.6, 0.3], bounce: 0.06, height: 0.24, flex: 0.12, lean: 0, vault: -1)
-            let gallop = q("gallop", 2.4, 4.8, 0.3, [0.1, 0, 0.6, 0.5], bounce: 0.06, height: 0.26, flex: 0.22, lean: 0, vault: -1)
-            switch recipe.gait ?? .auto {
-            case .auto:
-                presets = [walk, trot, canter, gallop]
-                thresholds = [recipe.trotAbove ?? 1.6 * k, recipe.canterAbove ?? 2.9 * k, recipe.gallopAbove ?? 4.1 * k]
-                fixed = false
-            case .walk: presets = [walk]; thresholds = []; fixed = true
-            case .trot: presets = [trot]; thresholds = []; fixed = true
-            case .pace: presets = [pace]; thresholds = []; fixed = true
-            case .canter: presets = [canter]; thresholds = []; fixed = true
-            case .gallop: presets = [gallop]; thresholds = []; fixed = true
-            case .jog, .run, .sneak: throw TrackError("A quadruped walks, trots, paces, canters or gallops")
-            }
+        if body.hexapod {
+            (presets, thresholds, fixed) = try Self.hexapod(recipe, legLength: l)
+        } else if body.quadruped {
+            (presets, thresholds, fixed) = try Self.quadruped(recipe, legLength: l)
         } else {
             func biped(_ kind: ClipRecipe.Kind) -> TravelGaitState {
                 var clip = ClipRecipe(kind: kind)
@@ -98,6 +79,7 @@ struct TravelGaits {
             case .run: presets = [biped(.run)]; thresholds = []; fixed = true
             case .sneak: presets = [biped(.sneak)]; thresholds = []; fixed = true
             case .trot, .pace, .canter, .gallop: throw TrackError("A biped walks, jogs, runs or sneaks; \(recipe.gait!.rawValue) needs four legs")
+            case .wave, .ripple, .tripod: throw TrackError("A biped walks, jogs, runs or sneaks; \(recipe.gait!.rawValue) needs six legs")
             }
         }
         guard thresholds.allSatisfy({ $0.isFinite && $0 > 0 }), zip(thresholds, thresholds.dropFirst()).allSatisfy({ $0 < $1 }) else {
