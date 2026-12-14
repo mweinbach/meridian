@@ -84,6 +84,7 @@ enum StudioError: LocalizedError {
     @Published var transform: TransformSession? { didSet { invalidate() } }
     /// Polygon edit mode for the selected object's shape. Never part of the saved scene.
     @Published var meshEdit: MeshEdit? { didSet { invalidate() } }
+    @Published var physicsTools = PhysicsTools() { didSet { invalidate() } }
     @Published var snapIndicator: SnapHit? { didSet { viewport?.refreshGuides() } }
     @Published var selection: Selection = .world {
         didSet {

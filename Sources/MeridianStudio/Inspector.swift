@@ -375,9 +375,10 @@ struct Inspector: View {
         }
         if item.fracture == nil && item.cloth == nil && !item.isFluid { physics(item) }
         if item.body?.kind == .trigger { TriggerPanel(editor: editor, volume: item.id) }
-        if item.body?.kind == .dynamic || editor.game.joints.values.contains(where: { $0.a == item.id || $0.b == item.id }) {
+        if JointPanel.shows(item, in: editor.game) {
             JointPanel(editor: editor, item: item)
         }
+        RagdollPanel(editor: editor, item: item)
         if item.solid == true || (item.body != nil && item.body?.kind != .trigger) {
             GroupPanel("Footsteps", "shoeprints.fill") {
                 choice("Surface", value: item.surface?.rawValue, options: FootstepSurface.allCases.map(\.rawValue),
@@ -430,10 +431,7 @@ struct Inspector: View {
                 editor.setBodyKind(name.flatMap(Meridian.Body.Kind.init(rawValue:)))
             }.disabled(visualOnly)
             if let body = item.body {
-                let shapes = Meridian.Body.Shape.allCases.map(\.rawValue)
-                choice("Collider", value: (body.shape ?? .box).rawValue, options: shapes, optional: false) { raw in
-                    editor.modify { $0.body?.shape = raw.flatMap(Meridian.Body.Shape.init(rawValue:)) }
-                }
+                ColliderSection(editor: editor, item: item)
                 if body.kind == .dynamic {
                     if body.solidFraction == nil {
                         number("Mass · kg", Double(body.mass)) { v in editor.modify { $0.body?.mass = Float(v) } }

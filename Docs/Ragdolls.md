@@ -148,6 +148,19 @@ A scene gains one optional key, `ragdolls`, only when it has one. Fields at thei
 - `Game.ragdollState(actor)` returns the weight and power as keyed now, the total mass, and for each bone its body, link, mode, mass, position and whether it is being simulated.
 - `ragdoll` with only `entity` returns both. `inspect` reads `/ragdolls`, and `/bodyJoints` and `/jointStates` cover the links.
 
+## In Studio
+
+Select an actor with a skinned model. The **Ragdoll** panel in the inspector builds one:
+
+- When the skeleton has the usual joint names, the panel says how many bodies the humanoid preset makes, and **Build ragdoll** builds it.
+- Otherwise it lists the skeleton's bones, with those that have a child ticked, at most 24, and **Build ragdoll from n bones** makes one capsule per ticked bone, joined by a cone-twist joint to the nearest ticked bone above it.
+
+An actor with a parent, or the player's avatar, cannot have one; the panel says so. Building is one undo step, and turns on the collider overlay so the bodies show.
+
+Once built, the panel has **Knock down** and **Get up**, which set the overall weight to 1 and 0, a **Simulated** slider for the weight in between, **Drive power**, the mode of all bones, and the drive's stiffness in hertz and damping ratio. Each body is listed by its bone with its own mode, **As the ragdoll** by default, and a button that shows the joint to its parent with the joint handles. The bin removes the ragdoll's bodies and joints. Bodies and joints are ordinary ones, so selecting a body shows its collider and its joints in the usual panels.
+
+A worked example: add the Courier model, select it, press **Build ragdoll**, then **Knock down**, and press Play. The body falls and its capsules and boxes follow it in the viewport. Stop, press **Get up**, and Play again: the actor plays its clip.
+
 ## Limits
 
 - Bodies are boxes and spheres. Capsules are fitted as boxes until capsule colliders exist.

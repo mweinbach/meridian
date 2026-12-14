@@ -46,6 +46,7 @@ private final class Guides: NSView {
     private(set) var waterReading: (uv: V2, text: String)?
     var waterAim = false { didSet { refreshGuides() } }
     private(set) lazy var meshInput = MeshEditInput(editor: editor)
+    private(set) lazy var physicsInput = PhysicsInput(editor: editor)
     var needsFrame = true
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -137,6 +138,7 @@ private final class Guides: NSView {
         needsFrame = false
         if editor.playing {
             if editor.testingPhysics, editor.entity?.basin != nil { refreshGuides() }
+            if physicsInput.drawsWhilePlaying { refreshGuides() }
             objectives.update(editor.game, gamepad: pad.showsPrompts)
             let shore = editor.monitoredShore
             sound?.update(editor.game, solo: shore == nil ? editor.monitoredSource : nil,
@@ -532,6 +534,7 @@ private final class Guides: NSView {
             if feedback.until > CACurrentMediaTime() { badge(feedback.message, tint: .white) }
             else { self.feedback = nil }
         }
+        physicsInput.draw(view: ViewRays(camera: editor.playing ? editor.game.viewCamera : editor.game.camera, size: size))
         if editor.testingPhysics, let probe = editor.basinProbePosition, let p = project(probe) {
             ring(p, 6, .systemTeal, 2)
         }
@@ -784,6 +787,7 @@ private final class Guides: NSView {
                                   option: flags.contains(.option)) { refreshGuides(); return }
         if editor.weightPointerDown(p, view: rays, shift: flags.contains(.shift), option: flags.contains(.option)) { return }
         if meshInput.mouseDown(event, at: p, view: rays) { refreshGuides(); return }
+        if physicsInput.mouseDown(p, view: rays) { refreshGuides(); return }
         if modal != nil { modal = nil; editor.confirmTransform(); refreshGuides(); return }
         if editor.pickingDestination { editor.pickDestination(at: p / size, aspect: aspect); return }
         if editor.shots.pickingFocus != nil { editor.pickFocusTarget(uv: p / size, aspect: aspect); refreshGuides(); return }
@@ -873,6 +877,7 @@ private final class Guides: NSView {
                                 command: event.modifierFlags.contains(.command)) { refreshGuides(); return }
         if event.type == .leftMouseUp, editor.weightPointerUp() { return }
         if event.type == .leftMouseUp, meshInput.mouseUp(event, at: p, view: rays) { refreshGuides(); return }
+        if event.type == .leftMouseUp, physicsInput.mouseUp() { refreshGuides(); return }
         let finished = drag
         drag = nil
         if finished?.kind == .marquee, let box = marquee {
@@ -917,6 +922,7 @@ private final class Guides: NSView {
         if editor.posePointerDragged(pixel(event), view: rays) { track(pixel(event)); refreshGuides(); return }
         if event.type == .leftMouseDragged, editor.weightPointerDragged(pixel(event), view: rays) { return }
         if event.type == .leftMouseDragged, meshInput.mouseDragged(event, at: pixel(event), view: rays) { refreshGuides(); return }
+        if event.type == .leftMouseDragged, physicsInput.mouseDragged(pixel(event), view: rays) { refreshGuides(); return }
         guard let drag else { return }
         let p = pixel(event)
         track(p)
