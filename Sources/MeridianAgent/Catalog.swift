@@ -305,7 +305,9 @@ struct Catalog: Encodable {
             "reverb": "room acoustics volume, independent of visibility or solidity, or null to clear",
             "color": "[r,g,b]", "emission": "[r,g,b]", "metallic": "float in 0...1", "roughness": "float in 0...1",
             "texture": "texture key or null to clear", "normalMap": "normal key or null to clear",
-            "orm": "occlusion (R), roughness (G), metallic (B) map key or null to clear"
+            "orm": "occlusion (R), roughness (G), metallic (B) map key or null to clear",
+            "emissionMap": "color texture key whose texels scale emission, or null to clear; alone it glows at its own values",
+            "emissionStrength": "multiplier on emitted radiance, 0...65504, or null for 1"
         ]),
         "world": Operation("Read an entity in world coordinates after applying its ancestors. Always reports orientation, the world rotation as a quaternion [x,y,z,w].", required: ["name"], ["name": "entity ID"]),
         "presented": Operation("Read the current visual world pose, including cutscene staging.", required: ["name"], ["name": "entity ID"]),

@@ -894,6 +894,7 @@ public final class AgentSession {
             e.texture = material + "/color"
             e.normalMap = material + "/normal"
             e.orm = material + "/orm"
+            e.emissionMap = game.texture(material + "/emission") == nil ? nil : material + "/emission"
             e.roughness = 1
             e.metallic = 1
             e.color = V3(repeating: 1)
@@ -927,6 +928,8 @@ public final class AgentSession {
         e.texture = try a.mapName("texture", keeping: e.texture)
         e.normalMap = try a.mapName("normalMap", keeping: e.normalMap)
         e.orm = try a.mapName("orm", keeping: e.orm)
+        e.emissionMap = try a.mapName("emissionMap", keeping: e.emissionMap)
+        e.emissionStrength = try a.patch("emissionStrength", e.emissionStrength)
         e.shading = try a.patch("shading", e.shading)
         e.partShading = try a.patch("partShading", e.partShading)
         e.alphaCutoff = try a.patch("alphaCutoff", e.alphaCutoff)

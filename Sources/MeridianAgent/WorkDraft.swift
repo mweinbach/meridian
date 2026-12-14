@@ -299,6 +299,9 @@ extension WorkStore {
             if src.lastPathComponent == "color.png", outputs.contains(prefix + "material.json") {
                 result.insert(prefix + "material.json")
             }
+            // A float map from generateTexture keeps the PNG written beside it.
+            let sibling = String(asset.path.dropLast(3)) + "png"
+            if asset.path.hasSuffix(".exr"), outputs.contains(sibling), outputs.contains(prefix + "material.json") { result.insert(sibling) }
         }
         for path in outputs.subtracting(result) {
             let url = try SceneAsset.resolve(path, root: dir)

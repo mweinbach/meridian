@@ -19,7 +19,7 @@ extension Catalog {
             "width": "pixels 64...8192, default size", "height": "pixels 64...8192, default size",
             "seed": "unsigned 32-bit seed for every random node, default 1",
             "normalStrength": "strength of the normal map derived from outputs.height, 0...64, default 1. One matches generateMesh displacement 0.03125 per unit on a one-metre tile",
-            "exr": "also write linear 32-bit OpenEXR files for these maps: height, emission",
+            "exr": "also write linear 32-bit OpenEXR files for these maps: height, emission. A listed map registers its EXR, so emission above 1 keeps its range",
             "path": "destination folder, default @textures/<name>",
             "previewOnly": "validate the graph and paths and report maps, mip bytes, seams and unused nodes without writing files",
             "surface": "contact material for footsteps and waves, or null",
@@ -111,16 +111,20 @@ extension AgentSession {
         try textureGraphPath(directory + "/material.json", for: nil)
         let kinds = ["color": "texture", "normal": "normal", "orm": "orm", "height": "height", "emission": "texture"]
         var assets = [String: SceneAsset]()
+        // A map listed in exr registers its float file, so values outside 0...1
+        // reach the renderers. Its PNG is still written beside it for viewing.
+        let floats = Set(graph.exr ?? [])
         for map in estimate.bytesByMap.keys.sorted() {
-            let key = name + "/" + map, path = directory + "/" + map + ".png", kind = kinds[map]!
+            let key = name + "/" + map, kind = kinds[map]!
+            let path = directory + "/" + map + (floats.contains(map) ? ".exr" : ".png")
             try checkKey(key, kind: kind)
             try textureGraphPath(path, for: key)
+            if floats.contains(map) { try textureGraphPath(directory + "/" + map + ".png", for: key) }
             let asset = SceneAsset(kind: kind, path: path, surface: map == "color" ? graph.surface : nil,
                                    physicalMaterial: map == "color" ? graph.physicalMaterial : nil)
             if map == "color" { _ = try game.materialUpdates(for: asset, as: key) }
             assets[key] = asset
         }
-        for map in graph.exr ?? [] { try textureGraphPath(directory + "/" + map + ".exr", for: nil) }
         let files = (["material.json"] + estimate.bytesByMap.keys.sorted().map { $0 + ".png" } + (graph.exr ?? []).sorted().map { $0 + ".exr" })
             .map { directory + "/" + $0 }
         if try a.bool("previewOnly", default: false) {
