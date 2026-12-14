@@ -82,15 +82,16 @@ final class JointBenchmarkTests: XCTestCase {
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, turning: false, without: all).checksum, "bb3a0ee93e6359e")
         // Limbs flung onto one another turn fast, and are stopped where they touch.
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: all).checksum, "4161b94bcbd5dc69")
-        // Their heads are balls, which friction now keeps from spinning in place, and the locks of each
-        // joint now answer its stops and its friction at once.
+        // Their heads are balls, which friction now keeps from spinning in place, the locks of each joint
+        // answer its stops and its friction at once, and two limbs that meet no longer stop the clock.
         let plain = try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false)
-        XCTAssertEqual(plain.checksum, "a4c7700fec7f7a8a")
-        let capsules = try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, capsuleLimbs: true)
-        XCTAssertEqual(capsules.checksum, "d38e477fb9f6e5cb")
+        XCTAssertEqual(plain.checksum, "c45ad6ca0459e371")
+        // At two seconds the heap is still falling in and overlaps by millimetres whatever the limbs
+        // are, so the capsules are judged a little later, once it lies.
+        let capsules = try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true)
+        XCTAssertEqual(capsules.checksum, "e1fb1a20c6d46ccb")
         XCTAssertLessThan(capsules.drift, 0.002)
-        // Two seconds in the heap is still falling in, and this is the deepest of the last five ticks.
-        XCTAssertLessThan(capsules.penetration, 0.005)
+        XCTAssertLessThan(capsules.penetration, 0.002)
         // Scenes without figures are not touched by the option.
         XCTAssertEqual(try PhysicsBenchmark.chain.run(ticks: 20, timed: false, capsuleLimbs: true).checksum,
                        try PhysicsBenchmark.chain.run(ticks: 20, timed: false).checksum)

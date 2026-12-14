@@ -22,11 +22,15 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// friction at once, so that two of them on one joint agree and a limb
     /// lying on its stop lies still. See `MechanismRows.answer`.
     case stops
+    /// A turning pair that closes where it already touches cuts a slice to
+    /// nothing once in a substep, and is then left to its rows, so that it
+    /// cannot stop the clock. See `TurningSweep.fraction`.
+    case stalls
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
-    var drives = true, depths = true, spin = true, squeezed = true, stops = true
+    var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -34,5 +38,6 @@ struct PhysicsChanges: Equatable {
         spin = !left.contains(.spin)
         squeezed = !left.contains(.squeezed)
         stops = !left.contains(.stops)
+        stalls = !left.contains(.stalls)
     }
 }

@@ -115,6 +115,9 @@ struct PhysicsWorld {
     /// Measurement only. Records which pairs are followed and how deep
     /// pairs overlap. See `SweepProbe`.
     var probe: SweepProbe?
+    /// Pairs for which a slice of this substep was cut to nothing because
+    /// they closed where they already touched. See `TurningSweep.fraction`.
+    private var answered = Set<UInt64>()
     /// Measurement only. The corrections in force. See `PhysicsChange`.
     var changes = PhysicsChanges() { didSet { patch.convex.bounded = changes.depths } }
     var calms: Bool { holds }
@@ -217,6 +220,7 @@ struct PhysicsWorld {
             // Split at successive times of impact. Recompute the sweep after
             // each solve so a rebound can hit another object in this same tick.
             // Bound work in jams; never advance blindly through an unsolved hit.
+            answered.removeAll(keepingCapacity: true)
             for _ in 0..<16 {
                 if remaining <= 0 { break }
                 poseFixtures()
@@ -411,8 +415,10 @@ struct PhysicsWorld {
         // points that touch.
         if followsTurning, let turned = TurningSweep.fraction(
             a, b, carriers: (a.owner.map { bodies[$0] }, b.owner.map { bodies[$0] }), duration: duration,
-            substep: substep) {
+            substep: substep, answered: changes.stalls && answered.contains(pairKey(i, j))) {
             probe?.follow(a, b, duration: duration, fraction: turned)
+            // A slice cut to nothing is the solver's one chance at this pair.
+            if turned <= TurningSweep.instant { answered.insert(pairKey(i, j)) }
             return turned
         }
         let sweep = physicsSweep(a, b, duration: duration)

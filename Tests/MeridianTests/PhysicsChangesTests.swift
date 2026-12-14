@@ -5,14 +5,14 @@ import XCTest
 /// left out a scene is solved to the bytes it gave before any of them.
 final class PhysicsChangesTests: XCTestCase {
     /// Checksums after 120 ticks: as each scene was before the corrections,
-    /// and as it is with them. Stack and bridge hold nothing they touch.
+    /// and as it is with them. Nothing in a stack of boxes is touched by any.
     static let pinned: [(scene: PhysicsBenchmark, before: String, now: String)] = [
         (.stack, "e36f61f9d8f06b54", "e36f61f9d8f06b54"),
-        (.bridge, "1efbdd701c663bdf", "1efbdd701c663bdf"),
+        (.bridge, "1efbdd701c663bdf", "59c5b1e2bac9d4b1"),
         (.pile, "118b2b9824c281f1", "1a37a2890134c9fb"),
-        (.shapes, "cba83c2e693aa8f", "b8db9bf55d8e24a9"),
+        (.shapes, "cba83c2e693aa8f", "3f67fbf1e477568b"),
         (.cart, "112c02fed30a54e7", "d52e3a2230c823af"),
-        (.ragdolls, "4161b94bcbd5dc69", "a4c7700fec7f7a8a")
+        (.ragdolls, "4161b94bcbd5dc69", "c45ad6ca0459e371")
     ]
 
     func testWithEveryCorrectionLeftOutEachSceneIsSolvedAsItWasBefore() throws {
@@ -48,7 +48,7 @@ final class PhysicsChangesTests: XCTestCase {
         for change in PhysicsChange.allCases {
             XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
         }
-        XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops"])
+        XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls"])
     }
 
     /// A measurement that leaves corrections out goes on leaving them out in
