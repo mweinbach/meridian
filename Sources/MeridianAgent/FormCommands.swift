@@ -2,8 +2,11 @@ import Foundation
 import Meridian
 
 extension Catalog {
+    /// Every operation that generates models from a recipe: forms, sweeps and scatters.
+    static let formCommands: [String: Operation] = solidCommands.merging(sweepCommands) { a, _ in a }.merging(scatterCommands) { a, _ in a }
+
     /// Building a model from a recipe of solids, and the reference for the recipe's nodes.
-    static let formCommands: [String: Operation] = [
+    static let solidCommands: [String: Operation] = [
         "generateForm": Operation("Build a dense model from a recipe: a tree of solids (sphere, box, tube, revolve, extrude ...), combinations (union, intersect, subtract, each with a blend radius) and modifiers (round, shell, twist, bend, taper, mirror, repeat, radial, displace by noise or a height map). The mesh is closed, wound outward, keeps sharp edges sharp, and is the same for a given recipe on every run. Lengths are metres, angles radians, Y is up. Give detail, resolution, or only triangleBudget to have the detail chosen. Use formNodes for every node's fields and previewOnly to see the cost first.", required: ["name", "form"], [
             "name": "new model key for put.mesh",
             "form": "the root node: {\"kind\": ..., fields, \"children\": [nodes]}. Solids: sphere{radius}, ellipsoid{radii}, box{size,round}, wedge{size}, capsule{from,to,radius,radius2}, cylinder{radius,height|from,to}, cone{radius,radius2,height}, torus{radius,tubeRadius}, plane{normal,offset}, prism{sides,radius,height}, tube{points,radius|radii,blend}, revolve{profile}, extrude{outline,height}. Combinations with children and blend: union, intersect, subtract (first child minus the rest). Modifiers with children: round{radius}, shell{thickness}, elongate{size}, twist{angle,axis}, bend{angle,axis,toward}, taper{start,end,axis}, mirror{axis,blend}, repeat{count,spacing,centered,blend}, radial{count,axis,angle,blend}, displace{amplitude,noise,frequency,seed,octaves | map,channel,projection,axis,size,midpoint}. Any node also takes position, yaw, pitch, roll, scale, and part, color, metallic, roughness to give its surface a material slot",
@@ -47,10 +50,14 @@ private struct FormReport: Encodable {
 
 extension AgentSession {
     func formOperation(_ operation: String, _ a: Arguments) throws -> any Encodable {
-        switch operation {
-        case "generateForm": return try generateForm(a)
-        default: return try formNodes(a)
-        }
+        do {
+            switch operation {
+            case "generateForm": return try generateForm(a)
+            case "sweepMesh": return try sweepMesh(a)
+            case "scatter": return try scatter(a)
+            default: return try formNodes(a)
+            }
+        } catch let error as ModelingError { throw Fault(error.description) }
     }
 
     private func formNodes(_ a: Arguments) throws -> any Encodable {
@@ -83,7 +90,7 @@ extension AgentSession {
         }
     }
 
-    private static func explain(_ error: DecodingError) -> String {
+    static func explain(_ error: DecodingError) -> String {
         func place(_ context: DecodingError.Context) -> String {
             let path = context.codingPath.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }.joined(separator: ".")
             return path.isEmpty ? context.debugDescription : "\(path): \(context.debugDescription)"
@@ -96,15 +103,7 @@ extension AgentSession {
     }
 
     private func generateForm(_ a: Arguments) throws -> any Encodable {
-        let key = try a.string("name")
-        try checkKey(key, kind: "model")
-        let path = try expanded(a.string("path", default: "@models/" + key + ".glb"))
-        guard path.lowercased().hasSuffix(".glb") else { throw Fault("Expected a .glb path") }
-        _ = try SceneAsset.resolve(path, root: root)
-        guard !game.meridianAssets.contains(where: { $0.key != key && $0.value.path == path }) else {
-            throw Fault("Choose a path not used by another project asset")
-        }
-        let overwrite = try a.bool("overwrite", default: false), unwrap = try a.bool("unwrap", default: false)
+        let (key, path, overwrite) = try generatedModelDestination(a), unwrap = try a.bool("unwrap", default: false)
         let threads = try a.integer("threads", default: ProcessInfo.processInfo.activeProcessorCount)
         guard (1...64).contains(threads) || a.fields["threads"] == nil else { throw Fault("threads must be within 1...64") }
         let recipe = try formRecipe(a)
