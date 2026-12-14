@@ -8,12 +8,16 @@ public struct SceneAsset: Codable, Sendable, Equatable {
     /// The assigned substance is resolved through the scene library. This
     /// lets every instance of a visual material share the same mechanics.
     public let physicalMaterial: String?
+    /// How a generated environment was made, so it can be made again at another size.
+    public let recipe: EnvironmentRecipe?
 
-    public init(kind: String, path: String, surface: FootstepSurface? = nil, physicalMaterial: String? = nil) {
+    public init(kind: String, path: String, surface: FootstepSurface? = nil, physicalMaterial: String? = nil,
+                recipe: EnvironmentRecipe? = nil) {
         self.kind = kind
         self.path = path
         self.surface = surface
         self.physicalMaterial = physicalMaterial
+        self.recipe = recipe
     }
 
     /// Paths are portable, relative to the caller's trusted project directory. Missing
@@ -93,6 +97,7 @@ struct Assets {
         guard !key.isEmpty, Self.primitives[key] == nil, shapes[key] == nil,
               asset.surface == nil || asset.kind == "texture",
               asset.physicalMaterial == nil || asset.kind == "texture",
+              asset.recipe == nil || (asset.kind == "environment" && (try? asset.recipe?.validate()) != nil),
               sounds[key] == nil || asset.kind == "audio",
               files[key] == nil || files[key]?.kind == asset.kind
         else { throw SceneError.invalidAsset(key) }
@@ -100,7 +105,7 @@ struct Assets {
         switch asset.kind {
         case "environment":
             guard textures[key] == nil, models[key] == nil, meshes[key] == nil else { throw SceneError.invalidAsset(key) }
-            probes[key] = try EnvironmentProbe(radiance: Data(contentsOf: url, options: .mappedIfSafe))
+            probes[key] = try EnvironmentProbe(file: Data(contentsOf: url, options: .mappedIfSafe))
         case "groom":
             guard textures[key] == nil, models[key] == nil else { throw SceneError.invalidAsset(key) }
             let source = try JSONDecoder().decode(HairGroom.self, from: Data(contentsOf: url))
