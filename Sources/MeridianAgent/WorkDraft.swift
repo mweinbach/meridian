@@ -78,7 +78,7 @@ extension AgentSession {
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers",
             "bodyJoint", "coupling", "ragdoll",
             "skeleton", "editSkeleton", "bind", "weights", "editWeights", "shapeKey",
-            "clothBody", "rope", "softBody", "deformablePins"]
+            "clothBody", "rope", "softBody", "deformablePins", "generateEnvironment", "captureEnvironment"]
         for (i, entry) in commands.enumerated() {
             do {
                 let (name, args) = try child.scriptCommand(entry.command, line: entry.line, script: true)
