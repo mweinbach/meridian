@@ -8,7 +8,7 @@ import Foundation
 struct RayEnvironment: Sendable {
     /// Light is concentrated when pixels at least this many times brighter
     /// than the mean carry at least `share` of the image's energy.
-    static let contrast: Float = 32, share: Float = 0.25
+    static let contrast: Float = 8, share: Float = 0.25
 
     let lighting: ImageLighting
     private let width, height: Int
