@@ -71,7 +71,7 @@ struct GrowthFoliage: Sendable {
                 let length = size.x * scale, half = size.y * scale * 0.5
                 let base = frame.point + radial * (max(frame.radius, floor) * 0.8)
                 let out = normalized(base - middle + up * 1e-4)
-                let normal = normalized(face * (1 - bend) + (dot(face, out) < 0 ? -out : out) * bend)
+                let normal = normalized((dot(face, out) < 0 ? -face : face) * (1 - bend) + out * bend)
                 add(base: base, along: d, across: width, face: face, length: length, half: half, normal: normal,
                     vertices: &vertices, indices: &indices)
             }

@@ -97,7 +97,7 @@ extension GrowthRecipe {
                     direction = normalized(direction * cosf(spread) + away * sinf(spread))
                 }
                 if let stem = GrowthBranch.grow(level: 0, parent: -1, base: .zero, direction: direction, length: tall, radius: radius,
-                                                habit: habit, envelope: nil, random: &random) {
+                                                habit: habit, envelope: shape, random: &random) {
                     branches.append(stem)
                 }
             }

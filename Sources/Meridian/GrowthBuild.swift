@@ -34,6 +34,11 @@ extension GrowthRecipe {
         guard (1_000...FormRecipe.maximumTriangles).contains(triangleBudget ?? 150_000) else {
             throw ModelingError("triangleBudget must be within 1000...\(FormRecipe.maximumTriangles)")
         }
+        let barkTint = bark?.color ?? (bark?.material == nil ? V3(0.3, 0.25, 0.2) : V3(repeating: 1))
+        let barkLook = try GrowthRecipe.material(barkTint, bark?.roughness ?? 0.85, bark?.material, cutoff: 0, foliage: false, texture)
+        let tint = leaves?.color ?? (leaves?.material == nil ? V3(0.2, 0.36, 0.12) : V3(repeating: 1))
+        let cutoff = leaves?.alphaCutoff ?? (leaves?.material == nil ? 0 : 0.4)
+        let look = try GrowthRecipe.material(tint, leaves?.roughness ?? 0.6, leaves?.material, cutoff: cutoff, foliage: true, texture)
         let all = try skeleton()
         var detail: Float
         if let fixed = self.detail {
@@ -61,8 +66,6 @@ extension GrowthRecipe {
         let floor = detail * 0.8
         let layout = GrowthBarkLayout(kept, floor: floor, junction: junction, tile: try barkTile())
         let barked = layout.apply(shaded.vertices, shaded.indices, threads: threads)
-        let barkTint = bark?.color ?? (bark?.material == nil ? V3(0.3, 0.25, 0.2) : V3(repeating: 1))
-        let barkLook = try GrowthRecipe.material(barkTint, bark?.roughness ?? 0.85, bark?.material, cutoff: 0, foliage: false, texture)
         var parts = [FormBuild.Part(name: bark?.part ?? "bark", mesh: Mesh(vertices: barked.vertices, indices: barked.indices), material: barkLook)]
         var leafCount = 0, leafTriangles = 0
         if let foliage {
@@ -74,9 +77,6 @@ extension GrowthRecipe {
             guard leafCount <= GrowthRecipe.maximumLeaves else {
                 throw ModelingError("The growth has \(leafCount) leaves, over the limit of \(GrowthRecipe.maximumLeaves). Use fewer leaves on each twig")
             }
-            let tint = leaves?.color ?? (leaves?.material == nil ? V3(0.2, 0.36, 0.12) : V3(repeating: 1))
-            let cutoff = leaves?.alphaCutoff ?? (leaves?.material == nil ? 0 : 0.4)
-            let look = try GrowthRecipe.material(tint, leaves?.roughness ?? 0.6, leaves?.material, cutoff: cutoff, foliage: true, texture)
             if !built.indices.isEmpty {
                 parts.append(FormBuild.Part(name: leaves?.part ?? "leaves", mesh: Mesh(vertices: built.vertices, indices: built.indices), material: look))
             }
