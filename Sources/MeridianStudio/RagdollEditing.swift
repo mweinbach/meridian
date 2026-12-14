@@ -60,7 +60,10 @@ extension Editor {
     /// Build a ragdoll for the actor as one undo step, and show its bodies.
     func buildRagdoll(_ id: String, _ description: RagdollDescription) {
         edit("Build ragdoll") { try $0.buildRagdoll(id, description) }
-        if game.ragdolls[id] != nil { physicsTools.showColliders = true }
+        if game.ragdolls[id] != nil {
+            physicsTools.showColliders = true
+            collapsed.insert(id)
+        }
     }
 
     func changeRagdoll(_ id: String, _ change: (inout Ragdoll) -> Void) {

@@ -27,6 +27,27 @@ final class RagdollEditorTests: XCTestCase {
         XCTAssertEqual(CouplingAuthoring.couplable(in: editor.game), ["axle"])
     }
 
+    @MainActor func testRagdollBodiesFoldUnderTheirCharacterInTheOutliner() throws {
+        let editor = try courier()
+        try editor.game.upsert(Entity(id: "crate", position: D3(3, 1, -4)))
+        let preset = try XCTUnwrap(RagdollAuthoring.humanoid(try XCTUnwrap(editor.entity), in: editor.game))
+        editor.buildRagdoll("hero", preset)
+        let bodies = try XCTUnwrap(editor.game.ragdolls["hero"]).bones.map(\.body)
+        XCTAssertGreaterThan(bodies.count, 10)
+
+        var rows = OutlineTree.rows(in: editor.game, collapsed: editor.collapsed)
+        XCTAssertEqual(rows, [.init(id: "crate", depth: 0, branch: false), .init(id: "hero", depth: 0, branch: true)],
+                       "a new ragdoll starts folded: its bodies are not sixteen loose rows")
+        editor.choose(.entity(bodies[3]))
+        rows = OutlineTree.rows(in: editor.game, collapsed: editor.collapsed)
+        XCTAssertEqual(rows.filter { $0.depth == 1 }.map(\.id), bodies.sorted(), "picking a body opens its character")
+        XCTAssertEqual(rows.count, bodies.count + 2)
+        XCTAssertEqual(OutlineTree.rows(in: editor.game, collapsed: [], query: "crate").map(\.id), ["crate"])
+
+        editor.removeRagdoll("hero")
+        XCTAssertEqual(OutlineTree.rows(in: editor.game, collapsed: editor.collapsed).map(\.id), ["crate", "hero"])
+    }
+
     @MainActor func testTheHumanoidPresetBuildsBlendsAndComesApartAsUndoSteps() throws {
         let editor = try courier()
         let hero = try XCTUnwrap(editor.entity)

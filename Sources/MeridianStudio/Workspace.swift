@@ -367,29 +367,8 @@ private struct Outliner: View {
         }
     }
 
-    private struct Node: Identifiable {
-        let id: String
-        let depth: Int
-        let branch: Bool
-    }
-    private var rows: [Node] {
-        let objects = editor.game.entities
-        let keys = objects.keys.sorted()
-        if !query.isEmpty {
-            return keys.filter { $0.localizedCaseInsensitiveContains(query) }.map { Node(id: $0, depth: 0, branch: false) }
-        }
-        let children = Dictionary(grouping: keys) { objects[$0]?.parent }
-        var result = [Node]()
-        func visit(_ parent: String?, depth: Int) {
-            for key in children[parent] ?? [] {
-                let branch = children[key] != nil
-                result.append(Node(id: key, depth: depth, branch: branch))
-                if branch && !editor.collapsed.contains(key) { visit(key, depth: depth + 1) }
-            }
-        }
-        visit(nil, depth: 0)
-        return result
-    }
+    private typealias Node = OutlineTree.Node
+    private var rows: [Node] { OutlineTree.rows(in: editor.game, collapsed: editor.collapsed, query: query) }
 
     /// Click selects, Shift-click selects the range from the active row, Command-click toggles.
     private func pick(_ target: Selection, order: [Selection]) {

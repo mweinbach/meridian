@@ -229,7 +229,7 @@ enum StudioError: LocalizedError {
         meshEdit = nil
         snapIndicator = nil
         savedToken = token
-        collapsed = Set(next.entities.values.compactMap(\.parent))
+        collapsed = Set(next.entities.values.compactMap(\.parent)).union(next.ragdolls.keys)
         if showingMission, let mission = next.mission { choose(.entity(mission.steps[missionStep].target)) }
         else { choose(selection) }
         changed()
@@ -258,11 +258,7 @@ enum StudioError: LocalizedError {
 
     func choose(_ target: Selection) {
         if case .entity(let name) = target {
-            var parent = game.entities[name]?.parent
-            while let id = parent {
-                collapsed.remove(id)
-                parent = game.entities[id]?.parent
-            }
+            for id in OutlineTree.ancestors(of: name, in: game) { collapsed.remove(id) }
         }
         picked = target == .world ? [] : [target]
         selection = target
