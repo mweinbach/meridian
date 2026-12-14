@@ -21,9 +21,12 @@ public struct FormRecipe: Codable, Sendable, Equatable {
     public var sharpAngle: Float?
     /// Mixed into every noise seed.
     public var seed: UInt32?
+    /// Separate pieces with fewer triangles than this are left out: crumbs
+    /// broken off by noise, bubbles in gaps thinner than a cell. Default keeps all.
+    public var minimumShell: Int?
 
     public init(form: FormNode, detail: Float? = nil, resolution: Int? = nil, triangleBudget: Int? = nil,
-                lower: V3? = nil, upper: V3? = nil, sharpAngle: Float? = nil, seed: UInt32? = nil) {
+                lower: V3? = nil, upper: V3? = nil, sharpAngle: Float? = nil, seed: UInt32? = nil, minimumShell: Int? = nil) {
         self.form = form
         self.detail = detail
         self.resolution = resolution
@@ -32,6 +35,7 @@ public struct FormRecipe: Codable, Sendable, Equatable {
         self.upper = upper
         self.sharpAngle = sharpAngle
         self.seed = seed
+        self.minimumShell = minimumShell
     }
 }
 
@@ -62,6 +66,8 @@ public struct FormBuild: Sendable {
     public var surfaceCells: Int
     public var vertices, triangles: Int
     public var lower, upper: V3
+    /// Separate closed pieces in the mesh, and how many small ones `minimumShell` left out.
+    public var shells = 1, droppedShells = 0
 }
 
 extension FormRecipe {

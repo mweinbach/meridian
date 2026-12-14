@@ -41,6 +41,7 @@ extension Catalog {
         case "lower", "upper": shape = point
         case "sharpAngle": shape = number(0, 180)
         case "seed": shape = number(0, Double(UInt32.max), integer: true)
+        case "minimumShell": shape = number(0, Double(FormRecipe.maximumTriangles), integer: true)
         case "threads": shape = number(1, 64, integer: true)
         case "unwrap", "previewOnly", "overwrite": shape = ["type": .string("boolean")]
         default: shape = ["type": .string("string")]

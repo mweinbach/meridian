@@ -56,4 +56,26 @@ final class FormQualityTests: XCTestCase {
             XCTAssertGreaterThan(report.triangles, 100_000)
         }
     }
+
+    func testSmallSeparatePiecesAreCountedAndLeftOutOnRequest() throws {
+        let form = #"{"kind":"union","children":[{"kind":"sphere","radius":0.5},{"kind":"sphere","radius":0.03,"position":[0.8,0,0]}]}"#
+        let all = try FormTesting.recipe(#"{"form":\#(form),"detail":0.02}"#).build(threads: 3)
+        XCTAssertEqual(all.shells, 2)
+        XCTAssertEqual(all.droppedShells, 0)
+        XCTAssertEqual(all.upper.x, 0.83, accuracy: 0.01)
+
+        let (clean, report) = try FormTesting.solid(#"{"form":\#(form),"detail":0.02,"minimumShell":200}"#)
+        XCTAssertEqual(clean.shells, 1)
+        XCTAssertEqual(clean.droppedShells, 1)
+        XCTAssertEqual(report.shells, 1)
+        XCTAssertEqual(clean.upper.x, 0.5, accuracy: 0.01)
+        XCTAssertLessThan(clean.triangles, all.triangles)
+        XCTAssertEqual(clean.triangles, clean.parts[0].mesh.indices.count / 3)
+
+        // The largest piece stays whatever the threshold, and the threshold has a range.
+        let whole = try FormTesting.recipe(#"{"form":\#(form),"detail":0.02,"minimumShell":8000000}"#).build(threads: 3)
+        XCTAssertEqual(whole.shells, 1)
+        XCTAssertEqual(whole.triangles, clean.triangles)
+        XCTAssertThrowsError(try FormTesting.recipe(#"{"form":\#(form),"detail":0.02,"minimumShell":-1}"#).build())
+    }
 }

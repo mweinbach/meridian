@@ -174,4 +174,17 @@ final class FormCommandTests: XCTestCase {
         let reopened = try AgentSession(workspace: root, project: "Yard")
         XCTAssertEqual(reopened.game.entities["Box"]?.mesh, "Crate")
     }
+
+    func testReportsSeparatePiecesAndLeavesSmallOnesOutWhenAsked() throws {
+        let form = #"{"kind":"union","children":[{"kind":"sphere","radius":0.5},{"kind":"sphere","radius":0.03,"position":[0.8,0,0]}]}"#
+        let all = try send(#"{"op":"generateForm","name":"Speckled","detail":0.02,"form":\#(form)}"#)
+        XCTAssertEqual(try all.at("/shells")?.number, 2)
+        XCTAssertEqual(try all.at("/droppedShells")?.number, 0)
+        let clean = try send(#"{"op":"generateForm","name":"Clean","detail":0.02,"minimumShell":200,"form":\#(form)}"#)
+        XCTAssertEqual(try clean.at("/shells")?.number, 1)
+        XCTAssertEqual(try clean.at("/droppedShells")?.number, 1)
+        let inspected = try send(#"{"op":"inspectMesh","source":"Clean"}"#)
+        XCTAssertEqual(try inspected.at("/parts/0/topology/shells")?.number, 1)
+        XCTAssertTrue(try refusal(#"{"op":"generateForm","name":"Bad","detail":0.02,"minimumShell":-3,"form":\#(form)}"#).contains("minimumShell"))
+    }
 }

@@ -17,6 +17,7 @@ extension Catalog {
             "upper": "high corner [x,y,z] of that box",
             "sharpAngle": "faces meeting at more than this many degrees shade as a hard edge, 0...180, default 40. 180 smooths everything",
             "seed": "whole number mixed into every displace seed, to reshuffle the whole recipe at once, default 0",
+            "minimumShell": "leave out separate pieces with fewer triangles than this: crumbs broken off by noise and bubbles in gaps thinner than a cell. Default 0 keeps all; the result reports shells and droppedShells",
             "unwrap": "give each part its own texture layout with the defaults of unwrapMesh, default false. UVs are zero otherwise; use put.uv box mapping or unwrapMesh later",
             "threads": "worker threads, 1...64, default every core. The result does not depend on it",
             "previewOnly": "report the detail, cell counts and predicted triangles, vertices and bytes without building, writing or registering",
@@ -43,6 +44,8 @@ private struct FormReport: Encodable {
     let vertices, triangles, meshBytes: Int
     var surfaceCells: Int?
     var fileBytes: Int?
+    /// Separate closed pieces in the mesh, and the small ones left out.
+    var shells, droppedShells: Int?
     let lower, upper: V3
     let parts: [Part]
     var unwrapped: Bool?
@@ -79,7 +82,7 @@ extension AgentSession {
     /// The recipe fields of a request, decoded and checked as the engine will read them.
     func formRecipe(_ a: Arguments) throws -> FormRecipe {
         var fields: [String: JSON] = [:]
-        for key in ["form", "detail", "resolution", "triangleBudget", "lower", "upper", "sharpAngle", "seed"] { fields[key] = a.fields[key] }
+        for key in ["form", "detail", "resolution", "triangleBudget", "lower", "upper", "sharpAngle", "seed", "minimumShell"] { fields[key] = a.fields[key] }
         guard case .object = fields["form"] else { throw Fault("form must be a node object with a kind") }
         do {
             return try JSONDecoder().decode(FormRecipe.self, from: JSONEncoder().encode(fields))
@@ -126,7 +129,8 @@ extension AgentSession {
             name: key, path: path, previewOnly: false, detail: build.detail, cells: build.cells, exact: true,
             vertices: build.vertices, triangles: build.triangles,
             meshBytes: build.vertices * MemoryLayout<Vertex>.stride + build.triangles * 12,
-            surfaceCells: build.surfaceCells, fileBytes: output.bytes, lower: build.lower, upper: build.upper,
+            surfaceCells: build.surfaceCells, fileBytes: output.bytes, shells: build.shells, droppedShells: build.droppedShells,
+            lower: build.lower, upper: build.upper,
             parts: build.parts.enumerated().map {
                 .init(index: $0.offset, name: $0.element.name, material: "\(key) \($0.offset + 1)",
                       vertices: $0.element.mesh.vertices.count, triangles: $0.element.mesh.indices.count / 3)

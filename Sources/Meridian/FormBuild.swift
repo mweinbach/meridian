@@ -31,6 +31,10 @@ extension FormRecipe {
         guard !surface.indices.isEmpty else {
             throw ModelingError("The form has no surface at a detail of \(ready.detail) m: it is empty, or thinner than a cell")
         }
+        guard (0...FormRecipe.maximumTriangles).contains(minimumShell ?? 0) else {
+            throw ModelingError("minimumShell is a triangle count within 0...\(FormRecipe.maximumTriangles)")
+        }
+        let pieces = surface.dropShells(under: minimumShell ?? 0)
         let shaded = FormShading.shade(surface, sharpAngle: ready.sharpAngle, threads: threads)
         guard shaded.vertices.count <= 8_388_608 else {
             throw ModelingError("The form has \(shaded.vertices.count) vertices, over the limit of 8388608. Use a coarser detail")
@@ -40,7 +44,8 @@ extension FormRecipe {
         let grid = FormGrid(around: ready.bounds, cell: ready.detail)!
         return FormBuild(parts: FormRecipe.split(shaded, surface.parts, ready.parts), detail: ready.detail,
                          cells: (0..<3).map { Int(grid.cells[$0]) }, surfaceCells: surface.cells,
-                         vertices: shaded.vertices.count, triangles: surface.indices.count / 3, lower: low, upper: high)
+                         vertices: shaded.vertices.count, triangles: surface.indices.count / 3, lower: low, upper: high,
+                         shells: pieces.shells, droppedShells: pieces.dropped)
     }
 
     /// One mesh per part that has triangles: untagged surface first, then the recipe's parts in order.
