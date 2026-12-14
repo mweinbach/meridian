@@ -108,6 +108,10 @@ struct PhysicsWorld {
     /// before its contacts stopped it, which let a body held by friction
     /// creep, and leaves a quiet island to die away unaided.
     var holds = true
+    /// Measurement only. False sweeps every pair by how its centres travel
+    /// and leaves a touching pair to its rows only when a joint holds one of
+    /// the two, as it was before a sweep followed turning.
+    var followsTurning = true
     var calms: Bool { holds }
     var links: [JointLink] = []
     /// Six-axis joints and couplings: their links, rows and kept loads.
@@ -296,7 +300,7 @@ struct PhysicsWorld {
         if !sweep(x, y, z) { overlaps() }
         for key in overlapping {
             fraction = min(fraction, admit(bounds[Int(key >> 32)].index, bounds[Int(key & 0xffff_ffff)].index,
-                                           duration: duration))
+                                           duration: duration, substep: dt))
         }
         return duration * fraction
     }
@@ -384,7 +388,7 @@ struct PhysicsWorld {
 
     /// Keep a pair of overlapping boxes if contact between them could
     /// matter, and return how far the slice may run before they touch.
-    private mutating func admit(_ one: Int, _ two: Int, duration: Double) -> Double {
+    private mutating func admit(_ one: Int, _ two: Int, duration: Double, substep: Double) -> Double {
         let i = min(one, two), j = max(one, two)
         let a = bodies[i], b = bodies[j]
         let left = a.owner ?? i, right = b.owner ?? j
@@ -396,14 +400,21 @@ struct PhysicsWorld {
             (b.sleeping || (bodies[right].inverseMass == 0 && !b.moving)) { return 1 }
         if trigger && reports[pairKey(i, j)] != nil { return 1 }
         pairs.append((i, j))
+        // Fast turning is followed, and judges a pair that touches by the
+        // points that touch.
+        if followsTurning, let turned = TurningSweep.fraction(
+            a, b, carriers: (a.owner.map { bodies[$0] }, b.owner.map { bodies[$0] }), duration: duration,
+            substep: substep) { return turned }
         let sweep = physicsSweep(a, b, duration: duration)
-        // The sweep sees only how the centres travel. Two limbs that pivot
-        // about their contact approach by that measure for as long as they
-        // turn, and would stop time. A pair already in contact is held by
-        // its rows instead.
-        if sweep < 1, !mechanism.isEmpty, mechanism.binds(left) || mechanism.binds(right),
-           reports[pairKey(i, j)] != nil || !manifolds.loads(ManifoldCache.key(i, j)).isEmpty { return 1 }
-        return sweep
+        guard sweep < 1, reports[pairKey(i, j)] != nil || !manifolds.loads(ManifoldCache.key(i, j)).isEmpty else {
+            return sweep
+        }
+        // The sweeps of boxes and balls see only how the centres travel. A
+        // body that pivots about its contact approaches by that measure for
+        // as long as it turns, and would stop time. A pair already in
+        // contact is held by its rows, unless it closes where it touches.
+        if followsTurning { return a.shape == nil && b.shape == nil && !patch.closes(a, b, duration: duration) ? 1 : sweep }
+        return !mechanism.isEmpty && (mechanism.binds(left) || mechanism.binds(right)) ? 1 : sweep
     }
 
     private mutating func register(_ i: Int, _ j: Int, duration: Double) {

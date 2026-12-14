@@ -76,9 +76,12 @@ final class JointBenchmarkTests: XCTestCase {
         for other in ["pelvis", "torso"] { XCTAssertEqual(round.entities["doll5." + other]?.body?.shape, .box, other) }
         XCTAssertEqual(round.entities["doll5.head"]?.body?.shape, .sphere)
         XCTAssertEqual(try PhysicsBenchmark.crowd.build(capsuleLimbs: true).game.entities["doll31.shinL"]?.body?.shape, .capsule)
-        // The figures as they were first measured: the checksum the box limbs gave before capsules existed.
+        // The figures as they were first measured: the checksum the box limbs gave before capsules
+        // existed, which they still give when turning is not followed.
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, turning: false).checksum, "bb3a0ee93e6359e")
+        // Limbs flung onto one another turn fast, and are now stopped where they touch.
         let plain = try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false)
-        XCTAssertEqual(plain.checksum, "bb3a0ee93e6359e")
+        XCTAssertEqual(plain.checksum, "4161b94bcbd5dc69")
         let capsules = try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, capsuleLimbs: true)
         XCTAssertNotEqual(capsules.checksum, plain.checksum)
         XCTAssertLessThan(capsules.drift, 0.002)
