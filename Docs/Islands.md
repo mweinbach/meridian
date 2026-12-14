@@ -122,6 +122,8 @@ The result gains four fields.
 
 `islands` is `split`, `together` or `before`. `together` iterates every island until the last has settled. `before` is the solver as it was before this work: together, with no hold, and with jointed bodies kept awake. It reproduces the checksums of the commit this work started from, and a test holds it to them. `threads` is 1 to 64.
 
+Two later options: `limbs` is `box` or `capsule` and gives the figures of `ragdolls` and `crowd` capsule arms and legs ([Ragdolls.md](Ragdolls.md)); `sweeps` is `turning` or `travel`, and `travel` sweeps every pair by how its centres move alone, as the solver did before sweeps followed rotation ([Colliders.md](Colliders.md)). `before` implies `travel`.
+
 ```sh
 .build/release/meridian call physicsBenchmark '{"scene":"piles","ticks":600}'
 .build/release/meridian call physicsBenchmark '{"scene":"field","ticks":1200,"threads":8}'
@@ -192,7 +194,48 @@ Drift is defined per scene in [RigidBodyState.md](RigidBodyState.md). For the he
 | bridge, 1800 | Now | 808 | 0.02 | 0 | 36 | 16.1 | 0.81 | `1f97718496e05845` |
 | field, 1200 | Now | 1179 | 22.6 | 0 | 1,601 | 36.3 | 2.18 | `36fb71895028119e` |
 
+Four rows of these tables have since moved, when sweeps began to follow rotation: shapes, bridge, ragdolls and mound. The section after the tables has their present figures. `"sweeps":"travel"` still gives every row above as printed.
+
 Every heap now comes to rest and falls asleep whole, where none did in thirty seconds before. What sets the tick is the last body still rolling. In the pile one ball keeps the heap's island awake until tick 1582, though on average only 86 of the 200 bodies are awake over the run.
+
+### After sweeps that follow rotation
+
+Release build, Apple M5 Ultra, 14 December 2026, one thread, single runs on a shared machine. A pair is now swept along its turning when the turn alone could carry a point further in a slice than half the thinnest half-width in the pair ([Colliders.md](Colliders.md)). Ten of the fourteen scenes keep their checksums: stack, pyramid, chain, pile, landscape, scatter, cart, piles, field and crowd. Four moved.
+
+| Scene, 600 ticks | Sweeps | Rest tick | Drift, mm | Penetration, mm | Moving | Asleep | ms per solved tick | Checksum |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| shapes | travel | never | 221 | 0.24 | 3 | 9 | 7.37 | `53ecf33539bc44ee` |
+| shapes | turning | never | 17.8 | 0.70 | 8 | 9 | 7.79 | `1c5df745e660884` |
+| bridge | travel | never | 0.02 | 0.01 | 32 | 0 | 0.90 | `59641988bfb643be` |
+| bridge | turning | never | 0.02 | 0.34 | 35 | 0 | 0.88 | `24c3a73c15700a5` |
+| ragdolls | travel | 573 | 0.47 | 0.21 | 0 | 88 | 1.33 | `f19d67d40f1a7dac` |
+| ragdolls | turning | 255 | 0.34 | 0.22 | 0 | 88 | 2.96 | `2f66ee01a286b469` |
+| mound | travel | never | 10.7 | 0.36 | 2 | 13 | 16.3 | `c0d3520bb7e4f2e5` |
+| mound | turning | never | 10.4 | 0.81 | 2 | 5 | 17.5 | `823e9c3fd85c6562` |
+
+| Scene, ticks | Sweeps | Rest tick | Asleep at the end | Penetration, mm | Checksum |
+| --- | --- | ---: | ---: | ---: | --- |
+| shapes, 1800 | travel | 1121 | 200 | 0.21 | `4762a3ec497ce993` |
+| shapes, 1800 | turning | 1114 | 200 | 0.34 | `30609f1b2c4a15cc` |
+| bridge, 1800 | travel | 808 | 36 | 0.01 | `1f97718496e05845` |
+| bridge, 1800 | turning | 1051 | 36 | 0.01 | `e7d1ccc71a898618` |
+| mound, 1800 | travel | 1496 | 392 | 0.21 | `f223509e979ef3e5` |
+| mound, 1800 | turning | never | 389 | 0.21 | `4a709a69f49c40d7` |
+
+Why each moved, found by switching the two changes off one at a time in a build made for it:
+
+- **shapes, bridge, mound** moved only because pairs were followed: 129, 335 and 72 pairs in 600 ticks, counted with a temporary counter. In every one the turn was between a half and one thinnest half-width a slice; which bodies they were was not looked at. With turning not followed, all three give their old bytes whichever rule judges a touching pair.
+- **ragdolls** moved for two reasons, and each alone moves it. 1,461 pairs were followed, seven of them turning more than one thinnest half-width a slice. And a touching pair is now left to its rows only if it does not close where it touches, where before any touching pair with a jointed body was left; two pairs of limbs in 600 ticks close where they touch and are now cut at their time of impact.
+- With both off, all fourteen scenes give the checksums of the tables above. `"sweeps":"travel"` is that switch, and a test holds the solver as it was before islands to the nine checksums it has always had.
+
+What changed in the figures:
+
+- **ragdolls** sleeps at tick 255 in place of 573. Each solved tick costs more, 2.9 ms against 2.3 over the first 120 ticks, because limbs in flight are swept along their turning; the whole run to sleep is 0.76 s of solving either way.
+- **Penetration in motion** is higher in shapes, the bridge and the mound while they are still moving. The cause was not traced. The sweep allows it: a followed pair is stopped on its nearest points, and another point of the same pair may then overlap by up to a twelfth of the thinnest half-width, which the contact pushes out over the next ticks. On the bridge the figure is 0.34 mm in some ticks and 0.01 to 0.02 mm in others, and 0.01 mm once asleep, as before.
+- **Settling times** moved both ways, as they do when anything changes in a heap: shapes 1121 to 1114, the bridge 808 to 1051. The mound no longer sleeps whole; see the limits.
+- **Time** in the ten scenes that did not move is within the run-to-run spread: the gate is a few multiplies and a compare per pair. Back to back, pile 4.64 and 4.88 ms, piles 14.2 and 14.6, crowd 8.1 and 8.3, landscape 8.4 and 8.6, scatter 56.1 and 56.9, pyramid 3.51 and 3.55.
+
+**Thread sanitizer.** `swift test --sanitize=thread --filter "PhysicsIslandTests|IslandCrossLaneTests|PhysicsIslandCommandTests|TurningSweepTests"` runs every test that sets more than one thread: 19 tests, no failures, and no report from the sanitizer. `testAnyNumberOfThreadsGivesTheSameBytes` is the one that puts islands on worker threads, with `piles` and `crowd` on two and five.
 
 **A box on a slope**, held by friction, awake, over ten seconds:
 
@@ -224,12 +267,13 @@ Threads help where there are many islands with real work in each: 1.7 times on a
 - **The last roller sets the time.** A heap is asleep when its last body stops. A ball still turning, or rolling at a centimetre a second, keeps its whole island awake for many seconds: 1,582 ticks in the pile. Rolling resistance, not the sleep rule, is what would shorten this.
 - **A very slow topple can be put to sleep.** A body gathering speed from rest more slowly than 0.05 m/s² moves less than 4 mm in 24 ticks and sleeps where it stands. The post in the test leans 0.6° past balance and is safe; a much slighter lean was not tried.
 - **Calming is not physical.** A jointed island that is borne, grounded and slower than 0.04 m/s loses a thirtieth of its speed each tick. A hanging body swinging that slowly is brought to rest sooner than its own friction would bring it.
-- **A bridge takes thirteen seconds to sleep**, and a heap of figures nine and a half. Both are still to the eye long before.
+- **A bridge takes seventeen seconds to sleep**, and a heap of box-limbed figures four. Both are still to the eye long before. With capsule limbs the heap takes twenty-nine seconds.
+- **A ball spinning in place never stops.** Nothing resists spin about the line through a contact, so a ball left turning on the spot keeps its island awake for good. The mound now ends with two such balls, at 0.40 and 0.13 rad/s, and the capsule that touches them: 389 of 392 bodies asleep, none moving, at 3,000 ticks. Before sweeps followed rotation its last body happened to stop, at tick 1496.
 - **A graze is not a touch.** A waking body may overlap a sleeping one by up to the fall of one substep, 0.17 mm, for part of a slice without waking it.
 - **Most edits wake everything.** Only an impulse, a velocity, a joint's values, a coupling, a ragdoll bone and a trigger's slide wake one island. Putting, moving or removing an entity wakes the scene.
 - **Finding contacts is not threaded**, so threads gain at most what the solve costs, and nothing below 1,500 rows outside the largest island.
 - **The benchmark's figures cannot be saved.** `PhysicsBenchmark.figures` sets the group that stops a figure's limbs colliding with each other directly, and a save does not carry it; a fork of such a scene lets them collide. Ragdolls made with `buildRagdoll` save their group and are not affected.
-- **Rotation is still not swept**, and ragdoll limbs are still boxes. Neither was started.
+- **Rotation is swept only when it is fast** against the thinnest thing in the pair, and the benchmark's figures have box limbs unless `limbs` asks for capsules. [Colliders.md](Colliders.md) and [Ragdolls.md](Ragdolls.md) say what is left.
 
 ## Files
 

@@ -103,6 +103,33 @@ final class RagdollEditorTests: XCTestCase {
                        "A ragdoll's object stands at the top of the scene. Remove its parent first.")
     }
 
+    /// Both ways of building give a limb a capsule and leave the rest boxes,
+    /// and the overlay draws a capsule's rings and caps, not a box's twelve edges.
+    @MainActor func testBothBuildersGiveLimbsCapsulesAndTheOverlayDrawsThem() throws {
+        let editor = try courier()
+        let hero = try XCTUnwrap(editor.entity)
+        func shape(_ joint: String) -> Meridian.Body.Shape? { editor.game.entities["hero." + joint]?.body?.shape }
+        editor.buildRagdoll("hero", try XCTUnwrap(RagdollAuthoring.humanoid(hero, in: editor.game)))
+        for limb in ["LeftArm", "RightForeArm", "LeftUpLeg", "RightLeg"] { XCTAssertEqual(shape("mixamorig:" + limb), .capsule, limb) }
+        XCTAssertNil(shape("mixamorig:Hips"))
+        XCTAssertNil(shape("mixamorig:LeftHand"))
+        let view = ViewRays(camera: editor.game.camera, size: V2(1200, 800))
+        editor.choose(.entity("hero.mixamorig:LeftUpLeg"))
+        let capsule = ColliderOverlay.lines(editor, view: view).values.reduce(0) { $0 + $1.count }
+        editor.choose(.entity("hero.mixamorig:Hips"))
+        let box = ColliderOverlay.lines(editor, view: view).values.reduce(0) { $0 + $1.count }
+        XCTAssertEqual(box, 12)
+        XCTAssertGreaterThan(capsule, 40, "rings, side lines and caps")
+
+        editor.choose(.entity("hero"))
+        let leg = ["mixamorig:Hips", "mixamorig:LeftUpLeg", "mixamorig:LeftLeg", "mixamorig:LeftFoot"]
+        editor.buildRagdoll("hero", RagdollAuthoring.custom(leg, in: hero, game: editor.game))
+        XCTAssertNil(editor.message)
+        XCTAssertEqual(leg.map(shape), [nil, .capsule, .capsule, nil], "a thigh and a shin run to one chosen bone; a pelvis and a foot do not")
+        XCTAssertTrue(RagdollAuthoring.custom(leg, in: hero, game: editor.game).bones.allSatisfy { $0.shape == nil },
+                      "the panel names no shape and leaves each bone to its fit")
+    }
+
     /// A kinematic floor of 100,000 triangles under the overlay: the wire is
     /// thinned to the body budget once, and each frame projects at most the frame budget.
     @MainActor func testADenseMeshColliderOverlayStaysWithinBudget() throws {

@@ -37,12 +37,13 @@ enum RagdollAuthoring {
         return Array(order.prefix(suggestedLimit))
     }
 
-    /// One capsule per chosen bone, joined to the nearest chosen bone above it
-    /// by a cone-twist joint, with mass following volume.
+    /// One body per chosen bone, joined to the nearest chosen bone above it
+    /// by a cone-twist joint, with mass following volume. Naming no shape
+    /// leaves each to its fit: a capsule along a limb, a box elsewhere.
     static func custom(_ bones: [String], in item: Entity, game: Game) -> RagdollDescription {
         let order = (try? game.joints(of: item.id).map(\.name)) ?? bones
         let chosen = Set(bones)
-        return RagdollDescription(bones: order.filter(chosen.contains).map { RagdollDescription.Bone($0, shape: .capsule) },
+        return RagdollDescription(bones: order.filter(chosen.contains).map { RagdollDescription.Bone($0) },
                                   jointFriction: 0.7)
     }
 

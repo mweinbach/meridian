@@ -122,6 +122,11 @@ final class JointCommandTests: XCTestCase {
         XCTAssertEqual(bones.count, 16)
         XCTAssertEqual(try send(#"{"op":"inspect","path":"/ragdolls/hero/bones/1/link"}"#), .string("hero.mixamorig:Spine"))
         XCTAssertEqual(try send(#"{"op":"inspect","path":"/bodyJoints/hero.mixamorig:Spine/kind"}"#), .string("coneTwist"))
+        // The preset's arms and legs are capsules along the bone; a pelvis is a box, which writes no shape.
+        XCTAssertEqual(try preset.at("/bones/4/shape"), .string("capsule"))
+        XCTAssertEqual(try send(#"{"op":"inspect","path":"/entities/hero.mixamorig:LeftUpLeg/body/shape"}"#), .string("capsule"))
+        XCTAssertEqual(try send(#"{"op":"inspect","path":"/entities/hero.mixamorig:LeftUpLeg/body/collider/axis"}"#), .string("x"))
+        XCTAssertNil(session.game.entities["hero.mixamorig:Hips"]?.body?.shape)
 
         // Released limp, the character falls; the joints hold.
         let limp = try send(#"{"op":"ragdoll","entity":"hero","weight":1,"mode":"limp"}"#)
@@ -157,6 +162,12 @@ final class JointCommandTests: XCTestCase {
         let arm = try send(#"{"op":"ragdoll","entity":"hero","description":{"bones":[{"joint":"mixamorig:Spine1"},{"joint":"mixamorig:RightArm","shape":"capsule","twist":0.5,"swing":[1,1]},{"joint":"mixamorig:RightForeArm","kind":"hinge","bend":[0,0,1],"range":[0,2]}],"mass":20}}"#)
         guard case .array(let few) = try arm.at("/ragdoll/bones") else { return XCTFail("No bones") }
         XCTAssertEqual(few.count, 3)
+        // A named capsule is one; a forearm that names nothing and ends the chain is a box; a named box stays one.
+        XCTAssertEqual(session.game.entities["hero.mixamorig:RightArm"]?.body?.shape, .capsule)
+        XCTAssertNil(session.game.entities["hero.mixamorig:RightForeArm"]?.body?.shape)
+        try send(#"{"op":"ragdoll","entity":"hero","description":{"bones":[{"joint":"mixamorig:Spine1"},{"joint":"mixamorig:RightArm","twist":0.5,"swing":[1,1]},{"joint":"mixamorig:RightForeArm","shape":"box","kind":"hinge","bend":[0,0,1],"range":[0,2]},{"joint":"mixamorig:RightHand"}]}}"#)
+        XCTAssertEqual(session.game.entities["hero.mixamorig:RightArm"]?.body?.shape, .capsule, "unnamed, with one described child")
+        XCTAssertNil(session.game.entities["hero.mixamorig:RightForeArm"]?.body?.shape, "named a box")
         XCTAssertNil(session.game.entities["hero.mixamorig:Hips"])
         try send(#"{"op":"ragdoll","entity":"hero","remove":true}"#)
         XCTAssertTrue(session.game.ragdolls.isEmpty)

@@ -1,0 +1,60 @@
+import XCTest
+@testable import Meridian
+
+/// A ragdoll whose limbs are boxes, as every ragdoll was before capsule
+/// limbs existed, is built, saved, loaded and simulated to the same bytes.
+/// The digests were taken from the commit this work started from, where a
+/// description that asked for a capsule was fitted as a box.
+final class RagdollGoldenTests: XCTestCase {
+    /// The humanoid preset with every limb a box, which is what it built then.
+    static func boxed() throws -> Game {
+        let game = Game(terrain: false)
+        try game.register(SceneAsset(kind: "model", path: "Courier.gltf"), as: "courier", assetRoot: RagdollTests.models)
+        try game.upsert(Entity(id: "floor", position: D3(0, -0.5, 0), scale: V3(40, 1, 40), solid: true))
+        try game.upsert(Entity(id: "hero", mesh: "courier", position: .zero, animation: "Wave"))
+        var description = try XCTUnwrap(game.model("courier")).humanoidRagdoll()
+        for n in description.bones.indices where description.bones[n].shape != .sphere { description.bones[n].shape = .box }
+        try game.buildRagdoll("hero", description)
+        return game
+    }
+
+    /// Struck by the ball of `RagdollTests.knockdown`, limp enough to fall.
+    private func strike(_ game: Game) throws {
+        game.step(ticks: 20)
+        try game.upsert(Entity(id: "ball", mesh: "sphere", position: D3(0, 1.25, 1.2), scale: V3(repeating: 0.3),
+                               velocity: D3(0, 0, -9), body: Body(mass: 12, restitution: 0, shape: .sphere)))
+        try game.updateRagdoll("hero") { $0.weight = 1; $0.power = 0.25 }
+    }
+
+    func testBoxLimbsBuildAndFallAsTheyDidBeforeCapsules() throws {
+        let game = try Self.boxed()
+        var digests = [DistanceJointGoldenTests.digest(try game.save())]
+        try strike(game)
+        for tick in 1...180 {
+            game.step()
+            if tick % 60 == 0 { digests.append(DistanceJointGoldenTests.digest(try game.save())) }
+        }
+        XCTAssertEqual(digests, Self.golden)
+    }
+
+    /// The bytes a build before capsules saved mid-fall are the bytes saved
+    /// here, so loading them is loading an old scene: it keeps its boxes and
+    /// goes on to the same end.
+    func testASceneSavedBeforeCapsulesLoadsWithItsBoxesAndContinuesTheSame() throws {
+        let game = try Self.boxed()
+        try strike(game)
+        game.step(ticks: 60)
+        let saved = try game.save()
+        XCTAssertEqual(DistanceJointGoldenTests.digest(saved), Self.golden[1])
+        let copy = Game(terrain: false)
+        try copy.load(saved, assetRoot: RagdollTests.models)
+        XCTAssertEqual(try copy.save(), saved, "saves back byte for byte")
+        for bone in try XCTUnwrap(copy.ragdolls["hero"]).bones where bone.joint != "mixamorig:Head" {
+            XCTAssertNil(copy.entities[bone.body]?.body?.shape, "\(bone.joint) keeps the box it was saved with")
+        }
+        copy.step(ticks: 120)
+        XCTAssertEqual(DistanceJointGoldenTests.digest(try copy.save()), Self.golden[3])
+    }
+
+    static let golden: [UInt64] = [10124121200173400806, 14696608195050105922, 4143416678503908514, 4291040886103287914]
+}

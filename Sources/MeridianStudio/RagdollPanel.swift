@@ -24,13 +24,13 @@ struct RagdollPanel: View {
         if let reason = RagdollAuthoring.refusal(item, in: editor.game) {
             Text(reason).font(.system(size: 11)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
         } else if let humanoid = RagdollAuthoring.humanoid(item, in: editor.game) {
-            Text("The skeleton matches a person: \(humanoid.bones.count) bodies, with hinged elbows and knees.")
+            Text("The skeleton matches a person: \(humanoid.bones.count) bodies, capsules along the arms and legs, with hinged elbows and knees.")
                 .font(.system(size: 11)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             Button("Build ragdoll") { editor.buildRagdoll(item.id, humanoid) }.controlSize(.small)
         } else {
             let suggested = RagdollAuthoring.suggestedBones(item, in: editor.game)
             let picked = chosen ?? Set(suggested)
-            Text("Choose the bones that become bodies. Each is joined to the nearest chosen bone above it.")
+            Text("Choose the bones that become bodies. Each is joined to the nearest chosen bone above it. A bone that runs to one chosen bone and is longer than it is wide becomes a capsule, any other a box.")
                 .font(.system(size: 11)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             ForEach(editor.game.model(item.mesh)?.jointNames ?? [], id: \.self) { bone in
                 Toggle(bone, isOn: Binding(get: { picked.contains(bone) }, set: { on in

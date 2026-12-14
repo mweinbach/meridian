@@ -5,7 +5,7 @@ import Foundation
 /// body, and jointed figures that come to rest one by one. Like the others
 /// they are built from integers and one hash.
 extension PhysicsBenchmark {
-    func buildIslands(_ game: Game) throws {
+    func buildIslands(_ game: Game, capsules: Bool = false) throws {
         let floor = Entity(id: "floor", position: D3(0, -0.5, 0), scale: V3(120, 1, 120), solid: true)
         func name(_ n: Int) -> String { "b" + String(10_000 + n).dropFirst() }
         switch self {
@@ -50,7 +50,7 @@ extension PhysicsBenchmark {
             try game.upsert(Entity(id: "ball", mesh: "sphere", position: D3(-32, 0.5, -3.2), scale: V3(repeating: 1),
                                    velocity: D3(7, 0, 0.9), body: Body(mass: 300, restitution: 0, shape: .sphere)))
         case .crowd:
-            try Self.figures(game, count: 32, apart: true)
+            try Self.figures(game, count: 32, apart: true, capsules: capsules)
         default: break
         }
     }

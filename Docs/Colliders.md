@@ -103,11 +103,53 @@ Shapes made of axis-aligned steps are decomposed exactly. A curve or a diagonal 
 
 ## Continuous collision
 
-A body with a new shape is swept by conservative advancement: the distance query gives a gap and a direction, the body advances by the gap over the closing speed, and the tick is cut at the time of impact, as it is for boxes. Against a mesh the sweep visits the triangles the swept box reaches. Only translation is swept; a slice is also kept short enough that no point turns through more than a fraction of the body's size, so a spinning body is covered by its slices.
+A body with a new shape is swept by conservative advancement: the distance query gives a gap and a direction, the body advances by the gap over the closing speed, and the tick is cut at the time of impact, as it is for boxes. Against a mesh the sweep visits the triangles the swept box reaches. This sweep carries the body without turning it; a slice is also kept short enough that no point turns through more than a fraction of the body's size, which covers a body that turns slowly. A body that turns fast is followed, as the next section describes.
 
 A pair already touching at the start of a slice is judged by the velocity of the touching points, spin included. Judged by the centres alone, a spinning dart in contact with something forced slice after slice of zero length until the tick's sixteen slices were spent, and a second impact in the same tick was missed.
 
 Tested at 900 m/s against a mesh of no thickness, one- and two-sided, for a 5 cm ball, capsules, cylinders and hulls in several orientations, and for two impacts in one tick.
+
+### Sweeps that follow rotation
+
+The sweeps above see how the centres travel. The tip of a long thin body turns much faster than its centre moves, and the slices that bound turning are no shorter than an eighth of a substep, so a 2 m bar at 40 rad/s moved its tip 2 cm a slice at four substeps and 8 cm at one, and went through a 2 cm wall whenever a slice happened to straddle it.
+
+A pair is now swept along its true motion when turning matters to it. `TurningSweep` (`PhysicsSweepTurning.swift`) is conservative advancement in which both colliders are posed again at every step, turned as the world will turn them, and the step is the gap over the fastest any point can close it:
+
+```
+closing speed of the centres along the line of approach
+  + |ωa × n| · reach of a  +  |ωb × n| · reach of b
+```
+
+A collider's reach is the farthest any of its points lies from the centre it turns about: nothing for a ball, the half diagonal of a box, half the length plus the radius of a capsule. For a collider another body carries, the centre is that body's and the reach includes the arm. No point can move toward the other shape faster than that, so a step cannot pass a contact wherever on the shape it happens. Within a hundredth of the thinnest half-width the two nearest points decide by their own velocities, which takes the last steps in one. It covers boxes and balls, every new shape, each piece of a decomposition, and meshes, one- and two-sided, turning or still.
+
+**The gate.** A pair is followed when turning alone could carry a point further in the slice than half the thinnest half-width in the pair:
+
+```
+(|ωa| · reach of a + |ωb| · reach of b) · slice  ≥  0.5 · thinnest half-width
+```
+
+Below that the pair is swept exactly as it was, to the last bit. Half the half-width is also the distance below which straight travel is not swept, so the two kinds of motion that nothing looks at cannot together carry a point past the middle of the thinnest thing in the pair. For a slice one substep long at four substeps, a 2 m bar 2 cm thick is followed above 1.2 rad/s, a half-metre crate against that bar above 2.8 rad/s, and two half-metre crates only above 69 rad/s.
+
+**A pair that touches.** A pair that touches as the slice begins is judged by the points that touch, leaving out the speed the substep's own loads have just added, which is the solver's to hold up. If those points close, the slice is cut there. If they do not, the contact belongs to the solver, and what else of a turning body swings in towards the same shape is not looked for. The slice is instead kept short enough that nothing can come further than the thinnest half-width before the pair is looked at again, to no less than an eighth of a substep. That is a plank falling flat about the end it rests on, or a blade folding onto the post it leans against.
+
+For boxes and balls below the gate, whose sweep sees only the centres, a pair already in contact is left to its rows unless it closes where it touches. This used to hold only when one of the two was jointed, and then whether it closed or not. For anything else, a body pivoting about its contact brought its centre nearer for as long as it turned, and every slice was cut to nothing.
+
+Measured, debug build, each scene a test in `TurningSweepTests`:
+
+| Scene | Before | Now |
+| --- | --- | --- |
+| 2 m bar, 2 cm thick, 40 rad/s, 2 cm wall across its tip at 12 angles, 1 substep | Through at 9 of 12 | Stopped at all |
+| The same at 2 substeps | Through at 5 of 12 | Stopped at all |
+| The same at 4 substeps, the default | Stopped at all, by slice length | Stopped at all |
+| The same at 120 rad/s, 4 substeps | Through at 6 of 12 | Stopped at all |
+| Blade 2 m by 1 cm on a hinge, motor at 60 rad/s, 2 cm post at 7 angles | Through at 3 of 7 | Stopped at all |
+| Two 2 m bars turning at 40 rad/s, tips crossing, 10 phases, 2 cm thick | No contact at 6 | Struck at all |
+| The same 1 cm and 5 mm thick | No contact at 8 and at 10 | Struck at all |
+| 2 m capsule, radius 1 cm, one end on a one-sided mesh, the rest coming down at 12 rad/s | Fell through the mesh | Lies on it |
+| The same at 3 rad/s, and radius 5 mm at 4 rad/s | Hung in the air at 0.38 m; every tick ran out of slices, and a ball in free fall elsewhere fell 8 mm in half a second | Lies on it; the ball falls 1.236 m as it should |
+| Plank 4 m by 4 cm falling flat at 3 rad/s about the end it rests on, on a box floor | The same: 64 slices a tick, plank hung at 0.76 m, time stopped | Flat in 12 ticks, 6 slices at most |
+
+A capsule dropped clear of the mesh while tumbling at 40 to 120 rad/s stayed above it before as well as now: with its centre above a one-sided face an end that had sunk in was pushed back out. That test guards it and did not fail before.
 
 ## Queries
 
@@ -206,10 +248,14 @@ A worked example: add a cube, make it a dynamic body, scale it to 1.6 × 0.6 × 
 - Water, buoyancy, liquids, cloth, acoustics, footsteps, navigation and the avatar inspector see a body with a new shape as the entity's box. `Body.volume(scale:)` of a hull, a mesh or a decomposition is the box's volume; `colliderReport.volume` is the real one. `wallThickness` is ignored for them.
 - Mesh against mesh gives no contact, and a mesh collider does not rest on terrain.
 - A one-sided mesh lets through a body whose centre is behind a face.
-- Rotation is not swept. It is bounded by the slice length.
+- Rotation is swept only above the gate. Below it a point can turn up to half the thinnest half-width into something in a slice before the contact is found, as before.
+- Where a pair touches without closing, the rest of a turning body is bounded by the slice and not swept, and a slice is no shorter than an eighth of a substep. At four substeps that lets a far end come further than the thinnest half-width when it moves faster than 1,920 half-widths a second: 19 m/s for a 2 cm plank. The 2 m capsule at 12 rad/s above is past that for its 1 cm radius, at 24 m/s, and its test still finds it lying on the mesh; faster or thinner was not tried.
+- A slice is swept with the velocities it begins with, but a body ends the slice where its solved velocity puts it. What a motor or a spring adds within one slice is therefore never swept, turning or not. The blade in the table, on a motor of 400 N·m that can add 10 rad/s in a sixtieth of a second, is stopped by the post and then driven through it in a later slice at 6 of 7 angles at one substep and 3 of 7 at two. At four substeps, the default, and at eight it is held at all seven.
+- A decomposition is advanced piece against piece, and each step poses both bodies again, so a fast-turning pair costs more than a sliding one: up to 48 steps for each pair of pieces or each triangle in reach.
+- Two meshes are not swept against each other, as they give no contact.
 - Queries do not include terrain.
 - The decomposition cuts only across the entity's own axes and looks one cut ahead.
-- A pile of mixed shapes now comes to rest and sleeps as a whole: `shapes` at tick 1121, `landscape` at 812, the pile of boxes and spheres at 1582. The creep was every resting body being carried by the fall of one substep along whatever its contacts did not stop, and [Islands.md](Islands.md) describes what holds it. The time is set by the last body still rolling, which can be many seconds.
+- A pile of mixed shapes now comes to rest and sleeps as a whole: `shapes` at tick 1114, `landscape` at 812, the pile of boxes and spheres at 1582. The creep was every resting body being carried by the fall of one substep along whatever its contacts did not stop, and [Islands.md](Islands.md) describes what holds it. The time is set by the last body still rolling, which can be many seconds.
 - The bounds tree is rebuilt once a tick. An incrementally updated tree would be needed before it could beat the sweep for scattered bodies.
 
 ## Files
@@ -227,7 +273,8 @@ A worked example: add a cube, make it a dynamic body, scale it to 1.6 × 0.6 × 
 | `PhysicsNarrowphase.swift` | Pair dispatch, mesh contact, point reduction |
 | `ColliderOutline.swift` | `Game.colliderOutline`, the edges of a built collider for drawing |
 | `PhysicsShapeTerrain.swift` | New shapes on terrain |
-| `PhysicsSweep.swift` | Conservative advancement |
+| `PhysicsSweep.swift` | Conservative advancement along straight travel |
+| `PhysicsSweepTurning.swift`, `PhysicsSweptCollider.swift` | Conservative advancement that follows turning; reach; whether a touching pair closes |
 | `PhysicsShapeBuild.swift` | Building, caching and validating colliders from meshes |
 | `ColliderQueries.swift`, `ColliderShapeQueries.swift` | Ray casts, shape sweeps and overlaps |
 | `PhysicsCharacterShape.swift` | The character against new shapes |

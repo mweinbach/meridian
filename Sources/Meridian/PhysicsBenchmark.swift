@@ -105,7 +105,9 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     }
 
     /// The scene and, where one exists, the pose each body should come to.
-    public func build() throws -> (game: Game, rest: [String: D3]) {
+    /// `capsuleLimbs` gives the figures of `ragdolls` and `crowd` capsule
+    /// arms and legs in place of the boxes their checksums were taken with.
+    public func build(capsuleLimbs: Bool = false) throws -> (game: Game, rest: [String: D3]) {
         let game = Game(seed: 7, terrain: self == .pile || self == .shapes || self == .cart)
         var rest = [String: D3]()
         func name(_ n: Int) -> String { n < 10 ? "b00\(n)" : n < 100 ? "b0\(n)" : "b\(n)" }
@@ -174,8 +176,8 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
                 try game.upsert(entity)
             }
         case .landscape, .scatter: try buildShapes(game, name: name)
-        case .bridge, .ragdolls, .cart: try buildJoints(game)
-        case .piles, .mound, .field, .crowd: try buildIslands(game)
+        case .bridge, .ragdolls, .cart: try buildJoints(game, capsules: capsuleLimbs)
+        case .piles, .mound, .field, .crowd: try buildIslands(game, capsules: capsuleLimbs)
         }
         return (game, rest)
     }
@@ -191,17 +193,20 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     /// leaves every body where the slice carried it and keeps jointed
     /// bodies awake: the solver as it was, to the last bit. `threads` is how
     /// many may solve islands at once; the result is the same for any number.
+    /// `turning` false sweeps by how the centres travel alone, as `before` does.
     public func run(physics: WorldPhysics = WorldPhysics(), ticks: Int = defaultTicks, warm: Bool = true,
                     timed: Bool = true, pairs: PairSearch = .automatic, direct: Bool = true,
-                    together: Bool = false, before: Bool = false, threads: Int = 1) throws -> Result {
+                    together: Bool = false, before: Bool = false, threads: Int = 1,
+                    capsuleLimbs: Bool = false, turning: Bool = true) throws -> Result {
         guard physics.isValid, Self.ticks.contains(ticks) else { throw SceneError.invalidSnapshot }
-        let (game, rest) = try build()
+        let (game, rest) = try build(capsuleLimbs: capsuleLimbs)
         game.physics = physics
         game.physicsWorld.warmStarts = warm
         if pairs != .automatic { game.physicsWorld.sweepLimit = pairs == .sweep ? .max : 0 }
         game.physicsWorld.inStep = together || before
         game.physicsWorld.holds = !before
         game.physicsWorld.jointsRest = !before
+        game.physicsWorld.followsTurning = turning && !before
         game.physicsWorld.threads = max(1, threads)
         game.physicsWorld.mechanism.direct = direct
         game.physicsWorld.mechanism.stiffness.enabled = direct

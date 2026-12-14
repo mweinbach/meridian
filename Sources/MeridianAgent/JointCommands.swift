@@ -34,7 +34,7 @@ extension Catalog {
     ])
     static let ragdollBone = Operation("One skeleton joint that becomes a body, joined to the nearest described bone above it.",
                                        required: ["joint"], [
-        "joint": "rig joint name", "shape": "box (default) | sphere | capsule; a capsule is fitted as a box for now",
+        "joint": "rig joint name", "shape": "capsule | box | sphere, fitted to the skin the bone carries. Omit for a capsule along a bone that runs to one described child and is longer than it is wide, and a box for any other",
         "kind": "coneTwist (default) | hinge | ball | fixed", "twist": "cone-twist: half range about the bone, 0...π rad",
         "swing": "cone-twist: [y,z] half ranges, 0...3.1 rad", "bend": "hinge: [x,y,z] model-space direction the bone folds towards",
         "axis": "hinge: the pin itself in model space, instead of bend", "range": "hinge: [lower, upper] rad including 0, the rest pose",
