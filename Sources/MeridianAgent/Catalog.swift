@@ -406,7 +406,7 @@ struct Catalog: Encodable {
         ]),
         "render": Operation("Render a frame with software or Metal. Adding samples selects path tracing. Preview a sequence and advance ticks on an isolated copy. Returns timing position, renderer, dimensions, visible geometry, HDR luminance and fingerprint.", [
             "viewpoint": "private shot override with position, lookAt, fovY and optional lens",
-            "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing",
+            "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing", "clamp": Catalog.clampNote,
             "sequence": "optional cutscene to start on the copy", "ticks": "advance the preview by 0...216000 ticks",
             "hud": "include gameplay HUD or cinematic subtitles on PNG and inline previews, default false",
             "samples": "path tracing samples per pixel, integer \(RayRenderer.sampleRange); omit for rasterization",

@@ -136,9 +136,12 @@ struct RayWorld: Sendable {
     fileprivate let instances: [RayInstance]
     fileprivate let tree: RayBVH
 
-    func hit(origin: V3, direction: V3, minimum: Float, maximum: Float, oceanNormals: Bool = false) -> RayHit? {
+    /// The nearest surface. `asShadow` passes through what a shadow ray
+    /// passes through: glass, foam and water.
+    func hit(origin: V3, direction: V3, minimum: Float, maximum: Float, oceanNormals: Bool = false,
+             asShadow: Bool = false) -> RayHit? {
         var best = Candidate(), limit = maximum
-        _ = trace(origin, direction, minimum, &limit, any: false, skipWater: false, result: &best)
+        _ = trace(origin, direction, minimum, &limit, any: false, skipWater: asShadow, asShadow: asShadow, result: &best)
         guard best.draw >= 0 else { return nil }
         let draw = draws[best.draw], mesh = draw.mesh, i = best.triangle
         let a = mesh.vertices[Int(mesh.indices[i])], b = mesh.vertices[Int(mesh.indices[i + 1])]
@@ -176,12 +179,13 @@ struct RayWorld: Sendable {
 
     @inline(__always)
     private func trace(_ origin: V3, _ direction: V3, _ minimum: Float, _ maximum: inout Float,
-                       any: Bool, skipWater: Bool, throughFoam: Bool = false, result: inout Candidate) -> Bool {
+                       any: Bool, skipWater: Bool, throughFoam: Bool = false, asShadow: Bool = false,
+                       result: inout Candidate) -> Bool {
         guard maximum >= minimum, direction != .zero else { return false }
         return tree.visit(RaySlabs(origin, direction), minimum: minimum, maximum: &maximum) { index, limit in
             let instance = instances[index], draw = draws[instance.index]
             if throughFoam && (draw.material.kind == .whitewater || draw.material.kind == .glass || draw.material.isRainStreak) { return false }
-            if any && (draw.material.kind == .glass || draw.material.kind == .whitewater ||
+            if (any || asShadow) && (draw.material.kind == .glass || draw.material.kind == .whitewater ||
                        (skipWater && !draw.material.kind.castsShadow)) { return false }
             let local = instance.inverse(origin - draw.offset), delta = instance.inverse(direction)
             let ray = TriangleRay(local, delta)

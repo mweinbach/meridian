@@ -292,10 +292,12 @@ float pathPDF(Finish s, float3 v, float3 l) {
     }
     return mix(nl / M_PI_F, spec, specularChance(s, v));
 }
-float3 samplePath(Finish s, float3 v, thread uint &state) {
+float3 samplePath(Finish s, float3 v, thread uint &state, thread bool &blurry) {
     float3x3 basis = pathBasis(s.normal);
     float2 disk = pathDisk(state);
     float choice = variate(state), chance = specularChance(s, v);
+    // Diffuse, or glossy and rougher than 0.2: what the clamp calls blurry.
+    blurry = choice >= chance || s.roughness > 0.2f;
     if (choice >= chance) return basis * float3(disk, sqrt(saturate(1 - dot(disk, disk))));
     float alpha = s.roughness * s.roughness;
     if (hasSkinFilm(s) && choice < chance * s.profile.x * s.mask) alpha = skinAlpha(alpha, s.profile);
@@ -334,7 +336,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                  texture2d<float> shoreline, constant SeaMedium &seaMedium,
                  constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
                  constant PathEnvironment &environment, device const float *environmentRows,
-                 device const float *environmentColumns, device const float *environmentDensity) {
+                 device const float *environmentColumns, device const float *environmentDensity, float cap) {
     float3 origin = 0;
     if (f.optics.z > 0) {
         float2 iris = pathDisk(state) * f.optics.z;
@@ -344,6 +346,10 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
     float cosView = dot(direction, f.forward.xyz);
     ray r(origin, direction, f.forward.w / cosView, f.sun.w / cosView);
     float3 result = 0, throughput = 1;
+    // With a cap set, `sharp` is what the sample held once its first blurry
+    // bounce had found a surface or the sky. Only what comes later is capped.
+    float3 sharp = 0;
+    bool pending = false, blurred = false;
     float total = lights.total;
     float cone = 2 * f.up.w * f.viewport.y, width = 0, previousPDF = 0;
     bool submerged = f.effects.x < 0 && f.effects.z > 0;
@@ -378,6 +384,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                 skyColor *= powerWeight(previousPDF, environmentPDF(r.direction, f, environment, environmentDensity));
             }
             result += throughput * (submerged ? medium : skyColor);
+            if (pending) { sharp = result; blurred = true; }
             break;
         }
         float3 p = r.origin + hit.distance * r.direction, v = -r.direction;
@@ -421,6 +428,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             }
         }
         result += throughput * (weight * emitted);
+        if (pending && d.object.material.x != whitewaterKind) { sharp = result; blurred = true; pending = false; }
         width += cone * segment;
         if (d.object.material.x == whitewaterKind) {
             float3 N = dot(t.normal,v) >= 0 ? t.normal : -t.normal;
@@ -508,13 +516,27 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             float3 incident = f.lights[i].power.rgb * (cone * fade * fade / max(0.01f, d2));
             result += throughput * incident * pathLight(s, p, face, v, unit(delta), sqrt(d2), leaf, world, objects);
         }
+        // The last vertex still looks along one scattered ray for the lights
+        // it sampled, so a direct sample never stands alone on a near-mirror.
+        bool closes = bounce == bounces && !water && !pane && (total > 0 || environment.width > 0);
         if (total > 0 && !water && !pane) {
-            result += throughput * sampleEmitter(s, p, face, v, leaf, bounce < bounces, world, objects, lights, patches,
-                                                 densities, state);
+            result += throughput * sampleEmitter(s, p, face, v, leaf, bounce < bounces || closes, world, objects, lights,
+                                                 patches, densities, state);
         }
         if (environment.width > 0 && !water && !pane && !submerged) {
-            result += throughput * sampleImageLight(s, p, face, v, leaf, bounce < bounces, world, objects, f, panorama,
-                                                    environment, environmentRows, environmentColumns, environmentDensity, state);
+            result += throughput * sampleImageLight(s, p, face, v, leaf, bounce < bounces || closes, world, objects, f,
+                                                    panorama, environment, environmentRows, environmentColumns,
+                                                    environmentDensity, state);
+        }
+        if (closes) {
+            bool blurry;
+            float3 g = samplePath(s, v, state, blurry);
+            float pdf = dot(face, g) > 0 && dot(s.normal, g) > 0 ? pathPDF(s, v, g) : 0.0f;
+            if (pdf > 0) {
+                result += throughput * direct(s, v, g, false) * (s.occlusion / pdf)
+                    * gatherLight(p + face * offsetScale(p), g, pdf, submerged, f, world, objects, lights,
+                                  densities, panorama, environment, environmentDensity);
+            }
         }
         if (bounce == bounces && !pane) break;
         float3 l;
@@ -580,10 +602,12 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             }
             previousPDF = 0;
         } else {
-            l = samplePath(s, v, state);
+            bool blurry;
+            l = samplePath(s, v, state, blurry);
             if (dot(face, l) <= 0 || dot(s.normal, l) <= 0) break;
             previousPDF = pathPDF(s, v, l);
             if (previousPDF <= 0) break;
+            if (cap > 0 && !blurred && blurry) pending = true;
             throughput *= direct(s, v, l, false) * (s.occlusion / previousPDF);
             cone = max(cone, 0.08f * s.roughness * s.roughness);
         }
@@ -596,6 +620,11 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         }
         r = ray(p + face * copysign(offsetScale(p), dot(l, face)), unit(l), 0, f.sun.w);
         ++bounce;
+    }
+    if (blurred) {
+        float3 late = result - sharp;
+        float level = dot(late, float3(0.2126f, 0.7152f, 0.0722f));
+        if (level > cap) result = sharp + late * (cap / level);
     }
     return max(float3(0), result);
 }
@@ -638,6 +667,7 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
                           device const float *environmentRows [[buffer(11)]],
                           device const float *environmentColumns [[buffer(12)]],
                           device const float *environmentDensity [[buffer(13)]],
+                          constant float &limit [[buffer(14)]],
                           texture2d<float, access::read_write> image [[texture(0)]],
                           texture2d<uint, access::write> guideGeometry [[texture(1), function_constant(pathGuided)]],
                           texture2d<float, access::write> guideMaterial [[texture(2), function_constant(pathGuided)]],
@@ -651,7 +681,7 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
         float3 direction = pathDirection(pixel, batch.x + i, seed, f, state);
         float3 color = tracePath(direction, f, batch.z, world, objects, count, state, batch.x + i == 0, guide, panorama,
                                  shoreline, seaMedium, lights, patches, densities, environment, environmentRows,
-                                 environmentColumns, environmentDensity);
+                                 environmentColumns, environmentDensity, limit);
         float y = pathGuided ? dot(color, float3(0.2126f, 0.7152f, 0.0722f)) : 0;
         sum += float4(color, y * y);
     }

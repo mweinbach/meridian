@@ -23,16 +23,18 @@ public struct FrameRenderer {
 
     /// The portable renderers. Metal variants are supplied by Apple hosts.
     public static func portable(_ plan: RenderJobPlan) throws -> FrameRenderer {
-        try portable(plan.renderer, samples: plan.samples, bounces: plan.bounces)
+        try portable(plan.renderer, samples: plan.samples, bounces: plan.bounces, clamp: plan.clamp)
     }
 
-    public static func portable(_ renderer: RenderJobRenderer, samples: Int, bounces: Int) throws -> FrameRenderer {
+    public static func portable(_ renderer: RenderJobRenderer, samples: Int, bounces: Int,
+                                clamp: Float? = nil) throws -> FrameRenderer {
         switch renderer {
         case .software:
             let raster = SoftwareRenderer()
             return FrameRenderer(name: "Software", indirect: true) { scene, settings, _ in raster.render(scene, settings: settings) }
         case .cpuPath:
             let tracer = RayRenderer()
+            tracer.clamp = clamp
             var frames = FrameRenderer(name: "CPU path tracing", indirect: false, samples: samples, bounces: bounces) {
                 try tracer.render($0, settings: $1, samples: samples, bounces: bounces, seed: $2)
             }

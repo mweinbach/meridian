@@ -76,5 +76,34 @@ final class MetalRayLightTests: XCTestCase {
         XCTAssertLessThan(noise(traced), noise(reference) * 1.5 + 0.01)
         XCTAssertLessThan(noise(traced), noise(scattered) * 0.25)
     }
+    func testLampInChromeAtTheLastVertexIsSteadyAsOnTheCPU() throws {
+        let metal = try renderer()
+        let settings = try RenderSettings(width: 32, height: 32)
+        let lamps = MirrorRoom.lamps(try metal.render(MirrorRoom.scene, settings: settings, samples: 8, bounces: 1))
+        let reference = MirrorRoom.lamps(try RayRenderer().render(MirrorRoom.scene, settings: settings, samples: 8, bounces: 1))
+        let lamp = MirrorRoom.radiance, count = Float(lamps.count)
+        XCTAssertEqual(lamps.reduce(0, +) / count, reference.reduce(0, +) / count, accuracy: lamp * 0.05)
+        XCTAssertLessThan(lamps.max()!, lamp * 2)
+        XCTAssertGreaterThan(lamps.min()!, lamp * 0.25)
+    }
+
+    /// A tight clamp leaves the panel's direct light on the floor and takes
+    /// the light bounced off the white walls, on both tracers alike.
+    func testClampRemovesBouncedLightAsOnTheCPU() throws {
+        let metal = try renderer(), cpu = RayRenderer()
+        let settings = try RenderSettings(width: 16, height: 16)
+        let white = EmissionRoom.scene(walls: V3(repeating: 0.8), panel: EmissionRoom.plain)
+        let free = mean(try metal.render(white, settings: settings, samples: 64, bounces: 6))
+        for limit: Float in [0.001, 0.5] {
+            metal.clamp = limit
+            cpu.clamp = limit
+            let traced = mean(try metal.render(white, settings: settings, samples: 64, bounces: 6))
+            let reference = mean(try cpu.render(white, settings: settings, samples: 64, bounces: 6))
+            XCTAssertEqual(traced, reference, accuracy: reference * 0.05, "clamp \(limit)")
+            XCTAssertLessThan(traced, free * 0.9, "clamp \(limit)")
+        }
+        metal.clamp = nil
+        XCTAssertEqual(mean(try metal.render(white, settings: settings, samples: 64, bounces: 6)), free, accuracy: free * 0.001)
+    }
 }
 #endif

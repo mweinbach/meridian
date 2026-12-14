@@ -92,6 +92,25 @@ float environmentPDF(float3 direction, constant Frame &f, constant PathEnvironme
     uint j = min(e.height - 1, uint(max(0.0f, v * float(e.height))));
     return density[j * e.width + i] / (2 * M_PI_F * M_PI_F * max(1e-6f, sqrt(1 - y * y)));
 }
+// Emitted or environment light along a ray the last vertex scattered with
+// density `pdf`, weighted against the direct sample taken there. Like that
+// sample, the ray passes through glass, foam and water.
+float3 gatherLight(float3 origin, float3 l, float pdf, bool submerged, constant Frame &f,
+                   instance_acceleration_structure world, device const PathObject *objects,
+                   constant PathEmitters &lights, device const float *densities, texture2d<float> panorama,
+                   constant PathEnvironment &e, device const float *environmentDensity) {
+    PathHit seen = pathQuery(ray(origin, l, 0, f.sun.w), world, objects, false, 2u);
+    if (seen.distance < 0) {
+        if (e.width == 0 || submerged) return 0;
+        return probeRadiance(l, f, panorama, 0) * powerWeight(pdf, environmentPDF(l, f, e, environmentDensity));
+    }
+    device const PathObject &d = objects[seen.instance];
+    if (lights.total <= 0 || !any(d.object.emission.rgb > 0)) return 0;
+    PathTriangle t = pathTriangle(d, seen.triangle, seen.bary);
+    float density = emitterPDF(d, densities, lights.total, seen.triangle, seen.bary, cross(t.edge1, t.edge2), l,
+                               seen.distance * seen.distance);
+    return pathEmission(d, t.uv, float2(0)) * powerWeight(pdf, density);
+}
 uint environmentSearch(device const float *cdf, uint start, uint count, float key) {
     uint lo = start, hi = start + count - 1;
     while (lo < hi) {

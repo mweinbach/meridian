@@ -32,27 +32,33 @@ struct RayLights: Sendable {
     private let sun: RayFrame
     private let sunColor: V3
     private let sunSpread: Float
-    private let emitters: RayEmitters?
+    let emitters: RayEmitters?
     private let total: Float
-    private let environment: RayEnvironment?
+    let environment: RayEnvironment?
+    private let sampling: Bool
+
+    /// Whether a path's last vertex has light to look for along a scattered
+    /// ray: emitting surfaces, or an environment bright enough to sample.
+    var gathers: Bool { emitters != nil || environment != nil }
 
     /// `sampling` off leaves emitters and the environment to be found by
     /// scattered rays alone: slower to converge, and the same answer.
     init(_ scene: RenderScene, sampling: Bool = true) {
+        self.sampling = sampling
         sun = RayFrame(normalized(scene.sunDirection))
         sunColor = scene.sunColor
         sunSpread = scene.effects.map { 1 - cosf($0.sunAngle) } ?? 0.0000108
         points = scene.lights.map { LocalLight($0, eye: scene.camera.position) }
-        let list = sampling ? RayEmitters(scene.allDraws) : nil
-        emitters = (list?.total ?? 0) > 0 ? list : nil
+        let list = RayEmitters(scene.allDraws)
+        emitters = list.total > 0 ? list : nil
         total = emitters?.total ?? 0
-        environment = sampling ? RayEnvironment(scene.imageLighting) : nil
+        environment = RayEnvironment(scene.imageLighting)
     }
 
     /// MIS weight for image light reached by a BSDF-sampled ray. One when
     /// the environment is not sampled directly or the previous event was not.
     func environmentWeight(_ direction: V3, previousPDF: Float) -> Float {
-        guard let environment, previousPDF > 0 else { return 1 }
+        guard sampling, let environment, previousPDF > 0 else { return 1 }
         return weight(previousPDF, against: environment.pdf(direction))
     }
 
@@ -65,7 +71,7 @@ struct RayLights: Sendable {
     /// Light a surface emits toward the ray that hit it, weighted against
     /// the chance that direct sampling at the previous vertex chose this point.
     func emission(_ color: V3, hit: RayHit, view: V3, previousPDF: Float) -> V3 {
-        guard previousPDF > 0, let emitters, color != .zero else { return color }
+        guard sampling, previousPDF > 0, let emitters, color != .zero else { return color }
         let cosine = dot(hit.geometric, view)
         guard cosine > 0 else { return .zero }
         let density = emitters.density(draw: hit.draw, triangle: hit.triangle / 3, weights: V2(hit.weights.y, hit.weights.z))
@@ -107,6 +113,7 @@ struct RayLights: Sendable {
             guard factor != .zero, visible(world, v, direction, point.center) else { continue }
             result += factor * point.radiance * (cone * falloff * falloff / max(0.01, squared))
         }
+        guard sampling else { return result }
         if total > 0 { result += areaLight(world, v, &rng, last: last) }
         if let environment { result += imageLight(environment, world, v, &rng, last: last) }
         return result

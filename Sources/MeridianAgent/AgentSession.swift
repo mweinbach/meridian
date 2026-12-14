@@ -1132,7 +1132,8 @@ public final class AgentSession {
         let camera = try a.viewpoint(default: game.viewCamera)
         let scene = game.scene(indirect: !trace, from: camera, aspect: settings.renderAspect)
         let (image, label) = try renderer.render(scene, settings: settings, backend: a.string("backend", default: "software"),
-                                                 samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false))
+                                                 samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false),
+                                                 clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0))
         let metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: game.tick,
                                        samples: trace ? samples : nil, bounces: trace ? bounces : nil, renderer: label,
                                        textureResidency: renderer.lastTextureResidency)

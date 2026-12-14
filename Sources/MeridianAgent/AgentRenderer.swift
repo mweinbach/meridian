@@ -42,10 +42,12 @@ final class AgentRenderer {
     }
 
     func render(_ scene: RenderScene, settings: RenderSettings, backend: String,
-                samples: Int?, bounces: Int, denoise: Bool) throws -> (HDRFrame, String) {
+                samples: Int?, bounces: Int, denoise: Bool, clamp: Float? = nil) throws -> (HDRFrame, String) {
         if denoise && (samples == nil || backend != "metal") {
             throw Fault("Denoising requires Metal path tracing. Specify backend metal and samples.")
         }
+        guard clamp == nil || samples != nil else { throw Fault("clamp requires samples") }
+        guard clamp.map({ $0 > 0 && $0 <= 65504 }) ?? true else { throw Fault("clamp is above 0, at most 65504") }
         lastTextureResidency = nil
         guard let samples else {
             let renderer = try raster(backend)
@@ -56,12 +58,14 @@ final class AgentRenderer {
         if backend == "software" {
             let tracer = rays ?? RayRenderer()
             rays = tracer
+            tracer.clamp = clamp
             return (try tracer.render(scene, settings: settings, samples: samples, bounces: bounces), "CPU path tracing")
         }
         guard backend == "metal" else { throw Fault("Expected software or metal") }
         #if canImport(MetalKit)
         let tracer = try metalRays ?? MetalRayRenderer()
         metalRays = tracer
+        tracer.clamp = clamp
         let image = try tracer.render(scene, settings: settings, samples: samples, bounces: bounces, denoise: denoise)
         return (image, "Metal path tracing · " + tracer.device.name)
         #else
