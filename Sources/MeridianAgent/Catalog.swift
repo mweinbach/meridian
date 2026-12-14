@@ -254,7 +254,7 @@ struct Catalog: Encodable {
             "animation": "model clip to pose; incompatible with retarget", "retarget": "retarget object to pose using another skeleton's clip",
             "time": "clip time in seconds >= 0, default current game time; omit both clip inputs for rest pose"
         ]),
-        "asset": Operation("Register an OBJ mesh, glTF/GLB model, PNG/PPM map or WAV clip. Inspect /models for parts, animations and jointNames. Saved scenes reference source files.", required: ["name", "kind", "path"], [
+        "asset": Operation("Register an OBJ mesh, glTF/GLB model, PNG, PPM or OpenEXR map or WAV clip. An OpenEXR map keeps values above one. Inspect /models for parts, animations and jointNames. Saved scenes reference source files.", required: ["name", "kind", "path"], [
             "name": "asset key, excluding cube and sphere", "kind": "mesh | model | groom | environment (2:1 RGBE .hdr) | texture (sRGB) | normal (linear) | orm (linear) | height (linear) | audio (WAV)", "path": "source file",
             "surface": "optional contact material on a color texture. put.surface overrides this per entity.",
             "physicalMaterial": "optional physical material on a color texture. An entity binding takes precedence."
