@@ -161,11 +161,18 @@ extension Game {
         return report
     }
 
-    /// Where the dominant gait changes along the take.
+    /// Where the dominant gait changes along the take. A gait held for less
+    /// than a quarter second is the speed wavering at a threshold, inside the
+    /// blend, so it does not count as a change.
     static func gaitChanges(_ plan: TravelPlan, root: TravelRoot) -> [TravelGaitChange] {
-        var out: [TravelGaitChange] = []
+        var runs: [(tick: Int, gait: String, length: Int)] = []
         for (k, g) in plan.gait.enumerated() where k <= plan.duration && plan.motion[k] > 0 {
-            if out.last?.gait != g.name { out.append(TravelGaitChange(tick: k, gait: g.name, speed: root.speed[root.at(k)])) }
+            if runs.last?.gait == g.name { runs[runs.count - 1].length += 1 } else { runs.append((k, g.name, 1)) }
+        }
+        var out: [TravelGaitChange] = []
+        let longest = runs.map(\.length).max() ?? 0
+        for run in runs where run.length >= min(15, longest) {
+            if out.last?.gait != run.gait { out.append(TravelGaitChange(tick: run.tick, gait: run.gait, speed: root.speed[root.at(run.tick)])) }
         }
         return out
     }

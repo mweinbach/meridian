@@ -162,7 +162,9 @@ Joints are found by their usual names: Mixamo (`mixamorig:LeftUpLeg`), Blender (
 
 **Secondary overlap.** `kind: secondary` with `clip` and `chain` (joint names from root to tip, such as a tail or an arm) plays the source clip and lets each bone of the chain trail its parent on a spring: `frequency` 2.5 Hz, `dampingRatio` 0.4, `gravity` 0, `drag` 0.3. Two warm-up cycles run first, and the third is recorded and blended at the seam, so the result still loops.
 
-**Four legs: `trot`, `pace`, `canter`, `gallop`.** On a four-legged rig these make looping cycles from the planner that `generateTravel` uses: walk phases 0, ½, ¼, ¾ for hind left, hind right, front left, front right; a trot in diagonal pairs; a pace in lateral pairs; a canter; and a gallop with a moment of suspension. The canter and gallop flex the spine, and the head and tail counter the body's motion. `walk` with `legs: quadruped` (or `auto`, when forelegs reach the ground) makes a four-legged walk. The legs are found as in [Generated travel](GeneratedTravel.md#the-recipe). Each cycle is a whole number of ticks and loops exactly, and `speed`, `cadence`, `stepHeight`, `lean` and `rootMotion` work as for two legs.
+**Four legs: `trot`, `pace`, `canter`, `gallop`.** On a four-legged rig these make looping cycles from the planner that `generateTravel` uses: walk phases 0, ½, ¼, ¾ for hind left, hind right, front left, front right; a trot in diagonal pairs; a pace in lateral pairs; a canter; and a gallop with a moment of suspension. The canter and gallop flex the spine, and the head and tail counter the body's motion. `walk` with `legs: quadruped` (or `auto`, when forelegs reach the ground) makes a four-legged walk. The legs are found as in [Generated travel](GeneratedTravel.md#the-recipe). Each cycle is a whole number of ticks and loops exactly, and `speed`, `cadence`, `stepHeight`, `lean`, `mood` and `rootMotion` work as for two legs. The gallop gathers and extends with two moments of suspension, the canter rocks fore and aft, and the trot keeps a level back with a small bounce. `jog`, `run` and `sneak` are refused on four legs.
+
+**Six legs: `tripod`, `ripple`, `wave`.** On a six-legged rig (see [Generated travel](GeneratedTravel.md#the-recipe) for how its legs are named) these make looping cycles in the three insect gaits: a tripod with three feet down, a ripple with four, a wave with five. `wave` makes the hexapod gait with `legs: hexapod`, or with `auto` on a rig with six legs; otherwise it is the hand gesture. `walk` on six legs is refused with the gaits that fit, and so are the two- and four-legged gaits.
 
 **Transition.** `kind: transition` with `clip`, `to` and `duration` blends from the source at `fromTick` to the destination. The landing tick is the one whose feet best match, or `toTick`. `continueAt` says where to carry on in the destination.
 
@@ -202,7 +204,7 @@ In the tests, the baked crate matches the live simulation to 1 mm and 0.005 rad.
 
 ## Presets
 
-`Examples/Animation` holds fourteen scripts. Each builds its own rig from commands: a plain mannequin with Mixamo joint names, or a hound. So each runs from any directory with any `--workspace`. Each writes a few frames to `Animation-<name>-<tick>.png` in the workspace. Routes add top views, `Animation-<name>-top-<tick>.png`, with red markers on the route points:
+`Examples/Animation` holds nineteen scripts. Each builds its own rig from commands: a plain mannequin with Mixamo joint names, a hound, a dog body made with `generateForm` and bound with heat weights, or a beetle made the same way. So each runs from any directory with any `--workspace`. Each writes a few frames to `Animation-<name>-<tick>.png` in the workspace. Routes add top views, `Animation-<name>-top-<tick>.png`, with red markers on the route points:
 
 | Preset | Shows |
 | --- | --- |
@@ -220,6 +222,11 @@ In the tests, the baked crate matches the live simulation to 1 mm and 0.005 rad.
 | `HoundFigureEight.jsonl` | A hound trotting a figure of eight, with top views |
 | `HoundGallop.jsonl` | A hound speeding up through trot and canter to an 8 m/s gallop and back |
 | `TravelNavigateHandheld.jsonl` | `to` finding a way around crates and a wall, with a hand-held follow camera that rolls |
+| `HoundGaits.jsonl` | The generated dog at a 2.2 m/s trot, a 3.4 m/s canter and a 6 m/s gallop, one sequence each |
+| `HoundWalkGallopWalk.jsonl` | The dog walking, building through trot and canter to a 7 m/s gallop, and easing back to a walk |
+| `BeetleGaits.jsonl` | A six-legged beetle in a wave, a ripple and a tripod, one sequence each |
+| `BeetleCurve.jsonl` | The beetle on a winding route, speeding from wave through ripple to tripod and back |
+| `BeetleRamp.jsonl` | The beetle climbing a ramp onto a ledge in a ripple |
 
 ```sh
 swift run meridian run Examples/Animation/HoundGallop.jsonl --workspace /tmp/presets
@@ -228,6 +235,6 @@ swift run meridian run Examples/Animation/HoundGallop.jsonl --workspace /tmp/pre
 ## Limits
 
 - A locomotion clip is one gait at one speed, on flat ground. For routes, turns, stairs, slopes and speed changes use `generateTravel`, which has its own [limits](GeneratedTravel.md#limits). Foot planting is measured, not enforced at run time.
-- `generateClip` cycles need two or four recognisable legs. Other rigs can still use `secondary`, `transition` and the head gestures.
+- `generateClip` cycles need two, four or six recognisable legs. Other rigs can still use `secondary`, `transition` and the head gestures.
 - `bakeMotion` records rigid bodies and ragdolls. Deformables, liquids and fracture pieces belong in `bakeCache`.
 - Recipes sample at `fit.step` and cannot add detail between samples. A bounce's impact falls on a sample only if the step allows it.
