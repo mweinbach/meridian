@@ -92,7 +92,7 @@ extension TextureKind {
                 i("scale", .pair(SIMD2(4, 4), 1...4096, whole: true)), i("octaves", .whole(5, 1...12)),
                 i("lacunarity", .number(2, 1...4), "scale step per octave, rounded so it still tiles"),
                 i("gain", .number(0.5, 0...1), "amplitude step per octave"), seed]),
-            .checker: .init(summary: "alternating 0 and 1 squares", inputs: [i("count", .pair(SIMD2(8, 8), 1...4096, whole: true))]),
+            .checker: .init(summary: "alternating 0 and 1 squares", inputs: [i("count", .pair(SIMD2(8, 8), 2...4096, whole: true), "even squares per tile")]),
             .stripes: .init(summary: "1 on a stripe, 0 between", inputs: [
                 i("count", .whole(8, 1...4096)), i("axis", .choice(["u", "v"]), "stripes run across this axis"),
                 i("width", .number(0.5, 0...1), "stripe fraction of each period"), i("slant", .whole(0, -64...64), "whole-number lean so it tiles"),
@@ -170,4 +170,39 @@ extension TextureKind {
                 i("breakup", .scalarField(0.5), "a noise to break the wear up"), i("contrast", .number(6, 0.1...100))])
         ]
     }()
+}
+
+extension TextureGraph {
+    /// One line per node kind: what it gives and each input with its default.
+    public static var reference: String {
+        func shown(_ value: TextureValue) -> String {
+            switch value {
+            case .number(let x): return x == x.rounded() ? String(Int(x)) : String(x)
+            default: return value.written
+            }
+        }
+        func number(_ x: Float) -> String { x == x.rounded() && abs(x) < 1e6 ? String(Int(x)) : String(x) }
+        return TextureKind.allCases.map { kind in
+            let inputs = kind.spec.inputs.map { input -> String in
+                var text = input.name
+                switch input.input {
+                case .field(let fallback): text += fallback.map { " " + shown($0) } ?? " (required)"
+                case .scalarField(let fallback): text += fallback.map { " " + number($0) } ?? " (required)"
+                case .colourField: text += " (required colour)"
+                case .number(let x, _): text += " " + number(x)
+                case .whole(let n, _): text += " \(n)"
+                case .pair(let p, _, _): text += p.x == p.y ? " " + number(p.x) : " [\(number(p.x)),\(number(p.y))]"
+                case .choice(let words): text += " " + words.joined(separator: "|")
+                case .stops: text += " (required)"
+                }
+                return input.note.isEmpty ? text : text + " (" + input.note + ")"
+            }
+            return "\(kind.rawValue): \(kind.spec.summary)" + (inputs.isEmpty ? "" : ". " + inputs.joined(separator: "; "))
+        }.joined(separator: "\n")
+    }
+}
+
+extension TextureGraph {
+    /// Every node kind name.
+    public static var kinds: [String] { TextureKind.allCases.map(\.rawValue) }
 }

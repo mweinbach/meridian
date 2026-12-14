@@ -98,6 +98,9 @@ extension TextureProgram {
                 }
             }
             if let seam = seam(nodes[k]) { seams.append("\(node.name): \(seam)") }
+            if let problem = repeatProblem(node) {
+                throw TextureGraphError("node \"\(node.name)\" (\(node.kind.rawValue)): \(problem)")
+            }
         }
         for (map, arg) in outputs.sorted(by: { $0.key < $1.key }) {
             let colourMap = map == "color" || map == "emission" || map == "normal"
@@ -108,6 +111,25 @@ extension TextureProgram {
                 throw TextureGraphError("outputs.normal needs a colour such as a normal node. Leave it out to derive normals from outputs.height")
             }
         }
+    }
+
+    /// Patterns whose rows only repeat for some counts.
+    private func repeatProblem(_ node: Node) -> String? {
+        switch node.kind {
+        case .bricks:
+            let rows = Int(arg(node, "count").pairValue.y), bond = arg(node, "bond").word
+            if bond == "running", rows % 2 != 0 { return "a running bond needs an even number of rows, got \(rows)" }
+            if bond == "third", rows % 3 != 0 { return "a third bond needs a multiple of 3 rows, got \(rows)" }
+        case .checker:
+            let p = arg(node, "count").pairValue
+            if Int(p.x) % 2 != 0 || Int(p.y) % 2 != 0 { return "a checker needs even counts to repeat, got \(Int(p.x)) by \(Int(p.y))" }
+        case .weave:
+            if arg(node, "pattern").word == "twill", arg(node, "count").whole % 4 != 0 {
+                return "twill needs a count that is a multiple of 4, got \(arg(node, "count").whole)"
+            }
+        default: break
+        }
+        return nil
     }
 
     private func seam(_ node: Node) -> String? {
