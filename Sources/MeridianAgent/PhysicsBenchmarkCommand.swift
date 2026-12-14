@@ -10,6 +10,7 @@ extension Catalog {
             "broadphase": "automatic (default) sweeps one axis and turns to the bounds tree when too many boxes overlap along it | sweep | tree. Same pairs, same result; only the time differs",
             "islands": "split (default) solves each island by itself and stops iterating it when it has settled | together iterates every island until the last has settled | before is the solver as it was before islands: together, bodies left where each slice carried them, jointed bodies never asleep. Comparisons only",
             "threads": "1...64 threads that may solve islands at once, default 1. Same result for any number; only the time differs",
+            "sweeps": "turning (default) follows a body that turns fast enough to carry a point through the thinnest thing it meets | travel sweeps every pair by how its centres travel, as before sweeps followed rotation: every checksum from before then stands. Comparisons only",
             "limbs": "box (default) keeps the box arms and legs the figures of ragdolls and crowd were first measured with, so their checksums stand | capsule gives them capsule limbs, as the ragdoll preset now fits them. Only those two scenes take it",
             "joints": "block (default) solves each mechanism's locked rows together over an inertia floor | rows solves six-axis joints one row at a time, the baseline",
             "substeps": "1...16, default from the open scene",
@@ -35,6 +36,8 @@ struct PhysicsBenchmarkReport: Encodable {
     var threads = 1
     /// Present only when the figures were given capsule limbs.
     var limbs: String?
+    /// Present only when turning was not followed.
+    var sweeps: String?
     var warm, cold: [PhysicsBenchmark.Result]?
 }
 
@@ -100,10 +103,13 @@ extension AgentSession {
             guard scenes.contains(where: { $0 == .ragdolls || $0 == .crowd }) else { throw Fault("limbs applies to the ragdolls and crowd scenes") }
             report.limbs = limbs
         }
+        let sweeps = try a.optionalString("sweeps") ?? "turning"
+        guard ["turning", "travel"].contains(sweeps) else { throw Fault("sweeps must be turning or travel") }
+        if sweeps == "travel" { report.sweeps = sweeps }
         func run(_ scene: PhysicsBenchmark, warm: Bool) throws -> PhysicsBenchmark.Result {
             try scene.run(physics: physics, ticks: ticks, warm: warm, pairs: pairs, direct: direct,
                           together: islands == "together", before: islands == "before", threads: threads,
-                          capsuleLimbs: limbs == "capsule")
+                          capsuleLimbs: limbs == "capsule", turning: sweeps == "turning")
         }
         if start != "cold" { report.warm = try scenes.map { try run($0, warm: true) } }
         if start != "warm" { report.cold = try scenes.map { try run($0, warm: false) } }

@@ -58,4 +58,25 @@ final class PhysicsBenchmarkCommandTests: XCTestCase {
         _ = try send(s, #"{"op":"physicsBenchmark","scene":"stack","limbs":"capsule"}"#, ok: false)
         XCTAssertNotNil(try send(s, #"{"op":"schema"}"#).at("/operations/physicsBenchmark/fields/limbs"))
     }
+
+    func testSweepsTravelRunsTheSolverThatDidNotFollowTurning() throws {
+        let s = try AgentSession(workspace: FileManager.default.temporaryDirectory)
+        // Crates land on hinged planks, which swing away under them.
+        let now = try send(s, #"{"op":"physicsBenchmark","scene":"bridge","ticks":60}"#)
+        XCTAssertNil(try now.at("/sweeps"))
+        let named = try send(s, #"{"op":"physicsBenchmark","scene":"bridge","ticks":60,"sweeps":"turning"}"#)
+        XCTAssertEqual(try named.at("/warm/0/checksum"), try now.at("/warm/0/checksum"))
+        let travel = try send(s, #"{"op":"physicsBenchmark","scene":"bridge","ticks":60,"sweeps":"travel"}"#)
+        XCTAssertEqual(try travel.at("/sweeps"), .string("travel"))
+        XCTAssertNotEqual(try travel.at("/warm/0/checksum"), try now.at("/warm/0/checksum"))
+        // The solver as it was before islands never followed turning, and still gives the bytes it gave then.
+        let before = try send(s, #"{"op":"physicsBenchmark","scene":"bridge","ticks":60,"islands":"before"}"#)
+        XCTAssertEqual(try before.at("/warm/0/checksum"), .string("b82d7fab28aeaa67"))
+        // Nothing in a stack turns, so it is the same either way.
+        let stack = try send(s, #"{"op":"physicsBenchmark","scene":"stack","ticks":60}"#)
+        let still = try send(s, #"{"op":"physicsBenchmark","scene":"stack","ticks":60,"sweeps":"travel"}"#)
+        XCTAssertEqual(try still.at("/warm/0/checksum"), try stack.at("/warm/0/checksum"))
+        _ = try send(s, #"{"op":"physicsBenchmark","scene":"stack","sweeps":"none"}"#, ok: false)
+        XCTAssertNotNil(try send(s, #"{"op":"schema"}"#).at("/operations/physicsBenchmark/fields/sweeps"))
+    }
 }
