@@ -19,13 +19,13 @@ extension TravelGaits {
         let walk = q("walk", 1.05, 0.95, 0.66, [0, 0.5, 0.25, 0.75], bounce: 0.02, height: 0.16, flex: 0.02, vault: 1,
                      crouch: 0.05, tail: 0, fold: 0.8, rock: 0)
         let trot = q("trot", 1.7, 2.2, 0.42, [0, 0.5, 0.5, 0], bounce: 0.05, height: 0.26, flex: 0.03, vault: -1,
-                     crouch: 0.06, tail: 0.15, fold: 1.1, rock: 0)
+                     crouch: 0.08, tail: 0.15, fold: 1.1, rock: 0)
         let pace = q("pace", 1.6, 2.0, 0.45, [0, 0.5, 0, 0.5], bounce: 0.04, height: 0.22, flex: 0.02, vault: -1,
                      crouch: 0.06, tail: 0.1, fold: 1, rock: 0)
-        let canter = q("canter", 1.9, 3.3, 0.4, [0.3, 0, 0.6, 0.3], bounce: 0.07, height: 0.3, flex: 0.16, vault: -1,
-                       crouch: 0.07, tail: 0.25, fold: 1.3, rock: 0.09)
-        let gallop = q("gallop", 2.4, 4.8, 0.3, [0.1, 0, 0.6, 0.5], bounce: 0.08, height: 0.32, flex: 0.3, vault: -1,
-                       crouch: 0.08, tail: 0.35, fold: 1.5, rock: 0.04)
+        let canter = q("canter", 1.9, 3.3, 0.4, [0.3, 0, 0.6, 0.3], bounce: 0.07, height: 0.3, flex: 0.14, vault: -1,
+                       crouch: 0.1, tail: 0.25, fold: 1.3, rock: 0.09)
+        let gallop = q("gallop", 2.4, 4.8, 0.26, [0.1, 0, 0.6, 0.5], bounce: 0.1, height: 0.32, flex: 0.22, vault: -1,
+                       crouch: 0.12, tail: 0.35, fold: 1.5, rock: 0.04)
         switch recipe.gait ?? .auto {
         case .auto:
             let k = (l / 0.5).squareRoot()
