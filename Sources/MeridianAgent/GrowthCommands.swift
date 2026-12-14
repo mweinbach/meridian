@@ -16,7 +16,7 @@ extension Catalog {
             "detail": "cell size of the wood in metres; no branch is thinner than 0.8 of it. Default: chosen from triangleBudget",
             "triangleBudget": "most wood triangles, 1000...8388608, default 150000",
             "junction": "fillet at each fork as a fraction of the child's radius, 0...3, default 0.6",
-            "lod": "up to four fractions for lighter copies, such as [0.3, 0.1]: that share of the wood triangles, about its square root of the leaves (each larger), and no branch thinner than a third of the coarser cell",
+            "lod": "up to four fractions for lighter copies, such as [0.3, 0.1]: that share of the wood triangles, about its square root of the leaves (each larger). In every copy, branches thinner than 0.4 of a cell are left out of the wood and reported as hiddenBranches; their leaves stay",
             "threads": "worker threads, 1...64, default every core. The result does not depend on it",
             "path": "output .glb, default @models/<name>.glb; lighter copies are written beside it", "overwrite": "replace a differing generated file"
         ]),
@@ -90,7 +90,7 @@ private struct GrowthReport: Encodable {
         let detail: Float
         let woodTriangles, leafTriangles, leaves, vertices, fileBytes: Int
         let branches: [Int]
-        let roots, droppedShells: Int
+        let roots, hiddenBranches, droppedShells: Int
         let minimumQuality: Float
         let lower, upper: V3
         let parts: [Part]
@@ -123,7 +123,7 @@ extension AgentSession {
             let b = model.build
             return GrowthReport.Copy(
                 name: model.key, path: place(model.key), detail: b.detail, woodTriangles: b.woodTriangles, leafTriangles: b.leafTriangles,
-                leaves: b.leaves, vertices: b.vertices, fileBytes: model.bytes, branches: b.branches, roots: b.roots,
+                leaves: b.leaves, vertices: b.vertices, fileBytes: model.bytes, branches: b.branches, roots: b.roots, hiddenBranches: b.hiddenBranches,
                 droppedShells: b.droppedShells, minimumQuality: b.minimumQuality, lower: b.lower, upper: b.upper,
                 parts: b.parts.enumerated().map { .init(name: $0.element.name, material: "\(model.key) \($0.offset + 1)",
                                                         vertices: $0.element.mesh.vertices.count, triangles: $0.element.mesh.indices.count / 3) })

@@ -1,0 +1,9 @@
+{"op":"reset","terrain":false,"seed":1}
+{"op":"generateGrowth","name":"Conifer","seed":11,"triangleBudget":200000,"trunk":{"length":7,"radius":0.18,"taper":0.05,"segments":14,"randomness":0.04,"flare":0.4},"levels":[{"count":60,"start":0.1,"end":0.98,"length":0.36,"falloff":0.92,"radius":0.25,"taper":0.2,"angle":1.45,"arrangement":"whorl","whorl":4,"randomness":0.15,"gravity":0.35,"phototropism":0.1},{"count":16,"start":0.1,"length":0.3,"falloff":0.5,"radius":0.5,"angle":0.8,"arrangement":"alternate","randomness":0.3,"gravity":0.2},{"count":8,"start":0.1,"length":0.4,"falloff":0.3,"angle":0.7,"arrangement":"alternate","randomness":0.4}],"envelope":{"kind":"cone","size":[5,7.4,5],"center":[0,3.7,0]},"bark":{"color":[0.26,0.19,0.14],"roughness":0.9},"leaves":{"count":20,"size":[0.09,0.008],"start":0,"shape":"needle","droop":0.15,"bend":0.75,"scatter":0.3,"color":[0.1,0.19,0.09]},"lod":[0.25]}
+{"op":"inspectMesh","source":"Conifer","part":0}
+{"op":"put","name":"Tree","mesh":"Conifer"}
+{"op":"put","name":"Far","mesh":"Conifer LOD1","position":[-7,0,-12],"yaw":1.2}
+{"op":"put","name":"Floor","position":[0,-0.05,0],"scale":[40,0.1,40],"color":[0.32,0.33,0.25],"roughness":0.95}
+{"op":"environment","sunDirection":[-0.45,0.6,0.65],"sunColor":[4.2,3.8,3.3]}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[9,3.2,10],"lookAt":[0,3.4,0],"fovY":0.8},"png":"Conifer.png"}
+{"op":"render","width":1280,"height":800,"backend":"metal","samples":96,"denoise":true,"viewpoint":{"position":[1.6,2.2,2.2],"lookAt":[0,2.6,0],"fovY":0.8},"png":"Conifer-close.png"}

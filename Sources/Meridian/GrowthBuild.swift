@@ -12,6 +12,8 @@ public struct GrowthBuild: Sendable {
     public var woodTriangles, leafTriangles: Int
     public var vertices: Int
     public var lower, upper: V3
+    /// Branches left out of the wood as thinner than 0.4 of a cell. Their leaves are kept.
+    public var hiddenBranches: Int
     /// Pieces of wood left out because they did not touch the trunk, such as a twig cut off by the envelope.
     public var droppedShells: Int
     /// Shape of the worst wood triangle, 1 when equilateral.
@@ -20,8 +22,8 @@ public struct GrowthBuild: Sendable {
 
 extension GrowthRecipe {
     /// Grow and mesh the recipe. `share` builds a lighter copy: that fraction
-    /// of the wood triangles and about its square root of the leaves, and no
-    /// branch thinner than a third of the coarser cell.
+    /// of the wood triangles and about its square root of the leaves, each
+    /// larger. Twigs too thin for the cell are left out of the wood either way.
     /// `texture` finds the texture sets the bark and leaves name.
     public func build(share: Float = 1, texture: (String) -> Texture2D? = { _ in nil },
                       threads: Int = ProcessInfo.processInfo.activeProcessorCount) throws -> GrowthBuild {
@@ -46,12 +48,16 @@ extension GrowthRecipe {
             detail = fixed / share.squareRoot()
         } else {
             // About two triangles for each square cell of surface; the thinnest wood is 0.8 of a cell, so settle the two together.
+            // Twigs under 0.4 of a cell are left out of the wood, so settle those too.
             detail = (GrowthWood.area(all, floor: 0) * 2.2 / Float(budget)).squareRoot()
-            for _ in 0..<4 { detail = (GrowthWood.area(all, floor: detail * 0.8) * 2.2 / Float(budget)).squareRoot() }
+            for _ in 0..<6 {
+                let wood = GrowthRecipe.thinned(all, under: detail * GrowthRecipe.hidden)
+                detail = (GrowthWood.area(wood, floor: detail * 0.8) * 2.2 / Float(budget)).squareRoot()
+            }
         }
         var wood = FormSurface(), dropped = 0, kept: [GrowthBranch] = []
         for attempt in 0..<8 {
-            kept = share < 1 ? GrowthRecipe.thinned(all, under: detail / 3) : all
+            kept = GrowthRecipe.thinned(all, under: detail * GrowthRecipe.hidden)
             let field = GrowthWood.field(kept, floor: detail * 0.8, junction: junction)
             (wood, dropped) = try GrowthWood.surface(field, detail: detail, threads: threads)
             let triangles = wood.indices.count / 3
@@ -88,7 +94,7 @@ extension GrowthRecipe {
         return GrowthBuild(parts: parts, detail: detail, branches: counts, roots: all.filter { $0.level < 0 }.count,
                            leaves: leafCount, woodTriangles: wood.indices.count / 3, leafTriangles: leafTriangles,
                            vertices: parts.reduce(0) { $0 + $1.mesh.vertices.count }, lower: low, upper: high,
-                           droppedShells: dropped, minimumQuality: FormTidy.worst(wood, threads: threads))
+                           hiddenBranches: all.count - kept.count, droppedShells: dropped, minimumQuality: FormTidy.worst(wood, threads: threads))
     }
 
     private func barkTile() throws -> V2 {
@@ -96,6 +102,10 @@ extension GrowthRecipe {
         guard tile.x > 0, tile.y > 0, tile.x <= 1000, tile.y <= 1000 else { throw ModelingError("bark.tile is [around, along] in metres, each above zero") }
         return tile
     }
+
+    /// Branches thinner than this many cells at their base are left out of the
+    /// wood, as meshing them would make them a cell thick. Their leaves stay.
+    static let hidden: Float = 0.4
 
     /// Branches with every one thinner than `radius` at its base left out, with all that grows from it.
     static func thinned(_ branches: [GrowthBranch], under radius: Float) -> [GrowthBranch] {

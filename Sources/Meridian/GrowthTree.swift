@@ -102,6 +102,7 @@ extension GrowthRecipe {
                 }
             }
         }
+        guard !branches.isEmpty else { throw ModelingError("No trunk fits in the envelope. Move or enlarge it to hold the foot of the trunk") }
         let trunks = Array(branches.indices)
         var parents = trunks
         guard (levels?.count ?? 0) <= GrowthRecipe.maximumLevels else { throw ModelingError("A growth has at most \(GrowthRecipe.maximumLevels) levels") }
