@@ -12,6 +12,7 @@ extension Game {
         try point(r.to, "to")
         try point(r.lookAt, "lookAt")
         if r.to != nil, r.points != nil { throw TrackError("Give points or to, not both") }
+        if r.to == nil, (r.points ?? []).isEmpty { throw TrackError("Give a route: points or to") }
         if let s = r.spline, s != "catmullRom", s != "linear" { throw TrackError("spline is catmullRom or linear") }
         func range(_ v: Double?, _ name: String, _ bounds: ClosedRange<Double>) throws {
             guard let v else { return }
