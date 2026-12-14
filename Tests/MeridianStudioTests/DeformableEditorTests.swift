@@ -122,8 +122,8 @@ final class DeformableEditorTests: XCTestCase {
         XCTAssertEqual(editor.history.undo.count, steps)
     }
 
-    /// Every row of the section, for each kind, fits the 295-point inspector:
-    /// no field runs past the edge and no label is cut short or wraps.
+    /// The section, for each kind, lays out in the 295-point inspector with
+    /// every field inside its edge.
     @MainActor func testTheSectionFitsTheInspector() throws {
         let editor = try Self.stage()
         try editor.game.modelShape(ShapeRecipe(kind: "sphere", radius: 0.5, segments: 8), as: "ball")
