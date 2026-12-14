@@ -1,16 +1,17 @@
 import Foundation
 
 public enum TextureError: Error, Equatable, Sendable, LocalizedError {
-    case invalidDimensions, invalidPixels, unsupportedFormat, invalidPPM, invalidPNG, invalidCompressedData
+    case invalidDimensions, invalidPixels, unsupportedFormat, invalidPPM, invalidPNG, invalidCompressedData, invalidEXR
 
     public var errorDescription: String? {
         switch self {
         case .invalidDimensions: "Texture dimensions must be positive, at most 16,384 per axis and 67,108,864 pixels total."
         case .invalidPixels: "Texture requires one finite RGBA value per pixel."
-        case .unsupportedFormat: "Expected a PNG or PPM (P3/P6) texture."
+        case .unsupportedFormat: "Expected a PNG, PPM (P3/P6) or OpenEXR texture."
         case .invalidPPM: "Malformed PPM header or raster."
         case .invalidPNG: "Invalid PNG structure, checksum or pixel data."
         case .invalidCompressedData: "Invalid PNG compressed stream or unexpected decompressed size."
+        case .invalidEXR: "Expected a single-part scanline OpenEXR with R, G and B (or Y) channels stored as HALF or FLOAT."
         }
     }
 }
@@ -248,9 +249,14 @@ public final class Texture2D: Sendable {
         try self.init(base: Level(width: width, height: height, pixels: pixels))
     }
 
-    /// Decode PNG or PPM. Disable sRGB conversion for normal and material maps.
+    /// Decode PNG, PPM or OpenEXR. Disable sRGB conversion for normal and
+    /// material maps. OpenEXR is always linear and keeps values above 1.
     /// Alpha is always linear; channels are filtered independently.
     public convenience init(data: Data, sRGB: Bool = true) throws {
+        if data.starts(with: TextureEXR.magic) {
+            try self.init(base: TextureEXR.decode(data))
+            return
+        }
         let base: Level = try data.withUnsafeBytes { raw in
             let bytes = raw.bindMemory(to: UInt8.self)
             if bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) {
