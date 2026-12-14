@@ -21,33 +21,61 @@ final class FormSphere: FormField, @unchecked Sendable {
     override func distance(_ p: V3) -> Float { length(p) - radius }
 }
 
-/// Not an exact distance: first-order accurate at the surface, and never
-/// larger in magnitude inside than the shortest radius allows.
+/// The true distance to an ellipsoid. The nearest surface point lies along
+/// the normal through the query point, which leaves one unknown to solve
+/// for; Newton's method from the near side reaches it without overshooting.
 final class FormEllipsoid: FormField, @unchecked Sendable {
-    let radii, inverse, inverseSquared: V3
-    let least: Float
+    /// Radii from longest to shortest, the axis each came from, and each squared radius less the smallest.
+    let radii: V3
+    let order: SIMD3<Int>
+    let excess: V3
+
     init(radii: V3) {
-        self.radii = radii
-        inverse = 1 / radii
-        inverseSquared = inverse * inverse
-        least = min(radii.x, radii.y, radii.z)
+        let sorted = [0, 1, 2].sorted { radii[$0] != radii[$1] ? radii[$0] > radii[$1] : $0 < $1 }
+        order = SIMD3(sorted[0], sorted[1], sorted[2])
+        self.radii = V3(radii[sorted[0]], radii[sorted[1]], radii[sorted[2]])
+        excess = self.radii * self.radii - V3(repeating: self.radii.z * self.radii.z)
         let box = FormBounds(low: -radii, high: radii)
         super.init(bounds: box, guardBox: box)
     }
+
     override func distance(_ p: V3) -> Float {
-        let k0 = length(p * inverse), k1 = length(p * inverseSquared)
-        let bound = (k0 - 1) * least
-        guard k1 > 1e-12 else { return bound }
-        let d = k0 * (k0 - 1) / k1
-        return k0 < 1 ? max(d, bound) : d
+        let y = V3(Swift.abs(p[order.x]), Swift.abs(p[order.y]), Swift.abs(p[order.z])), a = radii * y
+        let least = radii.z * radii.z
+        // With s the unknown, the surface point is y scaled by radius² / (s + excess) on each axis.
+        var s = max(0, (a - excess).max())
+        if s == 0 {
+            // On the middle plane, deep inside: the nearest points are a pair either side of it.
+            var sum: Float = 0
+            for i in 0..<2 where a[i] > 0 { sum += (a[i] / excess[i]) * (a[i] / excess[i]) }
+            if sum <= 1 {
+                var gap = least * (1 - sum)
+                for i in 0..<2 where a[i] > 0 {
+                    let x = radii[i] * a[i] / excess[i] - y[i]
+                    gap += x * x
+                }
+                return -gap.squareRoot()
+            }
+        }
+        for _ in 0..<16 {
+            var value: Float = -1, slope: Float = 0
+            for i in 0..<3 where a[i] > 0 {
+                let q = a[i] / (s + excess[i])
+                value += q * q
+                slope += q * q / (s + excess[i])
+            }
+            guard value > 0, slope > 0 else { break }
+            let step = value / (2 * slope)
+            s += step
+            if step <= s * 2e-7 { break }
+        }
+        var reach: Float = 0
+        for i in 0..<3 where y[i] > 0 {
+            let q = y[i] / (s + excess[i])
+            reach += q * q
+        }
+        return (s - least) * reach.squareRoot()
     }
-    override func range(_ p: V3, _ radius: Float) -> (low: Float, high: Float) {
-        let d = distance(p)
-        return (d - radius * FormEllipsoid.slope, d + radius * FormEllipsoid.slope)
-    }
-    /// Ceiling on how fast the approximation changes per metre, measured over
-    /// axis ratios up to 64. See FormFieldTests.
-    static let slope: Float = 1.5
 }
 
 final class FormBox: FormField, @unchecked Sendable {

@@ -156,7 +156,11 @@ final class FormCombine: FormField, @unchecked Sendable {
             for (i, child) in children.enumerated() {
                 let negated = mode == .intersection || (mode == .difference && i == 0)
                 // A child farther than the running minimum plus the blend cannot change it.
-                if !negated, let box = child.guardBox, box.distance(to: p) >= low + blend { continue }
+                // Inside its box the child promises nothing, so it is always measured there.
+                if !negated, let box = child.guardBox {
+                    let clear = box.distance(to: p)
+                    if clear > 0, clear >= low + blend { continue }
+                }
                 let d = negated ? -child.distance(p) : child.distance(p)
                 values[kept] = d
                 kept += 1
@@ -172,8 +176,13 @@ final class FormCombine: FormField, @unchecked Sendable {
         var low = Float.infinity, high = Float.infinity
         for (i, child) in children.enumerated() {
             let negated = mode == .intersection || (mode == .difference && i == 0)
-            // Skipping can only leave `high` too large, which is the safe side.
-            if !negated, let box = child.guardBox, box.distance(to: p) - radius >= low { continue }
+            // A child the whole ball stays clear of by more than the running
+            // minimum cannot lower it. Skipping can only leave `high` too
+            // large, which is the safe side.
+            if !negated, let box = child.guardBox {
+                let clear = box.distance(to: p) - radius
+                if clear > 0, clear >= low { continue }
+            }
             let r = child.range(p, radius)
             low = min(low, negated ? -r.high : r.low)
             high = min(high, negated ? -r.low : r.high)
