@@ -66,6 +66,8 @@ public struct Entity: Codable, Sendable, Equatable {
     public var garment: GarmentSettings?
     public var liquid: LiquidSettings?
     public var basin: BasinSettings?
+    /// Cloth, rope or soft-body particles in place of a rigid shape; see Deformable.
+    public var deformable: Deformable?
     /// Scene library material or preset. The inline look above overrides it; see VisualMaterial.
     public var visualMaterial: String?
     /// Inline `metallic` or `roughness` kept even at its neutral value while a
@@ -193,6 +195,7 @@ public final class Game {
     var basinIDs: [String]?
     var basinStates: [String: BasinState] = [:]
     var basinMeshes: [String: Mesh] = [:]
+    var deformables = DeformableRuntime()
     private var maskCache = MaskedTextures()
     /// The animated material library for the frame being built; see `presentedVisualMaterials`.
     var materialStage: [String: VisualMaterial]?
@@ -547,6 +550,7 @@ public final class Game {
             resetHair(entity.id)
             resetCloth(entity.id)
             garments.reset(entity.id)
+            if entity.deformable != nil { deformables.reset(entity.id) }
         }
     }
 
@@ -713,6 +717,7 @@ public final class Game {
         do {
             try validateReplacement(entity, replacing: old)
             try validateCollider(entity, in: entities, assets: assets)
+            try validateDeformable(entity)
             if entity.vibration != nil || !assets.vibrations.isEmpty {
                 try assets.prepareVibrations(in: entities, materials: physicalMaterials, changing: entity.id)
             }
@@ -784,6 +789,7 @@ public final class Game {
         if meshChanged || old?.garment != entity.garment || old?.retarget != entity.retarget {
             garments.reset(entity.id)
         }
+        refreshDeformable(entity, replacing: old)
         if meshChanged || (entity.pitch == nil && entity.roll == nil && entity.uv == nil) {
             variants[entity.id] = nil
         }
@@ -851,7 +857,7 @@ public final class Game {
         guard mission?.references(anyOf: removed) != true,
               !triggers.contains(where: { !removed.contains($0.key) && $0.value.references(removed) }),
               !joints.values.contains(where: { removed.contains($0.a) || $0.b.map(removed.contains) == true }),
-              !mechanismsReference(removed),
+              !mechanismsReference(removed), !deformablesReference(removed),
               !cutscenes.values.contains(where: { $0.references(anyOf: removed) }),
               !animations.values.contains(where: { $0.references(anyOf: removed) }),
               !entities.values.contains(where: { !removed.contains($0.id) && $0.poseStack?.references(anyOf: removed) == true }),
@@ -865,6 +871,7 @@ public final class Game {
             garments.reset(key)
             resetLiquid(key)
             resetBasin(key)
+            deformables.reset(key)
             assets.vibrations[key] = nil
             dragWork[key] = nil
             physicsWorld.forget(key)
@@ -1000,6 +1007,7 @@ public final class Game {
         updateHair()
         updateCloth(overlap: overlap, water: water)
         if let pending { liquidStates[pending.id] = pending.task.finish() }
+        advanceDeformables(coupleBodies: coupleBodies)
     }
 
     /// Interactive hosts cap catch-up after a suspend. Replays use `step` directly.
@@ -1222,6 +1230,10 @@ public final class Game {
             output.append(contentsOf: fractureDraws(for: entity, material: material, eye: eye))
             return
         }
+        if let soft = entity.deformable {
+            if let drawn = deformableDraw(entity, soft, material: material, eye: eye) { output.append(drawn) }
+            return
+        }
         let rest = assets.meshes[entity.mesh]!
         let mesh: Mesh
         if entity.cloth != nil { mesh = clothMesh(entity, rest: rest) }
@@ -1344,7 +1356,7 @@ public final class Game {
             if let light = entity.light { environment.lights.append(light.attached(to: entity)) }
             // Flexible meshes would invalidate the indirect lighting acceleration
             // structure every tick. Direct shadows and path tracing use the posed mesh.
-            if illuminate && (entity.isFluid || entity.cloth != nil || entity.garment != nil || assets.dynamicGuideCount(entity.mesh) != nil) {
+            if illuminate && (entity.isFluid || entity.cloth != nil || entity.garment != nil || entity.deformable != nil || assets.dynamicGuideCount(entity.mesh) != nil) {
                 appendDraws(for: entity, eye: camera.position, fovY: camera.fovY,
                             liquidQuality: liquidQuality, to: &flexible)
                 continue
@@ -1483,6 +1495,7 @@ public final class Game {
         let routes: [String: ActorRoute]?
         let triggers: [String: TriggerBinding]?
         let slides: [String: SlidePlayback]?
+        var deformableStates: [String: DeformableState]? = nil
         var animations: [String: SceneLoop]? = nil
         var visualMaterials: [String: VisualMaterial]? = nil
         var poseClips: [String: PoseClip]? = nil
@@ -1537,6 +1550,7 @@ public final class Game {
                                 physicsCache: physicsWorld.saved(for: joints, mechanisms: mechanisms),
                                 replay: replay, routes: routes.isEmpty ? nil : routes,
                                 triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides,
+                                deformableStates: deformables.states.isEmpty ? nil : deformables.states,
                                 animations: animations.isEmpty ? nil : animations,
                                 visualMaterials: assets.materials.isEmpty ? nil : assets.materials,
                                 poseClips: assets.poseClips.isEmpty ? nil : assets.poseClips,
@@ -1724,6 +1738,7 @@ public final class Game {
             }
         }
         for entity in restored.values { try validateCollider(entity, in: restored, assets: library) }
+        try Self.validateDeformables(snapshot.deformableStates, in: restored, assets: library)
         let links = snapshot.joints ?? [:]
         guard links.count <= 4096 else { throw SceneError.invalidSnapshot }
         for (name, joint) in links { try joint.validate(name, in: restored) }
@@ -1807,6 +1822,7 @@ public final class Game {
         basinIDs = nil
         basinStates = snapshot.basinStates ?? [:]
         basinMeshes.removeAll()
+        deformables = DeformableRuntime(states: snapshot.deformableStates ?? [:])
         clothIDs = nil
         clothMeshes.removeAll()
         clothGrids.removeAll()
