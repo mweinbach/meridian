@@ -35,7 +35,8 @@ extension BoxChart {
 /// box, and takes it if it leans far enough that way. Then each triangle in
 /// turn joins the chart of its neighbours wherever that shortens the seams
 /// by more than the lean it gives up. What is left in scraps of a few
-/// triangles joins the chart round it, unless it faces nearly square to it.
+/// triangles joins the chart round it, unless it faces nearly square to it,
+/// and last the lines between charts are drawn straighter.
 enum BoxCharts {
     /// Cells of the counting grid along the longest side of the mesh's box.
     static let grid = 12
@@ -47,6 +48,8 @@ enum BoxCharts {
     /// one of them leans at least `scrapLean` that way: within about 70 degrees.
     static let scrap = 8
     static let scrapLean: Float = 0.34
+    /// Rounds of straightening the lines between charts.
+    static let straightening = 16
 
     static func labels(_ positions: [V3], _ indices: [UInt32]) -> [UInt8] {
         let count = indices.count / 3
@@ -98,7 +101,39 @@ enum BoxCharts {
             if !changed { break }
         }
         for _ in 0..<2 { absorb(&labels, beside) { t, label in normals[t] == .zero ? 1 : along(t, label) } }
+        straighten(&labels, beside) { t, label in normals[t] == .zero ? 1 : along(t, label) }
+        absorb(&labels, beside) { t, label in normals[t] == .zero ? 1 : along(t, label) }
         return labels
+    }
+
+    /// Draw the lines between charts straighter. A rough surface leaves
+    /// them stepping along its facets; here a triangle on a line joins the
+    /// chart that most of the triangles within two edges of it have, if it
+    /// leans that way at all, which wears the steps down a ring at a time.
+    private static func straighten(_ labels: inout [UInt8], _ beside: [Int32], _ fit: (Int, UInt8) -> Float) {
+        for _ in 0..<straightening {
+            var changed = false
+            for t in 0..<labels.count {
+                let now = labels[t]
+                var tally = [Int](repeating: 0, count: 6), total = 0, edge = false
+                for k in 0..<3 {
+                    let near = Int(beside[t * 3 + k])
+                    guard near >= 0 else { continue }
+                    tally[Int(labels[near])] += 1
+                    total += 1
+                    if labels[near] != now { edge = true }
+                    for j in 0..<3 {
+                        let far = Int(beside[near * 3 + j])
+                        if far >= 0, far != t { tally[Int(labels[far])] += 1; total += 1 }
+                    }
+                }
+                guard edge, let most = tally.max(), most * 2 > total, let label = tally.firstIndex(of: most).map(UInt8.init),
+                      label != now, fit(t, label) >= scrapLean else { continue }
+                labels[t] = label
+                changed = true
+            }
+            if !changed { break }
+        }
     }
 
     /// Give each scrap of a few triangles the chart most of its border faces.
