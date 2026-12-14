@@ -44,6 +44,8 @@ public struct BakedMotion: Codable, Equatable, Sendable {
     public var clipKeys: Int?
     public var released: [String]
     public var ticks: Int
+    /// Body joints between baked bodies, removed on release because the keys carry their motion.
+    public var removedJoints: [String]?
 }
 
 extension Game {
@@ -67,8 +69,14 @@ extension Game {
             guard entity.body?.kind == .dynamic else { throw RecipeError("\(id) is not a dynamic body") }
             guard entity.parent == nil else { throw RecipeError("\(id) has a parent; bake top-level bodies") }
             guard !boneBodies.contains(id) else { throw RecipeError("\(id) is a ragdoll bone; bake the ragdoll instead") }
-            if mechanisms.joints.values.contains(where: { $0.a == id || $0.b == id }) {
-                throw RecipeError("\(id) is held by a body joint; remove the joint or bake without it")
+        }
+        // Joints between baked bodies (or to the world or a fixed body) become part of the keys.
+        let held = mechanisms.joints.filter { ids.contains($0.value.a) || $0.value.b.map(ids.contains) == true }
+        for (name, joint) in held {
+            for end in [joint.a, joint.b].compactMap({ $0 }) where !ids.contains(end) {
+                guard entities[end]?.body?.kind != .dynamic else {
+                    throw RecipeError("Joint \(name) also holds \(end); bake \(end) too, or remove the joint")
+                }
             }
         }
         guard !ids.isEmpty || request.ragdoll != nil else { throw RecipeError("Nothing to bake: no dynamic bodies and no ragdoll") }
@@ -93,7 +101,7 @@ extension Game {
         func record(_ e: Entity, into row: inout (position: [[Double]], rotation: [[Double]])) {
             let b = Basis(e)
             row.position.append([e.position.x, e.position.y, e.position.z])
-            row.rotation.append(TrackRotation(columns: b.x, b.y, b.z).normalized.angles)
+            row.rotation.append(TrackRotation(columns: b.x, b.y, b.z).normalized.angles(continuing: row.rotation.last))
         }
         for k in 0...request.ticks {
             for id in ids {
@@ -167,18 +175,23 @@ extension Game {
             report.clip = request.clip ?? "\(actor).baked"
             report.clipKeys = made.joints.reduce(0) { $0 + ($1.rotation?.first?.keys.count ?? 0) + ($1.translation?.first?.keys.count ?? 0) }
         }
-        return try storeBake(request, report: report, list: list, shot: shot, loop: loop, pose: pose, ids: ids)
+        return try storeBake(request, report: report, list: list, shot: shot, loop: loop, pose: pose, ids: ids,
+                             joints: held.keys.sorted())
     }
 
     /// Store a recorded take: release bodies, then the clip and the tracks,
     /// putting everything back if any step is refused.
     private func storeBake(_ request: MotionBake, report: BakedMotion, list: [PropertyTrack], shot: Cutscene?,
-                           loop: SceneLoop?, pose: PoseClip?, ids: [String]) throws -> BakedMotion {
+                           loop: SceneLoop?, pose: PoseClip?, ids: [String], joints: [String]) throws -> BakedMotion {
         var report = report
         let saved = ids.map { entities[$0]! }
+        let savedJoints = joints.map { ($0, mechanisms.joints[$0]!) }
         let savedClip = report.clip.flatMap { poseClips[$0] }
         do {
             if request.release {
+                // The keys now carry what the joints did.
+                for name in joints { try setBodyJoint(nil, named: name) }
+                if !joints.isEmpty { report.removedJoints = joints }
                 for id in ids {
                     var e = entities[id]!
                     e.body = nil
@@ -207,6 +220,7 @@ extension Game {
             }
         } catch {
             for e in saved { try? upsert(e) }
+            for (name, joint) in savedJoints where mechanisms.joints[name] == nil { try? setBodyJoint(joint, named: name) }
             if let name = report.clip { try? setPoseClip(savedClip, named: name) }
             throw error
         }

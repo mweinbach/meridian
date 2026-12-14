@@ -40,6 +40,12 @@ final class BakeMotionCommandTests: XCTestCase {
         return row.compactMap(\.number)
     }
 
+    /// The angle between two yaw, pitch, roll orientations.
+    private func turn(between a: [Double], _ b: [Double]) -> Double {
+        let p = Quaternion(pitch: a[1], yaw: a[0], roll: a[2]), q = Quaternion(pitch: b[1], yaw: b[0], roll: b[2])
+        return 2 * acos(min(1, abs(p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w)))
+    }
+
     /// A falling, tumbling crate becomes position and rotation keys that
     /// match the simulation; released, it stops simulating, and the world
     /// that baked it has not moved.
@@ -64,7 +70,8 @@ final class BakeMotionCommandTests: XCTestCase {
             XCTAssertEqual(p[1], position.y, accuracy: 0.001)
             XCTAssertEqual(p[2], position.z, accuracy: 0.001)
             let r = try sample("rotation", k, target: "entity:crate")
-            for c in 0..<3 { XCTAssertEqual(remainder(r[c] - angles[c], 2 * .pi), 0, accuracy: 0.005, "tick \(k) channel \(c)") }
+            // Keys run on continuously, so compare orientations, not angle triples.
+            XCTAssertLessThan(turn(between: r, angles), 0.005, "tick \(k)")
         }
         XCTAssertLessThan(try sample("position", 150, target: "entity:crate")[1], 0.5, "It landed")
     }
@@ -110,5 +117,40 @@ final class BakeMotionCommandTests: XCTestCase {
         XCTAssertEqual(try baked.at("/tracks/0/keys/1")?.number, 31)
         XCTAssertEqual(session.game.cutscenes["take"]?.tracks?.first?.channels[1].keys.first?.tick, 10)
         try send(#"{"op":"bakeMotion","sequence":"take","ticks":30}"#, error: "Nothing to bake")
+    }
+
+    /// A wheel driven round a hinge for several turns bakes with its joint:
+    /// the yaw keys run on past a turn instead of jumping back, the keys
+    /// replay the simulated orientation, and the joint goes with the release.
+    func testSpinningJointHeldBodyBakesWithContinuousKeys() throws {
+        try send(#"{"op":"reset","terrain":false}"#)
+        try send(#"{"op":"put","name":"wheel","mesh":"cube","body":"dynamic","mass":3,"position":[0,1,0],"scale":[1,0.1,0.2]}"#)
+        try send(#"{"op":"bodyJoint","name":"axle","kind":"hinge","a":"wheel","anchor":[0,1,0],"axis":[0,1,0],"angular":{"twist":{"motor":{"velocity":6,"maxForce":400}}}}"#)
+        try send(#"{"op":"cutscene","name":"take","timeline":{"duration":60,"cameras":[{"tick":0,"position":[0,1.5,6]}]}}"#)
+        let live = try session.game.fork()
+        var truth: [Int: [Double]] = [:]
+        for k in 0...300 {
+            if k % 50 == 0 { let e = live.entities["wheel"]!; truth[k] = [Double(e.yaw), Double(e.pitch ?? 0), Double(e.roll ?? 0)] }
+            live.step()
+        }
+        let baked = try send(#"{"op":"bakeMotion","sequence":"take","ticks":300,"bodies":["wheel"]}"#)
+        XCTAssertEqual(try baked.at("/removedJoints"), .array([.string("axle")]))
+        try send(#"{"op":"inspect","path":"/bodyJoints/axle"}"#, error: "axle")
+        let yaw = try XCTUnwrap(session.game.cutscenes["take"]?.tracks?.first { $0.path == "rotation" }?.channels[0].keys)
+        for (a, b) in zip(yaw, yaw.dropFirst()) { XCTAssertLessThan(abs(b.value - a.value), .pi, "Keys run on without a jump at \(b.tick)") }
+        XCTAssertGreaterThan(abs(yaw.last!.value - yaw.first!.value), 4 * .pi, "Several turns show as several turns")
+        for (k, angles) in truth {
+            let keyed = try sample("rotation", k, target: "entity:wheel")
+            XCTAssertLessThan(turn(between: keyed, angles), 0.002, "tick \(k)")
+        }
+
+        try send(#"{"op":"reset","terrain":false}"#)
+        try send(#"{"op":"put","name":"a","mesh":"cube","body":"dynamic","mass":1,"position":[0,1,0]}"#)
+        try send(#"{"op":"put","name":"b","mesh":"cube","body":"dynamic","mass":1,"position":[2,1,0]}"#)
+        try send(#"{"op":"bodyJoint","name":"link","kind":"ball","a":"a","b":"b","anchor":[1,1,0]}"#)
+        try send(#"{"op":"cutscene","name":"take","timeline":{"duration":60,"cameras":[{"tick":0,"position":[0,1.5,6]}]}}"#)
+        try send(#"{"op":"bakeMotion","sequence":"take","ticks":30,"bodies":["a"]}"#, error: "bake b too")
+        let both = try send(#"{"op":"bakeMotion","sequence":"take","ticks":30}"#)
+        XCTAssertEqual(try both.at("/removedJoints"), .array([.string("link")]))
     }
 }
