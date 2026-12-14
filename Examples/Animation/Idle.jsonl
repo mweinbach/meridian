@@ -1,0 +1,15 @@
+{"op":"reset","terrain":false,"seed":3}
+{"op":"environment","sunDirection":[-0.45,0.75,0.5],"fogDensity":0}
+{"op":"asset","name":"courier","kind":"model","path":"Examples/Models/Courier.gltf"}
+{"op":"put","name":"Ground","mesh":"cube","position":[0,-0.05,0],"scale":[200,0.1,200],"color":[0.42,0.44,0.4],"roughness":0.95}
+{"op":"generateClip","model":"courier","name":"Idle","recipe":{"kind":"idle","breathing":0.04,"lookAround":0.5,"seed":5}}
+{"op":"put","name":"Courier","mesh":"courier","position":[0,0,0],"animation":"Idle"}
+{"op":"cutscene","name":"Wait","timeline":{"duration":480,"cameras":[{"tick":0,"position":[1.6,1.3,3.2],"target":"Courier","aimOffset":[0,0.9,0],"fovY":0.62}]}}
+{"op":"render","sequence":"Wait","ticks":0,"width":480,"height":270,"png":"Animation-Idle-000.png"}
+{"op":"render","sequence":"Wait","ticks":60,"width":480,"height":270,"png":"Animation-Idle-060.png"}
+{"op":"render","sequence":"Wait","ticks":120,"width":480,"height":270,"png":"Animation-Idle-120.png"}
+{"op":"render","sequence":"Wait","ticks":180,"width":480,"height":270,"png":"Animation-Idle-180.png"}
+{"op":"render","sequence":"Wait","ticks":240,"width":480,"height":270,"png":"Animation-Idle-240.png"}
+{"op":"render","sequence":"Wait","ticks":300,"width":480,"height":270,"png":"Animation-Idle-300.png"}
+{"op":"render","sequence":"Wait","ticks":360,"width":480,"height":270,"png":"Animation-Idle-360.png"}
+{"op":"render","sequence":"Wait","ticks":420,"width":480,"height":270,"png":"Animation-Idle-420.png"}
