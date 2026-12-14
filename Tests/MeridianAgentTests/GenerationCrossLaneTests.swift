@@ -43,6 +43,17 @@ final class GenerationCrossLaneTests: XCTestCase {
         try call(#"{"op":"put","name":"Floor","mesh":"PebbleTile","material":"Pebble","position":[0,0,-4]}"#)
         try call(#"{"op":"put","name":"Ball","mesh":"sphere","position":[0,1,-4],"scale":[0.4,0.4,0.4]}"#)
 
+        // Models from recipes: a blended solid wearing the graph's material, a swept rail, and copies scattered on the floor.
+        let form = try call(#"""
+        {"op":"generateForm","name":"Blob","triangleBudget":6000,"form":{"kind":"union","blend":0.08,"children":[
+          {"kind":"sphere","radius":0.3},{"kind":"capsule","from":[0,0,0],"to":[0.5,0.3,0],"radius":0.12}]}}
+        """#)
+        XCTAssertEqual(try form.at("/shells"), .integer(1))
+        try call(#"{"op":"put","name":"Statue","mesh":"Blob","material":"Pebble","position":[1,0.5,-4]}"#)
+        try call(#"{"op":"sweepMesh","name":"Rail","profile":{"size":[0.05,0.03],"round":0.008},"spine":[[-1.5,0.4,-5],[0,0.4,-5],[1.5,0.7,-5]],"smooth":4}"#)
+        try call(#"{"op":"put","name":"Rail","mesh":"Rail"}"#)
+        try call(#"{"op":"scatter","name":"Pip","sources":["Blob"],"surface":"PebbleTile","count":6,"seed":3,"scale":[0.1,0.2]}"#)
+
         // Light from a generated environment.
         let sky = try call(#"{"op":"generateEnvironment","name":"Dusk","width":256,"sky":{"turbidity":3},"sun":{"elevation":12,"azimuth":40}}"#)
         XCTAssertEqual(try sky.at("/skyLight/map"), .string("Dusk"))
@@ -80,7 +91,8 @@ final class GenerationCrossLaneTests: XCTestCase {
         }
         _ = try request("initialize", #"{"protocolVersion":"2025-11-25"}"#)
         guard case .array(let tools) = try request("tools/list").at("/result/tools") else { return XCTFail("MCP tools missing") }
-        for name in ["generateTexture", "generateEnvironment", "captureEnvironment", "generateTrack", "generateClip", "bakeMotion"] {
+        for name in ["generateTexture", "generateEnvironment", "captureEnvironment", "generateTrack", "generateClip", "bakeMotion",
+                     "generateForm", "formNodes", "sweepMesh", "scatter"] {
             let tool = try XCTUnwrap(tools.first { try $0.at("/name") == .string(name) }, "\(name) is missing")
             XCTAssertEqual(try tool.at("/inputSchema/type"), .string("object"), name)
         }

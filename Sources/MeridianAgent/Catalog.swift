@@ -446,4 +446,5 @@ struct Catalog: Encodable {
         .merging(Catalog.deformableCommands) { a, _ in a }
         .merging(Catalog.generatorCommands) { a, _ in a }
         .merging(Catalog.environmentCommands) { a, _ in a }
+        .merging(Catalog.formCommands) { a, _ in a }
 }

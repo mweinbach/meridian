@@ -1,0 +1,9 @@
+{"op":"reset","terrain":false,"seed":1}
+{"op":"generateForm","name":"Gear","triangleBudget":900000,"form":{"kind":"subtract","blend":0.0006,"children":[{"kind":"union","children":[{"kind":"cylinder","radius":0.085,"height":0.02,"round":0.001},{"kind":"radial","count":24,"children":[{"kind":"extrude","outline":[[0.082,-0.0078],[0.1,-0.0036],[0.1,0.0036],[0.082,0.0078]],"height":0.02}]},{"kind":"cylinder","radius":0.03,"height":0.034,"round":0.002}]},{"kind":"cylinder","radius":0.012,"height":0.2},{"kind":"box","size":[0.0065,0.2,0.008],"position":[0,0,0.0135]},{"kind":"radial","count":6,"children":[{"kind":"cylinder","radius":0.0125,"height":0.2,"position":[0.056,0,0]}]},{"kind":"shell","thickness":0.012,"children":[{"kind":"torus","radius":0.056,"tubeRadius":0.0001,"position":[0,0.014,0]}]},{"kind":"shell","thickness":0.012,"children":[{"kind":"torus","radius":0.056,"tubeRadius":0.0001,"position":[0,-0.014,0]}]}],"part":"steel","color":[0.62,0.62,0.64],"metallic":1,"roughness":0.34}}
+{"op":"inspectMesh","source":"Gear","merge":true}
+{"op":"put","name":"Spur","mesh":"Gear","position":[0,0.1,0],"pitch":1.5707963,"yaw":0.35}
+{"op":"put","name":"Flat","mesh":"Gear","position":[0.19,0.017,0.1],"yaw":0.2}
+{"op":"put","name":"Floor","position":[0,-0.01,0],"scale":[3,0.02,3],"color":[0.2,0.21,0.23],"roughness":0.7}
+{"op":"environment","sunDirection":[-0.45,0.7,0.55],"sunColor":[4.2,3.8,3.3]}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[0.26,0.2,0.36],"lookAt":[0.06,0.07,0.02],"fovY":0.55},"png":"Gear.png","samples":96,"denoise":true}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[-0.02,0.15,0.2],"lookAt":[0.04,0.12,0.0],"fovY":0.45},"png":"Gear-close.png"}

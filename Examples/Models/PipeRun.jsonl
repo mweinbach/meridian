@@ -1,0 +1,23 @@
+{"op":"reset","terrain":false,"seed":1}
+{"op":"sweepMesh","name":"Pipe","profile":{"sides":40,"radius":0.065},"spine":[[-1.6,0.35,0],[0.04,0.35,0.0],[0.07121,0.35307,0.0],[0.10123,0.36218,0.0],[0.12889,0.37696,0.0],[0.15314,0.39686,0.0],[0.17304,0.42111,0.0],[0.18782,0.44877,0.0],[0.19693,0.47879,0.0],[0.2,0.51,0.0],[0.2,0.99,0.0],[0.2,1.02121,0.00307],[0.2,1.05123,0.01218],[0.2,1.07889,0.02696],[0.2,1.10314,0.04686],[0.2,1.12304,0.07111],[0.2,1.13782,0.09877],[0.2,1.14693,0.12879],[0.2,1.15,0.16],[0.2,1.15,1.04],[0.20307,1.15,1.07121],[0.21218,1.15,1.10123],[0.22696,1.15,1.12889],[0.24686,1.15,1.15314],[0.27111,1.15,1.17304],[0.29877,1.15,1.18782],[0.32879,1.15,1.19693],[0.36,1.15,1.2],[1.5,1.15,1.2]],"color":[0.72,0.5,0.08],"metallic":0.3,"roughness":0.42}
+{"op":"sweepMesh","name":"Reducer","profiles":[{"sides":40,"radius":0.065},{"sides":40,"radius":0.065},{"sides":40,"radius":0.036},{"sides":40,"radius":0.036}],"at":[0,0.15,0.85,1],"spine":[[1.5,1.15,1.2],[1.8,1.15,1.2]],"smooth":12,"color":[0.72,0.5,0.08],"metallic":0.3,"roughness":0.42}
+{"op":"sweepMesh","name":"Thin","profile":{"sides":32,"radius":0.036},"spine":[[1.8,1.15,1.2],[2.38,1.15,1.2],[2.40341,1.14769,1.2],[2.42592,1.14087,1.2],[2.44667,1.12978,1.2],[2.46485,1.11485,1.2],[2.47978,1.09667,1.2],[2.49087,1.07592,1.2],[2.49769,1.05341,1.2],[2.5,1.03,1.2],[2.5,0.0,1.2]],"color":[0.72,0.5,0.08],"metallic":0.3,"roughness":0.42}
+{"op":"sweepMesh","name":"Bracket","profile":{"size":[0.06,0.012]},"spine":[[0.2,0,-0.11],[0.2,0.279,-0.11],[0.2,0.279,0.11],[0.2,0,0.11]],"up":[1,0,0],"color":[0.3,0.31,0.33],"metallic":1,"roughness":0.5}
+{"op":"generateForm","name":"Flange","triangleBudget":250000,"form":{"kind":"subtract","blend":0.001,"children":[{"kind":"union","blend":0.004,"children":[{"kind":"cylinder","radius":0.125,"height":0.03,"round":0.003},{"kind":"cylinder","radius":0.085,"height":0.07,"round":0.004},{"kind":"radial","count":8,"children":[{"kind":"prism","sides":6,"radius":0.014,"height":0.05,"position":[0.103,0,0]}]}]},{"kind":"cylinder","radius":0.064,"height":0.3}],"part":"steel","color":[0.36,0.38,0.4],"metallic":1,"roughness":0.4}}
+{"op":"inspectMesh","source":"Pipe"}
+{"op":"inspectMesh","source":"Reducer"}
+{"op":"inspectMesh","source":"Flange","merge":true}
+{"op":"put","name":"Run","mesh":"Pipe"}
+{"op":"put","name":"Cone","mesh":"Reducer"}
+{"op":"put","name":"Branch","mesh":"Thin"}
+{"op":"put","name":"Stand","mesh":"Bracket","position":[-0.9,0,0]}
+{"op":"put","name":"Stand 2","mesh":"Bracket","position":[-0.2,0,0]}
+{"op":"put","name":"Flange inlet","mesh":"Flange","position":[-1.6,0.35,0],"roll":1.5707963}
+{"op":"put","name":"Flange mid","mesh":"Flange","position":[-0.55,0.35,0],"roll":1.5707963}
+{"op":"put","name":"Flange riser","mesh":"Flange","position":[0.2,0.75,0]}
+{"op":"put","name":"Flange run","mesh":"Flange","position":[0.2,1.15,0.6],"pitch":1.5707963}
+{"op":"put","name":"Flange reducer","mesh":"Flange","position":[1.5,1.15,1.2],"roll":1.5707963}
+{"op":"put","name":"Floor","position":[0,-0.05,0],"scale":[14,0.1,14],"color":[0.36,0.36,0.38],"roughness":0.95}
+{"op":"environment","sunDirection":[-0.5,0.62,0.6],"sunColor":[4.2,3.8,3.3]}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[-1.9,1.5,2.9],"lookAt":[0.3,0.7,0.4],"fovY":0.6},"png":"PipeRun.png","samples":96,"denoise":true}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[1.1,1.55,-0.6],"lookAt":[0.3,0.95,0.5],"fovY":0.6},"png":"PipeRun-joint.png"}
