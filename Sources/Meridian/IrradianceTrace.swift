@@ -248,9 +248,10 @@ struct IrradianceTrace: Sendable {
         if m.kind == .terrain { base *= TerrainMaterials.biomeTint(height: height + p.y, slope: 1 - n.y) }
         let orm = m.orm?.sample(hit.uv, lod: 1) ?? V4(repeating: 1)
         let diffuse = base * ((1 - saturate(m.metallic * orm.z)) * 0.96)
-        guard diffuse != .zero else { return Path(light: m.emission, delta: delta, sky: .zero) }
+        let emitted = m.emitted(at: hit.uv, lod: 1)
+        guard diffuse != .zero else { return Path(light: emitted, delta: delta, sky: .zero) }
         let bounce = hemisphere(Self.pattern[(i * 7 + 5) % Self.count], normal: n)
-        var path = Path(light: m.emission, delta: delta, sky: bounce * Self.reach,
+        var path = Path(light: emitted, delta: delta, sky: bounce * Self.reach,
                         normal: n, diffuse: diffuse, occlusion: saturate(orm.x))
         updateLighting(&path, sample: i, from: origin, fresh: true)
         return path

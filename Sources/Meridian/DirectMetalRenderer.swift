@@ -219,6 +219,7 @@ public final class DirectMetalRenderer {
             if target != nil {
                 table.setTexture(try texture(material.normalMap, frame: frame), index: 1)
                 table.setTexture(try texture(material.orm, frame: frame), index: 2)
+                table.setTexture(try texture(material.emissionMap, frame: frame), index: 11)
                 table.setTexture(try texture(draw.irradiance?.texture, frame: frame), index: 5)
             }
             encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: draw.mesh.indices.count,

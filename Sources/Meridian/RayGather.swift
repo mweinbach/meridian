@@ -1,0 +1,69 @@
+import Foundation
+
+extension SurfaceKind {
+    var isLiquid: Bool { self == .water || self == .liquid }
+}
+
+extension RayBSDF {
+    /// A scattering event counts as blurry when it spreads light widely: a
+    /// diffuse bounce, or a glossy one rougher than 0.2. Sharp reflections,
+    /// like a lamp seen in chrome, are left alone by the clamp.
+    func blurs(_ specular: Bool) -> Bool { !specular || alpha > 0.04 }
+}
+
+extension RayPass {
+    /// Light the last vertex of a path finds along one scattered ray. Only
+    /// what direct sampling also looks for counts, emitters and a sampled
+    /// environment, and each is weighted against that direct sample.
+    ///
+    /// Without this ray the direct sample stands alone at the last vertex.
+    /// On a near-mirror facing a small bright light it is then worth hundreds
+    /// of thousands of times a normal sample: a firefly.
+    func gather(_ vertex: RayVertex, occlusion: Float, _ rng: inout RaySampler) -> V3 {
+        let event = vertex.bsdf.sample(&rng)
+        let direction = normalized(event.direction)
+        guard dot(direction, vertex.face) > 0 else { return .zero }
+        let response = vertex.bsdf.evaluate(direction)
+        guard response.pdf > 0 else { return .zero }
+        let factor = response.factor * (occlusion / response.pdf)
+        guard factor != .zero else { return .zero }
+        // Direct samples pass through glass, foam and water, so this ray does too.
+        guard let hit = world.hit(origin: vertex.offset(toward: direction), direction: direction, minimum: 0,
+                                  maximum: .infinity, asShadow: true) else {
+            guard let sky = lights.environment else { return .zero }
+            let weight = lights.environmentWeight(direction, previousPDF: response.pdf)
+            return factor * sky.lighting.radiance(direction) * weight
+        }
+        guard lights.emitters != nil else { return .zero }
+        let draw = world.draws[hit.draw]
+        let emitted = draw.material.tracedEmission(hit, draw: draw, direction: direction, footprint: 0, primary: false)
+        return factor * lights.emission(emitted, hit: hit, view: -direction, previousPDF: response.pdf)
+    }
+}
+
+/// The optional limit on one sample. Light a blurry bounce finds on the very
+/// next surface, or in the sky, is direct light and is kept whole. Whatever
+/// the sample gathers after that is scaled down to the limit, keeping its hue.
+struct RayClamp {
+    private let limit: Float?
+    private var pending = false, sharp: V3?
+
+    init(_ limit: Float?) { self.limit = limit }
+
+    mutating func bounced(blurry: Bool) {
+        if blurry && limit != nil && sharp == nil { pending = true }
+    }
+
+    /// The ray after a blurry bounce has found a surface or the sky, and
+    /// `radiance` now includes what that emits.
+    mutating func arrived(_ radiance: @autoclosure () -> V3) {
+        guard pending else { return }
+        (sharp, pending) = (radiance(), false)
+    }
+
+    func settled(_ radiance: V3) -> V3 {
+        guard let limit, let sharp else { return radiance }
+        let late = radiance - sharp, level = rayLuminance(late)
+        return level > limit ? sharp + late * (limit / level) : radiance
+    }
+}

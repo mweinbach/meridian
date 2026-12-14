@@ -35,7 +35,7 @@ A node gives either one value or a colour. Maths nodes keep the wider of their i
 | `size`, or `width` and `height` | Pixels, 64…8192 each. The default is 512. Width and height may differ. |
 | `seed` | Graph seed, 0…4294967295, default 1. Each node with a `seed` input mixes its own seed with this one. |
 | `normalStrength` | Scales normals derived from the height map, 0…64. The default is 1, which matches `generateMesh` displacement 0.03125 on a one-metre tile. |
-| `exr` | Also write linear 32-bit OpenEXR files for `height` and/or `emission`. |
+| `exr` | Also write linear 32-bit OpenEXR files for `height` and/or `emission`. A listed map registers its EXR instead of its PNG, so emission above 1 keeps its range. |
 | `path` | Folder for the files. The default is `Textures/<name>`. |
 | `surface` | Contact sound and footstep surface for the set, as in `generateMaterial`. |
 | `physicalMaterial` | Physical material linked to the set. Instances inherit it. |
@@ -53,11 +53,26 @@ A node gives either one value or a colour. Maths nodes keep the wider of their i
 | `normal` | Tangent-space normal as a colour (0.5,0.5,1 is flat). It replaces the normals derived from `height`. | Derived from `height`, else flat |
 | `height` | 16-bit height PNG. 0.5 is neutral. | No height map |
 | `occlusion`, `roughness`, `metallic` | Packed into the ORM PNG in red, green and blue. Roughness is floored at 0.045, as in `generateMaterial`. | 1, 0.5 and 0 |
-| `emission` | Emitted colour, as an sRGB PNG | No emission map |
+| `emission` | Emitted colour, as an sRGB PNG. The PNG stops at 1; list `emission` in `exr` to keep brighter values. | No emission map |
 
 Which files are written follows from the outputs. `color` writes color, normal and orm maps. `height` adds the height map and a normal map. Any of `occlusion`, `roughness` or `metallic` adds the ORM map. A graph with only `height` therefore writes a height map and a normal map and nothing else.
 
 The reply lists the registered assets and the files. It also lists `seams` and `unused`. `seams` names nodes whose result does not tile. `unused` names nodes that no output reaches.
+
+## Emission
+
+A set with an `emission` output glows wherever it is used. `put` with `"material":"<name>"` binds `<name>/emission` along with the other maps, and nothing else is needed: the map's values are the emitted radiance, in the same units as `environment.sunColor`. In both path tracers the surface then lights the scene around it; see [Emission](Materials.md#emission) for what each renderer does.
+
+The graph works in linear values and is not limited to 0…1. Multiply the lit parts by the brightness you want and list `emission` in `exr`:
+
+```json
+{"op":"generateTexture","name":"Sign","size":512,"exr":["emission"],"nodes":{"bars":{"kind":"stripes","count":4},"hot":{"kind":"multiply","a":"bars","b":[8,4,1]}},"outputs":{"color":"#101010","emission":"hot"}}
+{"op":"put","name":"sign","mesh":"cube","material":"Sign"}
+```
+
+Without `exr` the same graph writes a PNG that stops at 1, and the sign is eight times dimmer. `emissionStrength` on `put` or `material` scales either kind of map.
+
+`Examples/Emission` has three scenes lit only by emission: `NeonSign.jsonl` (a generated sign lighting a room), `LavaCracks.jsonl` (glowing cracks from the `cracks` node) and `LampPanel.jsonl` (a plain panel with a colour and a strength). Each renders with the CPU path tracer, the Metal path tracer and the Metal rasteriser into `Renders/`.
 
 ## Tiling
 
@@ -255,9 +270,8 @@ Cost grows with the pixel count. Each filter in a graph holds one float image of
 
 ## Limits
 
-- The renderers do not light emission maps yet. The `emission` map is written and registered, but nothing reads it.
 - `opacity` goes into the colour map's alpha. Materials use it through `alphaCutoff`.
-- EXR files are written beside the PNGs but are not registered as assets, because the engine's texture loader reads PNG and PPM. Worker drafts (`stageWork`) carry registered maps and `material.json` only, so EXR files are dropped from drafts.
+- A map listed in `exr` is registered from its EXR. Its PNG is still written beside it, for other tools, and is not used. Worker drafts (`stageWork`) carry both files.
 - Height is stored as 0…1 with 0.5 as neutral. To displace geometry, give the map to `generateMesh` or `displace` with the displacement you want.
 - No erosion or flow filter yet. `slope`, `curvature` and `occlusion` cover the weathering cues.
 - `simplex` noise is a tiling simplex-style noise over a square lattice split into triangles. It is not the reference simplex.

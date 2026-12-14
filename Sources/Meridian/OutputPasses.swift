@@ -130,7 +130,10 @@ public final class PassTracer {
                                                                  footprint: hit.distance * trace.pixelSize, lighting: lighting)
                             if !output.1.isEmpty { output.1[i] = normalized(surface.normal) }
                             if !output.2.isEmpty { output.2[i] = surface.base }
-                            if !output.3.isEmpty { output.3[i] = draw.material.emission }
+                            if !output.3.isEmpty {
+                                output.3[i] = draw.material.tracedEmission(hit, draw: draw, direction: ray.direction,
+                                    footprint: hit.distance * trace.pixelSize, primary: true)
+                            }
                         }
                     }
                     if !output.4.isEmpty { output.4[i] = trace.motion(center, ray: ray.direction, hit: hit, world: world) }

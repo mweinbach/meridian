@@ -266,7 +266,10 @@ struct SoftwareLighting: Sendable {
         shadows?.visibility(position + shadowOffset, normal: normal) ?? 1
     }
 
-    func surface(_ s: SoftwareSurface, position: V3, view: V3, draw: Draw) -> V3 {
+    /// `emitted` is the radiance the surface gives off at this point: the
+    /// material's emission, scaled by its emission map where it has one. It
+    /// is added after lighting; a raster surface glows but casts no light.
+    func surface(_ s: SoftwareSurface, position: V3, view: V3, draw: Draw, emitted: V3? = nil) -> V3 {
         let material = draw.material
         let f0 = mix(V3(repeating: s.character.hasCornea ? 0.021 : 0.04), s.base, s.metallic)
         let diffuse = s.base * (1 - s.metallic)
@@ -301,7 +304,7 @@ struct SoftwareLighting: Sendable {
             receiver += s.geometric * (0.0024 * s.character.mask * edge)
         }
         let visible = foliage || s.character.active || dot(s.normal, sun) > 0 ? visibility(receiver, s.geometric) : 0
-        var color = indirect * s.occlusion + material.emission
+        var color = indirect * s.occlusion + (emitted ?? material.emission)
         color += direct(normal: s.normal, view: view, position: position, diffuse: diffuse, f0: f0,
                         roughness: s.roughness, visible: visible, character: s.character)
         if foliage {

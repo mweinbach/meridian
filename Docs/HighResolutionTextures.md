@@ -15,6 +15,8 @@ The 8K dry run at the start of the example returns `mipLevels: 14` and `pixelByt
 
 These numbers cover CPU pixel data. Allow extra space for the PNG files, decode buffers, geometry and GPU textures. A full GPU copy of an 8K color, normal and ORM set takes another 1 GiB before driver alignment. To bound the Metal raster renderer's texture memory, set [the texture budget](TextureResidency.md) with `environment.textureBudgetMiB`. This changes which mips reach the GPU and retains the CPU originals. Use a smaller package to reduce both.
 
+An emission map is a fifth map on the same terms. In the Metal rasteriser it takes part in texture residency like the colour map. The path tracers are not bound by the budget and read it at full detail. An emission map kept as OpenEXR (`generateTexture` with `"exr":["emission"]`, or an `.exr` registered with `asset`) holds 16 bytes per pixel in memory instead of 4, so an 8192 square one is 1365 MiB with its mips. Keep bright signs and panels small, or let `emissionStrength` carry the brightness of an 8-bit map.
+
 ## Build a metre of granite
 
 Send these commands through one connected [Meridian session](AgentProjects.md) in a fresh project. The first command checks the cost of 8K. The remaining commands build a 4K set and render a grazing-angle detail at 928 × 522. A CLI script takes the JSONL as written. In MCP, use each `op` as the tool name and send the other fields as arguments. Choose `software` for the render backend on a machine without Metal.

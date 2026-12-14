@@ -894,6 +894,7 @@ public final class AgentSession {
             e.texture = material + "/color"
             e.normalMap = material + "/normal"
             e.orm = material + "/orm"
+            e.emissionMap = game.texture(material + "/emission") == nil ? nil : material + "/emission"
             e.roughness = 1
             e.metallic = 1
             e.color = V3(repeating: 1)
@@ -927,6 +928,8 @@ public final class AgentSession {
         e.texture = try a.mapName("texture", keeping: e.texture)
         e.normalMap = try a.mapName("normalMap", keeping: e.normalMap)
         e.orm = try a.mapName("orm", keeping: e.orm)
+        e.emissionMap = try a.mapName("emissionMap", keeping: e.emissionMap)
+        e.emissionStrength = try a.patch("emissionStrength", e.emissionStrength)
         e.shading = try a.patch("shading", e.shading)
         e.partShading = try a.patch("partShading", e.partShading)
         e.alphaCutoff = try a.patch("alphaCutoff", e.alphaCutoff)
@@ -1129,7 +1132,8 @@ public final class AgentSession {
         let camera = try a.viewpoint(default: game.viewCamera)
         let scene = game.scene(indirect: !trace, from: camera, aspect: settings.renderAspect)
         let (image, label) = try renderer.render(scene, settings: settings, backend: a.string("backend", default: "software"),
-                                                 samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false))
+                                                 samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false),
+                                                 clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0))
         let metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: game.tick,
                                        samples: trace ? samples : nil, bounces: trace ? bounces : nil, renderer: label,
                                        textureResidency: renderer.lastTextureResidency)

@@ -91,6 +91,8 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var renderer: RenderJobRenderer?
     public var samples, bounces: Int?
     public var denoise: Bool?
+    /// Cap on the bounced light a path sample adds past its first blurry surface. Omit for the unbiased image.
+    public var clamp: Float?
     public var passes: [RenderPass]?
     /// Also write each pass to its own EXR beside the frame.
     public var passFiles: Bool?
@@ -167,6 +169,7 @@ public struct RenderJobPlan: Sendable, Equatable {
     public let shutter: Double
     public let renderer: RenderJobRenderer
     public let denoise, passFiles, resume, overwrite, audio, hud: Bool
+    public let clamp: Float?
     public let passes: [RenderPass]
     public let codec: MovieCodec
     public let transform: DisplayTransform
@@ -217,6 +220,9 @@ public struct RenderJobPlan: Sendable, Equatable {
         samples = item.samples ?? 64
         bounces = item.bounces ?? 3
         denoise = item.denoise ?? false
+        clamp = item.clamp
+        let traces = renderer.traces
+        try check(item.clamp.map { traces && $0 > 0 && $0 <= 65504 } ?? true, "clamp is above 0, at most 65504, with metalPath or cpuPath")
         if !renderer.traces {
             try check(item.samples == nil && item.bounces == nil && item.denoise == nil,
                       "samples, bounces and denoise need the metalPath or cpuPath renderer")

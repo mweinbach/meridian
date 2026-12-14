@@ -46,7 +46,11 @@ extension TextureGraph {
         }
         let packed = width * height >= Texture2D.Level.packingThreshold ? 4 : MemoryLayout<V4>.stride
         var bytes = [String: Int]()
-        for map in Self.maps(program.outputs) { bytes[map] = count * (map == "height" ? 2 : packed) }
+        // A map kept as OpenEXR is registered from that file and stays in floats.
+        let floats = Set(exr ?? [])
+        for map in Self.maps(program.outputs) {
+            bytes[map] = count * (floats.contains(map) ? MemoryLayout<V4>.stride : (map == "height" ? 2 : packed))
+        }
         return (levels, bytes, program.seams, program.unused)
     }
 

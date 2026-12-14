@@ -162,6 +162,7 @@ import Meridian
             }
         } else if plan.renderer == .metalPath {
             let tracer = try MetalRayRenderer()
+            tracer.clamp = plan.clamp
             inner = FrameRenderer(name: "Metal path tracing", indirect: false, samples: plan.samples, bounces: plan.bounces) {
                 scene, settings, seed in
                 try tracer.render(scene, settings: settings, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, seed: seed)

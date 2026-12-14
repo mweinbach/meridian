@@ -20,6 +20,16 @@ public enum RayRenderError: Error, LocalizedError, Sendable, Equatable {
 public final class RayRenderer {
     public static let sampleRange = 1...4096
     public static let bounceRange = 1...16
+    /// Sample emitting surfaces and bright environments directly at every
+    /// bounce. Off, they are found only by scattered rays: the same image in
+    /// the limit with far more noise. Kept as a switch to check one against
+    /// the other.
+    public var samplesLights = true
+    /// The most luminance one sample may add past its first blurry surface:
+    /// that surface's own direct light is kept whole, bounced light beyond it
+    /// is limited. Nil, the default, is the unbiased image. A limit removes the
+    /// bright single pixels of caustics, and with them the light they carry.
+    public var clamp: Float?
     let cache = RayCache()
 
     public init() {}
@@ -35,7 +45,8 @@ public final class RayRenderer {
         guard scene.camera.isValid else { throw RayRenderError.invalidCamera }
         let width = settings.renderWidth, height = settings.renderHeight
         let world = cache.world(scene.allDraws)
-        let pass = RayPass(scene, world: world, width: width, height: height, samples: samples, bounces: bounces, seed: seed)
+        let pass = RayPass(scene, world: world, width: width, height: height, samples: samples, bounces: bounces, seed: seed,
+                           samplesLights: samplesLights, clamp: clamp)
         let side = 16, columns = (width + side - 1) / side
         let tiles = columns * ((height + side - 1) / side)
         let frost = SoftwareFrost(width: width, height: height, side: side, draws: scene.draws)
@@ -75,9 +86,12 @@ struct RayPass: Sendable {
     let optics: V4
     let clip: Float?
     let softContact: Bool
+    let clamp: Float?
 
-    init(_ scene: RenderScene, world: RayWorld, width: Int, height: Int, samples: Int, bounces: Int, seed: UInt32) {
+    init(_ scene: RenderScene, world: RayWorld, width: Int, height: Int, samples: Int, bounces: Int, seed: UInt32,
+         samplesLights: Bool = true, clamp: Float? = nil) {
         self.world = world
+        self.clamp = clamp
         self.seed = seed
         self.samples = samples
         self.bounces = bounces
@@ -93,7 +107,7 @@ struct RayPass: Sendable {
         fog = max(0, scene.fogDensity)
         clip = scene.clipBelowWater ? scene.waterLevel.map { Float($0 - camera.position.y) } : nil
         lighting = SoftwareLighting(scene, extent: center * pixelSize, shadows: nil, reflection: nil)
-        lights = RayLights(scene)
+        lights = RayLights(scene, sampling: samplesLights)
     }
 
     struct PrimaryPane {
@@ -153,6 +167,7 @@ struct RayPass: Sendable {
         var depth = reflected == nil ? 0 : 1
         var lower = minimum, upper = maximum, traveled: Float = 0
         var foamBed: Float?
+        var limit = RayClamp(clamp)
         while depth <= bounces {
             let hit = world.hit(origin: origin, direction: direction, minimum: lower, maximum: upper,
                                 oceanNormals: lighting.bedAbsorption != nil)
@@ -164,6 +179,7 @@ struct RayPass: Sendable {
             guard let hit else {
                 let probe = depth == 0 ? nil : lighting.imageLighting.map { $0.radiance(direction) * lights.environmentWeight(direction, previousPDF: previousPDF) }
                 radiance += throughput * (water ?? probe ?? lighting.sky(direction))
+                limit.arrived(radiance)
                 break
             }
             if let water {
@@ -210,8 +226,12 @@ struct RayPass: Sendable {
                                                  footprint: width, lighting: lighting)
             let vertex = RayVertex(position: position, face: hit.geometric, view: view,
                                    surface: surface, kind: material.kind)
-            let emission = lights.emission(material.emission, hit: hit, view: view, previousPDF: previousPDF)
-            let direct = lights.direct(world, vertex, &rng, last: depth == bounces)
+            let emitted = material.tracedEmission(hit, draw: draw, direction: direction, footprint: width,
+                                                  primary: previousPDF == 0 && depth == 0)
+            let emission = lights.emission(emitted, hit: hit, view: view, previousPDF: previousPDF)
+            let closes = depth == bounces && lights.gathers && !material.kind.isLiquid && material.kind != .glass
+            let direct = lights.direct(world, vertex, &rng, last: depth == bounces && !closes)
+            limit.arrived(radiance + throughput * emission)
             radiance += throughput * (emission + direct)
             if surface.seaFoam > 0 {
                 radiance += throughput * lighting.oceanAmbient * SoftwareCoast.bubbles * surface.seaFoam
@@ -257,7 +277,10 @@ struct RayPass: Sendable {
                 }
                 bounceWeight = 1 / f
             }
-            guard depth < bounces else { break }
+            guard depth < bounces else {
+                if closes { radiance += throughput * gather(vertex, occlusion: surface.occlusion, &rng) }
+                break
+            }
             if material.kind == .water || material.kind == .liquid {
                 let entering = material.kind == .liquid ? water == nil : hit.geometric.y >= 0
                 let event = dielectric(vertex, entering: entering, &rng)
@@ -290,6 +313,7 @@ struct RayPass: Sendable {
                 throughput *= response.factor * (bounceWeight / response.pdf)
                 previousPDF = response.pdf
                 divergence = max(divergence, event.specular ? vertex.bsdf.alpha : 0.5)
+                limit.bounced(blurry: vertex.bsdf.blurs(event.specular))
             }
             if throughput == .zero { break }
             if depth >= 2 {
@@ -303,26 +327,6 @@ struct RayPass: Sendable {
             upper = .infinity
             traveled = 0
         }
-        return radiance
-    }
-
-    private func dielectric(_ v: RayVertex, entering: Bool, _ rng: inout RaySampler)
-        -> (direction: V3, weight: Float, transmitted: Bool) {
-        let n = v.bsdf.frame.z, view = v.bsdf.view
-        let eta: Float = entering ? 1 / 1.333 : 1.333
-        let cosine = saturate(dot(view, n))
-        let discriminant = 1 - eta * eta * (1 - cosine * cosine)
-        let grazing = 1 - cosine, square = grazing * grazing
-        let fresnel: Float = discriminant <= 0 ? 1 : 0.0204 + 0.9796 * square * square * grazing
-        // Spend more samples on faint, high-contrast reflections while retaining
-        // the Fresnel energy split. Total internal reflection always reflects.
-        let probability = fresnel.squareRoot()
-        if rng.next() < probability {
-            var reflection = n * (2 * cosine) - view
-            if dot(v.face, reflection) <= 0 { reflection = v.face * (2 * dot(v.face, view)) - view }
-            return (normalized(reflection), fresnel / probability, false)
-        }
-        let refraction = n * (eta * cosine - discriminant.squareRoot()) - view * eta
-        return (normalized(refraction), (1 - fresnel) / (1 - probability), true)
+        return limit.settled(radiance)
     }
 }

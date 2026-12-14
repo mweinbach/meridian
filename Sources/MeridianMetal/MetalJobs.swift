@@ -4,7 +4,7 @@ import Meridian
 
 /// Native frame sources for render jobs. Metal raster and path tracing live
 /// here; the portable renderers come from the core.
-@MainActor func frameRenderer(_ kind: RenderJobRenderer, samples: Int, bounces: Int, denoise: Bool,
+@MainActor func frameRenderer(_ kind: RenderJobRenderer, samples: Int, bounces: Int, denoise: Bool, clamp: Float? = nil,
                               backend: AppleRenderer.Backend = .automatic, metalFX: Bool = false) throws -> FrameRenderer {
     switch kind {
     case .metal:
@@ -14,6 +14,7 @@ import Meridian
         }
     case .metalPath:
         let tracer = try MetalRayRenderer()
+        tracer.clamp = clamp
         let name = "Metal path tracing · \(tracer.device.name)" + (denoise ? " · denoised" : "")
         var frames = FrameRenderer(name: name, indirect: false, samples: samples, bounces: bounces) { scene, settings, seed in
             try autoreleasepool {
@@ -26,7 +27,7 @@ import Meridian
             }
         }
         return frames
-    case .software, .cpuPath: return try FrameRenderer.portable(kind, samples: samples, bounces: bounces)
+    case .software, .cpuPath: return try FrameRenderer.portable(kind, samples: samples, bounces: bounces, clamp: clamp)
     }
 }
 
@@ -66,7 +67,7 @@ struct JobFailure: Error, CustomStringConvertible {
 
 @MainActor func renderItem(_ plan: RenderJobPlan, game: Game, ticks: Int, base: URL, item: Int,
                        backend: AppleRenderer.Backend = .automatic, metalFX: Bool = false) async throws -> RenderItemReport {
-    let frames = try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise,
+    let frames = try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, clamp: plan.clamp,
                                    backend: backend, metalFX: metalFX)
     guard plan.format == .movie else {
         return try RenderSequence.run(plan, game: game, ticks: ticks, base: base, renderer: frames, item: item) {
@@ -112,7 +113,7 @@ struct JobFailure: Error, CustomStringConvertible {
 
 /// Edits, animatics and contact sheets: several clips mixed in scene-linear light.
 @MainActor func renderEdit(_ plan: RenderJobPlan, base: URL, item: Int) async throws -> RenderItemReport {
-    let frames = try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise)
+    let frames = try frameRenderer(plan.renderer, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, clamp: plan.clamp)
     guard plan.format == .movie else {
         return try RenderSequence.render(plan, base: base, renderer: frames, item: item) { JobOutput.emit("progress", $0) }
     }

@@ -566,7 +566,12 @@ private extension Triangle {
             if ThinGlass.validNormal(mapped, geometric: n, view: -direction) { surface.normal = mapped }
             surface.filterNormal(sample)
         }
-        return SoftwareGlass(surface, emission: material.emission, lighting: lighting,
+        var emitted = material.emission
+        if let map = material.emissionMap, emitted != .zero {
+            let texel = coords.rgb(map)
+            emitted *= V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
+        }
+        return SoftwareGlass(surface, emission: emitted, lighting: lighting,
                              position: ray * z, view: -direction)
     }
 
@@ -612,7 +617,12 @@ private extension Triangle {
         }
         surface.applyWeather(weather.wetness)
         surface.applyBasinFilm(lighting, material: material, at: position)
-        return (lighting.surface(surface, position: position, view: -direction, draw: draw),
+        var emitted: V3?
+        if let map = material.emissionMap, material.emission != .zero {
+            let texel = coords.rgb(map)
+            emitted = material.emission * V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
+        }
+        return (lighting.surface(surface, position: position, view: -direction, draw: draw, emitted: emitted),
                 material.kind == .skin && surface.character.mask > 0)
     }
 }

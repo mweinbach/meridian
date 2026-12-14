@@ -14,6 +14,8 @@ m="$PWD/.build/release/meridian"
 
 `--raytrace` uses the Metal path tracer, and `--cpu-trace` uses the portable CPU tracer. Both trace `--samples` paths per pixel for each 60 Hz pose (default 16) with `--bounces` indirect bounces (default 3). `--denoise` applies the Metal denoiser to each pose.
 
+Surfaces that emit, from a colour or an emission map, and bright parts of an environment are sampled directly by both path tracers, so a lamp panel or a neon sign lights a shot without help from the sun. Film output is unbiased by default. The one biased option is `clamp` on a job item: the most luminance a path sample may add past its first blurry surface. Direct light, and anything seen directly or in a sharp mirror, is kept whole; bounced light beyond a diffuse or rough surface is limited to that value. It takes out the bright single pixels of caustics, such as a sun reflected by chrome onto a floor, and the light they carry with them. Leave it out unless a shot needs it, and then set it well above the scene's ordinary indirect light, for example 4 to 10 for a scene exposed around 1.
+
 Accumulation restarts on every pose. Each pose is seeded from its simulation tick (`seed = tick + 1`). As a result, noise does not repeat between frames, and re-rendering a frame reproduces it bit for bit.
 
 With a nonzero `--shutter`, each output frame averages the real simulation poses inside the shutter window. No in-between poses are invented. A 180° shutter at 24 fps averages two or three 60 Hz poses per frame.
@@ -53,7 +55,7 @@ The files are OpenEXR 2 scanline images with HALF and FLOAT channels and `lineOr
 | `Z` | `depth` | Distance along the camera axis in metres. Background is `1e10`. |
 | `N.X` `N.Y` `N.Z` | `normal` | World-space unit shading normal. Background is 0. |
 | `albedo.R` `.G` `.B` | `albedo` | Base colour after textures |
-| `emission.R` `.G` `.B` | `emission` | Emitted radiance |
+| `emission.R` `.G` `.B` | `emission` | Emitted radiance: the emission colour times its map and strength |
 | `motion.u` `motion.v` | `motion` | Screen-space motion in output pixels, defined below |
 | `CryptoObject00.RGBA`, `CryptoObject01.RGBA` | `object` | Cryptomatte object IDs with coverage, four ranks |
 
@@ -225,6 +227,7 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `fps`, `shutter` | 30, 0 | Rates 24, 25, 30 or 60. Without `shutterSamples`, the shutter must cover at least one tick. |
 | `renderer` | `metal` | `metal` (raster), `software`, `metalPath`, `cpuPath` |
 | `samples`, `bounces`, `denoise` | 64, 3, false | Path renderers only; `denoise` is for `metalPath` only |
+| `clamp` | none | Path renderers only. Cap on the bounced light a sample adds past its first blurry surface, above 0. Biased; omit for the true image. |
 | `passes`, `passFiles`, `matteSamples` | none, false, 3 | Sequences only |
 | `passSamples` | pixel centres | Rays per pixel for sampled passes, 1...256; needs `passes`, excludes `matteSamples` |
 | `codec`, `transform` | h264/filmic (movie), linear (EXR), filmic (PNG) | See above |

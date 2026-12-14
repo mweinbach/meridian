@@ -149,6 +149,7 @@ public final class MetalRenderer {
             if !shadowsOnly {
                 encoder.setFragmentTexture(try texture(material.normalMap), index: 1)
                 encoder.setFragmentTexture(try texture(material.orm), index: 2)
+                encoder.setFragmentTexture(try texture(material.emissionMap), index: 11)
                 encoder.setFragmentTexture(try texture(draw.irradiance?.texture), index: 5)
             }
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: draw.mesh.indices.count,

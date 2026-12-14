@@ -3,11 +3,13 @@ import Meridian
 
 extension Catalog {
     static let materialCommands: [String: Operation] = [
-        "material": Operation("Manage the scene's named surface materials. Bind with put.visualMaterial; an entity's inline color tints, emission adds, nonzero metallic, roughness other than 0.7 and any map, shading, alphaCutoff, uv or physicalMaterial override the material.", required: ["action"], [
+        "material": Operation("Manage the scene's named surface materials. Bind with put.visualMaterial; an entity's inline color tints, emission adds (its map and strength override), nonzero metallic, roughness other than 0.7 and any map, shading, alphaCutoff, uv or physicalMaterial override the material.", required: ["action"], [
             "action": "list | get | set | rename | remove | assign | users | extract",
             "name": "material key; built-in presets: \(VisualMaterial.presets.keys.sorted().joined(separator: ", "))",
             "base": "set: copy a material or preset before applying fields",
             "color": "base color linear RGB", "emission": "emitted radiance linear RGB",
+            "emissionMap": "color texture key whose texels scale emission, or null; with no emission color the map glows at its own values",
+            "emissionStrength": "multiplier on emitted radiance, 0...65504, or null for 1",
             "metallic": "0...1", "roughness": "0...1",
             "texture": "sRGB color texture key or null", "normalMap": "normal key or null", "orm": "ORM key or null",
             "height": "height texture key or null; exported as USD displacement",
@@ -34,7 +36,7 @@ extension AgentSession {
         case "list": allowed = []
         case "get", "users", "remove": allowed = ["name"]
         case "set": allowed = ["name", "base", "color", "emission", "metallic", "roughness", "texture", "normalMap", "orm",
-                               "height", "shading", "alphaCutoff", "uv", "physicalMaterial"]
+                               "height", "shading", "alphaCutoff", "uv", "physicalMaterial", "emissionMap", "emissionStrength"]
         case "rename": allowed = ["name", "to"]
         case "assign": allowed = ["name", "entities", "keepOverrides"]
         case "extract": allowed = ["name", "entity"]
@@ -118,11 +120,13 @@ extension AgentSession {
             m.normalMap = try a.mapName("normalMap", keeping: m.normalMap)
             m.orm = try a.mapName("orm", keeping: m.orm)
             m.height = try a.mapName("height", keeping: m.height)
+            m.emissionMap = try a.mapName("emissionMap", keeping: m.emissionMap)
+            m.emissionStrength = try a.patch("emissionStrength", m.emissionStrength)
             m.shading = try a.patch("shading", m.shading)
             m.alphaCutoff = try a.patch("alphaCutoff", m.alphaCutoff)
             if let value = a.fields["uv"] { m.uv = value == .null ? nil : try uvMapping(value) }
             m.physicalMaterial = try a.mapName("physicalMaterial", keeping: m.physicalMaterial)
-            guard m.isValid else { throw Fault("Use radiance colors, metallic, roughness and alphaCutoff in 0...1 and a valid UV transform") }
+            guard m.isValid else { throw Fault("Use radiance colors, metallic, roughness and alphaCutoff in 0...1, emissionStrength in 0...65504 and a valid UV transform") }
             try game.setVisualMaterial(m, named: name)
             return changed(m)
         }
@@ -146,7 +150,8 @@ extension MCPServer {
                     "minItems": .integer(3), "maxItems": .integer(3)]
         case "metallic", "roughness": return number(0, 1)
         case "alphaCutoff": return number(0, 1, nullable: true)
-        case "texture", "normalMap", "orm", "height", "physicalMaterial": return nullableString
+        case "texture", "normalMap", "orm", "height", "physicalMaterial", "emissionMap": return nullableString
+        case "emissionStrength": return number(0, 65504, nullable: true)
         case "name" where operation == "material": return nullableString
         case "shading":
             return ["type": .array([.string("string"), .string("null")]),

@@ -64,6 +64,7 @@ final class GLBWriter {
     private var materials: [Object] = [], images: [Object] = []
     private var imageIndex: [ImageKey: Int] = [:]
     private var bright = false
+    private var scaled: [ObjectIdentifier: (Texture2D, Float)] = [:]
 
     private func view(_ length: Int, target: Int? = nil) -> Int {
         let start = aligned
@@ -98,6 +99,14 @@ final class GLBWriter {
         return ["index": index]
     }
 
+    /// One unit-range copy per map, so instances still share an image.
+    private func normalized(_ map: Texture2D) -> (Texture2D, Float) {
+        if let known = scaled[ObjectIdentifier(map)] { return known }
+        let result = map.unitRange()
+        scaled[ObjectIdentifier(map)] = result
+        return result
+    }
+
     private func material(_ m: Material, name: String) -> Int {
         let c = m.color
         var pbr: Object = ["baseColorFactor": [saturate(c.x), saturate(c.y), saturate(c.z), 1],
@@ -119,8 +128,14 @@ final class GLBWriter {
             if m.corneaRadius > 0 { extras["meridianIrisRadius"] = m.corneaRadius }
             surface["extras"] = extras
         }
-        let strength = max(1, max(m.emission.x, max(m.emission.y, m.emission.z)))
+        var strength = max(1, max(m.emission.x, max(m.emission.y, m.emission.z)))
         let e = m.emission / strength
+        if let map = m.emissionMap, m.emission != .zero {
+            // glTF images hold zero to one. Carry a brighter map's range in the strength.
+            let (stored, peak) = normalized(map)
+            strength *= peak
+            surface["emissiveTexture"] = image(stored, sRGB: true)
+        }
         surface["emissiveFactor"] = [e.x, e.y, e.z]
         if strength > 1 {
             bright = true

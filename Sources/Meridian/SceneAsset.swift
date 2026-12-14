@@ -137,6 +137,7 @@ struct Assets {
             throw SceneError.missingAsset(key)
         }
         guard source.color.validRadiance, source.emission.validRadiance,
+              VisualMaterial.validStrength(source.emissionStrength),
               source.materialOverrides.map(Entity.validOverrides) != false else { throw SceneError.invalidEntity(source.id) }
         let entity = appearance(source)
         guard !entity.id.isEmpty, entity.position.inWorld, entity.velocity.inWorld,
@@ -200,7 +201,8 @@ struct Assets {
         if let stack = entity.poseStack { try validatePoseStack(stack, on: entity) }
         if let keys = entity.shapeKeys { try validateShapeKeys(keys, on: entity) }
         let height = entity.visualMaterial.flatMap { VisualMaterial.named($0, library: materials) }?.height
-        for (name, kind) in [(entity.texture,"texture"), (entity.normalMap,"normal"), (entity.orm,"orm"), (height,"height")] {
+        for (name, kind) in [(entity.texture,"texture"), (entity.normalMap,"normal"), (entity.orm,"orm"), (height,"height"),
+                             (entity.emissionMap,"texture")] {
             guard let key = name else { continue }
             if textures[key] == nil || (files[key] != nil && files[key]?.kind != kind) {
                 throw SceneError.missingAsset(key)

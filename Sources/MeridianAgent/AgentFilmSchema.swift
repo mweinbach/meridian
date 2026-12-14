@@ -26,6 +26,8 @@ extension MCPServer {
                     "items": .object(choices(RenderPass.allCases.map(\.rawValue)))]
         case "width" where item, "height" where item: return number(1, 16384, integer: true)
         case "scale" where item: return number(0.1, 4)
+        case "clamp" where item || operation == "render":
+            return ["type": .string("number"), "exclusiveMinimum": .integer(0), "maximum": .integer(65504)]
         case "shutter" where item: return number(0, 360)
         case "ticks" where item: return number(1, 216_000, integer: true)
         case "startTick" where item: return number(0, 216_000, integer: true)

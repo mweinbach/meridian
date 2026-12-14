@@ -28,51 +28,37 @@ struct RayVertex {
 }
 
 struct RayLights: Sendable {
-    private struct Emitter: Sendable {
-        let draw, triangle: Int
-        let area, cumulative: Float
-    }
-
     private let points: [LocalLight]
     private let sun: RayFrame
     private let sunColor: V3
     private let sunSpread: Float
-    private let emitters: [Emitter]
+    let emitters: RayEmitters?
     private let total: Float
-    private let environment: RayEnvironment?
+    let environment: RayEnvironment?
+    private let sampling: Bool
 
-    init(_ scene: RenderScene) {
+    /// Whether a path's last vertex has light to look for along a scattered
+    /// ray: emitting surfaces, or an environment bright enough to sample.
+    var gathers: Bool { emitters != nil || environment != nil }
+
+    /// `sampling` off leaves emitters and the environment to be found by
+    /// scattered rays alone: slower to converge, and the same answer.
+    init(_ scene: RenderScene, sampling: Bool = true) {
+        self.sampling = sampling
         sun = RayFrame(normalized(scene.sunDirection))
         sunColor = scene.sunColor
         sunSpread = scene.effects.map { 1 - cosf($0.sunAngle) } ?? 0.0000108
         points = scene.lights.map { LocalLight($0, eye: scene.camera.position) }
-        var list = [Emitter]()
-        var sum: Float = 0
-        // Draw uniformly over emitting area, weighted by emitted luminance.
-        // This also lets us evaluate the PDF at a BRDF hit without a lookup.
-        for (index, draw) in scene.allDraws.enumerated() where draw.material.emission != .zero {
-            let luminance = rayLuminance(draw.material.emission)
-            let mesh = draw.mesh
-            for i in stride(from: 0, to: mesh.indices.count, by: 3) {
-                let a = mesh.vertices[Int(mesh.indices[i])].position
-                let b = mesh.vertices[Int(mesh.indices[i + 1])].position
-                let c = mesh.vertices[Int(mesh.indices[i + 2])].position
-                let area = 0.5 * length(cross((b - a) * draw.scale, (c - a) * draw.scale))
-                let weight = area * luminance
-                guard weight > 0 else { continue }
-                sum += weight
-                list.append(Emitter(draw: index, triangle: i, area: area, cumulative: sum))
-            }
-        }
-        emitters = list
-        total = sum
+        let list = RayEmitters(scene.allDraws)
+        emitters = list.total > 0 ? list : nil
+        total = emitters?.total ?? 0
         environment = RayEnvironment(scene.imageLighting)
     }
 
     /// MIS weight for image light reached by a BSDF-sampled ray. One when
     /// the environment is not sampled directly or the previous event was not.
     func environmentWeight(_ direction: V3, previousPDF: Float) -> Float {
-        guard let environment, previousPDF > 0 else { return 1 }
+        guard sampling, let environment, previousPDF > 0 else { return 1 }
         return weight(previousPDF, against: environment.pdf(direction))
     }
 
@@ -82,11 +68,14 @@ struct RayLights: Sendable {
         return 1 / (1 + ratio * ratio)
     }
 
+    /// Light a surface emits toward the ray that hit it, weighted against
+    /// the chance that direct sampling at the previous vertex chose this point.
     func emission(_ color: V3, hit: RayHit, view: V3, previousPDF: Float) -> V3 {
-        guard previousPDF > 0, total > 0, color != .zero else { return color }
+        guard sampling, previousPDF > 0, let emitters, color != .zero else { return color }
         let cosine = dot(hit.geometric, view)
         guard cosine > 0 else { return .zero }
-        let lightPDF = (rayLuminance(color) / total) * hit.distance * hit.distance / cosine
+        let density = emitters.density(draw: hit.draw, triangle: hit.triangle / 3, weights: V2(hit.weights.y, hit.weights.z))
+        let lightPDF = (density / total) * hit.distance * hit.distance / cosine
         return color * weight(previousPDF, against: lightPDF)
     }
 
@@ -124,6 +113,7 @@ struct RayLights: Sendable {
             guard factor != .zero, visible(world, v, direction, point.center) else { continue }
             result += factor * point.radiance * (cone * falloff * falloff / max(0.01, squared))
         }
+        guard sampling else { return result }
         if total > 0 { result += areaLight(world, v, &rng, last: last) }
         if let environment { result += imageLight(environment, world, v, &rng, last: last) }
         return result
@@ -141,24 +131,25 @@ struct RayLights: Sendable {
     }
 
     private func areaLight(_ world: RayWorld, _ v: RayVertex, _ rng: inout RaySampler, last: Bool) -> V3 {
-        let key = rng.next() * total
-        var low = 0, high = emitters.count - 1
-        while low < high {
-            let mid = (low + high) / 2
-            if key < emitters[mid].cumulative { high = mid }
-            else { low = mid + 1 }
-        }
-        let emitter = emitters[low], draw = world.draws[emitter.draw]
-        let mesh = draw.mesh, i = emitter.triangle
+        guard let emitters else { return .zero }
+        let patch = emitters.pick(rng.next()), draw = world.draws[Int(patch.draw)]
+        let mesh = draw.mesh, i = Int(patch.triangle) * 3
         let a = mesh.vertices[Int(mesh.indices[i])], b = mesh.vertices[Int(mesh.indices[i + 1])]
         let c = mesh.vertices[Int(mesh.indices[i + 2])]
         let r = rng.next().squareRoot(), t = rng.next()
-        let w = V3(1 - r, r * (1 - t), r * t)
+        var w = V3(1 - r, r * (1 - t), r * t)
+        let table = emitters.tables[Int(patch.draw)]
+        if table.divisions > 1 {
+            let inner = RayEmitters.point(Int(patch.cell), divisions: Int(table.divisions), V2(w.y, w.z))
+            w = V3(1 - inner.x - inner.y, inner.x, inner.y)
+        }
         let material = draw.material
+        let uv = a.uv * w.x + b.uv * w.y + c.uv * w.z
         if material.alphaCutoff > 0, let map = material.albedo {
-            let uv = a.uv * w.x + b.uv * w.y + c.uv * w.z
             if map.sample(uv, lod: 0).w < material.alphaCutoff { return .zero }
         }
+        let emitted = material.emitted(at: uv)
+        guard emitted != .zero else { return .zero }
         let target = draw.transform(a.position * w.x + b.position * w.y + c.position * w.z)
         let delta = target - v.position
         let squared = dot(delta, delta)
@@ -168,10 +159,11 @@ struct RayLights: Sendable {
         guard response.factor != .zero else { return .zero }
         let edge1 = draw.transform(b.position - a.position) - draw.offset
         let edge2 = draw.transform(c.position - a.position) - draw.offset
-        let cosine = abs(dot(direction, cross(edge1, edge2))) / (2 * emitter.area)
+        let cosine = abs(dot(direction, cross(edge1, edge2))) / (2 * patch.area)
         guard cosine > 0, visible(world, v, direction, target) else { return .zero }
-        let pdf = (rayLuminance(material.emission) / total) * squared / cosine
+        let density = emitters.densities[Int(table.first) + Int(patch.triangle) * table.stride + Int(patch.cell)]
+        let pdf = (density / total) * squared / cosine
         let mis: Float = last ? 1 : weight(pdf, against: response.pdf)
-        return response.factor * material.emission * (mis / pdf)
+        return response.factor * emitted * (mis / pdf)
     }
 }

@@ -10,6 +10,8 @@ Scenes saved before material libraries existed load and render exactly as before
 | --- | --- | --- |
 | `color` | linear RGB radiance, ≥ 0 | Base colour; multiplies `texture` |
 | `emission` | linear RGB radiance, ≥ 0 | Emitted radiance |
+| `emissionMap` | `texture` asset | Colour map whose texels multiply `emission`. With no emission colour the map glows at its own values |
+| `emissionStrength` | 0…65504 | Multiplies the emitted radiance. Left out, it is 1 |
 | `metallic`, `roughness` | 0…1 | Factors; multiply the ORM map's blue and green channels |
 | `texture` | sRGB `texture` asset | Colour map; alpha drives `alphaCutoff` |
 | `normalMap` | `normal` asset | Tangent-space normal map |
@@ -34,6 +36,7 @@ An entity's inline look is applied on top of its material, field by field. The d
 | --- | --- |
 | `color` | Multiplies the material colour; white is neutral |
 | `emission` | Adds to the material emission |
+| `emissionMap`, `emissionStrength` | Override when set |
 | `metallic` | Overrides when nonzero, or when pinned |
 | `roughness` | Overrides when it is not 0.7, or when pinned |
 | `texture`, `normalMap`, `orm`, `shading`, `alphaCutoff`, `uv`, `physicalMaterial` | Override when set |
@@ -47,6 +50,40 @@ An inline metallic of 0 or roughness of 0.7 normally means "inherit". To overrid
 ```
 
 Only `metallic` and `roughness` can be pinned, because every other field already has a neutral value that can't be mistaken for an override. The list must be nonempty, sorted and free of duplicates. Scenes without pins don't write the key, so existing scenes load, resolve and save exactly as before. `extract` and `assign` with `keepOverrides:false` clear pins along with the rest of the inline look.
+
+## Emission
+
+A surface emits `emission` × `emissionMap` × `emissionStrength`, in the engine's radiance units: the same units as `environment.sunColor` and a panorama's pixels. A white wall under a sun of 5 reflects about 1.6, so an emission of 1 to 3 reads as a lit screen, 10 to 40 as a lamp, and several hundred as a bare filament.
+
+- **Colour only.** `"emission":[6,5,3]` glows evenly.
+- **A map.** `emissionMap` names a `texture` asset. Its texels multiply the colour, so a sign glows in its letters and stays dark between them. With `emission` left at zero the map glows at its own values, as if the colour were white.
+- **Range above one.** A PNG stops at 1. Put the brightness in `emissionStrength`, or use an OpenEXR map, which keeps its values up to 65504. `generateTexture` writes one with `"exr":["emission"]` (see [TextureGraphs](TextureGraphs.md)).
+- **Material sets.** `put` with `"material":"Name"` binds `Name/emission` when the set has one, along with the colour, normal and ORM maps. Nothing else is needed for a generated material to glow.
+
+What each renderer does with it:
+
+| Renderer | Sees the glow | Lights other surfaces |
+| --- | --- | --- |
+| CPU path tracer (`render` with `samples`) | Yes, per texel | Yes. Emitting triangles are sampled directly at every bounce, weighted by their power, and combined with scattered rays by multiple importance sampling. A map is sampled in proportion to its brightness, so a thin bright line in a dark map is found as easily as a full panel |
+| Metal path tracer (`backend: metal` with `samples`) | Yes, per texel | Yes, with the same light list and the same weighting |
+| Software rasteriser | Yes, per texel, added after lighting | No. Add a light to the entity (`light`) to stand in for it |
+| Metal real-time and film raster | Yes, per texel, added after lighting, so it feeds bloom | Only through the scene's indirect lighting (`environment.indirect`), which gathers the map texel by texel at a coarse level. It casts no sharp shadows. Add a `light` for a direct, shadowed contribution |
+| Desktop GL and Android | No change: they do not read the map | No |
+
+Direct sampling of emitters is unbiased: it changes the noise, not the image a render converges to. `EmissionLightTests` checks a panel-lit room against the closed form, with sampling on and off.
+
+Emitters are sampled by area, so a very large dim emitter and a tiny bright one are both handled. A scene with thousands of separate emitting objects is still one list with one sample per bounce; noise grows with how many of them matter at a point.
+
+A polished object beside a bright emitter throws caustics, which a path tracer renders as scattered bright pixels. `clamp` on `render` limits them at the cost of some bounced light; see [Bright single pixels](Environments.md#bright-single-pixels).
+
+`Examples/Emission` holds three scenes lit only by emission: a generated neon sign in a room, glowing cracks from a texture graph, and a lamp panel over three spheres. Run them in a project, as the texture presets are run:
+
+```sh
+meridian project create Lab --workspace "$ws" --no-remember
+meridian run Examples/Emission/NeonSign.jsonl --workspace "$ws" --project Lab
+```
+
+Each writes a CPU path-traced, a Metal path-traced and a Metal raster still to `Lab/Renders`. The raster still shows the glow and none of its light, as the table says.
 
 ## Animation
 
@@ -81,6 +118,7 @@ cat > "$ws/materials.jsonl" <<'EOF'
 {"op":"material","action":"set","name":"Hull","roughness":0.2}
 {"op":"assert","path":"/visualMaterials/Hull/roughness","equals":0.2}
 {"op":"put","name":"Lamp","mesh":"sphere","position":[1.5,2,0],"emission":[6,5,3],"roughness":0.3}
+{"op":"put","name":"Beacon","position":[-2,1,0],"emissionMap":"Rust/color","emissionStrength":4}
 {"op":"material","action":"extract","name":"Warm lamp","entity":"Lamp"}
 {"op":"material","action":"users","name":"Hull"}
 {"op":"save"}
@@ -96,7 +134,7 @@ A material's `physicalMaterial` becomes the default contact material for each us
 
 ### Agents and MCP
 
-`put` accepts `visualMaterial` (a string, or `null` to unbind). `inspect` and `assert` expose the library at `/visualMaterials/<name>/<field>`. The MCP tool schema types each field, including the action enum, ranges and nullable map keys.
+`put` accepts `visualMaterial` (a string, or `null` to unbind), and `emissionMap` and `emissionStrength` beside `emission`. `inspect` and `assert` expose the library at `/visualMaterials/<name>/<field>`. The MCP tool schema types each field, including the action enum, ranges and nullable map keys.
 
 ## Swift API
 

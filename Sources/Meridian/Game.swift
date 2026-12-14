@@ -73,6 +73,11 @@ public struct Entity: Codable, Sendable, Equatable {
     /// Inline `metallic` or `roughness` kept even at its neutral value while a
     /// material is bound, so an override can be exactly 0 or 0.7. Sorted, unique.
     public var materialOverrides: [String]?
+    /// Colour texture whose texels scale `emission`, so a surface glows in a
+    /// pattern. A map with no emission colour glows at its own values.
+    public var emissionMap: String?
+    /// Multiplies the emitted radiance of the colour and the map. Absent means 1.
+    public var emissionStrength: Float?
     /// Attach visual children in parent model rest space, not joint-local axes.
     public var joint: String?
     /// Layers, joint keys and constraints over the clip, on the world clock.
@@ -1177,10 +1182,12 @@ public final class Game {
         let albedo = entity.texture.flatMap { assets.textures[$0] }
         let normal = entity.normalMap.flatMap { assets.textures[$0] }
         let orm = entity.orm.flatMap { assets.textures[$0] }
+        let glow = entity.emissionMap.flatMap { assets.textures[$0] }
         if entity.isFluid {
             let mesh: Mesh?
             var surface = Material(color: entity.liquidColor, roughness: entity.liquidRoughness,
-                                   emission: entity.emission, albedo: albedo, normalMap: normal, kind: .liquid, orm: orm)
+                                   emission: entity.emitted(.zero, mapped: false), albedo: albedo, normalMap: normal,
+                                   kind: .liquid, orm: orm)
             if let liquid = entity.liquid {
                 let quality = selectedLiquidQuality(for: entity, eye: eye, fovY: fovY ?? viewCamera.fovY, override: liquidQuality)
                 mesh = liquidMesh(entity.id, quality: quality)
@@ -1210,7 +1217,8 @@ public final class Game {
             for (i, part) in parts.enumerated() {
                 var material = part.material
                 material.color *= entity.color
-                material.emission += entity.emission
+                material.emissionMap = glow ?? material.emissionMap
+                material.emission = entity.emitted(material.emission, mapped: glow != nil)
                 material.albedo = albedo ?? material.albedo
                 material.normalMap = normal ?? material.normalMap
                 material.orm = orm ?? material.orm
@@ -1232,8 +1240,8 @@ public final class Game {
         let cutoff = entity.alphaCutoff ?? 0
         let colorMap = cutoff > 0 ? maskCache.filtered(albedo, cutoff: cutoff) : albedo
         var material = Material(color: entity.color, metallic: entity.metallic, roughness: entity.roughness,
-                                emission: entity.emission, albedo: colorMap, normalMap: normal, kind: kind,
-                                orm: orm, alphaCutoff: cutoff)
+                                emission: entity.emitted(.zero, mapped: glow != nil), albedo: colorMap, normalMap: normal,
+                                kind: kind, orm: orm, alphaCutoff: cutoff, emissionMap: glow)
         basinFilm?.bind(&material, entity:entity, game:self)
         if entity.cloth != nil { applyFabricMoisture(to: &material, on: entity) }
         if entity.fracture != nil || entity.fragment != nil {
@@ -1342,6 +1350,7 @@ public final class Game {
                         keep(part.material.albedo)
                         keep(part.material.normalMap)
                         keep(part.material.orm)
+                        keep(part.material.emissionMap)
                     }
                 } else if entity.parent == cinematic, entity.cloth != nil || assets.grooms[entity.mesh] != nil {
                     let entity = appearance(of: entity)

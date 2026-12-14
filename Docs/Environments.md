@@ -204,13 +204,84 @@ for information only; it never affects the image.
 
 ## Sun and raster renders
 
-The CPU path tracer (`render` with `samples`) samples bright parts of an
-environment directly, with multiple importance sampling. It does this when
-pixels at least 8 times brighter than the average carry a quarter or more of
-the light, as with a sun, a moon or softboxes. Smoother skies, including every
-sky bundled with the examples, are lit exactly as before. A generated sun
-then gives crisp shadows without fireflies. Set
-`environment.sunColor` to `[0,0,0]` so the sun is not counted twice.
+Both path tracers (`render` with `samples`, on the CPU or with
+`"backend":"metal"`) sample bright parts of an environment directly, with
+multiple importance sampling. They do this when pixels at least 8 times
+brighter than the average carry a quarter or more of the light, as with a
+sun, a moon or softboxes. Smoother skies, including every sky bundled with
+the examples, are lit exactly as before. A generated sun then gives crisp
+shadows. Set `environment.sunColor` to `[0,0,0]` so the sun is not counted
+twice.
+
+The Metal path tracer uses the same table as the CPU one: the same test for
+a concentrated image, the same weighting of each pixel by the brightest of
+its 3 × 3 neighbourhood, and the same balance against scattered rays.
+
+### The two path tracers compared
+
+The six presets in `Examples/Environments`, each rendered at 320 × 180 with
+64 samples by both path tracers and compared with a 2048-sample CPU render:
+
+| Preset | CPU mean | Metal mean | Difference | Without highlights | CPU error | Metal error | CPU spikes | Metal spikes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ClearNoon | 0.6542 | 0.6480 | -0.9% | +0.2% | 2.9% | 3.0% | 9 | 5 |
+| GoldenHour | 0.0952 | 0.1049 | +10.2% | +2.3% | 2.6% | 2.8% | 7 | 7 |
+| Night | 0.0053 | 0.0054 | +1.8% | +1.4% | 2.2% | 2.3% | 5 | 10 |
+| Overcast | 0.5641 | 0.5658 | +0.3% | +0.3% | 1.2% | 1.4% | 0 | 0 |
+| Product | 1.2437 | 1.2475 | +0.3% | +0.3% | 3.3% | 3.4% | 16 | 17 |
+| Studio | 0.2966 | 0.2991 | +0.8% | +0.8% | 2.0% | 2.2% | 18 | 17 |
+
+- **Mean** is the average luminance of the frame. **Without highlights**
+  leaves out the 29 pixels (0.05%) that are brightest in the reference: the
+  mirror images of the lights in the chrome sphere.
+- **Error** is the median difference of a pixel from the reference, relative
+  to the reference pixel plus 5% of the frame's mean.
+- **Spikes** counts pixels more than four times the median of their eight
+  neighbours.
+
+The two agree within a few percent and are equally noisy. The one large
+difference, GoldenHour's mean, comes from a single pixel: the sun's mirror
+image in the chrome sphere is smaller than a pixel, and it reads 422 on the
+CPU, 867 on Metal and 315 in the reference. Sixty-four samples do not settle
+a pixel like that on either renderer. At 2048 samples the Metal renderer
+reads 330 there, and the two frames' means are 0.0942 and 0.0953.
+
+### Bright single pixels
+
+A scene with a small bright light and a polished object has caustics: light
+that reaches a rough surface by way of the polished one, like the patch of
+sun a chrome sphere throws on the floor. A path tracer that starts at the
+camera finds this light only by chance, when a ray scattered by the floor
+happens to reflect off the chrome into the sun. Such a sample carries the
+sun's full radiance, thousands of times an ordinary one, and shows as a
+single bright pixel. GoldenHour's floor near the sphere has a few at 64
+samples.
+
+One part of this was a fault and is fixed without bias. At the last vertex
+of a path the direct sample of the sun used to stand alone, and on chrome
+that sample could be worth hundreds of thousands of times a normal one.
+Both path tracers now trace one scattered ray from the last vertex that
+looks only for emitters and the sampled environment, weighed against the
+direct sample.
+
+What remains is the caustic itself, and it is part of the true image. To
+trade it away, set `clamp` on `render` (or on a render job item): the most
+luminance one sample may add past its first blurry surface. A surface is
+blurry when it is diffuse or rougher than 0.2. Its own direct light, and
+anything seen directly or in a sharp mirror, is kept whole; light that
+bounces again after it is limited. The clamp is biased, it darkens
+caustics and strong bounced light, and it is off unless you set it:
+
+```json
+{"op":"render","width":640,"height":360,"samples":128,"bounces":4,"clamp":4,"png":"golden.png"}
+```
+
+With `clamp` 4, GoldenHour's spikes at 64 samples drop from 7 to 4 on the
+CPU and from 7 to 2 on Metal. Those left are the sun's own mirror image and
+pixels holding a sample at the limit, which a lower limit dims further. The
+frame's mean moves by less than 1%. Choose a value several times the
+brightness of the scene's ordinary bounced light; too low a value removes
+bounced light everywhere.
 
 The raster renderer and the real-time view light from the environment's
 diffuse and reflection terms only. Their shadows come from the scene's sun.
@@ -345,9 +416,9 @@ trial before you commit to a large image.
 
 ## Limits
 
-- **The Metal path tracer** (`render` with `samples` on the GPU) does not
-  yet sample environments directly. A small, bright sun renders noisily
-  there. Use the CPU path tracer, or widen the sun.
+- **Caustics** from a small bright light and a polished object render as
+  scattered bright pixels in both path tracers. See "Bright single pixels"
+  above for the `clamp` option.
 - **65504 per pixel.** Discs too bright for this at the chosen width are
   widened, and the report says so. Studio lights are limited to radiance
   65504.

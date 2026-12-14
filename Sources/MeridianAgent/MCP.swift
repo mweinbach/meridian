@@ -528,7 +528,8 @@ public final class MCPServer {
             shape = ["type": .array([.string("string"), .string("null")]),
                      "enum": .array([.string("dynamic"), .string("kinematic"), .string("trigger"), .null])]
         case "animation" where operation == "exportOBJ": shape["type"] = .string("string")
-        case "texture", "normalMap", "orm", "animation", "parent", "joint", "reveal", "cutscene": shape["type"] = .array([.string("string"), .string("null")])
+        case "texture", "normalMap", "orm", "emissionMap", "animation", "parent", "joint", "reveal", "cutscene": shape["type"] = .array([.string("string"), .string("null")])
+        case "emissionStrength": shape = ["type": .array([.string("number"), .string("null")]), "minimum": .integer(0), "maximum": .integer(65504)]
         case "yaw", "pitch", "roll", "near", "far", "fovY", "spin", "min", "max": shape["type"] = .string("number")
         case "exposure": shape = number(-24, 24)
         case "scale" where ["render","reviewWork","renderMovie"].contains(operation): shape = number(0.1, 4)

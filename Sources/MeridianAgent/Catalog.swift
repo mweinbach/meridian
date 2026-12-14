@@ -254,7 +254,7 @@ struct Catalog: Encodable {
             "animation": "model clip to pose; incompatible with retarget", "retarget": "retarget object to pose using another skeleton's clip",
             "time": "clip time in seconds >= 0, default current game time; omit both clip inputs for rest pose"
         ]),
-        "asset": Operation("Register an OBJ mesh, glTF/GLB model, PNG/PPM map or WAV clip. Inspect /models for parts, animations and jointNames. Saved scenes reference source files.", required: ["name", "kind", "path"], [
+        "asset": Operation("Register an OBJ mesh, glTF/GLB model, PNG, PPM or OpenEXR map or WAV clip. An OpenEXR map keeps values above one. Inspect /models for parts, animations and jointNames. Saved scenes reference source files.", required: ["name", "kind", "path"], [
             "name": "asset key, excluding cube and sphere", "kind": "mesh | model | groom | environment (2:1 RGBE .hdr) | texture (sRGB) | normal (linear) | orm (linear) | height (linear) | audio (WAV)", "path": "source file",
             "surface": "optional contact material on a color texture. put.surface overrides this per entity.",
             "physicalMaterial": "optional physical material on a color texture. An entity binding takes precedence."
@@ -305,7 +305,9 @@ struct Catalog: Encodable {
             "reverb": "room acoustics volume, independent of visibility or solidity, or null to clear",
             "color": "[r,g,b]", "emission": "[r,g,b]", "metallic": "float in 0...1", "roughness": "float in 0...1",
             "texture": "texture key or null to clear", "normalMap": "normal key or null to clear",
-            "orm": "occlusion (R), roughness (G), metallic (B) map key or null to clear"
+            "orm": "occlusion (R), roughness (G), metallic (B) map key or null to clear",
+            "emissionMap": "color texture key whose texels scale emission, or null to clear; alone it glows at its own values",
+            "emissionStrength": "multiplier on emitted radiance, 0...65504, or null for 1"
         ]),
         "world": Operation("Read an entity in world coordinates after applying its ancestors. Always reports orientation, the world rotation as a quaternion [x,y,z,w].", required: ["name"], ["name": "entity ID"]),
         "presented": Operation("Read the current visual world pose, including cutscene staging.", required: ["name"], ["name": "entity ID"]),
@@ -404,7 +406,7 @@ struct Catalog: Encodable {
         ]),
         "render": Operation("Render a frame with software or Metal. Adding samples selects path tracing. Preview a sequence and advance ticks on an isolated copy. Returns timing position, renderer, dimensions, visible geometry, HDR luminance and fingerprint.", [
             "viewpoint": "private shot override with position, lookAt, fovY and optional lens",
-            "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing",
+            "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing", "clamp": Catalog.clampNote,
             "sequence": "optional cutscene to start on the copy", "ticks": "advance the preview by 0...216000 ticks",
             "hud": "include gameplay HUD or cinematic subtitles on PNG and inline previews, default false",
             "samples": "path tracing samples per pixel, integer \(RayRenderer.sampleRange); omit for rasterization",
