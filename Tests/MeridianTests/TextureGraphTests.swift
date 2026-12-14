@@ -94,6 +94,16 @@ final class TextureGraphTests: XCTestCase {
         XCTAssertEqual(layers.channels["Y"]?.count, 96 * 96)
     }
 
+    /// Above 2048 × 2048 the PNG streams are compressed; they still match.
+    func testCompressedMapsMatchForAnyThreadCount() throws {
+        var g = try graph(#"{"nodes":{"n":{"kind":"noise","type":"value","scale":[16,4]}},"outputs":{"height":"n","roughness":"n"}}"#)
+        g.width = 2056
+        g.height = 2048
+        let one = try g.render(threads: 1), many = try g.render(threads: 6)
+        for (key, data) in one.files { XCTAssertEqual(data, many.files[key], key) }
+        XCTAssertEqual(try Texture2D(data: one.files["normal"]!, sRGB: false).levels[0].width, 2056)
+    }
+
     /// Every source and pattern repeats: moved by whole tiles it gives the
     /// same image, and the jump across the tile edge is no larger than the
     /// jumps between neighbouring texels inside it.

@@ -66,7 +66,7 @@ extension TextureKind {
     var spec: TextureKindSpec { Self.specs[self]! }
 
     static let specs: [TextureKind: TextureKindSpec] = {
-        let seed = i("seed", .whole(0, 0...65535), "added to the graph seed and node name")
+        let seed = i("seed", .whole(0, 0...65535), "mixed with the graph seed; equal seeds give equal layouts")
         let tilesOut = i("output", .choice(["mask", "id", "edge", "bevel"]),
                          "mask 1 on a tile 0 in the gap, id random 0..1 per tile, edge distance to the gap in tile heights, bevel 0..1 ramp")
         let bevel = i("bevel", .number(0.1, 0...1), "bevel width as a fraction of a tile")

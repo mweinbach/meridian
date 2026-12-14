@@ -130,7 +130,7 @@ extension TextureGraph {
             }
             let nodeSeed: UInt32
             if case .whole(let s)? = args.last, spec.inputs.last?.name == "seed" { nodeSeed = UInt32(s) } else { nodeSeed = 0 }
-            built.append(.init(kind: kind, name: name, args: args, seed: TextureHash.seed(seed, name: name, extra: nodeSeed)))
+            built.append(.init(kind: kind, name: name, args: args, seed: TextureHash.seed(seed, extra: nodeSeed)))
         }
         var outputs = [String: TextureProgram.Arg]()
         guard !outputs.isEmpty || !self.outputs.isEmpty else { throw fail("outputs is empty") }

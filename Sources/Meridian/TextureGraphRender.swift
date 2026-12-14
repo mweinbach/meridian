@@ -58,23 +58,25 @@ extension TextureGraph {
         let outputs = program.outputs, w = width, h = height
         // Filters in dependency order, each from a whole image of its input.
         var planes = [Int: TexturePlane]()
+        var heights: TexturePlane?
         for (index, node) in program.nodes.enumerated() where node.kind.isFilter {
             let input = program.arg(node, "input")
             let source: TexturePlane
             if case .node(let j) = input, let ready = planes[j] { source = ready }
+            else if case .node(let j) = input, case .node(j)? = outputs["height"], let heights { source = heights }
             else {
                 let colour = node.kind == .blur && { if case .node(let j) = input { program.nodes[j].colour } else if case .colour = input { true } else { false } }()
                 source = TexturePlane.evaluate(input, colour: colour, program: program, planes: planes, threads: threads)
+                // Keep the image of the height output instead of evaluating it twice.
+                if case .node(let j) = input, case .node(j)? = outputs["height"] { heights = source }
             }
             planes[index] = TextureFilters.run(node, program: program, input: source, threads: threads)
         }
-        let heights = outputs["height"].map { arg -> TexturePlane in
-            if case .node(let j) = arg, let ready = planes[j], !ready.colour { return ready }
-            return TexturePlane.evaluate(arg, colour: false, program: program, planes: planes, threads: threads)
+        if heights == nil, let arg = outputs["height"] {
+            if case .node(let j) = arg, let ready = planes[j], !ready.colour { heights = ready }
+            else { heights = TexturePlane.evaluate(arg, colour: false, program: program, planes: planes, threads: threads) }
         }
-        let derived = outputs["normal"] == nil ? heights.map {
-            TextureFilters.normal($0, strength: normalStrength ?? 1, threads: threads)
-        } : nil
+        let normalStrength = normalStrength ?? 1
         let exr = Set(exr ?? [])
         let emissionPlane = exr.contains("emission") ? outputs["emission"].map {
             TexturePlane.evaluate($0, colour: true, program: program, planes: planes, threads: threads)
@@ -87,7 +89,9 @@ extension TextureGraph {
             let format: PNGScanlines.Format = map == "height" ? .gray16 : (map == "color" && !opaque ? .rgba : .rgb)
             writers[map] = PNGScanlines(width: w, height: h, format: format, compress: compress)
         }
-        let frozen = planes, band = max(1, min(h, 524_288 / w)), batch = band * threads
+        // A fixed batch, whatever the thread count, so each PNG stream receives
+        // its rows in the same chunks on every machine.
+        let frozen = planes, frozenHeights = heights, batch = max(1, min(h, 2_097_152 / w))
         nonisolated(unsafe) let order = maps.map { ($0, writers[$0]!) }
         for first in stride(from: 0, to: h, by: batch) {
             let rows = min(batch, h - first)
@@ -95,8 +99,8 @@ extension TextureGraph {
             bytes.withUnsafeMutableBufferPointer { buffer in
                 nonisolated(unsafe) let target = buffer
                 TextureWork.rows(rows, threads: threads) { k in
-                    target[k] = Self.row(first + k, program: program, planes: frozen, heights: heights,
-                                         normals: derived, maps: maps, opaque: opaque)
+                    target[k] = Self.row(first + k, program: program, planes: frozen, heights: frozenHeights,
+                                         normalStrength: normalStrength, maps: maps, opaque: opaque)
                 }
             }
             let frozenBytes = bytes
@@ -113,7 +117,7 @@ extension TextureGraph {
     }
 
     private static func row(_ y: Int, program: TextureProgram, planes: [Int: TexturePlane], heights: TexturePlane?,
-                            normals: TexturePlane?, maps: [String], opaque: Bool) -> [String: [UInt8]] {
+                            normalStrength: Float, maps: [String], opaque: Bool) -> [String: [UInt8]] {
         let w = program.width, outputs = program.outputs
         let evaluator = TextureSpanEvaluator(program: program, planes: planes)
         let spot = evaluator.row(y)
@@ -146,11 +150,16 @@ extension TextureGraph {
                 result[map] = out
             case "normal":
                 var out = [UInt8](repeating: 128, count: w * 3)
-                if let normals {
-                    for x in 0..<w { for c in 0..<3 { out[x * 3 + c] = pngByte(normals.channels[c][y * w + x]) } }
-                } else if outputs["normal"] != nil {
+                if outputs["normal"] != nil {
                     let n = lane("normal", 0.5)
                     for x in 0..<w { for c in 0..<3 { out[x * 3 + c] = pngByte(n.channel(c)[x]) } }
+                } else if let heights {
+                    for x in 0..<w {
+                        let n = TextureFilters.normal(heights, x, y, strength: normalStrength)
+                        out[x * 3] = pngByte(n.x)
+                        out[x * 3 + 1] = pngByte(n.y)
+                        out[x * 3 + 2] = pngByte(n.z)
+                    }
                 } else {
                     for x in 0..<w { out[x * 3 + 2] = 255 }
                 }

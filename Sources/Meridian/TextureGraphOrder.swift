@@ -18,10 +18,10 @@ enum TextureHash {
     /// A number in 0..<1 from a hash.
     @inline(__always) static func unit(_ h: UInt32) -> Float { Float(h >> 8) * (1 / 16_777_216) }
 
-    static func seed(_ graph: UInt32, name: String, extra: UInt32) -> UInt32 {
-        var h: UInt32 = 2_166_136_261
-        for byte in name.utf8 { h = (h ^ UInt32(byte)) &* 16_777_619 }
-        return mix(h ^ mix(graph &+ 0x9e3779b9) ^ mix(extra &* 0x85ebca77 &+ 1))
+    /// Nodes of one kind with equal inputs and seed give the same pattern, so
+    /// a layout's edge and id can come from two nodes. Vary `seed` to differ.
+    static func seed(_ graph: UInt32, extra: UInt32) -> UInt32 {
+        mix(mix(graph &+ 0x9e3779b9) ^ mix(extra &* 0x85ebca77 &+ 1))
     }
 }
 

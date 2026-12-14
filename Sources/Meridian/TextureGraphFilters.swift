@@ -82,18 +82,22 @@ enum TextureFilters {
     /// one over a one-metre tile is 1/32 m of relief at strength one.
     static func normal(_ input: TexturePlane, strength: Float, threads: Int) -> TexturePlane {
         let w = input.width, h = input.height, out = TexturePlane(width: w, height: h, channels: 3)
-        let kx = strength * Float(w) / 64, ky = strength * Float(h) / 64
         TextureWork.rows(h, threads: threads) { y in
             for x in 0..<w {
-                let dx = (input.at(0, x - 1, y) - input.at(0, x + 1, y)) * kx
-                let dy = (input.at(0, x, y - 1) - input.at(0, x, y + 1)) * ky
-                let n = normalized(V3(dx, dy, 1)) * 0.5 + 0.5
+                let n = normal(input, x, y, strength: strength)
                 out.channels[0][y * w + x] = n.x
                 out.channels[1][y * w + x] = n.y
                 out.channels[2][y * w + x] = n.z
             }
         }
         return out
+    }
+
+    /// One encoded normal from wrapped central differences of a height image.
+    @inline(__always) static func normal(_ input: TexturePlane, _ x: Int, _ y: Int, strength: Float) -> V3 {
+        let dx = (input.at(0, x - 1, y) - input.at(0, x + 1, y)) * strength * Float(input.width) / 64
+        let dy = (input.at(0, x, y - 1) - input.at(0, x, y + 1)) * strength * Float(input.height) / 64
+        return normalized(V3(dx, dy, 1)) * 0.5 + 0.5
     }
 
     static func curvature(_ input: TexturePlane, radius: Float, strength: Float, threads: Int) -> TexturePlane {
