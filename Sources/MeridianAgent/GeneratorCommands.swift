@@ -51,7 +51,7 @@ extension Catalog {
         "center": "orbit: [x,y,z] centre, default origin; frame on position: fixed [x,y,z] offset from the subject",
         "entity": "orbit: entity to circle; lookAt: entity to face; frame: subject to follow",
         "at": "lookAt: [x,y,z] point instead of entity", "face": "orbit on angles: center (default) or tangent",
-        "lag": "lookAt, frame: seconds the aim trails its goal, default 0",
+        "lag": "lookAt, frame: seconds the aim or the framing camera trails its subject, default 0",
         "lead": "frame: seconds of the subject's velocity to look ahead, default 0",
         "distance": "frame on position: meters behind the subject's heading, default 4",
         "side": "frame on position: meters to the subject's right, default 0",
