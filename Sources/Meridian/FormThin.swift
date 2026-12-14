@@ -10,6 +10,8 @@ struct FormThinFinding: Sendable, Equatable {
     var gap: Bool
     /// True when it is thin both ways across, as a wire is, and so curves within a cell or two.
     var round = false
+    /// True when its two sides open at more than a few degrees: the edge of a blade, not a sheet.
+    var tapered = false
 }
 
 /// What a mesh did about thin features, for the report.
@@ -46,6 +48,12 @@ enum FormThin {
     static let shallow: Float = 0.9
     /// Surfaces facing each other within about 26 degrees count as the two sides of one thin feature.
     static let facing: Float = 0.9
+    /// Sides within about 6 degrees of parallel make a sheet or a slot. Sides
+    /// that open wider make an edge: a solid one is still cut finer, so that
+    /// a blade keeps its edge, but where it runs out to nothing is not a
+    /// feature lost; and two surfaces closing on each other in a crevice are
+    /// left to the cells as they are.
+    static let parallel: Float = 0.9945
     /// A feature measuring this share of the span is taken to span it, so that
     /// one of exactly two cells is not cut finer over a rounding error.
     static let slack: Float = 0.95
@@ -64,15 +72,16 @@ enum FormThin {
     static func need(_ finding: FormThinFinding, cell: Float, levels: Int) -> (want: Int, lost: Bool) {
         let most = finding.round && levels > 0 ? levels + 1 : levels
         let asked = level(finding.thickness, cell: cell)
-        return (min(most, finding.round ? level(finding.thickness * 0.5, cell: cell) : asked), asked > most)
+        return (min(most, finding.round ? level(finding.thickness * 0.5, cell: cell) : asked), asked > most && !finding.tapered)
     }
 }
 
 extension FormBlockMesher {
     /// From a point on the surface, how far the solid (`gap` false) or the
     /// air (`gap` true) reaches along `way` before the next surface, when
-    /// that surface faces this one and lies within `reach`.
-    func extent(_ field: FormField, from q: V3, along way: V3, gap: Bool, reach: Float) -> Float? {
+    /// that surface faces this one and lies within `reach`; and whether the
+    /// two open away from each other, as the sides of a wedge do.
+    func extent(_ field: FormField, from q: V3, along way: V3, gap: Bool, reach: Float) -> (across: Float, tapered: Bool)? {
         let h = grid.cell, least = h / 64, sign: Float = gap ? -1 : 1
         // Step in until the line is inside what is being measured.
         var t = least, w = sign * field.distance(q + way * t), tries = 0
@@ -96,8 +105,9 @@ extension FormBlockMesher {
             if value >= 0 {
                 let exit = t + (next - t) * (-w) / (value - w)
                 let facing = formGradient(field, q + way * next, h * 0.02)
-                guard sign * dot(facing, way) > FormThin.facing else { return nil }
-                return exit - entry
+                let turn = sign * dot(facing, way)
+                guard turn > FormThin.facing else { return nil }
+                return (exit - entry, turn < FormThin.parallel)
             }
             (t, w) = (next, value)
         }
@@ -144,7 +154,8 @@ extension FormBlockMesher {
 
     /// Measure across a thin place and note it.
     private func measure(_ result: inout FormBlock, _ field: FormField, _ q: V3, _ way: V3, gap: Bool, reach: Float) {
-        guard let t = extent(field, from: q, along: way, gap: gap, reach: reach), t < reach else { return }
+        guard let found = extent(field, from: q, along: way, gap: gap, reach: reach), found.across < reach, !(gap && found.tapered) else { return }
+        let t = found.across
         let middle = q + way * (grid.cell / 64 + t * 0.5), sign: Float = gap ? -1 : 1
         // Thin both ways across, as a wire or a bored hole is: of four lines through the middle and square to
         // the first, three or more leave it at both ends. Two do at the corner of a plate, one along a wire.
@@ -154,6 +165,6 @@ extension FormBlockMesher {
             if sign * field.distance(middle + across * (t * 1.5)) > 0, sign * field.distance(middle - across * (t * 1.5)) > 0 { leaving += 1 }
         }
         let round = leaving >= 3
-        result.findings.append(FormThinFinding(position: middle, thickness: t, gap: gap, round: round))
+        result.findings.append(FormThinFinding(position: middle, thickness: t, gap: gap, round: round, tapered: found.tapered))
     }
 }

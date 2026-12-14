@@ -32,10 +32,9 @@ extension FormRecipe {
             guard !ready.fixed, attempt < 11 else {
                 throw ModelingError("The form has \(triangles) triangles at a detail of \(ready.detail) m, over the budget of \(ready.budget). Use a coarser detail or a larger triangleBudget")
             }
-            // The prediction ran short, as it can on a rough surface. Coarsen by what the miss calls for;
-            // what thin features take changes little with the cell size, so it comes off the budget first.
-            let room = max(Double(ready.budget) - 1.3 * Double(fine), Double(ready.budget) / 4)
-            let detail = ready.detail * Float((Double(triangles - fine) / room).squareRoot()) * 1.03
+            // The prediction ran short, as it can on a rough surface or one with thin features cut finer.
+            // Coarsen by what the miss calls for.
+            let detail = ready.detail * Float((Double(triangles) / Double(ready.budget)).squareRoot()) * 1.03
             let seed = FormRecipe(form: form, detail: detail, triangleBudget: ready.budget, lower: lower, upper: upper,
                                   sharpAngle: sharpAngle, seed: self.seed, thin: thin)
             ready = try seed.prepared(texture, threads: threads)
