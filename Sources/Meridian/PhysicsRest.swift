@@ -74,7 +74,7 @@ struct PhysicsRest: Codable {
 
     /// Pairs of bodies that a joint or a coupling ties, each named by the
     /// body that carries its mass, or by itself when it has none.
-    private static func ties(_ joints: [String: DistanceJoint], _ mechanisms: Mechanisms,
+    static func ties(_ joints: [String: DistanceJoint], _ mechanisms: Mechanisms,
                              in entities: [String: Entity]) -> [(String, String)] {
         func body(_ id: String) -> String { entities[id].flatMap { Physics.dynamicOwner($0, in: entities) } ?? id }
         var ties = [(String, String)]()

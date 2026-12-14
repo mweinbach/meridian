@@ -42,6 +42,23 @@ extension PhysicsRest {
     /// faster than this.
     static let steady = 0.0005
 
+    /// Farthest a body may move in the interval and still fall asleep, in
+    /// metres: a centimetre a second. Nothing creeps a resting body now,
+    /// so this much is motion. A body gathering speed from rest faster
+    /// than a twentieth of a metre per second squared, as one that has
+    /// begun to topple does, is left awake; a ball that has all but
+    /// stopped rolling is not.
+    static let reach = 0.004
+
+    /// Share of its speed that a jointed island keeps each tick while its
+    /// bodies, taken together, move slower than `slow`. A span or a hanging
+    /// figure sways by millimetres that no contact or joint in the model
+    /// resists, and would otherwise stay awake for minutes. Only an island
+    /// with a joint in it is slowed: a free body that is slow because it
+    /// has just begun to roll or topple is not.
+    static let calming = 1 - 1.0 / 30
+    static let slow = 0.04
+
     /// Count another quiet tick for every body under the rest thresholds
     /// and put to sleep each island whose bodies have all been quiet for
     /// the whole interval.
@@ -51,7 +68,12 @@ extension PhysicsRest {
     /// below or a joint. An island held only through joints must also reach
     /// something that does not move, so that two bodies tied together in a
     /// slow fall do not hold each other up.
-    mutating func settle(_ world: PhysicsWorld, entities: inout [String: Entity]) {
+    ///
+    /// Returns whether some body is still counting the ticks to its sleep.
+    /// One that has counted them all and is kept awake by its island is
+    /// not: it would count for ever.
+    @discardableResult
+    mutating func settle(_ world: PhysicsWorld, entities: inout [String: Entity]) -> Bool {
         let bodies = world.bodies, count = bodies.count
         func free(_ k: Int) -> Bool { k != 0 && bodies[k].inverseMass > 0 }
         func driven(_ k: Int) -> Bool { k != 0 && bodies[k].inverseMass == 0 && bodies[k].moving }
@@ -59,6 +81,8 @@ extension PhysicsRest {
         // Borne by a joint; reaching something fixed; touching or tied to
         // a collider that is being moved.
         var held = supported, anchored = supported, carried = supported
+        // Carried by a spring, a drive or a stop that gives.
+        var sprung = supported
         for (index, c) in world.contacts.enumerated() where !c.trigger {
             let (a, b) = world.touching[index]
             if driven(a) { carried[b] = true }
@@ -85,36 +109,57 @@ extension PhysicsRest {
             // A slack rope bears nothing.
             if !wakeful, link.joint.mode == .rope, (world.linkLoads[link.row] ?? 0) == 0 { continue }
             tie(link.i, link.j)
+            if link.joint.mode == .spring { (sprung[link.i], sprung[link.j]) = (true, true) }
         }
         let mechanism = world.mechanism
         for (index, link) in mechanism.links.enumerated() where wakeful || (mechanism.alive(index) && !link.slots.isEmpty) {
             tie(link.i, link.j)
+            if link.joint.gives { (sprung[link.i], sprung[link.j]) = (true, true) }
         }
-        var candidate = Array(repeating: false, count: count), any = false
+        // Borne by something; and slow for the whole interval without moving.
+        var borne = Array(repeating: false, count: count), candidate = borne, any = false, counting = false
+        let reach = world.calms ? Self.reach : 0.0075
         for (slot, body) in bodies.enumerated() where slot > 0 && !body.sleeping && body.owner == nil && body.inverseMass > 0 {
             let id = body.id
             guard wakeful ? supported[slot] && !held[slot] : supported[slot] || held[slot],
-                  body.material.gravity > 0, body.material.friction > 0,
-                  body.motion.linear.norm < 0.04, body.motion.angular.norm * body.half.norm < 0.05,
-                  !held[slot] || world.steady(slot, within: Self.steady),
-                  let entity = entities[id], entity.spin == 0 else {
+                  body.material.gravity > 0, body.material.friction > 0, let entity = entities[id], entity.spin == 0 else {
+                samples[id] = nil
+                continue
+            }
+            borne[slot] = true
+            // Islands are needed to put one to sleep or to slow a jointed one.
+            any = any || (held[slot] && world.calms)
+            var speed = body.motion.linear.norm, limit = (travel: Self.slow, turn: 0.05)
+            if sprung[slot], world.calms {
+                // A spring holds a body up by giving back, every substep,
+                // the speed its weight added, so at rest the body shows
+                // that speed. And a body swings on a spring however slowly,
+                // back to where its count began, so it must be all but still.
+                speed = min(speed, (body.motion.linear + body.external.linear).norm)
+                limit = (Self.steady, Self.steady)
+            }
+            guard speed < limit.travel, body.motion.angular.norm * body.half.norm < limit.turn else {
                 samples[id] = nil
                 continue
             }
             var sample = samples[id] ?? Sample(origin: entity.position, ticks: 0)
             // Exclude objects that are sliding steadily, however slowly.
-            if (entity.position - sample.origin).norm > min(0.0075, 0.06 * body.half.min()) {
+            if (entity.position - sample.origin).norm > min(reach, 0.06 * body.half.min()) {
                 sample = Sample(origin: entity.position, ticks: 0)
             }
             sample.ticks += 1
             if sample.ticks == Self.interval {
-                candidate[slot] = true
-                any = true
+                // A body on a joint that is still changing speed is
+                // swinging, however slowly.
+                candidate[slot] = wakeful || !held[slot] || world.steady(slot, within: Self.steady)
+                any = any || candidate[slot]
                 sample.ticks -= 1
+            } else {
+                counting = true
             }
             samples[id] = sample
         }
-        guard any else { return }
+        guard any else { return counting }
         // Sleep only a complete island. A moving carrier, a falling stack
         // member or a body still swinging keeps everything tied to it awake.
         var groups = RestGroups(count)
@@ -132,31 +177,50 @@ extension PhysicsRest {
             let one = mechanism.links[coupling.a], two = mechanism.links[coupling.b]
             groups.join(one.freeA ? one.i : one.j, two.freeA ? two.i : two.j)
         }
-        // By leader: some body is not ready, some body hangs from a joint
-        // alone, and some body reaches a fixed support.
-        var awake = Array(repeating: false, count: count), hanging = awake, grounded = awake
+        // By leader: some body is not ready, some body is borne by nothing
+        // or by a spring, some body is on a joint, some body hangs from a joint alone, some
+        // body reaches a fixed support; and the island's mass and motion.
+        var awake = Array(repeating: false, count: count), loose = awake, jointed = awake, hanging = awake, grounded = awake
+        var mass = Array(repeating: 0.0, count: count), motion = mass
         for (slot, body) in bodies.enumerated() where slot > 0 && !body.sleeping && body.owner == nil && body.inverseMass > 0 {
             let leader = groups.find(slot)
             if !candidate[slot] || carried[slot] { awake[leader] = true }
+            // Slowing a body on a spring would let it sink.
+            if !borne[slot] || carried[slot] || sprung[slot] { loose[leader] = true }
+            if held[slot] { jointed[leader] = true }
             if !supported[slot] { hanging[leader] = true }
             if anchored[slot] { grounded[leader] = true }
+            let turn = body.motion.angular.norm * body.half.norm
+            mass[leader] += 1 / body.inverseMass
+            motion[leader] += (body.motion.linear.projected(on: body.motion.linear) + turn * turn) / body.inverseMass
         }
         var asleep = Array(repeating: false, count: count)
         any = false
-        for slot in 1..<count where candidate[slot] {
+        for slot in 1..<count where borne[slot] {
             let leader = groups.find(slot)
-            guard !awake[leader], !hanging[leader] || grounded[leader] else { continue }
+            guard !hanging[leader] || grounded[leader] else { continue }
+            let id = bodies[slot].id
+            if awake[leader] {
+                // Borne throughout and all but still: let the last of it die away.
+                if jointed[leader], !loose[leader], world.calms, motion[leader] < mass[leader] * Self.slow * Self.slow {
+                    entities[id]?.velocity *= Self.calming
+                    if let turning = entities[id]?.body?.angularVelocity {
+                        entities[id]?.body?.angularVelocity = turning * Float(Self.calming)
+                    }
+                }
+                continue
+            }
             asleep[slot] = true
             any = true
-            let id = bodies[slot].id
             samples[id]?.ticks = Self.interval
             entities[id]?.velocity = .zero
             if entities[id]?.body?.angularVelocity != nil { entities[id]?.body?.angularVelocity = .zero }
         }
-        guard any else { return }
+        guard any else { return counting }
         for (index, c) in world.contacts.enumerated() where !c.trigger {
             let (a, b) = world.touching[index]
             if asleep[a] || asleep[b] { contacts.append(c) }
         }
+        return counting
     }
 }

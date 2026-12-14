@@ -114,6 +114,14 @@ extension Joint {
     var endpoints: [String] { b.map { [a, $0] } ?? [a] }
 }
 
+extension Joint {
+    /// Whether some part of the joint gives under load: a spring, an
+    /// orientation drive or a stop with a stiffness.
+    var gives: Bool {
+        drive != nil || (linear + angular).contains { $0.spring != nil || $0.limit?.stiffness != nil }
+    }
+}
+
 extension Joint.Spring {
     /// Nil when usable, otherwise what is wrong with it.
     func validate() -> String? {

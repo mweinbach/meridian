@@ -479,7 +479,10 @@ enum Physics {
             entities[body.id] = entity
         }
         let contacts = world.contacts + rest.contacts
+        // Bodies that lie exactly still are not yet asleep. Step on until
+        // they are, so that waking one island later leaves them alone.
         if !sleeping { rest.settle(world, entities: &entities) }
+        else if world.holds, rest.settle(world, entities: &entities) { sleeping = false }
         let reactions = world.basins.compactMap { $0.reaction.momentum.isEmpty ? nil : $0.reaction }
         let still = sleeping && world.broken.isEmpty
         // The caller stops stepping a world that changed nothing, but a
