@@ -43,6 +43,23 @@ extension FormCompiler {
             let layout = FormRepeat.Layout.radial(axis: try axis(node, node.axis, default: 1), count: count,
                                                   step: closed ? angle / Float(count) : angle / Float(count - 1), closed: closed)
             return FormRepeat(child: child, layout: layout, blend: blend)
+        case "strata":
+            let thickness = try measure(node, "thickness", node.thickness, default: 0.2)
+            let amplitude = try measure(node, "amplitude", node.amplitude, default: thickness * 0.15, in: -100_000...100_000)
+            guard amplitude != 0 else { throw fail(node, "amplitude must not be zero") }
+            let dip = try measure(node, "angle", node.angle, default: 0, in: -Float.pi / 2...Float.pi / 2)
+            let up = try axis(node, node.axis, default: 1), side = (up + 2) % 3
+            var normal = V3.zero
+            normal[up] = cosf(dip)
+            normal[side] = sinf(dip)
+            return FormStrata(child: child, normal: normal, thickness: thickness, amplitude: amplitude, seed: (node.seed ?? 1) &+ seed &* 0x85eb_ca6b)
+        case "fracture":
+            guard child.bounds.isFinite else { throw fail(node, "cannot fracture a solid with no end, such as a bare plane") }
+            let count = Int(node.count?.values.first ?? 8)
+            guard node.count.map({ $0.values.count == 1 }) != false, (1...256).contains(count) else { throw fail(node, "count is one whole number within 1...256") }
+            let size = child.bounds.high - child.bounds.low
+            let depth = try measure(node, "amplitude", node.amplitude, default: min(size.x, size.y, size.z) * 0.15)
+            return FormFracture.cut(child, count: count, depth: depth, seed: (node.seed ?? 1) &+ seed &* 0x85eb_ca6b, blend: blend)
         default: return try displaced(node, child)
         }
     }

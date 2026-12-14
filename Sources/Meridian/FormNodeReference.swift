@@ -100,5 +100,14 @@ extension FormNode {
                               "channel": "map channel: red (default), green, blue or alpha", "projection": "planar (default), cylindrical or spherical",
                               "axis": "the axis the projection looks along or wraps round, default y",
                               "size": "[u, v] metres one repeat of the map covers, default [1,1]", "midpoint": "map value that leaves the surface in place, 0...1, default 0.5"]),
+        FormNodeKind(kind: "strata", role: "modifier", summary: "Bedding layers: hard beds stand out with flat faces, soft ones weather back, and every layer pinches in at its seams, as a cliff of sandstone and shale.",
+                     fields: ["children": "one or more nodes, taken together", "thickness": "metres from one seam to the next, default 0.2",
+                              "amplitude": "most a layer stands out in metres, default 0.15 of the thickness; negative sinks layers in",
+                              "angle": "dip of the layers in radians, ±π/2, default 0 (level)", "axis": "the axis layers stack along, default y",
+                              "seed": "whole number, default 1"]),
+        FormNodeKind(kind: "fracture", role: "modifier", summary: "Cut the solid with flat faces at seeded angles, as a broken stone or a quarried block. Add displace or round after it to weather the edges.",
+                     fields: ["children": "one or more nodes, taken together", "count": "faces cut, 1...256, default 8",
+                              "amplitude": "most each face cuts into the box round the solid, metres, default 0.15 of its smallest side",
+                              "seed": "whole number, default 1", "blend": "radius in metres softening the edges between faces, default 0"]),
     ]
 }
