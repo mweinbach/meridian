@@ -16,8 +16,8 @@ extension RenderJobPlan {
         }
         if samplesTime(item) {
             try check((0...360).contains(item.shutter ?? 0), "shutter must be 0...360°")
-            try check(!edit && item.animatic != true && item.contactSheet != true,
-                      "sub-tick sampling renders a sequence or a shot; edits, animatics and contact sheets step whole ticks")
+            try check(item.animatic != true && item.contactSheet != true,
+                      "sub-tick sampling renders a sequence, a shot or an edit; animatics and contact sheets hold whole ticks")
         }
         try check(item.shutterCurve == nil || item.shutterSamples != nil, "shutterCurve needs shutterSamples")
         if let range = item.frameRange {
@@ -38,7 +38,8 @@ extension RenderJobPlan {
         try check(!timed || item.hud != true, "the HUD draws whole ticks; omit hud for cached and sub-tick renders")
     }
 
-    /// Rendered through `RenderTimed`: from a cache, between ticks or as a frame range.
+    /// Rendered at exact frame times: from a cache, between ticks or as a frame range.
+    /// An edit is timed only when it samples between ticks; its caches alone just start each clip.
     public var timed: Bool { (item.cache != nil && item.edit == nil) || Self.samplesTime(item) || item.frameRange != nil }
 
     public var subTick: SubTickMode { item.subTick ?? ((item.shutterSamples ?? 1) > 1 ? .blend : .nearest) }
@@ -126,23 +127,29 @@ public enum RenderTimed {
 
     /// Exposure times of every frame, cut short where the sequence cuts.
     public static func times(_ plan: RenderJobPlan, game: Game, ticks: Int, frame: Int) -> [Double] {
+        times(plan, ticks: ticks, frame: frame, cut: Cuts(plan, game: game).after)
+    }
+
+    /// Exposure times of one frame of a clip of `ticks`, where `cut(n)` says ticks `n` and `n + 1` are two sides of a cut.
+    /// The shutter closes on the last tick before a cut: nothing between the two sides is ever part of an exposure.
+    static func times(_ plan: RenderJobPlan, ticks: Int, frame: Int, cut: (Int) -> Bool) -> [Double] {
         let sampler = plan.sampler, open = sampler.open(frame)
-        let cuts = Cuts(plan, game: game)
         var close = min(open + sampler.exposure, Double(ticks - 1))
-        var k = Int(open.rounded(.down)) + 1
-        while Double(k) <= close {
-            if cuts.after(k - 1) {
-                close = max(open, Double(k - 1))
+        var n = Int(open.rounded(.up))
+        if Double(n) > open, cut(n - 1) { close = open }
+        while Double(n) < close {
+            if cut(n) {
+                close = Double(n)
                 break
             }
-            k += 1
+            n += 1
         }
         let mode = plan.subTick
         return sampler.times(frame, close: close).map { time in
             let t = min(max(time, 0), Double(ticks - 1)), n = t.rounded(.down), f = t - n
             if mode == .nearest { return n }
-            // A time between the two sides of a cut shows the nearer side.
-            if f > 0, cuts.after(Int(n)) { return f < 0.5 ? n : n + 1 }
+            // A frame that opens between the two sides of a cut shows the nearer side.
+            if f > 0, cut(Int(n)) { return f < 0.5 ? n : n + 1 }
             return t
         }
     }
@@ -157,6 +164,13 @@ public enum RenderTimed {
             sequence = plan.item.sequence.flatMap { game.cutscenes[$0] }
             pinned = plan.item.shot
             start = RenderTimed.clipStart(plan, game: game)
+        }
+
+        /// Cuts by sequence tick, for a clip of an edit.
+        init(sequence: Cutscene?, pinned: String?) {
+            self.sequence = sequence
+            self.pinned = pinned
+            start = 0
         }
 
         func after(_ n: Int) -> Bool {
@@ -285,21 +299,5 @@ public enum RenderTimed {
         report.timeSamples = sampler.samples
         report.cache = plan.item.sequence.flatMap { plan.cacheURL(base: base, sequence: $0)?.path }
         return report
-    }
-}
-
-extension RenderEdit {
-    /// Clips whose sequence has a cache start from it instead of stepping
-    /// from the sequence's first tick; they step live from there.
-    public static func attachCaches(_ plan: RenderJobPlan, player: EditPlayer, game: Game, base: URL) throws {
-        guard plan.item.cache != nil else { return }
-        let needed = Dictionary(player.timeline.spans.map { ($0.clip.sequence, $0.source.upperBound) }, uniquingKeysWith: max)
-        for (sequence, frames) in needed.sorted(by: { $0.key < $1.key }) {
-            guard let url = plan.cacheURL(base: base, sequence: sequence) else { continue }
-            if plan.item.bake != true && !FileManager.default.fileExists(atPath: url.path) { continue }
-            if let cache = try RenderTimed.player(plan, scene: game, sequence: sequence, base: base, through: frames) {
-                player.caches[sequence] = cache
-            }
-        }
     }
 }

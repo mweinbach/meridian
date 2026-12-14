@@ -118,11 +118,24 @@ struct JobFailure: Error, CustomStringConvertible {
     }
     guard #available(macOS 26, *) else { throw JobFailure(description: "Movie export requires macOS 26 or later") }
     let game = try RenderEdit.scene(plan, base: base)
-    let player = try RenderEdit.player(plan, game: game)
-    try RenderEdit.attachCaches(plan, player: player, game: game, base: base)
     let target = try movieTarget(plan, base: base)
     let clock = ContinuousClock(), start = clock.now
     var last = start
+    if plan.timed {
+        let edit = try TimedEdit(plan, game: game, base: base)
+        let made = try await AppleTimedMovie.export(edit, to: target, frames: frames) { frame, count in
+            JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
+                                                      seconds: lap(clock, &last)))
+        }
+        var report = RenderItemReport.movie(plan, renderer: frames, ticks: edit.timeline.duration, frames: made.frames,
+                                            integrated: made.integratedFrames, renders: made.renderedPoses,
+                                            seconds: (clock.now - start).jobSeconds)
+        (report.timeSamples, report.cache) = (plan.sampler.samples, edit.cache)
+        (report.maxCLL, report.maxFALL) = (made.light?.maxCLL, made.light?.maxFALL)
+        return report
+    }
+    let player = try RenderEdit.player(plan, game: game)
+    try RenderEdit.attachCaches(plan, player: player, game: game, base: base)
     let made = try await AppleEditMovie.export(player, base: game, to: target, frames: frames, settings: plan.settings, fps: plan.fps,
                                                shutter: plan.shutter, audio: plan.audio, codec: plan.codec,
                                                transform: plan.transform, hdr: plan.hdr, animatic: plan.animatic,

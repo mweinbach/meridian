@@ -234,9 +234,9 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `firstFrame`, `resume`, `overwrite` | 1, true, false | `resume: false` fails if any frame exists, unless `overwrite` is set |
 | `audio`, `hud` | true, false | Movies only |
 | `cache`, `bake` | none, false | Play a baked `.mcache` instead of stepping. `{sequence}` names one cache per sequence, and is required for edits. `bake` bakes or resumes it first. |
-| `subTick` | `nearest` | `nearest`, `blend` or `velocity` between 60 Hz ticks. `blend` is the default with `shutterSamples` above 1. |
+| `subTick` | `nearest` | `nearest`, `blend` or `velocity` between 60 Hz ticks, for sequences, shots and edits. `blend` is the default with `shutterSamples` above 1. |
 | `shutterSamples`, `shutterCurve` | 1, `box` | Stratified time samples per frame (1…64), and `box`, `triangle` or `cosine` weighting. Any shutter from 0 to 360° then works. |
-| `frameRange` | all | `[first, last]` frame numbers, for splitting a sequence across processes |
+| `frameRange` | all | `[first, last]` frame numbers, for splitting a sequence or shot across processes |
 
 `software` and `cpuPath` sequences also run in the portable core (`RenderSequence`) on Linux, Windows and Android. Metal renderers and movies need macOS.
 
@@ -264,7 +264,7 @@ A frame is a function of the scene, the sequence, the frame's time and the job's
 | by a debug build and by a release build | identical bytes |
 | after a resume, or alone through `frameRange` or a later `startTick` | identical bytes |
 | by stepping and from a lossless simulation cache | identical bytes |
-| as an edit, with or without caches | identical bytes |
+| as an edit, stepped or from caches, on whole ticks or with `shutterSamples` | identical bytes |
 
 Three things make this hold. They matter when changing the engine:
 
@@ -287,4 +287,4 @@ What is not promised:
 - Passes come from a CPU primary trace, not from the GPU tracer's own buffers. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Edits and movies carry no passes.
 - EXR compression is lossless only: DWA, B44 and PXR24 are neither written nor read, and neither are tiled, deep or multi-part files or integer channels. A single `--capture` to `.exr` is always uncompressed 32-bit float RGB.
 - HDR metadata is static. Dynamic metadata (HDR10+, authored Dolby Vision) is not written, and light levels are measured before compression.
-- Sub-tick sampling, caches for whole shots and `frameRange` apply to sequence and shot renders. Edits use caches only to start each clip.
+- `frameRange` applies to sequence and shot renders. Animatics and contact sheets hold whole ticks. An edit without `subTick` or `shutterSamples` steps whole ticks and uses caches only to start each clip.

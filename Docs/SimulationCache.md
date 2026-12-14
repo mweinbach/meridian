@@ -60,10 +60,10 @@ mm=.build/release/meridian-metal
   --frames /tmp/release.####.exr --fps 24 --shutter 180 --shutter-samples 8 --frame-range 49-96
 ```
 
-- **Exactness.** A frame rendered from a lossless cache equals the frame rendered by stepping, byte for byte, with every renderer. The tests check this on EXR and PNG output from the software rasterizer and the CPU path tracer, for whole-tick, blended and motion-blurred frames, and for edits. `RenderRepeatTests` checks it with every renderer on a shot whose sequence stages hair.
+- **Exactness.** A frame rendered from a lossless cache equals the frame rendered by stepping, byte for byte, with every renderer. The tests check this on EXR and PNG output from the software rasterizer and the CPU path tracer, for whole-tick, blended and motion-blurred frames, and for edits rendered both ways. `RenderRepeatTests` checks it with every renderer on a shot whose sequence stages hair.
 - **Any order, any process.** With a cache, each frame costs one restore: decoding at most one key interval, then installing the state. `frameRange` renders part of a sequence, so a render can be split across processes or machines. Each range is written to the same pattern, and existing complete frames are skipped. To re-render one frame, delete it and run the job again.
 - **Shots and handles.** A cache of the sequence serves every shot and range of that sequence. The shot is pinned on each frame, so handles render through the shot's own camera and look.
-- **Edits.** Give an edit item `cache` with `{sequence}` in the path. Each clip whose sequence has a cache starts from the cached frame at its first tick instead of stepping from the sequence's start, then steps live. `bake: true` bakes any missing caches first.
+- **Edits.** Give an edit item `cache` with `{sequence}` in the path. On whole ticks, each clip whose sequence has a cache starts from the cached frame at its first tick instead of stepping from the sequence's start, then steps live. With `subTick` or `shutterSamples`, each such clip plays from its cache at exact times, as a shot does. A clip that another dissolves out of needs its cache to reach one tick past the end of the dissolve; a shorter cache is an error that names the frame to bake to. `bake: true` bakes or extends any missing caches first. Sequences without a cache step.
 - **`bake`.** Bake or resume the cache before rendering when it is missing, too short or stale. Without it, a missing or stale cache is an error that names the reasons.
 
 `renderJob` reports each item's `timeSamples` and `cache`. `meridian-metal` prints them with the seconds per frame.
@@ -95,7 +95,8 @@ How blending works:
 - **Path tracers.** `cpuPath` and `metalPath` split `samples` across the strata. Each time sample traces `samples / shutterSamples` paths per pixel, at least one, so a blurred frame costs about the same as a sharp one.
 - **Raster renderers.** The `metal` and `software` rasterizers render one image per time sample and average them in scene-linear light.
 - **What blurs.** Everything the scene presents at the sample time: rigid bodies, deforming cloth, hair, liquids and particles, the camera, and animated characters.
-- **Cuts.** The shutter closes at a cut. Samples never mix two shots, and a sample time that falls between the two sides of a cut shows the nearer side.
+- **Cuts.** The shutter closes on the last tick before a cut, so samples never mix two shots. A frame that opens between the two sides of a cut is one sharp picture of the nearer side.
+- **Edits.** An edit item takes the same fields. Every shutter sample is an edit time. The clips on screen at that instant are each presented at their own time between ticks and mixed with the edit's dissolve and fade weights, which also move between ticks. The shutter stays open through a dissolve, so both clips blur while they mix, and it closes at a hard cut and at a cut inside either clip. One whole-tick sample per frame (`shutterSamples: 1`) gives the same bytes as the stepped edit.
 - **Motion pass.** The `motion` pass is measured over one exact frame interval: from the scene one frame earlier to the frame's opening time, unless a cut lies between them. Each frame's vector is therefore a whole-frame vector, and needs no multiplying.
 
 Before and after, at 24 fps with a 180° shutter, are described under Measurements below.
@@ -234,6 +235,6 @@ A stage with a blade spinning at 60 rad/s, a blade at 240 rad/s (four radians a 
 - **Live input.** A cache records one run. Input during a sequence is ignored, so cutscenes are fine, but gameplay with live input cannot be baked as presentation.
 - **Lossy caches.** A lossy cache (`floatBits`) is for presentation only. It is not exact between key frames, and the game never plays it.
 - **Restore cost.** Restoring a frame re-validates and reinstalls the whole scene state. For small scenes this costs about as much as a tick. The saving is in heavy solvers, such as liquids, fabric and the volume ocean, and in not stepping to the first frame.
-- **Sub-tick sampling.** Edits, animatics and contact sheets step whole ticks. Sub-tick sampling applies to sequence and shot renders.
+- **Sub-tick sampling.** Animatics and contact sheets hold whole ticks. `frameRange` applies to sequence and shot renders, not to edits.
 - **HUD.** The movie HUD draws whole ticks, so it is refused with sub-tick and cached renders.
-- **Timed movies.** These step a separate copy of the clip on the 60 Hz clock for the soundtrack.
+- **Timed movies.** These step a separate copy of the clip on the 60 Hz clock for the soundtrack. A timed edit's soundtrack steps every clip from its sequence's start, with or without caches, so the sound is the same either way.

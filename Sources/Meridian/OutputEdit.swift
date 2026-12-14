@@ -188,6 +188,7 @@ extension RenderSequence {
         }
         let game = try RenderEdit.scene(plan, base: base, game: live)
         if plan.contactSheet { return try RenderContactSheet.run(plan, game: game, base: base, renderer: renderer, item: item) }
+        if plan.timed { return try RenderEdit.runTimed(plan, game: game, base: base, renderer: renderer, item: item, progress: progress) }
         let player = try RenderEdit.player(plan, game: game)
         try RenderEdit.attachCaches(plan, player: player, game: game, base: base)
         return try RenderEdit.run(plan, player: player, game: game, base: base,

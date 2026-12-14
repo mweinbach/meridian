@@ -151,6 +151,8 @@ Render-job items take five more fields:
 
 `output` can use `{sequence}`, `{shot}` and `{edit}`. A clip with a tick range is named after its sequence. `/`, `\` and `:` in names become `_`. `*` requires `{shot}` in `output`. Shots and edits set their own range, so `startTick` and `ticks` are refused. Edits and animatics write beauty only (no passes).
 
+An edit takes `subTick`, `shutterSamples` and `shutterCurve` like a sequence: every clip is sampled at exact times between ticks, a dissolve mixes two moving clips at each shutter sample, and the shutter closes at a hard cut and at a cut inside a clip. `cache` then plays each clip from its sequence's cache. Animatics and contact sheets hold whole ticks. See [Simulation cache](SimulationCache.md#motion-blur).
+
 Each shot item reports `shot` and `startTick`, the sequence tick of its first frame including handles. Metal raster, Metal path tracing and both portable renderers all accept shots and edits. Movies of edits need `meridian-metal`; frame sequences and contact sheets also run in-process through the agent's `renderJob`.
 
 The same items are available as flags. `--shot` renders one shot of `--sequence`, or `*` for each. `--edit` renders an edit, and `--animatic` holds one pose per clip:
@@ -162,6 +164,9 @@ The same items are available as flags. `--shot` renders one shot of `--sequence`
   --movie .meridian/shots/renders/cut-a.mov --codec prores422HQ --transform filmicRec709 --size 1920x1080 --fps 30
 "$mm" --scene .meridian/shots/stormwatch-shots.scene.json --edit "Cut A" --animatic \
   --movie .meridian/shots/renders/cut-a-animatic.mp4 --size 960x540 --fps 30
+"$mm" --scene .meridian/shots/stormwatch-shots.scene.json --edit "Cut A" --shutter 180 --shutter-samples 8 \
+  --cache '.meridian/shots/caches/{sequence}.mcache' --bake-cache \
+  --movie .meridian/shots/renders/cut-a-blur.mov --codec prores422HQ --transform filmicRec709 --size 1920x1080 --fps 24
 ```
 
 ## Conforming in an editor

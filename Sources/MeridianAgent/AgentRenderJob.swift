@@ -39,10 +39,10 @@ extension Catalog {
         "animatic": "hold one pose per clip for a fast timing preview", "contactSheet": "one .png tiling a frame of every shot or clip",
         "cache": "project-relative .mcache to play instead of stepping (see bakeCache); {sequence} names one per sequence, required for edits",
         "bake": "bake or resume cache first when it is missing, short or stale",
-        "subTick": "between 60 Hz ticks: nearest (legacy), blend, or velocity (rigid bodies follow their velocities)",
-        "shutterSamples": "stratified times per frame across the shutter, 1...64; any shutter 0...360 then works",
+        "subTick": "between 60 Hz ticks: nearest (legacy), blend, or velocity (rigid bodies follow their velocities); sequences, shots and edits",
+        "shutterSamples": "stratified times per frame across the shutter, 1...64; any shutter 0...360 then works, in edits too",
         "shutterCurve": "box (default), triangle or cosine shutter weighting",
-        "frameRange": "[first, last] frame numbers to render, for splitting a sequence across processes"
+        "frameRange": "[first, last] frame numbers to render, for splitting a sequence or shot across processes"
     ])
 }
 

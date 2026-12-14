@@ -45,7 +45,7 @@ with half colour and float depth and motion).
 The default duration is the remaining sequence. F skips a skippable sequence during live play.
 --cache plays a --sequence from a baked simulation cache instead of stepping it; --bake-cache bakes or resumes it
 first. --shutter-samples renders that many stratified times per frame between 60 Hz ticks (--subtick blend by
-default), so any --shutter from 0 to 360° works; --frame-range renders part of a --frames sequence, for splitting
+default), so any --shutter from 0 to 360° works, for a --sequence, a --shot or an --edit; --frame-range renders part of a --frames sequence, for splitting
 a render across processes. --baked plays each sequence from DIR/NAME.mcache when it matches the sequence's start,
 and simulates live otherwise. See Docs/SimulationCache.md.
 --shot renders one shot of --sequence, or * for each, with its camera and look; --edit renders a stored

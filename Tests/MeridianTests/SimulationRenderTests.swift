@@ -144,6 +144,27 @@ final class SimulationRenderTests: XCTestCase {
         XCTAssertEqual(ShutterSampler(fps: 24, degrees: 0, samples: 8).times(2), [5])
     }
 
+    /// A camera cut between ticks 33 and 34: no exposure may hold a time from the other side.
+    func testASequenceShutterClosesOnTheLastTickBeforeACut() throws {
+        let game = Game(terrain: false)
+        try game.setCutscene(Cutscene(duration: 60, cameras: [
+            CameraKey(tick: 0, position: D3(0, 2, 7), interpolation: .cut), CameraKey(tick: 34, position: D3(5, 2, 0), yaw: 1)]), named: "take")
+        func times(_ frame: Int, _ change: (inout RenderJobItem) -> Void = { _ in }) throws -> [Double] {
+            let plan = try item("a.####.exr") { $0.ticks = 60; $0.fps = 24; $0.shutter = 180; $0.shutterSamples = 8; change(&$0) }.plan()
+            return RenderTimed.times(plan, game: game, ticks: 60, frame: frame)
+        }
+        // Frame 13 opens at 32.5 and would close at 33.75, in the half tick nearer the new shot.
+        let last = try times(13)
+        XCTAssertEqual(last.count, 8)
+        XCTAssertTrue(last.allSatisfy { (32.5...33).contains($0) }, "\(last)")
+        XCTAssertTrue(try times(12).allSatisfy { (30..<31.25).contains($0) })
+        XCTAssertTrue(try times(14).allSatisfy { (35..<36.25).contains($0) })
+        XCTAssertTrue(try times(13) { $0.shutter = 360 }.allSatisfy { (32.5...33).contains($0) })
+        // A frame that opens between the two sides is one sharp picture of the nearer side.
+        XCTAssertEqual(try times(14) { $0.fps = 25 }, [34])
+        XCTAssertEqual(try times(7) { $0.fps = 30; $0.ticks = 60; $0.shutter = 0; $0.shutterSamples = 1; $0.subTick = .blend }, [14])
+    }
+
     func testVelocitySubTicksTurnFastSpinnersTheRightWay() throws {
         let game = Game(terrain: false)
         try game.upsert(Entity(id: "floor", position: D3(0, -0.5, 0), scale: V3(20, 1, 20), solid: true))
@@ -212,8 +233,9 @@ final class SimulationRenderTests: XCTestCase {
         XCTAssertEqual(error { $0.bake = true }, "bake needs a cache")
         XCTAssertEqual(error { $0.sequence = nil; $0.edit = "cut"; $0.cache = "c.mcache" },
                        "an edit's cache names one file per sequence with {sequence}")
-        XCTAssertEqual(error { $0.sequence = nil; $0.edit = "cut"; $0.subTick = .blend },
-                       "sub-tick sampling renders a sequence or a shot; edits, animatics and contact sheets step whole ticks")
+        XCTAssertNil(error { $0.sequence = nil; $0.edit = "cut"; $0.subTick = .blend })
+        XCTAssertEqual(error { $0.animatic = true; $0.subTick = .blend },
+                       "sub-tick sampling renders a sequence, a shot or an edit; animatics and contact sheets hold whole ticks")
         let json = #"{"items":[{"output":"a.####.exr","sequence":"take","shutterSampels":4}]}"#
         XCTAssertThrowsError(try JSONDecoder().decode(RenderJob.self, from: Data(json.utf8)))
     }
