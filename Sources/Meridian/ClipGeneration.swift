@@ -59,6 +59,11 @@ extension Game {
         report.duration = clip.duration
         report.joints = clip.joints.count
         report.keys = clip.joints.reduce(0) { $0 + [$1.rotation, $1.translation, $1.scale].compactMap { $0?.first?.keys.count }.reduce(0, +) }
+        if planted[0].isEmpty, recipe.kind != .secondary, recipe.kind != .transition {
+            // Idles and gestures keep both feet down throughout.
+            let all = (0...Int(clip.duration.rounded(.up))).map { (tick: $0, flat: true) }
+            planted = [all, all]
+        }
         try measure(clip, named: name, limbs: limbs, body: body, planted: planted, report: &report)
         return report
     }
@@ -81,7 +86,8 @@ extension Game {
             seam = max(seam, a.angle(to: b))
         }
         report.loopSeam = report.loop ? seam : nil
-        if let speed = report.rootSpeed {
+        if !planted[0].isEmpty || !planted[1].isEmpty {
+            let speed = report.rootSpeed ?? 0
             var slide = 0.0
             for (side, leg) in limbs.legs.enumerated() {
                 guard let leg else { continue }
