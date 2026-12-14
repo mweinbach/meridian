@@ -170,7 +170,10 @@ extension FormRecipe {
         size = max(size, longest / 16000)
         // A coarse mesh is cheap to count, so settle it exactly; a fine one is trusted to the build's own check.
         if size >= fine {
-            for _ in 0..<40 where count(field, bounds, detail: size, threads: threads) > budget { size *= 1.06 }
+            for _ in 0..<40 {
+                if count(field, bounds, detail: size, threads: threads) <= budget { break }
+                size *= 1.06
+            }
         }
         return size
     }

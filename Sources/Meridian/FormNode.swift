@@ -28,8 +28,8 @@ public struct FormValues: Codable, Sendable, Equatable {
 /// their union. `part` names the material slot for the node's surface, and
 /// `color` gives that slot a base colour.
 public struct FormNode: Codable, Sendable, Equatable {
-    public static let solids = ["sphere", "ellipsoid", "box", "capsule", "cylinder", "cone", "torus", "plane",
-                                "wedge", "prism", "tube", "revolve", "extrude"]
+    public static let solids = ["sphere", "ellipsoid", "box", "wedge", "capsule", "cylinder", "cone", "torus", "plane",
+                                "prism", "tube", "revolve", "extrude"]
     public static let groups = ["union", "intersect", "subtract"]
     public static let modifiers = ["round", "shell", "elongate", "twist", "bend", "taper", "mirror", "repeat",
                                    "radial", "displace"]

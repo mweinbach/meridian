@@ -55,6 +55,18 @@ final class FormKindTests: XCTestCase {
         }
     }
 
+    func testTheReferenceDescribesExactlyTheFieldsEachKindReads() {
+        XCTAssertEqual(FormNode.reference.map(\.kind), FormNode.kinds)
+        for kind in FormNode.reference {
+            XCTAssertEqual(Set(kind.fields.keys), FormNode.accepted[kind.kind], kind.kind)
+            XCTAssertTrue(["solid", "combination", "modifier"].contains(kind.role))
+        }
+        XCTAssertEqual(Set(FormNode.commonReference.keys), FormNode.common)
+        for kind in FormNode.kinds where kind != "plane" {
+            XCTAssertTrue(FormKindTests.kinds.contains { $0.1.contains("\"kind\":\"\(kind)\"") }, "\(kind) has no meshing test")
+        }
+    }
+
     func testAPlaneNeedsABoxAndIsClosedByIt() throws {
         XCTAssertThrowsError(try FormTesting.recipe(#"{"form":{"kind":"plane"}}"#).build())
         let (_, report) = try FormTesting.solid(#"{"form":{"kind":"plane","offset":0.1},"lower":[-1,-0.5,-1],"upper":[1,0.5,1],"resolution":32}"#)
