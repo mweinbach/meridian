@@ -87,7 +87,7 @@ Each writes a CPU path-traced, a Metal path-traced and a Metal raster still to `
 
 ## Animation
 
-A sequence or loop can animate a library material with the target `material:<name>`. The `color`, `emission`, `metallic` and `roughness` fields are animatable, and every user of the material changes together. Material tracks change only what is drawn. The stored library value, saves and gameplay are untouched. Loops apply first, in name order, and the active sequence's tracks apply on top. Presets can't be animated directly; copy one into the library first.
+A sequence or loop can animate a library material with the target `material:<name>`. The `color`, `emission`, `emissionStrength`, `metallic` and `roughness` fields are animatable, and every user of the material changes together. Material tracks change only what is drawn. The stored library value, saves and gameplay are untouched. Loops apply first, in name order, and the active sequence's tracks apply on top. Presets can't be animated directly; copy one into the library first.
 
 Renaming a material retargets its tracks. Deleting it removes them, and a loop left with no tracks is removed too. Scenes without material tracks save exactly as before.
 

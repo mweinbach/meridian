@@ -27,7 +27,7 @@ final class MaterialAnimationTests: XCTestCase {
         XCTAssertEqual(AnimationTarget("material:Hull"), .material("Hull"))
         XCTAssertEqual(AnimationTarget.material("Rusty hull").description, "material:Rusty hull")
         XCTAssertNil(AnimationTarget("material:"))
-        XCTAssertEqual(AnimationRegistry.properties(for: .material("Hull")).map(\.path), ["color", "emission", "metallic", "roughness"])
+        XCTAssertEqual(AnimationRegistry.properties(for: .material("Hull")).map(\.path), ["color", "emission", "emissionStrength", "metallic", "roughness"])
         let values = try XCTUnwrap(g.animatableValues(of: .material("Hull")))
         XCTAssertEqual(values.first { $0.property.path == "roughness" }?.value, [0.5])
         XCTAssertNil(g.animatableValues(of: .material("steel")), "Presets are not library entries")
