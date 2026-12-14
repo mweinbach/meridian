@@ -33,6 +33,22 @@ extension DeformableSolver {
         frame.masses[tie.mass].twist += body.inverseInertia(arm.crossed(with: impulse))
     }
 
+    /// No particle of a rope held at two places can be further from either
+    /// than the rope between them is long. Pulled tight, that leaves only
+    /// the straight line: the load a tether carries between the holders
+    /// straightens the rope, which the links alone, feeling none of that
+    /// load, would leave bowed. A particle lying on something is left to it.
+    mutating func reach(_ span: (a: Int, b: Int, length: Double)) {
+        guard span.b > span.a + 1 else { return }
+        let step = span.length / Double(span.b - span.a)
+        for i in (span.a + 1)..<span.b where weight[i] > 0 && touched[i] == Self.untouched {
+            for (holder, links) in [(span.a, i - span.a), (span.b, span.b - i)] {
+                let d = x[i] - x[holder], far = (d * d).sum().squareRoot(), limit = step * Double(links)
+                if far > limit { x[i] = x[holder] + d * (limit / far) }
+            }
+        }
+    }
+
     /// Where a holder of a rope is when the tick ends.
     private func end(_ frame: DeformableFrame, _ e: DeformableTether.End) -> (point: D3, arm: D3, tie: Int?) {
         switch e {

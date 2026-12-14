@@ -49,6 +49,9 @@ struct DeformableFrame {
     var pins = [(particle: Int, target: D3)]()
     var attachments = [DeformableAttachment]()
     var tethers = [DeformableTether]()
+    /// Stretches of a rope that does not stretch between two held
+    /// particles, with the length of rope between them.
+    var spans = [(a: Int, b: Int, length: Double)]()
     var masses = [DeformableMass]()
     var colliders = [DeformableCollider]()
     var ground: TerrainStream?
@@ -129,6 +132,7 @@ struct DeformableSolver {
                 x[tie.particle] = anchor(tie, frame.masses[tie.mass], back: back).point
             }
             solve(rig.stretch, compliance: stretch, back: rig.kind == .rope)
+            for span in frame.spans { reach(span) }
             solve(rig.bend, compliance: bend)
             if rig.kind == .soft { holdShape(h: h, steps: steps) }
             for i in frame.attachments.indices where !frame.attachments[i].carried { attach(&frame, i, back: back, h: h) }

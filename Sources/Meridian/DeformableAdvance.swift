@@ -105,6 +105,7 @@ extension Game {
         if rig.kind == .rope && settings.resolvedStretch == 0 {
             held.sort { $0.particle < $1.particle }
             for (a, b) in zip(held, held.dropFirst()) {
+                frame.spans.append((a.particle, b.particle, Double(b.particle - a.particle) * rig.spacing))
                 if case .pin = a.end, case .pin = b.end { continue }
                 for end in [a.end, b.end] {
                     if case .attachment(let k) = end { frame.attachments[k].carried = true }
