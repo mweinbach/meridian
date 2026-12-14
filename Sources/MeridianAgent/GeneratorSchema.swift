@@ -35,8 +35,11 @@ extension Catalog {
         let boolean: [String: JSON] = ["type": .string("boolean")]
         switch (operation, name) {
         case ("generateClip", "recipe"): return generatorObject("clipRecipe")
+        case ("generateTravel", "recipe"): return generatorObject("travelRecipe")
+        case ("generateTravel", "at"): return number(0, 5_184_000, integer: true)
+        case ("travelRecipe", _) where travelShape(name) != nil: return travelShape(name)!
         case (_, "recipe"): return generatorObject("trackRecipe")
-        case ("generateClip", "tolerance"), ("bakeMotion", "tolerance"):
+        case ("generateClip", "tolerance"), ("bakeMotion", "tolerance"), ("generateTravel", "tolerance"):
             let bound = JSON.object(number(0, 1))
             return ["type": .string("object"), "additionalProperties": .bool(false), "properties": .object(
                 ["rotation": bound, "translation": bound, "scale": bound, "weight": bound])]
@@ -90,7 +93,7 @@ extension Catalog {
         case ("keyFit", "step"): return number(1e-3, 1e6)
         case (_, "duration") where generatorCommands[operation] != nil: return number(1, 5_184_000, integer: true)
         default:
-            if operation == "trackRecipe" || operation == "recipeStagger" || operation == "clipRecipe" || name == "from" || name == "to" {
+            if operation == "trackRecipe" || operation == "recipeStagger" || operation == "clipRecipe" || operation == "travelRecipe" || name == "from" || name == "to" {
                 return ["type": .string("number")]
             }
             return ["type": .string("string")]

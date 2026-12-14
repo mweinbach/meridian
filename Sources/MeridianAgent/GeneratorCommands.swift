@@ -71,6 +71,7 @@ extension Catalog {
     ])
     static let generatorCommands: [String: Operation] = [
         "generateClip": generatorClipCommands["generateClip"]!, "bakeMotion": bakeMotionCommand,
+        "generateTravel": generatorTravelCommands["generateTravel"]!,
         "generateTrack": Operation("""
             Write ordinary property-track keys from recipes over a tick range: waves, noise and camera shake, springs, bounces \
             with squash, eases, follows and wheels, paths with banking, orbits, aiming, camera framing and rack focus. Keys outside \
@@ -87,7 +88,7 @@ extension Catalog {
         ])
     ]
     static let generatorSchemas: [String: Operation] = ["trackRecipe": trackRecipe, "keyFit": keyFit, "recipeStagger": recipeStagger,
-                                                        "clipRecipe": clipRecipe]
+                                                        "clipRecipe": clipRecipe, "travelRecipe": travelRecipe]
 
     /// Decode a nested object after rejecting misspelled fields.
     static func decodeGenerator<T: Decodable>(_ value: JSON, _ schema: String, at path: String) throws -> T {
@@ -103,6 +104,7 @@ extension AgentSession {
         case "generateTrack": return changed(try generateTrack(a))
         case "generateClip": return changed(try generateClip(a))
         case "bakeMotion": return changed(try bakeMotion(a))
+        case "generateTravel": return changed(try generateTravel(a))
         default: throw Fault("Unknown generator operation \(op)")
         }
     }
