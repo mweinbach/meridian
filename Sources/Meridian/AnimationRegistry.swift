@@ -149,6 +149,8 @@ public enum AnimationRegistry {
         scalar("yaw", -1e6...1e6, "radians", kind: .angle, { $0.yaw }, { $0.yaw = $1 }),
         scalar("pitch", -(Double.pi / 2)...(Double.pi / 2), "radians", kind: .angle, { $0.pitch }, { $0.pitch = $1 }),
         scalar("fovY", 0.01...3.13, "vertical field of view in radians", { $0.fovY }, { $0.fovY = $1 }),
+        scalar("roll", -1e6...1e6, "radians about the view axis, positive turns the picture clockwise; default 0", kind: .angle,
+               { $0.roll ?? 0 }, { $0.roll = $1 == 0 ? nil : $1 }),
         PropertyAccess(AnimatableProperty("aim", .vector, -1e13...1e13, "world point to look at, applied after position"),
                        read: { ($0.position + D3($0.forward) * Double($0.lens?.focusDistance ?? 5)).channels },
                        write: { $0.aim(at: D3(channels: $1), autofocus: false) }),
