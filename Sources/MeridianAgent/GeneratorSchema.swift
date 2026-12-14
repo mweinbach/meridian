@@ -34,7 +34,22 @@ extension Catalog {
                                                             "after": .object(choices(Extrapolation.allCases.map(\.rawValue)))])]
         let boolean: [String: JSON] = ["type": .string("boolean")]
         switch (operation, name) {
+        case ("generateClip", "recipe"): return generatorObject("clipRecipe")
         case (_, "recipe"): return generatorObject("trackRecipe")
+        case ("generateClip", "tolerance"), ("bakeMotion", "tolerance"):
+            let bound = JSON.object(number(0, 1))
+            return ["type": .string("object"), "additionalProperties": .bool(false), "properties": .object(
+                ["rotation": bound, "translation": bound, "scale": bound, "weight": bound])]
+        case ("bakeMotion", "at"): return number(0, 5_184_000, integer: true)
+        case ("bakeMotion", "ticks"): return number(1, 36_000, integer: true)
+        case ("clipRecipe", "kind"): return choices(ClipRecipe.Kind.allCases.map(\.rawValue))
+        case ("clipRecipe", "mood"): return choices(ClipRecipe.Mood.allCases.map(\.rawValue))
+        case ("clipRecipe", "side"): return choices(["left", "right"])
+        case ("clipRecipe", "joints"):
+            return ["type": .string("object"), "additionalProperties": .object(["type": .string("string")])]
+        case ("clipRecipe", "forward"), ("clipRecipe", "at"): return numbers(3, 3)
+        case ("clipRecipe", "clip"), ("clipRecipe", "to"): return ["type": .string("string")]
+        case ("clipRecipe", "seed"), ("clipRecipe", "count"): return number(0, 9.0e15, integer: true)
         case (_, "recipes"): return ["type": .string("array"), "items": .object(generatorObject("trackRecipe")), "minItems": .integer(1), "maxItems": .integer(32)]
         case (_, "fit"): return generatorObject("keyFit")
         case (_, "stagger"): return generatorObject("recipeStagger")
@@ -69,13 +84,13 @@ extension Catalog {
              ("trackRecipe", "squash"): return number(0, 1)
         case ("trackRecipe", "restitution"): return number(0, 0.99)
         case ("trackRecipe", "closed"), ("trackRecipe", "ground"), ("trackRecipe", "mirror"), (_, "fresh"), (_, "release"),
-             (_, "rootMotion"), (_, "loop"): return boolean
+             (_, "rootMotion"): return boolean
         case ("keyFit", "mode"): return choices(KeyFit.Mode.allCases.map(\.rawValue))
         case ("keyFit", "tolerance"): return number(0, 1e6)
         case ("keyFit", "step"): return number(1e-3, 1e6)
         case (_, "duration") where generatorCommands[operation] != nil: return number(1, 5_184_000, integer: true)
         default:
-            if operation == "trackRecipe" || operation == "recipeStagger" || name == "from" || name == "to" {
+            if operation == "trackRecipe" || operation == "recipeStagger" || operation == "clipRecipe" || name == "from" || name == "to" {
                 return ["type": .string("number")]
             }
             return ["type": .string("string")]

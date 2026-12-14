@@ -70,7 +70,7 @@ extension Catalog {
         "seed": "integer seed for the jitter, default 1"
     ])
     static let generatorCommands: [String: Operation] = [
-        "generateClip": generatorClipCommands["generateClip"]!,
+        "generateClip": generatorClipCommands["generateClip"]!, "bakeMotion": bakeMotionCommand,
         "generateTrack": Operation("""
             Write ordinary property-track keys from recipes over a tick range: waves, noise and camera shake, springs, bounces \
             with squash, eases, follows and wheels, paths with banking, orbits, aiming, camera framing and rack focus. Keys outside \

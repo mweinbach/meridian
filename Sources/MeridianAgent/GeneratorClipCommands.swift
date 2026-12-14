@@ -52,9 +52,7 @@ extension AgentSession {
         let recipe: ClipRecipe
         do { recipe = try JSONDecoder().decode(ClipRecipe.self, from: JSONEncoder().encode(raw)) }
         catch { throw Fault("Invalid recipe: \(error)") }
-        let tolerance: PoseTolerance = try a.fields["tolerance"].map { try Catalog.decodePose($0, "poseTolerance", at: "tolerance") } ?? PoseTolerance()
-        return try game.generateClip(model: try a.string("model"), name: try a.string("name"), recipe: recipe, tolerance: tolerance)
+        return try game.generateClip(model: try a.string("model"), name: try a.string("name"), recipe: recipe,
+                                     tolerance: try generatorTolerance(a))
     }
-
-    func bakeMotion(_ a: Arguments) throws -> String { throw Fault("not yet") }
 }
