@@ -33,6 +33,11 @@ final class PhysicsBenchmarkCommandTests: XCTestCase {
         _ = try send(s, #"{"op":"physicsBenchmark","scene":"tower"}"#, ok: false)
         _ = try send(s, #"{"op":"physicsBenchmark","ticks":0}"#, ok: false)
         _ = try send(s, #"{"op":"physicsBenchmark","start":"lukewarm"}"#, ok: false)
+        _ = try send(s, #"{"op":"physicsBenchmark","broadphase":"grid"}"#, ok: false)
+        for search in ["sweep", "tree"] {
+            let other = try send(s, #"{"op":"physicsBenchmark","scene":"chain","ticks":20,"broadphase":"\#(search)"}"#)
+            XCTAssertEqual(try other.at("/warm/0/checksum"), try warm.at("/warm/0/checksum"))
+        }
         _ = try send(s, #"{"op":"physicsBenchmark","substeps":17}"#, ok: false)
         let schema = try send(s, #"{"op":"schema"}"#)
         XCTAssertNotNil(try schema.at("/operations/physicsBenchmark/fields/start"))

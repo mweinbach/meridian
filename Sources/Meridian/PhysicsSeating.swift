@@ -5,7 +5,7 @@ extension PhysicsWorld {
     /// Returns whether no collider moves of its own accord, the precondition
     /// for the caller to stop stepping a world that has come to rest.
     mutating func seat(_ entities: [String: Entity], ids: [String], joints definitions: [String: DistanceJoint],
-                       rest: inout PhysicsRest, wet: Bool) -> Bool {
+                       rest: inout PhysicsRest, wet: Bool, shapes: ColliderSource? = nil) -> Bool {
         var quiet = true
         bodies.removeSubrange(1...)
         bodies.reserveCapacity(ids.count + 1)
@@ -32,7 +32,8 @@ extension PhysicsWorld {
                     owners.append((start, root))
                     motion = RigidMotion()
                 } else { motion = Physics.inheritedMotion(entity, in: entities) }
-                var body = RigidBody(entity, prescribed: motion)
+                let shape = entity.body?.shape?.needsMesh == true ? shapes?.shape(for: entity) : nil
+                var body = RigidBody(entity, prescribed: motion, shape: shape)
                 if wet, body.material.displacesWater {
                     quiet = false
                     if rest.sleeping(id) { rest.wake(id) }
@@ -75,7 +76,7 @@ extension PhysicsWorld {
     }
 
     private func anchor(_ offset: D3, on index: Int) -> D3 {
-        guard let owner = bodies[index].owner else { return offset }
+        guard let owner = bodies[index].owner else { return bodies[index].local(offset) }
         let shape = bodies[index], root = bodies[owner]
         return root.basis.inverse((shape.position - root.position) + shape.basis.rotate(offset))
     }
@@ -199,6 +200,7 @@ extension Entity {
         return position != old.position || scale != old.scale || rotation != old.rotation || parent != old.parent
             || solid != old.solid || body != self.body || wallThickness != old.wallThickness
             || fracture != old.fracture || physicalMaterial != old.physicalMaterial
+            || (mesh != old.mesh && self.body?.shape?.needsMesh == true)
     }
 }
 

@@ -44,7 +44,8 @@ final class PhysicsTests: XCTestCase {
     }
 
     func testContinuousCollisionThroughSensorBeforeThinBarrier() throws {
-        for shape in Body.Shape.allCases {
+        // A triangle mesh is never dynamic; every other shape is cast.
+        for shape in Body.Shape.allCases where shape != .mesh {
             let game = Game(terrain: false)
             try game.upsert(Entity(id: "barrier", position: .zero, scale: V3(8, 8, 0.005), solid: true))
             try game.upsert(Entity(id: "sensor", position: D3(0, 0, 0.7), scale: V3(4, 4, 0.002),

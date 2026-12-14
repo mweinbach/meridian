@@ -8,7 +8,10 @@ extension TerrainStream {
         let step = max(0.05, min(0.5, body.half.min()))
         if travel.absolute.max() <= step { return duration }
         let arm: D3
-        if body.radius > 0 {
+        if body.shape != nil {
+            guard let low = body.lowest else { return duration }
+            arm = low
+        } else if body.radius > 0 {
             arm = D3(0, -body.radius, 0)
         } else {
             let n = body.basis.inverse(D3(0, -1, 0))
@@ -39,16 +42,22 @@ extension TerrainStream {
     }
 }
 
+extension TerrainStream {
+    /// Unit normal of the ground under a point.
+    func slope(at p: D3) -> D3 {
+        let step = 0.05
+        let dx = height(x: p.x - step, z: p.z) - height(x: p.x + step, z: p.z)
+        let dz = height(x: p.x, z: p.z - step) - height(x: p.x, z: p.z + step)
+        let n = D3(dx, 2 * step, dz)
+        return n / n.norm
+    }
+}
+
 extension ContactPatch {
     mutating func terrain(_ body: RigidBody, _ ground: TerrainStream) {
         hits.removeAll(keepingCapacity: true)
-        func normal(at p: D3) -> D3 {
-            let step = 0.05
-            let dx = ground.height(x: p.x - step, z: p.z) - ground.height(x: p.x + step, z: p.z)
-            let dz = ground.height(x: p.x, z: p.z - step) - ground.height(x: p.x, z: p.z + step)
-            let n = D3(dx, 2 * step, dz)
-            return n / n.norm
-        }
+        if let shape = body.shape { return terrain(shape, body, ground) }
+        func normal(at p: D3) -> D3 { ground.slope(at: p) }
         if body.radius > 0 {
             let n = normal(at: body.position)
             let arm = -n * body.radius

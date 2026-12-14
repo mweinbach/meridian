@@ -14,17 +14,23 @@ extension Game {
         var pushes = [(id: String, point: D3, impulse: D3)]()
         var total = 0.0
         for entity in nearby where entity.id != player.supportID {
-            let shape = CharacterObstacle(entity)
             let radius = 0.33
-            guard let span = shape.span(player.feet, radius), span.top > player.feet.y,
-                  span.clearance < player.feet.y else { continue }
+            var shapes = [CharacterObstacle]()
+            if let collider = colliderSource.collider(of: entity) {
+                CharacterObstacle.gather(entity, collider, near: player.feet, range: 4, into: &shapes)
+            } else { shapes.append(CharacterObstacle(entity)) }
+            // Of a decomposition, the first part that stands in the way.
+            guard let shape = shapes.first(where: {
+                guard let span = $0.span(player.feet, radius) else { return false }
+                return span.top > player.feet.y && span.clearance < player.feet.y
+            }) else { continue }
             let offset = -shape.separation(player.feet, radius)
             guard offset.norm > 1e-8 else { continue }
             let n = offset / offset.norm
             guard n.projected(on: velocity) > 0 else { continue }
             let y = min(player.feet.y + 1.4, max(player.feet.y + 0.08, entity.position.y))
             let point = D3(player.feet.x, y, player.feet.z) + n * 0.31
-            let body = RigidBody(entity), arm = point - entity.position
+            let body = rigidBody(entity), arm = point - body.position
             let closing = (velocity - body.motion.velocity(at: arm)).projected(on: n)
             guard closing > 0 else { continue }
             let torque = arm.crossed(with: n)

@@ -94,6 +94,10 @@ private func closestPoint(_ point: D3, half: D3) -> D3 {
 /// Continuous translation test for broad-phase pairs that could cross a contact
 /// in one substep. Return a fraction of `duration`, or 1 for an unobstructed sweep.
 func physicsSweep(_ a: RigidBody, _ b: RigidBody, duration: Double) -> Double {
+    if a.shape != nil || b.shape != nil {
+        var sweep = ShapeSweep(a, b, duration: duration)
+        return sweep.fraction(a, b)
+    }
     let delta = a.position - b.position
     let travel = (a.motion.linear - b.motion.linear) * duration
     let feature = min(a.half.min(), b.half.min())
@@ -148,9 +152,13 @@ struct ContactPatch {
     /// and 4...7 the reference side planes. The pair survives small motion,
     /// where a position or an array index would not.
     private var corners = [UInt8](), clippedCorners = [UInt8]()
+    /// Scratch for every shape but boxes and spheres.
+    var convex = ConvexContacts()
+    var candidates = [Int32]()
 
     mutating func intersect(_ a: RigidBody, _ b: RigidBody) {
         hits.removeAll(keepingCapacity: true)
+        if a.shape != nil || b.shape != nil { return general(a, b) }
         let delta = a.position - b.position
         if a.radius > 0 && b.radius > 0 {
             let distance = delta.norm
