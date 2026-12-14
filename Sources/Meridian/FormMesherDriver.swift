@@ -11,6 +11,8 @@ struct FormMesher: Sendable {
     var wantsParts = false
     /// Even out thin triangles after meshing. Counting passes leave it off.
     var relaxes = false
+    /// Mend needle-thin triangles after relaxing. Counting passes leave it off.
+    var tidies = false
 
     /// Blocks handed to one job. Part of the result's order, so it is fixed.
     private static let portion = 16
@@ -100,6 +102,7 @@ struct FormMesher: Sendable {
             FormRelax.relax(&surface, ranges: ranges, fields: meshed.flatMap(\.kept).map { active[$0].field }, cell: grid.cell,
                             portion: FormMesher.portion, threads: threads)
         }
+        if tidies { FormTidy.tidy(&surface, field: root, cell: grid.cell, threads: threads) }
         return surface
     }
 }

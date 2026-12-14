@@ -24,9 +24,13 @@ public struct FormRecipe: Codable, Sendable, Equatable {
     /// Separate pieces with fewer triangles than this are left out: crumbs
     /// broken off by noise, bubbles in gaps thinner than a cell. Default keeps all.
     public var minimumShell: Int?
+    /// Fold and turn away the needle-thin triangles meshing leaves along
+    /// slanting creases. Default true; false keeps the mesh as first meshed.
+    public var tidy: Bool?
 
     public init(form: FormNode, detail: Float? = nil, resolution: Int? = nil, triangleBudget: Int? = nil,
-                lower: V3? = nil, upper: V3? = nil, sharpAngle: Float? = nil, seed: UInt32? = nil, minimumShell: Int? = nil) {
+                lower: V3? = nil, upper: V3? = nil, sharpAngle: Float? = nil, seed: UInt32? = nil, minimumShell: Int? = nil,
+                tidy: Bool? = nil) {
         self.form = form
         self.detail = detail
         self.resolution = resolution
@@ -36,6 +40,7 @@ public struct FormRecipe: Codable, Sendable, Equatable {
         self.sharpAngle = sharpAngle
         self.seed = seed
         self.minimumShell = minimumShell
+        self.tidy = tidy
     }
 }
 
@@ -68,6 +73,8 @@ public struct FormBuild: Sendable {
     public var lower, upper: V3
     /// Separate closed pieces in the mesh, and how many small ones `minimumShell` left out.
     public var shells = 1, droppedShells = 0
+    /// Shape of the worst triangle: 4√3 times its area over the sum of its squared sides, 1 when equilateral.
+    public var minimumQuality: Float = 0
 }
 
 extension FormRecipe {
