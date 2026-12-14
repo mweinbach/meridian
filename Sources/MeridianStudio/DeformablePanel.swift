@@ -41,6 +41,8 @@ struct DeformablePanel: View {
         }
         .controlSize(.small)
         .onChange(of: item.deformable?.kind) { refused = nil }
+        // Pin mode belongs to the object it was entered on; selecting another ends it.
+        .onDisappear { if editor.physicsTools.pinning == item.id { editor.physicsTools.pinning = nil } }
     }
 
     @ViewBuilder private func kindRow(_ kind: Deformable.Kind?) -> some View {
