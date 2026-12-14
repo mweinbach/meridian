@@ -70,7 +70,9 @@ extension GrowthRecipe {
         }
         let shaded = FormShading.shade(wood, sharpAngle: 60, threads: threads)
         let floor = detail * 0.8
-        let layout = GrowthBarkLayout(kept, floor: floor, junction: junction, tile: try barkTile())
+        let blend = bark?.blend ?? 2.5
+        guard blend.isFinite, (0...20).contains(blend) else { throw ModelingError("bark.blend is a number of radii within 0...20") }
+        let layout = GrowthBarkLayout(kept, floor: floor, junction: junction, tile: try barkTile(), blend: blend)
         let barked = layout.apply(shaded.vertices, shaded.indices, threads: threads)
         var parts = [FormBuild.Part(name: bark?.part ?? "bark", mesh: Mesh(vertices: barked.vertices, indices: barked.indices), material: barkLook)]
         var leafCount = 0, leafTriangles = 0
