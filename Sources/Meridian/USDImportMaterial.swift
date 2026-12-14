@@ -24,13 +24,13 @@ struct USDTextureTable {
             return nil
         }
         guard (try? Texture2D(data: data, sRGB: kind == "texture")) != nil else {
-            warnings.append("Texture \(path) is not PNG or PPM and was skipped")
+            warnings.append("Texture \(path) is not PNG, PPM or OpenEXR and was skipped")
             return nil
         }
         let stem = path.split(separator: "/").last.map { String($0.split(separator: ".").first ?? $0) } ?? "map"
         let key = prefix + "/" + keys.unique(kind == "texture" || stem.lowercased().hasSuffix(kind) ? stem : stem + "_" + kind)
         index[id] = key
-        files.append(File(key: key, kind: kind, ext: data.starts(with: [137, 80]) ? "png" : "ppm", data: data))
+        files.append(File(key: key, kind: kind, ext: data.starts(with: [137, 80]) ? "png" : data.starts(with: TextureEXR.magic) ? "exr" : "ppm", data: data))
         return key
     }
 
@@ -72,8 +72,12 @@ enum USDImportMaterial {
         } else {
             m.color = source.value(surface, "inputs:diffuseColor")?.v3.map { V3($0) } ?? V3(repeating: 0.18)
         }
-        if source.source(surface, "inputs:emissiveColor") != nil { warnings.append("\(prim.path): emissive maps are ignored") }
-        m.emission = source.value(surface, "inputs:emissiveColor")?.v3.map { V3($0) } ?? .zero
+        if let map = texture("inputs:emissiveColor") {
+            m.emissionMap = textures.key(path: map.file, kind: "texture", source: source, warnings: &warnings)
+            m.emission = m.emissionMap == nil ? .zero : V3(Float(map.scale[0]), Float(map.scale[1]), Float(map.scale[2]))
+        } else {
+            m.emission = source.value(surface, "inputs:emissiveColor")?.v3.map { V3($0) } ?? .zero
+        }
         m.metallic = min(1, max(0, constant("inputs:metallic", 0)))
         m.roughness = min(1, max(0, constant("inputs:roughness", 0.5)))
         let channels = [("inputs:occlusion", "r"), ("inputs:roughness", "g"), ("inputs:metallic", "b")].map { (texture($0.0), $0.1) }
@@ -101,7 +105,7 @@ enum USDImportMaterial {
         if let cutoff = source.number(surface, "inputs:opacityThreshold"), cutoff > 0 { m.alphaCutoff = Float(min(1, cutoff)) }
         else if constant("inputs:opacity", 1) < 1 { warnings.append("\(prim.path): partial opacity is rendered opaque") }
         m.color = pointwiseMax(m.color, .zero)
-        m.emission = pointwiseMax(m.emission, .zero)
+        m.emission = pointwiseMin(pointwiseMax(m.emission, .zero), V3(repeating: 65504))
         return m
     }
 

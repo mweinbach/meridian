@@ -2,12 +2,13 @@ import Foundation
 
 /// Deduplicated `UsdPreviewSurface` networks. Constant factors become each
 /// texture's `inputs:scale`, so a map times a factor survives the round trip:
-/// ORM channels drive occlusion (R), roughness (G) and metallic (B).
+/// ORM channels drive occlusion (R), roughness (G) and metallic (B). An
+/// emission map is written in zero to one with its range in the scale.
 struct USDMaterialTable {
     struct Key: Hashable {
         let color, emission: V3
         let metallic, roughness, cutoff: Float
-        let albedo, normal, orm, height: ObjectIdentifier?
+        let albedo, normal, orm, height, glow: ObjectIdentifier?
         let kind: Int
         let physical: String?
     }
@@ -26,11 +27,12 @@ struct USDMaterialTable {
     private var textures: [ObjectIdentifier: String] = [:]
     private var textureNames = USDNames()
     private var images: [(path: String, data: Data)] = []
+    private var ranges: [ObjectIdentifier: Float] = [:]
 
     mutating func name(for m: Material, height: Texture2D?, physical: String?, library: String?, fallback: String) -> String {
         let key = Key(color: m.color, emission: m.emission, metallic: m.metallic, roughness: m.roughness, cutoff: m.alphaCutoff,
                       albedo: m.albedo.map(ObjectIdentifier.init), normal: m.normalMap.map(ObjectIdentifier.init),
-                      orm: m.orm.map(ObjectIdentifier.init), height: height.map(ObjectIdentifier.init),
+                      orm: m.orm.map(ObjectIdentifier.init), height: height.map(ObjectIdentifier.init), glow: m.emissionMap.map(ObjectIdentifier.init),
                       kind: m.kind.rawValue, physical: physical)
         if let i = index[key] { return entries[i].name }
         let name = names.unique(library ?? fallback)
@@ -61,7 +63,9 @@ struct USDMaterialTable {
         if let path = textures[id] { return path }
         let path = "\(folder)/\(textureNames.unique(keys[id] ?? "map")).png"
         textures[id] = path
-        images.append((path, map.png(sRGB: sRGB)))
+        let stored = map.unitRange()
+        ranges[id] = stored.peak
+        images.append((path, stored.map.png(sRGB: sRGB)))
         return path
     }
 
@@ -95,7 +99,8 @@ struct USDMaterialTable {
         }
         if m.albedo != nil { out.line("color3f inputs:diffuseColor.connect = <\(base)/BaseColor.outputs:rgb>") }
         else { put("color3f inputs:diffuseColor", USDNumber.tuple(m.color), pick(0..<3)) }
-        put("color3f inputs:emissiveColor", USDNumber.tuple(m.emission), pick(3..<6))
+        if m.emissionMap != nil { out.line("color3f inputs:emissiveColor.connect = <\(base)/Emissive.outputs:rgb>") }
+        else { put("color3f inputs:emissiveColor", USDNumber.tuple(m.emission), pick(3..<6)) }
         if m.orm != nil {
             out.line("float inputs:metallic.connect = <\(base)/ORM.outputs:b>")
             out.line("float inputs:roughness.connect = <\(base)/ORM.outputs:g>")
@@ -113,7 +118,7 @@ struct USDMaterialTable {
         out.line("token outputs:surface")
         if e.height != nil { out.line("token outputs:displacement") }
         out.close()
-        let any = m.albedo != nil || m.orm != nil || m.normalMap != nil || e.height != nil
+        let any = m.albedo != nil || m.orm != nil || m.normalMap != nil || e.height != nil || m.emissionMap != nil
         if any {
             out.open("def Shader \"PrimvarST\"")
             out.line("uniform token info:id = \"UsdPrimvarReader_float2\"")
@@ -124,6 +129,9 @@ struct USDMaterialTable {
         func texture(_ name: String, _ map: Texture2D, sRGB: Bool, scale: V4, bias: V4? = nil, outputs: [String],
                      animated: (([Double]) -> String)? = nil) {
             let path = file(map, sRGB: sRGB, folder: folder, keys: keys)
+            // A map brighter than one was stored in unit range; its colour scale carries the rest.
+            let peak = ranges[ObjectIdentifier(map)] ?? 1
+            let scale = V4(scale.x * peak, scale.y * peak, scale.z * peak, scale.w)
             out.open("def Shader \(USDNumber.quoted(name))")
             out.line("uniform token info:id = \"UsdUVTexture\"")
             out.line("asset inputs:file = @./\(path)@")
@@ -132,7 +140,7 @@ struct USDMaterialTable {
             out.line("token inputs:wrapS = \"repeat\"")
             out.line("token inputs:wrapT = \"repeat\"")
             func v4(_ v: V4) -> String { "(\(USDNumber.text(v.x)), \(USDNumber.text(v.y)), \(USDNumber.text(v.z)), \(USDNumber.text(v.w)))" }
-            if let animated, let curve = e.curve { out.curve("float4 inputs:scale", curve, format: animated) }
+            if let animated, let curve = e.curve { out.curve("float4 inputs:scale", curve) { animated($0.map { $0 * Double(peak) }) } }
             else if scale != V4(repeating: 1) { out.line("float4 inputs:scale = \(v4(scale))") }
             if let bias { out.line("float4 inputs:bias = \(v4(bias))") }
             for output in outputs { out.line(output) }
@@ -146,6 +154,10 @@ struct USDMaterialTable {
             texture("ORM", map, sRGB: false, scale: V4(1, m.roughness, m.metallic, 1),
                     outputs: ["float outputs:r", "float outputs:g", "float outputs:b"],
                     animated: { v in "(1, \(USDNumber.text(Float(v[7]))), \(USDNumber.text(Float(v[6]))), 1)" })
+        }
+        if let map = m.emissionMap {
+            texture("Emissive", map, sRGB: true, scale: V4(m.emission, 1), outputs: ["float3 outputs:rgb"],
+                    animated: { v in "(\(USDNumber.text(Float(v[3]))), \(USDNumber.text(Float(v[4]))), \(USDNumber.text(Float(v[5]))), 1)" })
         }
         if let map = m.normalMap {
             texture("Normal", map, sRGB: false, scale: V4(2, 2, 2, 1), bias: V4(-1, -1, -1, 0), outputs: ["float3 outputs:rgb"])

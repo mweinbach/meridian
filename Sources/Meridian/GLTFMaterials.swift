@@ -62,9 +62,18 @@ final class GLTFMaterials {
             mapping = uv
         }
         var albedo = try texture(pbr?.baseColorTexture, sRGB: true)
-        if emission != .zero, let light = try texture(data.emissiveTexture, sRGB: true), let mip = light.levels.last {
-            let rgb = mip[0]
-            emission *= V3(rgb.x, rgb.y, rgb.z)
+        var glow: Texture2D?
+        if emission != .zero, let light = try texture(data.emissiveTexture, sRGB: true) {
+            // A map on the material's own UV mapping lights texel by texel.
+            // One with a mapping of its own can only tint by its mean.
+            let uv = try GLTFMapping(data.emissiveTexture)
+            if mapping == nil || uv == mapping {
+                glow = light
+                mapping = uv
+            } else if let mip = light.levels.last {
+                let rgb = mip[0]
+                emission *= V3(rgb.x, rgb.y, rgb.z)
+            }
         }
         var cutoff: Float
         switch data.alphaMode ?? "OPAQUE" {
@@ -95,7 +104,7 @@ final class GLTFMaterials {
         let material = Material(color: V3(color.x, color.y, color.z), metallic: metal, roughness: roughness,
                                 emission: emission, albedo: albedo, normalMap: normal,
                                 kind: data.extras?.shading?.kind ?? .standard, orm: packed, alphaCutoff: cutoff,
-                                irisRadius: data.extras?.irisRadius)
+                                irisRadius: data.extras?.irisRadius, emissionMap: glow)
         let result = GLTFSurface(material: material, mapping: mapping)
         surfaces[index] = result
         return result

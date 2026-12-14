@@ -33,7 +33,8 @@ public struct Model: Sendable {
     ///
     /// Meridian uses one UV mapping with repeat sampling per material and
     /// reconstructs tangent frames from the surface. Vertex colors are not used.
-    /// Emissive maps contribute their linear mean; BLEND uses a 50% cutout.
+    /// An emissive map on the shared mapping lights texel by texel; one with
+    /// its own mapping contributes its linear mean. BLEND uses a 50% cutout.
     /// MASK materials retain their specified alpha test.
     /// Skins opt in to dual-quaternion blending with
     /// `extras.meridianSkinning = "dualQuaternion"`. The default is linear

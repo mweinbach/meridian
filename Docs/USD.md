@@ -96,10 +96,11 @@ Meridian composes child scale per axis, not as a matrix. Each `xformOp:transform
 - **Materials:** each bound `UsdPreviewSurface`, found from the mesh or an ancestor, becomes a library material.
   - Texture `inputs:scale` sets the colour, roughness and metallic factors.
   - Separate occlusion, roughness and metallic maps are packed into one new ORM PNG.
-  - `useSpecularWorkflow`, emissive maps and partial opacity are approximated, with a warning.
+  - An emissive map becomes the material's `emissionMap`, and its `inputs:scale` the emission colour.
+  - `useSpecularWorkflow` and partial opacity are approximated, with a warning.
   - A material equal to an existing library material or preset reuses it.
   - Unbound meshes take a constant `primvars:displayColor`.
-  - Textures must be PNG or PPM files at paths relative to the layer, or inside the `.usdz`.
+  - Textures must be PNG, PPM or OpenEXR files at paths relative to the layer, or inside the `.usdz`.
 - **Lights:**
   - The first `DistantLight` becomes the sun.
   - `SphereLight` becomes a point light; `DiskLight`, `RectLight` and `CylinderLight` are approximated as point lights. `ShapingAPI` cones become spots, and `exposure` scales the intensity.
@@ -117,7 +118,7 @@ Time samples are sorted, a repeated time keeps its last value, and a non-finite 
 Export, then import into an empty project:
 
 - IDs, parents, world transforms and triangle counts are preserved. The tests compare world matrices to within 1e-5.
-- The resolved colour, emission, metallic, roughness and texture pixels are preserved.
+- The resolved colour, emission, metallic, roughness and texture pixels are preserved. An emission map is written as an 8-bit PNG scaled into zero to one, with its brightest value folded into the texture's `inputs:scale`, so a map above one comes back at the same brightness with 8-bit steps.
 - The light position, colour × intensity, range and cone are preserved, as are the sun and the camera.
 - Inline looks come back as library materials named `<entity>_<part>`. Library and preset bindings keep their names.
 - Generated shapes and models come back as OBJ mesh assets. A model with several parts comes back as one entity per part.

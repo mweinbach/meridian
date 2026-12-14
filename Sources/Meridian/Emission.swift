@@ -30,3 +30,16 @@ extension Material {
         return emission * V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
     }
 }
+
+extension Texture2D {
+    /// This map scaled so its brightest channel is one, and the scale taken
+    /// out. Interchange images hold zero to one, so a brighter map's range
+    /// travels in the strength written beside it.
+    func unitRange() -> (map: Texture2D, peak: Float) {
+        guard let level = levels.first, case .linear(let pixels) = level.storage else { return (self, 1) }
+        let peak = pixels.reduce(Float(1)) { max($0, $1.x, $1.y, $1.z) }
+        guard peak > 1 else { return (self, 1) }
+        let dimmed = pixels.map { V4($0.x / peak, $0.y / peak, $0.z / peak, $0.w) }
+        return (Texture2D(singleLevel: .init(validatedWidth: level.width, height: level.height, pixels: dimmed)), peak)
+    }
+}
