@@ -8,7 +8,9 @@ import Meridian
 @MainActor final class PhysicsInput {
     enum Grip { case anchor, axis }
     private let editor: Editor
-    private(set) var drag: (grip: Grip, joint: String, plane: D3)?
+    /// `plane` is where the anchor was grabbed. `front` says whether the axis
+    /// tip was nearer the camera than the anchor, so a turn keeps it on that side.
+    private(set) var drag: (grip: Grip, joint: String, plane: D3, front: Bool)?
     /// Pixels from a handle that still grab it.
     static let reach: Float = 9
 
@@ -76,25 +78,32 @@ import Meridian
     func mouseDown(_ p: V2, view: ViewRays) -> Bool {
         guard !editor.playing, let (name, _, handles) = handles, let grip = grip(at: p, view: view) else { return false }
         editor.beginGesture()
-        drag = (grip, name, grip == .axis ? handles.tip : handles.anchor)
+        let eye = view.camera.position
+        func distance(_ p: D3) -> Double { ((p - eye) * (p - eye)).sum().squareRoot() }
+        drag = (grip, name, handles.anchor, distance(handles.tip) < distance(handles.anchor))
         return true
     }
 
     func mouseDragged(_ p: V2, view: ViewRays) -> Bool {
         guard let drag else { return false }
-        // The handle moves in the plane through where it was grabbed, facing the camera.
-        let normal = D3(view.camera.forward), ray = view.ray(p)
-        let denominator = (ray * normal).sum()
-        guard abs(denominator) > 1e-4 else { return true }
-        let t = ((drag.plane - view.camera.position) * normal).sum() / denominator
-        guard t > 0 else { return true }
-        let hit = view.camera.position + ray * t
+        let eye = view.camera.position, ray = view.ray(p)
         switch drag.grip {
-        case .anchor: editor.moveJointAnchor(drag.joint, to: hit)
+        case .anchor:
+            // The anchor moves in the plane through where it was grabbed, facing the camera.
+            let normal = D3(view.camera.forward), denominator = (ray * normal).sum()
+            guard abs(denominator) > 1e-4 else { return true }
+            let t = ((drag.plane - eye) * normal).sum() / denominator
+            if t > 0 { editor.moveJointAnchor(drag.joint, to: eye + ray * t) }
         case .axis:
-            guard let anchor = editor.game.bodyJoints[drag.joint].flatMap({ JointAuthoring.frame($0, side: false, in: editor.game) })
-            else { return true }
-            editor.turnJointAxis(drag.joint, to: hit - anchor.position)
+            // The tip slides on a sphere about the anchor, as a trackball does:
+            // the pointer's ray meets it on the side the tip started, and past
+            // its edge the axis lies across the view towards the pointer.
+            guard let joint = editor.game.bodyJoints[drag.joint],
+                  let handles = JointHandles(joint, in: editor.game) else { return true }
+            let d = ray / (ray * ray).sum().squareRoot(), m = eye - handles.anchor
+            let b = (m * d).sum(), disc = b * b - ((m * m).sum() - handles.length * handles.length)
+            let t = disc >= 0 ? -b + (drag.front ? -1 : 1) * disc.squareRoot() : -b
+            editor.turnJointAxis(drag.joint, to: eye + d * t - handles.anchor)
         }
         return true
     }
