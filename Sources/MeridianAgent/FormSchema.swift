@@ -5,6 +5,7 @@ extension Catalog {
     /// JSON schema of a generated-models parameter, or nil for any other operation.
     static func formParameter(_ name: String, _ description: String, operation: String) -> JSON? {
         guard formCommands[operation] != nil else { return nil }
+        if operation == "generateGrowth" { return growthParameter(name, description) }
         func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
             ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
         }
@@ -27,12 +28,12 @@ extension Catalog {
         case "metallic", "roughness", "align": shape = number(0, 1)
         case "sources": shape = list(["type": .string("string")], 1, 64)
         case "count": shape = number(1, Double(ScatterRecipe.maximumPlacements), integer: true)
-        case "density", "spacing": shape = ["type": .string("number"), "exclusiveMinimum": .integer(0)]
+        case "density", "spacing", "fillet": shape = ["type": .string("number"), "exclusiveMinimum": .integer(0)]
         case "slope", "height", "yaw", "scale": shape = pair
         case "tilt": shape = number(0, Double.pi)
         case "maskChannel": shape = ["type": .string("string"), "enum": .array(["r", "g", "b", "a"].map(JSON.string))]
-        case "as": shape = ["type": .string("string"), "enum": .array(["instances", "mesh"].map(JSON.string))]
-        case "caps", "replace": shape = ["type": .string("boolean")]
+        case "as": shape = ["type": .string("string"), "enum": .array(["instances", "mesh", "auto"].map(JSON.string))]
+        case "caps", "replace", "spacingBySize", "exact": shape = ["type": .string("boolean")]
         case "form": shape = formNodeSchema(depth: 2)
         case "kind": shape = ["type": .string("string"), "enum": .array(FormNode.kinds.map(JSON.string))]
         case "detail": shape = ["type": .string("number"), "exclusiveMinimum": .integer(0)]
@@ -43,7 +44,7 @@ extension Catalog {
         case "seed": shape = number(0, Double(UInt32.max), integer: true)
         case "minimumShell": shape = number(0, Double(FormRecipe.maximumTriangles), integer: true)
         case "threads": shape = number(1, 64, integer: true)
-        case "unwrap", "previewOnly", "overwrite": shape = ["type": .string("boolean")]
+        case "unwrap", "previewOnly", "overwrite", "tidy": shape = ["type": .string("boolean")]
         default: shape = ["type": .string("string")]
         }
         shape["description"] = .string(description)

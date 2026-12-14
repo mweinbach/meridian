@@ -20,8 +20,8 @@ extension SweepRecipe {
         guard (2...4096).contains(spine.count), spine.allSatisfy({ abs($0.x) <= 1e6 && abs($0.y) <= 1e6 && abs($0.z) <= 1e6 }) else {
             throw ModelingError("A sweep needs a spine of 2...4096 points within ±1000000 metres")
         }
-        let last = spine.count - 1, closed = spine[0] == spine[last], extra = smooth ?? 0
-        guard !closed || last >= 3 else { throw ModelingError("A closed spine needs at least three distinct points before it returns to the first") }
+        let closed = spine[0] == spine[spine.count - 1], extra = smooth ?? 0
+        guard !closed || spine.count >= 4 else { throw ModelingError("A closed spine needs at least three distinct points before it returns to the first") }
         guard (0...64).contains(extra) else { throw ModelingError("smooth must be within 0...64") }
         var sizes = [Double](repeating: 1, count: spine.count)
         if let scales {
@@ -31,7 +31,13 @@ extension SweepRecipe {
             guard !closed || scales[0] == scales[scales.count - 1] else { throw ModelingError("A closed spine needs the same scale at its start and end") }
             if scales.count == spine.count { sizes = scales.map(Double.init) }
         }
-        let knots = spine.map { D3($0) }
+        var knots = spine.map { D3($0) }
+        if let fillet {
+            guard fillet > 0, fillet <= 1e6 else { throw ModelingError("fillet must be a positive radius in metres") }
+            guard extra == 0 else { throw ModelingError("Give fillet or smooth, not both: fillet rounds corners with arcs, smooth lays a curve through the points") }
+            (knots, sizes) = Self.rounded(knots, sizes: sizes, radius: Double(fillet), closed: closed)
+        }
+        let last = knots.count - 1
         func knot(_ k: Int) -> D3 {
             if closed { return knots[((k % last) + last) % last] }
             return knots[min(max(k, 0), last)]
@@ -50,19 +56,45 @@ extension SweepRecipe {
         }
         path.points.append(knots[last])
         path.scales.append(sizes[last])
-        guard path.points.count <= SweepRecipe.maximumRings else { throw ModelingError("The smoothed spine has more than \(SweepRecipe.maximumRings) rings") }
+        guard path.points.count <= SweepRecipe.maximumRings else { throw ModelingError("The smoothed or filleted spine has more than \(SweepRecipe.maximumRings) rings") }
         var travelled = [0.0]
         for k in 1..<path.points.count {
             let d = path.points[k] - path.points[k - 1], step = dot(d, d).squareRoot()
-            guard step > 1e-7 else { throw ModelingError("The sweep spine has repeated points near point \(k * (last + 1) / path.points.count)") }
+            guard step > 1e-7 else { throw ModelingError("The sweep spine has repeated points near point \(k * spine.count / path.points.count)") }
             travelled.append(travelled[k - 1] + step)
         }
         path.length = travelled[travelled.count - 1]
         path.along = travelled.map { $0 / path.length }
-        if let scales, scales.count == 2, spine.count != 2 {
+        if let scales, scales.count == 2, spine.count != 2 || fillet != nil {
             path.scales = path.along.map { Double(scales[0]) + Double(scales[1] - scales[0]) * $0 }
         }
         return path
+    }
+
+    /// The spine with each corner replaced by a circular arc, one ring every
+    /// 11.25 degrees of turn. A corner keeps its size along its arc.
+    private static func rounded(_ knots: [D3], sizes: [Double], radius: Double, closed: Bool) -> ([D3], [Double]) {
+        let count = closed ? knots.count - 1 : knots.count
+        var points: [D3] = [], scales: [Double] = []
+        for k in 0..<count {
+            let here = knots[k]
+            guard closed || (k > 0 && k < count - 1) else { points.append(here); scales.append(sizes[k]); continue }
+            let before = knots[(k - 1 + count) % count], after = knots[(k + 1) % count]
+            let d1 = unit(here - before), d2 = unit(after - here), turn = acos(min(1, max(-1, dot(d1, d2))))
+            guard turn > 1e-6, turn < .pi - 1e-3 else { points.append(here); scales.append(sizes[k]); continue }
+            // Shrink the arc so neighbouring arcs never overlap.
+            let room = 0.5 * min(dot(here - before, here - before).squareRoot(), dot(after - here, after - here).squareRoot())
+            let reach = min(radius * tan(turn / 2), room), r = reach / tan(turn / 2)
+            let start = here - d1 * reach, toward = unit(d2 - d1 * dot(d1, d2)), centre = start + toward * r
+            let axis = unit(cross(d1, d2)), arm = start - centre, steps = max(1, Int((turn / (.pi / 16)).rounded(.up)))
+            for j in 0...steps {
+                let angle = turn * Double(j) / Double(steps)
+                points.append(centre + arm * cos(angle) + cross(axis, arm) * sin(angle))
+                scales.append(sizes[k])
+            }
+        }
+        if closed { points.append(points[0]); scales.append(scales[0]) }
+        return (points, scales)
     }
 
     /// Build the sweep: a closed, outward-wound mesh with one ring of

@@ -8,11 +8,11 @@ enum TextureKind: String, CaseIterable, Sendable {
     case add, subtract, multiply, divide, min, max, power, abs, clamp, mix, step, smoothstep, remap, invert, threshold
     case ramp, hsv, variation, channel, combine
     case scale, rotate, offset, warp, mirror, polar
-    case blur, slope, normal, curvature, occlusion, edgeWear
+    case blur, slope, normal, curvature, occlusion, edgeWear, erode
 
     /// Kinds that read their input's neighbours, so the input is evaluated
     /// into a whole wrapped image first.
-    var isFilter: Bool { [.blur, .slope, .normal, .curvature, .occlusion].contains(self) }
+    var isFilter: Bool { [.blur, .slope, .normal, .curvature, .occlusion, .erode].contains(self) }
     var isDomain: Bool { [.scale, .rotate, .offset, .warp, .mirror, .polar].contains(self) }
 
     enum Result { case scalar, colour, input, widest }
@@ -20,7 +20,7 @@ enum TextureKind: String, CaseIterable, Sendable {
         switch self {
         case .constant, .add, .subtract, .multiply, .divide, .min, .max, .power, .abs, .clamp, .mix,
              .step, .smoothstep, .remap, .invert, .threshold: .widest
-        case .ramp, .hsv, .variation, .combine, .normal: .colour
+        case .ramp, .hsv, .variation, .combine, .normal, .erode: .colour
         case .scale, .rotate, .offset, .warp, .mirror, .polar, .blur: .input
         default: .scalar
         }
@@ -167,7 +167,12 @@ extension TextureKind {
                 i("depth", .number(0.05, 0...10), "tile widths per height unit"), i("strength", .number(1, 0...4))]),
             .edgeWear: .init(summary: "1 on worn convex edges from a curvature", inputs: [
                 i("input", .scalarField(nil), "a curvature node"), i("amount", .number(0.5, 0...1)),
-                i("breakup", .scalarField(0.5), "a noise to break the wear up"), i("contrast", .number(6, 0.1...100))])
+                i("breakup", .scalarField(0.5), "a noise to break the wear up"), i("contrast", .number(6, 0.1...100))]),
+            .erode: .init(summary: "hydraulic and thermal erosion of a height (does not tile; water drains off the edges). Gives a colour: r the eroded height, g flow 0..1 (log of the water through each texel), b deposition 0..1 (sediment laid down, 1 for the heaviest hundredth); pick them with channel nodes", inputs: [
+                i("input", .scalarField(nil), "the height to erode, 0..1"), i("iterations", .whole(40, 1...500), "rounds of rain, carving and slumping"),
+                i("strength", .number(1, 0...10), "how fast water carves"), i("deposition", .number(0.5, 0...1), "share of excess sediment laid down each texel"),
+                i("talus", .number(35, 0...89), "degrees; steeper slopes slump"), i("thermal", .number(0.5, 0...1), "how fast steep slopes slump"),
+                i("relief", .number(0.25, 0.001...4), "height of 1 in tile widths, for slopes")])
         ]
     }()
 }

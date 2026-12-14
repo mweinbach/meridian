@@ -19,6 +19,12 @@ public struct ScatterRecipe: Codable, Sendable, Equatable {
     public var height: V2?
     /// Least distance between any two placements.
     public var spacing: Float?
+    /// Measure `spacing` between copies of size 1: two copies keep `spacing`
+    /// times the mean of their sizes apart, so big copies get more room.
+    public var spacingBySize: Bool?
+    /// Place exactly `count`, or exactly the copies `density` asks for, or
+    /// fail: keep trying until that many fit and refuse if they do not.
+    public var exact: Bool?
     /// Range of the turn about each copy's own up axis, radians. Default a full turn.
     public var yaw: V2?
     /// Greatest random lean away from its up axis, radians. Default 0.
@@ -132,14 +138,16 @@ extension ScatterRecipe {
             guard expected <= Double(ScatterRecipe.maximumPlacements) else {
                 throw ModelingError("This density asks for \(Int(expected)) placements; the most is \(ScatterRecipe.maximumPlacements)")
             }
-            wanted = Int(expected); tries = wanted
+            wanted = Int(expected); tries = exact == true ? min(max(wanted * 64, 4096), 4_000_000) : wanted
         } else {
             wanted = count!; tries = min(max(wanted * 64, 4096), 4_000_000)
         }
 
         let spread = yaw ?? V2(0, 2 * .pi), sizes = scale ?? V2(1, 1), leaning = Double(align ?? 1), gap = Double(spacing ?? 0)
+        // By size, two copies need up to the largest size times the spacing.
+        let bySize = spacingBySize == true, reach = bySize ? gap * Double(sizes.y) : gap
         var placements: [ScatterPlacement] = [], taken: [SIMD3<Int32>: [Int]] = [:], tried = 0
-        func cell(_ p: D3) -> SIMD3<Int32> { SIMD3<Int32>(Int32((p.x / gap).rounded(.down)), Int32((p.y / gap).rounded(.down)), Int32((p.z / gap).rounded(.down))) }
+        func cell(_ p: D3) -> SIMD3<Int32> { SIMD3<Int32>(Int32((p.x / reach).rounded(.down)), Int32((p.y / reach).rounded(.down)), Int32((p.z / reach).rounded(.down))) }
         while tried < tries && placements.count < wanted {
             let k = tried
             tried += 1
@@ -173,6 +181,7 @@ extension ScatterRecipe {
                 point = low + size * D3(draw(k, 0), draw(k, 1), draw(k, 2))
             }
             if let height { guard point.y >= Double(height.x), point.y <= Double(height.y) else { continue } }
+            let size = sizes.x + (sizes.y - sizes.x) * Float(draw(k, 8))
             if gap > 0 {
                 let home = cell(point)
                 var clear = true
@@ -181,7 +190,8 @@ extension ScatterRecipe {
                         for dz in -1...1 {
                             for other in taken[home &+ SIMD3<Int32>(Int32(dx), Int32(dy), Int32(dz))] ?? [] {
                                 let d = placements[other].position - point
-                                if (d * d).sum() < gap * gap { clear = false; break search }
+                                let least = bySize ? gap * Double(placements[other].scale + size) / 2 : gap
+                                if (d * d).sum() < least * least { clear = false; break search }
                             }
                         }
                     }
@@ -203,7 +213,10 @@ extension ScatterRecipe {
             let orientation = (turn * lean * spin).normalized ?? turn
             placements.append(ScatterPlacement(
                 source: min(Int(draw(k, 4) * Double(sources)), sources - 1), position: point + axis * Double(offset ?? 0),
-                orientation: orientation, scale: sizes.x + (sizes.y - sizes.x) * Float(draw(k, 8))))
+                orientation: orientation, scale: size))
+        }
+        if exact == true, placements.count < wanted {
+            throw ModelingError("Only \(placements.count) of \(wanted) copies fit in \(tried) tries. Loosen the slope, height, mask, box or spacing limits, or ask for fewer")
         }
         return ScatterResult(placements: placements, tried: tried, measure: measure)
     }

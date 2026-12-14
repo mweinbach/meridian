@@ -41,6 +41,8 @@ final class FormKindTests: XCTestCase {
         ("displace fbm", #"{"kind":"displace","amplitude":0.05,"frequency":4,"children":[{"kind":"sphere","radius":0.4}]}"#),
         ("displace ridged", #"{"kind":"displace","amplitude":0.05,"frequency":3,"noise":"ridged","seed":3,"children":[\#(box)]}"#),
         ("displace cellular", #"{"kind":"displace","amplitude":0.04,"frequency":6,"noise":"cellular","octaves":2,"children":[{"kind":"sphere","radius":0.4}]}"#),
+        ("strata", #"{"kind":"strata","thickness":0.12,"amplitude":0.02,"angle":0.2,"seed":2,"children":[\#(box)]}"#),
+        ("fracture", #"{"kind":"fracture","count":6,"amplitude":0.1,"seed":4,"children":[{"kind":"sphere","radius":0.4}]}"#),
     ]
 
     func testEveryKindMeshesToASolid() throws {

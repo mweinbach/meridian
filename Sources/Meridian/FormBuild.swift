@@ -15,7 +15,8 @@ extension FormRecipe {
         var surface = FormSurface()
         for attempt in 0..<8 {
             guard let grid = FormGrid(around: ready.bounds, cell: ready.detail) else { throw ModelingError("The form is too large for its detail") }
-            surface = FormMesher(root: ready.field, grid: grid, threads: threads, wantsParts: !ready.parts.isEmpty, relaxes: true).surface()
+            surface = FormMesher(root: ready.field, grid: grid, threads: threads, wantsParts: !ready.parts.isEmpty, relaxes: true,
+                                 tidies: tidy ?? true).surface()
             let triangles = surface.indices.count / 3
             if triangles <= ready.budget { break }
             guard !ready.fixed, attempt < 7 else {
@@ -45,7 +46,8 @@ extension FormRecipe {
         return FormBuild(parts: FormRecipe.split(shaded, surface.parts, ready.parts), detail: ready.detail,
                          cells: (0..<3).map { Int(grid.cells[$0]) }, surfaceCells: surface.cells,
                          vertices: shaded.vertices.count, triangles: surface.indices.count / 3, lower: low, upper: high,
-                         shells: pieces.shells, droppedShells: pieces.dropped)
+                         shells: pieces.shells, droppedShells: pieces.dropped,
+                         minimumQuality: FormTidy.worst(surface, threads: threads))
     }
 
     /// One mesh per part that has triangles: untagged surface first, then the recipe's parts in order.

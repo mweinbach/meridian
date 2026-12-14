@@ -1,12 +1,15 @@
 # Models generated from a recipe
 
-Three operations build dense models from a short description, with no modelling by hand:
+Four operations build dense models from a short description, with no modelling by hand:
 
 | Operation | What it makes |
 | --- | --- |
 | `generateForm` | A solid described as a tree of shapes, combinations and modifiers, meshed at any resolution up to 8,388,608 triangles. |
+| `generateGrowth` | A branching model grown from a seed: trees, shrubs, conifers, root masses, coral. Wood, leaves and lighter copies. |
 | `sweepMesh` | A profile carried along a path, or a loft through several profiles: pipes, rails, cables, trim, horns. |
 | `scatter` | Seeded copies of registered models over a surface or through a box, as scene entities or one merged model. |
+
+Terrain comes from a height map: the `erode` node of `generateTexture` wears a height down with water and slumping, and `generateMesh` displaces a plane by the result. See [Eroded terrain](#eroded-terrain).
 
 `formNodes` returns the reference for every recipe node, so a script can read the fields instead of this page.
 
@@ -16,7 +19,7 @@ The results are ordinary registered models: they are written as `.glb` under `@m
 
 ## Try the examples
 
-[Examples/Models](../Examples/Models) holds eight scripts. Each generates a model, lights it and renders two stills, one of them path traced. Run one against an empty folder so nothing lands in the repository:
+[Examples/Models](../Examples/Models) holds fourteen scripts. Each generates a model, lights it and renders two stills, one of them path traced. Run one against an empty folder so nothing lands in the repository:
 
 ```sh
 swift build -c release --product meridian
@@ -29,16 +32,22 @@ Use a fresh folder for each run of a script you have edited: a generated file th
 
 | Script | What it builds | Triangles | Stills |
 | --- | --- | --- | --- |
-| `Boulder.jsonl` | Granite boulder: blended ellipsoids, ridged and fine noise, cut flat at the ground | 356,412 | `Boulder.png`, `Boulder-low.png` |
-| `Tree.jsonl` | Stylised tree: tapered tube trunk, five roots, four branches, a cellular-noise canopy in a second material | 539,668 | `Tree.png`, `Tree-side.png` |
-| `Bust.jsonl` | Creature bust: blended head, snout, horns and shoulders, carved mouth and nostrils, glossy eyes | 620,568 | `Bust.png`, `Bust-profile.png` |
-| `Mug.jsonl` | Hollow revolved mug with a rounded rim and a blended handle | 449,772 | `Mug.png`, `Mug-above.png` |
-| `Gear.jsonl` | 22-tooth gear: extruded outline, hub, bore with keyway, six lightening holes | 822,352 | `Gear.png`, `Gear-close.png` |
-| `Crate.jsonl` | Sci-fi crate: body and lid, corner guards, latches, vents, grab handles, four materials | 817,180 | `Crate.png`, `Crate-end.png` |
-| `PipeRun.jsonl` | Swept pipe with elbows, a lofted reducer, swept stands and five meshed bolt flanges | 224,592 per flange; sweeps 28 to 2,316 | `PipeRun.png`, `PipeRun-joint.png` |
-| `RockField.jsonl` | Displaced ground, 160 scattered rock entities and 1,338 pebbles merged into one model | ground 451,012; pebbles 567,312 | `RockField.png`, `RockField-low.png` |
+| `Boulder.jsonl` | Granite boulder: blended ellipsoids, ridged and fine noise, cut flat at the ground | 354,278 | `Boulder.png`, `Boulder-low.png` |
+| `Tree.jsonl` | Stylised tree: tapered tube trunk, five roots, four branches, a cellular-noise canopy in a second material | 529,180 | `Tree.png`, `Tree-side.png` |
+| `Bust.jsonl` | Creature bust: blended head, snout, horns and shoulders, carved mouth and nostrils, glossy eyes | 620,272 | `Bust.png`, `Bust-profile.png` |
+| `Mug.jsonl` | Hollow revolved mug with a rounded rim and a blended handle | 449,726 | `Mug.png`, `Mug-above.png` |
+| `Gear.jsonl` | 22-tooth gear: extruded outline, hub, bore with keyway, six lightening holes | 821,994 | `Gear.png`, `Gear-close.png` |
+| `Crate.jsonl` | Sci-fi crate: body and lid, corner guards, latches, vents, grab handles, four materials | 817,138 | `Crate.png`, `Crate-end.png` |
+| `PipeRun.jsonl` | Swept pipe with elbows, a lofted reducer, swept stands and five meshed bolt flanges | 224,428 per flange; sweeps 28 to 2,316 | `PipeRun.png`, `PipeRun-joint.png` |
+| `RockField.jsonl` | Displaced ground, 160 scattered rock entities and 1,335 pebbles merged into one model | ground 450,924; pebbles 528,660 | `RockField.png`, `RockField-low.png` |
+| `Oak.jsonl` | Grown oak with a flared foot, three levels of branches, 4,368 leaves and two lighter copies, barked with a `generateTexture` set | wood 238,340, leaves 52,416; copies 68,444 and 18,928 wood | `Oak.png`, `Oak-close.png` |
+| `Conifer.jsonl` | Grown conifer: whorled tiers, needle clusters on twigs too thin to mesh | wood 183,196, 151,200 needles (604,800 triangles); copy 42,316 wood | `Conifer.png`, `Conifer-close.png` |
+| `Coral.jsonl` | Six-stemmed coral grown into an ellipsoid, thick junctions, no leaves | 224,160 | `Coral.png`, `Coral-close.png` |
+| `RidgedBoulder.jsonl` | Ridged boulder with box-mapped basalt, refined two levels with its height map | 67,318 refined to 1,077,088 | `RidgedBoulder.png`, `RidgedBoulder-close.png` |
+| `LayeredCliff.jsonl` | Cliff of fractured, layered rock over a scree apron with 90 scattered talus blocks | cliff 530,874; apron 72,010; blocks about 5,400 each | `LayeredCliff.png`, `LayeredCliff-close.png` |
+| `ErodedPeak.jsonl` | 512 × 512 eroded height map on a 24 m plane, coloured from its flow and slope, with 120 boulders placed by the deposition mask | 524,288 | `ErodedPeak.png`, `ErodedPeak-above.png` |
 
-Each script takes about a second on an M5 Ultra, renders included.
+Each script takes between 0.5 and 4 seconds on an M5 Ultra, renders included: under 1.3 s for the first eight, 2.3 s for `Oak.jsonl` with its 1,024-pixel bark set, 2.6 s for `Conifer.jsonl`, 4.0 s for `Coral.jsonl`, 2.0 s each for `RidgedBoulder.jsonl` and `ErodedPeak.jsonl`, and 1.2 s for `LayeredCliff.jsonl`.
 
 ## generateForm
 
@@ -66,12 +75,13 @@ A form is a tree. Leaves are solids. A combination or modifier has `children`. A
 | `sharpAngle` | Faces meeting at more than this many degrees shade as a hard edge, 0...180. | 40 |
 | `seed` | Whole number mixed into every `displace` seed. | 0 |
 | `minimumShell` | Leave out separate pieces with fewer triangles than this. The largest piece always stays. | 0, keep all |
+| `tidy` | Mend the needle-thin triangles meshing leaves along slanting or wandering creases: fold short edges, turn long ones and slide points back onto the surface, keeping the mesh closed and the creases in place. `false` gives the mesh exactly as first meshed. | true |
 | `unwrap` | Give each part a texture layout with the defaults of `unwrapMesh`. | false |
 | `threads` | Worker threads, 1...64. The result does not depend on it. | every core |
 | `previewOnly` | Report the cost without building, writing or registering. | false |
 | `path`, `overwrite` | Output `.glb`, and whether a differing file may be replaced. | `@models/<name>.glb`, false |
 
-The reply gives `detail`, `cells`, `triangles`, `vertices`, `meshBytes`, `fileBytes`, `surfaceCells`, the bounds `lower` and `upper`, `shells`, `droppedShells`, and one entry in `parts` for each material slot. With `previewOnly`, `exact` says whether `triangles` was counted or predicted from a coarser pass.
+The reply gives `detail`, `cells`, `triangles`, `vertices`, `meshBytes`, `fileBytes`, `surfaceCells`, the bounds `lower` and `upper`, `shells`, `droppedShells`, `minimumQuality` (the worst triangle's shape, 1 for equilateral, 0 for a sliver), and one entry in `parts` for each material slot. With `previewOnly`, `exact` says whether `triangles` was counted or predicted from a coarser pass.
 
 ### Fields every node takes
 
@@ -131,6 +141,8 @@ A `plane` is solid on the side its normal points away from. `{"kind":"plane"}` i
 | `repeat` | Copies in a line or a grid | `count` one number or `[x,y,z]`, each 1...4096, required; `spacing` `[1,0,0]`; `centered` false; `blend` 0 |
 | `radial` | Copies turned about an axis | `count` 2...4096, 6; `axis` y; `angle` 6.2832; `blend` 0 |
 | `displace` | Pushes the surface in and out | see below |
+| `strata` | Layers the solid in beds of alternating hard and soft rock: hard beds stand out, soft beds weather back, and each bed boundary wavers a little | `thickness` 0.2 m per bed; `amplitude` 0.15 of the thickness, how far hard beds stand proud; `angle` 0 dip in radians, within ±π/2; `axis` y, the direction the beds stack along; `seed` |
+| `fracture` | Breaks the solid along seeded flat cuts, as a rock splits along joints | `count` 8 cuts, 1...256; `amplitude` 0.15 of the smallest side, how deep a cut may go; `seed`; `blend` 0. Needs a child with finite bounds |
 
 `displace` reads seeded 3D noise, or a registered height map:
 
@@ -152,6 +164,8 @@ A `plane` is solid on the side its normal points away from. `{"kind":"plane"}` i
 
 Any registered texture works as a `map`; nothing here depends on how it was made.
 
+`strata` and `fracture` are the two rock modifiers. Put `fracture` inside `strata` and a `displace` round both, as `LayeredCliff.jsonl` does, for a broken cliff face whose layers run through every block. The beds follow the solid's own position, so two copies at different places get different layers.
+
 ### Materials and texture coordinates
 
 Each `part` becomes one primitive of the model with its own material, named `<name> 1`, `<name> 2` and so on in the order the report lists them. Colour is carried by these slots, not by vertex colours. Texture coordinates are zero unless the request says `"unwrap": true`; without it, use box mapping on `put.uv` or run `unwrapMesh` later.
@@ -172,14 +186,25 @@ Measured with the release build on an M5 Ultra with 36 cores. Each time is one w
 
 | Model | Budget asked | Triangles | Detail | Time | Peak memory | File |
 | --- | --- | --- | --- | --- | --- | --- |
-| Boulder, noise all over | 100,000 | 89,560 | 17.5 mm | 0.20 s | 55 MB | 2.8 MB |
-| Boulder | 1,000,000 | 887,492 | 5.6 mm | 0.61 s | 210 MB | 25 MB |
-| Boulder | 8,388,608 | 7,312,560 | 1.9 mm | 5.7 s | 1.6 GB | 206 MB |
-| Gear, hard edges | 100,000 | 89,988 | 1.44 mm | 0.12 s | 49 MB | 2.7 MB |
-| Gear | 1,000,000 | 920,088 | 0.45 mm | 0.30 s | 252 MB | 26 MB |
-| Gear | 8,388,608 | 7,782,128 | 0.155 mm | 2.0 s | 1.9 GB | 219 MB |
+| Boulder, noise all over | 100,000 | 88,578 | 17.7 mm | 0.22 s | 65 MB | 2.6 MB |
+| Boulder | 1,000,000 | 883,904 | 5.7 mm | 0.72 s | 273 MB | 25 MB |
+| Boulder | 8,388,608 | 7,286,870 | 2.0 mm | 8.2 s | 2.0 GB | 205 MB |
+| Gear, hard edges | 100,000 | 89,878 | 1.44 mm | 0.13 s | 57 MB | 2.7 MB |
+| Gear | 1,000,000 | 919,630 | 0.45 mm | 0.33 s | 300 MB | 26 MB |
+| Gear | 8,388,608 | 7,780,928 | 0.155 mm | 2.3 s | 2.3 GB | 219 MB |
 
-On one thread the 1 M boulder takes 11.6 s and the 1 M gear 3.4 s. Noise costs more than plain solids because every sample evaluates every octave; fewer octaves or a lower `frequency` on the coarse layer is the first thing to try.
+On one thread the 1 M boulder took 11.6 s and the 1 M gear 3.4 s, measured before `tidy` was added. Noise costs more than plain solids because every sample evaluates every octave; fewer octaves or a lower `frequency` on the coarse layer is the first thing to try.
+
+These include `tidy`. Turned off, it saves up to 10 percent of the time and 15 to 20 percent of the peak memory, and leaves slivers along the creases. The worst triangle's shape, 1 for equilateral:
+
+| Model | Budget | Time, tidy on / off | Peak memory, on / off | Worst triangle, on / off |
+| --- | --- | --- | --- | --- |
+| Boulder | 1,000,000 | 0.72 / 0.65 s | 273 / 233 MB | 0.10 / 0.002 |
+| Boulder | 8,388,608 | 8.2 / 7.8 s | 2.0 / 1.7 GB | 0.16 / 0.0007 |
+| Gear | 1,000,000 | 0.33 / 0.31 s | 300 / 261 MB | 0.034 / 0.00004 |
+| Gear | 8,388,608 | 2.3 / 2.7 s | 2.3 / 2.0 GB | 0.15 / 0.0006 |
+
+The gear's 8.4 M time with tidy came in under the time without it on this run; the difference is within run-to-run noise on a busy machine.
 
 Work grows with the surface, not the volume: only the 16-cell blocks the surface passes through are sampled. A thin shell in a large box costs about what its area suggests.
 
@@ -192,6 +217,101 @@ Guidance for choosing a budget:
 | A hero object or a film close-up | 1,000,000 to 8,000,000 |
 
 Build the fine model once and make the lighter ones from it with `decimateMesh`.
+
+## generateGrowth
+
+A trunk grows first. Each level then sprouts children along every branch of the level before, and each branch bends toward light and under gravity as it grows, and stops at the envelope. The wood is meshed as one closed solid with smooth forks; leaves are cards set on the last twigs, in a part of their own.
+
+```json
+{"op":"reset","terrain":false}
+{"op":"generateGrowth","name":"Shrub","seed":4,"triangleBudget":40000,"trunk":{"length":1.2,"radius":0.05,"count":3,"spread":0.4,"flare":0.4},"levels":[{"count":5,"length":0.6,"angle":0.7},{"count":4,"length":0.5}],"leaves":{"count":10,"size":[0.08,0.04]},"lod":[0.25]}
+{"op":"put","name":"Bush","mesh":"Shrub"}
+```
+
+### Request fields
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `name` | Model key for `put.mesh`. Lighter copies are registered as `<name> LOD1` and so on. Required. | |
+| `seed` | Whole number that reshuffles every random choice. | 0 |
+| `trunk` | The first stem or stems. See below. | a 3 m trunk |
+| `levels` | Up to 6 generations of branches, first to last. See below. | none |
+| `roots` | One more level grown from the foot of the trunk, with the same fields. | none |
+| `envelope` | A shape no branch grows or sprouts outside. | none |
+| `leaves` | Leaves on the last level's twigs. | none |
+| `bark` | The wood's material and texture layout. | |
+| `detail` | Cell size of the wood in metres. No branch is meshed thinner than 0.8 of it. | chosen from the budget |
+| `triangleBudget` | Most wood triangles, 1,000...8,388,608. Leaves are not counted. | 150,000 |
+| `junction` | Fillet at each fork, as a fraction of the child's radius, 0...3. | 0.6 |
+| `lod` | Up to four fractions strictly between 0 and 1, such as `[0.3, 0.1]`, for lighter copies. | none |
+| `threads` | Worker threads, 1...64. The result does not depend on it. | every core |
+| `path`, `overwrite` | Output `.glb`; copies are written beside it as `<name>-LOD1.glb` and so on. | `@models/<name>.glb`, false |
+
+`trunk`:
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `length`, `radius` | Metres. | 3, 0.15 |
+| `taper` | Tip radius over base radius, 0.01...1. | 0.3 |
+| `segments` | Steps along the trunk, 1...256. | 10 |
+| `direction` | The way it starts growing. | `[0,1,0]` |
+| `randomness` | How much each step wanders, 0...2. | 0.05 |
+| `gravity`, `phototropism` | Pull down, and pull up toward the light, each 0...4. | 0, 0 |
+| `flare` | Widening at the foot, 0...4. It fades over about one and a half radii. | 0 |
+| `count`, `spread` | Stems from one foot, 1...16, and the angle between them. | 1, 0.3 |
+| `points` | A path of at least two points to follow instead of growing. | |
+
+Each entry of `levels`, and `roots`:
+
+| Field | Meaning | Default (roots) |
+| --- | --- | --- |
+| `count` | Children on each parent, 0...1000. | 6 (6) |
+| `start`, `end` | Where along the parent they sprout, 0...1. | 0.3, 1 (0, 0.03) |
+| `length` | Length as a share of the parent's, 0...4. | 0.5 (0.3) |
+| `falloff` | Children near the parent's tip are this much shorter, 0...1. | 0.4 |
+| `radius` | Radius at the fork as a share of the parent's there, 0...0.9. | 0.6 |
+| `taper` | Tip over base radius. | 0.4 (0.15) |
+| `angle` | Radians from the parent. | 0.8 (1.9) |
+| `arrangement` | `spiral`, `alternate`, `opposite` or `whorl`. | `spiral` (`whorl`) |
+| `whorl` | Children in each whorl, 1...32. | 3 |
+| `segments` | Steps along each child, 1...64. | 6 |
+| `randomness` | 0...2. | 0.2 |
+| `gravity`, `phototropism` | 0...4 each. | 0, 0.3 (0.6, 0.3) |
+| `chance` | That each child grows at all, 0...1. | 1 |
+
+`envelope` is `{kind, center, size}`: `kind` is `ellipsoid`, `cone`, `dome` or `box`, `size` is `[width, height, depth]`, and `center` defaults to half the height up. It must hold the foot of the trunk; if no trunk fits, the request is refused and says so.
+
+`leaves`:
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `count` | On each last twig, 1...200. | 12 |
+| `size` | `[length, width]` in metres. | `[0.12, 0.06]` |
+| `start` | Where along the twig leaves begin, 0...1. | 0.3 |
+| `scatter` | Random turn and size, 0...1. | 0.25 |
+| `droop` | How far leaves hang, 0...1. | 0.3 |
+| `bend` | How far leaf normals bend outward from the crown, 0...1, so a crown shades as one mass. | 0.6 |
+| `shape` | `leaf` (12 triangles), `card` (2) or `needle` (4). | `leaf` |
+| `part`, `color`, `roughness` | The leaf material slot. | `leaves`, `[0.2,0.36,0.12]`, 0.6 |
+| `material` | A texture set, such as one from `generateTexture` with an opacity output. | none |
+| `alphaCutoff` | Opacity below which a leaf texel is cut away. | 0.4 with a material |
+
+`bark` is `{part, color, roughness, material, tile}`: `part` defaults to `bark`, `color` to `[0.3,0.25,0.2]` (white with a material), `roughness` to 0.85, and `tile` `[0.3, 0.6]` is the metres one repeat covers around and along a branch. Bark texture coordinates run along each branch and round it, with a whole number of repeats round so the seam matches.
+
+The reply lists `models`, the full model first and then each copy, each with `name`, `path`, `detail`, `woodTriangles`, `leafTriangles`, `leaves`, `vertices`, `fileBytes`, `branches` (per level), `roots`, `hiddenBranches`, `droppedShells`, `minimumQuality`, `lower`, `upper` and `parts`.
+
+How the wood is built and what to expect:
+
+- Branches thinner than 0.4 of a cell are left out of the wood, so the twigs of a fine crown do not crumble; their leaves stay. The reply counts them as `hiddenBranches`. `Conifer.jsonl` hides 8,129 twigs and keeps all 151,200 needles.
+- When the first pass comes out over the budget, the wood is built again coarser, so the budget is never exceeded.
+- A lighter copy takes its share of the wood triangles and about the square root of that share of the leaves.
+- Branches pass into each other at forks; a child is never cut off where it leaves its parent.
+
+| Script | Wood triangles | Leaves | Worst triangle | Whole script |
+| --- | --- | --- | --- | --- |
+| `Oak.jsonl` | 238,340; copies 68,444 and 18,928 | 4,368; copies 2,548 and 1,092 | 0.078 | 2.3 s, with a 1,024-pixel bark set and two stills; the growth alone 0.9 s |
+| `Conifer.jsonl` | 183,196; copy 42,316 | 151,200 needles; copy 75,600 | 0.063 | 2.6 s |
+| `Coral.jsonl` | 224,160 | none | 0.171 | 4.0 s |
 
 ## sweepMesh
 
@@ -208,6 +328,7 @@ Build the fine model once and make the lighter ones from it with `decimateMesh`.
 | `profiles` | Instead of `profile`: 2...64 profiles to loft through. All need the same number of corners in the same order. | |
 | `at` | Where each profile sits along the path, rising from 0 to 1. | evenly spread |
 | `smooth` | Extra rings on a curve through each span, 0...64. | 0, straight spans |
+| `fillet` | Instead of `smooth`: round every corner of the spine with a circular arc of this radius in metres, one ring every 11.25 degrees of turn. Where the spans beside a corner are shorter than twice the arc's reach, the radius shrinks to fit. | none, mitred corners |
 | `scales` | Size of the profile at each spine point, or two values for start and end, 0.0001...10000. | 1 |
 | `twist` | Turn of the profile about the path from start to end. | 0 |
 | `up` | The way the profile's y axis leans at the start. | world up, or −Z on a vertical start |
@@ -232,11 +353,15 @@ How the mesh is made:
 
 A sweep costs two triangles for each profile corner on each ring. The pipe in `PipeRun.jsonl` has 40 corners and 2,316 triangles.
 
-Limits: at most 8,192 rings after smoothing. A spine that turns back on itself by more than 150 degrees is refused; add points to round the corner. `smooth` lays a curve through the spine points, which swings wide of a sharp corner: 7 cm past a right angle between 1 m spans in the tests. For an exact elbow, put the arc's points in the spine as `PipeRun.jsonl` does.
+Limits: at most 8,192 rings after smoothing. A spine that turns back on itself by more than 150 degrees is refused; add points to round the corner. `smooth` lays a curve through the spine points, which swings wide of a sharp corner: 7 cm past a right angle between 1 m spans in the tests. For an exact elbow, give `fillet` instead: a 2 m by 2 m bend with `"fillet": 0.5` follows the quarter circle to within 0.2 percent of its length.
 
 ## scatter
 
 ```json
+{"op":"generateForm","name":"Rock A","triangleBudget":3000,"form":{"kind":"displace","amplitude":0.1,"children":[{"kind":"ellipsoid","radii":[0.5,0.3,0.4]}]}}
+{"op":"generateForm","name":"Rock B","triangleBudget":3000,"form":{"kind":"displace","amplitude":0.1,"seed":2,"children":[{"kind":"sphere","radius":0.4}]}}
+{"op":"generateForm","name":"Ground","triangleBudget":50000,"lower":[-8,-1,-8],"upper":[8,1,8],"form":{"kind":"displace","amplitude":0.6,"frequency":0.2,"children":[{"kind":"plane"}]}}
+{"op":"put","name":"Land","mesh":"Ground"}
 {"op":"scatter","name":"Rock","sources":["Rock A","Rock B"],"surface":"Land","count":160,"seed":21,
  "slope":[0,24],"spacing":0.7,"scale":[0.25,1.0],"tilt":0.35,"align":0.7,"offset":-0.05}
 ```
@@ -254,21 +379,58 @@ Limits: at most 8,192 rings after smoothing. A spine that turns back on itself b
 | `height` | `[least, greatest]` world height. | any |
 | `mask`, `maskChannel` | Texture read at the surface's texture coordinates: the chance of keeping a place. Channel `r`, `g`, `b` or `a`. | none, `r` |
 | `spacing` | Least distance between any two copies. | none |
+| `spacingBySize` | Measure `spacing` between copies of size 1: two copies keep `spacing` times the mean of their sizes apart, so big rocks get more room than pebbles. | false |
+| `exact` | Place exactly `count`, or exactly the copies `density` asks for, trying up to 64 times as many places; refuse, saying how many fit, when they do not. | false |
 | `yaw` | `[least, greatest]` turn about the copy's own up axis. | `[0, 6.2831853]` |
 | `tilt` | Greatest random lean, 0...π. | 0 |
 | `scale` | `[least, greatest]` size. | `[1,1]` |
 | `align` | 0 stands every copy upright, 1 along the surface normal. | 1 |
 | `offset` | Lift along the copy's up axis; negative sinks it in. | 0 |
-| `as` | `instances`: one entity per copy. `mesh`: one merged model named `name`. | `instances` |
+| `as` | `instances`: one entity per copy. `mesh`: one merged model named `name`. `auto`: instances up to 4,096 copies, one merged model beyond; the reply's `as` says which. | `instances` |
 | `replace` | For instances: first remove entities left by an earlier scatter of this name. | false |
 | `previewOnly`, `path`, `overwrite` | As for `generateForm`; the last two apply to `as: mesh`. | |
 
 Places are drawn in proportion to triangle area, so a finely meshed patch gets no more than a coarse one of the same size. The reply gives `placed`, `asked` and `tried`, the `area` or `volume` scattered over, and how many copies each source got.
 
 - **`count`** keeps trying until that many fit, and reports fewer when the limits leave no room.
-- **`density`** tries that many places per unit and keeps those that pass the limits. The number placed is an expectation, not a promise: in `RockField.jsonl` a density of 7 over 474 m² of mesh tried 3,321 places and kept 1,338, those on ground no steeper than 30 degrees.
+- **`density`** tries that many places per unit and keeps those that pass the limits, unless `exact` is set. The number placed is an expectation, not a promise: in `RockField.jsonl` a density of 7 over 474 m² of mesh tried 3,321 places and kept 1,338, those on ground no steeper than 30 degrees.
 
-Instances are named `<name> 1`, `<name> 2` and so on, and are ordinary entities you can move or remove. A scatter makes at most 4,096 of them. Beyond that, or for anything that never needs to move, use `as: mesh`: the copies are baked into one model with one primitive for each source part, up to 8,388,608 triangles. Scatter light sources: 1,338 pebbles of 424 triangles each make a 567,312-triangle model.
+Instances are named `<name> 1`, `<name> 2` and so on, and are ordinary entities you can move or remove. A scatter makes at most 4,096 of them. Beyond that, or for anything that never needs to move, use `as: mesh`, or `as: auto` to choose by the count: the copies are baked into one model with one primitive for each source part, up to 8,388,608 triangles. Scatter light sources: 1,338 pebbles of 424 triangles each make a 567,312-triangle model.
+
+## Eroded terrain
+
+The `erode` node of `generateTexture` wears a height map down the way rain and rockfall do. Each round, rain falls on every texel and runs downhill, split between the lower neighbours by steepness. Water carves where it can carry more sediment than it holds and lays sediment down where it holds too much. Hollows fill like ponds, so water always finds its way to an edge and sediment settles in them. Then slopes steeper than the talus angle slump onto their neighbours.
+
+```json
+{"op":"reset","terrain":false}
+{"op":"generateTexture","name":"Hills","size":128,"seed":2,"nodes":{"bumps":{"kind":"fractal","scale":3,"octaves":6},"dome":{"kind":"gradient","shape":"radial","radius":0.55},"land":{"kind":"multiply","a":"bumps","b":"dome"},"worn":{"kind":"erode","input":"land","iterations":30,"strength":2},"height":{"kind":"channel","input":"worn","channel":"r"},"flow":{"kind":"channel","input":"worn","channel":"g"},"laid":{"kind":"channel","input":"worn","channel":"b"},"steep":{"kind":"slope","input":"height","scale":0.12},"color":{"kind":"ramp","input":"steep","stops":[[0,"#4b5a2e"],[1,"#6a5b4d"]]}},"outputs":{"color":"color","height":"height","flow":"flow","deposition":"laid","slope":"steep"}}
+{"op":"generateMesh","name":"Hills","form":"plane","span":[16,16],"segments":128,"rings":128,"heightMap":"Hills/height","displacement":4,"midpoint":0}
+{"op":"put","name":"Ground","mesh":"Hills","material":"Hills"}
+{"op":"generateForm","name":"Stone","triangleBudget":2000,"form":{"kind":"displace","amplitude":0.03,"children":[{"kind":"ellipsoid","radii":[0.2,0.12,0.16]}]}}
+{"op":"scatter","name":"Stone","sources":["Stone"],"surface":"Ground","count":40,"seed":3,"mask":"Hills/deposition"}
+```
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `input` | The height to erode, 0...1. Required. | |
+| `iterations` | Rounds of rain, carving and slumping, 1...500. | 40 |
+| `strength` | How fast water carves, 0...10. | 1 |
+| `deposition` | Share of the sediment above what the water can carry that is laid down at each texel, 0...1. | 0.5 |
+| `talus` | Degrees; steeper slopes slump. | 35 |
+| `thermal` | How fast steep slopes slump, 0...1. 0 turns slumping off. | 0.5 |
+| `relief` | The height of 1 in tile widths, which turns height steps into slopes. Match it to the mesh: displacement over span. | 0.25 |
+
+The node gives a colour. Pick its parts with `channel` nodes:
+
+- **r**: the eroded height.
+- **g**: flow, 0...1: the logarithm of the water through each texel over the logarithm of the texel count. Channels are bright, ridges dark.
+- **b**: deposition, 0...1: sediment laid down, reaching 1 at the heaviest hundredth of texels.
+
+Three more outputs write a linear 16-bit grey map each and register it beside the height map: `flow`, `deposition` and `slope` as `<name>/flow`, `<name>/deposition` and `<name>/slope`. Any scalar node can feed them. `scatter` reads them as a `mask`, and `generateMesh` and `displace` can read them as a height. The model format carries no vertex colours, so these maps are the way to colour or populate terrain by its erosion: drive a `ramp` or `mix` in the same graph for colour, as `ErodedPeak.jsonl` does, and pass a mask to `scatter` for placement.
+
+The result is the same for every thread count. The water runs on one thread, from the highest texel to the lowest, and the slumping reads old heights and writes new ones. Water leaves at the image edges, so an eroded map does not tile, and the reply's `seams` says so. Carving is scaled so a recipe wears about alike at other sizes, but not exactly: rerun and look when you change `size`.
+
+Cost on an M5 Ultra, release build, 80 rounds: 1.7 s at 512 × 512 and 7.5 s at 1,024 × 1,024, the whole `meridian run`. Time grows with the texel count times `iterations`.
 
 ## Detail on top
 
@@ -287,11 +449,11 @@ A generated form goes through the rest of the mesh tools unchanged. These are co
 There are two ways to add relief from a height map, and they suit different forms:
 
 - **In the recipe**, with `displace` and `map`. The relief is part of the solid, so it works on any form, creased or smooth, and the result is still one sealed surface. Prefer this.
-- **On the finished mesh**, with `refine` and `heightMap`. This follows the form's own texture layout. It works on smooth forms: a 20,000-triangle `fbm` rock took 1 cm of relief at two levels and 4 mm at three. It is refused with "Displacement collapsed or inverted triangle" on forms with sharp creases that wander, such as `ridged` noise, because the mesh has a few needle-thin triangles along such creases.
+- **On the finished mesh**, with `refine` and `heightMap`. This follows the form's own texture layout. Smooth forms take the most: a 20,000-triangle `fbm` rock took 1 cm of relief at two levels and 4 mm at three. Creased forms take less. With `tidy` on, 75,000-triangle `ridged` and `cellular` rocks and a box turned off the axes each refine two levels to over a million triangles with 2 mm of relief and stay sealed, as `RidgedBoulder.jsonl` does; in trials 4 mm on the same rocks was refused with "Displacement collapsed or inverted triangle". With `tidy: false` even 2 mm is refused.
 
 ## Three worked examples
 
-Each block is a script. Save it as a `.jsonl` file and run it with `meridian run FILE --workspace "$(mktemp -d)"`. All three were run as written; together they take 0.8 s.
+Each block is a script. Save it as a `.jsonl` file and run it with `meridian run FILE --workspace "$(mktemp -d)"`. All three were run as written; together they take 0.9 s. A test runs every block on this page, at reduced sizes, so they stay correct.
 
 ### A mug
 
@@ -304,7 +466,7 @@ A revolved outline that includes the inside wall makes the cup hollow. The handl
 {"op":"put","name":"Cup","mesh":"Mug","position":[0,1,0]}
 ```
 
-Result: 179,108 triangles at a detail of 0.91 mm, one shell, closed and manifold.
+Result: 179,050 triangles at a detail of 0.91 mm, one shell, closed and manifold.
 
 ### A handrail on turned posts
 
@@ -339,26 +501,30 @@ The ground is a plane pushed about by noise and cut to a 12 m box. The rock is b
 {"op":"colliderReport","name":"Hero"}
 ```
 
-Result: ground 269,916 triangles; rock 17,984; fine rock 287,744, still closed and manifold; far rock 1,798 within 7 mm of the original; 60 of 60 placed in 303 tries; the hull holds 0.266 m³ against the rock's 0.300 m³.
+Result: ground 269,878 triangles; rock 17,984; fine rock 287,744, still closed and manifold; far rock 1,798 within 7 mm of the original; 60 of 60 placed in 311 tries; the hull holds 0.266 m³ against the rock's 0.300 m³.
 
 ## Limits and what is approximate
 
 - **Thin features.** Anything thinner than a cell is lost. Two surfaces closer than a cell stay separate where the mesh can tell them apart, but the gap between them breaks into small closed bubbles. Either close the gap in the recipe, as `Bust.jsonl` does by seating the eyes into the head, or drop the bubbles with `minimumShell`.
 - **Crumbs from noise.** Strong `displace` can break small pieces off a surface. The reply's `shells` shows it; `minimumShell` removes them. `Tree.jsonl` drops six.
 - **Holes from noise.** Displacing a thin slab by more than half its thickness punches through it. Make the slab thicker than twice the amplitude, or displace a `plane`.
-- **Needles on creases.** In the tests, smooth surfaces have no triangle thinner than 2 percent of a cell, and a box along the axes has none. A crease that runs diagonally or wanders keeps a few needle-thin triangles, under 0.2 percent on a tilted box. They are valid and render correctly, but they are why `refine` with a height map refuses such forms.
+- **Needles on creases.** Meshing leaves a few needle-thin triangles along creases that run diagonally or wander. `tidy` mends them: in the tests, `ridged`, `cellular` and tilted-box forms have no triangle worse than 0.1 in shape, against 0.003 before. It does not reach every one: `Bust.jsonl` still reports a worst triangle of 0.002, and `LayeredCliff.jsonl` 0.016. `minimumQuality` in the reply says how a mesh came out.
 - **Sharp edges** are found, not approximated: a 1 m box meshed at 43 mm cells has every vertex within 0.1 mm of the box and every corner in place. An edge shorter than a cell is still lost.
 - **Uneven `scale`** keeps the shape exact but makes `blend` and `round` distances approximate.
 - **`twist`, `bend` and `taper`** stretch space, so thicknesses, `blend` and `round` distances are approximate after them. Keep angles moderate or raise the detail.
 - **`repeat`** assumes a copy overhangs its neighbours by no more than one spacing.
 - **`previewOnly`** counts exactly when the detail is coarse enough to count cheaply and predicts otherwise; `exact` says which. Vertex and byte figures in a preview are always estimates.
 - **Budget overshoot.** When the prediction runs short on a very rough surface the form is rebuilt coarser, up to seven times, so a budget is never exceeded; it can cost a second build.
-- **Colour** is one material per `part`. There are no vertex colours and no texture is written; add texture with `put.material` and a layout.
-- **Scatter** places at most 4,096 entities, 65,536 copies or 8,388,608 merged triangles. `density` is an expectation. Spacing is between copy origins and takes no account of their sizes.
-- **Not here:** growth generators such as branching trees with leaf cards, strata and erosion. Trees and rocks are built from the nodes above, as the examples do.
+- **Colour** is one material per `part`. The model format carries no vertex colours, so none are written; add texture with `put.material` and a layout. For terrain, colour and masks come from the erosion maps instead, read at the plane's texture coordinates.
+- **Scatter** places at most 4,096 entities, 65,536 copies or 8,388,608 merged triangles. `density` is an expectation unless `exact` is set. Spacing is between copy origins; with `spacingBySize` it grows with the copies' sizes, but it never looks at their shapes, so long copies can still overlap.
+- **Growth.** Branches are chains of capsules: very sharp bends in one branch show as small kinks. Bark texture coordinates follow the branch each point belongs to, so a seam shows where one branch's bark meets another's at a fork. Leaves are flat cards; nothing keeps two leaves from crossing.
+- **Strata** can leave faint spikes where a bed boundary meets a sharp crease of the solid underneath, as on the cliff face of `LayeredCliff.jsonl` close up.
+- **Erosion** works on a height map, so there are no overhangs or caves; carve those with `generateForm`. The water pass runs on one thread: a 1,024 × 1,024 map with 80 rounds takes 7.5 s.
+- **`inspectMesh`** is slow on a part with very many separate pieces, such as a leaf part: about four minutes for a part of some 100,000 needles. The presets inspect the wood alone with `"part": 0`.
+- **Not here:** vines that climb other models, wind animation, and thin features below the cell size in `generateForm`.
 
 ## Workers and saved scenes
 
-A worker draft may call `generateForm`, `formNodes`, `sweepMesh` and `scatter`. Its scope must name what the call makes: `/assets/<name>` for a model, and `/entities/<name> N` for each scattered entity.
+A worker draft may call `generateForm`, `formNodes`, `generateGrowth`, `sweepMesh` and `scatter`, and `generateTexture` as before. Its scope must name what the call makes: `/assets/<name>` for a model, `/assets/<name> LOD1` and so on for a growth's lighter copies, and `/entities/<name> N` for each scattered entity.
 
-Nothing new is saved in a scene beyond what a generated model already saves: an asset entry pointing at the `.glb`, and ordinary entities for scattered instances. A scene that uses none of this is unchanged.
+Nothing new is saved in a scene beyond what a generated model or texture already saves: an asset entry pointing at the `.glb` or `.png`, and ordinary entities for scattered instances. The masks of an eroded map are ordinary texture assets. A scene that uses none of this is unchanged.

@@ -53,6 +53,9 @@ final class GenerationCrossLaneTests: XCTestCase {
         try call(#"{"op":"sweepMesh","name":"Rail","profile":{"size":[0.05,0.03],"round":0.008},"spine":[[-1.5,0.4,-5],[0,0.4,-5],[1.5,0.7,-5]],"smooth":4}"#)
         try call(#"{"op":"put","name":"Rail","mesh":"Rail"}"#)
         try call(#"{"op":"scatter","name":"Pip","sources":["Blob"],"surface":"PebbleTile","count":6,"seed":3,"scale":[0.1,0.2]}"#)
+        // A grown tree takes its bark from the generated surface.
+        try call(#"{"op":"generateGrowth","name":"Sapling","seed":2,"triangleBudget":20000,"trunk":{"length":1.5,"radius":0.08},"levels":[{"count":4,"length":0.6,"angle":0.9}],"bark":{"material":"Pebble"}}"#)
+        try call(#"{"op":"put","name":"Sapling","mesh":"Sapling","material":"Pebble","position":[-1.5,0,-4]}"#)
 
         // Light from a generated environment.
         let sky = try call(#"{"op":"generateEnvironment","name":"Dusk","width":256,"sky":{"turbidity":3},"sun":{"elevation":12,"azimuth":40}}"#)
@@ -92,7 +95,7 @@ final class GenerationCrossLaneTests: XCTestCase {
         _ = try request("initialize", #"{"protocolVersion":"2025-11-25"}"#)
         guard case .array(let tools) = try request("tools/list").at("/result/tools") else { return XCTFail("MCP tools missing") }
         for name in ["generateTexture", "generateEnvironment", "captureEnvironment", "generateTrack", "generateClip", "bakeMotion",
-                     "generateForm", "formNodes", "sweepMesh", "scatter"] {
+                     "generateForm", "formNodes", "sweepMesh", "scatter", "generateTravel", "generateGrowth"] {
             let tool = try XCTUnwrap(tools.first { try $0.at("/name") == .string(name) }, "\(name) is missing")
             XCTAssertEqual(try tool.at("/inputSchema/type"), .string("object"), name)
         }

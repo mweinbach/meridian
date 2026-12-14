@@ -2,14 +2,15 @@ import Foundation
 import Meridian
 
 extension Catalog {
-    /// Every operation that generates models from a recipe: forms, sweeps and scatters.
+    /// Every operation that generates models from a recipe: forms, sweeps, scatters and growths.
     static let formCommands: [String: Operation] = solidCommands.merging(sweepCommands) { a, _ in a }.merging(scatterCommands) { a, _ in a }
+        .merging(growthCommands) { a, _ in a }
 
     /// Building a model from a recipe of solids, and the reference for the recipe's nodes.
     static let solidCommands: [String: Operation] = [
         "generateForm": Operation("Build a dense model from a recipe: a tree of solids (sphere, box, tube, revolve, extrude ...), combinations (union, intersect, subtract, each with a blend radius) and modifiers (round, shell, twist, bend, taper, mirror, repeat, radial, displace by noise or a height map). The mesh is closed, wound outward, keeps sharp edges sharp, and is the same for a given recipe on every run. Lengths are metres, angles radians, Y is up. Give detail, resolution, or only triangleBudget to have the detail chosen. Use formNodes for every node's fields and previewOnly to see the cost first.", required: ["name", "form"], [
             "name": "new model key for put.mesh",
-            "form": "the root node: {\"kind\": ..., fields, \"children\": [nodes]}. Solids: sphere{radius}, ellipsoid{radii}, box{size,round}, wedge{size}, capsule{from,to,radius,radius2}, cylinder{radius,height|from,to}, cone{radius,radius2,height}, torus{radius,tubeRadius}, plane{normal,offset}, prism{sides,radius,height}, tube{points,radius|radii,blend}, revolve{profile}, extrude{outline,height}. Combinations with children and blend: union, intersect, subtract (first child minus the rest). Modifiers with children: round{radius}, shell{thickness}, elongate{size}, twist{angle,axis}, bend{angle,axis,toward}, taper{start,end,axis}, mirror{axis,blend}, repeat{count,spacing,centered,blend}, radial{count,axis,angle,blend}, displace{amplitude,noise,frequency,seed,octaves | map,channel,projection,axis,size,midpoint}. Any node also takes position, yaw, pitch, roll, scale, and part, color, metallic, roughness to give its surface a material slot",
+            "form": "the root node: {\"kind\": ..., fields, \"children\": [nodes]}. Solids: sphere{radius}, ellipsoid{radii}, box{size,round}, wedge{size}, capsule{from,to,radius,radius2}, cylinder{radius,height|from,to}, cone{radius,radius2,height}, torus{radius,tubeRadius}, plane{normal,offset}, prism{sides,radius,height}, tube{points,radius|radii,blend}, revolve{profile}, extrude{outline,height}. Combinations with children and blend: union, intersect, subtract (first child minus the rest). Modifiers with children: round{radius}, shell{thickness}, elongate{size}, twist{angle,axis}, bend{angle,axis,toward}, taper{start,end,axis}, mirror{axis,blend}, repeat{count,spacing,centered,blend}, radial{count,axis,angle,blend}, displace{amplitude,noise,frequency,seed,octaves | map,channel,projection,axis,size,midpoint}, strata{thickness,amplitude,angle,axis,seed} (bedding layers), fracture{count,amplitude,seed,blend} (flat broken faces). Any node also takes position, yaw, pitch, roll, scale, and part, color, metallic, roughness to give its surface a material slot",
             "detail": "cell size in metres: the smallest feature the mesh holds. Triangles grow fourfold when it halves",
             "resolution": "or cells across the longest side, 4...16384, instead of detail",
             "triangleBudget": "most triangles, 1...8388608. With no detail or resolution the mesh is made as fine as this allows, default 100000. With one, exceeding it is an error",
@@ -18,6 +19,7 @@ extension Catalog {
             "sharpAngle": "faces meeting at more than this many degrees shade as a hard edge, 0...180, default 40. 180 smooths everything",
             "seed": "whole number mixed into every displace seed, to reshuffle the whole recipe at once, default 0",
             "minimumShell": "leave out separate pieces with fewer triangles than this: crumbs broken off by noise and bubbles in gaps thinner than a cell. Default 0 keeps all; the result reports shells and droppedShells",
+            "tidy": "fold and turn away the needle-thin triangles meshing leaves along slanting or wandering creases, keeping the mesh closed, manifold and its creases in place, default true. false gives the mesh exactly as first meshed",
             "unwrap": "give each part its own texture layout with the defaults of unwrapMesh, default false. UVs are zero otherwise; use put.uv box mapping or unwrapMesh later",
             "threads": "worker threads, 1...64, default every core. The result does not depend on it",
             "previewOnly": "report the detail, cell counts and predicted triangles, vertices and bytes without building, writing or registering",
@@ -46,6 +48,8 @@ private struct FormReport: Encodable {
     var fileBytes: Int?
     /// Separate closed pieces in the mesh, and the small ones left out.
     var shells, droppedShells: Int?
+    /// Shape of the worst triangle, 1 when equilateral and 0 for a needle.
+    var minimumQuality: Float?
     let lower, upper: V3
     let parts: [Part]
     var unwrapped: Bool?
@@ -58,6 +62,7 @@ extension AgentSession {
             case "generateForm": return try generateForm(a)
             case "sweepMesh": return try sweepMesh(a)
             case "scatter": return try scatter(a)
+            case "generateGrowth": return try generateGrowth(a)
             default: return try formNodes(a)
             }
         } catch let error as ModelingError { throw Fault(error.description) }
@@ -82,7 +87,7 @@ extension AgentSession {
     /// The recipe fields of a request, decoded and checked as the engine will read them.
     func formRecipe(_ a: Arguments) throws -> FormRecipe {
         var fields: [String: JSON] = [:]
-        for key in ["form", "detail", "resolution", "triangleBudget", "lower", "upper", "sharpAngle", "seed", "minimumShell"] { fields[key] = a.fields[key] }
+        for key in ["form", "detail", "resolution", "triangleBudget", "lower", "upper", "sharpAngle", "seed", "minimumShell", "tidy"] { fields[key] = a.fields[key] }
         guard case .object = fields["form"] else { throw Fault("form must be a node object with a kind") }
         do {
             return try JSONDecoder().decode(FormRecipe.self, from: JSONEncoder().encode(fields))
@@ -130,7 +135,7 @@ extension AgentSession {
             vertices: build.vertices, triangles: build.triangles,
             meshBytes: build.vertices * MemoryLayout<Vertex>.stride + build.triangles * 12,
             surfaceCells: build.surfaceCells, fileBytes: output.bytes, shells: build.shells, droppedShells: build.droppedShells,
-            lower: build.lower, upper: build.upper,
+            minimumQuality: build.minimumQuality, lower: build.lower, upper: build.upper,
             parts: build.parts.enumerated().map {
                 .init(index: $0.offset, name: $0.element.name, material: "\(key) \($0.offset + 1)",
                       vertices: $0.element.mesh.vertices.count, triangles: $0.element.mesh.indices.count / 3)

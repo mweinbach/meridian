@@ -136,6 +136,7 @@ extension TextureProgram {
         switch node.kind {
         case .uv: return "uv coordinates do not repeat"
         case .polar: return "polar coordinates do not repeat"
+        case .erode: return "erosion drains water off the edges, so it does not repeat"
         case .gradient:
             if case .choice("angular") = arg(node, "shape") { return "an angular gradient does not repeat" }
         case .rotate:

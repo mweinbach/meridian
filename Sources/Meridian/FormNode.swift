@@ -32,7 +32,7 @@ public struct FormNode: Codable, Sendable, Equatable {
                                 "prism", "tube", "revolve", "extrude"]
     public static let groups = ["union", "intersect", "subtract"]
     public static let modifiers = ["round", "shell", "elongate", "twist", "bend", "taper", "mirror", "repeat",
-                                   "radial", "displace"]
+                                   "radial", "displace", "strata", "fracture"]
     public static let kinds = solids + groups + modifiers
 
     public static let maximumNodes = 4096
@@ -112,6 +112,8 @@ public struct FormNode: Codable, Sendable, Equatable {
         "radial": ["children", "count", "axis", "angle", "blend"],
         "displace": ["children", "amplitude", "noise", "frequency", "seed", "octaves", "lacunarity", "gain",
                      "map", "channel", "projection", "axis", "size", "midpoint"],
+        "strata": ["children", "thickness", "amplitude", "angle", "axis", "seed"],
+        "fracture": ["children", "count", "amplitude", "seed", "blend"],
     ]
 
     public init(from decoder: Decoder) throws {
