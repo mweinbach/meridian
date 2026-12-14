@@ -222,7 +222,9 @@ These numbers are from before bodies were divided into islands and a resting bod
 - **landscape** costs 14 ms a tick: each body is tested against the dozen or so triangles under it. It resumes fewer rows, 84%, because bodies keep sliding and rolling off a pile on a dish: the late movement is bodies landing after a slide, not energy being added. After thirty seconds three still move.
 - **scatter** sleeps at tick 31. Warm starting takes its velocity iterations from 24 to 5.6 per slice and its time from 93 to 75 ms.
 
-A capsule or a cylinder rolls on its own radius for rolling resistance, as a ball does, so a log on the flat slows at the rate a ball does instead of rolling for ever.
+A capsule or a cylinder rolls on its own radius for rolling resistance, as a ball does, so a log on the flat slows at the rate a ball does instead of rolling for ever. The same radius serves friction against spinning in place and the hold against starting to roll, and a physical material may set both coefficients ([Settling.md](Settling.md)).
+
+No point of a clipped patch is reported deeper than its pair plus a millimetre. A point is measured to the plane of the reference face, and where that face leant far from the contact axis a corner was reported a metre deep in a pair 2 cm deep; the deepest point handed to the solver in `shapes` fell from 1.017 m to 0.070 m.
 
 ## In Studio
 
@@ -249,13 +251,14 @@ A worked example: add a cube, make it a dynamic body, scale it to 1.6 × 0.6 × 
 - Mesh against mesh gives no contact, and a mesh collider does not rest on terrain.
 - A one-sided mesh lets through a body whose centre is behind a face.
 - Rotation is swept only above the gate. Below it a point can turn up to half the thinnest half-width into something in a slice before the contact is found, as before.
+- A turning pair that closes where it already touches has one slice of no length in a substep and is then left to its rows; it used to cut every slice after it as well, and three pairs of limbs could hold a whole scene still for twenty-five ticks ([Settling.md](Settling.md)).
 - Where a pair touches without closing, the rest of a turning body is bounded by the slice and not swept, and a slice is no shorter than an eighth of a substep. At four substeps that lets a far end come further than the thinnest half-width when it moves faster than 1,920 half-widths a second: 19 m/s for a 2 cm plank. The 2 m capsule at 12 rad/s above is past that for its 1 cm radius, at 24 m/s, and its test still finds it lying on the mesh; faster or thinner was not tried.
-- A slice is swept with the velocities it begins with, but a body ends the slice where its solved velocity puts it. What a motor or a spring adds within one slice is therefore never swept, turning or not. The blade in the table, on a motor of 400 N·m that can add 10 rad/s in a sixtieth of a second, is stopped by the post and then driven through it in a later slice at 6 of 7 angles at one substep and 3 of 7 at two. At four substeps, the default, and at eight it is held at all seven.
+- A slice is swept with the velocities it begins with, and what a motor or a spring adds within one slice is never swept. A body a motor drives is no longer turned through what stopped it: the position pass turns it no further than its own weight carried it, and the blade in the table, on a motor of 400 N·m that can add 10 rad/s in a sixtieth of a second, now stops at its post at all seven angles at one, two, four and eight substeps, where it passed at 6 of 7 at one and 3 of 7 at two ([Settling.md](Settling.md)). A spring's push is not bounded.
 - A decomposition is advanced piece against piece, and each step poses both bodies again, so a fast-turning pair costs more than a sliding one: up to 48 steps for each pair of pieces or each triangle in reach.
 - Two meshes are not swept against each other, as they give no contact.
 - Queries do not include terrain.
 - The decomposition cuts only across the entity's own axes and looks one cut ahead.
-- A pile of mixed shapes now comes to rest and sleeps as a whole: `shapes` at tick 1114, `landscape` at 812, the pile of boxes and spheres at 1582. The creep was every resting body being carried by the fall of one substep along whatever its contacts did not stop, and [Islands.md](Islands.md) describes what holds it. The time is set by the last body still rolling, which can be many seconds.
+- A pile of mixed shapes comes to rest and sleeps as a whole: `shapes` at tick 650, `landscape` at 942, the pile of boxes and spheres at 472 ([Settling.md](Settling.md); 1114, 812 and 1582 before friction against spin). The creep was every resting body being carried by the fall of one substep along whatever its contacts did not stop, and [Islands.md](Islands.md) describes what holds it. The time is set by the last body still rolling, which can be many seconds.
 - The bounds tree is rebuilt once a tick. An incrementally updated tree would be needed before it could beat the sweep for scattered bodies.
 
 ## Files

@@ -227,7 +227,7 @@ The loads the solver keeps are saved with the others in `physicsCache.joints`, o
 ## How they are solved
 
 - **Locks are solved together.** The locked axes of every joint in a connected mechanism are factored and solved as one system each iteration, not one row after another. A chain of thirty links carries a load from end to end in one pass, and a light link between heavy ones does not stretch.
-- **The rest iterate.** Stops, motors, friction, springs and drives are stepped one at a time with the contacts, and the locks are solved again after them in every iteration, so a stop never leaves a lock pulled apart.
+- **The rest iterate.** Stops, motors, friction, springs and drives are stepped one at a time with the contacts. After each of them the locks of its own joint answer at once, so that two of them on one joint see each other as they are, and a limb lying on its stop lies still; before, a stop and the friction on the same hinge did not agree within the iteration ([Settling.md](Settling.md)). The locks of the whole mechanism are solved again at the end of every iteration, so a stop never leaves a lock pulled apart.
 - **Loads are kept.** Every row starts from the load it ended the last tick with.
 - **Loaded links are steadied.** A light body carrying a large force through a lever arm is solved with a raised moment of inertia for that slice, just enough to keep it from buckling between substeps. A body whose loads are in proportion to its inertia is untouched, and a pendulum keeps its period.
 - **Deterministic.** Rows, islands and factors are ordered by name. Two runs agree to the last bit, as do a fork and a save and load.
@@ -261,5 +261,6 @@ A worked example, the door above: add a dynamic door and a solid post, select bo
 - A mechanism that rests its whole weight on the ground through one light part sinks that part a few millimetres further than a free body would.
 - The raised inertia does not conserve angular momentum exactly on the bodies it touches. It acts only on links loaded far beyond their own weight.
 - The continuous sweep that stops fast bodies before they pass through each other follows centres only. It is skipped for a jointed body and something it already touches, because a limb pivoting on a contact would otherwise hold up the whole scene; that contact's own rows keep the two apart.
+- What a motor adds to a body within a slice is not swept, but the position pass no longer turns a motor-driven body further than its own weight carried it, so a thin blade on a strong motor stops at a thin post at any number of substeps ([Settling.md](Settling.md)). `bodyReport` returns `driven: true` for every body of a mechanism that holds a motor. A spring's push is not bounded this way.
 - `brokenJoints` names the breaks of the latest tick only. Read it after each step that matters, or check that the joint still exists.
 - Four thousand and ninety-six joints and as many couplings per scene.
