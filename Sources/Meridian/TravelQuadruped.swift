@@ -23,12 +23,15 @@ extension TravelSolver {
         let restFront = legsMean(front.map { rest[body.legs[$0].thigh].t }).y
         // Shoulder height target relative to the hips': the forelegs' ground and their own bounce.
         let frontRise = g.bounce * g.vault * (load(front) - meanLoad) * m - g.bounce * g.vault * (load(hind) - meanLoad) * m
-        let frontShift = (support(front) - support(hind)) / scale + frontRise
+        // A canter rocks: the shoulders rise while the hind feet carry the body and sink onto the leading foreleg.
+        let rock = g.rock * m * (load(hind) - load(front)) * body.girdleSpan
+        let frontShift = (support(front) - support(hind)) / scale + frontRise + rock
         // Spine gathers when the hind feet land and stretches as they push off.
         let flex = g.spineFlex * m * cos(tau * phase(hind[0]))
         let spine = body.limbs.spine
         if let first = spine.first { rig.turnWorld(first, by: b.pitch(-flex)) }
-        if spine.count > 1, let last = spine.last { rig.turnWorld(last, by: b.pitch(flex)) }
+        // The chest bends back down twice as far, so the back arches (gathered) and sags (extended) rather than stepping.
+        if spine.count > 1, let last = spine.last { rig.turnWorld(last, by: b.pitch(2 * flex)) }
         // Pitch the body so the shoulders sit where the forelegs want them; then drop either end that cannot reach.
         for pass in 0..<3 {
             let hipsNow = thighs(hind), shouldersNow = thighs(front)
@@ -50,14 +53,19 @@ extension TravelSolver {
             rig.turnWorld(body.limbs.hips, by: b.pitch(-asin(min(0.9, max(-0.9, error / span)))))
             if pass == 1 { dropForReach(&rig, legs: hind, states: states, model: model) }
         }
+        // The girdles roll toward the side bearing weight and the hips yaw with the hind stride.
+        func side(_ legs: [Int]) -> Double {
+            legs.map { i in (states[i].stance.map { sin(.pi * $0) } ?? 0) * body.legs[i].side }.reduce(0, +)
+        }
+        rig.turnWorld(body.limbs.hips, by: b.yaw(g.twist * m * side(hind)) * b.roll(-g.sway / max(1e-6, body.legLength) * 1.5 * m * side(hind + front) / 2))
         // Head: hold its rest pitch against the body's, nod with the forelegs, look into turns.
-        let nod = 0.06 * m * sin(tau * 2 * phase(front[0])) + 0.5 * flex
+        let nod = 0.06 * m * sin(tau * 2 * phase(front[0])) + 0.5 * flex + g.headPitch
         if let neck = body.limbs.neck { rig.turnWorld(neck, by: b.pitch(0.3 * slope * -1)) }
         if let head = body.limbs.head {
             rig.orient(head, to: b.yaw(-anticipation(k)) * b.pitch(nod - 0.4 * slope) * rest[head].q)
         }
-        // Tail: trails the body's sway and pitch, and lifts at speed.
-        let lift = -0.25 * min(1, max(0, (g.spineFlex - 0.05) * 5)) * m
+        // Tail: trails the body's sway and pitch, lifts with the gait and the mood, and droops when tired or sad.
+        let lift = g.tail * max(m, 0.3)
         for (n, joint) in body.tail.enumerated() {
             let lag = Double(n + 1) * 0.08
             let swing = 0.12 * m * sin(tau * (phase(hind[0]) - lag)), dip = 0.08 * m * cos(tau * 2 * (phase(hind[0]) - lag))

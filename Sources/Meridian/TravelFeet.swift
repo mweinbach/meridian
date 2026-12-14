@@ -26,6 +26,8 @@ struct TravelFeet {
     /// Per leg, per step: the lift needed to reach it, and the nominal stance in ticks.
     private(set) var heights: [[Double]] = []
     private(set) var stances: [[Double]] = []
+    /// Per leg, per step: how far a paw folds in the swing into it (four legs).
+    private(set) var folds: [[Double]] = []
     let heel, toe: [[Double]]
 
     init(body: TravelBody, plan: TravelPlan, ground: TravelGround, scale: Double, variation: Double, seed: UInt64) {
@@ -45,6 +47,7 @@ struct TravelFeet {
             heel.append(list.indices.map { j in j == 0 ? 0 : gaitAt(list[j].land).heel * along(list[j - 1], list[j]) })
             toe.append(list.indices.map { j in j + 1 < list.count ? gaitAt(list[j + 1].lift).toe * along(list[j], list[j + 1]) : 0 })
             stances.append(list.map { s in let g = gaitAt(s.land); return g.duty / g.rate * 60 })
+            folds.append(list.map { gaitAt($0.lift).fold })
             heights.append(list.indices.map { j in
                 let g = gaitAt(list[j].lift)
                 var h = g.stepHeight * scale
@@ -52,8 +55,8 @@ struct TravelFeet {
                 return h
             })
         }
-        self.heel = body.quadruped ? heel.map { $0.map { _ in 0 } } : heel
-        self.toe = body.quadruped ? toe.map { $0.map { _ in 0 } } : toe
+        self.heel = body.multi ? heel.map { $0.map { _ in 0 } } : heel
+        self.toe = body.multi ? toe.map { $0.map { _ in 0 } } : toe
         for i in steps.indices { for j in steps[i].indices.dropFirst() { heights[i][j] = clearance(i, j) } }
     }
 
@@ -67,7 +70,7 @@ struct TravelFeet {
 
     /// Ankle offset caused by rolling the foot `theta` about its heel (θ ≥ 0) or toe, in model axes.
     func pivot(_ theta: Double) -> D3 {
-        guard !body.quadruped, theta != 0 else { return D3(0, 0, 0) }
+        guard !body.multi, theta != 0 else { return D3(0, 0, 0) }
         let b = body.body
         let v = theta >= 0 ? b.forward * b.heelBack + b.up * b.ankleHeight : b.forward * -b.toeFront + b.up * b.ankleHeight
         return b.pitch(-theta).rotate(v) - v
@@ -96,8 +99,8 @@ struct TravelFeet {
         var need = heights[i][j]
         let ahead = (to - from) * D3(1, 0, 1)
         let dir = norm(ahead) > 1e-6 ? ahead / norm(ahead) : D3(0, 0, 0)
-        let reach = body.quadruped ? 0.03 * scale : body.body.toeFront * scale
-        let back = body.quadruped ? 0.03 * scale : body.body.heelBack * scale
+        let reach = body.multi ? 0.03 * scale : body.body.toeFront * scale
+        let back = body.multi ? 0.03 * scale : body.body.heelBack * scale
         var u = 0.05
         while u <= 0.9501 {
             let e = progress(u, rise: to.y - from.y)
@@ -134,7 +137,11 @@ struct TravelFeet {
             ankle.y = from.y + (to.y - from.y) * rise + heights[i][j + 1] * Self.bump(u)
             ankle += turn.rotate(pivot(theta)) * scale
             var foot = (turn * body.body.pitch(-theta)).normalized
-            if body.quadruped { foot = (turn * body.body.pitch((leg.girdle == 1 ? 0.7 : 0.35) * Self.bump(u))).normalized }
+            if body.quadruped {
+                foot = (turn * body.body.pitch((leg.girdle == 1 ? 0.7 : 0.35) * folds[i][j + 1] * Self.bump(u))).normalized
+            } else if body.hexapod {
+                foot = turn
+            }
             return TravelFootState(ankle: ankle, turn: foot, ground: turn, flat: false,
                                    support: a.position[1] + (b.position[1] - a.position[1]) * rise, stance: nil, rolled: theta)
         }
@@ -145,7 +152,7 @@ struct TravelFeet {
         if j > 0, t - start < heelTicks { theta = heel[i][j] * (1 - (t - start) / heelTicks) }
         else if end.isFinite, end - t < toeTicks { theta = -toe[i][j] * (1 - (end - t) / toeTicks) }
         else { flat = (j == 0 || t - start >= heelTicks + 1) && (!end.isFinite || end - t >= toeTicks + 1) }
-        if body.quadruped { theta = 0; flat = true }
+        if body.multi { theta = 0; flat = true }
         let turn = groundTurn(s)
         let ankle = flatAnkle(i, s) + turn.rotate(pivot(theta)) * scale
         let progress = end.isFinite ? min(1, max(0, (t - start) / max(1e-6, span))) : 0.5

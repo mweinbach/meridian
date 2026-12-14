@@ -13,18 +13,20 @@ extension Catalog {
         "lookAt": "facing target: [x,y,z] point", "lookAtEntity": "facing target: entity to face",
         "yaw": "facing fixed: entity yaw to hold, default its current yaw",
         "facingOffset": "added to the travel direction: π walks backward, π/2 or -π/2 strafes; default 0",
-        "turnRate": "largest turn rate in rad/s, default 2.6 (quadruped 2.2); corners round off and sharp reversals turn on the spot",
+        "turnRate": "largest turn rate in rad/s, default 2.6 (four or six legs 2.2); corners round off and sharp reversals turn on the spot",
         "speed": "cruise speed, default the first gait's natural speed",
         "speeds": "[[distance, speed], …] along the route, interpolated; overrides speed",
-        "acceleration": "m/s² from rest, default 1.6 (quadruped 2.5)", "deceleration": "m/s² to stop, default 2 (quadruped 3)",
+        "acceleration": "m/s² from rest, default 1.6 (four or six legs 2.5)", "deceleration": "m/s² to stop, default 2 (four or six legs 3)",
         "startFromRest": "default true", "stopAtEnd": "default true: brake, take settling steps and stand",
-        "gait": "auto (default: walk, jog, run for bipeds; walk, trot, canter, gallop for quadrupeds, changing with speed) | walk | jog | run | sneak | trot | pace | canter | gallop",
-        "legs": "auto (default: four legs when forelegs are found) | biped | quadruped",
+        "gait": "auto (default: walk, jog, run for bipeds; walk, trot, canter, gallop for quadrupeds; wave, ripple, tripod for hexapods, changing with speed) | walk | jog | run | sneak | trot | pace | canter | gallop | wave | ripple | tripod",
+        "legs": "auto (default: six legs when a middle pair is found, four when forelegs are found) | biped | quadruped | hexapod",
         "jogAbove": "biped walk-to-jog speed, default 1.9 m/s at a 0.9 m leg", "runAbove": "biped jog-to-run speed, default 2.9",
         "trotAbove": "quadruped walk-to-trot speed, default 1.6 m/s at a 0.5 m leg", "canterAbove": "default 2.9", "gallopAbove": "default 4.1",
-        "joints": "role to joint name: the biped roles of generateClip, plus hindLeftThigh, hindLeftShin, hindLeftFoot, hindLeftToe, frontLeftThigh… and the Right twins",
+        "rippleAbove": "hexapod wave-to-ripple speed, default 0.33 m/s at a 0.5 m leg", "tripodAbove": "hexapod ripple-to-tripod speed, default 0.72",
+        "joints": "role to joint name: the biped roles of generateClip, plus hindLeftThigh, hindLeftShin, hindLeftFoot, hindLeftToe, midLeftThigh…, frontLeftThigh… and the Right twins; leg joints named like midThigh.L or hind_femur_R are found without it",
+        "bend": "[x,y,z] model-space direction the left legs' middle joints bend toward (the right legs mirror it); default from each leg's rest pose, which sprawled legs need",
         "forward": "[x,y,z] model-space facing, default from the toes or +Z",
-        "mood": "neutral | tired | proud | happy | sad", "stepHeight": "meters the swing foot lifts, default per gait",
+        "mood": "neutral | tired | proud | happy | sad: stride, cadence, head and (four legs) tail; six legs change cadence, stride and head", "stepHeight": "meters the swing foot lifts, default per gait",
         "lean": "forward lean in radians, default per gait", "bank": "lean into turns and acceleration, 0...4, default 1",
         "spineFlex": "quadruped spine flexion in a canter or gallop, radians, default 0.12 canter, 0.22 gallop",
         "ground": "default true: feet land on terrain and static colliders under them; false keeps the route's height",
@@ -37,7 +39,7 @@ extension Catalog {
     static let generatorTravelCommands: [String: Operation] = [
         "generateTravel": Operation("""
             Move a rigged character along a route as keys: plan its footsteps (turning, stairs and ramps, speed changes and gait \
-            changes, two or four legs), solve the body over them, and write the entity's position and rotation tracks and a pose clip \
+            changes, two, four or six legs), solve the body over them, and write the entity's position and rotation tracks and a pose clip \
             keyed in the sequence. Returns the footstep plan and measurements: foot slide, ground penetration and float, backward \
             knees, limit violations, distance and time.
             """, required: ["entity", "sequence", "recipe"], [
@@ -84,7 +86,7 @@ extension Catalog {
         }
         switch name {
         case "points": return list(numbers(3, 3), max: 4096)
-        case "to", "lookAt", "forward": return numbers(3, 3)
+        case "to", "lookAt", "forward", "bend": return numbers(3, 3)
         case "speeds": return list(numbers(2, 2), max: 1024)
         case "limp": return list(["type": .string("number"), "minimum": .real(0), "maximum": .real(1)], max: 8)
         case "spline": return choices(["catmullRom", "linear"])

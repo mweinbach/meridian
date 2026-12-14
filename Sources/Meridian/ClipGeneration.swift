@@ -9,7 +9,7 @@ extension Game {
         guard tolerance.isValid else { throw TrackError("Tolerances must be 0...1") }
         guard let scene = assets.models[key]?.scene, scene.rig != nil else { throw TrackError("Model \(key) has no skin") }
         var rig = try ClipRig(scene)
-        let limbs = try ClipLimbs(rig, mapping: recipe.joints)
+        let limbs = try ClipLimbs(rig, mapping: TravelBody.bipedMapping(recipe.joints, rig: rig))
         let body = try ClipBody(rig, limbs, forward: recipe.forward)
         let joints = rig.links.indices.filter { rig.links[$0].name != nil && scene.poses[rig.links[$0].node].matrix == nil }
         var samples = Array(repeating: JointSamples(), count: joints.count)
@@ -17,19 +17,24 @@ extension Game {
         var report = GeneratedClip(name: name, duration: 0, joints: 0, keys: 0, loop: true, roles: limbs.roles)
         var planted: [[(tick: Int, flat: Bool)]] = [[], []]
         var feet = limbs.legs.map { $0?.foot }
-        let fourLegged = try Self.fourLegged(recipe, rig: rig)
+        // Six legs measure their knees against each leg's own bend.
+        var sprawled: [TravelLeg]?
+        let manyLegged = try Self.manyLegged(recipe, rig: rig)
 
         switch recipe.kind {
-        case _ where fourLegged:
-            let cycle = try quadrupedCycle(&rig, recipe: recipe, joints: joints, into: &samples)
+        case _ where manyLegged != nil:
+            let cycle = try leggedCycle(&rig, recipe: recipe, legs: manyLegged!, joints: joints, into: &samples)
             clip.duration = Double(cycle.period)
             if recipe.rootMotion ?? false { clip.rootMotion = PoseRootMotion(joint: rig.links[limbs.hips].name!, mode: .accumulate) }
             report.rootSpeed = cycle.speed
             report.roles = cycle.body.roles
             planted = cycle.planted
             feet = cycle.body.legs.map(\.foot)
+            if cycle.body.hexapod { sprawled = cycle.body.legs }
         case .trot, .pace, .canter, .gallop:
             throw TrackError("\(recipe.kind.rawValue) is a four-legged gait")
+        case .tripod, .ripple:
+            throw TrackError("\(recipe.kind.rawValue) is a six-legged gait")
         case .walk, .jog, .run, .sneak:
             let gait = Gait(recipe, legLength: body.legLength)
             guard gait.cadence.isFinite, gait.cadence >= 10, gait.stride.isFinite, gait.stride >= 0 else {
@@ -76,14 +81,14 @@ extension Game {
             let all = (0...Int(clip.duration.rounded(.up))).map { (tick: $0, flat: true) }
             planted = feet.map { _ in all }
         }
-        try measure(clip, named: name, limbs: limbs, body: body, feet: feet, planted: planted, report: &report)
+        try measure(clip, named: name, limbs: limbs, body: body, feet: feet, planted: planted, sprawled: sprawled, report: &report)
         return report
     }
 
     /// Play the stored clip back through the model and measure it: planted
     /// foot drift in the world, the loop seam, knee direction and limits.
     private func measure(_ clip: PoseClip, named name: String, limbs: ClipLimbs, body: ClipBody, feet: [Int?],
-                         planted: [[(tick: Int, flat: Bool)]], report: inout GeneratedClip) throws {
+                         planted: [[(tick: Int, flat: Bool)]], sprawled: [TravelLeg]? = nil, report: inout GeneratedClip) throws {
         guard let scene = assets.models[clip.model]?.scene, let rig = scene.rig else { return }
         let ticks = Int(clip.duration.rounded(.up))
         var poses: [[GLTFPose]] = []
@@ -115,7 +120,10 @@ extension Game {
         }
         var backwards = 0
         for t in 0...ticks {
-            for leg in limbs.legs.compactMap({ $0 }) {
+            for leg in sprawled ?? [] where leg.bentBackwards(hip: at(t, leg.thigh), knee: at(t, leg.shin), ankle: at(t, leg.foot), left: body.left) {
+                backwards += 1
+            }
+            for leg in sprawled == nil ? limbs.legs.compactMap({ $0 }) : [] {
                 let hip = at(t, leg.thigh), knee = at(t, leg.shin), ankle = at(t, leg.foot)
                 let line = ankle - hip, n = norm(line)
                 guard n > 1e-9 else { continue }

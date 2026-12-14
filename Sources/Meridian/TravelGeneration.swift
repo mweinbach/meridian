@@ -44,7 +44,7 @@ extension Game {
         if let sound = recipe.stepSound, assets.sounds[sound] == nil { throw SceneError.missingAsset(sound) }
         try validate(recipe)
         var rig = try ClipRig(scene)
-        let body = try TravelBody(rig, joints: recipe.joints, forward: recipe.forward, legs: recipe.legs ?? .auto)
+        let body = try TravelBody(rig, joints: recipe.joints, forward: recipe.forward, legs: recipe.legs ?? .auto, bend: recipe.bend)
         let gaits = try TravelGaits(recipe, body: body)
         let scale = sx, l = body.legLength * scale
         let ground = TravelGround(game: self, enabled: recipe.ground ?? true, exclude: request.entity, above: 0.9 * l, below: 1.6 * l,
@@ -69,7 +69,7 @@ extension Game {
         if recipe.facing == .target, lookAt == nil { throw TrackError("facing: target needs lookAt or lookAtEntity") }
         let planner = TravelPlanner(body: body, gaits: gaits, ground: ground, recipe: recipe, scale: scale)
         let sim = TravelRouteSim(path: RecipePath(points, spline: spline, closed: false), ground: ground, gaits: gaits, recipe: recipe,
-                                 modelYaw: headingYaw(body.body.forward), quadruped: body.quadruped, footRadius: planner.footRadius)
+                                 modelYaw: headingYaw(body.body.forward), quadruped: body.multi, footRadius: planner.footRadius)
         var root = try sim.run(start: start, yaw: Double(entity.yaw), lookAt: lookAt)
         var plan = planner.plan(&root)
         if let edited = recipe.footsteps {
@@ -135,7 +135,7 @@ extension Game {
             var cues = shot.cues ?? []
             for step in plan.steps.flatMap({ $0.dropFirst() }).sorted(by: { $0.land < $1.land }) {
                 cues.append(CutsceneCue(tick: request.at + Int(step.land.rounded()), duration: 12, sound: sound, source: request.entity,
-                                        gain: body.quadruped ? 0.5 : 0.8))
+                                        gain: body.multi ? 0.5 : 0.8))
             }
             shot.cues = cues.sorted { $0.tick < $1.tick }
         }
@@ -161,11 +161,18 @@ extension Game {
         return report
     }
 
-    /// Where the dominant gait changes along the take.
+    /// Where the dominant gait changes along the take. A gait held for less
+    /// than a quarter second is the speed wavering at a threshold, inside the
+    /// blend, so it does not count as a change.
     static func gaitChanges(_ plan: TravelPlan, root: TravelRoot) -> [TravelGaitChange] {
-        var out: [TravelGaitChange] = []
+        var runs: [(tick: Int, gait: String, length: Int)] = []
         for (k, g) in plan.gait.enumerated() where k <= plan.duration && plan.motion[k] > 0 {
-            if out.last?.gait != g.name { out.append(TravelGaitChange(tick: k, gait: g.name, speed: root.speed[root.at(k)])) }
+            if runs.last?.gait == g.name { runs[runs.count - 1].length += 1 } else { runs.append((k, g.name, 1)) }
+        }
+        var out: [TravelGaitChange] = []
+        let longest = runs.map(\.length).max() ?? 0
+        for run in runs where run.length >= min(15, longest) {
+            if out.last?.gait != run.gait { out.append(TravelGaitChange(tick: run.tick, gait: run.gait, speed: root.speed[root.at(run.tick)])) }
         }
         return out
     }

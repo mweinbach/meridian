@@ -40,7 +40,7 @@ struct TravelPlanner {
     func gait(speed: Double) -> TravelGaitState {
         var g = gaits.state(at: speed)
         // A short-legged animal quickens its cadence rather than overreach.
-        if body.quadruped, body.stanceReach > 0 { g.rate = max(g.rate, speed * g.duty / (1.7 * body.stanceReach * scale)) }
+        if body.multi, body.stanceReach > 0 { g.rate = max(g.rate, speed * g.duty / (1.7 * body.stanceReach * scale)) }
         if let load = recipe.load, load > 0 {
             g.rate *= 1 + 0.08 * load; g.crouch += 0.04 * load * body.legLength; g.bounce *= 1 - 0.5 * load
             g.armSwing *= 1 - 0.85 * load; g.lean -= 0.05 * load
@@ -130,15 +130,22 @@ struct TravelPlanner {
                 }
                 // A paw the body has outrun lifts early rather than drag.
                 let planted = plan.steps[i].last!.position, now = neutral(i, root, k + 1)
-                let behind = body.quadruped && moving && f1 < d
+                let behind = body.multi && moving && f1 < d
                     && norm((D3(planted[0], planted[1], planted[2]) - now) * D3(1, 0, 1)) > body.stanceReach * scale
                 // A paw that landed late in its cycle lifts once it has stood a whole stance.
-                let overdue = body.quadruped && moving && f1 >= d && cycle == lastCycle[i]
+                let overdue = body.multi && moving && f1 >= d && cycle == lastCycle[i]
                     && Double(k + 1) - plan.steps[i].last!.land >= d / g.rate * 60
                 guard f1 >= d || behind, cycle != lastCycle[i] || overdue, advance, moving || !settled[i] else { continue }
-                lastCycle[i] = cycle
                 let f0 = a - a.rounded(.down)
                 let crossing = f0 < d && b > a && !behind && !overdue ? Double(k) + (d - f0) / (b - a) : Double(k)
+                // Six legs keep a tripod down: a leg waits while lifting it would leave fewer than three
+                // others standing at the first whole tick of its swing.
+                if body.hexapod {
+                    let tick = crossing.rounded(.up)
+                    let standing = (0..<legs).filter { $0 != i && !swinging[$0] && plan.steps[$0].last!.land <= tick }.count
+                    if standing < 3 { continue }
+                }
+                lastCycle[i] = cycle
                 early[i] = behind || overdue
                 let swing = behind || overdue ? 0.8 * (1 - d) / g.rate * 60 : (1 - f1) / g.rate * 60 + Double(k + 1) - crossing
                 let landGuess = crossing + max(swing, 0.7 * (1 - d) / g.rate * 60)
@@ -208,7 +215,7 @@ struct TravelPlanner {
     /// point so it never sinks in. Tilt follows a ramp within the ankle's range.
     func footprint(_ p: D3, yaw: Double, near y: Double) -> (point: D3, normal: [Double]?, support: String?) {
         let ahead = headingDirection(yaw + bodyYaw)
-        let back = body.quadruped ? 0.02 * scale : body.body.heelBack * scale, front = body.quadruped ? 0.02 * scale : body.body.toeFront * scale
+        let back = body.multi ? 0.02 * scale : body.body.heelBack * scale, front = body.multi ? 0.02 * scale : body.body.toeFront * scale
         func fits(_ q: D3) -> (Bool, [Double], TravelGround.Spot) {
             let h = ground.probe(q.x - ahead.x * back, q.z - ahead.z * back, near: y)
             let m = ground.probe(q.x, q.z, near: y)
