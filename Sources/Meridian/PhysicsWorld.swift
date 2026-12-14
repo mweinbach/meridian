@@ -119,7 +119,12 @@ struct PhysicsWorld {
     /// they closed where they already touched. See `TurningSweep.fraction`.
     private var answered = Set<UInt64>()
     /// Measurement only. The corrections in force. See `PhysicsChange`.
-    var changes = PhysicsChanges() { didSet { patch.convex.bounded = changes.depths } }
+    var changes = PhysicsChanges() {
+        didSet {
+            patch.convex.bounded = changes.depths
+            patch.convex.exact = changes.parted
+        }
+    }
     var calms: Bool { holds }
     var links: [JointLink] = []
     /// Six-axis joints and couplings: their links, rows and kept loads.

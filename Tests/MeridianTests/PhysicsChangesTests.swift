@@ -10,7 +10,7 @@ final class PhysicsChangesTests: XCTestCase {
         (.stack, "e36f61f9d8f06b54", "e36f61f9d8f06b54"),
         (.bridge, "1efbdd701c663bdf", "59c5b1e2bac9d4b1"),
         (.pile, "118b2b9824c281f1", "1a37a2890134c9fb"),
-        (.shapes, "cba83c2e693aa8f", "3f67fbf1e477568b"),
+        (.shapes, "cba83c2e693aa8f", "9ac5426ad2db87e3"),
         (.cart, "112c02fed30a54e7", "d52e3a2230c823af"),
         (.ragdolls, "4161b94bcbd5dc69", "c45ad6ca0459e371")
     ]
@@ -41,6 +41,8 @@ final class PhysicsChangesTests: XCTestCase {
         XCTAssertFalse(try moved(.cart, by: .depths))
         XCTAssertFalse(try moved(.cart, by: .squeezed))
         XCTAssertFalse(try moved(.cart, by: .drives), "a wheel on its axle turns about its own centre")
+        XCTAssertFalse(try moved(.cart, by: .parted), "a wheel is a ball, and a ball has one point")
+        XCTAssertTrue(try moved(.shapes, by: .parted), "capsules and cylinders lie over the edges of boxes")
     }
 
     func testTheSwitchesNameEveryCorrection() {
@@ -48,7 +50,7 @@ final class PhysicsChangesTests: XCTestCase {
         for change in PhysicsChange.allCases {
             XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
         }
-        XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls"])
+        XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted"])
     }
 
     /// A measurement that leaves corrections out goes on leaving them out in

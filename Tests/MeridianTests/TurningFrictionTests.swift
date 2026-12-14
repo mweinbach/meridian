@@ -167,7 +167,7 @@ final class TurningFrictionTests: XCTestCase {
         let rollers = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false)
         XCTAssertEqual(rollers.restTick, 1347)
         XCTAssertEqual(rollers.sleeping, 40)
-        XCTAssertEqual(rollers.checksum, "199f5656c8a3cf9a")
+        XCTAssertEqual(rollers.checksum, "db2d45f8e6e969f0")
         // Left out, most of them are still going when the run ends.
         let before = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.spin])
         XCTAssertNil(before.restTick)
