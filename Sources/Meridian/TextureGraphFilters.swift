@@ -12,6 +12,9 @@ enum TextureFilters {
         case .slope: return slope(input, scale: number("scale"), threads: threads)
         case .normal: return normal(input, strength: number("strength"), threads: threads)
         case .curvature: return curvature(input, radius: number("radius"), strength: number("strength"), threads: threads)
+        case .erode:
+            return TextureErosion(iterations: program.arg(node, "iterations").whole, strength: number("strength"), deposition: number("deposition"),
+                                  talus: number("talus"), thermal: number("thermal"), relief: number("relief")).run(input, threads: threads)
         default: return occlusion(input, radius: number("radius"), depth: number("depth"), strength: number("strength"), threads: threads)
         }
     }

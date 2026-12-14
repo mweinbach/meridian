@@ -6,7 +6,8 @@ import Dispatch
 extension TextureGraph {
     /// What a graph writes: encoded files by map name, and notes for the caller.
     public struct Maps: Sendable {
-        /// PNG files by map: color, normal, orm, height, emission. EXR files
+        /// PNG files by map: color, normal, orm, height, emission, and the
+        /// grey masks flow, deposition and slope. EXR files
         /// by map name plus ".exr".
         public var files: [String: Data]
         /// Nodes whose result does not repeat at the tile edges, and why.
@@ -30,6 +31,7 @@ extension TextureGraph {
         if has("color") || has("occlusion") || has("roughness") || has("metallic") { maps.append("orm") }
         if has("height") { maps.append("height") }
         if has("emission") { maps.append("emission") }
+        maps += maskNames.filter(has)
         return maps
     }
 
@@ -46,7 +48,7 @@ extension TextureGraph {
         }
         let packed = width * height >= Texture2D.Level.packingThreshold ? 4 : MemoryLayout<V4>.stride
         var bytes = [String: Int]()
-        for map in Self.maps(program.outputs) { bytes[map] = count * (map == "height" ? 2 : packed) }
+        for map in Self.maps(program.outputs) { bytes[map] = count * (map == "height" || Self.maskNames.contains(map) ? 2 : packed) }
         return (levels, bytes, program.seams, program.unused)
     }
 
@@ -86,7 +88,7 @@ extension TextureGraph {
         let opaque = outputs["opacity"] == nil
         var writers = [String: PNGScanlines]()
         for map in maps {
-            let format: PNGScanlines.Format = map == "height" ? .gray16 : (map == "color" && !opaque ? .rgba : .rgb)
+            let format: PNGScanlines.Format = map == "height" || Self.maskNames.contains(map) ? .gray16 : (map == "color" && !opaque ? .rgba : .rgb)
             writers[map] = PNGScanlines(width: w, height: h, format: format, compress: compress)
         }
         // A fixed batch, whatever the thread count, so each PNG stream receives
@@ -164,19 +166,26 @@ extension TextureGraph {
                     for x in 0..<w { out[x * 3 + 2] = 255 }
                 }
                 result[map] = out
-            default: // height
+            case "height":
                 var out = [UInt8](repeating: 0, count: w * 2)
-                if let heights {
-                    for x in 0..<w {
-                        let code = UInt16((saturate(heights.channels[0][y * w + x]) * 65535).rounded())
-                        out[x * 2] = UInt8(code >> 8)
-                        out[x * 2 + 1] = UInt8(truncatingIfNeeded: code)
-                    }
-                }
+                if let heights { gray16(heights.channels[0][(y * w)..<(y * w + w)], into: &out) }
+                result[map] = out
+            default: // a mask
+                var out = [UInt8](repeating: 0, count: w * 2)
+                gray16(lane(map, 0).r[...], into: &out)
                 result[map] = out
             }
         }
         return result
+    }
+
+    /// Big-endian 16-bit grey bytes of values clamped to 0...1.
+    private static func gray16<C: Collection>(_ values: C, into out: inout [UInt8]) where C.Element == Float {
+        for (x, value) in values.enumerated() {
+            let code = UInt16((saturate(value) * 65535).rounded())
+            out[x * 2] = UInt8(code >> 8)
+            out[x * 2 + 1] = UInt8(truncatingIfNeeded: code)
+        }
     }
 
     /// Linear 32-bit OpenEXR bytes of a plane, ZIP compressed where available.

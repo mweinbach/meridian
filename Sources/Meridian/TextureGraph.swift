@@ -33,7 +33,9 @@ public struct TextureGraph: Codable, Equatable, Sendable {
     }
 
     /// The maps a graph can feed, in the order they are reported.
-    public static let outputNames = ["color", "opacity", "normal", "height", "occlusion", "roughness", "metallic", "emission"]
+    public static let outputNames = ["color", "opacity", "normal", "height", "occlusion", "roughness", "metallic", "emission"] + maskNames
+    /// Scalar outputs written as their own linear 16-bit grey maps, for masks.
+    public static let maskNames = ["flow", "deposition", "slope"]
     public static let sizeRange = 64...8192
     public static let maximumNodes = 512
 }

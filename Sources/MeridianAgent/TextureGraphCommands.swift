@@ -12,9 +12,9 @@ extension Catalog {
             and normals come from it unless outputs.normal is given. Everything tiles at the edges unless the reply lists seams. \
             Use previewOnly first to check the graph and the memory cost.
             """, required: ["name", "nodes", "outputs"], [
-            "name": "material key; maps register as <name>/color, /normal, /orm, /height and /emission",
+            "name": "material key; maps register as <name>/color, /normal, /orm, /height, /emission, /flow, /deposition and /slope",
             "nodes": "object of node name to {kind, inputs...}. Kinds, what they give and each input with its default:\n" + TextureGraph.reference,
-            "outputs": "object of map name to a node name or constant. Scalars: opacity, height, occlusion, roughness (default 0.5), metallic (default 0). Colours: color, emission (sRGB PNG; not yet lit by the renderers), normal (a tangent-space colour such as a normal node)",
+            "outputs": "object of map name to a node name or constant. Scalars: opacity, height, occlusion, roughness (default 0.5), metallic (default 0). Colours: color, emission (sRGB PNG; not yet lit by the renderers), normal (a tangent-space colour such as a normal node). Masks: flow, deposition, slope, each a linear 16-bit grey map registered as <name>/flow and so on, which scatter can read as a mask",
             "size": "square size in pixels 64...8192, default 512",
             "width": "pixels 64...8192, default size", "height": "pixels 64...8192, default size",
             "seed": "unsigned 32-bit seed for every random node, default 1",
@@ -109,7 +109,8 @@ extension AgentSession {
         }
         let directory = try expanded(a.string("path", default: "@textures/" + name))
         try textureGraphPath(directory + "/material.json", for: nil)
-        let kinds = ["color": "texture", "normal": "normal", "orm": "orm", "height": "height", "emission": "texture"]
+        let kinds = ["color": "texture", "normal": "normal", "orm": "orm", "height": "height", "emission": "texture",
+                     "flow": "height", "deposition": "height", "slope": "height"]
         var assets = [String: SceneAsset]()
         for map in estimate.bytesByMap.keys.sorted() {
             let key = name + "/" + map, path = directory + "/" + map + ".png", kind = kinds[map]!
