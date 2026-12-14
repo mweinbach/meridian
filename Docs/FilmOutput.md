@@ -32,7 +32,7 @@ With `--shutter-samples N`, frames instead open at their exact times (2.5 ticks 
 
 | Extension | Contents |
 | --- | --- |
-| `.exr` | Scene-linear Rec.709 RGB as 32-bit float, untouched by exposure or tone mapping. Passes go into the same file as extra layers. |
+| `.exr` | Scene-linear Rec.709 RGB as 16-bit half float (32-bit on request), untouched by exposure or tone mapping. Passes go into the same file as extra layers. |
 | `.png` | 8-bit display-referred image using `filmic` (sRGB) or `filmicRec709`. Each pass is also written as its own EXR. |
 
 ```sh
@@ -45,7 +45,7 @@ Sequences can be resumed. Running the same command again skips every frame that 
 
 ### EXR layout
 
-The files are OpenEXR 2 scanline images with FLOAT channels and `lineOrder` increasing Y. The default compression is ZIP (16 lines per block). RLE and uncompressed files are also available. A block is stored uncompressed when compressing it would not make it smaller, as OpenEXR does. Nuke, Resolve, Blender and `exrinfo` read these files directly.
+The files are OpenEXR 2 scanline images with HALF and FLOAT channels and `lineOrder` increasing Y. The default compression is ZIP (16 lines per block). PIZ (32 lines per block), RLE and uncompressed files are also available. A block is stored uncompressed when compressing it would not make it smaller, as OpenEXR does. Nuke, Resolve, Blender and `exrinfo` read these files directly. [Pixel types and compression](#pixel-types-and-compression) covers the choices.
 
 | Channels | Pass | Meaning |
 | --- | --- | --- |
@@ -85,6 +85,38 @@ By default each pass pixel is one ray through the pixel's centre and a pinhole, 
 - **Motion** is still the motion of one interval: one 60 Hz tick for stepped frames, one frame interval for timed frames. A sample later in the shutter is measured from the same earlier pose and scaled to that interval. It is the difference of the point's pinhole projections, so defocus does not add to it.
 
 Without `passSamples` the passes are unchanged, byte for byte. Sampled passes cost `N` primary rays per pixel and pose: on Stormwatch at 960×540 with six passes and four time samples, 16 pass samples add 1.3 s to a 2.1 s Metal path-traced frame.
+
+### Pixel types and compression
+
+Each channel is stored as 16-bit half float or 32-bit float. With nothing set, the choice follows what the channel holds:
+
+| Channels | Stored as | Why |
+| --- | --- | --- |
+| `R` `G` `B`, `albedo.*`, `emission.*`, `N.*` | half | Colour and unit vectors need about three significant digits, which a half holds (relative error at most 1/2048) up to 65504. |
+| `Z`, `motion.u` `motion.v` | float | The background depth of `1e10` does not fit a half, and a half holds a 40-pixel motion only to 1/32 pixel. |
+| `CryptoObject*` | float, always | A Cryptomatte ID is a bit pattern, not a number. |
+
+`pixelType` in a job, or `--exr-type`, overrides the rule for every channel except Cryptomatte: `float` stores them all as 32-bit float, which reproduces the files earlier versions wrote byte for byte, and `half` stores them all as half. A value is rounded to the nearest half, ties to even. A value past the largest half is stored as ±65504 instead of infinity, so one hot pixel stays a number a compositor can use; under `half`, that is also what happens to the background depth.
+
+`compression` in a job, or `--exr-compression`, takes `none`, `rle`, `zip` (default) or `piz`. All four are lossless. PIZ is OpenEXR's wavelet and Huffman codec, written here in portable Swift, so it is available on platforms without zlib. It does best on grainy half-float colour and worst on float data. Stormwatch's shot `mane` at 960×540, path traced with 16 samples:
+
+| Frame | `none` | `rle` | `zip` | `piz` |
+| --- | --- | --- | --- | --- |
+| Beauty only, default types (half) | 3.12 MB | 3.06 MB | 2.31 MB | 2.27 MB |
+| Beauty only, `pixelType` `float` | 6.23 MB | | 6.05 MB | 6.03 MB |
+| Six passes, default types (12 half and 11 float channels) | 35.3 MB | 16.8 MB | 12.5 MB | 14.0 MB |
+| Six passes, `pixelType` `float` | 47.7 MB | | 21.9 MB | 21.7 MB |
+| Six passes, `pixelType` `half` | | | | 10.5 MB |
+
+Writing the 23-channel frame takes about 0.3 s longer with ZIP or PIZ than uncompressed.
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 32 \
+  --frames /tmp/storm/beauty.####.exr --exr-compression piz --exr-type half \
+  --size 1920x1080 --fps 24 --duration 2
+```
+
+The reader used for resuming and for tests reads everything the writer writes: half and float channels under all four codecs. `EXRHalfPizTests` round-trips files through OpenEXR's own library when its `exrmetrics` tool is installed (checked with OpenEXR 3.5.2): the library decodes Meridian's PIZ, ZIP and RLE files to the exact values written, and Meridian decodes the PIZ and ZIP files the library writes. ffmpeg 9.0.2 decodes the ZIP files and the all-half PIZ files, but fails on PIZ files that hold float depth or motion, including OpenEXR's own writes of the same image; use ZIP, or `pixelType` `half`, for frames that go through ffmpeg.
 
 ### PNG with passes
 
@@ -163,7 +195,8 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `passes`, `passFiles`, `matteSamples` | none, false, 3 | Sequences only |
 | `passSamples` | pixel centres | Rays per pixel for sampled passes, 1...256; needs `passes`, excludes `matteSamples` |
 | `codec`, `transform` | h264/filmic (movie), linear (EXR), filmic (PNG) | See above |
-| `compression` | `zip` | EXR `none`, `rle` or `zip` |
+| `compression` | `zip` | EXR `none`, `rle`, `zip` or `piz` |
+| `pixelType` | per channel | `half` or `float` for every EXR channel but Cryptomatte. Omitted: half colour and normals, float depth and motion. |
 | `firstFrame`, `resume`, `overwrite` | 1, true, false | `resume: false` fails if any frame exists, unless `overwrite` is set |
 | `audio`, `hud` | true, false | Movies only |
 | `cache`, `bake` | none, false | Play a baked `.mcache` instead of stepping. `{sequence}` names one cache per sequence, and is required for edits. `bake` bakes or resumes it first. |
@@ -218,5 +251,5 @@ What is not promised:
 ## Limits
 
 - Passes come from a CPU primary trace, not from the GPU tracer's own buffers. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Edits and movies carry no passes.
-- EXR channels are 32-bit float only. Half-float channels and PIZ/DWA compression are not written.
+- EXR compression is lossless only: DWA, B44 and PXR24 are neither written nor read, and neither are tiled, deep or multi-part files or integer channels. A single `--capture` to `.exr` is always uncompressed 32-bit float RGB.
 - Sub-tick sampling, caches for whole shots and `frameRange` apply to sequence and shot renders. Edits use caches only to start each clip.

@@ -256,6 +256,7 @@ public enum RenderSequence {
             var layers = ImageLayers(width: settings.width, height: settings.height)
             layers.set(rgb: nil, image.resampled(to: settings).pixels)
             passes?.write(into: &layers)
+            layers.store(plan.pixelType)
             try layers.writeEXR(to: url(plan.path(frame: frame)), compression: plan.compression)
         case .png:
             let rgb = (look?.transform ?? plan.transform).rgb8(image, settings: look?.settings ?? settings)
@@ -269,6 +270,7 @@ public enum RenderSequence {
             for other in RenderPass.allCases where other != pass { single.clear(other) }
             var layers = ImageLayers(width: settings.width, height: settings.height)
             single.write(into: &layers)
+            layers.store(plan.pixelType)
             try layers.writeEXR(to: url(plan.path(frame: frame, pass: pass)), compression: plan.compression)
         }
     }

@@ -3,16 +3,17 @@ import Foundation
 import zlib
 #endif
 
-/// Lossless OpenEXR scanline codecs. RLE is pure Swift and available on every
-/// platform; ZIP needs the system zlib, which Apple platforms and Linux provide.
+/// Lossless OpenEXR scanline codecs. RLE and PIZ are pure Swift and available
+/// on every platform; ZIP needs the system zlib, which Apple platforms and Linux provide.
 public enum EXRCompression: String, Codable, CaseIterable, Sendable {
-    case none, rle, zip
+    case none, rle, zip, piz
 
     var code: UInt8 {
         switch self {
         case .none: 0
         case .rle: 1
         case .zip: 3
+        case .piz: 4
         }
     }
 
@@ -21,11 +22,18 @@ public enum EXRCompression: String, Codable, CaseIterable, Sendable {
         case 0: self = .none
         case 1: self = .rle
         case 3: self = .zip
+        case 4: self = .piz
         default: return nil
         }
     }
 
-    public var linesPerBlock: Int { self == .zip ? 16 : 1 }
+    public var linesPerBlock: Int {
+        switch self {
+        case .none, .rle: 1
+        case .zip: 16
+        case .piz: 32
+        }
+    }
 
     public var isAvailable: Bool {
         #if canImport(zlib)
@@ -39,27 +47,31 @@ public enum EXRCompression: String, Codable, CaseIterable, Sendable {
     public static var preferred: Self { Self.zip.isAvailable ? .zip : .rle }
 
     /// Returns nil when the codec would not make the block smaller. OpenEXR then
-    /// stores the block raw, signalled only by its unchanged length.
-    func compress(_ raw: [UInt8]) -> [UInt8]? {
+    /// stores the block raw, signalled only by its unchanged length. PIZ needs
+    /// the block's shape; the byte codecs do not.
+    func compress(_ raw: [UInt8], block: EXRBlock? = nil) -> [UInt8]? {
         guard self != .none, raw.count > 1 else { return nil }
-        let prepared = Self.predict(Self.interleave(raw))
         let packed: [UInt8]?
         switch self {
         case .none: packed = nil
-        case .rle: packed = Self.rle(prepared)
-        case .zip: packed = Self.deflate(prepared)
+        case .rle: packed = Self.rle(Self.predict(Self.interleave(raw)))
+        case .zip: packed = Self.deflate(Self.predict(Self.interleave(raw)))
+        case .piz: packed = block.flatMap { EXRPiz.compress(raw, block: $0) }
         }
         guard let packed, packed.count < raw.count else { return nil }
         return packed
     }
 
-    func decompress(_ data: ArraySlice<UInt8>, size: Int) -> [UInt8]? {
+    func decompress(_ data: ArraySlice<UInt8>, size: Int, block: EXRBlock? = nil) -> [UInt8]? {
         if data.count == size { return Array(data) }
         let prepared: [UInt8]?
         switch self {
         case .none: return nil
         case .rle: prepared = Self.unrle(data, size: size)
         case .zip: prepared = Self.inflate(data, size: size)
+        case .piz:
+            guard let block, block.bytes == size else { return nil }
+            return EXRPiz.decompress(data, block: block)
         }
         guard let prepared, prepared.count == size else { return nil }
         return Self.deinterleave(Self.unpredict(prepared))

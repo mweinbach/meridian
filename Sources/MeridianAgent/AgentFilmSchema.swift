@@ -20,6 +20,7 @@ extension MCPServer {
         case "codec" where item || operation == "renderMovie": return choices(MovieCodec.allCases.map(\.rawValue))
         case "transform" where item || operation == "renderMovie": return choices(DisplayTransform.allCases.map(\.rawValue))
         case "compression" where item: return choices(EXRCompression.allCases.map(\.rawValue))
+        case "pixelType" where item: return choices(EXRPixelType.allCases.map(\.rawValue))
         case "passes" where item:
             return ["type": .string("array"), "uniqueItems": .bool(true),
                     "items": .object(choices(RenderPass.allCases.map(\.rawValue)))]

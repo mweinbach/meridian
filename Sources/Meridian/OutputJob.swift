@@ -103,6 +103,8 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var codec: MovieCodec?
     public var transform: DisplayTransform?
     public var compression: EXRCompression?
+    /// Store every EXR channel as `half` or `float`. Omit for half colour with float depth and motion.
+    public var pixelType: EXRPixelType?
     public var firstFrame: Int?
     /// Skip sequence frames already complete on disk. Default true.
     public var resume: Bool?
@@ -221,6 +223,7 @@ public struct RenderJobPlan: Sendable, Equatable {
         try check((1...8).contains(matteSamples), "matteSamples must be 1...8")
         try check(item.matteSamples == nil || passes.contains(.object), "matteSamples needs the object pass")
         try Self.checkPassSamples(item)
+        try Self.checkPixelType(item)
         firstFrame = item.firstFrame ?? 1
         try check((0...9_999_999).contains(firstFrame), "firstFrame must be 0...9999999")
         resume = item.resume ?? true
