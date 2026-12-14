@@ -4,7 +4,7 @@ import Foundation
 /// built from integers alone and replay to the last bit.
 extension PhysicsBenchmark {
     /// Scenes whose drift is the largest error of any six-axis joint.
-    public var jointed: Bool { self == .bridge || self == .ragdolls || self == .cart || self == .crowd }
+    public var jointed: Bool { [.bridge, .ragdolls, .cart, .crowd, .mill].contains(self) }
 
     func buildJoints(_ game: Game, capsules: Bool = false) throws {
         switch self {

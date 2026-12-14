@@ -77,15 +77,20 @@ final class JointBenchmarkTests: XCTestCase {
         XCTAssertEqual(round.entities["doll5.head"]?.body?.shape, .sphere)
         XCTAssertEqual(try PhysicsBenchmark.crowd.build(capsuleLimbs: true).game.entities["doll31.shinL"]?.body?.shape, .capsule)
         // The figures as they were first measured: the checksum the box limbs gave before capsules
-        // existed, which they still give when turning is not followed.
-        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, turning: false).checksum, "bb3a0ee93e6359e")
-        // Limbs flung onto one another turn fast, and are now stopped where they touch.
+        // existed, which they still give when turning is not followed and the corrections made since are left out.
+        let all = Set(PhysicsChange.allCases)
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, turning: false, without: all).checksum, "bb3a0ee93e6359e")
+        // Limbs flung onto one another turn fast, and are stopped where they touch.
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: all).checksum, "4161b94bcbd5dc69")
+        // Their heads are balls, which friction now keeps from spinning in place, and the locks of each
+        // joint now answer its stops and its friction at once.
         let plain = try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false)
-        XCTAssertEqual(plain.checksum, "4161b94bcbd5dc69")
+        XCTAssertEqual(plain.checksum, "a4c7700fec7f7a8a")
         let capsules = try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, capsuleLimbs: true)
-        XCTAssertNotEqual(capsules.checksum, plain.checksum)
+        XCTAssertEqual(capsules.checksum, "d38e477fb9f6e5cb")
         XCTAssertLessThan(capsules.drift, 0.002)
-        XCTAssertLessThan(capsules.penetration, 0.002)
+        // Two seconds in the heap is still falling in, and this is the deepest of the last five ticks.
+        XCTAssertLessThan(capsules.penetration, 0.005)
         // Scenes without figures are not touched by the option.
         XCTAssertEqual(try PhysicsBenchmark.chain.run(ticks: 20, timed: false, capsuleLimbs: true).checksum,
                        try PhysicsBenchmark.chain.run(ticks: 20, timed: false).checksum)

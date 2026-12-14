@@ -24,8 +24,12 @@ final class ContactDepthTests: XCTestCase {
         XCTAssertLessThan(try deepest(without: []), 0.15)
     }
 
+    /// The heap as it fell before any correction of this kind, and the same
+    /// heap with this one alone in force.
     func testLeavingTheBoundOutReportsTheMetreDeepCornerAgain() throws {
-        XCTAssertEqual(try deepest(without: [.depths]), 1.0169, accuracy: 0.001)
+        let all = Set(PhysicsChange.allCases)
+        XCTAssertEqual(try deepest(without: all), 1.0169, accuracy: 0.001)
+        XCTAssertLessThan(try deepest(without: all.subtracting([.depths])), 0.15)
     }
 
     /// Boxes and balls take another path and resting patches never reach

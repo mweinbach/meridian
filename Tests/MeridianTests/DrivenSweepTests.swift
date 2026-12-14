@@ -145,4 +145,31 @@ final class DrivenSweepTests: XCTestCase {
         XCTAssertEqual(try reloaded.save(), saved, "a reloaded game differs")
         XCTAssertEqual(try threaded.save(), saved, "four threads differ from one")
     }
+
+    /// The `mill` benchmark: fourteen blades that reach their posts together.
+    /// At one substep, without the bound, every one of them went through.
+    func testNoBladeOfTheMillPassesItsPost() throws {
+        func through(without: Set<PhysicsChange>) throws -> Int {
+            let (game, _) = try PhysicsBenchmark.mill.build()
+            game.physics.substeps = 1
+            game.physicsWorld.changes = PhysicsChanges(without: without)
+            var turned = [String: Double](), last = [String: Double]()
+            for _ in 0..<60 {
+                game.step()
+                for id in (0..<7).flatMap({ ["blade\($0)", "hub\($0)"] }) {
+                    let tip = try XCTUnwrap(game.entities[id]).rotation.rotate(D3(1, 0, 0)), before = last[id] ?? 0
+                    var now = atan2(-tip.z, tip.x)
+                    while now < before - .pi { now += 2 * .pi }
+                    while now > before + .pi { now -= 2 * .pi }
+                    last[id] = now
+                    turned[id] = max(turned[id] ?? 0, abs(now))
+                }
+            }
+            XCTAssertEqual(turned.count, 14)
+            for (id, angle) in turned { XCTAssertGreaterThan(angle, PhysicsBenchmark.millAngle - 0.2, "\(id) never reached its post") }
+            return turned.values.filter { $0 > PhysicsBenchmark.millAngle + 0.1 }.count
+        }
+        XCTAssertEqual(try through(without: []), 0)
+        XCTAssertEqual(try through(without: [.drives]), 14)
+    }
 }

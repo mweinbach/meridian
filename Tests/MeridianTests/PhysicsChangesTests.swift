@@ -1,0 +1,77 @@
+import XCTest
+@testable import Meridian
+
+/// Every correction to the solver can be left out, and with all of them
+/// left out a scene is solved to the bytes it gave before any of them.
+final class PhysicsChangesTests: XCTestCase {
+    /// Checksums after 120 ticks: as each scene was before the corrections,
+    /// and as it is with them. Stack and bridge hold nothing they touch.
+    static let pinned: [(scene: PhysicsBenchmark, before: String, now: String)] = [
+        (.stack, "e36f61f9d8f06b54", "e36f61f9d8f06b54"),
+        (.bridge, "1efbdd701c663bdf", "1efbdd701c663bdf"),
+        (.pile, "118b2b9824c281f1", "1a37a2890134c9fb"),
+        (.shapes, "cba83c2e693aa8f", "b8db9bf55d8e24a9"),
+        (.cart, "112c02fed30a54e7", "d52e3a2230c823af"),
+        (.ragdolls, "4161b94bcbd5dc69", "a4c7700fec7f7a8a")
+    ]
+
+    func testWithEveryCorrectionLeftOutEachSceneIsSolvedAsItWasBefore() throws {
+        for (scene, before, _) in Self.pinned {
+            let result = try scene.run(ticks: 120, timed: false, without: Set(PhysicsChange.allCases))
+            XCTAssertEqual(result.checksum, before, scene.rawValue)
+        }
+    }
+
+    func testWithTheCorrectionsEachSceneIsPinnedAgain() throws {
+        for (scene, _, now) in Self.pinned {
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false).checksum, now, scene.rawValue)
+        }
+    }
+
+    /// Which correction moves which scene: friction against spin moves
+    /// whatever holds a ball, the answer of the locks whatever has a stop, a
+    /// motor or joint friction, and nothing moves a stack of boxes.
+    func testEachCorrectionMovesOnlyTheScenesItTouches() throws {
+        func moved(_ scene: PhysicsBenchmark, by change: PhysicsChange) throws -> Bool {
+            try scene.run(ticks: 60, timed: false).checksum != scene.run(ticks: 60, timed: false, without: [change]).checksum
+        }
+        for change in PhysicsChange.allCases { XCTAssertFalse(try moved(.stack, by: change), change.rawValue) }
+        XCTAssertTrue(try moved(.cart, by: .spin), "the wheels are balls")
+        XCTAssertTrue(try moved(.cart, by: .stops), "the axles have motors and steering stops")
+        XCTAssertFalse(try moved(.cart, by: .depths))
+        XCTAssertFalse(try moved(.cart, by: .squeezed))
+        XCTAssertFalse(try moved(.cart, by: .drives), "a wheel on its axle turns about its own centre")
+    }
+
+    func testTheSwitchesNameEveryCorrection() {
+        XCTAssertEqual(PhysicsChanges(), PhysicsChanges(without: []))
+        for change in PhysicsChange.allCases {
+            XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
+        }
+        XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops"])
+    }
+
+    /// A measurement that leaves corrections out goes on leaving them out in
+    /// a copy of the game and after a load, so that both replay it exactly.
+    func testAForkAndALoadKeepTheSwitchesOfTheGameTheyCameFrom() throws {
+        let (game, _) = try PhysicsBenchmark.cart.build()
+        game.physicsWorld.changes = PhysicsChanges(without: [.spin, .stops])
+        game.step(ticks: 20)
+        let fork = try game.fork(), saved = try game.save()
+        let loaded = Game(terrain: false)
+        loaded.physicsWorld.changes = game.physicsWorld.changes
+        try loaded.load(saved)
+        XCTAssertEqual(fork.physicsWorld.changes, game.physicsWorld.changes)
+        XCTAssertEqual(loaded.physicsWorld.changes, game.physicsWorld.changes)
+        for copy in [game, fork, loaded] { copy.step(ticks: 40) }
+        XCTAssertEqual(try fork.save(), try game.save())
+        XCTAssertEqual(try loaded.save(), try game.save())
+        // And a game with all of them replays across both as well.
+        let (plain, _) = try PhysicsBenchmark.cart.build()
+        plain.step(ticks: 20)
+        let twin = try plain.fork()
+        plain.step(ticks: 40); twin.step(ticks: 40)
+        XCTAssertEqual(try twin.save(), try plain.save())
+        XCTAssertNotEqual(try plain.save(), try game.save())
+    }
+}

@@ -79,4 +79,28 @@ final class PhysicsBenchmarkCommandTests: XCTestCase {
         _ = try send(s, #"{"op":"physicsBenchmark","scene":"stack","sweeps":"none"}"#, ok: false)
         XCTAssertNotNil(try send(s, #"{"op":"schema"}"#).at("/operations/physicsBenchmark/fields/sweeps"))
     }
+
+    func testWithoutLeavesCorrectionsOutByNameAndIsReported() throws {
+        let s = try AgentSession(workspace: FileManager.default.temporaryDirectory)
+        let now = try send(s, #"{"op":"physicsBenchmark","scene":"rollers","ticks":60}"#)
+        XCTAssertNil(try now.at("/without"))
+        XCTAssertEqual(try now.at("/warm/0/bodies"), .integer(40))
+        let plain = try send(s, #"{"op":"physicsBenchmark","scene":"rollers","ticks":60,"without":"spin"}"#)
+        XCTAssertEqual(try plain.at("/without"), .array([.string("spin")]))
+        XCTAssertNotEqual(try plain.at("/warm/0/checksum"), try now.at("/warm/0/checksum"))
+        // Nothing in the scene has a joint, so the answer of the locks changes nothing in it.
+        let stops = try send(s, #"{"op":"physicsBenchmark","scene":"rollers","ticks":60,"without":"stops, squeezed"}"#)
+        XCTAssertEqual(try stops.at("/without"), .array([.string("squeezed"), .string("stops")]))
+        XCTAssertEqual(try stops.at("/warm/0/checksum"), try now.at("/warm/0/checksum"))
+        let all = try send(s, #"{"op":"physicsBenchmark","scene":"cart","ticks":120,"without":"all"}"#)
+        XCTAssertEqual(try all.at("/without"), .array(["depths", "drives", "spin", "squeezed", "stops"].map(JSON.string)))
+        XCTAssertEqual(try all.at("/warm/0/checksum"), .string("112c02fed30a54e7"), "the cart as it drove before the corrections")
+        // The blades of the mill stop at their posts and the scene sleeps.
+        let mill = try send(s, #"{"op":"physicsBenchmark","scene":"mill","ticks":60,"substeps":1}"#)
+        XCTAssertEqual(try mill.at("/warm/0/bodies"), .integer(21))
+        XCTAssertEqual(try mill.at("/warm/0/restTick"), .integer(31))
+        _ = try send(s, #"{"op":"physicsBenchmark","scene":"mill","without":"gravity"}"#, ok: false)
+        let fields = try send(s, #"{"op":"schema"}"#)
+        XCTAssertNotNil(try fields.at("/operations/physicsBenchmark/fields/without"))
+    }
 }

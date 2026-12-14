@@ -37,6 +37,11 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     case field
     /// Thirty-two of the limp figures laid out apart, each coming to rest alone.
     case crowd
+    /// Fourteen thin blades on motors, each meeting a thin fixed post.
+    case mill
+    /// Forty balls, capsules and cylinders rolling and spinning to rest on
+    /// two cloths with rolling and spin coefficients, and on two ramps.
+    case rollers
 
     public struct Result: Codable, Sendable, Equatable {
         public var scene: PhysicsBenchmark
@@ -178,6 +183,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
         case .landscape, .scatter: try buildShapes(game, name: name)
         case .bridge, .ragdolls, .cart: try buildJoints(game, capsules: capsuleLimbs)
         case .piles, .mound, .field, .crowd: try buildIslands(game, capsules: capsuleLimbs)
+        case .mill, .rollers: try buildTurning(game)
         }
         return (game, rest)
     }

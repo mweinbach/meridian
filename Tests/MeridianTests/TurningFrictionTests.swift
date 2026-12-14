@@ -160,4 +160,17 @@ final class TurningFrictionTests: XCTestCase {
         XCTAssertEqual(try reloaded.save(), saved, "a reloaded game differs")
         XCTAssertEqual(try threaded.save(), saved, "four threads differ from one")
     }
+
+    /// The `rollers` benchmark: forty balls, capsules and cylinders sent
+    /// rolling and spinning on cloths that resist both, and on two ramps.
+    func testEveryRollerOfTheBenchmarkComesToRest() throws {
+        let rollers = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false)
+        XCTAssertEqual(rollers.restTick, 1347)
+        XCTAssertEqual(rollers.sleeping, 40)
+        XCTAssertEqual(rollers.checksum, "199f5656c8a3cf9a")
+        // Left out, most of them are still going when the run ends.
+        let before = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.spin])
+        XCTAssertNil(before.restTick)
+        XCTAssertGreaterThan(before.moving, 20)
+    }
 }

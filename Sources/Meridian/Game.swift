@@ -1609,6 +1609,7 @@ public final class Game {
         let copy = Game(seed: seed, terrain: false)
         copy.terrain = terrain?.fork()
         copy.install(try snapshot(startingWith: playback), library: assets, restored: entities)
+        copy.physicsWorld.changes = physicsWorld.changes
         if suspendingGameplay {
             // Stop driving the pose, but keep the exact visibility and
             // transforms at the inspection point, even mid-mission.
@@ -1866,7 +1867,9 @@ public final class Game {
         oceanSpray = snapshot.oceanSpray ?? []
         environmentPresets = (snapshot.environmentPresets ?? [:]).mapValues(physics.binding)
         physicsRest = snapshot.physicsRest ?? PhysicsRest()
+        let corrections = physicsWorld.changes
         physicsWorld = PhysicsWorld()
+        physicsWorld.changes = corrections
         physicsWorld.pending = snapshot.physicsCache
         invalidateOcean()
         surfaceWater = snapshot.surfaceWater ?? 0
