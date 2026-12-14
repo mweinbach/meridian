@@ -174,6 +174,8 @@ Release build, Apple M5 Ultra, 13 December 2026, 600 ticks, default solver setti
 
 "Before" is the commit this work started from; it has only the first four scenes. Every column but time is identical before and after for them.
 
+These numbers are from before bodies were divided into islands and a resting body was held in place. [Islands.md](Islands.md) has the present ones: every checksum has moved, and all three heaps now sleep.
+
 - **shapes** costs about half as much again per tick as the pile of boxes and spheres, settles to the same residual overlap class, and like the pile never sleeps as a whole in ten seconds. After thirty seconds three bodies still move and drift is 60 mm, against six and 31 mm for the pile.
 - **landscape** costs 14 ms a tick: each body is tested against the dozen or so triangles under it. It resumes fewer rows, 84%, because bodies keep sliding and rolling off a pile on a dish: the late movement is bodies landing after a slide, not energy being added. After thirty seconds three still move.
 - **scatter** sleeps at tick 31. Warm starting takes its velocity iterations from 24 to 5.6 per slice and its time from 93 to 75 ms.
@@ -188,7 +190,7 @@ A capsule or a cylinder rolls on its own radius for rolling resistance, as a bal
 - Rotation is not swept. It is bounded by the slice length.
 - Queries do not include terrain.
 - The decomposition cuts only across the entity's own axes and looks one cut ahead.
-- A pile of mixed shapes does not come to rest as a whole, as a pile of boxes and spheres does not: a few bodies keep creeping at centimetres per second and keep the island awake.
+- A pile of mixed shapes now comes to rest and sleeps as a whole: `shapes` at tick 1121, `landscape` at 812, the pile of boxes and spheres at 1582. The creep was every resting body being carried by the fall of one substep along whatever its contacts did not stop, and [Islands.md](Islands.md) describes what holds it. The time is set by the last body still rolling, which can be many seconds.
 - The bounds tree is rebuilt once a tick. An incrementally updated tree would be needed before it could beat the sweep for scattered bodies.
 
 ## Files

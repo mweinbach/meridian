@@ -234,7 +234,7 @@ The loads the solver keeps are saved with the others in `physicsCache.joints`, o
 
 ## Limits
 
-- A body held by a joint does not go to sleep, as with distance joints.
+- A body held by a joint now goes to sleep with its island; [Islands.md](Islands.md) has the rules. A body on a spring, a drive or a stop with a stiffness must be within 0.0005 m/s of rest first, and is not held against creep on a slope as other resting bodies are. A hinged span that still sways by millimetres is slowed until it sleeps: the thirty-plank bridge of the benchmark is asleep after thirteen seconds.
 - A mechanism that rests its whole weight on the ground through one light part sinks that part a few millimetres further than a free body would.
 - The raised inertia does not conserve angular momentum exactly on the bodies it touches. It acts only on links loaded far beyond their own weight.
 - The continuous sweep that stops fast bodies before they pass through each other follows centres only. It is skipped for a jointed body and something it already touches, because a limb pivoting on a contact would otherwise hold up the whole scene; that contact's own rows keep the two apart.

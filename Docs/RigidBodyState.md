@@ -79,7 +79,7 @@ Agent operations, Studio, missions and fracture all reach the scene through `ups
 
 ## Benchmark
 
-`PhysicsBenchmark` builds seven scenes from integers and a fixed seed and steps them through the ordinary `Game.step`. Everything it reports except wall time is identical on every run.
+`PhysicsBenchmark` builds fourteen scenes from integers and a fixed seed and steps them through the ordinary `Game.step`. Everything it reports except wall time is identical on every run.
 
 | Scene | Contents |
 | --- | --- |
@@ -93,6 +93,7 @@ Agent operations, Studio, missions and fracture all reach the scene through `ups
 | `bridge` | Thirty 4 kg planks hinged end to end between two fixed pins in a shallow arc, with six 40 kg crates dropped along it |
 | `ragdolls` | Eight limp figures of eleven bodies each, on cone-twist and hinge joints with limits and friction, dropped in a heap onto a floor |
 | `cart` | A 300 kg chassis on four sprung 20 kg wheels, driven by its rear axle across generated terrain with the front wheels held turned |
+| `piles`, `mound`, `field`, `crowd` | A hundred separate walls, one large heap, 1,600 crates with a ball rolled through them, and 32 figures apart: see [Islands.md](Islands.md) |
 
 ```sh
 swift build -c release --product meridian
@@ -100,11 +101,11 @@ swift build -c release --product meridian
 .build/release/meridian call physicsBenchmark '{"scene":"pile","ticks":1800,"velocityIterations":12,"positionIterations":6}'
 ```
 
-`start` is `warm`, `cold` or `both`. A cold run solves every slice from zero, which is the solver as it was. `joints` is `block` or `rows`: `rows` solves six-axis joints one row at a time with no inertia floor, the baseline the block solve is measured against. It changes nothing in scenes without six-axis joints. `substeps`, `velocityIterations` and `positionIterations` override the open scene's settings for the run. The open scene is not touched. `broadphase` is `automatic`, `sweep` or `tree` and forces how overlapping colliders are found; the three give the same run, checksum included, and differ only in time.
+`start` is `warm`, `cold` or `both`. A cold run solves every slice from zero, which is the solver as it was. `joints` is `block` or `rows`: `rows` solves six-axis joints one row at a time with no inertia floor, the baseline the block solve is measured against. It changes nothing in scenes without six-axis joints. `substeps`, `velocityIterations` and `positionIterations` override the open scene's settings for the run. The open scene is not touched. `broadphase` is `automatic`, `sweep` or `tree` and forces how overlapping colliders are found; the three give the same run, checksum included, and differ only in time. `islands` is `split`, `together` or `before`, and `threads` is 1 to 64; [Islands.md](Islands.md) describes both, with the fields `islands`, `largestIsland`, `awakeBodies` and `sleeping`.
 
 | Field | Meaning |
 | --- | --- |
-| `restTick` | First tick with nothing left to solve; absent if the scene never came to rest |
+| `restTick` | First tick with nothing left to solve, which is when every body that lies still has also fallen asleep; absent if the scene never came to rest |
 | `penetration` | Deepest overlap handed to the solver in the last five solved ticks, m. Includes one slice of free fall, about 0.17 mm |
 | `drift` | Stack and pyramid: farthest any box ends from its ideal resting place. Chain: largest rod length error at any tick. Pile, shapes, landscape and scatter: farthest any body moved in the final second. Bridge, ragdolls and cart: largest error of any six-axis joint at any tick. m |
 | `kineticEnergy`, `energyChange` | Joules of motion left, and the change in kinetic plus gravitational energy over the run |
@@ -115,6 +116,8 @@ swift build -c release --product meridian
 | `checksum` | FNV-1a of every final position |
 
 ### Measured
+
+These tables record the change they describe, as measured then. Since then a resting body is held where the slice found it, every checksum has moved, jointed bodies sleep and the pile comes to rest; [Islands.md](Islands.md) has the present numbers, and `"islands":"before"` still reproduces the ones below.
 
 Release build, Apple M5 Ultra, 13 December 2026. "Before" is commit `e140d48` with the same benchmark and counters added and nothing else changed. A cold run of the current build reproduces its numbers; on the chain the two agree to the last bit. Time is the best of five runs and covers the whole `Game.step`. The two numbers after each label are velocity and position iterations.
 
@@ -149,7 +152,7 @@ Release build, Apple M5 Ultra, 13 December 2026. "Before" is commit `e140d48` wi
 
 ### Six-axis joints
 
-Same build and machine. "Rows" is `"joints":"rows"`; "Block" is the default. Both resume kept loads. A body held by a joint never sleeps, so none of these scenes has a rest tick.
+Same build and machine. "Rows" is `"joints":"rows"`; "Block" is the default. Both resume kept loads. A body held by a joint never slept when this was measured, so none of these scenes has a rest tick; the ragdolls now rest at tick 573 and the bridge at 808.
 
 | Scene, ticks | Solver | Rest tick | Penetration, mm | Drift, mm | Kinetic, J | Energy change, J | Moving | Resumed | ms per solved tick |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -168,7 +171,7 @@ Same build and machine. "Rows" is `"joints":"rows"`; "Block" is the default. Bot
 
 The early exit at 1e-7 almost never fires, with or without resumed loads, so kept loads buy accuracy at the same count, not fewer iterations by themselves. The defaults stay at 24 velocity and 10 position iterations.
 
-The measured headroom is 20 and 8. With those as defaults every existing test and all four replay and verification scripts pass, the stack still sleeps at tick 38, and a solved tick costs 10 to 17% less on the stack, the chain and the pile. At 16 velocity iterations the stack never comes to rest and at 12 it leans by 42 mm. Position iterations are less sensitive: the stack rests at tick 38 with as few as 4.
+The measured headroom is 20 and 8. With those as defaults every existing test and all four replay and verification scripts pass, the stack still sleeps at tick 38, and a solved tick costs 10 to 17% less on the stack, the chain and the pile. At 16 velocity iterations the stack never comes to rest and at 12 it leans by 42 mm (19 mm since bodies are held). Position iterations are less sensitive: the stack rests at tick 38 with as few as 4.
 
 Three things argued against taking the 20/8 step here. `velocityIterations` also limits the liquid coupling passes, which these scenes do not measure. A scene saved with default physics omits the settings and would silently run at the new counts. And the margin to the cliff at 16 is one step. To take it, change the two defaults in `WorldPhysics.init` and the two "default" strings in the `physics` operation.
 
@@ -179,6 +182,7 @@ Three things argued against taking the 20/8 step here. `velocityIterations` also
 - Capsules: name the end cap or the side, and for a side contact against a face the reference face and which end of the segment. Two points per manifold are enough.
 - Convex hulls: the box scheme generalizes. Reference face index, incident face index, and per clipped vertex the two edge indices that cross.
 - Triangle meshes: one manifold per shape pair still, with the triangle index in the high bits. Sixty-four points per saved manifold is the validation limit; reduce before that.
+- What made a settling heap rename its points without end was creep, not the naming: see [Islands.md](Islands.md). The two attempts below treated the symptom.
 - A point is renamed when a corner slides past the edge of the face below, which happens constantly between equal boxes that shift by a hair. The new point starts from zero. Sharing the departed point's load among the arrivals was tried and measured: it launches bodies out of a settling pile. Matching by position within a tolerance, with a local anchor stored per point, was then tried on the mixed-shape scenes and measured: across the tolerances tried the resumed share fell by up to two points in `shapes` and rose by up to three in `landscape`, the bodies still creeping went from 7 to between 7 and 13 in one and from 15 to between 7 and 15 in the other, and no scene came to rest that had not. It was removed. The numbers are in [Colliders.md](Colliders.md).
 - Joints: `jointLoads[name]` is an array, one double per row, and the save format and validation allow sixteen. Six-axis joints use it as described under Saved state. A limit row resumes only while the limit is engaged, and a motor row is clamped to the motor's present maximum, as the rope row clamps to tension.
 - A new edit path that bypasses `upsert` must call `physicsWorld.forget(_:)` for what it moves, or `forgetAll()`.
