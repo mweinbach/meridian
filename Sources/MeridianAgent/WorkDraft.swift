@@ -77,7 +77,8 @@ extension AgentSession {
             "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers",
             "bodyJoint", "coupling", "ragdoll",
-            "skeleton", "editSkeleton", "bind", "weights", "editWeights", "shapeKey"]
+            "skeleton", "editSkeleton", "bind", "weights", "editWeights", "shapeKey",
+            "clothBody", "rope", "softBody", "deformablePins"]
         for (i, entry) in commands.enumerated() {
             do {
                 let (name, args) = try child.scriptCommand(entry.command, line: entry.line, script: true)

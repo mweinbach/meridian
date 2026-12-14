@@ -1,0 +1,145 @@
+import Foundation
+
+/// One collider near a deformable for one tick: its shape, and the path it
+/// took to where the rigid step left it, so that each substep sees it where
+/// it was at that moment.
+struct DeformableCollider {
+    let id: String
+    var body: RigidBody
+    let end: D3
+    let endOrientation: Quaternion
+    let linear, angular: D3
+    let friction: Double
+    /// The dynamic body that takes what the particles give this collider.
+    let mass: Int?
+    /// Particles that pass through it: those tied inside it and their neighbours.
+    let exempt: [Bool]?
+    /// Radius about the body's position that holds the whole shape.
+    let reach: Double
+
+    init(id: String, body: RigidBody, motion: RigidMotion, friction: Double, mass: Int?, exempt: [Bool]?) {
+        self.id = id
+        self.body = body
+        end = body.position
+        endOrientation = body.orientation
+        linear = motion.linear
+        angular = motion.angular
+        self.friction = friction
+        self.mass = mass
+        self.exempt = exempt
+        reach = body.radius > 0 ? body.radius : body.half.norm
+    }
+
+    /// Move to where the collider was `back` seconds before the tick ended.
+    mutating func place(_ back: Double, masses: [DeformableMass]) {
+        if linear != .zero { body.position = end - linear * back }
+        if angular != .zero { body.orient(endOrientation.turned(by: angular * -back)) }
+    }
+
+    func velocity(at point: D3) -> D3 { linear + angular.crossed(with: point - body.position) }
+}
+
+extension RigidBody {
+    /// The triangle surface of a mesh collider.
+    var triangleSurface: TriangleMesh? {
+        if case .mesh(let surface)? = shape?.form { return surface }
+        return nil
+    }
+}
+
+extension DeformableSolver {
+    /// The terrain under each particle that could reach it this tick, as a
+    /// plane. One height per particle a tick, not one per substep.
+    mutating func sampleGround(_ frame: DeformableFrame) {
+        floor.removeAll(keepingCapacity: true)
+        guard let ground = frame.ground, settings.collisions != false else { return }
+        let dt = Game.timeStep, fall = frame.gravity.norm * dt
+        let skin = settings.resolvedThickness
+        for i in 0..<rig.count {
+            let p = x[i], height = ground.height(x: p.x, z: p.z)
+            let reach = skin + (v[i].norm + fall) * dt + 0.05
+            guard p.y - height < reach else { floor.append(nil); continue }
+            floor.append((D3(p.x, height, p.z), D3(ground.normal(x: p.x, z: p.z))))
+        }
+    }
+
+    /// Where a particle that ended at `end` belongs against one convex
+    /// collider. Its path is swept, and it is kept on the side of the face
+    /// it first met, so it cannot step through a collider thinner than its
+    /// step, nor be dragged through one it rests on.
+    private func rest(_ body: RigidBody, from start: D3, to end: D3, moved: Double, skin: Double) -> (D3, D3)? {
+        // Further from the surface than it travelled: it never came near.
+        let ended = body.surface(at: end)
+        if ended.distance > skin + moved { return nil }
+        var p = end, kept: D3?
+        if let touch = body.firstTouch(from: start, to: end, skin: skin) {
+            let at = start + (end - start) * touch.fraction
+            let below = ((end - at) * touch.normal).sum()
+            if below < 0 {
+                p = end - touch.normal * below
+                kept = touch.normal
+            }
+        }
+        let hit = kept == nil ? ended : body.surface(at: p)
+        if hit.distance < skin { return (p + hit.normal * (skin - hit.distance), kept ?? hit.normal) }
+        return kept.map { (p, $0) }
+    }
+
+    /// Push every particle out of every collider and off the ground, with
+    /// friction against the surface's own motion. A touch on a dynamic body
+    /// is pushed out by the particles' share and noted: what the two do to
+    /// each other's speed, friction included, is settled once the substep's
+    /// speeds are known.
+    mutating func collide(_ frame: inout DeformableFrame, h: Double) {
+        let skin = settings.resolvedThickness, own = settings.resolvedFriction, n = rig.count
+        for c in frame.colliders.indices {
+            let collider = frame.colliders[c], body = collider.body
+            let mu = (own * collider.friction).squareRoot(), carried = collider.linear * h
+            let near = collider.reach + skin, surface = body.triangleSurface
+            let taker = collider.mass.map { frame.masses[$0] }
+            for i in 0..<n where weight[i] > 0 {
+                if let exempt = collider.exempt, exempt[i] { continue }
+                let p = x[i], start = prior[i] + carried, move = p - start
+                let moved = move.norm, offset = p - body.position, far = near + moved
+                guard (offset * offset).sum() <= far * far else { continue }
+                let found = surface.map { body.meshTouch($0, from: start, to: p, skin: skin) }
+                    ?? rest(body, from: start, to: p, moved: moved, skin: skin)
+                guard var (target, normal) = found else { continue }
+                let depth = max(0, ((target - p) * normal).sum())
+                let slot = collider.mass.map(Int32.init) ?? Self.world
+                touched[i] = touched[i] == Self.untouched || touched[i] == slot ? slot : Self.world
+                under += collider.velocity(at: target)
+                contacts += 1
+                if let m = collider.mass, let taker {
+                    let yield = taker.yield(to: weight[i], slices: Game.timeStep / h)
+                    x[i] = p + (target - p) * yield.step
+                    let lift = normal * ((x[i] - p) * normal).sum()
+                    struck.append(DeformableStrike(particle: i, mass: m, normal: normal, lift: lift,
+                                                   left: depth * (1 - yield.step), borne: 1 - yield.share,
+                                                   arm: target - body.position, surface: collider.velocity(at: target),
+                                                   friction: mu))
+                    continue
+                }
+                var slide = target - prior[i] - collider.velocity(at: target) * h
+                slide -= normal * (slide * normal).sum()
+                let slip = slide.norm
+                if slip > 1e-12 { target -= slide * min(1, mu * depth / slip) }
+                x[i] = target
+            }
+        }
+        guard !floor.isEmpty else { return }
+        for i in 0..<n where weight[i] > 0 {
+            guard let plane = floor[i] else { continue }
+            let p = x[i], height = ((p - plane.point) * plane.normal).sum()
+            guard height < skin else { continue }
+            var target = p + plane.normal * (skin - height)
+            var slide = target - prior[i]
+            slide -= plane.normal * (slide * plane.normal).sum()
+            let slip = slide.norm
+            if slip > 1e-12 { target -= slide * min(1, own * (skin - height) / slip) }
+            x[i] = target
+            touched[i] = Self.world
+            contacts += 1
+        }
+    }
+}

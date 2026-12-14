@@ -27,6 +27,7 @@ public final class MCPServer {
     private func parameter(_ name: String, _ description: String, operation: String) -> JSON {
         if let tool = Catalog.meshToolParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.colliderParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.deformableParameter(name, description, operation: operation) { return tool }
         var shape: [String: JSON] = [:]
         func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
             ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
