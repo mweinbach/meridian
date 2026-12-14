@@ -124,6 +124,19 @@ final class SweepScatterCommandTests: XCTestCase {
         XCTAssertTrue((1...20).allSatisfy { (5...7).contains(session.game.entities["Cloud \($0)"]?.position.y ?? 0) })
     }
 
+    func testAutoScatterMergesPastTheEntityLimit() throws {
+        try makeYard()
+        let few = try send(#"{"op":"scatter","name":"Few","as":"auto","sources":["Rock"],"surface":"Ground","count":30,"seed":1}"#)
+        XCTAssertEqual(try few.at("/as"), .string("instances"))
+        XCTAssertNotNil(session.game.entities["Few 30"])
+        let many = try send(#"{"op":"scatter","name":"Many","as":"auto","sources":["Rock"],"surface":"Ground","count":5000,"seed":1,"exact":true}"#)
+        XCTAssertEqual(try many.at("/as"), .string("mesh"))
+        XCTAssertEqual(try many.at("/placed")?.number, 5000)
+        XCTAssertNotNil(session.game.model("Many"))
+        XCTAssertNil(session.game.entities["Many 1"])
+        XCTAssertTrue(try refusal(#"{"op":"scatter","name":"Packed","sources":["Rock"],"surface":"Ground","count":5000,"spacing":3,"exact":true}"#).contains("of 5000 copies fit"))
+    }
+
     func testScatterReadsAMaskAndRefusesWhatItCannotPlace() throws {
         try makeYard()
         try send(#"{"op":"generateMaterial","name":"Stone","pattern":"granite","size":64}"#)

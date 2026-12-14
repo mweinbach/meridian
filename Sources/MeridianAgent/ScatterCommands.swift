@@ -17,12 +17,14 @@ extension Catalog {
             "mask": "texture key read at the surface's texture coordinates: the chance of keeping a place, 0 never to 1 always",
             "maskChannel": "r | g | b | a, default r",
             "spacing": "least distance between any two copies",
+            "spacingBySize": "measure spacing between copies of size 1, so two copies keep spacing times the mean of their sizes apart, default false",
+            "exact": "place exactly count, or exactly the copies density asks for, or fail saying how many fit, default false",
             "yaw": "[least, greatest] turn of each copy about its own up axis in radians, default [0, 6.2831853]",
             "tilt": "greatest random lean away from its up axis in radians, default 0",
             "scale": "[least, greatest] size of each copy, default [1,1]",
             "align": "0 stands every copy upright, 1 stands it along the surface normal, default 1",
             "offset": "distance to lift each copy along its up axis; negative sinks it into the surface",
-            "as": "instances (default): one scene entity per copy, at most 4096 | mesh: one merged model named name",
+            "as": "instances (default): one scene entity per copy, at most 4096 | mesh: one merged model named name | auto: instances up to 4096 copies, one merged model beyond",
             "replace": "for instances: first remove entities left by an earlier scatter of this name, default false",
             "previewOnly": "report how many would be placed without changing anything",
             "path": "for a mesh: output .glb, default @models/<name>.glb", "overwrite": "for a mesh: replace a differing generated file"
@@ -64,8 +66,8 @@ extension AgentSession {
     }
 
     func scatter(_ a: Arguments) throws -> any Encodable {
-        let name = try a.string("name"), kind = try a.string("as", default: "instances")
-        guard kind == "instances" || kind == "mesh" else { throw Fault("as must be instances or mesh") }
+        let name = try a.string("name"), asked = try a.string("as", default: "instances")
+        guard ["instances", "mesh", "auto"].contains(asked) else { throw Fault("as must be instances, mesh or auto") }
         let keys: [String] = try a.array("sources").enumerated().map {
             guard case .string(let key) = $0.element else { throw Fault("sources[\($0.offset)] must be a model or mesh key") }
             return key
@@ -77,7 +79,7 @@ extension AgentSession {
             return [(mesh, Material())]
         }
         var fields: [String: JSON] = [:]
-        for key in ["count", "density", "seed", "lower", "upper", "slope", "height", "spacing", "yaw", "tilt", "scale", "align", "offset"] { fields[key] = a.fields[key] }
+        for key in ["count", "density", "seed", "lower", "upper", "slope", "height", "spacing", "spacingBySize", "exact", "yaw", "tilt", "scale", "align", "offset"] { fields[key] = a.fields[key] }
         let recipe: ScatterRecipe
         do {
             recipe = try JSONDecoder().decode(ScatterRecipe.self, from: JSONEncoder().encode(fields))
@@ -93,6 +95,7 @@ extension AgentSession {
         } else if a.fields["maskChannel"] != nil { throw Fault("maskChannel needs mask") }
         let surface = try scatterSurface(a)
         let result = try recipe.place(on: surface, mask: mask, sources: keys.count)
+        let kind = asked != "auto" ? asked : result.placements.count <= Self.scatterInstanceLimit ? "instances" : "mesh"
         let preview = try a.bool("previewOnly", default: false)
         var report = ScatterReport(
             name: name, as: kind, previewOnly: preview, placed: result.placements.count,

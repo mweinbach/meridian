@@ -378,21 +378,23 @@ Limits: at most 8,192 rings after smoothing. A spine that turns back on itself b
 | `height` | `[least, greatest]` world height. | any |
 | `mask`, `maskChannel` | Texture read at the surface's texture coordinates: the chance of keeping a place. Channel `r`, `g`, `b` or `a`. | none, `r` |
 | `spacing` | Least distance between any two copies. | none |
+| `spacingBySize` | Measure `spacing` between copies of size 1: two copies keep `spacing` times the mean of their sizes apart, so big rocks get more room than pebbles. | false |
+| `exact` | Place exactly `count`, or exactly the copies `density` asks for, trying up to 64 times as many places; refuse, saying how many fit, when they do not. | false |
 | `yaw` | `[least, greatest]` turn about the copy's own up axis. | `[0, 6.2831853]` |
 | `tilt` | Greatest random lean, 0...π. | 0 |
 | `scale` | `[least, greatest]` size. | `[1,1]` |
 | `align` | 0 stands every copy upright, 1 along the surface normal. | 1 |
 | `offset` | Lift along the copy's up axis; negative sinks it in. | 0 |
-| `as` | `instances`: one entity per copy. `mesh`: one merged model named `name`. | `instances` |
+| `as` | `instances`: one entity per copy. `mesh`: one merged model named `name`. `auto`: instances up to 4,096 copies, one merged model beyond; the reply's `as` says which. | `instances` |
 | `replace` | For instances: first remove entities left by an earlier scatter of this name. | false |
 | `previewOnly`, `path`, `overwrite` | As for `generateForm`; the last two apply to `as: mesh`. | |
 
 Places are drawn in proportion to triangle area, so a finely meshed patch gets no more than a coarse one of the same size. The reply gives `placed`, `asked` and `tried`, the `area` or `volume` scattered over, and how many copies each source got.
 
 - **`count`** keeps trying until that many fit, and reports fewer when the limits leave no room.
-- **`density`** tries that many places per unit and keeps those that pass the limits. The number placed is an expectation, not a promise: in `RockField.jsonl` a density of 7 over 474 m² of mesh tried 3,321 places and kept 1,338, those on ground no steeper than 30 degrees.
+- **`density`** tries that many places per unit and keeps those that pass the limits, unless `exact` is set. The number placed is an expectation, not a promise: in `RockField.jsonl` a density of 7 over 474 m² of mesh tried 3,321 places and kept 1,338, those on ground no steeper than 30 degrees.
 
-Instances are named `<name> 1`, `<name> 2` and so on, and are ordinary entities you can move or remove. A scatter makes at most 4,096 of them. Beyond that, or for anything that never needs to move, use `as: mesh`: the copies are baked into one model with one primitive for each source part, up to 8,388,608 triangles. Scatter light sources: 1,338 pebbles of 424 triangles each make a 567,312-triangle model.
+Instances are named `<name> 1`, `<name> 2` and so on, and are ordinary entities you can move or remove. A scatter makes at most 4,096 of them. Beyond that, or for anything that never needs to move, use `as: mesh`, or `as: auto` to choose by the count: the copies are baked into one model with one primitive for each source part, up to 8,388,608 triangles. Scatter light sources: 1,338 pebbles of 424 triangles each make a 567,312-triangle model.
 
 ## Eroded terrain
 
@@ -513,7 +515,7 @@ Result: ground 269,878 triangles; rock 17,984; fine rock 287,744, still closed a
 - **`previewOnly`** counts exactly when the detail is coarse enough to count cheaply and predicts otherwise; `exact` says which. Vertex and byte figures in a preview are always estimates.
 - **Budget overshoot.** When the prediction runs short on a very rough surface the form is rebuilt coarser, up to seven times, so a budget is never exceeded; it can cost a second build.
 - **Colour** is one material per `part`. The model format carries no vertex colours, so none are written; add texture with `put.material` and a layout. For terrain, colour and masks come from the erosion maps instead, read at the plane's texture coordinates.
-- **Scatter** places at most 4,096 entities, 65,536 copies or 8,388,608 merged triangles. `density` is an expectation. Spacing is between copy origins and takes no account of their sizes.
+- **Scatter** places at most 4,096 entities, 65,536 copies or 8,388,608 merged triangles. `density` is an expectation unless `exact` is set. Spacing is between copy origins; with `spacingBySize` it grows with the copies' sizes, but it never looks at their shapes, so long copies can still overlap.
 - **Growth.** Branches are chains of capsules: very sharp bends in one branch show as small kinks. Bark texture coordinates follow the branch each point belongs to, so a seam shows where one branch's bark meets another's at a fork. Leaves are flat cards; nothing keeps two leaves from crossing.
 - **Strata** can leave faint spikes where a bed boundary meets a sharp crease of the solid underneath, as on the cliff face of `LayeredCliff.jsonl` close up.
 - **Erosion** works on a height map, so there are no overhangs or caves; carve those with `generateForm`. The water pass runs on one thread: a 1,024 × 1,024 map with 80 rounds takes 7.5 s.

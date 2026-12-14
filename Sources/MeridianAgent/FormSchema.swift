@@ -32,8 +32,8 @@ extension Catalog {
         case "slope", "height", "yaw", "scale": shape = pair
         case "tilt": shape = number(0, Double.pi)
         case "maskChannel": shape = ["type": .string("string"), "enum": .array(["r", "g", "b", "a"].map(JSON.string))]
-        case "as": shape = ["type": .string("string"), "enum": .array(["instances", "mesh"].map(JSON.string))]
-        case "caps", "replace": shape = ["type": .string("boolean")]
+        case "as": shape = ["type": .string("string"), "enum": .array(["instances", "mesh", "auto"].map(JSON.string))]
+        case "caps", "replace", "spacingBySize", "exact": shape = ["type": .string("boolean")]
         case "form": shape = formNodeSchema(depth: 2)
         case "kind": shape = ["type": .string("string"), "enum": .array(FormNode.kinds.map(JSON.string))]
         case "detail": shape = ["type": .string("number"), "exclusiveMinimum": .integer(0)]
