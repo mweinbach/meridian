@@ -282,7 +282,8 @@ enum StudioError: LocalizedError {
     }
 
     func report(_ error: Error) {
-        message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        message = DeformableRules.explain(error, in: game)
+            ?? (error as? LocalizedError)?.errorDescription ?? String(describing: error)
     }
 
     var editorState: EditorState {

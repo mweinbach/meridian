@@ -78,7 +78,8 @@ extension Editor {
             op.note = nil
             session.preview(result, keep: MeshEdit.settled(op.before, from: op.base, to: result, as: session.element))
         } catch {
-            op.note = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            op.note = DeformableRules.explain(error, in: game)
+                ?? (error as? LocalizedError)?.errorDescription ?? String(describing: error)
         }
         session.operation = op
         meshChanged()

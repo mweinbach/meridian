@@ -267,12 +267,13 @@ struct Inspector: View {
         if let model = editor.game.model(item.mesh), item.garment != nil || !model.jointNames.isEmpty {
             garmentPanel(item, model: model)
         }
-        if let shape = editor.game.shapes[item.mesh], shape.kind == "plane" {
+        if let shape = editor.game.shapes[item.mesh], shape.kind == "plane", item.deformable == nil {
             clothPanel(item, segments: shape.segments)
         }
+        if DeformablePanel.shows(item, in: editor.game) { DeformablePanel(editor: editor, item: item) }
         if let basin = item.basin {
             BasinPanel(editor: editor, id: item.id, settings: basin)
-        } else if item.mesh == "cube", item.fracture == nil {
+        } else if item.mesh == "cube", item.fracture == nil, item.deformable == nil {
             liquidPanel(item)
         }
         if item.camera != nil { CameraPanel(editor: editor, item: item) }
@@ -375,7 +376,7 @@ struct Inspector: View {
         } else if let model = editor.game.model(item.mesh) {
             ModelGeometryPanel(model: model)
         }
-        if item.fracture == nil && item.cloth == nil && !item.isFluid { physics(item) }
+        if item.fracture == nil && item.cloth == nil && item.deformable == nil && !item.isFluid { physics(item) }
         if item.body?.kind == .trigger { TriggerPanel(editor: editor, volume: item.id) }
         if JointPanel.shows(item, in: editor.game) {
             JointPanel(editor: editor, item: item)

@@ -110,6 +110,7 @@ private final class Guides: NSView {
         lastTime = nil
         marquee = nil
         meshInput.cancel()
+        physicsInput.deformables.cancel()
         if modal != nil { modal = nil; editor.cancelTransform() }
         editor.cancelBoneSession()
         if drag != nil {

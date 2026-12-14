@@ -13,6 +13,10 @@ import Meridian
     private(set) var drag: (grip: Grip, joint: String, plane: D3, front: Bool)?
     /// Pixels from a handle that still grab it.
     static let reach: Float = 9
+    /// Pin picking and rope path points; see DeformableInput.swift.
+    private(set) lazy var deformables = DeformableInput(editor: editor)
+    /// The view of the last press, for a click that picks on release.
+    private var pressed: ViewRays?
 
     init(editor: Editor) { self.editor = editor }
 
@@ -27,6 +31,7 @@ import Meridian
 
     func draw(view: ViewRays) {
         ColliderOverlay.draw(editor, view: view)
+        deformables.draw(view: view)
         guard let (name, joint, handles) = handles, let anchor = view.project(handles.anchor) else { return }
         func point(_ p: V2) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }
         func stroke(_ path: NSBezierPath, _ color: NSColor, _ width: CGFloat) {
@@ -76,6 +81,12 @@ import Meridian
     }
 
     func mouseDown(_ p: V2, view: ViewRays) -> Bool {
+        let flags = NSEvent.modifierFlags
+        pressed = view
+        if !editor.playing, deformables.mouseDown(p, view: view, mode: SelectMode(shift: flags.contains(.shift),
+                                                                              command: flags.contains(.command))) {
+            return true
+        }
         guard !editor.playing, let (name, _, handles) = handles, let grip = grip(at: p, view: view) else { return false }
         editor.beginGesture()
         let eye = view.camera.position
@@ -85,6 +96,7 @@ import Meridian
     }
 
     func mouseDragged(_ p: V2, view: ViewRays) -> Bool {
+        if deformables.mouseDragged(p, view: view) { return true }
         guard let drag else { return false }
         let eye = view.camera.position, ray = view.ray(p)
         switch drag.grip {
@@ -109,6 +121,7 @@ import Meridian
     }
 
     func mouseUp() -> Bool {
+        if let view = pressed, deformables.mouseUp(view: view) { return true }
         guard drag != nil else { return false }
         drag = nil
         editor.finishGesture(label: "Move joint handle")

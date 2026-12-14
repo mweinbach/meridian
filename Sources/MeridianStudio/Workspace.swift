@@ -311,6 +311,7 @@ private struct Outliner: View {
                     EditableMeshMenu(editor: editor)
                     Divider()
                     Button("Hanging Cloth") { editor.create("cloth") }
+                    Button("Rope", action: editor.addRope)
                     Button("Liquid Tank", action: editor.addLiquid)
                     Button("Shallow Basin", action: editor.addBasin)
                     Button("Breakable Wall", action: editor.addWall)

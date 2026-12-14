@@ -162,6 +162,29 @@ Workers in a [parallel session](ParallelAuthoring.md) may use `clothBody`, `rope
 
 `"points":true` adds every particle's world position. A mesh that cannot be a deformable is refused with the reason: a model instead of a single mesh, a soft body whose mesh is open, more than 20,000 particles, a pin on a vertex that does not exist, an `attach` to something that is not a dynamic body.
 
+## In Studio
+
+Select an object with a single mesh and no body. The inspector has a section **Cloth and soft body** (for a rope, **Rope**) with a **Simulate as** menu: plain object, cloth, or soft body. A rope's menu offers rope or plain object. Under it are only the settings the kind takes, each with its unit: density, thickness (a rope's radius), stretch, bend give, and for a soft body firmness, volume held and volume give, then air damping, friction, gravity, wind response, substeps, and switches for **Collide with the world** and **Collide with itself**. A setting left alone shows the engine's default in grey; once set, a small arrow beside it puts it back. A value equal to the default is saved as absent. Each change is one undo step, and quick changes of one field, or a drag of the firmness slider, are one step together.
+
+When the engine would refuse a change, nothing changes and the reason appears under the menu in words: a soft body made from an open mesh, an object that still has a body or is solid (Motion & collision is hidden for a deformable, so set Body to None first), an attachment to something that is not a dynamic body, more than 64 pins. Editing the mesh of a shape a deformable is made from, in the Geometry fields or in mesh edit mode, is refused the same way when the deformable could not follow, for instance when a pinned vertex would go: the message says which object it is and that nothing was changed.
+
+Below the settings the report reads: particles and constraints, how many points are pinned or attached and the mass, the largest and mean stretch, the area, length or volume now and at rest, and whether it is moving, still or asleep. **Test physics** runs the scene from here in the physics preview, deformables included; **Stop the test** puts everything back, rest shape and all. **Reset to rest shape** puts the particles back at the object's place: during the test it acts on the preview only, otherwise it clears the particles a saved scene carried, as one undo step.
+
+**Pins.** **Pick points** turns the viewport into a picker for this object: its particles are drawn as dots, pinned ones as orange squares and attached ones as teal squares, and picked ones are ringed in yellow. Click a point, or drag a box around several; Shift adds and Command toggles. A rope also has **Start** and **End**, which pick its end points. With points picked:
+
+- **Pin in place** holds them where they are, in the object's own frame.
+- Choose a **Target**, and a **Joint** when the target is a rigged model, then **Pin to target**: the points follow it without pulling on it.
+- **Attach to target** ties them to a dynamic body both ways.
+- **Release** lets them go from every pin.
+
+A point is held by one pin at most, so pinning it again moves it to the new pin. The list below shows each pin's target and how many points it holds, with a button to remove it. **Done**, or selecting another object, gives the viewport back its normal clicks.
+
+**Ropes.** **Rope** in the hierarchy's **+** menu makes a rope 2 m wide in front of the camera, held in place at both ends and 25% longer than the gap, so it hangs. Its section adds **Segments**, **Length** (grey when the rope is as long as its path; the arrow pulls it taut) and **Sides**, and the points of its path in world metres, each with a button to add a point after it and one to remove it. While the rope is selected, each point of its path is a ring in the viewport: drag one to move it in the plane facing the camera, as one undo step. A path dragged longer than the rope makes the rope taut. Changing the segments keeps the pins at the same places along it.
+
+**Show thickness in the viewport** is the collider overlay's switch. With it on, a selected cloth or soft body shows a ring of its thickness around its particles, and a rope the outline of its tube along its links, where they are this frame, also while playing. At most 2,000 rings are drawn a frame, an even share of a denser cloth, and 4,096 rope links: a 6,561-point cloth takes about 2 ms a frame in a debug build.
+
+A worked example. Add a **Cylinder**, scale it to 0.08 × 3 × 0.08 and make it a **Solid box** for a pole. Add a **Plane** shape, rotate it 90° about X so it stands upright beside the pole, and choose **Simulate as: Cloth**. **Pick points**, drag a box around the column of points along the pole, choose the pole as **Target** and press **Pin to target**: the report reads the column as pinned. Add a cube, make it a **Dynamic** body and call it crate. Choose **+ › Rope**, drag its end ring to the crate, **Pick points**, press **End**, choose crate as **Target** and press **Attach to target**. Press **Test physics**: the flag falls and hangs from the pole, and the crate swings on the rope. **Stop the test** puts both back.
+
 ## Sleeping
 
 A deformable in which nothing has moved faster than 0.02 m/s for 30 ticks goes to sleep: it is not stepped and costs almost nothing. One that is nearly still is slowed toward that (see Limits). It wakes when anything that could touch it changes: a collider near it moves, appears or goes, a pin's target moves, the wind or gravity changes, or one of its own settings does. A deformable that carries the weight of a dynamic body does not sleep, since the body would fall through it.
@@ -211,7 +234,7 @@ A tick is 16.7 ms. Cost grows in proportion to particles and to `substeps`. Debu
 - **A nearly still deformable is brought to rest.** Once nothing in it moves faster than 0.08 m/s it loses 5% of its speed each tick, so the creep of a draped cloth dies in about a second instead of carrying on for ten. A steady slide slower than that, driven by less than about a hundredth of gravity, is stopped by it too.
 - **No tearing, no plasticity, and no collision between two deformables.** Two deformables pass through each other.
 - **Sizes.** At most 20,000 particles and 64 pins per deformable, and 2,048 links in a rope.
-- **Studio** has no deformable tools yet; they are made with the operations above.
+- **Studio picks points on screen.** A click or box picks every particle that projects there, those hidden behind the surface too. Points are picked on the rest shape, or on a saved scene's particles, never mid-test.
 
 ## Files
 
@@ -223,4 +246,7 @@ A tick is 16.7 ms. Cost grows in proportion to particles and to `substeps`. Debu
 | `DeformableContact.swift`, `DeformableStrike.swift`, `DeformableSelf.swift` | Colliders and terrain, contact with dynamic bodies, self collision |
 | `DeformableTies.swift`, `DeformableBind.swift` | Attachments, tethers, pins |
 | `DeformableAdvance.swift`, `DeformableScene.swift`, `DeformableReport.swift` | Stepping inside the game, sleeping, validation, reports |
+| `DeformableLayout.swift` | The vertex-to-particle map, constraint counts and reset an editor uses |
 | `MeridianAgent/DeformableCommands.swift`, `DeformableOperations.swift` | The operations |
+| `MeridianStudio/DeformablePanel.swift`, `PinFields.swift`, `DeformableRules.swift`, `PinRules.swift`, `RopeRules.swift`, `DeformableEditing.swift` | The inspector section, pins and ropes |
+| `MeridianStudio/DeformableInput.swift`, `DeformableOverlay.swift` | Picking, rope points and the thickness overlay in the viewport |
