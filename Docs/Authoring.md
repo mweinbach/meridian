@@ -228,18 +228,18 @@ Click **Materials** at the top of the Inspector to open the material library. Ea
 
 - **New material** creates an empty material, copies one of the presets, or turns the selected object's own surface into a material (**From Selected Object**). That object, and any other selected objects, then use it and look the same as before.
 - Click a row to edit the material below the list. You can rename it, duplicate it, or delete it. Renaming rebinds every user and retargets the material's animation tracks. **Delete…** asks what should happen to the objects that use it: keep their current look, use another material, or show their own surface. Deleting also removes the material's tracks.
-- The editor covers every field: shader, base colour, metallic, roughness, emission and cutout; albedo, normal, ORM and height maps, each with an import button; UV mapping; and the physical material. An edit applies live to every user. A drag or a run of edits to one field is a single undo step.
+- The editor covers every field: shader, base colour, metallic, roughness, emission and emission strength, and cutout; albedo, normal, ORM, emission and height maps, each with an import button; UV mapping; and the physical material. An edit applies live to every user. A drag or a run of edits to one field is a single undo step.
 - The select button on a row, or **Select Users** in its context menu, selects every object that uses the material.
 
 To give an object a material, drag a row onto the object in the viewport or onto its row in the outliner. If the object is part of the selection, the whole selection gets the material. You can also choose it in the **Shared material** section of the object Inspector, which works on a multiple selection as well.
 
-An object's own surface fields apply on top of its material. Each field that does so shows a gold dot and a button that clears it. Metallic and roughness can be pinned to any value, including 0 metallic on a metallic material. The section's menu offers:
+An object's own surface fields apply on top of its material, including its emission map and emission strength. Each field that does so shows a gold dot and a button that clears it. Metallic and roughness can be pinned to any value, including 0 metallic on a metallic material. The section's menu offers:
 
 - **Make Unique**, which gives the selection its own copy of the material;
 - **Save as New Material**, which bakes the current look into a new material;
 - **Clear All Overrides**, which returns the selection to the material's exact look.
 
-While the timeline is open, the material editor shows key diamonds beside colour, metallic, roughness and emission. They key the `material:<name>` target at the playhead, following the same rules as object properties. A field with a track keys whenever you edit it, and auto-key starts new tracks. Built-in presets can't be animated; choose **Copy to library** first.
+While the timeline is open, the material editor shows key diamonds beside colour, metallic, roughness, emission and emission strength. They key the `material:<name>` target at the playhead, following the same rules as object properties. A field with a track keys whenever you edit it, and auto-key starts new tracks. Built-in presets can't be animated; choose **Copy to library** first.
 
 ## USD in Studio
 

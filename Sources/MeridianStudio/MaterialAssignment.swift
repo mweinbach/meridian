@@ -76,7 +76,12 @@ struct MaterialAssignmentPanel: View {
                 editor.modify { $0.emission[axis] = Float(max(0, value)) }
             }.keyable(editor, id, "emission")
         }
-        ForEach([MaterialField.texture, .normalMap, .orm], id: \.self) { field in
+        overridden(.emissionStrength, item) {
+            factorSlider(editor, "Emission strength", resolved.emissionStrength ?? 1, maximum: 32, label: "Set emission strength") { v in
+                editor.modify { $0.emissionStrength = v }
+            }.keyable(editor, id, "emissionStrength")
+        }
+        ForEach([MaterialField.texture, .normalMap, .orm, .emissionMap], id: \.self) { field in
             overridden(field, item) { mapChoice(field, resolved: resolved) }
         }
         if resolved.texture != nil || editor.game.model(item.mesh) != nil {
@@ -99,7 +104,9 @@ struct MaterialAssignmentPanel: View {
         let (label, kind, own, inherited): (String, String, String?, String?) = switch field {
         case .texture: ("Albedo", "texture", item.texture, editor.game.visualMaterial(named: item.visualMaterial ?? "")?.texture)
         case .normalMap: ("Normal", "normal", item.normalMap, editor.game.visualMaterial(named: item.visualMaterial ?? "")?.normalMap)
-        default: ("ORM", "orm", item.orm, editor.game.visualMaterial(named: item.visualMaterial ?? "")?.orm)
+        case .orm: ("ORM", "orm", item.orm, editor.game.visualMaterial(named: item.visualMaterial ?? "")?.orm)
+        case .emissionMap: ("Emission", "texture", item.emissionMap, editor.game.visualMaterial(named: item.visualMaterial ?? "")?.emissionMap)
+        default: ("", "", nil, nil)
         }
         return choice(label, value: own, options: editor.game.meridianAssets.filter { $0.value.kind == kind }.keys.sorted(),
                       fallback: "Material · \(inherited ?? "none")") { key in
@@ -107,7 +114,9 @@ struct MaterialAssignmentPanel: View {
                 switch field {
                 case .texture: e.texture = key
                 case .normalMap: e.normalMap = key
-                default: e.orm = key
+                case .orm: e.orm = key
+                case .emissionMap: e.emissionMap = key
+                default: break
                 }
             }
         }

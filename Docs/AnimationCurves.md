@@ -103,11 +103,11 @@ Limits:
 
 | Target | Paths |
 | --- | --- |
-| `entity:<id>` | `position`, `rotation`, `yaw`, `pitch`, `roll`, `scale`, `color`, `emission`, `metallic`, `roughness`, `alphaCutoff`, `hidden`, `audio.gain`, `audio.pitch`, `light.position`, `light.color`, `light.intensity`, `light.radius`, `light.cone.direction`, `light.cone.inner`, `light.cone.outer`, `light.cone.scattering` |
+| `entity:<id>` | `position`, `rotation`, `yaw`, `pitch`, `roll`, `scale`, `color`, `emission`, `emissionStrength`, `metallic`, `roughness`, `alphaCutoff`, `hidden`, `audio.gain`, `audio.pitch`, `light.position`, `light.color`, `light.intensity`, `light.radius`, `light.cone.direction`, `light.cone.inner`, `light.cone.outer`, `light.cone.scattering` |
 | `light:<index>` | the entity light paths without `light.` |
 | `environment` | `sunDirection`, `sunColor`, `fogDensity`, `weather.wind`, `weather.rain`, `weather.wetness`, `indirect`, `shadowRadius`, `effects.saturation`, `effects.vignette`, `effects.occlusion`, `effects.sunAngle`, `skyLight.intensity`, `skyLight.rotation`, `skyLight.tint`, `skyLight.background` |
 | `camera` | `position`, `yaw`, `pitch`, `fovY`, `aim`, `lens.fStop`, `lens.focusDistance`, `lens.sensorHeightMM`, `lens.shadowRadius` |
-| `material:<name>` | `color`, `emission`, `metallic`, `roughness` of a library material, for every user at once |
+| `material:<name>` | `color`, `emission`, `emissionStrength`, `metallic`, `roughness` of a library material, for every user at once |
 
 Kinds and channel counts:
 

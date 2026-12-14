@@ -80,6 +80,7 @@ public enum AnimationRegistry {
         triple("scale", .vector, 0.000001...1e9, "local scale", { $0.scale }, { $0.scale = $1 }),
         triple("color", .color, 0...65504, "linear RGB multiplier", { $0.color }, { $0.color = $1 }),
         triple("emission", .color, 0...65504, "linear RGB radiance", { $0.emission }, { $0.emission = $1 }),
+        scalar("emissionStrength", 0...65504, "multiplier on emitted radiance; 1 leaves it as it is", { $0.emissionStrength ?? 1 }, { $0.emissionStrength = $1 }),
         scalar("metallic", 0...1, "metalness", { $0.metallic }, { $0.metallic = $1 }),
         scalar("roughness", 0...1, "roughness", { $0.roughness }, { $0.roughness = $1 }),
         scalar("alphaCutoff", 0...1, "alpha test threshold", { $0.alphaCutoff ?? 0 }, { $0.alphaCutoff = $1 }),
@@ -179,6 +180,7 @@ public enum AnimationRegistry {
     static let material: [PropertyAccess<VisualMaterial>] = [
         triple("color", .color, 0...65504, "linear RGB base color", { $0.color }, { $0.color = $1 }),
         triple("emission", .color, 0...65504, "linear RGB radiance", { $0.emission }, { $0.emission = $1 }),
+        scalar("emissionStrength", 0...65504, "multiplier on emitted radiance; 1 leaves it as it is", { $0.emissionStrength ?? 1 }, { $0.emissionStrength = $1 }),
         scalar("metallic", 0...1, "metalness", { $0.metallic }, { $0.metallic = $1 }),
         scalar("roughness", 0...1, "roughness", { $0.roughness }, { $0.roughness = $1 })
     ]

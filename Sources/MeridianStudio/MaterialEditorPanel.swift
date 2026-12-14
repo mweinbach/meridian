@@ -52,7 +52,8 @@ struct MaterialEditorPanel: View {
                 }.keyable(editor, target, "emission")
                 factorSlider(editor, "Strength", look.emissionStrength ?? 1, maximum: 32, label: "Edit \(name) emission strength") { v in
                     change("emission strength") { $0.emissionStrength = v == 1 ? nil : v }
-                }.help("Multiplies the emission colour and map. One leaves them as they are.")
+                }.keyable(editor, target, "emissionStrength")
+                    .help("Multiplies the emission colour and map. One leaves them as they are.")
                 factorSlider(editor, "Cutout", look.alphaCutoff ?? 0, label: "Edit \(name) cutout") { v in
                     change("cutout") { $0.alphaCutoff = v > 0 ? v : nil }
                 }.help("Alpha test threshold for the albedo map. Zero disables it.")

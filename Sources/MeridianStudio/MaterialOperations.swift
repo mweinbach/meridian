@@ -16,12 +16,14 @@ enum MaterialSort: String, CaseIterable { case name = "Name", users = "Users" }
 
 /// A per-object field layered over a bound material. See `VisualMaterial.resolve`.
 enum MaterialField: String, CaseIterable {
-    case color, emission, metallic, roughness, texture, normalMap, orm, shading, alphaCutoff, uv, physicalMaterial
+    case color, emission, emissionMap, emissionStrength, metallic, roughness, texture, normalMap, orm, shading, alphaCutoff, uv, physicalMaterial
 
     var title: String {
         switch self {
         case .color: "Tint"
         case .emission: "Added emission"
+        case .emissionMap: "Emission map"
+        case .emissionStrength: "Emission strength"
         case .metallic: "Metallic"
         case .roughness: "Roughness"
         case .texture: "Albedo map"
@@ -38,6 +40,8 @@ enum MaterialField: String, CaseIterable {
         switch self {
         case .color: e.color != V3(repeating: 1)
         case .emission: e.emission != .zero
+        case .emissionMap: e.emissionMap != nil
+        case .emissionStrength: e.emissionStrength != nil
         case .metallic: e.metallic != 0 || e.pins("metallic")
         case .roughness: e.roughness != 0.7 || e.pins("roughness")
         case .texture: e.texture != nil
@@ -55,6 +59,8 @@ enum MaterialField: String, CaseIterable {
         switch self {
         case .color: e.color = V3(repeating: 1)
         case .emission: e.emission = .zero
+        case .emissionMap: e.emissionMap = nil
+        case .emissionStrength: e.emissionStrength = nil
         case .metallic: e.metallic = 0; e.pin("metallic", false)
         case .roughness: e.roughness = 0.7; e.pin("roughness", false)
         case .texture: e.texture = nil
