@@ -75,7 +75,9 @@ extension Game {
             }
         }
         mechanisms.joints[name] = joint
-        if old?.resumes(joint) == true { physicsSleeping = false } else {
+        // A new motor speed or drive target wakes what the joint holds and
+        // leaves the rest of the scene asleep.
+        if old?.resumes(joint) == true { for id in joint.endpoints { wakeIsland(of: id) } } else {
             physicsWorld.forget(joint: name)
             wakePhysics()
         }
@@ -96,8 +98,10 @@ extension Game {
             else { throw JointError("A scene holds at most 4096 couplings") }
             try coupling.validate(name, joints: mechanisms.joints)
         } else if mechanisms.couplings[name] == nil { return }
+        let tied = [coupling?.a, coupling?.b].compactMap { $0.flatMap { mechanisms.joints[$0] } }
         mechanisms.couplings[name] = coupling
         physicsWorld.forget(joint: name)
+        for id in tied.flatMap(\.endpoints) { wakeIsland(of: id) }
         physicsSleeping = false
     }
 

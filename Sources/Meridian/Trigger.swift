@@ -167,8 +167,7 @@ extension Game {
         spatialIndex = nil
         // Move the whole supported stack on the next step. Leave distant
         // islands asleep, including those on the same static foundation.
-        physicsRest.wake(slide.target)
-        physicsSleeping = false
+        wakeIsland(of: slide.target)
     }
 
     func advanceTriggers() {

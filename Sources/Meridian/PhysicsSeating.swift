@@ -63,7 +63,29 @@ extension PhysicsWorld {
         bind()
         connect(definitions, beside: mechanisms)
         connect(mechanisms)
+        rouse()
         return quiet
+    }
+
+    /// Leave the joints of sleeping bodies out of the tick, and note the
+    /// velocities the others start from. A sleeping body that a joint ties
+    /// to an awake body, or to a collider being moved, must wake instead:
+    /// name it, and the caller wakes its island and seats the scene again.
+    private mutating func rouse() {
+        linkStill.removeAll(keepingCapacity: true)
+        started.removeAll(keepingCapacity: true)
+        guard !links.isEmpty || !mechanism.isEmpty else { return }
+        for body in bodies { started.append(body.motion) }
+        for link in links {
+            let a = bodies[link.i], b = bodies[link.j]
+            let freeA = link.i != 0 && a.inverseMass > 0, freeB = link.j != 0 && b.inverseMass > 0
+            let awake = (freeA && !a.sleeping) || (freeB && !b.sleeping)
+            linkStill.append(!awake)
+            let moved = awake || (!freeA && link.i != 0 && a.moving) || (!freeB && link.j != 0 && b.moving)
+            guard moved, wake == nil else { continue }
+            if freeA && a.sleeping { wake = a.id } else if freeB && b.sleeping { wake = b.id }
+        }
+        if wake == nil, let slot = mechanism.rest(bodies) { wake = bodies[slot].id }
     }
 
     private mutating func bind() {

@@ -425,7 +425,7 @@ enum Physics {
     static func step(_ entities: inout [String: Entity], ids: [String], ground: TerrainStream?,
                      joints: [String: DistanceJoint], mechanisms: Mechanisms = Mechanisms(),
                      rest: inout PhysicsRest, world: inout PhysicsWorld,
-                     ocean: Ocean? = nil, seconds: Double = 0, retry: Bool = false, beds: BreakerBeds = [:],
+                     ocean: Ocean? = nil, seconds: Double = 0, retry: Int = 0, beds: BreakerBeds = [:],
                      settings: WorldPhysics = WorldPhysics(), basins: [BasinDomain] = [],
                      surfaces: ContactSurfaces = ContactSurfaces(), shapes: ColliderSource? = nil)
         -> (contacts: [Contact], sleeping: Bool, broken: [String], entries: [OceanEntry],
@@ -439,12 +439,16 @@ enum Physics {
         world.simulate(ground: ground, ocean: ocean, seconds: seconds, beds: beds)
         if let id = world.wake {
             // No results have been committed. Replay this tick with the actual
-            // masses of the sleeping group, including the incoming collision.
+            // masses of the sleeping island, including the incoming collision.
+            // Each replay wakes one more island; a tick that keeps finding
+            // them wakes the whole scene and is done with it.
             (world.manifolds, world.jointLoads) = loads
-            if retry { rest = PhysicsRest() } else { rest.wake(id) }
+            if retry >= 8 { rest = PhysicsRest() } else {
+                rest.wake(id, joints: joints, mechanisms: mechanisms, in: entities)
+            }
             return step(&entities, ids: ids, ground: ground, joints: joints, mechanisms: mechanisms, rest: &rest,
                         world: &world, ocean: ocean,
-                        seconds: seconds, retry: true, beds: beds, settings: settings, basins: basins, surfaces: surfaces,
+                        seconds: seconds, retry: retry + 1, beds: beds, settings: settings, basins: basins, surfaces: surfaces,
                         shapes: shapes)
         }
         world.keepSleeping(from: loads.0)
@@ -475,7 +479,7 @@ enum Physics {
             entities[body.id] = entity
         }
         let contacts = world.contacts + rest.contacts
-        if !sleeping { rest.settle(world, entities: &entities, joints: joints, mechanisms: mechanisms) }
+        if !sleeping { rest.settle(world, entities: &entities) }
         let reactions = world.basins.compactMap { $0.reaction.momentum.isEmpty ? nil : $0.reaction }
         let still = sleeping && world.broken.isEmpty
         // The caller stops stepping a world that changed nothing, but a

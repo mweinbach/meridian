@@ -71,6 +71,13 @@ struct PhysicsWorld {
     var work = SolverWork()
     var solved = ManifoldCache()
     var contacts = [Contact]()
+    /// The two body slots of each contact report, fixtures by their owner.
+    var touching = [(Int, Int)]()
+    /// Velocities at the start of the tick, kept while joints exist: a body
+    /// on a joint is at rest only when its velocity has stopped changing.
+    var started = [RigidMotion]()
+    /// Distance joints with nothing awake to act on, by link.
+    var linkStill = [Bool]()
     private var reports = [UInt64: Int]()
     private var bounds = [Bounds]()
     private var pairs = [(Int, Int)]()
@@ -94,6 +101,9 @@ struct PhysicsWorld {
     /// Measurement only. True iterates every island until the last has
     /// settled, as the whole scene was solved before it was divided.
     var inStep = false
+    /// Measurement only. False keeps every body held by a joint awake, as
+    /// it was before a jointed island could go to sleep.
+    var jointsRest = true
     var links: [JointLink] = []
     /// Six-axis joints and couplings: their links, rows and kept loads.
     var mechanism = MechanismState()
@@ -121,6 +131,7 @@ struct PhysicsWorld {
         self.surfaces = surfaces
         dragWork.removeAll(keepingCapacity: true)
         contacts.removeAll(keepingCapacity: true)
+        touching.removeAll(keepingCapacity: true)
         reports.removeAll(keepingCapacity: true)
         broken.removeAll(keepingCapacity: true)
         wake = nil
@@ -143,6 +154,8 @@ struct PhysicsWorld {
 
     mutating func simulate(ground: TerrainStream?, ocean: Ocean? = nil, seconds: Double = 0, beds: BreakerBeds = [:]) {
         guard bodies.count > 1 else { return manifolds.removeAll() }
+        // Seating found a sleeping body that a joint ties to a moving one.
+        if wake != nil { return }
         let dt = Game.timeStep / Double(settings.substeps)
         bounds.reserveCapacity(bodies.count - 1)
         for step in 0..<settings.substeps {
@@ -182,7 +195,7 @@ struct PhysicsWorld {
             }
             // Integrate the bearing once per physical substep, independent
             // of the number of collision splits or solver iterations.
-            for link in links where link.joint.swingDamping != nil && !broken.contains(link.name) {
+            for link in links where link.joint.swingDamping != nil && !linkStill[link.row] && !broken.contains(link.name) {
                 link.dampSwing(&bodies, dt: dt)
             }
             // Split at successive times of impact. Recompute the sweep after
@@ -216,7 +229,7 @@ struct PhysicsWorld {
                 }
                 if !links.isEmpty {
                     joints.removeAll(keepingCapacity: true)
-                    for link in links where !broken.contains(link.name) {
+                    for link in links where !linkStill[link.row] && !broken.contains(link.name) {
                         let warm = warmStarts ? linkLoads[link.row] : nil
                         joints.append(JointConstraint(link, bodies[link.i], bodies[link.j], duration: max(dt / 64, duration),
                                                       warm: warm ?? 0))
@@ -400,6 +413,7 @@ struct PhysicsWorld {
             let center = patch.hits.reduce(D3.zero) { $0 + $1.arm } / Double(patch.hits.count)
             contacts.append(Contact(a: a.id, b: b.id, normal: V3(patch.hits[0].normal),
                                     trigger: trigger, impulse: 0, point: a.position + center))
+            touching.append((slot(i), slot(j)))
             if let owner = a.owner { contacts[report].ownerA = bodies[owner].id }
             if let owner = b.owner { contacts[report].ownerB = bodies[owner].id }
         }

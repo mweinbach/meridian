@@ -480,8 +480,7 @@ public final class Game {
         invalidateOceanFrame()
         entities[id]?.velocity = velocity
         entities[id]?.body?.angularVelocity = angular
-        if !physicsRest.isEmpty { physicsRest.wake(id) }
-        physicsSleeping = false
+        wakeIsland(of: id)
     }
 
     /// Studio exports a folder containing a scene and its assets. Agent scripts may
