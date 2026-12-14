@@ -96,6 +96,8 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var passFiles: Bool?
     /// Matte coverage samples per pixel axis, 1...8.
     public var matteSamples: Int?
+    /// Rays per pixel for passes sampled like the beauty, 1...256. Omit for one ray through each pixel centre.
+    public var passSamples: Int?
     /// `name.####.exr`/`.png` sequence pattern, or a `.mov`/`.mp4` movie.
     public var output: String
     public var codec: MovieCodec?
@@ -218,6 +220,7 @@ public struct RenderJobPlan: Sendable, Equatable {
         matteSamples = item.matteSamples ?? 3
         try check((1...8).contains(matteSamples), "matteSamples must be 1...8")
         try check(item.matteSamples == nil || passes.contains(.object), "matteSamples needs the object pass")
+        try Self.checkPassSamples(item)
         firstFrame = item.firstFrame ?? 1
         try check((0...9_999_999).contains(firstFrame), "firstFrame must be 0...9999999")
         resume = item.resume ?? true

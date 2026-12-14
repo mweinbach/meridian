@@ -11,7 +11,7 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--capture PATH.png|PATH.hdr|PATH.pfm|PATH.exr --size WIDTHxHEIGHT] [--portrait] [--hud] [--mute]
   [--sequence NAME [--shot NAME|*] | --edit NAME [--animatic]] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps 24|25|30|60 --duration SECONDS --shutter DEGREES]
   [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|pq|hlg|linear]
-  [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object]
+  [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object [--pass-samples 1...256]]
   [--job PATH.json] [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
   [--cache PATH.mcache [--bake-cache]] [--subtick nearest|blend|velocity] [--shutter-samples 1...64]
   [--shutter-curve box|triangle|cosine] [--frame-range FIRST-LAST] [--baked DIR]
@@ -33,6 +33,7 @@ Movie export uses raster Metal and the 48 kHz game mix on macOS 26 or later. Use
 --codec defaults to h264 (8-bit). hevc10 and ProRes accept --transform pq or hlg (Rec.2020); ProRes needs .mov.
 --frames writes an EXR (scene-linear, multi-layer passes) or PNG sequence with the --fps/--duration/--shutter
 clock and resumes by skipping complete frames. --job runs a JSON render job; see Docs/FilmOutput.md.
+--pass-samples traces that many rays per pixel for the passes, with the beauty's sub-pixel and lens samples.
 --shutter 0 (default) samples a single pose. For motion integration, use 144...360° at 24 fps,
 150...360° at 25, 180...360° at 30 or 360° at 60. The renderer samples actual 60 Hz poses.
 The default duration is the remaining sequence. F skips a skippable sequence during live play.
@@ -89,7 +90,7 @@ private struct Options {
     var cache: String?
     var bakeCache = false
     var subTick: SubTickMode?
-    var shutterSamples: Int?
+    var shutterSamples, passSamples: Int?
     var shutterCurve: ShutterCurve?
     var frameRange: [Int]?
     var baked: URL?
@@ -210,6 +211,9 @@ private struct Options {
             case "--shutter-samples":
                 guard let raw = args.next(), let n = Int(raw), (1...64).contains(n) else { throw UsageError() }
                 shutterSamples = n
+            case "--pass-samples":
+                guard let raw = args.next(), let n = Int(raw) else { throw UsageError() }
+                passSamples = n
             case "--shutter-curve":
                 guard let raw = args.next(), let curve = ShutterCurve(rawValue: raw) else { throw UsageError() }
                 shutterCurve = curve
@@ -237,7 +241,7 @@ private struct Options {
         if frames != nil && (capture != nil || smoke || edr || hud || codec != nil) { throw UsageError() }
         if movie == nil && frames == nil && (duration != nil || fps != nil || shutter != nil) { throw UsageError() }
         if movie == nil && (codec != nil || (transform != nil && frames == nil)) { throw UsageError() }
-        if passes != nil && frames == nil { throw UsageError() }
+        if (passes != nil && frames == nil) || (passSamples != nil && passes == nil) { throw UsageError() }
         if shot != nil || edit != nil || animatic {
             guard movie != nil || frames != nil, ticks == 0, duration == nil, replay == nil, viewMode == nil, preset == nil,
                   (shot == nil) != (edit == nil) || animatic, !(animatic && shot != nil) else { throw UsageError() }
@@ -308,6 +312,7 @@ private struct Options {
             item.overwrite = true
         } else {
             item.passes = passes
+            item.passSamples = passSamples
         }
         return item
     }

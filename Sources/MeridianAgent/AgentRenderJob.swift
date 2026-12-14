@@ -21,6 +21,7 @@ extension Catalog {
         "passes": "any of depth, normal, albedo, emission, motion, object (Cryptomatte) for sequences",
         "passFiles": "also write each pass as its own EXR (always on for PNG sequences with passes)",
         "matteSamples": "object coverage samples per pixel axis 1...8, default 3",
+        "passSamples": "rays per pixel 1...256 for passes sampled like the beauty: its sub-pixel offsets, lens and shutter samples; omit for pixel centres",
         "codec": "movie codec h264, hevc10, prores422HQ or prores4444", "transform": "filmic, filmicRec709, pq, hlg or linear (EXR default)",
         "compression": "EXR none, rle or zip (default zip where available)", "firstFrame": "number of the first frame, default 1",
         "resume": "skip complete frames, default true", "overwrite": "re-render existing frames or replace a movie, default false",

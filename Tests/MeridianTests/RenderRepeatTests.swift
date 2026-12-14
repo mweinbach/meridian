@@ -102,6 +102,7 @@ final class RenderRepeatTests: XCTestCase {
                 item.shot = "close"
                 item.shutterSamples = 3
                 item.frameRange = [2, 4]
+                item.passSamples = 4
             } else {
                 item.startTick = 58
                 item.ticks = 8

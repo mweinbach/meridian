@@ -82,7 +82,7 @@ public struct PassFrame: Sendable {
 
 /// Reuse one tracer across a sequence to share mesh BVHs between frames.
 public final class PassTracer {
-    private let cache = RayCache()
+    let cache = RayCache()
 
     public init() {}
 
@@ -171,7 +171,7 @@ public final class PassTracer {
 
 /// Camera geometry for both poses. Draw offsets are camera-relative, so points
 /// move between the two camera frames without large world coordinates.
-private struct PassTrace: Sendable {
+struct PassTrace: Sendable {
     let forward, right, up: V3
     let pixelSize, near, far: Float
     let center: V2
@@ -217,27 +217,27 @@ private struct PassTrace: Sendable {
         return (ray / distance, near * distance, far * distance)
     }
 
+    /// Where the surface point at `position` was in the previous scene, in the previous camera's frame.
+    func prior(_ position: V3, hit: RayHit, world: RayWorld) -> V3 {
+        guard let previous else { return position }
+        let draw = world.draws[hit.draw]
+        guard let old = previous.match[hit.draw] else { return position + previous.shift }
+        let mesh = draw.mesh, indices = mesh.indices, t = hit.triangle
+        let a = mesh.vertices[Int(indices[t])].position, b = mesh.vertices[Int(indices[t + 1])].position
+        let c = mesh.vertices[Int(indices[t + 2])].position
+        let local = draw.unrotate(position - draw.offset) / draw.scale
+        let w = barycentric(local, a, b, c)
+        let before = previous.draws[old], prior = before.mesh
+        let p = prior.vertices[Int(indices[t])].position * w.x + prior.vertices[Int(indices[t + 1])].position * w.y
+            + prior.vertices[Int(indices[t + 2])].position * w.z
+        return before.transform(p)
+    }
+
     func motion(_ pixel: V2, ray: V3, hit: RayHit?, world: RayWorld) -> V2 {
         guard let previous else { return .zero }
         let camera = previous.camera
         // A sky ray is a direction at infinity and moves only with camera rotation.
-        var point = ray, direction = true
-        if let hit {
-            direction = false
-            point = ray * hit.distance + previous.shift
-            let draw = world.draws[hit.draw]
-            if let old = previous.match[hit.draw] {
-                let mesh = draw.mesh, indices = mesh.indices, t = hit.triangle
-                let a = mesh.vertices[Int(indices[t])].position, b = mesh.vertices[Int(indices[t + 1])].position
-                let c = mesh.vertices[Int(indices[t + 2])].position
-                let local = draw.unrotate(ray * hit.distance - draw.offset) / draw.scale
-                let w = barycentric(local, a, b, c)
-                let before = previous.draws[old], prior = before.mesh
-                let p = prior.vertices[Int(indices[t])].position * w.x + prior.vertices[Int(indices[t + 1])].position * w.y
-                    + prior.vertices[Int(indices[t + 2])].position * w.z
-                point = before.transform(p)
-            }
-        }
+        let point = hit.map { prior(ray * $0.distance, hit: $0, world: world) } ?? ray, direction = hit == nil
         let z = dot(point, camera.forward)
         guard z > (direction ? 1e-6 : camera.near * 0.5) else { return .zero }
         let x = center.x + dot(point, camera.right) / (z * previous.pixelSize)

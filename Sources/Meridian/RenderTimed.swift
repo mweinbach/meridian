@@ -178,8 +178,10 @@ public enum RenderTimed {
     }
 
     /// Render one frame from `source`: the shutter's samples averaged in scene-linear light.
+    /// `each` sees every time sample's scene, time, seed and the number of samples, for sampled passes.
     public static func frame(_ plan: RenderJobPlan, source: SimulationTimeSource, game: Game, frame: Int,
-                             renderer: FrameRenderer, settings: RenderSettings) throws -> (image: HDRFrame, renders: Int) {
+                             renderer: FrameRenderer, settings: RenderSettings,
+                             each: ((RenderScene, Double, UInt32, Int) -> Void)? = nil) throws -> (image: HDRFrame, renders: Int) {
         let times = self.times(plan, game: game, ticks: source.ticks, frame: frame)
         let split = times.count > 1 ? renderer.traced : nil
         let spp = max(1, (renderer.samples ?? 1) / times.count)
@@ -187,6 +189,7 @@ public enum RenderTimed {
         for (i, time) in times.enumerated() {
             let scene = try source.present(at: time).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
             let seed = seed(frame: frame, sample: i, count: times.count, time: time)
+            each?(scene, time, seed, times.count)
             exposure.add(try split.map { try $0(scene, settings, seed, spp) } ?? renderer.render(scene, settings, seed), weight: 1)
         }
         return (exposure.image, times.count)
@@ -234,7 +237,7 @@ public enum RenderTimed {
                 progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: false, seconds: 0))
                 continue
             }
-            var data: PassFrame?
+            var data: PassFrame?, sampled: PassSamples?, each: ((RenderScene, Double, UInt32, Int) -> Void)?
             if let tracer {
                 // Motion covers one exact frame interval, unless a cut lies inside it.
                 let open = min(sampler.open(frame), Double(ticks - 1)), before = open - sampler.interval
@@ -243,11 +246,23 @@ public enum RenderTimed {
                    !(Int(before.rounded(.down))..<Int(open.rounded(.up))).contains(where: cuts.after) {
                     previous = try source.present(at: before).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
                 }
-                let now = try source.present(at: open).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
-                data = tracer.render(now, previous: previous, width: settings.width, height: settings.height, passes: passes,
-                                     matteSamples: plan.matteSamples, names: names)
+                if let n = plan.passSamples {
+                    // The beauty's own time samples: its scenes, seeds and split of the sample count.
+                    let into = PassSamples(width: settings.width, height: settings.height, passes: passes)
+                    sampled = into
+                    each = { scene, time, seed, count in
+                        into.add(tracer, scene: scene, previous: previous, motionScale: Float(sampler.interval / (time - before)),
+                                 samples: max(1, n / count), seed: seed)
+                    }
+                } else {
+                    let now = try source.present(at: open).frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
+                    data = tracer.render(now, previous: previous, width: settings.width, height: settings.height, passes: passes,
+                                         matteSamples: plan.matteSamples, names: names)
+                }
             }
-            let (image, samples) = try self.frame(plan, source: source, game: game, frame: frame, renderer: renderer, settings: settings)
+            let (image, samples) = try self.frame(plan, source: source, game: game, frame: frame, renderer: renderer,
+                                                  settings: settings, each: each)
+            data = sampled?.frame(names: names) ?? data
             renders += samples
             if samples > 1 { integrated += 1 }
             try RenderSequence.write(image, passes: data, frame: frame, plan: plan, url: url, look: look)

@@ -62,6 +62,30 @@ The passes come from a CPU primary-visibility trace of the same scene the beauty
 - **Motion** is the current position minus the previous position, in pixels. `u` points right and `v` points up. It is measured from the previous 60 Hz pose to the current one, not across the shutter, so multiply by the number of ticks in your shutter if your vector blur tool expects whole-frame motion. Items rendered at exact times (`cache`, `subTick`, `shutterSamples` or `frameRange`) measure it over one exact frame interval instead, from the frame before to this frame's opening time. A surface point is followed on its own object, matched by entity and draw, so animated objects carry their own motion. A point on an object that did not exist on the previous tick uses the camera motion alone. Sky pixels move with camera rotation only. `v` points up, the opposite of the image's row order, so negate it for tools that expect y-down vectors.
 - **Cryptomatte** follows the 1.2 specification. Each entity name is hashed with MurmurHash3 (x86, 32-bit, seed 0), and the exponent is clamped so the ID is a normal float. Coverage is supersampled `matteSamples²` times per pixel (default 3, giving 9 samples). The header carries `cryptomatte/3ae39a5/name` = `CryptoObject`, the `hash`, the `conversion` and a JSON `manifest` that maps every entity name to its hex ID. The Cryptomatte gizmo in Nuke, Fusion or Blender lists the entities by name.
 
+### Sampled passes
+
+By default each pass pixel is one ray through the pixel's centre and a pinhole, so passes have hard edges and no depth of field or motion blur, whatever the beauty shows. `--pass-samples N` (job field `passSamples`, 1...256) samples the passes the way the beauty is sampled:
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 16 \
+  --frames /tmp/storm/beauty.####.exr --passes depth,normal,albedo,motion,object --pass-samples 16 \
+  --size 1920x1080 --fps 24 --duration 2 --shutter 180
+```
+
+- **Pixel footprint and lens.** Sample `s` of a pixel takes the CPU path tracer's sub-pixel offset and lens point for that pixel, sample and frame seed. With `cpuPath`, `scale` 1 and `passSamples` equal to `samples`, the pass rays are the beauty's primary rays exactly; a test counts them against a traced image. The Metal path tracer and the raster renderers draw their own samples of the same pixel area and the same thin lens, so the passes match them statistically rather than ray for ray.
+- **Shutter.** Passes are added once for every pose the beauty exposes, with the pose's seed and weight. A stepped frame adds each 60 Hz pose in its shutter window with `N` rays. A `shutterSamples` frame adds each time sample and splits `N` across them, as the path tracers split `samples`.
+- **Filters.** Each pass has the filter its data needs:
+
+| Pass | Filter |
+| --- | --- |
+| `albedo`, `emission` | Average of all samples. A sample that misses everything adds zero, so an edge against the sky is premultiplied by coverage. |
+| `depth`, `normal`, `motion` | The value at the one sample nearest the camera, over all poses. Each is a real surface point, never a blend of two surfaces, and the three agree with one another. A pixel no sample hits keeps the background values. |
+| `object` | Cryptomatte coverage is the weighted share of samples that hit each entity. `matteSamples` does not apply. Up to eight entities are tracked per pixel before ranking. |
+
+- **Motion** is still the motion of one interval: one 60 Hz tick for stepped frames, one frame interval for timed frames. A sample later in the shutter is measured from the same earlier pose and scaled to that interval. It is the difference of the point's pinhole projections, so defocus does not add to it.
+
+Without `passSamples` the passes are unchanged, byte for byte. Sampled passes cost `N` primary rays per pixel and pose: on Stormwatch at 960×540 with six passes and four time samples, 16 pass samples add 1.3 s to a 2.1 s Metal path-traced frame.
+
 ### PNG with passes
 
 A PNG sequence with passes writes each pass to its own EXR beside the frame, for example `beauty.depth.0001.exr` next to `beauty.0001.png`. The pass name goes before the number so the files sort into separate sequences. For EXR sequences, add `"passFiles": true` to a job item to get the same separate files as well as the multi-layer frame.
@@ -137,6 +161,7 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `renderer` | `metal` | `metal` (raster), `software`, `metalPath`, `cpuPath` |
 | `samples`, `bounces`, `denoise` | 64, 3, false | Path renderers only; `denoise` is for `metalPath` only |
 | `passes`, `passFiles`, `matteSamples` | none, false, 3 | Sequences only |
+| `passSamples` | pixel centres | Rays per pixel for sampled passes, 1...256; needs `passes`, excludes `matteSamples` |
 | `codec`, `transform` | h264/filmic (movie), linear (EXR), filmic (PNG) | See above |
 | `compression` | `zip` | EXR `none`, `rle` or `zip` |
 | `firstFrame`, `resume`, `overwrite` | 1, true, false | `resume: false` fails if any frame exists, unless `overwrite` is set |
@@ -192,6 +217,6 @@ What is not promised:
 
 ## Limits
 
-- Passes come from a CPU primary trace, not from the GPU tracer's own buffers. They are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field. Movies carry no passes.
+- Passes come from a CPU primary trace, not from the GPU tracer's own buffers. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Edits and movies carry no passes.
 - EXR channels are 32-bit float only. Half-float channels and PIZ/DWA compression are not written.
 - Sub-tick sampling, caches for whole shots and `frameRange` apply to sequence and shot renders. Edits use caches only to start each clip.

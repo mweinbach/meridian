@@ -95,6 +95,7 @@ final class FilmAgentTests: XCTestCase {
         XCTAssertEqual(try item.at("/properties/passes/items/enum"), .array(RenderPass.allCases.map { .string($0.rawValue) }))
         XCTAssertEqual(try item.at("/properties/compression/enum"), .array(EXRCompression.allCases.map { .string($0.rawValue) }))
         XCTAssertEqual(try item.at("/properties/matteSamples/maximum"), .integer(8))
+        XCTAssertEqual(try item.at("/properties/passSamples/maximum"), .integer(256))
         XCTAssertEqual(try fields("renderJob").at("/job/properties/items/maxItems"), .integer(RenderJob.maximumItems))
     }
 }
