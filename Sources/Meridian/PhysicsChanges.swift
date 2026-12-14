@@ -15,15 +15,19 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// starting to roll, and the rolling and spin coefficients of a
     /// physical material. See `TurningResistance`.
     case spin
+    /// A body squeezed between two others counts as borne, and may sleep.
+    /// See `PhysicsRest.settle`.
+    case squeezed
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
-    var drives = true, depths = true, spin = true
+    var drives = true, depths = true, spin = true, squeezed = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
         depths = !left.contains(.depths)
         spin = !left.contains(.spin)
+        squeezed = !left.contains(.squeezed)
     }
 }

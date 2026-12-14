@@ -65,9 +65,14 @@ extension PhysicsRest {
     ///
     /// A body is quiet when something bears it, it is slow, and it has not
     /// drifted from where its count began. What bears it is a contact from
-    /// below or a joint. An island held only through joints must also reach
-    /// something that does not move, so that two bodies tied together in a
-    /// slow fall do not hold each other up.
+    /// below, a joint, or a squeeze: contacts that push on it from opposite
+    /// sides hard enough that their pushes nearly cancel, as on a ball
+    /// wedged between a wall and its neighbour and held there by friction.
+    /// Such a ball touches nothing from below, was never counted as borne,
+    /// and kept its whole heap awake while standing perfectly still. An
+    /// island held only through joints must also reach something that does
+    /// not move, so that two bodies tied together in a slow fall do not hold
+    /// each other up.
     ///
     /// Returns whether some body is still counting the ticks to its sleep.
     /// One that has counted them all and is kept awake by its island is
@@ -83,11 +88,19 @@ extension PhysicsRest {
         var held = supported, anchored = supported, carried = supported
         // Carried by a spring, a drive or a stop that gives.
         var sprung = supported
+        // The pushes on each body, as a vector sum and as a plain sum.
+        let squeezes = world.changes.squeezed
+        var push = Array(repeating: D3.zero, count: squeezes ? count : 0), pressed = Array(repeating: 0.0, count: push.count)
         for (index, c) in world.contacts.enumerated() where !c.trigger {
             let (a, b) = world.touching[index]
             if driven(a) { carried[b] = true }
             if driven(b) { carried[a] = true }
             guard c.impulse > 0 else { continue }
+            if squeezes {
+                let p = D3(c.normal) * Double(c.impulse)
+                (push[a], push[b]) = (push[a] + p, push[b] - p)
+                (pressed[a], pressed[b]) = (pressed[a] + Double(c.impulse), pressed[b] + Double(c.impulse))
+            }
             if c.normal.y > 0.12 {
                 supported[a] = true
                 if !free(b) { anchored[a] = true }
@@ -96,6 +109,9 @@ extension PhysicsRest {
                 supported[b] = true
                 if !free(a) { anchored[b] = true }
             }
+        }
+        for slot in push.indices where slot > 0 && !supported[slot] && push[slot].norm < 0.25 * pressed[slot] {
+            supported[slot] = true
         }
         func tie(_ i: Int, _ j: Int) {
             for (one, other) in [(i, j), (j, i)] where free(one) {
