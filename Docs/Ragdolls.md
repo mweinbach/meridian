@@ -63,7 +63,7 @@ A `RagdollDescription` names the bones and says how each joins the nearest descr
 | Bone field | Meaning |
 | --- | --- |
 | `joint` | Rig joint name. |
-| `shape` | `box` (default), `sphere` or `capsule`. A capsule is fitted as a box until capsule colliders exist. |
+| `shape` | `capsule`, `box` or `sphere`. Left out, the bone is a capsule when it runs to one described child and is longer than it is wide, as an arm or a shin is, and a box otherwise. |
 | `kind` | `coneTwist` (default), `hinge`, `ball` or `fixed`. |
 | `twist`, `swing` | Cone-twist: half range about the bone, and `[y, z]` half ranges of swing, in radians. Defaults 0.5 and `[0.6, 0.6]`. |
 | `bend` or `axis` | Hinge: the direction the bone folds towards in model space, such as `[0,0,-1]` for a knee, or the pin itself. |
@@ -75,7 +75,13 @@ The humanoid preset uses cone-twist joints for the spine, neck, head, shoulders,
 
 ### Fitting
 
-Every skinned vertex goes to the described bone that owns its dominant joint, or to the nearest described bone above that joint. A bone with one described child gets a box along the line to that child; other bones get a box squared to the model's axes. Extents are the 3rd to 97th percentile of the bone's vertices, at least 2 cm. A sphere takes the mean extent as its diameter. `RagdollDescription.Shape.collider` is the one place that turns a fitted size into a collider, which is where capsules will go.
+Every skinned vertex goes to the described bone that owns its dominant joint, or to the nearest described bone above that joint. A bone with one described child gets a box along the line to that child; other bones get a box squared to the model's axes. Extents are the 3rd to 97th percentile of the bone's vertices, at least 2 cm. A sphere takes the mean extent as its diameter.
+
+A capsule lies along the bone when the bone runs to one described child, and otherwise along the longest side of the fitted box. Its length is the box's, caps included, so it ends where the box did. Its radius is the mean of the other two half sides, and at most half the length. A limb whose box is 0.26 m long and 0.09 by 0.08 m across becomes a capsule 0.26 m long of radius 0.0425 m. A capsule fills less than its box (its corners are gone), and mass that follows volume shifts a little from the limbs to the boxes; the total is unchanged.
+
+The humanoid preset names a capsule for the upper arms, forearms, thighs and shins and a sphere for the head, and leaves the rest to the rule. On the Courier that is eight capsules, with the hips, spine, shoulders, hands and feet as boxes; a foot stays a box so that a sole rests flat. `RagdollDescription.Shape.fitting` is the rule, and `Shape.collider` turns a fitted box into a collider.
+
+A ragdoll's bodies are ordinary entities in the scene file, so a scene saved with box limbs loads with box limbs and steps to the same bytes as it did. Build the ragdoll again to get capsules, or name `"shape": "box"` on a bone to keep a box.
 
 ## Driving it
 
@@ -153,7 +159,7 @@ A scene gains one optional key, `ragdolls`, only when it has one. Fields at thei
 Select an actor with a skinned model. The **Ragdoll** panel in the inspector builds one:
 
 - When the skeleton has the usual joint names, the panel says how many bodies the humanoid preset makes, and **Build ragdoll** builds it.
-- Otherwise it lists the skeleton's bones, with those that have a child ticked, at most 24, and **Build ragdoll from n bones** makes one capsule per ticked bone, joined by a cone-twist joint to the nearest ticked bone above it.
+- Otherwise it lists the skeleton's bones, with those that have a child ticked, at most 24, and **Build ragdoll from n bones** makes one body per ticked bone, joined by a cone-twist joint to the nearest ticked bone above it. A bone that runs to one ticked bone and is longer than it is wide becomes a capsule, any other a box.
 
 An actor with a parent, or the player's avatar, cannot have one; the panel says so. Building is one undo step, and turns on the collider overlay so the bodies show.
 
@@ -161,9 +167,36 @@ Once built, the panel has **Knock down** and **Get up**, which set the overall w
 
 A worked example: add the Courier model, select it, press **Build ragdoll**, then **Knock down**, and press Play. The body falls and its capsules and boxes follow it in the viewport. Stop, press **Get up**, and Play again: the actor plays its clip.
 
+## Capsule limbs, measured
+
+`physicsBenchmark` has two scenes of limp figures of eleven bodies: `ragdolls` heaps eight of them, `crowd` lays thirty-two out apart. `"limbs":"capsule"` gives their upper arms, forearms, thighs and shins capsules of the same length and the mean radius; without it they keep the boxes they were first measured with.
+
+```sh
+.build/release/meridian call physicsBenchmark '{"scene":"ragdolls","ticks":600,"limbs":"capsule"}'
+```
+
+Release build, Apple M5 Ultra, 14 December 2026, 600 ticks, default solver settings, one thread. Times are single runs on a shared machine and vary by about 10%; everything else is the same on every run.
+
+| Scene | Limbs | Rest tick | Penetration, mm | Joint error, mm | Asleep at 600 | ms per solved tick | Checksum |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| ragdolls | box | 255 | 0.22 | 0.34 | 88 of 88 | 2.96 | `2f66ee01a286b469` |
+| ragdolls | capsule | 1764 | 0.54 | 0.34 | 33 of 88 | 2.73 | `4683496e71939771` |
+| crowd | box | 94 | 0.21 | 0.19 | 352 of 352 | 8.30 | `39e949827698a1c3` |
+| crowd | capsule | 95 | 0.21 | 0.47 | 352 of 352 | 6.77 | `b22b7bc4c7dc08b6` |
+
+- **Laid out apart, a capsule figure settles as a box one does**: asleep at tick 95 against 94, with the same residual overlap. A tick costs about a sixth less, 6.8 ms against 8.3; where the saving comes from was not measured.
+- **Joint error** is the farthest any anchor is from its partner at the end. For the crowd it is 0.47 mm with capsules and 0.19 mm with boxes; in the heap it is 0.34 mm either way.
+- **A heap of capsule figures takes much longer to fall asleep**: tick 1764, twenty-nine seconds, against 255. At 600 ticks 33 of its 88 bodies are asleep, three still move faster than 1 cm/s, and the deepest overlap is 0.54 mm; at 2,400 ticks all are asleep and it is 0.22 mm. The heap is still to the eye long before.
+- **Why**, as far as it was traced. A limb that rests on a rigid hinge stop does not come quite to rest: its velocity changes by about 16 mm/s from tick to tick, where a jointed body must hold within 0.5 mm/s to count as still. The box heap does the same, on one forearm between ticks 450 and 490, and it dies out. In the capsule heap, forearms and shins of four figures kept it going. That was traced before sweeps followed rotation, when the capsule heap was still awake at 2,400 ticks with 77 of 88 bodies and the box heap slept at 573; `"sweeps":"travel"` gives those runs again. The joint solver was not changed for it, since that would move every jointed scene.
+- The ragdolls rows are from after sweeps began to follow rotation, which moved that scene ([Islands.md](Islands.md)). The crowd's two checksums are the same before and after.
+
+On the Courier, a limp figure built with the preset lies on the floor with every body resting on it and falls asleep within 1,500 ticks; `RagdollCapsuleTests` holds that, the fitted sizes, the capsules' mass properties and that a knee still folds one way.
+
 ## Limits
 
-- Bodies are boxes and spheres. Capsules are fitted as boxes until capsule colliders exist.
+- A capsule has one radius. A limb much wider than it is deep, or the reverse, gets the mean, so it is rounder than its skin: narrower one way and thicker the other.
+- Hips, spine, shoulders, hands and feet are boxes. A box and a capsule of one ragdoll never touch each other, but a heap of figures rests box corners on round limbs, and takes longer to fall asleep than boxes on boxes, as measured above.
+- A scene saved with box limbs keeps them until the ragdoll is built again.
 - The root bone cannot be powered, and a powered ragdoll does not balance. Keep the hips and legs animated for a standing character.
 - Getting up is a blend back to the clip, not a simulated motion. The bodies stay where they fell, still colliding, until the weight reaches 0, and are then placed on the clip.
 - `follow` moves the actor but does not turn it to face the way the body fell.
