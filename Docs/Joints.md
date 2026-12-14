@@ -232,6 +232,29 @@ The loads the solver keeps are saved with the others in `physicsCache.joints`, o
 - **Loaded links are steadied.** A light body carrying a large force through a lever arm is solved with a raised moment of inertia for that slice, just enough to keep it from buckling between substeps. A body whose loads are in proportion to its inertia is untouched, and a pendulum keeps its period.
 - **Deterministic.** Rows, islands and factors are ordered by name. Two runs agree to the last bit, as do a fork and a save and load.
 
+## In Studio
+
+Select a body, or the solid a joint holds it to. The **Joints** panel in the inspector lists every joint on it: six-axis joints first, then distance joints (ropes, rods and springs), then the couplings.
+
+**Adding.** **Connect to** chooses the second object; with two objects selected it starts as the other one, and **World** holds the joint to a fixed point. **Add joint** lists the kinds. The anchor is halfway between the two objects, or at the selected object's origin when the joint holds it to the world, and the axis is the object's own X. The new joint is named after the object and the kind, and its handles appear in the viewport.
+
+**Editing.** Each joint has its name, which can be typed over (couplings follow the new name), a button that shows its handles, and a remove button. **Settings** opens:
+
+- **Anchor** and **Axis direction**, in world space. Changing them rewrites both frames, so the joint stays at rest.
+- Each of the six axes as **Locked**, **Limited** or **Free**. A limited axis shows its range, in degrees for turning and metres for sliding, starting at ±45° or ±0.5 m. An axis that is not locked shows **Friction**, a **Motor** with its speed and strength, and a **Spring** with where it rests, its stiffness in hertz and its damping ratio. Turning a motor on clears friction, which the engine does not take beside a motor; locking an axis clears all three.
+- **Breaks above** a force and a torque. Zero never breaks.
+- **Joined objects collide**.
+
+Every change is one undo step; changes to the same joint in quick succession merge.
+
+**While playing**, each joint shows where its moving axes stand and the load on each, which stop an axis rests against, the force and torque it carries, and, when it can break, a bar of how much of its breaking load is in use, red above 80%. A joint that breaks is marked **broke** in the list. Stopping Play brings it back.
+
+**Handles.** With a joint's handles shown, the viewport draws a white ring at its anchor, a red axis with a knob at its end, and its limits in yellow: the arc a hinge may turn through, the cone a ball or cone-twist may lean within, the stretch of rail a slider may travel. Drag the ring to move the anchor in the plane facing the camera. Drag the knob to turn the axis; it moves on a sphere about the anchor, so it can point towards or away from the camera. Each drag is one undo step.
+
+**Couplings.** Under the joints, **Couple with** chooses another joint, the segmented control chooses **Gear** or **Pulley**, and **Couple** ties the first joint of this object to it on the twist, or on the first axis that is not locked. A pulley starts taut where the two joints stand. Each coupling shows its ratio, a pulley's cord length, and its load while playing.
+
+A worked example, the door above: add a dynamic door and a solid post, select both with the door active and choose **Add joint › Hinge**. Open **Settings**, set **Axis direction** to 0, 1, 0, make **Twist about X** limited from 0 to 92° with a friction of 0.4. Select only the door, set **Connect to** to **World**, add a **Ball** joint, drag its ring to the free edge of the door and set **Breaks above** to 1500 N. Press Play and push the door: the latch shows its strain, breaks and is marked broke, and the hinge reads its twist and the upper stop.
+
 ## Limits
 
 - A body held by a joint does not go to sleep, as with distance joints.

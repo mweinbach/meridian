@@ -180,6 +180,25 @@ Release build, Apple M5 Ultra, 13 December 2026, 600 ticks, default solver setti
 
 A capsule or a cylinder rolls on its own radius for rolling resistance, as a ball does, so a log on the flat slows at the rate a ball does instead of rolling for ever.
 
+## In Studio
+
+Select a body. **Motion & collision** in the inspector has a **Collider** menu: box, sphere, capsule, cylinder, hull of the mesh, convex pieces of the mesh, and triangle mesh. Under it are only the settings the chosen shape takes:
+
+| Shape | Settings shown |
+| --- | --- |
+| Capsule, cylinder | **Long axis**: X, Y or Z of the object |
+| Hull of the mesh | **Corners at most**, 4 to 64 |
+| Convex pieces of the mesh | **Corners at most** per piece, and **Pieces at most**, 1 to 32 |
+| Triangle mesh | **Collide from both sides** |
+
+Changing the shape drops the settings the new one does not take, and is one undo step like any other inspector field. A value equal to the engine's default is saved as absent. Below the settings the collider report reads in words: the volume, the corners a hull kept and how far the mesh pokes out of it, the number of pieces and their corners, the triangles of a mesh and the edges a body can strike, and how much more space the collider fills than the mesh.
+
+When the engine would refuse a shape, nothing changes and the reason appears under the menu: a triangle mesh on a body that is not kinematic, a hull of a mesh with no volume, a decomposition of a mesh above the triangle limit. The same note stays there if a later change, such as a new mesh, leaves the collider unbuildable.
+
+**Show colliders in the viewport** draws the collision shape of every selected body as wireframe: a box's edges, three rings for a sphere, the rings, side lines and end caps of a capsule or a cylinder, a hull's edges, each convex piece of a decomposition in its own tint, and a mesh's edges. It reads where the body is each frame, so it follows the simulation during Play. Each body's wire is built once per mesh, scale, shape and settings and then only moved. A body draws at most 4,096 edges and a frame at most 12,000; a dense mesh keeps its struck edges, its borders and ridges, and a thinned, even share of its flat seams. A 100,000-triangle floor and forty capsules take about 6 ms a frame in a debug build.
+
+A worked example: add a cube, make it a dynamic body, scale it to 1.6 × 0.6 × 0.6, choose **Capsule** and set **Long axis** to X. The report reads a volume of 0.396 m³. Choose **Triangle mesh**: the note under the menu says only a kinematic body can use one, and the capsule stays. Turn on **Show colliders in the viewport** and press Play: the outline falls with the body.
+
 ## What is approximate or missing
 
 - Water, buoyancy, liquids, cloth, acoustics, footsteps, navigation and the avatar inspector see a body with a new shape as the entity's box. `Body.volume(scale:)` of a hull, a mesh or a decomposition is the box's volume; `colliderReport.volume` is the real one. `wallThickness` is ignored for them.
@@ -204,6 +223,7 @@ A capsule or a cylinder rolls on its own radius for rolling resistance, as a bal
 | `PhysicsConvex.swift` | Support functions, GJK and EPA |
 | `PhysicsClip.swift` | Contact features and face clipping |
 | `PhysicsNarrowphase.swift` | Pair dispatch, mesh contact, point reduction |
+| `ColliderOutline.swift` | `Game.colliderOutline`, the edges of a built collider for drawing |
 | `PhysicsShapeTerrain.swift` | New shapes on terrain |
 | `PhysicsSweep.swift` | Conservative advancement |
 | `PhysicsShapeBuild.swift` | Building, caching and validating colliders from meshes |
