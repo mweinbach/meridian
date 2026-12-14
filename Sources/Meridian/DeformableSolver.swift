@@ -1,0 +1,172 @@
+import Foundation
+
+/// A dynamic rigid body that a deformable touches or is tied to, as the
+/// rigid step left it at the end of the tick. The solver moves a copy of it
+/// with its real mass and reports what it took to do so; the game turns
+/// that into an impulse. The rigid solver alone moves the body.
+struct DeformableMass {
+    let id: String
+    let body: RigidBody
+    let linear, angular: D3
+    /// How far gravity will carry the body over the next tick, as a velocity.
+    var ahead = D3.zero
+    /// Where the ties want the body, relative to where it is.
+    var shift = D3.zero, turn = D3.zero
+    /// The change of velocity all of it comes to, in m/s and rad/s.
+    var kick = D3.zero, twist = D3.zero
+}
+
+/// One particle tied to a point of a rigid body.
+struct DeformableAttachment {
+    let particle, mass: Int
+    /// From the body's centre to the point, in world axes at the end of the tick.
+    let arm: D3
+    /// The end of a rope whose length a tether keeps. The particle simply
+    /// rides on the body; the tether, not the chain, pulls on it.
+    var carried = false
+}
+
+/// A stretch of rope between two held particles cannot be longer than the
+/// rope between them. Solved directly between the holders, so a heavy load
+/// on a light rope does not wait on the chain to converge.
+struct DeformableTether {
+    /// Indices into the frame's pins or attachments.
+    enum End { case pin(Int), attachment(Int) }
+    let a, b: End
+    let length: Double
+    /// Set once the rope between them has been pulled straight this tick.
+    var taut = false
+}
+
+/// Everything one tick reads from the world, sampled once on the game thread.
+struct DeformableFrame {
+    var gravity = D3.zero, wind = D3.zero
+    var airDensity = 1.2
+    var substeps = 8
+    /// Particles held to a place, and where each must be when the tick ends.
+    var pins = [(particle: Int, target: D3)]()
+    var attachments = [DeformableAttachment]()
+    var tethers = [DeformableTether]()
+    var masses = [DeformableMass]()
+    var colliders = [DeformableCollider]()
+    var ground: TerrainStream?
+}
+
+/// Position-based dynamics with compliance, in substeps of the fixed tick.
+/// Particles and constraints are visited in index order, one Gauss-Seidel
+/// pass per substep, in doubles, on one thread: the same input gives the
+/// same bits.
+struct DeformableSolver {
+    let rig: DeformableRig
+    let settings: Deformable
+    var x, v: [D3]
+    var prior = [D3]()
+    var weight = [Double]()
+    /// Terrain under each particle at the start of the tick, as a plane.
+    var floor = [(point: D3, normal: D3)?]()
+    var hash = DeformableHash()
+    var scratch = [D3]()
+
+    init(_ rig: DeformableRig, _ settings: Deformable, state: DeformableState) {
+        self.rig = rig
+        self.settings = settings
+        x = state.points
+        v = state.velocities
+    }
+
+    mutating func step(_ frame: inout DeformableFrame) {
+        let n = rig.count, steps = frame.substeps, h = Game.timeStep / Double(steps)
+        weight = rig.inverseMass
+        var starts = [D3]()
+        for pin in frame.pins {
+            weight[pin.particle] = 0
+            starts.append(x[pin.particle])
+        }
+        for tie in frame.attachments where tie.carried { weight[tie.particle] = 0 }
+        prior = x
+        for _ in 0..<4 { for i in frame.tethers.indices { limit(&frame, i) } }
+        blow(frame)
+        sampleGround(frame)
+        let keep = max(0, 1 - settings.resolvedDamping * h)
+        let stretch = settings.resolvedStretch / (h * h), bend = settings.resolvedBend / (h * h)
+        let pull = frame.gravity * h
+        for step in 1...steps {
+            let back = Game.timeStep - Double(step) * h
+            for i in 0..<n where weight[i] > 0 {
+                v[i] = (v[i] + pull) * keep
+                prior[i] = x[i]
+                x[i] += v[i] * h
+            }
+            for (k, pin) in frame.pins.enumerated() {
+                prior[pin.particle] = x[pin.particle]
+                x[pin.particle] = starts[k] + (pin.target - starts[k]) * (Double(step) / Double(steps))
+            }
+            for i in frame.colliders.indices { frame.colliders[i].place(back, masses: frame.masses) }
+            for tie in frame.attachments where tie.carried {
+                prior[tie.particle] = x[tie.particle]
+                x[tie.particle] = anchor(tie, frame.masses[tie.mass], back: back).point
+            }
+            solve(rig.stretch, compliance: stretch)
+            solve(rig.bend, compliance: bend)
+            if rig.kind == .soft { holdShape(h: h, steps: steps) }
+            for i in frame.attachments.indices where !frame.attachments[i].carried { attach(&frame, i, back: back, h: h) }
+            if settings.collisions != false { collide(&frame, h: h) }
+            if settings.selfCollision == true { separate() }
+            for i in 0..<n { v[i] = (x[i] - prior[i]) / h }
+        }
+        // The body is where the rigid step put it, not where the ties
+        // wanted it: the last link takes up the difference, out of sight.
+        for tie in frame.attachments { x[tie.particle] = frame.masses[tie.mass].body.position + tie.arm }
+        settle(&frame, starts: starts)
+    }
+
+    /// The impulse one metre of correction in a substep is worth to a body
+    /// of inverse mass `wb` from a particle of `wp`. A heavy body takes the
+    /// particle's change of momentum. A light one is only asked to close
+    /// the gap over the next tick: more would throw it past the particle.
+    static func transfer(_ wp: Double, _ wb: Double, h: Double) -> Double {
+        wb > 0 ? min(1 / (h * (wp + wb)), 1 / (wb * Game.timeStep)) : 0
+    }
+
+    /// One pass over distance constraints: C = |a − b| − rest.
+    mutating func solve(_ links: [DeformableRig.Link], compliance: Double) {
+        for link in links {
+            let a = Int(link.a), b = Int(link.b), wa = weight[a], wb = weight[b], sum = wa + wb
+            guard sum > 0 else { continue }
+            let d = x[a] - x[b], length = (d * d).sum().squareRoot()
+            guard length > 1e-12 else { continue }
+            let step = d * ((length - link.rest) / (length * (sum + compliance)))
+            x[a] -= step * wa
+            x[b] += step * wb
+        }
+    }
+
+    /// Air on the surface, once a tick: each triangle is pushed along its
+    /// normal by the air moving through it, and each rope particle along
+    /// the air moving past it. Still air is a drag.
+    private mutating func blow(_ frame: DeformableFrame) {
+        let response = settings.windResponse ?? 1
+        guard response > 0, frame.airDensity > 0 else { return }
+        let dt = Game.timeStep, drag = 0.5 * frame.airDensity * 1.2 * response
+        if rig.kind == .rope {
+            let side = 2 * settings.resolvedThickness * rig.spacing
+            for i in 0..<rig.count where weight[i] > 0 {
+                let air = frame.wind - v[i]
+                v[i] += air * min(1, drag * side * air.norm * dt * weight[i])
+            }
+            return
+        }
+        // A closed body shows the wind half its faces.
+        let facing = rig.kind == .soft ? 0.5 : 1.0
+        let t = rig.triangles
+        for k in stride(from: 0, to: t.count, by: 3) {
+            let a = Int(t[k]), b = Int(t[k + 1]), c = Int(t[k + 2])
+            let cross = (x[b] - x[a]).crossed(with: x[c] - x[a]), doubled = cross.norm
+            guard doubled > 1e-12 else { continue }
+            let normal = cross / doubled
+            let through = ((frame.wind - (v[a] + v[b] + v[c]) / 3) * normal).sum()
+            let force = drag * facing * doubled * 0.5 * abs(through) * dt / 3
+            for i in [a, b, c] where weight[i] > 0 { v[i] += normal * (through * min(1, force * weight[i])) }
+        }
+    }
+}
