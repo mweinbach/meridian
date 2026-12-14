@@ -42,28 +42,35 @@ struct MechanismState {
     private(set) var couplings: [CouplingLink] = []
     /// Loads in newtons or newton-metres per slot of each link, resumed by
     /// the next slice. A gear keeps its load and then its accumulated slip.
-    private(set) var loads: [[Double]] = []
+    var loads: [[Double]] = []
     private(set) var couplingLoads: [[Double]] = []
-    private(set) var rows: [JointRow] = []
-    private(set) var couplingRows: [CouplingRow] = []
-    /// Links that broke in the latest iteration, for the world to retire.
+    var rows: [JointRow] = []
+    var couplingRows: [CouplingRow] = []
+    /// Links that broke in the latest solve, for the world to retire.
     var fresh: [Int] = []
     /// Pairs of colliders in one group, which never touch.
     var grouped = Set<UInt64>()
     private var names: [String] = [], couplingNames: [String] = []
-    /// Links outwards from an anchor, island after island.
-    private var order: [Int] = [], islands: [Range<Int>] = [], island: [Int] = []
+    /// Links outwards from an anchor, mechanism after mechanism, and the
+    /// mechanism of each link. The island solve reads these and those below.
+    var order: [Int] = [], islands: [Range<Int>] = [], island: [Int] = []
     private var signature: [Int] = []
     /// Whether a joint holds the body in each slot.
     private var jointed: [Bool] = []
-    private var dead: [Bool] = []
-    private var spans: [Range<Int>] = [], extent: [Range<Int>] = []
-    private var blocks: [JointBlock] = []
+    var dead: [Bool] = [], retired: [Bool] = []
+    /// Mechanisms whose bodies are asleep, and the same by link. They have
+    /// no rows, and the loads they went to sleep with are left alone.
+    var idle: [Bool] = []
+    var still: [Bool] = []
+    var spans: [Range<Int>] = [], extent: [Range<Int>] = []
+    var blocks: [JointBlock] = []
     private var seen: [Int] = []
-    private var breakable: [Int] = []
-    private var step = 0.0
+    var breakable: [Int] = []
+    /// The breakable links of each mechanism. Empty when nothing can break.
+    var fragile: [[Int]] = []
+    var step = 0.0
     /// Seconds by which the resumed loads lead the positions of this slice.
-    private var ahead = 0.0
+    var ahead = 0.0
     private var scratch: [Double] = []
 
     var isEmpty: Bool { links.isEmpty }
@@ -112,9 +119,17 @@ struct MechanismState {
             mark.append(bound.freeB ? bound.j : -1)
         }
         dead = Array(repeating: false, count: links.count)
+        retired = dead
+        still = dead
         if mark != signature {
             signature = mark
             arrange()
+        }
+        idle = Array(repeating: false, count: islands.count)
+        fragile.removeAll(keepingCapacity: true)
+        if !breakable.isEmpty {
+            fragile = Array(repeating: [], count: islands.count)
+            for index in breakable { fragile[island[index]].append(index) }
         }
         couplings.removeAll(keepingCapacity: true)
         couplingLoads.removeAll(keepingCapacity: true)
@@ -175,7 +190,7 @@ struct MechanismState {
     /// bodies the inertia it is solved with. Contacts are built after this,
     /// so every row of the slice sees the same body.
     mutating func stiffen(_ bodies: inout [RigidBody], substep: Double, warm: Bool) {
-        stiffness.prepare(links, loads: loads, dead: dead, &bodies, substep: substep, warm: warm)
+        stiffness.prepare(links, loads: loads, dead: dead, still: still, &bodies, substep: substep, warm: warm)
     }
 
     mutating func relax(_ bodies: inout [RigidBody]) { stiffness.restore(&bodies) }
@@ -193,14 +208,14 @@ struct MechanismState {
             blocks[n].clear()
             for position in islands[n] {
                 let index = order[position], link = links[index], first = rows.count
-                if !dead[index] {
+                if !dead[index] && !idle[n] {
                     link.build(index: index, bodies[link.i], bodies[link.j], stiffness.poses[index], dt: dt,
                                loads: warm ? loads[index] : nil, into: &rows, scratch: &scratch)
                 }
                 spans[index] = first..<rows.count
             }
             extent[n] = start..<rows.count
-            guard direct else { continue }
+            guard direct, !idle[n] else { continue }
             for r in extent[n] where rows[r].block { blocks[n].rows.append(r) }
             blocks[n].factor(rows, seen: &seen)
             guard blocks[n].factored else { continue }
@@ -209,7 +224,7 @@ struct MechanismState {
         var resumed = 0
         for row in rows where row.impulse != 0 { resumed += 1 }
         couplingRows.removeAll(keepingCapacity: true)
-        for (n, bound) in couplings.enumerated() where !dead[bound.a] && !dead[bound.b] {
+        for (n, bound) in couplings.enumerated() where !dead[bound.a] && !dead[bound.b] && !still[bound.a] && !still[bound.b] {
             let one = links[bound.a], two = links[bound.b], coupling = bound.coupling
             let a = bodies[one.i], b = bodies[one.j], c = bodies[two.i], d = bodies[two.j]
             let poseA = stiffness.poses[bound.a], poseB = stiffness.poses[bound.b]
@@ -243,66 +258,11 @@ struct MechanismState {
         return resumed
     }
 
-    mutating func warmStart(_ bodies: inout [RigidBody]) {
-        for row in rows where row.impulse != 0 {
-            var motion = bodies[row.i].motion
-            row.push(row.impulse, &motion, &bodies[row.j].motion)
-            bodies[row.i].motion = motion
-        }
-        for row in couplingRows where row.impulse != 0 { row.apply(row.impulse, &bodies) }
-    }
-
-    /// One velocity iteration: the couplings, then each island's stops,
-    /// motors and springs in order, then its locks at once. The locks come
-    /// last so that every iteration ends with them exact.
-    mutating func solve(_ bodies: inout [RigidBody]) -> Double {
-        var error = 0.0
-        for r in couplingRows.indices {
-            let link = couplings[couplingRows[r].link]
-            if !dead[link.a] && !dead[link.b] { error = max(error, couplingRows[r].solve(&bodies)) }
-        }
-        for n in islands.indices {
-            let together = blocks[n].factored
-            for r in extent[n] where !(together && rows[r].block) && !dead[rows[r].link] {
-                let i = rows[r].i, j = rows[r].j
-                var motion = bodies[i].motion
-                error = max(error, rows[r].solve(&motion, &bodies[j].motion))
-                bodies[i].motion = motion
-            }
-            if together { error = max(error, blocks[n].solveVelocity(&rows, &bodies)) }
-        }
-        for index in breakable where !dead[index] && !spans[index].isEmpty {
-            let joint = links[index].joint
-            let (force, torque) = JointRow.transmitted(rows[spans[index]])
-            var scale = 1.0
-            if let most = joint.breakForce, force.norm > most * step { scale = most * step / force.norm }
-            if let most = joint.breakTorque, torque.norm > most * step { scale = min(scale, most * step / torque.norm) }
-            guard scale < 1 else { continue }
-            // Transmit only what the connection can bear. The rest of the
-            // bodies' momentum survives the break.
-            for r in spans[index] {
-                let row = rows[r], delta = row.impulse * (scale - 1)
-                rows[r].impulse += delta
-                var motion = bodies[row.i].motion
-                row.push(delta, &motion, &bodies[row.j].motion)
-                bodies[row.i].motion = motion
-            }
-            dead[index] = true
-            fresh.append(index)
-            // The factor still contains the broken joint. Finish this slice
-            // row by row; the next slice factors what is left.
-            blocks[island[index]].clear()
-            for r in extent[island[index]] { rows[r].k = rows[r].free }
-            for n in loads[index].indices { loads[index][n] = 0 }
-        }
-        return error
-    }
-
     /// Keep the loads to resume from. A slice cut short by an impact
     /// measures an impulse and not a steady force, so it may lower an
     /// estimate but never raise it, the rule contact points follow.
     mutating func keep(sustained: Bool) {
-        for index in links.indices where !dead[index] {
+        for index in links.indices where !dead[index] && !still[index] {
             if sustained { for n in loads[index].indices { loads[index][n] = 0 } }
             var torque = D3.zero, turning = false
             for r in spans[index] {
@@ -323,54 +283,6 @@ struct MechanismState {
             if sustained { emitted[row.link] = true }
             if sustained || abs(force) < abs(couplingLoads[row.link][0]) { couplingLoads[row.link][0] = force }
         }
-        for n in emitted.indices where !emitted[n] { couplingLoads[n][0] = 0 }
-    }
-
-    /// A substep adds gravity to the velocities and moves the bodies before
-    /// anything is solved, so a body held by a joint first falls and is then
-    /// put back. The position pass restores the locks, but what it does not
-    /// hold, such as the angle a stalled motor keeps or a weight resting on
-    /// a stop, creeps. The loads those rows carried last time are the best
-    /// estimate of what they are about to carry, so the position pass starts
-    /// from where the bodies would be had those acted during the move, and
-    /// the locks then settle around that. Only the part of a load that both
-    /// the last slice and this one agree on counts: a blow is in one of them
-    /// alone. Springs are left out. Their force follows from position and
-    /// is already in the velocities.
-    mutating func lead(_ shifts: inout [RigidMotion]) {
-        guard ahead > 0 else { return }
-        func steady(_ before: Double, _ now: Double) -> Double {
-            before * now > 0 ? (abs(before) < abs(now) ? before : now) : 0
-        }
-        for row in rows where row.resumed != 0 && !dead[row.link] {
-            let load = steady(row.resumed, row.impulse)
-            guard load != 0 else { continue }
-            var shift = shifts[row.i]
-            row.push(load * ahead, &shift, &shifts[row.j])
-            shifts[row.i] = shift
-        }
-        for row in couplingRows where row.resumed != 0 {
-            let load = steady(row.resumed, row.impulse)
-            if load != 0 { row.shift(load * ahead, &shifts) }
-        }
-    }
-
-    mutating func project(_ shifts: inout [RigidMotion]) -> Double {
-        var error = 0.0
-        for r in couplingRows.indices where couplingRows[r].projects {
-            let link = couplings[couplingRows[r].link]
-            if !dead[link.a] && !dead[link.b] { error = max(error, couplingRows[r].project(&shifts)) }
-        }
-        for n in islands.indices {
-            let together = blocks[n].factored
-            for r in extent[n] where rows[r].projects && !(together && rows[r].block) && !dead[rows[r].link] {
-                let i = rows[r].i, j = rows[r].j
-                var shift = shifts[i]
-                error = max(error, rows[r].project(&shift, &shifts[j]))
-                shifts[i] = shift
-            }
-            if together { error = max(error, blocks[n].solvePosition(&rows, &shifts)) }
-        }
-        return error
+        for n in emitted.indices where !emitted[n] && !still[couplings[n].a] { couplingLoads[n][0] = 0 }
     }
 }

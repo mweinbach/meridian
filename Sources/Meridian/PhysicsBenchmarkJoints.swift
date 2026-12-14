@@ -4,7 +4,7 @@ import Foundation
 /// built from integers alone and replay to the last bit.
 extension PhysicsBenchmark {
     /// Scenes whose drift is the largest error of any six-axis joint.
-    public var jointed: Bool { self == .bridge || self == .ragdolls || self == .cart }
+    public var jointed: Bool { self == .bridge || self == .ragdolls || self == .cart || self == .crowd }
 
     func buildJoints(_ game: Game) throws {
         switch self {
@@ -46,7 +46,8 @@ extension PhysicsBenchmark {
 
     /// Eight limp figures of eleven bodies each, joined as the humanoid
     /// ragdoll preset joins a skeleton, dropped in a heap onto a floor.
-    static func figures(_ game: Game, count: Int = 8) throws {
+    /// `apart` lays them out two and a half metres from one another instead.
+    static func figures(_ game: Game, count: Int = 8, apart: Bool = false) throws {
         try game.upsert(Entity(id: "floor", position: D3(0, -0.5, 0), scale: V3(40, 1, 40), solid: true))
         struct Part { let name: String; let centre: D3; let size: V3; let mass: Float; let sphere: Bool }
         struct Link { let child, parent: String; let anchor, axis: D3; let hinge: (Double, Double)?; let twist: Double; let swing: (Double, Double) }
@@ -68,7 +69,8 @@ extension PhysicsBenchmark {
         }
         for n in 0..<count {
             let turn = Quaternion(axis: D3(0, 1, 0), angle: Double(n) * 0.785) * Quaternion(axis: D3(1, 0, 0), angle: 0.35 + 0.1 * Double(n % 3))
-            let origin = D3((Double(n % 2) - 0.5) * 0.7, 0.4 + Double(n / 4) * 2.3, (Double(n / 2 % 2) - 0.5) * 0.7)
+            let origin = apart ? D3((Double(n % 8) - 3.5) * 2.5, 0.4, (Double(n / 8) - 1.5) * 2.5)
+                               : D3((Double(n % 2) - 0.5) * 0.7, 0.4 + Double(n / 4) * 2.3, (Double(n / 2 % 2) - 0.5) * 0.7)
             func world(_ p: D3) -> D3 { origin + turn.rotate(p - D3(0, 1, 0)) + D3(0, 1, 0) }
             let prefix = "doll\(n)."
             for part in parts {

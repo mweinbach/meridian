@@ -137,7 +137,7 @@ extension Game {
                         body.body?.angularVelocity = motion.angular == .zero ? nil : V3(motion.angular)
                         body.body?.kind = .dynamic
                     }
-                    if !physicsRest.isEmpty { physicsRest.wake(bone.body) }
+                    wakeIsland(of: bone.body)
                 }
                 guard let link = bone.link, let joint = mechanisms.joints[link], var drive = joint.drive else { continue }
                 var spring = Ragdoll.slack
@@ -148,7 +148,11 @@ extension Game {
                     drive.target = (frameB.conjugate * frameA).normalized ?? drive.target
                 }
                 drive.spring = spring
-                if joint.drive != drive { mechanisms.joints[link]!.drive = drive }
+                if joint.drive != drive {
+                    mechanisms.joints[link]!.drive = drive
+                    // A drive that asks for something new moves a resting limb.
+                    wakeIsland(of: bone.body)
+                }
             }
             if weight >= 1, ragdoll.follow, let root = entities[ragdoll.bones[0].body], let own = entities[actor] {
                 let hips = root.position + root.rotation.rotate(ragdoll.bones[0].offset.position)

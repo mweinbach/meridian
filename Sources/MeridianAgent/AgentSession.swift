@@ -175,7 +175,7 @@ public final class AgentSession {
         // A worker may feed another session a list of scene commands. Keep
         // that outer call off the much larger stack frame for game values.
         if Catalog.workCommands[op] != nil { return try workOperation(op, a) }
-        if Catalog.benchmarkCommands[op] != nil { return try physicsBenchmark(a) }
+        if Catalog.benchmarkCommands[op] != nil { return try solverCommand(op, a) }
         if let pendingProject, !["schema", "createProject", "linkProject", "readScript"].contains(op) {
             try openProject(pendingProject.path)
         }

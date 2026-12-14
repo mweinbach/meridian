@@ -208,12 +208,12 @@ The two PNGs are byte-identical. The frame shows the red-and-white buoy *04* and
 
 | Scene | Rate 1 | Rate 2 | Rate 4 | Rate 8 | Rate 1, 4× iterations |
 | --- | --- | --- | --- | --- | --- |
-| Ten-box leaning stack, 300 ticks: top box's drift | 3.26 m (walks and slumps) | 0.110 m | 0.109 m | 0.108 m | 1.72 m |
+| Ten-box leaning stack, 300 ticks: top box's drift | 2.38 m (walks and slumps) | 0.109 m | 0.108 m | 0.108 m | 1.38 m |
 | Canvas banner in wind, 180 ticks: mean height | 0.0299 | 0.0309 | 0.0313 | 0.0312 | 0.0299 (fabric has no iteration knob) |
 | Liquid tank, 120 ticks: mean height, highest particle | −0.3742, −0.236 | −0.3738, −0.238 | −0.3738, −0.248 | −0.3737, −0.186 | −0.3738, −0.182 |
-| Cost per tick, stack, cloth, liquid | 8.0, 4.4, 12.4 ms | 1.5, 8.3, 24.4 ms | 3.2, 16.5, 49.5 ms | 6.5, 33.2, 98.7 ms | 13.8, 4.2, 51.2 ms |
+| Cost per tick, stack, cloth, liquid | 7.6, 3.8, 11.3 ms | 1.4, 7.6, 22.4 ms | 2.9, 15.2, 45.1 ms | 5.8, 30.6, 90.1 ms | 10.0, 3.8, 42.5 ms |
 
-- **Rigid stacks change character.** At rate 1 the leaning column walks 3.3 m and slumps. From rate 2 up it holds its initial 0.11 m lean, and the result has converged: rates 2, 4 and 8 agree to a millimetre. Four times the iterations helps less than doubling the rate. Rate 2 is also cheaper than rate 1 here, because the held stack sleeps instead of tumbling.
+- **Rigid stacks change character.** At rate 1 the leaning column walks 2.4 m and slumps. From rate 2 up it holds its initial 0.11 m lean, and the result has converged: rates 2, 4 and 8 agree to a millimetre. Four times the iterations helps less than doubling the rate. Rate 2 is also cheaper than rate 1 here, because the held stack sleeps instead of tumbling.
 - **Fabric has converged at rate 1.** The banner's mean height and spread change by less than 1 mm per rate, while the cost doubles each time.
 - **Liquids converge in bulk, not at the surface.** The mean level agrees to 0.5 mm at every rate. The splash height and kinetic energy keep changing, so the surface detail is not converged, and more iterations damp it.
 

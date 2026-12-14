@@ -1,16 +1,16 @@
 import Foundation
 
-/// A contact island may sleep while unrelated bodies keep simulating. Keep
+/// An island may sleep while unrelated bodies keep simulating. Keep
 /// support impulses available to gameplay and persist the settling interval
 /// so reloading on the last quiet tick does not change the outcome.
 struct PhysicsRest: Codable {
-    private struct Sample: Codable {
+    struct Sample: Codable {
         let origin: D3
         var ticks: Int
     }
-    private static let interval = 24
-    private var samples: [String: Sample] = [:]
-    private(set) var contacts: [Contact] = []
+    static let interval = 24
+    var samples: [String: Sample] = [:]
+    var contacts: [Contact] = []
 
     var isEmpty: Bool { samples.isEmpty }
     var count: Int { samples.values.reduce(0) { $0 + ($1.ticks == Self.interval ? 1 : 0) } }
@@ -40,15 +40,21 @@ struct PhysicsRest: Codable {
             if c.normal.y < -0.12 && c.impulse > 0 { supported.insert(c.participantB) }
         }
         return samples.allSatisfy { id, sample in
-            guard let e = entities[id], e.body?.kind == .dynamic, !attached.contains(id),
+            guard let e = entities[id], e.body?.kind == .dynamic,
                   sample.origin.inWorld, (1...Self.interval).contains(sample.ticks) else { return false }
-            return !sleeping(id) || (supported.contains(id) && !e.moves && (e.body?.angularVelocity ?? .zero) == .zero)
+            // A sleeping body rests on something or hangs from a joint.
+            return !sleeping(id) || ((supported.contains(id) || attached.contains(id)) && !e.moves
+                                     && (e.body?.angularVelocity ?? .zero) == .zero)
         }
     }
 
-    /// Follow dynamic contacts only. Two separate piles on the same floor
-    /// must not wake one another through the static floor.
-    mutating func wake(_ id: String) {
+    /// Wake a body and every sleeping body of its island: those it touches
+    /// and those a joint or a coupling ties to it, and theirs in turn. Two
+    /// separate piles on the same floor must not wake one another through
+    /// the floor, so only a sleeping body passes the wake on.
+    mutating func wake(_ id: String, joints: [String: DistanceJoint] = [:], mechanisms: Mechanisms = Mechanisms(),
+                       in entities: [String: Entity] = [:]) {
+        let ties = samples.isEmpty ? [] : Self.ties(joints, mechanisms, in: entities)
         var active: Set<String> = [id]
         var changed = true
         while changed {
@@ -57,9 +63,34 @@ struct PhysicsRest: Codable {
                 if active.contains(c.participantA), sleeping(c.participantB), active.insert(c.participantB).inserted { changed = true }
                 if active.contains(c.participantB), sleeping(c.participantA), active.insert(c.participantA).inserted { changed = true }
             }
+            for (a, b) in ties {
+                if active.contains(a), sleeping(b), active.insert(b).inserted { changed = true }
+                if active.contains(b), sleeping(a), active.insert(a).inserted { changed = true }
+            }
         }
         for key in active { samples[key] = nil }
         contacts.removeAll { active.contains($0.participantA) || active.contains($0.participantB) }
+    }
+
+    /// Pairs of bodies that a joint or a coupling ties, each named by the
+    /// body that carries its mass, or by itself when it has none.
+    static func ties(_ joints: [String: DistanceJoint], _ mechanisms: Mechanisms,
+                             in entities: [String: Entity]) -> [(String, String)] {
+        func body(_ id: String) -> String { entities[id].flatMap { Physics.dynamicOwner($0, in: entities) } ?? id }
+        var ties = [(String, String)]()
+        for joint in joints.values {
+            if let b = joint.b { ties.append((body(joint.a), body(b))) }
+        }
+        for joint in mechanisms.joints.values {
+            if let b = joint.b { ties.append((body(joint.a), body(b))) }
+        }
+        for coupling in mechanisms.couplings.values {
+            guard let one = mechanisms.joints[coupling.a], let two = mechanisms.joints[coupling.b] else { continue }
+            for a in one.endpoints {
+                for b in two.endpoints { ties.append((body(a), body(b))) }
+            }
+        }
+        return ties
     }
 
     private func jointBodies(_ joints: [String: DistanceJoint], in entities: [String: Entity]) -> Set<String> {
@@ -72,64 +103,6 @@ struct PhysicsRest: Codable {
         }
         return attached
     }
-
-    mutating func settle(_ world: PhysicsWorld, entities: inout [String: Entity], joints: [String: DistanceJoint],
-                         mechanisms: Mechanisms = Mechanisms()) {
-        var supported = Set<String>()
-        for c in world.contacts where !c.trigger && c.impulse > 0 {
-            if c.normal.y > 0.12 { supported.insert(c.participantA) }
-            if c.normal.y < -0.12 { supported.insert(c.participantB) }
-        }
-        var attached = jointBodies(joints, in: entities)
-        mechanisms.attach(&attached, in: entities)
-        supported.subtract(attached)
-        var candidates = Set<String>(), active = Set<String>()
-        for body in world.bodies where !body.sleeping && body.owner == nil {
-            let id = body.id
-            if body.inverseMass == 0 {
-                if body.moving { active.insert(id) }
-                continue
-            }
-            guard supported.contains(id), body.material.gravity > 0, body.material.friction > 0,
-                  body.motion.linear.norm < 0.04, body.motion.angular.norm * body.half.norm < 0.05,
-                  let entity = entities[id], entity.spin == 0 else {
-                samples[id] = nil
-                active.insert(id)
-                continue
-            }
-            var sample = samples[id] ?? Sample(origin: entity.position, ticks: 0)
-            // Exclude objects that are sliding steadily, however slowly.
-            if (entity.position - sample.origin).norm > min(0.0075, 0.06 * body.half.min()) {
-                sample = Sample(origin: entity.position, ticks: 0)
-            }
-            sample.ticks += 1
-            if sample.ticks == Self.interval {
-                candidates.insert(id)
-                sample.ticks -= 1
-            } else { active.insert(id) }
-            samples[id] = sample
-        }
-        guard !candidates.isEmpty else { return }
-        // Sleep only a complete dynamic contact group. A moving carrier,
-        // falling stack member or linked body keeps its neighbors awake.
-        var changed = true
-        while changed {
-            changed = false
-            for c in world.contacts where !c.trigger {
-                if active.contains(c.participantA), candidates.remove(c.participantB) != nil { active.insert(c.participantB); changed = true }
-                if active.contains(c.participantB), candidates.remove(c.participantA) != nil { active.insert(c.participantA); changed = true }
-            }
-        }
-        guard !candidates.isEmpty else { return }
-        for id in candidates {
-            samples[id]?.ticks = Self.interval
-            entities[id]?.velocity = .zero
-            if entities[id]?.body?.angularVelocity != nil { entities[id]?.body?.angularVelocity = .zero }
-        }
-        contacts += world.contacts.filter {
-            !$0.trigger && (candidates.contains($0.participantA) || candidates.contains($0.participantB))
-        }
-    }
 }
 
 extension Game {
@@ -139,5 +112,13 @@ extension Game {
         physicsSleeping = false
         colliderMaterials = nil
         if !physicsRest.isEmpty { physicsRest = PhysicsRest() }
+    }
+
+    /// Wake one body and the island it sleeps in, and leave the rest of
+    /// the world asleep. For an impulse, a moved support, a released
+    /// ragdoll bone, or a joint whose target changed.
+    func wakeIsland(of id: String) {
+        if !physicsRest.isEmpty { physicsRest.wake(id, joints: joints, mechanisms: mechanisms, in: entities) }
+        physicsSleeping = false
     }
 }

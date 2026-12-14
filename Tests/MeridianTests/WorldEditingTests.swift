@@ -99,7 +99,13 @@ final class WorldEditingTests: XCTestCase {
         XCTAssertTrue(replay.fractureEvents.allSatisfy { $0.tick > 0 })
         let active = replay.scene().allDraws.filter { $0.material.alphaCutoff > 0 }
         XCTAssertEqual(active.count, replay.fractureEvents.count)
-        replay.step(ticks: FractureEvent.lifetime)
+        // Blocks still tumbling may strike again. Every plume lasts its
+        // lifetime and no longer, so the dust clears once they have settled.
+        var waited = 0
+        repeat {
+            replay.step(ticks: FractureEvent.lifetime)
+            waited += 1
+        } while !replay.fractureEvents.isEmpty && waited < 8
         XCTAssertFalse(replay.scene().allDraws.contains { $0.material.alphaCutoff > 0 })
         XCTAssertTrue(replay.entities["wall"]?.fracture?.isDamaged == true)
         XCTAssertTrue(replay.remove("wall"))

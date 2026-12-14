@@ -20,7 +20,8 @@ final class PhysicsBenchmarkCommandTests: XCTestCase {
         XCTAssertEqual(try report.at("/substeps"), .integer(4))
         XCTAssertEqual(try report.at("/warm/0/scene"), .string("stack"))
         XCTAssertEqual(try report.at("/warm/0/bodies"), .integer(10))
-        XCTAssertGreaterThan(try XCTUnwrap(try report.at("/warm/0/resumed")?.number), 0.5)
+        // At sixteen iterations the stack now comes to rest, at tick 38, and most of its rows are the landing's.
+        XCTAssertGreaterThan(try XCTUnwrap(try report.at("/warm/0/resumed")?.number), 0.3)
         XCTAssertEqual(try XCTUnwrap(try report.at("/cold/0/resumed")?.number), 0)
         XCTAssertNotNil(try report.at("/warm/0/millisecondsPerTick")?.number)
         XCTAssertLessThanOrEqual(try XCTUnwrap(try report.at("/warm/0/velocityIterations")?.number), 16)

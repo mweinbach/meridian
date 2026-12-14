@@ -29,18 +29,22 @@ struct JointStiffness {
     /// substep. A chain's modes run to twice the rate of one link's alone.
     static let limit = 0.25
 
-    mutating func prepare(_ links: [MechanismLink], loads: [[Double]], dead: [Bool], _ bodies: inout [RigidBody],
-                          substep: Double, warm: Bool) {
+    /// `still` marks the links of mechanisms that are asleep: nothing
+    /// solves them, so they keep the pose and the inertia they have.
+    mutating func prepare(_ links: [MechanismLink], loads: [[Double]], dead: [Bool], still: [Bool],
+                          _ bodies: inout [RigidBody], substep: Double, warm: Bool) {
         if stiffness.count != bodies.count { stiffness = Array(repeating: .zero, count: bodies.count) }
-        poses.removeAll(keepingCapacity: true)
-        for link in links {
+        let fresh = poses.count != links.count
+        if fresh { poses.removeAll(keepingCapacity: true) }
+        for (index, link) in links.enumerated() where fresh || !still[index] {
             let a = bodies[link.i], b = bodies[link.j]
-            poses.append(JointPose(link.joint, positionA: a.position, orientationA: a.orientation, positionB: b.position,
-                                   orientationB: b.orientation))
+            let pose = JointPose(link.joint, positionA: a.position, orientationA: a.orientation, positionB: b.position,
+                                 orientationB: b.orientation)
+            if fresh { poses.append(pose) } else { poses[index] = pose }
         }
         guard enabled, warm else { return }
         var loaded = false
-        for (index, link) in links.enumerated() where !dead[index] {
+        for (index, link) in links.enumerated() where !dead[index] && !still[index] {
             let pose = poses[index]
             var force = D3.zero
             for (n, slot) in link.slots.enumerated() where slot.axis < 3 && slot.role != .drive {
@@ -56,7 +60,7 @@ struct JointStiffness {
         }
         guard loaded else { return }
         let most = Self.limit / (substep * substep)
-        for link in links {
+        for (index, link) in links.enumerated() where !still[index] {
             for slot in [link.i, link.j] where stiffness[slot] != .zero {
                 let k = stiffness[slot], own = bodies[slot].inverseMoments
                 stiffness[slot] = .zero
