@@ -836,7 +836,7 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
 }
 
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
-                      constant Frame &f, constant Object &o, texture2d<float> panorama);
+                      constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow);
 
 fragment float4 surface(Surface in [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
                         texture2d<float> albedo [[texture(0)]], texture2d<float> normals [[texture(1)]],
@@ -844,7 +844,7 @@ fragment float4 surface(Surface in [[stage_in]], constant Frame &f [[buffer(1)]]
                         texture2d<float> mirror [[texture(4)]], texture2d<float> atlas [[texture(5)]],
                         texture2d<float> panorama [[texture(6)]], texture2d<float> backdrop [[texture(7)]],
                         texture2d<float> exits [[texture(8)]], depth2d<float> wideShadow [[texture(9)]],
-                        texture2d<float> shoreline [[texture(10)]]) {
+                        texture2d<float> shoreline [[texture(10)]], texture2d<float> emissive [[texture(11)]]) {
     if (f.effects.y > 0 && in.relative.y + f.effects.x < 0) discard_fragment();
     float2 uv = in.uv;
     if (o.material.x == waterKind) uv += f.diffuse[3].w * float2(0.013f, 0.006f);
@@ -961,13 +961,17 @@ fragment float4 surface(Surface in [[stage_in]], constant Frame &f [[buffer(1)]]
     // For lake glints integrate normal variance in squared GGX slope space.
     alpha = water ? sqrt(alpha * alpha + min(0.009f, 0.12f * variance)) : alpha + min(0.09f, 0.16f * variance);
     s.roughness = sqrt(saturate(alpha));
-    float4 result = finishLighting(in, s, lit, v, leaf, visibility, f, o, panorama);
+    // The emission map scales what the surface gives off; unmapped draws bind
+    // white. Fetched on every fragment: a fetch inside a branch on the
+    // emission colour crashes the pipeline compiler on Apple GPUs.
+    float3 glow = max(float3(0), emissive.sample(tiled, in.uv).rgb);
+    float4 result = finishLighting(in, s, lit, v, leaf, visibility, f, o, panorama, glow);
     result.rgb = min(float3(65504), result.rgb + transmitted);
     return result;
 }
 
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
-                      constant Frame &f, constant Object &o, texture2d<float> panorama) {
+                      constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow) {
     float roughness = s.roughness;
     if (hasCornea(s) && f.viewport.w > 0) s.roughness = eyeSunRoughness(roughness, f.viewport.w);
     lit += direct(s, v, f.sun.xyz, leaf) * f.radiance.xyz * visibility;
@@ -985,7 +989,7 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
         float cone = spotWeight(f.lights[i], l);
         if (cone > 0) lit += direct(s, v, l, leaf) * f.lights[i].power.xyz * (cone * fade * fade / max(0.01f, d2));
     }
-    lit += o.emission.xyz;
+    lit += o.emission.xyz * glow;
     float height = max(0.0f, f.origin.y + 0.5f * in.relative.y);
     float density = max(0.0f, f.radiance.w) * exp(-height * 0.0048f);
     float cameraDistance = length(in.relative);

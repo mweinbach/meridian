@@ -17,6 +17,7 @@ public final class MetalRayRenderer {
     private var world: MetalRayWorld?
     private var sceneTextures = MetalCache<Texture2D, any MTLTexture>()
     private var panorama, shoreline: (any MTLTexture)?
+    private var environment: MetalRayEnvironment?
     private struct SeaMedium {
         var extinction, tint: V3
     }
@@ -80,6 +81,7 @@ public final class MetalRayRenderer {
         panorama = try scene.imageLighting.map { lighting in
             try sceneTextures.resource(for: lighting.probe.panorama) { try metalTexture($0, device: device) }
         }
+        environment = try MetalRayEnvironment.matching(scene.imageLighting, previous: environment, device: device)
         shoreline = try scene.shorelineAtlas.map { chart in
             try sceneTextures.resource(for: chart) { try metalTexture($0, device: device) }
         }
@@ -131,6 +133,7 @@ public final class MetalRayRenderer {
         var seed = seed
         encoder.setBytes(&seed, length: MemoryLayout<UInt32>.size, index: 6)
         world.bind(encoder)
+        MetalRayEnvironment.bind(environment, to: encoder, empty: world.emptyBuffer)
         encoder.setTexture(image, index: 0)
         encoder.setTexture(panorama ?? world.white, index: 3)
         if !world.isEmpty {

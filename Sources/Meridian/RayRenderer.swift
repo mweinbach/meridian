@@ -20,6 +20,11 @@ public enum RayRenderError: Error, LocalizedError, Sendable, Equatable {
 public final class RayRenderer {
     public static let sampleRange = 1...4096
     public static let bounceRange = 1...16
+    /// Sample emitting surfaces and bright environments directly at every
+    /// bounce. Off, they are found only by scattered rays: the same image in
+    /// the limit with far more noise. Kept as a switch to check one against
+    /// the other.
+    public var samplesLights = true
     let cache = RayCache()
 
     public init() {}
@@ -35,7 +40,8 @@ public final class RayRenderer {
         guard scene.camera.isValid else { throw RayRenderError.invalidCamera }
         let width = settings.renderWidth, height = settings.renderHeight
         let world = cache.world(scene.allDraws)
-        let pass = RayPass(scene, world: world, width: width, height: height, samples: samples, bounces: bounces, seed: seed)
+        let pass = RayPass(scene, world: world, width: width, height: height, samples: samples, bounces: bounces, seed: seed,
+                           samplesLights: samplesLights)
         let side = 16, columns = (width + side - 1) / side
         let tiles = columns * ((height + side - 1) / side)
         let frost = SoftwareFrost(width: width, height: height, side: side, draws: scene.draws)
@@ -76,7 +82,8 @@ struct RayPass: Sendable {
     let clip: Float?
     let softContact: Bool
 
-    init(_ scene: RenderScene, world: RayWorld, width: Int, height: Int, samples: Int, bounces: Int, seed: UInt32) {
+    init(_ scene: RenderScene, world: RayWorld, width: Int, height: Int, samples: Int, bounces: Int, seed: UInt32,
+         samplesLights: Bool = true) {
         self.world = world
         self.seed = seed
         self.samples = samples
@@ -93,7 +100,7 @@ struct RayPass: Sendable {
         fog = max(0, scene.fogDensity)
         clip = scene.clipBelowWater ? scene.waterLevel.map { Float($0 - camera.position.y) } : nil
         lighting = SoftwareLighting(scene, extent: center * pixelSize, shadows: nil, reflection: nil)
-        lights = RayLights(scene)
+        lights = RayLights(scene, sampling: samplesLights)
     }
 
     struct PrimaryPane {
@@ -210,7 +217,9 @@ struct RayPass: Sendable {
                                                  footprint: width, lighting: lighting)
             let vertex = RayVertex(position: position, face: hit.geometric, view: view,
                                    surface: surface, kind: material.kind)
-            let emission = lights.emission(material.emission, hit: hit, view: view, previousPDF: previousPDF)
+            let emitted = material.tracedEmission(hit, draw: draw, direction: direction, footprint: width,
+                                                  primary: previousPDF == 0 && depth == 0)
+            let emission = lights.emission(emitted, hit: hit, view: view, previousPDF: previousPDF)
             let direct = lights.direct(world, vertex, &rng, last: depth == bounces)
             radiance += throughput * (emission + direct)
             if surface.seaFoam > 0 {

@@ -189,6 +189,9 @@ public struct Material: Sendable {
     /// Linear occlusion, roughness and metalness. Alpha masks scatter or sheen.
     public var orm: Texture2D?
     public var alphaCutoff: Float
+    /// Linear colour whose texels scale `emission`; values above 1 keep their
+    /// range. Without a map the whole surface emits `emission`.
+    public var emissionMap: Texture2D?
     /// Opt in to a recessed iris under the eye's clear surface. The color
     /// map must use a planar disk centered at (0.5, 0.5), in UV units.
     public var irisRadius: Float?
@@ -210,7 +213,9 @@ public struct Material: Sendable {
 
     public init(color: V3 = V3(repeating: 1), metallic: Float = 0, roughness: Float = 0.7,
                 emission: V3 = .zero, albedo: Texture2D? = nil, normalMap: Texture2D? = nil,
-                kind: SurfaceKind = .standard, orm: Texture2D? = nil, alphaCutoff: Float = 0, irisRadius: Float? = nil) {
+                kind: SurfaceKind = .standard, orm: Texture2D? = nil, alphaCutoff: Float = 0, irisRadius: Float? = nil,
+                emissionMap: Texture2D? = nil) {
+        self.emissionMap = emissionMap
         self.color = color
         self.metallic = metallic
         self.roughness = roughness

@@ -15,9 +15,12 @@ struct PathObject {
     Object object;
     device const PathVertex *vertices;
     device const uint *indices;
-    texture2d<float> albedo, normals, orm;
+    texture2d<float> albedo, normals, orm, emissive;
     uint triangleCount;
-    float lightLimit;
+    // First density of this draw in the emitter list, negative when it emits
+    // nothing, and how finely each of its triangles is divided.
+    int lightFirst;
+    uint lightDivisions;
 };
 struct PathHit {
     float distance;
@@ -317,44 +320,7 @@ float3 pathLight(Finish s, float3 p, float3 face, float3 v, float3 l, float dist
     if (visible) *visible = 1;
     return direct(s, v, l, leaf);
 }
-float emitterPDF(device const PathObject *objects, uint index, float total, float3 areaVector, float3 l, float d2) {
-    float weight = objects[index].lightLimit - (index == 0 ? 0.0f : objects[index - 1].lightLimit);
-    float projected = 0.5f * abs(dot(areaVector, l));
-    return (weight / total) * d2 / max(1e-20f, projected * float(objects[index].triangleCount));
-}
-// Multiple importance sampling: combine explicit mesh lighting and accidental
-// emitter hits on continuation rays, without counting their energy twice.
-float powerWeight(float a, float b) {
-    float r = b / max(a, 1e-20f);
-    return 1 / (1 + r * r);
-}
-float3 sampleEmitter(Finish s, float3 p, float3 face, float3 v, bool leaf, bool continuation,
-                     instance_acceleration_structure world, device const PathObject *objects,
-                     uint count, float total, thread uint &state) {
-    float target = variate(state) * total;
-    uint lo = 0, hi = count - 1;
-    while (lo < hi) {
-        uint mid = (lo + hi) >> 1;
-        if (objects[mid].lightLimit > target) hi = mid;
-        else lo = mid + 1;
-    }
-    device const PathObject &d = objects[lo];
-    uint tri = min(uint(variate(state) * d.triangleCount), d.triangleCount - 1);
-    float u = sqrt(variate(state));
-    float2 bary = float2(u * variate(state), 0);
-    bary.y = u - bary.x;
-    if (!passesCutout(d, tri, bary)) return 0;
-    PathTriangle t = pathTriangle(d, tri, bary);
-    float3 delta = t.start + bary.x * t.edge1 + bary.y * t.edge2 - p;
-    float d2 = dot(delta, delta);
-    if (d2 < 1e-12f) return 0;
-    float3 l = delta * rsqrt(d2);
-    float pdf = emitterPDF(objects, lo, total, cross(t.edge1, t.edge2), l, d2);
-    if (pdf <= 0) return 0;
-    float weight = continuation ? powerWeight(pdf, pathPDF(s, v, l)) : 1.0f;
-    return d.object.emission.rgb * (weight / pdf) * pathLight(s, p, face, v, l, sqrt(d2), leaf, world, objects);
-}
-
+\(meridianRayLightSource)
 constant bool pathGuided [[function_constant(0)]];
 struct SeaMedium { float3 extinction, tint; };
 struct PathFirstHit {
@@ -365,7 +331,10 @@ struct PathFirstHit {
 float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acceleration_structure world,
                  device const PathObject *objects, uint count, thread uint &state,
                  bool firstSample, thread PathFirstHit &guide, texture2d<float> panorama,
-                 texture2d<float> shoreline, constant SeaMedium &seaMedium) {
+                 texture2d<float> shoreline, constant SeaMedium &seaMedium,
+                 constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
+                 constant PathEnvironment &environment, device const float *environmentRows,
+                 device const float *environmentColumns, device const float *environmentDensity) {
     float3 origin = 0;
     if (f.optics.z > 0) {
         float2 iris = pathDisk(state) * f.optics.z;
@@ -375,7 +344,7 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
     float cosView = dot(direction, f.forward.xyz);
     ray r(origin, direction, f.forward.w / cosView, f.sun.w / cosView);
     float3 result = 0, throughput = 1;
-    float total = objects[count - 1].lightLimit;
+    float total = lights.total;
     float cone = 2 * f.up.w * f.viewport.y, width = 0, previousPDF = 0;
     bool submerged = f.effects.x < 0 && f.effects.z > 0;
     bool inSea = submerged && f.sea.x > 1;
@@ -404,6 +373,10 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                 atmosphere(r.direction, f);
             if (f.probeGain.w >= 0) skyColor = bounce == 0 ? skyBackground(r.direction, f, panorama)
                                                           : probeRadiance(r.direction, f, panorama, 0);
+            // Explicit sampling at the previous vertex could have chosen this direction.
+            if (environment.width > 0 && bounce > 0 && previousPDF > 0 && !submerged) {
+                skyColor *= powerWeight(previousPDF, environmentPDF(r.direction, f, environment, environmentDensity));
+            }
             result += throughput * (submerged ? medium : skyColor);
             break;
         }
@@ -431,11 +404,23 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             throughput *= transmission;
         }
         float weight = 1;
-        if (previousPDF > 0 && total > 0 && any(d.object.emission.rgb > 0)) {
-            float pdf = emitterPDF(objects, hit.instance, total, areaVector, r.direction, hit.distance * hit.distance);
-            weight = powerWeight(previousPDF, pdf);
+        float3 emitted = d.object.emission.rgb;
+        if (any(emitted > 0)) {
+            // A camera ray filters the map over its footprint; a scattered ray
+            // reads it as explicit sampling does.
+            float2 spread = float2(0);
+            if (bounce == 0 && previousPDF == 0) {
+                spread = float2(length(t.edge2 * t.du.x - t.edge1 * t.dv.x), length(t.edge2 * t.du.y - t.edge1 * t.dv.y))
+                    * ((width + cone * segment) / max(1e-12f, length(areaVector) * sqrt(max(0.04f, dot(face, v)))));
+            }
+            emitted = pathEmission(d, t.uv, spread);
+            if (previousPDF > 0 && total > 0) {
+                float pdf = emitterPDF(d, densities, total, hit.triangle, hit.bary, areaVector, r.direction,
+                                       hit.distance * hit.distance);
+                weight = powerWeight(previousPDF, pdf);
+            }
         }
-        result += throughput * (weight * d.object.emission.rgb);
+        result += throughput * (weight * emitted);
         width += cone * segment;
         if (d.object.material.x == whitewaterKind) {
             float3 N = dot(t.normal,v) >= 0 ? t.normal : -t.normal;
@@ -524,7 +509,12 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             result += throughput * incident * pathLight(s, p, face, v, unit(delta), sqrt(d2), leaf, world, objects);
         }
         if (total > 0 && !water && !pane) {
-            result += throughput * sampleEmitter(s, p, face, v, leaf, bounce < bounces, world, objects, count, total, state);
+            result += throughput * sampleEmitter(s, p, face, v, leaf, bounce < bounces, world, objects, lights, patches,
+                                                 densities, state);
+        }
+        if (environment.width > 0 && !water && !pane && !submerged) {
+            result += throughput * sampleImageLight(s, p, face, v, leaf, bounce < bounces, world, objects, f, panorama,
+                                                    environment, environmentRows, environmentColumns, environmentDensity, state);
         }
         if (bounce == bounces && !pane) break;
         float3 l;
@@ -642,7 +632,13 @@ kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buf
 kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
                           instance_acceleration_structure world [[buffer(2)]], device const PathObject *objects [[buffer(3)]],
                           constant uint &count [[buffer(4)]], constant SeaMedium &seaMedium [[buffer(5)]],
-                          constant uint &seed [[buffer(6)]], texture2d<float, access::read_write> image [[texture(0)]],
+                          constant uint &seed [[buffer(6)]], constant PathEmitters &lights [[buffer(7)]],
+                          device const PathPatch *patches [[buffer(8)]], device const float *densities [[buffer(9)]],
+                          constant PathEnvironment &environment [[buffer(10)]],
+                          device const float *environmentRows [[buffer(11)]],
+                          device const float *environmentColumns [[buffer(12)]],
+                          device const float *environmentDensity [[buffer(13)]],
+                          texture2d<float, access::read_write> image [[texture(0)]],
                           texture2d<uint, access::write> guideGeometry [[texture(1), function_constant(pathGuided)]],
                           texture2d<float, access::write> guideMaterial [[texture(2), function_constant(pathGuided)]],
                           texture2d<float> panorama [[texture(3)]], texture2d<float> shoreline [[texture(4)]],
@@ -653,7 +649,9 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
     for (uint i = 0; i < batch.y; ++i) {
         uint state;
         float3 direction = pathDirection(pixel, batch.x + i, seed, f, state);
-        float3 color = tracePath(direction, f, batch.z, world, objects, count, state, batch.x + i == 0, guide, panorama, shoreline, seaMedium);
+        float3 color = tracePath(direction, f, batch.z, world, objects, count, state, batch.x + i == 0, guide, panorama,
+                                 shoreline, seaMedium, lights, patches, densities, environment, environmentRows,
+                                 environmentColumns, environmentDensity);
         float y = pathGuided ? dot(color, float3(0.2126f, 0.7152f, 0.0722f)) : 0;
         sum += float4(color, y * y);
     }

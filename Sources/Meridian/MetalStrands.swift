@@ -79,7 +79,7 @@ fragment float4 strandFragment(StrandSample fiber [[stage_in]], constant Frame &
     float3 lit = indirect(strand, v, f, o, fiber.point, n, atlas, panorama);
     float visibility = sunlight(fiber.point, n, f, shadowMap, wideShadow, 0.0f, false);
     Surface sample = {fiber.clip, fiber.point, n, fiber.uv, half4(0)};
-    float3 color = finishLighting(sample, strand, lit, v, false, visibility, f, o, panorama).rgb;
+    float3 color = finishLighting(sample, strand, lit, v, false, visibility, f, o, panorama, float3(1)).rgb;
     float2 ndc = fiber.clip.xy * f.viewport.xy * 2.0f - 1.0f;
     color *= exp2(-o.chartDensity.w * max(0.0f, dot(ndc, ndc) - 0.085f));
     float luma = dot(color, float3(0.2126f, 0.7152f, 0.0722f));

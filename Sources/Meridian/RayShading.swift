@@ -92,6 +92,18 @@ private struct RayTexture {
     }
 }
 
+extension Material {
+    /// Emission a traced ray sees. A camera ray filters the map over its
+    /// footprint. A scattered ray reads it unfiltered, exactly as direct
+    /// sampling does, so the two estimates weigh the same light.
+    func tracedEmission(_ hit: RayHit, draw: Draw, direction: V3, footprint: Float, primary: Bool) -> V3 {
+        guard let emissionMap, emission != .zero else { return emission }
+        guard primary else { return emitted(at: hit.uv) }
+        let texel = RayTexture(hit, draw: draw, direction: direction, footprint: footprint).uv.rgb(emissionMap)
+        return emission * V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
+    }
+}
+
 extension SoftwareSurface {
     static func traced(_ hit: RayHit, draw: Draw, view: V3, position: V3, footprint: Float,
                        lighting: SoftwareLighting) -> SoftwareSurface {

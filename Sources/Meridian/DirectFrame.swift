@@ -28,7 +28,7 @@ final class DirectFrame {
         residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         let descriptor = MTL4ArgumentTableDescriptor()
         descriptor.maxBufferBindCount = 3
-        descriptor.maxTextureBindCount = 11
+        descriptor.maxTextureBindCount = 12
         descriptor.initializeBindings = true
         table = try device.makeArgumentTable(descriptor: descriptor)
     }

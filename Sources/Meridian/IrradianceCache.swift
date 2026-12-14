@@ -16,7 +16,7 @@ final class IrradianceCache {
 
     private struct Instance: Hashable {
         let mesh: ObjectIdentifier
-        let albedo, orm: ObjectIdentifier?
+        let albedo, orm, glow: ObjectIdentifier?
         let scale, color, emission: V3
         let position: D3
         let yaw, metallic, cutoff: Float
@@ -27,6 +27,7 @@ final class IrradianceCache {
             mesh = ObjectIdentifier(draw.mesh)
             albedo = m.albedo.map(ObjectIdentifier.init)
             orm = m.orm.map(ObjectIdentifier.init)
+            glow = m.emissionMap.map(ObjectIdentifier.init)
             color = m.color
             emission = m.emission
             metallic = m.metallic

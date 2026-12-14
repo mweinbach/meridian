@@ -80,7 +80,8 @@ public final class PassSamples {
                         let position = ray.origin + ray.direction * hit.distance, draw = world.draws[hit.draw]
                         z = dot(position, trace.forward)
                         id = draw.object
-                        light += draw.material.emission
+                        light += draw.material.tracedEmission(hit, draw: draw, direction: ray.direction,
+                                                              footprint: hit.distance * footprint, primary: true)
                         if let lighting {
                             let surface = SoftwareSurface.traced(hit, draw: draw, view: -ray.direction, position: position,
                                                                  footprint: hit.distance * footprint, lighting: lighting)

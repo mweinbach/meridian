@@ -7,6 +7,8 @@ struct RayHit: Sendable {
     let uv: V2
     let geometric: V3
     let triangle: Int
+    /// The three corners' shares of the hit point.
+    let weights: V3
 }
 
 final class RayMesh: Sendable {
@@ -154,7 +156,7 @@ struct RayWorld: Sendable {
             if dot(normal, direction) > 0 { normal = -normal }
             if dot(normal, face) <= 0 { normal = face }
         }
-        return RayHit(draw: best.draw, distance: limit, normal: normal, uv: uv, geometric: face, triangle: i)
+        return RayHit(draw: best.draw, distance: limit, normal: normal, uv: uv, geometric: face, triangle: i, weights: w)
     }
 
     func occluded(origin: V3, direction: V3, minimum: Float, maximum: Float) -> Bool {

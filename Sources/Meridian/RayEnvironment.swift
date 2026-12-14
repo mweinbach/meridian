@@ -11,10 +11,13 @@ struct RayEnvironment: Sendable {
     static let contrast: Float = 8, share: Float = 0.25
 
     let lighting: ImageLighting
-    private let width, height: Int
-    private let rows: [Float]
-    private let columns: [Float]
-    private let density: [Float]
+    /// Size of the importance map, the running sum of its rows, the running
+    /// sum along each row, and each pixel's density relative to uniform.
+    /// The Metal path tracer uploads these and samples them the same way.
+    let width, height: Int
+    let rows: [Float]
+    let columns: [Float]
+    let density: [Float]
 
     init?(_ lighting: ImageLighting?) {
         guard let lighting else { return nil }
