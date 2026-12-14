@@ -74,6 +74,17 @@ Direct sampling of emitters is unbiased: it changes the noise, not the image a r
 
 Emitters are sampled by area, so a very large dim emitter and a tiny bright one are both handled. A scene with thousands of separate emitting objects is still one list with one sample per bounce; noise grows with how many of them matter at a point.
 
+A polished object beside a bright emitter throws caustics, which a path tracer renders as scattered bright pixels. `clamp` on `render` limits them at the cost of some bounced light; see [Bright single pixels](Environments.md#bright-single-pixels).
+
+`Examples/Emission` holds three scenes lit only by emission: a generated neon sign in a room, glowing cracks from a texture graph, and a lamp panel over three spheres. Run them in a project, as the texture presets are run:
+
+```sh
+meridian project create Lab --workspace "$ws" --no-remember
+meridian run Examples/Emission/NeonSign.jsonl --workspace "$ws" --project Lab
+```
+
+Each writes a CPU path-traced, a Metal path-traced and a Metal raster still to `Lab/Renders`. The raster still shows the glow and none of its light, as the table says.
+
 ## Animation
 
 A sequence or loop can animate a library material with the target `material:<name>`. The `color`, `emission`, `metallic` and `roughness` fields are animatable, and every user of the material changes together. Material tracks change only what is drawn. The stored library value, saves and gameplay are untouched. Loops apply first, in name order, and the active sequence's tracks apply on top. Presets can't be animated directly; copy one into the library first.
