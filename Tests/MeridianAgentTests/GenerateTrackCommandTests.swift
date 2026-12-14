@@ -84,6 +84,19 @@ final class GenerateTrackCommandTests: XCTestCase {
         }
     }
 
+    /// A hand-held layer sways the framed camera by about its amplitude.
+    func testHandheldAddsBoundedSway() throws {
+        try stage()
+        let frame = #"{"kind":"frame","entity":"ball","distance":3,"elevation":0.5}"#
+        try send(#"{"op":"generateTrack","sequence":"shot","target":"camera","path":"position","recipe":\#(frame)}"#)
+        let steady = try (0...12).map { try value("position", Double($0 * 15), target: "camera") }
+        try send(#"{"op":"generateTrack","sequence":"shot","target":"camera","path":"position","fresh":true,"recipes":[\#(frame),{"kind":"handheld","amplitude":0.04,"seed":5}]}"#)
+        let held = try (0...12).map { try value("position", Double($0 * 15), target: "camera") }
+        let offsets = zip(steady, held).flatMap { zip($0, $1).map { abs($1 - $0) } }
+        XCTAssertGreaterThan(offsets.max()!, 0.005)
+        XCTAssertLessThan(offsets.max()!, 0.12)
+    }
+
     func testMisspelledAndImpossibleRequestsAreRefused() throws {
         try stage()
         let head = #""op":"generateTrack","sequence":"shot","target":"entity:ball""#

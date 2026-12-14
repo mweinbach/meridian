@@ -56,15 +56,16 @@ extension TrackRecipe {
         case .lookAt: return try lookValues(context)
         case .frame: return try frameValues(context)
         case .focus: return try focusValues(context)
+        case .handheld: return copy.handheldValues(context.ticks, channels: context.channels, origin: start ?? context.origin)
         }
     }
 
-    /// Default combination with the layers below: shakes and noise add,
+    /// Default combination with the layers below: shakes, noise and handheld add,
     /// flicker and a bounce's squash multiply, everything else replaces.
     func resolvedBlend(path: String) -> RecipeBlend {
         if let blend { return blend }
         switch kind {
-        case .shake, .noise: return .add
+        case .shake, .noise, .handheld: return .add
         case .flicker: return .multiply
         case .bounce where path == "scale": return .multiply
         default: return .replace

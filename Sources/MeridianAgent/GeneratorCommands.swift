@@ -6,22 +6,22 @@ extension Catalog {
         One layer of generated motion. Times are 60 Hz ticks on the sequence or loop clock; values are in the property's units \
         (meters, radians, intensity). Layers apply in order, each blended onto the result below; the first layer starts from the \
         existing track or the property's current value. Kinds: wave, noise, shake, flicker (signals); spring, bounce, ease, tween, \
-        follow, wheel, ramp (dynamics and derived motion); path, orbit, turntable, lookAt (placement and aiming); frame, focus (camera).
+        follow, wheel, ramp (dynamics and derived motion); path, orbit, turntable, lookAt (placement and aiming); frame, focus, handheld (camera).
         """, required: ["kind"], [
-        "kind": "wave | noise | shake | flicker | spring | bounce | ease | tween | follow | wheel | ramp | path | orbit | turntable | lookAt | frame | focus",
+        "kind": "wave | noise | shake | flicker | spring | bounce | ease | tween | follow | wheel | ramp | path | orbit | turntable | lookAt | frame | focus | handheld",
         "blend": "replace | add | multiply | mix. Default add for noise and shake, multiply for flicker and for bounce on scale, replace otherwise",
         "weight": "0...1 share for mix, and a gain on every blend, default 1",
         "start": "tick where the recipe's own time begins, default the range start; dynamics hold their start value before it",
         "duration": "ticks for tween, ramp, path (without speed), orbit and turntable (with turns), and focus blends; default to the range end (focus: 20)",
         "shape": "wave: sine (default) | triangle | square | saw | pulse",
-        "amplitude": "wave, noise: peak deviation, a number or one per channel such as [0,0.3,0]; default 1 (shake 0.02, flicker 0.3)",
+        "amplitude": "wave, noise: peak deviation, a number or one per channel such as [0,0.3,0]; default 1 (shake 0.02, flicker 0.3); handheld: sway in meters, default 0.03, with jitter a fifth of it",
         "offset": "wave, noise: centre value per channel, default 0 (flicker 1); follow: added after scaling",
-        "frequency": "wave, noise: cycles per second, default 1 (shake 1.5, flicker 8); spring, follow: natural frequency in Hz, default 2",
+        "frequency": "wave, noise: cycles per second, default 1 (shake 1.5, flicker 8); handheld: rate scale, default 1; spring, follow: natural frequency in Hz, default 2",
         "period": "wave: seconds per cycle instead of frequency", "phase": "wave, noise: start phase in cycles (0.25 is a quarter turn), default 0",
         "duty": "pulse: fraction of each cycle at 1, default 0.5",
         "amplitudeEnvelope": "wave, noise: curve over ticks multiplying the amplitude, e.g. fade in",
         "frequencyEnvelope": "wave, noise: curve over ticks multiplying the frequency; phase is integrated so it never jumps",
-        "seed": "noise, shake, flicker: integer seed, default 1. The same seed gives the same motion",
+        "seed": "noise, shake, flicker, handheld: integer seed, default 1. The same seed gives the same motion",
         "octaves": "noise: 1...8 fractal layers, default 1 (shake 3, flicker 2)", "lacunarity": "noise: frequency ratio per octave, default 2",
         "gain": "noise: amplitude ratio per octave, default 0.5",
         "correlation": "noise: 0...1 share of one signal common to all channels, default 0 (independent)",

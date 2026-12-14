@@ -48,7 +48,7 @@ public enum RecipeBlend: String, Codable, Sendable, CaseIterable { case replace,
 
 /// What a recipe computes. Each kind reads only the fields its documentation lists.
 public enum RecipeKind: String, Codable, Sendable, CaseIterable {
-    case wave, noise, shake, flicker, spring, bounce, ease, tween, follow, wheel, ramp, path, orbit, turntable, lookAt, frame, focus
+    case wave, noise, shake, flicker, spring, bounce, ease, tween, follow, wheel, ramp, path, orbit, turntable, lookAt, frame, focus, handheld
 }
 
 public enum WaveShape: String, Codable, Sendable, CaseIterable { case sine, triangle, square, saw, pulse }

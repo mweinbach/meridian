@@ -1,0 +1,16 @@
+{"op":"reset","terrain":false,"seed":3}
+{"op":"environment","sunDirection":[-0.4,0.8,0.45],"fogDensity":0}
+{"op":"put","name":"Floor","mesh":"cube","position":[0,-0.05,0],"scale":[20,0.1,8],"color":[0.6,0.58,0.55],"roughness":0.85}
+{"op":"put","name":"Ball","mesh":"sphere","position":[0,2.2,0],"scale":[0.5,0.5,0.5],"color":[0.85,0.2,0.12],"roughness":0.35}
+{"op":"cutscene","name":"Bounce","timeline":{"duration":180,"cameras":[{"tick":0,"position":[0,1.1,7],"target":"Floor","aimOffset":[0,0.85,0],"fovY":0.75}]}}
+{"op":"generateTrack","sequence":"Bounce","target":"entity:Ball","path":"position","recipes":[{"kind":"bounce","from":[0,2.2,0],"floor":0.25,"restitution":0.62,"squash":0.35},{"kind":"tween","from":[-3,0,0],"to":[3.2,0,0],"easing":"easeOut","blend":"add"}]}
+{"op":"generateTrack","sequence":"Bounce","target":"entity:Ball","path":"scale","recipe":{"kind":"bounce","from":[0,2.2,0],"floor":0.25,"restitution":0.62,"squash":0.35}}
+{"op":"render","sequence":"Bounce","ticks":0,"width":480,"height":270,"png":"Animation-BouncingBall-000.png"}
+{"op":"render","sequence":"Bounce","ticks":30,"width":480,"height":270,"png":"Animation-BouncingBall-030.png"}
+{"op":"render","sequence":"Bounce","ticks":37,"width":480,"height":270,"png":"Animation-BouncingBall-037.png"}
+{"op":"render","sequence":"Bounce","ticks":39,"width":480,"height":270,"png":"Animation-BouncingBall-039.png"}
+{"op":"render","sequence":"Bounce","ticks":60,"width":480,"height":270,"png":"Animation-BouncingBall-060.png"}
+{"op":"render","sequence":"Bounce","ticks":75,"width":480,"height":270,"png":"Animation-BouncingBall-075.png"}
+{"op":"render","sequence":"Bounce","ticks":90,"width":480,"height":270,"png":"Animation-BouncingBall-090.png"}
+{"op":"render","sequence":"Bounce","ticks":110,"width":480,"height":270,"png":"Animation-BouncingBall-110.png"}
+{"op":"render","sequence":"Bounce","ticks":140,"width":480,"height":270,"png":"Animation-BouncingBall-140.png"}
