@@ -163,7 +163,7 @@ final class DeformableRopeSoftTests: XCTestCase {
         game.step(ticks: 30)
         XCTAssertEqual(game.deformables.states["jelly"], asleep, "asleep, it is not stepped")
         // A slab dropped on it wakes it, presses it down, and is held up by it.
-        try game.upsert(Entity(id: "slab", position: D3(0, 1.6, 0), scale: V3(1.6, 0.3, 1.6), body: Body(mass: 60)))
+        try game.upsert(Entity(id: "slab", position: D3(0, 1.6, 0), scale: V3(1.6, 0.3, 1.6), body: Body(mass: 600)))
         var woke = false, dented = Double.infinity
         for _ in 0..<90 {
             game.step()

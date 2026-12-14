@@ -67,7 +67,10 @@ extension DeformableSolver {
     /// collider. Its path is swept, and it is kept on the side of the face
     /// it first met, so it cannot step through a collider thinner than its
     /// step, nor be dragged through one it rests on.
-    private func rest(_ body: RigidBody, from start: D3, to end: D3, skin: Double) -> (D3, D3)? {
+    private func rest(_ body: RigidBody, from start: D3, to end: D3, moved: Double, skin: Double) -> (D3, D3)? {
+        // Further from the surface than it travelled: it never came near.
+        let ended = body.surface(at: end)
+        if ended.distance > skin + moved { return nil }
         var p = end, kept: D3?
         if let touch = body.firstTouch(from: start, to: end, skin: skin) {
             let at = start + (end - start) * touch.fraction
@@ -77,47 +80,51 @@ extension DeformableSolver {
                 kept = touch.normal
             }
         }
-        let hit = body.surface(at: p)
+        let hit = kept == nil ? ended : body.surface(at: p)
         if hit.distance < skin { return (p + hit.normal * (skin - hit.distance), kept ?? hit.normal) }
         return kept.map { (p, $0) }
     }
 
     /// Push every particle out of every collider and off the ground, with
-    /// friction against the surface's own motion. What the particles give a
-    /// dynamic body is summed for it.
+    /// friction against the surface's own motion. A touch on a dynamic body
+    /// is pushed out by the particles' share and noted: what the two do to
+    /// each other's speed, friction included, is settled once the substep's
+    /// speeds are known.
     mutating func collide(_ frame: inout DeformableFrame, h: Double) {
         let skin = settings.resolvedThickness, own = settings.resolvedFriction, n = rig.count
         for c in frame.colliders.indices {
             let collider = frame.colliders[c], body = collider.body
             let mu = (own * collider.friction).squareRoot(), carried = collider.linear * h
             let near = collider.reach + skin, surface = body.triangleSurface
-            var impulse = D3.zero, torque = D3.zero
-            let taker = collider.mass.map { frame.masses[$0].body }
+            let taker = collider.mass.map { frame.masses[$0] }
             for i in 0..<n where weight[i] > 0 {
                 if let exempt = collider.exempt, exempt[i] { continue }
                 let p = x[i], start = prior[i] + carried, move = p - start
-                let offset = p - body.position, far = near + move.norm
+                let moved = move.norm, offset = p - body.position, far = near + moved
                 guard (offset * offset).sum() <= far * far else { continue }
                 let found = surface.map { body.meshTouch($0, from: start, to: p, skin: skin) }
-                    ?? rest(body, from: start, to: p, skin: skin)
+                    ?? rest(body, from: start, to: p, moved: moved, skin: skin)
                 guard var (target, normal) = found else { continue }
                 let depth = max(0, ((target - p) * normal).sum())
+                let slot = collider.mass.map(Int32.init) ?? Self.world
+                touched[i] = touched[i] == Self.untouched || touched[i] == slot ? slot : Self.world
+                under += collider.velocity(at: target)
+                contacts += 1
+                if let m = collider.mass, let taker {
+                    let yield = taker.yield(to: weight[i], slices: Game.timeStep / h)
+                    x[i] = p + (target - p) * yield.step
+                    let lift = normal * ((x[i] - p) * normal).sum()
+                    struck.append(DeformableStrike(particle: i, mass: m, normal: normal, lift: lift,
+                                                   left: depth * (1 - yield.step), borne: 1 - yield.share,
+                                                   arm: target - body.position, surface: collider.velocity(at: target),
+                                                   friction: mu))
+                    continue
+                }
                 var slide = target - prior[i] - collider.velocity(at: target) * h
                 slide -= normal * (slide * normal).sum()
                 let slip = slide.norm
                 if slip > 1e-12 { target -= slide * min(1, mu * depth / slip) }
                 x[i] = target
-                let slot = collider.mass.map(Int32.init) ?? Self.world
-                touched[i] = touched[i] == Self.untouched || touched[i] == slot ? slot : Self.world
-                guard let taker else { continue }
-                // What stopped the particle pushes the body the other way.
-                let given = (p - target) * Self.transfer(weight[i], taker.inverseMass, h: h)
-                impulse += given
-                torque += (target - taker.position).crossed(with: given)
-            }
-            if let m = collider.mass, let taker, impulse != .zero {
-                frame.masses[m].kick += impulse * taker.inverseMass
-                frame.masses[m].twist += taker.inverseInertia(torque)
             }
         }
         guard !floor.isEmpty else { return }
@@ -132,6 +139,7 @@ extension DeformableSolver {
             if slip > 1e-12 { target -= slide * min(1, own * (skin - height) / slip) }
             x[i] = target
             touched[i] = Self.world
+            contacts += 1
         }
     }
 }

@@ -10,9 +10,9 @@ extension DeformableSolver {
         matchShape(steps: steps)
     }
 
-    /// Fraction of a soft body's wobble lost each second, and the share of
-    /// its weight that resists its rolling over what it touches.
-    static let wobbleLoss = 4.0, rollResistance = 0.05
+    /// Fraction of a soft body's wobble lost each second, and the shares of
+    /// its weight that resist its rolling and its sliding over what it touches.
+    static let wobbleLoss = 4.0, rollResistance = 0.05, grip = 0.1
 
     /// A soft body loses its wobble: what its particles move apart from one
     /// rigid motion fades, so a jelly rings a few times and then stands
@@ -20,7 +20,9 @@ extension DeformableSolver {
     /// tumbling are untouched. Against a collider it is the motion of the
     /// particles that touch, so the body lands instead of bouncing like a
     /// ball, yet still rolls about what it touches, slowing as a soft thing
-    /// does. What it loses against a dynamic body, that body gains.
+    /// does. What it loses against a dynamic body, that body gains. A steady
+    /// pull against rolling and sliding then stops the slow creep that a
+    /// soft contact solved in steps would otherwise keep up for ever.
     mutating func calmWobble(_ frame: inout DeformableFrame) {
         let n = rig.count
         var center = D3.zero, drift = D3.zero, total = 0.0, mass = 0.0, middle = D3.zero
@@ -65,12 +67,21 @@ extension DeformableSolver {
             lost += change / rig.inverseMass[i]
         }
         if let taker { frame.masses[Int(slot)].kick -= lost * taker.inverseMass }
-        // Rolling resistance: a steady pull against the turn about what it
-        // touches, which also stops the slow creep a soft contact gives.
-        let lever = (middle / mass - center).norm, rate = turn.norm
-        guard slot != DeformableSolver.untouched, lever > 1e-6, rate > 0 else { return }
-        let stop = turn * (min(rate, Self.rollResistance * frame.gravity.norm * Game.timeStep / lever) / rate)
+        guard slot != DeformableSolver.untouched, contacts > 0 else { return }
+        let pull = frame.gravity.norm * Game.timeStep
+        let slip = drift - under / Double(contacts), speed = slip.norm
+        if speed > 0 {
+            // An impulse against the slip, shared with a dynamic body under it.
+            let inverse = 1 / mass + (taker?.inverseMass ?? 0)
+            let impulse = slip * (min(speed / inverse, Self.grip * pull * mass) / speed)
+            for i in 0..<n where weight[i] > 0 { v[i] -= impulse / mass }
+            if let taker { frame.masses[Int(slot)].kick += impulse * taker.inverseMass }
+        }
+        let arm = middle / mass - center, lever = arm.norm, rate = turn.norm
+        guard lever > 1e-6, rate > 0 else { return }
+        let stop = turn * (min(rate, Self.rollResistance * pull / lever) / rate)
         for i in 0..<n where weight[i] > 0 { v[i] -= stop.crossed(with: x[i] - center) }
+        if let taker { frame.masses[Int(slot)].kick += stop.crossed(with: arm) * (mass * taker.inverseMass) }
     }
 
     /// One constraint over every triangle: C = V − pressure · V₀. The

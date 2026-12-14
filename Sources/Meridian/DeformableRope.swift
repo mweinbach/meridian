@@ -23,7 +23,20 @@ extension DeformableRig {
             let middle = (low + high) / 2
             if measure(placed(middle)) < length { low = middle } else { high = middle }
         }
-        points = placed(low)
+        // The drop bunches the particles near the middle. Put them back at
+        // even steps along the curve, so no link starts out stretched.
+        let curve = placed(low), step = measure(curve) / Double(n)
+        var from = 0, behind = 0.0
+        for i in 1..<n {
+            let want = step * Double(i)
+            var span = (curve[from + 1] - curve[from]).norm
+            while from < n - 1, behind + span < want {
+                behind += span
+                from += 1
+                span = (curve[from + 1] - curve[from]).norm
+            }
+            points[i] = curve[from] + (curve[from + 1] - curve[from]) * (span > 0 ? (want - behind) / span : 0)
+        }
     }
 
     /// Where the triangles of a rope's tube go: a ring of `sides + 1`
