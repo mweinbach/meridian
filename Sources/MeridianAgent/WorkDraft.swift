@@ -74,6 +74,7 @@ extension AgentSession {
             "bakeORM", "exportModel", "refineModel", "generateMesh", "physics", "physicalMaterial", "bakeBasinBed",
             "sceneLoop", "track", "trackKey", "retimeTrack", "bakeTrack", "convertTrack",
             "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh",
+            "generateForm", "formNodes",
             "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers",
             "bodyJoint", "coupling", "ragdoll",
