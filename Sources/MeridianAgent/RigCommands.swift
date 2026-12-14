@@ -67,7 +67,9 @@ extension Catalog {
                              required: ["binding"], [
             "binding": "binding name", "select": "PolySelector on the rest cage, default every vertex", "limit": "vertices listed, 0...4096, default 64",
             "entity": "an entity drawing the binding: each vertex also reports posed, its world position as presented",
-            "sequence": "sequence the pose is read on, with entity", "tick": "sequence or world tick, default now"
+            "sequence": "sequence the pose is read on, with entity", "tick": "sequence or world tick, default now",
+            "expect": "[x,y,z] where the one selected vertex must be posed, or the operation fails with assertionFailed",
+            "tolerance": "meters allowed from expect, default 0.001"
         ]),
         "editWeights": Operation("Apply weight edits in order as one change.", required: ["binding", "edits"], [
             "binding": "binding name", "edits": "array of weightEdit, at most \(maximumWeightEdits)"

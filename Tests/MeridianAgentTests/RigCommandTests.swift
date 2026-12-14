@@ -166,6 +166,14 @@ final class RigCommandTests: XCTestCase {
         XCTAssertGreaterThan(abs(try number(bent, "/result/entries/0/posed/2")), 0.4)
         XCTAssertEqual(try send("{\(query),\"tick\":0}").at("/result/entries/0/posed"), try still.at("/result/entries/0/posed"))
         XCTAssertNil(try send(#"{"op":"weights","binding":"arm","limit":1}"#).at("/result/entries/0/posed"))
+        // expect turns the query into a script's assertion on one vertex.
+        let y = try number(bent, "/result/entries/0/posed/1"), z = try number(bent, "/result/entries/0/posed/2")
+        try send("{\(query),\"expect\":[0,\(y),\(z)],\"tolerance\":1e-5}")
+        let missed = try send("{\(query),\"expect\":[0,\(y + 0.01),\(z)]}", ok: false)
+        XCTAssertEqual(try missed.at("/error/code"), .string("assertionFailed"))
+        try send(#"{"op":"weights","binding":"arm","entity":"hero","expect":[0,0,0]}"#, ok: false)
+        try send(#"{"op":"weights","binding":"arm","expect":[0,0,0]}"#, ok: false)
+        try send("{\(query),\"tolerance\":1}", ok: false)
         try send(#"{"op":"weights","binding":"arm","tick":3}"#, ok: false)
         try send(#"{"op":"weights","binding":"arm","entity":"nobody"}"#, ok: false)
 
@@ -274,6 +282,9 @@ final class RigCommandTests: XCTestCase {
         XCTAssertEqual(try edit.at("/properties/amount/maximum"), .integer(1))
         XCTAssertEqual(try edit.at("/additionalProperties"), .bool(false))
         XCTAssertEqual(try fields("weights").at("/limit/maximum"), .integer(4096))
+        XCTAssertEqual(try fields("weights").at("/expect/maxItems"), .integer(3))
+        XCTAssertEqual(try fields("weights").at("/tick/type"), .string("integer"))
+        XCTAssertEqual(try fields("weights").at("/entity/type"), .string("string"))
         XCTAssertEqual(try fields("shapeKey").at("/value/type"), .array([.string("number"), .string("null")]))
         XCTAssertEqual(try fields("shapeKey").at("/edits/items/required"), .array([.string("kind")]))
     }

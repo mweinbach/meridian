@@ -55,6 +55,9 @@ extension MCPServer {
         case (_, "vertices"): return indices
         case (_, "offsets"): return ["type": .string("array"), "items": .object(vector())]
         case ("weights", "limit"): return number(0, 4096, integer: true)
+        case ("weights", "expect"): return vector()
+        case ("weights", "tolerance"): return number(0, 1000)
+        case ("weights", "tick"): return number(0, 1e9, integer: true)
         case (_, "select"): return selector
         case ("editWeights", "edits"): return list("weightEdit", max: Catalog.maximumWeightEdits)
         case ("weightEdit", "kind"): return choices(WeightEdit.kinds)
