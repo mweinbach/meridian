@@ -116,7 +116,7 @@ struct PhysicsWorld {
     /// pairs overlap. See `SweepProbe`.
     var probe: SweepProbe?
     /// Measurement only. The corrections in force. See `PhysicsChange`.
-    var changes = PhysicsChanges()
+    var changes = PhysicsChanges() { didSet { patch.convex.bounded = changes.depths } }
     var calms: Bool { holds }
     var links: [JointLink] = []
     /// Six-axis joints and couplings: their links, rows and kept loads.

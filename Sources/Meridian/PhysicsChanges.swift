@@ -8,13 +8,17 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// The position pass turns a body that a motor drives no further than
     /// its own weight carried it in the slice. See `IslandSolver.boundDriven`.
     case drives
+    /// No point of a clipped contact patch is deeper than its pair. See
+    /// `ConvexContacts.manifold`.
+    case depths
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
-    var drives = true
+    var drives = true, depths = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
+        depths = !left.contains(.depths)
     }
 }

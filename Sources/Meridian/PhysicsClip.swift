@@ -93,6 +93,8 @@ extension ConvexProxy {
 /// a broad contact all of its points in a single pass, enough to stack on.
 struct ConvexContacts {
     var solver = ConvexSolver()
+    /// Measurement only. False lets a point of a patch be deeper than its pair.
+    var bounded = true
     private var faceA = ContactFace(), faceB = ContactFace()
     private var outline = [D3](), clipped = [D3]()
     private var names = [UInt16](), clippedNames = [UInt16]()
@@ -129,6 +131,15 @@ struct ConvexContacts {
         a.feature(toward: -n, into: &faceA)
         b.feature(toward: n, into: &faceB)
         let tag = a.tag | b.tag
+        // Moving the pair apart by its depth along the axis separates the
+        // two shapes, so no point of the patch can need to go further. A
+        // point is measured along the axis to the plane of the reference
+        // face, and where that face leans away from the axis the distance
+        // grew without limit: a corner 20 cm under the plane of a cap that
+        // leant 80° was reported a metre deep, and the position pass threw
+        // the pair apart. A millimetre is left over the pair's depth, which
+        // no resting patch reaches.
+        let most = bounded ? depth + 0.001 : .infinity
         found.removeAll(keepingCapacity: true)
         var patch = false
         if faceA.points.count > 1 && faceB.points.count > 1 {
@@ -141,10 +152,10 @@ struct ConvexContacts {
                 let first = faceA.polygon && (!faceB.polygon
                     || abs((faceA.normal * n).sum()) >= abs((faceB.normal * n).sum()) - 0.01)
                 clip(reference: first ? faceA : faceB, incident: first ? faceB : faceA, out: first ? -n : n, normal: n,
-                     margin: margin, tag: tag | (first ? 1 << 29 : 0))
+                     margin: margin, most: most, tag: tag | (first ? 1 << 29 : 0))
                 patch = faceA.polygon && faceB.polygon
             } else {
-                lines(n, margin: margin, tag: tag)
+                lines(n, margin: margin, most: most, tag: tag)
             }
         }
         if found.isEmpty {
@@ -171,7 +182,7 @@ struct ConvexContacts {
     /// the two lines that cross there: edges of the incident face are 0...31
     /// and sides of the reference face 32...63.
     private mutating func clip(reference: ContactFace, incident: ContactFace, out: D3, normal: D3,
-                               margin: Double, tag: ContactFeature) {
+                               margin: Double, most: Double, tag: ContactFeature) {
         let m = reference.normal, facing = (out * m).sum()
         guard facing > 0.2 else { return }
         let ring = reference.points, count = incident.points.count
@@ -228,7 +239,7 @@ struct ConvexContacts {
         let pair = tag | kind << 30 | (reference.face & 0xff) << 20 | (incident.face & 0xff) << 12
         for (point, name) in zip(outline, names) {
             // Distance to travel along the axis to reach the reference plane.
-            let depth = ((ring[0] - point) * m).sum() / facing
+            let depth = min(most, ((ring[0] - point) * m).sum() / facing)
             if depth < -margin { continue }
             found.append(PhysicsHit(normal: normal, arm: point + out * (depth * 0.5), depth: depth,
                                     feature: pair | ContactFeature(name)))
@@ -241,7 +252,7 @@ struct ConvexContacts {
 
     /// Two side lines. Crossed, they meet at one point and the witness
     /// stands. Parallel, they share a stretch and both its ends carry load.
-    private mutating func lines(_ n: D3, margin: Double, tag: ContactFeature) {
+    private mutating func lines(_ n: D3, margin: Double, most: Double, tag: ContactFeature) {
         let a = faceA.points[0], da = faceA.points[1] - a, b = faceB.points[0], db = faceB.points[1] - b
         let la = (da * da).sum(), lb = (db * db).sum()
         guard la > 0, lb > 0, da.crossed(with: db).norm <= 0.05 * (la * lb).squareRoot() else { return }
@@ -254,7 +265,7 @@ struct ConvexContacts {
         for (s, name) in ends {
             let p = a + da * s
             let q = b + db * min(1, max(0, ((p - b) * db).sum() / lb))
-            let depth = ((q - p) * n).sum()
+            let depth = min(most, ((q - p) * n).sum())
             if depth < -margin { continue }
             found.append(PhysicsHit(normal: n, arm: p + n * (depth * 0.5), depth: depth, feature: pair | name))
         }
