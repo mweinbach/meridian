@@ -199,14 +199,16 @@ struct Inspector: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                Text(label)
+                // Three named tabs and the object buttons do not fit the panel, so only the open tab is named.
+                if selected { Text(label).fixedSize() }
                 if mission, let count = editor.game.mission?.steps.count {
                     Text("\(count)").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.gold)
                 }
             }.font(.system(size: 11, weight: .semibold)).lineLimit(1)
                 .padding(.horizontal, 8).frame(height: 26).foregroundStyle(selected ? Ink.mint : Ink.muted)
                 .background(selected ? Ink.mint.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 5))
-        }.buttonStyle(.plain).help(mission ? "Edit the mission and test objectives" : "Inspect the selection")
+        }.buttonStyle(.plain).help(mission ? "Mission: edit the mission and test objectives" : "Inspector: inspect the selection")
+            .accessibilityLabel(label)
     }
 
     @ViewBuilder private func object(_ item: Entity) -> some View {

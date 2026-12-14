@@ -167,14 +167,15 @@ struct MaterialsTab: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "circle.hexagongrid")
-                Text("Materials")
+                if selected { Text("Materials").fixedSize() }
                 if !editor.game.visualMaterials.isEmpty {
                     Text("\(editor.game.visualMaterials.count)").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.gold)
                 }
             }.font(.system(size: 11, weight: .semibold)).lineLimit(1)
                 .padding(.horizontal, 8).frame(height: 26).foregroundStyle(selected ? Ink.mint : Ink.muted)
                 .background(selected ? Ink.mint.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 5))
-        }.buttonStyle(.plain).help("Browse and edit the scene's shared materials")
+        }.buttonStyle(.plain).help("Materials: browse and edit the scene's shared materials")
+            .accessibilityLabel("Materials")
     }
 }
 #endif
