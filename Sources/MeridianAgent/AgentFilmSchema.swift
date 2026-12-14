@@ -44,6 +44,13 @@ extension MCPServer {
             return ["type": .string("array"), "minItems": .integer(2), "maxItems": .integer(2),
                     "items": .object(number(0, 9_999_999, integer: true))]
         case "cache" where item: return ["type": .string("string"), "pattern": .string(#"\.mcache$"#)]
+        case "masteringPrimaries" where item: return choices(MasteringPrimaries.allCases.map(\.rawValue))
+        case "masteringChromaticities" where item:
+            return ["type": .string("array"), "minItems": .integer(8), "maxItems": .integer(8), "items": .object(number(0, 1))]
+        case "masteringLuminance" where item:
+            return ["type": .string("array"), "minItems": .integer(2), "maxItems": .integer(2), "items": .object(number(0, 10000))]
+        case "maxCLL" where item, "maxFALL" where item: return number(1, 65535, integer: true)
+        case "measureLightLevel" where item: return ["type": .string("boolean")]
         case "frames" where operation == "bakeCache": return number(1, 216_001, integer: true)
         case "seconds" where operation == "bakeCache": return number(1.0 / 60, 3600)
         case "floatBits" where operation == "bakeCache": return number(4, 22, integer: true)

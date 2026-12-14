@@ -10,14 +10,15 @@ import CoreVideo
     @discardableResult
     public static func export(_ player: EditPlayer, base: Game, to url: URL, frames: FrameRenderer, settings: RenderSettings,
                               fps: Int = 24, shutter: Double = 0, audio: Bool = true, codec: MovieCodec = .h264,
-                              transform: DisplayTransform = .filmic, animatic: Bool = false,
+                              transform: DisplayTransform = .filmic, hdr: MovieHDR? = nil, animatic: Bool = false,
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> AppleMovie.Report {
         let w = settings.width, h = settings.height, ticks = player.duration
         guard url.isFileURL, ["mp4", "mov"].contains(url.pathExtension.lowercased()), player.tick == 0,
               w.isMultiple(of: 2), h.isMultiple(of: 2), (1...216000).contains(ticks),
               [24, 25, 30, 60].contains(fps), transform != .linear, !transform.isHDR || codec.supportsHDR,
-              !codec.requiresMOV || url.pathExtension.lowercased() == "mov"
+              !codec.requiresMOV || url.pathExtension.lowercased() == "mov", hdr == nil || transform.isHDR
         else { throw AppleMovie.Failure.invalidSettings }
+        let meter = hdr?.measure == true ? LightMeter(transform) : nil
         try MovieShutter.validate(shutter, fps: fps)
         let schedule = MovieShutter(ticks: ticks, fps: fps, degrees: animatic ? 0 : shutter)
         let movie = url.pathExtension.lowercased() == "mov"
@@ -34,7 +35,7 @@ import CoreVideo
         }
         let writer = try AVAssetWriter(outputURL: videoURL, fileType: codec.requiresMOV || (!audio && movie) ? .mov : .mp4)
         let soundtrack = try audio ? AVAssetWriter(outputURL: audioURL, fileType: .mov) : nil
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: AppleMovie.videoSettings(codec, transform, w, h, fps))
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: AppleMovie.videoSettings(codec, transform, w, h, fps, hdr: hdr))
         guard writer.canAdd(video) else { throw AppleMovie.Failure.unavailableEncoder }
         let deep = codec != .h264 || transform != .filmic
         let format = CVPixelBufferCreationAttributes(
@@ -83,7 +84,10 @@ import CoreVideo
                         }
                     }
                     let pixels = try autoreleasepool {
-                        if deep { return try AppleMovie.deepBuffer(pool, exposure.image, overlay: nil, settings: settings, transform: transform) }
+                        if deep {
+                            return try AppleMovie.deepBuffer(pool, exposure.image, overlay: nil, settings: settings,
+                                                             transform: transform, meter: meter)
+                        }
                         var rgba = exposure.image.rgba8(settings: settings)
                         return try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h)
                     }
@@ -116,9 +120,10 @@ import CoreVideo
             throw error
         }
         try Task.checkCancellation()
+        if let meter { try await AppleMovie.stamp(temp, light: meter.light) }
         if files.fileExists(atPath: url.path) { _ = try files.replaceItemAt(url, withItemAt: temp) }
         else { try files.moveItem(at: temp, to: url) }
-        return AppleMovie.Report(frames: frame, integratedFrames: integrated, renderedPoses: renders)
+        return AppleMovie.Report(frames: frame, integratedFrames: integrated, renderedPoses: renders, light: meter?.light)
     }
 }
 #endif

@@ -12,6 +12,8 @@ import CoreVideo
 
     public struct Report: Sendable {
         public let frames, integratedFrames, renderedPoses: Int
+        /// Light levels measured from the frames, when the export was asked to.
+        public var light: ContentLight? = nil
     }
 
     /// Capture a copy and atomically publish it after the video and audio
@@ -36,15 +38,17 @@ import CoreVideo
     public static func export(_ source: Game, to url: URL, frames: FrameRenderer,
                               settings: RenderSettings, ticks: Int, fps: Int = 30,
                               shutter: Double = 0, hud: Bool = true, audio: Bool = true,
-                              codec: MovieCodec = .h264, transform: DisplayTransform = .filmic,
+                              codec: MovieCodec = .h264, transform: DisplayTransform = .filmic, hdr: MovieHDR? = nil,
                               input: (Int, Game) throws -> Input = { _, _ in Input() },
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> Report {
         let w = settings.width, h = settings.height
         guard url.isFileURL, ["mp4", "mov"].contains(url.pathExtension.lowercased()),
               w.isMultiple(of: 2), h.isMultiple(of: 2), (1...216000).contains(ticks),
               [24, 25, 30, 60].contains(fps), transform != .linear, !transform.isHDR || codec.supportsHDR,
-              !(hud && transform.isHDR), !codec.requiresMOV || url.pathExtension.lowercased() == "mov"
+              !(hud && transform.isHDR), !codec.requiresMOV || url.pathExtension.lowercased() == "mov",
+              hdr == nil || transform.isHDR
         else { throw Failure.invalidSettings }
+        let meter = hdr?.measure == true ? LightMeter(transform) : nil
         try MovieShutter.validate(shutter, fps: fps)
         let schedule = MovieShutter(ticks: ticks, fps: fps, degrees: shutter)
         let game = try source.fork()
@@ -66,7 +70,7 @@ import CoreVideo
         // with a passthrough export. The current pose and exposure stay resident.
         let writer = try AVAssetWriter(outputURL: videoURL, fileType: codec.requiresMOV || (!audio && movie) ? .mov : .mp4)
         let soundtrack = try audio ? AVAssetWriter(outputURL: audioURL, fileType: .mov) : nil
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings(codec, transform, w, h, fps))
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings(codec, transform, w, h, fps, hdr: hdr))
         guard writer.canAdd(video) else { throw Failure.unavailableEncoder }
         let pixelType = deep ? kCVPixelFormatType_64ARGB : kCVPixelFormatType_32BGRA
         let format = CVPixelBufferCreationAttributes(pixelFormatType: CVPixelFormatType(rawValue: pixelType),
@@ -125,7 +129,9 @@ import CoreVideo
                     // A cut closes the old shutter before the new pose can
                     // contribute. Tone mapping and UI run once per output.
                     let pixels = try autoreleasepool {
-                        if deep { return try deepBuffer(pool, exposure.image, overlay: overlay, settings: settings, transform: transform) }
+                        if deep {
+                            return try deepBuffer(pool, exposure.image, overlay: overlay, settings: settings, transform: transform, meter: meter)
+                        }
                         var rgba = exposure.image.rgba8(settings: settings)
                         if let overlay { _ = try MissionOverlay.composite(overlay, into: &rgba, settings: settings, movie: true) }
                         return try pixelBuffer(pool, rgba: &rgba, width: w, height: h)
@@ -163,9 +169,10 @@ import CoreVideo
             throw error
         }
         try Task.checkCancellation()
+        if let meter { try await stamp(temp, light: meter.light) }
         if files.fileExists(atPath: url.path) { _ = try files.replaceItemAt(url, withItemAt: temp) }
         else { try files.moveItem(at: temp, to: url) }
-        return Report(frames: frame, integratedFrames: integrated, renderedPoses: renders)
+        return Report(frames: frame, integratedFrames: integrated, renderedPoses: renders, light: meter?.light)
     }
 
     static func combine(video: URL, audio: URL, end: CMTime, destination: URL, type: AVFileType) async throws {

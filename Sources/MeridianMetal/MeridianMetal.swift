@@ -11,6 +11,7 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--capture PATH.png|PATH.hdr|PATH.pfm|PATH.exr --size WIDTHxHEIGHT] [--portrait] [--hud] [--mute]
   [--sequence NAME [--shot NAME|*] | --edit NAME [--animatic]] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps 24|25|30|60 --duration SECONDS --shutter DEGREES]
   [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|pq|hlg|linear]
+  [--mastering rec709|p3D65|rec2020:BLACK:PEAK] [--light-level MAXCLL:MAXFALL|measure]
   [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object [--pass-samples 1...256]
    [--exr-compression none|rle|zip|piz] [--exr-type half|float]]
   [--job PATH.json] [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
@@ -32,6 +33,8 @@ Capture renders without a window. PNG is display mapped, HDR formats preserve li
 Movie export uses raster Metal and the 48 kHz game mix on macOS 26 or later. Use --hud for subtitles.
 --raytrace or --cpu-trace renders movies and --frames sequences with --samples per pose (default 16).
 --codec defaults to h264 (8-bit). hevc10 and ProRes accept --transform pq or hlg (Rec.2020); ProRes needs .mov.
+--mastering records the grading display of a pq or hlg movie, with its black and peak in cd/m²; --light-level
+records MaxCLL and MaxFALL, or measures them from the frames.
 --frames writes an EXR (scene-linear, multi-layer passes) or PNG sequence with the --fps/--duration/--shutter
 clock and resumes by skipping complete frames. --job runs a JSON render job; see Docs/FilmOutput.md.
 --pass-samples traces that many rays per pixel for the passes, with the beauty's sub-pixel and lens samples.
@@ -96,6 +99,9 @@ private struct Options {
     var shutterSamples, passSamples: Int?
     var compression: EXRCompression?
     var pixelType: EXRPixelType?
+    var mastering: (MasteringPrimaries, [Double])?
+    var light: (Int, Int)?
+    var measureLight = false
     var shutterCurve: ShutterCurve?
     var frameRange: [Int]?
     var baked: URL?
@@ -219,6 +225,14 @@ private struct Options {
             case "--pass-samples":
                 guard let raw = args.next(), let n = Int(raw) else { throw UsageError() }
                 passSamples = n
+            case "--mastering":
+                guard let parts = args.next()?.split(separator: ":"), parts.count == 3, let gamut = MasteringPrimaries(rawValue: String(parts[0])),
+                      let black = Double(parts[1]), let peak = Double(parts[2]) else { throw UsageError() }
+                mastering = (gamut, [black, peak])
+            case "--light-level":
+                guard let raw = args.next() else { throw UsageError() }
+                let parts = raw.split(separator: ":").compactMap { Int($0) }
+                if raw == "measure" { measureLight = true } else if parts.count == 2 { light = (parts[0], parts[1]) } else { throw UsageError() }
             case "--exr-compression":
                 guard let raw = args.next(), let codec = EXRCompression(rawValue: raw) else { throw UsageError() }
                 compression = codec
@@ -254,6 +268,7 @@ private struct Options {
         if movie == nil && (codec != nil || (transform != nil && frames == nil)) { throw UsageError() }
         if (passes != nil && frames == nil) || (passSamples != nil && passes == nil) { throw UsageError() }
         if frames == nil && (compression != nil || pixelType != nil) { throw UsageError() }
+        if movie == nil && (mastering != nil || light != nil || measureLight) { throw UsageError() }
         if shot != nil || edit != nil || animatic {
             guard movie != nil || frames != nil, ticks == 0, duration == nil, replay == nil, viewMode == nil, preset == nil,
                   (shot == nil) != (edit == nil) || animatic, !(animatic && shot != nil) else { throw UsageError() }
@@ -322,6 +337,8 @@ private struct Options {
             item.audio = !mute
             item.hud = hud
             item.overwrite = true
+            (item.masteringPrimaries, item.masteringLuminance) = (mastering?.0, mastering?.1)
+            (item.maxCLL, item.maxFALL, item.measureLightLevel) = (light?.0, light?.1, measureLight ? true : nil)
         } else {
             item.passes = passes
             item.passSamples = passSamples
@@ -344,7 +361,7 @@ private struct Options {
             ? " · \(report.integratedFrames)/\(report.frames) frames integrated from \(report.renderedPoses) native poses" : ""
         let quality = report.samples.map { " · \($0) spp · \(report.bounces ?? 0) bounces" } ?? ""
         let skipped = report.skipped > 0 ? " · \(report.skipped) complete frames kept" : ""
-        print("\(report.renderer)\(quality) · \(width)×\(height) · \(report.fps) fps · \(count) ticks\(sampling)\(skipped) · \(plan.output)")
+        print("\(report.renderer)\(quality) · \(width)×\(height) · \(report.fps) fps · \(count) ticks\(sampling)\(skipped)\(report.lightLevels) · \(plan.output)")
     }
 
 
@@ -362,7 +379,7 @@ private struct Options {
             let times = report.timeSamples.map { $0 > 1 ? " · \($0) time samples" : "" } ?? ""
             let cached = report.cache.map { " · from \(($0 as NSString).lastPathComponent)" } ?? ""
             let seconds = report.secondsPerFrame.map { String(format: " · %.3f s/frame", $0) } ?? ""
-            print("\(report.renderer) · \(report.width)×\(report.height) · \(report.fps) fps · \(report.frames) frames\(range)\(times)\(cached)\(seconds) · \(plan.output)")
+            print("\(report.renderer) · \(report.width)×\(report.height) · \(report.fps) fps · \(report.frames) frames\(range)\(times)\(cached)\(seconds)\(report.lightLevels) · \(plan.output)")
         }
     }
 

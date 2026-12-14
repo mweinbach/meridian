@@ -75,6 +75,9 @@ public struct RenderItemReport: Codable, Sendable {
     /// Time samples per frame and the cache played, for sub-tick renders.
     public var timeSamples: Int? = nil
     public var cache: String? = nil
+    /// Light levels measured from a movie's frames, in cd/m².
+    public var maxCLL: Int? = nil
+    public var maxFALL: Int? = nil
 }
 
 extension RenderItemReport {

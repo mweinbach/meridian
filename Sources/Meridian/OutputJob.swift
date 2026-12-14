@@ -102,6 +102,14 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var output: String
     public var codec: MovieCodec?
     public var transform: DisplayTransform?
+    /// The mastering display of a PQ or HLG movie: a named gamut with D65 white, or red, green, blue and white xy.
+    public var masteringPrimaries: MasteringPrimaries?
+    public var masteringChromaticities: [Double]?
+    /// Its black and peak luminance in cd/m².
+    public var masteringLuminance: [Double]?
+    /// Content light levels in cd/m², or `measureLightLevel` to compute them from the frames.
+    public var maxCLL, maxFALL: Int?
+    public var measureLightLevel: Bool?
     public var compression: EXRCompression?
     /// Store every EXR channel as `half` or `float`. Omit for half colour with float depth and motion.
     public var pixelType: EXRPixelType?
@@ -224,6 +232,7 @@ public struct RenderJobPlan: Sendable, Equatable {
         try check(item.matteSamples == nil || passes.contains(.object), "matteSamples needs the object pass")
         try Self.checkPassSamples(item)
         try Self.checkPixelType(item)
+        try Self.checkHDR(item)
         firstFrame = item.firstFrame ?? 1
         try check((0...9_999_999).contains(firstFrame), "firstFrame must be 0...9999999")
         resume = item.resume ?? true

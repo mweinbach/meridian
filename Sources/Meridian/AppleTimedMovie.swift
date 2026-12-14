@@ -16,7 +16,9 @@ import CoreVideo
         let settings = try plan.settings(for: shot), transform = plan.transform(for: shot)
         let codec = plan.codec, fps = plan.fps, w = settings.width, h = settings.height, audio = plan.audio
         guard url.isFileURL, ["mp4", "mov"].contains(url.pathExtension.lowercased()), w.isMultiple(of: 2), h.isMultiple(of: 2),
-              (1...216000).contains(ticks), !plan.hud else { throw AppleMovie.Failure.invalidSettings }
+              (1...216000).contains(ticks), !plan.hud, plan.hdr == nil || transform.isHDR
+        else { throw AppleMovie.Failure.invalidSettings }
+        let meter = plan.hdr?.measure == true ? LightMeter(transform) : nil
         // The soundtrack's simulation is copied before the picture source starts stepping.
         let listener = audio ? try soundGame(plan, game: game) : nil
         let source = try RenderTimed.source(plan, game: game, ticks: ticks, base: base)
@@ -34,7 +36,7 @@ import CoreVideo
             }
         }
         let writer = try AVAssetWriter(outputURL: videoURL, fileType: codec.requiresMOV || (!audio && movie) ? .mov : .mp4)
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: AppleMovie.videoSettings(codec, transform, w, h, fps))
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: AppleMovie.videoSettings(codec, transform, w, h, fps, hdr: plan.hdr))
         guard writer.canAdd(video) else { throw AppleMovie.Failure.unavailableEncoder }
         let deep = codec != .h264 || transform != .filmic
         let format = CVPixelBufferCreationAttributes(
@@ -55,7 +57,9 @@ import CoreVideo
                 renders += samples
                 if samples > 1 { integrated += 1 }
                 let pixels = try autoreleasepool {
-                    if deep { return try AppleMovie.deepBuffer(pool, image, overlay: nil, settings: settings, transform: transform) }
+                    if deep {
+                        return try AppleMovie.deepBuffer(pool, image, overlay: nil, settings: settings, transform: transform, meter: meter)
+                    }
                     var rgba = image.rgba8(settings: settings)
                     return try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h)
                 }
@@ -76,9 +80,10 @@ import CoreVideo
             throw error
         }
         try Task.checkCancellation()
+        if let meter { try await AppleMovie.stamp(temp, light: meter.light) }
         if files.fileExists(atPath: url.path) { _ = try files.replaceItemAt(url, withItemAt: temp) }
         else { try files.moveItem(at: temp, to: url) }
-        return AppleMovie.Report(frames: count, integratedFrames: integrated, renderedPoses: renders)
+        return AppleMovie.Report(frames: count, integratedFrames: integrated, renderedPoses: renders, light: meter?.light)
     }
 
     /// A copy of the clip at its first tick, for sound.

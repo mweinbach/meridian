@@ -147,7 +147,40 @@ The display transform is chosen explicitly with `--transform`. It is applied aft
 ffprobe -v error -show_entries stream=codec_name,profile,pix_fmt,color_primaries,color_transfer,color_space /tmp/storm-pq.mp4
 ```
 
-`--hud` burns in captions. It is only allowed with SDR transforms. Mastering-display and content-light-level metadata are not written, so HDR players use their defaults.
+`--hud` burns in captions. It is only allowed with SDR transforms.
+
+### HDR metadata
+
+A `pq` or `hlg` movie can state the display it was graded on and how bright its pictures get. Every field is optional. Without them the file carries only the colour tags above and players assume their own defaults.
+
+| Job field | Flag | Meaning |
+| --- | --- | --- |
+| `masteringPrimaries` | `--mastering GAMUT:BLACK:PEAK` | Gamut of the mastering display: `rec709`, `p3D65` or `rec2020`, each with a D65 white point |
+| `masteringChromaticities` | none | Instead of a named gamut: CIE xy of red, green, blue and white, eight numbers from 0 to 1 |
+| `masteringLuminance` | the same flag | `[black, peak]` of that display in cd/m², with 0 ≤ black < peak ≤ 10000 |
+| `maxCLL`, `maxFALL` | `--light-level MAXCLL:MAXFALL` | Stated content light levels in cd/m², 1...65535, MaxFALL no greater than MaxCLL |
+| `measureLightLevel` | `--light-level measure` | Measure both from the frames instead. The item report states them as `maxCLL` and `maxFALL`, and the one-line summary prints them. |
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --movie /tmp/storm-pq.mov --codec prores422HQ --transform pq \
+  --mastering p3D65:0.005:1000 --light-level measure --fps 24 --duration 4
+ffprobe -v error -select_streams v:0 -show_entries stream_side_data /tmp/storm-pq.mov
+```
+
+MaxCLL is the brightest single colour component of any pixel in the movie. MaxFALL is the highest frame average of each pixel's brightest component (CTA-861.3). Both are rounded up. They are measured on the 16-bit codes handed to the encoder, after exposure and the display transform, so they describe the master and not what a lossy codec makes of it: decoding the movie and measuring again gives the same MaxFALL within a few cd/m², while single pixels of a chroma-subsampled decode can land well above MaxCLL. PQ is an absolute signal. HLG is relative, so its levels are those of BT.2100's reference display: a 1,000 cd/m² peak with a system gamma of 1.2. Both transforms roll highlights off to 1,000 cd/m², so a measured MaxCLL never exceeds 1000, and a 1,000 cd/m² mastering peak describes what the transform produces.
+
+Which movies carry what:
+
+| Codec | Container | `pq` | `hlg` | SDR transforms |
+| --- | --- | --- | --- | --- |
+| `h264` | .mp4, .mov | not available | not available | rejected |
+| `hevc10` | .mp4, .mov | mastering display, light levels | mastering display, light levels | rejected |
+| `prores422HQ` | .mov | mastering display, light levels | mastering display, light levels | rejected |
+| `prores4444` | .mov | mastering display, light levels | mastering display, light levels | rejected |
+
+The fields work the same for sequence, shot, edit and timed (`shutterSamples`) movies, with or without a soundtrack. They are rejected for image sequences, for SDR transforms and when `transform` is left to its default. A display needs both its gamut and its luminance, the two light levels come together, and `measureLightLevel` excludes stated levels. They are fields of a `renderJob` item; `renderMovie` does not take them.
+
+The metadata lives in the video track's sample description (the `mdcv` and `clli` entries that AVFoundation, QuickTime Player and ffprobe read), for every codec above. On macOS 27 with Apple silicon the HEVC encoder writes no mastering-display or light-level SEI messages into the bitstream itself, so a tool that extracts the bare HEVC stream loses them. VideoToolbox also marks every HLG HEVC movie as Dolby Vision profile 8.4, with or without these fields. Stated values are given to the encoder (`kVTCompressionPropertyKey_MasteringDisplayColorVolume` and `kVTCompressionPropertyKey_ContentLightLevelInfo`). Measured levels are known only after the last frame, so the finished file's header is rewritten once, without touching the encoded pictures, before the movie appears at its output path.
 
 ## Render jobs
 
@@ -195,6 +228,7 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `passes`, `passFiles`, `matteSamples` | none, false, 3 | Sequences only |
 | `passSamples` | pixel centres | Rays per pixel for sampled passes, 1...256; needs `passes`, excludes `matteSamples` |
 | `codec`, `transform` | h264/filmic (movie), linear (EXR), filmic (PNG) | See above |
+| `masteringPrimaries`, `masteringChromaticities`, `masteringLuminance`, `maxCLL`, `maxFALL`, `measureLightLevel` | none | HDR metadata for `pq` and `hlg` movies; see HDR metadata |
 | `compression` | `zip` | EXR `none`, `rle`, `zip` or `piz` |
 | `pixelType` | per channel | `half` or `float` for every EXR channel but Cryptomatte. Omitted: half colour and normals, float depth and motion. |
 | `firstFrame`, `resume`, `overwrite` | 1, true, false | `resume: false` fails if any frame exists, unless `overwrite` is set |
@@ -252,4 +286,5 @@ What is not promised:
 
 - Passes come from a CPU primary trace, not from the GPU tracer's own buffers. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Edits and movies carry no passes.
 - EXR compression is lossless only: DWA, B44 and PXR24 are neither written nor read, and neither are tiled, deep or multi-part files or integer channels. A single `--capture` to `.exr` is always uncompressed 32-bit float RGB.
+- HDR metadata is static. Dynamic metadata (HDR10+, authored Dolby Vision) is not written, and light levels are measured before compression.
 - Sub-tick sampling, caches for whole shots and `frameRange` apply to sequence and shot renders. Edits use caches only to start each clip.
