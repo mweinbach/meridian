@@ -52,6 +52,7 @@ final class EmissionCommandTests: XCTestCase {
         try call(glow("Neon", exr: false))
         try call(#"{"op":"put","name":"Sign","material":"Neon"}"#)
         try call(#"{"op":"assert","path":"/entities/Sign/emissionMap","equals":"Neon/emission"}"#)
+        XCTAssertEqual(try call(#"{"op":"assetInfo","name":"Neon/emission"}"#).at("/entities"), .array([.string("Sign")]))
         let lit = try XCTUnwrap(session.game.scene().draws.first?.material)
         XCTAssertNotNil(lit.emissionMap)
         XCTAssertEqual(lit.emission, V3(repeating: 1))

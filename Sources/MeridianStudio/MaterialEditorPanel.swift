@@ -16,12 +16,12 @@ import SwiftUI
     }
 }
 
-/// A 0–1 slider in the Inspector's style. A drag is one gesture and so one undo step.
-@MainActor func factorSlider(_ editor: Editor, _ title: String, _ value: Float, label: String? = nil,
+/// A slider from 0 to 1, or to `maximum`, in the Inspector's style. A drag is one gesture and so one undo step.
+@MainActor func factorSlider(_ editor: Editor, _ title: String, _ value: Float, maximum: Float = 1, label: String? = nil,
                              update: @escaping (Float) -> Void) -> some View {
     HStack(spacing: 7) {
         Text(title).lineLimit(1).minimumScaleFactor(0.8).frame(width: 66, alignment: .leading).foregroundStyle(Ink.muted)
-        Slider(value: Binding(get: { value }, set: { update($0) }), in: 0...1, step: 0.01) { changing in
+        Slider(value: Binding(get: { value }, set: { update($0) }), in: 0...maximum, step: 0.01) { changing in
             if changing { editor.beginGesture() } else { editor.finishGesture(label: label) }
         }.controlSize(.small).accessibilityLabel(title)
         Text(String(format: "%.2f", value)).font(.system(size: 11, design: .monospaced)).frame(width: 40, height: 22).well()
@@ -50,6 +50,9 @@ struct MaterialEditorPanel: View {
                 vector("Emission · linear RGB", D3(look.emission), ["R", "G", "B"]) { axis, value in
                     change("emission") { $0.emission[axis] = Float(max(0, value)) }
                 }.keyable(editor, target, "emission")
+                factorSlider(editor, "Strength", look.emissionStrength ?? 1, maximum: 32, label: "Edit \(name) emission strength") { v in
+                    change("emission strength") { $0.emissionStrength = v == 1 ? nil : v }
+                }.help("Multiplies the emission colour and map. One leaves them as they are.")
                 factorSlider(editor, "Cutout", look.alphaCutoff ?? 0, label: "Edit \(name) cutout") { v in
                     change("cutout") { $0.alphaCutoff = v > 0 ? v : nil }
                 }.help("Alpha test threshold for the albedo map. Zero disables it.")
@@ -58,6 +61,7 @@ struct MaterialEditorPanel: View {
                 map("Albedo", look.texture, kind: "texture") { key in change("albedo map") { $0.texture = key } }
                 map("Normal", look.normalMap, kind: "normal") { key in change("normal map") { $0.normalMap = key } }
                 map("ORM", look.orm, kind: "orm") { key in change("ORM map") { $0.orm = key } }
+                map("Emission", look.emissionMap, kind: "texture") { key in change("emission map") { $0.emissionMap = key } }
                 map("Height", look.height, kind: "height") { key in change("height map") { $0.height = key } }
                     .help("Saved, validated and exported as USD displacement. Renderers do not displace with it yet.")
             }

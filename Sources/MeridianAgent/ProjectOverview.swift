@@ -210,7 +210,7 @@ extension AgentSession {
         let users = game.entities.values.filter { source in
             let entity = game.appearance(of: source)
             let height = entity.visualMaterial.flatMap(game.visualMaterial(named:))?.height
-            return [entity.mesh, entity.texture, entity.normalMap, entity.orm, height, entity.audio?.clip,
+            return [entity.mesh, entity.texture, entity.normalMap, entity.orm, entity.emissionMap, height, entity.audio?.clip,
              entity.retarget?.source, entity.vibration?.mesh].contains(name)
         }.map(\.id).sorted()
         let stats = parts?.enumerated().map { i, part in

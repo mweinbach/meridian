@@ -1350,6 +1350,7 @@ public final class Game {
                         keep(part.material.albedo)
                         keep(part.material.normalMap)
                         keep(part.material.orm)
+                        keep(part.material.emissionMap)
                     }
                 } else if entity.parent == cinematic, entity.cloth != nil || assets.grooms[entity.mesh] != nil {
                     let entity = appearance(of: entity)

@@ -337,6 +337,8 @@ struct Inspector: View {
             vector("Emission · linear RGB", D3(item.emission), ["R", "G", "B"]) { axis, value in
                 editor.modify { $0.emission[axis] = Float(value) }
             }.keyable(editor, .entity(item.id), "emission")
+            slider("Strength", item.emissionStrength ?? 1, maximum: 32) { v in editor.modify { $0.emissionStrength = v == 1 ? nil : v } }
+                .help("Multiplies the emission colour and map. One leaves them as they are.")
         }
     }
 
@@ -346,6 +348,7 @@ struct Inspector: View {
         map("Albedo", item.texture, kind: "texture", source: source?.albedo) { key in editor.modify { $0.texture = key } }
         map("Normal", item.normalMap, kind: "normal", source: source?.normalMap) { key in editor.modify { $0.normalMap = key } }
         map("ORM", item.orm, kind: "orm", source: source?.orm) { key in editor.modify { $0.orm = key } }
+        map("Emission", item.emissionMap, kind: "texture", source: source?.emissionMap) { key in editor.modify { $0.emissionMap = key } }
     }
 
     @ViewBuilder private func attachments(_ item: Entity) -> some View {
@@ -621,7 +624,7 @@ struct Inspector: View {
             if let texture = value.flatMap(editor.game.texture) ?? source {
                 TextureDimensions(texture: texture)
             }
-            GlyphButton("plus", "Load \(label) map · PNG or PPM") { editor.importPanel(kind: kind) }
+            GlyphButton("plus", "Load \(label) map · PNG, PPM or EXR") { editor.importPanel(kind: kind) }
         }
     }
 
