@@ -18,16 +18,21 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// A body squeezed between two others counts as borne, and may sleep.
     /// See `PhysicsRest.settle`.
     case squeezed
+    /// A joint's locks answer each of its stops, motors, springs and
+    /// friction at once, so that two of them on one joint agree and a limb
+    /// lying on its stop lies still. See `MechanismRows.answer`.
+    case stops
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
-    var drives = true, depths = true, spin = true, squeezed = true
+    var drives = true, depths = true, spin = true, squeezed = true, stops = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
         depths = !left.contains(.depths)
         spin = !left.contains(.spin)
         squeezed = !left.contains(.squeezed)
+        stops = !left.contains(.stops)
     }
 }

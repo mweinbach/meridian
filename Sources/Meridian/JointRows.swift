@@ -110,6 +110,11 @@ struct JointRow {
     var block = false
     /// One of three rows that share a load kept as a world vector.
     var vector = false
+    /// The locks of this row's own joint, and what each gives back per unit
+    /// of this row's impulse. Empty for a lock, and for a row whose joint
+    /// has none. See `MechanismRows.answer`.
+    var held = 0..<0
+    var relief = SIMD8<Double>()
 
     /// Along `axis` through A's frame origin.
     init(link: Int, slot: Int, i: Int, j: Int, _ a: RigidBody, _ b: RigidBody, along axis: D3, _ pose: JointPose) {

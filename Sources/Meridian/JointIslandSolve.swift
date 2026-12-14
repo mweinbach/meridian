@@ -103,7 +103,9 @@ struct MechanismRows {
         for group in groups {
             let n = Int(group), together = blocks[n].factored
             for r in extent[n] where !(together && rows[r].block) && !dead[rows[r].link] {
+                let before = rows[r].impulse
                 error = max(error, rows[r].solve(in: motions))
+                if together { answer(r, rows[r].impulse - before, motions, shifting: false) }
             }
             if together { error = max(error, blocks[n].solveVelocity(rows, motions)) }
         }
@@ -112,6 +114,25 @@ struct MechanismRows {
             for index in fragile[Int(group)] where !dead[index] && !spans[index].isEmpty { part(index, motions) }
         }
         return error
+    }
+
+    /// The locks of a row's own joint take up its push at once.
+    ///
+    /// A stop, a motor or a spring steps by its response with the joint's
+    /// locks holding, which is right once they have answered. Left to the
+    /// lock solve that ends the iteration, the next row of the same joint,
+    /// such as the friction of a hinge whose stop has just pushed, saw that
+    /// push several times too large and took it back, and the two never
+    /// agreed: a limb lying on its stop shook for as long as it lay there.
+    private func answer(_ r: Int, _ delta: Double, _ motions: Motions, shifting: Bool) {
+        let held = rows[r].held
+        guard delta != 0, !held.isEmpty else { return }
+        let relief = rows[r].relief
+        for (p, lock) in held.enumerated() {
+            let give = -relief[p] * delta
+            if shifting { rows[lock].displacement += give } else { rows[lock].impulse += give }
+            rows[lock].push(give, in: motions)
+        }
     }
 
     /// Break a joint that is carrying more than it can bear.
@@ -177,7 +198,9 @@ struct MechanismRows {
         for group in groups {
             let n = Int(group), together = blocks[n].factored
             for r in extent[n] where rows[r].projects && !(together && rows[r].block) && !dead[rows[r].link] {
+                let before = rows[r].displacement
                 error = max(error, rows[r].project(in: shifts))
+                if together { answer(r, rows[r].displacement - before, shifts, shifting: true) }
             }
             if together { error = max(error, blocks[n].solvePosition(rows, shifts)) }
         }

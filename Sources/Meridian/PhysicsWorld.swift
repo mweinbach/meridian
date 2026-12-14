@@ -144,6 +144,7 @@ struct PhysicsWorld {
         self.basins = basins
         self.surfaces = surfaces
         self.surfaces.resists = changes.spin
+        mechanism.answers = changes.stops
         dragWork.removeAll(keepingCapacity: true)
         contacts.removeAll(keepingCapacity: true)
         touching.removeAll(keepingCapacity: true)
