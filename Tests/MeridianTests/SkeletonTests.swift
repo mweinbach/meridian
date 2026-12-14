@@ -119,6 +119,13 @@ final class SkeletonTests: XCTestCase {
         game.step(Input(), ticks: 29)
         let moved = try RigFixture.posed(game, "puppet")
         XCTAssertGreaterThan(zip(rest, moved).map { length($0.position - $1.position) }.max() ?? 0, 0.1)
+        // It borrows the courier's imported clips by retargeting, like any skinned model.
+        var borrowed = Entity(id: "borrowed", mesh: "puppet", position: D3(2, 0, 0))
+        borrowed.retarget = Retarget(source: "courier", clip: "Wave")
+        try game.upsert(borrowed)
+        game.step(Input(), ticks: 40)
+        let waved = try RigFixture.posed(game, "borrowed")
+        XCTAssertGreaterThan(zip(rest, waved).map { length($0.position - $1.position) }.max() ?? 0, 0.05)
     }
 
     func testJointLimitsHoldUnderConstraintsAndJointEditsFollowBindings() throws {

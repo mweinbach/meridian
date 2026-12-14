@@ -1,6 +1,6 @@
 # Rigging
 
-A shape modelled in Meridian can be given a skeleton, weights and shape keys, and from then on it is a skinned model like an imported one: pose clips, pose stacks, constraints, retargeting, ragdolls, sequences, export and the film renderers treat it the same way. Four things make that up:
+A shape modelled in Meridian can be given a skeleton, weights and shape keys, and from then on it is a skinned model like an imported one. Pose clips, pose stacks, constraints, retargeting, sequences, export and the renderers have no separate path for it. Four things make that up:
 
 - **Skeletons** are scene assets (`Game.skeletons`, saved as `skeletons`): named joints with a parent, a rest transform, an optional tail and optional rotation limits.
 - **Bindings** (`Game.bindings`, saved as `bindings`) skin one shape recipe to one skeleton. A binding is a model asset under its own name, so an entity draws it with `put.mesh`.
