@@ -25,6 +25,7 @@ struct IslandSolver {
     let duration: Double
     let velocityIterations, positionIterations: Int
     let holds: Bool
+    var boundsDrives = true
 
     /// The whole solve of one island: resume the kept loads, iterate
     /// velocities until they settle, report what the contacts did, then
@@ -40,6 +41,7 @@ struct IslandSolver {
         report(lists.rows)
         mechanism?.lead(groups: lists.groups, couplings: lists.tied, shifts)
         if holds { hold(island, lists) }
+        if boundsDrives { boundDriven(lists) }
         for _ in 0..<positionIterations {
             work.positionIterations += 1
             if project(lists) < 1e-8 { break }
@@ -61,6 +63,7 @@ struct IslandSolver {
             report(lists.rows)
             mechanism?.lead(groups: lists.groups, couplings: lists.tied, shifts)
             if holds { hold(island, lists) }
+            if boundsDrives { boundDriven(lists) }
         }
         for _ in 0..<positionIterations {
             work.positionIterations += 1
@@ -201,6 +204,7 @@ extension PhysicsWorld {
         }
         let workers = threads > 1 && count > 1 && rows - largest >= Self.parallelRows ? min(threads, count) : 1
         let islands = islands, settings = settings, jointed = mechanism.rowCount > 0, inStep = inStep, holds = holds
+        let drives = changes.drives
         func run(_ rows: MechanismRows?) {
             bodies.withUnsafeBufferPointer { bodies in
                 velocities.withUnsafeMutableBufferPointer { velocities in
@@ -209,12 +213,13 @@ extension PhysicsWorld {
                             joints.withUnsafeMutableBufferPointer { joints in
                                 contacts.withUnsafeMutableBufferPointer { contacts in
                                     spent.withUnsafeMutableBufferPointer { spent in
-                                        let solver = IslandSolver(
+                                        var solver = IslandSolver(
                                             bodies: bodies, velocities: velocities.baseAddress!, shifts: shifts.baseAddress!,
                                             constraints: constraints, joints: joints, contacts: contacts, spent: spent,
                                             mechanism: rows, islands: islands, duration: duration,
                                             velocityIterations: settings.velocityIterations,
                                             positionIterations: settings.positionIterations, holds: holds)
+                                        solver.boundsDrives = drives
                                         if inStep { return solver.solveInStep() }
                                         guard workers > 1 else {
                                             for n in 0..<count { solver.solve(n) }

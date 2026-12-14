@@ -187,15 +187,28 @@ Release build, Apple M5 Ultra, 14 December 2026, 600 ticks, default solver setti
 - **Laid out apart, a capsule figure settles as a box one does**: asleep at tick 95 against 94, with the same residual overlap. A tick costs about a sixth less, 6.8 ms against 8.3; where the saving comes from was not measured.
 - **Joint error** is the farthest any anchor is from its partner at the end. For the crowd it is 0.47 mm with capsules and 0.19 mm with boxes; in the heap it is 0.34 mm either way.
 - **A heap of capsule figures takes much longer to fall asleep**: tick 1764, twenty-nine seconds, against 255. At 600 ticks 33 of its 88 bodies are asleep, three still move faster than 1 cm/s, and the deepest overlap is 0.54 mm; at 2,400 ticks all are asleep and it is 0.22 mm. The heap is still to the eye long before.
-- **Why**, as far as it was traced. A limb that rests on a rigid hinge stop does not come quite to rest: its velocity changes by about 16 mm/s from tick to tick, where a jointed body must hold within 0.5 mm/s to count as still. The box heap does the same, on one forearm between ticks 450 and 490, and it dies out. In the capsule heap, forearms and shins of four figures kept it going. That was traced before sweeps followed rotation, when the capsule heap was still awake at 2,400 ticks with 77 of 88 bodies and the box heap slept at 573; `"sweeps":"travel"` gives those runs again. The joint solver was not changed for it, since that would move every jointed scene.
+- **Since then** the solver has been corrected in ways that move all four rows, and the cause below was found and fixed; the table after this list has the present figures.
+- **Why**, as far as it was traced then. A limb that rests on a rigid hinge stop does not come quite to rest: its velocity changes by about 16 mm/s from tick to tick, where a jointed body must hold within 0.5 mm/s to count as still. The box heap does the same, on one forearm between ticks 450 and 490, and it dies out. In the capsule heap, forearms and shins of four figures kept it going. That was traced before sweeps followed rotation, when the capsule heap was still awake at 2,400 ticks with 77 of 88 bodies and the box heap slept at 573; `"sweeps":"travel"` gives those runs again. The joint solver was not changed for it, since that would move every jointed scene.
 - The ragdolls rows are from after sweeps began to follow rotation, which moved that scene ([Islands.md](Islands.md)). The crowd's two checksums are the same before and after.
+
+| Scene, now | Limbs | Rest tick | Penetration, mm | Joint error, mm | Asleep at 600 | ms per solved tick | Checksum |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| ragdolls | box | 169 | 0.21 | 0.36 | 88 of 88 | 3.04 | `d2719d6bdba58afc` |
+| ragdolls | capsule | never by 3,000 | 0.35 | 0.48 | 33 of 88 | 2.72 | `76a39b7131e863c0` |
+| crowd | box | 97 | 0.21 | 0.19 | 352 of 352 | 9.33 | `e14b6989ed3f8418` |
+| crowd | capsule | 94 | 0.21 | 0.47 | 352 of 352 | 7.73 | `407f14173e7ffd80` |
+
+- **The chatter at a hinge stop is fixed.** A stop and the friction on the same hinge each saw the other's push four times too large within an iteration, because the joint's locks answered only at its end. They now answer each row at once ([Settling.md](Settling.md)), and the box heap sleeps at tick 169 in place of 255; without that change it sleeps at 531.
+- **The capsule heap is still not reliable.** At the default four substeps it is not asleep at 3,000 ticks, where it slept at 1764; at two, three, six and eight substeps it sleeps at ticks 370, 351, 244 and 152, where before it did not sleep within 1,500 at two, three and six. Three interlocked figures keep each other awake: a forearm on its elbow stop that rests on another figure's shin alternates between being held by its rows and falling by one substep's worth, which the position pass takes back. That is a different fault from the one above and was not fixed.
+- A figure hung by one forearm and flung at 4 m/s, which loads the elbow stop to 600–750 N·m, passes the stop by at most 0.009 rad, before and after.
+- `"without":"all"` gives the four rows of the first table again.
 
 On the Courier, a limp figure built with the preset lies on the floor with every body resting on it and falls asleep within 1,500 ticks; `RagdollCapsuleTests` holds that, the fitted sizes, the capsules' mass properties and that a knee still folds one way.
 
 ## Limits
 
 - A capsule has one radius. A limb much wider than it is deep, or the reverse, gets the mean, so it is rounder than its skin: narrower one way and thicker the other.
-- Hips, spine, shoulders, hands and feet are boxes. A box and a capsule of one ragdoll never touch each other, but a heap of figures rests box corners on round limbs, and takes longer to fall asleep than boxes on boxes, as measured above.
+- Hips, spine, shoulders, hands and feet are boxes. A box and a capsule of one ragdoll never touch each other, but a heap of figures rests box corners on round limbs, and can take much longer to fall asleep than boxes on boxes, as measured above.
 - A scene saved with box limbs keeps them until the ragdoll is built again.
 - The root bone cannot be powered, and a powered ragdoll does not balance. Keep the hips and legs animated for a standing character.
 - Getting up is a blend back to the clip, not a simulated motion. The bodies stay where they fell, still colliding, until the weight reaches 0, and are then placed on the clip.

@@ -31,7 +31,7 @@ Each `Game` owns one `PhysicsWorld` for as long as its scene lives. Pose and vel
 
 **Manifolds.** Loads are cached per ordered pair of shape slots, and within a pair per `ContactFeature`, an opaque 64-bit name for the two geometric features that met. The cache never interprets it. Box faces name the reference face, the incident face and, for each corner of the clipped polygon, the two edges that cross there. Edge pairs name both edges. Terrain names the sample. Spheres have one point. The low 32 bits belong to the feature pair and the high 32 bits name a sub-shape: the triangle of a mesh and the part of a decomposed collider. Capsules, cylinders, hulls and meshes fill the same field; their layout is in [Colliders.md](Colliders.md).
 
-**Loads, not impulses.** A point stores newtons along the normal, friction in newtons and rolling resistance in N·m in world axes. A joint stores newtons per row. A tick is split into four substeps and each substep into as many as sixteen slices at times of impact, so slices differ in length. A force resumes correctly into a slice of any length. The solver applies force × duration before its first iteration and iterates from there.
+**Loads, not impulses.** A point stores newtons along the normal, friction in newtons and rolling resistance in N·m in world axes; that one moment now also carries the part about the normal, which is friction against spin. A joint stores newtons per row. A tick is split into four substeps and each substep into as many as sixteen slices at times of impact, so slices differ in length. A force resumes correctly into a slice of any length. The solver applies force × duration before its first iteration and iterates from there.
 
 **When a load is updated.** A slice of at least a quarter substep in which the point was merely supported replaces the estimate. A blow, or a slice cut short by an impact, may lower the estimate but never raise it. Only the same pair of features resumes; a renamed point starts from zero. A pair that stops touching is dropped. A sleeping island is not solved, so it keeps the loads it fell asleep with, and wakes already bearing its weight.
 
@@ -79,7 +79,7 @@ Agent operations, Studio, missions and fracture all reach the scene through `ups
 
 ## Benchmark
 
-`PhysicsBenchmark` builds fourteen scenes from integers and a fixed seed and steps them through the ordinary `Game.step`. Everything it reports except wall time is identical on every run.
+`PhysicsBenchmark` builds sixteen scenes from integers and a fixed seed and steps them through the ordinary `Game.step`. Everything it reports except wall time is identical on every run.
 
 | Scene | Contents |
 | --- | --- |
@@ -94,6 +94,7 @@ Agent operations, Studio, missions and fracture all reach the scene through `ups
 | `ragdolls` | Eight limp figures of eleven bodies each, on cone-twist and hinge joints with limits and friction, dropped in a heap onto a floor |
 | `cart` | A 300 kg chassis on four sprung 20 kg wheels, driven by its rear axle across generated terrain with the front wheels held turned |
 | `piles`, `mound`, `field`, `crowd` | A hundred separate walls, one large heap, 1,600 crates with a ball rolled through them, and 32 figures apart: see [Islands.md](Islands.md) |
+| `mill`, `rollers` | Fourteen thin blades that motors swing into posts, and forty round bodies rolling and spinning to rest on cloths and ramps: see [Settling.md](Settling.md) |
 
 ```sh
 swift build -c release --product meridian
@@ -101,7 +102,7 @@ swift build -c release --product meridian
 .build/release/meridian call physicsBenchmark '{"scene":"pile","ticks":1800,"velocityIterations":12,"positionIterations":6}'
 ```
 
-`start` is `warm`, `cold` or `both`. A cold run solves every slice from zero, which is the solver as it was. `joints` is `block` or `rows`: `rows` solves six-axis joints one row at a time with no inertia floor, the baseline the block solve is measured against. It changes nothing in scenes without six-axis joints. `substeps`, `velocityIterations` and `positionIterations` override the open scene's settings for the run. The open scene is not touched. `broadphase` is `automatic`, `sweep` or `tree` and forces how overlapping colliders are found; the three give the same run, checksum included, and differ only in time. `islands` is `split`, `together` or `before`, and `threads` is 1 to 64; [Islands.md](Islands.md) describes both, with the fields `islands`, `largestIsland`, `awakeBodies` and `sleeping`.
+`start` is `warm`, `cold` or `both`. A cold run solves every slice from zero, which is the solver as it was. `joints` is `block` or `rows`: `rows` solves six-axis joints one row at a time with no inertia floor, the baseline the block solve is measured against. It changes nothing in scenes without six-axis joints. `substeps`, `velocityIterations` and `positionIterations` override the open scene's settings for the run. The open scene is not touched. `without` names corrections to leave out, or `all`: `drives`, `depths`, `spin`, `squeezed`, `stops` and `stalls`, which [Settling.md](Settling.md) describes. With all of them left out every checksum from before them stands. `broadphase` is `automatic`, `sweep` or `tree` and forces how overlapping colliders are found; the three give the same run, checksum included, and differ only in time. `islands` is `split`, `together` or `before`, and `threads` is 1 to 64; [Islands.md](Islands.md) describes both, with the fields `islands`, `largestIsland`, `awakeBodies` and `sleeping`.
 
 | Field | Meaning |
 | --- | --- |

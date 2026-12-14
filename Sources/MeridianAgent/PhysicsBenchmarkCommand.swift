@@ -3,7 +3,7 @@ import Meridian
 
 extension Catalog {
     static let benchmarkCommands: [String: Operation] = [
-        "physicsBenchmark": Operation("Measure the rigid-body solver on fixed workloads: a 10-box stack, a 5-level pyramid of 55 boxes, a 20-link rod chain, 200 mixed boxes and spheres penned on terrain (pile), the same pile of boxes, balls, capsules, cylinders and hulls (shapes), the same on a triangle-mesh dish (landscape), 2,500 scattered over a flat mesh among posts (scatter), a 30-plank hinged bridge under six crates (bridge), eight limp jointed figures in a heap (ragdolls), a four-wheeled cart driving on sprung axles (cart), a hundred separate six-box walls (piles), 392 mixed bodies in one pen (mound), 1,600 sleeping crates with one ball rolling through (field) and 32 limp figures laid out apart (crowd). Reports rest tick, residual penetration, drift (the largest joint error for the jointed scenes) and energy in SI units, solver work per slice, islands per slice and the largest island, bodies awake per tick and asleep at the end, and wall milliseconds per solved tick. Everything but the time is identical on every run and for any number of threads. Does not touch the open scene.", [
+        "physicsBenchmark": Operation("Measure the rigid-body solver on fixed workloads: a 10-box stack, a 5-level pyramid of 55 boxes, a 20-link rod chain, 200 mixed boxes and spheres penned on terrain (pile), the same pile of boxes, balls, capsules, cylinders and hulls (shapes), the same on a triangle-mesh dish (landscape), 2,500 scattered over a flat mesh among posts (scatter), a 30-plank hinged bridge under six crates (bridge), eight limp jointed figures in a heap (ragdolls), a four-wheeled cart driving on sprung axles (cart), a hundred separate six-box walls (piles), 392 mixed bodies in one pen (mound), 1,600 sleeping crates with one ball rolling through (field), 32 limp figures laid out apart (crowd), fourteen centimetre-thin blades on 400 N·m motors each meeting a thin fixed post, which sleeps once every blade has stopped at its post (mill, hardest at one substep) and forty balls, capsules and cylinders rolling and spinning to rest on cloths with rolling and spin coefficients (rollers). Reports rest tick, residual penetration, drift (the largest joint error for the jointed scenes) and energy in SI units, solver work per slice, islands per slice and the largest island, bodies awake per tick and asleep at the end, and wall milliseconds per solved tick. Everything but the time is identical on every run and for any number of threads. Does not touch the open scene.", [
             "scene": PhysicsBenchmark.allCases.map(\.rawValue).joined(separator: " | ") + ". Default runs all",
             "ticks": "ticks per scene, default \(PhysicsBenchmark.defaultTicks)",
             "start": "warm (default) resumes kept contact and joint loads | cold solves every slice from zero | both",
@@ -12,6 +12,7 @@ extension Catalog {
             "threads": "1...64 threads that may solve islands at once, default 1. Same result for any number; only the time differs",
             "sweeps": "turning (default) follows a body that turns fast enough to carry a point through the thinnest thing it meets | travel sweeps every pair by how its centres travel, as before sweeps followed rotation: every checksum from before then stands. Comparisons only",
             "limbs": "box (default) keeps the box arms and legs the figures of ragdolls and crowd were first measured with, so their checksums stand | capsule gives them capsule limbs, as the ragdoll preset now fits them. Only those two scenes take it",
+            "without": "corrections to leave out, by name and separated by commas, or all: " + PhysicsChange.allCases.map(\.rawValue).joined(separator: " | ") + ". drives bounds how far the position pass may turn a body a motor drives; depths keeps every point of a contact patch no deeper than its pair; spin is friction about the contact normal, the hold against starting to roll and the rolling and spin coefficients of materials; squeezed lets a body held between two others sleep; stops has a joint's locks answer its stops, motors and friction at once; stalls gives a turning pair that closes where it already touches one slice of no length in a substep and then leaves it to its rows. With all left out every checksum from before them stands. Comparisons only",
             "joints": "block (default) solves each mechanism's locked rows together over an inertia floor | rows solves six-axis joints one row at a time, the baseline",
             "substeps": "1...16, default from the open scene",
             "velocityIterations": "1...64, default from the open scene",
@@ -38,6 +39,8 @@ struct PhysicsBenchmarkReport: Encodable {
     var limbs: String?
     /// Present only when turning was not followed.
     var sweeps: String?
+    /// The corrections left out, present only when some were.
+    var without: [String]?
     var warm, cold: [PhysicsBenchmark.Result]?
 }
 
@@ -106,10 +109,16 @@ extension AgentSession {
         let sweeps = try a.optionalString("sweeps") ?? "turning"
         guard ["turning", "travel"].contains(sweeps) else { throw Fault("sweeps must be turning or travel") }
         if sweeps == "travel" { report.sweeps = sweeps }
+        var without = Set<PhysicsChange>()
+        for name in (try a.optionalString("without") ?? "").split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            if name == "all" { without = Set(PhysicsChange.allCases) } else if let change = PhysicsChange(rawValue: name) { without.insert(change) }
+            else { throw Fault("without takes all or any of " + PhysicsChange.allCases.map(\.rawValue).joined(separator: ", ")) }
+        }
+        if !without.isEmpty { report.without = without.map(\.rawValue).sorted() }
         func run(_ scene: PhysicsBenchmark, warm: Bool) throws -> PhysicsBenchmark.Result {
             try scene.run(physics: physics, ticks: ticks, warm: warm, pairs: pairs, direct: direct,
                           together: islands == "together", before: islands == "before", threads: threads,
-                          capsuleLimbs: limbs == "capsule", turning: sweeps == "turning")
+                          capsuleLimbs: limbs == "capsule", turning: sweeps == "turning", without: without)
         }
         if start != "cold" { report.warm = try scenes.map { try run($0, warm: true) } }
         if start != "warm" { report.cold = try scenes.map { try run($0, warm: false) } }

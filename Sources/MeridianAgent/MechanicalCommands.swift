@@ -19,6 +19,8 @@ extension Catalog {
             "friction": "dry Coulomb coefficient, 0...1", "restitution": "normal coefficient of restitution, 0...1",
             "roughness": "RMS surface relief in meters, 0...0.1, independent of optical roughness",
             "porosity": "open pore fraction, 0...1",
+            "rolling": "resistance to rolling for a ball, capsule or cylinder on this material, 0...1: the opposing moment over load times the radius rolled on. A ball stops in 7v²/(10·rolling·g) and stands on a slope whose tangent is less. Null returns it to the small value relief and loss give. The larger of two materials decides",
+            "spin": "resistance to spinning in place on this material, 0...1, measured the same way. Null returns it to the value relief and friction give",
             "remove": "delete an unbound custom material"
         ]),
         "fluidContact": Operation("Sample immersion, pressure above ambient, current, local acceleration and density at a world point in a tank, basin or sea. Returns null when dry.", required: ["point"], [
@@ -139,6 +141,9 @@ extension AgentSession {
         material.restitution = try a.double("restitution", default: material.restitution, in: 0...1)
         material.roughness = try a.double("roughness", default: material.roughness, in: 0...0.1)
         material.porosity = try a.double("porosity", default: material.porosity, in: 0...1)
+        for (key, path) in [("rolling", \PhysicalMaterial.rolling), ("spin", \PhysicalMaterial.spin)] where a.fields[key] != nil {
+            material[keyPath: path] = a.fields[key] == .null ? nil : try a.double(key, default: 0, in: 0...1)
+        }
         try game.setPhysicalMaterial(material, named: name)
         return changed(material)
     }

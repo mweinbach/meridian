@@ -99,6 +99,8 @@ struct JointRow {
     /// reaction that positions are led by. See `MechanismState.lead`.
     var resumed = 0.0
     var leads = true
+    /// The row of a motor, which adds speed of its own instead of answering a load.
+    var drives = false
     /// Position pass: the shift wanted along the row and the bounds on what
     /// has been shifted so far. A row with `projects` false is velocity only.
     var correction = 0.0, shiftLower = -Double.infinity, shiftUpper = Double.infinity
@@ -108,6 +110,11 @@ struct JointRow {
     var block = false
     /// One of three rows that share a load kept as a world vector.
     var vector = false
+    /// The locks of this row's own joint, and what each gives back per unit
+    /// of this row's impulse. Empty for a lock, and for a row whose joint
+    /// has none. See `MechanismRows.answer`.
+    var held = 0..<0
+    var relief = SIMD8<Double>()
 
     /// Along `axis` through A's frame origin.
     init(link: Int, slot: Int, i: Int, j: Int, _ a: RigidBody, _ b: RigidBody, along axis: D3, _ pose: JointPose) {

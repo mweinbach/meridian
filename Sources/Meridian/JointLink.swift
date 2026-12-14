@@ -21,7 +21,7 @@ struct MechanismLink {
     /// of its row, so a stop resumes only while it is still engaged and a
     /// motor never starts above its present maximum.
     func build(index: Int, _ a: RigidBody, _ b: RigidBody, _ pose: JointPose, dt: Double, loads: [Double]?,
-               into rows: inout [JointRow], scratch: inout [Double]) {
+               answers: Bool = true, into rows: inout [JointRow], scratch: inout [Double]) {
         let all = joint.linear + joint.angular
         let first = rows.count
         for (n, slot) in slots.enumerated() where slot.role == .lock {
@@ -48,7 +48,10 @@ struct MechanismLink {
             case .drive: continue
             }
             guard row.free > 1e-30 else { continue }
-            if held { row.reduced = Self.reduce(row, by: rows[first..<first + locks], scratch: &scratch) }
+            if held {
+                row.reduced = Self.reduce(row, by: rows[first..<first + locks], scratch: &scratch)
+                if answers { row.answered(by: first..<first + locks, scratch) }
+            }
             switch slot.role {
             case .lock: continue
             case .limit:
@@ -63,6 +66,7 @@ struct MechanismLink {
                 if let motor = all[k].motor {
                     row.bias = -motor.velocity
                     row.bound(motor.maxForce * dt)
+                    row.drives = true
                 } else { row.bound((all[k].friction ?? 0) * dt) }
             case .spring:
                 var error = pose.coordinate(k) - all[k].spring!.target
@@ -75,7 +79,7 @@ struct MechanismLink {
         }
         if let drive = joint.drive {
             turn(drive, index: index, a, b, pose, locks: held ? rows[first..<first + locks] : rows[first..<first], dt: dt,
-                 loads: loads, into: &rows, scratch: &scratch)
+                 loads: loads, answers: answers, into: &rows, scratch: &scratch)
         }
         guard loads != nil else { return }
         if joint.breakForce != nil || joint.breakTorque != nil {
@@ -99,8 +103,8 @@ struct MechanismLink {
     /// rolls a limb about its own length or swings it from one end. Its kept
     /// load is one torque vector in world axes, spread over the three slots.
     private func turn(_ drive: Joint.OrientationDrive, index: Int, _ a: RigidBody, _ b: RigidBody, _ pose: JointPose,
-                      locks: ArraySlice<JointRow>, dt: Double, loads: [Double]?, into rows: inout [JointRow],
-                      scratch: inout [Double]) {
+                      locks: ArraySlice<JointRow>, dt: Double, loads: [Double]?, answers: Bool,
+                      into rows: inout [JointRow], scratch: inout [Double]) {
         let base = slots.count - 3
         let units = [D3(1, 0, 0), D3(0, 1, 0), D3(0, 0, 1)]
         let trial = units.map { JointRow(link: index, slot: base, i: i, j: j, a, b, about: $0) }
@@ -130,6 +134,10 @@ struct MechanismLink {
             // the iteration's lock solves a million times over.
             guard row.free > 1e-30, values[k] > row.free * 1e-4 else { continue }
             row.reduced = min(row.free, values[k])
+            if answers, !locks.isEmpty {
+                _ = Self.reduce(row, by: locks, scratch: &scratch)
+                row.answered(by: locks.indices, scratch)
+            }
             guard row.spring(drive.spring, error: error.projected(on: axis), dt: dt) else { continue }
             row.vector = true
             if let kept { row.impulse = min(row.upper, max(row.lower, kept.projected(on: axis) * dt)) }
@@ -173,6 +181,21 @@ struct MechanismLink {
 }
 
 extension JointRow {
+    /// Keep what the joint's locks give back to this row, from what `reduce`
+    /// just left in `scratch`: the factor of the locks and this row's
+    /// coupling to them, half solved.
+    fileprivate mutating func answered(by locks: Range<Int>, _ scratch: [Double]) {
+        let n = locks.count
+        var p = n - 1
+        while p >= 0 {
+            var sum = scratch[36 + p]
+            for q in (p + 1)..<n { sum -= scratch[6 * q + p] * relief[q] }
+            relief[p] = sum / scratch[6 * p + p]
+            p -= 1
+        }
+        held = locks
+    }
+
     /// Net linear and angular impulse a run of rows carries, in world axes.
     static func transmitted(_ rows: ArraySlice<JointRow>) -> (force: D3, torque: D3) {
         var force = D3.zero, torque = D3.zero

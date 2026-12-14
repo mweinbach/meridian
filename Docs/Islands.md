@@ -45,7 +45,7 @@ With more than one thread, a slice whose rows outside its largest island number 
 
 A body counts quiet ticks. It is quiet when all of these hold:
 
-- Something bears it: a contact from below, or a joint.
+- Something bears it: a contact from below, a joint, or contacts that press it from opposite sides, as two leaning walls hold a ball between them.
 - It is slow: under 0.04 m/s, and turning under 0.05 m/s at its own reach.
 - It has not moved more than 4 mm from where its count began.
 - If a joint holds it, its velocity changed by less than 0.0005 m/s over the tick. A pendulum at the top of its swing is slow but turning back.
@@ -235,6 +235,8 @@ What changed in the figures:
 - **Settling times** moved both ways, as they do when anything changes in a heap: shapes 1121 to 1114, the bridge 808 to 1051. The mound no longer sleeps whole; see the limits.
 - **Time** in the ten scenes that did not move is within the run-to-run spread: the gate is a few multiplies and a compare per pair. Back to back, pile 4.64 and 4.88 ms, piles 14.2 and 14.6, crowd 8.1 and 8.3, landscape 8.4 and 8.6, scatter 56.1 and 56.9, pyramid 3.51 and 3.55.
 
+**Since then** six corrections have moved ten of the fourteen scenes again: friction against spin and rolling, a bound on contact depth, a joint's locks answering its other rows at once, and a rule that keeps two turning bodies from stopping the clock. [Settling.md](Settling.md) has the present figures for every scene, and `"without":"all"` gives the tables of this page as printed.
+
 **Thread sanitizer.** `swift test --sanitize=thread --filter "PhysicsIslandTests|IslandCrossLaneTests|PhysicsIslandCommandTests|TurningSweepTests"` runs every test that sets more than one thread: 19 tests, no failures, and no report from the sanitizer. `testAnyNumberOfThreadsGivesTheSameBytes` is the one that puts islands on worker threads, with `piles` and `crowd` on two and five.
 
 **A box on a slope**, held by friction, awake, over ten seconds:
@@ -264,11 +266,11 @@ Threads help where there are many islands with real work in each: 1.7 times on a
 ## Limits
 
 - **A body on a spring is not held.** If friction alone keeps it on a slope, as with a parked cart on sprung wheels, it creeps as every body did, and it sleeps only once it is within 0.0005 m/s of rest.
-- **The last roller sets the time.** A heap is asleep when its last body stops. A ball still turning, or rolling at a centimetre a second, keeps its whole island awake for many seconds: 1,582 ticks in the pile. Rolling resistance, not the sleep rule, is what would shorten this.
+- **The last roller sets the time.** A heap is asleep when its last body stops, and a ball rolling at a centimetre a second keeps its whole island awake. Friction against spin, a hold against starting to roll and sleep for a body wedged between two others now shorten this ([Settling.md](Settling.md)): the pile sleeps at tick 472 where it took 1,582. A ball on stone still rolls a long way, because the rolling coefficient derived for stone is about a thousandth; a material that sets `rolling` stops it.
 - **A very slow topple can be put to sleep.** A body gathering speed from rest more slowly than 0.05 m/s² moves less than 4 mm in 24 ticks and sleeps where it stands. The post in the test leans 0.6° past balance and is safe; a much slighter lean was not tried.
 - **Calming is not physical.** A jointed island that is borne, grounded and slower than 0.04 m/s loses a thirtieth of its speed each tick. A hanging body swinging that slowly is brought to rest sooner than its own friction would bring it.
-- **A bridge takes seventeen seconds to sleep**, and a heap of box-limbed figures four. Both are still to the eye long before. With capsule limbs the heap takes twenty-nine seconds.
-- **A ball spinning in place never stops.** Nothing resists spin about the line through a contact, so a ball left turning on the spot keeps its island awake for good. The mound now ends with two such balls, at 0.40 and 0.13 rad/s, and the capsule that touches them: 389 of 392 bodies asleep, none moving, at 3,000 ticks. Before sweeps followed rotation its last body happened to stop, at tick 1496.
+- **A bridge takes twenty-four seconds to sleep**, tick 1447, and a heap of box-limbed figures three, tick 169. Both are still to the eye long before. With capsule limbs the heap is not asleep at 3,000 ticks at the default four substeps, and sleeps within six seconds at two, three, six and eight; [Settling.md](Settling.md) says what was traced.
+- **A ball spinning in place now stops.** Friction about the contact normal resists it, where nothing did. The mound ended with two such balls, at 0.40 and 0.13 rad/s, and 389 of its 392 bodies asleep at 3,000 ticks; it now sleeps whole at tick 1048.
 - **A graze is not a touch.** A waking body may overlap a sleeping one by up to the fall of one substep, 0.17 mm, for part of a slice without waking it.
 - **Most edits wake everything.** Only an impulse, a velocity, a joint's values, a coupling, a ragdoll bone and a trigger's slide wake one island. Putting, moving or removing an entity wakes the scene.
 - **Finding contacts is not threaded**, so threads gain at most what the solve costs, and nothing below 1,500 rows outside the largest island.
@@ -286,4 +288,6 @@ Threads help where there are many islands with real work in each: 1.7 times on a
 | `PhysicsRest.swift`, `PhysicsRestSettle.swift` | Sleep counts, the rules above, calming, waking one island |
 | `BodyIslands.swift` | `BodyIsland`, `Game.bodyIslands`, `Game.bodyIsland(of:)`, `Game.physicsThreads` |
 | `PhysicsBenchmarkIslands.swift` | The four scenes |
+| `PhysicsBenchmarkTurning.swift` | `mill` and `rollers` |
+| `PhysicsChanges.swift` | The corrections `without` can leave out |
 | `PhysicsBenchmarkCommand.swift` (agent) | `physicsBenchmark`, `physicsIslands`, `physicsThreads` |

@@ -21,6 +21,11 @@ struct TurningSweep {
     private let overlaps: Bool
     /// The shortest a slice is cut for a pair that only rests, as a fraction of this one.
     private let least: Double
+    /// The solver has already had a slice of no length in which to stop
+    /// this pair closing where it touches.
+    private let answered: Bool
+    /// A fraction no greater than this is a slice cut to nothing.
+    static let instant = 1e-5
 
     /// How far turning alone can carry a point of either collider in the slice.
     private static func swing(_ a: RigidBody, _ b: RigidBody, duration: Double) -> Double {
@@ -34,17 +39,29 @@ struct TurningSweep {
     /// pair, the distance below which straight travel is not swept either.
     /// The carriers are the bodies that own `a` and `b`, for colliders that
     /// have one; `substep` is the length of the substep the slice is part of.
+    ///
+    /// A pair that touches and closes where it touches cuts the slice to
+    /// nothing, so that the solver stops the approach before either moves.
+    /// That is worth doing once. Two limbs flung into one another at
+    /// 20 rad/s overlap where the solver's patch and the deepest point of
+    /// the overlap are not the same point, and what the rows leave at the
+    /// one still closes at the other: the pair cut every slice of the tick
+    /// to nothing, and the next tick's, and a heap of eight figures hung in
+    /// the air for twenty-five ticks. `answered` says the pair has had its
+    /// slice in this substep. It is then the solver's, as a pair that
+    /// touches without closing is, and the slice is only kept short.
     static func fraction(_ a: RigidBody, _ b: RigidBody, carriers: (RigidBody?, RigidBody?), duration: Double,
-                         substep: Double) -> Double? {
+                         substep: Double, answered: Bool = false) -> Double? {
         guard a.motion.angular != .zero || b.motion.angular != .zero,
               swing(a, b, duration: duration) >= 0.5 * PairScale(a, b).feature else { return nil }
         var sweep = TurningSweep(SweptCollider(a, carrier: carriers.0), SweptCollider(b, carrier: carriers.1),
-                                 duration: duration, substep: substep)
+                                 duration: duration, substep: substep, answered: answered)
         return sweep.fraction()
     }
 
-    private init(_ a: SweptCollider, _ b: SweptCollider, duration: Double, substep: Double) {
+    private init(_ a: SweptCollider, _ b: SweptCollider, duration: Double, substep: Double, answered: Bool) {
         least = min(1, substep / (8 * duration))
+        self.answered = answered
         self.a = a
         self.b = b
         self.duration = duration
@@ -73,7 +90,7 @@ struct TurningSweep {
         // side of touching: by the fastest any point moves, a ten-thousandth
         // of the thinnest half-width.
         let most = travel.norm + Self.swing(a.body, b.body, duration: duration)
-        return min(1, t + min(1e-5, slack / most))
+        return min(1, t + min(Self.instant, slack / most))
     }
 
     private func pose(_ collider: SweptCollider, _ t: Double) -> RigidBody {
@@ -134,7 +151,7 @@ struct TurningSweep {
                 guard let p = solver.penetration(x, y, from: simplex, scale: scale.size) else { return 1 }
                 let approach = closing(one, two, along: p.normal, at: p.onA - p.normal * x.radius,
                                        p.onB + p.normal * y.radius, origin: origin, start: true)
-                return approach >= slack ? 0 : resting(most(p.normal))
+                return approach >= slack && !answered ? 0 : resting(most(p.normal))
             case .apart(let distance, let normal, let onA, let onB):
                 let gap = distance - x.radius - y.radius, bound = most(normal)
                 // Nothing on either shape moves towards the other along this line.
@@ -143,7 +160,7 @@ struct TurningSweep {
                                                       onB + normal * y.radius, origin: origin, start: t == 0)
                 if gap <= scale.skin * 0.5 {
                     // Touching. Begun so, it is the solver's unless the points close.
-                    if t == 0, actual < slack { return resting(bound) }
+                    if t == 0, actual < slack || answered { return resting(bound) }
                     if !overlaps || actual <= 0 || gap <= 0 { return t }
                 }
                 guard let step = step(gap, bound: bound, actual: actual, started: t > 0) else { return resting(bound) }
@@ -199,8 +216,8 @@ struct TurningSweep {
             case .overlapping:
                 guard t == 0 else { return t }
                 let deepest = x.support(-face.normal) - face.normal * x.radius
-                return closing(body, ground, along: face.normal, at: deepest, deepest, origin: body.position,
-                               start: true) >= slack ? 0 : resting(descent)
+                return !answered && closing(body, ground, along: face.normal, at: deepest, deepest, origin: body.position,
+                                            start: true) >= slack ? 0 : resting(descent)
             case .apart(let distance, let axis, let onA, let onB):
                 // The distance to the triangle bounds the time to any part
                 // of it. The straight sweep steps by the body's lowest point
@@ -213,7 +230,7 @@ struct TurningSweep {
                 if gap <= scale.skin * 0.5 {
                     // At an edge nothing can strike, the contact is a neighbour's.
                     if !face.strikes(onB, along: axis) { return 1 }
-                    return t == 0 && actual < slack ? resting(bound) : t
+                    return t == 0 && (actual < slack || answered) ? resting(bound) : t
                 }
                 guard let step = step(gap, bound: bound, actual: actual, started: t > 0) else { return resting(bound) }
                 t += step

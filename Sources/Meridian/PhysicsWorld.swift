@@ -112,6 +112,14 @@ struct PhysicsWorld {
     /// and leaves a touching pair to its rows only when a joint holds one of
     /// the two, as it was before a sweep followed turning.
     var followsTurning = true
+    /// Measurement only. Records which pairs are followed and how deep
+    /// pairs overlap. See `SweepProbe`.
+    var probe: SweepProbe?
+    /// Pairs for which a slice of this substep was cut to nothing because
+    /// they closed where they already touched. See `TurningSweep.fraction`.
+    private var answered = Set<UInt64>()
+    /// Measurement only. The corrections in force. See `PhysicsChange`.
+    var changes = PhysicsChanges() { didSet { patch.convex.bounded = changes.depths } }
     var calms: Bool { holds }
     var links: [JointLink] = []
     /// Six-axis joints and couplings: their links, rows and kept loads.
@@ -138,6 +146,8 @@ struct PhysicsWorld {
         self.settings = settings
         self.basins = basins
         self.surfaces = surfaces
+        self.surfaces.resists = changes.spin
+        mechanism.answers = changes.stops
         dragWork.removeAll(keepingCapacity: true)
         contacts.removeAll(keepingCapacity: true)
         touching.removeAll(keepingCapacity: true)
@@ -210,6 +220,7 @@ struct PhysicsWorld {
             // Split at successive times of impact. Recompute the sweep after
             // each solve so a rebound can hit another object in this same tick.
             // Bound work in jams; never advance blindly through an unsolved hit.
+            answered.removeAll(keepingCapacity: true)
             for _ in 0..<16 {
                 if remaining <= 0 { break }
                 poseFixtures()
@@ -404,7 +415,12 @@ struct PhysicsWorld {
         // points that touch.
         if followsTurning, let turned = TurningSweep.fraction(
             a, b, carriers: (a.owner.map { bodies[$0] }, b.owner.map { bodies[$0] }), duration: duration,
-            substep: substep) { return turned }
+            substep: substep, answered: changes.stalls && answered.contains(pairKey(i, j))) {
+            probe?.follow(a, b, duration: duration, fraction: turned)
+            // A slice cut to nothing is the solver's one chance at this pair.
+            if turned <= TurningSweep.instant { answered.insert(pairKey(i, j)) }
+            return turned
+        }
         let sweep = physicsSweep(a, b, duration: duration)
         guard sweep < 1, reports[pairKey(i, j)] != nil || !manifolds.loads(ManifoldCache.key(i, j)).isEmpty else {
             return sweep
@@ -435,6 +451,7 @@ struct PhysicsWorld {
             if let owner = b.owner { contacts[report].ownerB = bodies[owner].id }
         }
         if trigger { return }
+        if let probe { probe.touch(a, b, depth: patch.hits.reduce(0) { max($0, $1.depth) }) }
         let left = slot(i), right = slot(j)
         let origin = a.position - bodies[left].position
         // A manifold stores the midpoint of the overlapping faces. Probe

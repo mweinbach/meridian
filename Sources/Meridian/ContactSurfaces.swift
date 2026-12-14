@@ -6,7 +6,12 @@ struct ContactSurface {
     let pair: ContactMaterial?
     let water: FluidContact?
     let wetness: Float
+    /// The radius the pair rolls on, and the lever arms in metres that the
+    /// normal load resists rolling and spinning with. Zero resists nothing.
     let rollingRadius, rollingLimit: Double
+    var spinLimit = 0.0
+    /// A body standing still is held against starting to roll.
+    var holdsStill = false
 }
 
 /// Immutable geometry and fluid arrays for one mechanical tick. Never
@@ -29,6 +34,9 @@ struct ContactSurfaces {
     var settings = WorldPhysics()
     var tanks = [Tank]()
     var beds = BreakerBeds()
+    /// Measurement only. False resists rolling as before: by relief and
+    /// loss alone, once a body is already rolling, and spinning not at all.
+    var resists = true
 
     private func fluid(at point: D3, basins: [BasinDomain]) -> FluidContact? {
         for tank in tanks {
@@ -101,13 +109,20 @@ struct ContactSurfaces {
         let pair = ContactMaterial(one, two, wetness: film)
         // A deformed rolling patch shifts the center of pressure forward.
         // Bound the lever arm by local relief, material loss and traction.
-        var limit = 0.0
-        if radius > 0 && pair.roughness > 0 {
-            let slope = min(0.25, sqrt(pair.roughness / radius))
-            limit = radius * min(pair.friction, slope * pair.lossFactor)
+        // The half-width of the patch over the rolling radius: what the
+        // relief of the two surfaces flattens, to a quarter at most.
+        var limit = 0.0, spin = 0.0
+        let slope = radius > 0 && pair.roughness > 0 ? min(0.25, sqrt(pair.roughness / radius)) : 0
+        if !resists {
+            if slope > 0 { limit = radius * min(pair.friction, slope * pair.lossFactor) }
+        } else if radius > 0 {
+            // Neither can exceed what sliding friction gives at the full radius.
+            let rolling = pair.rolling ?? slope * pair.lossFactor
+            limit = radius * min(pair.friction, rolling)
+            spin = radius * min(pair.friction, pair.spin ?? slope * pair.friction * 2 / 3)
         }
         return ContactSurface(pair: legacy ? nil : pair, water: water, wetness: Float(film),
-                              rollingRadius: radius, rollingLimit: limit)
+                              rollingRadius: radius, rollingLimit: limit, spinLimit: spin, holdsStill: resists)
     }
 }
 
