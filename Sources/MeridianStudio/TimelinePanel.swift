@@ -92,7 +92,7 @@ func nextName(_ stem: String, _ taken: some Sequence<String>) -> String {
 private struct Readout: View {
     let text: String
     var tint = Ink.mint
-    var body: some View { Text(text).font(.system(size: 11, design: .monospaced)).foregroundStyle(tint) }
+    var body: some View { Text(text).font(.system(size: 11, design: .monospaced)).foregroundStyle(tint).lineLimit(1).fixedSize() }
 }
 
 struct TimelineHeader: View {
@@ -129,7 +129,13 @@ struct TimelineHeader: View {
                 .disabled(doc == nil)
             Readout(text: rate.timecode(time))
             Readout(text: "f \(Int(rate.frame(Double(time)).rounded(.down)))", tint: Ink.muted)
-            if let doc { Readout(text: "/ \(rate.timecode(doc.duration))", tint: Ink.muted) }
+            if let doc {
+                // The total gives way first when the toolbar is tight; the Length field still states it.
+                ViewThatFits(in: .horizontal) {
+                    Readout(text: "/ \(rate.timecode(doc.duration))", tint: Ink.muted)
+                    Color.clear.frame(width: 0, height: 0)
+                }.layoutPriority(1)
+            }
             if editor.resumeAfterSeek != nil { ProgressView().controlSize(.mini) }
             Spacer(minLength: 6)
             if let doc { timing(doc) }
@@ -191,7 +197,7 @@ struct TimelineHeader: View {
     @ViewBuilder private func timing(_ doc: TimelineDocument) -> some View {
         let rate = editor.timeline.rate
         HStack(spacing: 4) {
-            Text("Length").foregroundStyle(Ink.muted)
+            Text("Length").foregroundStyle(Ink.muted).lineLimit(1).fixedSize()
             NumberField(value: rate.frame(Double(doc.duration)).rounded(), fieldLabel: "Length in frames") { frames in
                 let ticks = Int(rate.tick(frame: frames.rounded()))
                 guard (1...5_184_000).contains(ticks) else { editor.message = "Use one frame to one day."; return }
@@ -199,7 +205,7 @@ struct TimelineHeader: View {
                 else { editor.updateSequence { $0.duration = ticks } }
             }.frame(width: 62)
             if let name = editor.timeline.loop {
-                Text("Offset").foregroundStyle(Ink.muted)
+                Text("Offset").foregroundStyle(Ink.muted).lineLimit(1).fixedSize()
                 NumberField(value: rate.frame(Double(editor.game.animations[name]?.offset ?? 0)).rounded(),
                             fieldLabel: "Loop offset in frames") { frames in
                     editor.setLoopTiming(offset: Int(rate.tick(frame: frames.rounded())))
