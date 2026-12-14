@@ -183,6 +183,7 @@ public final class AgentSession {
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
         if Catalog.colliderCommands[op] != nil { return try colliderOperation(op, a) }
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
+        if Catalog.rigCommands[op] != nil { return try rigOperation(op, a) }
         if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
         if Catalog.cacheCommands[op] != nil { return try cacheOperation(op, a) }
         if Catalog.jointCommands[op] != nil { return try jointOperation(op, a) }

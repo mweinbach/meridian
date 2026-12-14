@@ -89,14 +89,38 @@ struct GLTFDocument: Decodable {
         let targets: [[String: Int]]?
         let extras: Extras?
     }
-    struct Geometry: Decodable { let primitives: [Primitive]; let weights: [Float]? }
+    struct Geometry: Decodable {
+        /// `extras.targetNames`, the convention exporters use to name morph targets.
+        struct Extras: Decodable {
+            let targetNames: [String]?
+            enum Key: CodingKey { case targetNames }
+            init(from decoder: Decoder) {
+                let fields = try? decoder.container(keyedBy: Key.self)
+                targetNames = try? fields?.decode([String].self, forKey: .targetNames)
+            }
+        }
+        let primitives: [Primitive]
+        let weights: [Float]?
+        let extras: Extras?
+    }
     struct Node: Decodable {
+        /// A joint's own rotation limits, written for authored skeletons.
+        struct Extras: Decodable {
+            struct Limit: Decodable { let min, max: [Double] }
+            let limit: Limit?
+            enum Key: CodingKey { case meridianLimit }
+            init(from decoder: Decoder) {
+                let fields = try? decoder.container(keyedBy: Key.self)
+                limit = try? fields?.decode(Limit.self, forKey: .meridianLimit)
+            }
+        }
         let name: String?
         let mesh, skin: Int?
         let children: [Int]?
         let translation, scale: V3?
         let rotation: V4?
         let matrix, weights: [Float]?
+        let extras: Extras?
     }
     struct Scene: Decodable { let nodes: [Int]? }
     struct Skin: Decodable {

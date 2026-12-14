@@ -118,6 +118,8 @@ struct Workspace: View {
                         PoseInspector(editor: editor)
                     } else if editor.meshShown != nil {
                         MeshEditPanel(editor: editor)
+                    } else if editor.weightPainting != nil {
+                        WeightPaintPanel(editor: editor)
                     } else { Inspector(editor: editor).disabled(editor.playing) }
                 }.frame(width: 295)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)

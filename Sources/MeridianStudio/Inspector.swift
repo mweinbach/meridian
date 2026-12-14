@@ -255,6 +255,7 @@ struct Inspector: View {
                 groomSettings(item.hair ?? HairSettings())
             }
         }
+        if let binding = editor.game.bindings[item.mesh] { RigPanel(editor: editor, item: item, binding: binding) }
         if let model = editor.game.model(item.mesh), !model.jointNames.isEmpty {
             if item.parent == nil && item.retarget == nil && !model.animations.isEmpty {
                 PlayerModelPanel(editor: editor, actor: item, model: model)

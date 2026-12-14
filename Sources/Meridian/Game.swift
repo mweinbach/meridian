@@ -75,6 +75,8 @@ public struct Entity: Codable, Sendable, Equatable {
     public var joint: String?
     /// Layers, joint keys and constraints over the clip, on the world clock.
     public var poseStack: PoseStack?
+    /// Shape key values on this entity, by key name, over the model's own.
+    public var shapeKeys: [String: Float]?
     /// Makes this entity a camera that shots can look through. Never drawn.
     public var camera: CameraRig?
     var fragment: FractureFragment?
@@ -350,7 +352,7 @@ public final class Game {
         for id in entities.keys.sorted() where rebuilt.contains(entities[id]!.mesh) {
             try validateCollider(entities[id]!, in: entities, assets: updated)
         }
-        assets = updated
+        try installShapes(updated, changed: key)
         for name in rebuilt {
             invalidateDeformations(using: name)
             refreshColliders(using: name)
@@ -1129,7 +1131,7 @@ public final class Game {
         return nil
     }
 
-    private func parts(of model: Model, for entity: Entity, eye: D3, fovY: Float?) -> [Model.Part] {
+    func parts(of model: Model, for entity: Entity, eye: D3, fovY: Float?) -> [Model.Part] {
         guard let key = poseKey(for: entity, clock: poseClock, eye: eye, fovY: fovY) else { return model.parts }
         let parts: [Model.Part]
         switch poses[key] {
@@ -1490,6 +1492,8 @@ public final class Game {
         var bodyJoints: [String: Joint]? = nil
         var couplings: [String: JointCoupling]? = nil
         var ragdolls: [String: Ragdoll]? = nil
+        var skeletons: [String: Skeleton]? = nil
+        var bindings: [String: SkinBinding]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1543,7 +1547,9 @@ public final class Game {
                                 edits: edits.isEmpty ? nil : edits,
                                 bodyJoints: mechanisms.joints.isEmpty ? nil : mechanisms.joints,
                                 couplings: mechanisms.couplings.isEmpty ? nil : mechanisms.couplings,
-                                ragdolls: ragdolls.isEmpty ? nil : ragdolls)
+                                ragdolls: ragdolls.isEmpty ? nil : ragdolls,
+                                skeletons: assets.rigging.skeletons.isEmpty ? nil : assets.rigging.skeletons,
+                                bindings: assets.rigging.bindings.isEmpty ? nil : assets.rigging.bindings)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1659,6 +1665,7 @@ public final class Game {
             try Task.checkCancellation()
             try library.build(shapes[key]!, as: key)
         }
+        try library.installRigging(skeletons: snapshot.skeletons ?? [:], bindings: snapshot.bindings ?? [:], keeping: keepShapes)
         try library.installPoseClips(snapshot.poseClips ?? [:])
         let materials = snapshot.physicalMaterials ?? [:]
         guard materials.count <= 4096, materials.allSatisfy({ Self.validMaterialName($0.key) && $0.value.isValid }),

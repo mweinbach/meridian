@@ -62,10 +62,11 @@ extension PoseClock {
 
     /// Add layers, joint keys and constraints to a base sample.
     func stacked(_ base: PoseSample?, _ entity: Entity) -> PoseSample? {
-        let stacks = stacks(for: entity.id, entity: entity)
-        guard !stacks.isEmpty else { return base }
+        let stacks = stacks(for: entity.id, entity: entity), keys = ShapeKeySample.list(entity.shapeKeys)
+        guard !stacks.isEmpty || !keys.isEmpty else { return base }
         var sample = base ?? PoseSample(current: ClipSample(clip: nil, time: 0, loop: false))
-        var changed = false
+        sample.shapeKeys = keys
+        var changed = !keys.isEmpty
         for (stack, tick) in stacks {
             for layer in stack.layers ?? [] {
                 let weight = layer.weight?.weight(at: tick) ?? 1

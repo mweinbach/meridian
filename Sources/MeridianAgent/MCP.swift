@@ -44,7 +44,8 @@ public final class MCPServer {
             return .object(shape)
         }
         if let film = filmParameter(name, operation: operation) ?? poseParameter(name, operation: operation)
-            ?? usdParameter(name, operation: operation) ?? jointParameter(name, operation: operation) {
+            ?? usdParameter(name, operation: operation) ?? jointParameter(name, operation: operation)
+            ?? rigParameter(name, operation: operation) {
             shape = film
             shape["description"] = .string(description)
             return .object(shape)

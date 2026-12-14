@@ -7,13 +7,16 @@ public extension Game {
     /// and external buffers are embedded. Clips are sampled at 60 Hz as
     /// absolute local TRS and morph weights with linear interpolation.
     func exportAnimatedModel(_ key: String, assetRoot: URL, clips names: [String]? = nil) throws -> Data {
-        guard let file = assets.files[key], file.kind == "model", let model = assets.models[key], let scene = model.scene else {
+        guard let model = assets.models[key], let scene = model.scene,
+              boundSource(key) != nil || assets.files[key]?.kind == "model" else {
             throw TrackError("Model \(key) is not an imported, animated model")
         }
-        let url = try SceneAsset.resolve(file.path, root: assetRoot)
         let authored = model.authoredClipNames
         let chosen = names ?? authored
         for name in chosen where !authored.contains(name) { throw TrackError("Model \(key) has no authored clip \(name)") }
+        // A bound shape has no file: its model was built from these bytes.
+        if let data = boundSource(key) { return try AnimatedGLB.export(data, root: assetRoot, scene: scene, clips: chosen) }
+        let url = try SceneAsset.resolve(assets.files[key]!.path, root: assetRoot)
         return try AnimatedGLB.export(Data(contentsOf: url, options: .mappedIfSafe), root: url.deletingLastPathComponent(),
                                       scene: scene, clips: chosen)
     }

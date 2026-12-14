@@ -23,17 +23,19 @@ extension GLTFScene {
     }
 
     private func apply(_ c: ConstraintSample, rig: GLTFRig, frames: inout PoseFrames, local: inout [GLTFPose]) throws {
-        if c.kind == .limitRotation { return try clamp(c.limits, frames: &frames, local: &local) }
+        let limits = jointLimits.isEmpty ? c.limits
+            : c.limits + jointLimits.filter { own in !c.limits.contains { $0.joint == own.joint } }
+        if c.kind == .limitRotation { return try clamp(limits, frames: &frames, local: &local) }
         guard let name = c.joint, let j = rig.byName[name], let goal = c.target else { throw GLTFError("Unknown constraint joint") }
         let target = try resolve(goal, frames)
         switch c.kind {
         case .chain:
             guard let rootName = c.root, let root = rig.byName[rootName] else { throw GLTFError("Unknown chain root") }
             try solveChain(root: root, tip: j, target: target.point, pole: try c.pole.map { try resolve($0, frames).point },
-                           iterations: c.iterations, limits: c.limits, frames: &frames, local: &local)
+                           iterations: c.iterations, limits: limits, frames: &frames, local: &local)
         case .aim:
             try aim(j, at: target.point, axis: c.axis, up: c.up, frames: &frames, local: &local)
-            try clamp(c.limits, frames: &frames, local: &local)
+            try clamp(limits, frames: &frames, local: &local)
         case .copyTransform:
             if c.rotation, let rotation = target.rotation {
                 try frames.turn(j, by: (TrackRotation(rotation) * frames.orientation(j).conjugate).normalized, local: &local)
@@ -46,7 +48,7 @@ extension GLTFScene {
                 local[node] = pose
                 frames.refresh(from: j, local: local)
             }
-            try clamp(c.limits, frames: &frames, local: &local)
+            try clamp(limits, frames: &frames, local: &local)
         case .limitRotation: break
         }
     }

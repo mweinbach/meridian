@@ -3,7 +3,7 @@ import Foundation
 /// Read and write one animatable path of a value, for editors that key what
 /// an author sees. Writes clamp to the property's range like playback does.
 extension AnimationRegistry {
-    public static func value(_ path: String, of entity: Entity) -> [Double]? { entityPaths[path]?.read(entity) }
+    public static func value(_ path: String, of entity: Entity) -> [Double]? { entityAccess(path)?.read(entity) }
     public static func value(_ path: String, of light: PointLight) -> [Double]? { lightPaths[path]?.read(light) }
     public static func value(_ path: String, of environment: SceneEnvironment) -> [Double]? {
         environmentPaths[path]?.read(environment)
@@ -11,7 +11,7 @@ extension AnimationRegistry {
     public static func value(_ path: String, of camera: Camera) -> [Double]? { cameraPaths[path]?.read(camera) }
 
     public static func set(_ values: [Double], _ path: String, on entity: inout Entity) {
-        entityPaths[path]?.apply(values, to: &entity)
+        entityAccess(path)?.apply(values, to: &entity)
     }
     public static func set(_ values: [Double], _ path: String, on light: inout PointLight) {
         lightPaths[path]?.apply(values, to: &light)
