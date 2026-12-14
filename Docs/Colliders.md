@@ -258,7 +258,7 @@ A worked example: add a cube, make it a dynamic body, scale it to 1.6 × 0.6 × 
 - Two meshes are not swept against each other, as they give no contact.
 - Queries do not include terrain.
 - The decomposition cuts only across the entity's own axes and looks one cut ahead.
-- A pile of mixed shapes comes to rest and sleeps as a whole: `shapes` at tick 650, `landscape` at 942, the pile of boxes and spheres at 472 ([Settling.md](Settling.md); 1114, 812 and 1582 before friction against spin). The creep was every resting body being carried by the fall of one substep along whatever its contacts did not stop, and [Islands.md](Islands.md) describes what holds it. The time is set by the last body still rolling, which can be many seconds.
+- A pile of mixed shapes comes to rest and sleeps as a whole: `shapes` at tick 727, `landscape` at 534, the pile of boxes and spheres at 472 ([Settling.md](Settling.md); 1114, 812 and 1582 before friction against spin). The creep was every resting body being carried by the fall of one substep along whatever its contacts did not stop, and [Islands.md](Islands.md) describes what holds it. The time is set by the last body still rolling, which can be many seconds.
 - The bounds tree is rebuilt once a tick. An incrementally updated tree would be needed before it could beat the sweep for scattered bodies.
 
 ## Files

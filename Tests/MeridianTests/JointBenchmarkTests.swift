@@ -89,7 +89,7 @@ final class JointBenchmarkTests: XCTestCase {
         // At two seconds the heap is still falling in and overlaps by millimetres whatever the limbs
         // are, so the capsules are judged a little later, once it lies.
         let capsules = try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true)
-        XCTAssertEqual(capsules.checksum, "e1fb1a20c6d46ccb")
+        XCTAssertEqual(capsules.checksum, "cc1bf219ac938a2d")
         XCTAssertLessThan(capsules.drift, 0.002)
         XCTAssertLessThan(capsules.penetration, 0.002)
         // Scenes without figures are not touched by the option.
