@@ -39,7 +39,10 @@ extension TravelSolver {
                 for i in front {
                     let leg = body.legs[i], goal = model(states[i].ankle), top = rig.position(leg.thigh)
                     let flat = goal - top - b.up * dotD(goal - top, b.up), reach = 0.985 * leg.length
-                    error = min(error, -(dotD(top - goal, b.up) - max(0, reach * reach - dotD(flat, flat)).squareRoot()))
+                    // Out of reach sideways or along: lowering the shoulders cannot help.
+                    let room = reach * reach - dotD(flat, flat)
+                    guard room > 0 else { continue }
+                    error = min(error, max(-0.2 * leg.length, -(dotD(top - goal, b.up) - room.squareRoot())))
                 }
                 if error >= 0 { break }
             }

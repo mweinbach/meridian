@@ -123,5 +123,14 @@ struct TravelBody {
     }
 
     var legLength: Double { body.legLength }
+
+    /// How far a quadruped's paw can sit ahead of or behind its hip with the
+    /// girdle dropped a little: half the longest ground stroke a stance can take.
+    var stanceReach: Double {
+        legs.map { leg in
+            let h = (body.rest[leg.thigh].t.y - groundY) * 0.94, full = 0.96 * (leg.length + norm(leg.lift))
+            return (max(0, full * full - h * h)).squareRoot()
+        }.min() ?? 0
+    }
     var hipsHeight: Double { body.rest[limbs.hips].t.y - groundY }
 }

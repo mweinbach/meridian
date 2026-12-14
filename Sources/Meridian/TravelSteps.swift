@@ -39,6 +39,8 @@ struct TravelPlanner {
     /// The gait at a moment, with limp and load applied.
     func gait(speed: Double) -> TravelGaitState {
         var g = gaits.state(at: speed)
+        // A short-legged animal quickens its cadence rather than overreach.
+        if body.quadruped, body.stanceReach > 0 { g.rate = max(g.rate, speed * g.duty / (1.7 * body.stanceReach * scale)) }
         if let load = recipe.load, load > 0 {
             g.rate *= 1 + 0.08 * load; g.crouch += 0.04 * load * body.legLength; g.bounce *= 1 - 0.5 * load
             g.armSwing *= 1 - 0.85 * load; g.lean -= 0.05 * load
@@ -88,6 +90,11 @@ struct TravelPlanner {
             if k + 2 >= root.count { root.extend(to: k + 3) }
             let veff = effective(k)
             var g = gait(speed: veff)
+            // Offsets stay continuous, so a blend that wraps past a whole cycle never skips or repeats a step.
+            for i in 0..<legs {
+                let turn = g.offsets[i] - offsets[i]
+                g.offsets[i] = offsets[i] + turn - turn.rounded()
+            }
             if variation > 0 { g.rate *= 1 + 0.05 * variation * GeneratorSignal.fbm(Double(k) / 60 * 0.8, seed: seed &+ 77, octaves: 2, lacunarity: 2, gain: 0.5) }
             let moving = veff > 0.02 && k < root.stop
             let settled = (0..<legs).map { i -> Bool in

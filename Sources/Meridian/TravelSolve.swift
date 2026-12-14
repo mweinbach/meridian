@@ -132,8 +132,12 @@ struct TravelSolver {
             let thigh = rig.position(leg.thigh), goal = model(states[i].ankle)
             let horizontal = goal - thigh - b.up * dotD(goal - thigh, b.up)
             let reach = 0.985 * leg.length
-            drop = max(drop, dotD(thigh - goal, b.up) - max(0, reach * reach - dotD(horizontal, horizontal)).squareRoot())
+            let room = reach * reach - dotD(horizontal, horizontal)
+            // A four-legged body bobs, never collapses: a paw out of reach leaves its leg straight.
+            if body.quadruped, room <= 0 { continue }
+            drop = max(drop, dotD(thigh - goal, b.up) - max(0, room).squareRoot())
         }
+        if body.quadruped { drop = min(drop, 0.2 * (legs.map { body.legs[$0].length }.max() ?? 0)) }
         if drop > 0 { rig.move(body.limbs.hips, by: b.up * -drop) }
     }
 

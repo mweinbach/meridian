@@ -111,7 +111,8 @@ extension Game {
                 let line = ankle - hip, n = norm(line)
                 if n > 1e-9 {
                     let off = knee - hip - line * (dotD(knee - hip, line) / (n * n))
-                    if dotD(off, b.forward) * leg.pole < -0.005 * leg.length { backwards += 1 }
+                    // Which way the middle joint bends about the body's side axis, whatever the leg's angle.
+                    if dotD(cross3(line, off), b.left) / n * leg.pole > 0.005 * leg.length { backwards += 1 }
                 }
             }
             for limit in scene.jointLimits {
