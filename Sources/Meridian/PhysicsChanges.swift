@@ -26,11 +26,16 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// nothing once in a substep, and is then left to its rows, so that it
     /// cannot stop the clock. See `TurningSweep.fraction`.
     case stalls
+    /// No point of a contact patch is deeper than its pair by anything at
+    /// all, where `depths` left it a millimetre, so that the position pass
+    /// cannot part a pair that touches. Only with `depths`. See
+    /// `ConvexContacts.manifold`.
+    case parted
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
-    var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true
+    var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -39,5 +44,6 @@ struct PhysicsChanges: Equatable {
         squeezed = !left.contains(.squeezed)
         stops = !left.contains(.stops)
         stalls = !left.contains(.stalls)
+        parted = !left.contains(.parted)
     }
 }

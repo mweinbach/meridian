@@ -1,6 +1,6 @@
 # Driven bodies, friction against turning, and bodies that settle
 
-Six corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
+Seven corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
 
 | `without` | What it leaves out |
 | --- | --- |
@@ -10,6 +10,7 @@ Six corrections to the rigid-body solver. Each can be left out for a measurement
 | `squeezed` | Sleep for a body held between two others |
 | `stops` | A joint's locks answering its stops, motors, springs and friction at once |
 | `stalls` | A turning pair that closes where it touches left to its rows after one slice of no length |
+| `parted` | The millimetre by which `depths` still let a point be deeper than its pair, so that the position pass cannot part a pair that touches |
 
 ```sh
 .build/release/meridian call physicsBenchmark '{"scene":"ragdolls","ticks":600,"without":"spin,stops"}'
@@ -43,9 +44,9 @@ Blades that pass the post, of seven angles, debug build, `DrivenSweepTests`:
 
 ## No point of a patch deeper than its pair
 
-A clipped contact patch measured each point along the contact axis to the plane of the reference face. Where that face leant away from the axis the distance grew without limit: a corner 20 cm under the plane of a cap that leant 80° was reported a metre deep, and the position pass threw the pair apart. Moving a pair apart by its own depth along the axis separates it, so no point can need more, and none is now reported deeper than the pair plus a millimetre (`ConvexContacts`, `PhysicsClip.swift`).
+A clipped contact patch measured each point along the contact axis to the plane of the reference face. Where that face leant away from the axis the distance grew without limit: a corner 20 cm under the plane of a cap that leant 80° was reported a metre deep, and the position pass threw the pair apart. Moving a pair apart by its own depth along the axis separates it, so no point can need more, and `depths` reports none deeper than the pair plus a millimetre (`ConvexContacts`, `PhysicsClip.swift`). `parted`, below, takes the millimetre away.
 
-| Deepest point handed to the solver in 600 ticks | Before | Now |
+| Deepest point handed to the solver in 600 ticks | Before | With `depths` |
 | --- | ---: | ---: |
 | shapes | 1.017 m | 0.070 m |
 | mound | 0.112 m | 0.063 m |
@@ -120,6 +121,34 @@ A turning pair that closes where it already touches cuts the slice to nothing, s
 
 A pair now has one such slice in a substep. After it the pair is the solver's, as a pair that touches without closing is, and the slice is kept short enough that nothing comes further than the thinnest half-width before the pair is looked at again (`TurningSweep.fraction`). The deepest overlap in the heap while it falls, sampled every ten ticks, is 15 mm with the rule and 23 mm on the old code. `SweepStallTests` holds the heap to fewer than six slices a tick.
 
+## A pair that touches is not parted
+
+The heap of eight capsule-limbed figures did not fall asleep at the default four substeps: at 3,000 ticks 33 of its 88 bodies were asleep. One body kept its island awake, the left shin of one figure, which lay across the edge of another figure's torso and hung past it, held otherwise only by its knee. Slice by slice, at tick 1440:
+
+1. The shin overlaps the torso by 0.245 mm. Its contact is one point, and the contact axis leans from the normal of the torso's face, because the shin meets the edge of the box and not the face. The point's depth was measured along that axis to the plane of the face, which gives the pair's depth over the square of the cosine of the lean: 0.313 mm.
+2. The position pass takes out 0.85 of a point's depth less a slop of 0.01 mm, here 0.258 mm, which is more than the pair overlaps. The two are left 0.014 mm apart.
+3. A contact is made only for a pair that overlaps or is within 0.4 µm of it, so the next slice has none. The shin falls for that slice on its knee alone, ends it at 0.024 m/s and is 0.118 mm into the torso again.
+4. The slice after finds it overlapping, by now 0.244 mm, and coming down at 0.059 m/s. A pair that was not in contact in the slice before is solved as a blow, with nothing kept from before. It is stopped dead, measured too deep and parted again.
+
+The contact is there every other substep, 200 times in 100 ticks. With an even number of substeps a tick always ends on the same half of the cycle, the falling one, and the velocity at the end of one tick differs from the last by about 1 mm/s, where a jointed body must hold within 0.5 mm/s to count as still. The shin creeps 0.035 mm a tick and its island never sleeps. The cycle keeps itself going only while 0.85 of the over-measured depth exceeds the overlap, which at this lean is an overlap of more than a tenth of a millimetre. How deep the shin strikes depends on how far it falls in one slice, so on the substep count.
+
+Each point is now held to exactly its pair's depth (`ConvexContacts.manifold`, `PhysicsClip.swift`). The position pass then takes out at most 85% of an overlap, and a pair that touches still touches in the next slice. No sleep threshold was changed. `parted` acts only with `depths`: with `depths` left out a point is unbounded, as it was before either. The over-measure is older than all seven corrections; with all of them left out the heap falls another way and sleeps at tick 1764.
+
+`ContactPartingTests`, debug build:
+
+| | Without `parted` | Now |
+| --- | --- | --- |
+| Capsule over the edge of a box, leaning 0.5 rad and 0.300 mm into it: depth of its point | 0.390 mm | 0.300 mm |
+| Capsule lying flat on the face, 0.2 mm in: depth of its two points | 0.200 mm | 0.200 mm |
+| Stick hinged at its upper end and lying over the edge of a block at 0.7 rad | Awake after 240 ticks, and more than 1 mm further on in the last 120 | Asleep within 120 ticks |
+| Heap of eight capsule-limbed figures, four substeps | Not asleep at 1,500 ticks, 33 of 88 | Asleep at tick 255 |
+
+| Rest tick of the heap of figures, by substeps | 2 | 3 | 4 | 6 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Capsule limbs, without `parted` | 370 | 351 | never by 3,000 | 244 | 152 |
+| Capsule limbs, now | 154 | 205 | 255 | 166 | 175 |
+| Box limbs, either way, the same bytes | 241 | 140 | 169 | 188 | 175 |
+
 ## Benchmark
 
 Two scenes were added to `physicsBenchmark`:
@@ -127,7 +156,7 @@ Two scenes were added to `physicsBenchmark`:
 - `mill`: fourteen blades, 2 m by 1 cm, on 400 N·m motors asking 60 rad/s, seven on the motor's hinge and seven fixed to a hub, each with a 2 cm post in its path at the same angle. It sleeps once every blade has stopped at its post. Hardest at one substep.
 - `rollers`: thirty-two balls, capsules and cylinders sent rolling at 1 to 3 m/s or spinning in place on cloths with `rolling` 0.05 and 0.02, and eight balls on two ramps of tangent 0.03 and 0.08 over the 0.05 cloth.
 
-Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one thread. Before is the commit this work started from. Times are the least of three runs on a shared machine and vary by about 5%; everything else is the same on every run.
+Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one thread. Before is the commit the first six corrections started from, and now is with all seven. Times are the least of three runs on a shared machine and vary by about 5%; everything else is the same on every run. The five rows `parted` moved were timed again with it on a busier day, so their times are not to be read against the others: Cost, below, has them back to back.
 
 | Scene, 600 ticks | Rest tick | Asleep at 600 | Penetration, mm | ms per solved tick | Checksum now | Moved by |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -135,47 +164,62 @@ Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one th
 | pyramid | 29 | 55 | 0.21 | 3.60 → 3.78 | `aa8392a7a400b024` | nothing |
 | chain | never | 0 | 0.00 | 0.09 → 0.09 | `4846c6b51e81db60` | nothing |
 | pile | never → 472 | 0 → 200 | 0.21 | 5.13 → 5.26 | `1e1c9fda766145b4` | spin |
-| shapes | never | 9 → 13 | 0.70 → 0.21 | 8.00 → 8.15 | `339da5eabaf31269` | depths, spin, stalls |
-| landscape | never | 197 → 17 | 0.32 → 0.21 | 8.89 → 13.13 | `f38e4485c202e0e0` | depths, spin, stalls |
-| scatter | 31 | 2,500 | 0.21 | 61.4 → 64.9 | `8f29f3ed39cda812` | spin |
+| shapes | never | 9 → 6 | 0.70 → 0.22 | 8.00 → 8.67 | `a26ff2c5d47acca8` | depths, spin, stalls, parted |
+| landscape | never → 534 | 197 → 200 | 0.32 → 0.21 | 8.89 → 15.18 | `59f8bd742b53f08b` | depths, spin, parted |
+| scatter | 31 | 2,500 | 0.21 | 61.4 → 65.7 | `9873b29bfbbef7be` | spin, parted |
 | bridge | never | 0 | 0.34 → 0.02 | 0.89 → 0.89 | `469ffdc76e56ae44` | stalls |
 | ragdolls | 255 → 169 | 88 | 0.21 | 2.92 → 2.97 | `d2719d6bdba58afc` | spin, stops, stalls |
 | cart | never | 0 | 0.30 | 0.13 → 0.15 | `3b85aea29f354dfb` | spin, stops |
 | piles | 28 | 600 | 0.21 | 14.8 → 15.5 | `a59047a2b1e5b51c` | nothing |
-| mound | never | 5 → 15 | 0.81 → 0.37 | 18.0 → 18.4 | `9b4718f4853608d7` | depths, spin, stalls |
+| mound | never → 525 | 5 → 392 | 0.81 → 0.21 | 18.0 → 12.8 | `3303bbf9cccd0340` | depths, spin, stalls, parted |
 | field | never | 1,598 → 1,596 | 0.21 | 2.93 → 3.04 | `2324a3f74f6ff2f4` | spin |
 | crowd | 94 → 97 | 352 | 0.21 | 8.47 → 9.00 | `e14b6989ed3f8418` | spin, stops |
 | mill | 29 | 21 | 0.01 | 0.45 | `1bfb24865e9a09a0` | new |
-| rollers | never | 22 of 40 | 0.21 | 0.31 | `8e1d411f96f23a84` | new |
+| rollers | never | 22 of 40 | 0.21 | 0.33 | `ad906e7ff4ddcab0` | new; spin, parted |
 
-A value that did not change is given once. "Moved by" names the corrections that, left out one at a time, each change the scene's checksum at 120 ticks; `drives` and `squeezed` move none there. The checksums before are in [Islands.md](Islands.md) and [Ragdolls.md](Ragdolls.md), and `"without":"all"` still gives every one of them.
+A value that did not change is given once. "Moved by" names the corrections that, left out one at a time, each change the scene's checksum at 120 ticks; `drives` and `squeezed` move none there. Leaving `depths` out leaves `parted` out with it, and in scatter and rollers that is all it does: the two give the same bytes. `parted` moves the five scenes that name it and no other; with it left out all sixteen give the bytes they gave with six. The checksums before are in [Islands.md](Islands.md) and [Ragdolls.md](Ragdolls.md), and `"without":"all"` still gives every one of them.
 
-| Longer runs: rest tick, and bodies asleep where it never came | Before | Now |
-| --- | --- | --- |
-| pile | 1582 | 472 |
-| shapes | 1114 | 650 |
-| landscape | 812 | 942 |
-| bridge | 1051 | 1447 |
-| mound | never, 389 of 392 at 3,000 | 1048 |
-| ragdolls, box limbs | 255 | 169 |
-| ragdolls, capsule limbs | 1764 | never, 33 of 88 at 3,000 |
-| crowd, box and capsule limbs | 94 and 95 | 97 and 94 |
-| rollers | | 1347; without `spin` 27 of 40 still move at 3,000 |
-| mill at one substep | | 31; without `drives` 105, once each blade has gone round |
+| Longer runs: rest tick, and bodies asleep where it never came | Before | With six | Now |
+| --- | --- | --- | --- |
+| pile | 1582 | 472 | 472 |
+| shapes | 1114 | 650 | 727 |
+| landscape | 812 | 942 | 534 |
+| bridge | 1051 | 1447 | 1447 |
+| mound | never, 389 of 392 at 3,000 | 1048 | 525 |
+| ragdolls, box limbs | 255 | 169 | 169 |
+| ragdolls, capsule limbs | 1764 | never, 33 of 88 at 3,000 | 255 |
+| crowd, box and capsule limbs | 94 and 95 | 97 and 94 | 97 and 94 |
+| rollers | | 1347 | 1347; without `spin` 27 of 40 still move at 3,000 |
+| mill at one substep | | 31 | 31; without `drives` 105, once each blade has gone round |
 
 What changed, and why:
 
-- **The mound sleeps whole**, at tick 1048. It ended with two balls spinning in place at 0.40 and 0.13 rad/s for good. **The pile** sleeps at 472 in place of 1582: its last roller stops, and its balls wedged against the pen walls count as borne.
-- **Settling times of the other heaps moved both ways**, as they do when anything changes in a heap: shapes 1114 to 650, landscape 812 to 942, the bridge 1051 to 1447. Each of these changes with every correction that touches the scene. The landscape is asleep at tick 399 without `stalls` and the mound at 589 without `depths`; neither says the correction is wrong, only that the last body to stop is a matter of how the heap happened to fall.
-- **Penetration while a scene still moves** fell in shapes, the bridge and the mound. On the bridge it is the stall rule alone: 0.34 mm without it and 0.02 mm with, which is what it was before sweeps followed rotation. Shapes is 0.86 mm without the rule and 0.21 mm with.
-- **The heap of figures** sleeps at tick 169 in place of 255 and costs the same per tick. Without `stalls` it sleeps at 179 and a tick costs 7.0 ms, because of the twenty-five ticks spent on slices of no length; without `stops` it sleeps at 531.
-- **Cost.** A scene full of round bodies has one more row for each of their contact points: scatter costs 6% more, 64.9 ms against 61.4. A jointed scene pays for the locks' answers: crowd 6%, cart 0.15 ms against 0.13. The landscape costs 13.1 ms a solved tick against 8.9 because at 600 ticks only 17 of its bodies are asleep where 197 were, 191 awake on average against 144 and 515 rows a slice against 366; the cost of a row is the same, 0.026 ms. Scenes with no round body and no joint are within the spread.
+- **The mound sleeps whole**, at tick 525, and at 1048 before `parted`. It ended with two balls spinning in place at 0.40 and 0.13 rad/s for good. **The pile** sleeps at 472 in place of 1582: its last roller stops, and its balls wedged against the pen walls count as borne.
+- **Settling times of the other heaps moved both ways**, as they do when anything changes in a heap: shapes 1114 to 650 and then 727, landscape 812 to 942 and then 534, the bridge 1051 to 1447. Each of these changes with every correction that touches the scene. Shapes is asleep at tick 563 without `stalls` and the mound at 589 without `depths`; neither says the correction is wrong, only that the last body to stop is a matter of how the heap happened to fall. In shapes with all seven it is a capsule rolling at a centimetre a second on contacts that hold, which sleeps once it is slower.
+- **Penetration while a scene still moves** fell in shapes, the bridge and the mound. On the bridge it is the stall rule alone: 0.34 mm without it and 0.02 mm with, which is what it was before sweeps followed rotation. Shapes was 0.86 mm without the rule and 0.21 mm with before `parted`; with it shapes is asleep within 600 ticks when the rule is left out, and the two are no longer compared while moving.
+- **The heap of capsule-limbed figures sleeps**, at tick 255, where it was not asleep at 3,000. Without `stops` it sleeps at 657, without `stalls` at 239, without `spin` at 140.
+- **The heap of box-limbed figures** sleeps at tick 169 in place of 255 and costs the same per tick. Without `stalls` it sleeps at 179 and a tick costs 7.0 ms, because of the twenty-five ticks spent on slices of no length; without `stops` it sleeps at 531.
+- **Cost.** A scene full of round bodies has one more row for each of their contact points: scatter cost 6% more with the six, 64.9 ms against 61.4. A jointed scene pays for the locks' answers: crowd 6%, cart 0.15 ms against 0.13. Scenes with no round body and no joint are within the spread.
+- **`parted` costs nothing that can be measured.** It is one comparison where a patch is made. The five rows it moved were timed again with it, on a machine busier than when the rest of the table was taken, and back to back with the build without it:
+
+  | ms per solved tick, 600 ticks, least of seven and of eleven for scatter | Without `parted` | Now | Awake bodies and rows a slice, without and now |
+  | --- | ---: | ---: | --- |
+  | shapes | 8.64 | 8.67 | 192 and 451, 196 and 446 |
+  | landscape | 13.66 | 15.18 | 191 and 515, 173 and 551 |
+  | scatter | 66.8 | 65.7 | 116 and 6,486 either way |
+  | mound | 19.2 | 12.8 | 383 and 1,005, 222 and 561 |
+  | rollers | 0.33 | 0.33 | 30 and 40 either way |
+
+  Where the heap is the same, the time is the same. The landscape is now asleep at tick 534 and solves more rows a slice while it is awake; the mound is asleep at 525 where it was awake throughout. With `parted` and without, the heap of figures costs 3.01 and 3.08 ms a solved tick with box limbs, and 3.07 and 3.08 with capsule limbs over its first 150 ticks; the crowd 9.10 and 9.05, and 7.60 and 7.75 with capsule limbs.
 - **Replays pinned from older commits.** `RagdollGoldenTests` leaves every correction out to replay a scene saved before capsules, and `DistanceJointGoldenTests` leaves `spin` out, since its rods and ropes hang balls that roll on a floor; with those left out both give the bytes they always gave. No other pinned replay or example script moved.
 - **Thread sanitizer.** `swift test --sanitize=thread --filter "PhysicsIslandTests|IslandCrossLaneTests|PhysicsIslandCommandTests|TurningSweepTests|DrivenSweepTests|TurningFrictionTests|SqueezedSleepTests|SweepStallTests|JointStopRestTests/testALimb|JointStopRestTests/testAFigure|PhysicsChangesTests/testAFork"` runs the island and sweep tests and the new ones: 43 tests, no failures, and no report from the sanitizer.
 
 ## What is approximate or missing
 
-- **A capsule-limbed heap can still take long to sleep.** At the default four substeps the heap of eight capsule-limbed figures is not asleep at 3,000 ticks: 33 of 88 bodies are, and three interlocked figures are not. It slept at tick 1764 before. At two, three, six and eight substeps it now sleeps at ticks 370, 351, 244 and 152, where before it was not asleep at 1,500 for two, three and six and slept at 176 for eight; with box limbs it sleeps at 169. What is left was traced as far as this: a forearm whose elbow is on its stop and which rests on another figure's shin alternates every few ticks between being held by its rows and showing one substep's fall, 0.043 m/s, which the position pass then takes back, while the friction of its shoulder is at its limit. The sleep rule sees the change of velocity. From that state the heap stays awake with any one of the six corrections left out, so it is none of them, and it was not fixed.
+- **Two heaps sleep a little later with `parted`.** Shapes at tick 727 in place of 650, and the capsule-limbed heap at eight substeps at 175 in place of 152. In shapes the last body awake was looked at and is a capsule rolling at a centimetre a second; the heap at eight substeps was not looked at.
+- **The cycle was traced at four substeps only.** That the heap slept at two, three, six and eight without `parted` is put down to how deep the shin strikes in each, which was reasoned and not measured.
+- **Only what a point's depth asks for is bounded.** A pair is still moved by the position pass for every other contact and joint of its two bodies, and nothing keeps those from carrying it apart. In the heap between ticks 1400 and 1500 no other pair was parted more than a few times. A resting body may also be put back a hair clear of what bears it, by no more than its loads carry it in a slice; that pair keeps its contact and was not changed.
+- **With `depths` left out the over-measure is back**, whatever is asked of `parted`, so that the bytes from before both can be had.
 - **A spring's push is not bounded.** Only a mechanism that holds a motor is. A stiff spring that adds speed within a slice can still carry a thin body through a thin thing.
 - **The bound gives a driven body no more position correction than its weight's fall.** A weightless driven body is corrected only through its velocity.
 - **Rolling is about any tangent axis.** A capsule rocking end over end on a floor is resisted as if it rolled on its radius.

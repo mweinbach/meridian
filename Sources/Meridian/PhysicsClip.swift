@@ -95,6 +95,9 @@ struct ConvexContacts {
     var solver = ConvexSolver()
     /// Measurement only. False lets a point of a patch be deeper than its pair.
     var bounded = true
+    /// Measurement only. False lets a point be a millimetre deeper than its
+    /// pair, as the bound first allowed.
+    var exact = true
     private var faceA = ContactFace(), faceB = ContactFace()
     private var outline = [D3](), clipped = [D3]()
     private var names = [UInt16](), clippedNames = [UInt16]()
@@ -137,9 +140,19 @@ struct ConvexContacts {
         // face, and where that face leans away from the axis the distance
         // grew without limit: a corner 20 cm under the plane of a cap that
         // leant 80° was reported a metre deep, and the position pass threw
-        // the pair apart. A millimetre is left over the pair's depth, which
-        // no resting patch reaches.
-        let most = bounded ? depth + 0.001 : .infinity
+        // the pair apart.
+        //
+        // Nothing is left over the pair's depth. A millimetre was, on the
+        // grounds that no resting patch reaches it, but a resting patch has
+        // no need to: the position pass takes out 0.85 of each point, so a
+        // point reported more than a sixth deeper than its pair can be
+        // moved out by more than the whole overlap. A shin lying over the
+        // edge of a torso was 0.245 mm into it, its one point was reported
+        // 0.313 mm deep against the plane of the torso's face, and the pass
+        // left the two 0.014 mm apart. The next slice found no contact, the
+        // shin fell for that slice, struck in the one after, and was parted
+        // again: every other substep, for as long as it lay there.
+        let most = bounded ? (exact ? depth : depth + 0.001) : .infinity
         found.removeAll(keepingCapacity: true)
         var patch = false
         if faceA.points.count > 1 && faceB.points.count > 1 {

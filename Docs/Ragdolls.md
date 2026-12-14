@@ -194,12 +194,12 @@ Release build, Apple M5 Ultra, 14 December 2026, 600 ticks, default solver setti
 | Scene, now | Limbs | Rest tick | Penetration, mm | Joint error, mm | Asleep at 600 | ms per solved tick | Checksum |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | ragdolls | box | 169 | 0.21 | 0.36 | 88 of 88 | 3.04 | `d2719d6bdba58afc` |
-| ragdolls | capsule | never by 3,000 | 0.35 | 0.48 | 33 of 88 | 2.72 | `76a39b7131e863c0` |
+| ragdolls | capsule | 255 | 0.21 | 0.59 | 88 of 88 | 3.18 | `e61060ea84624e07` |
 | crowd | box | 97 | 0.21 | 0.19 | 352 of 352 | 9.33 | `e14b6989ed3f8418` |
-| crowd | capsule | 94 | 0.21 | 0.47 | 352 of 352 | 7.73 | `407f14173e7ffd80` |
+| crowd | capsule | 94 | 0.21 | 0.47 | 352 of 352 | 7.60 | `3bfbd824e7db8a11` |
 
 - **The chatter at a hinge stop is fixed.** A stop and the friction on the same hinge each saw the other's push four times too large within an iteration, because the joint's locks answered only at its end. They now answer each row at once ([Settling.md](Settling.md)), and the box heap sleeps at tick 169 in place of 255; without that change it sleeps at 531.
-- **The capsule heap is still not reliable.** At the default four substeps it is not asleep at 3,000 ticks, where it slept at 1764; at two, three, six and eight substeps it sleeps at ticks 370, 351, 244 and 152, where before it did not sleep within 1,500 at two, three and six. Three interlocked figures keep each other awake: a forearm on its elbow stop that rests on another figure's shin alternates between being held by its rows and falling by one substep's worth, which the position pass takes back. That is a different fault from the one above and was not fixed.
+- **The capsule heap sleeps**, at tick 255 at the default four substeps and at 154, 205, 166 and 175 at two, three, six and eight. At four it had not been asleep at 3,000 ticks. That was a different fault from the one above, and not at a hinge stop: a shin lying over the edge of another figure's torso had its one contact point measured deeper than the two overlapped, the position pass moved them apart by more than the overlap, and the shin fell for a substep and struck again, every other substep for good. No point is now deeper than its pair ([Settling.md](Settling.md)).
 - A figure hung by one forearm and flung at 4 m/s, which loads the elbow stop to 600–750 N·m, passes the stop by at most 0.009 rad, before and after.
 - `"without":"all"` gives the four rows of the first table again.
 
@@ -208,7 +208,7 @@ On the Courier, a limp figure built with the preset lies on the floor with every
 ## Limits
 
 - A capsule has one radius. A limb much wider than it is deep, or the reverse, gets the mean, so it is rounder than its skin: narrower one way and thicker the other.
-- Hips, spine, shoulders, hands and feet are boxes. A box and a capsule of one ragdoll never touch each other, but a heap of figures rests box corners on round limbs, and can take much longer to fall asleep than boxes on boxes, as measured above.
+- Hips, spine, shoulders, hands and feet are boxes. A box and a capsule of one ragdoll never touch each other, but a heap of figures rests box edges on round limbs, and takes longer to fall asleep than boxes on boxes: tick 255 against 169.
 - A scene saved with box limbs keeps them until the ragdoll is built again.
 - The root bone cannot be powered, and a powered ragdoll does not balance. Keep the hips and legs animated for a standing character.
 - Getting up is a blend back to the clip, not a simulated motion. The bodies stay where they fell, still colliding, until the weight reaches 0, and are then placed on the clip.
