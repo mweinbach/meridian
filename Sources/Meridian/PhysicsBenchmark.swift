@@ -23,6 +23,12 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     /// 2,500 of them spread three metres apart over a flat sheet of 20,000
     /// triangles among 625 fixed posts: a load on the broad phase.
     case scatter
+    /// Thirty hinged planks hung between two posts under six heavy crates.
+    case bridge
+    /// Eight limp eleven-body figures on cone-twist and hinge joints, heaped on a floor.
+    case ragdolls
+    /// A sprung four-wheeled cart driven across generated terrain.
+    case cart
 
     public struct Result: Codable, Sendable, Equatable {
         public var scene: PhysicsBenchmark
@@ -34,8 +40,9 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
         /// ticks, in metres. It includes one slice of free fall.
         public var penetration: Double
         /// Stack and pyramid: largest distance of a box from where it should
-        /// rest. Chain: largest rod length error at any tick. Every other
-        /// scene: largest distance any body moved in the final second. Metres.
+        /// rest. Chain: largest rod length error at any tick. Bridge, ragdolls
+        /// and cart: largest error of any six-axis joint at any tick. Every
+        /// other scene: largest distance any body moved in the final second. Metres.
         public var drift: Double
         /// Joules of motion left at the end, and the change in kinetic plus
         /// gravitational energy since the start.
@@ -84,7 +91,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
 
     /// The scene and, where one exists, the pose each body should come to.
     public func build() throws -> (game: Game, rest: [String: D3]) {
-        let game = Game(seed: 7, terrain: self == .pile || self == .shapes)
+        let game = Game(seed: 7, terrain: self == .pile || self == .shapes || self == .cart)
         var rest = [String: D3]()
         func name(_ n: Int) -> String { n < 10 ? "b00\(n)" : n < 100 ? "b0\(n)" : "b\(n)" }
         if self == .stack || self == .pyramid {
@@ -152,6 +159,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
                 try game.upsert(entity)
             }
         case .landscape, .scatter: try buildShapes(game, name: name)
+        case .bridge, .ragdolls, .cart: try buildJoints(game)
         }
         return (game, rest)
     }
@@ -160,13 +168,17 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     /// zero, which is how the solver worked before it kept its loads.
     /// `pairs` chooses how overlapping colliders are found. Every way finds
     /// the same pairs in the same order, so only the time differs.
+    /// `direct` false solves six-axis joints one row at a time, without the
+    /// block solve or the inertia floor: the baseline they are measured against.
     public func run(physics: WorldPhysics = WorldPhysics(), ticks: Int = defaultTicks, warm: Bool = true,
-                    timed: Bool = true, pairs: PairSearch = .automatic) throws -> Result {
+                    timed: Bool = true, pairs: PairSearch = .automatic, direct: Bool = true) throws -> Result {
         guard physics.isValid, Self.ticks.contains(ticks) else { throw SceneError.invalidSnapshot }
         let (game, rest) = try build()
         game.physics = physics
         game.physicsWorld.warmStarts = warm
         if pairs != .automatic { game.physicsWorld.sweepLimit = pairs == .sweep ? .max : 0 }
+        game.physicsWorld.mechanism.direct = direct
+        game.physicsWorld.mechanism.stiffness.enabled = direct
         let ids = game.entities.keys.filter { game.entities[$0]?.body?.kind == .dynamic }.sorted()
         let rods = game.joints.keys.sorted().map { game.joints[$0]! }
         func energy() -> (kinetic: Double, total: Double) {
@@ -193,6 +205,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
                 let b = rod.b.flatMap { game.entities[$0]?.position } ?? .zero
                 result.drift = max(result.drift, abs((a + rod.anchorA - b - rod.anchorB).norm - rod.length))
             }
+            if jointed { result.drift = max(result.drift, game.jointError.linear) }
             guard awake else { continue }
             if game.physicsSleeping, result.restTick == nil { result.restTick = tick + 1 }
             let work = game.physicsWorld.work
@@ -219,7 +232,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
             let p = game.entities[id]!.position
             if game.entities[id]!.velocity.norm > 0.01 { result.moving += 1 }
             if let ideal = rest[id] { result.drift = max(result.drift, (p - ideal).norm) }
-            else if rods.isEmpty, let before = earlier[id] { result.drift = max(result.drift, (p - before).norm) }
+            else if rods.isEmpty, !jointed, let before = earlier[id] { result.drift = max(result.drift, (p - before).norm) }
             for value in [p.x, p.y, p.z] {
                 for shift in stride(from: 0, to: 64, by: 8) {
                     hash = (hash ^ (value.bitPattern >> UInt64(shift) & 0xff)) &* 0x100_0000_01b3

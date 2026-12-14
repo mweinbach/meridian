@@ -236,7 +236,7 @@ struct RigidBody {
     let half: D3
     let radius: Double
     let inverseMass: Double
-    let inverseMoments: D3
+    var inverseMoments: D3
     /// The quaternion is the state; the basis is its matrix, refreshed on
     /// every turn so that contact code never pays for the conversion.
     private(set) var orientation: Quaternion
@@ -423,7 +423,8 @@ enum Physics {
     }
 
     static func step(_ entities: inout [String: Entity], ids: [String], ground: TerrainStream?,
-                     joints: [String: DistanceJoint], rest: inout PhysicsRest, world: inout PhysicsWorld,
+                     joints: [String: DistanceJoint], mechanisms: Mechanisms = Mechanisms(),
+                     rest: inout PhysicsRest, world: inout PhysicsWorld,
                      ocean: Ocean? = nil, seconds: Double = 0, retry: Bool = false, beds: BreakerBeds = [:],
                      settings: WorldPhysics = WorldPhysics(), basins: [BasinDomain] = [],
                      surfaces: ContactSurfaces = ContactSurfaces(), shapes: ColliderSource? = nil)
@@ -432,8 +433,8 @@ enum Physics {
         // Reuse contacts only at a fixed point of the full solver: all inputs
         // unchanged, including inherited transforms on prescribed colliders.
         world.begin(settings: settings, basins: basins, surfaces: surfaces)
-        var sleeping = world.seat(entities, ids: ids, joints: joints, rest: &rest, wet: ocean != nil || !basins.isEmpty,
-                                  shapes: shapes)
+        var sleeping = world.seat(entities, ids: ids, joints: joints, mechanisms: mechanisms, rest: &rest,
+                                  wet: ocean != nil || !basins.isEmpty, shapes: shapes)
         let loads = (world.manifolds, world.jointLoads)
         world.simulate(ground: ground, ocean: ocean, seconds: seconds, beds: beds)
         if let id = world.wake {
@@ -441,7 +442,8 @@ enum Physics {
             // masses of the sleeping group, including the incoming collision.
             (world.manifolds, world.jointLoads) = loads
             if retry { rest = PhysicsRest() } else { rest.wake(id) }
-            return step(&entities, ids: ids, ground: ground, joints: joints, rest: &rest, world: &world, ocean: ocean,
+            return step(&entities, ids: ids, ground: ground, joints: joints, mechanisms: mechanisms, rest: &rest,
+                        world: &world, ocean: ocean,
                         seconds: seconds, retry: true, beds: beds, settings: settings, basins: basins, surfaces: surfaces,
                         shapes: shapes)
         }
@@ -473,7 +475,7 @@ enum Physics {
             entities[body.id] = entity
         }
         let contacts = world.contacts + rest.contacts
-        if !sleeping { rest.settle(world, entities: &entities, joints: joints) }
+        if !sleeping { rest.settle(world, entities: &entities, joints: joints, mechanisms: mechanisms) }
         let reactions = world.basins.compactMap { $0.reaction.momentum.isEmpty ? nil : $0.reaction }
         let still = sleeping && world.broken.isEmpty
         // The caller stops stepping a world that changed nothing, but a

@@ -76,6 +76,8 @@ extension Game {
     public func setJoint(_ joint: DistanceJoint?, named name: String) throws {
         if let joint {
             guard joints.count < 4096 || joints[name] != nil else { throw SceneError.invalidSnapshot }
+            guard mechanisms.joints[name] == nil, mechanisms.couplings[name] == nil
+            else { throw JointError("Joint \(name): a six-axis joint or coupling already has this name") }
             try joint.validate(name, in: entities)
         }
         joints[name] = joint

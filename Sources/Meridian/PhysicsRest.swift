@@ -16,8 +16,10 @@ struct PhysicsRest: Codable {
     var count: Int { samples.values.reduce(0) { $0 + ($1.ticks == Self.interval ? 1 : 0) } }
     func sleeping(_ id: String) -> Bool { samples[id]?.ticks == Self.interval }
 
-    func valid(in entities: [String: Entity], joints: [String: DistanceJoint], terrain: Bool) -> Bool {
-        let attached = jointBodies(joints, in: entities)
+    func valid(in entities: [String: Entity], joints: [String: DistanceJoint], mechanisms: Mechanisms = Mechanisms(),
+               terrain: Bool) -> Bool {
+        var attached = jointBodies(joints, in: entities)
+        mechanisms.attach(&attached, in: entities)
         var supported = Set<String>()
         for c in contacts {
             guard !c.trigger, c.impulse.isFinite, c.impulse >= 0, c.point.inWorld, abs(length(c.normal) - 1) < 0.001,
@@ -71,13 +73,16 @@ struct PhysicsRest: Codable {
         return attached
     }
 
-    mutating func settle(_ world: PhysicsWorld, entities: inout [String: Entity], joints: [String: DistanceJoint]) {
+    mutating func settle(_ world: PhysicsWorld, entities: inout [String: Entity], joints: [String: DistanceJoint],
+                         mechanisms: Mechanisms = Mechanisms()) {
         var supported = Set<String>()
         for c in world.contacts where !c.trigger && c.impulse > 0 {
             if c.normal.y > 0.12 { supported.insert(c.participantA) }
             if c.normal.y < -0.12 { supported.insert(c.participantB) }
         }
-        supported.subtract(jointBodies(joints, in: entities))
+        var attached = jointBodies(joints, in: entities)
+        mechanisms.attach(&attached, in: entities)
+        supported.subtract(attached)
         var candidates = Set<String>(), active = Set<String>()
         for body in world.bodies where !body.sleeping && body.owner == nil {
             let id = body.id

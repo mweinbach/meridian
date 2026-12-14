@@ -239,6 +239,23 @@ struct GLTFScene: Sendable {
         throw GLTFError("Invalid mesh part")
     }
 
+    /// Every skinned vertex at rest in model space with the node of the joint
+    /// that weighs most on it, in part and vertex order.
+    func skinPoints() throws -> [(node: Int, point: V3)] {
+        let world = transforms(poses, trackMotion: false).world
+        var result: [(node: Int, point: V3)] = []
+        for instance in instances {
+            guard let skin = instance.skin.flatMap({ skins[$0] }) else { continue }
+            let palette = skin.palette(world), i = instance.node
+            for primitive in instance.primitives {
+                for (joint, point) in try primitive.skinPoints(transform: world[i], weights: poses[i].weights, palette: palette) {
+                    result.append((skin.joints[joint], point))
+                }
+            }
+        }
+        return result
+    }
+
     func bake(local: [GLTFPose], rest: [Model.Part]) throws -> [Model.Part] {
         let (world, moved) = transforms(local, trackMotion: !rest.isEmpty)
         var palettes: [Int: GLTFPalette] = [:]

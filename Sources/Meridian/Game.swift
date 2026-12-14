@@ -307,6 +307,9 @@ public final class Game {
     public var viewMode: ViewMode { player?.mode ?? .fly }
     public private(set) var contacts: [Contact] = []
     public internal(set) var joints: [String: DistanceJoint] = [:]
+    /// Six-axis joints, couplings and ragdolls. See GameJoints.swift.
+    var mechanisms = Mechanisms()
+    public internal(set) var ragdolls: [String: Ragdoll] = [:]
     var jointMeshes: [String: (axis: V3, mesh: Mesh)] = [:]
     public internal(set) var routes: [String: ActorRoute] = [:]
     public internal(set) var triggers: [String: TriggerBinding] = [:]
@@ -462,6 +465,15 @@ public final class Game {
                        physics: physics, current: flow)
         if !pushable.isEmpty, let player, player.grounded { pushBodies(pushable, from: player, input: input) }
         if dt > 0 { recordFootfall(from: previous, input: input, carry: carry) }
+    }
+
+    /// Step-time writes by code that owns a collider between ticks, as the
+    /// physics step owns dynamic bodies: no checks, and no cache but rest.
+    func carry(_ id: String, _ change: (inout Entity) -> Void) {
+        guard entities[id] != nil else { return }
+        change(&entities[id]!)
+        spatialIndex = nil
+        physicsSleeping = false
     }
 
     func setMotion(_ id: String, velocity: D3, angular: V3?) {
@@ -729,6 +741,7 @@ public final class Game {
             // fixture endpoint, even when neither endpoint was edited.
             for (name, joint) in joints { try joint.validate(name, in: entities) }
         }
+        if let old, !mechanisms.joints.isEmpty { try validateMechanisms(entity, replacing: old) }
         if (!cutscenes.isEmpty || !routes.isEmpty || !animations.isEmpty) && (entity.collides || old?.parent != entity.parent) {
             let affected = old?.parent == entity.parent ? [entity.id] : subtree(entity.id)
             for id in affected {
@@ -838,6 +851,7 @@ public final class Game {
         guard mission?.references(anyOf: removed) != true,
               !triggers.contains(where: { !removed.contains($0.key) && $0.value.references(removed) }),
               !joints.values.contains(where: { removed.contains($0.a) || $0.b.map(removed.contains) == true }),
+              !mechanismsReference(removed),
               !cutscenes.values.contains(where: { $0.references(anyOf: removed) }),
               !animations.values.contains(where: { $0.references(anyOf: removed) }),
               !entities.values.contains(where: { !removed.contains($0.id) && $0.poseStack?.references(anyOf: removed) == true }),
@@ -917,6 +931,7 @@ public final class Game {
                 slides[id] = move.tick == move.slide.duration ? nil : move
                 physicsSleeping = false
             }
+            if !ragdolls.isEmpty { driveRagdolls() }
             let ids = colliders
             var entries = [OceanEntry]()
             dragWork = [:]
@@ -928,12 +943,13 @@ public final class Game {
                     let reactions: [BasinReaction]
                     let water = liveOcean
                     (contacts, physicsSleeping, brokenJoints, entries, reactions, dragWork) = Physics.step(
-                        &entities, ids: ids, ground: terrain, joints: joints, rest: &physicsRest,
+                        &entities, ids: ids, ground: terrain, joints: joints, mechanisms: mechanisms, rest: &physicsRest,
                         world: &physicsWorld, ocean: water, seconds: Double(tick) * Self.timeStep, beds: beds,
                         settings: simulationQuality?.physics(physics) ?? physics, basins: basins, surfaces: surfaces,
                         shapes: colliderSource)
                     if !reactions.isEmpty { applyBasinReactions(reactions) }
                     for key in brokenJoints { joints[key] = nil; jointMeshes[key] = nil }
+                    if !brokenJoints.isEmpty, !mechanisms.joints.isEmpty { retireMechanisms(brokenJoints) }
                     if hasFractures && !contacts.isEmpty { resolveImpacts(contacts) }
                 } else {
                     contacts.removeAll(keepingCapacity: true)
@@ -1471,6 +1487,9 @@ public final class Game {
         var visualMaterials: [String: VisualMaterial]? = nil
         var poseClips: [String: PoseClip]? = nil
         var edits: [String: Edit]? = nil
+        var bodyJoints: [String: Joint]? = nil
+        var couplings: [String: JointCoupling]? = nil
+        var ragdolls: [String: Ragdoll]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1515,13 +1534,16 @@ public final class Game {
                                 surfaceWater: surfaceWater == 0 ? nil : surfaceWater,
                                 cloudPhase: tick == 0 ? nil : cloudPhase,
                                 joints: joints.isEmpty ? nil : joints, physicsRest: physicsRest.isEmpty ? nil : physicsRest,
-                                physicsCache: physicsWorld.saved(for: joints),
+                                physicsCache: physicsWorld.saved(for: joints, mechanisms: mechanisms),
                                 replay: replay, routes: routes.isEmpty ? nil : routes,
                                 triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides,
                                 animations: animations.isEmpty ? nil : animations,
                                 visualMaterials: assets.materials.isEmpty ? nil : assets.materials,
                                 poseClips: assets.poseClips.isEmpty ? nil : assets.poseClips,
-                                edits: edits.isEmpty ? nil : edits)
+                                edits: edits.isEmpty ? nil : edits,
+                                bodyJoints: mechanisms.joints.isEmpty ? nil : mechanisms.joints,
+                                couplings: mechanisms.couplings.isEmpty ? nil : mechanisms.couplings,
+                                ragdolls: ragdolls.isEmpty ? nil : ragdolls)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1705,8 +1727,11 @@ public final class Game {
         let links = snapshot.joints ?? [:]
         guard links.count <= 4096 else { throw SceneError.invalidSnapshot }
         for (name, joint) in links { try joint.validate(name, in: restored) }
-        guard snapshot.physicsRest?.valid(in: restored, joints: links, terrain: snapshot.terrain) != false,
-              snapshot.physicsCache?.valid(in: restored, joints: links, terrain: snapshot.terrain) != false
+        let machinery = try Mechanisms(joints: snapshot.bodyJoints ?? [:], couplings: snapshot.couplings ?? [:],
+                                       ragdolls: snapshot.ragdolls ?? [:], beside: links, in: restored, assets: library)
+        guard snapshot.physicsRest?.valid(in: restored, joints: links, mechanisms: machinery, terrain: snapshot.terrain) != false,
+              snapshot.physicsCache?.valid(in: restored, joints: links, mechanisms: machinery,
+                                           terrain: snapshot.terrain) != false
         else { throw SceneError.invalidSnapshot }
         try library.validateFootsteps(snapshot.footstepSounds ?? [:])
         let sounds = snapshot.soundEvents ?? []
@@ -1797,6 +1822,9 @@ public final class Game {
         soundRevision &+= 1
         contacts.removeAll()
         joints = snapshot.joints ?? [:]
+        mechanisms = Mechanisms(joints: snapshot.bodyJoints ?? [:], couplings: snapshot.couplings ?? [:],
+                                ragdolls: snapshot.ragdolls ?? [:])
+        ragdolls = snapshot.ragdolls ?? [:]
         jointMeshes.removeAll()
         brokenJoints.removeAll()
         player = snapshot.player

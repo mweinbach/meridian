@@ -54,6 +54,8 @@ A save gains one optional key, `physicsCache`, only when there is something to r
 
 Shapes are named by entity. `partA` and `partB` give the run of a fractured wall and are omitted for the first. The empty name is terrain. Manifolds are written in handle order and never in hash order. A file without the key loads and starts cold, as every file did before. `fork()` carries the same state without encoding it.
 
+`joints` holds distance joints, six-axis joints and couplings alike, by name. A six-axis joint keeps one load per row its definition can emit, at most sixteen: locked and limited axes first, linear before angular, then motors and springs, then the orientation drive. The order depends on the definition alone and never on the pose, so a load always returns to its own row; an array of another length is ignored and the joint starts cold. A coupling keeps its load and the slip it has accumulated. A scene with six-axis joints also gains `bodyJoints` and `couplings`, and one with ragdolls gains `ragdolls`; [Joints](Joints.md) and [Ragdolls](Ragdolls.md) describe them. None of the three keys is written by a scene that does not use the feature.
+
 Loading validates before replacing anything: every named shape must be a collider, a part needs a fractured entity, a manifold has 1 to 64 points, loads are finite and at most 1e18, normal loads are not negative, joints must exist and have 1 to 16 rows. A file that fails leaves the live scene untouched. Points for a pair that no longer touches are harmless and are discarded at the first tick.
 
 ## Edits between ticks
@@ -67,6 +69,9 @@ Edits cannot know handles, so they name what they invalidate and the world appli
 | Removing an entity | Its manifolds and joints |
 | A physical material redefined | Every entity bound to it |
 | `setJoint`, including replacement and removal | That joint's rows |
+| `setBodyJoint` that changes the bodies, a frame, or which rows the joint has: an axis locked, limited or freed, a motor, spring, friction or drive added or removed | That joint's rows |
+| `setBodyJoint` that changes only values: a motor's speed, a spring's target or stiffness, a limit's range, a breaking load | Nothing |
+| `setCoupling` | That coupling's rows |
 | World physics settings | Everything |
 | Adding a collider | Nothing; handles are renumbered and loads carried by name |
 
@@ -85,6 +90,9 @@ Agent operations, Studio, missions and fracture all reach the scene through `ups
 | `shapes` | The pile's pen and terrain with 200 boxes, spheres, capsules, cylinders and twelve-cornered hulls in equal numbers |
 | `landscape` | The same 200 mixed bodies dropped into a 24 m dish of 4,608 triangles, a kinematic mesh collider, inside the pen walls |
 | `scatter` | 2,500 mixed bodies at three-metre pitch over a 150 m mesh floor of 20,000 triangles, released a few centimetres up, among 625 fixed posts |
+| `bridge` | Thirty 4 kg planks hinged end to end between two fixed pins in a shallow arc, with six 40 kg crates dropped along it |
+| `ragdolls` | Eight limp figures of eleven bodies each, on cone-twist and hinge joints with limits and friction, dropped in a heap onto a floor |
+| `cart` | A 300 kg chassis on four sprung 20 kg wheels, driven by its rear axle across generated terrain with the front wheels held turned |
 
 ```sh
 swift build -c release --product meridian
@@ -92,13 +100,13 @@ swift build -c release --product meridian
 .build/release/meridian call physicsBenchmark '{"scene":"pile","ticks":1800,"velocityIterations":12,"positionIterations":6}'
 ```
 
-`start` is `warm`, `cold` or `both`. A cold run solves every slice from zero, which is the solver as it was. `substeps`, `velocityIterations` and `positionIterations` override the open scene's settings for the run. The open scene is not touched. `broadphase` is `automatic`, `sweep` or `tree` and forces how overlapping colliders are found; the three give the same run, checksum included, and differ only in time.
+`start` is `warm`, `cold` or `both`. A cold run solves every slice from zero, which is the solver as it was. `joints` is `block` or `rows`: `rows` solves six-axis joints one row at a time with no inertia floor, the baseline the block solve is measured against. It changes nothing in scenes without six-axis joints. `substeps`, `velocityIterations` and `positionIterations` override the open scene's settings for the run. The open scene is not touched. `broadphase` is `automatic`, `sweep` or `tree` and forces how overlapping colliders are found; the three give the same run, checksum included, and differ only in time.
 
 | Field | Meaning |
 | --- | --- |
 | `restTick` | First tick with nothing left to solve; absent if the scene never came to rest |
 | `penetration` | Deepest overlap handed to the solver in the last five solved ticks, m. Includes one slice of free fall, about 0.17 mm |
-| `drift` | Stack and pyramid: farthest any box ends from its ideal resting place. Chain: largest rod length error at any tick. Pile, shapes, landscape and scatter: farthest any body moved in the final second. m |
+| `drift` | Stack and pyramid: farthest any box ends from its ideal resting place. Chain: largest rod length error at any tick. Pile, shapes, landscape and scatter: farthest any body moved in the final second. Bridge, ragdolls and cart: largest error of any six-axis joint at any tick. m |
 | `kineticEnergy`, `energyChange` | Joules of motion left, and the change in kinetic plus gravitational energy over the run |
 | `moving` | Bodies still faster than 1 cm/s |
 | `rows`, `velocityIterations`, `positionIterations` | Means per solved slice |
@@ -139,6 +147,23 @@ Release build, Apple M5 Ultra, 13 December 2026. "Before" is commit `e140d48` wi
 - **Pile.** No clear change in thirty seconds: fewer bodies still creep, 6 against 12, at about the same cost. A jumble of two hundred bodies renames its contact points constantly, which is the limit of feature matching described below.
 - **Cost.** Keeping and resuming loads is within a few percent per solved tick: 4% more on twenty joints, 4% less on the pile.
 
+### Six-axis joints
+
+Same build and machine. "Rows" is `"joints":"rows"`; "Block" is the default. Both resume kept loads. A body held by a joint never sleeps, so none of these scenes has a rest tick.
+
+| Scene, ticks | Solver | Rest tick | Penetration, mm | Drift, mm | Kinetic, J | Energy change, J | Moving | Resumed | ms per solved tick |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bridge, 600 | Rows, 24/10 | never | 0.45 | 6.18 | 0.780 | -1766 | 31 | 99% | 0.730 |
+| bridge, 600 | Block, 24/10 | never | 0.37 | 0.03 | 0.0037 | -1734 | 0 | 99% | 0.942 |
+| ragdolls, 600 | Rows, 24/10 | never | 0.48 | 2.55 | 0.0549 | -13651 | 12 | 93% | 2.659 |
+| ragdolls, 600 | Block, 24/10 | never | 0.69 | 1.20 | 0.0066 | -13633 | 4 | 92% | 3.129 |
+| cart, 600 | Rows, 24/10 | never | 0.30 | 0.0008 | 2772 | +10882 | 5 | 99% | 0.113 |
+| cart, 600 | Block, 24/10 | never | 0.30 | 0.0008 | 2772 | +10881 | 5 | 99% | 0.122 |
+
+- **Bridge.** Row by row, the hinges of a thirty-plank span under 240 kg of crates open by 6 mm and the deck never stops quivering: 31 bodies still move after ten seconds. Solved as one block they stay within 0.03 mm and the span is still, for 29% more time per tick.
+- **Ragdolls.** The largest joint error, which occurs as the heap lands, halves, and the heap is quieter afterwards, for 18% more time. Limits, friction and contacts still iterate row by row, so the gain is smaller than on the bridge.
+- **Cart.** No difference. Four short mechanisms with well-matched masses converge either way; the energy gained is the work of the motors.
+
 ### Iteration counts
 
 The early exit at 1e-7 almost never fires, with or without resumed loads, so kept loads buy accuracy at the same count, not fewer iterations by themselves. The defaults stay at 24 velocity and 10 position iterations.
@@ -155,6 +180,6 @@ Three things argued against taking the 20/8 step here. `velocityIterations` also
 - Convex hulls: the box scheme generalizes. Reference face index, incident face index, and per clipped vertex the two edge indices that cross.
 - Triangle meshes: one manifold per shape pair still, with the triangle index in the high bits. Sixty-four points per saved manifold is the validation limit; reduce before that.
 - A point is renamed when a corner slides past the edge of the face below, which happens constantly between equal boxes that shift by a hair. The new point starts from zero. Sharing the departed point's load among the arrivals was tried and measured: it launches bodies out of a settling pile. Matching by position within a tolerance, with a local anchor stored per point, was then tried on the mixed-shape scenes and measured: across the tolerances tried the resumed share fell by up to two points in `shapes` and rose by up to three in `landscape`, the bodies still creeping went from 7 to between 7 and 13 in one and from 15 to between 7 and 15 in the other, and no scene came to rest that had not. It was removed. The numbers are in [Colliders.md](Colliders.md).
-- Joints: `jointLoads[name]` is already an array, one double per row, and the save format and validation allow sixteen. A hinge would store its three point rows, two angular rows, then limit and motor. Resume a limit row only while the limit is active, and clamp a motor row to the motor's current maximum, as the rope row clamps to tension.
+- Joints: `jointLoads[name]` is an array, one double per row, and the save format and validation allow sixteen. Six-axis joints use it as described under Saved state. A limit row resumes only while the limit is engaged, and a motor row is clamped to the motor's present maximum, as the rope row clamps to tension.
 - A new edit path that bypasses `upsert` must call `physicsWorld.forget(_:)` for what it moves, or `forgetAll()`.
 - The new shapes went into three new scenes of the same harness, `shapes`, `landscape` and `scatter`, rather than into `pile`, so that the four original scenes keep their checksums as evidence that box and sphere behaviour did not change. Add a further shape to `PhysicsBenchmark.mixed`; those three checksums will change and nothing depends on their values.

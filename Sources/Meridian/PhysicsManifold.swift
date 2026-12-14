@@ -89,7 +89,8 @@ struct PhysicsCache: Codable, Equatable {
 
     var isEmpty: Bool { manifolds?.isEmpty != false && joints?.isEmpty != false }
 
-    func valid(in entities: [String: Entity], joints links: [String: DistanceJoint], terrain: Bool) -> Bool {
+    func valid(in entities: [String: Entity], joints links: [String: DistanceJoint], mechanisms: Mechanisms = Mechanisms(),
+               terrain: Bool) -> Bool {
         func bounded(_ v: D3?) -> Bool { v.map { $0.absolute.max() <= 1e18 } != false }
         func shape(_ id: String, _ part: Int?) -> Bool {
             guard (0..<65536).contains(part ?? 0), let e = entities[id], e.collides else { return false }
@@ -103,7 +104,8 @@ struct PhysicsCache: Codable, Equatable {
             else { return false }
         }
         for (name, rows) in joints ?? [:] {
-            guard links[name] != nil, (1...16).contains(rows.count), rows.allSatisfy({ abs($0) <= 1e18 })
+            guard links[name] != nil || mechanisms.names(name), (1...16).contains(rows.count),
+                  rows.allSatisfy({ abs($0) <= 1e18 })
             else { return false }
         }
         return true
@@ -111,11 +113,12 @@ struct PhysicsCache: Codable, Equatable {
 
     /// Drop everything measured against a shape that an edit has since
     /// moved, resized or removed, and rows of joints that no longer exist.
-    mutating func forget(_ ids: Set<String>, joints links: [String: DistanceJoint]) {
+    mutating func forget(_ ids: Set<String>, joints links: [String: DistanceJoint], mechanisms: Mechanisms = Mechanisms()) {
         if !ids.isEmpty { manifolds?.removeAll { ids.contains($0.a) || ids.contains($0.b) } }
         joints = joints?.filter { name, _ in
-            guard let link = links[name] else { return false }
-            return !ids.contains(link.a) && link.b.map(ids.contains) != true
+            if let link = links[name] { return !ids.contains(link.a) && link.b.map(ids.contains) != true }
+            guard let ends = mechanisms.endpoints(name) else { return false }
+            return !ends.contains(where: ids.contains)
         }
         if manifolds?.isEmpty == true { manifolds = nil }
         if joints?.isEmpty == true { joints = nil }

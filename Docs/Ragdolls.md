@@ -1,0 +1,158 @@
+# Ragdolls
+
+A ragdoll turns a skinned actor's skeleton into rigid bodies joined by [six-axis joints](Joints.md), and blends what those bodies do with the clip the actor plays. One number, the weight, says how far simulation replaces animation, so a character can be hit, fall, lie still and get back up into its clip.
+
+- **Bodies.** One hidden collider per chosen bone, fitted to the skinned mesh at rest. Each is an ordinary root-level entity named `<actor>.<joint>`, and each link an ordinary joint of the same name, so `put`, `bodyJoint`, `jointReport`, `inspect` and saves all apply to them.
+- **Weight.** At 0 the clip plays and every body is kinematic, carried along the clip and pushing what it meets. Above 0 the bodies simulate. At 1 the visible skeleton shows the bodies alone; in between it blends them with the clip, bone by bone.
+- **Modes.** While the weight is above 0 each bone is `animated` (its body stays on the clip), `powered` (simulated, with a drive towards the clip's pose relative to its parent) or `limp` (simulated, no drive). `power` scales every drive.
+- **Keys.** Weight and power can be keyed on the world clock or on a sequence's clock.
+
+A ragdoll is filed under its actor's entity id. An actor has at most one.
+
+## A knockdown on the example rig
+
+Paste these into `.build/release/meridian serve`, run from the repository root, or send them over MCP using each `op` as the tool name. `Tests/MeridianAgentTests/JointDocTests.swift` runs this block and checks the numbers quoted below.
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"asset","name":"courier","kind":"model","path":"Examples/Models/Courier.gltf"}
+{"op":"put","name":"floor","solid":true,"position":[0,-0.5,0],"scale":[30,1,30]}
+{"op":"put","name":"Courier","mesh":"courier","position":[0,0,0],"animation":"Wave"}
+{"op":"ragdoll","entity":"Courier","preset":"humanoid","power":0.25}
+{"op":"step","ticks":20}
+{"op":"put","name":"ball","mesh":"sphere","collider":"sphere","body":"dynamic","mass":12,"position":[0,1.25,1.2],"scale":[0.3,0.3,0.3],"velocity":[0,0,-9]}
+{"op":"ragdoll","entity":"Courier","weight":1,"weightKeys":{"keys":[{"tick":170,"value":1,"interpolation":"linear"},{"tick":215,"value":0,"interpolation":"linear"}]}}
+{"op":"step","ticks":150}
+{"op":"ragdoll","entity":"Courier"}
+{"op":"jointReport"}
+{"op":"step","ticks":60}
+{"op":"ragdoll","entity":"Courier"}
+```
+
+What happens:
+
+1. The humanoid preset finds sixteen bones on the Courier by their Mixamo names and fits a body to each. The bodies weigh 70 kg together, the hips 11 kg and each hand 0.59 kg.
+2. For twenty ticks the weight is 0. The clip plays and carries the bodies; nothing is simulated.
+3. A 12 kg ball is thrown at the chest at 9 m/s and the weight is set to 1. Every bone is `powered` at a quarter strength, so the character keeps some tone but cannot stand against the blow.
+4. By tick 170 it lies on the floor: the hips are below 0.35 m and the largest joint error is under a millimetre. Because `follow` is on, the actor entity has moved under the hips.
+5. The weight keys run from 1 at tick 170 to 0 at tick 215. Over those 45 ticks the skeleton blends from the fallen bodies back to the clip, which now plays where the body came to rest.
+6. At tick 230 the weight is 0 again, every body is kinematic and back on the clip, and the hips stand at 0.9 m.
+
+## Building one
+
+```swift
+let description = try game.model("courier")!.humanoidRagdoll(mass: 70)
+try game.buildRagdoll("Courier", description, power: 0.25)
+```
+
+`buildRagdoll(_:_:weight:power:mode:drive:follow:)` fits the bodies, makes the joints and stores the `Ragdoll`. Building again replaces the old one. The agent operation is `ragdoll` with `preset: "humanoid"` or a `description`; `ragdollPreset` returns the preset's description for a model, to edit and pass back.
+
+The actor must have a skinned model, stand at the root of the scene and not be the player's avatar.
+
+### Descriptions
+
+A `RagdollDescription` names the bones and says how each joins the nearest described bone above it in the skeleton. It holds no sizes: bodies are fitted to the skin.
+
+| Field | Meaning |
+| --- | --- |
+| `bones` | 1 to 256 entries, in any order. The one highest in the skeleton is the root. |
+| `mass` | Kilograms shared among the bodies, default 70. |
+| `friction`, `restitution` | Of every body. Defaults 0.8 and 0. |
+| `jointFriction` | N·m resisting every free joint axis. It settles a limp body. |
+
+| Bone field | Meaning |
+| --- | --- |
+| `joint` | Rig joint name. |
+| `shape` | `box` (default), `sphere` or `capsule`. A capsule is fitted as a box until capsule colliders exist. |
+| `kind` | `coneTwist` (default), `hinge`, `ball` or `fixed`. |
+| `twist`, `swing` | Cone-twist: half range about the bone, and `[y, z]` half ranges of swing, in radians. Defaults 0.5 and `[0.6, 0.6]`. |
+| `bend` or `axis` | Hinge: the direction the bone folds towards in model space, such as `[0,0,-1]` for a knee, or the pin itself. |
+| `range` | Hinge: `[lower, upper]` in radians. It must include 0, the rest pose. |
+| `mass` | Share of the total. Without any shares, mass follows volume. |
+| `mode` | Overrides the ragdoll's mode for this bone. |
+
+The humanoid preset uses cone-twist joints for the spine, neck, head, shoulders, upper arms, hands, thighs and feet, and hinges for elbows and knees, with a person's mass distribution. It looks joints up by the usual names (Mixamo, Biped and similar), leaves out those the skeleton lacks, and needs at least the hips.
+
+### Fitting
+
+Every skinned vertex goes to the described bone that owns its dominant joint, or to the nearest described bone above that joint. A bone with one described child gets a box along the line to that child; other bones get a box squared to the model's axes. Extents are the 3rd to 97th percentile of the bone's vertices, at least 2 cm. A sphere takes the mean extent as its diameter. `RagdollDescription.Shape.collider` is the one place that turns a fitted size into a collider, which is where capsules will go.
+
+## Driving it
+
+```swift
+try game.updateRagdoll("Courier") { ragdoll in
+    ragdoll.weight = 1
+    ragdoll.mode = .limp
+    ragdoll.bones[5].mode = .powered
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `weight` | 0...1. See above. |
+| `power` | 0...1. Scales the drive of every powered bone. |
+| `mode` | `animated`, `powered` (default) or `limp`, for bones without their own. |
+| `bones[n].mode` | Per-bone override. The agent operation takes `modes: {joint: mode}`. |
+| `drive` | A joint spring: the drive of a powered bone at full power. Default 5 Hz, critically damped. A frequency is relative to everything the joint moves, the limb beyond it against the rest of the body. `maxForce` is a torque limit in N·m. |
+| `follow` | Default true. While the weight is 1 the actor entity moves under the root bone, so the clip that takes over plays where the body lies. The actor's yaw is not changed. |
+| `keys` | By clock: `""` is the world clock, any other name a sequence. Each holds an optional `weight` and `power` curve in ticks. A keyed value replaces the stored one; a playing sequence's keys replace the world clock's. |
+
+The root bone has no joint, so nothing drives it. A character that should stay on its feet while its upper body reacts keeps the hips and legs `animated`:
+
+```jsonl
+{"op":"ragdoll","entity":"Courier","weight":1,"weightKeys":null,"mode":"powered","modes":{"mixamorig:Hips":"animated","mixamorig:LeftUpLeg":"animated","mixamorig:LeftLeg":"animated","mixamorig:LeftFoot":"animated","mixamorig:RightUpLeg":"animated","mixamorig:RightLeg":"animated","mixamorig:RightFoot":"animated"}}
+{"op":"step","ticks":30}
+{"op":"ragdoll","entity":"Courier"}
+```
+
+When a body is released, it starts with the velocity the clip was giving it. When the weight returns to 0 the bodies are put back on the clip in one tick; key the weight down over a few ticks first so that the visible skeleton blends.
+
+## Collision
+
+The bodies of one ragdoll never touch one another. They collide with everything else: the world, other bodies and other ragdolls. While the weight is 0 they are kinematic and push dynamic bodies out of the way.
+
+## Sequences, saves and determinism
+
+A ragdoll steps inside `Game.step` like every other body. Two runs agree to the last bit, `fork()` continues identically, and a save taken mid-fall loads and continues identically: the bodies and joints are entities and joints in the file, the kept joint loads are in `physicsCache`, and the `ragdolls` entry holds the rest.
+
+Keys named for a sequence take effect while that sequence plays, on its clock, so a shot can drop an actor at a chosen frame:
+
+```json
+{"op":"ragdoll","entity":"Courier","sequence":"Fall","weightKeys":{"keys":[{"tick":0,"value":0,"interpolation":"constant"},{"tick":30,"value":1,"interpolation":"constant"}]}}
+```
+
+## Saved fields
+
+A scene gains one optional key, `ragdolls`, only when it has one. Fields at their defaults are not written.
+
+```json
+"ragdolls": {
+  "Courier": {
+    "bones": [
+      { "joint": "mixamorig:Hips", "body": "Courier.mixamorig:Hips",
+        "offset": { "position": [-0.006, -0.004, 0], "rotation": [0, 0.7071, 0, 0.7071] } },
+      { "joint": "mixamorig:Spine", "body": "Courier.mixamorig:Spine", "link": "Courier.mixamorig:Spine",
+        "offset": { "position": [-0.056, -0.004, 0], "rotation": [-0.5, -0.5, -0.5, 0.5] }, "mode": "limp" }
+    ],
+    "weight": 1, "power": 0.25,
+    "keys": { "": { "weight": { "keys": [ { "tick": 170, "value": 1 }, { "tick": 215, "value": 0 } ] } } }
+  }
+}
+```
+
+`offset` is the skeleton joint's frame in its body's axes. Loading checks every ragdoll before replacing anything: the actor has a skinned model with each named joint, each body is a root-level body that belongs to no other ragdoll, each link is a six-axis joint from its bone's body to an earlier bone's, weight and power are 0...1, and key curves are well formed.
+
+## Reading state
+
+- `Game.ragdolls[actor]` is the stored `Ragdoll`.
+- `Game.ragdollState(actor)` returns the weight and power as keyed now, the total mass, and for each bone its body, link, mode, mass, position and whether it is being simulated.
+- `ragdoll` with only `entity` returns both. `inspect` reads `/ragdolls`, and `/bodyJoints` and `/jointStates` cover the links.
+
+## Limits
+
+- Bodies are boxes and spheres. Capsules are fitted as boxes until capsule colliders exist.
+- The root bone cannot be powered, and a powered ragdoll does not balance. Keep the hips and legs animated for a standing character.
+- Getting up is a blend back to the clip, not a simulated motion. The bodies stay where they fell, still colliding, until the weight reaches 0, and are then placed on the clip.
+- `follow` moves the actor but does not turn it to face the way the body fell.
+- Nothing releases a ragdoll by itself when it is hit. Game logic sets the weight.
+- The player's avatar cannot have a ragdoll, and the actor cannot be parented.

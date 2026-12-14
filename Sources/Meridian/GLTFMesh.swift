@@ -223,6 +223,19 @@ struct GLTFPrimitive: Sendable {
         weightedJoints.contains { moved[skin.joints[Int($0)]] }
     }
 
+    /// Every skinned source vertex in a pose with the skin joint that weighs
+    /// most on it, for fitting bodies to bones.
+    func skinPoints(transform: GLTFAffine, weights: [Float], palette: GLTFPalette) throws -> [(joint: Int, point: V3)] {
+        let vertex = deformer(transform, weights: weights, palette: palette)
+        return try vertices.indices.map { i in
+            var best = UInt16(0), most = Float(-1)
+            for group in influences {
+                for j in 0..<4 where group.weights[i][j] > most { (best, most) = (group.joints[i][j], group.weights[i][j]) }
+            }
+            return (Int(best), try vertex(i).position)
+        }
+    }
+
     private func blended(_ i: Int, _ palette: [GLTFAffine]) -> GLTFAffine {
         var m = GLTFAffine.zero
         if orderedWeights {
