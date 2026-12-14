@@ -1,0 +1,15 @@
+{"op":"reset","terrain":false,"seed":1}
+{"op":"generateForm","name":"Ground","triangleBudget":500000,"lower":[-7,-1.4,-7],"upper":[7,1.4,7],"form":{"kind":"displace","noise":"fbm","amplitude":0.05,"frequency":1.7,"octaves":4,"seed":8,"children":[{"kind":"displace","noise":"fbm","amplitude":0.7,"frequency":0.16,"octaves":3,"seed":3,"children":[{"kind":"box","size":[16,4,16],"position":[0,-2,0]}]}],"part":"soil","color":[0.36,0.3,0.22],"roughness":0.95}}
+{"op":"generateForm","name":"Rock A","triangleBudget":30000,"form":{"kind":"displace","noise":"fbm","amplitude":0.03,"frequency":7,"octaves":3,"seed":11,"part":"stone","color":[0.36,0.34,0.31],"roughness":0.9,"children":[{"kind":"displace","noise":"ridged","amplitude":0.14,"frequency":1.6,"octaves":4,"seed":1,"children":[{"kind":"ellipsoid","radii":[0.5,0.32,0.4]}]}]}}
+{"op":"generateForm","name":"Rock B","triangleBudget":30000,"form":{"kind":"displace","noise":"fbm","amplitude":0.03,"frequency":7,"octaves":3,"seed":12,"part":"stone","color":[0.36,0.34,0.31],"roughness":0.9,"children":[{"kind":"displace","noise":"ridged","amplitude":0.14,"frequency":1.6,"octaves":4,"seed":2,"children":[{"kind":"ellipsoid","radii":[0.42,0.42,0.36]}]}]}}
+{"op":"generateForm","name":"Rock C","triangleBudget":30000,"form":{"kind":"displace","noise":"fbm","amplitude":0.03,"frequency":7,"octaves":3,"seed":13,"part":"stone","color":[0.36,0.34,0.31],"roughness":0.9,"children":[{"kind":"displace","noise":"ridged","amplitude":0.14,"frequency":1.6,"octaves":4,"seed":3,"children":[{"kind":"ellipsoid","radii":[0.55,0.26,0.3]}]}]}}
+{"op":"generateForm","name":"Pebble","triangleBudget":500,"form":{"kind":"displace","noise":"fbm","amplitude":0.03,"frequency":7,"octaves":3,"seed":14,"part":"stone","color":[0.36,0.34,0.31],"roughness":0.9,"children":[{"kind":"displace","noise":"ridged","amplitude":0.14,"frequency":1.6,"octaves":4,"seed":4,"children":[{"kind":"ellipsoid","radii":[0.5,0.36,0.42]}]}]}}
+{"op":"put","name":"Land","mesh":"Ground"}
+{"op":"scatter","name":"Rock","sources":["Rock A","Rock B","Rock C"],"surface":"Land","count":160,"seed":21,"slope":[0,24],"spacing":0.7,"scale":[0.25,1.0],"tilt":0.35,"align":0.7,"offset":-0.05}
+{"op":"scatter","name":"Pebbles","as":"mesh","sources":["Pebble"],"surface":"Land","density":7,"seed":4,"slope":[0,30],"scale":[0.05,0.16],"tilt":0.6,"offset":-0.005}
+{"op":"inspectMesh","source":"Ground"}
+{"op":"inspectMesh","source":"Rock A"}
+{"op":"put","name":"Gravel","mesh":"Pebbles","color":[0.5,0.47,0.43],"roughness":0.9}
+{"op":"environment","sunDirection":[-0.6,0.42,0.5],"sunColor":[4.4,3.7,3.0]}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[5.5,2.4,6.5],"lookAt":[0,0.0,0],"fovY":0.6},"png":"RockField.png"}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[-3.4,1.7,4.4],"lookAt":[0.6,0.0,0],"fovY":0.6},"png":"RockField-low.png","samples":96,"denoise":true}
