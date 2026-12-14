@@ -105,5 +105,28 @@ final class MetalRayLightTests: XCTestCase {
         metal.clamp = nil
         XCTAssertEqual(mean(try metal.render(white, settings: settings, samples: 64, bounces: 6)), free, accuracy: free * 0.001)
     }
+    /// A panel standing square to the wall it lights, so most of the wall sees
+    /// it at a grazing angle. The shadow ray to a point on the panel must not
+    /// be stopped by the panel itself.
+    func testPanelSeenAtAGrazingAngleLightsAsOnTheCPU() throws {
+        let metal = try renderer()
+        let dark = Material(color: .zero, roughness: 1)
+        var draws = EmissionRoom.scene(walls: .zero, panel: dark).draws
+        for (x, tilt): (Float, Float) in [(-1.5, 0), (1.6, 0.35)] {
+            draws.append(Draw(mesh: EmissionRoom.quad(V3(x, -0.5, -0.9), V3(x + tilt, -0.5, 0.1), V3(x + tilt, 0.5, 0.1),
+                                                      V3(x, 0.5, -0.9), normal: V3(x < 0 ? 1 : -1, 0, 0)),
+                              material: EmissionRoom.plain, offset: V3(0.013, 0.007, -0.021)))
+        }
+        let scene = RenderScene(camera: Camera(fovY: 1.2), draws: draws, sunColor: .zero, fogDensity: 0)
+        let settings = try RenderSettings(width: 32, height: 16)
+        let traced = try metal.render(scene, settings: settings, samples: 128, bounces: 1)
+        let reference = try RayRenderer().render(scene, settings: settings, samples: 128, bounces: 1)
+        for band in 0..<8 {
+            func level(_ frame: HDRFrame) -> Float {
+                (0..<16).reduce(Float(0)) { sum, y in sum + (0..<4).reduce(Float(0)) { $0 + frame.pixels[y * 32 + band * 4 + $1].y } } / 64
+            }
+            XCTAssertEqual(level(traced), level(reference), accuracy: level(reference) * 0.06 + mean(reference) * 0.02, "band \(band)")
+        }
+    }
 }
 #endif

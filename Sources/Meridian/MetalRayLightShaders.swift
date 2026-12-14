@@ -76,10 +76,15 @@ float3 sampleEmitter(Finish s, float3 p, float3 face, float3 v, bool leaf, bool 
     float d2 = dot(delta, delta);
     if (d2 < 1e-12f) return 0;
     float3 l = delta * rsqrt(d2);
-    float pdf = emitterPDF(d, densities, lights.total, patch.triangle, bary, cross(t.edge1, t.edge2), l, d2);
+    float3 areaVector = cross(t.edge1, t.edge2);
+    float pdf = emitterPDF(d, densities, lights.total, patch.triangle, bary, areaVector, l, d2);
     if (pdf <= 0) return 0;
     float weight = continuation ? powerWeight(pdf, pathPDF(s, v, l)) : 1.0f;
-    return emitted * (weight / pdf) * pathLight(s, p, face, v, l, sqrt(d2), leaf, world, objects);
+    // Stop the shadow ray a hair above the emitter's own plane. Along a
+    // grazing ray that hair is long, and without it the emitter shadows itself.
+    float distance = sqrt(d2), cosine = abs(dot(areaVector, l)) / max(1e-30f, length(areaVector));
+    float reach = distance - min(0.5f * distance, 4 * offsetScale(p + delta) / max(1e-4f, cosine));
+    return emitted * (weight / pdf) * pathLight(s, p, face, v, l, reach, leaf, world, objects);
 }
 
 // Probability per steradian that sampleEnvironment returns this direction.
