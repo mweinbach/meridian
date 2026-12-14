@@ -156,9 +156,9 @@ private func lap(_ clock: ContinuousClock, _ last: inout ContinuousClock.Instant
 private extension Duration {
     var jobSeconds: Double { Double(components.seconds) + Double(components.attoseconds) * 1e-18 }
 }
-#endif
 
 extension RenderItemReport {
     /// The measured light levels of an HDR movie, for the one-line summary.
     var lightLevels: String { maxCLL.map { " · MaxCLL \($0) · MaxFALL \(maxFALL ?? 0) cd/m²" } ?? "" }
 }
+#endif
