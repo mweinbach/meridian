@@ -144,7 +144,7 @@ struct TravelFeet {
         if j > 0, t - start < heelTicks { theta = heel[i][j] * (1 - (t - start) / heelTicks) }
         else if end.isFinite, end - t < toeTicks { theta = -toe[i][j] * (1 - (end - t) / toeTicks) }
         else { flat = (j == 0 || t - start >= heelTicks + 1) && (!end.isFinite || end - t >= toeTicks + 1) }
-        if body.quadruped { theta = 0 }
+        if body.quadruped { theta = 0; flat = true }
         let turn = groundTurn(s)
         let ankle = flatAnkle(i, s) + turn.rotate(pivot(theta)) * scale
         let progress = end.isFinite ? min(1, max(0, (t - start) / max(1e-6, span))) : 0.5

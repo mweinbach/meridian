@@ -48,6 +48,7 @@ extension Catalog {
         case ("clipRecipe", "kind"): return choices(ClipRecipe.Kind.allCases.map(\.rawValue))
         case ("clipRecipe", "mood"): return choices(ClipRecipe.Mood.allCases.map(\.rawValue))
         case ("clipRecipe", "side"): return choices(["left", "right"])
+        case ("clipRecipe", "legs"): return choices(TravelRecipe.Legs.allCases.map(\.rawValue))
         case ("clipRecipe", "joints"):
             return ["type": .string("object"), "additionalProperties": .object(["type": .string("string")])]
         case ("clipRecipe", "forward"), ("clipRecipe", "at"): return numbers(3, 3)

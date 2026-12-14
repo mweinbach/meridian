@@ -237,6 +237,33 @@ final class GenerateTravelCommandTests: XCTestCase {
         try assertPlanted(eight, slide: 0.003, "figure of eight")
     }
 
+    /// generateClip makes looping four-legged cycles from the same planner:
+    /// each closes its loop, keeps its paws planted and quickens with the gait.
+    /// A walk stays two-legged unless legs asks for four.
+    func testQuadrupedCyclesLoopWithPlantedPaws() throws {
+        try houndScene()
+        var periods: [String: Double] = [:]
+        for kind in ["trot", "pace", "canter", "gallop"] {
+            let made = try send(#"{"op":"generateClip","model":"hound","name":"\#(kind)","recipe":{"kind":"\#(kind)"}}"#)
+            XCTAssertLessThan(try number(made, "/loopSeam"), 1e-6, kind)
+            XCTAssertLessThan(try number(made, "/footSlide"), 0.003, kind)
+            XCTAssertGreaterThan(try number(made, "/footSlide"), 0, "\(kind) measures planted paws")
+            XCTAssertEqual(try number(made, "/kneeBackwards"), 0, kind)
+            XCTAssertEqual(try made.at("/roles/frontLeftFoot"), .string("hand.L"), kind)
+            periods[kind] = try number(made, "/duration")
+        }
+        XCTAssertLessThan(periods["gallop"]!, periods["trot"]!, "A gallop cycles faster than a trot")
+        let walk = try send(#"{"op":"generateClip","model":"hound","name":"walk4","recipe":{"kind":"walk","legs":"quadruped"}}"#)
+        XCTAssertLessThan(try number(walk, "/loopSeam"), 1e-6)
+        XCTAssertLessThan(try number(walk, "/footSlide"), 0.003)
+        let carried = try send(#"{"op":"generateClip","model":"hound","name":"gallop2","recipe":{"kind":"gallop","speed":6,"rootMotion":true}}"#)
+        XCTAssertEqual(try number(carried, "/rootSpeed"), 6, accuracy: 1e-9)
+        XCTAssertEqual(session.game.poseClips["gallop2"]?.rootMotion?.mode, .accumulate)
+        try send(#"{"op":"generateClip","model":"hound","name":"x","recipe":{"kind":"jog","legs":"quadruped"}}"#, error: "quadruped")
+        try courier()
+        try send(#"{"op":"generateClip","model":"courier","name":"x","recipe":{"kind":"trot"}}"#, error: "No four legs")
+    }
+
     /// Misspelled or out-of-range recipes are refused before anything changes.
     func testRefusesBadRecipes() throws {
         try courier()

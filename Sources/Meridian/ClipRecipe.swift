@@ -5,7 +5,7 @@ import Foundation
 /// numeric field has a default scaled to the rig's leg length.
 public struct ClipRecipe: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
-        case walk, jog, run, sneak, idle, wave, point, reach, nod, shakeHead, look, sit, stand, secondary, transition
+        case walk, jog, run, sneak, trot, pace, canter, gallop, idle, wave, point, reach, nod, shakeHead, look, sit, stand, secondary, transition
     }
 
     public enum Mood: String, Codable, Sendable, CaseIterable { case neutral, tired, proud, happy, sad }
@@ -24,6 +24,9 @@ public struct ClipRecipe: Codable, Equatable, Sendable {
     public var speed, strideLength, cadence, stepHeight, hipSway, bounce, armSwing, elbowBend, lean, crouch: Double?
     public var hipTwist, heelRoll, toeRoll, stance: Double?
     public var rootMotion: Bool?
+    /// Walk on two legs (absent or biped), four (quadruped), or whichever the
+    /// rig has (auto). Trot, pace, canter and gallop are always four-legged.
+    public var legs: TravelRecipe.Legs?
 
     // Idles and gestures.
     public var breathing, weightShift, lookAround: Double?

@@ -16,8 +16,20 @@ extension Game {
         var clip = PoseClip(model: key, duration: 1)
         var report = GeneratedClip(name: name, duration: 0, joints: 0, keys: 0, loop: true, roles: limbs.roles)
         var planted: [[(tick: Int, flat: Bool)]] = [[], []]
+        var feet = limbs.legs.map { $0?.foot }
+        let fourLegged = try Self.fourLegged(recipe, rig: rig)
 
         switch recipe.kind {
+        case _ where fourLegged:
+            let cycle = try quadrupedCycle(&rig, recipe: recipe, joints: joints, into: &samples)
+            clip.duration = Double(cycle.period)
+            if recipe.rootMotion ?? false { clip.rootMotion = PoseRootMotion(joint: rig.links[limbs.hips].name!, mode: .accumulate) }
+            report.rootSpeed = cycle.speed
+            report.roles = cycle.body.roles
+            planted = cycle.planted
+            feet = cycle.body.legs.map(\.foot)
+        case .trot, .pace, .canter, .gallop:
+            throw TrackError("\(recipe.kind.rawValue) is a four-legged gait")
         case .walk, .jog, .run, .sneak:
             let gait = Gait(recipe, legLength: body.legLength)
             guard gait.cadence.isFinite, gait.cadence >= 10, gait.stride.isFinite, gait.stride >= 0 else {
@@ -59,18 +71,18 @@ extension Game {
         report.duration = clip.duration
         report.joints = clip.joints.count
         report.keys = clip.joints.reduce(0) { $0 + [$1.rotation, $1.translation, $1.scale].compactMap { $0?.first?.keys.count }.reduce(0, +) }
-        if planted[0].isEmpty, recipe.kind != .secondary, recipe.kind != .transition {
+        if planted.allSatisfy(\.isEmpty), recipe.kind != .secondary, recipe.kind != .transition {
             // Idles and gestures keep both feet down throughout.
             let all = (0...Int(clip.duration.rounded(.up))).map { (tick: $0, flat: true) }
-            planted = [all, all]
+            planted = feet.map { _ in all }
         }
-        try measure(clip, named: name, limbs: limbs, body: body, planted: planted, report: &report)
+        try measure(clip, named: name, limbs: limbs, body: body, feet: feet, planted: planted, report: &report)
         return report
     }
 
     /// Play the stored clip back through the model and measure it: planted
     /// foot drift in the world, the loop seam, knee direction and limits.
-    private func measure(_ clip: PoseClip, named name: String, limbs: ClipLimbs, body: ClipBody,
+    private func measure(_ clip: PoseClip, named name: String, limbs: ClipLimbs, body: ClipBody, feet: [Int?],
                          planted: [[(tick: Int, flat: Bool)]], report: inout GeneratedClip) throws {
         guard let scene = assets.models[clip.model]?.scene, let rig = scene.rig else { return }
         let ticks = Int(clip.duration.rounded(.up))
@@ -86,12 +98,11 @@ extension Game {
             seam = max(seam, a.angle(to: b))
         }
         report.loopSeam = report.loop ? seam : nil
-        if !planted[0].isEmpty || !planted[1].isEmpty {
+        if planted.contains(where: { !$0.isEmpty }) {
             let speed = report.rootSpeed ?? 0
             var slide = 0.0
-            for (side, leg) in limbs.legs.enumerated() {
-                guard let leg else { continue }
-                let link = leg.foot
+            for (side, foot) in feet.enumerated() where side < planted.count {
+                guard let link = foot else { continue }
                 var anchor: D3?
                 for entry in planted[side] {
                     guard entry.flat, entry.tick <= ticks else { anchor = nil; continue }

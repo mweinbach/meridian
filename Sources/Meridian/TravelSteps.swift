@@ -79,7 +79,7 @@ struct TravelPlanner {
             }.count
             if lifting < fewest { fewest = lifting; phi = candidate }
         }
-        var swinging = Array(repeating: false, count: legs)
+        var swinging = Array(repeating: false, count: legs), early = swinging
         var lastCycle = Array(repeating: Int.min, count: legs)
         var offsets = g0.offsets
         // Where each leg last aimed, before its footprint was moved onto the ground.
@@ -118,18 +118,26 @@ struct TravelPlanner {
                 if swinging[i] {
                     let last = plan.steps[i].count - 1
                     let liftAt = plan.steps[i][last].lift, minimum = 0.7 * (1 - d) / g.rate * 60
-                    if cycle > Int(a.rounded(.down)) || f1 < 1e-9 {
+                    if early[i] {
+                        // An early lift lands after an ordinary swing, whatever the phase says.
+                        if Double(k + 1) >= liftAt + 0.8 * (1 - d) / g.rate * 60 { plan.steps[i][last].land = Double(k + 1); early[i] = false }
+                    } else if cycle > Int(a.rounded(.down)) || f1 < 1e-9 {
                         let wrap = Double(k) + (a.rounded(.down) + 1 - a) / max(1e-9, b - a)
                         plan.steps[i][last].land = max(wrap, liftAt + minimum)
                     }
                     if plan.steps[i][last].land > 0, plan.steps[i][last].land <= Double(k + 1) { swinging[i] = false }
                     continue
                 }
-                guard f1 >= d, cycle != lastCycle[i], advance, moving || !settled[i] else { continue }
+                // A paw the body has outrun lifts early rather than drag.
+                let planted = plan.steps[i].last!.position, now = neutral(i, root, k + 1)
+                let behind = body.quadruped && moving && f1 < d
+                    && norm((D3(planted[0], planted[1], planted[2]) - now) * D3(1, 0, 1)) > body.stanceReach * scale
+                guard f1 >= d || behind, cycle != lastCycle[i], advance, moving || !settled[i] else { continue }
                 lastCycle[i] = cycle
                 let f0 = a - a.rounded(.down)
-                let crossing = f0 < d && b > a ? Double(k) + (d - f0) / (b - a) : Double(k)
-                let swing = (1 - f1) / g.rate * 60 + Double(k + 1) - crossing
+                let crossing = f0 < d && b > a && !behind ? Double(k) + (d - f0) / (b - a) : Double(k)
+                early[i] = behind
+                let swing = behind ? 0.8 * (1 - d) / g.rate * 60 : (1 - f1) / g.rate * 60 + Double(k + 1) - crossing
                 let landGuess = crossing + max(swing, 0.7 * (1 - d) / g.rate * 60)
                 let mid = Int((landGuess + d / g.rate * 30).rounded())
                 if mid + 2 >= root.count { root.extend(to: mid + 3) }
