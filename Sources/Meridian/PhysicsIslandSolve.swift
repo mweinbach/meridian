@@ -24,6 +24,7 @@ struct IslandSolver {
     let islands: SolverIslands
     let duration: Double
     let velocityIterations, positionIterations: Int
+    let holds: Bool
 
     /// The whole solve of one island: resume the kept loads, iterate
     /// velocities until they settle, report what the contacts did, then
@@ -38,6 +39,7 @@ struct IslandSolver {
         }
         report(lists.rows)
         mechanism?.lead(groups: lists.groups, couplings: lists.tied, shifts)
+        if holds { hold(island, lists) }
         for _ in 0..<positionIterations {
             work.positionIterations += 1
             if project(lists) < 1e-8 { break }
@@ -55,9 +57,10 @@ struct IslandSolver {
             work.velocityIterations += 1
             if all.reduce(0, { max($0, step($1)) }) < 1e-7 { break }
         }
-        for lists in all {
+        for (island, lists) in all.enumerated() {
             report(lists.rows)
             mechanism?.lead(groups: lists.groups, couplings: lists.tied, shifts)
+            if holds { hold(island, lists) }
         }
         for _ in 0..<positionIterations {
             work.positionIterations += 1
@@ -144,30 +147,6 @@ struct IslandSolver {
         if let mechanism { error = max(error, mechanism.project(groups: lists.groups, couplings: lists.tied, s)) }
         return error
     }
-
-    /// Gather what the rows of each pair did into the pair's report. Rows
-    /// built together for one pair are neighbours in the slice. Keep the
-    /// effective mass from the same slice as the peak closing speed.
-    private func report(_ rows: ArraySlice<Int32>) {
-        var m = rows.startIndex
-        while m < rows.endIndex {
-            let first = m, head = Int(rows[m]), report = constraints[head].report
-            let i = constraints[head].i, j = constraints[head].j
-            let previous = contacts[report].closingSpeed
-            var load = PhysicsConstraint.PatchLoad()
-            var k = head
-            repeat {
-                k = Int(rows[m])
-                if constraints[k].impulse > 0 {
-                    constraints[k].accumulate(in: &contacts[report], a: velocities[i], b: velocities[j], load: &load)
-                }
-                m += 1
-            } while m < rows.endIndex && Int(rows[m]) == k + 1 && constraints[k + 1].report == report
-            if m > first + 1 && contacts[report].closingSpeed > previous {
-                contacts[report].effectiveMass = load.mass(bodies[i], bodies[j])
-            }
-        }
-    }
 }
 
 /// Hands out the islands of a slice to whichever thread asks next.
@@ -221,7 +200,7 @@ extension PhysicsWorld {
             largest = max(largest, islands.contacts.range(n).count + islands.joints.range(n).count)
         }
         let workers = threads > 1 && count > 1 && rows - largest >= Self.parallelRows ? min(threads, count) : 1
-        let islands = islands, settings = settings, jointed = mechanism.rowCount > 0, inStep = inStep
+        let islands = islands, settings = settings, jointed = mechanism.rowCount > 0, inStep = inStep, holds = holds
         func run(_ rows: MechanismRows?) {
             bodies.withUnsafeBufferPointer { bodies in
                 velocities.withUnsafeMutableBufferPointer { velocities in
@@ -235,7 +214,7 @@ extension PhysicsWorld {
                                             constraints: constraints, joints: joints, contacts: contacts, spent: spent,
                                             mechanism: rows, islands: islands, duration: duration,
                                             velocityIterations: settings.velocityIterations,
-                                            positionIterations: settings.positionIterations)
+                                            positionIterations: settings.positionIterations, holds: holds)
                                         if inStep { return solver.solveInStep() }
                                         guard workers > 1 else {
                                             for n in 0..<count { solver.solve(n) }

@@ -64,6 +64,9 @@ struct SolverIslands {
     private(set) var contacts = IslandList(), joints = IslandList()
     /// Mechanisms, each the joints tied through moving bodies, and coupling rows.
     private(set) var groups = IslandList(), couplings = IslandList()
+    /// Each island's bodies, as places in `members`.
+    private(set) var bodies = IslandList()
+    private var sizes: [Int] = []
     /// The first body a contact report was filed under this slice.
     private var reported: [Int32] = []
     /// The most bodies in any island of the latest partition.
@@ -136,9 +139,13 @@ struct SolverIslands {
             let leader = find(Int(slot))
             island[Int(slot)] = island[leader]
         }
-        var sizes = Array(repeating: 0, count: count)
+        sizes.removeAll(keepingCapacity: true)
+        sizes.append(contentsOf: repeatElement(0, count: count))
         for slot in members { sizes[Int(island[Int(slot)])] += 1 }
         largest = sizes.max() ?? 0
+        bodies.removeAll()
+        for slot in members { bodies.append(island[Int(slot)]) }
+        bodies.close(islands: count)
         contacts.removeAll()
         for row in constraints { contacts.append(island[row.movesA ? row.i : row.j]) }
         contacts.close(islands: count)

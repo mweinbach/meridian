@@ -102,7 +102,7 @@ struct PhysicsConstraint {
 
     init(_ i: Int, _ j: Int, report: Int, a: RigidBody, b: RigidBody, hit: PhysicsHit,
          point: D3, surface: ContactSurface, localA: V3, localB: V3?, duration: Double,
-         shapes: UInt64 = 0, warm: ContactLoad? = nil) {
+         shapes: UInt64 = 0, warm: ContactLoad? = nil, holds: Bool = true) {
         self.i = i
         self.j = j
         self.report = report
@@ -128,9 +128,15 @@ struct PhysicsConstraint {
         // Reconstruct the normal gap at the start of this swept slice.
         // A fall across a real gap can strike even within the first slice.
         // Sustained loads include buoyancy, drag and the induced torque.
-        let touching = hit.depth + speed * duration >= -slop
         let driven = a.external.velocity(at: ra) - b.external.velocity(at: rb)
         let bias = max(0, -driven.projected(on: n))
+        // A resting body is put back where the slice found it, so it may
+        // rest a hair clear of the surface: by no more than its loads
+        // carry it in the slice, which is how it came to touch, and no
+        // farther than a fall that lands slower than a tenth of a metre a
+        // second. Across a wider gap it strikes.
+        let clear = holds && bias > 0 ? min(bias * duration, 0.005 * duration / bias) : 0
+        let touching = hit.depth + speed * duration >= -slop - clear
         // A nearby CCD split can be arbitrarily short. Use the fixed
         // clock for the noise floor so that it cannot mask a real blow.
         supportSpeed = touching ? bias + slop / Game.timeStep : 1e-6

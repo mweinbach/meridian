@@ -87,7 +87,7 @@ struct PhysicsWorld {
     private var tree = BoundsTree(), planted = false
     private var lows = [D3](), highs = [D3](), rank = [Int32](), live = [Bool]()
     private var overlapping = [UInt64]()
-    private var patch = ContactPatch()
+    var patch = ContactPatch()
     var constraints = [PhysicsConstraint]()
     var shifts = [RigidMotion]()
     /// The bodies of the slice being solved, grouped by what ties them,
@@ -104,6 +104,11 @@ struct PhysicsWorld {
     /// Measurement only. False keeps every body held by a joint awake, as
     /// it was before a jointed island could go to sleep.
     var jointsRest = true
+    /// Measurement only. False leaves a body where the slice carried it
+    /// before its contacts stopped it, which let a body held by friction
+    /// creep, and leaves a quiet island to die away unaided.
+    var holds = true
+    var calms: Bool { holds }
     var links: [JointLink] = []
     /// Six-axis joints and couplings: their links, rows and kept loads.
     var mechanism = MechanismState()
@@ -222,6 +227,7 @@ struct PhysicsWorld {
                     guard !patch.hits.isEmpty else { continue }
                     if (bodies[i].sleeping || bodies[j].sleeping) &&
                         bodies[i].material.kind != .trigger && bodies[j].material.kind != .trigger {
+                        if holds, grazes(i, j, duration) { continue }
                         wake = bodies[slot(bodies[i].sleeping ? i : j)].id
                         return
                     }
@@ -452,7 +458,7 @@ struct PhysicsWorld {
             let warm = cached.first { $0.feature == hit.feature }
             constraints.append(PhysicsConstraint(left, right, report: report, a: bodies[left], b: bodies[right],
                                                  hit: offset, point: probe, surface: surface, localA: localA, localB: localB,
-                                                 duration: duration, shapes: shapes, warm: warm))
+                                                 duration: duration, shapes: shapes, warm: warm, holds: holds))
             work.depth = max(work.depth, hit.depth)
             if warm != nil { work.resumed += 1 }
         }
