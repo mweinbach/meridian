@@ -157,13 +157,18 @@ struct SoftwareLighting: Sendable {
         return (wetness, skin)
     }
 
-    private func atmosphere(_ ray: V3, mu: Float) -> V3 {
+    /// The procedural clear sky for a sun of the given colour, which a
+    /// generated environment reuses. `disc` scales the drawn solar disc.
+    static func clearSky(_ ray: V3, mu: Float, sun radiance: V3, disc: Float = 15) -> V3 {
         let mu2 = mu * mu, mu4 = mu2 * mu2, mu8 = mu4 * mu4, mu16 = mu8 * mu8
         let horizon = mix(V3(0.68, 0.79, 0.92), V3(1.26, 0.85, 0.51), mu4)
         let air = mix(horizon, V3(0.047, 0.16, 0.39), saturate(ray.y).squareRoot())
         let disk = softwareSmooth(0.99994, 0.99998, mu)
-        let clear = air + radiance * (0.14 * mu16 * mu16 + 15 * disk)
-        return mix(clear, V3(0.23, 0.28, 0.33), rain * 0.86)
+        return air + radiance * (0.14 * mu16 * mu16 + disc * disk)
+    }
+
+    private func atmosphere(_ ray: V3, mu: Float) -> V3 {
+        mix(Self.clearSky(ray, mu: mu, sun: radiance), V3(0.23, 0.28, 0.33), rain * 0.86)
     }
 
     func sky(_ ray: V3) -> V3 {

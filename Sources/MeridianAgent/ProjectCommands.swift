@@ -60,7 +60,7 @@ extension AgentSession {
               let definition = catalog.operations[name] else { throw Fault("Unknown or missing op at \(line)") }
         let controls = ["build", "test", "createProject", "linkProject", "configureProject", "editScene", "writeScript"]
         let external = ["runScript", "importAsset", "packageScene", "save", "load", "render", "previewAsset", "sound", "exportOBJ", "renderMovie",
-                        "renderJob", "exportUSD", "importUSD"]
+                        "renderJob", "exportUSD", "importUSD", "generateEnvironment", "captureEnvironment"]
         guard Catalog.workCommands[name] == nil, !controls.contains(name),
               script || (!external.contains(name) && Catalog.authoringCommands[name] == nil) else {
             throw Fault("\(name) is unavailable in this command group")

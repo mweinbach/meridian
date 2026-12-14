@@ -24,9 +24,13 @@ private struct RGBEReader {
         }
         let size = try line().split(whereSeparator: \.isWhitespace)
         guard rgb, size.count == 4, size[0] == "-Y" || size[0] == "+Y", size[2] == "+X" || size[2] == "-X",
-              let h = Int(size[1]), let w = Int(size[3]), w > 0, h > 0, w <= 8192, h <= 4096 else { throw malformed }
+              let h = Int(size[1]), let w = Int(size[3]), w > 0, h > 0, w <= 16384, h <= 8192 else { throw malformed }
+        // Panoramas wider than a texture's limit are halved while they load.
+        let halve = w > 8192 || h > 4096
+        guard !halve || (w.isMultiple(of: 2) && h.isMultiple(of: 2)) else { throw malformed }
         let flipX = size[2] == "-X", flipY = size[0] == "+Y"
-        var pixels = [V4](repeating: V4(0, 0, 0, 1), count: w * h)
+        let outW = halve ? w / 2 : w, outH = halve ? h / 2 : h
+        var pixels = [V4](repeating: halve ? .zero : V4(0, 0, 0, 1), count: outW * outH)
         var row = [UInt8](repeating: 0, count: w * 4)
         let scale = (0...255).map { $0 == 0 ? Float.zero : Float(sign: .plus, exponent: $0 - 136, significand: 1) }
         for y in 0..<h {
@@ -61,16 +65,18 @@ private struct RGBEReader {
                 }
                 cursor += w * 4
             }
-            let base = (flipY ? h - 1 - y : y) * w
+            let line = flipY ? h - 1 - y : y
             for x in 0..<w {
                 let k = scale[Int(row[3 * w + x])]
                 let r = min(65504, Float(row[x]) * k)
                 let g = min(65504, Float(row[x + w]) * k)
                 let b = min(65504, Float(row[x + 2 * w]) * k)
-                pixels[base + (flipX ? w - 1 - x : x)] = V4(r, g, b, 1)
+                let column = flipX ? w - 1 - x : x
+                if halve { pixels[(line / 2) * outW + column / 2] += V4(r, g, b, 1) * 0.25 }
+                else { pixels[line * w + column] = V4(r, g, b, 1) }
             }
         }
-        return Texture2D.Level(validatedWidth: w, height: h, pixels: pixels)
+        return Texture2D.Level(validatedWidth: outW, height: outH, pixels: pixels)
     }
 }
 
