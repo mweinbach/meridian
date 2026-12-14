@@ -65,27 +65,43 @@ struct SkinnedSurface {
             return packed
         }
 
-        let base = mesh.vertices.map(\.position), indices = mesh.indices, rest = Self.normals(base, indices)
+        let base = mesh.vertices.map(\.position), indices = mesh.indices
+        let fans = Self.fans(mesh.vertices, source: source, count: surface.vertexCount)
+        let rest = Self.normals(base, indices, fans)
         keys = try (binding.keys ?? []).map { key in
             let moved = try Self.carried(binding.delta(of: key), cage: cage, trailing: trailing)
             let positions = source.map { moved[$0] }
-            let shaded = Self.normals(zip(base, positions).map { $0 + $1 }, indices)
+            let shaded = Self.normals(zip(base, positions).map { $0 + $1 }, indices, fans)
             return Key(name: key.name, value: key.value ?? 0, positions: positions, normals: zip(shaded, rest).map { $0 - $1 })
         }
     }
 
-    /// Area-weighted vertex normals over the render triangles. Their change
-    /// under a key is the key's normal displacement; split vertices keep
-    /// their own fans, so hard edges stay hard.
-    private static func normals(_ positions: [V3], _ indices: [UInt32]) -> [V3] {
+    /// The smoothing fan of each render vertex: render vertices of one
+    /// surface vertex that share a normal are one fan, whatever else split
+    /// them (a UV seam, a material), and those with different normals are
+    /// either side of a hard edge.
+    private static func fans(_ vertices: [Vertex], source: [Int], count: Int) -> [Int] {
+        var first = [[Int]](repeating: [], count: count), fan = [Int](repeating: 0, count: vertices.count)
+        for r in vertices.indices {
+            let same = first[source[r]].first { dot(vertices[$0].normal, vertices[r].normal) > 0.9999 }
+            fan[r] = same ?? r
+            if same == nil { first[source[r]].append(r) }
+        }
+        return fan
+    }
+
+    /// Area-weighted normals over each fan's triangles. Their change under a
+    /// key is the key's normal displacement. Summing per fan and not per
+    /// render vertex keeps a smooth surface smooth across its split vertices.
+    private static func normals(_ positions: [V3], _ indices: [UInt32], _ fans: [Int]) -> [V3] {
         var sums = [V3](repeating: .zero, count: positions.count)
         for t in stride(from: 0, to: indices.count, by: 3) {
             let a = Int(indices[t]), b = Int(indices[t + 1]), c = Int(indices[t + 2])
             let n = cross(positions[b] - positions[a], positions[c] - positions[a])
-            sums[a] += n
-            sums[b] += n
-            sums[c] += n
+            sums[fans[a]] += n
+            sums[fans[b]] += n
+            sums[fans[c]] += n
         }
-        return sums.map(normalized)
+        return fans.map { normalized(sums[$0]) }
     }
 }

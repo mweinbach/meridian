@@ -8,6 +8,29 @@ final class ShapeKeyTests: XCTestCase {
 
     private func positions(_ game: Game, _ id: String = "hero") throws -> [V3] { try RigFixture.posed(game, id).map(\.position) }
 
+    /// A key's normals are those of the displaced surface, so shading stays
+    /// smooth across render vertices that a UV seam split.
+    func testKeyNormalsMatchTheSameSurfaceModelledDirectly() throws {
+        var swell = PolyEdit(kind: "transform", select: PolySelector(kind: "nearest", element: .vertex, point: V3(0, 0.5, 0.2)), offset: V3(0, 0, 0.08))
+        swell.radius = 0.4
+        let game = try RigFixture.game(edits: [PolyEdit(kind: "subdivide")])
+        try game.setShapeKey("swell", on: "arm", from: .edits([swell]))
+        try game.setShapeKeyValue("swell", 1, on: "arm", entity: "hero")
+        let keyed = try RigFixture.posed(game)
+        try game.modelShape(RigFixture.tube(edits: [swell, PolyEdit(kind: "subdivide")]), as: "direct")
+        let direct = try XCTUnwrap(game.mesh("direct")).vertices
+        XCTAssertEqual(keyed.count, direct.count)
+        var worst: Float = 1, moved: Float = 0
+        let rest = try XCTUnwrap(game.model("arm")).parts[0].mesh.vertices
+        for i in keyed.indices {
+            XCTAssertLessThan(length(keyed[i].position - direct[i].position), 1e-5)
+            worst = min(worst, dot(normalized(keyed[i].normal), direct[i].normal))
+            moved = max(moved, length(keyed[i].position - rest[i].position))
+        }
+        XCTAssertGreaterThan(moved, 0.05)
+        XCTAssertGreaterThan(worst, cos(2 * Float.pi / 180), "worst normal is \(acos(min(worst, 1)) * 180 / .pi)° off")
+    }
+
     func testKeysDisplaceTheCageBeforeSkinning() throws {
         let game = try RigFixture.game()
         let rest = try positions(game)
