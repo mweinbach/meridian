@@ -1,16 +1,29 @@
 import Foundation
 
 /// Working memory for meshing blocks, reused from one block to the next.
+/// Plain memory rather than arrays: it is written millions of times a second
+/// by one thread, and needs no checking beyond what the mesher does itself.
 final class FormScratch {
     static let corners = FormGrid.side * FormGrid.side * FormGrid.side
 
-    var lattice = [Float](repeating: .nan, count: FormScratch.corners)
+    let lattice = UnsafeMutablePointer<Float>.allocate(capacity: FormScratch.corners)
     /// Where the surface crosses each lattice edge, and its normal there.
-    var points = [V3](repeating: .zero, count: FormScratch.corners * 3)
-    var normals = [V3](repeating: .zero, count: FormScratch.corners * 3)
+    let points = UnsafeMutablePointer<V3>.allocate(capacity: FormScratch.corners * 3)
+    let normals = UnsafeMutablePointer<V3>.allocate(capacity: FormScratch.corners * 3)
     /// The block each cached crossing was computed for.
-    var stamps = [UInt32](repeating: 0, count: FormScratch.corners * 3)
+    let stamps = UnsafeMutablePointer<UInt32>.allocate(capacity: FormScratch.corners * 3)
     var stamp: UInt32 = 0
+
+    init() {
+        stamps.initialize(repeating: 0, count: FormScratch.corners * 3)
+    }
+
+    deinit {
+        lattice.deallocate()
+        points.deallocate()
+        normals.deallocate()
+        stamps.deallocate()
+    }
 }
 
 /// Normal of a field at a point, from four samples on a tetrahedron.
@@ -120,7 +133,7 @@ struct FormBlockMesher {
     func mesh(_ blockIndex: Int32, origin block: SIMD3<Int32>, field: FormField) -> FormBlock {
         let origin = block &* Int32(FormGrid.block), n = FormGrid.block, h = grid.cell
         var result = FormBlock(index: blockIndex, origin: origin, field: field)
-        for i in scratch.lattice.indices { scratch.lattice[i] = .nan }
+        scratch.lattice.initialize(repeating: .nan, count: FormScratch.corners)
         scratch.stamp &+= 1
         sample(field, origin, .zero, n)
         let offsets = (0..<8).map { slot($0 & 1, $0 >> 1 & 1, $0 >> 2) }

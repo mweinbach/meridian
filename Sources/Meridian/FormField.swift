@@ -123,11 +123,21 @@ final class FormCombine: FormField, @unchecked Sendable {
     let mode: Mode
     let children: [FormField]
     let blend: Float
+    /// The children again, without reference counting. Many threads measure
+    /// one tree at once, and counting every visit would have them queue for
+    /// the same counters. `children` keeps the objects alive.
+    private let links: [Unmanaged<FormField>]
+    /// Each child's guard box, or an empty box when it has none or is measured negated.
+    private let shields: [FormBounds]
+    private let negated: [Bool]
 
     init(_ mode: Mode, _ children: [FormField], blend: Float) {
         self.mode = mode
         self.children = children
         self.blend = blend
+        links = children.map { Unmanaged.passUnretained($0) }
+        negated = children.indices.map { mode == .intersection || (mode == .difference && $0 == 0) }
+        shields = zip(children, negated).map { $1 ? .empty : $0.guardBox ?? .empty }
         let grow = blend * 0.75
         var box: FormBounds, shield: FormBounds?
         switch mode {
@@ -149,19 +159,19 @@ final class FormCombine: FormField, @unchecked Sendable {
     }
 
     override func distance(_ p: V3) -> Float {
-        let count = children.count
-        if count == 1 { return children[0].distance(p) }
+        let count = links.count
+        if count == 1 { return links[0]._withUnsafeGuaranteedRef { $0.distance(p) } }
         return withUnsafeTemporaryAllocation(of: Float.self, capacity: count) { values in
             var kept = 0, low = Float.infinity
-            for (i, child) in children.enumerated() {
-                let negated = mode == .intersection || (mode == .difference && i == 0)
+            for i in 0..<count {
                 // A child farther than the running minimum plus the blend cannot change it.
                 // Inside its box the child promises nothing, so it is always measured there.
-                if !negated, let box = child.guardBox {
-                    let clear = box.distance(to: p)
+                if !shields[i].isEmpty {
+                    let clear = shields[i].distance(to: p)
                     if clear > 0, clear >= low + blend { continue }
                 }
-                let d = negated ? -child.distance(p) : child.distance(p)
+                let value = links[i]._withUnsafeGuaranteedRef { $0.distance(p) }
+                let d = negated[i] ? -value : value
                 values[kept] = d
                 kept += 1
                 low = min(low, d)
@@ -174,20 +184,19 @@ final class FormCombine: FormField, @unchecked Sendable {
 
     override func range(_ p: V3, _ radius: Float) -> (low: Float, high: Float) {
         var low = Float.infinity, high = Float.infinity
-        for (i, child) in children.enumerated() {
-            let negated = mode == .intersection || (mode == .difference && i == 0)
+        for i in 0..<links.count {
             // A child the whole ball stays clear of by more than the running
             // minimum cannot lower it. Skipping can only leave `high` too
             // large, which is the safe side.
-            if !negated, let box = child.guardBox {
-                let clear = box.distance(to: p) - radius
+            if !shields[i].isEmpty {
+                let clear = shields[i].distance(to: p) - radius
                 if clear > 0, clear >= low { continue }
             }
-            let r = child.range(p, radius)
-            low = min(low, negated ? -r.high : r.low)
-            high = min(high, negated ? -r.low : r.high)
+            let r = links[i]._withUnsafeGuaranteedRef { $0.range(p, radius) }
+            low = min(low, negated[i] ? -r.high : r.low)
+            high = min(high, negated[i] ? -r.low : r.high)
         }
-        if children.count > 1 { low -= 0.75 * blend }
+        if links.count > 1 { low -= 0.75 * blend }
         return mode == .union ? (low, high) : (-high, -low)
     }
 
@@ -216,16 +225,16 @@ final class FormCombine: FormField, @unchecked Sendable {
 
     override func part(at p: V3, inherited: Int32) -> Int32 {
         let own = part >= 0 ? part : inherited
-        var best = Float.infinity, pick: FormField?
-        for (i, child) in children.enumerated() {
-            var d = child.distance(p)
-            switch mode {
-            case .union: break
-            case .intersection: d = -d
-            case .difference: if i == 0 { d = -d }
-            }
-            if d < best { best = d; pick = child }
+        var best = Float.infinity, pick = -1
+        for i in 0..<links.count {
+            let value = links[i]._withUnsafeGuaranteedRef { $0.distance(p) }
+            let d = negated[i] ? -value : value
+            if d < best { best = d; pick = i }
         }
-        return pick?.part(at: p, inherited: own) ?? own
+        guard pick >= 0 else { return own }
+        let found = links[pick]._withUnsafeGuaranteedRef { $0.part(at: p, inherited: own) }
+        // A cut made by a tool with no part of its own shows the material of what it cut.
+        if found < 0, mode != .union, pick != 0 { return links[0]._withUnsafeGuaranteedRef { $0.part(at: p, inherited: own) } }
+        return found
     }
 }
