@@ -66,4 +66,25 @@ final class JointBenchmarkTests: XCTestCase {
         }
         XCTAssertLessThan(energy, 0.05)
     }
+
+    func testFiguresKeepBoxLimbsUnlessCapsulesAreAskedFor() throws {
+        let boxed = try PhysicsBenchmark.ragdolls.build().game, round = try PhysicsBenchmark.ragdolls.build(capsuleLimbs: true).game
+        for limb in ["armL", "forearmR", "thighL", "shinR"] {
+            XCTAssertEqual(boxed.entities["doll0." + limb]?.body?.shape, .box, limb)
+            XCTAssertEqual(round.entities["doll0." + limb]?.body?.shape, .capsule, limb)
+        }
+        for other in ["pelvis", "torso"] { XCTAssertEqual(round.entities["doll5." + other]?.body?.shape, .box, other) }
+        XCTAssertEqual(round.entities["doll5.head"]?.body?.shape, .sphere)
+        XCTAssertEqual(try PhysicsBenchmark.crowd.build(capsuleLimbs: true).game.entities["doll31.shinL"]?.body?.shape, .capsule)
+        // The figures as they were first measured: the checksum the box limbs gave before capsules existed.
+        let plain = try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false)
+        XCTAssertEqual(plain.checksum, "bb3a0ee93e6359e")
+        let capsules = try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, capsuleLimbs: true)
+        XCTAssertNotEqual(capsules.checksum, plain.checksum)
+        XCTAssertLessThan(capsules.drift, 0.002)
+        XCTAssertLessThan(capsules.penetration, 0.002)
+        // Scenes without figures are not touched by the option.
+        XCTAssertEqual(try PhysicsBenchmark.chain.run(ticks: 20, timed: false, capsuleLimbs: true).checksum,
+                       try PhysicsBenchmark.chain.run(ticks: 20, timed: false).checksum)
+    }
 }

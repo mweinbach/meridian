@@ -43,4 +43,19 @@ final class PhysicsBenchmarkCommandTests: XCTestCase {
         let schema = try send(s, #"{"op":"schema"}"#)
         XCTAssertNotNil(try schema.at("/operations/physicsBenchmark/fields/start"))
     }
+
+    func testLimbsGivesTheFiguresCapsulesAndIsRefusedElsewhere() throws {
+        let s = try AgentSession(workspace: FileManager.default.temporaryDirectory)
+        let boxes = try send(s, #"{"op":"physicsBenchmark","scene":"ragdolls","ticks":30}"#)
+        XCTAssertNil(try boxes.at("/limbs"))
+        let named = try send(s, #"{"op":"physicsBenchmark","scene":"ragdolls","ticks":30,"limbs":"box"}"#)
+        XCTAssertEqual(try named.at("/warm/0/checksum"), try boxes.at("/warm/0/checksum"))
+        let capsules = try send(s, #"{"op":"physicsBenchmark","scene":"ragdolls","ticks":30,"limbs":"capsule"}"#)
+        XCTAssertEqual(try capsules.at("/limbs"), .string("capsule"))
+        XCTAssertEqual(try capsules.at("/warm/0/bodies"), try boxes.at("/warm/0/bodies"))
+        XCTAssertNotEqual(try capsules.at("/warm/0/checksum"), try boxes.at("/warm/0/checksum"))
+        _ = try send(s, #"{"op":"physicsBenchmark","scene":"ragdolls","limbs":"sphere"}"#, ok: false)
+        _ = try send(s, #"{"op":"physicsBenchmark","scene":"stack","limbs":"capsule"}"#, ok: false)
+        XCTAssertNotNil(try send(s, #"{"op":"schema"}"#).at("/operations/physicsBenchmark/fields/limbs"))
+    }
 }

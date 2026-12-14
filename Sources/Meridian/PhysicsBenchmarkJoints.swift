@@ -6,10 +6,10 @@ extension PhysicsBenchmark {
     /// Scenes whose drift is the largest error of any six-axis joint.
     public var jointed: Bool { self == .bridge || self == .ragdolls || self == .cart || self == .crowd }
 
-    func buildJoints(_ game: Game) throws {
+    func buildJoints(_ game: Game, capsules: Bool = false) throws {
         switch self {
         case .bridge: try Self.bridge(game)
-        case .ragdolls: try Self.figures(game)
+        case .ragdolls: try Self.figures(game, capsules: capsules)
         case .cart: try Self.cart(game)
         default: break
         }
@@ -47,9 +47,11 @@ extension PhysicsBenchmark {
     /// Eight limp figures of eleven bodies each, joined as the humanoid
     /// ragdoll preset joins a skeleton, dropped in a heap onto a floor.
     /// `apart` lays them out two and a half metres from one another instead.
-    static func figures(_ game: Game, count: Int = 8, apart: Bool = false) throws {
+    /// `capsules` makes the arms and legs capsules inscribed in their boxes,
+    /// as the preset now fits them; the boxes are what the checksums were taken with.
+    static func figures(_ game: Game, count: Int = 8, apart: Bool = false, capsules: Bool = false) throws {
         try game.upsert(Entity(id: "floor", position: D3(0, -0.5, 0), scale: V3(40, 1, 40), solid: true))
-        struct Part { let name: String; let centre: D3; let size: V3; let mass: Float; let sphere: Bool }
+        struct Part { let name: String; let centre: D3; let size: V3; let mass: Float; let sphere: Bool; var limb = false }
         struct Link { let child, parent: String; let anchor, axis: D3; let hinge: (Double, Double)?; let twist: Double; let swing: (Double, Double) }
         var parts = [Part(name: "pelvis", centre: D3(0, 1.0, 0), size: V3(0.30, 0.20, 0.20), mass: 10, sphere: false),
                      Part(name: "torso", centre: D3(0, 1.34, 0), size: V3(0.32, 0.45, 0.20), mass: 25, sphere: false),
@@ -58,10 +60,10 @@ extension PhysicsBenchmark {
                      Link(child: "head", parent: "torso", anchor: D3(0, 1.58, 0), axis: D3(0, 1, 0), hinge: nil, twist: 0.5, swing: (0.5, 0.5))]
         for (side, x) in [("L", 0.215), ("R", -0.215)] {
             let leg = x < 0 ? -0.09 : 0.09, down = D3(0, -1, 0), across = D3(1, 0, 0)
-            parts += [Part(name: "arm" + side, centre: D3(x, 1.38, 0), size: V3(0.09, 0.30, 0.09), mass: 2, sphere: false),
-                      Part(name: "forearm" + side, centre: D3(x, 1.08, 0), size: V3(0.08, 0.30, 0.08), mass: 1.5, sphere: false),
-                      Part(name: "thigh" + side, centre: D3(leg, 0.69, 0), size: V3(0.13, 0.42, 0.13), mass: 8, sphere: false),
-                      Part(name: "shin" + side, centre: D3(leg, 0.27, 0), size: V3(0.10, 0.42, 0.10), mass: 4, sphere: false)]
+            parts += [Part(name: "arm" + side, centre: D3(x, 1.38, 0), size: V3(0.09, 0.30, 0.09), mass: 2, sphere: false, limb: true),
+                      Part(name: "forearm" + side, centre: D3(x, 1.08, 0), size: V3(0.08, 0.30, 0.08), mass: 1.5, sphere: false, limb: true),
+                      Part(name: "thigh" + side, centre: D3(leg, 0.69, 0), size: V3(0.13, 0.42, 0.13), mass: 8, sphere: false, limb: true),
+                      Part(name: "shin" + side, centre: D3(leg, 0.27, 0), size: V3(0.10, 0.42, 0.10), mass: 4, sphere: false, limb: true)]
             links += [Link(child: "arm" + side, parent: "torso", anchor: D3(x, 1.53, 0), axis: down, hinge: nil, twist: 0.8, swing: (1.3, 1.3)),
                       Link(child: "forearm" + side, parent: "arm" + side, anchor: D3(x, 1.23, 0), axis: across, hinge: (-2.4, 0.05), twist: 0, swing: (0, 0)),
                       Link(child: "thigh" + side, parent: "pelvis", anchor: D3(leg, 0.90, 0), axis: down, hinge: nil, twist: 0.5, swing: (0.7, 1.2)),
@@ -77,6 +79,7 @@ extension PhysicsBenchmark {
                 var body = Entity(id: prefix + part.name, mesh: part.sphere ? "sphere" : "cube", position: world(part.centre),
                                   scale: part.size,
                                   body: Body(mass: part.mass, restitution: 0, friction: 0.8, shape: part.sphere ? .sphere : .box))
+                if capsules && part.limb { body.body?.shape = .capsule }
                 body.rotation = turn
                 try game.upsert(body)
             }

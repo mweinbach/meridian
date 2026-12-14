@@ -140,6 +140,7 @@ public final class MCPServer {
         case "velocityIterations": shape = number(1, 64, integer: true)
         case "threads" where operation == "physicsBenchmark" || operation == "physicsThreads": shape = number(1, 64, integer: true)
         case "islands" where operation == "physicsBenchmark": shape = choices(["split", "together", "before"])
+        case "limbs" where operation == "physicsBenchmark": shape = choices(["box", "capsule"])
         case "positionIterations": shape = number(1, 48, integer: true)
         case "reset", "previewOnly", "twoWay", "highResolution": shape["type"] = .string("boolean")
         case "dynamicViscosity":

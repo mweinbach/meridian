@@ -10,6 +10,7 @@ extension Catalog {
             "broadphase": "automatic (default) sweeps one axis and turns to the bounds tree when too many boxes overlap along it | sweep | tree. Same pairs, same result; only the time differs",
             "islands": "split (default) solves each island by itself and stops iterating it when it has settled | together iterates every island until the last has settled | before is the solver as it was before islands: together, bodies left where each slice carried them, jointed bodies never asleep. Comparisons only",
             "threads": "1...64 threads that may solve islands at once, default 1. Same result for any number; only the time differs",
+            "limbs": "box (default) keeps the box arms and legs the figures of ragdolls and crowd were first measured with, so their checksums stand | capsule gives them capsule limbs, as the ragdoll preset now fits them. Only those two scenes take it",
             "joints": "block (default) solves each mechanism's locked rows together over an inertia floor | rows solves six-axis joints one row at a time, the baseline",
             "substeps": "1...16, default from the open scene",
             "velocityIterations": "1...64, default from the open scene",
@@ -32,6 +33,8 @@ struct PhysicsIslandsReport: Encodable {
 struct PhysicsBenchmarkReport: Encodable {
     let substeps, velocityIterations, positionIterations: Int
     var threads = 1
+    /// Present only when the figures were given capsule limbs.
+    var limbs: String?
     var warm, cold: [PhysicsBenchmark.Result]?
 }
 
@@ -91,9 +94,16 @@ extension AgentSession {
         let threads = try a.integer("threads", default: 1)
         guard (1...64).contains(threads) else { throw Fault("Use 1...64 threads") }
         report.threads = threads
+        let limbs = try a.optionalString("limbs") ?? "box"
+        guard ["box", "capsule"].contains(limbs) else { throw Fault("limbs must be box or capsule") }
+        if limbs == "capsule" {
+            guard scenes.contains(where: { $0 == .ragdolls || $0 == .crowd }) else { throw Fault("limbs applies to the ragdolls and crowd scenes") }
+            report.limbs = limbs
+        }
         func run(_ scene: PhysicsBenchmark, warm: Bool) throws -> PhysicsBenchmark.Result {
             try scene.run(physics: physics, ticks: ticks, warm: warm, pairs: pairs, direct: direct,
-                          together: islands == "together", before: islands == "before", threads: threads)
+                          together: islands == "together", before: islands == "before", threads: threads,
+                          capsuleLimbs: limbs == "capsule")
         }
         if start != "cold" { report.warm = try scenes.map { try run($0, warm: true) } }
         if start != "warm" { report.cold = try scenes.map { try run($0, warm: false) } }
