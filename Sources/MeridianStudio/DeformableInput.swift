@@ -119,7 +119,7 @@ import Meridian
             guard abs(denominator) > 1e-4 else { return true }
             let t = ((plane - eye) * normal).sum() / denominator
             guard t > 0, let id = editor.entity?.id, let world = editor.game.worldEntity(id) else { return true }
-            editor.changeRope { RopeRules.moving($0, world: world, point: index, to: eye + ray * t) }
+            editor.changeRope { RopeRules.moving($0, world: world, point: index, to: RopeRules.millimetres(eye + ray * t)) }
         case nil: return false
         }
         return true

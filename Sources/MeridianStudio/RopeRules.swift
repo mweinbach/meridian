@@ -13,7 +13,7 @@ enum RopeRules {
     /// A rope between two points in front of the camera, two metres apart,
     /// held in place at both ends and hanging between them.
     static func make(_ id: String, camera: Camera) -> Entity {
-        let center = camera.position + D3(camera.forward) * 5
+        let center = millimetres(camera.position + D3(camera.forward) * 5)
         let across = D3(camera.right)
         let a = center - across, b = center + across
         var entity = Entity(id: id, position: a, color: V3(0.85, 0.75, 0.5))
@@ -22,6 +22,9 @@ enum RopeRules {
                                                             DeformablePin(vertices: [defaultSegments])], rope: path)
         return entity
     }
+
+    /// A point rounded to the millimetre, so the panel's fields stay readable.
+    static func millimetres(_ p: D3) -> D3 { (p * 1000).rounded(.toNearestOrEven) / 1000 }
 
     /// The length of the path through its points, in the entity's axes.
     static func length(of path: DeformableRope) -> Double {

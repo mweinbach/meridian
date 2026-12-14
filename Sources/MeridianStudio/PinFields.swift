@@ -85,6 +85,16 @@ struct PinFields: View {
     }
 }
 
+/// A whole-number row laid out like the section's other settings.
+@MainActor private func whole(_ label: String, _ value: Int, set: Bool = true, update: @escaping (Double) -> Void) -> some View {
+    HStack(spacing: 6) {
+        Text(label).foregroundStyle(set ? Ink.text : Ink.muted)
+        Spacer(minLength: 4)
+        NumberField(value: Double(value), fieldLabel: label, update: update).frame(width: 92)
+        Color.clear.frame(width: 16, height: 22)
+    }
+}
+
 /// A rope's own fields: its segments, length and sides, and the points of
 /// its path in the world, each of which can be moved, added after or removed.
 struct RopeFields: View {
@@ -94,7 +104,7 @@ struct RopeFields: View {
 
     var body: some View {
         if let path = item.deformable?.rope, let world = editor.game.worldEntity(item.id) {
-            number("Segments", Double(path.segments)) { v in
+            whole("Segments", path.segments) { v in
                 guard let count = Int(exactly: v), (1...RopeRules.segmentLimit).contains(count) else {
                     refused = "Segments is a whole number from 1 to \(RopeRules.segmentLimit.formatted())."
                     return
@@ -117,7 +127,7 @@ struct RopeFields: View {
                 }.buttonStyle(.plain).opacity(path.length == nil ? 0 : 1).disabled(path.length == nil)
                     .help("Pull it taut: as long as its path")
             }.help("Longer than the path, the rope hangs in a sag between its points.")
-            number("Sides", Double(path.sides ?? 8)) { v in
+            whole("Sides", path.sides ?? 8, set: path.sides != nil) { v in
                 guard let count = Int(exactly: v), (3...32).contains(count) else {
                     refused = "A rope is drawn with 3 to 32 sides."
                     return
