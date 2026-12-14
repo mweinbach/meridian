@@ -29,6 +29,14 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     case ragdolls
     /// A sprung four-wheeled cart driven across generated terrain.
     case cart
+    /// A hundred separate walls of six boxes on one floor: a hundred islands.
+    case piles
+    /// 392 mixed bodies heaped in one pen on a flat floor: one island.
+    case mound
+    /// 1,600 crates asleep on a floor and one heavy ball rolling through them.
+    case field
+    /// Thirty-two of the limp figures laid out apart, each coming to rest alone.
+    case crowd
 
     public struct Result: Codable, Sendable, Equatable {
         public var scene: PhysicsBenchmark
@@ -54,6 +62,12 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
         public var slices: Int
         /// Fraction of solver rows that began from a kept load.
         public var resumed: Double
+        /// Islands per solved slice, the most bodies any island held, the
+        /// bodies awake per tick over the whole run, and those asleep at the end.
+        public var islands: Double
+        public var largestIsland: Int
+        public var awakeBodies: Double
+        public var sleeping: Int
         /// FNV-1a over every final position, for comparing runs and platforms.
         public var checksum: String
         /// Wall time of a whole `Game.step` over the ticks that solved
@@ -70,6 +84,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
         private var fields: [Double] {
             [Double(bodies), Double(ticks), Double(restTick ?? -1), Double(awakeTicks), Double(moving), penetration, drift,
              kineticEnergy, energyChange, rows, velocityIterations, positionIterations, Double(slices), resumed,
+             islands, Double(largestIsland), awakeBodies, Double(sleeping),
              Double(UInt64(checksum, radix: 16) ?? 0)]
         }
     }
@@ -160,6 +175,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
             }
         case .landscape, .scatter: try buildShapes(game, name: name)
         case .bridge, .ragdolls, .cart: try buildJoints(game)
+        case .piles, .mound, .field, .crowd: try buildIslands(game)
         }
         return (game, rest)
     }
@@ -171,17 +187,21 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     /// `direct` false solves six-axis joints one row at a time, without the
     /// block solve or the inertia floor: the baseline they are measured against.
     /// `together` iterates every island until the last has settled, as the
-    /// solver did before it divided a scene into islands. `threads` is how
+    /// solver did before it divided a scene into islands. `before` also
+    /// leaves every body where the slice carried it and keeps jointed
+    /// bodies awake: the solver as it was, to the last bit. `threads` is how
     /// many may solve islands at once; the result is the same for any number.
     public func run(physics: WorldPhysics = WorldPhysics(), ticks: Int = defaultTicks, warm: Bool = true,
                     timed: Bool = true, pairs: PairSearch = .automatic, direct: Bool = true,
-                    together: Bool = false, threads: Int = 1) throws -> Result {
+                    together: Bool = false, before: Bool = false, threads: Int = 1) throws -> Result {
         guard physics.isValid, Self.ticks.contains(ticks) else { throw SceneError.invalidSnapshot }
         let (game, rest) = try build()
         game.physics = physics
         game.physicsWorld.warmStarts = warm
         if pairs != .automatic { game.physicsWorld.sweepLimit = pairs == .sweep ? .max : 0 }
-        game.physicsWorld.inStep = together
+        game.physicsWorld.inStep = together || before
+        game.physicsWorld.holds = !before
+        game.physicsWorld.jointsRest = !before
         game.physicsWorld.threads = max(1, threads)
         game.physicsWorld.mechanism.direct = direct
         game.physicsWorld.mechanism.stiffness.enabled = direct
@@ -197,8 +217,10 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
         let start = energy().total
         var result = Result(scene: self, bodies: ids.count, ticks: ticks, restTick: nil, awakeTicks: 0, penetration: 0,
                             drift: 0, kineticEnergy: 0, energyChange: 0, moving: 0, rows: 0, velocityIterations: 0,
-                            positionIterations: 0, slices: 0, resumed: 0, checksum: "", millisecondsPerTick: nil)
+                            positionIterations: 0, slices: 0, resumed: 0, islands: 0, largestIsland: 0, awakeBodies: 0,
+                            sleeping: 0, checksum: "", millisecondsPerTick: nil)
         var depths = [Double](), rows = 0, resumed = 0, velocity = 0, position = 0, nanoseconds: UInt64 = 0
+        var islands = 0, awakeBodies = 0
         var earlier = [String: D3]()
         for tick in 0..<ticks {
             if tick == max(0, ticks - 60) { for id in ids { earlier[id] = game.entities[id]!.position } }
@@ -212,6 +234,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
                 result.drift = max(result.drift, abs((a + rod.anchorA - b - rod.anchorB).norm - rod.length))
             }
             if jointed { result.drift = max(result.drift, game.jointError.linear) }
+            if !game.physicsSleeping { awakeBodies += ids.count - game.sleepingBodyCount }
             guard awake else { continue }
             if game.physicsSleeping, result.restTick == nil { result.restTick = tick + 1 }
             let work = game.physicsWorld.work
@@ -222,6 +245,8 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
             resumed += work.resumed
             velocity += work.velocityIterations
             position += work.positionIterations
+            islands += work.islands
+            result.largestIsland = max(result.largestIsland, work.largestIsland)
             depths.append(work.depth)
         }
         let slices = Double(max(1, result.slices))
@@ -229,6 +254,9 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
         result.velocityIterations = Double(velocity) / slices
         result.positionIterations = Double(position) / slices
         result.resumed = Double(resumed) / Double(max(1, rows))
+        result.islands = Double(islands) / slices
+        result.awakeBodies = Double(awakeBodies) / Double(ticks)
+        result.sleeping = game.physicsSleeping ? ids.count : game.sleepingBodyCount
         result.penetration = depths.suffix(5).max() ?? 0
         let end = energy()
         result.kineticEnergy = end.kinetic
