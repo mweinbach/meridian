@@ -17,7 +17,7 @@ extension Catalog {
         "pinned": "fraction of length held in the hairstyle, default 0", "response": "0 to fix to the head, up to 1 for full dynamics",
         "roll": "root roll in radians", "twist": "extra tip rotation in radians", "taper": "tip width reduction 0...1, default 0.72"
     ])
-    static let authoringCommands: [String: Operation] = meshToolCommands.merging([
+    static let authoringCommands: [String: Operation] = meshToolCommands.merging(textureGraphCommands) { a, _ in a }.merging([
         "generateMesh": generateMeshCommand,
         "refineModel": Operation("Subdivide selected indexed GLB surfaces into four curved triangles each. Retains joints, motion, UVs, materials and morph targets.", required: ["source","path","parts"], [
             "source": "self-contained .glb with dense, separate attribute views",

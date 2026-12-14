@@ -70,7 +70,7 @@ extension AgentSession {
         // publication, nested work operations and host code are kept out.
         let allowed: Set<String> = ["view", "avatar", "sculpt", "replaceTerrainEdits", "camera", "environment", "environmentPreset", "shape", "shapeEdits", "asset",
             "put", "trigger", "cutscene", "animate", "footsteps", "constraint", "clone", "reparent", "remove",
-            "mission", "assert", "importAsset", "writeMesh", "writeGroom", "generateMaterial", "generateHairAtlas", "paintTexture",
+            "mission", "assert", "importAsset", "writeMesh", "writeGroom", "generateMaterial", "generateTexture", "generateHairAtlas", "paintTexture",
             "bakeORM", "exportModel", "refineModel", "generateMesh", "physics", "physicalMaterial", "bakeBasinBed",
             "sceneLoop", "track", "trackKey", "retimeTrack", "bakeTrack", "convertTrack",
             "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh",

@@ -321,6 +321,7 @@ public final class AgentSession {
         case "renderMovie": return try renderMovie(a)
         case "renderJob": return try renderJob(a)
         case "generateMaterial": return try generateMaterial(a)
+        case "generateTexture": return try generateTexture(a)
         case "generateMesh": return try generateMesh(a)
         case "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh": return try meshTool(op, a)
         case "refineModel": return try refineModel(a)

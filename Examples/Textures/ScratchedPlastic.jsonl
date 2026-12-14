@@ -1,0 +1,10 @@
+{"op":"generateTexture","name":"ScratchedPlastic","size":2048,"seed":8,"nodes":{"peel":{"kind":"noise","type":"simplex","scale":160},"fine":{"kind":"scratches","count":400,"length":0.06,"width":0.0008,"seed":1},"long":{"kind":"scratches","count":30,"length":0.3,"width":0.0016,"angle":20,"spread":25,"seed":2},"scratch":{"kind":"max","a":"fine","b":"long"},"smudge":{"kind":"fractal","scale":3,"octaves":4,"seed":3},"base":{"kind":"constant","value":"#b3261b"},"whitened":{"kind":"multiply","a":"scratch","b":0.55},"color":{"kind":"mix","a":"base","b":"#e0b0a6","t":"whitened"},"r1":{"kind":"mix","a":0.22,"b":0.4,"t":"smudge"},"scuff":{"kind":"multiply","a":"scratch","b":0.4},"rough":{"kind":"add","a":"r1","b":"scuff"},"bump":{"kind":"multiply","a":"peel","b":0.006},"groove":{"kind":"multiply","a":"scratch","b":0.05},"h1":{"kind":"add","a":0.5,"b":"bump"},"height":{"kind":"subtract","a":"h1","b":"groove"}},"outputs":{"color":"color","height":"height","roughness":"rough","metallic":0}}
+{"op":"generateMesh","name":"ScratchedPlasticTile","form":"plane","span":[1,1],"segments":512,"rings":512,"heightMap":"ScratchedPlastic/height","displacement":0.03125}
+{"op":"generateMesh","name":"ScratchedPlasticRepeat","form":"plane","span":[3,3],"segments":1,"rings":1,"uvScale":[3,3]}
+{"op":"put","name":"ScratchedPlastic","mesh":"ScratchedPlasticTile","material":"ScratchedPlastic","position":[0,0,-1]}
+{"op":"put","name":"ScratchedPlasticRepeat","mesh":"ScratchedPlasticRepeat","material":"ScratchedPlastic","position":[40,0,0]}
+{"op":"environment","sunDirection":[-0.62,0.55,-0.56],"sunColor":[3.6,3.4,3.1],"fogDensity":0}
+{"op":"camera","position":[0,0.42,-0.22],"pitch":-0.72,"yaw":0,"fovY":0.95,"near":0.01}
+{"op":"render","backend":"metal","width":960,"height":540,"png":"@renders/ScratchedPlastic.png"}
+{"op":"camera","position":[40,2.6,0],"pitch":-1.5707,"yaw":0,"fovY":1.05,"near":0.05}
+{"op":"render","backend":"metal","width":720,"height":720,"png":"@renders/ScratchedPlastic-repeat.png"}
