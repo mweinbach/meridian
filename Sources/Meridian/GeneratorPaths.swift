@@ -98,7 +98,7 @@ extension TrackRecipe {
             throw RecipeError("path needs at least two [x,y,z] points")
         }
         let path = RecipePath(raw.map { D3($0[0], $0[1], $0[2]) }, spline: (spline ?? "catmullRom") != "linear", closed: closed ?? false)
-        let span = max(1e-6, duration ?? ((context.ticks.last ?? 0) - (start ?? context.ticks.first ?? 0)))
+        let span = max(1e-6, duration ?? (context.end - (start ?? context.origin)))
         let curve = easing.flatMap(CurveEasing.init(rawValue:))
         let lift = height ?? 0
         let positions: [D3] = context.ticks.map { t in
@@ -133,7 +133,7 @@ extension TrackRecipe {
     /// A circle about a point or an entity (`orbit`), or a spin in place
     /// (`turntable`). Angles face the centre or along the circle.
     func orbitValues(_ context: RecipeContext) throws -> [[Double]] {
-        let span = max(1e-6, duration ?? ((context.ticks.last ?? 0) - (start ?? context.ticks.first ?? 0)))
+        let span = max(1e-6, duration ?? (context.end - (start ?? context.origin)))
         func theta(_ t: Double) -> Double {
             let tau = local(t, context)
             return (angle ?? 0) + (rate.map { $0 * tau / 60 } ?? 2 * .pi * (turns ?? 1) * tau / span)

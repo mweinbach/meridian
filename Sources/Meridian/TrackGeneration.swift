@@ -73,7 +73,7 @@ extension Game {
                 let known = AnimationRegistry.properties(for: target).map(\.path).joined(separator: ", ")
                 throw RecipeError("Unknown property '\(request.path)' on \(target). Animatable: \(known)")
             }
-            let existing = request.fresh ? nil : list.firstIndex { $0.target == target && $0.path == request.path }
+            let existing = list.firstIndex { $0.target == target && $0.path == request.path }
             let rest = animatableValues(of: target)?.first { $0.property.path == request.path }?.value
             let working = list
             func cameraAt(_ t: Double) -> D3? {
@@ -84,7 +84,7 @@ extension Game {
                 return (keys.last { Double($0.tick) <= t } ?? keys[0]).position
             }
             var base = ticks.map { t -> [Double] in
-                if let existing, let v = list[existing].sample(at: t) { return v }
+                if !request.fresh, let existing, let v = list[existing].sample(at: t) { return v }
                 if target == .camera, request.path == "position", let p = cameraAt(t) { return [p.x, p.y, p.z] }
                 return rest ?? Array(repeating: property.kind == .vector && request.path == "scale" ? 1 : 0, count: property.kind.channels)
             }
@@ -96,7 +96,7 @@ extension Game {
             }
             for recipe in request.recipes {
                 let context = RecipeContext(
-                    ticks: ticks.map { $0 - shift }, base: base, channels: property.kind.channels, path: request.path, target: target,
+                    ticks: ticks.map { $0 - shift }, origin: first, end: last, base: base, channels: property.kind.channels, path: request.path, target: target,
                     source: { source, t in
                         guard let from = AnimationTarget(source.target) else { throw RecipeError("Unknown source target '\(source.target)'") }
                         if let track = working.first(where: { $0.target == from && $0.path == source.path }), let v = track.sample(at: t) { return v }

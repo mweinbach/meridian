@@ -60,11 +60,11 @@ enum GeneratorSignal {
 extension TrackRecipe {
     /// Wave values per tick. The phase advances by the frequency at each tick,
     /// times the frequency envelope, so a changing frequency never jumps.
-    func waveValues(_ ticks: [Double], channels: Int) -> [[Double]] {
+    func waveValues(_ ticks: [Double], channels: Int, origin: Double) -> [[Double]] {
         let hz = frequency ?? (period.map { 1 / max($0, 1e-6) } ?? 1)
         let shape = shape ?? .sine, duty = duty ?? 0.5
         let amp = amplitude ?? RecipeValues(1), base = offset ?? RecipeValues(0)
-        var cycles = phase ?? 0, last = ticks.first ?? 0
+        var cycles = phase ?? 0, last = origin
         return ticks.map { t in
             let rate = hz * (frequencyEnvelope?.value(at: t) ?? 1)
             cycles += rate * (t - last) / 60
@@ -77,7 +77,7 @@ extension TrackRecipe {
 
     /// Smooth seeded noise per tick. Each channel has its own seed; the
     /// correlation mixes in one shared signal so the channels move together.
-    func noiseValues(_ ticks: [Double], channels: Int) -> [[Double]] {
+    func noiseValues(_ ticks: [Double], channels: Int, origin: Double) -> [[Double]] {
         let defaults: (amp: Double, hz: Double, octaves: Int) = switch kind {
         case .shake: (0.02, 1.5, 3)
         case .flicker: (0.3, 8, 2)
@@ -87,7 +87,7 @@ extension TrackRecipe {
         let hz = frequency ?? defaults.hz, octaves = min(8, max(1, self.octaves ?? defaults.octaves))
         let lac = lacunarity ?? 2, g = gain ?? 0.5, rho = min(1, max(0, correlation ?? 0)), seed = self.seed ?? 1
         let own = (1 - rho * rho).squareRoot()
-        var cycles = phase ?? 0, last = ticks.first ?? 0
+        var cycles = phase ?? 0, last = origin
         return ticks.map { t in
             cycles += hz * (frequencyEnvelope?.value(at: t) ?? 1) * (t - last) / 60
             last = t

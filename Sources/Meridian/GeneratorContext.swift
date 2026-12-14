@@ -6,6 +6,9 @@ import Foundation
 struct RecipeContext {
     /// Ticks at which the recipe is evaluated, already shifted for staggering.
     let ticks: [Double]
+    /// First and last tick of the generated range, not shifted: a staggered
+    /// target reaches the range's start later than the others.
+    let origin, end: Double
     /// Values of the layers below, one row per tick.
     let base: [[Double]]
     let channels: Int
@@ -40,8 +43,8 @@ extension TrackRecipe {
         var copy = self
         if let seed { copy.seed = seed &+ context.seedOffset } else if context.seedOffset != 0 { copy.seed = 1 &+ context.seedOffset }
         switch kind {
-        case .wave: return copy.waveValues(context.ticks, channels: context.channels)
-        case .noise, .shake, .flicker: return copy.noiseValues(context.ticks, channels: context.channels)
+        case .wave: return copy.waveValues(context.ticks, channels: context.channels, origin: start ?? context.origin)
+        case .noise, .shake, .flicker: return copy.noiseValues(context.ticks, channels: context.channels, origin: start ?? context.origin)
         case .spring: return try springValues(context)
         case .bounce: return bounceValues(context)
         case .ease, .tween: return easeValues(context)
@@ -70,12 +73,12 @@ extension TrackRecipe {
 
     /// Local time in ticks since the recipe started, never negative.
     func local(_ t: Double, _ context: RecipeContext) -> Double {
-        max(0, t - (start ?? context.ticks.first ?? 0))
+        max(0, t - (start ?? context.origin))
     }
 
     /// Index of the first tick at or after the recipe's start.
     func startIndex(_ context: RecipeContext) -> Int {
-        let s = start ?? context.ticks.first ?? 0
+        let s = start ?? context.origin
         return context.ticks.firstIndex { $0 >= s } ?? context.ticks.count
     }
 }

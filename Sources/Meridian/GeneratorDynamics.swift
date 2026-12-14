@@ -124,7 +124,7 @@ extension TrackRecipe {
         guard first < context.ticks.count else { return context.base }
         let start = context.base[first]
         var out = context.base
-        let span = max(1e-6, duration ?? ((context.ticks.last ?? 0) - (self.start ?? context.ticks.first ?? 0)))
+        let span = max(1e-6, duration ?? (context.end - (self.start ?? context.origin)))
         let curve = easing.flatMap(CurveEasing.init(rawValue:))
         for i in first..<context.ticks.count {
             let tau = local(context.ticks[i], context)
@@ -192,7 +192,7 @@ extension TrackRecipe {
         let first = startIndex(context)
         guard first < context.ticks.count else { return context.base }
         let full = rate ?? 2 * .pi, up = max(1e-6, rampUp ?? 1), down = max(1e-6, rampDown ?? 1)
-        let span = (duration ?? ((context.ticks.last ?? 0) - (start ?? context.ticks.first ?? 0))) / 60
+        let span = (duration ?? (context.end - (start ?? context.origin))) / 60
         func r(_ tau: Double) -> Double { full * min(1, tau / up) * min(1, max(0, span - tau) / down) }
         var value = (0..<context.channels).map { from?[$0] ?? context.base[first][$0] }
         var out = context.base
