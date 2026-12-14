@@ -20,6 +20,7 @@ import Meridian
 
     static func outline(_ editor: Editor, view: ViewRays) -> Outline {
         var result = Outline()
+        guard editor.physicsTools.showColliders else { return result }
         let game = editor.game, camera = view.camera
         let focal = Double(0.5 * view.size.y / tanf(camera.fovY * 0.5)), forward = D3(camera.forward)
         func pixels(_ radius: Double, at point: D3) -> CGFloat? {
@@ -56,7 +57,6 @@ import Meridian
     }
 
     static func draw(_ editor: Editor, view: ViewRays) {
-        guard editor.physicsTools.showColliders else { return }
         let shape = outline(editor, view: view)
         guard !shape.rings.isEmpty || !shape.lines.isEmpty else { return }
         let path = NSBezierPath()
