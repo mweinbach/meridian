@@ -8,6 +8,12 @@ struct FormSurface: Sendable {
     var indices: [UInt32] = []
     /// The part each triangle belongs to, or empty when parts were not asked for.
     var parts: [Int32] = []
+    /// The size of the cells each point was meshed with, or empty when all are the grid's own.
+    var sizes: [Float] = []
+    /// What was done about thin features, when they were looked for.
+    var thin = FormThinReport()
+    /// Blocks of different sizes did not meet in a closed surface. The surface is not to be used.
+    var broken = false
     /// Blocks and cells the surface passes through, for reports.
     var blocks = 0, cells = 0
 }
@@ -61,7 +67,7 @@ struct FormFaceBuilder: Sendable {
     }
 
     /// How far a triangle is from a needle: its area over the square of its longest side.
-    @inline(__always) private static func shape(_ a: V3, _ b: V3, _ c: V3) -> Float {
+    @inline(__always) static func shape(_ a: V3, _ b: V3, _ c: V3) -> Float {
         let u = b - a, v = c - b, w = a - c
         return length(cross(u, -w)) / max(dot(u, u), dot(v, v), dot(w, w), .leastNormalMagnitude)
     }

@@ -61,6 +61,18 @@ struct FormGrid: Sendable {
         self.blocks = SIMD3(Int32(blocks.x), Int32(blocks.y), Int32(blocks.z))
     }
 
+    /// The same grid cut `level` times finer: each cell halved that many times.
+    /// Its lattice points include every point of this one, at the same places bit for bit.
+    func refined(_ level: Int) -> FormGrid {
+        FormGrid(origin: origin, cell: cell / Float(1 << level), blocks: blocks &* Int32(1 << level))
+    }
+
+    private init(origin: V3, cell: Float, blocks: SIMD3<Int32>) {
+        self.origin = origin
+        self.cell = cell
+        self.blocks = blocks
+    }
+
     @inline(__always) func point(_ i: Int32, _ j: Int32, _ k: Int32) -> V3 {
         origin + V3(Float(i), Float(j), Float(k)) * cell
     }
@@ -151,6 +163,9 @@ enum FormCube {
 struct FormBlock: @unchecked Sendable {
     let index: Int32
     let origin: SIMD3<Int32>
+    /// How many times finer than the grid this block is cut, and its place among blocks of that level.
+    var level = 0
+    var place = SIMD3<Int32>.zero
     /// The field with everything too far from this block removed.
     let field: FormField
     /// Local index of each cell the surface crosses, ascending.
@@ -163,6 +178,23 @@ struct FormBlock: @unchecked Sendable {
     var normals: [V3] = []
     /// Sign-changing edges that start in this block: corner << 3 | axis << 1 | lower end inside.
     var edges: [UInt16] = []
+    /// Cells beside finer blocks, ascending, whose `sheets` entry is `FormBlock.seam`.
+    var seams: [FormSeam] = []
+    /// Thin places found while meshing.
+    var findings: [FormThinFinding] = []
+
+    /// In `sheets`, marks a cell described by an entry of `seams` instead.
+    static let seam = UInt32.max
+
+    /// The seam cell at a local index.
+    func seam(of cell: UInt16) -> FormSeam? {
+        var low = 0, high = seams.count
+        while low < high {
+            let mid = (low + high) / 2
+            if seams[mid].cell < cell { low = mid + 1 } else { high = mid }
+        }
+        return low < seams.count && seams[low].cell == cell ? seams[low] : nil
+    }
 
     /// Where a local cell index sits in `cells`, or nil when the surface misses it.
     func slot(of cell: UInt16) -> Int? {

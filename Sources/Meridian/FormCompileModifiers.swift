@@ -52,6 +52,8 @@ extension FormCompiler {
             var normal = V3.zero
             normal[up] = cosf(dip)
             normal[side] = sinf(dip)
+            relief += Swift.abs(amplitude)
+            if plain { return child }
             return FormStrata(child: child, normal: normal, thickness: thickness, amplitude: amplitude, seed: (node.seed ?? 1) &+ seed &* 0x85eb_ca6b)
         case "fracture":
             guard child.bounds.isFinite else { throw fail(node, "cannot fracture a solid with no end, such as a bare plane") }
@@ -60,7 +62,10 @@ extension FormCompiler {
             let size = child.bounds.high - child.bounds.low
             let depth = try measure(node, "amplitude", node.amplitude, default: min(size.x, size.y, size.z) * 0.15)
             return FormFracture.cut(child, count: count, depth: depth, seed: (node.seed ?? 1) &+ seed &* 0x85eb_ca6b, blend: blend)
-        default: return try displaced(node, child)
+        default:
+            let rough = try displaced(node, child)
+            relief += (rough as? FormDisplace)?.amplitude ?? 0
+            return plain ? child : rough
         }
     }
 
