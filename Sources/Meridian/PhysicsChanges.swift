@@ -11,14 +11,19 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// No point of a clipped contact patch is deeper than its pair. See
     /// `ConvexContacts.manifold`.
     case depths
+    /// Friction about the contact normal, a body at rest held against
+    /// starting to roll, and the rolling and spin coefficients of a
+    /// physical material. See `TurningResistance`.
+    case spin
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
-    var drives = true, depths = true
+    var drives = true, depths = true, spin = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
         depths = !left.contains(.depths)
+        spin = !left.contains(.spin)
     }
 }

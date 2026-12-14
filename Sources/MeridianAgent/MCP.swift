@@ -106,6 +106,7 @@ public final class MCPServer {
         case "youngModulus": shape = number(100, 2e12)
         case "poissonRatio": shape = number(-0.99, 0.5)
         case "lossFactor", "porosity": shape = number(0, 1)
+        case "rolling", "spin" where operation == "physicalMaterial": shape = ["type": .array([.string("number"), .string("null")]), "minimum": .integer(0), "maximum": .integer(1)]
         case "usesRecordedAudio", "remove": shape["type"] = .string("boolean")
         case "textureBudgetMiB":
             shape = number(1, 16384, integer: true)

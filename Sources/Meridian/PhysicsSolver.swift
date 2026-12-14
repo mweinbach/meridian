@@ -15,48 +15,6 @@ struct AxisResponse {
     }
 }
 
-/// Opposing torques act about the tangent axis of the relative spin.
-/// The same accumulated normal load that bounds friction bounds this
-/// rolling moment. An implicit angular impulse cannot reverse the roll.
-private struct RollingResistance {
-    let axis, responseA, responseB: D3
-    let inverse, radius, arm, before: Double
-    private(set) var impulse = 0.0
-
-    init?(_ a: RigidBody, _ b: RigidBody, contact: ContactSurface, normal: D3, slip: Double) {
-        guard contact.rollingLimit > 0 else { return nil }
-        let spin = a.motion.angular - b.motion.angular
-        let tangent = spin - normal * spin.projected(on: normal)
-        before = tangent.norm
-        radius = contact.rollingRadius
-        guard before * radius > max(1e-9, slip) else { return nil }
-        axis = tangent / before
-        responseA = a.inverseInertia(axis)
-        responseB = b.inverseInertia(axis)
-        inverse = axis.projected(on: responseA + responseB)
-        guard inverse > 0 else { return nil }
-        arm = contact.rollingLimit * (1 - slip / (before * radius))
-    }
-
-    /// Resume from the moment carried last time, about the present axis and
-    /// within the present bound.
-    mutating func begin(_ a: inout RigidMotion, _ b: inout RigidMotion, _ moment: D3, load: Double) {
-        impulse = min(arm * load, max(-arm * load, moment.projected(on: axis)))
-        a.angular += responseA * impulse
-        b.angular -= responseB * impulse
-    }
-
-    mutating func solve(_ a: inout RigidMotion, _ b: inout RigidMotion, load: Double) -> Double {
-        let speed = axis.projected(on: a.angular - b.angular)
-        let next = min(arm * load, max(-arm * load, impulse - speed / inverse))
-        let delta = next - impulse
-        impulse = next
-        a.angular += responseA * delta
-        b.angular -= responseB * delta
-        return abs(delta) * inverse * radius
-    }
-}
-
 struct PhysicsConstraint {
     /// The unit generalized impulse of a broad hit is the sum of all
     /// loaded rows divided by their total normal impulse. Evaluate its
@@ -92,7 +50,7 @@ struct PhysicsConstraint {
     private let incoming: V3
     private let water: FluidContact?
     private let wetness: Float
-    private var rolling: RollingResistance?
+    private var rolling, twist: TurningResistance?
     private var displacement = 0.0, slide = SIMD2<Double>.zero
     private(set) var impulse = 0.0
     /// Whether the row can move each of its bodies. One that cannot be
@@ -146,8 +104,10 @@ struct PhysicsConstraint {
         bounce = speed < -max(0.5, supportSpeed) ? -speed * restitution : 0
         friction = pair?.friction ?? Double(a.material.friction * other.friction).squareRoot()
         if surface.rollingLimit > 0 {
-            rolling = RollingResistance(a, b, contact: surface, normal: n, slip: (incident - speed * n).norm)
+            rolling = TurningResistance(rolling: a, b, contact: surface, normal: n, slip: (incident - speed * n).norm,
+                                        driven: driven)
         }
+        if surface.spinLimit > 0 { twist = TurningResistance(spinning: a, b, contact: surface, normal: n) }
         // A no-slip rolling patch is stationary relative to the bed while
         // the sphere's center continues sweeping through the liquid.
         let av = rolling == nil ? va : a.motion.linear
@@ -210,10 +170,10 @@ struct PhysicsConstraint {
         let drag = u.axis * slide.x + v.axis * slide.y
         contact.frictionWork += Float(-0.5 * drag.projected(on: incident + after))
         if let rolling, rolling.impulse != 0 {
-            let final = rolling.axis.projected(on: a.angular - b.angular)
-            contact.rollingWork += Float(-0.5 * rolling.impulse * (rolling.before + final))
+            contact.rollingWork += Float(rolling.work(a, b))
             contact.rollingSpeed = max(contact.rollingSpeed, Float(roll))
         }
+        if let twist, twist.impulse != 0 { contact.rollingWork += Float(twist.work(a, b)) }
     }
 
     private func push(_ delta: Double, _ a: inout RigidMotion, _ b: inout RigidMotion) {
@@ -233,6 +193,7 @@ struct PhysicsConstraint {
         impulse = warm.normal * duration
         push(impulse, &a, &b)
         rolling?.begin(&a, &b, warm.rolling * duration, load: impulse)
+        twist?.begin(&a, &b, warm.rolling * duration, load: impulse)
         guard friction > 0, warm.friction != .zero else { return }
         var next = SIMD2(warm.friction.projected(on: u.axis), warm.friction.projected(on: v.axis)) * duration
         let limit = friction * impulse
@@ -258,9 +219,11 @@ struct PhysicsConstraint {
             guard let warm else { return nil }
             if impulse * scale >= warm.normal { return warm }
         }
+        // One moment in world axes: rolling about a tangent, spin about the normal.
+        var moment = rolling.map { $0.axis * ($0.impulse * scale) } ?? .zero
+        if let twist { moment += twist.axis * (twist.impulse * scale) }
         return ContactLoad(feature: feature, normal: impulse * scale,
-                           friction: (u.axis * slide.x + v.axis * slide.y) * scale,
-                           rolling: rolling.map { $0.axis * ($0.impulse * scale) } ?? .zero)
+                           friction: (u.axis * slide.x + v.axis * slide.y) * scale, rolling: moment)
     }
 
     /// Sequential impulses with unilateral normal constraints. Project the total
@@ -273,6 +236,7 @@ struct PhysicsConstraint {
         push(change, &a, &b)
         var error = abs(change) * normal.denominator
         if let angular = rolling?.solve(&a, &b, load: impulse) { error = max(error, angular) }
+        if let angular = twist?.solve(&a, &b, load: impulse) { error = max(error, angular) }
         if friction == 0 || (impulse == 0 && slide == .zero) { return error }
         let relative = a.velocity(at: ra) - b.velocity(at: rb)
         let x = relative.projected(on: u.axis), y = relative.projected(on: v.axis)
