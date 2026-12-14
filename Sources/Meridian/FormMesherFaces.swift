@@ -60,6 +60,12 @@ struct FormFaceBuilder: Sendable {
         return (bases[at] + index, all[at].positions[Int(index)])
     }
 
+    /// How far a triangle is from a needle: its area over the square of its longest side.
+    @inline(__always) private static func shape(_ a: V3, _ b: V3, _ c: V3) -> Float {
+        let u = b - a, v = c - b, w = a - c
+        return length(cross(u, -w)) / max(dot(u, u), dot(v, v), dot(w, w), .leastNormalMagnitude)
+    }
+
     /// Triangles for the edges one block owns, and their parts.
     func faces(of home: Int) -> (indices: [UInt32], parts: [Int32]) {
         var indices: [UInt32] = [], parts: [Int32] = []
@@ -93,9 +99,17 @@ struct FormFaceBuilder: Sendable {
                 }
                 // Split along the diagonal that lies closer to the surface, which
                 // is the one that follows a crease instead of cutting its corner.
+                // Where both lie on it, take the split with the better-shaped
+                // triangles: three vertices in a row along a crease must not
+                // become a triangle of no area.
                 let first = Swift.abs(field.distance((at.0 + at.2) * 0.5))
                 let second = Swift.abs(field.distance((at.1 + at.3) * 0.5))
-                if first <= second {
+                var useFirst = first <= second
+                if Swift.abs(first - second) <= grid.cell * 0.01 {
+                    useFirst = min(FormFaceBuilder.shape(at.0, at.1, at.2), FormFaceBuilder.shape(at.0, at.2, at.3))
+                        >= min(FormFaceBuilder.shape(at.0, at.1, at.3), FormFaceBuilder.shape(at.1, at.2, at.3))
+                }
+                if useFirst {
                     indices.append(quad[0]); indices.append(quad[1]); indices.append(quad[2])
                     indices.append(quad[0]); indices.append(quad[2]); indices.append(quad[3])
                     if wantsParts {

@@ -15,7 +15,7 @@ extension FormRecipe {
         var surface = FormSurface()
         for attempt in 0..<8 {
             guard let grid = FormGrid(around: ready.bounds, cell: ready.detail) else { throw ModelingError("The form is too large for its detail") }
-            surface = FormMesher(root: ready.field, grid: grid, threads: threads, wantsParts: !ready.parts.isEmpty).surface()
+            surface = FormMesher(root: ready.field, grid: grid, threads: threads, wantsParts: !ready.parts.isEmpty, relaxes: true).surface()
             let triangles = surface.indices.count / 3
             if triangles <= ready.budget { break }
             guard !ready.fixed, attempt < 7 else {
