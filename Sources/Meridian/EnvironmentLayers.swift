@@ -67,7 +67,8 @@ struct EnvironmentClouds: Sendable {
         let p = V2(d.x, d.z) * (1.3 / (scale * lift))
         let footprint = pixel * 1.3 / (scale * lift * lift)
         let f = noise.fractal(p, octaves: 7, footprint: footprint)
-        let threshold = 0.74 - 0.56 * coverage
+        // The quartic term closes the last gaps as coverage reaches 1.
+        let threshold = 0.74 - 0.56 * coverage - 0.5 * powf(coverage, 4)
         let shape = saturate((f - threshold) / 0.16)
         let body = shape * shape * (3 - 2 * shape)
         let cover = body * opacity * softwareSmooth(0, 0.07, d.y)
