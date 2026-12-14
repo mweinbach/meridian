@@ -41,6 +41,26 @@ struct RayEnvironment: Sendable {
             for i in 0..<w where weights[j * w + i] > Self.contrast * mean * cosine { bright += Double(weights[j * w + i]) }
         }
         guard Float(bright / energy) >= Self.share else { return nil }
+        // Radiance lookups filter bilinearly, so light from a bright pixel
+        // reaches its neighbours. Sampling each pixel by the brightest of its
+        // 3×3 neighbourhood keeps radiance / pdf bounded beside a small sun.
+        var luminance = [Float](repeating: 0, count: w * h)
+        for j in 0..<h {
+            let cosine = cosf((0.5 - (Float(j) + 0.5) / Float(h)) * .pi)
+            for i in 0..<w { luminance[j * w + i] = cosine > 0 ? weights[j * w + i] / cosine : 0 }
+        }
+        energy = 0
+        for j in 0..<h {
+            let cosine = cosf((0.5 - (Float(j) + 0.5) / Float(h)) * .pi)
+            for i in 0..<w {
+                var peak: Float = 0
+                for y in max(0, j - 1)...min(h - 1, j + 1) {
+                    for x in [(i + w - 1) % w, i, (i + 1) % w] { peak = max(peak, luminance[y * w + x]) }
+                }
+                weights[j * w + i] = peak * cosine
+                energy += Double(peak * cosine)
+            }
+        }
         var marginal = [Float](repeating: 0, count: h), conditional = [Float](repeating: 0, count: w * h)
         var running = 0.0
         for j in 0..<h {
