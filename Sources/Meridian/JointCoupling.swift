@@ -93,41 +93,4 @@ struct CouplingRow {
     func speed(_ bodies: [RigidBody]) -> Double {
         a.speed(bodies[a.i].motion, bodies[a.j].motion) + ratio * b.speed(bodies[b.i].motion, bodies[b.j].motion)
     }
-
-    private static func push(_ row: JointRow, _ delta: Double, _ bodies: inout [RigidBody]) {
-        var motion = bodies[row.i].motion
-        row.push(delta, &motion, &bodies[row.j].motion)
-        bodies[row.i].motion = motion
-    }
-
-    func apply(_ delta: Double, _ bodies: inout [RigidBody]) {
-        Self.push(a, delta, &bodies)
-        Self.push(b, ratio * delta, &bodies)
-    }
-
-    mutating func solve(_ bodies: inout [RigidBody]) -> Double {
-        let next = min(upper, max(lower, impulse - (speed(bodies) + bias) / k))
-        let delta = next - impulse
-        impulse = next
-        apply(delta, &bodies)
-        return abs(delta) * k
-    }
-
-    func shift(_ delta: Double, _ shifts: inout [RigidMotion]) {
-        for (row, amount) in [(a, delta), (b, ratio * delta)] {
-            var shift = shifts[row.i]
-            row.push(amount, &shift, &shifts[row.j])
-            shifts[row.i] = shift
-        }
-    }
-
-    mutating func project(_ shifts: inout [RigidMotion]) -> Double {
-        guard projects else { return 0 }
-        let moved = a.speed(shifts[a.i], shifts[a.j]) + ratio * b.speed(shifts[b.i], shifts[b.j])
-        let next = min(0, displacement + (correction - moved) / k)
-        let delta = next - displacement
-        displacement = next
-        shift(delta, &shifts)
-        return abs(delta) * k
-    }
 }

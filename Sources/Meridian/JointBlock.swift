@@ -104,40 +104,30 @@ struct JointBlock {
         }
     }
 
-    mutating func solveVelocity(_ all: inout [JointRow], _ bodies: inout [RigidBody]) -> Double {
+    mutating func solveVelocity(_ all: UnsafeMutableBufferPointer<JointRow>, _ motions: Motions) -> Double {
         x.removeAll(keepingCapacity: true)
-        for index in rows {
-            let row = all[index]
-            x.append(-(row.speed(bodies[row.i].motion, bodies[row.j].motion) + row.bias))
-        }
+        for index in rows { x.append(-(all[index].speed(in: motions) + all[index].bias)) }
         solve()
         var error = 0.0
         for (p, index) in rows.enumerated() {
-            let delta = x[p], row = all[index]
+            let delta = x[p]
             all[index].impulse += delta
-            var motion = bodies[row.i].motion
-            row.push(delta, &motion, &bodies[row.j].motion)
-            bodies[row.i].motion = motion
-            error = max(error, abs(delta) * row.k)
+            all[index].push(delta, in: motions)
+            error = max(error, abs(delta) * all[index].k)
         }
         return error
     }
 
-    mutating func solvePosition(_ all: inout [JointRow], _ shifts: inout [RigidMotion]) -> Double {
+    mutating func solvePosition(_ all: UnsafeMutableBufferPointer<JointRow>, _ shifts: Motions) -> Double {
         x.removeAll(keepingCapacity: true)
-        for index in rows {
-            let row = all[index]
-            x.append(row.correction - row.speed(shifts[row.i], shifts[row.j]))
-        }
+        for index in rows { x.append(all[index].correction - all[index].speed(in: shifts)) }
         solve()
         var error = 0.0
         for (p, index) in rows.enumerated() {
-            let delta = x[p], row = all[index]
+            let delta = x[p]
             all[index].displacement += delta
-            var shift = shifts[row.i]
-            row.push(delta, &shift, &shifts[row.j])
-            shifts[row.i] = shift
-            error = max(error, abs(delta) * row.k)
+            all[index].push(delta, in: shifts)
+            error = max(error, abs(delta) * all[index].k)
         }
         return error
     }

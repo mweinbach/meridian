@@ -35,6 +35,9 @@ struct Fixture {
 struct SolverWork: Equatable {
     var slices = 0, rows = 0, resumed = 0, velocityIterations = 0, positionIterations = 0
     var depth = 0.0
+    /// Islands solved, summed over the slices, the most bodies any one of
+    /// them held, and rows times the iterations their own island took.
+    var islands = 0, largestIsland = 0, rowIterations = 0
 }
 
 /// The rigid-body world lives as long as its scene. Pose and velocity are
@@ -65,9 +68,9 @@ struct PhysicsWorld {
     /// Measurement only. A cold world solves every slice from zero, as the
     /// solver did before loads were kept.
     var warmStarts = true
-    private(set) var work = SolverWork()
-    private var solved = ManifoldCache()
-    private(set) var contacts = [Contact]()
+    var work = SolverWork()
+    var solved = ManifoldCache()
+    var contacts = [Contact]()
     private var reports = [UInt64: Int]()
     private var bounds = [Bounds]()
     private var pairs = [(Int, Int)]()
@@ -78,19 +81,30 @@ struct PhysicsWorld {
     private var lows = [D3](), highs = [D3](), rank = [Int32](), live = [Bool]()
     private var overlapping = [UInt64]()
     private var patch = ContactPatch()
-    private var constraints = [PhysicsConstraint]()
-    private var shifts = [RigidMotion]()
+    var constraints = [PhysicsConstraint]()
+    var shifts = [RigidMotion]()
+    /// The bodies of the slice being solved, grouped by what ties them,
+    /// their velocities by slot, and what each island's solve took.
+    var islands = SolverIslands()
+    var velocities = [RigidMotion]()
+    var spent = [IslandWork]()
+    /// Threads that may solve islands at once. One solves them in order on
+    /// the calling thread. The result is the same for any number.
+    var threads = 1
+    /// Measurement only. True iterates every island until the last has
+    /// settled, as the whole scene was solved before it was divided.
+    var inStep = false
     var links: [JointLink] = []
     /// Six-axis joints and couplings: their links, rows and kept loads.
     var mechanism = MechanismState()
-    private var joints: [JointConstraint] = []
+    var joints: [JointConstraint] = []
     var fixtures: [Fixture] = []
     var suppressed = Set<UInt64>()
     var jointOrder: [String] = []
     var spans: [Int32] = []
     var owners: [(Int, String)] = []
     var broken = Set<String>()
-    private(set) var wake: String?
+    var wake: String?
 
     func slot(_ i: Int) -> Int { bodies[i].owner ?? i }
 
@@ -432,108 +446,5 @@ struct PhysicsWorld {
         // a dry rebound across a wet edge would suppress the edge's load
         // and the resulting torque. Let the real corners carry this face.
         if mixed { constraints.remove(at: start) }
-    }
-
-    private mutating func solve(_ duration: Double, sustained: Bool) {
-        // Every row captured its incident velocity when it was built, so the
-        // resumed loads below cannot be mistaken for part of the approach.
-        for k in constraints.indices {
-            let i = constraints[k].i, j = constraints[k].j
-            var motion = bodies[i].motion
-            constraints[k].warmStart(&motion, &bodies[j].motion, duration: duration)
-            bodies[i].motion = motion
-        }
-        for k in joints.indices {
-            let i = joints[k].link.i, j = joints[k].link.j
-            var motion = bodies[i].motion
-            joints[k].warmStart(&motion, &bodies[j].motion)
-            bodies[i].motion = motion
-        }
-        if mechanism.rowCount > 0 { mechanism.warmStart(&bodies) }
-        work.slices += 1
-        work.rows += constraints.count + joints.count + mechanism.rowCount
-        for _ in 0..<settings.velocityIterations {
-            work.velocityIterations += 1
-            var error = 0.0
-            for k in constraints.indices {
-                let i = constraints[k].i, j = constraints[k].j
-                var motion = bodies[i].motion
-                error = max(error, constraints[k].solve(&motion, &bodies[j].motion))
-                bodies[i].motion = motion
-            }
-            for k in joints.indices {
-                let i = joints[k].link.i, j = joints[k].link.j
-                var motion = bodies[i].motion
-                error = max(error, joints[k].solve(&motion, &bodies[j].motion))
-                bodies[i].motion = motion
-            }
-            if mechanism.rowCount > 0 {
-                error = max(error, mechanism.solve(&bodies))
-                if !mechanism.fresh.isEmpty { retireBrokenMechanisms() }
-            }
-            if error < 1e-7 { break }
-        }
-        for row in joints where row.broken {
-            broken.insert(row.link.name)
-            linkLoads[row.link.row] = nil
-            guard let key = filter(row.link.joint) else { continue }
-            if !links.contains(where: { !broken.contains($0.name) && filter($0.joint) == key }), !mechanismHolds(key) {
-                suppressed.remove(key)
-            }
-        }
-        solved.removeAll()
-        for row in constraints {
-            if let load = row.load(over: duration, sustained: sustained) { solved.append(load, to: row.shapes) }
-        }
-        solved.close()
-        swap(&manifolds, &solved)
-        if sustained {
-            for row in joints where !row.broken { linkLoads[row.link.row] = row.force }
-        }
-        if mechanism.rowCount > 0 { mechanism.keep(sustained: sustained) }
-        // register() appends all rows of one pair contiguously. Keep the
-        // effective mass from the same integration slice as the peak speed.
-        var k = 0
-        while k < constraints.count {
-            let start = k, c = constraints[k]
-            let a = bodies[c.i], b = bodies[c.j]
-            let previous = contacts[c.report].closingSpeed
-            var load = PhysicsConstraint.PatchLoad()
-            repeat {
-                let row = constraints[k]
-                if row.impulse > 0 {
-                    row.accumulate(in: &contacts[c.report], a: a.motion, b: b.motion, load: &load)
-                }
-                k += 1
-            } while k < constraints.count && constraints[k].report == c.report
-            if k > start + 1 && contacts[c.report].closingSpeed > previous {
-                contacts[c.report].effectiveMass = load.mass(a, b)
-            }
-        }
-        if shifts.isEmpty { shifts = Array(repeating: RigidMotion(), count: bodies.count) }
-        if mechanism.rowCount > 0 { mechanism.lead(&shifts) }
-        for _ in 0..<settings.positionIterations {
-            work.positionIterations += 1
-            var error = 0.0
-            for k in constraints.indices {
-                let i = constraints[k].i, j = constraints[k].j
-                var shift = shifts[i]
-                error = max(error, constraints[k].project(&shift, &shifts[j]))
-                shifts[i] = shift
-            }
-            for k in joints.indices where !broken.contains(joints[k].link.name) {
-                let i = joints[k].link.i, j = joints[k].link.j
-                var shift = shifts[i]
-                error = max(error, joints[k].project(&shift, &shifts[j]))
-                shifts[i] = shift
-            }
-            if mechanism.rowCount > 0 { error = max(error, mechanism.project(&shifts)) }
-            if error < 1e-8 { break }
-        }
-        for i in 1..<bodies.count where bodies[i].inverseMass > 0 && !bodies[i].sleeping {
-            bodies[i].position += shifts[i].linear
-            bodies[i].rotate(shifts[i].angular)
-            shifts[i] = RigidMotion()
-        }
     }
 }

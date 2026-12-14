@@ -170,13 +170,19 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     /// the same pairs in the same order, so only the time differs.
     /// `direct` false solves six-axis joints one row at a time, without the
     /// block solve or the inertia floor: the baseline they are measured against.
+    /// `together` iterates every island until the last has settled, as the
+    /// solver did before it divided a scene into islands. `threads` is how
+    /// many may solve islands at once; the result is the same for any number.
     public func run(physics: WorldPhysics = WorldPhysics(), ticks: Int = defaultTicks, warm: Bool = true,
-                    timed: Bool = true, pairs: PairSearch = .automatic, direct: Bool = true) throws -> Result {
+                    timed: Bool = true, pairs: PairSearch = .automatic, direct: Bool = true,
+                    together: Bool = false, threads: Int = 1) throws -> Result {
         guard physics.isValid, Self.ticks.contains(ticks) else { throw SceneError.invalidSnapshot }
         let (game, rest) = try build()
         game.physics = physics
         game.physicsWorld.warmStarts = warm
         if pairs != .automatic { game.physicsWorld.sweepLimit = pairs == .sweep ? .max : 0 }
+        game.physicsWorld.inStep = together
+        game.physicsWorld.threads = max(1, threads)
         game.physicsWorld.mechanism.direct = direct
         game.physicsWorld.mechanism.stiffness.enabled = direct
         let ids = game.entities.keys.filter { game.entities[$0]?.body?.kind == .dynamic }.sorted()

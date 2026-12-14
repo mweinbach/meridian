@@ -95,6 +95,10 @@ struct PhysicsConstraint {
     private var rolling: RollingResistance?
     private var displacement = 0.0, slide = SIMD2<Double>.zero
     private(set) var impulse = 0.0
+    /// Whether the row can move each of its bodies. One that cannot be
+    /// moved is read by the solve and never written.
+    var movesA: Bool { massA > 0 }
+    var movesB: Bool { massB > 0 }
 
     init(_ i: Int, _ j: Int, report: Int, a: RigidBody, b: RigidBody, hit: PhysicsHit,
          point: D3, surface: ContactSurface, localA: V3, localB: V3?, duration: Double,
