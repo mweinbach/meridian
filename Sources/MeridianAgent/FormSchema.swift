@@ -5,6 +5,7 @@ extension Catalog {
     /// JSON schema of a generated-models parameter, or nil for any other operation.
     static func formParameter(_ name: String, _ description: String, operation: String) -> JSON? {
         guard formCommands[operation] != nil else { return nil }
+        if operation == "generateGrowth" { return growthParameter(name, description) }
         func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
             ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
         }

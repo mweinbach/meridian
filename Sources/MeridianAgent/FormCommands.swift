@@ -2,8 +2,9 @@ import Foundation
 import Meridian
 
 extension Catalog {
-    /// Every operation that generates models from a recipe: forms, sweeps and scatters.
+    /// Every operation that generates models from a recipe: forms, sweeps, scatters and growths.
     static let formCommands: [String: Operation] = solidCommands.merging(sweepCommands) { a, _ in a }.merging(scatterCommands) { a, _ in a }
+        .merging(growthCommands) { a, _ in a }
 
     /// Building a model from a recipe of solids, and the reference for the recipe's nodes.
     static let solidCommands: [String: Operation] = [
@@ -61,6 +62,7 @@ extension AgentSession {
             case "generateForm": return try generateForm(a)
             case "sweepMesh": return try sweepMesh(a)
             case "scatter": return try scatter(a)
+            case "generateGrowth": return try generateGrowth(a)
             default: return try formNodes(a)
             }
         } catch let error as ModelingError { throw Fault(error.description) }
