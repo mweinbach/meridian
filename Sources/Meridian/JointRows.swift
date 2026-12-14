@@ -99,6 +99,8 @@ struct JointRow {
     /// reaction that positions are led by. See `MechanismState.lead`.
     var resumed = 0.0
     var leads = true
+    /// The row of a motor, which adds speed of its own instead of answering a load.
+    var drives = false
     /// Position pass: the shift wanted along the row and the bounds on what
     /// has been shifted so far. A row with `projects` false is velocity only.
     var correction = 0.0, shiftLower = -Double.infinity, shiftUpper = Double.infinity

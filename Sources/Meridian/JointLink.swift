@@ -63,6 +63,7 @@ struct MechanismLink {
                 if let motor = all[k].motor {
                     row.bias = -motor.velocity
                     row.bound(motor.maxForce * dt)
+                    row.drives = true
                 } else { row.bound((all[k].friction ?? 0) * dt) }
             case .spring:
                 var error = pose.coordinate(k) - all[k].spring!.target

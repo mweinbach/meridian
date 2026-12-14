@@ -194,10 +194,12 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     /// bodies awake: the solver as it was, to the last bit. `threads` is how
     /// many may solve islands at once; the result is the same for any number.
     /// `turning` false sweeps by how the centres travel alone, as `before` does.
+    /// `without` leaves out corrections made since, one by one.
     public func run(physics: WorldPhysics = WorldPhysics(), ticks: Int = defaultTicks, warm: Bool = true,
                     timed: Bool = true, pairs: PairSearch = .automatic, direct: Bool = true,
                     together: Bool = false, before: Bool = false, threads: Int = 1,
-                    capsuleLimbs: Bool = false, turning: Bool = true) throws -> Result {
+                    capsuleLimbs: Bool = false, turning: Bool = true,
+                    without: Set<PhysicsChange> = []) throws -> Result {
         guard physics.isValid, Self.ticks.contains(ticks) else { throw SceneError.invalidSnapshot }
         let (game, rest) = try build(capsuleLimbs: capsuleLimbs)
         game.physics = physics
@@ -207,6 +209,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
         game.physicsWorld.holds = !before
         game.physicsWorld.jointsRest = !before
         game.physicsWorld.followsTurning = turning && !before
+        game.physicsWorld.changes = PhysicsChanges(without: before ? Set(PhysicsChange.allCases) : without)
         game.physicsWorld.threads = max(1, threads)
         game.physicsWorld.mechanism.direct = direct
         game.physicsWorld.mechanism.stiffness.enabled = direct

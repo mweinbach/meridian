@@ -112,6 +112,11 @@ struct PhysicsWorld {
     /// and leaves a touching pair to its rows only when a joint holds one of
     /// the two, as it was before a sweep followed turning.
     var followsTurning = true
+    /// Measurement only. Records which pairs are followed and how deep
+    /// pairs overlap. See `SweepProbe`.
+    var probe: SweepProbe?
+    /// Measurement only. The corrections in force. See `PhysicsChange`.
+    var changes = PhysicsChanges()
     var calms: Bool { holds }
     var links: [JointLink] = []
     /// Six-axis joints and couplings: their links, rows and kept loads.
@@ -404,7 +409,10 @@ struct PhysicsWorld {
         // points that touch.
         if followsTurning, let turned = TurningSweep.fraction(
             a, b, carriers: (a.owner.map { bodies[$0] }, b.owner.map { bodies[$0] }), duration: duration,
-            substep: substep) { return turned }
+            substep: substep) {
+            probe?.follow(a, b, duration: duration, fraction: turned)
+            return turned
+        }
         let sweep = physicsSweep(a, b, duration: duration)
         guard sweep < 1, reports[pairKey(i, j)] != nil || !manifolds.loads(ManifoldCache.key(i, j)).isEmpty else {
             return sweep
@@ -435,6 +443,7 @@ struct PhysicsWorld {
             if let owner = b.owner { contacts[report].ownerB = bodies[owner].id }
         }
         if trigger { return }
+        if let probe { probe.touch(a, b, depth: patch.hits.reduce(0) { max($0, $1.depth) }) }
         let left = slot(i), right = slot(j)
         let origin = a.position - bodies[left].position
         // A manifold stores the midpoint of the overlapping faces. Probe
