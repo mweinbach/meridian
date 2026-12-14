@@ -49,10 +49,13 @@ struct FormTidyMesh {
         cross(positions[Int(b)] - positions[Int(a)], positions[Int(c)] - positions[Int(a)])
     }
 
-    /// The live triangles round a point.
+    /// The live triangles round a point, each once. A list an edit added to
+    /// can hold a triangle twice: one that left the point and came back.
     func fan(_ v: UInt32) -> [UInt32] {
         let raw = extra[v] ?? Array(list[Int(start[Int(v)])..<Int(start[Int(v) + 1])])
-        return raw.filter { alive[Int($0)] && corners($0).contains(v) }
+        var result: [UInt32] = []
+        for t in raw where alive[Int(t)] && !result.contains(t) && corners(t).contains(v) { result.append(t) }
+        return result
     }
 
     /// The points joined to a point by an edge.

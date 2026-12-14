@@ -64,4 +64,13 @@ final class FormTidyTests: XCTestCase {
         let (build, _) = try FormTesting.solid(FormQualityTests.shapes[0].1)
         XCTAssertGreaterThanOrEqual(Self.worst(build), FormTidy.target)
     }
+
+    /// A rock cut flat by a plane, where earlier edits once left a triangle
+    /// listed twice round a point and a later fold opened a hole.
+    func testARockCutByAPlaneStaysClosed() throws {
+        let (build, report) = try FormTesting.solid(#"{"triangleBudget":75000,"form":{"kind":"intersect","children":[{"kind":"displace","noise":"ridged","amplitude":0.16,"frequency":1.6,"octaves":5,"seed":4,"children":[{"kind":"union","blend":0.3,"children":[{"kind":"ellipsoid","radii":[0.85,0.55,0.7],"position":[0,0.4,0]},{"kind":"ellipsoid","radii":[0.5,0.45,0.5],"position":[0.5,0.32,0.3],"yaw":0.5}]}]},{"kind":"plane","normal":[0,-1,0],"offset":0}]}}"#)
+        XCTAssertEqual(report.boundaryEdges, 0)
+        XCTAssertEqual(report.shells, 1)
+        XCTAssertGreaterThan(build.minimumQuality, 0.03)
+    }
 }
