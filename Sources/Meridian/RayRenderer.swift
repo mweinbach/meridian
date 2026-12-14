@@ -20,7 +20,7 @@ public enum RayRenderError: Error, LocalizedError, Sendable, Equatable {
 public final class RayRenderer {
     public static let sampleRange = 1...4096
     public static let bounceRange = 1...16
-    private let cache = RayCache()
+    let cache = RayCache()
 
     public init() {}
 
@@ -64,7 +64,7 @@ public final class RayRenderer {
     }
 }
 
-private struct RayPass: Sendable {
+struct RayPass: Sendable {
     let world: RayWorld
     let lighting: SoftwareLighting
     let lights: RayLights
@@ -96,7 +96,7 @@ private struct RayPass: Sendable {
         lights = RayLights(scene)
     }
 
-    private struct PrimaryPane {
+    struct PrimaryPane {
         var front = V3.zero
         var transmission = V3.zero
         var radius: Float = 0
@@ -142,7 +142,7 @@ private struct RayPass: Sendable {
         return color / Float(samples)
     }
 
-    private func path(_ initial: V3, aperture: V3, minimum: Float, maximum: Float, cone: Float,
+    func path(_ initial: V3, aperture: V3, minimum: Float, maximum: Float, cone: Float,
                       rng: inout RaySampler, pane: inout PrimaryPane, reflected: (width: Float, pdf: Float)? = nil) -> V3 {
         var radiance = V3.zero, throughput = V3(repeating: 1)
         var origin = aperture, direction = initial
@@ -162,7 +162,7 @@ private struct RayPass: Sendable {
                                                                       origin: origin + direction * traveled)
             }
             guard let hit else {
-                let probe = depth == 0 ? nil : lighting.imageLighting?.radiance(direction)
+                let probe = depth == 0 ? nil : lighting.imageLighting.map { $0.radiance(direction) * lights.environmentWeight(direction, previousPDF: previousPDF) }
                 radiance += throughput * (water ?? probe ?? lighting.sky(direction))
                 break
             }

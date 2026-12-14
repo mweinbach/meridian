@@ -39,6 +39,7 @@ struct RayLights: Sendable {
     private let sunSpread: Float
     private let emitters: [Emitter]
     private let total: Float
+    private let environment: RayEnvironment?
 
     init(_ scene: RenderScene) {
         sun = RayFrame(normalized(scene.sunDirection))
@@ -65,6 +66,14 @@ struct RayLights: Sendable {
         }
         emitters = list
         total = sum
+        environment = RayEnvironment(scene.imageLighting)
+    }
+
+    /// MIS weight for image light reached by a BSDF-sampled ray. One when
+    /// the environment is not sampled directly or the previous event was not.
+    func environmentWeight(_ direction: V3, previousPDF: Float) -> Float {
+        guard let environment, previousPDF > 0 else { return 1 }
+        return weight(previousPDF, against: environment.pdf(direction))
     }
 
     // Power heuristic. Work with ratios to avoid squaring large densities.
@@ -116,7 +125,19 @@ struct RayLights: Sendable {
             result += factor * point.radiance * (cone * falloff * falloff / max(0.01, squared))
         }
         if total > 0 { result += areaLight(world, v, &rng, last: last) }
+        if let environment { result += imageLight(environment, world, v, &rng, last: last) }
         return result
+    }
+
+    private func imageLight(_ environment: RayEnvironment, _ world: RayWorld, _ v: RayVertex,
+                            _ rng: inout RaySampler, last: Bool) -> V3 {
+        let (direction, pdf) = environment.sample(&rng)
+        guard pdf > 0 else { return .zero }
+        let response = v.response(direction)
+        guard response.factor != .zero, !world.occluded(origin: v.offset(toward: direction), direction: direction,
+                                                        minimum: 0, maximum: .infinity, skipWater: true) else { return .zero }
+        let mis: Float = last ? 1 : weight(pdf, against: response.pdf)
+        return response.factor * environment.lighting.radiance(direction) * (mis / pdf)
     }
 
     private func areaLight(_ world: RayWorld, _ v: RayVertex, _ rng: inout RaySampler, last: Bool) -> V3 {
