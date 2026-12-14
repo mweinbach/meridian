@@ -1,0 +1,10 @@
+{"op":"reset","terrain":false}
+{"op":"generateEnvironment","name":"Overcast","path":"overcast.hdr","width":2048,"sky":{"turbidity":4},"sun":{"elevation":40,"azimuth":20,"inImage":false},"clouds":{"coverage":1,"density":1},"ground":{"color":[0.25,0.25,0.24],"haze":4},"overwrite":true}
+{"op":"previewAsset","name":"Overcast","width":1024,"png":"overcast-panorama.png"}
+{"op":"environment","skyLight":{"map":"Overcast"},"sunColor":[0,0,0],"fogDensity":0}
+{"op":"put","name":"floor","mesh":"cube","position":[0,-0.05,-4],"scale":[8,0.1,8],"color":[0.5,0.5,0.5],"roughness":0.8}
+{"op":"put","name":"chrome","mesh":"sphere","position":[-1.2,0.5,-4],"scale":[0.5,0.5,0.5],"color":[0.95,0.95,0.95],"metallic":1,"roughness":0.05}
+{"op":"put","name":"matte","mesh":"sphere","position":[0,0.5,-4],"scale":[0.5,0.5,0.5],"color":[0.8,0.8,0.8],"roughness":1}
+{"op":"put","name":"red","mesh":"sphere","position":[1.2,0.5,-4],"scale":[0.5,0.5,0.5],"color":[0.7,0.1,0.08],"roughness":0.4}
+{"op":"camera","position":[0,1.3,0],"yaw":0,"pitch":-0.22,"fovY":0.75}
+{"op":"render","width":640,"height":360,"samples":128,"bounces":4,"png":"overcast.png"}
