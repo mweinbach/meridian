@@ -36,6 +36,11 @@ final class FormThinTests: XCTestCase {
             XCTAssertEqual(o.area / item.area, 1, accuracy: item.tolerance, "\(item.name) area", file: file, line: line)
             XCTAssertEqual(o.build?.thin?.lostPlaces, 0, "\(item.name) reports a loss", file: file, line: line)
             XCTAssertGreaterThan(o.build?.thin?.levels ?? 0, 0, "\(item.name) was not cut finer", file: file, line: line)
+            let thickness = ratio * FormThinCase.cell
+            // A rim or a rod's end measures thinner than the sheet itself, so the thinnest place is at most the thickness.
+            let thinnest = o.build?.thin?.thinnest ?? 0
+            XCTAssertGreaterThan(thinnest, 0, "\(item.name): nothing thin was reported", file: file, line: line)
+            XCTAssertLessThan(thinnest, thickness * 1.25, "\(item.name): the thinnest found", file: file, line: line)
         }
     }
 

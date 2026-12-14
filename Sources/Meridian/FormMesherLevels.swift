@@ -67,15 +67,17 @@ extension FormMesher {
         var wanted = FormWanted(grid: grid, levels: levels > 0 ? levels + 1 : 0)
         let reach = min(relief, grid.cell)
         var cache: [UInt64: (finer: UInt32, block: FormBlock)] = [:]
-        var leaves: [Leaf] = [], cut: Set<UInt64> = []
+        var leaves: [Leaf] = [], cut: Set<UInt64> = [], thinnest = Float.infinity
         for _ in 0..<levels + 5 {
             (leaves, cut) = tree(active, wanted)
             let todo = leaves.filter { leaf in cache[leaf.key].map { $0.finer != leaf.finer } ?? true }
             var grew = false
             for (leaf, block) in zip(todo, mesh(todo)) {
                 cache[leaf.key] = (leaf.finer, block)
-                guard levels > 0 else { continue }
                 for finding in block.findings {
+                    // A blade's edge thins to nothing, so only sheets and wires count toward the thinnest.
+                    if !finding.tapered { thinnest = min(thinnest, finding.thickness) }
+                    guard levels > 0 else { continue }
                     let need = FormThin.need(finding, cell: grid.cell, levels: levels)
                     if wanted.note(finding, want: need.want, reach: reach) { grew = true }
                 }
@@ -104,6 +106,8 @@ extension FormMesher {
         let fine = surface.thin.refinedTriangles
         surface.thin = report(all)
         surface.thin.refinedTriangles = fine
+        // The final blocks no longer see as thin what they now hold, so this is kept from every round.
+        surface.thin.thinnest = thinnest.isFinite ? thinnest : 0
         return surface
     }
 
@@ -112,18 +116,15 @@ extension FormMesher {
         var report = FormThinReport()
         report.limit = FormThin.span * grid.cell / Float(1 << levels)
         var lost: [(place: SIMD3<Int32>, finding: FormThinFinding)] = []
-        var thinnest = Float.infinity
         for block in blocks {
             if !block.cells.isEmpty { report.levels = max(report.levels, block.level) }
             for finding in block.findings {
-                thinnest = min(thinnest, finding.thickness)
                 let need = FormThin.need(finding, cell: grid.cell, levels: levels)
                 guard need.lost else { continue }
                 let at = ((finding.position - grid.origin) / grid.cell).rounded(.down)
                 lost.append((SIMD3(Int32(at.x), Int32(at.y), Int32(at.z)), finding))
             }
         }
-        report.thinnest = thinnest.isFinite ? thinnest : 0
         lost.sort { a, b in
             if a.finding.thickness != b.finding.thickness { return a.finding.thickness < b.finding.thickness }
             return (a.place.z, a.place.y, a.place.x) < (b.place.z, b.place.y, b.place.x)

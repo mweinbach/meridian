@@ -29,7 +29,8 @@ public struct FormThinReport: Codable, Sendable, Equatable {
     public var limit: Float = 0
     /// Triangles in the finer parts of the mesh.
     public var refinedTriangles = 0
-    /// The thinnest feature found, in metres; 0 when nothing was thin.
+    /// The thinnest place found on a plate, wall, wire or slot, in metres; 0
+    /// when nothing was thin. A rim or a rod's end measures thinner than the sheet itself.
     public var thinnest: Float = 0
     /// Cells of the grid holding a feature thinner than `limit`, and up to eight of them, thinnest first.
     public var lostPlaces = 0
