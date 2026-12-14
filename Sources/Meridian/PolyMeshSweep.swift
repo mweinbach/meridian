@@ -6,6 +6,31 @@ func rotate(_ p: V3, about axis: V3, angle: Float) -> V3 {
     return p * c + cross(axis, p) * s + axis * (dot(axis, p) * (1 - c))
 }
 
+/// The direction of travel and a side direction at each point of `path`. The
+/// side is carried from point to point by double reflection, so it never
+/// twists about the path. It starts along `side` when given, otherwise along
+/// whichever of X and Y is further from the first direction of travel.
+func transportedFrames(_ path: [D3], side: D3? = nil, named what: String) throws -> [(D3, D3)] {
+    var tangents: [D3] = []
+    func unit(_ v: D3) -> D3 { let l = (v * v).sum().squareRoot(); return l > 0 ? v / l : .zero }
+    for k in path.indices {
+        let t = unit(k == 0 ? path[1] - path[0] : k == path.count - 1 ? path[k] - path[k - 1] : unit(path[k + 1] - path[k]) + unit(path[k] - path[k - 1]))
+        guard t != .zero else { throw ModelingError("\(what) has repeated points at \(k)") }
+        tangents.append(t)
+    }
+    // Double-reflection frames carry a reference direction along the path without twisting it.
+    let helper = side ?? (abs(tangents[0].x) < 0.6 ? D3(1, 0, 0) : D3(0, 1, 0))
+    var r = unit(helper - tangents[0] * (helper * tangents[0]).sum()), frames = [(tangents[0], r)]
+    for k in 1..<path.count {
+        let v1 = path[k] - path[k - 1], c1 = (v1 * v1).sum()
+        let rl = r - v1 * (2 / c1 * (v1 * r).sum()), tl = tangents[k - 1] - v1 * (2 / c1 * (v1 * tangents[k - 1]).sum())
+        let v2 = tangents[k] - tl, c2 = (v2 * v2).sum()
+        r = c2 > 1e-24 ? rl - v2 * (2 / c2 * (v2 * rl).sum()) : rl
+        frames.append((tangents[k], unit(r)))
+    }
+    return frames
+}
+
 extension PolyMesh {
     /// Ring transforms: `spin` turns about `normal` through `pivot`; `extrudeAlong`
     /// follows `path` with a rotation-minimizing frame, twisting by `sweep`
@@ -23,23 +48,7 @@ extension PolyMesh {
             return (steps, closed)
         }
         let path = edit.modifier.path!.map { D3($0) }
-        var tangents: [D3] = []
-        func unit(_ v: D3) -> D3 { let l = (v * v).sum().squareRoot(); return l > 0 ? v / l : .zero }
-        for k in path.indices {
-            let t = unit(k == 0 ? path[1] - path[0] : k == path.count - 1 ? path[k] - path[k - 1] : unit(path[k + 1] - path[k]) + unit(path[k] - path[k - 1]))
-            guard t != .zero else { throw ModelingError("extrudeAlong path has repeated points at \(k)") }
-            tangents.append(t)
-        }
-        // Double-reflection frames carry a reference direction along the path without twisting it.
-        let helper = abs(tangents[0].x) < 0.6 ? D3(1, 0, 0) : D3(0, 1, 0)
-        var r = unit(helper - tangents[0] * (helper * tangents[0]).sum()), frames = [(tangents[0], r)]
-        for k in 1..<path.count {
-            let v1 = path[k] - path[k - 1], c1 = (v1 * v1).sum()
-            let rl = r - v1 * (2 / c1 * (v1 * r).sum()), tl = tangents[k - 1] - v1 * (2 / c1 * (v1 * tangents[k - 1]).sum())
-            let v2 = tangents[k] - tl, c2 = (v2 * v2).sum()
-            r = c2 > 1e-24 ? rl - v2 * (2 / c2 * (v2 * rl).sum()) : rl
-            frames.append((tangents[k], unit(r)))
-        }
+        let frames = try transportedFrames(path, named: "extrudeAlong path")
         var length = [0.0]
         for k in 1..<path.count { let d = path[k] - path[k - 1]; length.append(length[k - 1] + (d * d).sum().squareRoot()) }
         let total = max(length.last!, 1e-30), twist = Double(edit.modifier.sweep ?? 0), taper = Double(edit.amount ?? 1)
