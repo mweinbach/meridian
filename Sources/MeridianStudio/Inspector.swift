@@ -338,6 +338,7 @@ struct Inspector: View {
                 editor.modify { $0.emission[axis] = Float(value) }
             }.keyable(editor, .entity(item.id), "emission")
             slider("Strength", item.emissionStrength ?? 1, maximum: 32) { v in editor.modify { $0.emissionStrength = v == 1 ? nil : v } }
+                .keyable(editor, .entity(item.id), "emissionStrength")
                 .help("Multiplies the emission colour and map. One leaves them as they are.")
         }
     }
