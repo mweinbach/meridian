@@ -377,6 +377,7 @@ struct Inspector: View {
         if JointPanel.shows(item, in: editor.game) {
             JointPanel(editor: editor, item: item)
         }
+        RagdollPanel(editor: editor, item: item)
         if item.solid == true || (item.body != nil && item.body?.kind != .trigger) {
             GroupPanel("Footsteps", "shoeprints.fill") {
                 choice("Surface", value: item.surface?.rawValue, options: FootstepSurface.allCases.map(\.rawValue),
