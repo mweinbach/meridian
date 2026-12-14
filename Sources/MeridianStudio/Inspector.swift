@@ -570,7 +570,7 @@ struct Inspector: View {
             }
             Button("Add point light", action: editor.addLight).controlSize(.small)
         }
-        GroupPanel("Image lighting", "panorama") {
+        GroupPanel("Image lighting", "pano") {
             let skies = game.meridianAssets.keys.filter { game.environmentProbe($0) != nil }.sorted()
             choice("Panorama", value: env.skyLight?.map, options: skies) { key in
                 editor.environment { $0.skyLight = key.map { SkyLight(map: $0) } }
