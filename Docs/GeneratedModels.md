@@ -19,7 +19,7 @@ The results are ordinary registered models: they are written as `.glb` under `@m
 
 ## Try the examples
 
-[Examples/Models](../Examples/Models) holds fourteen scripts. Each generates a model, lights it and renders two stills, one of them path traced. Run one against an empty folder so nothing lands in the repository:
+[Examples/Models](../Examples/Models) holds fifteen scripts. Each generates a model, lights it and renders two stills, one of them path traced. Run one against an empty folder so nothing lands in the repository:
 
 ```sh
 swift build -c release --product meridian
@@ -37,17 +37,18 @@ Use a fresh folder for each run of a script you have edited: a generated file th
 | `Bust.jsonl` | Creature bust: blended head, snout, horns and shoulders, carved mouth and nostrils, glossy eyes | 620,272 | `Bust.png`, `Bust-profile.png` |
 | `Mug.jsonl` | Hollow revolved mug with a rounded rim and a blended handle | 449,726 | `Mug.png`, `Mug-above.png` |
 | `Gear.jsonl` | 22-tooth gear: extruded outline, hub, bore with keyway, six lightening holes | 821,994 | `Gear.png`, `Gear-close.png` |
-| `Crate.jsonl` | Sci-fi crate: body and lid, corner guards, latches, vents, grab handles, four materials | 817,138 | `Crate.png`, `Crate-end.png` |
+| `Crate.jsonl` | Sci-fi crate: body and lid, corner guards, latches, vents, grab handles, four materials | 768,694 | `Crate.png`, `Crate-end.png` |
 | `PipeRun.jsonl` | Swept pipe with elbows, a lofted reducer, swept stands and five meshed bolt flanges | 224,428 per flange; sweeps 28 to 2,316 | `PipeRun.png`, `PipeRun-joint.png` |
 | `RockField.jsonl` | Displaced ground, 160 scattered rock entities and 1,335 pebbles merged into one model | ground 450,924; pebbles 528,660 | `RockField.png`, `RockField-low.png` |
 | `Oak.jsonl` | Grown oak with a flared foot, three levels of branches, 4,368 leaves and two lighter copies, barked with a `generateTexture` set | wood 238,340, leaves 52,416; copies 68,444 and 18,928 wood | `Oak.png`, `Oak-close.png` |
 | `Conifer.jsonl` | Grown conifer: whorled tiers, needle clusters on twigs too thin to mesh | wood 183,196, 151,200 needles (604,800 triangles); copy 42,316 wood | `Conifer.png`, `Conifer-close.png` |
 | `Coral.jsonl` | Six-stemmed coral grown into an ellipsoid, thick junctions, no leaves | 224,160 | `Coral.png`, `Coral-close.png` |
 | `RidgedBoulder.jsonl` | Ridged boulder with box-mapped basalt, refined two levels with its height map | 67,318 refined to 1,077,088 | `RidgedBoulder.png`, `RidgedBoulder-close.png` |
-| `LayeredCliff.jsonl` | Cliff of fractured, layered rock over a scree apron with 90 scattered talus blocks | cliff 530,874; apron 72,010; blocks about 5,400 each | `LayeredCliff.png`, `LayeredCliff-close.png` |
+| `LayeredCliff.jsonl` | Cliff of fractured, layered rock over a scree apron with 90 scattered talus blocks | cliff 509,624; apron 72,010; blocks about 5,400 each | `LayeredCliff.png`, `LayeredCliff-close.png` |
 | `ErodedPeak.jsonl` | 512 × 512 eroded height map on a 24 m plane, coloured from its flow and slope, with 120 boulders placed by the deposition mask | 524,288 | `ErodedPeak.png`, `ErodedPeak-above.png` |
+| `HeatSink.jsonl` | Finned heat sink at 3 mm cells: sixteen fins 1.5 mm thick and a 1.8 mm wire bail over them, each thinner than a cell, in one closed piece | 395,452 | `HeatSink.png`, `HeatSink-close.png` |
 
-Each script takes between 0.5 and 4 seconds on an M5 Ultra, renders included: under 1.3 s for the first eight, 2.3 s for `Oak.jsonl` with its 1,024-pixel bark set, 2.6 s for `Conifer.jsonl`, 4.0 s for `Coral.jsonl`, 2.0 s each for `RidgedBoulder.jsonl` and `ErodedPeak.jsonl`, and 1.2 s for `LayeredCliff.jsonl`.
+Each script takes between 0.5 and 4 seconds on an M5 Ultra, renders included: under 1.3 s for the first eight, 2.3 s for `Oak.jsonl` with its 1,024-pixel bark set, 2.6 s for `Conifer.jsonl`, 4.0 s for `Coral.jsonl`, 2.0 s each for `RidgedBoulder.jsonl` and `ErodedPeak.jsonl`, 1.2 s for `LayeredCliff.jsonl` and 1.0 s for `HeatSink.jsonl`.
 
 ## generateForm
 
@@ -76,12 +77,13 @@ A form is a tree. Leaves are solids. A combination or modifier has `children`. A
 | `seed` | Whole number mixed into every `displace` seed. | 0 |
 | `minimumShell` | Leave out separate pieces with fewer triangles than this. The largest piece always stays. | 0, keep all |
 | `tidy` | Mend the needle-thin triangles meshing leaves along slanting or wandering creases: fold short edges, turn long ones and slide points back onto the surface, keeping the mesh closed and the creases in place. `false` gives the mesh exactly as first meshed. | true |
+| `thin` | Hold plates, walls, fins, wires and slots thinner than two cells by halving the cells where they are, up to three times. See [Thin features](#thin-features). `false` meshes everything at the one cell size, as before. | true |
 | `unwrap` | Give each part a texture layout with the defaults of `unwrapMesh`. | false |
 | `threads` | Worker threads, 1...64. The result does not depend on it. | every core |
 | `previewOnly` | Report the cost without building, writing or registering. | false |
 | `path`, `overwrite` | Output `.glb`, and whether a differing file may be replaced. | `@models/<name>.glb`, false |
 
-The reply gives `detail`, `cells`, `triangles`, `vertices`, `meshBytes`, `fileBytes`, `surfaceCells`, the bounds `lower` and `upper`, `shells`, `droppedShells`, `minimumQuality` (the worst triangle's shape, 1 for equilateral, 0 for a sliver), and one entry in `parts` for each material slot. With `previewOnly`, `exact` says whether `triangles` was counted or predicted from a coarser pass.
+The reply gives `detail`, `cells`, `triangles`, `vertices`, `meshBytes`, `fileBytes`, `surfaceCells`, the bounds `lower` and `upper`, `shells`, `droppedShells`, `minimumQuality` (the worst triangle's shape, 1 for equilateral, 0 for a sliver), `thin` (what was done about features thinner than two cells, and what was too thin to hold), and one entry in `parts` for each material slot. With `previewOnly`, `exact` says whether `triangles` was counted or predicted from a coarser pass.
 
 ### Fields every node takes
 
@@ -141,7 +143,7 @@ A `plane` is solid on the side its normal points away from. `{"kind":"plane"}` i
 | `repeat` | Copies in a line or a grid | `count` one number or `[x,y,z]`, each 1...4096, required; `spacing` `[1,0,0]`; `centered` false; `blend` 0 |
 | `radial` | Copies turned about an axis | `count` 2...4096, 6; `axis` y; `angle` 6.2832; `blend` 0 |
 | `displace` | Pushes the surface in and out | see below |
-| `strata` | Layers the solid in beds of alternating hard and soft rock: hard beds stand out, soft beds weather back, and each bed boundary wavers a little | `thickness` 0.2 m per bed; `amplitude` 0.15 of the thickness, how far hard beds stand proud; `angle` 0 dip in radians, within ±π/2; `axis` y, the direction the beds stack along; `seed` |
+| `strata` | Layers the solid in beds of alternating hard and soft rock: hard beds stand out, soft beds weather back, and each bed boundary wavers a little | `thickness` 0.2 m per bed; `amplitude` 0.15 of the thickness, how far hard beds stand proud; `angle` 0 dip in radians, within ±π/2; `axis` y, the direction the beds stack along; `blend` metres over which a bed falls away into the seam on each side, up to half the thickness, by default three cells or an eighth of the thickness, whichever is more; `seed` |
 | `fracture` | Breaks the solid along seeded flat cuts, as a rock splits along joints | `count` 8 cuts, 1...256; `amplitude` 0.15 of the smallest side, how deep a cut may go; `seed`; `blend` 0. Needs a child with finite bounds |
 
 `displace` reads seeded 3D noise, or a registered height map:
@@ -164,15 +166,15 @@ A `plane` is solid on the side its normal points away from. `{"kind":"plane"}` i
 
 Any registered texture works as a `map`; nothing here depends on how it was made.
 
-`strata` and `fracture` are the two rock modifiers. Put `fracture` inside `strata` and a `displace` round both, as `LayeredCliff.jsonl` does, for a broken cliff face whose layers run through every block. The beds follow the solid's own position, so two copies at different places get different layers.
+`strata` and `fracture` are the two rock modifiers. Put `fracture` inside `strata` and a `displace` round both, as `LayeredCliff.jsonl` does, for a broken cliff face whose layers run through every block. The beds follow the solid's own position, so two copies at different places get different layers. The seam between two beds is a groove with a round floor, `blend` wide on each side. `"blend": 0` gives the sharp V cut strata had at first, which is narrower than a cell for several cells of its depth and meshes as a row of spikes unless the detail is very fine.
 
 ### Materials and texture coordinates
 
-Each `part` becomes one primitive of the model with its own material, named `<name> 1`, `<name> 2` and so on in the order the report lists them. Colour is carried by these slots, not by vertex colours. Texture coordinates are zero unless the request says `"unwrap": true`; without it, use box mapping on `put.uv` or run `unwrapMesh` later.
+Each `part` becomes one primitive of the model with its own material, named `<name> 1`, `<name> 2` and so on in the order the report lists them. Colour is carried by these slots, not by vertex colours. Texture coordinates are zero unless the request says `"unwrap": true`; without it, use box mapping on `put.uv` or run `unwrapMesh` later. Box mapping picks one of six flat projections for each region of the surface, not each triangle, so a rough rock is covered in a few large patches that meet along lines; a mesh of flat faces is mapped face by face as ever.
 
 ## Resolution and budgets
 
-`detail` is the cell size. Halving it gives four times the triangles. A feature thinner than a cell is lost, and two surfaces closer together than a cell cannot be told apart.
+`detail` is the cell size. Halving it gives four times the triangles. A feature thinner than two cells is meshed with smaller cells just where it is, down to a quarter of a cell thick; [Thin features](#thin-features) has the limit and the cost.
 
 Give one of three things:
 
@@ -217,6 +219,41 @@ Guidance for choosing a budget:
 | A hero object or a film close-up | 1,000,000 to 8,000,000 |
 
 Build the fine model once and make the lighter ones from it with `decimateMesh`.
+
+### Thin features
+
+A plate, wall, fin, wire or slot thinner than two cells cannot be held by cells of that size: it breaks into pieces, pinches shut or vanishes. So wherever the form is that thin the cells are halved: once for a feature one to two cells thick, twice down to half a cell, three times down to a quarter. A wire or a bored hole, round in section, gets one halving more. Only the blocks that hold the thin feature are cut finer. The rest of the form keeps the `detail` asked for, and the two are stitched into one closed, manifold surface.
+
+**The limit is a quarter of the cell.** Down to it, plates, walls, slots and gaps come out closed, in the right number of pieces and with the right holes, with volume and area within 1 percent of the true form; wires within 5 percent of volume and 1.5 percent of area. Thinner than that, a feature is still meshed with the smallest cells, and the reply says where: `thin.lostPlaces` counts the grid cells that hold something under the limit, and `thin.lost` lists up to eight of them, thinnest first, each with a point `at` it, its `thickness` in metres and its `kind`, `solid` or `gap`. In the tests a plate or slot at 0.2 of a cell still came out whole; at 0.1 it was in pieces. Either way it is listed, never dropped in silence. If nothing at all can be meshed, the request is refused as before.
+
+The reply's `thin` is `{levels, limit, thinnest, refinedTriangles, lostPlaces, lost}`: `levels` is how many times the cells were halved, 0 when nothing was thin; `limit` the thinnest plate this mesh holds true, in metres; `thinnest` the thinnest place found, where a rim or the end of a rod measures less than the sheet itself; `refinedTriangles` the triangles in the finer parts as first meshed.
+
+Measured at 20 mm cells on five forms, each straight along the grid and tilted off all three axes: a plate, a rod, a hollow bowl with a wall of that thickness, a slot through a block, and two blocks a gap apart. "Right" is closed, manifold, the right pieces and holes, and volume and area within the tolerance above.
+
+| Thickness, cells | With `"thin": false`, as before | Now |
+| --- | --- | --- |
+| 2 | Right, but for the rod: 4 percent fat in volume, 7 to 8 percent in area | The same mesh |
+| 1 | Tilted plate in 2 pieces, tilted rod in 13; tilted slot and gap bridged across in 8 and 18 places; straight rod 27 percent fat | All ten right; rods 3 to 4.5 percent lean |
+| 0.5 | Straight plate and rod refused as empty; tilted plate in 14 pieces, bowl in 56 to 58; slots and gaps closed over, some leaving bubbles | All ten right |
+| 0.25 | Plate and rod refused; tilted plate in 15 pieces holding 3 percent of its volume, bowl in 146 to 184; slots and gaps closed over | All ten right |
+
+A wire two to four cells across is not thin by this rule and is meshed as before, a few percent fat.
+
+What it costs: each halving quadruples the triangles on the thin part and nowhere else. The tilted plate takes 2,464 triangles at two cells thick, 9,102 at one, 37,238 at a half and 136,852 at a quarter. `HeatSink.jsonl` holds sixteen fins half a cell thick and a wire 0.6 of a cell across in 395,452 triangles, where the whole model at the fine cell size would take several million, and the script runs in a second.
+
+How it meets the budget:
+
+- **Only `triangleBudget`.** The detail is coarsened until the mesh fits, thin parts included. If the thin parts alone would take more than half the budget, one halving is given up instead, and whatever that leaves under the limit is listed in `thin.lost`.
+- **`detail` or `resolution` with a budget.** Halvings are given up one at a time until the mesh fits, each loss listed. If the form has no surface at all without them, the request is refused and says how many triangles holding it would take.
+
+What counts as thin is measured on the form without its `displace` and `strata`, so the relief on a rock is never mistaken for a thin wall, and a thin plate under relief is still held. Two more things are left alone on purpose. The edge of a blade or wedge thins to nothing, so it is cut finer but never listed as lost. And the crease where two surfaces meet at more than about six degrees is not a slot: nothing is refined there.
+
+```json
+{"op":"generateForm","name":"Shim","detail":0.01,"triangleBudget":12000,
+ "form":{"kind":"box","size":[0.1,0.005,0.1],"yaw":0.3,"roll":0.2}}
+```
+
+The shim is half a cell thick. It comes out as one closed plate of 10,086 triangles with the volume of the box to 0.04 percent, and `thin.lostPlaces` is 0; `thin.levels` is 3 because its rim is cut once more than its faces. With `"thin": false` the same request gives 318 triangles in two pieces holding a third of the volume.
 
 ## generateGrowth
 
@@ -505,10 +542,10 @@ Result: ground 269,878 triangles; rock 17,984; fine rock 287,744, still closed a
 
 ## Limits and what is approximate
 
-- **Thin features.** Anything thinner than a cell is lost. Two surfaces closer than a cell stay separate where the mesh can tell them apart, but the gap between them breaks into small closed bubbles. Either close the gap in the recipe, as `Bust.jsonl` does by seating the eyes into the head, or drop the bubbles with `minimumShell`.
+- **Thin features** are held down to a quarter of a cell: volume and area within 1 percent for plates, walls, slots and gaps, 5 percent for wires. Below that they are listed in `thin.lost` and may come out in pieces. A wire two to four cells across comes out up to 4 percent fat. Where two surfaces close on each other at an angle, as an eye does against a head, the crease is not treated as a slot, and the gap can still break into small closed bubbles: close it in the recipe, as `Bust.jsonl` does by seating the eyes into the head, or drop the bubbles with `minimumShell`. With `"thin": false` anything thinner than a cell is lost, as before.
 - **Crumbs from noise.** Strong `displace` can break small pieces off a surface. The reply's `shells` shows it; `minimumShell` removes them. `Tree.jsonl` drops six.
 - **Holes from noise.** Displacing a thin slab by more than half its thickness punches through it. Make the slab thicker than twice the amplitude, or displace a `plane`.
-- **Needles on creases.** Meshing leaves a few needle-thin triangles along creases that run diagonally or wander. `tidy` mends them: in the tests, `ridged`, `cellular` and tilted-box forms have no triangle worse than 0.1 in shape, against 0.003 before. It does not reach every one: `Bust.jsonl` still reports a worst triangle of 0.002, and `LayeredCliff.jsonl` 0.016. `minimumQuality` in the reply says how a mesh came out.
+- **Needles on creases.** Meshing leaves a few needle-thin triangles along creases that run diagonally or wander. `tidy` mends them: in the tests, `ridged`, `cellular` and tilted-box forms have no triangle worse than 0.1 in shape, against 0.003 before. It does not reach every one: `Bust.jsonl` still reports a worst triangle of 0.002. `minimumQuality` in the reply says how a mesh came out.
 - **Sharp edges** are found, not approximated: a 1 m box meshed at 43 mm cells has every vertex within 0.1 mm of the box and every corner in place. An edge shorter than a cell is still lost.
 - **Uneven `scale`** keeps the shape exact but makes `blend` and `round` distances approximate.
 - **`twist`, `bend` and `taper`** stretch space, so thicknesses, `blend` and `round` distances are approximate after them. Keep angles moderate or raise the detail.
@@ -518,10 +555,11 @@ Result: ground 269,878 triangles; rock 17,984; fine rock 287,744, still closed a
 - **Colour** is one material per `part`. The model format carries no vertex colours, so none are written; add texture with `put.material` and a layout. For terrain, colour and masks come from the erosion maps instead, read at the plane's texture coordinates.
 - **Scatter** places at most 4,096 entities, 65,536 copies or 8,388,608 merged triangles. `density` is an expectation unless `exact` is set. Spacing is between copy origins; with `spacingBySize` it grows with the copies' sizes, but it never looks at their shapes, so long copies can still overlap.
 - **Growth.** Branches are chains of capsules: very sharp bends in one branch show as small kinks. A branch's bark winds round it and its parent's does not, so the two cannot agree all the way round a fork: one short break is left in each crotch, about three quarters of the branch's radius long, where the texture slips by up to half a repeat, and the grain is squeezed beside it. Two branches that are not parent and child or siblings still meet with a seam where they touch. Leaves are flat cards; nothing keeps two leaves from crossing.
-- **Strata** can leave faint spikes where a bed boundary meets a sharp crease of the solid underneath, as on the cliff face of `LayeredCliff.jsonl` close up.
+- **Strata.** A seam narrower than about three cells meshes as spikes, which is why `blend` defaults to three cells. On beds thinner than six cells the groove takes the whole bed and the layers read as ripples: use thicker beds or a finer detail.
+- **Box mapping** leaves a line where two of its projections meet, and the texture is stretched up to three times on faces that lean far from all three axes. For a surface seen close, a layout from `unwrap` or `unwrapMesh` has no such lines.
 - **Erosion** works on a height map, so there are no overhangs or caves; carve those with `generateForm`. The water pass runs on one thread: a 1,024 × 1,024 map with 80 rounds takes 7.5 s.
 - **`inspectMesh`** is slow on a part with very many separate pieces, such as a leaf part: about four minutes for a part of some 100,000 needles. The presets inspect the wood alone with `"part": 0`.
-- **Not here:** vines that climb other models, wind animation, and thin features below the cell size in `generateForm`.
+- **Not here:** vines that climb other models, and wind animation.
 
 ## Workers and saved scenes
 

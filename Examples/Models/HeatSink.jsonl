@@ -1,0 +1,8 @@
+{"op":"reset","terrain":false,"seed":1}
+{"op":"generateForm","name":"HeatSink","detail":0.003,"triangleBudget":900000,"form":{"kind":"union","children":[{"kind":"box","size":[0.1,0.006,0.08],"position":[0,0.003,0],"round":0.0006,"part":"aluminium","color":[0.78,0.79,0.8],"metallic":1,"roughness":0.38},{"kind":"repeat","count":[16,1,1],"spacing":[0.006,0,0],"centered":true,"position":[0,0.0225,0],"part":"aluminium","children":[{"kind":"box","size":[0.0015,0.034,0.08]}]},{"kind":"tube","points":[[-0.0495,0.003,0.012],[-0.053,0.006,0.012],[-0.053,0.0402,0.012],[0.053,0.0402,0.012],[0.053,0.006,0.012],[0.0495,0.003,0.012]],"radius":0.0009,"blend":0.0005,"part":"clip","color":[0.75,0.45,0.2],"metallic":1,"roughness":0.3}]}}
+{"op":"inspectMesh","source":"HeatSink","merge":true}
+{"op":"put","name":"Sink","mesh":"HeatSink"}
+{"op":"put","name":"Floor","position":[0,-0.01,0],"scale":[3,0.02,3],"color":[0.16,0.19,0.17],"roughness":0.6}
+{"op":"environment","sunDirection":[-0.3,0.7,0.65],"sunColor":[4.2,3.8,3.3]}
+{"op":"render","width":1280,"height":800,"backend":"metal","samples":96,"denoise":true,"viewpoint":{"position":[0.16,0.12,0.14],"lookAt":[0,0.018,0],"fovY":0.55},"png":"HeatSink.png"}
+{"op":"render","width":1280,"height":800,"backend":"metal","samples":96,"denoise":true,"viewpoint":{"position":[0.17,0.115,0.13],"lookAt":[0.04,0.034,0.014],"fovY":0.17},"png":"HeatSink-close.png"}
