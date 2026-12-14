@@ -4,8 +4,9 @@ import Foundation
 /// nearest chosen bone above it. Bodies are fitted to the skinned mesh, so a
 /// description holds no sizes. Directions are in the model's own space.
 public struct RagdollDescription: Codable, Equatable, Sendable {
-    /// A capsule is fitted as a box until capsule colliders exist; the
-    /// choice is kept so that the same description improves when they do.
+    /// The collider fitted to a bone's skin. A bone that names none is a
+    /// capsule when it runs to one described child and is longer than it is
+    /// wide, as an arm or a shin is, and a box otherwise.
     public enum Shape: String, Codable, Sendable, CaseIterable { case box, sphere, capsule }
 
     public struct Bone: Codable, Equatable, Sendable {

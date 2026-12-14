@@ -30,7 +30,7 @@ extension Game {
         }
         if previous != nil { removeRagdoll(actor) }
 
-        let colliders = zip(bones, fits).map { ($0.shape ?? .box).collider($1.size) }
+        let colliders = zip(bones, fits).map { ($0.shape ?? .fitting($1)).collider($1) }
         let shares: [Double]
         if bones.contains(where: { $0.mass != nil }) {
             let given = bones.compactMap(\.mass)
@@ -47,7 +47,7 @@ extension Game {
                 var part = Entity(id: name, mesh: collider.mesh, position: world(fit.center), scale: collider.scale, hidden: true,
                                   body: Body(kind: .kinematic, mass: Float(max(1e-4, mass * shares[n] / total)),
                                              restitution: description.restitution ?? 0, friction: description.friction ?? 0.8,
-                                             shape: collider.shape))
+                                             shape: collider.shape, collider: collider.settings))
                 part.rotation = (turn * fit.rotation).normalized ?? .identity
                 try upsert(part)
                 made.append(name)

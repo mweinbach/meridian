@@ -10,6 +10,9 @@ struct RagdollFit {
     var rotation: Quaternion
     /// The skeleton joint's own rest rotation in model space.
     var jointRotation: Quaternion
+    /// Whether the bone runs to one described child, as an arm or a shin
+    /// does. Any other body is squared to the model's axes.
+    var limb = false
 }
 
 extension Model {
@@ -102,6 +105,7 @@ extension Model {
             }
             let middle = (low + high) * 0.5
             fits[n].direction = direction
+            fits[n].limb = single != nil
             fits[n].center = origin + direction * middle.x + y * middle.y + z * middle.z
             fits[n].size = high - low
             fits[n].rotation = Quaternion(x: direction, y: y, z: z)
@@ -110,15 +114,43 @@ extension Model {
     }
 }
 
+/// The collider of one bone: the entity that carries it and what it holds.
+struct RagdollCollider {
+    var mesh: String
+    var shape: Body.Shape?
+    var settings: ColliderSettings?
+    var scale: V3
+    var volume: Double
+}
+
 extension RagdollDescription.Shape {
-    /// The collider that stands for a fitted box. Capsules land here.
-    func collider(_ size: D3) -> (mesh: String, shape: Body.Shape?, scale: V3, volume: Double) {
+    /// The shape of a bone whose description names none: a capsule for a
+    /// limb that is longer than it is wide, a box for everything else.
+    static func fitting(_ fit: RagdollFit) -> Self {
+        fit.limb && fit.size.x > 0.5 * (fit.size.y + fit.size.z) ? .capsule : .box
+    }
+
+    /// The collider that stands for a fitted box. A capsule lies along the
+    /// bone when the bone runs to one child, and otherwise along the longest
+    /// side of the box. Its radius is the mean of the other two half sides,
+    /// and at most half its length, so its caps end where the box did.
+    func collider(_ fit: RagdollFit) -> RagdollCollider {
+        let size = fit.size
         switch self {
         case .sphere:
             let d = (size.x + size.y + size.z) / 3
-            return ("sphere", .sphere, V3(repeating: Float(d)), Double.pi / 6 * d * d * d)
-        case .box, .capsule:
-            return ("cube", nil, V3(size), size.x * size.y * size.z)
+            return RagdollCollider(mesh: "sphere", shape: .sphere, scale: V3(repeating: Float(d)), volume: Double.pi / 6 * d * d * d)
+        case .box:
+            return RagdollCollider(mesh: "cube", scale: V3(size), volume: size.x * size.y * size.z)
+        case .capsule:
+            let axis = fit.limb || size.x >= max(size.y, size.z) ? 0 : (size.y >= size.z ? 1 : 2)
+            let length = size[axis]
+            let radius = min(0.25 * (size[(axis + 1) % 3] + size[(axis + 2) % 3]), 0.5 * length)
+            var scale = D3(repeating: 2 * radius)
+            scale[axis] = length
+            let body = Body(shape: .capsule, collider: ColliderSettings(axis: [.x, .y, .z][axis]))
+            return RagdollCollider(mesh: "cube", shape: .capsule, settings: body.collider, scale: V3(scale),
+                                   volume: body.volume(scale: V3(scale)))
         }
     }
 }
