@@ -18,6 +18,12 @@ public struct BodyReport: Encodable, Sendable {
     /// somewhere other than the entity's origin: a hull or a decomposition
     /// of an off-centre mesh. Absent otherwise.
     public var centerOfMass: D3? = nil
+    /// What resists the body rolling and spinning on each collider it
+    /// touches. Absent when it touches nothing it could roll on.
+    public var turning: [TurningReport]? = nil
+    /// True when a motor drives the mechanism the body belongs to, so that
+    /// the position pass bounds how far it is turned. Absent otherwise.
+    public var driven: Bool? = nil
 }
 
 extension Game {
@@ -37,6 +43,9 @@ extension Game {
                           water: waterLoad(id), hydraulicWork: work ?? dragWork[id]?.energy, viscousHeat: dragWork[id]?.viscousHeat,
                           waveWork: dragWork[id]?.waveWork)
         if body.shape?.center ?? .zero != .zero { summary.centerOfMass = body.position }
+        let turning = turningReports(id)
+        if !turning.isEmpty { summary.turning = turning }
+        if drivenByMotor(id) { summary.driven = true }
         return summary
     }
 }
