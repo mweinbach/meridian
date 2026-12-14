@@ -9,11 +9,17 @@ struct PhysicsTools: Equatable {
     var showColliders = false
     /// The six-axis joint whose anchor, axis and limits the viewport draws.
     var joint: String?
+    /// The cloth, rope or soft body whose particles are being picked for
+    /// pins. Clicks in the viewport pick its particles instead of objects.
+    var pinning: String?
+    /// Picked particles of the deformable in pin mode.
+    var picked = Set<Int>()
     /// Shared caches. A reference, so filling them does not publish a change.
     let memory = PhysicsMemory()
 
     static func == (a: PhysicsTools, b: PhysicsTools) -> Bool {
-        a.showColliders == b.showColliders && a.joint == b.joint && a.memory === b.memory
+        a.showColliders == b.showColliders && a.joint == b.joint && a.pinning == b.pinning && a.picked == b.picked
+            && a.memory === b.memory
     }
 }
 
