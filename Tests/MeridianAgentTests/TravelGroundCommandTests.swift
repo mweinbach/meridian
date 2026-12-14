@@ -91,4 +91,22 @@ final class TravelGroundCommandTests: XCTestCase {
         guard case .array(let changes)? = try made.at("/gaits") else { return XCTFail("no gaits") }
         XCTAssertTrue(changes.contains { (try? $0.at("/gait")) == .string("gallop") })
     }
+
+    /// A worker's draft may generate a travel take; the merge brings its
+    /// tracks and clip into the project scene.
+    func testWorkerDraftGeneratesTravel() throws {
+        try send(#"{"op":"createProject","path":"Walks","remember":false}"#)
+        try send(#"{"op":"planWork","tasks":[{"task":"walk","title":"Walk","scopes":["/entities*","/shapes*","/assets*","/cutscenes*","/poseClips*","/skeletons*","/bindings*","/models*"]}]}"#)
+        try send(#"{"op":"claimWork","worker":"animator","task":"walk"}"#)
+        let commands = GenerateTravelCommandTests.hound.split(separator: "\n").map(String.init) + [
+            #"{"op":"put","name":"Dog","mesh":"hound","position":[0,0,0]}"#,
+            #"{"op":"cutscene","name":"Go","timeline":{"duration":60,"cameras":[{"tick":0,"position":[4,1.2,0],"target":"Dog","fovY":0.7}]}}"#,
+            #"{"op":"generateTravel","entity":"Dog","sequence":"Go","recipe":{"points":[[0,0,0],[0,0,3]]}}"#
+        ]
+        try send(#"{"op":"stageWork","task":"walk","worker":"animator","revision":1,"submit":true,"commands":[\#(commands.joined(separator: ","))]}"#)
+        XCTAssertNil(session.game.poseClips["Dog.travel"])
+        try send(#"{"op":"mergeWork","task":"walk","revision":2}"#)
+        XCTAssertEqual(session.game.cutscenes["Go"]?.clips?["Dog"]?.first?.clip, "Dog.travel")
+        XCTAssertNotNil(session.game.poseClips["Dog.travel"])
+    }
 }
