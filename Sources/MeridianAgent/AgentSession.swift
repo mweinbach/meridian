@@ -186,6 +186,7 @@ public final class AgentSession {
         if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
         if Catalog.cacheCommands[op] != nil { return try cacheOperation(op, a) }
         if Catalog.jointCommands[op] != nil { return try jointOperation(op, a) }
+        if Catalog.deformableCommands[op] != nil { return try deformableOperation(op, a) }
         if op == "put" { return try putEntity(a) }
         return try sceneOperation(op, a)
     }

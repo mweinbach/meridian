@@ -71,4 +71,26 @@ extension Game {
                                 length: surface ? nil : length, restLength: surface ? nil : rig.length,
                                 volume: solid ? volume : nil, restVolume: solid ? rig.volume : nil)
     }
+
+    /// Why an entity's deformable would be refused, before it is stored.
+    public func deformableFault(for entity: Entity) -> DeformableFault? {
+        var all = entities
+        all[entity.id] = entity
+        return Self.deformableFault(entity, in: all, assets: assets)
+    }
+
+    /// The particles inside a world box now, as a pin names them: one mesh
+    /// vertex for each, or a rope's particle indices.
+    public func deformableSelection(_ id: String, low: D3, high: D3) -> [Int]? {
+        guard let world = presentedEntity(id), let settings = world.deformable,
+              let rig = deformableRig(world, settings) else { return nil }
+        let points = deformableState(id, rig, settings, at: world).points
+        func inside(_ p: D3) -> Bool { !(0..<3).contains { p[$0] < low[$0] || p[$0] > high[$0] } }
+        if rig.kind == .rope { return points.indices.filter { inside(points[$0]) } }
+        var taken = Set<Int32>(), vertices = [Int]()
+        for (vertex, particle) in rig.particleOf.enumerated() where inside(points[Int(particle)]) {
+            if taken.insert(particle).inserted { vertices.append(vertex) }
+        }
+        return vertices
+    }
 }

@@ -76,7 +76,8 @@ extension AgentSession {
             "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh",
             "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers",
-            "bodyJoint", "coupling", "ragdoll"]
+            "bodyJoint", "coupling", "ragdoll",
+            "clothBody", "rope", "softBody", "deformablePins"]
         for (i, entry) in commands.enumerated() {
             do {
                 let (name, args) = try child.scriptCommand(entry.command, line: entry.line, script: true)
