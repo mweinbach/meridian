@@ -66,6 +66,10 @@ struct DeformableSolver {
     var floor = [(point: D3, normal: D3)?]()
     var hash = DeformableHash()
     var scratch = [D3]()
+    /// What each particle touched this tick: nothing, a dynamic body by its
+    /// place in the frame's masses, or the world (and more than one thing).
+    var touched = [Int32]()
+    static let untouched: Int32 = -1, world: Int32 = -2
 
     init(_ rig: DeformableRig, _ settings: Deformable, state: DeformableState) {
         self.rig = rig
@@ -77,6 +81,7 @@ struct DeformableSolver {
     mutating func step(_ frame: inout DeformableFrame) {
         let n = rig.count, steps = frame.substeps, h = Game.timeStep / Double(steps)
         weight = rig.inverseMass
+        touched = [Int32](repeating: Self.untouched, count: n)
         var starts = [D3]()
         for pin in frame.pins {
             weight[pin.particle] = 0
@@ -117,6 +122,7 @@ struct DeformableSolver {
         // The body is where the rigid step put it, not where the ties
         // wanted it: the last link takes up the difference, out of sight.
         for tie in frame.attachments { x[tie.particle] = frame.masses[tie.mass].body.position + tie.arm }
+        if rig.kind == .soft { calmWobble(&frame) }
         settle(&frame, starts: starts)
     }
 

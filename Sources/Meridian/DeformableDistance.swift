@@ -73,20 +73,22 @@ extension RigidBody {
         return (best, normal)
     }
 
-    /// The fraction of the way from `a` to `b` at which a point first comes
-    /// within `skin` of the surface, by stepping the distance it has left.
-    /// Nil when it starts inside or never arrives.
-    func firstTouch(from a: D3, to b: D3, skin: Double) -> Double? {
+    /// Where a point going from `a` to `b` first comes within `skin` of the
+    /// surface, by stepping the distance it has left: the fraction of the
+    /// way, and the way out there. A point that starts within the skin has
+    /// touched already; one that starts inside the solid, or never arrives,
+    /// gives nil.
+    func firstTouch(from a: D3, to b: D3, skin: Double) -> (fraction: Double, normal: D3)? {
         let travel = b - a, length = travel.norm
         guard length > 0 else { return nil }
         var t = 0.0
-        for step in 0..<16 {
-            let gap = surface(at: a + travel * t).distance - skin
-            if gap <= 1e-7 { return step == 0 ? nil : t }
+        for _ in 0..<16 {
+            let found = surface(at: a + travel * t), gap = found.distance - skin
+            if gap <= 1e-7 { return found.distance > 0 ? (t, found.normal) : nil }
             t += gap / length
             if t >= 1 { return nil }
         }
-        return t
+        return (t, surface(at: a + travel * t).normal)
     }
 
     /// A particle against a triangle surface, in world space. A particle

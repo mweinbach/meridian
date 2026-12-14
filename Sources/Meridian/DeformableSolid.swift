@@ -10,6 +10,69 @@ extension DeformableSolver {
         matchShape(steps: steps)
     }
 
+    /// Fraction of a soft body's wobble lost each second, and the share of
+    /// its weight that resists its rolling over what it touches.
+    static let wobbleLoss = 4.0, rollResistance = 0.05
+
+    /// A soft body loses its wobble: what its particles move apart from one
+    /// rigid motion fades, so a jelly rings a few times and then stands
+    /// still. In the air that motion is the body's own, so falling and
+    /// tumbling are untouched. Against a collider it is the motion of the
+    /// particles that touch, so the body lands instead of bouncing like a
+    /// ball, yet still rolls about what it touches, slowing as a soft thing
+    /// does. What it loses against a dynamic body, that body gains.
+    mutating func calmWobble(_ frame: inout DeformableFrame) {
+        let n = rig.count
+        var center = D3.zero, drift = D3.zero, total = 0.0, mass = 0.0, middle = D3.zero
+        var slot = DeformableSolver.untouched
+        for i in 0..<n {
+            var m = 1 / rig.inverseMass[i]
+            mass += m
+            middle += x[i] * m
+            if touched[i] != DeformableSolver.untouched {
+                slot = slot == DeformableSolver.untouched || slot == touched[i] ? touched[i] : DeformableSolver.world
+                m *= 1000
+            }
+            center += x[i] * m
+            drift += v[i] * m
+            total += m
+        }
+        center /= total
+        drift /= total
+        // Angular momentum L and inertia I about the centre; I ω = L.
+        var spin = D3.zero, a = D3.zero, b = D3.zero, c = D3.zero
+        for i in 0..<n {
+            let m = (touched[i] != DeformableSolver.untouched ? 1000 : 1) / rig.inverseMass[i]
+            let r = x[i] - center, rr = (r * r).sum()
+            spin += r.crossed(with: v[i] - drift) * m
+            a += D3(rr - r.x * r.x, -r.x * r.y, -r.x * r.z) * m
+            b += D3(-r.y * r.x, rr - r.y * r.y, -r.y * r.z) * m
+            c += D3(-r.z * r.x, -r.z * r.y, rr - r.z * r.z) * m
+        }
+        let bc = b.crossed(with: c), det = (a * bc).sum()
+        var turn = D3.zero
+        if abs(det) > 1e-18 {
+            turn = D3((spin * bc).sum(), (a * spin.crossed(with: c)).sum(), (a * b.crossed(with: spin)).sum()) / det
+        }
+        var fade = 1 - exp(-Self.wobbleLoss * Game.timeStep)
+        // Two masses closing on each other share the loss by their weight.
+        let taker = slot >= 0 ? frame.masses[Int(slot)].body : nil
+        if let taker { fade *= 1 / (1 + mass * taker.inverseMass) }
+        var lost = D3.zero
+        for i in 0..<n where weight[i] > 0 {
+            let change = (drift + turn.crossed(with: x[i] - center) - v[i]) * fade
+            v[i] += change
+            lost += change / rig.inverseMass[i]
+        }
+        if let taker { frame.masses[Int(slot)].kick -= lost * taker.inverseMass }
+        // Rolling resistance: a steady pull against the turn about what it
+        // touches, which also stops the slow creep a soft contact gives.
+        let lever = (middle / mass - center).norm, rate = turn.norm
+        guard slot != DeformableSolver.untouched, lever > 1e-6, rate > 0 else { return }
+        let stop = turn * (min(rate, Self.rollResistance * frame.gravity.norm * Game.timeStep / lever) / rate)
+        for i in 0..<n where weight[i] > 0 { v[i] -= stop.crossed(with: x[i] - center) }
+    }
+
     /// One constraint over every triangle: C = V − pressure · V₀. The
     /// gradient at a corner is a sixth of the cross product of the other two.
     private mutating func holdVolume(h: Double) {

@@ -38,19 +38,25 @@ public struct Deformable: Codable, Equatable, Sendable {
     public var rope: DeformableRope?
 
     public init(kind: Kind, density: Double? = nil, thickness: Double? = nil, stretchCompliance: Double? = nil,
-                bendCompliance: Double? = nil, damping: Double? = nil, friction: Double? = nil,
+                bendCompliance: Double? = nil, volumeCompliance: Double? = nil, pressure: Double? = nil,
+                stiffness: Double? = nil, damping: Double? = nil, friction: Double? = nil,
                 gravity: Double? = nil, windResponse: Double? = nil, substeps: Int? = nil,
-                selfCollision: Bool? = nil, pins: [DeformablePin]? = nil, rope: DeformableRope? = nil) {
+                collisions: Bool? = nil, selfCollision: Bool? = nil, pins: [DeformablePin]? = nil,
+                rope: DeformableRope? = nil) {
         self.kind = kind
         self.density = density
         self.thickness = thickness
         self.stretchCompliance = stretchCompliance
         self.bendCompliance = bendCompliance
+        self.volumeCompliance = volumeCompliance
+        self.pressure = pressure
+        self.stiffness = stiffness
         self.damping = damping
         self.friction = friction
         self.gravity = gravity
         self.windResponse = windResponse
         self.substeps = substeps
+        self.collisions = collisions
         self.selfCollision = selfCollision
         self.pins = pins
         self.rope = rope
@@ -81,7 +87,7 @@ public struct Deformable: Codable, Equatable, Sendable {
 
     /// Changes that keep the particles: the material, not the topology.
     func sameStructure(as other: Deformable) -> Bool {
-        kind == other.kind && rope == other.rope && density == other.density
+        kind == other.kind && rope == other.rope
     }
 }
 

@@ -63,18 +63,23 @@ extension DeformableSolver {
         }
     }
 
-    /// Where a particle that ended at `p` belongs against one convex
-    /// collider. A particle that moved further than its thickness is swept,
-    /// and kept on the side of the face it first met, so it cannot step
-    /// through a thin collider.
-    private func rest(_ body: RigidBody, from start: D3, to p: D3, fast: Bool, skin: Double) -> (D3, D3)? {
-        if fast, let t = body.firstTouch(from: start, to: p, skin: skin) {
-            let at = start + (p - start) * t, normal = body.surface(at: at).normal
-            let below = ((p - at) * normal).sum()
-            if below < 0 { return (p - normal * below, normal) }
+    /// Where a particle that ended at `end` belongs against one convex
+    /// collider. Its path is swept, and it is kept on the side of the face
+    /// it first met, so it cannot step through a collider thinner than its
+    /// step, nor be dragged through one it rests on.
+    private func rest(_ body: RigidBody, from start: D3, to end: D3, skin: Double) -> (D3, D3)? {
+        var p = end, kept: D3?
+        if let touch = body.firstTouch(from: start, to: end, skin: skin) {
+            let at = start + (end - start) * touch.fraction
+            let below = ((end - at) * touch.normal).sum()
+            if below < 0 {
+                p = end - touch.normal * below
+                kept = touch.normal
+            }
         }
         let hit = body.surface(at: p)
-        return hit.distance < skin ? (p + hit.normal * (skin - hit.distance), hit.normal) : nil
+        if hit.distance < skin { return (p + hit.normal * (skin - hit.distance), kept ?? hit.normal) }
+        return kept.map { (p, $0) }
     }
 
     /// Push every particle out of every collider and off the ground, with
@@ -91,11 +96,10 @@ extension DeformableSolver {
             for i in 0..<n where weight[i] > 0 {
                 if let exempt = collider.exempt, exempt[i] { continue }
                 let p = x[i], start = prior[i] + carried, move = p - start
-                let travelled = (move * move).sum(), fast = travelled > skin * skin
-                let offset = p - body.position, far = fast ? near + travelled.squareRoot() : near
+                let offset = p - body.position, far = near + move.norm
                 guard (offset * offset).sum() <= far * far else { continue }
                 let found = surface.map { body.meshTouch($0, from: start, to: p, skin: skin) }
-                    ?? rest(body, from: start, to: p, fast: fast, skin: skin)
+                    ?? rest(body, from: start, to: p, skin: skin)
                 guard var (target, normal) = found else { continue }
                 let depth = max(0, ((target - p) * normal).sum())
                 var slide = target - prior[i] - collider.velocity(at: target) * h
@@ -103,6 +107,8 @@ extension DeformableSolver {
                 let slip = slide.norm
                 if slip > 1e-12 { target -= slide * min(1, mu * depth / slip) }
                 x[i] = target
+                let slot = collider.mass.map(Int32.init) ?? Self.world
+                touched[i] = touched[i] == Self.untouched || touched[i] == slot ? slot : Self.world
                 guard let taker else { continue }
                 // What stopped the particle pushes the body the other way.
                 let given = (p - target) * Self.transfer(weight[i], taker.inverseMass, h: h)
@@ -125,6 +131,7 @@ extension DeformableSolver {
             let slip = slide.norm
             if slip > 1e-12 { target -= slide * min(1, own * (skin - height) / slip) }
             x[i] = target
+            touched[i] = Self.world
         }
     }
 }

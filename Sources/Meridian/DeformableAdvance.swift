@@ -21,6 +21,8 @@ extension Game {
         let digest = deformableDigest(frame)
         // Asleep, and nothing around it has changed: nothing to do.
         if state.asleep == digest && deformables.states[id] != nil { return }
+        // Woken: it has to be still for the whole time again before it sleeps.
+        if state.asleep != nil { state.calm = nil }
         var solver = DeformableSolver(rig, settings, state: state)
         solver.step(&frame)
         let weight = frame.gravity.norm * Self.timeStep * 0.05
