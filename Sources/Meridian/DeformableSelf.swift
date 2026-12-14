@@ -75,6 +75,8 @@ extension DeformableSolver {
             grid.visit(low: low, high: high) { i in
                 guard i != a, i != b, i != c else { return }
                 let pa = x[a], pb = x[b], pc = x[c], p = x[i]
+                // A cell holds more than the box asked for: most are neighbours out of reach.
+                guard p.x >= low.x, p.y >= low.y, p.z >= low.z, p.x <= high.x, p.y <= high.y, p.z <= high.z else { return }
                 let on = RigidBody.closest(p, pa, pb, pc), offset = p - on
                 var distance = offset.norm
                 guard distance < 2 * skin else { return }

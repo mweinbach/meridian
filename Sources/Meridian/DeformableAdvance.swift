@@ -11,6 +11,9 @@ extension Game {
     /// Ticks in a row below the rest speed before a deformable sleeps.
     static let deformableCalmTicks = 30
     static let deformableRestSpeed = 0.02
+    /// What is kept each tick of the speed of a deformable in which nothing
+    /// moves faster than four times the rest speed.
+    static let deformableSettling = 0.95
 
     private func advanceDeformable(_ id: String, couple: Bool) {
         bindDeformable(id)
@@ -38,7 +41,12 @@ extension Game {
         state.points = solver.x
         state.velocities = solver.v
         let limit = Self.deformableRestSpeed * Self.deformableRestSpeed
-        let quiet = !loud && !solver.v.contains { ($0 * $0).sum() > limit }
+        let fastest = solver.v.reduce(0) { max($0, ($1 * $1).sum()) }, quiet = !loud && fastest <= limit
+        // Nearly still all over: what is left is a creep that would take
+        // many seconds to die on its own. Let it die.
+        if !loud, !quiet, fastest < 16 * limit {
+            for i in state.velocities.indices { state.velocities[i] *= Self.deformableSettling }
+        }
         let calm = quiet ? min((state.calm ?? 0) + 1, Self.deformableCalmTicks) : 0
         state.calm = calm > 0 ? calm : nil
         state.asleep = nil
