@@ -70,6 +70,7 @@ extension Catalog {
         "seed": "integer seed for the jitter, default 1"
     ])
     static let generatorCommands: [String: Operation] = [
+        "generateClip": generatorClipCommands["generateClip"]!,
         "generateTrack": Operation("""
             Write ordinary property-track keys from recipes over a tick range: waves, noise and camera shake, springs, bounces \
             with squash, eases, follows and wheels, paths with banking, orbits, aiming, camera framing and rack focus. Keys outside \
@@ -85,7 +86,8 @@ extension Catalog {
             "fit": "keyFit", "stagger": "recipeStagger", "fresh": "ignore the existing track's values and start from the property's value"
         ])
     ]
-    static let generatorSchemas: [String: Operation] = ["trackRecipe": trackRecipe, "keyFit": keyFit, "recipeStagger": recipeStagger]
+    static let generatorSchemas: [String: Operation] = ["trackRecipe": trackRecipe, "keyFit": keyFit, "recipeStagger": recipeStagger,
+                                                        "clipRecipe": clipRecipe]
 
     /// Decode a nested object after rejecting misspelled fields.
     static func decodeGenerator<T: Decodable>(_ value: JSON, _ schema: String, at path: String) throws -> T {
