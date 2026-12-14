@@ -1,12 +1,13 @@
 # Generated animation
 
-Three agent operations write animation from a description instead of hand keys:
+Four agent operations write animation from a description instead of hand keys:
 
 - `generateTrack` evaluates recipes over a tick range and writes property-track keys: waves, noise, springs, bounces, paths, orbits, aiming and camera framing.
 - `generateClip` solves a pose clip on a rigged model: walk, jog, run and sneak cycles with planted feet, idles, gestures, secondary overlap and transitions.
+- `generateTravel` moves a rigged character along a route, on two legs or four, with every footstep planned and planted: see [Generated travel](GeneratedTravel.md).
 - `bakeMotion` runs the simulation in a fork and writes what happened as keys: rigid bodies as transform tracks, a ragdoll as a pose clip.
 
-All three write into the existing tracks and clips. Nothing new is evaluated at run time. Once written, a generated track is the same as one keyed by hand: `trackKey`, `retimeTrack`, `sampleTrack`, `bakeTrack` and the Studio timeline all edit it. A generated clip is an ordinary authored clip: `poseClip`, `editClip`, `mirrorClip` and export all work on it. A scene that never calls them is unchanged and saves byte-identically.
+All four write into the existing tracks and clips. Nothing new is evaluated at run time. Once written, a generated track is the same as one keyed by hand: `trackKey`, `retimeTrack`, `sampleTrack`, `bakeTrack` and the Studio timeline all edit it. A generated clip is an ordinary authored clip: `poseClip`, `editClip`, `mirrorClip` and export all work on it. A scene that never calls them is unchanged and saves byte-identically.
 
 Generation is deterministic. The same call on the same scene writes the same keys: noise is seeded, and nothing reads the clock or iterates an unordered collection. Saves, loads and `Game.fork()` carry the result, because it is only keys.
 
@@ -80,7 +81,7 @@ Lengths are in metres, angles in radians, frequencies in hertz and times in 60 H
 | `noise` | smooth seeded gradient noise | `amplitude` 1, `frequency` 1, `octaves` 1 (1…8), `lacunarity` 2, `gain` 0.5, `seed` 1, `correlation` 0 (0…1: share of one signal common to every channel) |
 | `shake` | noise added on top | `amplitude` 0.02, `frequency` 1.5, `octaves` 3 |
 | `flicker` | noise that only dims, multiplied in | `amplitude` 0.3, `frequency` 8, `octaves` 2, around 1 |
-| `handheld` | an operator's sway plus jitter, added | `amplitude` 0.03 m of sway at 0.3 Hz, with jitter of a fifth of it at 2.5 Hz; `frequency` scales both; `seed` |
+| `handheld` | an operator's sway plus jitter, added | `amplitude` 0.03 m of sway at 0.3 Hz (0.008 rad on `roll`), with jitter of a fifth of it at 2.5 Hz; `frequency` scales both; `seed` |
 
 **Dynamics and derived motion**
 
@@ -110,6 +111,8 @@ Lengths are in metres, angles in radians, frequencies in hertz and times in 60 H
 | `frame` on `camera` `position` | `distance` 4 behind the subject's heading, `side` 0 to its right, `elevation` 0.6 above; or a fixed `center` offset | `entity`, `height` 1, `lead` seconds of look-ahead, `lag` seconds of trailing |
 | `frame` on `camera` `aim` | the point that puts the subject at `screen` [u, v], 0…1 from the top left (default [0.5, 0.45]; thirds are 0.333 and 0.667) | reads the camera's own position track, so generate position first; `fovY` defaults to the sequence's |
 | `focus` on `camera` `lens.focusDistance` | the distance to each of `subjects` [{entity, tick}] in turn | each subject takes over at its tick over `duration` 20 ticks |
+
+The camera's `roll` (radians about the view axis, positive turns the picture clockwise) is a channel like any other. It is saved only when it is not 0, and scenes without it play as before. A `tween` on `roll` makes a dutch angle. A `handheld` layer on `roll` adds an operator's wobble. A `path` recipe written to `roll` with `bank` leans the camera into its turns.
 
 `cameraMove` keys the classic moves (dolly, crane, orbit, follow, shake, focus pull). Use it for those, and use the recipes above to keep a moving subject framed, to rack focus between subjects, or to layer a hand-held feel over any move. A dolly or push-in is a `tween` on `camera.position`. A whip pan is a `tween` on `camera.aim` with `easing: easeInOut` over a few ticks.
 
@@ -159,6 +162,8 @@ Joints are found by their usual names: Mixamo (`mixamorig:LeftUpLeg`), Blender (
 
 **Secondary overlap.** `kind: secondary` with `clip` and `chain` (joint names from root to tip, such as a tail or an arm) plays the source clip and lets each bone of the chain trail its parent on a spring: `frequency` 2.5 Hz, `dampingRatio` 0.4, `gravity` 0, `drag` 0.3. Two warm-up cycles run first, and the third is recorded and blended at the seam, so the result still loops.
 
+**Four legs: `trot`, `pace`, `canter`, `gallop`.** On a four-legged rig these make looping cycles from the planner that `generateTravel` uses: walk phases 0, ½, ¼, ¾ for hind left, hind right, front left, front right; a trot in diagonal pairs; a pace in lateral pairs; a canter; and a gallop with a moment of suspension. The canter and gallop flex the spine, and the head and tail counter the body's motion. `walk` with `legs: quadruped` (or `auto`, when forelegs reach the ground) makes a four-legged walk. The legs are found as in [Generated travel](GeneratedTravel.md#the-recipe). Each cycle is a whole number of ticks and loops exactly, and `speed`, `cadence`, `stepHeight`, `lean` and `rootMotion` work as for two legs.
+
 **Transition.** `kind: transition` with `clip`, `to` and `duration` blends from the source at `fromTick` to the destination. The landing tick is the one whose feet best match, or `toTick`. `continueAt` says where to carry on in the destination.
 
 `tolerance` is a pose tolerance for key reduction (rotation 0.002 rad, translation 0.5 mm by default; any field may be given alone).
@@ -191,17 +196,17 @@ The walk above moves along a sequence by a tween at its `rootSpeed`. 1.3 m/s ove
 - A `ragdoll` becomes a pose clip on its actor's skeleton (`clip`, default `<actor>.baked`, not looping), reduced with `tolerance`. If the actor itself moved while following the root bone, it also gets `position` and `rotation` tracks.
 - With `release` (the default), the baked bodies stop simulating: their `body` and `solid` are cleared, so the keys drive them and the take replays exactly without simulation. A released ragdoll is removed, and its clip is keyed on the actor at `at` in the sequence. A body can only be baked with `release`, because transform tracks never drive a simulated body. `release: false` keeps a ragdoll and only stores its clip.
 
-The sequence grows to hold the take. A body held by a body joint is refused: bake it as part of a ragdoll, or remove the joint first. Cloth, rope and soft bodies are recorded with `bakeCache` ([Simulation cache](SimulationCache.md)), which stores every tick of the whole simulation for playback, rather than as keys.
+The sequence grows to hold the take. A body held by a body joint can be baked when every dynamic body the joint holds is baked with it. On release, those joints are removed, and the reply lists them in `removedJoints`. A joint to a body that is not baked is refused. Rotation keys stay continuous across a body's turns: a body spinning several times gets keys that keep counting rather than jump by 2π, so the keys slerp the way it actually turned. Cloth, rope and soft bodies are recorded with `bakeCache` ([Simulation cache](SimulationCache.md)), which stores every tick of the whole simulation for playback, rather than as keys.
 
 In the tests, the baked crate matches the live simulation to 1 mm and 0.005 rad. The replayed ragdoll's joints match the simulated ones to within 2 cm at the tolerances above.
 
 ## Presets
 
-`Examples/Animation` holds eight scripts. Run them from the repository root, because they load `Examples/Models`. Each writes a few frames to `Animation-<name>-<tick>.png` in the workspace, which git ignores:
+`Examples/Animation` holds fourteen scripts. Each builds its own rig from commands: a plain mannequin with Mixamo joint names, or a hound. So each runs from any directory with any `--workspace`. Each writes a few frames to `Animation-<name>-<tick>.png` in the workspace. Routes add top views, `Animation-<name>-top-<tick>.png`, with red markers on the route points:
 
 | Preset | Shows |
 | --- | --- |
-| `WalkCycle.jsonl` | A walk cycle on the Courier rig, moved at its root speed, with a side tracking camera built from `frame` |
+| `WalkCycle.jsonl` | A walk cycle on the mannequin, moved at its root speed, with a side tracking camera built from `frame` |
 | `RunCycle.jsonl` | The same for a run at 3.6 m/s |
 | `Idle.jsonl` | An idle with breathing, weight shift and look-around |
 | `FlagRow.jsonl` | Six flags swinging on a staggered wave with noise |
@@ -209,15 +214,20 @@ In the tests, the baked crate matches the live simulation to 1 mm and 0.005 rad.
 | `VehiclePath.jsonl` | A cart on a closed path with banking, wheels turned by `wheel`, and a chase camera |
 | `RagdollFall.jsonl` | A pushed ragdoll baked to a clip and replayed without simulation |
 | `HandheldFollow.jsonl` | A walker on a curved path, followed by a framed camera with a hand-held layer |
+| `TravelCurveStop.jsonl` | `generateTravel` along a curve that slows and stops, side view and top view |
+| `TravelStairsRamp.jsonl` | Up four stairs onto a landing and down a 10° ramp |
+| `TravelWalkRunWalk.jsonl` | A speed table taking a walk through a jog into a run and back |
+| `HoundFigureEight.jsonl` | A hound trotting a figure of eight, with top views |
+| `HoundGallop.jsonl` | A hound speeding up through trot and canter to an 8 m/s gallop and back |
+| `TravelNavigateHandheld.jsonl` | `to` finding a way around crates and a wall, with a hand-held follow camera that rolls |
 
 ```sh
-swift run meridian run Examples/Animation/WalkCycle.jsonl
+swift run meridian run Examples/Animation/HoundGallop.jsonl --workspace /tmp/presets
 ```
 
 ## Limits
 
-- Locomotion is procedural: one gait at one speed per clip, on flat ground. A turn, a slope or a speed change needs a separate clip, or `poseStack` reach layers on top. Foot planting is measured, not enforced at run time.
-- `generateClip` handles bipeds. A quadruped, or a rig without recognisable legs, can still use `secondary`, `transition` and the head gestures, but not the cycles.
-- The camera has no roll channel, so `handheld` sways position and aim only.
+- A locomotion clip is one gait at one speed, on flat ground. For routes, turns, stairs, slopes and speed changes use `generateTravel`, which has its own [limits](GeneratedTravel.md#limits). Foot planting is measured, not enforced at run time.
+- `generateClip` cycles need two or four recognisable legs. Other rigs can still use `secondary`, `transition` and the head gestures.
 - `bakeMotion` records rigid bodies and ragdolls. Deformables, liquids and fracture pieces belong in `bakeCache`.
 - Recipes sample at `fit.step` and cannot add detail between samples. A bounce's impact falls on a sample only if the step allows it.
