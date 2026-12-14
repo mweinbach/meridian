@@ -48,7 +48,7 @@ struct JointPanel: View {
         let candidates = JointAuthoring.candidates(for: item.id, in: editor.game)
         // With two objects selected, the other one is the natural partner.
         let partner = targetChosen ? target : editor.selectedIDs.first { $0 != item.id && candidates.contains($0) }
-        choice("Connect to", value: partner, options: candidates, fallback: "World") { id in
+        choice("Connect to", value: partner, options: candidates, fallback: "World", labelWidth: 78) { id in
             target = id
             targetChosen = true
         }.help("The second object of a new joint. World holds it in place.")

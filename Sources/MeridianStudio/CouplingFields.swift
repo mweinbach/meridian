@@ -12,9 +12,11 @@ enum CouplingAuthoring {
         return Joint.axisNames.first { joint[axis: $0]?.motion != .locked }
     }
 
-    /// Joints that have an axis to couple.
+    /// Joints that have an axis to couple. A ragdoll's own joints are left
+    /// out: they belong to the ragdoll and would crowd the list.
     static func couplable(in game: Game) -> [String] {
-        game.bodyJoints.filter { axis(of: $0.value) != nil }.keys.sorted()
+        let limbs = Set(game.ragdolls.values.flatMap { $0.bones.compactMap(\.link) })
+        return game.bodyJoints.filter { !limbs.contains($0.key) && axis(of: $0.value) != nil }.keys.sorted()
     }
 
     /// A gear holds the two rates in ratio; a pulley starts taut at the two
@@ -77,7 +79,7 @@ struct CouplingSection: View {
             let others = CouplingAuthoring.couplable(in: editor.game).filter { $0 != first }
             if !others.isEmpty {
                 let partner = other.flatMap { others.contains($0) ? $0 : nil } ?? others[0]
-                choice("Couple with", value: partner, options: others, optional: false) { other = $0 }
+                choice("Couple with", value: partner, options: others, optional: false, labelWidth: 78) { other = $0 }
                 HStack {
                     Picker("Coupling", selection: $kind) {
                         Text("Gear").tag(JointCoupling.Kind.gear)

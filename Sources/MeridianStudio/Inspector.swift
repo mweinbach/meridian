@@ -690,9 +690,9 @@ struct LensPanel: View {
 }
 
 @MainActor func choice(_ label: String, value: String?, options: [String], optional: Bool = true,
-                       fallback: String = "None", update: @escaping (String?) -> Void) -> some View {
+                       fallback: String = "None", labelWidth: CGFloat = 60, update: @escaping (String?) -> Void) -> some View {
     HStack(spacing: 6) {
-        Text(label).foregroundStyle(Ink.muted).frame(width: 60, alignment: .leading)
+        Text(label).foregroundStyle(Ink.muted).frame(width: labelWidth, alignment: .leading)
         Menu {
             if optional { Button(fallback) { update(nil) } }
             ForEach(options, id: \.self) { option in Button(option) { update(option) } }

@@ -17,6 +17,16 @@ final class RagdollEditorTests: XCTestCase {
         return editor
     }
 
+    @MainActor func testRagdollJointsAreNotOfferedAsCouplingPartners() throws {
+        let editor = try courier()
+        try editor.game.upsert(Entity(id: "wheel", position: D3(3, 1, -4), body: Meridian.Body(kind: .dynamic, mass: 2)))
+        try editor.game.setBodyJoint(editor.game.joint(.hinge, a: "wheel", anchor: D3(3, 1, -4)), named: "axle")
+        let preset = try XCTUnwrap(RagdollAuthoring.humanoid(try XCTUnwrap(editor.entity), in: editor.game))
+        editor.buildRagdoll("hero", preset)
+        XCTAssertGreaterThan(editor.game.bodyJoints.count, 10, "the ragdoll's limbs are joints too")
+        XCTAssertEqual(CouplingAuthoring.couplable(in: editor.game), ["axle"])
+    }
+
     @MainActor func testTheHumanoidPresetBuildsBlendsAndComesApartAsUndoSteps() throws {
         let editor = try courier()
         let hero = try XCTUnwrap(editor.entity)
