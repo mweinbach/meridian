@@ -357,7 +357,9 @@ public final class GLRenderer {
         for asset in scene.residentTextures { image(asset).used = true }
         let aspect = Float(settings.width) / Float(settings.height)
         let w = settings.renderWidth, h = settings.renderHeight
-        let draws = scene.visibleDraws(aspect: aspect, height: h)
+        // A blended box projection is drawn from its baked layout once that is
+        // ready: these shaders read coordinates alone.
+        let draws = scene.visibleDraws(aspect: aspect, height: h).map(\.coordinatesOnly)
         let hasWater = draws.contains { $0.material.kind == .water }
         let mirror = hasWater ? scene.reflection() : nil
         gl.enable(GLenum(GL_DEPTH_TEST))
@@ -371,7 +373,8 @@ public final class GLRenderer {
         if let mirror {
             let scale = min(0.5, 1024 / Float(max(w, h)))
             let reflectedHeight = max(1, Int(Float(h) * scale))
-            try opaque(mirror, draws: mirror.visibleDraws(aspect: aspect, height: reflectedHeight), aspect: aspect, output: reflection,
+            try opaque(mirror, draws: mirror.visibleDraws(aspect: aspect, height: reflectedHeight).map(\.coordinatesOnly),
+                       aspect: aspect, output: reflection,
                        width: max(1, Int(Float(w) * scale)), height: reflectedHeight,
                        eyeDelta: Float(mirror.camera.position.y - scene.camera.position.y))
         }
