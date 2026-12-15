@@ -53,6 +53,17 @@ extension GrowthBarkLayout {
     /// triangles: turns are then counted from where the child leaves, so
     /// they do not jump under it.
     func mapped(_ p: [V3], on b: Int, via child: Int) -> [V2] {
+        let c = corners(p, on: b, via: child, meets: [false, false, false])
+        guard let under = c.under else { return c.own }
+        return (0..<3).map { under[$0] + (c.own[$0] - under[$0]) * c.weight[$0] }
+    }
+
+    /// The branch's own coordinates at a triangle's corners, and, where any
+    /// corner is near enough the fork to ease, the parent's coordinates there
+    /// and how far each corner has come from them to its own. A corner that
+    /// `meets` the parent's or a sibling's wood, a vertex their triangles
+    /// share, takes the parent's coordinates alone, as theirs do there.
+    func corners(_ p: [V3], on b: Int, via child: Int, meets: [Bool]) -> (own: [V2], under: [V2]?, weight: [Float]) {
         let spots = p.map { place($0, on: b) }
         var turns = spots.map(\.turn)
         if child >= 0 { turns = turns.map { anchor[child] + GrowthBarkLayout.half($0 - anchor[child]) } }
@@ -63,14 +74,12 @@ extension GrowthBarkLayout {
             if child < 0 { turns = turns.map { $0 < 0.5 ? $0 + 1 : $0 } }
         }
         let k = around[b] * sense[b], along = sense[b] / tile.y
-        var own = (0..<3).map { V2(turns[$0] * k, spots[$0].along * along) + shift[b] }
-        let parent = branches[b].parent
-        guard parent >= 0, reach[b] > 0 else { return own }
-        let w = (0..<3).map { weight(p[$0], of: b, turn: spots[$0].turn) }
-        guard w.contains(where: { $0 < 1 }) else { return own }
-        let under = mapped(p, on: parent, via: b)
-        for i in 0..<3 { own[i] = under[i] + (own[i] - under[i]) * w[i] }
-        return own
+        let own = (0..<3).map { V2(turns[$0] * k, spots[$0].along * along) + shift[b] }
+        let parent = branches[b].parent, whole = [Float](repeating: 1, count: 3)
+        guard parent >= 0, reach[b] > 0 else { return (own, nil, whole) }
+        let w = (0..<3).map { meets[$0] ? 0 : weight(p[$0], of: b, turn: spots[$0].turn) }
+        guard w.contains(where: { $0 < 1 }) else { return (own, nil, whole) }
+        return (own, mapped(p, on: parent, via: b), w)
     }
 
     /// A difference of turns taken the short way round, -0.5...0.5.

@@ -116,16 +116,63 @@ struct GrowthBarkLayout: Sendable {
         return (turn, branch.along[segment - 1] + (branch.along[segment] - branch.along[segment - 1]) * t)
     }
 
-    /// The shaded wood with bark coordinates, split along seams.
+    /// The shaded wood with bark coordinates, split along seams. `uv` holds
+    /// the coordinates eased from the parent's into the branch's own, which
+    /// is all a reader of one set sees. Near a fork each vertex also keeps
+    /// the parent's coordinates and the branch's own apart, as a `Vertex.Fork`,
+    /// for renderers that read the bark at both and mix it: the two eased
+    /// into one slip in the crotch, where the branch's own coordinates wrap.
     func apply(_ vertices: [Vertex], _ indices: [UInt32], threads: Int) -> (vertices: [Vertex], indices: [UInt32]) {
-        struct Corner: Hashable { var vertex, branch, u, v: UInt32 }
-        let count = indices.count / 3, portion = 8192
-        let corners = formParallelMap((count + portion - 1) / portion, threads: threads) { job -> [(UInt32, V2)] in
-            var result: [(UInt32, V2)] = []
+        struct Corner: Hashable { var vertex, branch, u, v: UInt32; var fork: SIMD4<Int16> }
+        let count = indices.count / 3, portion = 8192, jobs = (count + portion - 1) / portion
+        let owners = formParallelMap(jobs, threads: threads) { job -> [Int] in
+            (job * portion..<min(count, (job + 1) * portion)).map { t in
+                owner((0..<3).reduce(V3.zero) { $0 + vertices[Int(indices[3 * t + $1])].position } / 3)
+            }
+        }.flatMap { $0 }
+        // The branches at each place on the wood, the first two found: enough
+        // to tell where a branch meets another. A crease splits a place into
+        // several vertices, so they are gathered by position.
+        var found = [SIMD2<Int32>](), spot = [UInt32](repeating: 0, count: reach.contains { $0 > 0 } ? vertices.count : 0)
+        if !spot.isEmpty {
+            var welded: [SIMD3<UInt32>: UInt32] = [:]
+            welded.reserveCapacity(vertices.count)
+            for (i, v) in vertices.enumerated() {
+                let key = SIMD3(v.position.x.bitPattern, v.position.y.bitPattern, v.position.z.bitPattern)
+                if let at = welded[key] { spot[i] = at; continue }
+                spot[i] = UInt32(welded.count)
+                welded[key] = spot[i]
+            }
+            found = [SIMD2<Int32>](repeating: SIMD2(-1, -1), count: welded.count)
+            for (corner, index) in indices.enumerated() {
+                let b = Int32(owners[corner / 3]), i = Int(spot[Int(index)])
+                if found[i].x < 0 { found[i].x = b } else if found[i].x != b, found[i].y < 0 { found[i].y = b }
+            }
+        }
+        let touching = found, places = spot
+        /// Whether a vertex lies where a branch's wood meets its parent's or a sibling's.
+        @Sendable func meets(_ v: UInt32, _ b: Int) -> Bool {
+            guard !touching.isEmpty else { return false }
+            let pair = touching[Int(places[Int(v)])], other = Int(pair.x == Int32(b) ? pair.y : pair.x)
+            guard other >= 0, other != b, branches[b].parent >= 0 else { return false }
+            return other == branches[b].parent || branches[other].parent == branches[b].parent
+        }
+        let corners = formParallelMap(jobs, threads: threads) { job -> [(UInt32, V2, SIMD4<Int16>)] in
+            var result: [(UInt32, V2, SIMD4<Int16>)] = []
             for t in job * portion..<min(count, (job + 1) * portion) {
                 let p = (0..<3).map { vertices[Int(indices[3 * t + $0])].position }
-                let b = owner((p[0] + p[1] + p[2]) / 3)
-                for uv in mapped(p, on: b, via: -1) { result.append((UInt32(b), uv)) }
+                let b = owners[t]
+                let c = corners(p, on: b, via: -1, meets: (0..<3).map { meets(indices[3 * t + $0], b) })
+                guard let under = c.under else {
+                    for uv in c.own { result.append((UInt32(b), uv, .zero)) }
+                    continue
+                }
+                let forks = (0..<3).map { Vertex.Fork(difference: c.own[$0] - under[$0], weight: c.weight[$0]) }
+                for i in 0..<3 {
+                    let uv = under[i] + (c.own[i] - under[i]) * c.weight[i]
+                    // A difference too large to keep leaves the triangle with the eased set alone.
+                    result.append((UInt32(b), uv, forks.contains(nil) ? .zero : forks[i]!.stored))
+                }
             }
             return result
         }.flatMap { $0 }
@@ -133,11 +180,12 @@ struct GrowthBarkLayout: Sendable {
         place.reserveCapacity(vertices.count * 5 / 4)
         out.reserveCapacity(vertices.count * 5 / 4)
         result.reserveCapacity(indices.count)
-        for (corner, (b, uv)) in corners.enumerated() {
-            let v = indices[corner], key = Corner(vertex: v, branch: b, u: uv.x.bitPattern, v: uv.y.bitPattern)
+        for (corner, (b, uv, fork)) in corners.enumerated() {
+            let v = indices[corner], key = Corner(vertex: v, branch: b, u: uv.x.bitPattern, v: uv.y.bitPattern, fork: fork)
             if let at = place[key] { result.append(at); continue }
             var vertex = vertices[Int(v)]
             vertex.uv = uv
+            vertex.liquid = fork
             place[key] = UInt32(out.count)
             result.append(UInt32(out.count))
             out.append(vertex)

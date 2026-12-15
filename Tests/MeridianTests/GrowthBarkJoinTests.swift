@@ -1,5 +1,5 @@
 import XCTest
-@testable import Meridian
+@_spi(MeridianShaders) @testable import Meridian
 
 /// Bark at a fork: a branch's texture coordinates start as its parent's, so
 /// the texture does not break in a ring where the branch leaves.
@@ -52,6 +52,76 @@ final class GrowthBarkJoinTests: XCTestCase {
             if density < 0.25 || density > 4 { strained += world }
         }
         return (flipped / area, strained / area)
+    }
+
+    /// What a striped bark shows at a vertex: a repeat's worth of stripes
+    /// round and along, read at the eased coordinates alone, or at both sets
+    /// a forked vertex carries and mixed as the renderers mix them.
+    static func stripes(_ v: Vertex, mixed: Bool) -> V4 {
+        func read(_ uv: V2) -> V4 {
+            V4(cosf(2 * .pi * uv.x), sinf(2 * .pi * uv.x), cosf(2 * .pi * uv.y), sinf(2 * .pi * uv.y))
+        }
+        guard mixed, v.liquid != .zero else { return read(v.uv) }
+        let fork = v.fork, sets = fork.sets(v.uv)
+        return read(sets.first) * (1 - fork.weight) + read(sets.second) * fork.weight
+    }
+
+    /// Metres of edge across which the stripes differ by more than a
+    /// twentieth of a repeat's swing from one side to the other, and the
+    /// largest difference: the slip in the crotch, as a viewer sees it.
+    static func slips(_ mesh: Mesh, mixed: Bool) -> (length: Float, worst: Float) {
+        struct Edge: Hashable { var a, b: SIMD3<UInt32> }
+        func key(_ p: V3) -> SIMD3<UInt32> { SIMD3(p.x.bitPattern, p.y.bitPattern, p.z.bitPattern) }
+        func before(_ a: SIMD3<UInt32>, _ b: SIMD3<UInt32>) -> Bool { a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z }
+        var seen: [Edge: (V4, V4)] = [:]
+        var length: Float = 0, worst: Float = 0
+        for t in stride(from: 0, to: mesh.indices.count, by: 3) {
+            for e in 0..<3 {
+                var a = mesh.vertices[Int(mesh.indices[t + e])], b = mesh.vertices[Int(mesh.indices[t + (e + 1) % 3])]
+                if before(key(b.position), key(a.position)) { swap(&a, &b) }
+                let edge = Edge(a: key(a.position), b: key(b.position))
+                let mine = (stripes(a, mixed: mixed), stripes(b, mixed: mixed))
+                guard let other = seen[edge] else { seen[edge] = mine; continue }
+                // A slip of a twentieth of a repeat moves a stripe by about 0.3 of its swing.
+                let jump = max((mine.0 - other.0).max(), (other.0 - mine.0).max(), (mine.1 - other.1).max(), (other.1 - mine.1).max())
+                worst = max(worst, jump)
+                if jump > 0.3 { length += Meridian.length(a.position - b.position) }
+            }
+        }
+        return (length, worst)
+    }
+
+    func testTheCrotchDoesNotSlipWhenBothSetsAreRead() throws {
+        let hard = try wood(#"{"tile":[0.4,0.8],"blend":0}"#), eased = try wood(#"{"tile":[0.4,0.8]}"#)
+        let ring = Self.slips(hard, mixed: true), alone = Self.slips(eased, mixed: false), both = Self.slips(eased, mixed: true)
+        // A hard join breaks in a ring; eased into one set, a short break is left in each crotch.
+        XCTAssertGreaterThan(ring.length, 5)
+        XCTAssertGreaterThan(alone.length, 0.05, "the single set still slips in the crotch")
+        // Read at both sets and mixed, nothing breaks.
+        XCTAssertEqual(both.length, 0, "\(both.length) m of edge still slips, by up to \(both.worst)")
+        XCTAssertLessThan(both.worst, 0.05)
+        print("slip: hard \(ring.length) m, eased \(alone.length) m (worst \(alone.worst)), mixed \(both.length) m (worst \(both.worst))")
+    }
+
+    /// Each set alone is laid out undistorted: what the mix shows is never squeezed.
+    func testNeitherSetIsSqueezed() throws {
+        let tile = V2(0.4, 0.8)
+        let hard = try wood(#"{"tile":[0.4,0.8],"blend":0}"#), eased = try wood(#"{"tile":[0.4,0.8]}"#)
+        func set(_ second: Bool) -> Mesh {
+            Mesh(vertices: eased.vertices.map { v in
+                var v = v
+                if v.liquid != .zero { v.uv = second ? v.fork.sets(v.uv).second : v.fork.sets(v.uv).first }
+                return v
+            }, indices: eased.indices)
+        }
+        let was = Self.strain(hard, tile: tile), single = Self.strain(eased, tile: tile)
+        let own = Self.strain(set(true), tile: tile)
+        print("strained: hard \(was.strained), eased \(single.strained), own set \(own.strained)")
+        // The branch's own set is the hard join's coordinates: no more strained than they are.
+        XCTAssertLessThan(own.strained, was.strained + 0.002)
+        XCTAssertLessThan(own.flipped, was.flipped + 0.002)
+        XCTAssertTrue(eased.vertices.contains { $0.liquid != .zero })
+        XCTAssertFalse(hard.vertices.contains { $0.liquid != .zero }, "a hard join carries one set")
     }
 
     func testBarkRunsOnAcrossAFork() throws {
