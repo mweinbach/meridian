@@ -165,6 +165,7 @@ struct Catalog: Encodable {
             "skyLight": "image-based lighting from an environment asset, or null to restore the procedural sky",
             "shadowRadius": "half width in meters of the high-detail sunlight shadow volume, or null for the landscape default",
             "geometryError": "maximum projected mesh displacement, 0...16 pixels. Zero keeps source detail, null restores one pixel.",
+            "emitterBudget": "most lights the rasterisers make from emitting surfaces, 0...32. Zero turns them off, null restores 32. The rest merge.",
             "textureBudgetMiB": "Metal raster material mip budget 1...16384 MiB. Critical maps can exceed it. Null for full residency.",
             "effects": "contact shading, sun angle and film controls or null for scene defaults",
             "weather": "weather object or null to clear", "cycle": "dayCycle object or null to clear",
@@ -307,7 +308,8 @@ struct Catalog: Encodable {
             "texture": "texture key or null to clear", "normalMap": "normal key or null to clear",
             "orm": "occlusion (R), roughness (G), metallic (B) map key or null to clear",
             "emissionMap": "color texture key whose texels scale emission, or null to clear; alone it glows at its own values",
-            "emissionStrength": "multiplier on emitted radiance, 0...65504, or null for 1"
+            "emissionStrength": "multiplier on emitted radiance, 0...65504, or null for 1",
+            "emissionLight": "whether the rasterisers light other surfaces from this object's emission. Null lights unless the object has its own light. Path tracing always lights."
         ]),
         "world": Operation("Read an entity in world coordinates after applying its ancestors. Always reports orientation, the world rotation as a quaternion [x,y,z,w].", required: ["name"], ["name": "entity ID"]),
         "presented": Operation("Read the current visual world pose, including cutscene staging.", required: ["name"], ["name": "entity ID"]),
@@ -404,7 +406,7 @@ struct Catalog: Encodable {
             "move": "simulated movement [right,up,forward] in m/s", "look": "simulated [yaw,pitch] in radians/s",
             "path": "*.wav", "seconds": "duration in \(Catalog.soundDuration), default 1"
         ]),
-        "render": Operation("Render a frame with software or Metal. Adding samples selects path tracing. Preview a sequence and advance ticks on an isolated copy. Returns timing position, renderer, dimensions, visible geometry, HDR luminance and fingerprint.", [
+        "render": Operation("Render a frame with software or Metal. Adding samples selects path tracing. Preview a sequence and advance ticks on an isolated copy. Returns timing position, renderer, dimensions, visible geometry, HDR luminance and fingerprint. A rasterised frame of a scene with emitting surfaces adds emitters: shapes found, lights kept, shapes merged and emitters shadowed.", [
             "viewpoint": "private shot override with position, lookAt, fovY and optional lens",
             "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing", "clamp": Catalog.clampNote,
             "sequence": "optional cutscene to start on the copy", "ticks": "advance the preview by 0...216000 ticks",

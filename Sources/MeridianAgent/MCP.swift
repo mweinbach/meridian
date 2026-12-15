@@ -155,6 +155,9 @@ public final class MCPServer {
             shape = number(0, 1)
             shape["type"] = .array([.string("number"), .string("null")])
         case "heightMap" where operation == "generateMaterial": shape["type"] = .string("boolean")
+        case "emitterBudget":
+            shape = number(0, 32, integer: true)
+            shape["type"] = .array([.string("integer"), .string("null")])
         case "geometryError":
             shape = number(0, 16)
             shape["type"] = .array([.string("number"), .string("null")])
@@ -530,6 +533,7 @@ public final class MCPServer {
                      "enum": .array([.string("dynamic"), .string("kinematic"), .string("trigger"), .null])]
         case "animation" where operation == "exportOBJ": shape["type"] = .string("string")
         case "texture", "normalMap", "orm", "emissionMap", "animation", "parent", "joint", "reveal", "cutscene": shape["type"] = .array([.string("string"), .string("null")])
+        case "emissionLight": shape["type"] = .array([.string("boolean"), .string("null")])
         case "emissionStrength": shape = ["type": .array([.string("number"), .string("null")]), "minimum": .integer(0), "maximum": .integer(65504)]
         case "yaw", "pitch", "roll", "near", "far", "fovY", "spin", "min", "max": shape["type"] = .string("number")
         case "exposure": shape = number(-24, 24)

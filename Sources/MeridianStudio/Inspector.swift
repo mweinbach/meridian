@@ -26,6 +26,14 @@ extension Editor {
         environment { $0.geometryError = pixels == 1 ? nil : Float(pixels) }
     }
 
+    func setEmitterBudget(_ count: Double) {
+        guard (0...Double(SceneEnvironment.emitterLimit)).contains(count) else {
+            message = "Choose between 0 and \(SceneEnvironment.emitterLimit) emitter lights. Zero turns them off."
+            return
+        }
+        environment { $0.emitterBudget = Int(count) == SceneEnvironment.emitterLimit ? nil : Int(count) }
+    }
+
     func setTextureBudget(_ value: Double?) {
         guard let value else { environment { $0.textureBudgetMiB = nil }; return }
         guard let count = Int(exactly: value), (1...16_384).contains(count) else {
@@ -339,6 +347,10 @@ struct Inspector: View {
             }.keyable(editor, .entity(item.id), "emission")
             slider("Strength", item.emissionStrength ?? 1, maximum: 32) { v in editor.modify { $0.emissionStrength = v == 1 ? nil : v } }
                 .help("Multiplies the emission colour and map. One leaves them as they are.")
+            Toggle("Emission lights the scene", isOn: Binding(get: { item.lightsFromEmission }, set: { lit in
+                editor.modify { $0.emissionLight = lit == ($0.light == nil) ? nil : lit }
+            })).controlSize(.small)
+                .help("Whether the real-time renderers light other surfaces from this glow. Off by default beside an attached light, which already stands for it. Path tracing always lights.")
         }
     }
 
@@ -562,6 +574,8 @@ struct Inspector: View {
             number("Sun shadow radius · m", Double(env.shadowRadius ?? 60)) { v in
                 editor.environment { $0.shadowRadius = v == 60 ? nil : Float(v) }
             }
+            number("Emitter lights", Double(env.emitterBudget ?? SceneEnvironment.emitterLimit), update: editor.setEmitterBudget)
+                .help("Most lights the real-time renderers make from emitting surfaces, 0 to 32. Fainter ones merge. Zero turns them off.")
             number("Mesh error · px", Double(env.geometryError ?? 1), update: editor.setGeometryError)
                 .help("Maximum projected displacement for simplified static meshes. Use 0 for full detail or 1 for the default.")
             Toggle("Limit material textures", isOn: Binding(get: { env.textureBudgetMiB != nil }, set: { enabled in

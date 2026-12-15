@@ -736,6 +736,7 @@ public final class AgentSession {
         environment.skyLight = try a.patch("skyLight", environment.skyLight, schema: Catalog.skyLight)
         environment.shadowRadius = try a.patch("shadowRadius", environment.shadowRadius)
         environment.geometryError = try a.patch("geometryError", environment.geometryError)
+        environment.emitterBudget = try a.patch("emitterBudget", environment.emitterBudget)
         environment.textureBudgetMiB = try a.patch("textureBudgetMiB", environment.textureBudgetMiB)
         environment.effects = try a.patch("effects", environment.effects, schema: Catalog.effects)
         environment.skin = try a.patch("skin", environment.skin, schema: Catalog.skin)
@@ -930,6 +931,7 @@ public final class AgentSession {
         e.orm = try a.mapName("orm", keeping: e.orm)
         e.emissionMap = try a.mapName("emissionMap", keeping: e.emissionMap)
         e.emissionStrength = try a.patch("emissionStrength", e.emissionStrength)
+        e.emissionLight = try a.patch("emissionLight", e.emissionLight)
         e.shading = try a.patch("shading", e.shading)
         e.partShading = try a.patch("partShading", e.partShading)
         e.alphaCutoff = try a.patch("alphaCutoff", e.alphaCutoff)
@@ -1136,7 +1138,8 @@ public final class AgentSession {
                                                  clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0))
         let metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: game.tick,
                                        samples: trace ? samples : nil, bounces: trace ? bounces : nil, renderer: label,
-                                       textureResidency: renderer.lastTextureResidency)
+                                       textureResidency: renderer.lastTextureResidency,
+                                       emitters: trace ? nil : scene.emitterReport)
         if let ppm { try image.ppm(settings: settings).write(to: ppm, options: .atomic) }
         if let pfm { try image.pfm().write(to: pfm, options: .atomic) }
         if let hdr { try image.radiance().write(to: hdr, options: .atomic) }

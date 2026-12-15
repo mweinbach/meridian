@@ -10,3 +10,4 @@
 {"op":"render","width":640,"height":360,"samples":256,"bounces":4,"exposure":1.0,"png":"@renders/LavaCracks-cpu.png"}
 {"op":"render","width":640,"height":360,"backend":"metal","samples":256,"bounces":4,"exposure":1.0,"png":"@renders/LavaCracks-metal.png"}
 {"op":"render","width":640,"height":360,"backend":"metal","exposure":1.0,"png":"@renders/LavaCracks-raster.png"}
+{"op":"render","width":640,"height":360,"exposure":1.0,"png":"@renders/LavaCracks-software.png"}
