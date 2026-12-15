@@ -137,6 +137,45 @@ final class EmitterRenderTests: XCTestCase {
         }
     }
 
+    /// A white ball under a large panel turns away from the panel's centre
+    /// while it still sees much of the panel. The Metal rasterisers cast
+    /// shadows from that centre, and read the ball's own near side as a
+    /// blocker there, which left a band across it where the software
+    /// rasteriser's rays, cast at the whole panel, leave none. Every pixel
+    /// of the ball now takes within 1.5% of the ball's brightest light of
+    /// what the software rasteriser gives; before, one in eleven was further
+    /// off than that, by up to 4.7%.
+    func testRoundBodyUnderALargePanelHasNoBandInAnyRasteriser() throws {
+        let n = normalized(V3(0.55, -0.75, 0.2))
+        let t = normalized(cross(n, V3(0, 0, 1))), b = cross(n, t), c = V3(-0.8, 1.2, -3.4)
+        let panel = EmissionRoom.quad(c - t * 0.7 - b * 0.5, c + t * 0.7 - b * 0.5, c + t * 0.7 + b * 0.5, c - t * 0.7 + b * 0.5,
+                                      normal: n)
+        let scene = RenderScene(camera: Camera(fovY: 0.5), draws: [
+            Draw(mesh: panel, material: Material(color: .zero, roughness: 1, emission: V3(30, 28, 26)), offset: .zero),
+            Draw(mesh: Mesh.sphere(), material: Material(color: V3(repeating: 0.8), roughness: 1),
+                 offset: V3(0, -0.1, -4), scale: V3(repeating: 0.5))], sunColor: .zero, fogDensity: 0)
+        XCTAssertEqual(scene.emitterReport.shadowed, 1)
+        let size = 160, settings = try RenderSettings(width: size, height: size)
+        let depth = PassTracer().render(scene, previous: nil, width: size, height: size, passes: [.depth]).depth
+        // The ball's pixels, two pixels in from its outline.
+        let ball = depth.indices.filter { i in
+            let x = i % size, y = i / size
+            return (3..<(size - 3)).contains(x) && (3..<(size - 3)).contains(y)
+                && [0, -2 * size, 2 * size, -2, 2].allSatisfy { depth[i + $0] < 4.5 }
+        }
+        XCTAssertGreaterThan(ball.count, 3000)
+        var reference = [Float]()
+        for (name, render) in try Rasterisers.all() {
+            let added = zip(luminance(try render(scene, settings)), luminance(try render(without(scene), settings))).map { $0 - $1 }
+            guard !reference.isEmpty else { reference = added; continue }
+            let peak = ball.map { reference[$0] }.max() ?? 1
+            let gaps = ball.map { abs(added[$0] - reference[$0]) / peak }
+            XCTAssertGreaterThan(peak, 0.5, name)
+            XCTAssertLessThan(gaps.max() ?? 1, 0.015, "\(name) differs from the software rasteriser on the ball")
+            print("ball under a panel, \(name): within \(gaps.max() ?? 1) of the software rasteriser's brightest light")
+        }
+    }
+
     /// With nothing emitting, the frame is the same bytes whatever the
     /// budget says, in every rasteriser, and no shadow view is drawn.
     func testSceneWithNoEmitterIsTheSameBytesWithLightsOnOrOff() throws {

@@ -39,21 +39,29 @@ vertex Screen emitterShadowVertex(VertexIn v [[stage_in]], constant EmitterFace 
 // would spread its shadow wider than the filter reaches; that shadow is made
 // as much fainter as it would be wider. The taps turn from pixel to pixel,
 // which leaves fine grain where a fixed ring of them would leave bands.
-float emitterShadow(float3 p, float3 n, float4 slot, float spread, uint index, depth2d<float> atlas, float2 clip) {
+//
+// `n` is the surface's own face and `shading` the side it gathers light on.
+// Light reaches a point only from above its plane, so only a blocker above
+// that plane can hide any of it. When the place the map is cast from drops
+// below the plane, as it does on a round body turning away from a large
+// light, every blocker the map holds toward the point is below it: the body
+// itself, seen from behind. The map then says nothing about the part of the
+// light the point still sees, and the point is left to the form factor,
+// which already cuts the light at its horizon as the software rasteriser's
+// rays do. The shadow fades out over the last of the light's own width
+// above the plane, so that what does stand above it still shades smoothly.
+float emitterShadow(float3 p, float3 n, float3 shading, float4 slot, float spread, uint index,
+                    depth2d<float> atlas, float2 clip) {
     constexpr sampler nearest(coord::normalized, address::clamp_to_edge, filter::nearest);
     constexpr sampler pcf(coord::normalized, address::clamp_to_edge, filter::linear, compare_func::greater_equal);
     float3 d = p - slot.xyz;
     float range = length(d);
     if (range >= slot.w) return 1.0f;
+    float3 lift = dot(n, shading) < 0 ? -n : n;
+    float rise = -dot(lift, d) / max(range, 1e-6f);
+    if (rise <= 0) return 1.0f;
     float step = 2.0f * emitterTangent / emitterTile;
-    float3 lift = dot(n, d) > 0 ? -n : n;
-    // One place stands for a whole light, so a round body would cut its own
-    // shadow where that place drops behind its horizon, though the rest of
-    // the light still clears it. Lifting what is lit edge-on, by a little of
-    // the light's spread, leaves that turn to the form factor, which fades
-    // there at the pace the light's size sets.
-    float edge = 1.0f - abs(dot(n, d)) / max(range, 1e-6f);
-    float3 q = d + lift * (1.5f * step * range + 0.004f + 0.08f * spread * edge * edge);
+    float3 q = d + lift * (1.5f * step * range + 0.004f);
     float3 size = abs(q);
     uint axis = size.x >= size.y && size.x >= size.z ? 0 : (size.y >= size.z ? 1 : 2);
     float side = q[axis] < 0 ? -1.0f : 1.0f, a = size[axis];
@@ -91,7 +99,7 @@ float emitterShadow(float3 p, float3 n, float4 slot, float spread, uint index, d
         lit += atlas.sample_compare(pcf, clamp(pixel + delta, low, high) * scale, emitterNear / own, level(0));
     }
     float wide = min(1.0f, limit / max(ideal, 1.0f));
-    float dark = (1.0f - lit * 0.05f) * wide * wide;
+    float dark = (1.0f - lit * 0.05f) * wide * wide * smoothstep(0.0f, clamp(spread / range, 0.02f, 0.5f), rise);
     return 1.0f - dark * (1.0f - smoothstep(0.8f, 1.0f, range / slot.w));
 }
 
@@ -230,7 +238,7 @@ float3 emitterLight(Finish s, float3 v, float3 p, float3 face, float2 clip, cons
         float reach = fade * fade;
         int slot = int(radiance.w);
         if (slot >= 0) {
-            if (shade[slot] < 0) shade[slot] = emitterShadow(p, face, e.slots[slot], range.y, uint(slot), atlas, clip);
+            if (shade[slot] < 0) shade[slot] = emitterShadow(p, face, n, e.slots[slot], range.y, uint(slot), atlas, clip);
             reach *= shade[slot];
         }
         if (reach <= 0) continue;
