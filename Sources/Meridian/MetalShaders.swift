@@ -855,9 +855,18 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
 /// (`BoxBlend`), for the same reason.
 func meridianSurfaceShader(emitters: Bool, boxed: Bool = false) -> String {
     let passed = emitters ? ", e, emitterShadows, emitterTiles" : ""
-    func read(_ map: String, _ uv: String) -> String {
-        boxed ? "boxTexel(\(map), box, spot, steps)" : "\(map).sample(tiled, \(uv))"
+    func read(_ map: String, _ uv: String, gathered: String) -> String {
+        boxed ? "maps.\(gathered)" : "\(map).sample(tiled, \(uv))"
     }
+    // A blended draw reads its maps before the colour is known, so it needs
+    // the facing first.
+    let facing = """
+    bool water = o.material.x == waterKind, leaf = o.material.x == foliageKind;
+    float3 v = -unit(in.relative);
+    float3 n = water ? float3(0, 1, 0) : unit(in.normal);
+    if ((leaf || o.material.x == hairKind || o.material.x == fabricKind || o.material.x == glassKind) && dot(n, v) < 0) n = -n;
+
+"""
     return """
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
                       constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
@@ -890,13 +899,13 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
         uv -= float2(in.liquid.zw) * cycle.x;
         other -= float2(in.liquid.zw) * cycle.y;
     }
-    float4 texel = o.material.x == waterKind && f.sea.x > 1 ? float4(1) : \(read("albedo", "uv"));
+\(boxed ? facing + """
+    BoxMaps maps = boxMaps(box, spot, steps, n, o.material.z > 0, o.inverseScale.w > 0,
+                           albedo, normals, orm, emissive);
+
+""" : "")    float4 texel = o.material.x == waterKind && f.sea.x > 1 ? float4(1) : \(read("albedo", "uv", gathered: "albedo"));
     if (texel.a < o.material.y) discard_fragment();
-    bool water = o.material.x == waterKind, leaf = o.material.x == foliageKind;
-    float3 v = -unit(in.relative);
-    float3 n = water ? float3(0, 1, 0) : unit(in.normal);
-    if ((leaf || o.material.x == hairKind || o.material.x == fabricKind || o.material.x == glassKind) && dot(n, v) < 0) n = -n;
-    float4 factors = o.material.z > 0 && !(water && f.sea.x > 1) ? \(read("orm", "mappedLiquid ? uv : in.uv")) : float4(1);
+\(boxed ? "" : facing)    float4 factors = o.material.z > 0 && !(water && f.sea.x > 1) ? \(read("orm", "mappedLiquid ? uv : in.uv", gathered: "factors")) : float4(1);
     if (mappedLiquid) {
         texel = mix(texel, albedo.sample(tiled, other), cycle.z);
         if (o.material.z > 0) factors = mix(factors, orm.sample(tiled, other), cycle.z);
@@ -911,7 +920,7 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
     if (s.kind == glassKind) {
         if (o.inverseScale.w > 0) {
 \(boxed ? """
-            float4 leaned = boxNormal(normals, box, spot, steps, n);
+            float4 leaned = maps.normal;
             float3 mapped = leaned.xyz, sample = float3(0, 0, leaned.w);
 """ : """
             float3 sample = normals.sample(tiled, in.uv).rgb * 2 - 1;
@@ -938,7 +947,7 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
             ground(s, in, in.relative.y + f.origin.y, albedo, normals, o);
         } else if (o.inverseScale.w > 0) {
 \(boxed ? """
-            float4 leaned = boxNormal(normals, box, spot, steps, n);
+            float4 leaned = maps.normal;
             float3 sample = float3(0, 0, leaned.w);
             s.normal = leaned.xyz;
 """ : """
@@ -1010,7 +1019,7 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
     // The emission map scales what the surface gives off; unmapped draws bind
     // white. Fetched on every fragment: a fetch inside a branch on the
     // emission colour crashes the pipeline compiler on Apple GPUs.
-    float3 glow = max(float3(0), \(read("emissive", "in.uv")).rgb);
+    float3 glow = max(float3(0), \(read("emissive", "in.uv", gathered: "glow")).rgb);
     float4 result = finishLighting(in, s, lit, v, leaf, visibility, f, o, panorama, glow\(passed));
     result.rgb = min(float3(65504), result.rgb + transmitted);
     return result;
