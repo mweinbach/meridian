@@ -19,7 +19,7 @@ Scenes saved before material libraries existed load and render exactly as before
 | `height` | `height` asset | Height in metres. It is validated, bundled and exported as USD displacement, but renderers do not displace with it yet |
 | `shading` | `standard`, `foliage`, `skin`, `hair`, `fabric`, `eye`, `glass` | Shading model |
 | `alphaCutoff` | 0…1 | Alpha test threshold |
-| `uv` | `uvMapping` object | Projection, scale, offset and rotation |
+| `uv` | `uvMapping` object | Projection, scale, offset and rotation, and for a box projection an optional `blend` ([below](#box-projection-without-seams)) |
 | `physicalMaterial` | scene or built-in physical material | Density, friction and sound for contact mechanics |
 
 Texture keys must name registered assets of the right kind. `physicalMaterial` must exist in the scene's physical library or among the built-ins. A key may be at most 160 characters. The library holds at most 4,096 materials.
@@ -161,6 +161,51 @@ Stormwatch's four are its two clock hands, the steward's lamp and the observator
 
 **Existing scenes.** These emitters have a separate light beside them and are now marked `emissionLight: false`, so they look as they did: the lamps, reactor and corona of Foundry and Stormwatch, the lantern lenses of Harbor and Lightkeeper, Lightkeeper's sunstone, star chart and buoy beacons, the arc core and optics of Breakwater's beacon, the lamp globe of the Breakwater bench levels, and the lens and porch lantern of Studio's headland. Emitters without a light beside them, such as the clock hands and steward of Stormwatch, Breakwater's window panes and the fire of the observatory that stands on generated terrain, now light what is near them.
 
+## Box projection without seams
+
+A box projection (`"uv":{"projection":"box"}`) gives each region of a mesh one of six flat projections, one per side of a box. On a rough shape such as a boulder the regions meet along stepped lines where the texture turns. `blend` hides those lines: near a change of direction the surface reads the maps along each direction its normal leans towards and mixes them by how far it leans, so one projection fades into the next. This is often called triplanar mapping.
+
+```json
+{"op":"put","name":"Rock","mesh":"Ridged Boulder","material":"Basalt","uv":{"projection":"box","scale":[0.7,0.7],"blend":0.2}}
+```
+
+| Field | Range | Meaning |
+| --- | --- | --- |
+| `blend` | 0…0.5, box only | 0, the default, keeps the hard lines. Above 0, a projection has a say wherever its part of the surface normal is within `blend` of the largest part. Where two directions meet, 0.2 fades over about 8 degrees on either side of the turn, 0.3 over about 12 and 0.5 over about 21 |
+
+`blend` is refused on any projection other than `box`, and outside 0…0.5: past 0.5 a projection could still count where its side of the box turns away, and its map would show mirrored. The mix is weighted by the square of how far past that threshold each part of the normal reaches, so a face that leans clearly one way reads its one projection, exactly as before.
+
+**What blends.** The colour, ORM, normal and emission maps. A normal map is not averaged texel by texel: each projection's texel is turned on to the surface in that projection's own tangent frame first, and only the turned normals are mixed. The same texel leans a different way in each frame, so averaging the texels would point the bumps the wrong way between two directions.
+
+**What does not.** Surfaces that must read their maps at one place keep the charted coordinates: anything with an `alphaCutoff` (the cutout is tested along shadow rays and in shadow passes by coordinates), and `hair`, `eye`, liquid, water, terrain, rain and whitewater surfaces, which have coordinates or shading of their own. A draw with no map at all, or a mesh of strands, also stays as it is. For these `blend` is ignored.
+
+**The mesh keeps its charts.** Blending is done in the renderers from the surface's position and normal. The mesh still carries the charted coordinates, so whatever reads coordinates alone sees them:
+
+| Target | What it shows |
+| --- | --- |
+| Software rasteriser | Blended |
+| Metal real-time and film raster | Blended. Draws that blend use their own copy of the surface shader, compiled when a frame first meets one; every other draw keeps the shader it had |
+| CPU path tracer | Blended |
+| Metal path tracer | Blended |
+| Desktop GL and Android | The charted coordinates, with the hard lines. These renderers were left as they are |
+| glTF and USD export | The charted coordinates. Neither format can say "mix three projections by the normal", so the exported mesh carries the same coordinates the charted look uses |
+| Saved scenes and `packageScene` | `blend` is saved with the mapping, and written only when it is not zero |
+
+**Emitters.** An emission map under a blended projection glows blended in all four renderers. The light it gives off agrees with what is drawn: the path tracers' light lists weigh each patch of a triangle by the blended map, and the rasterisers' area lights are fitted to the blended glow (`EmitterShapes.swift`, `RayEmitters.swift`). Both read the map with the same projections and weights as the camera does. `BoxBlendTests` checks the glow each renderer draws against that function, and the power of the fitted lights against the glow.
+
+**Existing scenes** render exactly as before: a mapping saved without `blend` reads as 0, and 0 takes the old path in every renderer. The rock presets in `Examples/Models`, `Boulder.jsonl` and `RidgedBoulder.jsonl`, set `"blend":0.2`; the other rock presets colour by part and have no maps to blend.
+
+**What it costs.** Each map is read up to three times where projections meet and once elsewhere, and a normal map is turned into up to three frames. Median time to render one 1280 × 720 frame in the Metal raster on an Apple M5 Ultra, from `profile` over 240 frames, three runs each, with `RidgedBoulder.jsonl`'s rock filling the view:
+
+| Mapping | Before | Now |
+| --- | --- | --- |
+| Box, no `blend` | 0.90 to 0.93 ms | 0.91 to 0.93 ms |
+| Box, `"blend":0.2` | — | 1.36 to 1.39 ms |
+
+A scene that does not blend costs what it did. One that does pays about half a millisecond per full screen of blended surface at this size, less as it covers less of the view.
+
+**What is approximate.** The path tracers filter each projection's map over the ray's footprint as it crosses that projection, which is close to, but not the same as, the rasterisers' screen-space filtering; fine maps far away can look a shade softer or sharper. Where `blend` is small and the surface is very rough, a projection can come and go across a few pixels, which shows as a short fade rather than a line. Texture stretch on faces that lean far from every axis is unchanged: the blend hides the lines, not the stretch.
+
 ## Animation
 
 A sequence or loop can animate a library material with the target `material:<name>`. The `color`, `emission`, `emissionStrength`, `metallic` and `roughness` fields are animatable, and every user of the material changes together. Material tracks change only what is drawn. The stored library value, saves and gameplay are untouched. Loops apply first, in name order, and the active sequence's tracks apply on top. Presets can't be animated directly; copy one into the library first.
@@ -210,7 +255,7 @@ A material's `physicalMaterial` becomes the default contact material for each us
 
 ### Agents and MCP
 
-`put` accepts `visualMaterial` (a string, or `null` to unbind), and `emissionMap` and `emissionStrength` beside `emission`. `inspect` and `assert` expose the library at `/visualMaterials/<name>/<field>`. The MCP tool schema types each field, including the action enum, ranges and nullable map keys.
+`put` accepts `visualMaterial` (a string, or `null` to unbind), and `emissionMap` and `emissionStrength` beside `emission`. `put.uv` and `material.uv` take `blend` beside `projection`, `scale`, `offset` and `rotation`, and the MCP schema gives it its range. In Studio the UV mapping group, on an entity and in the material editor, shows a Blend slider when the projection is `box`; choosing another projection sets it back to 0. `inspect` and `assert` expose the library at `/visualMaterials/<name>/<field>`. The MCP tool schema types each field, including the action enum, ranges and nullable map keys.
 
 ## Swift API
 
