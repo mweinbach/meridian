@@ -179,7 +179,7 @@ A box projection (`"uv":{"projection":"box"}`) gives each region of a mesh one o
 
 **What does not.** Surfaces that must read their maps at one place keep the charted coordinates: anything with an `alphaCutoff` (the cutout is tested along shadow rays and in shadow passes by coordinates), and `hair`, `eye`, liquid, water, terrain, rain and whitewater surfaces, which have coordinates or shading of their own. A draw with no map at all, or a mesh of strands, also stays as it is. For these `blend` is ignored.
 
-**The mesh keeps its charts.** Blending is done in the renderers from the surface's position and normal. The mesh still carries the charted coordinates, so whatever reads coordinates alone sees them:
+**The mesh keeps its charts.** Blending is done in the renderers from the surface's position and normal. The mesh still carries the charted coordinates. Whatever reads coordinates alone is given a bake of the blend instead, described below:
 
 | Target | What it shows |
 | --- | --- |
@@ -187,24 +187,30 @@ A box projection (`"uv":{"projection":"box"}`) gives each region of a mesh one o
 | Metal real-time and film raster | Blended. Draws that blend use their own copy of the surface shader, compiled when a frame first meets one; every other draw keeps the shader it had |
 | CPU path tracer | Blended |
 | Metal path tracer | Blended |
-| Desktop GL and Android | The charted coordinates, with the hard lines. These renderers were left as they are |
-| glTF and USD export | The charted coordinates. Neither format can say "mix three projections by the normal", so the exported mesh carries the same coordinates the charted look uses |
+| Desktop GL and Android | Blended, from the bake. The bake runs in the background the first time a draw is seen. Until it is ready, a few seconds for a large rock, the draw shows the charted coordinates with the hard lines. `meridian-play --smoke` waits for it before its capture |
+| glTF (`exportModel`) and USD (`exportUSD`) | Blended, from the bake: the mesh is written on a layout of its own, with colour, ORM, normal and emission maps baked from the blend. `"bakeBlend":false` writes the charted coordinates and the material's own maps instead. A USD part that deforms over time, and a modelled shape written with `polygons`, keep the charts |
 | Saved scenes and `packageScene` | `blend` is saved with the mapping, and written only when it is not zero |
+
+**The bake.** Neither glTF nor USD can say "mix three projections by the normal", and the GL renderers do not try, so these get the blend baked into ordinary maps. The mesh, at the draw's scale, is cut into charts of faces within 40 degrees of one another. Each chart is laid flat by looking at it along its mean normal, which needs no solve (`MeshUnwrapOptions.projected`); a chart that would fold is split. Every texel of the new layout reads the material's maps at its point of the surface exactly as the software rasteriser does. The normal map is turned on to the surface there and written back in the tangent frame of the new layout. Texels up to two outside a chart read the surface continued past its edge, so filtering across a chart edge shows no seam. Maps are square, a power of two from 256 to 2,048 texels, chosen to keep the texel density of the material's own maps. The colour, roughness, metallic and emission factors are not baked: they stay on the material and scale the baked maps as they scaled the originals. A map the material lacks is not baked. If the layout cannot be made, the draw keeps its charts. The last eight bakes are kept, by mesh, scale, maps and mapping.
+
+`RidgedBoulder.jsonl`'s rock, 1.08 million triangles, bakes to 2,048 × 2,048 in about 10 s on an Apple M5 Ultra; its `exportModel` takes 14 s, where the charted export took 6 s. `BoxBlendTests` reimports the glTF and the USD and checks that every triangle reads what the live blend reads: colour and ORM within 0.015, normals within 2.6 degrees.
 
 **Emitters.** An emission map under a blended projection glows blended in all four renderers. The light it gives off agrees with what is drawn: the path tracers' light lists weigh each patch of a triangle by the blended map, and the rasterisers' area lights are fitted to the blended glow (`EmitterShapes.swift`, `RayEmitters.swift`). Both read the map with the same projections and weights as the camera does. `BoxBlendTests` checks the glow each renderer draws against that function, and the power of the fitted lights against the glow.
 
-**Existing scenes** render exactly as before: a mapping saved without `blend` reads as 0, and 0 takes the old path in every renderer. The rock presets in `Examples/Models`, `Boulder.jsonl` and `RidgedBoulder.jsonl`, set `"blend":0.2`; the other rock presets colour by part and have no maps to blend.
+**Existing scenes** render exactly as before: a mapping saved without `blend` reads as 0, and 0 takes the old path in every renderer. The software rasteriser's sun shadows did change with this work, for every scene: the faint outline it drew on the blended boulder came from the shadow map, not the blend. Where smooth normals cover a faceted shape the old lookup shadowed the facets that turn from the sun as hard patches. It now steps off the surface along the normal as the Metal raster does (see [Lighting and weather](Authoring.md#lighting-and-weather)), and the outline is gone. The rock presets in `Examples/Models`, `Boulder.jsonl` and `RidgedBoulder.jsonl`, set `"blend":0.2`; the other rock presets colour by part and have no maps to blend.
 
-**What it costs.** Each map is read up to three times where projections meet and once elsewhere, and a normal map is turned into up to three frames. Median time to render one 1280 × 720 frame in the Metal raster on an Apple M5 Ultra, from `profile` over 240 frames, three runs each, with `RidgedBoulder.jsonl`'s rock filling the view:
+**What it costs.** Each map is read up to three times where projections meet and once elsewhere, and a normal map is turned into up to three frames. Each projection's place and footprint are worked out once and serve every map, and a draw without a colour or emission map skips those reads rather than reading the white texture that stands in for them. All of this is done at the start of the surface shader, so none of it is held through the lighting.
 
-| Mapping | Before | Now |
-| --- | --- | --- |
-| Box, no `blend` | 0.90 to 0.93 ms | 0.90 to 0.93 ms |
-| Box, `"blend":0.2` | — | 1.35 to 1.39 ms |
+Measured on an Apple M5 Ultra with `RidgedBoulder.jsonl`'s rock filling a 1280 × 720 view in the Metal raster. The GPU column is the median fragment time of the main pass over 270 frames of `profile`, from a Metal System Trace, two runs each. The frame column is the median frame time from `profile` over 240 frames, 24 runs each, the two builds taking turns:
 
-A scene that does not blend costs what it did. One that does pays about half a millisecond per full screen of blended surface at this size, less as it covers less of the view.
+| Mapping | GPU, main pass, before | GPU, now | Frame, before | Frame, now |
+| --- | --- | --- | --- | --- |
+| Box, no `blend` | 0.43 to 0.48 ms | 0.43 ms | 1.31 ms | 1.31 ms |
+| Box, `"blend":0.2` | 0.88 ms | 0.78 to 0.79 ms | 1.76 ms | 1.65 ms |
 
-**What is approximate.** The path tracers filter each projection's map over the ray's footprint as it crosses that projection, which is close to, but not the same as, the rasterisers' screen-space filtering; fine maps far away can look a shade softer or sharper. Where `blend` is small and the surface is very rough, a projection can come and go across a few pixels, which shows as a short fade rather than a line. Texture stretch on faces that lean far from every axis is unchanged: the blend hides the lines, not the stretch.
+A scene that does not blend costs what it did. One that does pays about 0.36 ms of GPU time per full screen of blended surface at this size, down from 0.45 ms, less as it covers less of the view. The frame times were taken while other work kept the machine busy, so they are higher than the 0.90 to 0.93 ms and 1.35 to 1.39 ms measured for the first version on a quiet machine, and vary by about 0.2 ms from run to run; the GPU times are not affected. The rewrite changes no pixel: renders before and after are identical.
+
+**What is approximate.** The bake is capped at 2,048 texels a side, so a large surface comes out softer than the live blend: RidgedBoulder's rock gets about 470 texels a metre where its granite has 717. The bake's normals are written in a tangent frame that is constant over each triangle, so a glTF or USD reader that builds its own frame from smooth vertex normals turns them slightly differently. The path tracers filter each projection's map over the ray's footprint as it crosses that projection, which is close to, but not the same as, the rasterisers' screen-space filtering; fine maps far away can look a shade softer or sharper. Where `blend` is small and the surface is very rough, a projection can come and go across a few pixels, which shows as a short fade rather than a line. Texture stretch on faces that lean far from every axis is unchanged: the blend hides the lines, not the stretch.
 
 ## Animation
 

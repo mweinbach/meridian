@@ -41,6 +41,7 @@ Both checks print `Success!`. `usdchecker`, `usdcat`, `usdtree` and `usdzip` shi
 | `texture` × `color` | `diffuseColor` ← BaseColor `rgb`, colour factor in `inputs:scale` |
 | `orm` × roughness, metallic | One ORM texture; `r`, `g` and `b` drive occlusion, roughness and metallic; factors in `inputs:scale` |
 | `normalMap` | `normal` ← Normal `rgb`, scale 2, bias −1 |
+| Blended box projection (`uv.blend`) | The mesh on a layout of its own, with the blend baked into `<entity>_color`, `_orm`, `_normal` and `_emission` maps; `"bakeBlend":false` keeps the charts. See [the bake](Materials.md#box-projection-without-seams) |
 | `height` | `displacement` ← Height `r` |
 | `alphaCutoff` | `opacity` ← BaseColor `a`, `opacityThreshold` |
 | `shading`, physical material, library name | `meridian:shading`, `meridian:physicalMaterial`, `meridian:visualMaterial` |
