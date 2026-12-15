@@ -106,10 +106,18 @@ struct TravelFeet {
             let e = progress(u, rise: to.y - from.y)
             var sole = from + (to - from) * e.along
             sole.y = from.y + (to.y - from.y) * e.up
-            for p in [sole, sole + dir * reach, sole - dir * back] {
+            for p in body.hexapod ? [sole] : [sole, sole + dir * reach, sole - dir * back] {
                 // Full clearance mid-swing, none where the foot leaves or meets its own ground.
-                let top = ground.height(p, near: max(from.y, to.y)) + 0.025 * scale * min(1, min(u, 1 - u) / 0.25)
-                need = max(need, (top - sole.y) / Self.bump(u))
+                let margin = 0.025 * scale * min(1, min(u, 1 - u) / 0.25)
+                let groundHeight = ground.height(p, near: max(from.y, to.y))
+                if body.hexapod {
+                    // A six-legged swing keeps its own step height: the margin
+                    // is clearance at that point, not an amplitude divided by
+                    // the arc, so a low spiny body does not fold its knees up.
+                    need = max(need, (groundHeight - sole.y) / Self.bump(u) + margin)
+                } else {
+                    need = max(need, (groundHeight + margin - sole.y) / Self.bump(u))
+                }
             }
             u += 0.0125
         }

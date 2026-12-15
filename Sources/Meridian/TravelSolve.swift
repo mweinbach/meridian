@@ -109,15 +109,44 @@ struct TravelSolver {
         }
         for (i, leg) in body.legs.enumerated() {
             let s = states[i]
-            let knee = rig.position(leg.shin)
+            let knee = rig.position(leg.shin), goal = model(s.ankle)
             // A sprawled leg bends toward its own direction; others along the body's forward axis.
-            let pole = leg.bend.map { knee + $0 * leg.length } ?? knee + b.forward * (b.legLength * leg.pole)
-            rig.reach(root: leg.thigh, joint: leg.shin, end: leg.foot, goal: model(s.ankle), pole: pole)
+            // Six legs keep the knee out to the side, not straight up over the back.
+            let pole: D3
+            if body.hexapod, let bend = leg.bend,
+               let p = Self.sprawledPole(hip: rig.position(leg.thigh), goal: goal, bend: bend, up: b.up, length: leg.length) {
+                pole = p
+            } else if let bend = leg.bend {
+                pole = knee + bend * leg.length
+            } else {
+                pole = knee + b.forward * (b.legLength * leg.pole)
+            }
+            rig.reach(root: leg.thigh, joint: leg.shin, end: leg.foot, goal: goal, pole: pole)
             rig.orient(leg.foot, to: (inverse * s.turn).normalized * b.rest[leg.foot].q)
             if let toe = leg.toe, s.rolled < 0 || body.multi { rig.orient(toe, to: (inverse * s.ground).normalized * b.rest[toe].q) }
         }
         if !body.multi { poseArms(&rig, g: g, f0: f0, m: m) }
         return states
+    }
+
+    /// Pole for a sprawled six-legged leg: a direction in the plane
+    /// perpendicular to the hip–ankle line, tilted 37° above the horizontal
+    /// (y = 0.60) toward the leg's own bend side. Following the rest offset
+    /// straight up folds the knee over the back during the swing.
+    static func sprawledPole(hip: D3, goal: D3, bend: D3, up reference: D3, length: Double) -> D3? {
+        let axis = goal - hip
+        let n = norm(axis)
+        guard n > 1e-9 else { return nil }
+        let a = axis / n
+        var side = cross3(reference, a)
+        let sn = norm(side)
+        guard sn > 1e-6 else { return nil }
+        side /= sn
+        var up = cross3(side, a)
+        let flatBend = bend - a * dotD(bend, a)
+        if norm(flatBend) > 1e-6, dotD(up, flatBend) < 0 { side = -side; up = -up }
+        let rise = 0.60, flat = (1 - rise * rise).squareRoot()
+        return hip + (side * flat + up * rise) * length
     }
 
     /// Turn of the head towards where the body will face in half a second.

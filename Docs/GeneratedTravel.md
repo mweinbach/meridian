@@ -83,7 +83,7 @@ Lengths are metres, angles radians, speeds metres per second, times 60 Hz ticks.
 | `startFromRest`, `stopAtEnd` | true, true | Start at zero speed. Brake to the end, take settling steps and stand. |
 | `gait` | `auto` | `auto` changes gait with speed: walk, jog, run on two legs; walk, trot, canter, gallop on four; wave, ripple, tripod on six. Or one of `walk`, `jog`, `run`, `sneak` (two legs), `walk`, `trot`, `pace`, `canter`, `gallop` (four) or `wave`, `ripple`, `tripod` (six) held throughout. A gait for another number of legs is refused and the reply says which gaits fit. |
 | `jogAbove`, `runAbove` | 1.9 and 2.9 m/s | Biped speeds where the gait changes |
-| `trotAbove`, `canterAbove`, `gallopAbove` | 1.6, 2.9, 4.1 m/s | Quadruped speeds where the gait changes |
+| `trotAbove`, `canterAbove`, `gallopAbove` | 1.78, 2.7, 3.98 m/s | Quadruped speeds where the gait changes |
 | `rippleAbove`, `tripodAbove` | 0.33 and 0.72 m/s × √(leg length / 0.5 m) | Hexapod speeds where the gait changes. They must increase. |
 | `legs` | `auto` | `auto` uses six legs when it finds three pairs, otherwise four when it finds forelegs, otherwise two; `biped`, `quadruped` or `hexapod` forces it. A forced count the rig does not have is refused. |
 
@@ -173,5 +173,5 @@ In the tests on the Courier rig, on a hound and on a beetle built from commands,
 - Stepping up or down is solved by reach. A rise much over half a leg length stretches the leg, and `penetration` or `float` in the reply will show it.
 - Quadruped strides are capped so a paw stays within reach of its hip. A very fast gallop on a short-legged rig quickens its cadence instead of lengthening its stride.
 - Arm swing and elbows are two-legged only. A hexapod's feet stay flat through the swing; no claw curls.
-- Six legs need a rest pose whose knees bend clearly, or `bend`. The beetle's knees can ride high at a tripod.
+- Six legs need a rest pose whose knees bend clearly, or `bend`. The beetle's knees stay near body height in all three gaits.
 - The measurements come from playback. Nothing enforces planting at play time, and nothing simulates balance.

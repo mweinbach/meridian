@@ -179,6 +179,22 @@ struct TravelBody {
             return (max(0, room)).squareRoot()
         }.min() ?? 0
     }
+    /// A quadruped's horizontal reach with its body lowered by `crouch` and
+    /// 8 % of a leg length of extra drop spent, leaving the rest of the
+    /// solver's drop and reach for body lean, spine flex and bounce: the
+    /// distance a paw can sit ahead of or behind its rest place. Other rigs
+    /// keep the rest-pose estimate.
+    func stanceReach(crouching crouch: Double) -> Double {
+        guard quadruped else { return stanceReach }
+        return legs.map { leg in
+            let hip = body.rest[leg.thigh].t, foot = body.rest[leg.foot].t
+            let drop = max(0, crouch) + 0.08 * leg.length
+            let vertical = max(0, hip.y - foot.y - drop)
+            let reach = 0.985 * leg.length
+            let room = reach * reach - vertical * vertical
+            return max(0, room).squareRoot() - abs(dotD(foot - hip, body.forward))
+        }.min() ?? 0
+    }
     var hipsHeight: Double { body.rest[limbs.hips].t.y - groundY }
 
     /// Leg roles found from joint names: a pair word (hind or rear, mid or

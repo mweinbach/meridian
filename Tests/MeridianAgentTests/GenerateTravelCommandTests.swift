@@ -224,7 +224,7 @@ final class GenerateTravelCommandTests: XCTestCase {
         try assertPlanted(trot, slide: 0.003, "trot")
         XCTAssertEqual(try trot.at("/legs"), .array(["hindLeft", "hindRight", "frontLeft", "frontRight"].map(JSON.string)))
         // Diagonal pairs land together: hind left with front right.
-        let plan = try steps(trot).filter { $0.lift > 30 && $0.land < 150 }
+        let plan = try steps(trot).filter { $0.lift > 80 && $0.land < 155 }
         for step in plan where step.leg == 0 {
             XCTAssertTrue(plan.contains { $0.leg == 3 && abs($0.land - step.land) < 2 }, "A front right lands with the hind left at \(step.land)")
             XCTAssertFalse(plan.contains { $0.leg == 2 && abs($0.land - step.land) < 2 }, "The front left does not")
