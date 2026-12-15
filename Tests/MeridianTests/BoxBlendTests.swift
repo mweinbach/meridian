@@ -81,6 +81,24 @@ final class BoxBlendTests: XCTestCase {
 
     /// The mesh keeps its charts, for files and for renderers that only know
     /// coordinates, and surfaces that must read their maps once keep to them.
+    /// glTF and USD cannot say "mix projections by the normal", so a blended
+    /// entity exports exactly what the charted one does.
+    func testExportsCarryTheChartedCoordinates() throws {
+        func exported(_ blend: Float) throws -> (glb: Data, usd: String) {
+            let game = Game(terrain: false)
+            game.register(texture: try Self.map { u, v in V4(u, v, 0.5, 1) }, as: "Stone/color")
+            var entity = Entity(id: "rock", mesh: "sphere", position: .zero, scale: V3(1.4, 1, 0.8), yaw: 0.5, pitch: 0.4, roll: 0.3)
+            entity.texture = "Stone/color"
+            entity.uv = UVMapping(projection: .box, rotation: 0.3, blend: blend)
+            try game.upsert(entity)
+            XCTAssertEqual(game.scene().draws.first?.material.boxBlend != nil, blend > 0)
+            return (try game.exportGLB(entity: "rock"), try game.exportUSD().layer)
+        }
+        let charted = try exported(0), blended = try exported(0.3)
+        XCTAssertEqual(charted.glb, blended.glb)
+        XCTAssertEqual(charted.usd, blended.usd)
+    }
+
     func testChartsStayInTheMeshAndServeTheSurfacesThatCannotBlend() throws {
         let plain = UVMapping(projection: .box, rotation: 0.4), blended = UVMapping(projection: .box, rotation: 0.4, blend: 0.3)
         let look = try material()
