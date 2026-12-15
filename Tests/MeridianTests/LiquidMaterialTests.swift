@@ -112,10 +112,21 @@ final class LiquidMaterialTests: XCTestCase {
         let reference = shell.mapped(mapping, scale: V3(repeating: 1))
         let mapped = LiquidSurface.chart(shell, mapping: mapping) { _ in .zero }
         XCTAssertEqual(reference.indices.count, mapped.indices.count)
-        XCTAssertTrue(zip(reference.indices, mapped.indices).allSatisfy { i, j in
-            let a = reference.vertices[Int(i)], b = mapped.vertices[Int(j)]
-            return a.position == b.position && a.normal == b.normal && a.uv == b.uv && b.liquidSample == .zero
-        })
+        // Water picks a chart for each triangle alone, every time its surface is rebuilt. An ordinary mesh
+        // settles its charts once, as a whole, so the two part where a triangle leans halfway between charts.
+        let own = BoxCharts.labels(shell.vertices.map(\.position), shell.indices)
+        var agreeing = 0
+        for t in 0..<own.count {
+            let corner = (0..<3).map { shell.vertices[Int(shell.indices[t * 3 + $0])].position }
+            let same = BoxChart(corner[0], corner[1], corner[2]).label == own[t]
+            if same { agreeing += 1 }
+            for k in t * 3..<t * 3 + 3 {
+                let a = reference.vertices[Int(reference.indices[k])], b = mapped.vertices[Int(mapped.indices[k])]
+                XCTAssertTrue(a.position == b.position && a.normal == b.normal && b.liquidSample == .zero)
+                if same { XCTAssertEqual(a.uv, b.uv) }
+            }
+        }
+        XCTAssertGreaterThan(agreeing * 10, own.count * 8)
     }
 
     func testPhaseResetsAreContinuousAndTheMapMovesWithTheCurrent() throws {

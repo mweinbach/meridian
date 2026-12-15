@@ -51,6 +51,8 @@ enum FormTidy {
         for _ in 0..<sweeps where !work.isEmpty {
             var touched: [UInt32] = []
             for t in work where mesh.alive[Int(t)] && mesh.quality(t) < target {
+                // Where the surface was meshed finer, every limit is measured in the finer cells.
+                let cell = surface.sizes.isEmpty ? cell : mesh.corners(t).reduce(cell) { min($0, surface.sizes[Int($1)]) }
                 guard let change = best(mesh, t, field: field, cell: cell) else { continue }
                 var points: [UInt32]
                 switch change {

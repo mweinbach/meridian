@@ -172,7 +172,8 @@ extension TextureKind {
                 i("input", .scalarField(nil), "the height to erode, 0..1"), i("iterations", .whole(40, 1...500), "rounds of rain, carving and slumping"),
                 i("strength", .number(1, 0...10), "how fast water carves"), i("deposition", .number(0.5, 0...1), "share of excess sediment laid down each texel"),
                 i("talus", .number(35, 0...89), "degrees; steeper slopes slump"), i("thermal", .number(0.5, 0...1), "how fast steep slopes slump"),
-                i("relief", .number(0.25, 0.001...4), "height of 1 in tile widths, for slopes")])
+                i("relief", .number(0.25, 0.001...4), "height of 1 in tile widths, for slopes"),
+                i("focus", .number(1, 1...16), "how strongly water gathers into the steepest way down: 1 shares it among the lower neighbours by slope, 4 to 8 gathers it into channels that cut gullies")])
         ]
     }()
 }

@@ -6,7 +6,8 @@ public struct UVMapping: Codable, Sendable, Hashable {
     public enum Projection: String, Codable, CaseIterable, Sendable {
         /// The mesh's authored coordinates, independent of entity dimensions.
         case original
-        /// One repeat per meter, selecting a chart by each triangle's geometric normal.
+        /// One repeat per meter, on the chart each triangle's geometric normal faces. A triangle
+        /// that leans between two charts takes the one the triangles round it took.
         case box
         /// Top-down XZ, one repeat per meter.
         case planar
@@ -154,6 +155,8 @@ extension Mesh {
                 result.indices.append(next)
             }
         }
+        // Charts are chosen for the whole mesh at once, so that they meet along clean lines.
+        let charts = mapping.projection == .box ? BoxCharts.labels(vertices.map { $0.position * scale }, indices) : []
         for i in stride(from: 0, to: indices.count, by: 3) {
             let ia = indices[i], ib = indices[i + 1], ic = indices[i + 2]
             let a = vertices[Int(ia)].position * scale
@@ -165,7 +168,7 @@ extension Mesh {
                 corner(ib, V2(u.y - 0.5, -b.y))
                 corner(ic, V2(u.z - 0.5, -p.y))
             } else {
-                let chart = BoxChart(a, b, p)
+                let chart = charts.isEmpty ? BoxChart(a, b, p) : BoxChart(label: charts[i / 3])
                 corner(ia, chart.project(a))
                 corner(ib, chart.project(b))
                 corner(ic, chart.project(p))

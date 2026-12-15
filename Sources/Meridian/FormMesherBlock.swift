@@ -40,14 +40,14 @@ struct FormBlockMesher {
 
     private static let side = FormGrid.side
 
-    @inline(__always) private func slot(_ i: Int, _ j: Int, _ k: Int) -> Int {
+    @inline(__always) func slot(_ i: Int, _ j: Int, _ k: Int) -> Int {
         i + FormBlockMesher.side * (j + FormBlockMesher.side * k)
     }
 
     /// The field at a lattice point. The outermost layer of the grid counts
     /// as outside, so a surface that outruns its stated bounds is cut flat
     /// there instead of being left open.
-    @inline(__always) private func value(_ field: FormField, _ i: Int32, _ j: Int32, _ k: Int32) -> Float {
+    @inline(__always) func value(_ field: FormField, _ i: Int32, _ j: Int32, _ k: Int32) -> Float {
         let d = field.distance(grid.point(i, j, k)), cells = grid.cells
         if i <= 0 || j <= 0 || k <= 0 || i >= cells.x || j >= cells.y || k >= cells.z { return max(d, grid.cell) }
         return d.isNaN ? .infinity : d
@@ -116,7 +116,7 @@ struct FormBlockMesher {
 
     /// Corner mask of the cell at local coordinates that may lie one cell
     /// outside the block, where the block's field still has the right sign.
-    private func mask(_ field: FormField, _ origin: SIMD3<Int32>, _ cell: SIMD3<Int>) -> Int {
+    func mask(_ field: FormField, _ origin: SIMD3<Int32>, _ cell: SIMD3<Int>) -> Int {
         var bits = 0
         for c in 0..<8 {
             let i = cell.x + (c & 1), j = cell.y + (c >> 1 & 1), k = cell.z + (c >> 2)
@@ -130,9 +130,15 @@ struct FormBlockMesher {
 
     /// Mesh one block: find the cells the surface crosses and place one
     /// vertex in each for every sheet of surface passing through it.
-    func mesh(_ blockIndex: Int32, origin block: SIMD3<Int32>, field: FormField) -> FormBlock {
+    /// `level` says how many times finer than the first grid this mesher's
+    /// grid is, `finer` which of the 27 blocks round this one are cut finer
+    /// still, `probe` the field to search for features too thin for the cells,
+    /// and `shared` whether that field has the values of `field` at the lattice.
+    func mesh(_ blockIndex: Int32, origin block: SIMD3<Int32>, field: FormField, level: Int = 0, finer: UInt32 = 0, probe: FormField? = nil, shared: Bool = true) -> FormBlock {
         let origin = block &* Int32(FormGrid.block), n = FormGrid.block, h = grid.cell
         var result = FormBlock(index: blockIndex, origin: origin, field: field)
+        result.level = level
+        result.place = block
         scratch.lattice.initialize(repeating: .nan, count: FormScratch.corners)
         scratch.stamp &+= 1
         sample(field, origin, .zero, n)
@@ -153,6 +159,13 @@ struct FormBlockMesher {
                     if !there.isNaN, (here < 0) != (there < 0) {
                         result.edges.append(UInt16((i | j << 4 | k << 8) << 3 | axis << 1 | (here < 0 ? 1 : 0)))
                     }
+                }
+            }
+            if finer != 0, known {
+                let split = FormSeam.split(SIMD3(i, j, k), finer: finer)
+                if split != 0 {
+                    seam(&result, cell: SIMD3(i, j, k), split: split, bits: bits, field: field, origin: origin)
+                    continue
                 }
             }
             guard known, bits != 0, bits != 255 else { continue }
@@ -197,6 +210,14 @@ struct FormBlockMesher {
             }
             if sheets.count > 1 { separate(&result, sheets.packed, sheets.count, crossings, SIMD3(i, j, k), field, origin) }
         } } }
+        if let probe {
+            if !shared {
+                // The search reads another field: the form before noise roughened it.
+                scratch.lattice.initialize(repeating: .nan, count: FormScratch.corners)
+                sample(probe, origin, .zero, n)
+            }
+            thin(&result, probe, origin)
+        }
         return result
     }
 

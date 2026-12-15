@@ -140,9 +140,12 @@ public struct GrowthBark: Codable, Sendable, Equatable {
     public var material: String?
     /// Metres one repeat of the texture covers around and along a branch.
     public var tile: V2?
+    /// How far up a branch its bark eases out of its parent's, in the
+    /// branch's radii at its base. 0 joins them with a hard seam. Default 2.5.
+    public var blend: Float?
 
     public init() {}
-    static let fields: Set<String> = ["part", "color", "roughness", "material", "tile"]
+    static let fields: Set<String> = ["part", "color", "roughness", "material", "tile", "blend"]
 }
 
 extension GrowthRecipe {

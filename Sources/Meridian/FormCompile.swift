@@ -17,6 +17,10 @@ struct FormCompiler {
     /// Mixed into every noise seed, so one number reshuffles a whole recipe.
     var seed: UInt32 = 0
     private(set) var parts: [FormPart] = []
+    /// Leave out noise, maps and strata: the form as designed, before relief roughens it.
+    var plain = false
+    /// The amplitudes of every relief node met, added up: the most the surface moves from the plain form.
+    var relief: Float = 0
 
     static let lengths: ClosedRange<Float> = 0.0001...100_000
 

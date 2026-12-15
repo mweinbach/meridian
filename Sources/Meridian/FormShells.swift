@@ -38,6 +38,7 @@ extension FormSurface {
         var kept = FormSurface()
         kept.blocks = blocks
         kept.cells = cells
+        kept.thin = thin
         for r in 0..<positions.count where size[r] > 0 && size[r] < limit { dropped += 1 }
         for t in stride(from: 0, to: indices.count, by: 3) where Int(size[Int(root(indices[t], &parent))]) >= limit {
             for corner in t..<t + 3 {
@@ -46,6 +47,7 @@ extension FormSurface {
                     place[v] = UInt32(kept.positions.count)
                     kept.positions.append(positions[v])
                     kept.normals.append(normals[v])
+                    if !sizes.isEmpty { kept.sizes.append(sizes[v]) }
                 }
                 kept.indices.append(place[v])
             }

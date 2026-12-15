@@ -12,7 +12,7 @@ extension Catalog {
             "roots": "a level grown from the foot of the trunk, same fields; defaults count 6, start 0, end 0.03, length 0.3, angle 1.9, arrangement whorl, gravity 0.6, taper 0.15",
             "envelope": "{kind ellipsoid|cone|dome|box, center (default [0, height/2, 0]), size [width, height, depth]}: no branch grows or sprouts outside it",
             "leaves": "{count 12 (on each last twig), size [0.12, 0.06] (length, width), start 0.3, scatter 0.25, droop 0.3, bend 0.6 (normals bent outward from the crown), shape leaf|card|needle, part \"leaves\", color, roughness 0.6, material (a texture set), alphaCutoff (0.4 with a material)}",
-            "bark": "{part \"bark\", color, roughness 0.85, material (a texture set, such as one from generateTexture), tile [0.3, 0.6] (metres one repeat covers around and along a branch)}",
+            "bark": "{part \"bark\", color, roughness 0.85, material (a texture set, such as one from generateTexture), tile [0.3, 0.6] (metres one repeat covers around and along a branch), blend 2.5 (radii over which a branch's bark eases out of its parent's at a fork; 0 leaves a hard seam)}",
             "detail": "cell size of the wood in metres; no branch is thinner than 0.8 of it. Default: chosen from triangleBudget",
             "triangleBudget": "most wood triangles, 1000...8388608, default 150000",
             "junction": "fillet at each fork as a fraction of the child's radius, 0...3, default 0.6",
@@ -64,7 +64,7 @@ extension Catalog {
             shape = s
         case "bark":
             guard case .object(let s) = object(["part": .object(["type": .string("string")]), "color": vector(3), "roughness": number(0, 1),
-                                               "material": .object(["type": .string("string")]), "tile": vector(2)]) else { fatalError() }
+                                               "material": .object(["type": .string("string")]), "tile": vector(2), "blend": number(0, 20)]) else { fatalError() }
             shape = s
         case "detail": shape = ["type": .string("number"), "exclusiveMinimum": .integer(0)]
         case "triangleBudget": shape = ["type": .string("integer"), "minimum": .integer(1000), "maximum": .integer(FormRecipe.maximumTriangles)]

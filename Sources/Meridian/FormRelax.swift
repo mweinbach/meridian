@@ -11,10 +11,10 @@ enum FormRelax {
     /// Faces leaning further than this from a vertex's own normal mark it as a crease: about 25 degrees.
     private static let crease: Float = 0.906
 
-    /// `ranges` are the vertices of each block, in order, and `fields` the
-    /// field near each block. Work is shared out by block, so the result does
+    /// `ranges` are the vertices of each block, in order, `fields` the field
+    /// near each block, and `cells` each block's cell size when they differ. Work is shared out by block, so the result does
     /// not depend on the number of threads.
-    static func relax(_ surface: inout FormSurface, ranges: [Range<Int>], fields: [FormField], cell: Float, portion: Int, threads: Int) {
+    static func relax(_ surface: inout FormSurface, ranges: [Range<Int>], fields: [FormField], cell: Float, cells: [Float]? = nil, portion: Int, threads: Int) {
         let count = surface.positions.count, indices = surface.indices
         guard count > 0 else { return }
         // The two other corners of every triangle round each vertex, in triangle order.
@@ -36,6 +36,7 @@ enum FormRelax {
         let free = formParallelMap(jobs, threads: threads) { job -> [Bool] in
             var free: [Bool] = []
             for block in job * portion..<min(ranges.count, (job + 1) * portion) {
+                let cell = cells?[block] ?? cell
                 for v in ranges[block] {
                     var smooth = rows[v + 1] > rows[v]
                     for entry in stride(from: Int(rows[v]), to: Int(rows[v + 1]), by: 2) where smooth {
@@ -56,7 +57,7 @@ enum FormRelax {
             let moved = formParallelMap(jobs, threads: threads) { job -> [(V3, V3)] in
                 var result: [(V3, V3)] = []
                 for block in job * portion..<min(ranges.count, (job + 1) * portion) {
-                    let field = fields[block]
+                    let field = fields[block], cell = cells?[block] ?? cell
                     for v in ranges[block] {
                         let p = old[v], n = before[v], first = Int(rows[v]), last = Int(rows[v + 1])
                         var q = p, facing = n
