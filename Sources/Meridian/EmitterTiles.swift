@@ -80,12 +80,21 @@ import Foundation
     /// reaches it along `direction`: `c` is the rectangle's centre from the
     /// point, `face` the side of it the point is on, and `width` how wide the
     /// part that lights the point is for each metre the light travels.
+    ///
+    /// A direction that leaves the plane beside the rectangle reads its
+    /// edge, and the light there comes from the part of the rectangle
+    /// nearest the point, as far away as that part is. A point on a wall
+    /// just behind a sign mounted flat on it meets the sign's plane a
+    /// centimetre or two away; read that sharply, every point up the wall
+    /// would repeat the edge's texels as streaks.
     @inline(__always)
     static func place(_ c: V3, along direction: V3, face: V3, u: V3, v: V3, half: V2, width: Float) -> V3 {
         let slope = dot(direction, face)
         let reach = slope < -1e-4 ? dot(c, face) / slope : max(0, dot(c, direction))
         let hit = direction * reach - c
-        let texels = width * reach * Float(side) / max(half.x, half.y)
-        return V3(dot(hit, u) / half.x * 0.5 + 0.5, dot(hit, v) / half.y * 0.5 + 0.5, log2f(max(1, texels)))
+        let at = V2(dot(hit, u), dot(hit, v))
+        let held = c + u * max(-half.x, min(half.x, at.x)) + v * max(-half.y, min(half.y, at.y))
+        let texels = width * max(reach, length(held)) * Float(side) / max(half.x, half.y)
+        return V3(at.x / half.x * 0.5 + 0.5, at.y / half.y * 0.5 + 0.5, log2f(max(1, texels)))
     }
 }

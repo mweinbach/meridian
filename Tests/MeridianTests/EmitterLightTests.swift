@@ -152,6 +152,38 @@ final class EmitterLightTests: XCTestCase {
         XCTAssertEqual(brightest.color.x / brightest.color.z, 20, accuracy: 0.5)
     }
 
+    /// A narrow piece of a large mapped sign is many texels of its tile
+    /// wide for each cell the map is read in. Every texel a cell lies over
+    /// takes its light: no texel inside the lit part of a row is a hole
+    /// between two lit ones. Sixteen points a cell left most columns empty,
+    /// and the wall beside the sign drew those gaps as streaks.
+    func testNarrowMappedPieceCoversEveryTexelOfItsTile() throws {
+        let width = 256, height = 64
+        let pixels = (0..<(width * height)).map { i -> V4 in
+            let x = i % width
+            // Two glowing bars across a dark sign, like the strokes of a neon letter.
+            return (40..<56).contains(x) || (180..<200).contains(x) ? V4(6, 9, 10, 1) : V4(0.02, 0.02, 0.02, 1)
+        }
+        var sign = Material(color: .zero, roughness: 1, emission: V3(repeating: 1))
+        sign.emissionMap = try Texture2D(width: width, height: height, pixels: pixels)
+        let mesh = EmissionRoom.quad(V3(-1.6, -0.4, 0), V3(1.6, -0.4, 0), V3(1.6, 0.4, 0), V3(-1.6, 0.4, 0), normal: V3(0, 0, 1))
+        let set = EmitterLights(RenderScene(camera: Camera(), draws: [Draw(mesh: mesh, material: sign, offset: V3(0, 0, -6))]))
+        let tiles = set.tiles.compactMap { $0 }
+        XCTAssertGreaterThanOrEqual(tiles.count, 1)
+        let side = EmitterTile.side
+        for (k, tile) in tiles.enumerated() {
+            let texels = tile.levels[0].map { rayLuminance(V3($0.x, $0.y, $0.z)) }
+            var holes = 0
+            for y in 0..<side {
+                for x in 1..<(side - 1) {
+                    let here = texels[y * side + x], left = texels[y * side + x - 1], right = texels[y * side + x + 1]
+                    if min(left, right) > 0.2, here < 0.25 * min(left, right) { holes += 1 }
+                }
+            }
+            XCTAssertEqual(holes, 0, "tile \(k) has texels its cells left empty")
+        }
+    }
+
     private func row(_ count: Int, budget: Int = EmitterLights.most) -> RenderScene {
         let ball = Mesh.sphere()
         let draws = (0..<count).map { i in

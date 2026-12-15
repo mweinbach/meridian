@@ -3,7 +3,8 @@ import XCTest
 
 /// Nothing in this scene emits, so emission maps and light sampling must not
 /// move a single bit of it. The digests were taken from the commit before
-/// emission maps existed.
+/// emission maps existed; the rasterised one was taken again when software
+/// sun shadows started looking up off the surface, as Metal does.
 final class NoEmissionGoldenTests: XCTestCase {
     private func quad(_ corners: [V3], normal: V3) -> Mesh {
         let uvs = [V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)]
@@ -46,5 +47,5 @@ final class NoEmissionGoldenTests: XCTestCase {
     }
 
     static let traced: UInt64 = 6500466876678941183
-    static let rasterised: UInt64 = 13252523757391469115
+    static let rasterised: UInt64 = 11382529512931249619
 }

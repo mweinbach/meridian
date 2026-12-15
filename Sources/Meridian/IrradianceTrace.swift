@@ -128,6 +128,11 @@ struct IrradianceTrace: Sendable {
         var sunlit = false
         var visibleLights: UInt32 = 0
         var visibleEmitters: UInt32 = 0
+        /// What the emitter lights alone give the hit, before its colour:
+        /// the part of `local` the cache carries on for later bounces.
+        var glow = V3.zero
+        /// The surface the path ends on, by `IrradianceTrace.ids`, or -1.
+        var hit: Int32 = -1
 
         init(light: V3, delta: V3, sky: V3 = .zero, normal: V3 = .zero, diffuse: V3 = .zero, occlusion: Float = 1) {
             self.light = light
@@ -167,6 +172,9 @@ struct IrradianceTrace: Sendable {
     var emitters = [SurfaceLight]()
     var direct = false
     var changedEmitters: UInt32 = 0
+    /// A name for each of `draws` that holds from frame to frame, so a
+    /// path kept from an earlier frame still says what it ends on.
+    var ids = [Int32]()
 
     // Only indirect solar visibility is discretized. Stagger the 24 ray
     // directions on a sub-solar-disc grid. Small sun motion advances a few
@@ -219,6 +227,7 @@ struct IrradianceTrace: Sendable {
                 local += light.radiance * ((cosine / distance) * cone * fade * fade / (Float.pi * max(d2, 0.01)))
             }
             path.visibleEmitters &= ~changedEmitters
+            var glow = V3.zero
             for (index, light) in emitters.enumerated() {
                 guard let g = EmitterMath.gather(light, at: p, normal: path.normal, reflected: path.normal) else { continue }
                 // One ray, toward the middle of what the point sees of the light.
@@ -230,9 +239,10 @@ struct IrradianceTrace: Sendable {
                     } else { path.visibleEmitters |= bit }
                 }
                 if path.visibleEmitters & bit == 0 { continue }
-                local += light.color * (g.form * g.fade * g.fade)
+                glow += light.color * (g.form * g.fade * g.fade)
             }
-            path.local = local
+            path.local = local + glow
+            path.glow = glow
         }
         var incoming = path.skylight + path.local
         if path.sunlit {
@@ -278,6 +288,7 @@ struct IrradianceTrace: Sendable {
         let bounce = hemisphere(Self.pattern[(i * 7 + 5) % Self.count], normal: n)
         var path = Path(light: emitted, delta: delta, sky: bounce * Self.reach,
                         normal: n, diffuse: diffuse, occlusion: saturate(orm.x))
+        if hit.draw < ids.count { path.hit = ids[hit.draw] }
         updateLighting(&path, sample: i, from: origin, fresh: true)
         return path
     }

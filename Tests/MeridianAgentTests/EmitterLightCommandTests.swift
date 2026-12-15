@@ -108,6 +108,113 @@ final class EmitterLightCommandTests: XCTestCase {
         XCTAssertEqual(try call(render).at("/emitters/merged"), .integer(35))
     }
 
+    /// Runs a preset from Examples/Emission without its renders, with its
+    /// maps made at a quarter of their size.
+    private func load(_ name: String) throws {
+        let text = try String(contentsOf: Self.repository.appendingPathComponent("Examples/Emission/\(name).jsonl"),
+                              encoding: .utf8)
+        for (n, line) in text.split(separator: "\n").enumerated() where !line.contains(#""op":"render""#) {
+            // The presets make their maps at a size for a full frame.
+            let small = line.replacingOccurrences(of: #""size":1024"#, with: #""size":256"#)
+                .replacingOccurrences(of: #""width":1024,"height":512"#, with: #""width":256,"height":128"#)
+            let reply = try session.execute(Data(small.utf8))
+            XCTAssertTrue(reply.ok, "\(name):\(n + 1) " + String(decoding: reply.response.prefix(400), as: UTF8.self))
+        }
+    }
+
+    private func rasterisers(_ settings: RenderSettings) throws -> [(String, (RenderScene) throws -> HDRFrame)] {
+        var renderers: [(String, (RenderScene) throws -> HDRFrame)] = [("software", { SoftwareRenderer().render($0, settings: settings) })]
+        #if canImport(MetalKit)
+        if MTLCreateSystemDefaultDevice() != nil {
+            let metal = try MetalRenderer()
+            renderers.append(("metal", { try metal.render($0, settings: settings) }))
+            #if compiler(>=6.4) && canImport(MetalFX)
+            if #available(macOS 27.0, iOS 27.0, *), DirectMetalRenderer.isSupported {
+                let direct = try DirectMetalRenderer()
+                renderers.append(("metal 4", { try direct.render($0, settings: settings) }))
+            }
+            #endif
+        }
+        #endif
+        return renderers
+    }
+
+    /// The wall right above the neon sign, which is mounted two centimetres
+    /// off it, takes the light of the sign's top edge smoothly along the
+    /// edge in every rasteriser. The light the sign adds there is compared
+    /// with itself two pixels to either side: streaks of a texel or two wide
+    /// made that difference three quarters of the light, and it is now
+    /// under a tenth, the grain of the software rasteriser's shadow rays.
+    func testWallBesideTheNeonSignIsLitWithoutStreaks() throws {
+        try load("NeonSign")
+        try call(#"{"op":"camera","position":[-0.6,2.6,-4.6],"yaw":0,"pitch":-0.1,"fovY":0.6}"#)
+        let width = 320, height = 180
+        let settings = try RenderSettings(width: width, height: height)
+        let scene = session.game.scene(indirect: false, from: session.game.viewCamera, aspect: Float(width) / Float(height))
+        var dark = scene
+        dark.emitterBudget = 0
+        let sign = PassTracer().render(scene, previous: nil, width: width, height: height, passes: [.emission]).emission
+        for (label, render) in try rasterisers(settings) {
+            let added = zip(try render(scene).pixels, try render(dark).pixels).map { rayLuminance($0) - rayLuminance($1) }
+            var rough: Float = 0, level: Float = 0, count = 0
+            for x in 2..<(width - 2) {
+                // The rows of wall from two to twenty-four pixels, five to sixty millimetres, above the sign's edge.
+                guard let edge = (0..<height).first(where: { sign[$0 * width + x] != .zero }), edge > 30 else { continue }
+                for y in (edge - 24)...(edge - 2) {
+                    let i = y * width + x
+                    rough += abs(added[i + 2] - 2 * added[i] + added[i - 2])
+                    level += added[i]
+                    count += 1
+                }
+            }
+            XCTAssertGreaterThan(count, 5000, label)
+            XCTAssertGreaterThan(level / Float(count), 0.01, "\(label): the sign lights the wall beside it")
+            XCTAssertLessThan(rough / level, 0.1, "\(label): streaks on the wall beside the sign")
+            print("wall beside the neon sign, \(label): \(rough / level) of the light it adds varies from pixel to pixel")
+        }
+    }
+
+    /// The glossy red ball of the lamp room reflects the sky's horizon, as
+    /// the room has no probe, and the reflection is blurred by the ball's
+    /// roughness in every rasteriser. Down a column through the ball's
+    /// middle the reflected blue of the sky fades from row to row no faster
+    /// in Metal than in the software rasteriser, give or take a half. Metal
+    /// read the sky, which is brightest right at the horizon, along one ray
+    /// even for a rough lobe, which drew a hard line across the ball: its
+    /// steepest step was 3.3 times the software rasteriser's, and is now
+    /// about the same.
+    func testGlossyBallReflectsTheHorizonAsSoftlyInMetalAsInSoftware() throws {
+        try load("LampPanel")
+        let width = 320, height = 180
+        let settings = try RenderSettings(width: width, height: height)
+        let scene = session.game.scene(indirect: true, from: session.game.viewCamera, aspect: Float(width) / Float(height))
+        let renderers = try rasterisers(settings)
+        let reference = try renderers[0].1(scene)
+        // The red ball is the only red thing in the room.
+        let red = reference.pixels.map { $0.x > 0.02 && $0.x > 2 * $0.y && $0.x > 2 * $0.z }
+        let columns = red.indices.filter { red[$0] }.map { $0 % width }
+        let x = (try XCTUnwrap(columns.min()) + XCTUnwrap(columns.max())) / 2
+        let rows = (0..<height).filter { red[$0 * width + x] }
+        let top = try XCTUnwrap(rows.first), bottom = try XCTUnwrap(rows.last)
+        XCTAssertGreaterThan(bottom - top, 40)
+        // The middle of the ball, clear of its rim and of the floor below it.
+        let band = (top + (bottom - top) / 5)...(bottom - (bottom - top) / 5)
+        // The sky is blue and the ball red: the reflected horizon is where
+        // the blue goes. Its steepest step from one row to the next, as a
+        // share of all it changes across the band.
+        func steepest(_ frame: HDRFrame) -> Float {
+            let blue = band.map { frame.pixels[$0 * width + x].z }
+            let steps = zip(blue, blue.dropFirst()).map { abs($1 - $0) }
+            return steps.max()! / max(1e-6, blue.max()! - blue.min()!)
+        }
+        let soft = steepest(reference)
+        for (label, render) in renderers.dropFirst() {
+            let found = steepest(try render(scene))
+            print("red ball, \(label): steepest step \(found) of its light, software \(soft)")
+            XCTAssertLessThan(found, soft * 1.5, "\(label): a hard horizon across the glossy ball")
+        }
+    }
+
     /// Mean luminance over the pixels that show a surface which does not
     /// itself emit: the part of the frame that is lit, not the lights.
     private func lit(_ frame: HDRFrame, _ mask: [Bool]) -> Float {
@@ -120,24 +227,20 @@ final class EmitterLightCommandTests: XCTestCase {
     }
 
     /// The software rasteriser and both Metal rasterisers give the lit part
-    /// of each preset the path tracer's mean luminance. Against a path trace
-    /// of one bounce, which is what `indirect` carries, they are within 10%.
-    /// Against the presets' own four to six bounces they are within 10% over
-    /// the lava, under an open sky, and within 25% in the two closed rooms,
-    /// where the later bounces the rasterisers do not have are a fifth of the light.
+    /// of each preset the path tracer's mean luminance, at the presets' own
+    /// four to six bounces: within 8% in the neon room and 10% in the other
+    /// two. `indirect` carries the emitters' light around a room past its
+    /// first bounce, so the neon room, whose pale walls return most of what
+    /// they take, is a fifth brighter than a path trace of one bounce, as its
+    /// own path trace is. Before, the rasterisers matched that one bounce and
+    /// the neon room was 23% darker than its path trace. The lamp room's dark
+    /// walls give a path trace only 5% past its first bounce.
     func testEachEmissionPresetReadsLikeItsPathTraceInEveryRasteriser() throws {
         let width = 192, height = 108
         let settings = try RenderSettings(width: width, height: height)
-        for (name, tolerance, bounces) in [("LampPanel", Float(0.25), 5), ("LavaCracks", 0.1, 4), ("NeonSign", 0.25, 6)] {
-            let text = try String(contentsOf: Self.repository.appendingPathComponent("Examples/Emission/\(name).jsonl"),
-                                  encoding: .utf8)
-            for (n, line) in text.split(separator: "\n").enumerated() where !line.contains(#""op":"render""#) {
-                // The presets make their maps at a size for a full frame.
-                let small = line.replacingOccurrences(of: #""size":1024"#, with: #""size":256"#)
-                    .replacingOccurrences(of: #""width":1024,"height":512"#, with: #""width":256,"height":128"#)
-                let reply = try session.execute(Data(small.utf8))
-                XCTAssertTrue(reply.ok, "\(name):\(n + 1) " + String(decoding: reply.response.prefix(400), as: UTF8.self))
-            }
+        for (name, tolerance, bounces, closed) in [("LampPanel", Float(0.1), 5, false), ("LavaCracks", 0.1, 4, false),
+                                                   ("NeonSign", 0.08, 6, true)] {
+            try load(name)
             let game = session.game, aspect = Float(width) / Float(height)
             let traced = game.scene(indirect: false, from: game.viewCamera, aspect: aspect)
             let passes = PassTracer().render(traced, previous: nil, width: width, height: height, passes: [.emission, .depth])
@@ -157,23 +260,10 @@ final class EmitterLightCommandTests: XCTestCase {
 
             var scene = game.scene(indirect: true, from: game.viewCamera, aspect: aspect)
             XCTAssertGreaterThanOrEqual(scene.emitterReport.found, 1, name)
-            var renderers: [(String, (RenderScene) throws -> HDRFrame)] = [("software", { SoftwareRenderer().render($0, settings: settings) })]
-            #if canImport(MetalKit)
-            if MTLCreateSystemDefaultDevice() != nil {
-                let metal = try MetalRenderer()
-                renderers.append(("metal", { try metal.render($0, settings: settings) }))
-                #if compiler(>=6.4) && canImport(MetalFX)
-                if #available(macOS 27.0, iOS 27.0, *), DirectMetalRenderer.isSupported {
-                    let direct = try DirectMetalRenderer()
-                    renderers.append(("metal 4", { try direct.render($0, settings: settings) }))
-                }
-                #endif
-            }
-            #endif
-            for (label, render) in renderers {
+            for (label, render) in try rasterisers(settings) {
                 let found = lit(try render(scene), mask)
-                XCTAssertEqual(found, once, accuracy: once * 0.1, "\(name) \(label), one bounce")
                 XCTAssertEqual(found, reference, accuracy: reference * tolerance, "\(name) \(label)")
+                if closed { XCTAssertGreaterThan(found, once * 1.1, "\(name) \(label) carries light past one bounce") }
                 print("emission preset \(name) \(label): lit mean \(found) against path traced \(reference), \(once) at one bounce")
             }
             // Without the emitters' light the same frame is far from it.
