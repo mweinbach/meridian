@@ -31,6 +31,7 @@ extension Game {
         var surfaces = contactSurfaces()
         surfaces.resists = physicsWorld.changes.spin
         surfaces.grows = physicsWorld.changes.rollingLoad
+        surfaces.catches = physicsWorld.changes.held
         let basins = physicsBasins()
         var reports = [TurningReport]()
         for contact in touching {

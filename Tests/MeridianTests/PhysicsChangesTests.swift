@@ -9,8 +9,8 @@ final class PhysicsChangesTests: XCTestCase {
     static let pinned: [(scene: PhysicsBenchmark, before: String, now: String)] = [
         (.stack, "e36f61f9d8f06b54", "e36f61f9d8f06b54"),
         (.bridge, "1efbdd701c663bdf", "59c5b1e2bac9d4b1"),
-        (.pile, "118b2b9824c281f1", "f0e544aa1be6e323"),
-        (.shapes, "cba83c2e693aa8f", "45c32a890d64e1ec"),
+        (.pile, "118b2b9824c281f1", "70c4ede5845cdbf2"),
+        (.shapes, "cba83c2e693aa8f", "86cab516c56047f0"),
         (.cart, "112c02fed30a54e7", "2ee93e99dd290552"),
         (.ragdolls, "4161b94bcbd5dc69", "cc0d0eae02a7a017")
     ]
@@ -25,6 +25,18 @@ final class PhysicsChangesTests: XCTestCase {
     func testWithTheCorrectionsEachSceneIsPinnedAgain() throws {
         for (scene, _, now) in Self.pinned {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false).checksum, now, scene.rawValue)
+        }
+    }
+
+    /// Without `held`, the bytes `rollingLoad` gave alone; with `rollingLoad`
+    /// left out, leaving `held` out as well changes nothing.
+    func testHeldMovesOnlyWhatRollingLoadGave() throws {
+        for (scene, alone) in [(PhysicsBenchmark.pile, "f0e544aa1be6e323"), (.shapes, "45c32a890d64e1ec"), (.ragdolls, "cc0d0eae02a7a017")] {
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.held]).checksum, alone, scene.rawValue)
+        }
+        for scene in [PhysicsBenchmark.pile, .loaded] {
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.springs, .rollingLoad]).checksum,
+                           try scene.run(ticks: 120, timed: false, without: [.springs, .rollingLoad, .held]).checksum, scene.rawValue)
         }
     }
 
@@ -51,6 +63,9 @@ final class PhysicsChangesTests: XCTestCase {
         XCTAssertTrue(try moved(.loaded, by: .rollingLoad))
         XCTAssertFalse(try moved(.bridge, by: .rollingLoad), "nothing in it is round")
         XCTAssertFalse(try moved(.sprung, by: .rollingLoad))
+        XCTAssertTrue(try moved(.shapes, by: .held), "balls, capsules and drums come to rest on one another and the walls")
+        XCTAssertFalse(try moved(.loaded, by: .held), "everything on the mat is rolling or under a board on the flat")
+        XCTAssertFalse(try moved(.cart, by: .held))
     }
 
     func testTheSwitchesNameEveryCorrection() {
@@ -58,7 +73,7 @@ final class PhysicsChangesTests: XCTestCase {
         for change in PhysicsChange.allCases {
             XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
         }
-        XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted", "springs", "rollingLoad"])
+        XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted", "springs", "rollingLoad", "held"])
     }
 
     /// A measurement that leaves corrections out goes on leaving them out in

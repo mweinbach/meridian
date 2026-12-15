@@ -19,6 +19,9 @@ struct ContactSurface {
     var travels = false
     var lean = 0.0, load = 0.0, width = 0.0
     var track: D3?
+    /// With `held`: a point that travels slower than one substep of its
+    /// loads would carry it is held, not rolled. See `TurningResistance`.
+    var catches = false
 }
 
 /// Immutable geometry and fluid arrays for one mechanical tick. Never
@@ -48,6 +51,9 @@ struct ContactSurfaces {
     /// bears, and resists every turn about a tangent as rolling. Only with
     /// `resists`. See `RollingPatch`.
     var grows = true
+    /// Measurement only. False lets the travel left at a point decide the
+    /// axis however slow it is. Only with `grows`. See `TurningResistance`.
+    var catches = true
 
     private func fluid(at point: D3, basins: [BasinDomain]) -> FluidContact? {
         for tank in tanks {
@@ -135,7 +141,7 @@ struct ContactSurfaces {
             }
             return ContactSurface(pair: legacy ? nil : pair, water: water, wetness: Float(film), rollingRadius: radius,
                                   rollingLimit: limit, spinLimit: spin, holdsStill: true, travels: true, lean: patch.lean,
-                                  load: load, width: slopes.width, track: patch.track)
+                                  load: load, width: slopes.width, track: patch.track, catches: catches)
         }
         let slope = radius > 0 && pair.roughness > 0 ? min(0.25, sqrt(pair.roughness / radius)) : 0
         if !resists {

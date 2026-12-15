@@ -49,12 +49,20 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// patch two bodies meet over grows with the load it bears, by the
     /// Hertz contact of the two materials. Only with `spin`. See `RollingPatch`.
     case rollingLoad
+    /// A body whose point of contact travels slower than one substep of its
+    /// loads would carry it is starting from rest, and is held against
+    /// starting to roll about the axis its loads would roll it on, as it was
+    /// before `rollingLoad`. Otherwise the travel that was left, mostly
+    /// noise, chose the axis, and a body rocking in a hollow or resting on
+    /// a slope or a wall was resisted about the wrong one. Only with
+    /// `rollingLoad`. See `TurningResistance.init(travelling:)`.
+    case held
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
-    var springs = true, rollingLoad = true
+    var springs = true, rollingLoad = true, held = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -66,5 +74,6 @@ struct PhysicsChanges: Equatable {
         parted = !left.contains(.parted)
         springs = !left.contains(.springs)
         rollingLoad = !left.contains(.rollingLoad)
+        held = !left.contains(.held)
     }
 }
