@@ -103,6 +103,21 @@ final class GrowthBarkJoinTests: XCTestCase {
         print("slip: hard \(ring.length) m, eased \(alone.length) m (worst \(alone.worst)), mixed \(both.length) m (worst \(both.worst))")
     }
 
+    /// A crowded crown, where branches of different limbs touch: the thinner
+    /// eases out of the thicker's bark as a branch does out of its parent's.
+    func testBranchesThatTouchRunOnToo() throws {
+        let oak = #"{"seed":3,"triangleBudget":80000,"trunk":{"length":4,"radius":0.26,"taper":0.3,"randomness":0.2,"flare":0.7},"levels":[{"count":8,"start":0.35,"length":0.75,"falloff":0.5,"angle":1.05,"randomness":0.35,"phototropism":0.5,"gravity":0.25},{"count":7,"start":0.15,"length":0.5,"angle":0.8,"randomness":0.45,"phototropism":0.3}],"envelope":{"kind":"ellipsoid","size":[8,7,8],"center":[0,3.8,0]},"bark":{"tile":[0.5,1]BLEND}}"#
+        func build(_ blend: String) throws -> Mesh {
+            let json = oak.replacingOccurrences(of: "BLEND", with: blend)
+            return try JSONDecoder().decode(GrowthRecipe.self, from: Data(json.utf8)).build(threads: 8).parts[0].mesh
+        }
+        let hard = Self.slips(try build(#","blend":0"#), mixed: true), eased = try build("")
+        let alone = Self.slips(eased, mixed: false), both = Self.slips(eased, mixed: true)
+        print("crown slip: hard \(hard.length) m, eased \(alone.length) m, mixed \(both.length) m")
+        XCTAssertLessThan(both.length * 10, hard.length, "\(both.length) m of \(hard.length) m still slips")
+        XCTAssertLessThan(both.length * 4, alone.length)
+    }
+
     /// Each set alone is laid out undistorted: what the mix shows is never squeezed.
     func testNeitherSetIsSqueezed() throws {
         let tile = V2(0.4, 0.8)

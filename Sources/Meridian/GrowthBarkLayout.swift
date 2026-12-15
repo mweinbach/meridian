@@ -26,6 +26,10 @@ struct GrowthBarkLayout: Sendable {
     var shift: [V2]
     /// The turn round the parent at which the branch leaves it.
     var anchor: [Float]
+    /// The branches, neither its parent nor its siblings, that each branch touches and eases out of.
+    var touches: [[Int]]
+    /// The branches that ease out of each branch: its children and those that touch it.
+    var followers: [[Int]]
     private let cell: Float
     private let buckets: [SIMD3<Int32>: [UInt32]]
 
@@ -62,8 +66,15 @@ struct GrowthBarkLayout: Sendable {
         anchor = reach
         sense = [Float](repeating: 1, count: branches.count)
         shift = [V2](repeating: V2(0, 0), count: branches.count)
+        touches = [[Int]](repeating: [], count: branches.count)
+        followers = touches
         // A parent always comes before its children, so each join finds its parent's already made.
-        if blend > 0 { for i in branches.indices where branches[i].parent >= 0 { join(i, blend: blend) } }
+        if blend > 0 {
+            for i in branches.indices where branches[i].parent >= 0 { join(i, blend: blend) }
+            touches = GrowthBarkLayout.touching(branches, reach: reach, floor: floor, boxes: boxes)
+            followers = children
+            for (b, list) in touches.enumerated() { for other in list { followers[other].append(b) } }
+        }
     }
 
     private static func key(_ p: V3, _ cell: Float) -> SIMD3<Int32> {
@@ -130,10 +141,10 @@ struct GrowthBarkLayout: Sendable {
                 owner((0..<3).reduce(V3.zero) { $0 + vertices[Int(indices[3 * t + $1])].position } / 3)
             }
         }.flatMap { $0 }
-        // The branches at each place on the wood, the first two found: enough
+        // The branches at each place on the wood, the first four found: enough
         // to tell where a branch meets another. A crease splits a place into
         // several vertices, so they are gathered by position.
-        var found = [SIMD2<Int32>](), spot = [UInt32](repeating: 0, count: reach.contains { $0 > 0 } ? vertices.count : 0)
+        var found = [SIMD4<Int32>](), spot = [UInt32](repeating: 0, count: reach.contains { $0 > 0 } ? vertices.count : 0)
         if !spot.isEmpty {
             var welded: [SIMD3<UInt32>: UInt32] = [:]
             welded.reserveCapacity(vertices.count)
@@ -143,26 +154,37 @@ struct GrowthBarkLayout: Sendable {
                 spot[i] = UInt32(welded.count)
                 welded[key] = spot[i]
             }
-            found = [SIMD2<Int32>](repeating: SIMD2(-1, -1), count: welded.count)
+            found = [SIMD4<Int32>](repeating: SIMD4(repeating: -1), count: welded.count)
             for (corner, index) in indices.enumerated() {
                 let b = Int32(owners[corner / 3]), i = Int(spot[Int(index)])
-                if found[i].x < 0 { found[i].x = b } else if found[i].x != b, found[i].y < 0 { found[i].y = b }
+                for k in 0..<4 {
+                    if found[i][k] == b { break }
+                    if found[i][k] < 0 { found[i][k] = b; break }
+                }
             }
         }
-        let touching = found, places = spot
-        /// Whether a vertex lies where a branch's wood meets its parent's or a sibling's.
-        @Sendable func meets(_ v: UInt32, _ b: Int) -> Bool {
-            guard !touching.isEmpty else { return false }
-            let pair = touching[Int(places[Int(v)])], other = Int(pair.x == Int32(b) ? pair.y : pair.x)
-            guard other >= 0, other != b, branches[b].parent >= 0 else { return false }
-            return other == branches[b].parent || branches[other].parent == branches[b].parent
+        let gathered = found, places = spot
+        /// Where a vertex lies where a branch's wood meets its parent's, a
+        /// sibling's, or that of a branch it touches and eases out of: whose
+        /// coordinates it takes there, the parent's for a sibling. Else -1.
+        @Sendable func meets(_ v: UInt32, _ b: Int) -> Int {
+            let parent = branches[b].parent
+            guard !gathered.isEmpty, parent >= 0, reach[b] > 0 else { return -1 }
+            let here = gathered[Int(places[Int(v)])]
+            var met = -1
+            for k in 0..<4 where here[k] >= 0 && Int(here[k]) != b {
+                let other = Int(here[k])
+                if other == parent || branches[other].parent == parent { return parent }
+                if met < 0, touches[b].contains(other) { met = other }
+            }
+            return met
         }
         let corners = formParallelMap(jobs, threads: threads) { job -> [(UInt32, V2, SIMD4<Int16>)] in
             var result: [(UInt32, V2, SIMD4<Int16>)] = []
             for t in job * portion..<min(count, (job + 1) * portion) {
                 let p = (0..<3).map { vertices[Int(indices[3 * t + $0])].position }
                 let b = owners[t]
-                let c = corners(p, on: b, via: -1, meets: (0..<3).map { meets(indices[3 * t + $0], b) })
+                let c = corners(p, on: b, via: -1) { i, branch in meets(indices[3 * t + i], branch) }
                 guard let under = c.under else {
                     for uv in c.own { result.append((UInt32(b), uv, .zero)) }
                     continue
