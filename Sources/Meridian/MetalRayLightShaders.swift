@@ -40,11 +40,16 @@ float emitterPDF(device const PathObject &d, device const float *densities, floa
     float cosine = abs(dot(areaVector, l)) / max(1e-30f, length(areaVector));
     return (density / total) * d2 / max(1e-20f, cosine);
 }
-// The factor times the emission map. Unmapped draws bind a white texel.
-float3 pathEmission(device const PathObject &d, float2 uv, float2 footprint) {
+// The factor times the emission map. Unmapped draws bind a white texel. A
+// camera ray gives its footprint, in coordinates and in meters.
+float3 pathEmission(device const PathObject &d, PathTriangle t, float2 bary, float2 footprint = float2(0), float reach = 0) {
     float3 e = d.object.emission.rgb;
     if (!any(e > 0)) return e;
-    return e * max(float3(0), pathTexel(d.emissive, uv, footprint).rgb);
+    if (d.box.x.w > 0) {
+        float3 face = unit(cross(t.edge1, t.edge2));
+        return e * max(float3(0), pathBoxTexel(d.emissive, d.box, pathBox(d, t, bary), face, reach).rgb);
+    }
+    return e * max(float3(0), pathTexel(d.emissive, t.uv, footprint).rgb);
 }
 float3 sampleEmitter(Finish s, float3 p, float3 face, float3 v, bool leaf, bool continuation,
                      instance_acceleration_structure world, device const PathObject *objects,
@@ -70,7 +75,7 @@ float3 sampleEmitter(Finish s, float3 p, float3 face, float3 v, bool leaf, bool 
     }
     if (!passesCutout(d, patch.triangle, bary)) return 0;
     PathTriangle t = pathTriangle(d, patch.triangle, bary);
-    float3 emitted = pathEmission(d, t.uv, float2(0));
+    float3 emitted = pathEmission(d, t, bary);
     if (!any(emitted > 0)) return 0;
     float3 delta = t.start + bary.x * t.edge1 + bary.y * t.edge2 - p;
     float d2 = dot(delta, delta);
@@ -114,7 +119,7 @@ float3 gatherLight(float3 origin, float3 l, float pdf, bool submerged, constant 
     PathTriangle t = pathTriangle(d, seen.triangle, seen.bary);
     float density = emitterPDF(d, densities, lights.total, seen.triangle, seen.bary, cross(t.edge1, t.edge2), l,
                                seen.distance * seen.distance);
-    return pathEmission(d, t.uv, float2(0)) * powerWeight(pdf, density);
+    return pathEmission(d, t, seen.bary) * powerWeight(pdf, density);
 }
 uint environmentSearch(device const float *cdf, uint start, uint count, float key) {
     uint lo = start, hi = start + count - 1;

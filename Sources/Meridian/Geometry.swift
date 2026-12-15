@@ -207,6 +207,10 @@ public struct Material: Sendable {
     /// Surface retention, material porosity and moving contact-plane slot.
     @_spi(MeridianShaders) public internal(set) var basinResponse = V3(0.87,0.018,0)
 
+    /// How a box mapping that fades between its directions reads the maps.
+    /// Nil where the mesh's coordinates are all there is to it.
+    @_spi(MeridianShaders) public internal(set) var boxBlend: BoxBlend?
+
     @_spi(MeridianShaders) public var corneaRadius: Float {
         guard kind == .eye, albedo != nil, let irisRadius, irisRadius > 0, irisRadius <= 0.5 else { return 0 }
         return irisRadius

@@ -402,6 +402,8 @@ public final class MCPServer {
         case "bus": shape = choices(SoundBus.allCases.map(\.rawValue))
         case "wet", "outdoorGain": shape = number(0, 1)
         case "decay": shape = number(0.1, 8)
+        case "blend" where operation == "uvMapping":
+            shape = number(Double(UVMapping.blendRange.lowerBound), Double(UVMapping.blendRange.upperBound))
         case "blend": shape = number(0, 1000)
         case "priority": shape = number(-1000, 1000, integer: true)
         case "hair": return schema(Catalog.hairInput, name: name, nullable: true, description: description)

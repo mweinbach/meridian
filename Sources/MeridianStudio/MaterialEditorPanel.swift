@@ -89,7 +89,7 @@ struct MaterialEditorPanel: View {
 
     @ViewBuilder private func uvFields(_ mapping: UVMapping) -> some View {
         choice("Project", value: mapping.projection.rawValue, options: UVMapping.Projection.allCases.map(\.rawValue), optional: false) { key in
-            if let key, let mode = UVMapping.Projection(rawValue: key) { uv { $0.projection = mode } }
+            if let key, let mode = UVMapping.Projection(rawValue: key) { uv { $0.project(mode) } }
         }
         ForEach([("Scale", 0), ("Offset", 1)], id: \.1) { title, row in
             let values = row == 0 ? mapping.scale : mapping.offset
@@ -103,6 +103,11 @@ struct MaterialEditorPanel: View {
             }
         }
         number("Rotation · °", Double(mapping.rotation) * 180 / .pi) { v in uv { $0.rotation = Float(v * .pi / 180) } }
+        if mapping.projection == .box {
+            factorSlider(editor, "Blend", mapping.blend, maximum: UVMapping.blendRange.upperBound,
+                         label: "Edit \(name) box projection blend") { v in uv { $0.blend = v } }
+                .help(UVMapping.blendHelp)
+        }
         HStack {
             Spacer()
             Button("Reset") { change("UV mapping") { $0.uv = nil } }.controlSize(.small)

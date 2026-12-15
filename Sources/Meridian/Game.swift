@@ -1085,6 +1085,8 @@ public final class Game {
             variants[entity.id, default: [:]][part] = variant
             result = variant.result
         }
+        var material = material
+        material.boxBlend = BoxBlend(entity.uv, material: material, pitch: pitch, roll: roll)
         return Draw(mesh: result, material: material, offset: relative,
                     scale: tilted ? V3(repeating: 1) : scale, yaw: entity.yaw)
     }

@@ -128,6 +128,16 @@ struct WallPanel: View {
     }
 }
 
+extension UVMapping {
+    static let blendHelp = "Fades each projection into the next where the surface turns from one to the other. At 0 they meet in a hard line."
+
+    /// Only a box has directions to blend, so another projection drops it.
+    mutating func project(_ mode: Projection) {
+        projection = mode
+        if mode != .box { blend = 0 }
+    }
+}
+
 struct MappingPanel: View {
     let editor: Editor
     let mapping: UVMapping
@@ -135,11 +145,15 @@ struct MappingPanel: View {
     var body: some View {
         GroupPanel("UV mapping", "square.grid.3x3", expanded: editor.entity?.uv != nil) {
             choice("Project", value: mapping.projection.rawValue, options: UVMapping.Projection.allCases.map(\.rawValue), optional: false) { name in
-                if let name, let mode = UVMapping.Projection(rawValue: name) { change { $0.projection = mode } }
+                if let name, let mode = UVMapping.Projection(rawValue: name) { change { $0.project(mode) } }
             }
             coordinates("Scale", mapping.scale) { axis, v in change { $0.scale[axis] = v } }
             coordinates("Offset", mapping.offset) { axis, v in change { $0.offset[axis] = v } }
             number("Rotation · °", Double(mapping.rotation) * 180 / .pi) { v in change { $0.rotation = Float(v * .pi / 180) } }
+            if mapping.projection == .box {
+                factorSlider(editor, "Blend", mapping.blend, maximum: UVMapping.blendRange.upperBound, label: "Box projection blend") { v in change { $0.blend = v } }
+                    .help(UVMapping.blendHelp)
+            }
             HStack {
                 Text(description).font(.system(size: 10)).foregroundStyle(Ink.muted)
                 Spacer()
@@ -151,7 +165,7 @@ struct MappingPanel: View {
     private var description: String {
         switch mapping.projection {
         case .original: editor.entity?.isFluid == true ? "Liquid surface · local XZ metres" : "Use mesh coordinates"
-        case .box: "Per face · 1 repeat per metre"
+        case .box: mapping.blends ? "By normal · 1 repeat per metre" : "Per face · 1 repeat per metre"
         case .planar: "XZ plane · 1 repeat per metre"
         case .cylindrical: "Y axis · seam at −Z"
         }

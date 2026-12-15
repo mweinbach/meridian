@@ -30,6 +30,7 @@ import Foundation
         let offset, scale, emission: V3
         let yaw: Float
         let map: ObjectIdentifier?
+        let box: BoxBlend?
 
         init(_ draw: Draw) {
             offset = draw.offset
@@ -37,6 +38,7 @@ import Foundation
             yaw = draw.yaw
             emission = draw.material.emission
             map = draw.material.emissionMap.map(ObjectIdentifier.init)
+            box = draw.material.boxBlend
         }
     }
 
@@ -70,7 +72,7 @@ import Foundation
             let m = draw.material
             guard Self.casts(m), !draw.mesh.indices.isEmpty else { continue }
             if found.isEmpty { EmitterFitCache.shared.turn() }
-            for shape in EmitterFitCache.shared.shapes(draw.mesh, scale: draw.scale, map: m.emissionMap) {
+            for shape in EmitterFitCache.shared.shapes(draw.mesh, scale: draw.scale, map: m.emissionMap, box: m.boxBlend) {
                 let color = m.emission * shape.tint
                 let radiance = V3(max(0, color.x), max(0, color.y), max(0, color.z))
                 let luminance = rayLuminance(radiance)

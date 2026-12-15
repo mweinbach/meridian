@@ -1,8 +1,10 @@
 #if canImport(MetalKit)
 // Compiled once per renderer. SwiftPM clients need neither a shader bundle nor a Metal compiler toolchain.
-let meridianMetalSource = meridianMetalHead + meridianSurfaceShader(emitters: false) + meridianSurfaceShader(emitters: true)
+let meridianMetalSource = meridianMetalHead
+    + meridianSurfaceShader(emitters: false) + meridianFinishShader(emitters: false)
+    + meridianSurfaceShader(emitters: true) + meridianFinishShader(emitters: true)
     + meridianStrandFragment(emitters: false) + meridianStrandFragment(emitters: true) + meridianMetalTail
-private let meridianMetalHead = """
+let meridianMetalHead = """
 #include <metal_stdlib>
 using namespace metal;
 
@@ -848,8 +850,14 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
 /// without emitters pays nothing for them. One function with the light
 /// behind a function constant would say the same in fewer lines, but
 /// specialising it stops the pipeline compiler on Apple GPUs.
-private func meridianSurfaceShader(emitters: Bool) -> String {
+///
+/// `boxed` writes them out again for draws whose box projection is blended
+/// (`BoxBlend`), for the same reason.
+func meridianSurfaceShader(emitters: Bool, boxed: Bool = false) -> String {
     let passed = emitters ? ", e, emitterShadows, emitterTiles" : ""
+    func read(_ map: String, _ uv: String) -> String {
+        boxed ? "boxTexel(\(map), box, spot, steps)" : "\(map).sample(tiled, \(uv))"
+    }
     return """
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
                       constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
@@ -857,18 +865,22 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
                       constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
 """ : ""));
 
-fragment float4 \(emitters ? "surfaceLit" : "surface")(Surface in [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
+fragment float4 \(emitters ? "surfaceLit" : "surface")\(boxed ? "Boxed" : "")(Surface in [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
                         \(emitters ? """
 constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]],
                         texture2d_array<float> emitterTiles [[texture(13)]],
-""" : "")
+""" : "")\(boxed ? "constant BoxMap &box [[buffer(4)]]," : "")
                         texture2d<float> albedo [[texture(0)]], texture2d<float> normals [[texture(1)]],
                         texture2d<float> orm [[texture(2)]], depth2d<float> shadowMap [[texture(3)]],
                         texture2d<float> mirror [[texture(4)]], texture2d<float> atlas [[texture(5)]],
                         texture2d<float> panorama [[texture(6)]], texture2d<float> backdrop [[texture(7)]],
                         texture2d<float> exits [[texture(8)]], depth2d<float> wideShadow [[texture(9)]],
                         texture2d<float> shoreline [[texture(10)]], texture2d<float> emissive [[texture(11)]]) {
-    if (f.effects.y > 0 && in.relative.y + f.effects.x < 0) discard_fragment();
+\(boxed ? """
+    BoxPoint spot = boxPoint(box, in.relative, unit(in.normal));
+    BoxSteps steps = {dfdx(in.relative) * spot.axes, dfdy(in.relative) * spot.axes};
+
+""" : "")    if (f.effects.y > 0 && in.relative.y + f.effects.x < 0) discard_fragment();
     float2 uv = in.uv;
     if (o.material.x == waterKind) uv += f.diffuse[3].w * float2(0.013f, 0.006f);
     bool mappedLiquid = o.material.x == liquidKind && o.chartOrigin.w > 0;
@@ -878,13 +890,13 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
         uv -= float2(in.liquid.zw) * cycle.x;
         other -= float2(in.liquid.zw) * cycle.y;
     }
-    float4 texel = o.material.x == waterKind && f.sea.x > 1 ? float4(1) : albedo.sample(tiled, uv);
+    float4 texel = o.material.x == waterKind && f.sea.x > 1 ? float4(1) : \(read("albedo", "uv"));
     if (texel.a < o.material.y) discard_fragment();
     bool water = o.material.x == waterKind, leaf = o.material.x == foliageKind;
     float3 v = -unit(in.relative);
     float3 n = water ? float3(0, 1, 0) : unit(in.normal);
     if ((leaf || o.material.x == hairKind || o.material.x == fabricKind || o.material.x == glassKind) && dot(n, v) < 0) n = -n;
-    float4 factors = o.material.z > 0 && !(water && f.sea.x > 1) ? orm.sample(tiled, mappedLiquid ? uv : in.uv) : float4(1);
+    float4 factors = o.material.z > 0 && !(water && f.sea.x > 1) ? \(read("orm", "mappedLiquid ? uv : in.uv")) : float4(1);
     if (mappedLiquid) {
         texel = mix(texel, albedo.sample(tiled, other), cycle.z);
         if (o.material.z > 0) factors = mix(factors, orm.sample(tiled, other), cycle.z);
@@ -898,8 +910,13 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
     float3 transmitted = 0;
     if (s.kind == glassKind) {
         if (o.inverseScale.w > 0) {
+\(boxed ? """
+            float4 leaned = boxNormal(normals, box, spot, steps, n);
+            float3 mapped = leaned.xyz, sample = float3(0, 0, leaned.w);
+""" : """
             float3 sample = normals.sample(tiled, in.uv).rgb * 2 - 1;
             float3 mapped = mappedNormal(in, n, sample);
+""")
             s.normal = dot(mapped, v) > 0 ? mapped : n;
             s.roughness = filteredRoughness(s.roughness, sample);
         }
@@ -920,8 +937,14 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
         if (o.material.x == terrainKind) {
             ground(s, in, in.relative.y + f.origin.y, albedo, normals, o);
         } else if (o.inverseScale.w > 0) {
+\(boxed ? """
+            float4 leaned = boxNormal(normals, box, spot, steps, n);
+            float3 sample = float3(0, 0, leaned.w);
+            s.normal = leaned.xyz;
+""" : """
             float3 sample = normals.sample(tiled, in.uv).rgb * 2 - 1;
             s.normal = mappedNormal(in, n, sample);
+""")
             s.roughness = filteredRoughness(s.roughness, sample);
         }
         if (s.kind == hairKind) {
@@ -987,12 +1010,19 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
     // The emission map scales what the surface gives off; unmapped draws bind
     // white. Fetched on every fragment: a fetch inside a branch on the
     // emission colour crashes the pipeline compiler on Apple GPUs.
-    float3 glow = max(float3(0), emissive.sample(tiled, in.uv).rgb);
+    float3 glow = max(float3(0), \(read("emissive", "in.uv")).rgb);
     float4 result = finishLighting(in, s, lit, v, leaf, visibility, f, o, panorama, glow\(passed));
     result.rgb = min(float3(65504), result.rgb + transmitted);
     return result;
 }
 
+"""
+}
+
+/// What both kinds of surface add after their textures are read: the sun, the
+/// local lights, the glow and the air in front of them.
+func meridianFinishShader(emitters: Bool) -> String {
+    """
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
                       constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
 ,

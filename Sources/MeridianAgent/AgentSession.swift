@@ -968,17 +968,7 @@ public final class AgentSession {
                 return wall
             }
         }
-        if let value = a.fields["uv"] {
-            e.uv = value == .null ? nil : try Catalog.mapping.decode(value, at: "uv") { args in
-                guard let projection = try UVMapping.Projection(rawValue: args.string("projection", default: "original")) else {
-                    throw Fault("Unknown UV projection")
-                }
-                let mapping = try UVMapping(projection: projection, scale: args.vector("scale", default: V2(repeating: 1)),
-                                            offset: args.vector("offset", default: .zero), rotation: args.float("rotation", default: 0))
-                guard mapping.isValid else { throw Fault("Invalid UV transform") }
-                return mapping
-            }
-        }
+        if let value = a.fields["uv"] { e.uv = value == .null ? nil : try uvMapping(value) }
         e.parent = try a.mapName("parent", keeping: e.parent)
         e.joint = try a.mapName("joint", keeping: e.joint)
         e.camera = try a.patch("camera", e.camera, schema: Catalog.cameraRig)

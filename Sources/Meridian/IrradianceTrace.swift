@@ -260,16 +260,19 @@ struct IrradianceTrace: Sendable {
             return Path(light: sky(ray), delta: ray * Self.reach, sky: .zero)
         }
         let delta = ray * hit.distance, p = origin + delta, n = hit.normal
-        let m = draws[hit.draw].material
+        let draw = draws[hit.draw], m = draw.material
+        let place = V2(hit.weights.y, hit.weights.z)
+        // Where the surface fades between box projections, so do its maps.
+        let blended = m.boxBlend.map { MapTriangle(draw.mesh, hit.triangle, scale: draw.scale, box: $0) }
         var base = m.color
         if let map = m.albedo {
-            let texel = map.sample(hit.uv, lod: 1)
+            let texel = blended?.sample(map, at: place, lod: 1) ?? map.sample(hit.uv, lod: 1)
             base *= V3(texel.x, texel.y, texel.z)
         }
         if m.kind == .terrain { base *= TerrainMaterials.biomeTint(height: height + p.y, slope: 1 - n.y) }
-        let orm = m.orm?.sample(hit.uv, lod: 1) ?? V4(repeating: 1)
+        let orm = m.orm.map { blended?.sample($0, at: place, lod: 1) ?? $0.sample(hit.uv, lod: 1) } ?? V4(repeating: 1)
         let diffuse = base * ((1 - saturate(m.metallic * orm.z)) * 0.96)
-        let emitted = direct && EmitterLights.casts(m) ? V3.zero : m.emitted(at: hit.uv, lod: 1)
+        let emitted = direct && EmitterLights.casts(m) ? V3.zero : m.emitted(draw, triangle: hit.triangle, at: place, lod: 1)
         guard diffuse != .zero else { return Path(light: emitted, delta: delta, sky: .zero) }
         let bounce = hemisphere(Self.pattern[(i * 7 + 5) % Self.count], normal: n)
         var path = Path(light: emitted, delta: delta, sky: bounce * Self.reach,
