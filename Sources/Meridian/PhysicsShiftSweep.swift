@@ -43,11 +43,12 @@ extension PhysicsWorld {
                     if apart.max() > reach + far { continue }
                     if !suppressed.isEmpty && suppressed.contains(pairKey(min(c, k), max(c, k))) { continue }
                     let (b, held) = shifted(k)
-                    if let turned = TurningSweep.fraction(a, b, carriers: (carrier, held), duration: 1, substep: 1) {
+                    if let turned = TurningSweep.fraction(a, b, carriers: (carrier, held), duration: 1, substep: 1,
+                                                          claims: changes.claimed) {
                         fraction = min(fraction, turned)
                         continue
                     }
-                    let straight = physicsSweep(a, b, duration: 1)
+                    let straight = physicsSweep(a, b, duration: 1, claims: changes.claimed)
                     // A pair that touches without closing where it touches is let be, as a slice lets it.
                     if straight < 1, a.shape == nil, b.shape == nil, !patch.closes(a, b, duration: 1) { continue }
                     fraction = min(fraction, straight)

@@ -69,7 +69,11 @@ extension PhysicsRest {
     /// sides hard enough that their pushes nearly cancel, as on a ball
     /// wedged between a wall and its neighbour and held there by friction.
     /// Such a ball touches nothing from below, was never counted as borne,
-    /// and kept its whole heap awake while standing perfectly still. An
+    /// and kept its whole heap awake while standing perfectly still. With
+    /// `wedged`, contacts that together lift at least half the body's weight
+    /// over the tick, friction included, bear it too: a squeeze between two
+    /// normals that are not opposite enough to cancel is still a squeeze
+    /// when friction holds the body up. An
     /// island held only through joints must also reach something that does
     /// not move, so that two bodies tied together in a slow fall do not hold
     /// each other up.
@@ -112,6 +116,18 @@ extension PhysicsRest {
         }
         for slot in push.indices where slot > 0 && !supported[slot] && push[slot].norm < 0.25 * pressed[slot] {
             supported[slot] = true
+        }
+        if world.changes.wedged && world.thrusts.count == world.contacts.count {
+            // The whole impulse the contacts gave each body, friction included.
+            var lift = Array(repeating: 0.0, count: count)
+            for (index, c) in world.contacts.enumerated() where !c.trigger && c.impulse > 0 {
+                let (a, b) = world.touching[index], up = world.thrusts[index].y
+                (lift[a], lift[b]) = (lift[a] + up, lift[b] - up)
+            }
+            for slot in 1..<count where !supported[slot] && free(slot) && lift[slot] > 0 {
+                let weight = world.settings.gravity * Double(bodies[slot].material.gravity) / bodies[slot].inverseMass
+                if lift[slot] >= 0.5 * weight * Game.timeStep { supported[slot] = true }
+            }
         }
         func tie(_ i: Int, _ j: Int) {
             for (one, other) in [(i, j), (j, i)] where free(one) {

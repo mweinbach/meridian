@@ -132,7 +132,9 @@ struct PhysicsConstraint {
     /// Work is the final accumulated impulse dotted with the mean contact
     /// velocity across the solve. Measuring once here avoids counting the
     /// same energy on every iteration or when a friction row is relaxed.
-    func accumulate(in contact: inout Contact, a: RigidMotion, b: RigidMotion, load: inout PatchLoad) {
+    func accumulate(in contact: inout Contact, a: RigidMotion, b: RigidMotion, load: inout PatchLoad,
+                    thrust: inout D3) {
+        thrust += normal.axis * impulse + u.axis * slide.x + v.axis * slide.y
         let total = Double(contact.impulse) + impulse
         contact.point += (point - contact.point) * (impulse / total)
         let weight = Float(impulse / total)

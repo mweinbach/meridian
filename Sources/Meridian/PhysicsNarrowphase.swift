@@ -121,11 +121,11 @@ extension ContactPatch {
         switch convex.solver.separation(proxy, face, scale: scale.size) {
         case .apart(let distance, let axis, let a, let b):
             if proxy.radius - distance < -scale.skin { return }
-            if seen.strikes(b, along: axis) { (n, depth, onA, real) = (axis, proxy.radius - distance, a, true) }
+            if seen.strikes(b, along: axis, claiming: claims ? surface : nil, basis: m.basis) { (n, depth, onA, real) = (axis, proxy.radius - distance, a, true) }
         case .overlapping(let simplex):
             // A flat difference has no depth of its own; the plane stands.
             if let p = convex.solver.penetration(proxy, face, from: simplex, scale: scale.size) {
-                if seen.strikes(p.onB, along: p.normal) { (n, depth, onA, real) = (p.normal, p.depth + proxy.radius, p.onA, true) }
+                if seen.strikes(p.onB, along: p.normal, claiming: claims ? surface : nil, basis: m.basis) { (n, depth, onA, real) = (p.normal, p.depth + proxy.radius, p.onA, true) }
             } else { real = true }
         }
         convex.manifold(proxy, face, normal: n, depth: depth, onA: onA, margin: scale.margin, mean: false,

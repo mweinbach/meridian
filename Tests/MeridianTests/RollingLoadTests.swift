@@ -163,6 +163,39 @@ final class RollingLoadTests: XCTestCase {
         }
     }
 
+    /// A ball at rest on a slope, its point of contact carried by one
+    /// substep of its weight 0.4 mm/s down the slope and travelling a
+    /// twentieth of that across it, which is what a resting body in a heap
+    /// is left with by its neighbours. With `held` it is held about the axis
+    /// its weight would roll it on, with the whole of its arm. Without, the
+    /// little travel chose the axis, square to the slope, and the weight was
+    /// not resisted at all: in the heaps of the benchmark three rows in four
+    /// on the ground and the walls that travelled slower than one substep of
+    /// their loads were of that kind. A ball that travels faster than that
+    /// is resisted about its own travel either way.
+    func testABallStartingFromRestIsHeldAboutTheAxisItsWeightWouldRollItOn() throws {
+        let radius = 0.25, n = D3(0, 1, 0), pull = D3(0.0004, 0, 0)
+        var ball = RigidBody(Entity(id: "ball", mesh: "sphere", position: D3(0, radius, 0), scale: V3(repeating: Float(2 * radius)),
+                                    body: Body(mass: 60, shape: .sphere)))
+        let floor = RigidBody(Entity(id: "floor", position: D3(0, -0.5, 0), scale: V3(8, 1, 8), solid: true))
+        func row(travel: Double, catches: Bool) throws -> TurningResistance {
+            // Turning about X makes the point travel along Z, across the slope.
+            ball.motion.angular = D3(travel / radius, 0, 0)
+            let surface = ContactSurface(pair: nil, water: nil, wetness: 0, rollingRadius: radius, rollingLimit: 0.003,
+                                         holdsStill: true, travels: true, lean: 0.5, catches: catches)
+            return try XCTUnwrap(TurningResistance(travelling: ball, floor, contact: surface, normal: n, slide: pull, driven: pull))
+        }
+        let rolls = D3(0, 0, -1)
+        let held = try row(travel: 0.00002, catches: true), before = try row(travel: 0.00002, catches: false)
+        XCTAssertEqual(held.axis.projected(on: rolls), 1, accuracy: 1e-12)
+        XCTAssertEqual(held.arm, 0.003, accuracy: 1e-15)
+        XCTAssertEqual(before.axis.projected(on: rolls), 0, accuracy: 1e-12, "the weight's own axis was left free")
+        for catches in [true, false] {
+            let rolling = try row(travel: 0.002, catches: catches)
+            XCTAssertEqual(rolling.axis.projected(on: D3(1, 0, 0)), 1, accuracy: 1e-12)
+        }
+    }
+
     /// A ball turning about the contact normal travels nowhere, so nothing
     /// rolls: it slows at 5 c g / 2R by its spin coefficient, whatever its
     /// rolling coefficient is.

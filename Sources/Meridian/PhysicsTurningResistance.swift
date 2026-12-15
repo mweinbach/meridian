@@ -69,15 +69,20 @@ struct TurningResistance {
             pull = track * pull.projected(on: track)
             pushed = track * slide.projected(on: track)
         }
-        let speed = travel.norm, sliding = slip.norm
-        if 2 * speed > max(2e-9, sliding) {
+        let speed = travel.norm, sliding = slip.norm, size = pull.norm
+        // Nothing slides here but what the loads just added.
+        let still = pushed.norm <= size * (1 + 1e-6)
+        // With `held`: a point that travels slower than one substep of the
+        // loads would carry it is starting from rest. The travel it has left
+        // is too little to be a direction, and the loads' is the one to hold.
+        let starting = contact.catches && contact.holdsStill && size > 0 && speed <= size && still
+        if 2 * speed > max(2e-9, sliding) && !starting {
             axis = normal.crossed(with: travel) / speed
             before = spin.projected(on: axis)
             arm = contact.rollingLimit * (1 - sliding / (2 * speed))
         } else {
             // Standing still: nothing moves here but what the loads just added.
-            let size = pull.norm
-            guard contact.holdsStill, size > 0, pushed.norm <= size * (1 + 1e-6) else { return nil }
+            guard contact.holdsStill, size > 0, still else { return nil }
             before = 0
             axis = normal.crossed(with: pull) / size
             arm = contact.rollingLimit

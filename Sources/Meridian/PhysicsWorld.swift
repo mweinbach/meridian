@@ -71,6 +71,9 @@ struct PhysicsWorld {
     var work = SolverWork()
     var solved = ManifoldCache()
     var contacts = [Contact]()
+    /// For each contact, the whole impulse its rows gave A over the tick,
+    /// friction included. See `PhysicsRest.settle`.
+    var thrusts = [D3]()
     /// The two body slots of each contact report, fixtures by their owner.
     var touching = [(Int, Int)]()
     /// Velocities at the start of the tick, kept while joints exist: a body
@@ -123,6 +126,7 @@ struct PhysicsWorld {
         didSet {
             patch.convex.bounded = changes.depths
             patch.convex.exact = changes.parted
+            patch.claims = changes.claimed
         }
     }
     var calms: Bool { holds }
@@ -153,10 +157,13 @@ struct PhysicsWorld {
         self.surfaces = surfaces
         self.surfaces.resists = changes.spin
         self.surfaces.grows = changes.rollingLoad
+        self.surfaces.catches = changes.held
+        self.surfaces.corners = changes.corners
         mechanism.answers = changes.stops
         mechanism.paces = changes.springs
         dragWork.removeAll(keepingCapacity: true)
         contacts.removeAll(keepingCapacity: true)
+        thrusts.removeAll(keepingCapacity: true)
         touching.removeAll(keepingCapacity: true)
         reports.removeAll(keepingCapacity: true)
         broken.removeAll(keepingCapacity: true)
@@ -423,13 +430,13 @@ struct PhysicsWorld {
         if followsTurning, let turned = TurningSweep.fraction(
             a, b, carriers: (a.owner.map { bodies[$0] }, b.owner.map { bodies[$0] }), duration: duration,
             substep: substep, answered: changes.stalls && answered.contains(pairKey(i, j)),
-            shortest: changes.springs ? 64 : 8) {
+            shortest: changes.springs ? 64 : 8, claims: changes.claimed) {
             probe?.follow(a, b, duration: duration, fraction: turned)
             // A slice cut to nothing is the solver's one chance at this pair.
             if turned <= TurningSweep.instant { answered.insert(pairKey(i, j)) }
             return turned
         }
-        let sweep = physicsSweep(a, b, duration: duration)
+        let sweep = physicsSweep(a, b, duration: duration, claims: changes.claimed)
         guard sweep < 1, reports[pairKey(i, j)] != nil || !manifolds.loads(ManifoldCache.key(i, j)).isEmpty else {
             return sweep
         }
@@ -454,6 +461,7 @@ struct PhysicsWorld {
             let center = patch.hits.reduce(D3.zero) { $0 + $1.arm } / Double(patch.hits.count)
             contacts.append(Contact(a: a.id, b: b.id, normal: V3(patch.hits[0].normal),
                                     trigger: trigger, impulse: 0, point: a.position + center))
+            thrusts.append(.zero)
             touching.append((slot(i), slot(j)))
             if let owner = a.owner { contacts[report].ownerA = bodies[owner].id }
             if let owner = b.owner { contacts[report].ownerB = bodies[owner].id }
