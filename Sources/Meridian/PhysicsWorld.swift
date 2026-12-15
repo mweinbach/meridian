@@ -155,6 +155,7 @@ struct PhysicsWorld {
         self.surfaces.resists = changes.spin
         self.surfaces.grows = changes.rollingLoad
         self.surfaces.catches = changes.held
+        self.surfaces.corners = changes.corners
         mechanism.answers = changes.stops
         mechanism.paces = changes.springs
         dragWork.removeAll(keepingCapacity: true)

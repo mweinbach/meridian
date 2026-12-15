@@ -65,12 +65,18 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// triangle about it left it to another, and a ball there fell through
     /// the ground. See `TriangleMesh.unclaimed`.
     case claimed
+    /// Two bodies that neither roll, touching at a single point, have
+    /// friction against spin there, as a ball has. A box or a hull caught
+    /// at a corner had none, and one held between two corners could turn
+    /// about the line through them for good. Not against a triangle mesh.
+    /// Only with `spin`. See `ContactSurfaces.contact`.
+    case corners
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
-    var springs = true, rollingLoad = true, held = true, claimed = true
+    var springs = true, rollingLoad = true, held = true, claimed = true, corners = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -84,5 +90,6 @@ struct PhysicsChanges: Equatable {
         rollingLoad = !left.contains(.rollingLoad)
         held = !left.contains(.held)
         claimed = !left.contains(.claimed)
+        corners = !left.contains(.corners)
     }
 }

@@ -83,16 +83,20 @@ final class JointBenchmarkTests: XCTestCase {
         // Limbs flung onto one another turn fast, and are stopped where they touch.
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: all).checksum, "4161b94bcbd5dc69")
         // Their heads are balls, which friction now keeps from spinning in place and whose patch grows with
-        // the load, the locks of each joint answer its stops and its friction at once, and two limbs that
-        // meet no longer stop the clock.
+        // the load, the locks of each joint answer its stops and its friction at once, two limbs that
+        // meet no longer stop the clock, and a limb that lands on one corner is kept from spinning there.
         let plain = try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false)
-        XCTAssertEqual(plain.checksum, "cc0d0eae02a7a017")
-        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.rollingLoad]).checksum, "c45ad6ca0459e371")
+        XCTAssertEqual(plain.checksum, "d15e248a097b314b")
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.rollingLoad]).checksum, "3d5dcea0fc58692")
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.corners]).checksum, "cc0d0eae02a7a017")
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.rollingLoad, .corners]).checksum,
+                       "c45ad6ca0459e371")
         // At two seconds the heap is still falling in and overlaps by millimetres whatever the limbs
         // are, so the capsules are judged a little later, once it lies.
         let capsules = try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true)
-        XCTAssertEqual(capsules.checksum, "f257c77e3f3ac2ae")
-        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true, without: [.rollingLoad]).checksum, "cc1bf219ac938a2d")
+        XCTAssertEqual(capsules.checksum, "6870cdf9b8889cc6")
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true, without: [.rollingLoad]).checksum, "91dc475c65f115ec")
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true, without: [.corners]).checksum, "f257c77e3f3ac2ae")
         XCTAssertLessThan(capsules.drift, 0.002)
         XCTAssertLessThan(capsules.penetration, 0.002)
         // Scenes without figures are not touched by the option.

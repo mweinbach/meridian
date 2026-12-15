@@ -54,6 +54,10 @@ struct ContactSurfaces {
     /// Measurement only. False lets the travel left at a point decide the
     /// axis however slow it is. Only with `grows`. See `TurningResistance`.
     var catches = true
+    /// Measurement only. False gives two bodies that do not roll no
+    /// friction against spin where they touch at one point. Only with
+    /// `resists`.
+    var corners = true
 
     private func fluid(at point: D3, basins: [BasinDomain]) -> FluidContact? {
         for tank in tanks {
@@ -116,7 +120,16 @@ struct ContactSurfaces {
         let patch = resists && grows ? normal.map { RollingPatch(a, b, normal: $0) } : nil
         let ra = a.rollingRadius, rb = b.rollingRadius
         let radius = patch?.radius ?? (ra > 0 && rb > 0 ? ra * rb / (ra + rb) : max(ra, rb))
-        if legacy && radius == 0 {
+        // With `corners`: a corner, or any point two bodies that do not roll
+        // touch at alone, is taken as rounded on the thinner of the two, as
+        // the relief of the pair flattens it: the patch a ball of that size
+        // would rest on, and the friction against spin that patch gives.
+        // Not on a triangle mesh, where one point is more often a vertex of
+        // the mesh under a face of the body than a corner of the body: so
+        // taken, it made the landscape settle later (Docs/Settling.md).
+        let size = min(a.half.min() > 0 ? a.half.min() : .infinity, b.half.min() > 0 ? b.half.min() : .infinity)
+        let corner = resists && corners && radius == 0 && rows == 1 && size.isFinite && a.mesh == nil && b.mesh == nil
+        if legacy && radius == 0 && !corner {
             return ContactSurface(pair: nil, water: nil, wetness: 0, rollingRadius: 0, rollingLimit: 0)
         }
         func fallback(_ rigid: RigidBody) -> PhysicalMaterial {
@@ -128,6 +141,12 @@ struct ContactSurfaces {
         let one = lhs ?? fallback(a)
         let two = rhs ?? (b.id.isEmpty ? .preset(terrain?.footing(at: point) ?? .stone) : fallback(b))
         let pair = ContactMaterial(one, two, wetness: film)
+        if corner {
+            let slope = pair.roughness > 0 ? min(0.25, sqrt(pair.roughness / size)) : 0
+            let spin = size * min(pair.friction, pair.spin ?? slope * pair.friction * 2 / 3)
+            return ContactSurface(pair: legacy ? nil : pair, water: water, wetness: Float(film), rollingRadius: 0,
+                                  rollingLimit: 0, spinLimit: spin)
+        }
         // A deformed rolling patch shifts the center of pressure forward.
         // Bound the lever arm by local relief, material loss and traction.
         // The half-width of the patch over the rolling radius: what the
