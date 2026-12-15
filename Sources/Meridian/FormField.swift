@@ -102,6 +102,12 @@ class FormField: @unchecked Sendable {
 /// Smooth minimum of several values that does not depend on their order. A
 /// value more than `blend` above the minimum contributes exactly nothing,
 /// which is what lets a union drop far children.
+///
+/// Two children blend as the usual quadratic smooth minimum, so the field
+/// keeps one slope where the nearer child changes over: halfway between
+/// two shapes the surface has no crease and its normal does not jump. Three
+/// or more children close together deepen the blend further, but never by
+/// more than three quarters of `blend`, which `range` relies on.
 @inline(__always)
 func formBlend(_ values: UnsafeMutableBufferPointer<Float>, count: Int, blend: Float) -> Float {
     var low = Float.infinity, at = -1
@@ -112,7 +118,9 @@ func formBlend(_ values: UnsafeMutableBufferPointer<Float>, count: Int, blend: F
         let h = 1 - (values[i] - low) / blend
         if h > 0 { x += h * h }
     }
-    return low - 0.375 * blend * x / (1 + 0.5 * x)
+    // A quarter of x up to 1, which is all two children reach; past it the
+    // same slope eases off towards three quarters.
+    return low - blend * (x <= 1 ? 0.25 * x : 0.25 + 0.5 * (x - 1) / (x + 1))
 }
 
 /// Union, intersection or difference of fields, each with an optional blend.
