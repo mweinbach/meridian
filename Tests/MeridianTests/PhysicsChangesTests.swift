@@ -29,7 +29,7 @@ final class PhysicsChangesTests: XCTestCase {
     }
 
     /// The corrections made after `held`.
-    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners]
+    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged]
 
     /// Without `held` and those after it, the bytes `rollingLoad` gave
     /// alone; with `rollingLoad` left out, leaving `held` out as well
@@ -86,6 +86,7 @@ final class PhysicsChangesTests: XCTestCase {
         XCTAssertTrue(try moved(.pile, by: .corners), "boxes and gems tumble onto their corners")
         XCTAssertFalse(try moved(.cart, by: .corners), "a wheel is a ball")
         XCTAssertFalse(try moved(.field, by: .corners))
+        XCTAssertFalse(try moved(.pile, by: .wedged), "a rule of sleep moves nothing awake")
     }
 
     func testTheSwitchesNameEveryCorrection() {
@@ -94,7 +95,7 @@ final class PhysicsChangesTests: XCTestCase {
             XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
         }
         XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted", "springs", "rollingLoad", "held",
-                                                                    "claimed", "corners"])
+                                                                    "claimed", "corners", "wedged"])
     }
 
     /// A measurement that leaves corrections out goes on leaving them out in

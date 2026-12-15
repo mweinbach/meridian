@@ -15,7 +15,8 @@ extension IslandSolver {
             repeat {
                 k = Int(rows[m])
                 if constraints[k].impulse > 0 {
-                    constraints[k].accumulate(in: &contacts[report], a: velocities[i], b: velocities[j], load: &load)
+                    constraints[k].accumulate(in: &contacts[report], a: velocities[i], b: velocities[j], load: &load,
+                                              thrust: &thrusts[report])
                 }
                 m += 1
             } while m < rows.endIndex && Int(rows[m]) == k + 1 && constraints[k + 1].report == report

@@ -19,6 +19,7 @@ struct IslandSolver {
     let constraints: UnsafeMutableBufferPointer<PhysicsConstraint>
     let joints: UnsafeMutableBufferPointer<JointConstraint>
     let contacts: UnsafeMutableBufferPointer<Contact>
+    let thrusts: UnsafeMutableBufferPointer<D3>
     let spent: UnsafeMutableBufferPointer<IslandWork>
     let mechanism: MechanismRows?
     let islands: SolverIslands
@@ -245,23 +246,26 @@ extension PhysicsWorld {
                         constraints.withUnsafeMutableBufferPointer { constraints in
                             joints.withUnsafeMutableBufferPointer { joints in
                                 contacts.withUnsafeMutableBufferPointer { contacts in
-                                    spent.withUnsafeMutableBufferPointer { spent in
-                                        var solver = IslandSolver(
-                                            bodies: bodies, velocities: velocities.baseAddress!, shifts: shifts.baseAddress!,
-                                            constraints: constraints, joints: joints, contacts: contacts, spent: spent,
-                                            mechanism: rows, islands: islands, duration: duration,
-                                            velocityIterations: settings.velocityIterations,
-                                            positionIterations: settings.positionIterations, holds: holds)
-                                        solver.boundsDrives = drives
-                                        solver.boundsSprings = springs
-                                        if inStep { return solver.solveInStep() }
-                                        guard workers > 1 else {
-                                            for n in 0..<count { solver.solve(n) }
-                                            return
-                                        }
-                                        let queue = IslandQueue(count)
-                                        DispatchQueue.concurrentPerform(iterations: workers) { _ in
-                                            while let n = queue.take() { solver.solve(n) }
+                                    thrusts.withUnsafeMutableBufferPointer { thrusts in
+                                        spent.withUnsafeMutableBufferPointer { spent in
+                                            var solver = IslandSolver(
+                                                bodies: bodies, velocities: velocities.baseAddress!, shifts: shifts.baseAddress!,
+                                                constraints: constraints, joints: joints, contacts: contacts, thrusts: thrusts,
+                                                spent: spent,
+                                                mechanism: rows, islands: islands, duration: duration,
+                                                velocityIterations: settings.velocityIterations,
+                                                positionIterations: settings.positionIterations, holds: holds)
+                                            solver.boundsDrives = drives
+                                            solver.boundsSprings = springs
+                                            if inStep { return solver.solveInStep() }
+                                            guard workers > 1 else {
+                                                for n in 0..<count { solver.solve(n) }
+                                                return
+                                            }
+                                            let queue = IslandQueue(count)
+                                            DispatchQueue.concurrentPerform(iterations: workers) { _ in
+                                                while let n = queue.take() { solver.solve(n) }
+                                            }
                                         }
                                     }
                                 }

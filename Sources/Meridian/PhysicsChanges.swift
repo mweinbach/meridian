@@ -71,12 +71,18 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// about the line through them for good. Not against a triangle mesh.
     /// Only with `spin`. See `ContactSurfaces.contact`.
     case corners
+    /// A body whose contacts together carry its weight, friction included,
+    /// is borne, though none of them is from below and their pushes do not
+    /// cancel closely enough to count as a squeeze. A ball held between two
+    /// bodies by friction alone, on normals all but level, kept its heap
+    /// awake however still it stood. See `PhysicsRest.settle`.
+    case wedged
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
-    var springs = true, rollingLoad = true, held = true, claimed = true, corners = true
+    var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -91,5 +97,6 @@ struct PhysicsChanges: Equatable {
         held = !left.contains(.held)
         claimed = !left.contains(.claimed)
         corners = !left.contains(.corners)
+        wedged = !left.contains(.wedged)
     }
 }

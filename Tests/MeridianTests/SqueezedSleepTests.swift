@@ -38,7 +38,8 @@ final class SqueezedSleepTests: XCTestCase {
     }
 
     func testLeavingTheChangeOutKeepsTheWedgedBallAwake() throws {
-        let game = try Self.scene(without: [.squeezed])
+        // `wedged` would bear it as well: its walls lift it by friction.
+        let game = try Self.scene(without: [.squeezed, .wedged])
         game.step(ticks: 300)
         XCTAssertEqual(game.bodyReport("ball")?.sleeping, false)
         XCTAssertLessThan(game.entities["ball"]!.velocity.norm, 1e-3, "it is awake though it does not move")

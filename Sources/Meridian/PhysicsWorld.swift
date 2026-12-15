@@ -71,6 +71,9 @@ struct PhysicsWorld {
     var work = SolverWork()
     var solved = ManifoldCache()
     var contacts = [Contact]()
+    /// For each contact, the whole impulse its rows gave A over the tick,
+    /// friction included. See `PhysicsRest.settle`.
+    var thrusts = [D3]()
     /// The two body slots of each contact report, fixtures by their owner.
     var touching = [(Int, Int)]()
     /// Velocities at the start of the tick, kept while joints exist: a body
@@ -160,6 +163,7 @@ struct PhysicsWorld {
         mechanism.paces = changes.springs
         dragWork.removeAll(keepingCapacity: true)
         contacts.removeAll(keepingCapacity: true)
+        thrusts.removeAll(keepingCapacity: true)
         touching.removeAll(keepingCapacity: true)
         reports.removeAll(keepingCapacity: true)
         broken.removeAll(keepingCapacity: true)
@@ -457,6 +461,7 @@ struct PhysicsWorld {
             let center = patch.hits.reduce(D3.zero) { $0 + $1.arm } / Double(patch.hits.count)
             contacts.append(Contact(a: a.id, b: b.id, normal: V3(patch.hits[0].normal),
                                     trigger: trigger, impulse: 0, point: a.position + center))
+            thrusts.append(.zero)
             touching.append((slot(i), slot(j)))
             if let owner = a.owner { contacts[report].ownerA = bodies[owner].id }
             if let owner = b.owner { contacts[report].ownerB = bodies[owner].id }
