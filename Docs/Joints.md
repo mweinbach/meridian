@@ -65,7 +65,7 @@ Forces are newtons on `x`, `y`, `z` and newton-metres on the angular axes. Twist
 
 `drive` on the joint itself pulls A's frame towards a target orientation relative to B's along the shortest arc, with one spring for all three angular axes. It is what powers a ragdoll's bones. It skips the axes the joint locks.
 
-Springs and drives are solved implicitly: a spring stiffer than the step can resolve is damped, never unstable.
+Springs and drives are solved implicitly: a spring stiffer than the step can resolve is damped, never unstable. Nor does one carry its body through anything: what a spring, a soft stop, a drive, a motor of any force or a coupling adds in a slice is bounded by what the body meets, at any stiffness the fields accept and at one to eight substeps, and a body held against a wall by a stretched spring falls asleep there. A kinematic body is the exception, since it goes where it is told: a blade welded to one is dragged through a fixed post unless the weld has a `breakForce` ([Settling.md](Settling.md)).
 
 ## A door with a latch that breaks
 
@@ -261,6 +261,6 @@ A worked example, the door above: add a dynamic door and a solid post, select bo
 - A mechanism that rests its whole weight on the ground through one light part sinks that part a few millimetres further than a free body would.
 - The raised inertia does not conserve angular momentum exactly on the bodies it touches. It acts only on links loaded far beyond their own weight.
 - The continuous sweep that stops fast bodies before they pass through each other follows centres only. It is skipped for a jointed body and something it already touches, because a limb pivoting on a contact would otherwise hold up the whole scene; that contact's own rows keep the two apart.
-- What a motor adds to a body within a slice is not swept, but the position pass no longer turns a motor-driven body further than its own weight carried it, so a thin blade on a strong motor stops at a thin post at any number of substeps ([Settling.md](Settling.md)). `bodyReport` returns `driven: true` for every body of a mechanism that holds a motor. A spring's push is not bounded this way.
+- What a motor or a spring adds to a body within a slice is not swept, but the position pass no longer walks such a body further than its own weight carried it, and a spring's push is paced by the slice, so a thin blade stops at a thin post at any number of substeps ([Settling.md](Settling.md)). `bodyReport` returns `driven: true` for every body of a mechanism that holds a motor.
 - `brokenJoints` names the breaks of the latest tick only. Read it after each step that matters, or check that the joint still exists.
 - Four thousand and ninety-six joints and as many couplings per scene.

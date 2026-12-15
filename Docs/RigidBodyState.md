@@ -95,6 +95,7 @@ Agent operations, Studio, missions and fracture all reach the scene through `ups
 | `cart` | A 300 kg chassis on four sprung 20 kg wheels, driven by its rear axle across generated terrain with the front wheels held turned |
 | `piles`, `mound`, `field`, `crowd` | A hundred separate walls, one large heap, 1,600 crates with a ball rolled through them, and 32 figures apart: see [Islands.md](Islands.md) |
 | `mill`, `rollers` | Fourteen thin blades that motors swing into posts, and forty round bodies rolling and spinning to rest on cloths and ramps: see [Settling.md](Settling.md) |
+| `sprung`, `loaded` | Thirty-six bodies that springs push at thin plates, posts and rails, and balls and drums of four materials rolling to rest on a rubber mat, some under boards: see [Settling.md](Settling.md) |
 
 ```sh
 swift build -c release --product meridian
