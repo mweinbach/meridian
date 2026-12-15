@@ -55,6 +55,7 @@ extension Catalog {
         "exportModel": Operation("Bake a posed entity and its visible children into a static GLB at the selected pivot. Includes UVs, transforms, PBR maps and shading. Animation and physics remain in the editable scene.", required: ["name"], [
             "name": "root entity", "path": "default @models/<name>.glb", "descendants": "include visible descendants, default true",
             "cellSize": "optional model reduction cell in meters, e.g. 0.16 for a distant terrain scan",
+            "bakeBlend": "unwrap parts whose box projection blends and bake their maps as the renderers blend them, default true; false keeps the charted coordinates",
             "registerAs": "optional name for the new model in this scene", "overwrite": "replace an existing file with different contents"
         ]),
         "generateMaterial": Operation("Make a seeded PBR material with aligned base color, tangent normal and occlusion/roughness/metal maps. Surfaces tile except iris, a 30 mm frontal eye chart. Registers the set for put.material.", required: ["name", "pattern"], [
@@ -176,7 +177,8 @@ extension AgentSession {
         let key = try args.optionalString("registerAs")
         if let key { try checkKey(key, kind: "model") }
         let cell: Float? = try args.fields["cellSize"] == nil ? nil : args.float("cellSize", default: 0)
-        let bytes = try game.exportGLB(entity: name, descendants: args.bool("descendants", default: true), cellSize: cell)
+        let bytes = try game.exportGLB(entity: name, descendants: args.bool("descendants", default: true), cellSize: cell,
+                                       bakeBlend: args.bool("bakeBlend", default: true))
         try writeOutputs([path: bytes], overwrite: args.bool("overwrite", default: false))
         let asset = SceneAsset(kind: "model", path: path)
         if let key {

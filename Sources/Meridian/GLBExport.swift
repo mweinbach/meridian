@@ -5,7 +5,11 @@ public extension Game {
     /// The origin is the selected pivot, with orientation, scale, UV projection,
     /// current skinning, cloth and hair baked into each part. Scene logic, rigs,
     /// lights and audio stay in the editable Meridian project.
-    func exportGLB(entity id: String, descendants: Bool = true, cellSize: Float? = nil) throws -> Data {
+    ///
+    /// A part whose box projection blends (`UVMapping.blend`) is unwrapped and
+    /// its maps baked as the renderers blend them, since glTF can only carry
+    /// coordinates. `bakeBlend: false` writes the charted coordinates instead.
+    func exportGLB(entity id: String, descendants: Bool = true, cellSize: Float? = nil, bakeBlend: Bool = true) throws -> Data {
         guard let root = presentedEntity(id) else { throw ModelingError("No entity named \(id)") }
         var ids = [id]
         if descendants {
@@ -32,6 +36,7 @@ public extension Game {
                 let mesh = Mesh(deforming: volume.mesh, vertices: vertices)
                 parts = [draw(entity, mesh: mesh, material: volume.material, part: 0, eye: root.position)]
             }
+            if bakeBlend { parts = parts.map { BoxBlendBake.baked($0)?.draw ?? $0 } }
             if let cellSize {
                 parts = try parts.map { draw in
                     let mesh = try draw.mesh.transformed(scale: draw.scale, yaw: draw.yaw).clustered(cellSize: cellSize)

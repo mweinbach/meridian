@@ -81,22 +81,150 @@ final class BoxBlendTests: XCTestCase {
 
     /// The mesh keeps its charts, for files and for renderers that only know
     /// coordinates, and surfaces that must read their maps once keep to them.
-    /// glTF and USD cannot say "mix projections by the normal", so a blended
-    /// entity exports exactly what the charted one does.
-    func testExportsCarryTheChartedCoordinates() throws {
-        func exported(_ blend: Float) throws -> (glb: Data, usd: String) {
-            let game = Game(terrain: false)
-            game.register(texture: try Self.map { u, v in V4(u, v, 0.5, 1) }, as: "Stone/color")
-            var entity = Entity(id: "rock", mesh: "sphere", position: .zero, scale: V3(1.4, 1, 0.8), yaw: 0.5, pitch: 0.4, roll: 0.3)
-            entity.texture = "Stone/color"
-            entity.uv = UVMapping(projection: .box, rotation: 0.3, blend: blend)
-            try game.upsert(entity)
+    /// glTF and USD cannot say "mix projections by the normal". A blended
+    /// part is exported with a layout of its own and maps baked from the
+    /// blend, unless asked not to; a part without a blend exports as before.
+    func testExportsKeepTheChartsWithoutABlendOrWhenAskedTo() throws {
+        func exported(_ blend: Float, bake: Bool) throws -> (glb: Data, usd: String) {
+            let game = try exporting(blend)
             XCTAssertEqual(game.scene().draws.first?.material.boxBlend != nil, blend > 0)
-            return (try game.exportGLB(entity: "rock"), try game.exportUSD().layer)
+            var options = USDExportOptions()
+            options.bakeBlend = bake
+            return (try game.exportGLB(entity: "rock", bakeBlend: bake), try game.exportUSD(options).layer)
         }
-        let charted = try exported(0), blended = try exported(0.3)
-        XCTAssertEqual(charted.glb, blended.glb)
-        XCTAssertEqual(charted.usd, blended.usd)
+        let charted = try exported(0, bake: false)
+        for (blend, bake) in [(Float(0), true), (0.3, false)] {
+            let other = try exported(blend, bake: bake)
+            XCTAssertEqual(charted.glb, other.glb, "blend \(blend), bake \(bake)")
+            XCTAssertEqual(charted.usd, other.usd, "blend \(blend), bake \(bake)")
+        }
+        XCTAssertNotEqual(charted.glb, try exported(0.3, bake: true).glb)
+    }
+
+    func testGLBCarriesTheBlendWithoutItsLines() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("meridian-blend-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let blended = try exporting(0.3), charted = try exporting(0)
+        let entity = try XCTUnwrap(blended.presentedEntity("rock"))
+        let live = try XCTUnwrap(blended.draws(for: entity, eye: entity.position).first)
+        func imported(_ game: Game) throws -> Draw {
+            let part = try XCTUnwrap(Model(data: game.exportGLB(entity: "rock"), baseURL: folder).parts.first)
+            return Draw(mesh: part.mesh, material: part.material, offset: .zero)
+        }
+        let baked = try imported(blended)
+        XCTAssertTrue(baked.mesh.vertices.allSatisfy { (0...1).contains($0.uv.x) && (0...1).contains($0.uv.y) })
+        XCTAssertEqual(baked.mesh.indices.count, live.mesh.indices.count, "the same triangles")
+        try assertCarriesTheBlend(baked, of: live, "glTF")
+        // The charted file, read the same way, is far off where projections turn.
+        let lined = try compare(try imported(charted), with: live)
+        XCTAssertGreaterThan(lined.colour.worst, 0.15, "the charted export shows no line: the test shows nothing")
+    }
+
+    func testUSDCarriesTheBlendWithoutItsLines() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("meridian-blend-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try exporting(0.3)
+        let package = try game.exportUSD()
+        XCTAssertEqual(Set(package.files.map(\.path)), ["textures/rock_color.png", "textures/rock_normal.png", "textures/rock_orm.png"])
+        let url = folder.appendingPathComponent("export/rock.usda"), project = folder.appendingPathComponent("project")
+        for path in [url.deletingLastPathComponent(), project] {
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        }
+        try package.write(to: url)
+        let fresh = Game(seed: 5, terrain: false)
+        let report = try fresh.importUSD(from: url, assetRoot: project, options: USDImportOptions(name: "Rock"))
+        XCTAssertTrue(report.warnings.isEmpty, "\(report.warnings)")
+        let back = try XCTUnwrap(fresh.presentedEntity("rock")), source = try XCTUnwrap(game.presentedEntity("rock"))
+        let draw = try XCTUnwrap(fresh.draws(for: back, eye: .zero).first)
+        XCTAssertNil(draw.material.boxBlend)
+        try assertCarriesTheBlend(draw, of: try XCTUnwrap(game.draws(for: source, eye: .zero).first), "USD")
+    }
+
+    /// A rock whose maps differ in every direction, mapped by a box turned
+    /// every way, with `blend`.
+    private func exporting(_ blend: Float) throws -> Game {
+        let game = Game(terrain: false)
+        let look = try material()
+        game.register(texture: try XCTUnwrap(look.albedo), as: "Stone/color")
+        game.register(texture: try XCTUnwrap(look.normalMap), as: "Stone/normal")
+        game.register(texture: try XCTUnwrap(look.orm), as: "Stone/orm")
+        var entity = Entity(id: "rock", mesh: "sphere", position: D3(0.3, 1, -0.2), scale: V3(1.4, 1, 0.8),
+                            yaw: 0.5, pitch: 0.4, roll: 0.3)
+        entity.texture = "Stone/color"
+        entity.normalMap = "Stone/normal"
+        entity.orm = "Stone/orm"
+        entity.uv = UVMapping(projection: .box, rotation: 0.3, blend: blend)
+        try game.upsert(entity)
+        return game
+    }
+
+    private struct Gap {
+        var colour = (worst: Float(0), mean: Float(0)), orm = (worst: Float(0), mean: Float(0))
+        /// Cosine of the widest angle between normals, and its mean.
+        var normal = (worst: Float(1), mean: Float(0))
+        /// Points where two or three projections share the weight.
+        var turning = 0, count = 0
+    }
+
+    /// What a file's coordinates and maps give at the middle of each of its
+    /// triangles, against what the blend gives there on the live draw. Both
+    /// draws are in the same place.
+    private func compare(_ file: Draw, with live: Draw) throws -> Gap {
+        let box = try XCTUnwrap(live.material.boxBlend), look = live.material
+        let albedo = try XCTUnwrap(look.albedo), normals = try XCTUnwrap(look.normalMap), orm = try XCTUnwrap(look.orm)
+        var gap = Gap()
+        let v = file.mesh.vertices, indices = file.mesh.indices
+        for i in stride(from: 0, to: indices.count, by: 3) {
+            let a = v[Int(indices[i])], b = v[Int(indices[i + 1])], c = v[Int(indices[i + 2])]
+            let p = file.transform((a.position + b.position + c.position) / 3)
+            let n = file.transformNormal(a.normal + b.normal + c.normal)
+            let uv = (a.uv + b.uv + c.uv) / 3
+            let pa = file.transform(a.position), ab = file.transform(b.position) - pa, ac = file.transform(c.position) - pa
+            let s = b.uv - a.uv, t = c.uv - a.uv, det = s.x * t.y - s.y * t.x
+            guard det != 0 else { continue }
+            let taps = BoxTaps(box, draw: live, position: p, normal: n, dx: .zero, dy: .zero)
+            let local = V3(dot(live.rotate(box.x), n), dot(live.rotate(box.y), n), dot(live.rotate(box.z), n))
+            if box.weights(local).max() < 0.99 { gap.turning += 1 }
+            func add(_ x: Float, to entry: inout (worst: Float, mean: Float)) {
+                entry.worst = max(entry.worst, x)
+                entry.mean += x
+            }
+            let colour = try XCTUnwrap(file.material.albedo).sample(uv, lod: 0) - taps.sample(albedo)
+            add(max(abs(colour.x), abs(colour.y), abs(colour.z)), to: &gap.colour)
+            let rough = try XCTUnwrap(file.material.orm).sample(uv, lod: 0) - taps.sample(orm)
+            add(max(abs(rough.x), abs(rough.y), abs(rough.z)), to: &gap.orm)
+            // The file's texel turned on to the surface in its triangle's own
+            // frame, the way the renderers turn a charted texel.
+            let along = (ab * t.y - ac * s.y) / det, down = (ac * s.x - ab * t.x) / det
+            let texel = try XCTUnwrap(file.material.normalMap).sample(uv, lod: 0)
+            let m = V3(texel.x, texel.y, texel.z) * 2 - V3(repeating: 1)
+            let tangent = normalized(along - n * dot(n, along)), bitangent = cross(n, tangent)
+            let hand: Float = dot(bitangent, down) < 0 ? -1 : 1
+            let turned = normalized(tangent * m.x + bitangent * (m.y * hand) + n * m.z)
+            let cosine = dot(turned, taps.mapped(normals, around: n).normal)
+            gap.normal.worst = min(gap.normal.worst, cosine)
+            gap.normal.mean += cosine
+            gap.count += 1
+        }
+        let count = Float(max(1, gap.count))
+        gap.colour.mean /= count
+        gap.orm.mean /= count
+        gap.normal.mean = gap.normal.mean / count
+        return gap
+    }
+
+    private func assertCarriesTheBlend(_ file: Draw, of live: Draw, _ label: String,
+                                       file path: StaticString = #filePath, line: UInt = #line) throws {
+        let gap = try compare(file, with: live)
+        XCTAssertGreaterThan(gap.turning, gap.count / 10, "\(label): too few points where projections turn", file: path, line: line)
+        // Eight-bit maps, read between texels.
+        XCTAssertLessThan(gap.colour.worst, 0.015, "\(label) colour", file: path, line: line)
+        XCTAssertLessThan(gap.colour.mean, 0.004, "\(label) colour", file: path, line: line)
+        XCTAssertLessThan(gap.orm.worst, 0.015, "\(label) ORM", file: path, line: line)
+        XCTAssertLessThan(gap.orm.mean, 0.004, "\(label) ORM", file: path, line: line)
+        XCTAssertGreaterThan(gap.normal.worst, 0.999, "\(label) normal", file: path, line: line)
+        XCTAssertGreaterThan(gap.normal.mean, 0.9999, "\(label) normal", file: path, line: line)
     }
 
     func testChartsStayInTheMeshAndServeTheSurfacesThatCannotBlend() throws {

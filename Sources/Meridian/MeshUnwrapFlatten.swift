@@ -17,9 +17,22 @@ extension MeshUnwrapSurface {
     /// result is then scaled to the chart's surface area.
     /// Returns false when the chart has no flat image: it is closed, or
     /// the solution folds over itself.
-    func flatten(_ chart: inout MeshUnwrapChart) -> Bool {
+    /// `projected` keeps the view along the mean normal and solves nothing.
+    func flatten(_ chart: inout MeshUnwrapChart, projected: Bool = false) -> Bool {
         let count = chart.points.count
         guard !chart.boundary.isEmpty else { return false }
+        if projected {
+            var mean = D3.zero
+            for face in chart.faces { mean += normal[Int(face)] * area[Int(face)] }
+            let facing = (mean * mean).sum().squareRoot()
+            guard facing > 0.2 * chart.area else { return false }
+            let n = mean / facing, axis = abs(n.x) < 0.6 ? D3(1, 0, 0) : D3(0, 1, 0)
+            var t = axis - n * (axis * n).sum()
+            t /= (t * t).sum().squareRoot()
+            let b = D3(n.y * t.z - n.z * t.y, n.z * t.x - n.x * t.z, n.x * t.y - n.y * t.x)
+            chart.uv = chart.points.map { D2((position[Int($0)] * t).sum(), (position[Int($0)] * b).sum()) }
+            return settle(&chart)
+        }
         func far(from origin: Int) -> Int {
             var best = origin, distance = -1.0
             for i in 0..<count {

@@ -14,7 +14,7 @@ struct USDStageWriter {
     var worldLights: [PointLight] = []
     var worldCurves: [USDLightCurves] = []
     var captures = 0
-    private let names: [ObjectIdentifier: String]
+    private var names: [ObjectIdentifier: String]
     private let full: Bool
     private let tolerance: Double?
 
@@ -66,7 +66,21 @@ struct USDStageWriter {
             let restyled = full && (track.animatedLooks != nil || USDTrack.lookKey(world) != track.lookKey)
             if track.parts.isEmpty || track.deforms || restyled {
                 // A camera entity is never drawn, with or without `cameras`; its placeholder mesh would enclose the lens.
-                let draws = source.camera != nil ? [] : game.draws(for: world, eye: world.position)
+                var draws = source.camera != nil ? [] : game.draws(for: world, eye: world.position)
+                if track.parts.isEmpty && options.polygons {
+                    track.polygon = try USDPolygonMesh(source, draws: draws, world: matrix, game: game, cage: options.subdivision)
+                }
+                if options.bakeBlend && !track.deforms && track.polygon == nil {
+                    // A sampled mesh must keep one topology, and polygons their own
+                    // coordinates; a still mesh can take a layout of its own.
+                    draws = draws.map { draw in
+                        guard let baked = BoxBlendBake.baked(draw) else { return draw }
+                        for (map, kind) in baked.maps where names[ObjectIdentifier(map)] == nil {
+                            names[ObjectIdentifier(map)] = "\(id)_\(kind)"
+                        }
+                        return baked.draw
+                    }
+                }
                 let look = game.appearance(of: source)
                 let height = look.visualMaterial.flatMap(game.visualMaterial(named:))?.height.flatMap(game.texture)
                 if track.looks.isEmpty { track.looks = draws.map(\.material) }
@@ -74,9 +88,6 @@ struct USDStageWriter {
                 if track.parts.isEmpty || track.deforms {
                     let library = source.visualMaterial != nil && VisualMaterial.capture(source).neutral == source
                         && game.model(source.mesh) == nil ? source.visualMaterial : nil
-                    if track.parts.isEmpty && options.polygons {
-                        track.polygon = try USDPolygonMesh(source, draws: draws, world: matrix, game: game, cage: options.subdivision)
-                    }
                     for (i, draw) in draws.enumerated() {
                         var sample = Self.sample(draw, world: matrix)
                         if let looks = track.animatedLooks, i < looks.count { sample.material = materials.name(of: looks[i]) }

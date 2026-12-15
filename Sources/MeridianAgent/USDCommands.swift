@@ -22,7 +22,8 @@ extension Catalog {
             "cameras": "camera entities become UsdGeomCamera prims and lenses use tenths of a stage unit, default false",
             "skeletons": "rigged models become UsdSkel skeletons, skinned meshes and blend shapes with a sampled SkelAnimation, default false",
             "polygons": "polygon-modelled shapes keep n-gon faces, creases and corner sharpness, default false",
-            "subdivision": "with polygons, a stack ending in subdivide exports its cage as catmullClark, default false"
+            "subdivision": "with polygons, a stack ending in subdivide exports its cage as catmullClark, default false",
+            "bakeBlend": "unwrap parts whose box projection blends and bake their maps as the renderers blend them, default true; false keeps the charted coordinates"
         ]),
         "importUSD": Operation("Import a .usda, or a .usdz with a text root layer: Xforms and meshes become entities with OBJ mesh assets, UsdPreviewSurface networks become library materials and textures, cameras and lights become scene content. Binary .usdc is refused.", required: ["source", "name"], [
             "source": "workspace-relative file, or an @folder project path",
@@ -69,6 +70,7 @@ extension AgentSession {
         options.skeletons = try a.bool("skeletons", default: false)
         options.polygons = try a.bool("polygons", default: false)
         options.subdivision = try a.bool("subdivision", default: false)
+        options.bakeBlend = try a.bool("bakeBlend", default: true)
         let folder = url.deletingPathExtension().lastPathComponent + "_textures"
         let package: USDPackage
         do {

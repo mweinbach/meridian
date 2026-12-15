@@ -41,6 +41,11 @@ public struct USDExportOptions: Sendable, Equatable {
     /// With `polygons`, a stack ending in subdivision exports its cage with
     /// `subdivisionScheme = "catmullClark"` instead of the refined faces.
     public var subdivision = false
+    /// A part whose box projection blends is unwrapped and its maps baked as
+    /// the renderers blend them, since USD can only carry coordinates. Off,
+    /// the part keeps its charted coordinates and their lines. Parts whose
+    /// points are time-sampled keep them either way.
+    public var bakeBlend = true
 
     public static let defaultTolerance = 1e-6
 

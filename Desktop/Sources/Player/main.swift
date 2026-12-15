@@ -1,6 +1,6 @@
 import CSDL3
 import Foundation
-import Meridian
+@_spi(MeridianShaders) import Meridian
 import MeridianGL
 
 struct PlayerError: Error, CustomStringConvertible {
@@ -189,6 +189,8 @@ func play(window: OpaquePointer, options: Options) throws {
         let settings = try RenderSettings(width: Int(width), height: Int(height), scale: options.scale ?? resolution.scale,
                                           exposure: options.exposure)
         let scene = game.scene(aspect: settings.renderAspect)
+        // A capture shows blended parts from their bakes, not as they look while baking.
+        if options.smoke != nil && !first { scene.settleBakes() }
         try renderer.present(scene, settings: settings)
         try renderer.drawMission(game, settings: settings, feedback: feedback, gamepad: pad?.showsPrompts == true)
         if let url = options.smoke, !first {
