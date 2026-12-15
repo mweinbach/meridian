@@ -49,10 +49,13 @@ private func buildHeadland(in game: Game) throws {
     try game.modelShape(ShapeRecipe(kind: "torus", radius: 2.76, thickness: 0.049, segments: 64), as: "Gallery rail")
 
     func piece(_ id: String, _ mesh: String, _ p: D3, _ tint: V3, scale: V3 = V3(repeating: 1),
-               parent: String? = "Lighthouse", metal: Float = 0, emission: V3 = .zero, solid: Bool = false) throws {
+               parent: String? = "Lighthouse", metal: Float = 0, emission: V3 = .zero, solid: Bool = false,
+               lights: Bool? = nil) throws {
         let units = parent == "Lighthouse" ? towerSize : V3(repeating: 1)
-        try game.upsert(Entity(id: id, mesh: mesh, position: p / D3(units), scale: scale / units, color: tint, emission: emission,
-                               metallic: metal, roughness: metal > 0 ? 0.31 : 0.76, parent: parent, solid: solid))
+        var entity = Entity(id: id, mesh: mesh, position: p / D3(units), scale: scale / units, color: tint, emission: emission,
+                            metallic: metal, roughness: metal > 0 ? 0.31 : 0.76, parent: parent, solid: solid)
+        entity.emissionLight = lights
+        try game.upsert(entity)
     }
     try piece("Lighthouse", "Tapered masonry", origin, chalk, scale: towerSize, parent: nil, solid: true)
     try piece("Foundation", "Granite plinth", D3(0, -8, 0), stone, scale: baseSize, solid: true)
@@ -63,7 +66,7 @@ private func buildHeadland(in game: Game) throws {
     try piece("Lantern room", "Cylinder", D3(0, 7, 0), red, scale: V3(1.71, 1.45, 1.71))
     try piece("Sill", "Cylinder", D3(0, 0.72, 0), iron, scale: V3(1.06, 0.09, 1.06), parent: "Lantern room", metal: 0.82)
     try piece("Fresnel lens", "Cylinder", D3(0, 1.38, 0), brass, scale: V3(0.87, 1.22, 0.87),
-              parent: "Lantern room", metal: 0.5, emission: V3(5, 2.15, 0.48))
+              parent: "Lantern room", metal: 0.5, emission: V3(5, 2.15, 0.48), lights: false)
     try piece("Roof", "Copper cap", D3(0, 9.95, 0), red, metal: 0.43)
     try piece("Finial", "sphere", D3(0, 1.48, 0), brass, scale: V3(repeating: 0.27), parent: "Roof", metal: 0.84)
     try piece("Lightning rod", "Cylinder", D3(0, 2.18, 0), iron, scale: V3(0.037, 1.5, 0.037), parent: "Roof", metal: 0.82)
@@ -82,6 +85,8 @@ private func buildHeadland(in game: Game) throws {
     try piece("Latch", "sphere", D3(0.26, -0.02, 0.9), brass, scale: V3(0.07, 0.037, 0.31), parent: "Entrance", metal: 0.8)
     try piece("Window", "cube", D3(0, 2.59, 2.32), iron, scale: V3(0.75, 1.56, 0.27), metal: 0.47)
     try piece("Pane", "cube", D3(0, 0, 0.51), brass, scale: V3(0.72, 0.84, 0.17), parent: "Window", emission: V3(1, 0.44, 0.12))
+    // The lens and the porch lantern each have a light here that stands for
+    // their glow, so their own glow lights nothing a second time.
     game.environment.lights = [
         PointLight(position: origin + D3(-1.1, 8.8, 1.46), color: V3(1, 0.49, 0.14), intensity: 34, radius: 9),
         PointLight(position: origin + D3(0, -3.8, 3.75), color: V3(1, 0.64, 0.26), intensity: 7, radius: 5)
@@ -95,8 +100,10 @@ private func buildHeadland(in game: Game) throws {
     for (id, y) in [("Lamp base", -0.55), ("Lamp cap", 0.55)] {
         try piece(id, "Cylinder", D3(0, y, 0), iron, scale: V3(1.25, 0.14, 1.25), parent: "Signal lamp", metal: 0.8)
     }
-    try game.upsert(Entity(id: "Porch lantern", mesh: "Cylinder", position: origin + D3(0, -3.8, 3.75),
-                           scale: V3(0.21, 0.55, 0.21), color: brass, emission: V3(5, 2.15, 0.48), hidden: true))
+    var lantern = Entity(id: "Porch lantern", mesh: "Cylinder", position: origin + D3(0, -3.8, 3.75),
+                         scale: V3(0.21, 0.55, 0.21), color: brass, emission: V3(5, 2.15, 0.48), hidden: true)
+    lantern.emissionLight = false
+    try game.upsert(lantern)
     try game.setMission(title: "The Night Watch", steps: [
         MissionStep(target: "Signal lamp", title: "Collect the signal lamp", radius: 2.5, hide: true),
         MissionStep(target: "Foundation", title: "Reach the lighthouse", radius: 10, automatic: true, checkpoint: true),

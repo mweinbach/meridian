@@ -96,7 +96,10 @@ final class IrradianceTests: XCTestCase {
     }
 
     func testOpeningAndReclosingOneSectionChangesOnlyExposedSideOfReceiver() throws {
-        let cache = IrradianceCache(), camera = Camera(position: eye), env = environment()
+        // With no emitter lights the gather carries the source's glow itself.
+        var env = environment()
+        env.emitterBudget = 0
+        let cache = IrradianceCache(), camera = Camera(position: eye)
         let sheet = panel(), wall = panel(twoSided: true)
         let yaw: Float = 0.7
         let receiver = Draw(mesh: wall, material: Material(), offset: V3(0, 0, -2), scale: V3(6, 2, 1), yaw: yaw)
@@ -125,6 +128,8 @@ final class IrradianceTests: XCTestCase {
         let game = Game(terrain: false)
         game.camera = Camera(position: eye, fovY: 0.04)
         game.environment = environment()
+        // With no emitter lights the gather carries the source's glow itself.
+        game.environment.emitterBudget = 0
         game.register(mesh: panel(twoSided: true), as: "plaster")
         try game.upsert(Entity(id: "A", mesh: "plaster", position: eye + D3(0, 0, -2)))
         try game.upsert(Entity(id: "source", position: eye + D3(0, 0, 1), scale: V3(20, 20, 0.1),

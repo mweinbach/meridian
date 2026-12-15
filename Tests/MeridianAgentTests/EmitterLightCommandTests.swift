@@ -1,0 +1,185 @@
+#if canImport(Metal)
+import Metal
+#endif
+import Foundation
+import XCTest
+@_spi(MeridianShaders) @testable import Meridian
+@testable import MeridianAgent
+
+/// The switch and the budget for light from emitting surfaces as an agent
+/// sets them, what a render reports, and the three presets in
+/// Examples/Emission held against the CPU path tracer.
+final class EmitterLightCommandTests: XCTestCase {
+    private static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var session: AgentSession!
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        session = try AgentSession(workspace: root)
+    }
+
+    override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
+
+    @discardableResult private func call(_ command: String, ok: Bool = true,
+                                        file: StaticString = #filePath, line: UInt = #line) throws -> JSON {
+        let response = try session.execute(Data(command.utf8))
+        XCTAssertEqual(response.ok, ok, String(decoding: response.response.prefix(768), as: UTF8.self), file: file, line: line)
+        let body = try JSONDecoder().decode(JSON.self, from: response.response)
+        return try body.at(ok ? "/result" : "/error") ?? .null
+    }
+
+    func testSchemaListsTheSwitchOnPutAndTheBudgetOnEnvironment() throws {
+        let server = MCPServer(session: session)
+        func request(_ method: String, _ parameters: String = "{}") throws -> JSON {
+            let json = #"{"jsonrpc":"2.0","id":1,"method":"\#(method)","params":\#(parameters)}"#
+            return try JSONDecoder().decode(JSON.self, from: XCTUnwrap(server.execute(Data(json.utf8))))
+        }
+        _ = try request("initialize", #"{"protocolVersion":"2025-11-25"}"#)
+        guard case .array(let tools) = try request("tools/list").at("/result/tools") else { return XCTFail("MCP tools missing") }
+        let put = try XCTUnwrap(tools.first { try $0.at("/name") == .string("put") })
+        XCTAssertEqual(try put.at("/inputSchema/properties/emissionLight/type"), .array([.string("boolean"), .string("null")]))
+        let environment = try XCTUnwrap(tools.first { try $0.at("/name") == .string("environment") })
+        let budget = try XCTUnwrap(environment.at("/inputSchema/properties/emitterBudget"))
+        XCTAssertEqual(try budget.at("/type"), .array([.string("integer"), .string("null")]))
+        XCTAssertEqual(try budget.at("/maximum")?.number, Double(SceneEnvironment.emitterLimit))
+        XCTAssertEqual(try budget.at("/minimum")?.number, 0)
+        let render = try XCTUnwrap(tools.first { try $0.at("/name") == .string("render") })
+        guard case .string(let description)? = try render.at("/description") else { return XCTFail("render has no description") }
+        XCTAssertTrue(description.contains("emitters"))
+    }
+
+    func testPutSetsTheSwitchEnvironmentSetsTheBudgetAndRenderReportsTheLights() throws {
+        try call(#"{"op":"reset","terrain":false}"#)
+        try call(#"{"op":"environment","sunColor":[0,0,0],"fogDensity":0}"#)
+        try call(#"{"op":"put","name":"floor","mesh":"cube","position":[0,-0.5,-4],"scale":[8,1,8],"color":[0.6,0.6,0.6]}"#)
+        try call(#"{"op":"put","name":"lamp","mesh":"sphere","position":[0,1,-4],"scale":[0.4,0.4,0.4],"emission":[6,5,4]}"#)
+        try call(#"{"op":"put","name":"block","mesh":"cube","position":[1,0.3,-4],"scale":[0.4,0.6,0.4]}"#)
+        try call(#"{"op":"camera","position":[0,1.5,0],"yaw":0,"pitch":-0.3}"#)
+        let render = #"{"op":"render","width":64,"height":36}"#
+        func luminance(_ result: JSON) throws -> Double { try XCTUnwrap(result.at("/meanLuminance")?.number) }
+
+        let lit = try call(render)
+        XCTAssertEqual(try lit.at("/emitters"), .object(["found": .integer(1), "kept": .integer(1), "merged": .integer(0),
+                                                        "shadowed": .integer(1)]))
+        XCTAssertNil(try call(#"{"op":"render","width":32,"height":18,"samples":2,"bounces":2}"#).at("/emitters"))
+
+        try call(#"{"op":"put","name":"lamp","emissionLight":false}"#)
+        XCTAssertEqual(session.game.entities["lamp"]?.emissionLight, false)
+        let glow = try call(render)
+        XCTAssertNil(try glow.at("/emitters"))
+        // The sky lights most of this frame; the lamp's share of it is what goes.
+        XCTAssertLessThan(try luminance(glow), try luminance(lit) * 0.97)
+        try call(#"{"op":"put","name":"lamp","emissionLight":"on"}"#, ok: false)
+        try call(#"{"op":"put","name":"lamp","emissionLight":null}"#)
+        XCTAssertNil(session.game.entities["lamp"]?.emissionLight)
+        XCTAssertFalse(String(decoding: try session.game.save(), as: UTF8.self).contains("emissionLight"))
+        XCTAssertEqual(try luminance(call(render)), try luminance(lit))
+
+        // Its own light stands in for the glow until the switch says both.
+        try call(#"{"op":"put","name":"lamp","light":{"position":[0,0,0],"intensity":3,"radius":6}}"#)
+        XCTAssertNil(try call(render).at("/emitters"))
+        try call(#"{"op":"put","name":"lamp","emissionLight":true}"#)
+        XCTAssertEqual(try call(render).at("/emitters/kept"), .integer(1))
+        try call(#"{"op":"put","name":"lamp","light":null,"emissionLight":null}"#)
+
+        try call(#"{"op":"environment","emitterBudget":0}"#)
+        XCTAssertEqual(session.game.environment.emitterBudget, 0)
+        let off = try call(render)
+        XCTAssertNil(try off.at("/emitters"))
+        XCTAssertEqual(try luminance(off), try luminance(glow))
+        for bad in ["33", "-1", "1.5", #""all""#] {
+            try call(#"{"op":"environment","emitterBudget":\#(bad)}"#, ok: false)
+            XCTAssertEqual(session.game.environment.emitterBudget, 0)
+        }
+        try call(#"{"op":"environment","emitterBudget":null}"#)
+        XCTAssertNil(session.game.environment.emitterBudget)
+        XCTAssertFalse(String(decoding: try session.game.save(), as: UTF8.self).contains("emitterBudget"))
+
+        // Forty lamps: the report says how many were folded together.
+        for i in 0..<40 {
+            try call(#"{"op":"put","name":"bulb \#(i)","mesh":"sphere","position":[\#(Double(i) * 0.4 - 8),2,-6],"scale":[0.1,0.1,0.1],"emission":[2,2,2]}"#)
+        }
+        XCTAssertEqual(try call(render).at("/emitters"), .object(["found": .integer(41), "kept": .integer(32), "merged": .integer(17),
+                                                                 "shadowed": .integer(4)]))
+        try call(#"{"op":"environment","emitterBudget":8}"#)
+        XCTAssertEqual(try call(render).at("/emitters/kept"), .integer(8))
+        XCTAssertEqual(try call(render).at("/emitters/merged"), .integer(35))
+    }
+
+    /// Mean luminance over the pixels that show a surface which does not
+    /// itself emit: the part of the frame that is lit, not the lights.
+    private func lit(_ frame: HDRFrame, _ mask: [Bool]) -> Float {
+        var total = 0.0, count = 0
+        for i in frame.pixels.indices where mask[i] {
+            total += Double(rayLuminance(frame.pixels[i]))
+            count += 1
+        }
+        return Float(total / Double(max(1, count)))
+    }
+
+    /// The software rasteriser and both Metal rasterisers give the lit part
+    /// of each preset the path tracer's mean luminance. Against a path trace
+    /// of one bounce, which is what `indirect` carries, they are within 10%.
+    /// Against the presets' own four to six bounces they are within 10% over
+    /// the lava, under an open sky, and within 25% in the two closed rooms,
+    /// where the later bounces the rasterisers do not have are a fifth of the light.
+    func testEachEmissionPresetReadsLikeItsPathTraceInEveryRasteriser() throws {
+        let width = 192, height = 108
+        let settings = try RenderSettings(width: width, height: height)
+        for (name, tolerance, bounces) in [("LampPanel", Float(0.25), 5), ("LavaCracks", 0.1, 4), ("NeonSign", 0.25, 6)] {
+            let text = try String(contentsOf: Self.repository.appendingPathComponent("Examples/Emission/\(name).jsonl"),
+                                  encoding: .utf8)
+            for (n, line) in text.split(separator: "\n").enumerated() where !line.contains(#""op":"render""#) {
+                // The presets make their maps at a size for a full frame.
+                let small = line.replacingOccurrences(of: #""size":1024"#, with: #""size":256"#)
+                    .replacingOccurrences(of: #""width":1024,"height":512"#, with: #""width":256,"height":128"#)
+                let reply = try session.execute(Data(small.utf8))
+                XCTAssertTrue(reply.ok, "\(name):\(n + 1) " + String(decoding: reply.response.prefix(400), as: UTF8.self))
+            }
+            let game = session.game, aspect = Float(width) / Float(height)
+            let traced = game.scene(indirect: false, from: game.viewCamera, aspect: aspect)
+            let passes = PassTracer().render(traced, previous: nil, width: width, height: height, passes: [.emission, .depth])
+            // A pixel beside an emitter or the sky carries some of it in every
+            // renderer's own way of filtering, so those are left out.
+            let plain = passes.emission.indices.map { passes.emission[$0] == .zero && passes.depth[$0] < PassFrame.background }
+            let mask = plain.indices.map { i in
+                let x = i % width, y = i / width
+                return (max(0, y - 1)...min(height - 1, y + 1)).allSatisfy { row in
+                    (max(0, x - 1)...min(width - 1, x + 1)).allSatisfy { plain[row * width + $0] }
+                }
+            }
+            XCTAssertGreaterThan(mask.filter { $0 }.count, 400, name)
+            let reference = lit(try RayRenderer().render(traced, settings: settings, samples: 48, bounces: bounces), mask)
+            XCTAssertGreaterThan(reference, 0.02, name)
+            let once = lit(try RayRenderer().render(traced, settings: settings, samples: 48, bounces: 1), mask)
+
+            var scene = game.scene(indirect: true, from: game.viewCamera, aspect: aspect)
+            XCTAssertGreaterThanOrEqual(scene.emitterReport.found, 1, name)
+            var renderers: [(String, (RenderScene) throws -> HDRFrame)] = [("software", { SoftwareRenderer().render($0, settings: settings) })]
+            #if canImport(MetalKit)
+            if MTLCreateSystemDefaultDevice() != nil {
+                let metal = try MetalRenderer()
+                renderers.append(("metal", { try metal.render($0, settings: settings) }))
+                #if compiler(>=6.4) && canImport(MetalFX)
+                if #available(macOS 27.0, iOS 27.0, *), DirectMetalRenderer.isSupported {
+                    let direct = try DirectMetalRenderer()
+                    renderers.append(("metal 4", { try direct.render($0, settings: settings) }))
+                }
+                #endif
+            }
+            #endif
+            for (label, render) in renderers {
+                let found = lit(try render(scene), mask)
+                XCTAssertEqual(found, once, accuracy: once * 0.1, "\(name) \(label), one bounce")
+                XCTAssertEqual(found, reference, accuracy: reference * tolerance, "\(name) \(label)")
+                print("emission preset \(name) \(label): lit mean \(found) against path traced \(reference), \(once) at one bounce")
+            }
+            // Without the emitters' light the same frame is far from it.
+            scene.emitterBudget = 0
+            let dark = lit(SoftwareRenderer().render(scene, settings: settings), mask)
+            XCTAssertLessThan(dark, reference * 0.6, "\(name) is lit by its emitters")
+        }
+    }
+}

@@ -92,6 +92,9 @@ public struct SceneEnvironment: Codable, Sendable, Equatable {
     public var lights: [PointLight] = []
     /// Gain for the local ray-traced irradiance field in raster renderers.
     public var indirect: Float?
+    /// The most real-time lights made of emitting surfaces, 0...32. Absent
+    /// means 32; zero leaves every emitter as a glow that lights nothing.
+    public var emitterBudget: Int?
     public var skyLight: SkyLight?
     /// Half the width of the local sun-shadow volume. Set this for a close set.
     public var shadowRadius: Float?
@@ -115,7 +118,7 @@ public struct SceneEnvironment: Codable, Sendable, Equatable {
         let magnitude = length(sunDirection)
         return magnitude > 0 && magnitude.isFinite && sunColor.validRadiance && (0...10).contains(fogDensity)
             && (0...4).contains(indirect ?? 0) && (0.1...1000).contains(shadowRadius ?? 60)
-            && (0...16).contains(geometryError ?? 1)
+            && (0...16).contains(geometryError ?? 1) && (0...EmitterLights.most).contains(emitterBudget ?? 0)
             && (1...16384).contains(textureBudgetMiB ?? 1)
             && skyLight?.isValid != false && effects?.isValid != false && ocean?.isValid != false && skin?.isValid != false
             && lights.allSatisfy(\.isValid) && weather?.isValid != false && weatherSystem?.isValid != false

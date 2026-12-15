@@ -52,6 +52,7 @@ struct SoftwareLighting: Sendable {
     private let lights: [LocalLight]
     private let grid: LightGrid
     private let shadows: SoftwareShadows?
+    private let emitters: SoftwareEmitters?
     private let shadowOffset: V3
     let imageLighting: ImageLighting?
     let ocean: Ocean?
@@ -64,7 +65,9 @@ struct SoftwareLighting: Sendable {
     let bedAbsorption: V3?
     private let heightAboveSea: Float
 
-    init(_ scene: RenderScene, extent: V2, shadows: SoftwareShadows?, reflection: HDRFrame?) {
+    init(_ scene: RenderScene, extent: V2, shadows: SoftwareShadows?, reflection: HDRFrame?,
+         emitters: SoftwareEmitters? = nil) {
+        self.emitters = emitters
         let camera = scene.camera
         imageLighting = scene.imageLighting
         ocean = scene.ocean
@@ -268,7 +271,8 @@ struct SoftwareLighting: Sendable {
 
     /// `emitted` is the radiance the surface gives off at this point: the
     /// material's emission, scaled by its emission map where it has one. It
-    /// is added after lighting; a raster surface glows but casts no light.
+    /// is added after lighting. The light it casts on other surfaces comes
+    /// from `emitters`, which a surface takes none of its own from.
     func surface(_ s: SoftwareSurface, position: V3, view: V3, draw: Draw, emitted: V3? = nil) -> V3 {
         let material = draw.material
         let f0 = mix(V3(repeating: s.character.hasCornea ? 0.021 : 0.04), s.base, s.metallic)
@@ -306,7 +310,8 @@ struct SoftwareLighting: Sendable {
         let visible = foliage || s.character.active || dot(s.normal, sun) > 0 ? visibility(receiver, s.geometric) : 0
         var color = indirect * s.occlusion + (emitted ?? material.emission)
         color += direct(normal: s.normal, view: view, position: position, diffuse: diffuse, f0: f0,
-                        roughness: s.roughness, visible: visible, character: s.character)
+                        roughness: s.roughness, visible: visible, character: s.character,
+                        own: emitters?.set.own(draw), geometric: s.geometric)
         if foliage {
             // Thin leaves transmit light from the back, especially toward the sun.
             let forward = saturate(dot(-view, sun))
@@ -317,7 +322,8 @@ struct SoftwareLighting: Sendable {
     }
 
     func direct(normal: V3, view: V3, position: V3, diffuse: V3, f0: V3,
-                roughness: Float, visible: Float, character: CharacterLighting? = nil) -> V3 {
+                roughness: Float, visible: Float, character: CharacterLighting? = nil,
+                own: UInt32? = nil, geometric: V3? = nil) -> V3 {
         let nv = max(0.001, dot(normal, view))
         let k = (roughness + 1) * (roughness + 1) * 0.125
         let alpha = roughness * roughness, a2 = alpha * alpha
@@ -345,10 +351,15 @@ struct SoftwareLighting: Sendable {
                                        light: light, roughness: width) ?? standard
         }
         var result = visible > 0 ? brdf(sun, spread: sunSpread) * radiance * visible : V3.zero
-        if lights.isEmpty { return result }
+        if lights.isEmpty && (emitters == nil || own == nil) { return result }
         let uv = V2(repeating: 0.5) + V2(dot(right, position), -dot(up, position)) * projectionScale /
             max(0.000001, dot(forward, position))
-        var mask = grid.mask(at: uv)
+        if let emitters, let own {
+            result += emitters.light(at: position, uv: uv, normal: normal, geometric: geometric ?? normal, view: view,
+                                     own: own, diffuse: diffuse, f0: f0, roughness: roughness,
+                                     point: character?.active == true ? { brdf($0) } : nil)
+        }
+        var mask = lights.isEmpty ? 0 : grid.mask(at: uv)
         while mask != 0 {
             let light = lights[mask.trailingZeroBitCount]
             mask &= mask - 1

@@ -78,6 +78,10 @@ public struct Entity: Codable, Sendable, Equatable {
     public var emissionMap: String?
     /// Multiplies the emitted radiance of the colour and the map. Absent means 1.
     public var emissionStrength: Float?
+    /// Whether the real-time renderers light the scene from this entity's
+    /// glow. Absent, it does unless the entity carries its own `light`,
+    /// which then stands in for it. Path tracers always carry the glow's light.
+    public var emissionLight: Bool?
     /// Attach visual children in parent model rest space, not joint-local axes.
     public var joint: String?
     /// Layers, joint keys and constraints over the clip, on the world clock.
@@ -1188,6 +1192,7 @@ public final class Game {
             var surface = Material(color: entity.liquidColor, roughness: entity.liquidRoughness,
                                    emission: entity.emitted(.zero, mapped: false), albedo: albedo, normalMap: normal,
                                    kind: .liquid, orm: orm)
+            surface.emissionLight = source.lightsFromEmission
             if let liquid = entity.liquid {
                 let quality = selectedLiquidQuality(for: entity, eye: eye, fovY: fovY ?? viewCamera.fovY, override: liquidQuality)
                 mesh = liquidMesh(entity.id, quality: quality)
@@ -1219,6 +1224,7 @@ public final class Game {
                 material.color *= entity.color
                 material.emissionMap = glow ?? material.emissionMap
                 material.emission = entity.emitted(material.emission, mapped: glow != nil)
+                material.emissionLight = source.lightsFromEmission
                 material.albedo = albedo ?? material.albedo
                 material.normalMap = normal ?? material.normalMap
                 material.orm = orm ?? material.orm
@@ -1242,6 +1248,7 @@ public final class Game {
         var material = Material(color: entity.color, metallic: entity.metallic, roughness: entity.roughness,
                                 emission: entity.emitted(.zero, mapped: glow != nil), albedo: colorMap, normalMap: normal,
                                 kind: kind, orm: orm, alphaCutoff: cutoff, emissionMap: glow)
+        material.emissionLight = source.lightsFromEmission
         basinFilm?.bind(&material, entity:entity, game:self)
         if entity.cloth != nil { applyFabricMoisture(to: &material, on: entity) }
         if entity.fracture != nil || entity.fragment != nil {
@@ -1442,6 +1449,7 @@ public final class Game {
                                 weather: environment.weather, cloudOffset: V2(cloudPhase))
         frame.shadowRadius = camera.lens?.shadowRadius ?? environment.shadowRadius
         frame.geometryError = environment.geometryError ?? 1
+        frame.emitterBudget = environment.emitterBudget ?? EmitterLights.most
         frame.textureBudgetMiB = environment.textureBudgetMiB
         if override == nil && environment.textureBudgetMiB == nil {
             frame.upcomingCamera = playback == nil ? approachingCamera() : destination

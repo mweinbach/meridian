@@ -1,6 +1,6 @@
 {"op":"reset","terrain":false}
 {"op":"generateTexture","name":"NeonSign","width":1024,"height":512,"exr":["emission"],"nodes":{"edge":{"kind":"tiles","count":[4,2],"gap":0.1,"round":0.3,"output":"edge"},"id":{"kind":"tiles","count":[4,2],"gap":0.1,"round":0.3,"output":"id"},"inner":{"kind":"smoothstep","input":"edge","low":0.1,"high":0.14},"outer":{"kind":"smoothstep","input":"edge","low":0.22,"high":0.18},"tube":{"kind":"multiply","a":"inner","b":"outer"},"hue":{"kind":"ramp","input":"id","stops":[[0,"#ff2a6d"],[0.34,"#05d9e8"],[0.67,"#ffb000"],[1,"#b14aff"]]},"lit":{"kind":"multiply","a":"tube","b":"hue"},"glow":{"kind":"blur","input":"lit","radius":0.02},"haze":{"kind":"multiply","a":"glow","b":0.25},"sum":{"kind":"add","a":"lit","b":"haze"},"emission":{"kind":"multiply","a":"sum","b":14}},"outputs":{"color":"#0b0b0d","emission":"emission"}}
-{"op":"environment","sunColor":[0,0,0],"fogDensity":0}
+{"op":"environment","sunColor":[0,0,0],"fogDensity":0,"indirect":1}
 {"op":"put","name":"floor","mesh":"cube","position":[0,-0.05,-3.0],"scale":[6.2,0.1,6.2],"color":[0.22,0.22,0.24],"roughness":0.3}
 {"op":"put","name":"ceiling","mesh":"cube","position":[0,3.05,-3.0],"scale":[6.2,0.1,6.2],"color":[0.6,0.6,0.6],"roughness":0.9}
 {"op":"put","name":"back","mesh":"cube","position":[0,1.5,-6.05],"scale":[6.2,3.0,0.1],"color":[0.6,0.6,0.6],"roughness":0.9}
@@ -15,3 +15,4 @@
 {"op":"render","width":640,"height":360,"samples":512,"bounces":6,"exposure":1.5,"png":"@renders/NeonSign-cpu.png"}
 {"op":"render","width":640,"height":360,"backend":"metal","samples":512,"bounces":6,"exposure":1.5,"png":"@renders/NeonSign-metal.png"}
 {"op":"render","width":640,"height":360,"backend":"metal","exposure":1.5,"png":"@renders/NeonSign-raster.png"}
+{"op":"render","width":640,"height":360,"exposure":1.5,"png":"@renders/NeonSign-software.png"}

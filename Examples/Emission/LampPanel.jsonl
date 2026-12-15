@@ -1,5 +1,5 @@
 {"op":"reset","terrain":false}
-{"op":"environment","sunColor":[0,0,0],"fogDensity":0}
+{"op":"environment","sunColor":[0,0,0],"fogDensity":0,"indirect":1}
 {"op":"put","name":"floor","mesh":"cube","position":[0,-0.05,-3.0],"scale":[6.2,0.1,6.2],"color":[0.35,0.35,0.35],"roughness":0.8}
 {"op":"put","name":"ceiling","mesh":"cube","position":[0,3.05,-3.0],"scale":[6.2,0.1,6.2],"color":[0.12,0.12,0.12],"roughness":0.9}
 {"op":"put","name":"back","mesh":"cube","position":[0,1.5,-6.05],"scale":[6.2,3.0,0.1],"color":[0.12,0.12,0.12],"roughness":0.9}
@@ -15,3 +15,4 @@
 {"op":"render","width":640,"height":360,"samples":256,"bounces":5,"exposure":0.5,"png":"@renders/LampPanel-cpu-clamp.png","clamp":4}
 {"op":"render","width":640,"height":360,"backend":"metal","samples":256,"bounces":5,"exposure":0.5,"png":"@renders/LampPanel-metal.png"}
 {"op":"render","width":640,"height":360,"backend":"metal","exposure":0.5,"png":"@renders/LampPanel-raster.png"}
+{"op":"render","width":640,"height":360,"exposure":0.5,"png":"@renders/LampPanel-software.png"}

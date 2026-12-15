@@ -27,8 +27,8 @@ final class DirectFrame {
         allocator = try device.makeCommandAllocator(descriptor: MTL4CommandAllocatorDescriptor())
         residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         let descriptor = MTL4ArgumentTableDescriptor()
-        descriptor.maxBufferBindCount = 3
-        descriptor.maxTextureBindCount = 12
+        descriptor.maxBufferBindCount = 4
+        descriptor.maxTextureBindCount = 14
         descriptor.initializeBindings = true
         table = try device.makeArgumentTable(descriptor: descriptor)
     }
@@ -64,13 +64,15 @@ final class DirectFrame {
     func record<Result>(_ plan: MetalFrame, outputUniforms: Int, encode: () throws -> Result) throws -> Result {
         try wait()
         let shadows = plan.casters.count + (plan.distantCasters?.count ?? 0)
+            + plan.emitters.views.reduce(0) { $0 + $1.casters.count }
         let count = shadows + plan.reflectedDraws.count + plan.draws.count + plan.overlays.count
             + plan.oceans.count + plan.liquids.count + plan.closedLiquids.count + plan.whitewater.count + plan.panes.count
             + (plan.foamOrder == .crossing ? plan.whitewater.count + plan.panes.count : 0)
         let optics = plan.optics.map { $0.x > 6 ? 2 : 1 } ?? 0
         let params = outputUniforms + optics + (plan.grade == nil ? 0 : 1)
         let views = 1 + (plan.reflection == nil ? 0 : 1) + (plan.distantCasters == nil ? 0 : 1)
-        let bytes = Self.stride(FrameUniforms.self) * views
+        let bytes = Self.stride(FrameUniforms.self) * views + Self.stride(EmitterUniforms.self) * 2
+            + Self.stride(EmitterFace.self) * plan.emitters.views.count
             + Self.stride(ObjectUniforms.self) * count + Self.stride(MetalPost.Uniforms.self) * params
         if (uniforms?.length ?? 0) < bytes {
             let device = command.device

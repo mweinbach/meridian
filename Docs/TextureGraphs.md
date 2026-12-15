@@ -72,7 +72,7 @@ The graph works in linear values and is not limited to 0…1. Multiply the lit p
 
 Without `exr` the same graph writes a PNG that stops at 1, and the sign is eight times dimmer. `emissionStrength` on `put` or `material` scales either kind of map.
 
-`Examples/Emission` has three scenes lit only by emission: `NeonSign.jsonl` (a generated sign lighting a room), `LavaCracks.jsonl` (glowing cracks from the `cracks` node) and `LampPanel.jsonl` (a plain panel with a colour and a strength). Each renders with the CPU path tracer, the Metal path tracer and the Metal rasteriser into `Renders/`.
+`Examples/Emission` has three scenes lit only by emission: `NeonSign.jsonl` (a generated sign lighting a room), `LavaCracks.jsonl` (glowing cracks from the `cracks` node) and `LampPanel.jsonl` (a plain panel with a colour and a strength). Each renders with the CPU path tracer, the Metal path tracer, the Metal rasteriser and the software rasteriser into `Renders/`. The two rasterisers light the scene from the same surfaces; see [Materials](Materials.md#light-from-emission-in-the-rasterisers).
 
 ## Tiling
 

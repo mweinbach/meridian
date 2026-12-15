@@ -29,7 +29,13 @@ final class GlassTests: XCTestCase {
         return scene
     }
 
-    private func glow(_ color: V3) -> Material { Material(color: .zero, metallic: 1, emission: color) }
+    /// A flat colour to look at through the glass. It lights nothing, so a
+    /// pixel is exactly what lies behind it.
+    private func glow(_ color: V3) -> Material {
+        var material = Material(color: .zero, metallic: 1, emission: color)
+        material.emissionLight = false
+        return material
+    }
 
     private func raster(_ scene: RenderScene, size: Int = 1) throws -> [V3] {
         SoftwareRenderer().render(scene, settings: try RenderSettings(width: size, height: size)).pixels
