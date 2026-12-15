@@ -252,6 +252,7 @@ struct FormTidyMesh {
         var result = FormSurface()
         result.blocks = original.blocks
         result.cells = original.cells
+        result.thin = original.thin
         var place = [UInt32](repeating: .max, count: positions.count)
         for t in 0..<alive.count where alive[t] { for k in 0..<3 { place[Int(indices[t * 3 + k])] = 0 } }
         result.positions.reserveCapacity(positions.count)
@@ -260,6 +261,7 @@ struct FormTidyMesh {
             place[v] = UInt32(result.positions.count)
             result.positions.append(positions[v])
             result.normals.append(normals[v])
+            if !original.sizes.isEmpty { result.sizes.append(original.sizes[v]) }
         }
         result.indices.reserveCapacity(indices.count)
         for t in 0..<alive.count where alive[t] {

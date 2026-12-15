@@ -18,6 +18,38 @@ final class FormStrataTests: XCTestCase {
         XCTAssertGreaterThan(build.upper.z, 0.4, "beds stand out of the face")
     }
 
+    /// Vertices that stand up as the tip of a spike: the corners of the triangles round one add up to
+    /// much less than a full turn. A flat, creased or folded surface gives a full turn; the corner of a box, three quarters.
+    static func spikes(_ mesh: Mesh) -> Int {
+        var turn: [SIMD3<UInt32>: Float] = [:]
+        for t in stride(from: 0, to: mesh.indices.count, by: 3) {
+            let p = (0..<3).map { mesh.vertices[Int(mesh.indices[t + $0])].position }
+            for k in 0..<3 {
+                let a = normalized(p[(k + 1) % 3] - p[k]), b = normalized(p[(k + 2) % 3] - p[k])
+                turn[SIMD3(p[k].x.bitPattern, p[k].y.bitPattern, p[k].z.bitPattern), default: 0] += acosf(max(-1, min(1, dot(a, b))))
+            }
+        }
+        return turn.values.filter { $0 < 2 * .pi * 0.6 }.count
+    }
+
+    /// The seams between beds are grooves the cells can hold, not cuts that mesh as rows of spikes.
+    func testSeamsBetweenBedsHaveNoSpikes() throws {
+        func cliff(_ extra: String) throws -> (Mesh, MeshRepairReport) {
+            let (build, report) = try FormTesting.solid(#"{"detail":0.02,"form":{"kind":"strata","thickness":0.3,"amplitude":0.16,"angle":0.06,"seed":5\#(extra),"children":[{"kind":"box","size":[2.4,1.8,0.8]}]}}"#)
+            return (try FormTesting.whole(build), report)
+        }
+        let (cut, _) = try cliff(#","blend":0"#), (round, report) = try cliff("")
+        let before = Self.spikes(cut), after = Self.spikes(round)
+        XCTAssertGreaterThan(before, 40, "the old seam no longer shows the fault")
+        XCTAssertLessThan(after * 8, before)
+        XCTAssertEqual(report.shells, 1)
+        // The beds still stand out and the seams still pinch in: somewhere between two middles the face falls back to nothing.
+        let strata = FormStrata(child: FormBox(size: V3(2, 2, 2), round: 0), normal: V3(0, 1, 0), thickness: 0.25, amplitude: 0.05, seed: 3, seam: 0.4)
+        let across = (0...200).map { strata.offset(V3(0.3, 0.125 + Float($0) * 0.00125, 1)) }
+        XCTAssertLessThan(across.min()!, 1e-5)
+        XCTAssertGreaterThan(max(across.first!, across.last!), 0.005)
+    }
+
     func testFractureCutsFlatFacesAndStaysClosed() throws {
         let (build, report) = try FormTesting.solid(#"{"detail":0.02,"sharpAngle":30,"form":{"kind":"fracture","count":6,"amplitude":0.15,"seed":4,"children":[{"kind":"sphere","radius":0.5}]}}"#)
         XCTAssertEqual(report.shells, 1)

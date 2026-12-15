@@ -20,6 +20,7 @@ extension Catalog {
             "seed": "whole number mixed into every displace seed, to reshuffle the whole recipe at once, default 0",
             "minimumShell": "leave out separate pieces with fewer triangles than this: crumbs broken off by noise and bubbles in gaps thinner than a cell. Default 0 keeps all; the result reports shells and droppedShells",
             "tidy": "fold and turn away the needle-thin triangles meshing leaves along slanting or wandering creases, keeping the mesh closed, manifold and its creases in place, default true. false gives the mesh exactly as first meshed",
+            "thin": "hold features thinner than two cells: halve the cells, up to three times, wherever a plate, wall, wire or slot is too thin for them, so features down to a quarter of detail come out closed, whole and at their true thickness. The reply's thin says how far it went and lists what was thinner still. Default true; false meshes everything at the one cell size, as before",
             "unwrap": "give each part its own texture layout with the defaults of unwrapMesh, default false. UVs are zero otherwise; use put.uv box mapping or unwrapMesh later",
             "threads": "worker threads, 1...64, default every core. The result does not depend on it",
             "previewOnly": "report the detail, cell counts and predicted triangles, vertices and bytes without building, writing or registering",
@@ -50,6 +51,8 @@ private struct FormReport: Encodable {
     var shells, droppedShells: Int?
     /// Shape of the worst triangle, 1 when equilateral and 0 for a needle.
     var minimumQuality: Float?
+    /// What was done about features thinner than two cells, and what was too thin to hold.
+    var thin: FormThinReport?
     let lower, upper: V3
     let parts: [Part]
     var unwrapped: Bool?
@@ -87,7 +90,7 @@ extension AgentSession {
     /// The recipe fields of a request, decoded and checked as the engine will read them.
     func formRecipe(_ a: Arguments) throws -> FormRecipe {
         var fields: [String: JSON] = [:]
-        for key in ["form", "detail", "resolution", "triangleBudget", "lower", "upper", "sharpAngle", "seed", "minimumShell", "tidy"] { fields[key] = a.fields[key] }
+        for key in ["form", "detail", "resolution", "triangleBudget", "lower", "upper", "sharpAngle", "seed", "minimumShell", "tidy", "thin"] { fields[key] = a.fields[key] }
         guard case .object = fields["form"] else { throw Fault("form must be a node object with a kind") }
         do {
             return try JSONDecoder().decode(FormRecipe.self, from: JSONEncoder().encode(fields))
@@ -135,7 +138,7 @@ extension AgentSession {
             vertices: build.vertices, triangles: build.triangles,
             meshBytes: build.vertices * MemoryLayout<Vertex>.stride + build.triangles * 12,
             surfaceCells: build.surfaceCells, fileBytes: output.bytes, shells: build.shells, droppedShells: build.droppedShells,
-            minimumQuality: build.minimumQuality, lower: build.lower, upper: build.upper,
+            minimumQuality: build.minimumQuality, thin: build.thin, lower: build.lower, upper: build.upper,
             parts: build.parts.enumerated().map {
                 .init(index: $0.offset, name: $0.element.name, material: "\(key) \($0.offset + 1)",
                       vertices: $0.element.mesh.vertices.count, triangles: $0.element.mesh.indices.count / 3)

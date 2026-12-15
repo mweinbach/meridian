@@ -13,24 +13,51 @@ extension FormRecipe {
             }
         }
         var surface = FormSurface()
-        for attempt in 0..<8 {
-            guard let grid = FormGrid(around: ready.bounds, cell: ready.detail) else { throw ModelingError("The form is too large for its detail") }
+        let finds = thin ?? true
+        var levels = finds ? FormThin.levels : 0
+        /// Triangles the thin features took before the budget had them cut less finely.
+        var wanted = 0
+        /// Cells are to be halved, so the grid sits where no halved cell has a wall on the side of the form's box.
+        var halving = false
+        var attempt = 0
+        while attempt < 12 {
+            let spare = halving && levels > 0 ? FormGrid.spareForHalving : 2.5
+            guard let grid = FormGrid(around: ready.bounds, cell: ready.detail, spare: spare) else { throw ModelingError("The form is too large for its detail") }
             surface = FormMesher(root: ready.field, grid: grid, threads: threads, wantsParts: !ready.parts.isEmpty, relaxes: true,
-                                 tidies: tidy ?? true).surface()
-            let triangles = surface.indices.count / 3
+                                 tidies: tidy ?? true, probes: finds, levels: levels, asks: levels > 0 && !halving,
+                                 plain: ready.plain, relief: ready.relief).surface()
+            if surface.halves {
+                halving = true
+                continue
+            }
+            defer { attempt += 1 }
+            let triangles = surface.indices.count / 3, fine = surface.thin.refinedTriangles
             if triangles <= ready.budget { break }
-            guard !ready.fixed, attempt < 7 else {
+            // Thin features cut finer took most of the budget, or the cell size is not ours to change: halve them once less.
+            if levels > 0, fine > 0, ready.fixed || fine > ready.budget / 2 {
+                levels -= 1
+                wanted = max(wanted, triangles)
+                continue
+            }
+            guard !ready.fixed, attempt < 11 else {
                 throw ModelingError("The form has \(triangles) triangles at a detail of \(ready.detail) m, over the budget of \(ready.budget). Use a coarser detail or a larger triangleBudget")
             }
-            // The prediction ran short, as it can on a rough surface. Coarsen by what the miss calls for.
+            // The prediction ran short, as it can on a rough surface or one with thin features cut finer.
+            // Coarsen by what the miss calls for.
             let detail = ready.detail * Float((Double(triangles) / Double(ready.budget)).squareRoot()) * 1.03
             let seed = FormRecipe(form: form, detail: detail, triangleBudget: ready.budget, lower: lower, upper: upper,
-                                  sharpAngle: sharpAngle, seed: self.seed)
+                                  sharpAngle: sharpAngle, seed: self.seed, thin: thin)
             ready = try seed.prepared(texture, threads: threads)
             ready.fixed = false
         }
+        guard surface.indices.count / 3 <= ready.budget else {
+            throw ModelingError("The form has \(surface.indices.count / 3) triangles at a detail of \(ready.detail) m, over the budget of \(ready.budget). Use a coarser detail or a larger triangleBudget")
+        }
+        guard !surface.indices.isEmpty || wanted == 0 else {
+            throw ModelingError("The form is thinner than a cell of \(ready.detail) m, and meshing it finely enough to hold takes \(wanted) triangles, over the budget of \(ready.budget). Use a larger triangleBudget or a finer detail")
+        }
         guard !surface.indices.isEmpty else {
-            throw ModelingError("The form has no surface at a detail of \(ready.detail) m: it is empty, or thinner than a cell")
+            throw ModelingError("The form has no surface at a detail of \(ready.detail) m: it is empty, or thinner than \(finds ? "a quarter of " : "")a cell")
         }
         guard (0...FormRecipe.maximumTriangles).contains(minimumShell ?? 0) else {
             throw ModelingError("minimumShell is a triangle count within 0...\(FormRecipe.maximumTriangles)")
@@ -47,7 +74,7 @@ extension FormRecipe {
                          cells: (0..<3).map { Int(grid.cells[$0]) }, surfaceCells: surface.cells,
                          vertices: shaded.vertices.count, triangles: surface.indices.count / 3, lower: low, upper: high,
                          shells: pieces.shells, droppedShells: pieces.dropped,
-                         minimumQuality: FormTidy.worst(surface, threads: threads))
+                         minimumQuality: FormTidy.worst(surface, threads: threads), thin: finds ? surface.thin : nil)
     }
 
     /// One mesh per part that has triangles: untagged surface first, then the recipe's parts in order.

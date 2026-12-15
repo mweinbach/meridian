@@ -64,6 +64,54 @@ final class TextureErosionTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(laid.min()!, 0)
     }
 
+    func testFocusGathersWaterIntoChannels() {
+        let size = 96, input = cone(size), n = size * size
+        var erosion = TextureErosion(iterations: 30, strength: 2, deposition: 0.5, talus: 35, thermal: 0, relief: 0.25)
+        let spread = erosion.run(input, threads: 2)
+        erosion.focus = 8
+        let gathered = erosion.run(input, threads: 2)
+        // The same rain runs in fewer texels: the wettest fiftieth carry a larger share of all the water passing.
+        func share(_ plane: TexturePlane) -> Float {
+            let water = (0..<n).map { expf(plane.channels[1][$0] * logf(Float(n))) }.sorted()
+            return water[(n * 49 / 50)...].reduce(0, +) / water.reduce(0, +)
+        }
+        XCTAssertGreaterThan(share(gathered), share(spread) * 1.15)
+        XCTAssertGreaterThan(gathered.channels[1].max()!, spread.channels[1].max()! + 0.03, "and the wettest texel carries more")
+        // Left at 1, focus changes nothing.
+        erosion.focus = 1
+        let again = erosion.run(input, threads: 5)
+        for c in 0..<3 { XCTAssertEqual(Array(again.channels[c]), Array(spread.channels[c])) }
+    }
+
+    func testTheFloodFillsHollowsAndOrdersTexelsByHeight() {
+        // Bumps with hollows between them, on a slope.
+        let w = 48, h = 40, n = w * h
+        var ground = [Float](repeating: 0, count: n)
+        for y in 0..<h { for x in 0..<w { ground[y * w + x] = 0.3 + 0.2 * sinf(Float(x) * 0.7) * cosf(Float(y) * 0.9) + 0.004 * Float(x) } }
+        var flood = TextureFlood(width: w, height: h), surface = [Float](repeating: -1, count: 2 * n)
+        flood.fill(ground, into: &surface, stride: 2)
+        let filled = (0..<n).map { surface[2 * $0] }
+        // Every texel once, lowest first, ties by index.
+        XCTAssertEqual(Set(flood.order).count, n)
+        for k in 1..<n {
+            let a = Int(flood.order[k - 1]), b = Int(flood.order[k])
+            XCTAssertTrue(filled[a] < filled[b] || (filled[a] == filled[b] && a < b), "out of order at \(k)")
+        }
+        // Edges keep their height; inside, a texel is its own height, or a step above its lowest neighbour when that is higher.
+        var raised = 0
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = y * w + x
+                guard x > 0, y > 0, x < w - 1, y < h - 1 else { XCTAssertEqual(filled[i], ground[i]); continue }
+                var lowest = Float.infinity
+                for dy in -1...1 { for dx in -1...1 where dx != 0 || dy != 0 { lowest = min(lowest, filled[i + dy * w + dx]) } }
+                XCTAssertEqual(filled[i], max(ground[i], lowest + TextureFlood.step))
+                if filled[i] > ground[i] { raised += 1 }
+            }
+        }
+        XCTAssertGreaterThan(raised, 20, "the hollows were filled")
+    }
+
     func testSteepSlopesSlumpToTheTalusAngle() {
         let size = 32, plane = TexturePlane(width: size, height: size, channels: 1)
         plane.channels[0][16 * size + 16] = 1

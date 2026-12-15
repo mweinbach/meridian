@@ -112,7 +112,7 @@ public struct FormNode: Codable, Sendable, Equatable {
         "radial": ["children", "count", "axis", "angle", "blend"],
         "displace": ["children", "amplitude", "noise", "frequency", "seed", "octaves", "lacunarity", "gain",
                      "map", "channel", "projection", "axis", "size", "midpoint"],
-        "strata": ["children", "thickness", "amplitude", "angle", "axis", "seed"],
+        "strata": ["children", "thickness", "amplitude", "angle", "axis", "seed", "blend"],
         "fracture": ["children", "count", "amplitude", "seed", "blend"],
     ]
 

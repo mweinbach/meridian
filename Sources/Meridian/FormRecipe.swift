@@ -27,10 +27,14 @@ public struct FormRecipe: Codable, Sendable, Equatable {
     /// Fold and turn away the needle-thin triangles meshing leaves along
     /// slanting creases. Default true; false keeps the mesh as first meshed.
     public var tidy: Bool?
+    /// Halve the cells, up to three times, wherever a wall, plate, wire or
+    /// slot is too thin for them, and report what is thinner still. Default
+    /// true; false meshes every part with the one cell size.
+    public var thin: Bool?
 
     public init(form: FormNode, detail: Float? = nil, resolution: Int? = nil, triangleBudget: Int? = nil,
                 lower: V3? = nil, upper: V3? = nil, sharpAngle: Float? = nil, seed: UInt32? = nil, minimumShell: Int? = nil,
-                tidy: Bool? = nil) {
+                tidy: Bool? = nil, thin: Bool? = nil) {
         self.form = form
         self.detail = detail
         self.resolution = resolution
@@ -41,6 +45,7 @@ public struct FormRecipe: Codable, Sendable, Equatable {
         self.seed = seed
         self.minimumShell = minimumShell
         self.tidy = tidy
+        self.thin = thin
     }
 }
 
@@ -75,6 +80,8 @@ public struct FormBuild: Sendable {
     public var shells = 1, droppedShells = 0
     /// Shape of the worst triangle: 4√3 times its area over the sum of its squared sides, 1 when equilateral.
     public var minimumQuality: Float = 0
+    /// What was done about features thinner than two cells. Nil when `thin` was false.
+    public var thin: FormThinReport?
 }
 
 extension FormRecipe {
@@ -88,10 +95,15 @@ extension FormRecipe {
         var fixed: Bool
         var budget: Int
         var sharpAngle: Float
+        /// The form before relief roughened it, where thin features are looked for. Nil when it has no relief.
+        var plain: FormField?
+        /// The most relief moves the surface from the plain form.
+        var relief: Float = 0
     }
 
-    private func compiled(_ texture: @escaping (String) -> Texture2D?, detail: Float) throws -> (FormField, [FormPart], FormBounds) {
+    private func compiled(_ texture: @escaping (String) -> Texture2D?, detail: Float, plain: Bool = false) throws -> (FormField, [FormPart], FormBounds, Float) {
         var compiler = FormCompiler(texture: texture, detail: detail, seed: seed ?? 0)
+        compiler.plain = plain
         var field = try compiler.compile(form)
         var bounds = field.bounds
         if lower != nil || upper != nil {
@@ -107,7 +119,7 @@ extension FormRecipe {
         guard bounds.isFinite else {
             throw ModelingError("The form has no end. Give lower and upper, the corners of the box to cut it to")
         }
-        return (field, compiler.parts, bounds)
+        return (field, compiler.parts, bounds, compiler.relief)
     }
 
     func prepared(_ texture: @escaping (String) -> Texture2D?, threads: Int) throws -> Prepared {
@@ -122,7 +134,7 @@ extension FormRecipe {
         }
         let angle = sharpAngle ?? 40
         guard angle.isFinite, (0...180).contains(angle) else { throw ModelingError("sharpAngle must be within 0...180 degrees") }
-        var (field, parts, bounds) = try compiled(texture, detail: detail ?? 0.01)
+        var (field, parts, bounds, relief) = try compiled(texture, detail: detail ?? 0.01)
         let longest = max(bounds.size.x, bounds.size.y, bounds.size.z)
         var size: Float, fixed = true
         if let detail {
@@ -138,8 +150,10 @@ extension FormRecipe {
         guard FormGrid(around: bounds, cell: size) != nil else {
             throw ModelingError("A detail of \(size) m needs more than 16384 cells across a form \(longest) m long. Use a detail of at least \(longest / 16000) m")
         }
-        if detail == nil { (field, parts, bounds) = try compiled(texture, detail: size) }
-        return Prepared(field: field, parts: parts, bounds: bounds, detail: size, fixed: fixed, budget: budget, sharpAngle: angle)
+        if detail == nil { (field, parts, bounds, relief) = try compiled(texture, detail: size) }
+        let plain = relief > 0 && thin ?? true ? try compiled(texture, detail: size, plain: true).0 : nil
+        return Prepared(field: field, parts: parts, bounds: bounds, detail: size, fixed: fixed, budget: budget, sharpAngle: angle,
+                        plain: plain, relief: relief)
     }
 
     /// Triangles at a cell size, counted by meshing without shading.
