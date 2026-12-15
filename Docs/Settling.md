@@ -1,6 +1,6 @@
 # Driven bodies, friction against turning, and bodies that settle
 
-Nine corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
+Ten corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
 
 | `without` | What it leaves out |
 | --- | --- |
@@ -13,13 +13,14 @@ Nine corrections to the rigid-body solver. Each can be left out for a measuremen
 | `parted` | The millimetre by which `depths` still let a point be deeper than its pair, so that the position pass cannot part a pair that touches |
 | `springs` | The bound on what a spring, a soft stop, an unbounded motor or a gear pushes a body through |
 | `rollingLoad` | Rolling resisted by the travel of the contact, on a patch that grows with the load |
+| `held` | A point starting from rest held about the axis its loads would roll it on, under `rollingLoad` |
 
 ```sh
 .build/release/meridian call physicsBenchmark '{"scene":"ragdolls","ticks":600,"without":"spin,stops"}'
 .build/release/meridian call physicsBenchmark '{"ticks":120,"without":"all"}'
 ```
 
-`"without":"all"` gives every checksum the benchmark had before them, and `"without":"springs,rollingLoad"` every one it had with the first seven. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to both sets of bytes. A fork and a load keep the switches of the game they came from.
+`"without":"all"` gives every checksum the benchmark had before them, `"without":"springs,rollingLoad,held"` every one it had with the first seven, and `"without":"held"` every one `rollingLoad` gave on its own. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to both sets of bytes. A fork and a load keep the switches of the game they came from.
 
 ## A body a motor drives
 
@@ -108,6 +109,10 @@ where `Ra` and `Rb` are the two radii there, a flat side counting as no curvatur
 
 Before `rollingLoad` every turn about any tangent was resisted as rolling on the body's radius.
 
+**A point starting from rest (`held`).** Without `held`, a point counted as rolling whenever its travel was more than half its slip, however small both were. A body at rest in a hollow, on a slope or against a wall keeps a little travel from the solver, a few micrometres a second, so it was resisted about the axis of that travel and nothing held it about the axis its weight would roll it on. Every row of one landscape run was counted: 142,903 rows on the ground and walls rolled on a point travelling slower than one substep of its loads would carry it, against 391 before `rollingLoad`, and 71,796 held a body against starting to roll, against 162,749. In the pile it was 55,077 against 246, and 14,830 against 34,118. Bodies resisted about the wrong axis crept, and their heaps slept later.
+
+With `held`, a point that travels slower than one substep of its loads would carry it, and at which nothing slides but what those loads just added, is held about the loads' axis, as it was before. Anything faster rolls as above. Only heaps on the ground move: the pile, shapes, landscape, scatter and mound. `RollingLoadTests` pass with it as without it.
+
 **Coefficients.** A physical material may set `rolling` and `spin`, each from 0 to 1 and saved only when set. Of two materials the larger decides, and neither moment can exceed what sliding friction gives at the full radius. Where no material sets one it is derived from the pair and the load, through the half-width of the patch the two meet over (`RollingPatch.swift`):
 
 ```
@@ -118,7 +123,7 @@ rolling  = lossFactor · min(1/4, sqrt(relief +  k² a²) / R)      k = 3π/16; 
 spin     = friction   · min(1/6, sqrt(4/9 relief + k² a²) / R)   k = 3π/16;  for a roller  16/9π² b²
 ```
 
-The relief is what there was before, so a body that weighs nothing to speak of rolls as it did. The Hertz part grows with the load: the rolling of a heavy ball, or of one under a stack, by up to the cube root of it. `3π/16` is the moment of the Hertz pressure over half the circle, which a share `lossFactor` of is not given back, and the moment of Coulomb friction over the whole of it. `youngModulus` and `poissonRatio` of the two physical materials give `E*`; no new field was needed. The load is the one the pair bore in the slice before, all its points together.
+The relief is what there was before, so a body that weighs nothing to speak of rolls as it did. The Hertz part grows with the load: the rolling of a heavy ball, or of one under a stack, by up to the cube root of it. For rolling, `3π/16` is the ball's constant in Johnson's resistance of a patch that loses part of the work of loading it, `(3/16) α a / R`, with `α = π · lossFactor` the share lost; the roller's `2/3` is `(2/3π) α` in the same way. For spin it is the moment of Coulomb friction over the Hertz circle, `(3π/16) a N`. `youngModulus` and `poissonRatio` of the two physical materials give `E*`; no new field was needed. The load is the one the pair bore in the slice before, all its points together.
 
 On stone, each body solid and of its own material, a quarter of a metre in radius, the wheel 20 cm wide. In brackets, relief alone, which is the coefficient before:
 
@@ -156,6 +161,8 @@ The ball stops 5.7 m on. `bodyReport` returns `turning`, one entry for each coll
 - *Rolling is derived, and now with the load, by default.* For stone, wood and steel on stone the load adds less than 2%: the relief of the surfaces is what they roll on, and a ball let go on a floor still rolls a long way. It matters where something is soft. A solid quarter-metre rubber ball on stone is resisted 62% more, a rubber wheel 12%, a steel ball on a rubber mat four and a half times as much, and a stone ball on soft ground more as well: 35% on grass, 27% on sand, 42% on snow and 2% on gravel. Those are the cases a patch sized by relief alone had wrong. What slows a body there is the stiffness its ground was already given, not a new figure. A scene that wants a ball to stop sets `rolling`, which takes precedence over both parts.
 - *Spin friction is new and is on*, at the derived value, about 0.02 for the same pair. This changes existing scenes: a ball left spinning on the spot stops within a few seconds where it never did. It is taken as a correction, since no surface with friction lets a ball spin for ever.
 - *The hold against starting to roll is on.* It changes nothing for a body that was already rolling, and lets a round body stand on a slope shallower than its rolling coefficient, about a twentieth of a degree for stone.
+
+**The rubber ball, worked by hand.** A solid rubber ball of a quarter metre, 73.3 kg, bears 719 N on stone. The pair's `E*` is 10.46 MPa, so `a = (3 · 719 · 0.25 / 4 E*)^(1/3)` = 23.4 mm. The roughness of the two together is 0.000471, so relief alone is `sqrt(0.25 · 0.000471)` = 10.9 mm and gives 0.19 · 10.9 / 250 = 0.00825. With the load the arm is `sqrt(10.9² + (0.589 · 23.4)²)` = 17.5 mm and the coefficient 0.01335, 62% more. The Hertz part alone would give 0.0105, Johnson's `(3/16) α a / R` with `α = π · 0.19`. The least certain figure is `α`: half of that or twice it would make the rise 18% or 173%. A solid rubber tyre on a hard floor is commonly put at 0.01 to 0.02; relief alone was under that and the two together are inside it.
 
 Measured, debug build, `TurningFrictionTests`:
 
@@ -243,23 +250,23 @@ Four scenes were added to `physicsBenchmark`:
 
 ### Now, against the first seven
 
-Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one thread. Before is the commit `springs` and `rollingLoad` started from. Times are the least of five runs over 600 ticks, the two builds taking turns, on a machine busy with other work. The checksum is after 120 ticks.
+Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one thread. Before is the commit `springs` and `rollingLoad` started from. Times are the least of five runs over 600 ticks, the two builds taking turns, on a machine busy with other work. The checksum is after 120 ticks. The five rows `held` moves were run again on 15 December, rest ticks over 3,000 ticks, times in one binary with `"without":"springs,rollingLoad,held"` for before, the least of ten runs on a machine with a load average of 27 to 47; two runs of five of the same build differed by up to a tenth.
 
 | Scene | Rest tick | Asleep at 2,400 | ms per solved tick | Checksum at 120, before | Now | Moved by |
 | --- | --- | ---: | --- | --- | --- | --- |
 | stack | 38 | 10 | 0.37 → 0.37 | `e36f61f9d8f06b54` | the same | nothing |
 | pyramid | 29 | 55 | 3.79 → 3.88 | `aa8392a7a400b024` | the same | nothing |
 | chain | never | 0 | 0.09 → 0.10 | `2e9d3bc1517299c4` | the same | nothing |
-| pile | 472 → 540 | 200 | 6.22 → 6.53 | `1a37a2890134c9fb` | `f0e544aa1be6e323` | rollingLoad |
-| shapes | 727 → 437 | 200 | 9.91 → 9.53 | `9ac5426ad2db87e3` | `45c32a890d64e1ec` | rollingLoad |
-| landscape | 534 → 723 | 200 | 13.90 → 10.00 | `b4158b1551c16dfe` | `262201f848ccf48e` | rollingLoad |
-| scatter | 31 | 2,500 | 72.6 → 73.2 | `9873b29bfbbef7be` | `ae1bddffce24b67f` | rollingLoad |
+| pile | 472 → 555 | 200 | 6.26 → 6.72 | `1a37a2890134c9fb` | `70c4ede5845cdbf2` | rollingLoad, held |
+| shapes | 727 → 374 | 200 | 11.9 → 9.53 | `9ac5426ad2db87e3` | `86cab516c56047f0` | rollingLoad, held |
+| landscape | 534 → 631 | 200 | 15.3 → 13.0 | `b4158b1551c16dfe` | `5521eacf0bc2b304` | rollingLoad, held |
+| scatter | 31 | 2,500 | 85.8 → 81.4 | `9873b29bfbbef7be` | `b742a45b46446c6a` | rollingLoad, held |
 | bridge | 1447 | 36 | 0.92 → 0.92 | `59c5b1e2bac9d4b1` | the same | nothing |
 | ragdolls | 169 → 144 | 88 | 2.99 → 3.00 | `c45ad6ca0459e371` | `cc0d0eae02a7a017` | rollingLoad |
 | ragdolls, capsule limbs | 255 → 173 | 88 | 3.37 → 2.87 | `e84a5834ff0bb149` | `3a7135ce0ebf164f` | rollingLoad |
 | cart | never | 0 | 0.152 → 0.188 | `d52e3a2230c823af` | `2ee93e99dd290552` | springs, rollingLoad |
 | piles | 28 | 600 | 15.7 → 16.4 | `a59047a2b1e5b51c` | the same | nothing |
-| mound | 525 → 603 | 392 | 13.5 → 18.9 | `e29196b2df7885fd` | `d2bce04e22aba34f` | rollingLoad |
+| mound | 525 → 481 | 392 | 13.1 → 20.6 | `e29196b2df7885fd` | `ac2b079f7d718e3e` | rollingLoad, held |
 | field | 1130 → 963 | 1,601 | 3.47 → 3.54 | `4a8a0808d623530a` | `b5abfc41f282a0bb` | rollingLoad |
 | crowd | 97 | 352 | 10.1 → 10.3 | `e14b6989ed3f8418` | `356a2cd8e588f9d3` | rollingLoad |
 | crowd, capsule limbs | 94 | 352 | 8.20 → 8.38 | `3bfbd824e7db8a11` | `1512d367b5bca1ad` | rollingLoad |
@@ -268,23 +275,27 @@ Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one th
 | sprung | 206 | 36 | 0.66 | new | `c3d1fb85ba01feed` | springs |
 | loaded | 1359 | 28 | 0.23 | new | `f9054517f1018fed` | rollingLoad |
 
-The chain of rods swings on without loss and the cart is driven without end; neither ever rested. `"without":"springs,rollingLoad"` gives the checksum before, and `"without":"all"` the one `all` gave before, in every scene that had one.
+The chain of rods swings on without loss and the cart is driven without end; neither ever rested. `"without":"springs,rollingLoad,held"` gives the checksum before, `"without":"held"` the one `rollingLoad` gave on its own (pile `f0e544aa1be6e323`, shapes `45c32a890d64e1ec`, landscape `262201f848ccf48e`, scatter `ae1bddffce24b67f`, mound `d2bce04e22aba34f`), and `"without":"all"` the one `all` gave before, in every scene that had one.
 
-**Three heaps rest later in this run and it is the draw.** Pile, landscape and mound are 14, 35 and 15% later, shapes, the field and both heaps of figures earlier. A heap is chaotic: one part in a million on gravity moves its rest tick by hundreds. So each was run under sixty gravities that differ by such parts:
+**The heaps, under many gravities.** A heap is chaotic: one part in a million on gravity moves its rest tick by hundreds, so one run says little. In the default run the pile rests at 555, the landscape at 631 and the mound at 481, against 472, 534 and 525 before and 540, 723 and 603 with `rollingLoad` and without `held`. Each heap was run for 3,000 ticks under gravities `g · (1 + k · 10⁻⁶)`, k from 0, and one awake at the end counted as 3,000:
 
-| Rest tick over 60 runs | Median, before and now | Mean, before and now |
-| --- | --- | --- |
-| pile | 546, 546 | 707, 658 |
-| shapes | 606, 422 | 666, 524 |
-| landscape | 606, 618 | 701, 812 |
-| mound, 240 runs | 563, 555 | 674, 685 |
-| field | 1158, 968 | 1190, 1067 |
-| ragdolls | 171, 182 | 214, 236 |
-| ragdolls, capsule limbs, 240 runs | 159, 162 | not taken |
+| Rest tick | Runs | Median: before, without `held`, now | Mean | Awake at 3,000 |
+| --- | ---: | --- | --- | --- |
+| pile | 240 | 546, 519, 533 | 664, 599, 594 | 3, 3, 1 |
+| shapes | 60 | 606, 422, 415 | 666, 514, 492 | 0, 1, 0 |
+| landscape | 240 | 609, 612, 638 | 760, 809, 790 | 5, 9, 3 |
+| mound | 240 | 563, 555, 574 | 677, 699, 680 | 1, 5, 3 |
+| field | 60 | 1158, 969, 969 | 1190, 1067, 1067 | none |
+| ragdolls | 60 | 171, 183, 183 | 214, 236, 236 | none |
+| ragdolls, capsule limbs | 60 | 157, 162, 162 | 179, 187, 187 | none |
 
-No median is later by a tenth. The landscape's mean is, by 16%, from a longer tail. Of 240 mounds six were awake at 2,400 and one was before; three that were looked at were held awake by a hull turning between two corners and by a cylinder hung between two others by friction alone, and nothing in them rolled. The capsule-limbed heap sleeps at 474, 198, 173, 149 and 169 with 2, 3, 4, 6 and 8 substeps. At one substep the default draw is awake at 3,000 where it slept at 370; over a hundred draws 18 stay awake and 19 did before.
+Over 240 landscapes the mean is 4% later than before, 31 ± 41 ticks taken gravity by gravity, where without `held` it was 6.5%, 49 ± 46. The first sixty gravities alone give 691, 800 and 873: the 16% that was reported without `held` came from them, and sixty draws are too few for a tail this long, whose mean has a standard error of 60 to 70 ticks. The mound is as it was before within half a percent and the pile is 11% earlier. Three of the nine landscapes awake without `held` had lost a ball through the ground (see below) and the other six had not; none was lost with it, which is chance.
+
+Of the three mounds awake now, one is a hull and one a box turning for good between two corners; the box's mound is awake without `held` too. The third is a ball held between two bodies by friction alone, with contact normals nearly level, so that it is neither borne nor squeezed. The mound awake before and the three landscapes awake now were not looked at. The field and both heaps of figures are not moved by `held`.
 
 **Cost.** The cart, whose springs and motors are now bounded, costs 24% more, 0.04 ms a tick. Elsewhere the difference is a few percent or follows from how long the heap stays awake: the mound has 391 of 392 asleep at tick 600, and is solved to the end of the run. `sprung` takes 0.27 to 0.95 ms a tick over 1 to 8 substeps, where it took 3.3 to 18 without `springs`.
+
+**What `held` does to the bundled examples.** The smoke test, the rigged arm, the contact patch, the workshop, the harbour, the lightkeeper, the traverse, the liquid impact, the deformables, the foundry, Stormwatch's replay and Sluice give the same output with it as without it. In Breakwater one contact point of its verification moves by 2 µm.
 
 **What `rollingLoad` does to the bundled examples.** The smoke test, the rigged arm, the contact patch, the workshop, the harbour, the lightkeeper, the traverse, the liquid impact and the deformables give the same output. Stormwatch and its replay differ by 3 µm at most, Breakwater by 0.07 mm and Sluice by 0.02% in its peak force. The foundry's rolling ball ends 3 cm from where it did, 4% slower.
 
@@ -358,7 +369,9 @@ What changed, and why:
 - **With `depths` left out the over-measure is back**, whatever is asked of `parted`, so that the bytes from before both can be had.
 - **The bound gives a driven body no more position correction than its weight's fall.** A weightless driven body is corrected only through its velocity.
 - **A kinematic body still drags what is welded to it through a fixed thing**, as the table of springs says.
-- **A corner has no patch.** A box or a hull is given no friction against spin, also where it touches with one corner. Two of a hundred mounds of 392 bodies ended with one hull turning for good between two corners, at 2 to 3 rad/s, which keeps its heap awake. `rollingLoad` neither causes nor cures it.
+- **A corner has no patch.** A box or a hull is given no friction against spin, also where it touches with one corner. Two of a hundred mounds of 392 bodies ended with one hull turning for good between two corners, at 2 to 3 rad/s, which keeps its heap awake, and with `held` two of 240 did, a hull and a box, at 1 to 2.5 rad/s. Neither `rollingLoad` nor `held` causes or cures it.
+- **A body held up by friction alone does not sleep.** A ball wedged between two bodies whose contact normals are nearly level is neither borne nor squeezed by the rest rule, and keeps its heap awake however still it is. One mound in 240 ended so with `held`. It is not a rolling matter.
+- **A ball can drop through the ground mesh at a vertex.** `PhysicsMesh.strikes` leaves a point on an edge a face does not own to the face that does; at some vertices of the landscape no face around it reports the point. A ball set down alone at (4.0998, y, −4.1084) falls some 14 cm with no contact for about ten ticks. Three of 240 landscapes lost a ball this way without `held`, none with it and none before `rollingLoad`, which is the draw. Not changed.
 - **The patch is the last slice's.** A ball that has just landed is resisted by relief alone until its load is carried over, a tick or so, and a blow does not count as a load.
 - **Hertz is for a patch small beside the body**, and the half-width is bounded at a quarter of the radius for rolling. A soft tyre, which bears on the air in it and not on its rubber, needs `rolling` set.
 - **A cylinder's line contact is taken as evenly pressed**, its ends included.
