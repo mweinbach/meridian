@@ -169,4 +169,26 @@ final class GrowthBarkJoinTests: XCTestCase {
         XCTAssertEqual(hard.indices, eased.indices)
         XCTAssertEqual(hard.vertices.map(\.uv), eased.vertices.map(\.uv), "with no fork there is nothing to ease")
     }
+
+    func testForkedBarkSurvivesAGLBFileAndAUVMappingReadsOneSet() throws {
+        let recipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data("{\(Self.tree),\"bark\":{\"tile\":[0.4,0.8]}}".utf8))
+        let bark = try recipe.build(threads: 4).parts[0]
+        XCTAssertTrue(bark.material.forked)
+        let game = Game(terrain: false)
+        game.register(model: Model(parts: [.init(mesh: bark.mesh, material: bark.material)]), as: "tree")
+        try game.upsert(Entity(id: "tree", mesh: "tree", position: .zero))
+        XCTAssertEqual(game.scene().draws.first?.material.forked, true)
+
+        let model = try Model(data: game.exportGLB(entity: "tree"), baseURL: FileManager.default.temporaryDirectory)
+        let read = try XCTUnwrap(model.parts.first)
+        XCTAssertTrue(read.material.forked)
+        XCTAssertEqual(read.mesh.vertices.map(\.liquid), bark.mesh.vertices.map(\.liquid))
+        XCTAssertEqual(read.mesh.vertices.map(\.uv), bark.mesh.vertices.map(\.uv))
+        XCTAssertEqual(Self.slips(read.mesh, mixed: true).length, 0, accuracy: 0.01)
+
+        var tiled = try XCTUnwrap(game.entities["tree"])
+        tiled.uv = UVMapping(scale: V2(2, 2))
+        try game.upsert(tiled)
+        XCTAssertEqual(game.scene().draws.first?.material.forked, false, "a remapped tree reads its one eased set")
+    }
 }
