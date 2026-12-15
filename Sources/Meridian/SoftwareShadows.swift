@@ -126,13 +126,17 @@ private struct ShadowMap {
         return saturate((edge - 1) * (12 / Float(size)))
     }
 
-    func visibility(_ p: V3, _ normal: V3) -> Float {
+    func visibility(_ point: V3, _ normal: V3) -> Float {
+        let cosine = dot(normal, sun)
+        // Look up a little off the surface, as the Metal raster does, the
+        // more so the further it turns from the sun. A smooth normal over a
+        // faceted caster otherwise shades whole patches where the two part.
+        let p = point + normal * (texel * (cosine < 0 ? -1.6 : 1.6) * max(0, 1 - cosine * cosine).squareRoot())
         let q = project(p)
         let x = Int(q.x), y = Int(q.y), index = y * size + x
         let fx = q.x - Float(x), fy = q.y - Float(y)
         // Receiver-plane depth at each PCF tap, not just the fragment at
         // the kernel center. This avoids striping on steeply sloped ground.
-        let cosine = dot(normal, sun)
         let slope = -texel * cosine / max(0.2 * 0.2, cosine * cosine)
         let dx = dot(normal, right) * slope, dy = dot(normal, up) * slope
         let bias = texel * (0.10 + 0.45 * (1 - abs(cosine)))
