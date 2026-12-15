@@ -1,6 +1,6 @@
 # Driven bodies, friction against turning, and bodies that settle
 
-Ten corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
+Thirteen corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
 
 | `without` | What it leaves out |
 | --- | --- |
@@ -14,13 +14,16 @@ Ten corrections to the rigid-body solver. Each can be left out for a measurement
 | `springs` | The bound on what a spring, a soft stop, an unbounded motor or a gear pushes a body through |
 | `rollingLoad` | Rolling resisted by the travel of the contact, on a patch that grows with the load |
 | `held` | A point starting from rest held about the axis its loads would roll it on, under `rollingLoad` |
+| `claimed` | A contact on a ridge or a peak of a triangle mesh that no triangle about it reaches first |
+| `corners` | Friction against spin where two bodies that do not roll touch at one point, off a triangle mesh |
+| `wedged` | Sleep for a body its contacts lift by half its weight, friction included |
 
 ```sh
 .build/release/meridian call physicsBenchmark '{"scene":"ragdolls","ticks":600,"without":"spin,stops"}'
 .build/release/meridian call physicsBenchmark '{"ticks":120,"without":"all"}'
 ```
 
-`"without":"all"` gives every checksum the benchmark had before them, `"without":"springs,rollingLoad,held"` every one it had with the first seven, and `"without":"held"` every one `rollingLoad` gave on its own. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to both sets of bytes. A fork and a load keep the switches of the game they came from.
+`"without":"all"` gives every checksum the benchmark had before them, `"without":"springs,rollingLoad,held,claimed,corners,wedged"` every one it had with the first seven, `"without":"held,claimed,corners,wedged"` every one `rollingLoad` gave on its own, and `"without":"claimed,corners,wedged"` every one it had with `held`. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to the bytes before and now, and five to the bytes of `held`. A fork and a load keep the switches of the game they came from.
 
 ## A body a motor drives
 
@@ -239,6 +242,45 @@ Each point is now held to exactly its pair's depth (`ConvexContacts.manifold`, `
 | Capsule limbs, now | 154 | 205 | 255 | 166 | 175 |
 | Box limbs, either way, the same bytes | 241 | 140 | 169 | 188 | 175 |
 
+## A ridge or a peak no triangle claims
+
+A triangle mesh reports a contact on one of its edges only from a face that owns the edge, so that a box sliding over a tessellated floor does not catch on its seams. A face owns an edge where the mesh bends over it by more than about three degrees (`TriangleMesh`, its active edges). On an edge of a flat or hollow run the contact is left to the neighbour, which meets the body on its face. At a ridge gentler than three degrees, and at a peak, no face owns the point and no neighbour reaches it either, and the plane that stands in gives a ball, or the end of a capsule, no point at all.
+
+Ball b079 of the landscape, set down alone at (4.0998, 0.6, −4.1084), sits on the edge between two faces whose normals are two degrees apart, beside a corner whose faces all leave it to another. It had no contact for ten ticks and was 18 cm into the ground at the tenth, at a height of 0.46 m in place of 0.64, before the overlap pushed it out. Three of 240 landscapes lost a ball this way in the runs with `rollingLoad` and without `held`.
+
+With `claimed`, a face leaves a point on an edge or a corner it does not own to another only if some triangle about that edge or corner has a corner further along the contact's axis than the point (`TriangleMesh.unclaimed`, `MeshFace.strikes`). That triangle meets the body first and reports the contact itself. Where none does, the point is the mesh's nearest to the body along that axis, and the face keeps it. The triangles about each vertex are kept with the mesh. The test is exact on purpose: a looser one, which asked only whether the axis lay between the normals of the faces about the point, kept contacts on the seams of a flat sheet whose axis leant along the seam, and the scatter, 2,500 bodies on a sheet, slept at tick 232 in place of 31.
+
+A body let go over every corner and the middle of every edge of the land within 11.9 m of its centre, 9,025 drops, from its own size plus 25 cm above, for 60 ticks, release build:
+
+| Body | Without `claimed`: drops deeper than 1 cm, deeper than 5 cm | Drops that lost the land, and ticks without it | Now |
+| --- | --- | --- | --- |
+| Ball, 1 m | 495, 114 | 859, 2,290 | none |
+| Ball, 0.6 m | 408, 160 | 745, 2,345 | none |
+| Ball, 0.2 m | 239, 118 | 480, 2,857 | none |
+| Capsule, 0.8 by 0.4 m, lying | 40, 39 | | none |
+| Cylinder, 0.8 by 0.4 m, lying | 1, 1 | | none |
+| Gem, 0.8 m | none | | none |
+
+A ball touches the land at one point and loses it there. A capsule or a cylinder lying down has two, and sinks only where both ends meet such a point at once; a gem has corners, which the faces about them own.
+
+`UnclaimedContactTests` sets b079 down at that spot and drops balls of 0.6 and 0.2 m over every corner and edge within a metre of it: with `claimed` none sinks a centimetre into the land and the ball touches it every tick; without, some sink more than five.
+
+## A corner resists spin
+
+Friction against spin was given where a round body rolls, and nowhere else: a box or a hull caught at one corner had none. In two of 240 mounds with `held` a hull or a box ended turning for good between two corners, at 1 to 2.5 rad/s. The hull, b0099, touched the floor and a neighbour at one point each and turned at (0.67, −1.21, −0.95) rad/s, largely about the normals of both. Nothing in the contacts could stop it.
+
+With `corners`, a point where two bodies that do not roll touch alone, a contact of one row, is taken as a corner rounded to the least half-width of the thinner body by the relief of the pair, and given the friction against spin a ball of that size would have on relief alone: an arm of `size · min(μ, spin ?? slope · μ · 2/3)`, with `slope = min(¼, √(roughness / size))`, the same as for a ball, and never more than sliding friction at that size allows (`ContactSurfaces.contact`). A pair with a triangle mesh in it is left out, as the benchmark below explains.
+
+A stone cube of half a metre balanced on one corner on a stone floor and spun at 3 rad/s about its upright diagonal slows by 1.19 rad/s² for as long as it stays balanced, within 2% of what the arm, its weight and its moment of `m s² / 6` give, and does not move off the spot. Without `corners` it spins at 3 rad/s for good; `CornerSpinTests`.
+
+## A body friction holds up
+
+The rest rule counted a body as borne by a contact from below, a joint, or a squeeze. One mound in 240 with `held` ended with a ball held between two bodies by friction alone. Its contact normals were all but level, under 0.12 upward, and their pushes did not cancel closely enough to be a squeeze: their sum was 0.26 of the sum of their sizes, where a squeeze is under a quarter. So it was borne by nothing and kept its heap awake while it stood still.
+
+With `wedged`, the whole impulse each contact gave over the tick, friction included, is kept with the contact (`PhysicsWorld.thrusts`, gathered where the loads are), and a body whose contacts lift it by at least half its weight over the tick is borne. No threshold was changed. A falling body has no such lift, nor does one brushing a wall, and one lifted by the contact under it was already borne.
+
+A rubber box jammed in a taper between two rubber walls that lean five degrees and face 140° apart is held there by friction. With `wedged` it counts its ticks and sleeps while a ball rolls on elsewhere in the world; without it the box is borne by nothing and stays awake while anything moves; `WedgedSleepTests`. Alone in its world the box comes to rest either way: once nothing moves at all the world stops without asking what bears what, at tick 9, and with `wedged` it sleeps by the count at tick 26. In the heap it is the count that matters. `wedged` moves no checksum, since a rule of sleep moves nothing awake, and no rest tick of the default runs; it shows in the many runs below.
+
 ## Benchmark
 
 Four scenes were added to `physicsBenchmark`:
@@ -247,6 +289,53 @@ Four scenes were added to `physicsBenchmark`:
 - `rollers`: thirty-two balls, capsules and cylinders sent rolling at 1 to 3 m/s or spinning in place on cloths with `rolling` 0.05 and 0.02, and eight balls on two ramps of tangent 0.03 and 0.08 over the 0.05 cloth.
 - `sprung`: thirty-six bodies that springs push at thin things. Eight plates and twelve blades, all a centimetre thick, at two-centimetre walls and posts, four slabs at a floor, and two chains of four sprung links swung onto a rail. The springs run from 5 Hz to 10,000 Hz and from 10³ to 10¹⁵.
 - `loaded`: twenty-eight bodies on a rubber mat with no coefficient set: twelve balls and four drums of stone, wood, metal and rubber rolling at 1 m/s, two rubber balls of one size and 5 and 300 kg, and two boards of 20 and 400 kg, each carried on four rubber balls.
+
+### The last three, against `held`
+
+Release build, Apple M5 Ultra, 15 December 2026, default solver settings, one thread, all in one binary, before being `"without":"claimed,corners,wedged"`. Rest ticks over 3,000 ticks; times the least of seven runs over 600 ticks, taking turns, on a machine with a load average of 21. Rows not listed did not move: stack, pyramid, chain, cart, piles, field, mill, rollers, sprung and loaded.
+
+| Scene | Rest tick, `held` → now | ms per solved tick | Checksum at 120, `held` | Now | Moved by |
+| --- | --- | --- | --- | --- | --- |
+| pile | 555 → 559 | 6.28 → 6.17 | `70c4ede5845cdbf2` | `51444b0f86fd2884` | corners |
+| shapes | 374 → 461 | 8.08 → 8.34 | `86cab516c56047f0` | `5230e244e7566f50` | corners |
+| landscape | 631 → 516 | 12.7 → 10.3 | `5521eacf0bc2b304` | `24edec1bcca368d` | claimed, corners |
+| scatter | 31 | 73.9 → 72.5 | `b742a45b46446c6a` | the same | nothing |
+| bridge | 1447 → 1457 | 0.98 → 1.05 | `59c5b1e2bac9d4b1` | `58bef4f9ab9098f` | corners |
+| ragdolls | 144 → 152 | 3.07 → 3.23 | `cc0d0eae02a7a017` | `d15e248a097b314b` | corners |
+| ragdolls, capsule limbs | 173 → 151 | | `3a7135ce0ebf164f` | `c8f3314bdc04d9b` | corners |
+| mound | 481 → 633 | 19.1 → 16.4 | `ac2b079f7d718e3e` | `8d05984fd4623823` | corners |
+| crowd | 97 → 94 | 11.0 → 9.6 | `356a2cd8e588f9d3` | `25fb0fd5b97b3491` | corners |
+| crowd, capsule limbs | 94 | | `1512d367b5bca1ad` | `c51622330ae46736` | corners |
+
+"Moved by" names what, left out alone, changes the checksum at 120 ticks; `wedged` changes none. The landscape rests at 712 without `claimed`, 460 without `corners` and 516 without `wedged`. `"without":"claimed,corners,wedged"` gives every checksum `held` gave, `"without":"springs,rollingLoad,held,claimed,corners,wedged"` every one before `rollingLoad`, and `"without":"all"` every one before all of them.
+
+**The heaps, under many gravities**, as for `held` below, and with the landscape run again over a second 240 gravities, k from 240:
+
+| Rest tick | Runs | Median: before `rollingLoad`, `held`, now | Mean | Awake at 3,000 |
+| --- | ---: | --- | --- | --- |
+| pile | 240 | 546, 533, 524 | 664, 594, 558 | 3, 1, 0 |
+| shapes | 60 | 606, 415, 446 | 666, 492, 462 | 0, 0, 0 |
+| landscape | 240 | 609, 638, 616 | 760, 790, 727 | 5, 3, 0 |
+| landscape, k from 240 | 240 | 615, –, 595 | 762, –, 685 | 4, –, 0 |
+| mound | 240 | 563, 574, 559 | 677, 680, 624 | 1, 3, 0 |
+| field | 60 | 1158, 969, 969 | 1190, 1067, 1067 | none |
+| ragdolls | 60 | 171, 183, 186 | 214, 236, 211 | none |
+| ragdolls, capsule limbs | 60 | 157, 162, 158 | 179, 187, 177 | none |
+
+None of the 960 heaps was awake at 3,000 ticks. Before `rollingLoad` 13 of the same 960 were, and with `held` 7 of the 720 it was run on. Each median is within 5% of before `rollingLoad` but that of the heap of box-limbed figures, which `held` had already put 7% later and which is now 9% later, 15 ticks. Its mean is 1.5% under before, and sixty runs of it give a median with a standard error of about 12 ticks.
+
+Each correction left out alone, over the first 240 landscapes, with `corners` given to every pair as it first was:
+
+| Landscape, 240 runs | Median | Mean | Awake at 3,000 |
+| --- | ---: | ---: | ---: |
+| All three | 643 | 774 | 1 |
+| Without `claimed` | 696 | 873 | 2 |
+| Without `corners` | 600 | 742 | 3 |
+| Without `wedged` | 654 | 802 | 2 |
+
+**Why `corners` leaves a mesh alone.** Given to every pair, `corners` put the landscape's median at 643 and 657 over the two sets of 240, against 600 and 620 without it and 609 and 615 before `rollingLoad`. Over the 480 the median was 41 ticks later, with a 95% interval by resampling of 4 to 66, and the mean 34 ± 27. Most of the cost was in the slow half: the lower quartile was the same, and run by run it was later as often as it was earlier. The long runs traced are a ball or a capsule rolling to and fro in a hollow of the land, or a ball that rolled about the dish and back into the heap, none of them at a corner; the switch changes which runs end that way, and the cause was not found. On this land one point of contact is more often a vertex of the mesh under the face of a box or a gem than a corner of the body, and taking it as a corner rounded to the body's size gives it far more friction against spin than a vertex has. Left off pairs with a mesh, the landscape's medians are 616 and 595 and none of 480 is awake at 3,000. The case `corners` was made for, a hull or a box on a floor and between neighbours, is a pair of convex bodies and keeps it.
+
+**What the three do to the bundled examples.** The smoke test, the rigged arm, the contact patch, the workshop, the harbour, the lightkeeper, the traverse, the liquid impact, the deformables, Breakwater and Sluice give the same output, and the foundry, the harbour and the lightkeeper save the same scenes. In the foundry and in Stormwatch's replay the rubble of the broken kiln wall, whose pieces land on their corners, lies otherwise: the contacts reported at the end name other pieces with other impulses, and in the replay the footfall reported at tick 729 is taken on grass where it was taken on the hearthstone. No entity those two report moved, and every example finishes as before.
 
 ### Now, against the first seven
 
@@ -369,9 +458,10 @@ What changed, and why:
 - **With `depths` left out the over-measure is back**, whatever is asked of `parted`, so that the bytes from before both can be had.
 - **The bound gives a driven body no more position correction than its weight's fall.** A weightless driven body is corrected only through its velocity.
 - **A kinematic body still drags what is welded to it through a fixed thing**, as the table of springs says.
-- **A corner has no patch.** A box or a hull is given no friction against spin, also where it touches with one corner. Two of a hundred mounds of 392 bodies ended with one hull turning for good between two corners, at 2 to 3 rad/s, which keeps its heap awake, and with `held` two of 240 did, a hull and a box, at 1 to 2.5 rad/s. Neither `rollingLoad` nor `held` causes or cures it.
-- **A body held up by friction alone does not sleep.** A ball wedged between two bodies whose contact normals are nearly level is neither borne nor squeezed by the rest rule, and keeps its heap awake however still it is. One mound in 240 ended so with `held`. It is not a rolling matter.
-- **A ball can drop through the ground mesh at a vertex.** `PhysicsMesh.strikes` leaves a point on an edge a face does not own to the face that does; at some vertices of the landscape no face around it reports the point. A ball set down alone at (4.0998, y, −4.1084) falls some 14 cm with no contact for about ten ticks. Three of 240 landscapes lost a ball this way without `held`, none with it and none before `rollingLoad`, which is the draw. Not changed.
+- **A corner's patch is a guess.** `corners` takes a corner as rounded to the least half-width of the thinner body, as a ball of that size flattened by relief alone, because nothing in a box or a hull says how sharp its corners are. A sharp corner on a hard floor has a smaller patch and less friction against spin; the guess is enough to stop a hull or a box turning between two corners for good, which none of 480 heaps without a mesh did. A one-row contact of a box that is in fact an edge seen end-on is taken as a corner too.
+- **A corner on a triangle mesh has no friction against spin.** `corners` leaves a pair with a mesh out because, given it, the landscape settled later, and why was not found (see the benchmark). A hull caught between two corners on a mesh can still turn for good; none of 480 landscapes ended so.
+- **`wedged` asks for half the weight over the tick.** A body lifted by less, a quarter of its weight by friction while it leans on a sleeping neighbour for the rest, is not borne by it. The body is borne by the lift of the tick as solved, so one whose contacts carry it only every other tick is not.
+- **Round bodies rock in the hollows of the land.** The last body awake in the long landscape runs is a ball, a capsule or a cylinder rolling to and fro in a hollow of the land, over a few centimetres, at up to 0.1 to 0.2 m/s, losing its motion only to rolling resistance and a little at each crease it crosses, or a ball rolling about the dish and back into the heap. One landscape in 240 with all three of these given to every pair ended with a cylinder rocking so at 3,000 ticks. Nothing here changes it.
 - **The patch is the last slice's.** A ball that has just landed is resisted by relief alone until its load is carried over, a tick or so, and a blow does not count as a load.
 - **Hertz is for a patch small beside the body**, and the half-width is bounded at a quarter of the radius for rolling. A soft tyre, which bears on the air in it and not on its rubber, needs `rolling` set.
 - **A cylinder's line contact is taken as evenly pressed**, its ends included.
