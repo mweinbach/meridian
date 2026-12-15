@@ -76,7 +76,9 @@ extension AgentSession {
             camera.position = -D3(camera.forward) * (2.24 * max(1, Double(height) / Double(width)))
             let offset = -(lo + hi) * scale * 0.5 - V3(camera.position)
             var draws = parts.map { Draw(mesh: $0.mesh, material: $0.material, offset: offset, scale: scale) }
-            let wall = Material(color: .zero, roughness: 1, emission: V3(0.034, 0.043, 0.06))
+            // The wall is a backdrop, not a lamp: it lights nothing it stands behind.
+            var wall = Material(color: .zero, roughness: 1, emission: V3(0.034, 0.043, 0.06))
+            wall.emissionLight = false
             draws.append(Draw(mesh: Mesh.cube(), material: wall, offset: camera.forward * 10,
                               scale: V3(25, 25, 0.01), yaw: yaw))
             let fill = PointLight(position: D3(1.7, 1.24, -0.77), color: V3(0.61, 0.77, 1), intensity: 12, radius: 6)

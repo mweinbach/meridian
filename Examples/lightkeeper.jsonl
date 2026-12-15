@@ -21,7 +21,7 @@
 {"op":"shape","name":"Reliquary","kind":"lathe","segments":48,"profile":[[0.285,0],[0.285,0.035],[0.255,0.06],[0.24,0.11],[0.159,0.125],[0.11,0.22],[0.082,0.45],[0.106,0.49],[0.187,0.52],[0.2,0.568],[0.19,0.58]]}
 {"op":"put","name":"Plinth","mesh":"Reliquary","position":[0.86,1.61,-86.45],"metallic":0.71,"roughness":0.33,"color":[0.12,0.15,0.14]}
 {"op":"put","name":"Reliquary collider","parent":"Plinth","solid":true,"hidden":true,"position":[0,0.29,0],"scale":[0.46,0.58,0.46]}
-{"op":"put","name":"Sunstone","mesh":"Sun crystal","position":[0.86,2.59,-86.45],"spin":1.65,"color":[0.7,0.28,0.02],"emission":[17,5,0.35]}
+{"op":"put","name":"Sunstone","mesh":"Sun crystal","position":[0.86,2.59,-86.45],"spin":1.65,"color":[0.7,0.28,0.02],"emission":[17,5,0.35],"emissionLight":false}
 {"op":"put","name":"Gimbal","parent":"Sunstone","mesh":"Brass meridian","pitch":1.32,"metallic":0.81,"roughness":0.2,"color":[0.79,0.42,0.07],"emission":[0.56,0.21,0.01]}
 {"op":"put","name":"Solstice","parent":"Sunstone","mesh":"Brass meridian","pitch":-0.39,"roll":0.46,"metallic":0.76,"roughness":0.2,"color":[0.97,0.59,0.12],"emission":[0.56,0.21,0.01]}
 {"op":"clone","source":"Sunstone","name":"First light","offset":[44.14,4.93,-65.55]}
@@ -30,7 +30,7 @@
 {"op":"put","name":"Channel buoy","mesh":"Bell buoy","position":[1.65,0.02,-105],"color":[0.77,0.056,0.012],"metallic":0.37,"roughness":0.32}
 {"op":"put","name":"Float collider","parent":"Channel buoy","hidden":true,"solid":true,"position":[0,0.23,0],"scale":[1.08,1.64,1.08]}
 {"op":"put","name":"Reflector","parent":"Channel buoy","mesh":"Brass meridian","position":[0,0.28,0],"scale":[1.32,3,1.32],"color":[0.97,0.92,0.75]}
-{"op":"put","name":"Beacon","parent":"Channel buoy","mesh":"Glass","position":[0,0.88,0],"hidden":true,"emission":[0.075,9,6]}
+{"op":"put","name":"Beacon","parent":"Channel buoy","mesh":"Glass","position":[0,0.88,0],"hidden":true,"emission":[0.075,9,6],"emissionLight":false}
 {"op":"put","name":"Cowl","parent":"Channel buoy","mesh":"Shade","position":[0,1.09,0],"metallic":0.4,"color":[0.11,0.14,0.15]}
 {"op":"put","name":"Beacon ring","parent":"Channel buoy","mesh":"Brass meridian","position":[0,1.41,0],"pitch":1.57,"scale":[0.44,0.44,0.44],"color":[0.12,0.115,0.1],"metallic":0.68}
 {"op":"clone","source":"Channel buoy","name":"East buoy","offset":[31.35,0,-18]}
@@ -38,7 +38,7 @@
 {"op":"clone","source":"Channel buoy","name":"Outer harbor","offset":[-20,0,-7]}
 {"op":"put","name":"Driftwood","position":[14,0,-117.55],"mesh":"Beveled","solid":true,"scale":[1.83,0.35,1.1],"texture":"Oak","normalMap":"Oak relief","orm":"Oak finish","yaw":0.4}
 {"op":"shape","name":"Scroll","kind":"cylinder","segments":18,"radius":0.087,"height":0.65}
-{"op":"put","name":"Star chart","mesh":"Scroll","position":[14,0.52,-117.55],"roll":1.34,"spin":0.8,"color":[0.94,0.77,0.42],"emission":[1.7,0.81,0.17]}
+{"op":"put","name":"Star chart","mesh":"Scroll","position":[14,0.52,-117.55],"roll":1.34,"spin":0.8,"color":[0.94,0.77,0.42],"emission":[1.7,0.81,0.17],"emissionLight":false}
 {"op":"put","name":"Seal","parent":"Star chart","mesh":"Scroll","scale":[1.05,0.23,1.05],"color":[0.8,0.034,0.01]}
 {"op":"put","name":"Cap","parent":"Star chart","mesh":"Scroll","position":[0,0.328,0],"scale":[1.15,0.085,1.15],"color":[0.44,0.25,0.05],"metallic":0.8}
 {"op":"clone","source":"Cap","name":"Base","offset":[0,-0.656,0]}
