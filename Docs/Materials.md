@@ -111,6 +111,8 @@ A face with an emission map is lit from where the map is bright. A map that is m
 
 Water, liquid, glass and whitewater take no light from emitters.
 
+The Metal raster casts shadows from one place, the centre of the light. On a round body close to a large light this leaves a faint band where the body turns away from that centre, which the software rasteriser and the path tracers do not show.
+
 **Budget.** A frame evaluates at most 32 of these lights. Each is scored by its power over one plus the square of its distance from the eye. Over budget, the top 24 are kept as they are and the rest are folded into 8 spheres that give off the same total power, so no light is dropped. `render` reports what happened:
 
 ```json
@@ -140,7 +142,7 @@ Use `false` for a glowing lens or pane that has a separate light in `environment
 | LavaCracks | 0.109 | 0.109 | 0.109 | 0.114 |
 | NeonSign | 0.056 | 0.043 | 0.043 | 0.046 |
 
-The rasterisers match a path trace of one bounce within 6%. `environment.indirect` carries one bounce, so in a closed room the later bounces are missing: the neon room is about a fifth darker than its six-bounce path trace, mostly on the walls that face away from the sign. Both room presets set `"indirect":1` for this reason. Without it a closed room keeps the open sky's ambient light, as it always has.
+The rasterisers match a path trace of one bounce within 6%. `environment.indirect` carries one bounce, so in a closed room the later bounces are missing: the neon room is about a fifth darker than its six-bounce path trace, mostly on the walls that face away from the sign. Both room presets set `"indirect":1` for this reason. Without it a closed room keeps the open sky's ambient light, as it always has. Smooth surfaces in a closed room still reflect the sky in both rasterisers, where a path trace reflects the room.
 
 **A scene with no emitter** takes none of these paths and renders the same bytes as before. The Metal raster keeps two copies of the shaders that light a surface and a hair strand, one with emitter light and one without, and a view with no emitter light draws with the second. A scene without emitters, or with the budget at zero, therefore costs what it did before.
 
@@ -155,9 +157,9 @@ The rasterisers match a path trace of one bounce within 6%. `environment.indirec
 | LavaCracks | 1, shadowed | 0.66 ms | 0.79 to 1.02 ms |
 | NeonSign | 8, the pieces of one shadowed draw | 0.62 ms | 0.89 to 0.98 ms |
 
-Stormwatch's four are its three clock hands and the observatory fire. About 0.6 ms of its 1.3 ms goes to drawing their shadow cubes and the rest to shading. Set `emitterBudget` to 0 in a scene where that light is not worth its time.
+Stormwatch's four are its two clock hands, the steward's lamp and the observatory fire. About 0.6 ms of its 1.3 ms goes to drawing their shadow cubes and the rest to shading. Set `emitterBudget` to 0 in a scene where that light is not worth its time.
 
-**Existing scenes.** These emitters have a separate light beside them and are now marked `emissionLight: false`, so they look as they did: the lamps, reactor and corona of Foundry and Stormwatch, the lantern lenses of Harbor and Lightkeeper, Lightkeeper's sunstone, star chart and buoy beacons, the arc core and optics of Breakwater's beacon, the lamp globe of the Breakwater bench levels, and the lens and porch lantern of Studio's headland. Emitters without a light beside them, such as Stormwatch's clock hands, Breakwater's window panes and the fire of the observatory that stands on generated terrain, now light what is near them.
+**Existing scenes.** These emitters have a separate light beside them and are now marked `emissionLight: false`, so they look as they did: the lamps, reactor and corona of Foundry and Stormwatch, the lantern lenses of Harbor and Lightkeeper, Lightkeeper's sunstone, star chart and buoy beacons, the arc core and optics of Breakwater's beacon, the lamp globe of the Breakwater bench levels, and the lens and porch lantern of Studio's headland. Emitters without a light beside them, such as the clock hands and steward of Stormwatch, Breakwater's window panes and the fire of the observatory that stands on generated terrain, now light what is near them.
 
 ## Animation
 
