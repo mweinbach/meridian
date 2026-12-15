@@ -288,6 +288,8 @@ No median is later by a tenth. The landscape's mean is, by 16%, from a longer ta
 
 **What `rollingLoad` does to the bundled examples.** The smoke test, the rigged arm, the contact patch, the workshop, the harbour, the lightkeeper, the traverse, the liquid impact and the deformables give the same output. Stormwatch and its replay differ by 3 µm at most, Breakwater by 0.07 mm and Sluice by 0.02% in its peak force. The foundry's rolling ball ends 3 cm from where it did, 4% slower.
 
+**Thread sanitizer.** The run listed at the end of the next section, with `JointCouplingTests`, `SpringSweepTests` and `RollingLoadTests` added to its filter: 76 tests, one of them a measurement that is skipped, no failures, and no report from the sanitizer.
+
 ### The first seven, against what there was
 
 Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one thread. Before is the commit the first six corrections started from, and now is with those and `parted`, the first seven. Times are the least of three runs on a shared machine and vary by about 5%; everything else is the same on every run. The five rows `parted` moved were timed again with it on a busier day, so their times are not to be read against the others: Cost, below, has them back to back.
