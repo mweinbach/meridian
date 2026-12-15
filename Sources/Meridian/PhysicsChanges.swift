@@ -31,11 +31,24 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// cannot part a pair that touches. Only with `depths`. See
     /// `ConvexContacts.manifold`.
     case parted
+    /// A body that a spring, a soft stop, a motor of any strength or a gear
+    /// pushes against what it touches is stopped there. Such rows are
+    /// solved before the contacts and the locks, which settle among
+    /// themselves when a push is still contested (`IslandSolver.settle`);
+    /// the position pass bounds the body as it does one a motor drives
+    /// (`IslandSolver.boundDriven`) and no shift carries a thin body
+    /// through a thin one (`PhysicsWorld.sweepShifts`); a spring gives a
+    /// slice its share of a substep's push and builds up no more than
+    /// eight times what its own bodies need (`JointRow.soften`); and a
+    /// pair that closes where it touches is left to its rows over a slice
+    /// of a sixty-fourth of a substep, where `stalls` left an eighth.
+    case springs
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
+    var springs = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -45,5 +58,6 @@ struct PhysicsChanges: Equatable {
         stops = !left.contains(.stops)
         stalls = !left.contains(.stalls)
         parted = !left.contains(.parted)
+        springs = !left.contains(.springs)
     }
 }

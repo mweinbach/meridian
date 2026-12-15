@@ -4,12 +4,13 @@ import XCTest
 final class JointCouplingTests: XCTestCase {
     private func state(_ game: Game, _ name: String) throws -> JointState { try XCTUnwrap(game.jointState(named: name)) }
 
-    /// Two wheels on parallel axles through the world.
-    private func wheels(_ game: Game, massB: Float = 1) throws {
+    /// Two wheels on parallel axles through the world, far enough apart
+    /// that the corners of the two boxes never meet as they turn.
+    private func wheels(_ game: Game, massB: Float = 1, apart: Double = 0.9) throws {
         try game.upsert(jointBox("small", D3(0, 2, 0), size: V3(0.2, 0.4, 0.4)))
-        try game.upsert(jointBox("large", D3(0, 2, 0.8), size: V3(0.2, 0.8, 0.8), mass: massB))
+        try game.upsert(jointBox("large", D3(0, 2, apart), size: V3(0.2, 0.8, 0.8), mass: massB))
         try game.setBodyJoint(game.joint(.hinge, a: "small", anchor: D3(0, 2, 0)), named: "axleA")
-        try game.setBodyJoint(game.joint(.hinge, a: "large", anchor: D3(0, 2, 0.8)), named: "axleB")
+        try game.setBodyJoint(game.joint(.hinge, a: "large", anchor: D3(0, 2, apart)), named: "axleB")
     }
 
     func testGearTurnsTheSecondWheelTheOtherWayAtTheToothRatio() throws {
@@ -34,6 +35,27 @@ final class JointCouplingTests: XCTestCase {
         try game.setCoupling(JointCoupling(a: "axleA", b: "axleB", ratio: -2), named: "belt")
         game.step(ticks: 90)
         XCTAssertEqual(try state(game, "axleB").axes[3].rate, 1, accuracy: 1e-6)
+    }
+
+    /// Set closer than their corners reach, the two boxes meet a little past
+    /// a radian. The motor used to carry them through each other; with
+    /// `springs` they jam there, as two square wheels would.
+    func testWheelsWhoseCornersMeetJamInsteadOfPassingThroughEachOther() throws {
+        func turned(without: Set<PhysicsChange>) throws -> Double {
+            let game = Game(terrain: false)
+            game.physicsWorld.changes = PhysicsChanges(without: without)
+            try wheels(game, apart: 0.8)
+            try game.updateBodyJoint("axleA") { $0.angular[0].motor = Joint.Motor(velocity: 2, maxForce: 50) }
+            try game.setCoupling(JointCoupling(a: "axleA", b: "axleB", ratio: -2), named: "belt")
+            var most = 0.0
+            for _ in 1...240 {
+                game.step()
+                most = max(most, abs(try state(game, "axleA").axes[3].value))
+            }
+            return most
+        }
+        XCTAssertLessThan(try turned(without: []), 1.2)
+        XCTAssertGreaterThan(try turned(without: [.springs]), 1.5, "one corner is carried through the other")
     }
 
     func testGearMultipliesTorqueByItsRatio() throws {

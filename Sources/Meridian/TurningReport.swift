@@ -57,6 +57,9 @@ extension Game {
         while let name = frontier.popLast() {
             let joint = mechanisms.joints[name]!
             if (joint.linear + joint.angular).contains(where: { $0.motor != nil && $0.motion != .locked }) { return true }
+            if physicsWorld.changes.springs, joint.drive != nil || (joint.linear + joint.angular).contains(where: {
+                $0.motion != .locked && ($0.spring != nil || $0.limit?.stiffness != nil)
+            }) { return true }
             for owner in owners(joint) {
                 for next in touching[owner]! where seen.insert(next).inserted { frontier.append(next) }
             }

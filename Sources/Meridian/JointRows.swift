@@ -101,6 +101,10 @@ struct JointRow {
     var leads = true
     /// The row of a motor, which adds speed of its own instead of answering a load.
     var drives = false
+    /// A spring, a soft stop or one row of an orientation drive.
+    var sprung = false
+    /// Adds speed of its own, where a lock or a rigid stop only answers.
+    var pushes: Bool { drives || sprung }
     /// Position pass: the shift wanted along the row and the bounds on what
     /// has been shifted so far. A row with `projects` false is velocity only.
     var correction = 0.0, shiftLower = -Double.infinity, shiftUpper = Double.infinity
@@ -185,7 +189,7 @@ struct JointRow {
     /// exists before the stop is reached and lets the axis arrive exactly at
     /// it, so a fast door cannot pass through its limit in one slice. Returns
     /// false when the stop cannot be reached in this slice.
-    mutating func limit(_ limit: Joint.Limit, at value: Double, approach: Double, dt: Double) -> Bool {
+    mutating func limit(_ limit: Joint.Limit, at value: Double, approach: Double, dt: Double, span: SliceSpan? = nil) -> Bool {
         if limit.lower == limit.upper {
             lock(error: value - limit.lower)
             return true
@@ -193,8 +197,8 @@ struct JointRow {
         let below = value - limit.lower, above = limit.upper - value
         let low = below <= above, gap = low ? below : above
         if let stiffness = limit.stiffness {
-            guard gap < 0 else { return false }
-            soften(stiffness: stiffness, damping: limit.damping ?? 0, error: low ? gap : -gap, dt: dt)
+            guard gap < 0, span?.elapsed != 0 else { return false }
+            soften(stiffness: stiffness, damping: limit.damping ?? 0, error: low ? gap : -gap, dt: dt, span: span, closing: approach)
             if low { lower = 0 } else { upper = 0 }
             return true
         }

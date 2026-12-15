@@ -26,19 +26,86 @@ extension IslandSolver {
     /// A mechanism without a motor is left alone, which is every joint of
     /// a ragdoll or a bridge.
     func boundDriven(_ lists: Lists) {
-        guard let mechanism else { return }
-        for group in lists.groups {
-            let rows = mechanism.extent[Int(group)]
-            guard rows.contains(where: { mechanism.rows[$0].drives }) else { continue }
-            for r in rows {
-                let row = mechanism.rows[r]
-                if row.massA > 0 { bound(row.i) }
-                if row.massB > 0 { bound(row.j) }
-            }
-        }
+        for slot in pushed(lists) { bound(slot) }
     }
 
-    private func bound(_ slot: Int) {
+    /// The bodies of the island's mechanisms that hold something that
+    /// pushes: a motor, and with `boundsSprings` a spring or a soft stop,
+    /// or a gear or cord that ties them to a mechanism that has one. A body
+    /// two rows share is listed for each.
+    func pushed(_ lists: Lists) -> [Int] {
+        guard let mechanism else { return [] }
+        func pushes(_ group: Int32) -> Bool {
+            mechanism.extent[Int(group)].contains {
+                (boundsDrives && mechanism.rows[$0].drives) || (boundsSprings && mechanism.rows[$0].sprung)
+            }
+        }
+        // A gear or a cord passes a push on to the mechanism at its other end.
+        var geared = [Int]()
+        if boundsSprings, !lists.tied.isEmpty {
+            geared = lists.groups.filter(pushes).map { Int($0) }
+            var grew = !geared.isEmpty
+            while grew {
+                grew = false
+                for r in lists.tied {
+                    let link = mechanism.couplings[mechanism.couplingRows[Int(r)].link]
+                    let one = mechanism.island[link.a], two = mechanism.island[link.b]
+                    guard geared.contains(one) != geared.contains(two) else { continue }
+                    geared.append(geared.contains(one) ? two : one)
+                    grew = true
+                }
+            }
+        }
+        var slots = [Int]()
+        for group in lists.groups {
+            guard geared.contains(Int(group)) || pushes(group) else { continue }
+            for r in mechanism.extent[Int(group)] {
+                let row = mechanism.rows[r]
+                if row.massA > 0 { slots.append(row.i) }
+                if row.massB > 0 { slots.append(row.j) }
+            }
+        }
+        return slots
+    }
+
+    /// Give the contacts and the locks the last word over what pushes.
+    ///
+    /// A spring, a soft stop and a motor add speed of their own. Against a
+    /// contact that cannot give, such a row and the contact do not agree
+    /// however long they are iterated, when the row is stiff enough to act
+    /// as a lock within the slice: a spring past what the slice resolves
+    /// with damping to match, or a motor with no bound to speak of. The
+    /// contact stops the body, the row sets it going again, and the row is
+    /// solved last. A blade on a stiff torsional spring left every solve at
+    /// 50 rad/s into the post it lay against, and went through.
+    ///
+    /// A push is a load and a contact is a constraint. So the rows that
+    /// push are solved first in every iteration of an island that holds
+    /// both, and where one of them would still change a speed when the
+    /// iterations are spent, the island is iterated again with those rows
+    /// left at the loads they reached: the contacts, the rigid stops and
+    /// the locks then agree among themselves, as they do in any island
+    /// without a spring. A cart on driven wheels has nothing contested and
+    /// is not iterated again. Returns the iterations it took.
+    func settle(_ lists: Lists) -> Int {
+        guard !lists.rows.isEmpty, let mechanism,
+              mechanism.contested(groups: lists.groups, velocities) > IslandSolver.contested else { return 0 }
+        var iterations = 0
+        for _ in 0..<velocityIterations {
+            iterations += 1
+            if step(lists, .held) < IslandSolver.settled { break }
+        }
+        return iterations
+    }
+
+    /// Whether anything in the island adds speed of its own.
+    func pushes(_ lists: Lists) -> Bool {
+        if lists.links.contains(where: { joints[Int($0)].softness > 0 }) { return true }
+        guard let mechanism else { return false }
+        return lists.groups.contains { group in mechanism.extent[Int(group)].contains { mechanism.rows[$0].pushes } }
+    }
+
+    func bound(_ slot: Int) {
         let most = bodies[slot].external.linear.norm * duration
         var shift = shifts[slot]
         let travel = shift.linear.norm, swing = shift.angular.norm * bodies[slot].turningReach

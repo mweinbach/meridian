@@ -51,16 +51,17 @@ struct TurningSweep {
     /// slice in this substep. It is then the solver's, as a pair that
     /// touches without closing is, and the slice is only kept short.
     static func fraction(_ a: RigidBody, _ b: RigidBody, carriers: (RigidBody?, RigidBody?), duration: Double,
-                         substep: Double, answered: Bool = false) -> Double? {
+                         substep: Double, answered: Bool = false, shortest: Double = 8) -> Double? {
         guard a.motion.angular != .zero || b.motion.angular != .zero,
               swing(a, b, duration: duration) >= 0.5 * PairScale(a, b).feature else { return nil }
         var sweep = TurningSweep(SweptCollider(a, carrier: carriers.0), SweptCollider(b, carrier: carriers.1),
-                                 duration: duration, substep: substep, answered: answered)
+                                 duration: duration, substep: substep, answered: answered, shortest: shortest)
         return sweep.fraction()
     }
 
-    private init(_ a: SweptCollider, _ b: SweptCollider, duration: Double, substep: Double, answered: Bool) {
-        least = min(1, substep / (8 * duration))
+    private init(_ a: SweptCollider, _ b: SweptCollider, duration: Double, substep: Double, answered: Bool,
+                 shortest: Double) {
+        least = min(1, substep / (shortest * duration))
         self.answered = answered
         self.a = a
         self.b = b

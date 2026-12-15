@@ -26,6 +26,16 @@ struct IslandSolver {
     let velocityIterations, positionIterations: Int
     let holds: Bool
     var boundsDrives = true
+    /// Whether what a spring pushes is stopped as what a motor drives is.
+    var boundsSprings = true
+    /// The largest change of speed in an iteration, in metres or radians a
+    /// second, below which the contacts and locks have settled among
+    /// themselves. A body left slower than this stays within the hundredth
+    /// of a millimetre by which a resting pair overlaps.
+    static let settled = 1e-5
+    /// The change of speed a spring or a motor would still make, were it
+    /// solved once more, above which it and a contact have not agreed.
+    static let contested = 1e-4
 
     /// The whole solve of one island: resume the kept loads, iterate
     /// velocities until they settle, report what the contacts did, then
@@ -33,15 +43,18 @@ struct IslandSolver {
     func solve(_ island: Int) {
         let lists = Lists(islands, island)
         resume(lists)
-        var work = IslandWork()
+        var work = IslandWork(), error = 0.0
+        let first = boundsSprings && !lists.rows.isEmpty && pushes(lists)
         for _ in 0..<velocityIterations {
             work.velocityIterations += 1
-            if step(lists) < 1e-7 { break }
+            error = step(lists, first ? .first : .all)
+            if error < 1e-7 { break }
         }
+        if boundsSprings, error >= IslandSolver.settled { work.velocityIterations += settle(lists) }
         report(lists.rows)
         mechanism?.lead(groups: lists.groups, couplings: lists.tied, shifts)
         if holds { hold(island, lists) }
-        if boundsDrives { boundDriven(lists) }
+        if boundsDrives || boundsSprings { boundDriven(lists) }
         for _ in 0..<positionIterations {
             work.positionIterations += 1
             if project(lists) < 1e-8 { break }
@@ -59,11 +72,12 @@ struct IslandSolver {
             work.velocityIterations += 1
             if all.reduce(0, { max($0, step($1)) }) < 1e-7 { break }
         }
+        if boundsSprings { for lists in all { work.velocityIterations += settle(lists) } }
         for (island, lists) in all.enumerated() {
             report(lists.rows)
             mechanism?.lead(groups: lists.groups, couplings: lists.tied, shifts)
             if holds { hold(island, lists) }
-            if boundsDrives { boundDriven(lists) }
+            if boundsDrives || boundsSprings { boundDriven(lists) }
         }
         for _ in 0..<positionIterations {
             work.positionIterations += 1
@@ -107,10 +121,26 @@ struct IslandSolver {
         mechanism?.warmStart(groups: lists.groups, couplings: lists.tied, v)
     }
 
+    /// The order of one velocity iteration: every row in the order of the
+    /// slice; the rows that push first and then the rest; or the rest alone.
+    enum Order { case all, first, held }
+
     /// One velocity iteration. Returns the largest speed change of any row.
-    private func step(_ lists: Lists) -> Double {
+    func step(_ lists: Lists, _ order: Order = .all) -> Double {
         let v = velocities
         var error = 0.0
+        if order == .first {
+            for item in lists.links where joints[Int(item)].softness > 0 {
+                let k = Int(item), i = joints[k].link.i, j = joints[k].link.j
+                var a = v[i], b = v[j]
+                error = max(error, joints[k].solve(&a, &b))
+                if joints[k].massA > 0 { v[i] = a }
+                if joints[k].massB > 0 { v[j] = b }
+            }
+            if let mechanism {
+                error = max(error, mechanism.solve(groups: lists.groups, couplings: lists.tied, v, part: .pushes))
+            }
+        }
         for item in lists.rows {
             let k = Int(item), i = constraints[k].i, j = constraints[k].j
             var a = v[i], b = v[j]
@@ -118,14 +148,17 @@ struct IslandSolver {
             if constraints[k].movesA { v[i] = a }
             if constraints[k].movesB { v[j] = b }
         }
-        for item in lists.links {
+        for item in lists.links where order == .all || joints[Int(item)].softness == 0 {
             let k = Int(item), i = joints[k].link.i, j = joints[k].link.j
             var a = v[i], b = v[j]
             error = max(error, joints[k].solve(&a, &b))
             if joints[k].massA > 0 { v[i] = a }
             if joints[k].massB > 0 { v[j] = b }
         }
-        if let mechanism { error = max(error, mechanism.solve(groups: lists.groups, couplings: lists.tied, v)) }
+        if let mechanism {
+            error = max(error, mechanism.solve(groups: lists.groups, couplings: lists.tied, v,
+                                               part: order == .all ? .all : .holds))
+        }
         return error
     }
 
@@ -204,7 +237,7 @@ extension PhysicsWorld {
         }
         let workers = threads > 1 && count > 1 && rows - largest >= Self.parallelRows ? min(threads, count) : 1
         let islands = islands, settings = settings, jointed = mechanism.rowCount > 0, inStep = inStep, holds = holds
-        let drives = changes.drives
+        let drives = changes.drives, springs = changes.springs
         func run(_ rows: MechanismRows?) {
             bodies.withUnsafeBufferPointer { bodies in
                 velocities.withUnsafeMutableBufferPointer { velocities in
@@ -220,6 +253,7 @@ extension PhysicsWorld {
                                             velocityIterations: settings.velocityIterations,
                                             positionIterations: settings.positionIterations, holds: holds)
                                         solver.boundsDrives = drives
+                                        solver.boundsSprings = springs
                                         if inStep { return solver.solveInStep() }
                                         guard workers > 1 else {
                                             for n in 0..<count { solver.solve(n) }
@@ -252,6 +286,7 @@ extension PhysicsWorld {
             work.rowIterations += size * spent[n].velocityIterations
         }
         keepLoads(duration, sustained: sustained)
+        if changes.springs { sweepShifts() }
         for i in 1..<bodies.count where bodies[i].inverseMass > 0 && !bodies[i].sleeping {
             bodies[i].position += shifts[i].linear
             bodies[i].rotate(shifts[i].angular)

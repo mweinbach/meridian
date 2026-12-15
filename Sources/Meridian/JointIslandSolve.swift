@@ -21,6 +21,13 @@ extension JointRow {
         }
     }
 
+    /// The change of speed the row would make if it were solved now.
+    func wants(in motions: Motions) -> Double {
+        let a = motions[i], b = motions[j]
+        let next = min(upper, max(lower, impulse - (speed(a, b) + bias + softness * impulse) / (k + softness)))
+        return abs(next - impulse) * k
+    }
+
     mutating func solve(in motions: Motions) -> Double {
         var a = motions[i], b = motions[j]
         let error = solve(&a, &b)
@@ -94,26 +101,43 @@ struct MechanismRows {
     /// One velocity iteration of an island: its couplings, then each
     /// mechanism's stops, motors and springs in order, then its locks at
     /// once. The locks come last so that every iteration ends with them exact.
-    func solve(groups: ArraySlice<Int32>, couplings tied: ArraySlice<Int32>, _ motions: Motions) -> Double {
+    /// Which rows an iteration steps: all of them, only those that push,
+    /// or all but those. See `IslandSolver.step`.
+    enum Part { case all, pushes, holds }
+
+    func solve(groups: ArraySlice<Int32>, couplings tied: ArraySlice<Int32>, _ motions: Motions,
+               part: Part = .all) -> Double {
         var error = 0.0
-        for r in tied {
-            let link = couplings[couplingRows[Int(r)].link]
-            if !dead[link.a] && !dead[link.b] { error = max(error, couplingRows[Int(r)].solve(in: motions)) }
+        if part != .pushes {
+            for r in tied {
+                let link = couplings[couplingRows[Int(r)].link]
+                if !dead[link.a] && !dead[link.b] { error = max(error, couplingRows[Int(r)].solve(in: motions)) }
+            }
         }
         for group in groups {
             let n = Int(group), together = blocks[n].factored
-            for r in extent[n] where !(together && rows[r].block) && !dead[rows[r].link] {
+            for r in extent[n] where !(together && rows[r].block) && !dead[rows[r].link]
+                && (part == .all || rows[r].pushes == (part == .pushes)) {
                 let before = rows[r].impulse
                 error = max(error, rows[r].solve(in: motions))
                 if together { answer(r, rows[r].impulse - before, motions, shifting: false) }
             }
-            if together { error = max(error, blocks[n].solveVelocity(rows, motions)) }
+            if together, part != .pushes { error = max(error, blocks[n].solveVelocity(rows, motions)) }
         }
-        guard !fragile.isEmpty else { return error }
+        guard !fragile.isEmpty, part != .pushes else { return error }
         for group in groups {
-            for index in fragile[Int(group)] where !dead[index] && !spans[index].isEmpty { part(index, motions) }
+            for index in fragile[Int(group)] where !dead[index] && !spans[index].isEmpty { sever(index, motions) }
         }
         return error
+    }
+
+    /// The most any row that pushes would still change its bodies' speed.
+    func contested(groups: ArraySlice<Int32>, _ motions: Motions) -> Double {
+        var most = 0.0
+        for group in groups {
+            for r in extent[Int(group)] where rows[r].pushes && !dead[rows[r].link] { most = max(most, rows[r].wants(in: motions)) }
+        }
+        return most
     }
 
     /// The locks of a row's own joint take up its push at once.
@@ -136,7 +160,7 @@ struct MechanismRows {
     }
 
     /// Break a joint that is carrying more than it can bear.
-    private func part(_ index: Int, _ motions: Motions) {
+    private func sever(_ index: Int, _ motions: Motions) {
         let joint = links[index].joint
         var force = D3.zero, torque = D3.zero
         for r in spans[index] {

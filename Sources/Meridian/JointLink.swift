@@ -21,7 +21,7 @@ struct MechanismLink {
     /// of its row, so a stop resumes only while it is still engaged and a
     /// motor never starts above its present maximum.
     func build(index: Int, _ a: RigidBody, _ b: RigidBody, _ pose: JointPose, dt: Double, loads: [Double]?,
-               answers: Bool = true, into rows: inout [JointRow], scratch: inout [Double]) {
+               answers: Bool = true, span: SliceSpan? = nil, into rows: inout [JointRow], scratch: inout [Double]) {
         let all = joint.linear + joint.angular
         let first = rows.count
         for (n, slot) in slots.enumerated() where slot.role == .lock {
@@ -55,13 +55,13 @@ struct MechanismLink {
             switch slot.role {
             case .lock: continue
             case .limit:
-                guard row.limit(all[k].limit!, at: pose.coordinate(k), approach: row.speed(a.motion, b.motion), dt: dt)
+                guard row.limit(all[k].limit!, at: pose.coordinate(k), approach: row.speed(a.motion, b.motion), dt: dt, span: span)
                 else { continue }
             case .cone:
                 guard let most = pose.coneLimit(joint), let edge = joint.angular[1].limit else { continue }
                 let cone = Joint.Limit(lower: -1e30, upper: most, restitution: edge.restitution, stiffness: edge.stiffness,
                                        damping: edge.damping)
-                guard row.limit(cone, at: pose.swing, approach: row.speed(a.motion, b.motion), dt: dt) else { continue }
+                guard row.limit(cone, at: pose.swing, approach: row.speed(a.motion, b.motion), dt: dt, span: span) else { continue }
             case .motor:
                 if let motor = all[k].motor {
                     row.bias = -motor.velocity
@@ -71,7 +71,7 @@ struct MechanismLink {
             case .spring:
                 var error = pose.coordinate(k) - all[k].spring!.target
                 if k >= 3 { error = error.remainder(dividingBy: 2 * .pi) }
-                guard row.spring(all[k].spring!, error: error, dt: dt) else { continue }
+                guard row.spring(all[k].spring!, error: error, dt: dt, span: span, closing: row.speed(a.motion, b.motion)) else { continue }
             case .drive: continue
             }
             if let loads { row.impulse = min(row.upper, max(row.lower, loads[n] * dt)) }
@@ -79,7 +79,7 @@ struct MechanismLink {
         }
         if let drive = joint.drive {
             turn(drive, index: index, a, b, pose, locks: held ? rows[first..<first + locks] : rows[first..<first], dt: dt,
-                 loads: loads, answers: answers, into: &rows, scratch: &scratch)
+                 loads: loads, answers: answers, span: span, into: &rows, scratch: &scratch)
         }
         guard loads != nil else { return }
         if joint.breakForce != nil || joint.breakTorque != nil {
@@ -103,7 +103,7 @@ struct MechanismLink {
     /// rolls a limb about its own length or swings it from one end. Its kept
     /// load is one torque vector in world axes, spread over the three slots.
     private func turn(_ drive: Joint.OrientationDrive, index: Int, _ a: RigidBody, _ b: RigidBody, _ pose: JointPose,
-                      locks: ArraySlice<JointRow>, dt: Double, loads: [Double]?, answers: Bool,
+                      locks: ArraySlice<JointRow>, dt: Double, loads: [Double]?, answers: Bool, span: SliceSpan?,
                       into rows: inout [JointRow], scratch: inout [Double]) {
         let base = slots.count - 3
         let units = [D3(1, 0, 0), D3(0, 1, 0), D3(0, 0, 1)]
@@ -138,7 +138,8 @@ struct MechanismLink {
                 _ = Self.reduce(row, by: locks, scratch: &scratch)
                 row.answered(by: locks.indices, scratch)
             }
-            guard row.spring(drive.spring, error: error.projected(on: axis), dt: dt) else { continue }
+            guard row.spring(drive.spring, error: error.projected(on: axis), dt: dt, span: span,
+                             closing: row.speed(a.motion, b.motion)) else { continue }
             row.vector = true
             if let kept { row.impulse = min(row.upper, max(row.lower, kept.projected(on: axis) * dt)) }
             rows.append(row)

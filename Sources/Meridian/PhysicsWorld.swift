@@ -153,6 +153,7 @@ struct PhysicsWorld {
         self.surfaces = surfaces
         self.surfaces.resists = changes.spin
         mechanism.answers = changes.stops
+        mechanism.paces = changes.springs
         dragWork.removeAll(keepingCapacity: true)
         contacts.removeAll(keepingCapacity: true)
         touching.removeAll(keepingCapacity: true)
@@ -420,7 +421,8 @@ struct PhysicsWorld {
         // points that touch.
         if followsTurning, let turned = TurningSweep.fraction(
             a, b, carriers: (a.owner.map { bodies[$0] }, b.owner.map { bodies[$0] }), duration: duration,
-            substep: substep, answered: changes.stalls && answered.contains(pairKey(i, j))) {
+            substep: substep, answered: changes.stalls && answered.contains(pairKey(i, j)),
+            shortest: changes.springs ? 64 : 8) {
             probe?.follow(a, b, duration: duration, fraction: turned)
             // A slice cut to nothing is the solver's one chance at this pair.
             if turned <= TurningSweep.instant { answered.insert(pairKey(i, j)) }

@@ -32,8 +32,9 @@ final class RagdollGoldenTests: XCTestCase {
         try game.updateRagdoll("hero") { $0.weight = 1; $0.power = 0.25 }
     }
 
-    private func fall(asBefore: Bool) throws -> [UInt64] {
+    private func fall(asBefore: Bool, without: Set<PhysicsChange> = []) throws -> [UInt64] {
         let game = try Self.boxed(asBefore: asBefore)
+        if !asBefore { game.physicsWorld.changes = PhysicsChanges(without: without) }
         var digests = [DistanceJointGoldenTests.digest(try game.save())]
         try strike(game)
         for tick in 1...180 {
@@ -49,6 +50,12 @@ final class RagdollGoldenTests: XCTestCase {
 
     func testBoxLimbsFallAsPinnedWithTheCorrectionsSince() throws {
         XCTAssertEqual(try fall(asBefore: false), Self.corrected)
+    }
+
+    /// The figure is held up by springs with a quarter of its strength, so
+    /// `springs` changes how it falls. Left out, the fall is the one pinned before it.
+    func testBoxLimbsFallAsPinnedBeforeEachLaterCorrection() throws {
+        XCTAssertEqual(try fall(asBefore: false, without: [.springs]), Self.beforeSprings)
     }
 
     /// The bytes a build before capsules saved mid-fall are the bytes saved
@@ -73,5 +80,7 @@ final class RagdollGoldenTests: XCTestCase {
 
     static let golden: [UInt64] = [10124121200173400806, 14696608195050105922, 4143416678503908514, 4291040886103287914]
     /// With every correction in force. The scene as built is the same.
-    static let corrected: [UInt64] = [10124121200173400806, 6990608479186875319, 3414892722242676983, 2076700147267942378]
+    static let corrected: [UInt64] = [10124121200173400806, 1486876772893005193, 4182176769833173187, 13725121260796219429]
+    /// With every correction but `springs`.
+    static let beforeSprings: [UInt64] = [10124121200173400806, 6990608479186875319, 3414892722242676983, 2076700147267942378]
 }

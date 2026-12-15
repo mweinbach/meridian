@@ -21,8 +21,9 @@ public struct BodyReport: Encodable, Sendable {
     /// What resists the body rolling and spinning on each collider it
     /// touches. Absent when it touches nothing it could roll on.
     public var turning: [TurningReport]? = nil
-    /// True when a motor drives the mechanism the body belongs to, so that
-    /// the position pass bounds how far it is turned. Absent otherwise.
+    /// True when a motor, a spring or a soft stop pushes the mechanism the
+    /// body belongs to, so that the position pass bounds how far it is
+    /// turned. Absent otherwise.
     public var driven: Bool? = nil
 }
 
