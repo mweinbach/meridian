@@ -16,20 +16,36 @@ extension TravelGaits {
             g.tail = tail; g.fold = fold; g.rock = rock
             return Self.mood(g, recipe.mood, legLength: l)
         }
-        let walk = q("walk", 1.05, 0.95, 0.66, [0, 0.5, 0.25, 0.75], bounce: 0.02, height: 0.16, flex: 0.02, vault: 1,
-                     crouch: 0.05, tail: 0, fold: 0.8, rock: 0)
-        let trot = q("trot", 1.7, 2.2, 0.42, [0, 0.5, 0.5, 0], bounce: 0.05, height: 0.26, flex: 0.03, vault: -1,
-                     crouch: 0.08, tail: 0.15, fold: 1.1, rock: 0)
-        let pace = q("pace", 1.6, 2.0, 0.45, [0, 0.5, 0, 0.5], bounce: 0.04, height: 0.22, flex: 0.02, vault: -1,
-                     crouch: 0.06, tail: 0.1, fold: 1, rock: 0)
-        let canter = q("canter", 1.9, 3.3, 0.4, [0.3, 0, 0.6, 0.3], bounce: 0.07, height: 0.3, flex: 0.14, vault: -1,
+        // Rates are strides per second at a 0.5 m hip height. A 20-25 kg dog
+        // walks at 1.4-1.7, trots at 2.0-2.5 and gallops at 2.6-3.2 strides/s
+        // (Heglund & Taylor 1988, J. Exp. Biol. 138, give 4.48 M^-0.14 Hz at
+        // the trot-gallop transition; frequencies scale as sqrt(g/h) at equal
+        // Froude number, Alexander & Jayes 1983). For the 0.58 m-hip hound the
+        // leg-length scale k is 0.949, so these table rates give 1.53, 2.20,
+        // 2.64 and 3.00 strides/s. Speeds are chosen so stride = speed / rate
+        // stays sensible: a trotting dog's stride is 1.2-1.5 hip heights, and
+        // the hound's 0.81 m trot stride is 1.39 hip heights. Duties are a
+        // little shorter and crouches a little deeper than the old greyhound
+        // table so those longer strides stay within reach through lean and
+        // spine flex.
+        let walk = q("walk", 1.45, 1.05, 0.60, [0, 0.5, 0.25, 0.75], bounce: 0.02, height: 0.16, flex: 0.02, vault: 1,
+                     crouch: 0.11, tail: 0, fold: 0.8, rock: 0)
+        let trot = q("trot", 2.09, 1.9, 0.42, [0, 0.5, 0.5, 0], bounce: 0.05, height: 0.26, flex: 0.03, vault: -1,
+                     crouch: 0.10, tail: 0.15, fold: 1.1, rock: 0)
+        let pace = q("pace", 1.9, 1.6, 0.42, [0, 0.5, 0, 0.5], bounce: 0.04, height: 0.22, flex: 0.02, vault: -1,
+                     crouch: 0.08, tail: 0.1, fold: 1, rock: 0)
+        let canter = q("canter", 2.50, 3.0, 0.36, [0.3, 0, 0.6, 0.3], bounce: 0.07, height: 0.3, flex: 0.14, vault: -1,
                        crouch: 0.1, tail: 0.25, fold: 1.3, rock: 0.09)
-        let gallop = q("gallop", 2.4, 4.8, 0.26, [0.1, 0, 0.6, 0.5], bounce: 0.1, height: 0.32, flex: 0.22, vault: -1,
-                       crouch: 0.12, tail: 0.35, fold: 1.5, rock: 0.04)
+        let gallop = q("gallop", 2.85, 5.7, 0.24, [0.1, 0, 0.6, 0.5], bounce: 0.1, height: 0.32, flex: 0.22, vault: -1,
+                       crouch: 0.17, tail: 0.35, fold: 1.5, rock: 0.04)
         switch recipe.gait ?? .auto {
         case .auto:
             let k = (l / 0.5).squareRoot()
-            return ([walk, trot, canter, gallop], [recipe.trotAbove ?? 1.6 * k, recipe.canterAbove ?? 2.9 * k, recipe.gallopAbove ?? 4.1 * k], false)
+            // Walk-trot near Fr = 0.5 and canter-gallop near Fr = 2.5 at the
+            // hound's 0.58 m hip height (Alexander & Jayes 1983): 0.5 and
+            // 2.5 x 9.81 x 0.58 give 1.69 and 3.77 m/s, or 1.78 and 3.98 table
+            // speeds. Canter sits between them (Fr 1.15).
+            return ([walk, trot, canter, gallop], [recipe.trotAbove ?? 1.78 * k, recipe.canterAbove ?? 2.7 * k, recipe.gallopAbove ?? 3.98 * k], false)
         case .walk: return ([walk], [], true)
         case .trot: return ([trot], [], true)
         case .pace: return ([pace], [], true)

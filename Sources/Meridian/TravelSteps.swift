@@ -40,7 +40,8 @@ struct TravelPlanner {
     func gait(speed: Double) -> TravelGaitState {
         var g = gaits.state(at: speed)
         // A short-legged animal quickens its cadence rather than overreach.
-        if body.multi, body.stanceReach > 0 { g.rate = max(g.rate, speed * g.duty / (1.7 * body.stanceReach * scale)) }
+        let reach = body.stanceReach(crouching: g.crouch) * scale
+        if body.multi, reach > 0 { g.rate = max(g.rate, speed * g.duty / (1.7 * reach)) }
         if let load = recipe.load, load > 0 {
             g.rate *= 1 + 0.08 * load; g.crouch += 0.04 * load * body.legLength; g.bounce *= 1 - 0.5 * load
             g.armSwing *= 1 - 0.85 * load; g.lean -= 0.05 * load
@@ -131,7 +132,7 @@ struct TravelPlanner {
                 // A paw the body has outrun lifts early rather than drag.
                 let planted = plan.steps[i].last!.position, now = neutral(i, root, k + 1)
                 let behind = body.multi && moving && f1 < d
-                    && norm((D3(planted[0], planted[1], planted[2]) - now) * D3(1, 0, 1)) > body.stanceReach * scale
+                    && norm((D3(planted[0], planted[1], planted[2]) - now) * D3(1, 0, 1)) > body.stanceReach(crouching: g.crouch) * scale
                 // A paw that landed late in its cycle lifts once it has stood a whole stance.
                 let overdue = body.multi && moving && f1 >= d && cycle == lastCycle[i]
                     && Double(k + 1) - plan.steps[i].last!.land >= d / g.rate * 60
