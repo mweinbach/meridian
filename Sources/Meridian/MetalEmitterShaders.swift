@@ -122,8 +122,11 @@ float3 emitterBright(texture2d_array<float> tiles, uint layer, float3 c, float3 
     float slope = dot(d, front);
     float reach = slope < -1e-4f ? dot(c, front) / slope : max(0.0f, dot(c, d));
     float3 hit = d * reach - c;
-    float2 uv = float2(dot(hit, u) / ext.x, dot(hit, w) / ext.y) * 0.5f + 0.5f;
-    float texels = width * reach * \(EmitterTile.side).0f / max(ext.x, ext.y);
+    float2 at = float2(dot(hit, u), dot(hit, w));
+    float2 uv = at / ext * 0.5f + 0.5f;
+    // Beside the rectangle the light comes from its nearest part, as far away as that is.
+    float3 held = c + u * clamp(at.x, -ext.x, ext.x) + w * clamp(at.y, -ext.y, ext.y);
+    float texels = width * max(reach, length(held)) * \(EmitterTile.side).0f / max(ext.x, ext.y);
     return tiles.sample(smooth, uv, layer, level(log2(max(1.0f, texels)))).rgb;
 }
 

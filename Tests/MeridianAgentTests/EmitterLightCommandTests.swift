@@ -108,6 +108,72 @@ final class EmitterLightCommandTests: XCTestCase {
         XCTAssertEqual(try call(render).at("/emitters/merged"), .integer(35))
     }
 
+    /// Runs a preset from Examples/Emission without its renders, with its
+    /// maps made at a quarter of their size.
+    private func load(_ name: String) throws {
+        let text = try String(contentsOf: Self.repository.appendingPathComponent("Examples/Emission/\(name).jsonl"),
+                              encoding: .utf8)
+        for (n, line) in text.split(separator: "\n").enumerated() where !line.contains(#""op":"render""#) {
+            // The presets make their maps at a size for a full frame.
+            let small = line.replacingOccurrences(of: #""size":1024"#, with: #""size":256"#)
+                .replacingOccurrences(of: #""width":1024,"height":512"#, with: #""width":256,"height":128"#)
+            let reply = try session.execute(Data(small.utf8))
+            XCTAssertTrue(reply.ok, "\(name):\(n + 1) " + String(decoding: reply.response.prefix(400), as: UTF8.self))
+        }
+    }
+
+    private func rasterisers(_ settings: RenderSettings) throws -> [(String, (RenderScene) throws -> HDRFrame)] {
+        var renderers: [(String, (RenderScene) throws -> HDRFrame)] = [("software", { SoftwareRenderer().render($0, settings: settings) })]
+        #if canImport(MetalKit)
+        if MTLCreateSystemDefaultDevice() != nil {
+            let metal = try MetalRenderer()
+            renderers.append(("metal", { try metal.render($0, settings: settings) }))
+            #if compiler(>=6.4) && canImport(MetalFX)
+            if #available(macOS 27.0, iOS 27.0, *), DirectMetalRenderer.isSupported {
+                let direct = try DirectMetalRenderer()
+                renderers.append(("metal 4", { try direct.render($0, settings: settings) }))
+            }
+            #endif
+        }
+        #endif
+        return renderers
+    }
+
+    /// The wall right above the neon sign, which is mounted two centimetres
+    /// off it, takes the light of the sign's top edge smoothly along the
+    /// edge in every rasteriser. The light the sign adds there is compared
+    /// with itself two pixels to either side: streaks of a texel or two wide
+    /// made that difference three quarters of the light, and it is now
+    /// under a tenth, the grain of the software rasteriser's shadow rays.
+    func testWallBesideTheNeonSignIsLitWithoutStreaks() throws {
+        try load("NeonSign")
+        try call(#"{"op":"camera","position":[-0.6,2.6,-4.6],"yaw":0,"pitch":-0.1,"fovY":0.6}"#)
+        let width = 320, height = 180
+        let settings = try RenderSettings(width: width, height: height)
+        let scene = session.game.scene(indirect: false, from: session.game.viewCamera, aspect: Float(width) / Float(height))
+        var dark = scene
+        dark.emitterBudget = 0
+        let sign = PassTracer().render(scene, previous: nil, width: width, height: height, passes: [.emission]).emission
+        for (label, render) in try rasterisers(settings) {
+            let added = zip(try render(scene).pixels, try render(dark).pixels).map { rayLuminance($0) - rayLuminance($1) }
+            var rough: Float = 0, level: Float = 0, count = 0
+            for x in 2..<(width - 2) {
+                // The rows of wall from two to twenty-four pixels, five to sixty millimetres, above the sign's edge.
+                guard let edge = (0..<height).first(where: { sign[$0 * width + x] != .zero }), edge > 30 else { continue }
+                for y in (edge - 24)...(edge - 2) {
+                    let i = y * width + x
+                    rough += abs(added[i + 2] - 2 * added[i] + added[i - 2])
+                    level += added[i]
+                    count += 1
+                }
+            }
+            XCTAssertGreaterThan(count, 5000, label)
+            XCTAssertGreaterThan(level / Float(count), 0.01, "\(label): the sign lights the wall beside it")
+            XCTAssertLessThan(rough / level, 0.1, "\(label): streaks on the wall beside the sign")
+            print("wall beside the neon sign, \(label): \(rough / level) of the light it adds varies from pixel to pixel")
+        }
+    }
+
     /// Mean luminance over the pixels that show a surface which does not
     /// itself emit: the part of the frame that is lit, not the lights.
     private func lit(_ frame: HDRFrame, _ mask: [Bool]) -> Float {

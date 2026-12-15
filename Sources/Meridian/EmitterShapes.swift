@@ -255,13 +255,22 @@ struct EmitterFit {
 
     /// The cells' light laid over their rectangle: the mean colour of what
     /// lies in each texel, and less where the surface covers under half of one.
+    /// A cell is laid down at points no further apart than half a texel, so a
+    /// cell wider than a texel covers every texel it lies over. Sixteen points
+    /// a cell, however wide, left most columns of a narrow piece of a sign
+    /// empty, and the wall beside the sign took those gaps up as streaks.
     private func tile(_ ids: [Int], _ shape: EmitterShape) -> EmitterTile? {
         let side = EmitterTile.side
         var light = [V3](repeating: .zero, count: side * side), ground = [Float](repeating: 0, count: side * side)
+        let scale = V2(Float(side) / (2 * shape.half.x), Float(side) / (2 * shape.half.y))
         func bin(_ x: Float, _ half: Float) -> Int { min(side - 1, max(0, Int((x / half * 0.5 + 0.5) * Float(side)))) }
         for i in ids {
-            let cell = cells[i], share = cell.area / Float(Self.spread.count)
-            for at in Self.spread {
+            let cell = cells[i]
+            func texels(_ e: V3) -> Float { max(abs(dot(e, shape.u)) * scale.x, abs(dot(e, shape.v)) * scale.y) }
+            let widest = max(texels(cell.b - cell.a), texels(cell.c - cell.b), texels(cell.a - cell.c))
+            let points = Self.spread(Int(min(Float(Self.finestSplit), max(4, (2 * widest).rounded(.up)))))
+            let share = cell.area / Float(points.count)
+            for at in points {
                 let p = cell.a + (cell.b - cell.a) * at.x + (cell.c - cell.a) * at.y - shape.center
                 let k = bin(dot(p, shape.v), shape.half.y) * side + bin(dot(p, shape.u), shape.half.x)
                 light[k] += cell.color * share
@@ -270,6 +279,25 @@ struct EmitterFit {
         }
         let each = 4 * shape.half.x * shape.half.y / Float(side * side)
         return EmitterTile(light.indices.map { light[$0] / max(ground[$0], 0.5 * each) })
+    }
+
+    /// The most times a cell's edges are split when it is laid over a tile:
+    /// enough for one cell to cover a whole tile at half a texel apart.
+    static let finestSplit = 2 * EmitterTile.side
+
+    /// Points spread evenly over a triangle, as weights of its second and
+    /// third corners: the middles of the `n` × `n` triangles its edges split it into.
+    private static func spread(_ n: Int) -> [V2] {
+        if n == 4 { return spread }
+        var points = [V2]()
+        points.reserveCapacity(n * n)
+        for i in 0..<n {
+            for j in 0..<(n - i) {
+                points.append(V2(Float(i) + 1 / 3, Float(j) + 1 / 3) / Float(n))
+                if i + j < n - 1 { points.append(V2(Float(i) + 2 / 3, Float(j) + 2 / 3) / Float(n)) }
+            }
+        }
+        return points
     }
 
     /// The direction, among the cells' own edges, whose rectangle about the
