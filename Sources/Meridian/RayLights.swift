@@ -148,7 +148,7 @@ struct RayLights: Sendable {
         if material.alphaCutoff > 0, let map = material.albedo {
             if map.sample(uv, lod: 0).w < material.alphaCutoff { return .zero }
         }
-        let emitted = material.emitted(at: uv)
+        let emitted = material.emitted(draw, triangle: i, at: V2(w.y, w.z))
         guard emitted != .zero else { return .zero }
         let target = draw.transform(a.position * w.x + b.position * w.y + c.position * w.z)
         let delta = target - v.position

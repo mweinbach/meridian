@@ -36,6 +36,9 @@ public final class MetalRenderer {
     private let whitewater, emitterShadow: any MTLRenderPipelineState
     /// `surface` and `strand` again, with the light of emitting surfaces.
     private let surfaceLit, strandLit: any MTLRenderPipelineState
+    /// `surface` and `surfaceLit` for blended box projections, made when a
+    /// frame first draws one.
+    private var boxed: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
     private let reversedDepth, paneDepth, readDepth, foamDepth: any MTLDepthStencilState
     private let white, shadowMap, noTiles: any MTLTexture
     private var distantMap: (any MTLTexture)?
@@ -124,6 +127,17 @@ public final class MetalRenderer {
         return try library.device.makeRenderPipelineState(descriptor: descriptor)
     }
 
+    private func boxedSurface(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? boxed.lit : boxed.plain { return made }
+        let library = try device.makeLibrary(source: meridianBoxedSource, options: nil)
+        func make(_ fragment: String) throws -> any MTLRenderPipelineState {
+            try Self.pipeline(library, vertex: "geometry", fragment: fragment, depth: true, layout: MetalMesh.descriptor())
+        }
+        let made = (plain: try make("surfaceBoxed"), lit: try make("surfaceLitBoxed"))
+        boxed = (made.plain, made.lit)
+        return lit ? made.lit : made.plain
+    }
+
     private func texture(_ source: Texture2D?) throws -> any MTLTexture {
         guard let source else { return white }
         return try textures.resource(for: source, device: device)
@@ -139,10 +153,11 @@ public final class MetalRenderer {
         let opaqueDepth = draws.first?.material.kind == .glass ? paneDepth : reversedDepth
         if !exitsOnly { encoder.setDepthStencilState(opaqueDepth) }
         encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        var layer = MetalLayer.opaque
+        var layer = MetalLayer.opaque, blended = false
         for draw in draws where !draw.mesh.indices.isEmpty {
             if !shadowsOnly && !exitsOnly && layer != draw.metalLayer {
                 layer = draw.metalLayer
+                blended = false
                 switch layer {
                 case .opaque: encoder.setRenderPipelineState(surface)
                 case .strand: encoder.setRenderPipelineState(strand)
@@ -153,8 +168,16 @@ public final class MetalRenderer {
                 }
                 encoder.setDepthStencilState(layer == .opaque ? opaqueDepth : layer == .whitewater ? foamDepth : readDepth)
             }
+            if !shadowsOnly && !exitsOnly && layer == .opaque && blended != (draw.material.boxBlend != nil) {
+                blended.toggle()
+                encoder.setRenderPipelineState(blended ? try boxedSurface(lit: lights) : surface)
+            }
             let mesh = try meshes.resource(for: draw.mesh, device: device)
             let material = draw.material
+            if blended {
+                var box = BoxUniforms(draw)
+                encoder.setFragmentBytes(&box, length: MemoryLayout<BoxUniforms>.stride, index: 4)
+            }
             var object = ObjectUniforms(draw, strandGrade: strandGrade, behindGlass: paneGuide != nil,
                                         own: shadowsOnly ? 0 : lit?.set.own(draw) ?? 0)
             encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)

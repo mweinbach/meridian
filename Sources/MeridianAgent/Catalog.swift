@@ -70,7 +70,8 @@ struct Catalog: Encodable {
     static let mapping = Operation("Project and transform texture coordinates. Numeric components must have magnitude ≤ 1e6.", [
         "projection": "original (default) | planar (XZ) | box (per face) | cylindrical (Y axis); planar and box repeat once per meter",
         "scale": "[u,v] nonzero factors, default [1,1]", "offset": "[u,v] translation, default [0,0]",
-        "rotation": "radians around [0.5,0.5], default 0"
+        "rotation": "radians around [0.5,0.5], default 0",
+        "blend": "box only, 0...0.5, default 0: fade each projection into the next where the normal turns from one to the other, instead of a hard line. 0.3 spreads it about 12 degrees either side"
     ])
     static let screen = ["uv": "[u,v] normalized 0...1, top-left origin, default center",
                          "aspect": "positive width/height ratio, default last frame or 16:9"]

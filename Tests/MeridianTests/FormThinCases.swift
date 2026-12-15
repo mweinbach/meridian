@@ -23,10 +23,11 @@ struct FormThinCase {
     /// A plate, a rod, an open bowl with a thin wall, a block with a slot
     /// through it, and two blocks a slot apart; each straight and tilted.
     /// `thickness` is in metres.
-    static func all(_ thickness: Float) -> [FormThinCase] {
+    static func all(_ thickness: Float, poses: [(name: String, turn: String)] = [("straight", ""), ("tilted", tilt)]) -> [FormThinCase] {
         let t = Double(thickness)
         var cases: [FormThinCase] = []
-        for (pose, turn) in [("straight", #""position":[0.003,0.0071,0.001]"#), ("tilted", #""position":[0.003,0.0071,0.001],\#(tilt)"#)] {
+        for (pose, angles) in poses {
+            let turn = #""position":[0.003,0.0071,0.001]"# + (angles.isEmpty ? "" : "," + angles)
             cases.append(FormThinCase(name: "plate \(pose)", form: #"{"kind":"box","size":[0.5,\#(t),0.3],\#(turn)}"#,
                                       shells: 1, euler: 2, volume: 0.5 * 0.3 * t, area: 2 * (0.15 + 0.5 * t + 0.3 * t)))
             let r = t / 2
@@ -69,11 +70,12 @@ struct FormThinCase {
     func recipe(_ extra: String = "") -> String { #"{"detail":\#(FormThinCase.cell),"form":\#(form)\#(extra)}"# }
 
     /// Build the case and measure what came out.
-    func measure(_ extra: String = "", threads: Int = 8) -> Outcome {
+    /// `shift` sets the grid that many cells lower on each axis.
+    func measure(_ extra: String = "", threads: Int = 8, shift: V3 = .zero) -> Outcome {
         var out = Outcome()
         do {
             let recipe = try FormTesting.recipe(recipe(extra))
-            let build = try recipe.build(threads: threads)
+            let build = try recipe.build(threads: threads, shift: shift)
             let mesh = try FormTesting.whole(build), report = try mesh.topologyReport()
             out.build = build
             out.triangles = report.triangles

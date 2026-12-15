@@ -67,9 +67,9 @@ struct EmitterFit {
     private var open = false
     private(set) var shapes = [EmitterShape]()
 
-    init(_ mesh: Mesh, scale: V3, map: Texture2D?) {
+    init(_ mesh: Mesh, scale: V3, map: Texture2D?, box: BoxBlend? = nil) {
         mapped = map != nil
-        gather(mesh, scale, map)
+        gather(mesh, scale, map, box)
         if mapped { trim() }
         guard !cells.isEmpty else { return }
         let total = cells.reduce(Float(0)) { $0 + $1.weight }
@@ -95,7 +95,7 @@ struct EmitterFit {
         if weight(pool) >= 0.02 * total { shapes.append(rounded(pool)) }
     }
 
-    private mutating func gather(_ mesh: Mesh, _ scale: V3, _ map: Texture2D?) {
+    private mutating func gather(_ mesh: Mesh, _ scale: V3, _ map: Texture2D?, _ box: BoxBlend?) {
         let vertices = mesh.vertices, indices = mesh.indices
         var n = 1
         var size = V2.zero
@@ -111,12 +111,12 @@ struct EmitterFit {
         for i in Swift.stride(from: 0, to: indices.count - 2, by: 3) {
             let a = vertices[Int(indices[i])].position * scale, b = vertices[Int(indices[i + 1])].position * scale
             let c = vertices[Int(indices[i + 2])].position * scale
-            let face = cross(b - a, c - a), doubled = length(face)
+            let turn = cross(b - a, c - a), doubled = length(turn)
             guard doubled > 0, doubled.isFinite else { continue }
             // Shine to the side the shading normals are on, as the surface does.
             let shaded = (vertices[Int(indices[i])].normal + vertices[Int(indices[i + 1])].normal
                 + vertices[Int(indices[i + 2])].normal) / scale
-            let normal = face / doubled * (dot(face, shaded) < 0 ? -1 : 1)
+            let normal = turn / doubled * (dot(turn, shaded) < 0 ? -1 : 1)
             sum += normal * doubled
             surface += doubled
             guard let map else {
@@ -124,11 +124,11 @@ struct EmitterFit {
                                   area: doubled * 0.5, weight: doubled * 0.5))
                 continue
             }
-            let uv = RayEmitters.corners(mesh, i)
-            let lod = max(0, log2f(max(1, RayEmitters.extent(uv, size: size) / Float(n))) - 2)
+            let face = MapTriangle(mesh, i, scale: scale, box: box)
+            let lod = max(0, log2f(max(1, RayEmitters.extent(face.uv, size: size) / Float(n))) - 2)
             for cell in 0..<stride where RayEmitters.exists(cell, divisions: n) {
                 let p = RayEmitters.corners(cell, divisions: n)
-                let color = Self.mean(map, uv, p, lod: lod)
+                let color = Self.mean(map, face, p, lod: lod)
                 let area = doubled * 0.5 * share, weight = area * rayLuminance(color)
                 guard weight > 0, weight.isFinite else { continue }
                 func place(_ w: V2) -> V3 { a * (1 - w.x - w.y) + b * w.x + c * w.y }
@@ -143,11 +143,11 @@ struct EmitterFit {
     /// table takes four broader ones, which is enough to steer samples; here
     /// a blurred cell would move light to where the map is dark, and across
     /// the map's edge to its far side.
-    private static func mean(_ map: Texture2D, _ uv: (V2, V2, V2), _ p: (V2, V2, V2), lod: Float) -> V3 {
+    private static func mean(_ map: Texture2D, _ face: MapTriangle, _ p: (V2, V2, V2), lod: Float) -> V3 {
         var sum = V4.zero
         for at in spread {
             let w = p.0 + (p.1 - p.0) * at.x + (p.2 - p.0) * at.y
-            sum += map.sample(uv.0 * (1 - w.x - w.y) + uv.1 * w.x + uv.2 * w.y, lod: lod)
+            sum += face.sample(map, at: w, lod: lod)
         }
         return V3(max(0, sum.x), max(0, sum.y), max(0, sum.z)) / Float(spread.count)
     }
@@ -469,6 +469,7 @@ final class EmitterFitCache: @unchecked Sendable {
         let mesh: ObjectIdentifier
         let map: ObjectIdentifier?
         let scale: V3
+        let box: BoxBlend?
     }
     private struct Entry {
         // Keeping the assets alive keeps their identities from being reused.
@@ -482,8 +483,10 @@ final class EmitterFitCache: @unchecked Sendable {
     private var entries = [Key: Entry]()
     private var generation = 0
 
-    func shapes(_ mesh: Mesh, scale: V3, map: Texture2D?) -> [EmitterShape] {
-        let key = Key(mesh: ObjectIdentifier(mesh), map: map.map(ObjectIdentifier.init), scale: scale)
+    func shapes(_ mesh: Mesh, scale: V3, map: Texture2D?, box: BoxBlend? = nil) -> [EmitterShape] {
+        // Without a map the projection makes no difference to the light.
+        let box = map == nil ? nil : box
+        let key = Key(mesh: ObjectIdentifier(mesh), map: map.map(ObjectIdentifier.init), scale: scale, box: box)
         lock.lock()
         if var entry = entries[key] {
             entry.used = generation
@@ -492,7 +495,7 @@ final class EmitterFitCache: @unchecked Sendable {
             return entry.shapes
         }
         lock.unlock()
-        let shapes = EmitterFit(mesh, scale: scale, map: map).shapes
+        let shapes = EmitterFit(mesh, scale: scale, map: map, box: box).shapes
         lock.lock()
         entries[key] = Entry(mesh: mesh, map: map, shapes: shapes, used: generation)
         lock.unlock()

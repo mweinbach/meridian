@@ -61,13 +61,16 @@ extension AgentSession {
         }
     }
 
-    private func uvMapping(_ value: JSON) throws -> UVMapping {
+    func uvMapping(_ value: JSON) throws -> UVMapping {
         try Catalog.mapping.decode(value, at: "uv") { args in
             guard let projection = try UVMapping.Projection(rawValue: args.string("projection", default: "original")) else {
                 throw Fault("Unknown UV projection")
             }
             let mapping = try UVMapping(projection: projection, scale: args.vector("scale", default: V2(repeating: 1)),
-                                        offset: args.vector("offset", default: .zero), rotation: args.float("rotation", default: 0))
+                                        offset: args.vector("offset", default: .zero), rotation: args.float("rotation", default: 0),
+                                        blend: args.float("blend", default: 0))
+            guard mapping.blend == 0 || projection == .box else { throw Fault("blend needs the box projection") }
+            guard UVMapping.blendRange.contains(mapping.blend) else { throw Fault("blend must be in 0...0.5") }
             guard mapping.isValid else { throw Fault("Invalid UV transform") }
             return mapping
         }
@@ -156,7 +159,6 @@ extension MCPServer {
         case "shading":
             return ["type": .array([.string("string"), .string("null")]),
                     "enum": .array(ShadingModel.allCases.map { JSON.string($0.rawValue) } + [.null])]
-        case "uv": return ["type": .array([.string("object"), .string("null")])]
         case "entities": return ["type": .string("array"), "items": .object(["type": .string("string")])]
         case "keepOverrides", "deforming", "camera", "lights": return ["type": .string("boolean")]
         case "ticks": return number(0, Double(USDExportOptions.maximumTicks), integer: true)

@@ -128,6 +128,13 @@ struct FormBlockMesher {
         return bits
     }
 
+    /// Whether the middle of a cell's face lies outside the solid.
+    func open(_ field: FormField, _ cell: SIMD3<Int32>, face f: Int) -> Bool {
+        var at = cell &* 2 &+ 1
+        at[f / 2] += f & 1 == 1 ? 1 : -1
+        return fine(field, at) >= 0
+    }
+
     /// Mesh one block: find the cells the surface crosses and place one
     /// vertex in each for every sheet of surface passing through it.
     /// `level` says how many times finer than the first grid this mesher's
@@ -170,10 +177,13 @@ struct FormBlockMesher {
             }
             guard known, bits != 0, bits != 255 else { continue }
             var sheets = FormCube.plain[bits]
+            if finer != 0, sheets.count > 1 || sheets.joined != 0 { result.crowded = true }
             if sheets.joined != 0 {
                 // Two cells that each run one sheet through both halves of a shared
-                // ambiguous face would pinch the mesh along an edge. Both then
-                // join that face the other way, which splits the sheet.
+                // ambiguous face would pinch the mesh along an edge. Where the middle of
+                // the face is air, both join that face the other way, which splits the
+                // sheet. Where it is solid the two are rightly joined, and `FormPinch`
+                // parts the two strips of surface afterwards.
                 var flips = 0
                 for f in 0..<6 where sheets.joined >> f & 1 == 1 {
                     var next = SIMD3(i, j, k)
@@ -181,8 +191,10 @@ struct FormBlockMesher {
                     let global = SIMD3<Int32>(Int32(next.x), Int32(next.y), Int32(next.z)) &+ origin
                     let cells = grid.cells
                     guard global.x >= 0, global.y >= 0, global.z >= 0, global.x < cells.x, global.y < cells.y, global.z < cells.z else { continue }
-                    if FormCube.plain[mask(field, origin, next)].joined >> (f ^ 1) & 1 == 1 { flips |= 1 << f }
+                    guard FormCube.plain[mask(field, origin, next)].joined >> (f ^ 1) & 1 == 1 else { continue }
+                    if open(field, SIMD3<Int32>(Int32(i), Int32(j), Int32(k)) &+ origin, face: f) { flips |= 1 << f } else { result.pinched = true }
                 }
+                if flips.nonzeroBitCount > 1 { result.pinched = true }
                 if flips != 0 { sheets = FormCube.sheets(mask: bits, flips: flips) }
             }
             let low = grid.point(origin.x + Int32(i), origin.y + Int32(j), origin.z + Int32(k))
@@ -202,7 +214,7 @@ struct FormBlockMesher {
                 }
                 // Kept just inside the cell, so no two cells can put a vertex on the same spot.
                 let inset = h * 0.002
-                let p = solver.solve(low: low + V3(repeating: inset), high: low + V3(repeating: h - inset))
+                let p = settle(solver, field, low: low + V3(repeating: inset), high: low + V3(repeating: h - inset))
                 var normal = formGradient(field, p, h * 0.02)
                 if normal == .zero { normal = solver.meanNormal }
                 result.positions.append(p)
@@ -223,7 +235,8 @@ struct FormBlockMesher {
 
     /// Two sheets closer together than a cell can both be sent to the same
     /// corner of it, which would weld them into one pinched surface. Each then
-    /// takes the middle of its own crossings instead, which are never shared.
+    /// takes the middle of its own crossings instead, which are never shared,
+    /// or the surface nearest to it.
     private func separate(_ result: inout FormBlock, _ packed: UInt32, _ sheets: Int, _ crossings: UInt16,
                           _ cell: SIMD3<Int>, _ field: FormField, _ origin: SIMD3<Int32>) {
         let first = result.positions.count - sheets, near = grid.cell * 0.01
@@ -234,17 +247,17 @@ struct FormBlockMesher {
         } }
         guard touching else { return }
         for sheet in 0..<sheets {
-            var sum = V3.zero, count: Float = 0
+            var solver = FormQEF()
             for e in 0..<12 where crossings >> UInt16(e) & 1 == 1 && Int(packed >> UInt32(2 * e) & 3) == sheet {
                 let axis = e / 4
                 var corner = cell
                 corner[(axis + 1) % 3] += e & 1
                 corner[(axis + 2) % 3] += e >> 1 & 1
-                sum += crossing(field, origin, corner, axis).0
-                count += 1
+                let (p, normal) = crossing(field, origin, corner, axis)
+                solver.add(p, normal)
             }
-            guard count > 0 else { continue }
-            let p = sum / count, normal = formGradient(field, p, grid.cell * 0.02)
+            let low = grid.point(origin.x + Int32(cell.x), origin.y + Int32(cell.y), origin.z + Int32(cell.z))
+            let p = rest(solver, field, low: low), normal = formGradient(field, p, grid.cell * 0.02)
             result.positions[first + sheet] = p
             if normal != .zero { result.normals[first + sheet] = normal }
         }

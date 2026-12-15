@@ -91,12 +91,11 @@ struct RayEmitters: Sendable {
     /// The map's mean over one cell of a triangle with the given corners.
     /// A wider footprint at the middle picks up light that filtering spreads
     /// in from next door; three inner points weigh the cell.
-    static func mean(_ map: Texture2D, _ uv: (V2, V2, V2), cell: Int, divisions n: Int, lod: Float) -> V3 {
+    static func mean(_ map: Texture2D, _ face: MapTriangle, cell: Int, divisions n: Int, lod: Float) -> V3 {
         let points = corners(cell, divisions: n)
-        func place(_ p: V2) -> V2 { uv.0 * (1 - p.x - p.y) + uv.1 * p.x + uv.2 * p.y }
         let middle = (points.0 + points.1 + points.2) / 3
-        var light = map.sample(place(middle), lod: lod + 1)
-        for corner in [points.0, points.1, points.2] { light += map.sample(place((middle + corner) * 0.5), lod: lod) }
+        var light = face.sample(map, at: middle, lod: lod + 1)
+        for corner in [points.0, points.1, points.2] { light += face.sample(map, at: (middle + corner) * 0.5, lod: lod) }
         return V3(max(0, light.x), max(0, light.y), max(0, light.z)) * 0.25
     }
 
@@ -109,12 +108,12 @@ struct RayEmitters: Sendable {
         tables[index] = table
         let factor = draw.material.emission, share = 1 / Float(n * n)
         for i in stride(from: 0, to: mesh.indices.count, by: 3) {
-            let uv = Self.corners(mesh, i), area = Self.area(draw, i)
-            let lod = log2f(max(1, Self.extent(uv, size: size) / Float(n)))
+            let face = MapTriangle(mesh, i, scale: draw.scale, box: draw.material.boxBlend), area = Self.area(draw, i)
+            let lod = log2f(max(1, Self.extent(face.uv, size: size) / Float(n)))
             let start = densities.count
             densities.append(contentsOf: repeatElement(0, count: table.stride))
             for cell in 0..<table.stride where Self.exists(cell, divisions: n) {
-                let density = rayLuminance(factor * Self.mean(map, uv, cell: cell, divisions: n, lod: lod))
+                let density = rayLuminance(factor * Self.mean(map, face, cell: cell, divisions: n, lod: lod))
                 guard density > 0, density.isFinite else { continue }
                 densities[start + cell] = density
                 let weight = area * share * density

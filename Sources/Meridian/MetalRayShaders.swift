@@ -5,6 +5,7 @@ let meridianRaySource = """
 
 #include <metal_raytracing>
 using namespace metal::raytracing;
+\(meridianBoxShader)
 
 struct PathVertex {
     float3 position, normal;
@@ -21,6 +22,7 @@ struct PathObject {
     // nothing, and how finely each of its triangles is divided.
     int lightFirst;
     uint lightDivisions;
+    BoxMap box; // a width of zero: the maps are read at the charted coordinates
 };
 struct PathHit {
     float distance;
@@ -92,6 +94,32 @@ float4 pathTexel(texture2d<float> image, float2 uv, float2 footprint) {
     float2 texels = footprint * float2(image.get_width(), image.get_height());
     return image.sample(tiled, uv, level(log2(max(1.0f, max(texels.x, texels.y)))));
 }
+// The point of a triangle as the draw's blended box projection sees it.
+BoxPoint pathBox(device const PathObject &d, PathTriangle t, float2 b) {
+    return boxPoint(d.box, t.start + t.edge1 * b.x + t.edge2 * b.y, t.normal);
+}
+// `face` is the triangle's own normal and `reach` how far the ray's cone
+// spreads along it, so each chart is read as finely as it is crossed.
+float4 pathBoxRead(texture2d<float> image, BoxMap m, BoxPoint b, float3 face, float reach, uint axis) {
+    float side = boxSide(b, axis);
+    float3 n = face * b.axes;
+    float2x3 grow(0);
+    for (uint i = 0; i < 3; ++i) {
+        float3 e = 0;
+        e[i] = 1;
+        float2 step = boxStep(m, e - n * n[i], axis, side);
+        grow[0][i] = step.x;
+        grow[1][i] = step.y;
+    }
+    return pathTexel(image, boxPlace(m, b, axis), float2(length(grow[0]), length(grow[1])) * reach);
+}
+float4 pathBoxTexel(texture2d<float> image, BoxMap m, BoxPoint b, float3 face, float reach) {
+    float4 sum = 0;
+    for (uint axis = 0; axis < 3; ++axis) {
+        if (b.weights[axis] > 0) sum += b.weights[axis] * pathBoxRead(image, m, b, face, reach, axis);
+    }
+    return sum;
+}
 // The ocean uses albedo and ORM as world-space wash and foam charts.
 // Use the same bands and coverage as raster, with a ray cone instead
 // of screen derivatives and actual ray hits instead of a mirror buffer.
@@ -158,8 +186,20 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
         other -= motion.zw * cycle.y;
         blend = cycle.z;
     }
-    float4 orm = d.object.material.z > 0 ? pathTexel(d.orm, uv, footprint) : float4(1);
-    float3 base = pathTexel(d.albedo, uv, footprint).rgb;
+    bool boxed = d.box.x.w > 0;
+    BoxPoint spot;
+    float reach = 0;
+    float4 orm(1);
+    float3 base;
+    if (boxed) {
+        spot = pathBox(d, t, hit.bary);
+        reach = coneWidth / sqrt(max(0.04f, dot(face, v)));
+        if (d.object.material.z > 0) orm = pathBoxTexel(d.orm, d.box, spot, face, reach);
+        base = pathBoxTexel(d.albedo, d.box, spot, face, reach).rgb;
+    } else {
+        if (d.object.material.z > 0) orm = pathTexel(d.orm, uv, footprint);
+        base = pathTexel(d.albedo, uv, footprint).rgb;
+    }
     if (mappedLiquid) {
         if (d.object.material.z > 0) orm = mix(orm, pathTexel(d.orm,other,footprint), blend);
         base = mix(base, pathTexel(d.albedo,other,footprint).rgb, blend);
@@ -218,7 +258,19 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
             wetness = 0.0f;
         }
     }
-    if (mapped && abs(det) > 1e-12f) {
+    if (mapped && boxed) {
+        float3 around = n * spot.axes, sum = 0;
+        float span = 0;
+        for (uint axis = 0; axis < 3; ++axis) {
+            if (spot.weights[axis] <= 0) continue;
+            float3 map = pathBoxRead(d.normals, d.box, spot, face, reach, axis).rgb * 2 - 1;
+            sum += spot.weights[axis] * boxLean(d.box, spot, around, axis, map);
+            span += spot.weights[axis] * length(map);
+        }
+        roughness = filteredRoughness(roughness, float3(0, 0, span));
+        float3 perturbed = unit(spot.axes * sum);
+        if (dot(perturbed, v) > 0 && dot(perturbed, face) > 0) n = perturbed;
+    } else if (mapped && abs(det) > 1e-12f) {
         float3 map = pathTexel(d.normals, uv, footprint).rgb;
         if (mappedLiquid) map = mix(map,pathTexel(d.normals,other,footprint).rgb,blend);
         map = map * 2 - 1;
@@ -416,11 +468,13 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             // A camera ray filters the map over its footprint; a scattered ray
             // reads it as explicit sampling does.
             float2 spread = float2(0);
+            float reach = 0;
             if (bounce == 0 && previousPDF == 0) {
+                reach = (width + cone * segment) / sqrt(max(0.04f, dot(face, v)));
                 spread = float2(length(t.edge2 * t.du.x - t.edge1 * t.dv.x), length(t.edge2 * t.du.y - t.edge1 * t.dv.y))
                     * ((width + cone * segment) / max(1e-12f, length(areaVector) * sqrt(max(0.04f, dot(face, v)))));
             }
-            emitted = pathEmission(d, t.uv, spread);
+            emitted = pathEmission(d, t, hit.bary, spread, reach);
             if (previousPDF > 0 && total > 0) {
                 float pdf = emitterPDF(d, densities, total, hit.triangle, hit.bary, areaVector, r.direction,
                                        hit.distance * hit.distance);

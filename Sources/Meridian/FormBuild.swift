@@ -4,6 +4,11 @@ extension FormRecipe {
     /// Mesh the recipe. `texture` finds the height maps its nodes name.
     public func build(texture: @escaping (String) -> Texture2D? = { _ in nil },
                       threads: Int = ProcessInfo.processInfo.activeProcessorCount) throws -> FormBuild {
+        try build(texture: texture, threads: threads, shift: .zero)
+    }
+
+    /// Mesh the recipe with the grid set `shift` cells lower than it would be.
+    func build(texture: @escaping (String) -> Texture2D? = { _ in nil }, threads: Int, shift: V3) throws -> FormBuild {
         let threads = max(1, min(64, threads))
         var ready = try prepared(texture, threads: threads)
         if ready.fixed {
@@ -22,7 +27,7 @@ extension FormRecipe {
         var attempt = 0
         while attempt < 12 {
             let spare = halving && levels > 0 ? FormGrid.spareForHalving : 2.5
-            guard let grid = FormGrid(around: ready.bounds, cell: ready.detail, spare: spare) else { throw ModelingError("The form is too large for its detail") }
+            guard let grid = FormGrid(around: ready.bounds, cell: ready.detail, spare: spare, shift: shift) else { throw ModelingError("The form is too large for its detail") }
             surface = FormMesher(root: ready.field, grid: grid, threads: threads, wantsParts: !ready.parts.isEmpty, relaxes: true,
                                  tidies: tidy ?? true, probes: finds, levels: levels, asks: levels > 0 && !halving,
                                  plain: ready.plain, relief: ready.relief).surface()
@@ -74,7 +79,7 @@ extension FormRecipe {
                          cells: (0..<3).map { Int(grid.cells[$0]) }, surfaceCells: surface.cells,
                          vertices: shaded.vertices.count, triangles: surface.indices.count / 3, lower: low, upper: high,
                          shells: pieces.shells, droppedShells: pieces.dropped,
-                         minimumQuality: FormTidy.worst(surface, threads: threads), thin: finds ? surface.thin : nil)
+                         minimumQuality: FormTidy.worst(surface, threads: threads), thin: finds ? surface.thin : nil, unstitched: surface.unstitched)
     }
 
     /// One mesh per part that has triangles: untagged surface first, then the recipe's parts in order.

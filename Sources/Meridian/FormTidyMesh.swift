@@ -253,6 +253,7 @@ struct FormTidyMesh {
         result.blocks = original.blocks
         result.cells = original.cells
         result.thin = original.thin
+        result.unstitched = original.unstitched
         var place = [UInt32](repeating: .max, count: positions.count)
         for t in 0..<alive.count where alive[t] { for k in 0..<3 { place[Int(indices[t * 3 + k])] = 0 } }
         result.positions.reserveCapacity(positions.count)
