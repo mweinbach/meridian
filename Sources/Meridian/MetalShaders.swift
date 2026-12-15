@@ -852,11 +852,12 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
 /// specialising it stops the pipeline compiler on Apple GPUs.
 ///
 /// `boxed` writes them out again for draws whose box projection is blended
-/// (`BoxBlend`), for the same reason.
-func meridianSurfaceShader(emitters: Bool, boxed: Bool = false) -> String {
+/// (`BoxBlend`), and `forked` for draws that read a second set of
+/// coordinates near forks (`Vertex.Fork`), for the same reason.
+func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = false) -> String {
     let passed = emitters ? ", e, emitterShadows, emitterTiles" : ""
     func read(_ map: String, _ uv: String, gathered: String) -> String {
-        boxed ? "maps.\(gathered)" : "\(map).sample(tiled, \(uv))"
+        boxed ? "maps.\(gathered)" : forked ? "forkTexel(\(map), fork, steps)" : "\(map).sample(tiled, \(uv))"
     }
     // A blended draw reads its maps before the colour is known, so it needs
     // the facing first.
@@ -867,6 +868,8 @@ func meridianSurfaceShader(emitters: Bool, boxed: Bool = false) -> String {
     if ((leaf || o.material.x == hairKind || o.material.x == fabricKind || o.material.x == glassKind) && dot(n, v) < 0) n = -n;
 
 """
+    let variant = boxed ? "Boxed" : forked ? "Forked" : ""
+    let leaned = boxed ? "maps.normal" : "forkNormal(normals, fork, steps, n)"
     return """
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
                       constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
@@ -874,7 +877,7 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
                       constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
 """ : ""));
 
-fragment float4 \(emitters ? "surfaceLit" : "surface")\(boxed ? "Boxed" : "")(Surface in [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
+fragment float4 \(emitters ? "surfaceLit" : "surface")\(variant)(\(forked ? "ForkSurface fork" : "Surface in") [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
                         \(emitters ? """
 constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]],
                         texture2d_array<float> emitterTiles [[texture(13)]],
@@ -888,6 +891,10 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
 \(boxed ? """
     BoxPoint spot = boxPoint(box, in.relative, unit(in.normal));
     BoxSteps steps = {dfdx(in.relative) * spot.axes, dfdy(in.relative) * spot.axes};
+
+""" : forked ? """
+    Surface in = {fork.clip, fork.relative, fork.normal, fork.uv, fork.liquid};
+    ForkSteps steps = forkSteps(fork);
 
 """ : "")    if (f.effects.y > 0 && in.relative.y + f.effects.x < 0) discard_fragment();
     float2 uv = in.uv;
@@ -919,8 +926,8 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
     float3 transmitted = 0;
     if (s.kind == glassKind) {
         if (o.inverseScale.w > 0) {
-\(boxed ? """
-            float4 leaned = maps.normal;
+\(boxed || forked ? """
+            float4 leaned = \(leaned);
             float3 mapped = leaned.xyz, sample = float3(0, 0, leaned.w);
 """ : """
             float3 sample = normals.sample(tiled, in.uv).rgb * 2 - 1;
@@ -946,8 +953,8 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
         if (o.material.x == terrainKind) {
             ground(s, in, in.relative.y + f.origin.y, albedo, normals, o);
         } else if (o.inverseScale.w > 0) {
-\(boxed ? """
-            float4 leaned = maps.normal;
+\(boxed || forked ? """
+            float4 leaned = \(leaned);
             float3 sample = float3(0, 0, leaned.w);
             s.normal = leaned.xyz;
 """ : """

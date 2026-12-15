@@ -12,6 +12,7 @@ private struct MetalRayObject {
     let lightFirst: Int32
     let lightDivisions: UInt32
     let box: BoxUniforms
+    let forked: UInt32
 }
 
 /// How many patches the emitter list holds and the sum of their weights.
@@ -127,7 +128,7 @@ final class MetalRayWorld {
                   x.liquidStrength == y.liquidStrength, x.albedo === y.albedo,
                   x.basinResponse == y.basinResponse,
                   x.normalMap === y.normalMap, x.orm === y.orm, x.emissionMap === y.emissionMap,
-                  x.boxBlend == y.boxBlend else { return false }
+                  x.boxBlend == y.boxBlend, x.forked == y.forked else { return false }
         }
         return true
     }
@@ -231,7 +232,7 @@ final class MetalRayWorld {
                                             emissive: texture(draw.material.emissionMap),
                                             triangleCount: UInt32(draw.mesh.indices.count / 3),
                                             lightFirst: lights.tables[i].first, lightDivisions: UInt32(lights.tables[i].divisions),
-                                            box: BoxUniforms(draw))
+                                            box: BoxUniforms(draw), forked: draw.material.forked ? 1 : 0)
             i += 1
         }
         // Separate encoders establish a dependency on all new primitive builds.

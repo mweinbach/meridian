@@ -23,6 +23,7 @@ struct PathObject {
     int lightFirst;
     uint lightDivisions;
     BoxMap box; // a width of zero: the maps are read at the charted coordinates
+    uint forked; // nonzero: the vertices may carry a second set of coordinates
 };
 struct PathHit {
     float distance;
@@ -93,6 +94,41 @@ PathTriangle pathTriangle(device const PathObject &d, uint triangle, float2 b) {
 float4 pathTexel(texture2d<float> image, float2 uv, float2 footprint) {
     float2 texels = footprint * float2(image.get_width(), image.get_height());
     return image.sample(tiled, uv, level(log2(max(1.0f, max(texels.x, texels.y)))));
+}
+// A forked triangle's two sets of coordinates and the second's share; see
+// `Vertex.Fork`. The difference is kept in 1/256 of a repeat, the weight in 1/32767.
+struct PathSet { float2 uv, du, dv; };
+struct PathFork { PathSet first, second; float weight; };
+float4 pathForkSets(PathVertex x) {
+    float2 difference = float2(x.liquid.xy) / 256.0f, first = x.uv - difference * saturate(float(x.liquid.z) / 32767.0f);
+    return float4(first, first + difference);
+}
+PathFork pathFork(device const PathObject &d, uint triangle, float2 b) {
+    device const uint *i = d.indices + 3 * triangle;
+    PathVertex x = d.vertices[i[0]], y = d.vertices[i[1]], z = d.vertices[i[2]];
+    float4 p = pathForkSets(x), du = pathForkSets(y) - p, dv = pathForkSets(z) - p, uv = p + du * b.x + dv * b.y;
+    float3 w = saturate(float3(x.liquid.z, y.liquid.z, z.liquid.z) / 32767.0f);
+    return {{uv.xy, du.xy, dv.xy}, {uv.zw, du.zw, dv.zw}, saturate(w.x * (1 - b.x - b.y) + w.y * b.x + w.z * b.y)};
+}
+// A set's footprint, as `pathMaterial` finds the charted one's.
+float2 pathSetFootprint(PathTriangle t, PathSet s, float spread) {
+    return float2(length(t.edge2 * s.du.x - t.edge1 * s.dv.x), length(t.edge2 * s.du.y - t.edge1 * s.dv.y)) * spread;
+}
+float4 pathForkTexel(texture2d<float> image, PathTriangle t, PathFork f, float spread) {
+    float4 sum = 0;
+    if (f.weight < 1) sum += (1 - f.weight) * pathTexel(image, f.first.uv, pathSetFootprint(t, f.first, spread));
+    if (f.weight > 0) sum += f.weight * pathTexel(image, f.second.uv, pathSetFootprint(t, f.second, spread));
+    return sum;
+}
+// A normal texel turned on to the surface in one set's frame.
+float3 pathForkLean(PathTriangle t, PathSet s, float3 n, float3 map) {
+    float det = s.du.x * s.dv.y - s.du.y * s.dv.x;
+    if (abs(det) <= 1e-12f) return n;
+    float3 dpdu = (t.edge1 * s.dv.y - t.edge2 * s.du.y) / det;
+    float3 dpdv = (t.edge2 * s.du.x - t.edge1 * s.dv.x) / det;
+    float3 tangent = unit(dpdu - n * dot(n, dpdu));
+    float3 bitangent = cross(n, tangent);
+    return unit(tangent * map.x + bitangent * (sign(dot(bitangent, dpdv)) * map.y) + n * map.z);
 }
 // The point of a triangle as the draw's blended box projection sees it.
 BoxPoint pathBox(device const PathObject &d, PathTriangle t, float2 b) {
@@ -168,9 +204,9 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
     // Estimate texture footprint using the ray cone and the world-space gradients
     // of U and V. This remains well-defined on collapsed texture coordinates.
     float area = length(cross(t.edge1, t.edge2));
+    float spread = coneWidth / max(1e-12f, area * sqrt(max(0.04f, dot(face, v))));
     float2 footprint = float2(length(t.edge2 * t.du.x - t.edge1 * t.dv.x),
-                              length(t.edge2 * t.du.y - t.edge1 * t.dv.y));
-    footprint *= coneWidth / max(1e-12f, area * sqrt(max(0.04f, dot(face, v))));
+                              length(t.edge2 * t.du.y - t.edge1 * t.dv.y)) * spread;
     bool mappedLiquid = d.object.material.x == liquidKind && d.object.chartOrigin.w > 0;
     float2 uv = t.uv, other = uv, flow = uv;
     float blend = 0;
@@ -186,12 +222,17 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
         other -= motion.zw * cycle.y;
         blend = cycle.z;
     }
-    bool boxed = d.box.x.w > 0;
+    bool boxed = d.box.x.w > 0, forked = d.forked != 0 && !boxed;
     BoxPoint spot;
+    PathFork fork;
     float reach = 0;
     float4 orm(1);
     float3 base;
-    if (boxed) {
+    if (forked) {
+        fork = pathFork(d, hit.triangle, hit.bary);
+        if (d.object.material.z > 0) orm = pathForkTexel(d.orm, t, fork, spread);
+        base = pathForkTexel(d.albedo, t, fork, spread).rgb;
+    } else if (boxed) {
         spot = pathBox(d, t, hit.bary);
         reach = coneWidth / sqrt(max(0.04f, dot(face, v)));
         if (d.object.material.z > 0) orm = pathBoxTexel(d.orm, d.box, spot, face, reach);
@@ -258,7 +299,23 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
             wetness = 0.0f;
         }
     }
-    if (mapped && boxed) {
+    if (mapped && forked) {
+        float3 sum = 0;
+        float span = 0;
+        if (fork.weight < 1) {
+            float3 map = pathTexel(d.normals, fork.first.uv, pathSetFootprint(t, fork.first, spread)).rgb * 2 - 1;
+            sum += (1 - fork.weight) * pathForkLean(t, fork.first, n, map);
+            span += (1 - fork.weight) * length(map);
+        }
+        if (fork.weight > 0) {
+            float3 map = pathTexel(d.normals, fork.second.uv, pathSetFootprint(t, fork.second, spread)).rgb * 2 - 1;
+            sum += fork.weight * pathForkLean(t, fork.second, n, map);
+            span += fork.weight * length(map);
+        }
+        roughness = filteredRoughness(roughness, float3(0, 0, span));
+        float3 perturbed = dot(sum, sum) == 0 ? n : unit(sum);
+        if (dot(perturbed, v) > 0 && dot(perturbed, face) > 0) n = perturbed;
+    } else if (mapped && boxed) {
         float3 around = n * spot.axes, sum = 0;
         float span = 0;
         for (uint axis = 0; axis < 3; ++axis) {

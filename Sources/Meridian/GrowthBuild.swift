@@ -37,7 +37,7 @@ extension GrowthRecipe {
             throw ModelingError("triangleBudget must be within 1000...\(FormRecipe.maximumTriangles)")
         }
         let barkTint = bark?.color ?? (bark?.material == nil ? V3(0.3, 0.25, 0.2) : V3(repeating: 1))
-        let barkLook = try GrowthRecipe.material(barkTint, bark?.roughness ?? 0.85, bark?.material, cutoff: 0, foliage: false, texture)
+        var barkLook = try GrowthRecipe.material(barkTint, bark?.roughness ?? 0.85, bark?.material, cutoff: 0, foliage: false, texture)
         let tint = leaves?.color ?? (leaves?.material == nil ? V3(0.2, 0.36, 0.12) : V3(repeating: 1))
         let cutoff = leaves?.alphaCutoff ?? (leaves?.material == nil ? 0 : 0.4)
         let look = try GrowthRecipe.material(tint, leaves?.roughness ?? 0.6, leaves?.material, cutoff: cutoff, foliage: true, texture)
@@ -74,6 +74,7 @@ extension GrowthRecipe {
         guard blend.isFinite, (0...20).contains(blend) else { throw ModelingError("bark.blend is a number of radii within 0...20") }
         let layout = GrowthBarkLayout(kept, floor: floor, junction: junction, tile: try barkTile(), blend: blend)
         let barked = layout.apply(shaded.vertices, shaded.indices, threads: threads)
+        barkLook.forked = barked.vertices.contains { $0.liquid != .zero }
         var parts = [FormBuild.Part(name: bark?.part ?? "bark", mesh: Mesh(vertices: barked.vertices, indices: barked.indices), material: barkLook)]
         var leafCount = 0, leafTriangles = 0
         if let foliage {

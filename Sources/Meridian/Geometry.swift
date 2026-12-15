@@ -73,7 +73,8 @@ public struct Vertex: Sendable {
     public var uv: V2
     /// Surface-specific data in the eight spare bytes of a 48-byte vertex.
     /// Liquids store four normalized channels. Fine grooms store the length
-    /// of one UV repeat along the strand in 1/8192 metre units.
+    /// of one UV repeat along the strand in 1/8192 metre units. Forked bark
+    /// stores a second set of coordinates and its weight; see `Fork`.
     @_spi(MeridianShaders) public var liquid = SIMD4<Int16>.zero
 
     @_spi(MeridianShaders) public var strandRepeat: Int16 {
@@ -210,6 +211,11 @@ public struct Material: Sendable {
     /// How a box mapping that fades between its directions reads the maps.
     /// Nil where the mesh's coordinates are all there is to it.
     @_spi(MeridianShaders) public internal(set) var boxBlend: BoxBlend?
+
+    /// Whether the mesh's vertices carry a second set of coordinates in
+    /// their spare bytes, read as well as the first and mixed by weight, as
+    /// the bark of a growth does at its forks. See `Vertex.Fork`.
+    @_spi(MeridianShaders) public internal(set) var forked = false
 
     @_spi(MeridianShaders) public var corneaRadius: Float {
         guard kind == .eye, albedo != nil, let irisRadius, irisRadius > 0, irisRadius <= 0.5 else { return 0 }

@@ -1089,6 +1089,9 @@ public final class Game {
         // A strand mesh keeps its coordinates: they run along the strands.
         material.boxBlend = result.topology.strandColumns > 0 ? nil
             : BoxBlend(entity.uv, material: material, pitch: pitch, roll: roll)
+        // A mapping of the entity's own moves or replaces the first set of a
+        // forked mesh and not the second: read the first alone.
+        if let uv = entity.uv, uv != UVMapping() { material.forked = false }
         return Draw(mesh: result, material: material, offset: relative,
                     scale: tilted ? V3(repeating: 1) : scale, yaw: entity.yaw)
     }

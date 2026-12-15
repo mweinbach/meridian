@@ -173,8 +173,16 @@ final class GLBWriter {
             let coords = attribute(count: size, components: 2)
             let triangles = view(draw.mesh.indices.count * 4, target: 34963)
             accessors.append(["bufferView": triangles, "componentType": 5125, "type": "SCALAR", "count": draw.mesh.indices.count])
-            parts.append(["attributes": ["POSITION": positions, "NORMAL": normals, "TEXCOORD_0": coords],
-                          "indices": accessors.count - 1, "material": material(draw.material, name: "\(name) \(part + 1)")])
+            let indices = accessors.count - 1
+            var attributes = ["POSITION": positions, "NORMAL": normals, "TEXCOORD_0": coords]
+            if draw.material.forked {
+                // Forked bark's second set, as the vertex keeps it. Other readers take TEXCOORD_0 alone.
+                let fork = view(size * 8, target: 34962)
+                accessors.append(["bufferView": fork, "componentType": 5122, "type": "VEC4", "count": size])
+                attributes["_FORK"] = accessors.count - 1
+            }
+            parts.append(["attributes": attributes, "indices": indices,
+                          "material": material(draw.material, name: "\(name) \(part + 1)")])
         }
         guard !parts.isEmpty else { return }
         nodes.append(["name": name, "mesh": meshes.count])
@@ -215,9 +223,10 @@ final class GLBWriter {
             }
             for (offset, draw, name) in geometry {
                 // The four consecutive views use aligned 32-bit words in
-                // POSITION, NORMAL, TEXCOORD_0, then triangle index order.
-                let size = draw.mesh.vertices.count
-                let start = base + offset, lengthInBytes = 32 * size + 4 * draw.mesh.indices.count
+                // POSITION, NORMAL, TEXCOORD_0, then triangle index order,
+                // and forked bark a fifth.
+                let size = draw.mesh.vertices.count, forked = draw.material.forked
+                let start = base + offset, lengthInBytes = 32 * size + 4 * draw.mesh.indices.count + (forked ? 8 * size : 0)
                 let target = UnsafeMutableRawBufferPointer(rebasing: raw[start..<(start + lengthInBytes)])
                 let words = target.bindMemory(to: UInt32.self)
                 for (i, vertex) in draw.mesh.vertices.enumerated() {
@@ -236,6 +245,15 @@ final class GLBWriter {
                 }
                 for (i, index) in draw.mesh.indices.enumerated() {
                     words[8 * size + i] = index.littleEndian
+                }
+                if forked {
+                    // Then the fork's four shorts after the indices.
+                    let first = 8 * size + draw.mesh.indices.count
+                    for (i, vertex) in draw.mesh.vertices.enumerated() {
+                        let f = SIMD4<UInt32>(truncatingIfNeeded: SIMD4<UInt16>(truncatingIfNeeded: vertex.liquid))
+                        words[first + 2 * i] = (f.x | f.y << 16).littleEndian
+                        words[first + 2 * i + 1] = (f.z | f.w << 16).littleEndian
+                    }
                 }
             }
         }
