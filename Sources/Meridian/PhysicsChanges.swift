@@ -57,12 +57,20 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// a slope or a wall was resisted about the wrong one. Only with
     /// `rollingLoad`. See `TurningResistance.init(travelling:)`.
     case held
+    /// A body that touches a triangle mesh at a ridge or a peak no triangle
+    /// claims is given that contact. An edge or a corner of a mesh that a
+    /// body cannot strike from outside is left to the triangle beside it,
+    /// so that a box sliding over a tessellated floor does not trip on its
+    /// seams; at a ridge too gentle to count as one, or at a peak, every
+    /// triangle about it left it to another, and a ball there fell through
+    /// the ground. See `TriangleMesh.unclaimed`.
+    case claimed
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
-    var springs = true, rollingLoad = true, held = true
+    var springs = true, rollingLoad = true, held = true, claimed = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -75,5 +83,6 @@ struct PhysicsChanges: Equatable {
         springs = !left.contains(.springs)
         rollingLoad = !left.contains(.rollingLoad)
         held = !left.contains(.held)
+        claimed = !left.contains(.claimed)
     }
 }

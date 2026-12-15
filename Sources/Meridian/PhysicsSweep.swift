@@ -11,6 +11,8 @@ struct ShapeSweep {
     private let travel: D3
     /// How far each turns over the slice, as a rotation vector.
     private let turnA, turnB: D3
+    /// With `claimed`: a ridge or a peak no triangle claims stops the sweep.
+    private let claims: Bool
 
     /// A pair that already touches is the solver's, unless the touching
     /// points themselves are closing. The centres alone mislead: a spinning
@@ -27,7 +29,8 @@ struct ShapeSweep {
         }
     }
 
-    init(_ a: RigidBody, _ b: RigidBody, duration: Double) {
+    init(_ a: RigidBody, _ b: RigidBody, duration: Double, claims: Bool = true) {
+        self.claims = claims
         scale = PairScale(a, b)
         travel = (a.motion.linear - b.motion.linear) * duration
         turnA = a.motion.angular * duration
@@ -107,14 +110,15 @@ struct ShapeSweep {
             }
             for index in candidates {
                 guard let face = MeshFace(Int(index), of: surface, basis: m.basis, offset: offset) else { continue }
-                t = min(t, advance(proxy, face, index: Int(index), travel, touch, limit: t))
+                t = min(t, advance(proxy, face, index: Int(index), travel, touch, limit: t,
+                                   claiming: claims ? surface : nil, basis: m.basis))
             }
         }
         return t
     }
 
     private mutating func advance(_ a: ConvexProxy, _ face: MeshFace, index: Int, _ travel: D3, _ touch: Touch,
-                                  limit: Double) -> Double {
+                                  limit: Double, claiming surface: TriangleMesh?, basis: Basis) -> Double {
         // A face is met from its own side, moving against its normal.
         let descent = -(travel * face.normal).sum()
         guard descent > 0 else { return 1 }
@@ -128,7 +132,7 @@ struct ShapeSweep {
                 let deepest = x.support(-face.normal) - face.normal * a.radius
                 return touch.closes(travel, along: face.normal, at: deepest, deepest) ? 0 : 1
             case .apart(let distance, let axis, let onA, let onB):
-                if face.strikes(onB, along: axis) {
+                if face.strikes(onB, along: axis, claiming: surface, basis: basis) {
                     let gap = distance - a.radius, closing = -(travel * axis).sum()
                     if closing <= 0 { return 1 }
                     if gap <= scale.skin * 0.5 {

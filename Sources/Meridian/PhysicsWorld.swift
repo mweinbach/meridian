@@ -123,6 +123,7 @@ struct PhysicsWorld {
         didSet {
             patch.convex.bounded = changes.depths
             patch.convex.exact = changes.parted
+            patch.claims = changes.claimed
         }
     }
     var calms: Bool { holds }
@@ -424,13 +425,13 @@ struct PhysicsWorld {
         if followsTurning, let turned = TurningSweep.fraction(
             a, b, carriers: (a.owner.map { bodies[$0] }, b.owner.map { bodies[$0] }), duration: duration,
             substep: substep, answered: changes.stalls && answered.contains(pairKey(i, j)),
-            shortest: changes.springs ? 64 : 8) {
+            shortest: changes.springs ? 64 : 8, claims: changes.claimed) {
             probe?.follow(a, b, duration: duration, fraction: turned)
             // A slice cut to nothing is the solver's one chance at this pair.
             if turned <= TurningSweep.instant { answered.insert(pairKey(i, j)) }
             return turned
         }
-        let sweep = physicsSweep(a, b, duration: duration)
+        let sweep = physicsSweep(a, b, duration: duration, claims: changes.claimed)
         guard sweep < 1, reports[pairKey(i, j)] != nil || !manifolds.loads(ManifoldCache.key(i, j)).isEmpty else {
             return sweep
         }

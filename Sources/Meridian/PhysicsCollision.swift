@@ -93,9 +93,9 @@ private func closestPoint(_ point: D3, half: D3) -> D3 {
 
 /// Continuous translation test for broad-phase pairs that could cross a contact
 /// in one substep. Return a fraction of `duration`, or 1 for an unobstructed sweep.
-func physicsSweep(_ a: RigidBody, _ b: RigidBody, duration: Double) -> Double {
+func physicsSweep(_ a: RigidBody, _ b: RigidBody, duration: Double, claims: Bool = true) -> Double {
     if a.shape != nil || b.shape != nil {
-        var sweep = ShapeSweep(a, b, duration: duration)
+        var sweep = ShapeSweep(a, b, duration: duration, claims: claims)
         return sweep.fraction(a, b)
     }
     let delta = a.position - b.position
@@ -155,6 +155,9 @@ struct ContactPatch {
     /// Scratch for every shape but boxes and spheres.
     var convex = ConvexContacts()
     var candidates = [Int32]()
+    /// With `claimed`: a contact at a ridge or a peak of a mesh that no
+    /// triangle claims is kept. See `TriangleMesh.unclaimed`.
+    var claims = true
 
     mutating func intersect(_ a: RigidBody, _ b: RigidBody) {
         hits.removeAll(keepingCapacity: true)

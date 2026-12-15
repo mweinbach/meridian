@@ -24,6 +24,8 @@ struct TurningSweep {
     /// The solver has already had a slice of no length in which to stop
     /// this pair closing where it touches.
     private let answered: Bool
+    /// With `claimed`: a ridge or a peak no triangle claims is struck.
+    private let claims: Bool
     /// A fraction no greater than this is a slice cut to nothing.
     static let instant = 1e-5
 
@@ -51,16 +53,18 @@ struct TurningSweep {
     /// slice in this substep. It is then the solver's, as a pair that
     /// touches without closing is, and the slice is only kept short.
     static func fraction(_ a: RigidBody, _ b: RigidBody, carriers: (RigidBody?, RigidBody?), duration: Double,
-                         substep: Double, answered: Bool = false, shortest: Double = 8) -> Double? {
+                         substep: Double, answered: Bool = false, shortest: Double = 8, claims: Bool = true) -> Double? {
         guard a.motion.angular != .zero || b.motion.angular != .zero,
               swing(a, b, duration: duration) >= 0.5 * PairScale(a, b).feature else { return nil }
         var sweep = TurningSweep(SweptCollider(a, carrier: carriers.0), SweptCollider(b, carrier: carriers.1),
-                                 duration: duration, substep: substep, answered: answered, shortest: shortest)
+                                 duration: duration, substep: substep, answered: answered, shortest: shortest,
+                                 claims: claims)
         return sweep.fraction()
     }
 
     private init(_ a: SweptCollider, _ b: SweptCollider, duration: Double, substep: Double, answered: Bool,
-                 shortest: Double) {
+                 shortest: Double, claims: Bool) {
+        self.claims = claims
         least = min(1, substep / (shortest * duration))
         self.answered = answered
         self.a = a
@@ -230,7 +234,7 @@ struct TurningSweep {
                                                       origin: body.position, start: t == 0)
                 if gap <= scale.skin * 0.5 {
                     // At an edge nothing can strike, the contact is a neighbour's.
-                    if !face.strikes(onB, along: axis) { return 1 }
+                    if !face.strikes(onB, along: axis, claiming: claims ? surface : nil, basis: ground.basis) { return 1 }
                     return t == 0 && (actual < slack || answered) ? resting(bound) : t
                 }
                 guard let step = step(gap, bound: bound, actual: actual, started: t > 0) else { return resting(bound) }

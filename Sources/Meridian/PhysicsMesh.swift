@@ -19,6 +19,10 @@ final class TriangleMesh: Sendable {
     let twoSided: Bool
     let low, high: D3
     let activeEdges: Int
+    /// The triangles about each vertex: those of vertex v are
+    /// `fans[fanStart[v]..<fanStart[v + 1]]`.
+    let fanStart: [Int32]
+    let fans: [Int32]
 
     var count: Int { normals.count }
 
@@ -91,6 +95,16 @@ final class TriangleMesh: Sendable {
                 if behind { active[t] |= 16 << UInt8(e) }
             }
         }
+        var start = [Int32](repeating: 0, count: welded.count + 1)
+        for c in corners { start[Int(c) + 1] += 1 }
+        for v in welded.indices { start[v + 1] += start[v] }
+        var fill = start, fans = [Int32](repeating: 0, count: corners.count)
+        for (i, c) in corners.enumerated() {
+            fans[Int(fill[Int(c)])] = Int32(i / 3)
+            fill[Int(c)] += 1
+        }
+        fanStart = start
+        self.fans = fans
         vertices = welded
         self.corners = corners
         self.normals = normals
@@ -105,6 +119,30 @@ final class TriangleMesh: Sendable {
 
     func triangle(_ t: Int) -> (D3, D3, D3) {
         (vertices[Int(corners[3 * t])], vertices[Int(corners[3 * t + 1])], vertices[Int(corners[3 * t + 2])])
+    }
+
+    /// With `claimed`: whether a contact along `d` at point `q`, both in the
+    /// mesh's axes, on an edge or at a corner that cannot be struck, is left
+    /// to no triangle. `q` is the point of the mesh nearest the body along
+    /// `d` exactly when no corner of a triangle about that edge or corner
+    /// lies further along `d` than `q` does: then the body touches a ridge
+    /// or a peak, and no neighbour reports it. Over a flat or hollow run a
+    /// neighbour always reaches further, unless `d` is its normal, and a
+    /// contact that pushes along the run stays out. `corners` are those of
+    /// the edge, or the one corner, in mesh indices.
+    func unclaimed(_ corners: (Int32, Int32?), at q: D3, along d: D3) -> Bool {
+        let tolerance = 1e-6
+        let v = corners.0
+        for i in Int(fanStart[Int(v)])..<Int(fanStart[Int(v) + 1]) {
+            let f = Int(fans[i])
+            let k = (self.corners[3 * f], self.corners[3 * f + 1], self.corners[3 * f + 2])
+            if let w = corners.1, k.0 != w && k.1 != w && k.2 != w { continue }
+            for j in 0..<3 {
+                let r = vertices[Int(self.corners[3 * f + j])] - q
+                if (d * r).sum() > tolerance * r.norm { return false }
+            }
+        }
+        return true
     }
 
     /// Volume enclosed, when every edge joins exactly two triangles.
@@ -133,6 +171,10 @@ struct MeshFace {
     var v: (D3, D3, D3)
     var normal: D3
     var active: UInt8
+    /// The triangle's corners in mesh indices, in the order of `v`, and
+    /// where the mesh's origin is seen from the body.
+    var corners: (Int32, Int32, Int32)
+    var origin: D3
 
     /// `offset` is the mesh's position seen from the body. Nil behind a
     /// one-sided face, where there is nothing to touch.
@@ -141,11 +183,14 @@ struct MeshFace {
         v = (basis.rotate(local.0) + offset, basis.rotate(local.1) + offset, basis.rotate(local.2) + offset)
         normal = basis.rotate(surface.normals[t])
         active = surface.active[t] & 7
+        corners = (surface.corners[3 * t], surface.corners[3 * t + 1], surface.corners[3 * t + 2])
+        origin = offset
         // The body's centre decides which side it is on.
         guard (v.0 * normal).sum() > 0 else { return }
         guard surface.twoSided else { return nil }
         normal = -normal
         swap(&v.1, &v.2)
+        swap(&corners.1, &corners.2)
         // Reversed, edge k runs where edge 2 − k ran, and what was a valley
         // from the front is a ridge from here.
         let back = surface.active[t] >> 4
@@ -155,7 +200,12 @@ struct MeshFace {
     /// Whether a contact along `axis` at point `p` of the triangle is real.
     /// On the face itself, or on an edge that sticks out, it is. On an edge
     /// buried in a flat or concave run it is the neighbour's business.
-    func strikes(_ p: D3, along axis: D3) -> Bool {
+    ///
+    /// With `claimed`, given `surface` and the mesh's `basis` as the body
+    /// sees it, a point on an edge or a corner no triangle has the axis over
+    /// is real too: the body touches a ridge or a peak there, and nothing
+    /// else would report it. See `TriangleMesh.unclaimed`.
+    func strikes(_ p: D3, along axis: D3, claiming surface: TriangleMesh? = nil, basis: Basis? = nil) -> Bool {
         let facing = (axis * normal).sum()
         if facing <= 0 { return false }
         if facing >= 1 - 1e-9 { return true }
@@ -171,6 +221,17 @@ struct MeshFace {
         if z <= near { edges |= 1 }
         if x <= near { edges |= 2 }
         if y <= near { edges |= 4 }
-        return edges == 0 || edges & active != 0
+        if edges == 0 || edges & active != 0 { return true }
+        guard let surface, let basis else { return false }
+        let d = basis.inverse(axis), q = basis.inverse(p - origin)
+        switch edges {
+        case 1: return surface.unclaimed((corners.0, corners.1), at: q, along: d)
+        case 2: return surface.unclaimed((corners.1, corners.2), at: q, along: d)
+        case 4: return surface.unclaimed((corners.2, corners.0), at: q, along: d)
+        case 3: return surface.unclaimed((corners.1, nil), at: q, along: d)
+        case 6: return surface.unclaimed((corners.2, nil), at: q, along: d)
+        case 5: return surface.unclaimed((corners.0, nil), at: q, along: d)
+        default: return false
+        }
     }
 }
