@@ -71,17 +71,17 @@
 {"op":"put","name":"Minute hand","position":[0.137,22.71,-1.89],"scale":[0.036,0.53,0.034],"mesh":"Beam","roll":-0.76,"color":[1,0.67,0.21],"emission":[1.25,0.69,0.16]}
 {"op":"put","name":"Flue","mesh":"Beam","position":[2.84,22.85,-5.17],"scale":[0.91,3.53,0.94],"texture":"Rough lime","normalMap":"Lime relief","orm":"Lime surface","uv":{"projection":"box"},"color":[0.28,0.2,0.15]}
 {"op":"put","name":"Cap","position":[2.84,24.55,-5.17],"mesh":"Beam","scale":[1.17,0.26,1.24],"metallic":0.71,"roughness":0.43,"color":[0.07,0.124,0.14]}
-{"op":"put","name":"Lamp","position":[-2.61,20.74,-1.79],"mesh":"Lens","color":[0.45,0.24,0.086],"emission":[13,5,1.07]}
+{"op":"put","name":"Lamp","position":[-2.61,20.74,-1.79],"mesh":"Lens","color":[0.45,0.24,0.086],"emission":[13,5,1.07],"emissionLight":false}
 {"op":"put","name":"Hood","parent":"Lamp","position":[0,0.15,0],"mesh":"Bell","metallic":0.57,"roughness":0.33,"color":[0.14,0.24,0.21]}
 {"op":"put","name":"Foot","parent":"Lamp","position":[0,-0.15,0],"mesh":"Bell","pitch":3.14159,"scale":[0.73,0.47,0.73],"metallic":0.57,"color":[0.14,0.24,0.21]}
 {"op":"put","name":"Bracket","parent":"Lamp","position":[0,0.41,-0.17],"mesh":"Beam","scale":[0.058,0.064,0.39],"color":[0.04,0.068,0.06],"metallic":0.81}
 {"op":"clone","source":"Lamp","name":"East lamp","offset":[5.22,0,0]}
 {"op":"put","name":"Crucible","mesh":"Crucible","position":[0,18.21,-6.84],"color":[0.13,0.155,0.165],"roughness":0.35,"metallic":0.8}
 {"op":"put","name":"Foundation","position":[0,18.81,-6.84],"scale":[1.5,1.2,1.5],"hidden":true,"solid":true}
-{"op":"put","name":"Reactor","position":[0,20.1,-6.84],"mesh":"sphere","scale":[0.67,0.67,0.67],"emission":[9,1.5,0.08]}
+{"op":"put","name":"Reactor","position":[0,20.1,-6.84],"mesh":"sphere","scale":[0.67,0.67,0.67],"emission":[9,1.5,0.08],"emissionLight":false}
 {"op":"put","name":"Dynamo","position":[0,20.1,-6.84],"mesh":"Flywheel","pitch":1.22,"spin":0.54,"color":[0.86,0.46,0.14],"metallic":0.87,"roughness":0.23}
 {"op":"clone","source":"Dynamo","name":"Corona"}
-{"op":"put","name":"Corona","pitch":-0.83,"spin":-0.51,"scale":[1.32,1.32,1.32],"hidden":true,"emission":[2,0.9,0.2]}
+{"op":"put","name":"Corona","pitch":-0.83,"spin":-0.51,"scale":[1.32,1.32,1.32],"hidden":true,"emission":[2,0.9,0.2],"emissionLight":false}
 {"op":"put","name":"Steward","mesh":"Atlas","position":[-3.68,18.206,-1.26],"yaw":-0.36,"retarget":{"source":"Courier","clip":"Wave"}}
 {"op":"shape","name":"Crest","kind":"hair","radius":0.103,"height":0.285,"thickness":0.019,"segments":54,"profile":[[0.013,0.06],[0.018,-0.065],[0,-0.32]]}
 {"op":"put","name":"Copper mane","mesh":"Crest","parent":"Steward","joint":"Head","position":[0,2.316,0],"color":[0.81,0.19,0.043],"roughness":0.34,"metallic":0.32}

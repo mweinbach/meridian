@@ -9,6 +9,8 @@ import Dispatch
 public final class SoftwareRenderer: Sendable {
     public init() {}
 
+    private let rays = SoftwareRays()
+
     public func render(_ scene: RenderScene, settings: RenderSettings) -> HDRFrame {
         precondition(scene.camera.isValid)
         let width = settings.renderWidth, height = settings.renderHeight
@@ -20,21 +22,24 @@ public final class SoftwareRenderer: Sendable {
             let w = max(1, Int((Float(width) * scale).rounded()))
             let h = max(1, Int((Float(height) * scale).rounded()))
             let mirror = Projection(mirrored, width: w, height: h, aspect: aspect)
-            reflection = pass(mirrored, mirror, shadows: shadows, reflection: nil)
+            reflection = pass(mirrored, mirror, shadows: shadows, reflection: nil,
+                              emitters: SoftwareEmitters(mirrored, aspect: aspect, rays: nil))
         }
         let view = Projection(scene, width: width, height: height, aspect: aspect)
-        return pass(scene, view, shadows: shadows, reflection: reflection)
+        return pass(scene, view, shadows: shadows, reflection: reflection,
+                    emitters: SoftwareEmitters(scene, aspect: aspect, rays: rays))
     }
 
     private func pass(_ scene: RenderScene, _ view: Projection, shadows: SoftwareShadows?,
-                      reflection: HDRFrame?) -> HDRFrame {
+                      reflection: HDRFrame?, emitters: SoftwareEmitters?) -> HDRFrame {
         let visible = scene.visibleDraws(aspect: view.aspect, height: view.height)
         let foam = Draw.whitewater(in: visible, forward: view.forward)
         let draws = foam.isEmpty ? visible : visible.filter { $0.material.kind != .whitewater } + foam
         let coastal = scene.ocean.map { $0.hasCoastalSurface && scene.camera.position.y > $0.level } ?? false
         let batch = Batch(view, draws, softContact: !foam.isEmpty && coastal && draws.contains { $0.material.kind == .water })
         let frost = SoftwareFrost(width: view.width, height: view.height, side: tileSide, draws: draws)
-        let lighting = SoftwareLighting(scene, extent: view.extent, shadows: shadows, reflection: reflection)
+        let lighting = SoftwareLighting(scene, extent: view.extent, shadows: shadows, reflection: reflection,
+                                        emitters: emitters)
         let filter = !scene.clipBelowWater && scene.camera.needsOpticalPass(draws, height: view.height)
         let grade = scene.clipBelowWater ? nil : scene.effects?.cameraParameters(scene.camera, height: view.height)
         nonisolated(unsafe) let depth = (filter || grade != nil) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil

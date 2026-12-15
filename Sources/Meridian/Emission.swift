@@ -13,6 +13,13 @@ extension Entity {
     }
 }
 
+extension Entity {
+    /// Whether the real-time renderers light the scene from this entity's
+    /// glow: as `emissionLight` says, and when it says nothing, unless the
+    /// entity has a `light` of its own, which is then taken to stand in for it.
+    public var lightsFromEmission: Bool { emissionLight ?? (light == nil) }
+}
+
 extension Material {
     /// Emitted radiance at a texture coordinate: the factor times the map.
     @inline(__always)
@@ -42,4 +49,26 @@ extension Texture2D {
         let dimmed = pixels.map { V4($0.x / peak, $0.y / peak, $0.z / peak, $0.w) }
         return (Texture2D(singleLevel: .init(validatedWidth: level.width, height: level.height, pixels: dimmed)), peak)
     }
+}
+
+/// What the real-time renderers made of a scene's emitting surfaces.
+public struct EmitterReport: Codable, Sendable, Equatable {
+    /// Shapes the emitting surfaces were fitted with.
+    public var found = 0
+    /// Lights the frame evaluates, merged ones included.
+    public var kept = 0
+    /// Shapes folded into merged lights because the scene had more than its budget.
+    public var merged = 0
+    /// Emitting draws whose light other geometry occludes.
+    public var shadowed = 0
+}
+
+extension SceneEnvironment {
+    /// The most lights one frame makes from emitting surfaces.
+    public static let emitterLimit = 32
+}
+
+extension RenderScene {
+    /// The lights a rasterised frame of this scene takes from its emitting surfaces.
+    public var emitterReport: EmitterReport { EmitterLights(self).report }
 }

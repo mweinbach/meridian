@@ -406,9 +406,12 @@ struct FrameUniforms {
 struct ObjectUniforms {
     private let offset, scale, color, emission, inverseScale, material: V4
     private let chartOrigin, chartDensity, chartSize: V4
+    /// The emitter lights fitted to this draw, which it takes no light from.
+    private let lights: V4
 
-    init(_ draw: Draw, strandGrade: V4? = nil, behindGlass: Bool = false) {
+    init(_ draw: Draw, strandGrade: V4? = nil, behindGlass: Bool = false, own: UInt32 = 0) {
         let m = draw.material
+        lights = V4(Float(own & 0xffff), Float(own >> 16), 0, 0)
         offset = V4(draw.offset, cosf(draw.yaw))
         scale = V4(draw.scale, sinf(draw.yaw))
         color = V4(m.color, m.metallic)
@@ -447,6 +450,9 @@ struct MetalFrame {
     let textureDemand: TextureDemand?
     let panorama, shoreline: Texture2D?
     let reflectionWidth, reflectionHeight: Int
+    /// The scene's emitting surfaces as lights, and as a mirrored view sees them.
+    let emitters: MetalEmitters
+    let reflectedEmitters: MetalEmitters?
 
     init(_ scene: RenderScene, width: Int, height: Int) {
         precondition(scene.camera.isValid)
@@ -513,6 +519,8 @@ struct MetalFrame {
         }
         main = FrameUniforms(scene, aspect: aspect, width: width, height: height,
                              shadow: shadow, wide: wide, eye: scene.camera.position, hasReflection: mirror != nil)
+        emitters = MetalEmitters(scene, aspect: aspect, shadows: true)
+        reflectedEmitters = mirror.map { MetalEmitters($0, aspect: aspect, shadows: false) }
         if let mirror {
             reflection = FrameUniforms(mirror, aspect: aspect, width: reflectionWidth, height: reflectionHeight,
                                        shadow: shadow, wide: wide, eye: scene.camera.position, hasReflection: false)
@@ -533,6 +541,9 @@ struct MetalFrame {
             demand.pin(shoreline)
             for caster in casters where caster.material.alphaCutoff > 0 { demand.pin(caster.material.albedo) }
             for caster in distantCasters ?? [] where caster.material.alphaCutoff > 0 { demand.pin(caster.material.albedo) }
+            for view in emitters.views {
+                for caster in view.casters where caster.material.alphaCutoff > 0 { demand.pin(caster.material.albedo) }
+            }
             demand.include(visible, camera: scene.camera, height: height)
             if let mirror { demand.include(reflectedDraws, camera: mirror.camera, height: reflectionHeight) }
             textureDemand = demand

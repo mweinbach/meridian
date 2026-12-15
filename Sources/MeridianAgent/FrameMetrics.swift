@@ -12,14 +12,17 @@ struct FrameMetrics: Encodable {
     let visibleDraws: Int
     let triangles: Int
     let textureResidency: TextureResidency?
+    /// Lights a rasterised frame took from emitting surfaces. Absent when path traced or when nothing emits.
+    let emitters: EmitterReport?
     let center: V3
     let meanLuminance: Double
     let peakLuminance: Double
     let fingerprint: String
 
     init(_ image: HDRFrame, settings: RenderSettings, scene: RenderScene, tick: Int, samples: Int?, bounces: Int?,
-         renderer: String, textureResidency: TextureResidency? = nil) throws {
+         renderer: String, textureResidency: TextureResidency? = nil, emitters: EmitterReport? = nil) throws {
         self.renderer = renderer
+        self.emitters = emitters.flatMap { $0.found > 0 ? $0 : nil }
         self.textureResidency = textureResidency
         self.samples = samples
         self.bounces = bounces

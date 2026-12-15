@@ -192,6 +192,9 @@ public struct Material: Sendable {
     /// Linear colour whose texels scale `emission`; values above 1 keep their
     /// range. Without a map the whole surface emits `emission`.
     public var emissionMap: Texture2D?
+    /// Whether the real-time renderers light the scene from this surface's
+    /// emission. Off, it only glows there. Path tracers always carry its light.
+    public var emissionLight = true
     /// Opt in to a recessed iris under the eye's clear surface. The color
     /// map must use a planar disk centered at (0.5, 0.5), in UV units.
     public var irisRadius: Float?
@@ -285,6 +288,9 @@ public struct RenderScene: Sendable {
     /// Nil uploads the original mip chains with no footprint selection.
     public var textureBudgetMiB: Int?
     public var imageLighting: ImageLighting?
+    /// The most lights the real-time renderers make of emitting surfaces,
+    /// up to `EmitterLights.most`. Zero leaves emitters as a glow.
+    public var emitterBudget = 32
     public var shadowRadius: Float?
     public var effects: SceneEffects?
     public var cloudCover: Float = 0
@@ -367,6 +373,7 @@ public struct RenderScene: Sendable {
         scene.geometryError = geometryError
         scene.textureBudgetMiB = textureBudgetMiB
         scene.imageLighting = imageLighting
+        scene.emitterBudget = emitterBudget
         scene.shadowRadius = shadowRadius
         scene.effects = effects
         scene.cloudCover = cloudCover

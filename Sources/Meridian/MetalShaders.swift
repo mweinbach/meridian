@@ -1,6 +1,8 @@
 #if canImport(MetalKit)
 // Compiled once per renderer. SwiftPM clients need neither a shader bundle nor a Metal compiler toolchain.
-let meridianMetalSource = """
+let meridianMetalSource = meridianMetalHead + meridianSurfaceShader(emitters: false) + meridianSurfaceShader(emitters: true)
+    + meridianStrandFragment(emitters: false) + meridianStrandFragment(emitters: true) + meridianMetalTail
+private let meridianMetalHead = """
 #include <metal_stdlib>
 using namespace metal;
 
@@ -29,6 +31,7 @@ struct Object {
     float4 color, emission, inverseScale; // w = metallic, roughness, has normal map
     float4 material; // kind, alpha cutoff, has ORM map, indirect strength
     float4 chartOrigin, chartDensity, chartSize;
+    float4 lights; // the emitter lights fitted to this draw: bits 0-15, then 16-31
 };
 struct VertexIn {
     float3 position [[attribute(0)]];
@@ -835,10 +838,30 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
     return float4(min(color, float3(8)), alpha);
 }
 
-float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
-                      constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow);
+\(meridianEmitterShader)
+\(meridianStrandShader)
+"""
 
-fragment float4 surface(Surface in [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
+/// What shades a surface, written out twice: `surface`, and `surfaceLit` with
+/// the light of emitting surfaces. A view with no such light draws with the
+/// first, which is the shader as it was before there was any, so a scene
+/// without emitters pays nothing for them. One function with the light
+/// behind a function constant would say the same in fewer lines, but
+/// specialising it stops the pipeline compiler on Apple GPUs.
+private func meridianSurfaceShader(emitters: Bool) -> String {
+    let passed = emitters ? ", e, emitterShadows, emitterTiles" : ""
+    return """
+float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
+                      constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
+,
+                      constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
+""" : ""));
+
+fragment float4 \(emitters ? "surfaceLit" : "surface")(Surface in [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
+                        \(emitters ? """
+constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]],
+                        texture2d_array<float> emitterTiles [[texture(13)]],
+""" : "")
                         texture2d<float> albedo [[texture(0)]], texture2d<float> normals [[texture(1)]],
                         texture2d<float> orm [[texture(2)]], depth2d<float> shadowMap [[texture(3)]],
                         texture2d<float> mirror [[texture(4)]], texture2d<float> atlas [[texture(5)]],
@@ -965,13 +988,16 @@ fragment float4 surface(Surface in [[stage_in]], constant Frame &f [[buffer(1)]]
     // white. Fetched on every fragment: a fetch inside a branch on the
     // emission colour crashes the pipeline compiler on Apple GPUs.
     float3 glow = max(float3(0), emissive.sample(tiled, in.uv).rgb);
-    float4 result = finishLighting(in, s, lit, v, leaf, visibility, f, o, panorama, glow);
+    float4 result = finishLighting(in, s, lit, v, leaf, visibility, f, o, panorama, glow\(passed));
     result.rgb = min(float3(65504), result.rgb + transmitted);
     return result;
 }
 
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
-                      constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow) {
+                      constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
+,
+                      constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
+""" : "")) {
     float roughness = s.roughness;
     if (hasCornea(s) && f.viewport.w > 0) s.roughness = eyeSunRoughness(roughness, f.viewport.w);
     lit += direct(s, v, f.sun.xyz, leaf) * f.radiance.xyz * visibility;
@@ -989,6 +1015,12 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
         float cone = spotWeight(f.lights[i], l);
         if (cone > 0) lit += direct(s, v, l, leaf) * f.lights[i].power.xyz * (cone * fade * fade / max(0.01f, d2));
     }
+\(emitters ? """
+    // Emitting surfaces light what stands near them. Water, liquid and glass take none.
+    if (e.header.x > 0 && s.kind != waterKind && s.kind != liquidKind && s.kind != glassKind) {
+        lit += emitterLight(s, v, in.relative, unit(in.normal), in.clip.xy, f, o, e, emitterShadows, emitterTiles);
+    }
+""" : "")
     lit += o.emission.xyz * glow;
     float height = max(0.0f, f.origin.y + 0.5f * in.relative.y);
     float density = max(0.0f, f.radiance.w) * exp(-height * 0.0048f);
@@ -1017,7 +1049,10 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
     return float4(min(color, float3(65504)), s.kind == skinKind && s.mask > 0 ? -z : z);
 }
 
-\(meridianStrandShader)
+"""
+}
+
+private let meridianMetalTail = """
 
 // Resample in linear light. A single bilinear read cannot cover a supersampled pixel's footprint.
 float3 resolve(texture2d<float> image, Screen in, float2 ratio) {

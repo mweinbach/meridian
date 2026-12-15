@@ -37,12 +37,17 @@ import Foundation
     public private(set) var masks = [UInt32](repeating: 0, count: columns * rows)
 
     public init(_ scene: RenderScene, aspect: Float) {
-        let camera = scene.camera
+        self.init(scene.camera, aspect: aspect,
+                  spheres: scene.lights.map { (V3($0.position - scene.camera.position), $0.radius) })
+    }
+
+    /// Up to 32 spheres of influence, each centred in metres from the eye.
+    init(_ camera: Camera, aspect: Float, spheres: [(center: V3, radius: Float)]) {
         let vertical = tanf(camera.fovY * 0.5), horizontal = vertical * aspect
         let right = camera.right, up = camera.up, forward = camera.forward
-        for (i, light) in scene.lights.enumerated() {
-            let p = V3(light.position - camera.position), z = dot(p, forward)
-            let radius = light.radius + 0.001
+        for (i, sphere) in spheres.enumerated() {
+            let p = sphere.center, z = dot(p, forward)
+            let radius = sphere.radius + 0.001
             let near = max(z - radius, camera.near), far = min(z + radius, camera.far)
             guard far >= near else { continue }
 
@@ -59,6 +64,11 @@ import Foundation
                 for col in x { masks[row * Self.columns + col] |= 1 << i }
             }
         }
+    }
+
+    /// The tiles each emitter light reaches before it has faded out.
+    init(_ camera: Camera, aspect: Float, lights: [SurfaceLight]) {
+        self.init(camera, aspect: aspect, spheres: lights.map { ($0.position, (1 / $0.range.x).squareRoot()) })
     }
 
     func mask(at uv: V2) -> UInt32 {
