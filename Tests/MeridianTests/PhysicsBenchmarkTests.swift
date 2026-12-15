@@ -5,7 +5,7 @@ final class PhysicsBenchmarkTests: XCTestCase {
     func testEveryWorkloadRepeatsExactlyAndReportsItsSolverWork() throws {
         let ticks: [PhysicsBenchmark: Int] = [.stack: 90, .pyramid: 40, .chain: 180, .pile: 60, .shapes: 60, .landscape: 50, .scatter: 8,
                                               .bridge: 40, .ragdolls: 24, .cart: 60, .piles: 30, .mound: 40, .field: 12, .crowd: 24,
-                                              .mill: 40, .rollers: 60]
+                                              .mill: 40, .rollers: 60, .sprung: 30]
         for scene in PhysicsBenchmark.allCases {
             let first = try scene.run(ticks: ticks[scene]!, timed: false)
             let again = try scene.run(ticks: ticks[scene]!, timed: true)
@@ -15,11 +15,11 @@ final class PhysicsBenchmarkTests: XCTestCase {
             XCTAssertNotNil(again.millisecondsPerTick)
             XCTAssertEqual(first.bodies, [.stack: 10, .pyramid: 55, .chain: 20, .pile: 200, .shapes: 200, .landscape: 200, .scatter: 2500,
                                           .bridge: 36, .ragdolls: 88, .cart: 5, .piles: 600, .mound: 392, .field: 1601,
-                                          .crowd: 352, .mill: 21, .rollers: 40][scene])
+                                          .crowd: 352, .mill: 21, .rollers: 40, .sprung: 36][scene])
             XCTAssertGreaterThan(first.slices, 0)
             XCTAssertGreaterThan(first.rows, 0)
             // A push a contact still contests is iterated once more over, at most (`IslandSolver.settle`).
-            XCTAssertLessThanOrEqual(first.velocityIterations, scene == .cart || scene == .mill ? 48 : 24)
+            XCTAssertLessThanOrEqual(first.velocityIterations, [.cart, .mill, .sprung].contains(scene) ? 48 : 24)
             XCTAssertLessThanOrEqual(first.positionIterations, 10)
             XCTAssertTrue(first.penetration.isFinite && first.penetration < 0.1, "\(scene) \(first.penetration)")
             XCTAssertTrue(first.kineticEnergy.isFinite && first.energyChange.isFinite)
@@ -27,7 +27,8 @@ final class PhysicsBenchmarkTests: XCTestCase {
             XCTAssertEqual(cold.resumed, 0)
             // The figures are still falling at this length, and a joint in free fall carries no load to resume.
             // A crate lying flat bears on one of its five points, and the others have no load to resume.
-            XCTAssertGreaterThan(first.resumed, scene == .ragdolls || scene == .crowd ? 0 : scene == .field ? 0.2 : 0.5, scene.rawValue)
+            // Many of the bodies on springs touch nothing until they arrive.
+            XCTAssertGreaterThan(first.resumed, scene == .ragdolls || scene == .crowd ? 0 : scene == .field ? 0.2 : scene == .sprung ? 0.4 : 0.5, scene.rawValue)
             // Crates set down on a floor end where they began whatever the first guess.
             if scene != .field { XCTAssertNotEqual(cold.checksum, first.checksum) }
         }

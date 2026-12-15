@@ -354,6 +354,42 @@ final class SpringSweepTests: XCTestCase {
         }
     }
 
+    /// The `sprung` benchmark: every plate, blade, hub and slab comes to
+    /// what stands in its way, is stopped by it and falls asleep there.
+    func testTheSprungBenchmarkRestsWithNothingThrough() throws {
+        /// How many of the 24 lie within a few centimetres of their obstacle.
+        func arrived(_ game: Game) -> Int {
+            func turned(_ id: String) -> Bool {
+                let tip = game.entities[id]!.rotation.rotate(D3(1, 0, 0))
+                return abs(atan2(-tip.z, tip.x) - PhysicsBenchmark.sprungAngle) < 0.05
+            }
+            return (0..<8).count { abs(game.entities["plate\($0)"]!.position.x - Double($0) * 6 - 0.985) < 0.01 }
+                + (0..<8).count { turned("blade\($0)") } + (0..<4).count { turned("hub\($0)") }
+                + (0..<4).count { abs(game.entities["slab\($0)"]!.position.y - 0.015) < 0.01 }
+        }
+        for (substeps, limit) in [(1, 1200), (4, 400)] {
+            let (game, _) = try PhysicsBenchmark.sprung.build()
+            game.physics.substeps = substeps
+            var most = 0, ticks = 0
+            while ticks < limit, !game.physicsSleeping {
+                game.step()
+                ticks += 1
+                most = max(most, PhysicsBenchmark.sprungThrough(game))
+            }
+            XCTAssertEqual(most, 0, "\(substeps) substeps")
+            XCTAssertTrue(game.physicsSleeping, "\(substeps) substeps: \(game.sleepingBodyCount) of 36 asleep")
+            XCTAssertEqual(arrived(game), 24, "\(substeps) substeps")
+        }
+        // Left out, a body that a stiff spring drives into its wall again and
+        // again spends every slice of the tick on a moment of it, and holds
+        // up the whole world: two seconds on, most have not arrived.
+        let (game, _) = try PhysicsBenchmark.sprung.build()
+        game.physicsWorld.changes = PhysicsChanges(without: [.springs])
+        game.step(ticks: 120)
+        XCTAssertLessThan(arrived(game), 16)
+        XCTAssertFalse(game.physicsSleeping)
+    }
+
     /// A game that is copied or saved in mid-swing replays to the same bytes.
     func testASprungChainReplaysAcrossAForkAndALoad() throws {
         let (game, _) = try Self.build(.chain, .hertz(200), substeps: 2)

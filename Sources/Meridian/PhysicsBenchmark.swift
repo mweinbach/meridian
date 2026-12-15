@@ -42,6 +42,9 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
     /// Forty balls, capsules and cylinders rolling and spinning to rest on
     /// two cloths with rolling and spin coefficients, and on two ramps.
     case rollers
+    /// Thirty-six thin plates, blades, slabs and chain links that springs
+    /// from soft to far too stiff push at thin walls, posts, floors and rails.
+    case sprung
 
     public struct Result: Codable, Sendable, Equatable {
         public var scene: PhysicsBenchmark
@@ -184,6 +187,7 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
         case .bridge, .ragdolls, .cart: try buildJoints(game, capsules: capsuleLimbs)
         case .piles, .mound, .field, .crowd: try buildIslands(game, capsules: capsuleLimbs)
         case .mill, .rollers: try buildTurning(game)
+        case .sprung: try buildSprung(game)
         }
         return (game, rest)
     }
