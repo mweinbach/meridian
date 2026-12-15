@@ -32,21 +32,21 @@ Use a fresh folder for each run of a script you have edited: a generated file th
 
 | Script | What it builds | Triangles | Stills |
 | --- | --- | --- | --- |
-| `Boulder.jsonl` | Granite boulder: blended ellipsoids, ridged and fine noise, cut flat at the ground | 354,278 | `Boulder.png`, `Boulder-low.png` |
-| `Tree.jsonl` | Stylised tree: tapered tube trunk, five roots, four branches, a cellular-noise canopy in a second material | 529,180 | `Tree.png`, `Tree-side.png` |
-| `Bust.jsonl` | Creature bust: blended head, snout, horns and shoulders, carved mouth and nostrils, glossy eyes | 620,272 | `Bust.png`, `Bust-profile.png` |
-| `Mug.jsonl` | Hollow revolved mug with a rounded rim and a blended handle | 449,726 | `Mug.png`, `Mug-above.png` |
-| `Gear.jsonl` | 22-tooth gear: extruded outline, hub, bore with keyway, six lightening holes | 821,994 | `Gear.png`, `Gear-close.png` |
-| `Crate.jsonl` | Sci-fi crate: body and lid, corner guards, latches, vents, grab handles, four materials | 772,038 | `Crate.png`, `Crate-end.png` |
-| `PipeRun.jsonl` | Swept pipe with elbows, a lofted reducer, swept stands and five meshed bolt flanges | 224,428 per flange; sweeps 28 to 2,316 | `PipeRun.png`, `PipeRun-joint.png` |
-| `RockField.jsonl` | Displaced ground, 160 scattered rock entities and 1,335 pebbles merged into one model | ground 450,924; pebbles 528,660 | `RockField.png`, `RockField-low.png` |
-| `Oak.jsonl` | Grown oak with a flared foot, three levels of branches, 4,368 leaves and two lighter copies, barked with a `generateTexture` set | wood 238,340, leaves 52,416; copies 68,444 and 18,928 wood | `Oak.png`, `Oak-close.png` |
-| `Conifer.jsonl` | Grown conifer: whorled tiers, needle clusters on twigs too thin to mesh | wood 183,196, 151,200 needles (604,800 triangles); copy 42,316 wood | `Conifer.png`, `Conifer-close.png` |
-| `Coral.jsonl` | Six-stemmed coral grown into an ellipsoid, thick junctions, no leaves | 224,160 | `Coral.png`, `Coral-close.png` |
-| `RidgedBoulder.jsonl` | Ridged boulder with box-mapped basalt, refined two levels with its height map | 67,318 refined to 1,077,088 | `RidgedBoulder.png`, `RidgedBoulder-close.png` |
-| `LayeredCliff.jsonl` | Cliff of fractured, layered rock over a scree apron with 90 scattered talus blocks | cliff 509,624; apron 72,010; blocks about 5,400 each | `LayeredCliff.png`, `LayeredCliff-close.png` |
+| `Boulder.jsonl` | Granite boulder: blended ellipsoids, ridged and fine noise, cut flat at the ground | 354,800 | `Boulder.png`, `Boulder-low.png` |
+| `Tree.jsonl` | Stylised tree: tapered tube trunk, five roots, four branches, a cellular-noise canopy in a second material | 531,792 | `Tree.png`, `Tree-side.png` |
+| `Bust.jsonl` | Creature bust: blended head, snout, horns and shoulders, carved mouth and nostrils, glossy eyes | 620,324 | `Bust.png`, `Bust-profile.png` |
+| `Mug.jsonl` | Hollow revolved mug with a rounded rim and a blended handle | 449,736 | `Mug.png`, `Mug-above.png` |
+| `Gear.jsonl` | 22-tooth gear: extruded outline, hub, bore with keyway, six lightening holes | 822,004 | `Gear.png`, `Gear-close.png` |
+| `Crate.jsonl` | Sci-fi crate: body and lid, corner guards, latches, vents, grab handles, four materials | 845,690 | `Crate.png`, `Crate-end.png` |
+| `PipeRun.jsonl` | Swept pipe with elbows, a lofted reducer, swept stands and five meshed bolt flanges | 224,418 per flange; sweeps 28 to 2,316 | `PipeRun.png`, `PipeRun-joint.png` |
+| `RockField.jsonl` | Displaced ground, 160 scattered rock entities and 1,332 pebbles merged into one model | ground 450,924; pebbles 535,464 | `RockField.png`, `RockField-low.png` |
+| `Oak.jsonl` | Grown oak with a flared foot, three levels of branches, 4,368 leaves and two lighter copies, barked with a `generateTexture` set | wood 238,250, leaves 52,416; copies 68,314 and 18,708 wood | `Oak.png`, `Oak-close.png` |
+| `Conifer.jsonl` | Grown conifer: whorled tiers, needle clusters on twigs too thin to mesh | wood 182,678, 151,200 needles (604,800 triangles); copy 42,288 wood | `Conifer.png`, `Conifer-close.png` |
+| `Coral.jsonl` | Six-stemmed coral grown into an ellipsoid, thick junctions, no leaves | 224,202 | `Coral.png`, `Coral-close.png` |
+| `RidgedBoulder.jsonl` | Ridged boulder with box-mapped basalt, refined two levels with its height map | 67,358 refined to 1,077,728 | `RidgedBoulder.png`, `RidgedBoulder-close.png` |
+| `LayeredCliff.jsonl` | Cliff of fractured, layered rock over a scree apron with 90 scattered talus blocks | cliff 509,442; apron 72,010; blocks about 5,400 each | `LayeredCliff.png`, `LayeredCliff-close.png` |
 | `ErodedPeak.jsonl` | 512 × 512 eroded height map on a 24 m plane, coloured from its flow and slope, with 120 boulders placed by the deposition mask | 524,288 | `ErodedPeak.png`, `ErodedPeak-above.png` |
-| `HeatSink.jsonl` | Finned heat sink at 3 mm cells: sixteen fins 1.5 mm thick and a 1.8 mm wire bail over them, each thinner than a cell, in one closed piece | 487,318 | `HeatSink.png`, `HeatSink-close.png` |
+| `HeatSink.jsonl` | Finned heat sink at 3 mm cells: sixteen fins 1.5 mm thick and a 1.8 mm wire bail over them, each thinner than a cell, in one closed piece | 487,286 | `HeatSink.png`, `HeatSink-close.png` |
 
 Each script takes between 0.5 and 4 seconds on an M5 Ultra, renders included: under 1.3 s for the first eight, 2.3 s for `Oak.jsonl` with its 1,024-pixel bark set, 2.6 s for `Conifer.jsonl`, 4.0 s for `Coral.jsonl`, 2.0 s each for `RidgedBoulder.jsonl` and `ErodedPeak.jsonl`, 1.2 s for `LayeredCliff.jsonl` and 1.0 s for `HeatSink.jsonl`.
 
@@ -232,16 +232,29 @@ Measured at 20 mm cells on five forms, each straight along the grid and tilted o
 
 | Thickness, cells | With `"thin": false`, as before | Now |
 | --- | --- | --- |
-| 2 | Right, but for the rod: 4 percent fat in volume, 7 to 8 percent in area | The same mesh |
+| 2 | Right, but for the rod: 4 percent fat in volume, 7 to 8 percent in area | Not halved. Right, but for the rod, as below |
 | 1 | Tilted plate in 2 pieces, tilted rod in 13; tilted slot and gap bridged across in 8 and 18 places; straight rod 27 percent fat | All ten right; rods 3 percent lean |
 | 0.5 | Straight plate and rod refused as empty; tilted plate in 14 pieces, bowl in 56 to 58; slots and gaps closed over, some leaving bubbles | All ten right |
 | 0.25 | Plate and rod refused; tilted plate in 15 pieces holding 3 percent of its volume, bowl in 146 to 184; slots and gaps closed over | All ten right |
 
-A wire two to four cells across is not thin by this rule and is meshed as before, a few percent fat.
+**Where a feature falls on the grid does not matter.** Each of the five forms was also set at six angles (square to the grid, nearly square, turned by 45 degrees about one axis and about two, and two others) and at 216 places a sixth of a cell apart on every axis, at each of the four thicknesses: 25,920 placements. A second run took 30,000 at random, of any thickness from a quarter of a cell to 2.2 cells. In all of them the sizes stitch, the mesh is closed and manifold with the right pieces and holes, nothing is listed as lost, and no point stands further from the true surface than **a twentieth of a cell**. Across the 25,920, the worst of each kind:
+
+| Thickness, cells | Plates, bowls: volume, area | Slots, gaps: volume, area | Rods: volume, area | Furthest point from the surface |
+| --- | --- | --- | --- | --- |
+| 2 | 1.8, 1.5 percent | 0.5, 0.9 percent | 19, 5.3 percent | 0.05 cell |
+| 1 | 0.5, 0.4 percent | 0.1, 0.5 percent | 3, 1.1 percent | 0.05 cell |
+| 0.5 | 0.4, 0.4 percent | 0.1, 0.4 percent | 3, 0.9 percent | 0.025 cell |
+| 0.25 | 0.2, 0.2 percent | 0.1, 0.2 percent | 3.5, 0.9 percent | 0.024 cell |
+
+The tests hold a short version of this; `MERIDIAN_THIN_SWEEP=1 swift test --filter FormThinSweepTests/testEveryPlacementStitches` runs the whole of it.
+
+Three things can still keep a feature from being held, and the reply says so each time, in `thin.lost` and `thin.lostPlaces`: it is thinner than the limit, the budget did not leave room for the halvings, or the finer cells could not be joined to the coarser ones. In the last case the form is meshed in cells of one size, with every thin place listed; no placement above brings it about.
+
+A wire two to four cells across is not thin by this rule, so its cells are not halved. Its points lie on the true surface and the flats between them cut inside it: two cells across, it comes out up to 19 percent lean, depending on where it falls. Ask for a finer `detail` where that matters.
 
 When cells are halved the whole grid is set a thirty-second of a cell lower first. The grid otherwise sits half a cell off the sides of the form's box, which would put the walls of every halved cell exactly along the faces of a plate or slab lying square to the axes, and its edges came out bevelled. So a form with something thin in it is sampled at slightly different points than the same form with `"thin": false`, and the two meshes differ a little everywhere, not only at the thin part.
 
-What it costs: each halving quadruples the triangles on the thin part and nowhere else. The tilted plate takes 2,464 triangles at two cells thick, 12,696 at one, 39,354 at a half and 136,874 at a quarter. `HeatSink.jsonl` holds sixteen fins half a cell thick and a wire 0.6 of a cell across in 487,318 triangles, where the whole model at the fine cell size would take several million, and the script runs in a second.
+What it costs: each halving quadruples the triangles on the thin part and nowhere else. The tilted plate takes 2,468 triangles at two cells thick, 12,708 at one, 44,034 at a half and 136,884 at a quarter. `HeatSink.jsonl` holds sixteen fins half a cell thick and a wire 0.6 of a cell across in 487,286 triangles, where the whole model at the fine cell size would take several million, and the script runs in a second.
 
 How it meets the budget:
 
@@ -255,7 +268,7 @@ What counts as thin is measured on the form without its `displace` and `strata`,
  "form":{"kind":"box","size":[0.1,0.005,0.1],"yaw":0.3,"roll":0.2}}
 ```
 
-The shim is half a cell thick. It comes out as one closed plate of 8,502 triangles with the volume of the box to 0.07 percent, `thin.levels` is 2 and `thin.lostPlaces` is 0. With `"thin": false` the same request gives 318 triangles in two pieces holding a third of the volume.
+The shim is half a cell thick. It comes out as one closed plate of 8,506 triangles with the volume of the box to 0.07 percent, `thin.levels` is 2 and `thin.lostPlaces` is 0. With `"thin": false` the same request gives 318 triangles in two pieces holding a third of the volume.
 
 ## generateGrowth
 
@@ -348,9 +361,9 @@ How the wood is built and what to expect:
 
 | Script | Wood triangles | Leaves | Worst triangle | Whole script |
 | --- | --- | --- | --- | --- |
-| `Oak.jsonl` | 238,340; copies 68,444 and 18,928 | 4,368; copies 2,548 and 1,092 | 0.078 | 2.3 s, with a 1,024-pixel bark set and two stills; the growth alone 0.9 s |
-| `Conifer.jsonl` | 183,196; copy 42,316 | 151,200 needles; copy 75,600 | 0.063 | 2.6 s |
-| `Coral.jsonl` | 224,160 | none | 0.171 | 4.0 s |
+| `Oak.jsonl` | 238,250; copies 68,314 and 18,708 | 4,368; copies 2,548 and 1,092 | 0.160 | 2.3 s, with a 1,024-pixel bark set and two stills; the growth alone 0.9 s |
+| `Conifer.jsonl` | 182,678; copy 42,288 | 151,200 needles; copy 75,600 | 0.151 | 2.6 s |
+| `Coral.jsonl` | 224,202 | none | 0.075 | 4.0 s |
 
 ## sweepMesh
 
@@ -508,7 +521,7 @@ A revolved outline that includes the inside wall makes the cup hollow. The handl
 {"op":"put","name":"Cup","mesh":"Mug","position":[0,1,0]}
 ```
 
-Result: 179,050 triangles at a detail of 0.91 mm, one shell, closed and manifold.
+Result: 179,054 triangles at a detail of 0.91 mm, one shell, closed and manifold.
 
 ### A handrail on turned posts
 
@@ -547,10 +560,10 @@ Result: ground 269,878 triangles; rock 17,984; fine rock 287,744, still closed a
 
 ## Limits and what is approximate
 
-- **Thin features** are held down to a quarter of a cell: volume and area within 1 percent for plates, walls, slots and gaps, 5 percent for wires. Below that they are listed in `thin.lost` and may come out in pieces. A wire two to four cells across comes out up to 4 percent fat. Where two surfaces close on each other at an angle, as an eye does against a head, the crease is not treated as a slot, and the gap can still break into small closed bubbles: close it in the recipe, as `Bust.jsonl` does by seating the eyes into the head, or drop the bubbles with `minimumShell`. With `"thin": false` anything thinner than a cell is lost, as before.
+- **Thin features** are held down to a quarter of a cell: volume and area within 1 percent for plates, walls, slots and gaps, 5 percent for wires. Below that they are listed in `thin.lost` and may come out in pieces. That holds wherever the feature falls on the grid, and no point of these meshes stands further than a twentieth of a cell from the form. A wire two cells across is not refined and comes out up to 19 percent lean in volume. Where two surfaces close on each other at an angle, as an eye does against a head, the crease is not treated as a slot, and the gap can still break into small closed bubbles: close it in the recipe, as `Bust.jsonl` does by seating the eyes into the head, or drop the bubbles with `minimumShell`. With `"thin": false` anything thinner than a cell is lost, as before.
 - **Crumbs from noise.** Strong `displace` can break small pieces off a surface. The reply's `shells` shows it; `minimumShell` removes them. `Tree.jsonl` drops six.
 - **Holes from noise.** Displacing a thin slab by more than half its thickness punches through it. Make the slab thicker than twice the amplitude, or displace a `plane`.
-- **Needles on creases.** Meshing leaves a few needle-thin triangles along creases that run diagonally or wander. `tidy` mends them: in the tests, `ridged`, `cellular` and tilted-box forms have no triangle worse than 0.1 in shape, against 0.003 before. It does not reach every one: `Bust.jsonl` still reports a worst triangle of 0.002. `minimumQuality` in the reply says how a mesh came out.
+- **Needles on creases.** Meshing leaves a few needle-thin triangles along creases that run diagonally or wander. `tidy` mends them: in the tests, `ridged`, `cellular` and tilted-box forms have no triangle worse than 0.1 in shape, against 0.003 before. It does not reach every one, and which are left depends on where the form falls on the grid: `Tree.jsonl` still reports a worst triangle of 0.03 and `Gear.jsonl` 0.08. `minimumQuality` in the reply says how a mesh came out.
 - **Sharp edges** are found, not approximated: a 1 m box meshed at 43 mm cells has every vertex within 0.1 mm of the box and every corner in place. An edge shorter than a cell is still lost.
 - **Uneven `scale`** keeps the shape exact but makes `blend` and `round` distances approximate.
 - **`twist`, `bend` and `taper`** stretch space, so thicknesses, `blend` and `round` distances are approximate after them. Keep angles moderate or raise the detail.
