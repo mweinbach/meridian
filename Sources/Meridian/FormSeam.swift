@@ -139,6 +139,7 @@ extension FormBlockMesher {
             }
             if keys.count == 2 { parent[root(keys[0])] = root(keys[1]) }
             guard keys.count > 2 else { return }
+            result.crowded = true
             // More than one line crosses the patch. Each run of outside points is cut off on its own,
             // which keeps the inside joined; `flip` cuts off the inside runs instead.
             for j in 0..<keys.count where after[j] == flip { parent[root(keys[j])] = root(keys[(j + 1) % keys.count]) }
@@ -169,6 +170,7 @@ extension FormBlockMesher {
                         let toward = n * 2 + (side == 1 ? 0 : 1)
                         flip = FormCube.plain[fineMask(field, outer)].joined >> toward & 1 == 1
                             && FormCube.plain[fineMask(field, inner)].joined >> (toward ^ 1) & 1 == 1
+                            && FormBlockMesher(grid: grid.refined(1), scratch: scratch).open(field, outer, face: toward)
                     }
                     link(points, flip: flip)
                 }
@@ -182,6 +184,7 @@ extension FormBlockMesher {
                 let global = SIMD3<Int32>(Int32(next.x), Int32(next.y), Int32(next.z)) &+ origin
                 if global.x >= 0, global.y >= 0, global.z >= 0, global.x < cells.x, global.y < cells.y, global.z < cells.z {
                     flip = FormCube.plain[mask(field, origin, next)].joined >> (f ^ 1) & 1 == 1
+                        && open(field, origin &+ SIMD3<Int32>(Int32(cell.x), Int32(cell.y), Int32(cell.z)), face: f)
                 }
             }
             link(ring, flip: flip)
@@ -199,34 +202,33 @@ extension FormBlockMesher {
             }
         }
         guard !roots.isEmpty else { return }
+        if roots.count > 1 { result.crowded = true }
         let h = grid.cell, half = grid.refined(1), low = grid.point(origin.x + Int32(cell.x), origin.y + Int32(cell.y), origin.z + Int32(cell.z))
         let first = result.positions.count
-        var middles: [V3] = []
+        var middles: [FormQEF] = []
         for sheet in 0..<roots.count {
-            var solver = FormQEF(), sum = V3.zero, count: Float = 0
+            var solver = FormQEF()
             for (i, key) in record.keys.enumerated() where Int(record.sheets[i]) == sheet {
                 let k = Int(key), a = k % 27, b = a + (k / 27 == 0 ? 1 : k / 27 == 1 ? 3 : 9) * (long[k] ? 2 : 1)
                 let pa = place(a), pb = place(b)
                 let (p, normal) = crossing(field, half.point(pa.x, pa.y, pa.z), half.point(pb.x, pb.y, pb.z), values[a], values[b])
                 solver.add(p, normal)
-                sum += p
-                count += 1
             }
             let inset = h * 0.002
-            let p = solver.solve(low: low + V3(repeating: inset), high: low + V3(repeating: h - inset))
+            let p = settle(solver, field, low: low + V3(repeating: inset), high: low + V3(repeating: h - inset))
             var normal = formGradient(field, p, h * 0.02)
             if normal == .zero { normal = solver.meanNormal }
             result.positions.append(p)
             result.normals.append(normal)
-            middles.append(sum / max(count, 1))
+            middles.append(solver)
         }
         // Two sheets sent to the same spot each take the middle of their own crossings, as in a plain cell.
         var touching = false
         for a in 0..<roots.count { for b in 0..<a where length(result.positions[first + a] - result.positions[first + b]) < h * 0.01 { touching = true } }
         if touching {
             for sheet in 0..<roots.count {
-                result.positions[first + sheet] = middles[sheet]
-                let normal = formGradient(field, middles[sheet], h * 0.02)
+                let p = rest(middles[sheet], field, low: low), normal = formGradient(field, p, h * 0.02)
+                result.positions[first + sheet] = p
                 if normal != .zero { result.normals[first + sheet] = normal }
             }
         }

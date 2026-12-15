@@ -68,7 +68,7 @@ extension FormMesher {
         let reach = min(relief, grid.cell)
         var cache: [UInt64: (finer: UInt32, block: FormBlock)] = [:]
         var leaves: [Leaf] = [], cut: Set<UInt64> = [], thinnest = Float.infinity, slanted = Float.infinity
-        for _ in 0..<levels + 5 {
+        for _ in 0..<levels + 12 {
             (leaves, cut) = tree(active, wanted)
             let todo = leaves.filter { leaf in cache[leaf.key].map { $0.finer != leaf.finer } ?? true }
             var grew = false
@@ -82,6 +82,9 @@ extension FormMesher {
                     let need = FormThin.need(finding, cell: grid.cell, levels: levels)
                     if wanted.note(finding, want: need.want, reach: reach) { grew = true }
                 }
+                // The rim of a thin feature cannot be measured across, having nothing to face, so the cells
+                // beside a finer block can still be too large for it. Two sheets in one of them show it.
+                if levels > 0, block.crowded, wanted.note(crowded: leaf.level, leaf.place) { grew = true }
             }
             if !grew { break }
             if asks {
@@ -107,7 +110,9 @@ extension FormMesher {
             // Blocks of different sizes failed to meet cleanly somewhere. Keep the grid whole instead, and say what was lost.
             var plain = self
             plain.levels = 0
-            return plain.layered(active)
+            var whole = plain.layered(active)
+            whole.unstitched = true
+            return whole
         }
         let fine = surface.thin.refinedTriangles
         surface.thin = report(all)

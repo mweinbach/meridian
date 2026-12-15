@@ -82,6 +82,8 @@ public struct FormBuild: Sendable {
     public var minimumQuality: Float = 0
     /// What was done about features thinner than two cells. Nil when `thin` was false.
     public var thin: FormThinReport?
+    /// Cells of different sizes would not meet in a closed surface, so the form was meshed at one size.
+    var unstitched = false
 }
 
 extension FormRecipe {

@@ -51,6 +51,17 @@ struct FormWanted: Sendable {
         return grew
     }
 
+    /// Ask for a block to be cut once more than it is. Returns whether that is more than was asked before.
+    mutating func note(crowded level: Int, _ block: SIMD3<Int32>) -> Bool {
+        guard level < levels else { return false }
+        var grew = false
+        for coarser in 0...level {
+            let key = FormLevels.key(coarser, block &>> Int32(level - coarser))
+            if Int(needs[coarser][key] ?? 0) < level + 1 { needs[coarser][key] = UInt8(level + 1); grew = true }
+        }
+        return grew
+    }
+
     /// Whether a block must be cut into eight: something inside it asks for a
     /// finer level, or something in a block beside it asks for one two levels
     /// finer, so that blocks which touch never differ by more than one level.
