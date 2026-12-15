@@ -56,6 +56,7 @@ private struct RayTexture {
     let heightGradient: V2
     let tangent, bitangent: V3
     let box: BoxTaps?
+    let fork: ForkTaps?
 
     init(_ hit: RayHit, draw: Draw, direction: V3, footprint: Float) {
         let mesh = draw.mesh, i = hit.triangle
@@ -73,6 +74,7 @@ private struct RayTexture {
         let dx = minor * footprint, dy = cross(n, minor) * (footprint / incidence)
         heightGradient = V2(dx.y, dy.y) / 8
         box = draw.material.boxBlend.map { BoxTaps($0, draw: draw, a, b, c, at: hit.weights, dx: dx, dy: dy) }
+        fork = draw.material.forked ? ForkTaps(draw, triangle: i, at: hit.weights, dx: dx, dy: dy) : nil
         let area = dot(n, cross(ab, ac))
         let scale: Float = area == 0 ? 0 : 1 / area
         let ds = cross(ac, n) * scale, dt = cross(n, ab) * scale
@@ -86,6 +88,7 @@ private struct RayTexture {
 
     func sampled(_ map: Texture2D, around n: V3) -> (normal: V3, encoded: V3) {
         if let box { return box.mapped(map, around: n) }
+        if let fork { return fork.mapped(map, around: n) }
         let encoded = uv.detail(map)
         return (mapped(n, encoded), encoded)
     }
@@ -110,7 +113,7 @@ extension Material {
             return emitted(draw, triangle: hit.triangle, at: V2(hit.weights.y, hit.weights.z))
         }
         let texture = RayTexture(hit, draw: draw, direction: direction, footprint: footprint)
-        let texel = texture.box?.rgb(emissionMap) ?? texture.uv.rgb(emissionMap)
+        let texel = texture.box?.rgb(emissionMap) ?? texture.fork?.rgb(emissionMap) ?? texture.uv.rgb(emissionMap)
         return emission * V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
     }
 }
@@ -151,7 +154,8 @@ extension SoftwareSurface {
             uv = SoftwareUV(uv: coordinates + V2(-0.009, 0.004) * lighting.waterTime, dx: uv.dx, dy: uv.dy)
         }
         var s = SoftwareSurface(material, hit.normal, uv, skin: weather.skin,
-                                factors: texture.box.flatMap { box in material.orm.map(box.sample) })
+                                factors: texture.box.flatMap { box in material.orm.map(box.sample) }
+                                    ?? texture.fork.flatMap { fork in material.orm.map(fork.sample) })
         if material.kind == .terrain {
             s.terrain(material, uv, height: lighting.height + position.y, heightGradient: texture.heightGradient)
         } else if material.kind == .water {
@@ -166,7 +170,7 @@ extension SoftwareSurface {
                 if material.corneaRadius > 0 && s.character.mask > 0 {
                     s.eyeColor(map, radius: material.corneaRadius, uv: uv, view: view,
                                tangent: texture.tangent, bitangent: texture.bitangent)
-                } else { s.base *= texture.box?.rgb(map) ?? uv.rgb(map) }
+                } else { s.base *= texture.box?.rgb(map) ?? texture.fork?.rgb(map) ?? uv.rgb(map) }
             }
             if let map = material.normalMap {
                 let (mapped, sample) = texture.sampled(map, around: hit.normal)

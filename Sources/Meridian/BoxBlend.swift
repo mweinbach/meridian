@@ -169,11 +169,20 @@ struct MapTriangle {
     /// chart faces it more squarely than either other direction does.
     let uv: (V2, V2, V2)
     private let box: (blend: BoxBlend, p: (V3, V3, V3), n: (V3, V3, V3))?
+    /// A forked triangle's two sets at its corners, and the second's share.
+    private let fork: (first: (V2, V2, V2), second: (V2, V2, V2), weight: V3)?
 
-    init(_ mesh: Mesh, _ i: Int, scale: V3, box: BoxBlend?) {
+    /// `forked` reads the second set the corners carry, if they do.
+    init(_ mesh: Mesh, _ i: Int, scale: V3, box: BoxBlend?, forked: Bool = false) {
         let a = mesh.vertices[Int(mesh.indices[i])], b = mesh.vertices[Int(mesh.indices[i + 1])]
         let c = mesh.vertices[Int(mesh.indices[i + 2])]
         uv = (a.uv, b.uv, c.uv)
+        if forked, box == nil, a.liquid != .zero || b.liquid != .zero || c.liquid != .zero {
+            let p = a.fork.sets(a.uv), q = b.fork.sets(b.uv), r = c.fork.sets(c.uv)
+            fork = ((p.first, q.first, r.first), (p.second, q.second, r.second), V3(a.fork.weight, b.fork.weight, c.fork.weight))
+        } else {
+            fork = nil
+        }
         self.box = box.map { blend in
             func local(_ p: V3) -> V3 { V3(dot(blend.x, p), dot(blend.y, p), dot(blend.z, p)) }
             return (blend, (local(a.position * scale), local(b.position * scale), local(c.position * scale)),
@@ -184,6 +193,12 @@ struct MapTriangle {
     /// `at` gives the second and third corners' shares of the point.
     func sample(_ map: Texture2D, at w: V2, lod: Float) -> V4 {
         let first = 1 - w.x - w.y
+        if let fork {
+            let share = max(0, min(1, fork.weight.x * first + fork.weight.y * w.x + fork.weight.z * w.y))
+            func read(_ c: (V2, V2, V2)) -> V4 { map.sample(c.0 * first + c.1 * w.x + c.2 * w.y, lod: lod) }
+            return share <= 0 ? read(fork.first) : share >= 1 ? read(fork.second)
+                : read(fork.first) * (1 - share) + read(fork.second) * share
+        }
         guard let box else { return map.sample(uv.0 * first + uv.1 * w.x + uv.2 * w.y, lod: lod) }
         let p = box.p.0 * first + box.p.1 * w.x + box.p.2 * w.y
         let n = normalized(box.n.0 * first + box.n.1 * w.x + box.n.2 * w.y)
@@ -200,7 +215,7 @@ extension Material {
     /// Light given off at a point of one of a draw's triangles.
     func emitted(_ draw: Draw, triangle: Int, at w: V2, lod: Float = 0) -> V3 {
         guard let emissionMap, emission != .zero else { return emission }
-        let texel = MapTriangle(draw.mesh, triangle, scale: draw.scale, box: boxBlend).sample(emissionMap, at: w, lod: lod)
+        let texel = MapTriangle(draw.mesh, triangle, scale: draw.scale, box: boxBlend, forked: forked).sample(emissionMap, at: w, lod: lod)
         return emission * V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
     }
 }

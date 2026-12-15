@@ -263,7 +263,8 @@ struct IrradianceTrace: Sendable {
         let draw = draws[hit.draw], m = draw.material
         let place = V2(hit.weights.y, hit.weights.z)
         // Where the surface fades between box projections, so do its maps.
-        let blended = m.boxBlend.map { MapTriangle(draw.mesh, hit.triangle, scale: draw.scale, box: $0) }
+        let blended = m.boxBlend != nil || m.forked
+            ? MapTriangle(draw.mesh, hit.triangle, scale: draw.scale, box: m.boxBlend, forked: m.forked) : nil
         var base = m.color
         if let map = m.albedo {
             let texel = blended?.sample(map, at: place, lod: 1) ?? map.sample(hit.uv, lod: 1)

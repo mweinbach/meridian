@@ -596,6 +596,17 @@ private extension Triangle {
                        dy: (view.up * -view.rowStep - ray * (gradientY.z * z)) * z)
     }
 
+    /// Both sets of a forked draw's coordinates here, for triangles that
+    /// carry a second. The point's shares are taken from the whole mesh
+    /// triangle, so a triangle cut at the screen's edge reads the same.
+    @inline(__always)
+    private func forked(_ draw: Draw, _ z: Float, _ ray: V3, _ view: Projection) -> ForkTaps? {
+        guard draw.material.forked else { return nil }
+        return ForkTaps(draw, triangle: source, at: ForkTaps.weights(of: ray * z, draw, triangle: source),
+                        dx: (view.rayStep - ray * (gradientX.z * z)) * z,
+                        dy: (view.up * -view.rowStep - ray * (gradientY.z * z)) * z)
+    }
+
     func waterNormal(_ weights: V3, _ z: Float) -> V3 {
         (n0 * weights.x + n1 * weights.y + n2 * weights.z) * z
     }
@@ -614,13 +625,14 @@ private extension Triangle {
         let material = draw.material
         // Normalization cancels the common denominator for the normal.
         var n = normalized(n0 * weights.x + n1 * weights.y + n2 * weights.z)
-        let box = taps(draw, n, z, ray, view)
+        let box = taps(draw, n, z, ray, view), fork = forked(draw, z, ray, view)
         if (material.kind == .foliage || material.kind == .hair || material.kind == .fabric) && dot(n, direction) > 0 { n = -n }
         let position = ray * z
         let coords = uv(weights, z)
         let weather = lighting.surfaceWeather(at: position, kind: material.kind)
         var surface = SoftwareSurface(material, n, coords, skin: weather.skin,
-                                      factors: box.flatMap { box in material.orm.map(box.sample) })
+                                      factors: box.flatMap { box in material.orm.map(box.sample) }
+                                        ?? fork.flatMap { fork in material.orm.map(fork.sample) })
         if material.kind == .terrain {
             let dy = V2(0, -view.up.y * view.rowStep) - V2(gradientX.z, gradientY.z) * position.y
             surface.terrain(material, coords, height: lighting.height + position.y, heightGradient: dy * (z / 8))
@@ -629,10 +641,11 @@ private extension Triangle {
                 if material.corneaRadius > 0 && surface.character.mask > 0 {
                     surface.eyeColor(map, radius: material.corneaRadius, uv: coords, view: -direction,
                                      tangent: basis.tangent, bitangent: basis.bitangent)
-                } else { surface.base *= box?.rgb(map) ?? coords.rgb(map) }
+                } else { surface.base *= box?.rgb(map) ?? fork?.rgb(map) ?? coords.rgb(map) }
             }
             if let map = material.normalMap {
-                let (mapped, sample) = box?.mapped(map, around: n) ?? basis.sampled(map, coords, around: n)
+                let (mapped, sample) = box?.mapped(map, around: n) ?? fork?.mapped(map, around: n)
+                    ?? basis.sampled(map, coords, around: n)
                 surface.normal = mapped
                 surface.filterNormal(sample)
             }
@@ -642,7 +655,7 @@ private extension Triangle {
         surface.applyBasinFilm(lighting, material: material, at: position)
         var emitted: V3?
         if let map = material.emissionMap, material.emission != .zero {
-            let texel = box?.rgb(map) ?? coords.rgb(map)
+            let texel = box?.rgb(map) ?? fork?.rgb(map) ?? coords.rgb(map)
             emitted = material.emission * V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
         }
         return (lighting.surface(surface, position: position, view: -direction, draw: draw, emitted: emitted),
