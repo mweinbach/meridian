@@ -82,7 +82,6 @@ struct GLTFPrimitive: Sendable {
         let count = try source.accessor(position).count
         guard (1...8_388_608).contains(count) else { throw GLTFError("Invalid vertex count") }
         let surface = try materials.surface(primitive.material)
-        material = surface.material
         materialName = primitive.material.flatMap { source.document.materials?[$0].name }
         // Stream each column into the final layout. A four-million-vertex
         // surface would otherwise keep another 160 MB of decoded arrays.
@@ -120,6 +119,17 @@ struct GLTFPrimitive: Sendable {
         } else {
             guard surface.mapping == nil else { throw GLTFError("Missing texture coordinates for material") }
         }
+        var material = surface.material
+        if let fork = attributes["_FORK"], surface.mapping == nil, attributes["TEXCOORD_0"] != nil {
+            // Forked bark's second set; see `Vertex.Fork`.
+            guard try source.accessor(fork).componentType == 5122 else { throw GLTFError("_FORK must hold shorts") }
+            try source.readValues(fork, "VEC4", count: count, as: SIMD4<Int16>.self) { i, e in
+                packed[i].liquid = SIMD4(Int16(truncatingIfNeeded: e.unsigned()), Int16(truncatingIfNeeded: e.unsigned(1)),
+                                         Int16(truncatingIfNeeded: e.unsigned(2)), Int16(truncatingIfNeeded: e.unsigned(3)))
+            }
+            material.forked = true
+        }
+        self.material = material
         vertices = packed
         let topology = try Self.triangles(primitive, count: count, source: source)
         indices = topology
