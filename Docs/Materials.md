@@ -67,7 +67,7 @@ What each renderer does with it:
 | CPU path tracer (`render` with `samples`) | Yes, per texel | Yes. Emitting triangles are sampled directly at every bounce, weighted by their power, and combined with scattered rays by multiple importance sampling. A map is sampled in proportion to its brightness, so a thin bright line in a dark map is found as easily as a full panel |
 | Metal path tracer (`backend: metal` with `samples`) | Yes, per texel | Yes, with the same light list and the same weighting |
 | Software rasteriser | Yes, per texel, added after lighting | Yes, directly. Each emitting surface becomes a few area lights, described [below](#light-from-emission-in-the-rasterisers). The four that matter most are shadowed with rays |
-| Metal real-time and film raster | Yes, per texel, added after lighting, so it feeds bloom | Yes, directly, from the same area lights. The four that matter most are shadowed through depth maps. Light that has bounced still comes from `environment.indirect` |
+| Metal real-time and film raster | Yes, per texel, added after lighting, so it feeds bloom | Yes, directly, from the same area lights. The four that matter most are shadowed through depth maps. Light that has bounced comes from `environment.indirect`, which carries emitter light on through further bounces |
 | Desktop GL and Android | No change: they do not read the map | No, as before: these two renderers were left as they are. Add a `light` to the entity to stand in for its glow |
 
 Direct sampling of emitters is unbiased: it changes the noise, not the image a render converges to. `EmissionLightTests` checks a panel-lit room against the closed form, with sampling on and off.
@@ -99,7 +99,7 @@ The software rasteriser and the Metal raster light a scene from its emitting sur
 | A mesh some two and a half times longer than it is wide, such as a strip or a neon tube | A tube |
 | A mesh with up to six flat faces | A rectangle for each face, and a sphere for what is left |
 
-A face with an emission map is lit from where the map is bright. A map that is mostly dark with one bright part gives a rectangle around that part. A face whose light is uneven is cut in two where its light parts, again and again, into at most eight rectangles. Each rectangle that is still uneven also carries a 32 × 32 picture of its own brightness, so that a stone on a bed of lava is lit by the cracks beside it and not by the average of the whole bed.
+A face with an emission map is lit from where the map is bright. A map that is mostly dark with one bright part gives a rectangle around that part. A face whose light is uneven is cut in two where its light parts, again and again, into at most eight rectangles. Each rectangle that is still uneven also carries a 32 × 32 picture of its own brightness, so that a stone on a bed of lava is lit by the cracks beside it and not by the average of the whole bed. Every texel of the picture is filled, however narrow the piece, and a point beside the rectangle reads it as finely as the part of the light nearest to it, so a wall right beside a sign is lit smoothly along the sign's edge.
 
 **How a surface is lit.** The diffuse part uses the exact form factor of a rectangle or a sphere, including the case where the surface's own horizon cuts the light. The glossy part takes the one point of the light nearest the mirror direction and widens the highlight for the angle the light fills. This representative point was chosen over linearly transformed cosines because it needs no fitted lookup tables in either renderer and gives the software rasteriser and the shaders the same few lines. Its cost is accuracy on rough metal at grazing angles, where a highlight is somewhat wider than a path trace shows.
 
@@ -111,7 +111,7 @@ A face with an emission map is lit from where the map is bright. A map that is m
 
 Water, liquid, glass and whitewater take no light from emitters.
 
-The Metal raster casts shadows from one place, the centre of the light. On a round body close to a large light this leaves a faint band where the body turns away from that centre, which the software rasteriser and the path tracers do not show. Both rasterisers show short faint streaks on a wall right beside an unevenly lit sign mounted flat against it, as around the neon sign in `Examples/Emission`.
+The Metal raster casts shadows from one place, the centre of the light. Only what stands above the plane of the surface being shaded can hide light from it, so the cube counts no blocker beneath that plane, and a shadow fades in as a light sinks toward a surface's horizon. A round body close to a large light is therefore shaded as the software rasteriser shades it, without a band where it turns away from the light's centre.
 
 **Budget.** A frame evaluates at most 32 of these lights. Each is scored by its power over one plus the square of its distance from the eye. Over budget, the top 24 are kept as they are and the rest are folded into 8 spheres that give off the same total power, so no light is dropped. `render` reports what happened:
 
@@ -138,11 +138,13 @@ Use `false` for a glowing lens or pane that has a separate light in `environment
 
 | Preset | Path traced | One bounce | Software | Metal raster |
 | --- | --- | --- | --- | --- |
-| LampPanel | 0.230 | 0.218 | 0.218 | 0.208 |
-| LavaCracks | 0.109 | 0.109 | 0.109 | 0.114 |
-| NeonSign | 0.056 | 0.043 | 0.043 | 0.046 |
+| LampPanel | 0.230 | 0.218 | 0.222 | 0.212 |
+| LavaCracks | 0.109 | 0.109 | 0.109 | 0.115 |
+| NeonSign | 0.056 | 0.043 | 0.054 | 0.056 |
 
-The rasterisers match a path trace of one bounce within 6%. `environment.indirect` carries one bounce, so in a closed room the later bounces are missing: the neon room is about a fifth darker than its six-bounce path trace, mostly on the walls that face away from the sign. Both room presets set `"indirect":1` for this reason. Without it a closed room keeps the open sky's ambient light, as it always has. Smooth surfaces in a closed room still reflect the sky in both rasterisers, where a path trace reflects the room.
+Both rasterisers are within 8% of the path trace. `environment.indirect` carries emitter light past its first bounce: each path the cache traces for its one bounce also notes how much of what it brings back came from emitters and which receiver it ended on, and that light is passed from receiver to receiver along the same paths, read from each chart as the renderers read it, until a bounce adds less than 1% of the first or eight have been carried. No ray is cast for this. Sky, sun and point lights keep their one bounce, so a scene without emitters is lit as before. Before this the neon room was about a fifth darker than its path trace, mostly on the walls that face away from the sign. Both room presets set `"indirect":1`; without it a closed room keeps the open sky's ambient light and gets no bounced light at all.
+
+What is still approximate: the chart is coarse, about 0.7 m a texel, so the wall right beside the sign's sides is somewhat darker than a path trace shows, where the chart blends the wall with the part hidden behind the sign. In the Metal raster the chrome ball of the lamp room reflects less of the room than in the software rasteriser, which leaves that preset about 5% darker there. Smooth surfaces in a closed room still reflect the sky in both rasterisers, where a path trace reflects the room.
 
 **A scene with no emitter** takes none of these paths and renders the same bytes as before. The Metal raster keeps two copies of the shaders that light a surface and a hair strand, one with emitter light and one without, and a view with no emitter light draws with the second. A scene without emitters, or with the budget at zero, therefore costs what it did before.
 
@@ -158,6 +160,8 @@ The rasterisers match a path trace of one bounce within 6%. `environment.indirec
 | NeonSign | 8, the pieces of one shadowed draw | 0.62 ms | 0.89 to 0.98 ms |
 
 Stormwatch's four are its two clock hands, the steward's lamp and the observatory fire. About 0.6 ms of its 1.3 ms goes to drawing their shadow cubes and the rest to shading. Set `emitterBudget` to 0 in a scene where that light is not worth its time.
+
+Carrying emitter light past its first bounce is done on the CPU while the scene is built, not while it is drawn. In Stormwatch, whose clock hands move, so the cache relights every frame, it adds about 0.65 ms to building the scene: 3.1 to 3.6 ms before, 3.9 to 4.2 ms now. The neon room does not change once its cache has settled and builds in about 0.05 ms either way. A scene without emitters does none of it.
 
 **Existing scenes.** These emitters have a separate light beside them and are now marked `emissionLight: false`, so they look as they did: the lamps, reactor and corona of Foundry and Stormwatch, the lantern lenses of Harbor and Lightkeeper, Lightkeeper's sunstone, star chart and buoy beacons, the arc core and optics of Breakwater's beacon, the lamp globe of the Breakwater bench levels, and the lens and porch lantern of Studio's headland. Emitters without a light beside them, such as the clock hands and steward of Stormwatch, Breakwater's window panes and the fire of the observatory that stands on generated terrain, now light what is near them.
 
