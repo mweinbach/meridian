@@ -1,6 +1,6 @@
 # Driven bodies, friction against turning, and bodies that settle
 
-Seven corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
+Nine corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
 
 | `without` | What it leaves out |
 | --- | --- |
@@ -11,13 +11,15 @@ Seven corrections to the rigid-body solver. Each can be left out for a measureme
 | `stops` | A joint's locks answering its stops, motors, springs and friction at once |
 | `stalls` | A turning pair that closes where it touches left to its rows after one slice of no length |
 | `parted` | The millimetre by which `depths` still let a point be deeper than its pair, so that the position pass cannot part a pair that touches |
+| `springs` | The bound on what a spring, a soft stop, an unbounded motor or a gear pushes a body through |
+| `rollingLoad` | Rolling resisted by the travel of the contact, on a patch that grows with the load |
 
 ```sh
 .build/release/meridian call physicsBenchmark '{"scene":"ragdolls","ticks":600,"without":"spin,stops"}'
 .build/release/meridian call physicsBenchmark '{"ticks":120,"without":"all"}'
 ```
 
-`"without":"all"` gives every checksum the benchmark had before them. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to both sets of bytes. A fork and a load keep the switches of the game they came from.
+`"without":"all"` gives every checksum the benchmark had before them, and `"without":"springs,rollingLoad"` every one it had with the first seven. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to both sets of bytes. A fork and a load keep the switches of the game they came from.
 
 ## A body a motor drives
 
@@ -42,6 +44,38 @@ Blades that pass the post, of seven angles, debug build, `DrivenSweepTests`:
 
 `bodyReport` returns `driven: true` for a body of such a mechanism.
 
+## A body a spring pushes
+
+`drives` covered a motor and nothing else. A spring adds speed within a slice just as a motor does, and a stiff one adds more: the row asked for the speed that closes the whole error in one substep, after the sweep had looked. A two-metre blade a centimetre thick on a 10 kHz torsional spring passed a two-centimetre post at one, two and four substeps. `springs` bounds the push of every row that pushes: a spring, a stop with a stiffness, an orientation drive, a motor whatever its force, and whatever a coupling passes on from one of them (`PhysicsIslandDrive.swift`, `PhysicsShiftSweep.swift`, `JointDrive.swift`).
+
+- **A push is paced by the slice.** A spring's row asks for the share of its oscillator's motion that belongs to the slice and not for the substep's. Taken whole, or a body that meets nothing, it is the oscillator it was.
+- **A push goes first.** Rows that push are solved before the locks and the contacts, so the last word in an iteration is the obstacle's. Where a push would still change a speed when the iterations are spent, the contacts, stops and locks are iterated again with the pushes held, as many times over at most: 24 more by default.
+- **What the push adds is not walked by the position pass**, as for a motor, and the small moves that pass does make on such a mechanism are swept like any other motion.
+- **A body that lies against its obstacle is left to its rows** once the slice is down to a sixty-fourth of a substep.
+
+Passing through, of the angles tried. Four angles a rig for the blades, one for the others, at eight stiffnesses: 5, 30, 200 and 10,000 Hz with a fifth of critical damping, and 10³, 10⁶, 10¹⁰ and 10¹⁵ N/m or N·m a radian with none. Rows that are not listed never passed, before or now: a plate on a slide, weightless or not, a plate and a slab on a distance spring, and every softer spring.
+
+| Rig | Substeps 1, 2, 4, 8, before | Now, 1 to 8 |
+| --- | --- | --- |
+| Blade on a spring hinge, 10 kHz | 4, 4, 4, 0 of 4 | 0 |
+| Blade fixed to a hub on a spring hinge, 200 Hz | 3, 3, 3, 0 of 4 | 0 |
+| The same, 10 kHz | 4, 3, 3, 4 of 4 | 0 |
+| Four sprung links swung at a rail, 10 kHz | 0, 0, 1, 1 of 1 | 0 |
+| The same, 10⁶ N·m a radian | 1, 0, 1, 0 of 1 | 0 |
+| The same, 10¹⁰ and 10¹⁵ N·m a radian | 1, 1, 1, 1 of 1 | 0 |
+| Blade on a motor of 10¹² N·m | 4, 4, 4, 0 of 4 | 0 |
+| Blade geared to a hub that a 400 N·m motor turns | 4, 2, 0, 0 of 4 | 0 |
+| Blade thrown at a stop of restitution 1 with a post behind it | 0 | 0 |
+| Blade fixed to a kinematic hub turning at 20 rad/s | 4, 4, 4, 4 of 4 | 4, 4, 4, 4 |
+
+The last is left alone. A kinematic body goes where it is told; welded to a blade that a fixed post stops, something has to give, and it is the blade. Give the weld a `breakForce` and it breaks there.
+
+**A stretched spring lies still.** A plate, a slab, a blade and a blade on a hub, each held against its obstacle by each spring at 1, 2, 4 and 8 substeps, are asleep within two seconds, have no energy of motion and do not move in the next two (`testABodyHeldAgainstAnObstacleByItsSpringSleepsThere`). A free swing on a spring keeps the amplitude it had.
+
+**One body no longer holds up the world.** Before, a body that a stiff spring drove into its wall could spend all sixteen slices of a tick on a moment of no length, and every other body in the scene waited with it. The `sprung` benchmark, whose thirty-six bodies meet their obstacles together, stood all but still for as long as it was run. It now sleeps at tick 206, and at 1,088 with one substep.
+
+**What it costs.** A scene with a driven or sprung mechanism iterates more: see Cost. No other scene changes by a bit. Left out together with `drives` the motors are unbounded again; either alone still stops the blades of `mill`.
+
 ## No point of a patch deeper than its pair
 
 A clipped contact patch measured each point along the contact axis to the plane of the reference face. Where that face leant away from the axis the distance grew without limit: a corner 20 cm under the plane of a cap that leant 80° was reported a metre deep, and the position pass threw the pair apart. Moving a pair apart by its own depth along the axis separates it, so no point can need more, and `depths` reports none deeper than the pair plus a millimetre (`ConvexContacts`, `PhysicsClip.swift`). `parted`, below, takes the millimetre away.
@@ -55,18 +89,49 @@ A clipped contact patch measured each point along the contact axis to the plane 
 
 Two bodies meet over a small patch and not at a point. That gives two moments, each bounded by the normal load times a lever arm (`TurningResistance`, `PhysicsTurningResistance.swift`):
 
-- **Rolling.** The patch deforms and its centre of pressure shifts ahead of the roll. The arm is `rolling` times the radius the pair rolls on. This existed, but only once a body was rolling: a body at rest had no spin to take an axis from and no row, so on a slope it was set rolling for a slice before anything resisted, and never stood still. A body at rest is now held about the axis its loads are about to roll it on.
+- **Rolling.** The patch deforms and its centre of pressure shifts ahead of the roll. The arm is `rolling` times the radius the pair rolls on. A body at rest is held about the axis its loads are about to roll it on.
 - **Spin.** Sliding friction spread over the patch resists a turn about the contact normal. The arm is `spin` times the same radius. Nothing resisted this before, and a ball spun in place for ever.
 
 Both are implicit angular impulses: they stop a turn and cannot reverse one. Only a ball, a capsule and a cylinder have a rolling radius; a box gets neither.
 
-**Coefficients.** A physical material may set `rolling` and `spin`, each from 0 to 1 and saved only when set. Of two materials the larger decides, and neither moment can exceed what sliding friction gives at the full radius. Where no material sets one it is derived from the pair:
+**What counts as rolling.** With `n` the contact normal, `s` the speed at which one surface slides over the other at the contact and `ω` the spin of one relative to the other, the point of contact travels over the two surfaces at
 
 ```
-slope    = min(0.25, sqrt(relief / radius))      half-width of the patch over the radius
-rolling  = slope · lossFactor
-spin     = slope · friction · 2/3
+u = lean · s + R · ω × n        lean = ½ (1/Ra − 1/Rb) / (1/Ra + 1/Rb)
 ```
+
+where `Ra` and `Rb` are the two radii there, a flat side counting as no curvature, and `R = Ra·Rb / (Ra + Rb)`. That is the rolling velocity of contact mechanics, the mean speed at which the material of the two passes through the patch; for a ball on a floor that does not slip it is the speed of its centre. Rolling resistance is a moment about `n × u`, in full when nothing slips and by the share `1 − |s| / 2|u|` otherwise. The slide is taken without what this substep's loads just added, which friction is about to take back. It follows that:
+
+- A body pivoting on a point has `ω` along `n`, so `ω × n` is nothing and so is `u`. Spin friction alone resists it.
+- A capsule or a cylinder on its side touches along a line and rolls only across it. Pushed along its axis it slides, against friction; rocked end over end it is not rolling, and is no longer resisted as if it were.
+- A cylinder standing on its flat end does not roll. On its rim it rolls as a tilted coin does. A capsule on its cap is a ball.
+
+Before `rollingLoad` every turn about any tangent was resisted as rolling on the body's radius.
+
+**Coefficients.** A physical material may set `rolling` and `spin`, each from 0 to 1 and saved only when set. Of two materials the larger decides, and neither moment can exceed what sliding friction gives at the full radius. Where no material sets one it is derived from the pair and the load, through the half-width of the patch the two meet over (`RollingPatch.swift`):
+
+```
+relief   = R · roughness                        what the roughness of the two flattens, squared
+ball     a² = (3 N R / 4 E*)^(2/3)              Hertz, N the load in newtons, E* the pair's modulus
+roller   b² = 4 N R / (π L E*)                  on a line of length L
+rolling  = lossFactor · min(1/4, sqrt(relief +  k² a²) / R)      k = 3π/16;  for a roller  4/9 b²
+spin     = friction   · min(1/6, sqrt(4/9 relief + k² a²) / R)   k = 3π/16;  for a roller  16/9π² b²
+```
+
+The relief is what there was before, so a body that weighs nothing to speak of rolls as it did. The Hertz part grows with the load: the rolling of a heavy ball, or of one under a stack, by up to the cube root of it. `3π/16` is the moment of the Hertz pressure over half the circle, which a share `lossFactor` of is not given back, and the moment of Coulomb friction over the whole of it. `youngModulus` and `poissonRatio` of the two physical materials give `E*`; no new field was needed. The load is the one the pair bore in the slice before, all its points together.
+
+On stone, each body solid and of its own material, a quarter of a metre in radius, the wheel 20 cm wide. In brackets, relief alone, which is the coefficient before:
+
+| | Mass | `rolling` | `spin` | Half-width of the patch |
+| --- | ---: | --- | --- | ---: |
+| Stone ball | 174 kg | 0.00142 (0.00141) | 0.0252 (0.0249) | 12.8 mm |
+| Wooden ball | 45 kg | 0.00226 (0.00225) | 0.0190 (0.0188) | 11.3 mm |
+| Rubber ball | 73 kg | 0.01335 (0.00825) | 0.0512 (0.0238) | 25.8 mm |
+| Steel ball | 514 kg | 0.00099 (0.00097) | 0.0162 (0.0158) | 11.0 mm |
+| Stone wheel | 104 kg | 0.00141 (0.00141) | 0.0249 (0.0249) | 12.6 mm |
+| Wooden wheel | 27 kg | 0.00225 (0.00225) | 0.0188 (0.0188) | 11.1 mm |
+| Rubber wheel | 44 kg | 0.00921 (0.00825) | 0.0263 (0.0238) | 13.5 mm |
+| Steel wheel | 308 kg | 0.00097 (0.00097) | 0.0158 (0.0158) | 10.6 mm |
 
 For a ball, with `g` the gravity it feels and `R` its radius:
 
@@ -84,11 +149,11 @@ loses spin at               2.5 · spin · g / R   rad/s²
 {"op":"bodyReport","name":"Ball"}
 ```
 
-The ball stops 5.7 m on. `bodyReport` returns `turning`, one entry for each collider a round body touched in the latest tick: `on`, the `radius` the pair rolls on, and the `rolling` and `spin` in force for it, set or derived. `"spin":null` clears a coefficient.
+The ball stops 5.7 m on. `bodyReport` returns `turning`, one entry for each collider a round body touched in the latest tick: `on`, the `radius` the pair rolls on, the `rolling` and `spin` in force for it, set or derived, the `load` in newtons and the half-width of the `patch` in metres. `"spin":null` clears a coefficient.
 
 **The defaults, and why.**
 
-- *Rolling is left derived.* For stone on stone and a quarter-metre ball it is about 0.001, so a ball let go on a floor still rolls a long way, as it did. A larger default would be a guess about what the floor is made of, and would slow every wheel and every ball in every existing scene. A scene that wants a ball to stop sets `rolling`.
+- *Rolling is derived, and now with the load, by default.* For stone, wood and steel on stone the load adds less than 2%: the relief of the surfaces is what they roll on, and a ball let go on a floor still rolls a long way. It matters where something is soft. A solid quarter-metre rubber ball on stone is resisted 62% more, a rubber wheel 12%, a steel ball on a rubber mat four and a half times as much, and a stone ball on soft ground more as well: 35% on grass, 27% on sand, 42% on snow and 2% on gravel. Those are the cases a patch sized by relief alone had wrong. What slows a body there is the stiffness its ground was already given, not a new figure. A scene that wants a ball to stop sets `rolling`, which takes precedence over both parts.
 - *Spin friction is new and is on*, at the derived value, about 0.02 for the same pair. This changes existing scenes: a ball left spinning on the spot stops within a few seconds where it never did. It is taken as a correction, since no surface with friction lets a ball spin for ever.
 - *The hold against starting to roll is on.* It changes nothing for a body that was already rolling, and lets a round body stand on a slope shallower than its rolling coefficient, about a twentieth of a degree for stone.
 
@@ -101,7 +166,25 @@ Measured, debug build, `TurningFrictionTests`:
 | Ball spinning in place at 10 rad/s, no coefficient set | 10 rad/s after 60 s | Still in 304 ticks |
 | The same on `spin` 0.01 and 0.05 | | Still in 612 and 123 ticks |
 | Ball on a slope, `rolling` 0.05, tangent 0.03 and 0.045 | Rolls | Stands |
-| The same, tangent 0.055 and 0.08 | Rolls | Rolls |
+| The same, tangent 0.06 and 0.08 | Rolls | Rolls |
+
+With `rollingLoad`, `RollingLoadTests`, every expectation worked out by hand from the two materials:
+
+| | Expected | Measured within |
+| --- | --- | ---: |
+| Rubber ball of 60 kg rolling to rest on stone from 1 m/s | (1 + k²/R²) v² / 2cg, with k² = 2R²/5 for a solid ball | 2% |
+| The same with its mass at its centre | v² / 2cg | 2% |
+| Two balls of one size, light and heavy | Distances in the inverse ratio of their coefficients | 2% |
+| `loaded`: rubber balls of 5 and 300 kg on rubber from 1 m/s | 9.39 m and 3.27 m; 13.34 m for both before | 2% |
+| Ball on a slope, tangent 0.8 and 0.93 of `rolling` | Stands and sleeps | under 2 mm |
+| The same at 1.3 and 1.6 | Gathers (tan − c) g cos / (1 + k²/R²) | 5% |
+| Ball spinning in place | Stopped by `spin` alone, whatever `rolling` is | 3% |
+| Drum rolling across its line | (1 + ½) v² / 2cg | 2% |
+| The same drum sent along its line | v² / 2μg, sliding | 4% |
+| Wheel on an axle, motor of torque τ, damper of d N·s/m | (τ/R − cN) / d; does not start below τ = cNR | 2% |
+| Ball under a board on four | Its own share of the load, and the coefficient that gives | 3% and 0.1% |
+
+**A slope a little steeper than the coefficient.** A ball there gathers speed at (tan − c) g · 5/7, and the rest rule puts to sleep whatever gathers less than a twentieth of a metre per second squared ([Islands.md](Islands.md)). So a ball set down at rest stays there until the tangent is 0.007 past the coefficient. This was so before for slopes under 0.007; above that a ball used to get away, because its resistance gave way while it started. On `rolling` 0.05 a tangent of 0.055 used to be enough and 0.06 is now.
 
 ## A body held between two others
 
@@ -151,12 +234,65 @@ Each point is now held to exactly its pair's depth (`ConvexContacts.manifold`, `
 
 ## Benchmark
 
-Two scenes were added to `physicsBenchmark`:
+Four scenes were added to `physicsBenchmark`:
 
 - `mill`: fourteen blades, 2 m by 1 cm, on 400 N·m motors asking 60 rad/s, seven on the motor's hinge and seven fixed to a hub, each with a 2 cm post in its path at the same angle. It sleeps once every blade has stopped at its post. Hardest at one substep.
 - `rollers`: thirty-two balls, capsules and cylinders sent rolling at 1 to 3 m/s or spinning in place on cloths with `rolling` 0.05 and 0.02, and eight balls on two ramps of tangent 0.03 and 0.08 over the 0.05 cloth.
+- `sprung`: thirty-six bodies that springs push at thin things. Eight plates and twelve blades, all a centimetre thick, at two-centimetre walls and posts, four slabs at a floor, and two chains of four sprung links swung onto a rail. The springs run from 5 Hz to 10,000 Hz and from 10³ to 10¹⁵.
+- `loaded`: twenty-eight bodies on a rubber mat with no coefficient set: twelve balls and four drums of stone, wood, metal and rubber rolling at 1 m/s, two rubber balls of one size and 5 and 300 kg, and two boards of 20 and 400 kg, each carried on four rubber balls.
 
-Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one thread. Before is the commit the first six corrections started from, and now is with all seven. Times are the least of three runs on a shared machine and vary by about 5%; everything else is the same on every run. The five rows `parted` moved were timed again with it on a busier day, so their times are not to be read against the others: Cost, below, has them back to back.
+### Now, against the first seven
+
+Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one thread. Before is the commit `springs` and `rollingLoad` started from. Times are the least of five runs over 600 ticks, the two builds taking turns, on a machine busy with other work. The checksum is after 120 ticks.
+
+| Scene | Rest tick | Asleep at 2,400 | ms per solved tick | Checksum at 120, before | Now | Moved by |
+| --- | --- | ---: | --- | --- | --- | --- |
+| stack | 38 | 10 | 0.37 → 0.37 | `e36f61f9d8f06b54` | the same | nothing |
+| pyramid | 29 | 55 | 3.79 → 3.88 | `aa8392a7a400b024` | the same | nothing |
+| chain | never | 0 | 0.09 → 0.10 | `2e9d3bc1517299c4` | the same | nothing |
+| pile | 472 → 540 | 200 | 6.22 → 6.53 | `1a37a2890134c9fb` | `f0e544aa1be6e323` | rollingLoad |
+| shapes | 727 → 437 | 200 | 9.91 → 9.53 | `9ac5426ad2db87e3` | `45c32a890d64e1ec` | rollingLoad |
+| landscape | 534 → 723 | 200 | 13.90 → 10.00 | `b4158b1551c16dfe` | `262201f848ccf48e` | rollingLoad |
+| scatter | 31 | 2,500 | 72.6 → 73.2 | `9873b29bfbbef7be` | `ae1bddffce24b67f` | rollingLoad |
+| bridge | 1447 | 36 | 0.92 → 0.92 | `59c5b1e2bac9d4b1` | the same | nothing |
+| ragdolls | 169 → 144 | 88 | 2.99 → 3.00 | `c45ad6ca0459e371` | `cc0d0eae02a7a017` | rollingLoad |
+| ragdolls, capsule limbs | 255 → 173 | 88 | 3.37 → 2.87 | `e84a5834ff0bb149` | `3a7135ce0ebf164f` | rollingLoad |
+| cart | never | 0 | 0.152 → 0.188 | `d52e3a2230c823af` | `2ee93e99dd290552` | springs, rollingLoad |
+| piles | 28 | 600 | 15.7 → 16.4 | `a59047a2b1e5b51c` | the same | nothing |
+| mound | 525 → 603 | 392 | 13.5 → 18.9 | `e29196b2df7885fd` | `d2bce04e22aba34f` | rollingLoad |
+| field | 1130 → 963 | 1,601 | 3.47 → 3.54 | `4a8a0808d623530a` | `b5abfc41f282a0bb` | rollingLoad |
+| crowd | 97 | 352 | 10.1 → 10.3 | `e14b6989ed3f8418` | `356a2cd8e588f9d3` | rollingLoad |
+| crowd, capsule limbs | 94 | 352 | 8.20 → 8.38 | `3bfbd824e7db8a11` | `1512d367b5bca1ad` | rollingLoad |
+| mill | 29 | 21 | 0.52 → 0.50 | `1bfb24865e9a09a0` | `2bd2ca21cfec1e1c` | springs |
+| rollers | 1347 | 40 | 0.32 → 0.33 | `6bcff0d172dcaa32` | `97c29028d893c3c8` | rollingLoad |
+| sprung | 206 | 36 | 0.66 | new | `c3d1fb85ba01feed` | springs |
+| loaded | 1359 | 28 | 0.23 | new | `f9054517f1018fed` | rollingLoad |
+
+The chain of rods swings on without loss and the cart is driven without end; neither ever rested. `"without":"springs,rollingLoad"` gives the checksum before, and `"without":"all"` the one `all` gave before, in every scene that had one.
+
+**Three heaps rest later in this run and it is the draw.** Pile, landscape and mound are 14, 35 and 15% later, shapes, the field and both heaps of figures earlier. A heap is chaotic: one part in a million on gravity moves its rest tick by hundreds. So each was run under sixty gravities that differ by such parts:
+
+| Rest tick over 60 runs | Median, before and now | Mean, before and now |
+| --- | --- | --- |
+| pile | 546, 546 | 707, 658 |
+| shapes | 606, 422 | 666, 524 |
+| landscape | 606, 618 | 701, 812 |
+| mound, 240 runs | 563, 555 | 674, 685 |
+| field | 1158, 968 | 1190, 1067 |
+| ragdolls | 171, 182 | 214, 236 |
+| ragdolls, capsule limbs, 240 runs | 159, 162 | not taken |
+
+No median is later by a tenth. The landscape's mean is, by 16%, from a longer tail. Of 240 mounds six were awake at 2,400 and one was before; three that were looked at were held awake by a hull turning between two corners and by a cylinder hung between two others by friction alone, and nothing in them rolled. The capsule-limbed heap sleeps at 474, 198, 173, 149 and 169 with 2, 3, 4, 6 and 8 substeps. At one substep the default draw is awake at 3,000 where it slept at 370; over a hundred draws 18 stay awake and 19 did before.
+
+**Cost.** The cart, whose springs and motors are now bounded, costs 24% more, 0.04 ms a tick. Elsewhere the difference is a few percent or follows from how long the heap stays awake: the mound has 391 of 392 asleep at tick 600, and is solved to the end of the run. `sprung` takes 0.27 to 0.95 ms a tick over 1 to 8 substeps, where it took 3.3 to 18 without `springs`.
+
+**What `rollingLoad` does to the bundled examples.** The smoke test, the rigged arm, the contact patch, the workshop, the harbour, the lightkeeper, the traverse, the liquid impact and the deformables give the same output. Stormwatch and its replay differ by 3 µm at most, Breakwater by 0.07 mm and Sluice by 0.02% in its peak force. The foundry's rolling ball ends 3 cm from where it did, 4% slower.
+
+**Thread sanitizer.** The run listed at the end of the next section, with `JointCouplingTests`, `SpringSweepTests` and `RollingLoadTests` added to its filter: 76 tests, one of them a measurement that is skipped, no failures, and no report from the sanitizer.
+
+### The first seven, against what there was
+
+Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one thread. Before is the commit the first six corrections started from, and now is with those and `parted`, the first seven. Times are the least of three runs on a shared machine and vary by about 5%; everything else is the same on every run. The five rows `parted` moved were timed again with it on a busier day, so their times are not to be read against the others: Cost, below, has them back to back.
 
 | Scene, 600 ticks | Rest tick | Asleep at 600 | Penetration, mm | ms per solved tick | Checksum now | Moved by |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -179,7 +315,7 @@ Release build, Apple M5 Ultra, 14 December 2026, default solver settings, one th
 
 A value that did not change is given once. "Moved by" names the corrections that, left out one at a time, each change the scene's checksum at 120 ticks; `drives` and `squeezed` move none there. Leaving `depths` out leaves `parted` out with it, and in scatter and rollers that is all it does: the two give the same bytes. `parted` moves the five scenes that name it and no other; with it left out all sixteen give the bytes they gave with six. The checksums before are in [Islands.md](Islands.md) and [Ragdolls.md](Ragdolls.md), and `"without":"all"` still gives every one of them.
 
-| Longer runs: rest tick, and bodies asleep where it never came | Before | With six | Now |
+| Longer runs: rest tick, and bodies asleep where it never came | Before | With six | With seven |
 | --- | --- | --- | --- |
 | pile | 1582 | 472 | 472 |
 | shapes | 1114 | 650 | 727 |
@@ -220,8 +356,11 @@ What changed, and why:
 - **The cycle was traced at four substeps only.** That the heap slept at two, three, six and eight without `parted` is put down to how deep the shin strikes in each, which was reasoned and not measured.
 - **Only what a point's depth asks for is bounded.** A pair is still moved by the position pass for every other contact and joint of its two bodies, and nothing keeps those from carrying it apart. In the heap between ticks 1400 and 1500 no other pair was parted more than a few times. A resting body may also be put back a hair clear of what bears it, by no more than its loads carry it in a slice; that pair keeps its contact and was not changed.
 - **With `depths` left out the over-measure is back**, whatever is asked of `parted`, so that the bytes from before both can be had.
-- **A spring's push is not bounded.** Only a mechanism that holds a motor is. A stiff spring that adds speed within a slice can still carry a thin body through a thin thing.
 - **The bound gives a driven body no more position correction than its weight's fall.** A weightless driven body is corrected only through its velocity.
-- **Rolling is about any tangent axis.** A capsule rocking end over end on a floor is resisted as if it rolled on its radius.
-- **One patch, one radius.** The patch is not solved for; its half-width is taken from the relief of the two surfaces, to a quarter of the radius at most, and load does not widen it.
+- **A kinematic body still drags what is welded to it through a fixed thing**, as the table of springs says.
+- **A corner has no patch.** A box or a hull is given no friction against spin, also where it touches with one corner. Two of a hundred mounds of 392 bodies ended with one hull turning for good between two corners, at 2 to 3 rad/s, which keeps its heap awake. `rollingLoad` neither causes nor cures it.
+- **The patch is the last slice's.** A ball that has just landed is resisted by relief alone until its load is carried over, a tick or so, and a blow does not count as a load.
+- **Hertz is for a patch small beside the body**, and the half-width is bounded at a quarter of the radius for rolling. A soft tyre, which bears on the air in it and not on its rubber, needs `rolling` set.
+- **A cylinder's line contact is taken as evenly pressed**, its ends included.
+- **An undamped torsional spring gains a few percent of amplitude a swing at one substep.** This was so before `springs` and is the same with it.
 - **The other points of a touching pair are still bounded by the slice**, not swept, and a followed pair may still be stopped with another point overlapping by up to a twelfth of the thinnest half-width. Neither was changed. Late overlap in shapes, bridge and mound was looked for with the sweep probe and came from bodies still creeping into one another, not from a pair the sweep had stopped.

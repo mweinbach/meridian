@@ -11,8 +11,9 @@ public struct PhysicalMaterial: Codable, Equatable, Sendable {
     /// the contact times the radius the body rolls on. A ball rolling on a
     /// level floor loses speed as if dragged by `rolling` times its weight,
     /// and stands still on a slope whose tangent is less. Absent, both
-    /// follow from relief, loss and friction, and are small for a hard
-    /// smooth pair. Of two materials that meet, the larger decides.
+    /// follow from relief, stiffness, loss and friction and from the load,
+    /// and are small for a hard smooth pair: see `RollingPatch`. Of two
+    /// materials that meet, the larger decides.
     public var rolling, spin: Double?
 
     public init(density: Double, youngModulus: Double, poissonRatio: Double = 0.3, lossFactor: Double = 0.035,

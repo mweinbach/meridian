@@ -72,12 +72,13 @@ final class DrivenSweepTests: XCTestCase {
         try check(.weightless, substeps: [1, 2])
     }
 
-    /// The switch gives back the solver as it was: the blade is turned
-    /// through the post by speed the motor added after the sweep.
+    /// The switches give back the solver as it was: the blade is turned
+    /// through the post by speed the motor added after the sweep. `springs`
+    /// stops a motor at what it touches too, so both are left out.
     func testLeavingTheBoundOutLetsTheBladeThroughAgain() throws {
         var through = 0
         for angle in Self.angles {
-            let (turned, reach) = try Self.sweep(try Self.blade(angle: angle, substeps: 1, without: [.drives]), angle: angle)
+            let (turned, reach) = try Self.sweep(try Self.blade(angle: angle, substeps: 1, without: [.drives, .springs]), angle: angle)
             if turned >= reach + 0.1 { through += 1 }
         }
         XCTAssertEqual(through, 6, "of seven angles at one substep")
@@ -170,6 +171,9 @@ final class DrivenSweepTests: XCTestCase {
             return turned.values.filter { $0 > PhysicsBenchmark.millAngle + 0.1 }.count
         }
         XCTAssertEqual(try through(without: []), 0)
-        XCTAssertEqual(try through(without: [.drives]), 14)
+        XCTAssertEqual(try through(without: [.drives, .springs]), 14)
+        // Either correction alone still stops every blade.
+        XCTAssertEqual(try through(without: [.drives]), 0)
+        XCTAssertEqual(try through(without: [.springs]), 0)
     }
 }

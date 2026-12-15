@@ -73,6 +73,9 @@ struct MechanismState {
     var ahead = 0.0
     /// Whether a joint's locks answer each of its other rows at once. See `MechanismRows.answer`.
     var answers = true
+    /// Measurement only. False gives a spring the whole of its step in every
+    /// slice, however short the slice. See `JointRow.oscillator`.
+    var paces = true
     private var scratch: [Double] = []
 
     var isEmpty: Bool { links.isEmpty }
@@ -212,7 +215,8 @@ struct MechanismState {
                 let index = order[position], link = links[index], first = rows.count
                 if !dead[index] && !idle[n] {
                     link.build(index: index, bodies[link.i], bodies[link.j], stiffness.poses[index], dt: dt,
-                               loads: warm ? loads[index] : nil, answers: answers, into: &rows, scratch: &scratch)
+                               loads: warm ? loads[index] : nil, answers: answers,
+                               span: paces ? SliceSpan(substep: substep, elapsed: duration) : nil, into: &rows, scratch: &scratch)
                 }
                 spans[index] = first..<rows.count
             }

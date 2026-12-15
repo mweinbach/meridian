@@ -13,14 +13,14 @@ extension Catalog {
             "name": "custom name or a built-in surface name to inspect",
             "base": "copy a material before overriding fields, e.g. metal, stone, wood, rubber, snow, water",
             "density": "bulk density in kg/m³, 0.01...50000",
-            "youngModulus": "longitudinal stiffness in Pa, 100...2e12",
+            "youngModulus": "longitudinal stiffness in Pa, 100...2e12. With poissonRatio it also decides how far a ball, capsule or cylinder sinks in under its load, and so how much it resists rolling and spinning",
             "poissonRatio": "transverse contraction ratio, -0.99...0.5",
             "lossFactor": "internal mechanical damping, 0...1",
             "friction": "dry Coulomb coefficient, 0...1", "restitution": "normal coefficient of restitution, 0...1",
             "roughness": "RMS surface relief in meters, 0...0.1, independent of optical roughness",
             "porosity": "open pore fraction, 0...1",
-            "rolling": "resistance to rolling for a ball, capsule or cylinder on this material, 0...1: the opposing moment over load times the radius rolled on. A ball stops in 7v²/(10·rolling·g) and stands on a slope whose tangent is less. Null returns it to the small value relief and loss give. The larger of two materials decides",
-            "spin": "resistance to spinning in place on this material, 0...1, measured the same way. Null returns it to the value relief and friction give",
+            "rolling": "resistance to rolling for a ball, capsule or cylinder on this material, 0...1: the opposing moment over load times the radius rolled on. A ball stops in 7v²/(10·rolling·g) and stands on a slope whose tangent is less. Null returns it to the value the two materials' relief, stiffness and loss give under the load borne, about 0.001 for stone on stone and 0.013 for a quarter-metre rubber ball; bodyReport gives the one in force. The larger of two materials decides",
+            "spin": "resistance to spinning in place on this material, 0...1, measured the same way. Null returns it to the value relief, stiffness, friction and the load give",
             "remove": "delete an unbound custom material"
         ]),
         "fluidContact": Operation("Sample immersion, pressure above ambient, current, local acceleration and density at a world point in a tank, basin or sea. Returns null when dry.", required: ["point"], [

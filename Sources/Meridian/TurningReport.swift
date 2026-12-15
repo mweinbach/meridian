@@ -13,6 +13,12 @@ public struct TurningReport: Encodable, Sendable, Equatable {
     public let rolling: Double
     /// Against a turn about the contact normal, by the same measure.
     public let spin: Double
+    /// Newtons the pair bore in the latest tick, and metres of half-width of
+    /// the patch that load and the relief of the two surfaces make. Both
+    /// coefficients grow with it unless a physical material sets them.
+    /// Absent when the `rollingLoad` correction is left out.
+    public var load: Double? = nil
+    public var patch: Double? = nil
 }
 
 extension Game {
@@ -24,6 +30,7 @@ extension Game {
         guard !touching.isEmpty else { return [] }
         var surfaces = contactSurfaces()
         surfaces.resists = physicsWorld.changes.spin
+        surfaces.grows = physicsWorld.changes.rollingLoad
         let basins = physicsBasins()
         var reports = [TurningReport]()
         for contact in touching {
@@ -32,11 +39,14 @@ extension Game {
             let second = contact.b.isEmpty ? Entity(id: "", position: .zero) : worldEntity(contact.b)
             guard let second else { continue }
             let a = rigidBody(first), b = contact.b.isEmpty ? RigidBody(second) : rigidBody(second)
-            let surface = surfaces.contact(a: a, b: b, at: contact.point, basins: basins)
+            let surface = surfaces.contact(a: a, b: b, at: contact.point, basins: basins, normal: D3(contact.normal),
+                                           load: Double(contact.impulse) / Self.timeStep)
             guard surface.rollingRadius > 0 else { continue }
-            reports.append(TurningReport(on: other, radius: surface.rollingRadius,
-                                         rolling: surface.rollingLimit / surface.rollingRadius,
-                                         spin: surface.spinLimit / surface.rollingRadius))
+            var report = TurningReport(on: other, radius: surface.rollingRadius,
+                                       rolling: surface.rollingLimit / surface.rollingRadius,
+                                       spin: surface.spinLimit / surface.rollingRadius)
+            if surface.travels { (report.load, report.patch) = (surface.load, surface.width) }
+            reports.append(report)
         }
         return reports
     }
@@ -57,6 +67,9 @@ extension Game {
         while let name = frontier.popLast() {
             let joint = mechanisms.joints[name]!
             if (joint.linear + joint.angular).contains(where: { $0.motor != nil && $0.motion != .locked }) { return true }
+            if physicsWorld.changes.springs, joint.drive != nil || (joint.linear + joint.angular).contains(where: {
+                $0.motion != .locked && ($0.spring != nil || $0.limit?.stiffness != nil)
+            }) { return true }
             for owner in owners(joint) {
                 for next in touching[owner]! where seen.insert(next).inserted { frontier.append(next) }
             }

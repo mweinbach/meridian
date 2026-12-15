@@ -77,9 +77,16 @@ final class TurningFrictionTests: XCTestCase {
     }
 
     func testASlopeHoldsABallBelowItsRollingAngleAndNotAbove() throws {
-        for (tangent, holds) in [(0.03, true), (0.045, true), (0.055, false), (0.08, false)] {
+        // Just above the angle a ball gathers speed at (tangent - c) g 5/7,
+        // and the rest rule puts to sleep what gathers less than a twentieth
+        // of a metre per second squared: 0.007 of tangent. Before the
+        // resistance was taken from the travel it gave way while the ball
+        // started, and 0.055 was enough to get away.
+        for (tangent, holds, without) in [(0.03, true, []), (0.045, true, []), (0.06, false, []), (0.08, false, []),
+                                          (0.045, true, [.rollingLoad]), (0.055, false, [.rollingLoad])]
+                as [(Double, Bool, Set<PhysicsChange>)] {
             let slope = atan(tangent)
-            let game = try Self.scene(rolling: 0.05, slope: slope)
+            let game = try Self.scene(rolling: 0.05, slope: slope, without: without)
             game.step(ticks: 480)
             let moved = (game.entities["ball"]!.position - D3(sin(slope), cos(slope), 0) * Self.radius).norm
             if holds {
@@ -167,7 +174,11 @@ final class TurningFrictionTests: XCTestCase {
         let rollers = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false)
         XCTAssertEqual(rollers.restTick, 1347)
         XCTAssertEqual(rollers.sleeping, 40)
-        XCTAssertEqual(rollers.checksum, "db2d45f8e6e969f0")
+        XCTAssertEqual(rollers.checksum, "ef739ea9619a518")
+        // Without the load in the patch they roll as they did.
+        let unloaded = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rollingLoad])
+        XCTAssertEqual(unloaded.restTick, 1347)
+        XCTAssertEqual(unloaded.checksum, "db2d45f8e6e969f0")
         // Left out, most of them are still going when the run ends.
         let before = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.spin])
         XCTAssertNil(before.restTick)

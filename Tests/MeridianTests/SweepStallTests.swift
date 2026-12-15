@@ -8,13 +8,18 @@ import XCTest
 /// overlap could not prevent.
 final class SweepStallTests: XCTestCase {
     func testAHeapOfFiguresKeepsFallingWhileItsLimbsMeet() throws {
-        let heap = try PhysicsBenchmark.ragdolls.run(ticks: 80, timed: false)
-        // Four substeps a tick, and a cut for each blow.
-        XCTAssertLessThan(heap.slices, 80 * 6)
-        XCTAssertLessThan(heap.kineticEnergy, 200, "it has landed")
+        // Whether the limbs meet that way is a matter of how the heap falls.
+        // They do in the one that falls without `rollingLoad`, so the rule
+        // is held against that heap as well as the one that falls now.
+        for without in [Set<PhysicsChange>(), [.rollingLoad]] {
+            let heap = try PhysicsBenchmark.ragdolls.run(ticks: 80, timed: false, without: without)
+            // Four substeps a tick, and a cut for each blow.
+            XCTAssertLessThan(heap.slices, 80 * 6)
+            XCTAssertLessThan(heap.kineticEnergy, 200, "it has landed")
+        }
         // Left out, three pairs of limbs spend all sixty-four slices of each
         // of twenty-five ticks on nothing, and the heap is still coming down.
-        let stalled = try PhysicsBenchmark.ragdolls.run(ticks: 80, timed: false, without: [.stalls])
+        let stalled = try PhysicsBenchmark.ragdolls.run(ticks: 80, timed: false, without: [.stalls, .rollingLoad])
         XCTAssertGreaterThan(stalled.slices, 80 * 20)
         XCTAssertGreaterThan(stalled.kineticEnergy, 1000)
     }

@@ -152,7 +152,9 @@ struct PhysicsWorld {
         self.basins = basins
         self.surfaces = surfaces
         self.surfaces.resists = changes.spin
+        self.surfaces.grows = changes.rollingLoad
         mechanism.answers = changes.stops
+        mechanism.paces = changes.springs
         dragWork.removeAll(keepingCapacity: true)
         contacts.removeAll(keepingCapacity: true)
         touching.removeAll(keepingCapacity: true)
@@ -420,7 +422,8 @@ struct PhysicsWorld {
         // points that touch.
         if followsTurning, let turned = TurningSweep.fraction(
             a, b, carriers: (a.owner.map { bodies[$0] }, b.owner.map { bodies[$0] }), duration: duration,
-            substep: substep, answered: changes.stalls && answered.contains(pairKey(i, j))) {
+            substep: substep, answered: changes.stalls && answered.contains(pairKey(i, j)),
+            shortest: changes.springs ? 64 : 8) {
             probe?.follow(a, b, duration: duration, fraction: turned)
             // A slice cut to nothing is the solver's one chance at this pair.
             if turned <= TurningSweep.instant { answered.insert(pairKey(i, j)) }
@@ -466,14 +469,16 @@ struct PhysicsWorld {
         let ma = bodies[left].inverseMass, mb = bodies[right].inverseMass
         let correction = j == 0 ? 1 : 0.5 * (ma - mb) / (ma + mb)
         let start = constraints.count
-        let shapes = ManifoldCache.key(i, j), cached = warmStarts ? manifolds.loads(shapes) : []
+        let shapes = ManifoldCache.key(i, j), kept = manifolds.loads(shapes), cached = warmStarts ? kept : []
+        let borne = kept.reduce(0) { $0 + $1.normal }
         var mean: ContactSurface?
         var mixed = false
         for hit in patch.hits {
             // A face can straddle the edge of a pool or sheltered ground.
             // Each constraint gets the material and film under its own arm.
             let probe = a.position + (hit.arm + hit.normal * (correction * hit.depth))
-            let surface = surfaces.contact(a: a, b: b, at: probe, basins: basins)
+            let surface = surfaces.contact(a: a, b: b, at: probe, basins: basins, normal: hit.normal, load: borne,
+                                           rows: patch.hits.count)
             if hit.meanSupport {
                 mean = surface
             } else if let mean, mean.wetness != surface.wetness || (mean.water == nil) != (surface.water == nil) {

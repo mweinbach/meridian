@@ -50,6 +50,44 @@ struct TurningResistance {
         guard inverse > 0 else { return nil }
     }
 
+    /// The same by the travel of the point of contact, which is what rolls.
+    /// `slide` is the velocity at which a's surface slides over b's in the
+    /// contact plane, and `driven` what the loads of this substep added to
+    /// it. That part is a load and not a motion: friction is about to take
+    /// it back, and counted as sliding it left a ball that crept down a
+    /// slope almost unresisted, so the slide is taken without it. See
+    /// `RollingPatch`.
+    init?(travelling a: RigidBody, _ b: RigidBody, contact: ContactSurface, normal: D3, slide: D3, driven: D3) {
+        guard contact.rollingLimit > 0 else { return nil }
+        let spin = a.motion.angular - b.motion.angular
+        radius = contact.rollingRadius
+        var pull = driven - normal * driven.projected(on: normal), slip = slide - pull
+        var travel = slip * contact.lean + spin.crossed(with: normal) * radius, pushed = slide
+        if let track = contact.track {
+            travel = track * travel.projected(on: track)
+            slip = track * slip.projected(on: track)
+            pull = track * pull.projected(on: track)
+            pushed = track * slide.projected(on: track)
+        }
+        let speed = travel.norm, sliding = slip.norm
+        if 2 * speed > max(2e-9, sliding) {
+            axis = normal.crossed(with: travel) / speed
+            before = spin.projected(on: axis)
+            arm = contact.rollingLimit * (1 - sliding / (2 * speed))
+        } else {
+            // Standing still: nothing moves here but what the loads just added.
+            let size = pull.norm
+            guard contact.holdsStill, size > 0, pushed.norm <= size * (1 + 1e-6) else { return nil }
+            before = 0
+            axis = normal.crossed(with: pull) / size
+            arm = contact.rollingLimit
+        }
+        responseA = a.inverseInertia(axis)
+        responseB = b.inverseInertia(axis)
+        inverse = axis.projected(on: responseA + responseB)
+        guard inverse > 0 else { return nil }
+    }
+
     init?(spinning a: RigidBody, _ b: RigidBody, contact: ContactSurface, normal: D3) {
         guard contact.spinLimit > 0 else { return nil }
         axis = normal
