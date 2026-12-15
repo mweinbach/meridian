@@ -67,7 +67,7 @@ extension FormMesher {
         var wanted = FormWanted(grid: grid, levels: levels > 0 ? levels + 1 : 0)
         let reach = min(relief, grid.cell)
         var cache: [UInt64: (finer: UInt32, block: FormBlock)] = [:]
-        var leaves: [Leaf] = [], cut: Set<UInt64> = [], thinnest = Float.infinity
+        var leaves: [Leaf] = [], cut: Set<UInt64> = [], thinnest = Float.infinity, slanted = Float.infinity
         for _ in 0..<levels + 5 {
             (leaves, cut) = tree(active, wanted)
             let todo = leaves.filter { leaf in cache[leaf.key].map { $0.finer != leaf.finer } ?? true }
@@ -75,14 +75,20 @@ extension FormMesher {
             for (leaf, block) in zip(todo, mesh(todo)) {
                 cache[leaf.key] = (leaf.finer, block)
                 for finding in block.findings {
-                    // A blade's edge thins to nothing, so only sheets and wires count toward the thinnest.
-                    if !finding.tapered { thinnest = min(thinnest, finding.thickness) }
+                    // A blade's edge thins to nothing, so sheets and wires measured squarely count toward the
+                    // thinnest first, and what was only measured on a slant when there were none of those.
+                    if finding.tapered { slanted = min(slanted, finding.thickness) } else { thinnest = min(thinnest, finding.thickness) }
                     guard levels > 0 else { continue }
                     let need = FormThin.need(finding, cell: grid.cell, levels: levels)
                     if wanted.note(finding, want: need.want, reach: reach) { grew = true }
                 }
             }
             if !grew { break }
+            if asks {
+                var surface = FormSurface()
+                surface.halves = true
+                return surface
+            }
         }
         let all = leaves.map { cache[$0.key]!.block }
         var map: FormLevels?
@@ -107,7 +113,7 @@ extension FormMesher {
         surface.thin = report(all)
         surface.thin.refinedTriangles = fine
         // The final blocks no longer see as thin what they now hold, so this is kept from every round.
-        surface.thin.thinnest = thinnest.isFinite ? thinnest : 0
+        surface.thin.thinnest = thinnest.isFinite ? thinnest : slanted.isFinite ? slanted : 0
         return surface
     }
 

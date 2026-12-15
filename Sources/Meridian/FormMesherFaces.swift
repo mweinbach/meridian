@@ -14,6 +14,8 @@ struct FormSurface: Sendable {
     var thin = FormThinReport()
     /// Blocks of different sizes did not meet in a closed surface. The surface is not to be used.
     var broken = false
+    /// Cells would be halved and the mesher was asked to stop first. Nothing was meshed finer.
+    var halves = false
     /// Blocks and cells the surface passes through, for reports.
     var blocks = 0, cells = 0
 }

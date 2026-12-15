@@ -37,7 +37,7 @@ final class FormThinTests: XCTestCase {
             XCTAssertEqual(o.build?.thin?.lostPlaces, 0, "\(item.name) reports a loss", file: file, line: line)
             XCTAssertGreaterThan(o.build?.thin?.levels ?? 0, 0, "\(item.name) was not cut finer", file: file, line: line)
             let thickness = ratio * FormThinCase.cell
-            // A rim or a rod's end measures thinner than the sheet itself, so the thinnest place is at most the thickness.
+            // The thinnest place found is the feature's own thickness, or a little more where it was measured on a slant.
             let thinnest = o.build?.thin?.thinnest ?? 0
             XCTAssertGreaterThan(thinnest, 0, "\(item.name): nothing thin was reported", file: file, line: line)
             XCTAssertLessThan(thinnest, thickness * 1.25, "\(item.name): the thinnest found", file: file, line: line)
@@ -97,6 +97,27 @@ final class FormThinTests: XCTestCase {
     }
 
     /// Relief is not a thin feature, but a thin plate under relief still is.
+    /// A slab a little over a cell thick has its cells halved, and its faces and square edges stay
+    /// exactly where the form puts them. The first grid sits half a cell off the sides of the form's
+    /// box, so halved cells once had walls along the slab's edges and drew them bevelled.
+    func testASlabWithItsCellsHalvedKeepsSquareEdges() throws {
+        for resolution in [24, 25] {
+            let build = try FormTesting.recipe(#"{"resolution":\#(resolution),"form":{"kind":"box","size":[8,0.4,8]}}"#).build(threads: 4)
+            XCTAssertEqual(build.thin?.levels, 1, "resolution \(resolution)")
+            let mesh = try FormTesting.whole(build), half = V3(4, 0.2, 4)
+            var area = 0.0, stray = 0
+            for t in stride(from: 0, to: mesh.indices.count, by: 3) {
+                let p = (0..<3).map { mesh.vertices[Int(mesh.indices[t + $0])].position }
+                area += Double(length(cross(p[1] - p[0], p[2] - p[0]))) / 2
+                // Every triangle lies in one of the six faces.
+                let flat = (0..<3).contains { axis in p.allSatisfy { Swift.abs(Swift.abs($0[axis]) - half[axis]) < 1e-4 } }
+                if !flat { stray += 1 }
+            }
+            XCTAssertEqual(stray, 0, "resolution \(resolution)")
+            XCTAssertEqual(area, 2 * 64 + 4 * 3.2, accuracy: 0.002, "resolution \(resolution)")
+        }
+    }
+
     func testAThinPlateUnderReliefIsStillHeld() throws {
         let rough = #"{"detail":0.02,"form":{"kind":"displace","amplitude":0.002,"frequency":9,"children":[{"kind":"box","size":[0.5,0.01,0.3],"yaw":0.3,"pitch":0.2,"roll":0.5}]}}"#
         let (build, report) = try FormTesting.solid(rough, threads: 8)

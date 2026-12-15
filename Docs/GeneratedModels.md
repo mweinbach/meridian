@@ -37,7 +37,7 @@ Use a fresh folder for each run of a script you have edited: a generated file th
 | `Bust.jsonl` | Creature bust: blended head, snout, horns and shoulders, carved mouth and nostrils, glossy eyes | 620,272 | `Bust.png`, `Bust-profile.png` |
 | `Mug.jsonl` | Hollow revolved mug with a rounded rim and a blended handle | 449,726 | `Mug.png`, `Mug-above.png` |
 | `Gear.jsonl` | 22-tooth gear: extruded outline, hub, bore with keyway, six lightening holes | 821,994 | `Gear.png`, `Gear-close.png` |
-| `Crate.jsonl` | Sci-fi crate: body and lid, corner guards, latches, vents, grab handles, four materials | 768,694 | `Crate.png`, `Crate-end.png` |
+| `Crate.jsonl` | Sci-fi crate: body and lid, corner guards, latches, vents, grab handles, four materials | 772,038 | `Crate.png`, `Crate-end.png` |
 | `PipeRun.jsonl` | Swept pipe with elbows, a lofted reducer, swept stands and five meshed bolt flanges | 224,428 per flange; sweeps 28 to 2,316 | `PipeRun.png`, `PipeRun-joint.png` |
 | `RockField.jsonl` | Displaced ground, 160 scattered rock entities and 1,335 pebbles merged into one model | ground 450,924; pebbles 528,660 | `RockField.png`, `RockField-low.png` |
 | `Oak.jsonl` | Grown oak with a flared foot, three levels of branches, 4,368 leaves and two lighter copies, barked with a `generateTexture` set | wood 238,340, leaves 52,416; copies 68,444 and 18,928 wood | `Oak.png`, `Oak-close.png` |
@@ -46,7 +46,7 @@ Use a fresh folder for each run of a script you have edited: a generated file th
 | `RidgedBoulder.jsonl` | Ridged boulder with box-mapped basalt, refined two levels with its height map | 67,318 refined to 1,077,088 | `RidgedBoulder.png`, `RidgedBoulder-close.png` |
 | `LayeredCliff.jsonl` | Cliff of fractured, layered rock over a scree apron with 90 scattered talus blocks | cliff 509,624; apron 72,010; blocks about 5,400 each | `LayeredCliff.png`, `LayeredCliff-close.png` |
 | `ErodedPeak.jsonl` | 512 × 512 eroded height map on a 24 m plane, coloured from its flow and slope, with 120 boulders placed by the deposition mask | 524,288 | `ErodedPeak.png`, `ErodedPeak-above.png` |
-| `HeatSink.jsonl` | Finned heat sink at 3 mm cells: sixteen fins 1.5 mm thick and a 1.8 mm wire bail over them, each thinner than a cell, in one closed piece | 395,452 | `HeatSink.png`, `HeatSink-close.png` |
+| `HeatSink.jsonl` | Finned heat sink at 3 mm cells: sixteen fins 1.5 mm thick and a 1.8 mm wire bail over them, each thinner than a cell, in one closed piece | 487,318 | `HeatSink.png`, `HeatSink-close.png` |
 
 Each script takes between 0.5 and 4 seconds on an M5 Ultra, renders included: under 1.3 s for the first eight, 2.3 s for `Oak.jsonl` with its 1,024-pixel bark set, 2.6 s for `Conifer.jsonl`, 4.0 s for `Coral.jsonl`, 2.0 s each for `RidgedBoulder.jsonl` and `ErodedPeak.jsonl`, 1.2 s for `LayeredCliff.jsonl` and 1.0 s for `HeatSink.jsonl`.
 
@@ -226,20 +226,22 @@ A plate, wall, fin, wire or slot thinner than two cells cannot be held by cells 
 
 **The limit is a quarter of the cell.** Down to it, plates, walls, slots and gaps come out closed, in the right number of pieces and with the right holes, with volume and area within 1 percent of the true form; wires within 5 percent of volume and 1.5 percent of area. Thinner than that, a feature is still meshed with the smallest cells, and the reply says where: `thin.lostPlaces` counts the grid cells that hold something under the limit, and `thin.lost` lists up to eight of them, thinnest first, each with a point `at` it, its `thickness` in metres and its `kind`, `solid` or `gap`. In the tests a plate or slot at 0.2 of a cell still came out whole; at 0.1 it was in pieces. Either way it is listed, never dropped in silence. If nothing at all can be meshed, the request is refused as before.
 
-The reply's `thin` is `{levels, limit, thinnest, refinedTriangles, lostPlaces, lost}`: `levels` is how many times the cells were halved, 0 when nothing was thin; `limit` the thinnest plate this mesh holds true, in metres; `thinnest` the thinnest place found, where a rim or the end of a rod measures less than the sheet itself; `refinedTriangles` the triangles in the finer parts as first meshed.
+The reply's `thin` is `{levels, limit, thinnest, refinedTriangles, lostPlaces, lost}`: `levels` is how many times the cells were halved, 0 when nothing was thin; `limit` the thinnest plate this mesh holds true, in metres; `thinnest` the thinnest place found; `refinedTriangles` the triangles in the finer parts as first meshed.
 
 Measured at 20 mm cells on five forms, each straight along the grid and tilted off all three axes: a plate, a rod, a hollow bowl with a wall of that thickness, a slot through a block, and two blocks a gap apart. "Right" is closed, manifold, the right pieces and holes, and volume and area within the tolerance above.
 
 | Thickness, cells | With `"thin": false`, as before | Now |
 | --- | --- | --- |
 | 2 | Right, but for the rod: 4 percent fat in volume, 7 to 8 percent in area | The same mesh |
-| 1 | Tilted plate in 2 pieces, tilted rod in 13; tilted slot and gap bridged across in 8 and 18 places; straight rod 27 percent fat | All ten right; rods 3 to 4.5 percent lean |
+| 1 | Tilted plate in 2 pieces, tilted rod in 13; tilted slot and gap bridged across in 8 and 18 places; straight rod 27 percent fat | All ten right; rods 3 percent lean |
 | 0.5 | Straight plate and rod refused as empty; tilted plate in 14 pieces, bowl in 56 to 58; slots and gaps closed over, some leaving bubbles | All ten right |
 | 0.25 | Plate and rod refused; tilted plate in 15 pieces holding 3 percent of its volume, bowl in 146 to 184; slots and gaps closed over | All ten right |
 
 A wire two to four cells across is not thin by this rule and is meshed as before, a few percent fat.
 
-What it costs: each halving quadruples the triangles on the thin part and nowhere else. The tilted plate takes 2,464 triangles at two cells thick, 9,102 at one, 37,238 at a half and 136,852 at a quarter. `HeatSink.jsonl` holds sixteen fins half a cell thick and a wire 0.6 of a cell across in 395,452 triangles, where the whole model at the fine cell size would take several million, and the script runs in a second.
+When cells are halved the whole grid is set a thirty-second of a cell lower first. The grid otherwise sits half a cell off the sides of the form's box, which would put the walls of every halved cell exactly along the faces of a plate or slab lying square to the axes, and its edges came out bevelled. So a form with something thin in it is sampled at slightly different points than the same form with `"thin": false`, and the two meshes differ a little everywhere, not only at the thin part.
+
+What it costs: each halving quadruples the triangles on the thin part and nowhere else. The tilted plate takes 2,464 triangles at two cells thick, 12,696 at one, 39,354 at a half and 136,874 at a quarter. `HeatSink.jsonl` holds sixteen fins half a cell thick and a wire 0.6 of a cell across in 487,318 triangles, where the whole model at the fine cell size would take several million, and the script runs in a second.
 
 How it meets the budget:
 
@@ -253,7 +255,7 @@ What counts as thin is measured on the form without its `displace` and `strata`,
  "form":{"kind":"box","size":[0.1,0.005,0.1],"yaw":0.3,"roll":0.2}}
 ```
 
-The shim is half a cell thick. It comes out as one closed plate of 10,086 triangles with the volume of the box to 0.04 percent, and `thin.lostPlaces` is 0; `thin.levels` is 3 because its rim is cut once more than its faces. With `"thin": false` the same request gives 318 triangles in two pieces holding a third of the volume.
+The shim is half a cell thick. It comes out as one closed plate of 8,502 triangles with the volume of the box to 0.07 percent, `thin.levels` is 2 and `thin.lostPlaces` is 0. With `"thin": false` the same request gives 318 triangles in two pieces holding a third of the volume.
 
 ## generateGrowth
 

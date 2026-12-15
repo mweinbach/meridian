@@ -30,7 +30,7 @@ public struct FormThinReport: Codable, Sendable, Equatable {
     /// Triangles in the finer parts of the mesh as first meshed, before tidying folds a few away.
     public var refinedTriangles = 0
     /// The thinnest place found on a plate, wall, wire or slot, in metres; 0
-    /// when nothing was thin. A rim or a rod's end measures thinner than the sheet itself.
+    /// when nothing was thin. Measured square across where it could be, on a slant otherwise.
     public var thinnest: Float = 0
     /// Cells of the grid holding a feature thinner than `limit`, and up to eight of them, thinnest first.
     public var lostPlaces = 0
@@ -104,7 +104,14 @@ extension FormBlockMesher {
                 value = sign * field.distance(q + way * next)
             }
             if value >= 0 {
-                let exit = t + (next - t) * (-w) / (value - w)
+                // The far side lies between the two. Near a rim the field between them does not run
+                // straight, the nearest surface being the rim's own, so close in before reading it off.
+                var a = t, wa = w, b = next, wb = value
+                for _ in 0..<6 {
+                    let m = (a + b) * 0.5, wm = sign * field.distance(q + way * m)
+                    if wm >= 0 { (b, wb) = (m, wm) } else { (a, wa) = (m, wm) }
+                }
+                let exit = wb > wa ? a + (b - a) * (-wa) / (wb - wa) : b
                 let facing = formGradient(field, q + way * next, h * 0.02)
                 let turn = sign * dot(facing, way)
                 guard turn > FormThin.facing else { return nil }

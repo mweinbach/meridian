@@ -49,10 +49,17 @@ struct FormGrid: Sendable {
 
     var cells: SIMD3<Int32> { blocks &* Int32(FormGrid.block) }
 
-    /// Fit a grid around a box with two cells to spare on every side.
-    init?(around box: FormBounds, cell: Float) {
+    /// Cells to spare below the box when cells will be halved. The usual two and a half put the sides
+    /// of the box, where a plate or a wall most often has a face, halfway through a cell, and so exactly
+    /// on the walls of every halved cell, where no cell sees both faces of a square edge and it comes out
+    /// bevelled. A thirty-second more puts them inside the cells of every level: a sixteenth of the way
+    /// through a cell halved once, and halfway through one halved four times.
+    static let spareForHalving: Float = 2.5 + 1.0 / 32
+
+    /// Fit a grid around a box with at least two cells to spare on every side.
+    init?(around box: FormBounds, cell: Float, spare: Float = 2.5) {
         guard box.isFinite, cell > 0 else { return nil }
-        let low = box.low - V3(repeating: cell * 2.5)
+        let low = box.low - V3(repeating: cell * spare)
         let count = ((box.high - low) / cell + V3(repeating: 2.5)).rounded(.up) / Float(FormGrid.block)
         let blocks = count.rounded(.up)
         guard blocks.x >= 1, blocks.y >= 1, blocks.z >= 1, max(blocks.x, blocks.y, blocks.z) <= 1024 else { return nil }

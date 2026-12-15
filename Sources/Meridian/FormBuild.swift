@@ -17,10 +17,20 @@ extension FormRecipe {
         var levels = finds ? FormThin.levels : 0
         /// Triangles the thin features took before the budget had them cut less finely.
         var wanted = 0
-        for attempt in 0..<12 {
-            guard let grid = FormGrid(around: ready.bounds, cell: ready.detail) else { throw ModelingError("The form is too large for its detail") }
+        /// Cells are to be halved, so the grid sits where no halved cell has a wall on the side of the form's box.
+        var halving = false
+        var attempt = 0
+        while attempt < 12 {
+            let spare = halving && levels > 0 ? FormGrid.spareForHalving : 2.5
+            guard let grid = FormGrid(around: ready.bounds, cell: ready.detail, spare: spare) else { throw ModelingError("The form is too large for its detail") }
             surface = FormMesher(root: ready.field, grid: grid, threads: threads, wantsParts: !ready.parts.isEmpty, relaxes: true,
-                                 tidies: tidy ?? true, probes: finds, levels: levels, plain: ready.plain, relief: ready.relief).surface()
+                                 tidies: tidy ?? true, probes: finds, levels: levels, asks: levels > 0 && !halving,
+                                 plain: ready.plain, relief: ready.relief).surface()
+            if surface.halves {
+                halving = true
+                continue
+            }
+            defer { attempt += 1 }
             let triangles = surface.indices.count / 3, fine = surface.thin.refinedTriangles
             if triangles <= ready.budget { break }
             // Thin features cut finer took most of the budget, or the cell size is not ours to change: halve them once less.

@@ -17,6 +17,8 @@ struct FormMesher: Sendable {
     var probes = false
     /// The most times a cell may be halved where a feature is too thin for it. Needs `probes`.
     var levels = 0
+    /// Stop once the first grid shows that cells will be halved, and say so, so the caller can move the grid first.
+    var asks = false
     /// The form before relief roughened it, to look for thin features in. Nil when the root has no relief.
     var plain: FormField?
     /// The most relief moves the surface from the plain form.
