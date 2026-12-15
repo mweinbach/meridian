@@ -56,11 +56,21 @@ float strandCDF(float x) {
     return x < 0.0f ? 0.5f * t * t : 1.0f - 0.5f * t * t;
 }
 
-fragment float4 strandFragment(StrandSample fiber [[stage_in]], constant Frame &f [[buffer(1)]],
+"""
+
+/// `strandFragment`, and `strandFragmentLit` with the light of emitting
+/// surfaces, as `meridianSurfaceShader` writes `surface` twice.
+func meridianStrandFragment(emitters: Bool) -> String {
+    """
+fragment float4 \(emitters ? "strandFragmentLit" : "strandFragment")(StrandSample fiber [[stage_in]], constant Frame &f [[buffer(1)]],
                                constant Object &o [[buffer(2)]], texture2d<float> albedo [[texture(0)]],
                                texture2d<float> orm [[texture(2)]], depth2d<float> shadowMap [[texture(3)]],
                                texture2d<float> atlas [[texture(5)]], texture2d<float> panorama [[texture(6)]],
-                               depth2d<float> wideShadow [[texture(9)]]) {
+                               depth2d<float> wideShadow [[texture(9)]]\(emitters ? """
+, constant Emitters &e [[buffer(3)]],
+                               depth2d<float> emitterShadows [[texture(12)]],
+                               texture2d_array<float> emitterTiles [[texture(13)]]
+""" : "")) {
     if (f.effects.y > 0 && fiber.point.y + f.effects.x < 0) discard_fragment();
     float2 s = fiber.strip;
     float coverage = strandCDF(s.x + s.y) - strandCDF(s.x - s.y);
@@ -79,11 +89,13 @@ fragment float4 strandFragment(StrandSample fiber [[stage_in]], constant Frame &
     float3 lit = indirect(strand, v, f, o, fiber.point, n, atlas, panorama);
     float visibility = sunlight(fiber.point, n, f, shadowMap, wideShadow, 0.0f, false);
     Surface sample = {fiber.clip, fiber.point, n, fiber.uv, half4(0)};
-    float3 color = finishLighting(sample, strand, lit, v, false, visibility, f, o, panorama, float3(1)).rgb;
+    float3 color = finishLighting(sample, strand, lit, v, false, visibility, f, o, panorama, float3(1)\(emitters ? ", e, emitterShadows, emitterTiles" : "")).rgb;
     float2 ndc = fiber.clip.xy * f.viewport.xy * 2.0f - 1.0f;
     color *= exp2(-o.chartDensity.w * max(0.0f, dot(ndc, ndc) - 0.085f));
     float luma = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
     return float4(clamp(mix(float3(luma), color, o.chartSize.w), 0.0f, 65504.0f), coverage);
 }
+
 """
+}
 #endif
