@@ -139,6 +139,8 @@ final class IrradianceCache {
     private var lastSun = V3.zero, lastRadiance = V3.zero
     private var shadowDirections: [V3] = []
     private var lastLights = [PointLight]()
+    /// An emitter's place and shape, and all of it, held where a moving eye leaves them alone.
+    private var lastEmitters = [(shape: [Double], light: [Float])]()
 
     func illuminate(_ draws: inout [Draw], camera: Camera, environment: SceneEnvironment, anchor: D3? = nil) {
         metrics = IrradianceMetrics()
@@ -190,13 +192,30 @@ final class IrradianceCache {
         meshes = bounds
         let sun = normalized(environment.sunDirection), radiance = environment.sunColor
         let lights = PointLight.active(environment.lights, to: eye)
-        let lightsChanged = lights != lastLights
+        let pointsChanged = lights != lastLights
         var changedLights: UInt32 = 0
-        if lightsChanged {
+        if pointsChanged {
             for i in lights.indices where i >= lastLights.count || lights[i] != lastLights[i] {
                 changedLights |= 1 << i
             }
         }
+        // Emitting surfaces within reach light the bounce as they light the frame.
+        let budget = environment.emitterBudget ?? EmitterLights.most
+        let emitters = EmitterLights(indices.map { draws[$0] }, budget: budget, shadows: false).lights
+        let glows = emitters.map { light -> (shape: [Double], light: [Float]) in
+            let p = (eye + D3(light.position)) * 1024
+            return ([p.x.rounded(), p.y.rounded(), p.z.rounded(), Double(light.center.w)]
+                        + [light.u, light.v].flatMap { [Double($0.x), Double($0.y), Double($0.z), Double($0.w)] },
+                    [light.radiance.x, light.radiance.y, light.radiance.z, light.range.x])
+        }
+        var changedEmitters: UInt32 = 0
+        for i in glows.indices where i >= lastEmitters.count || glows[i].shape != lastEmitters[i].shape {
+            changedEmitters |= 1 << i
+        }
+        let emittersChanged = glows.count != lastEmitters.count || changedEmitters != 0
+            || zip(glows, lastEmitters).contains { $0.light != $1.light }
+        lastEmitters = glows
+        let lightsChanged = pointsChanged || emittersChanged
         let relight = sun != lastSun || radiance != lastRadiance || lightsChanged
         var changedDirections: UInt32 = 0
         if sun != lastSun || shadowDirections.isEmpty {
@@ -243,10 +262,14 @@ final class IrradianceCache {
             // Preserve the scene's draw order for deterministic coincident hits.
             let local = indices.map { draws[$0] }
             let beginWorld = clock.now
-            let trace = IrradianceTrace(world: rays.world(local), draws: local, height: Float(eye.y),
+            var lighting = IrradianceTrace(world: rays.world(local), draws: local, height: Float(eye.y),
                                         sun: sun, radiance: radiance, lights: lights.map { LocalLight($0, eye: eye) },
                                         changes: IrradianceChanges(changes), relight: relight, shadowDirections: shadowDirections,
                                         changedDirections: changedDirections, lightsChanged: lightsChanged, changedLights: changedLights)
+            lighting.emitters = emitters
+            lighting.direct = budget > 0
+            lighting.changedEmitters = changedEmitters
+            let trace = lighting
             let beginRays = clock.now
             let input = draws
             let work = jobs.flatMap { job in job.receiver.batches.map { (job.index, $0) } }

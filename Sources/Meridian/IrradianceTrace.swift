@@ -127,6 +127,7 @@ struct IrradianceTrace: Sendable {
         var light: V3
         var sunlit = false
         var visibleLights: UInt32 = 0
+        var visibleEmitters: UInt32 = 0
 
         init(light: V3, delta: V3, sky: V3 = .zero, normal: V3 = .zero, diffuse: V3 = .zero, occlusion: Float = 1) {
             self.light = light
@@ -160,6 +161,12 @@ struct IrradianceTrace: Sendable {
     let changedDirections: UInt32
     let lightsChanged: Bool
     let changedLights: UInt32
+    /// The emitting surfaces the real-time renderers light from directly.
+    /// A path that ends on one takes none of its glow, which the renderer
+    /// adds itself; where a path lands, they light it as they light a pixel.
+    var emitters = [SurfaceLight]()
+    var direct = false
+    var changedEmitters: UInt32 = 0
 
     // Only indirect solar visibility is discretized. Stagger the 24 ray
     // directions on a sub-solar-disc grid. Small sun motion advances a few
@@ -211,6 +218,20 @@ struct IrradianceTrace: Sendable {
                 if path.visibleLights & bit == 0 { continue }
                 local += light.radiance * ((cosine / distance) * cone * fade * fade / (Float.pi * max(d2, 0.01)))
             }
+            path.visibleEmitters &= ~changedEmitters
+            for (index, light) in emitters.enumerated() {
+                guard let g = EmitterMath.gather(light, at: p, normal: path.normal, reflected: path.normal) else { continue }
+                // One ray, toward the middle of what the point sees of the light.
+                let limit = min(EmitterMath.distance(light, from: hit, along: g.toward) * 0.98 - 0.001, Self.shadowReach)
+                let bit: UInt32 = 1 << index
+                if fresh || changedEmitters & bit != 0 || changes.intersects(hit, delta: g.toward * limit) {
+                    if limit > 0.0005 && world.occluded(origin: hit, direction: g.toward, minimum: 0.0005, maximum: limit) {
+                        path.visibleEmitters &= ~bit
+                    } else { path.visibleEmitters |= bit }
+                }
+                if path.visibleEmitters & bit == 0 { continue }
+                local += light.color * (g.form * g.fade * g.fade)
+            }
             path.local = local
         }
         var incoming = path.skylight + path.local
@@ -248,7 +269,7 @@ struct IrradianceTrace: Sendable {
         if m.kind == .terrain { base *= TerrainMaterials.biomeTint(height: height + p.y, slope: 1 - n.y) }
         let orm = m.orm?.sample(hit.uv, lod: 1) ?? V4(repeating: 1)
         let diffuse = base * ((1 - saturate(m.metallic * orm.z)) * 0.96)
-        let emitted = m.emitted(at: hit.uv, lod: 1)
+        let emitted = direct && EmitterLights.casts(m) ? V3.zero : m.emitted(at: hit.uv, lod: 1)
         guard diffuse != .zero else { return Path(light: emitted, delta: delta, sky: .zero) }
         let bounce = hemisphere(Self.pattern[(i * 7 + 5) % Self.count], normal: n)
         var path = Path(light: emitted, delta: delta, sky: bounce * Self.reach,
