@@ -174,6 +174,47 @@ final class EmitterLightCommandTests: XCTestCase {
         }
     }
 
+    /// The glossy red ball of the lamp room reflects the sky's horizon, as
+    /// the room has no probe, and the reflection is blurred by the ball's
+    /// roughness in every rasteriser. Down a column through the ball's
+    /// middle the reflected blue of the sky fades from row to row no faster
+    /// in Metal than in the software rasteriser, give or take a half. Metal
+    /// read the sky, which is brightest right at the horizon, along one ray
+    /// even for a rough lobe, which drew a hard line across the ball: its
+    /// steepest step was 3.3 times the software rasteriser's, and is now
+    /// about the same.
+    func testGlossyBallReflectsTheHorizonAsSoftlyInMetalAsInSoftware() throws {
+        try load("LampPanel")
+        let width = 320, height = 180
+        let settings = try RenderSettings(width: width, height: height)
+        let scene = session.game.scene(indirect: true, from: session.game.viewCamera, aspect: Float(width) / Float(height))
+        let renderers = try rasterisers(settings)
+        let reference = try renderers[0].1(scene)
+        // The red ball is the only red thing in the room.
+        let red = reference.pixels.map { $0.x > 0.02 && $0.x > 2 * $0.y && $0.x > 2 * $0.z }
+        let columns = red.indices.filter { red[$0] }.map { $0 % width }
+        let x = (try XCTUnwrap(columns.min()) + XCTUnwrap(columns.max())) / 2
+        let rows = (0..<height).filter { red[$0 * width + x] }
+        let top = try XCTUnwrap(rows.first), bottom = try XCTUnwrap(rows.last)
+        XCTAssertGreaterThan(bottom - top, 40)
+        // The middle of the ball, clear of its rim and of the floor below it.
+        let band = (top + (bottom - top) / 5)...(bottom - (bottom - top) / 5)
+        // The sky is blue and the ball red: the reflected horizon is where
+        // the blue goes. Its steepest step from one row to the next, as a
+        // share of all it changes across the band.
+        func steepest(_ frame: HDRFrame) -> Float {
+            let blue = band.map { frame.pixels[$0 * width + x].z }
+            let steps = zip(blue, blue.dropFirst()).map { abs($1 - $0) }
+            return steps.max()! / max(1e-6, blue.max()! - blue.min()!)
+        }
+        let soft = steepest(reference)
+        for (label, render) in renderers.dropFirst() {
+            let found = steepest(try render(scene))
+            print("red ball, \(label): steepest step \(found) of its light, software \(soft)")
+            XCTAssertLessThan(found, soft * 1.5, "\(label): a hard horizon across the glossy ball")
+        }
+    }
+
     /// Mean luminance over the pixels that show a surface which does not
     /// itself emit: the part of the frame that is lit, not the lights.
     private func lit(_ frame: HDRFrame, _ mask: [Bool]) -> Float {

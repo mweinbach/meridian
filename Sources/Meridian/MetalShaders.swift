@@ -672,6 +672,29 @@ float3 tracedAmbient(float3 ambient, float3 p, float3 n, constant Object &o, tex
     return mix(ambient, light.xyz * (max(1.0f, o.material.w) / light.w), saturate(o.material.w));
 }
 
+// The sky and the ground below it as a lobe of the given roughness gathers
+// them. The sky is brightest right at the horizon and falls fast above it,
+// so a rough lobe that read it along one ray would show a hard line where
+// the reflected ray crosses the horizon. The lobe is averaged instead over
+// five elevations, weighted so that their spread is the lobe's half width,
+// about twice GGX alpha, which leaves a near mirror as sharp as before.
+float3 reflectedSky(float3 r, float roughness, float3 sun, float day) {
+    float spread = 4.0f * roughness * roughness;
+    float across = length(r.xz);
+    float2 heading = across > 1e-5f ? r.xz / across : float2(0, 1);
+    const float offsets[5] = {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f};
+    const float weights[5] = {0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f};
+    float3 sum = float3(0);
+    for (int k = 0; k < 5; k++) {
+        float y = clamp(r.y + offsets[k] * spread, -1.0f, 1.0f);
+        float2 xz = heading * sqrt(max(0.0f, 1 - y * y));
+        float3 d = float3(xz.x, y, xz.y);
+        float horizon = smoothstep(-0.12f - roughness * 0.4f, 0.04f + roughness * 0.4f, y);
+        sum += weights[k] * mix(float3(0.105f, 0.078f, 0.052f), skylight(d, saturate(dot(d, sun)), day), horizon);
+    }
+    return sum;
+}
+
 float3 indirect(Finish s, float3 view, constant Frame &f, constant Object &o,
                 float3 p, float3 geometric, texture2d<float> atlas, texture2d<float> panorama) {
     float3 tissue = hasCornea(s) ? eyeDiffuseNormal(s.normal, s.profile, s.mask) : s.normal;
@@ -682,9 +705,8 @@ float3 indirect(Finish s, float3 view, constant Frame &f, constant Object &o,
     if (f.probeGain.w >= 0) ambient = probeDiffuse(tissue, f);
     if (o.material.w > 0) ambient = tracedAmbient(ambient, p, geometric, o, atlas);
     float3 r = reflect(-view, s.normal);
-    float horizon = smoothstep(-0.12f - s.roughness * 0.4f, 0.04f + s.roughness * 0.4f, r.y);
     float day = smoothstep(0.0f, 0.40f, f.sun.y);
-    float3 env = mix(float3(0.105f, 0.078f, 0.052f), skylight(r, saturate(dot(r, f.sun.xyz)), day), horizon);
+    float3 env = reflectedSky(r, s.roughness, f.sun.xyz, day);
     if (f.probeGain.w >= 0) {
         float lod = f.probeGain.w + 2.0f * log2(max(0.02f, s.roughness)) - 1.4f;
         env = probeRadiance(r, f, panorama, lod);
