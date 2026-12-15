@@ -57,9 +57,10 @@ struct FormGrid: Sendable {
     static let spareForHalving: Float = 2.5 + 1.0 / 32
 
     /// Fit a grid around a box with at least two cells to spare on every side.
-    init?(around box: FormBounds, cell: Float, spare: Float = 2.5) {
+    /// `shift` sets it that many cells lower on each axis; tests use it to try a form at every place on the grid.
+    init?(around box: FormBounds, cell: Float, spare: Float = 2.5, shift: V3 = .zero) {
         guard box.isFinite, cell > 0 else { return nil }
-        let low = box.low - V3(repeating: cell * spare)
+        let low = box.low - (V3(repeating: spare) + shift) * cell
         let count = ((box.high - low) / cell + V3(repeating: 2.5)).rounded(.up) / Float(FormGrid.block)
         let blocks = count.rounded(.up)
         guard blocks.x >= 1, blocks.y >= 1, blocks.z >= 1, max(blocks.x, blocks.y, blocks.z) <= 1024 else { return nil }
@@ -189,6 +190,10 @@ struct FormBlock: @unchecked Sendable {
     var seams: [FormSeam] = []
     /// Thin places found while meshing.
     var findings: [FormThinFinding] = []
+    /// Two sheets of surface run through one cell of this block and a finer block lies beside it.
+    var crowded = false
+    /// Two strips of surface may run between the same two vertices somewhere in this block.
+    var pinched = false
 
     /// In `sheets`, marks a cell described by an entry of `seams` instead.
     static let seam = UInt32.max

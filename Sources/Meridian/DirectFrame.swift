@@ -27,7 +27,7 @@ final class DirectFrame {
         allocator = try device.makeCommandAllocator(descriptor: MTL4CommandAllocatorDescriptor())
         residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         let descriptor = MTL4ArgumentTableDescriptor()
-        descriptor.maxBufferBindCount = 4
+        descriptor.maxBufferBindCount = 5
         descriptor.maxTextureBindCount = 14
         descriptor.initializeBindings = true
         table = try device.makeArgumentTable(descriptor: descriptor)
@@ -68,12 +68,15 @@ final class DirectFrame {
         let count = shadows + plan.reflectedDraws.count + plan.draws.count + plan.overlays.count
             + plan.oceans.count + plan.liquids.count + plan.closedLiquids.count + plan.whitewater.count + plan.panes.count
             + (plan.foamOrder == .crossing ? plan.whitewater.count + plan.panes.count : 0)
+        let blended = [plan.reflectedDraws, plan.draws, plan.overlays, plan.panes].contains { list in
+            list.contains { $0.material.boxBlend != nil }
+        }
         let optics = plan.optics.map { $0.x > 6 ? 2 : 1 } ?? 0
         let params = outputUniforms + optics + (plan.grade == nil ? 0 : 1)
         let views = 1 + (plan.reflection == nil ? 0 : 1) + (plan.distantCasters == nil ? 0 : 1)
         let bytes = Self.stride(FrameUniforms.self) * views + Self.stride(EmitterUniforms.self) * 2
             + Self.stride(EmitterFace.self) * plan.emitters.views.count
-            + Self.stride(ObjectUniforms.self) * count + Self.stride(MetalPost.Uniforms.self) * params
+            + (Self.stride(ObjectUniforms.self) + (blended ? Self.stride(BoxUniforms.self) : 0)) * count + Self.stride(MetalPost.Uniforms.self) * params
         if (uniforms?.length ?? 0) < bytes {
             let device = command.device
             guard bytes <= device.maxBufferLength,

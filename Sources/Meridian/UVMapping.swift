@@ -22,13 +22,27 @@ public struct UVMapping: Codable, Sendable, Hashable {
     /// Radians clockwise in top-origin UV space. Scale, then rotate about
     /// (0.5, 0.5), then add the offset in texture repeats.
     public var rotation: Float
+    /// Box only. Zero gives every triangle one chart, with a hard line where
+    /// charts meet. Above zero the renderers mix the projections wherever the
+    /// surface normal's largest parts differ by less than this, so the line
+    /// becomes a fade: 0.3 spreads it over about 12 degrees on either side.
+    public var blend: Float
+
+    /// Past the largest blend, a projection could still show where its side
+    /// of the box turns away and its map mirrors.
+    public static let blendRange: ClosedRange<Float> = 0...0.5
 
     public init(projection: Projection = .original, scale: V2 = V2(repeating: 1),
-                offset: V2 = .zero, rotation: Float = 0) {
+                offset: V2 = .zero, rotation: Float = 0, blend: Float = 0) {
         self.projection = projection
         self.scale = scale
         self.offset = offset
         self.rotation = rotation
+        self.blend = blend
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case projection, scale, offset, rotation, blend
     }
 
     public init(from decoder: Decoder) throws {
@@ -38,11 +52,26 @@ public struct UVMapping: Codable, Sendable, Hashable {
         scale = try c.decodeIfPresent(V2.self, forKey: .scale) ?? scale
         offset = try c.decodeIfPresent(V2.self, forKey: .offset) ?? offset
         rotation = try c.decodeIfPresent(Float.self, forKey: .rotation) ?? rotation
+        blend = try c.decodeIfPresent(Float.self, forKey: .blend) ?? blend
     }
+
+    /// Writes a blend only when there is one, so other scenes read as before.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(projection, forKey: .projection)
+        try c.encode(scale, forKey: .scale)
+        try c.encode(offset, forKey: .offset)
+        try c.encode(rotation, forKey: .rotation)
+        if blend != 0 { try c.encode(blend, forKey: .blend) }
+    }
+
+    /// Whether renderers mix projections rather than read the charts alone.
+    public var blends: Bool { projection == .box && blend > 0 }
 
     public var isValid: Bool {
         scale.x != 0 && scale.y != 0 && abs(scale.x) <= 1e6 && abs(scale.y) <= 1e6 &&
-        abs(offset.x) <= 1e6 && abs(offset.y) <= 1e6 && abs(rotation) <= 1e6
+        abs(offset.x) <= 1e6 && abs(offset.y) <= 1e6 && abs(rotation) <= 1e6 &&
+        Self.blendRange.contains(blend)
     }
 }
 

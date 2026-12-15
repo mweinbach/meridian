@@ -335,7 +335,7 @@ private struct Batch {
                         var submerged: SubmergedGlass?
                         if pane.depth > hit.depth && lake.depth > pane.depth {
                             let window = triangles[pane.index]
-                            let sheet = window.glass(pane, draws[window.draw].material, lighting, direction, ray)
+                            let sheet = window.glass(pane, draws[window.draw], lighting, direction, ray, view)
                             submerged = SubmergedGlass(sheet: sheet, distance: max(0, (1 / pane.depth - z) * rayLength))
                         }
                         if material.kind == .liquid {
@@ -385,7 +385,7 @@ private struct Batch {
                     }
                     if pane.depth > closest {
                         let window = triangles[pane.index]
-                        let sheet = window.glass(pane, draws[window.draw].material, lighting, direction, ray)
+                        let sheet = window.glass(pane, draws[window.draw], lighting, direction, ray, view)
                         let distance = rayLength / pane.depth
                         let scatter = lighting.scattering.active ? lighting.scattering.radiance(direction, distance: distance) : .zero
                         let air = lighting.fog(.zero, direction, distance) + scatter
@@ -545,6 +545,11 @@ private struct TangentFrame {
         bitangent = normalized(ac * s.x - ab * t.x) * sign
     }
 
+    func sampled(_ map: Texture2D, _ uv: SoftwareUV, around normal: V3) -> (normal: V3, encoded: V3) {
+        let encoded = uv.detail(map)
+        return (mapped(normal, encoded), encoded)
+    }
+
     func mapped(_ normal: V3, _ encoded: V3) -> V3 {
         let t = normalized(tangent - normal * dot(normal, tangent))
         let b = cross(normal, t)
@@ -557,27 +562,38 @@ private struct TangentFrame {
 }
 
 private extension Triangle {
-    func glass(_ hit: Hit, _ material: Material, _ lighting: SoftwareLighting,
-               _ direction: V3, _ ray: V3) -> SoftwareGlass {
+    func glass(_ hit: Hit, _ draw: Draw, _ lighting: SoftwareLighting,
+               _ direction: V3, _ ray: V3, _ view: Projection) -> SoftwareGlass {
+        let material = draw.material
         let z = 1 / hit.depth, w = hit.weights
         let coords = uv(w, z)
         var n = normalized(n0 * w.x + n1 * w.y + n2 * w.z)
+        let box = taps(draw, n, z, ray, view)
         if dot(n, direction) > 0 { n = -n }
-        var surface = SoftwareSurface(material, n, coords)
-        if let map = material.albedo { surface.base *= coords.rgb(map) }
+        var surface = SoftwareSurface(material, n, coords, factors: box.flatMap { box in material.orm.map(box.sample) })
+        if let map = material.albedo { surface.base *= box?.rgb(map) ?? coords.rgb(map) }
         if let map = material.normalMap {
-            let sample = coords.detail(map)
-            let mapped = basis.mapped(n, sample)
+            let (mapped, sample) = box?.mapped(map, around: n) ?? basis.sampled(map, coords, around: n)
             if ThinGlass.validNormal(mapped, geometric: n, view: -direction) { surface.normal = mapped }
             surface.filterNormal(sample)
         }
         var emitted = material.emission
         if let map = material.emissionMap, emitted != .zero {
-            let texel = coords.rgb(map)
+            let texel = box?.rgb(map) ?? coords.rgb(map)
             emitted *= V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
         }
         return SoftwareGlass(surface, emission: emitted, lighting: lighting,
                              position: ray * z, view: -direction)
+    }
+
+    /// The blended box projection here, for draws that have one. The steps
+    /// across a pixel follow from the plane of the triangle.
+    @inline(__always)
+    private func taps(_ draw: Draw, _ normal: V3, _ z: Float, _ ray: V3, _ view: Projection) -> BoxTaps? {
+        guard let blend = draw.material.boxBlend else { return nil }
+        return BoxTaps(blend, draw: draw, position: ray * z, normal: normal,
+                       dx: (view.rayStep - ray * (gradientX.z * z)) * z,
+                       dy: (view.up * -view.rowStep - ray * (gradientY.z * z)) * z)
     }
 
     func waterNormal(_ weights: V3, _ z: Float) -> V3 {
@@ -598,11 +614,13 @@ private extension Triangle {
         let material = draw.material
         // Normalization cancels the common denominator for the normal.
         var n = normalized(n0 * weights.x + n1 * weights.y + n2 * weights.z)
+        let box = taps(draw, n, z, ray, view)
         if (material.kind == .foliage || material.kind == .hair || material.kind == .fabric) && dot(n, direction) > 0 { n = -n }
         let position = ray * z
         let coords = uv(weights, z)
         let weather = lighting.surfaceWeather(at: position, kind: material.kind)
-        var surface = SoftwareSurface(material, n, coords, skin: weather.skin)
+        var surface = SoftwareSurface(material, n, coords, skin: weather.skin,
+                                      factors: box.flatMap { box in material.orm.map(box.sample) })
         if material.kind == .terrain {
             let dy = V2(0, -view.up.y * view.rowStep) - V2(gradientX.z, gradientY.z) * position.y
             surface.terrain(material, coords, height: lighting.height + position.y, heightGradient: dy * (z / 8))
@@ -611,11 +629,11 @@ private extension Triangle {
                 if material.corneaRadius > 0 && surface.character.mask > 0 {
                     surface.eyeColor(map, radius: material.corneaRadius, uv: coords, view: -direction,
                                      tangent: basis.tangent, bitangent: basis.bitangent)
-                } else { surface.base *= coords.rgb(map) }
+                } else { surface.base *= box?.rgb(map) ?? coords.rgb(map) }
             }
             if let map = material.normalMap {
-                let sample = coords.detail(map)
-                surface.normal = basis.mapped(n, sample)
+                let (mapped, sample) = box?.mapped(map, around: n) ?? basis.sampled(map, coords, around: n)
+                surface.normal = mapped
                 surface.filterNormal(sample)
             }
             if material.kind == .hair { surface.character.orient(basis.bitangent, normal: surface.normal) }
@@ -624,7 +642,7 @@ private extension Triangle {
         surface.applyBasinFilm(lighting, material: material, at: position)
         var emitted: V3?
         if let map = material.emissionMap, material.emission != .zero {
-            let texel = coords.rgb(map)
+            let texel = box?.rgb(map) ?? coords.rgb(map)
             emitted = material.emission * V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
         }
         return (lighting.surface(surface, position: position, view: -direction, draw: draw, emitted: emitted),

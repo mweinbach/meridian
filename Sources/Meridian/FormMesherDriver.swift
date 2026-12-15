@@ -144,15 +144,24 @@ struct FormMesher: Sendable {
             surface.parts += made.parts
             surface.thin.refinedTriangles += made.fine
         }
-        if levels != nil, !surface.isClosedAndManifold {
-            surface.broken = true
-            return surface
+        var added = 0
+        if blocks.contains(where: \.pinched) || levels != nil && !surface.isClosedAndManifold {
+            added = FormPinch.mend(&surface, field: root, cell: grid.cell) ?? 0
+            if levels != nil, !surface.isClosedAndManifold {
+                surface.broken = true
+                return surface
+            }
         }
         if relaxes {
             var ranges: [Range<Int>] = [], total = 0
             for block in blocks { ranges.append(total..<total + block.positions.count); total += block.positions.count }
-            FormRelax.relax(&surface, ranges: ranges, fields: blocks.map(\.field), cell: grid.cell,
-                            cells: levels == nil ? nil : blocks.map { grid.cell / Float(1 << $0.level) },
+            var fields = blocks.map(\.field), sizes = blocks.map { grid.cell / Float(1 << $0.level) }
+            if added > 0 {
+                ranges.append(total..<total + added)
+                fields.append(root)
+                sizes.append(sizes.min()!)
+            }
+            FormRelax.relax(&surface, ranges: ranges, fields: fields, cell: grid.cell, cells: levels == nil ? nil : sizes,
                             portion: FormMesher.portion, threads: threads)
         }
         if tidies { FormTidy.tidy(&surface, field: root, cell: grid.cell, threads: threads) }

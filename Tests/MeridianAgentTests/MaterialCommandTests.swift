@@ -56,6 +56,32 @@ final class MaterialCommandTests: XCTestCase {
         try call(#"{"op":"material","action":"rename","name":"Shell","to":"X","color":[1,1,1]}"#, ok: false)
     }
 
+    func testBoxProjectionsTakeABlendOnObjectsAndMaterials() throws {
+        try call(#"{"op":"generateMaterial","name":"Stone","pattern":"rock","size":64}"#)
+        let uv = #""uv":{"projection":"box","scale":[2,2],"blend":0.25}"#
+        try call(#"{"op":"put","name":"A","texture":"Stone/color",\#(uv)}"#)
+        try call(#"{"op":"assert","path":"/entities/A/uv/blend","equals":0.25}"#)
+        try call(#"{"op":"material","action":"set","name":"Rock","texture":"Stone/color",\#(uv)}"#)
+        try call(#"{"op":"assert","path":"/visualMaterials/Rock/uv/blend","equals":0.25}"#)
+        for field in [#"{"projection":"planar","blend":0.2}"#, #"{"blend":0.2}"#, #"{"projection":"box","blend":0.6}"#,
+                      #"{"projection":"box","blend":-0.1}"#] {
+            try call(#"{"op":"put","name":"A","uv":\#(field)}"#, ok: false)
+            try call(#"{"op":"material","action":"set","name":"Rock","uv":\#(field)}"#, ok: false)
+        }
+        try call(#"{"op":"put","name":"A","uv":{"projection":"box"}}"#)
+        XCTAssertEqual(session.game.entities["A"]?.uv, UVMapping(projection: .box))
+
+        let server = MCPServer(session: session)
+        _ = try server.execute(Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#.utf8))
+        let listed = try JSONDecoder().decode(JSON.self, from: XCTUnwrap(server.execute(Data(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#.utf8))))
+        guard case .array(let tools) = try listed.at("/result/tools") else { return XCTFail("Missing tools") }
+        for name in ["put", "material"] {
+            let blend = try XCTUnwrap(tools.first { try $0.at("/name") == .string(name) }?.at("/inputSchema/properties/uv/properties/blend"))
+            XCTAssertEqual(try JSONDecoder().decode(Double.self, from: JSONEncoder().encode(XCTUnwrap(blend.at("/minimum")))), 0)
+            XCTAssertEqual(try JSONDecoder().decode(Double.self, from: JSONEncoder().encode(XCTUnwrap(blend.at("/maximum")))), 0.5)
+        }
+    }
+
     func testExtractPersistsWithTheProjectAndReloads() throws {
         try call(#"{"op":"put","name":"Lamp","color":[0.9,0.8,0.1],"emission":[3,2,1],"roughness":0.25,"shading":"glass"}"#)
         let extracted = try call(#"{"op":"material","action":"extract","name":"Amber","entity":"Lamp"}"#)

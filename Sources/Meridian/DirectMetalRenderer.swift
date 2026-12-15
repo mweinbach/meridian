@@ -27,6 +27,9 @@ public final class DirectMetalRenderer {
     private let whitewater, emitterShadow: any MTLRenderPipelineState
     /// `surface` and `strand` again, with the light of emitting surfaces.
     private let surfaceLit, strandLit: any MTLRenderPipelineState
+    /// `surface` and `surfaceLit` for blended box projections, made when a
+    /// frame first draws one.
+    private var boxed: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
     private let reversedDepth, paneDepth, readDepth, foamDepth: any MTLDepthStencilState
     private let white, shadowMap, noTiles: any MTLTexture
     private var distantMap: (any MTLTexture)?
@@ -51,13 +54,7 @@ public final class DirectMetalRenderer {
         queue = try device.makeMTL4CommandQueue(descriptor: MTL4CommandQueueDescriptor())
         let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
         self.compiler = compiler
-        let options = MTLCompileOptions()
-        options.languageVersion = .version4_1
-        let source = MTL4LibraryDescriptor()
-        source.name = "Meridian"
-        source.source = meridianMetalSource + meridianPostSource
-        source.options = options
-        let library = try compiler.makeLibrary(descriptor: source)
+        let library = try Self.library(compiler, "Meridian", meridianMetalSource + meridianPostSource)
         post = try MetalPost { try Self.pipeline(compiler, library, vertex: "fullscreen", fragment: $0, format: $1) }
         sky = try Self.pipeline(compiler, library, vertex: "fullscreen", fragment: "sky")
         surface = try Self.pipeline(compiler, library, vertex: "geometry", fragment: "surface", layout: MetalMesh.descriptor())
@@ -102,6 +99,27 @@ public final class DirectMetalRenderer {
     deinit {
         // In particular, don't release pipeline states or command allocators while in flight.
         for frame in frames { try? frame.wait() }
+    }
+
+    private static func library(_ compiler: any MTL4Compiler, _ name: String, _ source: String) throws -> any MTLLibrary {
+        let options = MTLCompileOptions()
+        options.languageVersion = .version4_1
+        let descriptor = MTL4LibraryDescriptor()
+        descriptor.name = name
+        descriptor.source = source
+        descriptor.options = options
+        return try compiler.makeLibrary(descriptor: descriptor)
+    }
+
+    private func boxedSurface(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? boxed.lit : boxed.plain { return made }
+        let library = try Self.library(compiler, "Meridian box projection", meridianBoxedSource)
+        func make(_ fragment: String) throws -> any MTLRenderPipelineState {
+            try Self.pipeline(compiler, library, vertex: "geometry", fragment: fragment, layout: MetalMesh.descriptor())
+        }
+        let made = (plain: try make("surfaceBoxed"), lit: try make("surfaceLitBoxed"))
+        boxed = (made.plain, made.lit)
+        return lit ? made.lit : made.plain
     }
 
     private static func pipeline(_ compiler: any MTL4Compiler, _ library: any MTLLibrary,
@@ -212,10 +230,11 @@ public final class DirectMetalRenderer {
         let opaqueDepth = draws.first?.material.kind == .glass ? paneDepth : reversedDepth
         if !exitOnly { encoder.setDepthStencilState(opaqueDepth) }
         // A draw snapshots the argument table, so one binding serves the entire pass.
-        var layer = MetalLayer.opaque
+        var layer = MetalLayer.opaque, blended = false
         for draw in draws where !draw.mesh.indices.isEmpty {
             if target != nil && layer != draw.metalLayer {
                 layer = draw.metalLayer
+                blended = false
                 switch layer {
                 case .opaque: encoder.setRenderPipelineState(surface)
                 case .strand: encoder.setRenderPipelineState(strand)
@@ -226,6 +245,11 @@ public final class DirectMetalRenderer {
                 }
                 encoder.setDepthStencilState(layer == .opaque ? opaqueDepth : layer == .whitewater ? foamDepth : readDepth)
             }
+            if target != nil && layer == .opaque && blended != (draw.material.boxBlend != nil) {
+                blended.toggle()
+                encoder.setRenderPipelineState(blended ? try boxedSurface(lit: lights) : surface)
+            }
+            if blended { table.setAddress(frame.store(BoxUniforms(draw)), index: 4) }
             let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses)
             frame.use(mesh.vertices)
             frame.use(mesh.indices)

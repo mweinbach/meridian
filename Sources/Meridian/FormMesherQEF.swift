@@ -13,6 +13,10 @@ struct FormQEF {
     private var count = 0.0
 
     var meanNormal: V3 { normalized(V3(normalSum)) }
+    /// The mean of the normals as it is: short when they disagree.
+    var leaning: V3 { count > 0 ? V3(normalSum / count) : .zero }
+    /// The middle of the points given.
+    var middle: V3 { count > 0 ? V3(centre / count) : .zero }
 
     mutating func add(_ point: V3, _ normal: V3) {
         let p = D3(point), n = D3(normal)
@@ -75,5 +79,61 @@ struct FormQEF {
             x += axis * ((axis * b).sum() / values[i])
         }
         return pointwiseMax(low, pointwiseMin(high, V3(x)))
+    }
+}
+
+extension FormBlockMesher {
+    /// A vertex further than this from the surface, in cells, is moved onto it.
+    static let settled: Float = 0.05
+
+    /// The vertex for one sheet of surface in a cell: the solver's best point, brought onto the surface when that
+    /// is off it. The solver knows only the planes at the cell's edges. A third face that cuts a corner inside
+    /// the cell crosses none of them, and an edge that passes just outside the cell leaves a point held at the
+    /// cell's side on neither face; either way the point can stand half a cell away from anything.
+    func settle(_ solver: FormQEF, _ field: FormField, low: V3, high: V3) -> V3 {
+        let first = solver.solve(low: low, high: high), close = grid.cell * FormBlockMesher.settled
+        let miss = Swift.abs(field.distance(first))
+        guard miss > close else { return first }
+        var best = first, least = miss
+        // Ask the surface nearest the point for its plane, and solve again with that one too. A corner comes out exact.
+        var fuller = solver, at = first
+        for _ in 0..<3 {
+            guard let (p, normal) = land(field, at, solver, low: low, high: high) else { break }
+            fuller.add(p, normal)
+            at = fuller.solve(low: low, high: high)
+            let off = Swift.abs(field.distance(at))
+            if off < least { (best, least) = (at, off) }
+            if off <= close { return at }
+        }
+        // No point of the cell lies on every plane: take the nearest that lies on the surface. A round surface can
+        // cross the ends of a cell's edge and bulge clear of the cell between them, so the last try may step just outside.
+        for (start, room) in [(first, Float(0)), (solver.middle, 0), (first, 0.2)] {
+            let room = V3(repeating: grid.cell * room)
+            guard let (p, _) = land(field, start, solver, low: low - room, high: high + room) else { continue }
+            let off = Swift.abs(field.distance(p))
+            if off < least { (best, least) = (p, off) }
+            if off <= close { return p }
+        }
+        return best
+    }
+
+    /// The middle of a sheet's crossings, or the surface beside it when the sheet turns a corner and its middle is off it.
+    func rest(_ solver: FormQEF, _ field: FormField, low: V3) -> V3 {
+        let inset = V3(repeating: grid.cell * 0.002), middle = solver.middle
+        guard Swift.abs(field.distance(middle)) > grid.cell * FormBlockMesher.settled else { return middle }
+        return land(field, middle, solver, low: low + inset, high: low + V3(repeating: grid.cell) - inset)?.0 ?? middle
+    }
+
+    /// Step from a point to the surface without leaving the cell. Nil when that comes to a
+    /// surface facing the other way: the far side of a thin wall or slot, which is another sheet's.
+    private func land(_ field: FormField, _ start: V3, _ solver: FormQEF, low: V3, high: V3) -> (V3, V3)? {
+        var p = start, way = V3.zero
+        for _ in 0..<8 {
+            let off = field.distance(p)
+            way = formGradient(field, p, grid.cell * 0.02)
+            if way == .zero || Swift.abs(off) < grid.cell * 1e-3 { break }
+            p = pointwiseMax(low, pointwiseMin(high, p - way * off))
+        }
+        return way != .zero && dot(way, solver.leaning) > -0.3 ? (p, way) : nil
     }
 }

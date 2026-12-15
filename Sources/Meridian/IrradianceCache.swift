@@ -21,9 +21,11 @@ final class IrradianceCache {
         let position: D3
         let yaw, metallic, cutoff: Float
         let kind: SurfaceKind
+        let blend: BoxBlend?
 
         init(_ draw: Draw, eye: D3) {
             let m = draw.material
+            blend = m.boxBlend
             mesh = ObjectIdentifier(draw.mesh)
             albedo = m.albedo.map(ObjectIdentifier.init)
             orm = m.orm.map(ObjectIdentifier.init)

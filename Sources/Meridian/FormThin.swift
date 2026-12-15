@@ -78,6 +78,32 @@ enum FormThin {
 }
 
 extension FormBlockMesher {
+    /// The way out of the form at a point, and the point it was read at. Halfway between the two sides of a
+    /// feature they pull equally and the slope cancels, and a lattice point can lie exactly there, with every
+    /// other one along a plate or slot that runs square or at 45 degrees to the grid. The slope is then read
+    /// a little to one side, along whichever axis leaves the middle. Close by the middle the slope is cut short
+    /// and points askew, so anything short of a full slope is read again.
+    private func outward(_ field: FormField, _ p: V3) -> (V3, V3)? {
+        let step = grid.cell * 0.02
+        /// The slope and not only its direction: 1 for a true distance, less where two sides meet.
+        func slope(_ p: V3) -> V3 {
+            let a = V3(1, -1, -1), b = V3(-1, -1, 1), c = V3(-1, 1, -1), d = V3(1, 1, 1)
+            return (a * field.distance(p + a * step) + b * field.distance(p + b * step)
+                + c * field.distance(p + c * step) + d * field.distance(p + d * step)) / (4 * step)
+        }
+        var best = slope(p), at = p
+        if length(best) < 0.97 {
+            for axis in 0..<3 {
+                var q = p
+                q[axis] += step * 4
+                let there = slope(q)
+                if length(there) > length(best) { (best, at) = (there, q) }
+            }
+        }
+        let way = normalized(best)
+        return way == .zero || !length(best).isFinite ? nil : (at, way)
+    }
+
     /// From a point on the surface, how far the solid (`gap` false) or the
     /// air (`gap` true) reaches along `way` before the next surface, when
     /// that surface faces this one and lies within `reach`; and whether the
@@ -147,9 +173,7 @@ extension FormBlockMesher {
                 }
             }
             guard alone || shallow else { continue }
-            let p = grid.point(origin.x + Int32(i), origin.y + Int32(j), origin.z + Int32(k))
-            let out = formGradient(field, p, h * 0.02)
-            guard out != .zero else { continue }
+            guard let (p, out) = outward(field, grid.point(origin.x + Int32(i), origin.y + Int32(j), origin.z + Int32(k))) else { continue }
             var q = p - out * field.distance(p), left = field.distance(q)
             if Swift.abs(left) > h * 0.02 { q -= out * left; left = field.distance(q) }
             guard Swift.abs(left) < h * 0.05 else { continue }

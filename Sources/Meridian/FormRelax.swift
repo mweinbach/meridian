@@ -89,6 +89,8 @@ enum FormRelax {
                             let chord = normalized(ahead - behind)
                             guard length(ahead - chord * dot(ahead, chord)) <= cell * 0.02 else { result.append((p, n)); continue }
                             q = p + chord * dot((ahead + behind) * 0.3, chord)
+                            // A rim that curves gently looks straight from here; stay where the surface is.
+                            guard abs(field.distance(q)) <= max(abs(field.distance(p)), cell * 0.01) else { result.append((p, n)); continue }
                         }
                         // Keep the move only if it turned no face over.
                         var sound = true
