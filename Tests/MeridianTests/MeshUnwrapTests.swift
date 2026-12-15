@@ -208,6 +208,19 @@ final class MeshUnwrapTests: XCTestCase {
         XCTAssertGreaterThan(original.areaDistortion, result.metrics.areaDistortion)
     }
 
+    /// Charts seen along their mean normal, with no solve: as valid a layout,
+    /// with a stretch no larger than the cone the charts grew in allows.
+    func testProjectedChartsLieFlatWithoutASolve() throws {
+        let sphere = Mesh.sphere(segments: 48)
+        let options = MeshUnwrapOptions(method: .charts, angle: 40, maximumStretch: 1.6, projected: true)
+        let result = try sphere.uvUnwrapped(options)
+        verify(sphere, result, options)
+        XCTAssertGreaterThanOrEqual(result.metrics.charts, 6)
+        XCTAssertLessThan(result.metrics.maximumAngleDistortion, 1 / cos(40 * Double.pi / 180) + 0.05)
+        XCTAssertNotEqual(result.mesh.vertices.map(\.uv), try sphere.uvUnwrapped(MeshUnwrapOptions(method: .charts, angle: 40,
+                                                                                                    maximumStretch: 1.6)).mesh.vertices.map(\.uv))
+    }
+
     func testRelaxationEvensOutArea() throws {
         // A spherical cap as one chart: conformal maps shrink the middle against the rim.
         let sphere = Mesh.sphere(segments: 48)

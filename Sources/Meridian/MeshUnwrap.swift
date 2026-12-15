@@ -26,9 +26,15 @@ public struct MeshUnwrapOptions: Sendable, Equatable {
     public var resolution: Int
     /// Texels between charts. Half of it is kept free along the texture's border.
     public var margin: Int
+    /// Flatten each chart by viewing it along its mean normal instead of
+    /// solving for the least angle distortion. Much faster on large meshes,
+    /// and fine for charts grown under a narrow `angle`, whose faces all lean
+    /// the same way; a chart whose view folds is halved as ever.
+    public var projected: Bool
 
     public init(method: Method = .charts, seams: [SIMD2<UInt32>] = [], angle: Float = 60, maximumStretch: Float = 1.15,
-                relaxIterations: Int = 0, resolution: Int = 1024, margin: Int = 4) {
+                relaxIterations: Int = 0, resolution: Int = 1024, margin: Int = 4, projected: Bool = false) {
+        self.projected = projected
         self.method = method
         self.seams = seams
         self.angle = angle
@@ -82,7 +88,7 @@ public extension Mesh {
         var charts: [MeshUnwrapChart] = []
         while let faces = pending.popLast() {
             var chart = surface.chart(faces)
-            if surface.flatten(&chart) && (faces.count == 1 || surface.stretch(chart) <= limit) {
+            if surface.flatten(&chart, projected: options.projected) && (faces.count == 1 || surface.stretch(chart) <= limit) {
                 surface.relax(&chart, iterations: options.relaxIterations)
                 charts.append(chart)
             } else if faces.count == 1 {
