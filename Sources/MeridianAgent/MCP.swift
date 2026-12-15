@@ -55,6 +55,7 @@ public final class MCPServer {
             return .object(shape)
         }
         switch name {
+        case "uv" where operation == "material": return schema(Catalog.mapping, name: "uvMapping", nullable: true, description: description)
         case _ where Self.interchangeOperations.contains(operation): shape = interchangeShape(name, operation: operation)
         case "edits" where operation == "shape" || operation == "shapeEdits":
             shape = ["type": .string("array"), "maxItems": .integer(PolyEdit.maximumStack), "items": .object([

@@ -159,7 +159,6 @@ extension MCPServer {
         case "shading":
             return ["type": .array([.string("string"), .string("null")]),
                     "enum": .array(ShadingModel.allCases.map { JSON.string($0.rawValue) } + [.null])]
-        case "uv": return ["type": .array([.string("object"), .string("null")])]
         case "entities": return ["type": .string("array"), "items": .object(["type": .string("string")])]
         case "keepOverrides", "deforming", "camera", "lights": return ["type": .string("boolean")]
         case "ticks": return number(0, Double(USDExportOptions.maximumTicks), integer: true)

@@ -57,7 +57,7 @@ final class MaterialCommandTests: XCTestCase {
     }
 
     func testBoxProjectionsTakeABlendOnObjectsAndMaterials() throws {
-        try call(#"{"op":"generateMaterial","name":"Stone","pattern":"rock","size":64}"#)
+        try call(#"{"op":"generateMaterial","name":"Stone","pattern":"granite","size":64}"#)
         let uv = #""uv":{"projection":"box","scale":[2,2],"blend":0.25}"#
         try call(#"{"op":"put","name":"A","texture":"Stone/color",\#(uv)}"#)
         try call(#"{"op":"assert","path":"/entities/A/uv/blend","equals":0.25}"#)
