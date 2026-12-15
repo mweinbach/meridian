@@ -186,24 +186,20 @@ final class EmitterLightCommandTests: XCTestCase {
     }
 
     /// The software rasteriser and both Metal rasterisers give the lit part
-    /// of each preset the path tracer's mean luminance. Against a path trace
-    /// of one bounce, which is what `indirect` carries, they are within 10%.
-    /// Against the presets' own four to six bounces they are within 10% over
-    /// the lava, under an open sky, and within 25% in the two closed rooms,
-    /// where the later bounces the rasterisers do not have are a fifth of the light.
+    /// of each preset the path tracer's mean luminance, at the presets' own
+    /// four to six bounces: within 8% in the neon room and 10% in the other
+    /// two. `indirect` carries the emitters' light around a room past its
+    /// first bounce, so the neon room, whose pale walls return most of what
+    /// they take, is a fifth brighter than a path trace of one bounce, as its
+    /// own path trace is. Before, the rasterisers matched that one bounce and
+    /// the neon room was 23% darker than its path trace. The lamp room's dark
+    /// walls give a path trace only 5% past its first bounce.
     func testEachEmissionPresetReadsLikeItsPathTraceInEveryRasteriser() throws {
         let width = 192, height = 108
         let settings = try RenderSettings(width: width, height: height)
-        for (name, tolerance, bounces) in [("LampPanel", Float(0.25), 5), ("LavaCracks", 0.1, 4), ("NeonSign", 0.25, 6)] {
-            let text = try String(contentsOf: Self.repository.appendingPathComponent("Examples/Emission/\(name).jsonl"),
-                                  encoding: .utf8)
-            for (n, line) in text.split(separator: "\n").enumerated() where !line.contains(#""op":"render""#) {
-                // The presets make their maps at a size for a full frame.
-                let small = line.replacingOccurrences(of: #""size":1024"#, with: #""size":256"#)
-                    .replacingOccurrences(of: #""width":1024,"height":512"#, with: #""width":256,"height":128"#)
-                let reply = try session.execute(Data(small.utf8))
-                XCTAssertTrue(reply.ok, "\(name):\(n + 1) " + String(decoding: reply.response.prefix(400), as: UTF8.self))
-            }
+        for (name, tolerance, bounces, closed) in [("LampPanel", Float(0.1), 5, false), ("LavaCracks", 0.1, 4, false),
+                                                   ("NeonSign", 0.08, 6, true)] {
+            try load(name)
             let game = session.game, aspect = Float(width) / Float(height)
             let traced = game.scene(indirect: false, from: game.viewCamera, aspect: aspect)
             let passes = PassTracer().render(traced, previous: nil, width: width, height: height, passes: [.emission, .depth])
@@ -223,23 +219,10 @@ final class EmitterLightCommandTests: XCTestCase {
 
             var scene = game.scene(indirect: true, from: game.viewCamera, aspect: aspect)
             XCTAssertGreaterThanOrEqual(scene.emitterReport.found, 1, name)
-            var renderers: [(String, (RenderScene) throws -> HDRFrame)] = [("software", { SoftwareRenderer().render($0, settings: settings) })]
-            #if canImport(MetalKit)
-            if MTLCreateSystemDefaultDevice() != nil {
-                let metal = try MetalRenderer()
-                renderers.append(("metal", { try metal.render($0, settings: settings) }))
-                #if compiler(>=6.4) && canImport(MetalFX)
-                if #available(macOS 27.0, iOS 27.0, *), DirectMetalRenderer.isSupported {
-                    let direct = try DirectMetalRenderer()
-                    renderers.append(("metal 4", { try direct.render($0, settings: settings) }))
-                }
-                #endif
-            }
-            #endif
-            for (label, render) in renderers {
+            for (label, render) in try rasterisers(settings) {
                 let found = lit(try render(scene), mask)
-                XCTAssertEqual(found, once, accuracy: once * 0.1, "\(name) \(label), one bounce")
                 XCTAssertEqual(found, reference, accuracy: reference * tolerance, "\(name) \(label)")
+                if closed { XCTAssertGreaterThan(found, once * 1.1, "\(name) \(label) carries light past one bounce") }
                 print("emission preset \(name) \(label): lit mean \(found) against path traced \(reference), \(once) at one bounce")
             }
             // Without the emitters' light the same frame is far from it.
