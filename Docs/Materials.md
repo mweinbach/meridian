@@ -199,8 +199,8 @@ A box projection (`"uv":{"projection":"box"}`) gives each region of a mesh one o
 
 | Mapping | Before | Now |
 | --- | --- | --- |
-| Box, no `blend` | 0.90 to 0.93 ms | 0.91 to 0.93 ms |
-| Box, `"blend":0.2` | — | 1.36 to 1.39 ms |
+| Box, no `blend` | 0.90 to 0.93 ms | 0.90 to 0.93 ms |
+| Box, `"blend":0.2` | — | 1.35 to 1.39 ms |
 
 A scene that does not blend costs what it did. One that does pays about half a millisecond per full screen of blended surface at this size, less as it covers less of the view.
 
