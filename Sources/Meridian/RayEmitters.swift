@@ -64,43 +64,57 @@ struct RayEmitters: Sendable {
         }
     }
 
+    /// Texels spanned by the longest edge of a triangle, in map space.
+    static func extent(_ uv: (V2, V2, V2), size: V2) -> Float {
+        let e1 = (uv.1 - uv.0) * size, e2 = (uv.2 - uv.0) * size, e3 = e2 - e1
+        return max((e1 * e1).sum(), (e2 * e2).sum(), (e3 * e3).sum()).squareRoot()
+    }
+
+    static func corners(_ mesh: Mesh, _ i: Int) -> (V2, V2, V2) {
+        (mesh.vertices[Int(mesh.indices[i])].uv, mesh.vertices[Int(mesh.indices[i + 1])].uv,
+         mesh.vertices[Int(mesh.indices[i + 2])].uv)
+    }
+
+    /// How finely a mapped mesh's triangles are divided: cells about eight
+    /// texels across, within `finest` and a budget of `budget` cells.
+    static func divisions(_ mesh: Mesh, _ map: Texture2D, finest: Int = finest, budget: Int = budget) -> Int {
+        let triangles = mesh.indices.count / 3
+        guard triangles > 0 else { return 1 }
+        let size = V2(Float(map.levels[0].width), Float(map.levels[0].height))
+        var widest: Float = 0
+        for i in stride(from: 0, to: mesh.indices.count, by: 3) { widest = max(widest, extent(corners(mesh, i), size: size)) }
+        let wanted = widest.isFinite ? Int((widest / 8).rounded(.up)) : 1
+        let affordable = Int(Float(budget / (2 * triangles)).squareRoot())
+        return max(1, min(finest, wanted, affordable))
+    }
+
+    /// The map's mean over one cell of a triangle with the given corners.
+    /// A wider footprint at the middle picks up light that filtering spreads
+    /// in from next door; three inner points weigh the cell.
+    static func mean(_ map: Texture2D, _ uv: (V2, V2, V2), cell: Int, divisions n: Int, lod: Float) -> V3 {
+        let points = corners(cell, divisions: n)
+        func place(_ p: V2) -> V2 { uv.0 * (1 - p.x - p.y) + uv.1 * p.x + uv.2 * p.y }
+        let middle = (points.0 + points.1 + points.2) / 3
+        var light = map.sample(place(middle), lod: lod + 1)
+        for corner in [points.0, points.1, points.2] { light += map.sample(place((middle + corner) * 0.5), lod: lod) }
+        return V3(max(0, light.x), max(0, light.y), max(0, light.z)) * 0.25
+    }
+
     private mutating func add(_ draw: Draw, _ index: Int, _ map: Texture2D) {
         let mesh = draw.mesh, triangles = mesh.indices.count / 3
         guard triangles > 0 else { return }
         let size = V2(Float(map.levels[0].width), Float(map.levels[0].height))
-        func corners(_ i: Int) -> (V2, V2, V2) {
-            (mesh.vertices[Int(mesh.indices[i])].uv, mesh.vertices[Int(mesh.indices[i + 1])].uv,
-             mesh.vertices[Int(mesh.indices[i + 2])].uv)
-        }
-        // Texels spanned by the longest edge of a triangle, in map space.
-        func extent(_ uv: (V2, V2, V2)) -> Float {
-            let e1 = (uv.1 - uv.0) * size, e2 = (uv.2 - uv.0) * size, e3 = e2 - e1
-            return max((e1 * e1).sum(), (e2 * e2).sum(), (e3 * e3).sum()).squareRoot()
-        }
-        var widest: Float = 0
-        for i in stride(from: 0, to: mesh.indices.count, by: 3) { widest = max(widest, extent(corners(i))) }
-        // Aim for cells about eight texels across, within the cell budget.
-        let wanted = widest.isFinite ? Int((widest / 8).rounded(.up)) : 1
-        let affordable = Int(Float(Self.budget / (2 * triangles)).squareRoot())
-        let n = max(1, min(Self.finest, wanted, affordable))
+        let n = Self.divisions(mesh, map)
         let table = Table(first: Int32(densities.count), divisions: Int32(n))
         tables[index] = table
         let factor = draw.material.emission, share = 1 / Float(n * n)
         for i in stride(from: 0, to: mesh.indices.count, by: 3) {
-            let uv = corners(i), area = Self.area(draw, i)
-            let lod = log2f(max(1, extent(uv) / Float(n)))
+            let uv = Self.corners(mesh, i), area = Self.area(draw, i)
+            let lod = log2f(max(1, Self.extent(uv, size: size) / Float(n)))
             let start = densities.count
             densities.append(contentsOf: repeatElement(0, count: table.stride))
             for cell in 0..<table.stride where Self.exists(cell, divisions: n) {
-                let points = Self.corners(cell, divisions: n)
-                func place(_ p: V2) -> V2 { uv.0 * (1 - p.x - p.y) + uv.1 * p.x + uv.2 * p.y }
-                let middle = (points.0 + points.1 + points.2) / 3
-                // A wider footprint at the middle picks up light that filtering
-                // spreads in from next door; three inner points weigh the cell.
-                var light = map.sample(place(middle), lod: lod + 1)
-                for corner in [points.0, points.1, points.2] { light += map.sample(place((middle + corner) * 0.5), lod: lod) }
-                let mean = V3(max(0, light.x), max(0, light.y), max(0, light.z)) * 0.25
-                let density = rayLuminance(factor * mean)
+                let density = rayLuminance(factor * Self.mean(map, uv, cell: cell, divisions: n, lod: lod))
                 guard density > 0, density.isFinite else { continue }
                 densities[start + cell] = density
                 let weight = area * share * density
