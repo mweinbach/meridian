@@ -456,6 +456,7 @@ The `erode` node of `generateTexture` wears a height map down the way rain and r
 | `talus` | Degrees; steeper slopes slump. | 35 |
 | `thermal` | How fast steep slopes slump, 0...1. 0 turns slumping off. | 0.5 |
 | `relief` | The height of 1 in tile widths, which turns height steps into slopes. Match it to the mesh: displacement over span. | 0.25 |
+| `focus` | How strongly water gathers into the steepest way down, 1...16. At 1 each texel shares its water among its lower neighbours by slope, which wears flanks evenly. 4 to 8 sends most of it down the steepest one, so it collects into channels that cut gullies. | 1 |
 
 The node gives a colour. Pick its parts with `channel` nodes:
 
@@ -467,7 +468,9 @@ Three more outputs write a linear 16-bit grey map each and register it beside th
 
 The result is the same for every thread count. The water runs on one thread, from the highest texel to the lowest, and the slumping reads old heights and writes new ones. Water leaves at the image edges, so an eroded map does not tile, and the reply's `seams` says so. Carving is scaled so a recipe wears about alike at other sizes, but not exactly: rerun and look when you change `size`.
 
-Cost on an M5 Ultra, release build, 80 rounds: 1.7 s at 512 × 512 and 7.5 s at 1,024 × 1,024, the whole `meridian run`. Time grows with the texel count times `iterations`.
+For gullies, raise `focus` and `strength` together and lower `thermal`, or the slumping fills the channels as fast as the water cuts them: `ErodedPeak.jsonl` uses `focus` 8, `strength` 5 and `thermal` 0.3. A high `focus` on a smooth slope draws straight, evenly spaced rills, so give the land some noise first.
+
+Cost on an M5 Ultra, release build, 80 rounds: 1.3 s at 512 × 512 and 5.8 s at 1,024 × 1,024, the whole `meridian run`. Time grows with the texel count times `iterations`.
 
 ## Detail on top
 
@@ -557,7 +560,7 @@ Result: ground 269,878 triangles; rock 17,984; fine rock 287,744, still closed a
 - **Growth.** Branches are chains of capsules: very sharp bends in one branch show as small kinks. A branch's bark winds round it and its parent's does not, so the two cannot agree all the way round a fork: one short break is left in each crotch, about three quarters of the branch's radius long, where the texture slips by up to half a repeat, and the grain is squeezed beside it. Two branches that are not parent and child or siblings still meet with a seam where they touch. Leaves are flat cards; nothing keeps two leaves from crossing.
 - **Strata.** A seam narrower than about three cells meshes as spikes, which is why `blend` defaults to three cells. On beds thinner than six cells the groove takes the whole bed and the layers read as ripples: use thicker beds or a finer detail.
 - **Box mapping** leaves a line where two of its projections meet, and the texture is stretched up to three times on faces that lean far from all three axes. For a surface seen close, a layout from `unwrap` or `unwrapMesh` has no such lines.
-- **Erosion** works on a height map, so there are no overhangs or caves; carve those with `generateForm`. The water pass runs on one thread: a 1,024 × 1,024 map with 80 rounds takes 7.5 s.
+- **Erosion** works on a height map, so there are no overhangs or caves; carve those with `generateForm`. The water pass runs on one thread, because each texel needs the water its higher neighbours have already passed down: a 1,024 × 1,024 map with 80 rounds takes 5.8 s.
 - **`inspectMesh`** is slow on a part with very many separate pieces, such as a leaf part: about four minutes for a part of some 100,000 needles. The presets inspect the wood alone with `"part": 0`.
 - **Not here:** vines that climb other models, and wind animation.
 
