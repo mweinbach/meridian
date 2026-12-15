@@ -91,6 +91,21 @@ final class UVBoxChartTests: XCTestCase {
         XCTAssertLessThan(over * 100, mesh.vertices.count)
     }
 
+    /// A face lying on the side of the mesh's box is counted inside the box. The middle of
+    /// three equal heights can round to just under them, which once read off the grid's end.
+    func testAFaceOnTheSideOfTheBoxIsCountedInsideIt() throws {
+        var found: Float?
+        for i in 1...10_000 where found == nil {
+            let y = Float(i) * 0.001, third: Float = (y + y + y) / 3
+            if third < y { found = y }
+        }
+        let y = try XCTUnwrap(found)
+        let positions = [V3(0, y, 0), V3(0.01, y, 0), V3(0, y, 0.01), V3(1, y + 1, 1), V3(0.5, y + 0.5, 1), V3(1, y + 0.5, 0.5)]
+        let labels = BoxCharts.labels(positions, [0, 2, 1, 3, 4, 5])
+        XCTAssertEqual(labels.count, 2)
+        XCTAssertEqual(labels[0] >> 1, 1, "the floor lies on a chart along y")
+    }
+
     /// A mesh of flat faces square to the axes keeps the chart each face had, and a round one nearly so.
     func testFlatFacesKeepTheirOwnCharts() throws {
         for kind in ["box", "cylinder", "sphere"] {

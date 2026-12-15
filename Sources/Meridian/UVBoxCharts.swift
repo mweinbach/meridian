@@ -178,8 +178,10 @@ enum BoxCharts {
         var sums = [V3](repeating: .zero, count: nodes.x * nodes.y * nodes.z)
         /// The eight grid corners round a point, and its share in each.
         func corners(_ p: V3, _ body: (Int, Float) -> Void) {
-            let g = (p - low) / step, base = g.rounded(.down), f = g - base
-            let i = min(Int(base.x), nodes.x - 2), j = min(Int(base.y), nodes.y - 2), k = min(Int(base.z), nodes.z - 2)
+            // Held inside the grid: the middle of a face on the side of the box can round to just outside it.
+            let last = V3(Float(nodes.x - 2), Float(nodes.y - 2), Float(nodes.z - 2))
+            let g = pointwiseMin(pointwiseMax((p - low) / step, .zero), last), base = g.rounded(.down), f = g - base
+            let i = Int(base.x), j = Int(base.y), k = Int(base.z)
             for c in 0..<8 {
                 let a = c & 1, b = c >> 1 & 1, d = c >> 2
                 let share = (a == 1 ? f.x : 1 - f.x) * (b == 1 ? f.y : 1 - f.y) * (d == 1 ? f.z : 1 - f.z)
