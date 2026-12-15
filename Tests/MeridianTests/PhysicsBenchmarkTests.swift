@@ -5,7 +5,7 @@ final class PhysicsBenchmarkTests: XCTestCase {
     func testEveryWorkloadRepeatsExactlyAndReportsItsSolverWork() throws {
         let ticks: [PhysicsBenchmark: Int] = [.stack: 90, .pyramid: 40, .chain: 180, .pile: 60, .shapes: 60, .landscape: 50, .scatter: 8,
                                               .bridge: 40, .ragdolls: 24, .cart: 60, .piles: 30, .mound: 40, .field: 12, .crowd: 24,
-                                              .mill: 40, .rollers: 60, .sprung: 30]
+                                              .mill: 40, .rollers: 60, .sprung: 30, .loaded: 60]
         for scene in PhysicsBenchmark.allCases {
             let first = try scene.run(ticks: ticks[scene]!, timed: false)
             let again = try scene.run(ticks: ticks[scene]!, timed: true)
@@ -15,7 +15,7 @@ final class PhysicsBenchmarkTests: XCTestCase {
             XCTAssertNotNil(again.millisecondsPerTick)
             XCTAssertEqual(first.bodies, [.stack: 10, .pyramid: 55, .chain: 20, .pile: 200, .shapes: 200, .landscape: 200, .scatter: 2500,
                                           .bridge: 36, .ragdolls: 88, .cart: 5, .piles: 600, .mound: 392, .field: 1601,
-                                          .crowd: 352, .mill: 21, .rollers: 40, .sprung: 36][scene])
+                                          .crowd: 352, .mill: 21, .rollers: 40, .sprung: 36, .loaded: 28][scene])
             XCTAssertGreaterThan(first.slices, 0)
             XCTAssertGreaterThan(first.rows, 0)
             // A push a contact still contests is iterated once more over, at most (`IslandSolver.settle`).

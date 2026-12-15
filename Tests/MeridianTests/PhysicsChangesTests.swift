@@ -9,10 +9,10 @@ final class PhysicsChangesTests: XCTestCase {
     static let pinned: [(scene: PhysicsBenchmark, before: String, now: String)] = [
         (.stack, "e36f61f9d8f06b54", "e36f61f9d8f06b54"),
         (.bridge, "1efbdd701c663bdf", "59c5b1e2bac9d4b1"),
-        (.pile, "118b2b9824c281f1", "1a37a2890134c9fb"),
-        (.shapes, "cba83c2e693aa8f", "9ac5426ad2db87e3"),
-        (.cart, "112c02fed30a54e7", "85362e46c93e597c"),
-        (.ragdolls, "4161b94bcbd5dc69", "c45ad6ca0459e371")
+        (.pile, "118b2b9824c281f1", "f0e544aa1be6e323"),
+        (.shapes, "cba83c2e693aa8f", "45c32a890d64e1ec"),
+        (.cart, "112c02fed30a54e7", "2ee93e99dd290552"),
+        (.ragdolls, "4161b94bcbd5dc69", "cc0d0eae02a7a017")
     ]
 
     func testWithEveryCorrectionLeftOutEachSceneIsSolvedAsItWasBefore() throws {
@@ -47,6 +47,10 @@ final class PhysicsChangesTests: XCTestCase {
         XCTAssertTrue(try moved(.mill, by: .springs), "a motor pushes each blade at its post")
         XCTAssertFalse(try moved(.ragdolls, by: .springs), "nothing pushes a limp figure")
         XCTAssertFalse(try moved(.bridge, by: .springs))
+        XCTAssertTrue(try moved(.cart, by: .rollingLoad), "the wheels are balls and bear the cart")
+        XCTAssertTrue(try moved(.loaded, by: .rollingLoad))
+        XCTAssertFalse(try moved(.bridge, by: .rollingLoad), "nothing in it is round")
+        XCTAssertFalse(try moved(.sprung, by: .rollingLoad))
     }
 
     func testTheSwitchesNameEveryCorrection() {
@@ -54,7 +58,7 @@ final class PhysicsChangesTests: XCTestCase {
         for change in PhysicsChange.allCases {
             XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
         }
-        XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted", "springs"])
+        XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted", "springs", "rollingLoad"])
     }
 
     /// A measurement that leaves corrections out goes on leaving them out in

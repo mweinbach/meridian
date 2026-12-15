@@ -12,6 +12,13 @@ struct ContactSurface {
     var spinLimit = 0.0
     /// A body standing still is held against starting to roll.
     var holdsStill = false
+    /// With `rollingLoad`: how the travel of the point of contact takes its
+    /// share of the slide, the one direction a line contact rolls along,
+    /// the load in newtons the patch was sized for and its half-width in
+    /// metres. See `RollingPatch`.
+    var travels = false
+    var lean = 0.0, load = 0.0, width = 0.0
+    var track: D3?
 }
 
 /// Immutable geometry and fluid arrays for one mechanical tick. Never
@@ -37,6 +44,10 @@ struct ContactSurfaces {
     /// Measurement only. False resists rolling as before: by relief and
     /// loss alone, once a body is already rolling, and spinning not at all.
     var resists = true
+    /// Measurement only. False sizes the patch by relief alone, whatever it
+    /// bears, and resists every turn about a tangent as rolling. Only with
+    /// `resists`. See `RollingPatch`.
+    var grows = true
 
     private func fluid(at point: D3, basins: [BasinDomain]) -> FluidContact? {
         for tank in tanks {
@@ -83,7 +94,10 @@ struct ContactSurfaces {
                             dynamicViscosity: settings.dynamicViscosity)
     }
 
-    func contact(a: RigidBody, b: RigidBody, at point: D3, basins: [BasinDomain]) -> ContactSurface {
+    /// `normal` runs from b to a. `load` is what the pair bore a moment ago,
+    /// in newtons, over `rows` points of contact.
+    func contact(a: RigidBody, b: RigidBody, at point: D3, basins: [BasinDomain], normal: D3? = nil,
+                 load: Double = 0, rows: Int = 1) -> ContactSurface {
         let water = fluid(at: point, basins: basins)
         var film = wetness
         if water != nil { film = 1 }
@@ -93,8 +107,9 @@ struct ContactSurfaces {
         let lhs = profiles[a.id], rhs = profiles[b.id]
         // Untagged dry contacts keep their authored rigid coefficients.
         let legacy = lhs == nil && rhs == nil && film == 0 && basins.isEmpty && sea == nil
+        let patch = resists && grows ? normal.map { RollingPatch(a, b, normal: $0) } : nil
         let ra = a.rollingRadius, rb = b.rollingRadius
-        let radius = ra > 0 && rb > 0 ? ra * rb / (ra + rb) : max(ra, rb)
+        let radius = patch?.radius ?? (ra > 0 && rb > 0 ? ra * rb / (ra + rb) : max(ra, rb))
         if legacy && radius == 0 {
             return ContactSurface(pair: nil, water: nil, wetness: 0, rollingRadius: 0, rollingLimit: 0)
         }
@@ -112,6 +127,16 @@ struct ContactSurfaces {
         // The half-width of the patch over the rolling radius: what the
         // relief of the two surfaces flattens, to a quarter at most.
         var limit = 0.0, spin = 0.0
+        if let patch {
+            let slopes = patch.slopes(pair, load: load, rows: rows)
+            if radius > 0 {
+                limit = radius * min(pair.friction, pair.rolling ?? slopes.rolling * pair.lossFactor)
+                spin = radius * min(pair.friction, pair.spin ?? slopes.spin * pair.friction)
+            }
+            return ContactSurface(pair: legacy ? nil : pair, water: water, wetness: Float(film), rollingRadius: radius,
+                                  rollingLimit: limit, spinLimit: spin, holdsStill: true, travels: true, lean: patch.lean,
+                                  load: load, width: slopes.width, track: patch.track)
+        }
         let slope = radius > 0 && pair.roughness > 0 ? min(0.25, sqrt(pair.roughness / radius)) : 0
         if !resists {
             if slope > 0 { limit = radius * min(pair.friction, slope * pair.lossFactor) }

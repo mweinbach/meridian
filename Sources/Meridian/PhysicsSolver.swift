@@ -104,8 +104,10 @@ struct PhysicsConstraint {
         bounce = speed < -max(0.5, supportSpeed) ? -speed * restitution : 0
         friction = pair?.friction ?? Double(a.material.friction * other.friction).squareRoot()
         if surface.rollingLimit > 0 {
-            rolling = TurningResistance(rolling: a, b, contact: surface, normal: n, slip: (incident - speed * n).norm,
-                                        driven: driven)
+            let slide = incident - speed * n
+            rolling = surface.travels
+                ? TurningResistance(travelling: a, b, contact: surface, normal: n, slide: slide, driven: driven)
+                : TurningResistance(rolling: a, b, contact: surface, normal: n, slip: slide.norm, driven: driven)
         }
         if surface.spinLimit > 0 { twist = TurningResistance(spinning: a, b, contact: surface, normal: n) }
         // A no-slip rolling patch is stationary relative to the bed while

@@ -43,12 +43,18 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// pair that closes where it touches is left to its rows over a slice
     /// of a sixty-fourth of a substep, where `stalls` left an eighth.
     case springs
+    /// Rolling resistance acts against the travel of the point of contact
+    /// and so not against a turn that makes none, a capsule or a cylinder
+    /// rolls only about its own axis and not at all on a flat end, and the
+    /// patch two bodies meet over grows with the load it bears, by the
+    /// Hertz contact of the two materials. Only with `spin`. See `RollingPatch`.
+    case rollingLoad
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
-    var springs = true
+    var springs = true, rollingLoad = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -59,5 +65,6 @@ struct PhysicsChanges: Equatable {
         stalls = !left.contains(.stalls)
         parted = !left.contains(.parted)
         springs = !left.contains(.springs)
+        rollingLoad = !left.contains(.rollingLoad)
     }
 }
