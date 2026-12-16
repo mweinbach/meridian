@@ -71,6 +71,12 @@ final class IrradianceCache {
         var reads = [Int32]()
         var weights = [V3]()
         var linked = false
+        /// Whether most of each surfel's paths end right in front of it: a
+        /// surfel on a wall hidden behind a sign, or on a floor under a
+        /// crate. Made with the links, from the same paths.
+        var buried = [Bool]()
+        /// Whether the links last made changed `buried`.
+        var reburied = false
 
         init(_ surfels: ArraySlice<IrradianceChart.Surfel>) {
             self.surfels = surfels
@@ -362,6 +368,28 @@ final class IrradianceCache {
     /// Where each receiver's surfels start in the bounce's one list, and
     /// how many it has, as the links were made against.
     private var linkedAt = [Int32: Int](), linkedSizes = [Int32: Int]()
+    /// The buried surfels, by their place in the bounce's one list, each
+    /// with the open surfels around it in its chart whose emitter light it
+    /// takes instead of its own. In the order they are filled, so a surfel
+    /// deeper in can take from one filled before it.
+    private var fills = Fills()
+
+    private struct Fills {
+        var targets = [Int](), spans = [0], sources = [Int](), weights = [Float]()
+        var isEmpty: Bool { targets.isEmpty }
+
+        func apply(_ field: Field) {
+            for (f, target) in targets.enumerated() {
+                var sum = V3.zero
+                for i in spans[f]..<spans[f + 1] { sum += field.store[sources[i]] * weights[i] }
+                field.store[target] = sum
+            }
+        }
+    }
+
+    /// A path that ends nearer than this has hit what stands right in front
+    /// of the surfel it left.
+    static let near: Float = 0.1
 
     /// A receiver as a path that ends on it reads it: its place, its
     /// chart's frame, and where in one list of all charts' pixels its own
@@ -408,10 +436,13 @@ final class IrradianceCache {
         // A receiver that moved in the list, or whose chart is another than
         // the links were made for, leaves every link to it pointing at the
         // wrong surfels.
+        // The fills name surfels by their place in the list too.
+        var refill = false
         if at != linkedAt || sizes != linkedSizes {
             for job in jobs { for batch in job.receiver.batches { batch.linked = false } }
             linkedAt = at
             linkedSizes = sizes
+            refill = true
         }
         let work = items, snapshot = jobs, count = IrradianceTrace.count, offsets = starts
         func each(_ body: @escaping @Sendable (Int) -> Void) {
@@ -442,6 +473,11 @@ final class IrradianceCache {
                 Self.link(batch, offset: draw.offset, cosine: draw.cosine, sine: draw.sine,
                           targets: targets, pixels: pixels, count: count)
             }
+            // Most frames retrace a few paths and bury or free no surfel.
+            if refill || snapshot.contains(where: { $0.receiver.batches.contains(where: \.reburied) }) {
+                fills = Self.fills(snapshot, ids: ids, targets: targets, pixels: pixels)
+                for job in snapshot { for batch in job.receiver.batches { batch.reburied = false } }
+            }
         }
         // The first bounce, then each further one from the last.
         var last = Field(total), made = Field(total), first: Float = 0
@@ -460,6 +496,14 @@ final class IrradianceCache {
             return
         }
         var extra = [V3](repeating: .zero, count: total)
+        // A buried surfel takes the light of the open ones around it, so
+        // that a renderer reading between the two, on the wall right beside
+        // a sign, reads the wall's light and not the dark behind the sign.
+        if !fills.isEmpty {
+            for t in fills.targets { extra[t] -= last.store[t] }
+            fills.apply(last)
+            for t in fills.targets { extra[t] += last.store[t] }
+        }
         for _ in 0..<bounces {
             let from = last, into = made
             each { w in
@@ -481,6 +525,7 @@ final class IrradianceCache {
                     }
                 }
             }
+            fills.apply(into)
             var added: Float = 0
             for k in 0..<total {
                 extra[k] += into.store[k]
@@ -508,6 +553,13 @@ final class IrradianceCache {
         var taps = [(place: Int32, weight: V3)]()
         func rotate(_ p: V3) -> V3 { V3(p.x * cosine - p.z * sine, p.y, p.x * sine + p.z * cosine) }
         let traced = batch.paths.count == batch.surfels.count * count
+        let buried = (0..<batch.surfels.count).map { s in
+            traced && batch.paths[(s * count)..<((s + 1) * count)].filter {
+                dot($0.delta, $0.delta) < near * near
+            }.count * 2 > count
+        }
+        batch.reburied = buried != batch.buried
+        batch.buried = buried
         for (s, surfel) in batch.surfels.enumerated() {
             defer { spans.append(reads.count) }
             guard traced else { continue }
@@ -560,6 +612,68 @@ final class IrradianceCache {
         batch.reads = reads
         batch.weights = weights
         batch.linked = true
+    }
+
+    /// For each buried surfel, the open surfels beside it in the same
+    /// projection of its chart, and how much each counts: those that share
+    /// a side twice those that share a corner. A surfel with no open one
+    /// beside it waits for a ring filled before it, up to four rings deep.
+    private static func fills(_ jobs: [Job], ids: [Instance: Int32], targets: [Int32: Target],
+                              pixels: [Int32]) -> Fills {
+        var result = Fills()
+        var open = [Bool](), waiting = [Int](), later = [Int](), filled = [Int]()
+        for job in jobs {
+            guard job.receiver.batches.contains(where: { $0.buried.contains(true) }),
+                  let id = ids[job.key], let target = targets[id] else { continue }
+            let chart = job.receiver.chart, size = chart.size, rows = chart.height / 2
+            func place(_ pixel: Int) -> Int32 { pixels[target.start + pixel] }
+            open.removeAll(keepingCapacity: true)
+            for pixel in 0..<(chart.width * chart.height) { open.append(place(pixel) >= 0) }
+            waiting.removeAll(keepingCapacity: true)
+            for batch in job.receiver.batches where batch.buried.count == batch.surfels.count {
+                for (surfel, deep) in zip(batch.surfels, batch.buried) where deep {
+                    open[surfel.pixel] = false
+                    waiting.append(surfel.pixel)
+                }
+            }
+            waiting.sort()
+            for _ in 0..<4 where !waiting.isEmpty {
+                later.removeAll(keepingCapacity: true)
+                filled.removeAll(keepingCapacity: true)
+                for pixel in waiting {
+                    let row = pixel / chart.width, column = pixel % chart.width
+                    let side = row / rows, r = row % rows
+                    // The projection the pixel lies in: where its columns start and its size.
+                    let (start, across, down): (Int, Int, Int) = column < Int(size.y)
+                        ? (0, Int(size.y), Int(size.z))
+                        : column < Int(size.y + size.z) ? (Int(size.y), Int(size.z), Int(size.x))
+                        : (Int(size.y + size.z), Int(size.x), Int(size.y))
+                    let c = column - start, begun = result.sources.count
+                    var sum: Float = 0
+                    for dy in -1...1 {
+                        for dx in -1...1 where dx != 0 || dy != 0 {
+                            let x = c + dx, y = r + dy
+                            guard x >= 0, x < across, y >= 0, y < down else { continue }
+                            let other = (y + side * rows) * chart.width + start + x
+                            guard open[other] else { continue }
+                            let weight: Float = dx == 0 || dy == 0 ? 1 : 0.5
+                            result.sources.append(Int(place(other)))
+                            result.weights.append(weight)
+                            sum += weight
+                        }
+                    }
+                    guard sum > 0 else { later.append(pixel); continue }
+                    for i in begun..<result.weights.count { result.weights[i] /= sum }
+                    result.targets.append(Int(place(pixel)))
+                    result.spans.append(result.sources.count)
+                    filled.append(pixel)
+                }
+                // A ring is filled from the one before it, never from itself.
+                for pixel in filled { open[pixel] = true }
+                swap(&waiting, &later)
+            }
+        }
+        return result
     }
 
     /// A value for every surfel of every receiver, in one list. The work

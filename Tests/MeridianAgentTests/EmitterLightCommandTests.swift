@@ -174,6 +174,46 @@ final class EmitterLightCommandTests: XCTestCase {
         }
     }
 
+    /// The wall to the left and the right of the neon sign, from its edge
+    /// out to half a metre, is as bright in every rasteriser as in the path
+    /// trace, give or take a tenth. The irradiance chart's texels are about
+    /// 0.7 m wide, and those that lie on the wall hidden behind the sign see
+    /// nothing but the sign's back. The renderers read between them and the
+    /// open wall beside the sign, which came out a fifth darker than the
+    /// path trace there; the hidden texels now take the emitter light of the
+    /// open ones around them, and the band is within 2% in each rasteriser.
+    func testWallBesideTheNeonSignsSidesReadsLikeItsPathTrace() throws {
+        try load("NeonSign")
+        try call(#"{"op":"camera","position":[0,1.75,-2.4],"yaw":0,"pitch":0,"fovY":0.9}"#)
+        let width = 192, height = 108
+        let settings = try RenderSettings(width: width, height: height)
+        let game = session.game, aspect = Float(width) / Float(height)
+        let traced = game.scene(indirect: false, from: game.viewCamera, aspect: aspect)
+        let passes = PassTracer().render(traced, previous: nil, width: width, height: height, passes: [.object])
+        let sign = passes.coverage(of: "sign")
+        // The rows the sign spans, less two at top and bottom, and in each
+        // the wall from two pixels off the sign's side to half a metre.
+        var mask = [Bool](repeating: false, count: width * height)
+        let rows = (0..<height).filter { y in (0..<width).contains { sign[y * width + $0] > 0.5 } }
+        let top = try XCTUnwrap(rows.first), bottom = try XCTUnwrap(rows.last)
+        for y in (top + 2)...(bottom - 2) {
+            let row = (0..<width).filter { sign[y * width + $0] > 0.5 }
+            let left = row.first!, right = row.last!
+            let band = Int((0.5 / 3.2 * Float(right - left + 1)).rounded())
+            for x in max(0, left - band)...(left - 3) { mask[y * width + x] = true }
+            for x in (right + 3)...min(width - 1, right + band) { mask[y * width + x] = true }
+        }
+        XCTAssertGreaterThan(mask.filter { $0 }.count, 800)
+        let reference = lit(try RayRenderer().render(traced, settings: settings, samples: 48, bounces: 6), mask)
+        XCTAssertGreaterThan(reference, 0.02)
+        let scene = game.scene(indirect: true, from: game.viewCamera, aspect: aspect)
+        for (label, render) in try rasterisers(settings) {
+            let found = lit(try render(scene), mask)
+            print("wall beside the neon sign's sides, \(label): mean \(found) against path traced \(reference), \(found / reference - 1)")
+            XCTAssertEqual(found, reference, accuracy: reference * 0.1, label)
+        }
+    }
+
     /// The glossy red ball of the lamp room reflects the sky's horizon, as
     /// the room has no probe, and the reflection is blurred by the ball's
     /// roughness in every rasteriser. Down a column through the ball's
