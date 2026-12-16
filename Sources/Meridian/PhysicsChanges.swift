@@ -93,11 +93,14 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// A sustained contact that was already touching at the start of the slice
     /// (using each body's own inward normal drive so equal-gravity dynamic pairs
     /// keep their floor-like clearance), closes slower than a blow (`0.5 m/s`),
-    /// and still leaves closing speed past `slop / Game.timeStep` after the
-    /// velocity solve keeps its solved contact load. Before, a point loaded by a
-    /// joint or another body whose cold-started solve left a tiny residual
-    /// closing speed failed the `steady` check on the next substep and dropped
-    /// its load every substep while warm-started joints kept pushing into it.
+    /// and still leaves closing speed past `slop / Game.timeStep` (or past
+    /// `slop / duration` on a flat face patch with a centroid `meanSupport` row,
+    /// so redundant face corners cannot ratchet a rocking stack) after the
+    /// velocity solve keeps its solved contact load, excluding contested islands
+    /// where `IslandSolver.settle` ran. Before, a point loaded by a joint or
+    /// another body whose cold-started solve left a tiny residual closing speed
+    /// failed the `steady` check on the next substep and dropped its load every
+    /// substep while warm-started joints kept pushing into it.
     /// See `PhysicsConstraint.load`.
     case carried
     /// A spring whose `maxForce` is zero (such as `Ragdoll.slack`, kept on limp

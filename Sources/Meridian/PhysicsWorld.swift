@@ -481,6 +481,7 @@ struct PhysicsWorld {
         let start = constraints.count
         let shapes = ManifoldCache.key(i, j), kept = manifolds.loads(shapes), cached = warmStarts ? kept : []
         let borne = kept.reduce(0) { $0 + $1.normal }
+        let face = patch.hits.contains(where: \.meanSupport)
         var mean: ContactSurface?
         var mixed = false
         for hit in patch.hits {
@@ -506,7 +507,7 @@ struct PhysicsWorld {
             let warm = cached.first { $0.feature == hit.feature }
             constraints.append(PhysicsConstraint(left, right, report: report, a: bodies[left], b: bodies[right],
                                                  hit: offset, point: probe, surface: surface, localA: localA, localB: localB,
-                                                 duration: duration, shapes: shapes, warm: warm, holds: holds))
+                                                 duration: duration, shapes: shapes, warm: warm, holds: holds, face: face))
             work.depth = max(work.depth, hit.depth)
             if warm != nil { work.resumed += 1 }
         }

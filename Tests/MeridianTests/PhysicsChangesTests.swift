@@ -7,12 +7,12 @@ final class PhysicsChangesTests: XCTestCase {
     /// Checksums after 120 ticks: as each scene was before the corrections,
     /// and as it is with them. Only `carried` touches a stack of boxes.
     static let pinned: [(scene: PhysicsBenchmark, before: String, now: String)] = [
-        (.stack, "e36f61f9d8f06b54", "23c5a0a2650e7580"),
+        (.stack, "e36f61f9d8f06b54", "9b7fe24d997c489b"),
         (.bridge, "1efbdd701c663bdf", "8acd199983c68eac"),
-        (.pile, "118b2b9824c281f1", "26f48e87d46d7dd9"),
-        (.shapes, "cba83c2e693aa8f", "5b9bb1643caf0e77"),
+        (.pile, "118b2b9824c281f1", "e94fc52cf7f549b2"),
+        (.shapes, "cba83c2e693aa8f", "9b5c483b0d7982db"),
         (.cart, "112c02fed30a54e7", "2ee93e99dd290552"),
-        (.ragdolls, "4161b94bcbd5dc69", "3213ce08efd4a551")
+        (.ragdolls, "4161b94bcbd5dc69", "ce3eec5b84835cd5")
     ]
 
     func testWithEveryCorrectionLeftOutEachSceneIsSolvedAsItWasBefore() throws {
@@ -96,7 +96,8 @@ final class PhysicsChangesTests: XCTestCase {
     /// Which correction moves which scene: friction against spin moves
     /// whatever holds a ball, the answer of the locks whatever has a stop, a
     /// motor or joint friction, and only `carried` moves a stack of boxes (its
-    /// landing contacts keep their load sooner, settling at tick 37 instead of 38).
+    /// landing contacts keep their load when closing past `slop / duration`,
+    /// still settling at tick 38).
     func testEachCorrectionMovesOnlyTheScenesItTouches() throws {
         func moved(_ scene: PhysicsBenchmark, by change: PhysicsChange) throws -> Bool {
             try scene.run(ticks: 60, timed: false).checksum != scene.run(ticks: 60, timed: false, without: [change]).checksum
