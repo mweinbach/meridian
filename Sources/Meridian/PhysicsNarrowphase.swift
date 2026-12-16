@@ -237,3 +237,20 @@ extension ContactPatch {
         hits.append(contentsOf: kept)
     }
 }
+
+extension RigidBody {
+    /// Whether a face of this body looks along `outward`, a world direction:
+    /// so that a point where it touches along that direction lies on the
+    /// face and not on a corner or an edge. A box's six sides, a hull's
+    /// faces or any of the hulls of a decomposition; a round body has none.
+    func flat(along outward: D3) -> Bool {
+        let local = basis.inverse(outward)
+        let along = 1 - 1e-4
+        switch shape?.form {
+        case .hull(let hull): return hull.faces.contains { ($0.normal * local).sum() > along }
+        case .compound(let hulls): return hulls.contains { $0.faces.contains { ($0.normal * local).sum() > along } }
+        case .capsule, .cylinder, .mesh: return false
+        case nil: return radius == 0 && local.absolute.max() > along
+        }
+    }
+}
