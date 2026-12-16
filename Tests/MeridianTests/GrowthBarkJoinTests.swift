@@ -5,6 +5,23 @@ import XCTest
 /// the texture does not break in a ring where the branch leaves.
 final class GrowthBarkJoinTests: XCTestCase {
     static let tree = #""seed":3,"triangleBudget":60000,"trunk":{"length":3,"radius":0.2,"randomness":0.2},"levels":[{"count":5,"start":0.3,"length":0.6,"angle":1.0},{"count":4,"start":0.2,"length":0.5,"angle":0.8}]"#
+    static let oak = #"{"seed":3,"triangleBudget":80000,"trunk":{"length":4,"radius":0.26,"taper":0.3,"randomness":0.2,"flare":0.7},"levels":[{"count":8,"start":0.35,"length":0.75,"falloff":0.5,"angle":1.05,"randomness":0.35,"phototropism":0.5,"gravity":0.25},{"count":7,"start":0.15,"length":0.5,"angle":0.8,"randomness":0.45,"phototropism":0.3}],"envelope":{"kind":"ellipsoid","size":[8,7,8],"center":[0,3.8,0]},"bark":{"tile":[0.5,1]BLEND}}"#
+
+    /// Counts forked triangles whose carried (first) or own (second) UV set is mirrored.
+    static func mirrored(_ mesh: Mesh) -> (first: Int, second: Int, forked: Int) {
+        var first = 0, second = 0, forked = 0
+        for t in stride(from: 0, to: mesh.indices.count, by: 3) {
+            let v0 = mesh.vertices[Int(mesh.indices[t])]
+            let v1 = mesh.vertices[Int(mesh.indices[t + 1])]
+            let v2 = mesh.vertices[Int(mesh.indices[t + 2])]
+            guard v0.liquid != .zero || v1.liquid != .zero || v2.liquid != .zero else { continue }
+            forked += 1
+            let s0 = v0.fork.sets(v0.uv), s1 = v1.fork.sets(v1.uv), s2 = v2.fork.sets(v2.uv)
+            if GrowthBarkLayout.area(s0.first, s1.first, s2.first) < 0 { first += 1 }
+            if GrowthBarkLayout.area(s0.second, s1.second, s2.second) < 0 { second += 1 }
+        }
+        return (first, second, forked)
+    }
 
     private func wood(_ bark: String) throws -> Mesh {
         let recipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data("{\(Self.tree),\"bark\":\(bark)}".utf8))
@@ -106,9 +123,8 @@ final class GrowthBarkJoinTests: XCTestCase {
     /// A crowded crown, where branches of different limbs touch: the thinner
     /// eases out of the thicker's bark as a branch does out of its parent's.
     func testBranchesThatTouchRunOnToo() throws {
-        let oak = #"{"seed":3,"triangleBudget":80000,"trunk":{"length":4,"radius":0.26,"taper":0.3,"randomness":0.2,"flare":0.7},"levels":[{"count":8,"start":0.35,"length":0.75,"falloff":0.5,"angle":1.05,"randomness":0.35,"phototropism":0.5,"gravity":0.25},{"count":7,"start":0.15,"length":0.5,"angle":0.8,"randomness":0.45,"phototropism":0.3}],"envelope":{"kind":"ellipsoid","size":[8,7,8],"center":[0,3.8,0]},"bark":{"tile":[0.5,1]BLEND}}"#
         func build(_ blend: String) throws -> Mesh {
-            let json = oak.replacingOccurrences(of: "BLEND", with: blend)
+            let json = Self.oak.replacingOccurrences(of: "BLEND", with: blend)
             return try JSONDecoder().decode(GrowthRecipe.self, from: Data(json.utf8)).build(threads: 8).parts[0].mesh
         }
         let hard = Self.slips(try build(#","blend":0"#), mixed: true), eased = try build("")
@@ -190,5 +206,69 @@ final class GrowthBarkJoinTests: XCTestCase {
         tiled.uv = UVMapping(scale: V2(2, 2))
         try game.upsert(tiled)
         XCTAssertEqual(game.scene().draws.first?.material.forked, false, "a remapped tree reads its one eased set")
+
+        // Unbaked, a textured bark with the default identity UV mapping keeps its `_FORK` data across GLB.
+        var textured = bark.material
+        textured.albedo = try Texture2D(width: 2, height: 2, pixels: [V4](repeating: V4(1, 1, 1, 1), count: 4))
+        game.register(model: Model(parts: [.init(mesh: bark.mesh, material: textured)]), as: "texturedTree")
+        try game.upsert(Entity(id: "texturedTree", mesh: "texturedTree", position: .zero))
+        let texturedModel = try Model(data: game.exportGLB(entity: "texturedTree", bakeBlend: false), baseURL: FileManager.default.temporaryDirectory)
+        let readTextured = try XCTUnwrap(texturedModel.parts.first)
+        XCTAssertTrue(readTextured.material.forked, "an identity-mapped texture must keep _FORK")
+        XCTAssertEqual(readTextured.mesh.vertices.map(\.liquid), bark.mesh.vertices.map(\.liquid))
+    }
+
+    func testCarriedBarkHasNoMirroredTriangles() throws {
+        let simple = try wood(#"{"tile":[0.4,0.8]}"#)
+        let simpleMirrored = Self.mirrored(simple)
+        XCTAssertGreaterThan(simpleMirrored.forked, 0)
+        XCTAssertEqual(simpleMirrored.first, 0, "test tree has \(simpleMirrored.first) mirrored carried triangles")
+
+        let oakRecipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data(Self.oak.replacingOccurrences(of: "BLEND", with: "").utf8))
+        let oakMesh = try oakRecipe.build(threads: 8).parts[0].mesh
+        let oakMirrored = Self.mirrored(oakMesh)
+        XCTAssertGreaterThan(oakMirrored.forked, 0)
+        XCTAssertEqual(oakMirrored.first, 0, "oak tree has \(oakMirrored.first) mirrored carried triangles")
+        let oakSlip = Self.slips(oakMesh, mixed: true)
+        XCTAssertEqual(oakSlip.length, 0, "oak tree has \(oakSlip.length) m of slip (worst \(oakSlip.worst))")
+    }
+
+    func testThreeWayJunctionDoesNotSlip() throws {
+        let json = #"{"seed":7,"triangleBudget":30000,"trunk":{"length":2.5,"radius":0.2,"randomness":0},"levels":[{"count":4,"start":0.45,"end":0.45,"length":0.6,"radius":0.7,"angle":1.15,"arrangement":"whorl","whorl":4,"randomness":0}],"bark":{"tile":[0.3,0.6]}}"#
+        let recipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data(json.utf8))
+        let mesh = try recipe.build(threads: 4).parts[0].mesh
+
+        let branches = try recipe.skeleton()
+        let layout = GrowthBarkLayout(branches, floor: 0.005, junction: recipe.junction ?? 0.6, tile: V2(0.3, 0.6), blend: 2.5)
+        var ownersAtPlace: [SIMD3<UInt32>: Set<Int>] = [:]
+        for t in stride(from: 0, to: mesh.indices.count, by: 3) {
+            let p0 = mesh.vertices[Int(mesh.indices[t])].position
+            let p1 = mesh.vertices[Int(mesh.indices[t + 1])].position
+            let p2 = mesh.vertices[Int(mesh.indices[t + 2])].position
+            let owner = layout.owner((p0 + p1 + p2) / 3)
+            for p in [p0, p1, p2] {
+                ownersAtPlace[SIMD3(p.x.bitPattern, p.y.bitPattern, p.z.bitPattern), default: []].insert(owner)
+            }
+        }
+        let threeWay = ownersAtPlace.values.filter { $0.count >= 3 }.count
+        XCTAssertGreaterThan(threeWay, 0, "whorl test tree must contain at least one three-way junction")
+
+        let m = Self.mirrored(mesh)
+        XCTAssertGreaterThan(m.forked, 0)
+        XCTAssertEqual(m.first, 0, "whorl tree has \(m.first) mirrored carried triangles")
+        let slip = Self.slips(mesh, mixed: true)
+        XCTAssertEqual(slip.length, 0, "\(slip.length) m of edge slips at the whorl (worst \(slip.worst))")
+        XCTAssertLessThan(slip.worst, 0.05)
+    }
+
+    func testZeroBlendGivesHardJoinWithNoForkData() throws {
+        let recipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data("{\(Self.tree),\"bark\":{\"tile\":[0.4,0.8],\"blend\":0}}".utf8))
+        let part = try recipe.build(threads: 4).parts[0]
+        XCTAssertFalse(part.material.forked)
+        XCTAssertTrue(part.mesh.vertices.allSatisfy { $0.liquid == .zero })
+        let mixed = Self.slips(part.mesh, mixed: true)
+        let single = Self.slips(part.mesh, mixed: false)
+        XCTAssertEqual(mixed.length, single.length)
+        XCTAssertGreaterThan(mixed.length, 5)
     }
 }
