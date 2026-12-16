@@ -10,6 +10,8 @@ struct GrowthBarkLayout: Sendable {
     let branches: [GrowthBranch]
     let floor: Float
     let tile: V2
+    let blend: Float
+    let multiRoot: Bool
     /// Repeats round each branch, from the girth at its base.
     let around: [Float]
     /// The branches that grow from each branch.
@@ -39,6 +41,8 @@ struct GrowthBarkLayout: Sendable {
         self.branches = branches
         self.floor = floor
         self.tile = tile
+        self.blend = blend
+        self.multiRoot = blend > 0 && branches.reduce(0) { $0 + ($1.parent < 0 ? 1 : 0) } > 1
         around = branches.map { max(1, (2 * .pi * max($0.radii[0], floor) / tile.x).rounded()) }
         var low = V3(repeating: .infinity), high = -low
         for b in branches { for p in b.points { low = pointwiseMin(low, p); high = pointwiseMax(high, p) } }
@@ -72,9 +76,19 @@ struct GrowthBarkLayout: Sendable {
         touches = [[Int]](repeating: [], count: branches.count)
         followers = touches
         // A parent always comes before its children, so each join finds its parent's already made.
+        // Root stems after the first ease out of earlier stems they touch, keeping reach zero when none is near.
         if blend > 0 {
-            for i in branches.indices where branches[i].parent >= 0 { join(i, blend: blend) }
+            for i in branches.indices {
+                if branches[i].parent >= 0 {
+                    join(i, blend: blend)
+                } else if i > 0 {
+                    reach[i] = blend * max(branches[i].radii[0], floor)
+                }
+            }
             touches = GrowthBarkLayout.touching(branches, reach: reach, floor: floor, boxes: boxes)
+            for i in branches.indices where branches[i].parent < 0 && touches[i].isEmpty {
+                reach[i] = 0
+            }
             followers = children
             for (b, list) in touches.enumerated() { for other in list { followers[other].append(b) } }
         }
@@ -119,8 +133,13 @@ struct GrowthBarkLayout: Sendable {
             if c.axis < best { (best, segment, t) = (c.axis, s, c.t) }
         }
         let a = branch.points[segment - 1], e = branch.points[segment] - a
-        // Below the base an eased branch counts on downward, where a hard join holds the base's value.
-        if segment == 1, t == 0, reach[b] > 0, dot(e, e) > 0 { t = min(0, dot(p - a, e) / dot(e, e)) }
+        // Below the base an eased branch (and root stems of a multi-stem growth) counts
+        // on downward so a shared base cap does not collapse to a line; past the tip,
+        // count on along the end segment so a rounded tip cap does not collapse either.
+        if segment == 1, t == 0, (reach[b] > 0 || (branch.parent < 0 && multiRoot)), dot(e, e) > 0 {
+            t = min(0, dot(p - a, e) / dot(e, e))
+        }
+        if segment == branch.points.count - 1, t == 1, dot(e, e) > 0 { t = max(1, dot(p - a, e) / dot(e, e)) }
         let tangent = length(e) > 0 ? normalized(e) : V3(0, 1, 0), mix = max(0, t)
         var normal = branch.normals[segment - 1] * (1 - mix) + branch.normals[segment] * mix
         normal = normalized(normal - tangent * dot(normal, tangent))
@@ -147,7 +166,8 @@ struct GrowthBarkLayout: Sendable {
         // The branches at each place on the wood, the first four found: enough
         // to tell where a branch meets another. A crease splits a place into
         // several vertices, so they are gathered by position.
-        var found = [SIMD4<Int32>](), spot = [UInt32](repeating: 0, count: reach.contains { $0 > 0 } ? vertices.count : 0)
+        var found = [SIMD4<Int32>](), spot = [UInt32](repeating: 0, count: (reach.contains { $0 > 0 } || multiRoot) ? vertices.count : 0)
+        var layout = self
         if !spot.isEmpty {
             var welded: [SIMD3<UInt32>: UInt32] = [:]
             welded.reserveCapacity(vertices.count)
@@ -165,45 +185,81 @@ struct GrowthBarkLayout: Sendable {
                     if found[i][k] < 0 { found[i][k] = b; break }
                 }
             }
+            // Wide junction fillets can bridge two branches whose capsules sit farther
+            // apart than `reach`; record any non-sibling pair that shares a vertex.
+            for here in found {
+                for i in 0..<4 {
+                    let a = Int(here[i])
+                    if a < 0 { break }
+                    for j in (i + 1)..<4 {
+                        let c = Int(here[j])
+                        if c < 0 { break }
+                        let lo = min(a, c), hi = max(a, c)
+                        let parent = layout.branches[hi].parent
+                        guard lo != parent, parent < 0 || layout.branches[lo].parent != parent else { continue }
+                        if !layout.touches[hi].contains(lo) {
+                            layout.touches[hi].append(lo)
+                            layout.followers[lo].append(hi)
+                            if layout.reach[hi] == 0 {
+                                layout.reach[hi] = blend * max(layout.branches[hi].radii[0], floor)
+                            }
+                        }
+                    }
+                }
+            }
         }
-        let gathered = found, places = spot
+        let active = layout, gathered = found, places = spot
         /// Where a vertex lies where a branch's wood meets its parent's, a
         /// sibling's, or that of a branch it touches and eases out of: whose
-        /// coordinates it takes there, the parent's for a sibling. Else -1.
+        /// coordinates it takes there. Direct parent comes first, then the
+        /// earliest touching branch present at the vertex (so siblings meeting
+        /// a third branch both match it), then the parent for a sibling alone.
         @Sendable func meets(_ v: UInt32, _ b: Int) -> Int {
-            let parent = branches[b].parent
-            guard !gathered.isEmpty, parent >= 0, reach[b] > 0 else { return -1 }
+            let parent = active.branches[b].parent
+            guard !gathered.isEmpty, active.reach[b] > 0 else { return -1 }
             let here = gathered[Int(places[Int(v)])]
-            var met = -1
+            var met = -1, hasSibling = false
             for k in 0..<4 where here[k] >= 0 && Int(here[k]) != b {
                 let other = Int(here[k])
-                if other == parent || branches[other].parent == parent { return parent }
-                if met < 0, touches[b].contains(other) { met = other }
+                if parent >= 0 && other == parent { return parent }
+                if active.touches[b].contains(other) {
+                    if met < 0 || other < met { met = other }
+                } else if parent >= 0 && active.branches[other].parent == parent {
+                    hasSibling = true
+                }
             }
-            return met
+            return met >= 0 ? met : (hasSibling ? parent : -1)
         }
         // How far each corner has eased, and out of whose coordinates.
         let eased = formParallelMap(jobs, threads: threads) { job -> [[(weight: Float, from: Int)]?] in
             (job * portion..<min(count, (job + 1) * portion)).map { t in
-                eases((0..<3).map { vertices[Int(indices[3 * t + $0])].position }, on: owners[t]) { i, branch in meets(indices[3 * t + i], branch) }
+                active.eases((0..<3).map { vertices[Int(indices[3 * t + $0])].position }, on: owners[t]) { i, branch in meets(indices[3 * t + i], branch) }
             }
         }.flatMap { $0 }
         let keeps = GrowthBarkLayout.keeping(eased, owners: owners, places: places, indices: indices) { meets(indices[$0], $1) >= 0 }
-        var corners = formParallelMap(jobs, threads: threads) { job -> [Eased] in
-            (job * portion..<min(count, (job + 1) * portion)).map { t in
-                let p = (0..<3).map { vertices[Int(indices[3 * t + $0])].position }
-                let b = owners[t]
-                @Sendable func held(_ i: Int, _ branch: Int) -> Int {
-                    let v = indices[3 * t + i], met = meets(v, branch)
-                    return met < 0 && keeps.contains(UInt64(places.isEmpty ? 0 : places[Int(v)]) << 32 | UInt64(branch)) ? GrowthBarkLayout.keeps : met
+        func buildCorners(fullSight: Set<Int>) -> [Eased] {
+            formParallelMap(jobs, threads: threads) { job -> [Eased] in
+                (job * portion..<min(count, (job + 1) * portion)).map { t in
+                    let p = (0..<3).map { vertices[Int(indices[3 * t + $0])].position }
+                    let b = owners[t]
+                    @Sendable func held(_ i: Int, _ branch: Int) -> Int {
+                        let v = indices[3 * t + i], met = meets(v, branch)
+                        return met < 0 && keeps.contains(UInt64(places.isEmpty ? 0 : places[Int(v)]) << 32 | UInt64(branch)) ? GrowthBarkLayout.keeps : met
+                    }
+                    let first = eased[t].map { e in (0..<3).map { held($0, b) == GrowthBarkLayout.keeps ? (Float(1), -1) : e[$0] } }
+                    let c = active.corners(p, on: b, via: -1, meets: held, eased: first, fullSight: fullSight.contains(b))
+                    return Eased(branch: b, from: c.from, own: c.own, under: c.under, weight: c.weight,
+                                 met: (0..<3).map { meets(indices[3 * t + $0], b) })
                 }
-                let first = eased[t].map { e in (0..<3).map { held($0, b) == GrowthBarkLayout.keeps ? (Float(1), -1) : e[$0] } }
-                let c = self.corners(p, on: b, via: -1, meets: held, eased: first)
-                return Eased(branch: b, from: c.from, own: c.own, under: c.under, weight: c.weight,
-                             met: (0..<3).map { meets(indices[3 * t + $0], b) })
-            }
-        }.flatMap { $0 }
-        GrowthBarkLayout.unfold(&corners, places: places, indices: indices)
+            }.flatMap { $0 }
+        }
+        var corners = buildCorners(fullSight: [])
+        let retry = GrowthBarkLayout.unfold(&corners, vertices: vertices, tile: tile, places: places, indices: indices)
+            .filter { active.branches[$0].parent >= 0 }
+        if !retry.isEmpty {
+            corners = buildCorners(fullSight: retry)
+            _ = GrowthBarkLayout.unfold(&corners, vertices: vertices, tile: tile, places: places, indices: indices)
+        }
         var place: [Corner: UInt32] = [:], out: [Vertex] = [], result: [UInt32] = []
         place.reserveCapacity(vertices.count * 5 / 4)
         out.reserveCapacity(vertices.count * 5 / 4)

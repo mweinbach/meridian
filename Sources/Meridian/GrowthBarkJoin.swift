@@ -48,10 +48,10 @@ extension GrowthBarkLayout {
     /// out of there: the parent's, which a sibling's meet too, or those of
     /// the branch it touches.
     func weight(_ p: V3, of b: Int, turn: Float) -> (weight: Float, from: Int) {
-        let inside = 0.5 + 0.5 * cosf(2 * .pi * turn)
-        let reach = reach[b] * (1 - (1 - GrowthBarkLayout.crotch) * inside * inside)
-        let span = reach * GrowthBarkLayout.tie
         let parent = branches[b].parent, own = distance(p, to: b)
+        let inside = 0.5 + 0.5 * cosf(2 * .pi * turn)
+        let reach = parent >= 0 ? reach[b] * (1 - (1 - GrowthBarkLayout.crotch) * inside * inside) : reach[b]
+        let span = reach * GrowthBarkLayout.tie
         // The nearest of them, and the nearest other, as far out as either matters.
         var first = (margin: reach + span, from: parent), second = reach + span
         func consider(_ other: Int, _ gain: Float, as source: Int) {
@@ -65,8 +65,10 @@ extension GrowthBarkLayout {
                 second = min(second, m)
             }
         }
-        consider(parent, 1, as: parent)
-        for other in children[parent] where other != b { consider(other, GrowthBarkLayout.siblings, as: parent) }
+        if parent >= 0 {
+            consider(parent, 1, as: parent)
+            for other in children[parent] where other != b { consider(other, GrowthBarkLayout.siblings, as: parent) }
+        }
         for other in touches[b] { consider(other, GrowthBarkLayout.siblings, as: other) }
         let x = max(0, min(1, first.margin / reach)), apart = max(0, min(1, (second - first.margin) / span))
         // Near the foot of a branch that eases out of this one, this one keeps
@@ -86,10 +88,10 @@ extension GrowthBarkLayout {
     static func touching(_ branches: [GrowthBranch], reach: [Float], floor: Float, boxes: [(low: V3, high: V3)]) -> [[Int]] {
         branches.indices.map { b in
             let parent = branches[b].parent
-            guard parent >= 0, reach[b] > 0 else { return [] }
+            guard reach[b] > 0 else { return [] }
             let gap = reach[b]
             return (0..<b).filter { x in
-                guard x != parent, branches[x].parent != parent || branches[x].parent < 0 else { return false }
+                guard x != parent, parent < 0 || branches[x].parent != parent else { return false }
                 let near = pointwiseMax(pointwiseMax(boxes[x].low - boxes[b].high, boxes[b].low - boxes[x].high), V3(repeating: 0))
                 guard length(near) < gap else { return false }
                 let one = branches[b], two = branches[x]
@@ -138,7 +140,7 @@ extension GrowthBarkLayout {
     /// alone there, as that other's triangles show them; `keeps` where it
     /// keeps its own there; -1 for the rest.
     func eases(_ p: [V3], on b: Int, meets: (Int, Int) -> Int) -> [(weight: Float, from: Int)]? {
-        guard branches[b].parent >= 0, reach[b] > 0 else { return nil }
+        guard reach[b] > 0 else { return nil }
         return (0..<3).map { i in
             let met = meets(i, b)
             if met == GrowthBarkLayout.keeps { return (1, -1) }
@@ -152,7 +154,8 @@ extension GrowthBarkLayout {
     /// from them to its own, and whose they are. `meets` is as `eases`
     /// takes it; `eased`, when given, is what `eases` gave.
     func corners(_ p: [V3], on b: Int, via child: Int, meets: (Int, Int) -> Int,
-                 eased given: [(weight: Float, from: Int)]? = nil) -> (own: [V2], under: [V2]?, weight: [Float], from: Int) {
+                 eased given: [(weight: Float, from: Int)]? = nil,
+                 fullSight: Bool = false) -> (own: [V2], under: [V2]?, weight: [Float], from: Int) {
         let spots = p.map { place($0, on: b) }
         var turns = spots.map(\.turn)
         if child >= 0 { turns = turns.map { anchor[child] + GrowthBarkLayout.half($0 - anchor[child]) } }
@@ -171,15 +174,25 @@ extension GrowthBarkLayout {
         // The whole triangle eases out of one branch's coordinates: the one its most eased corner does.
         let from = eased.min { $0.weight < $1.weight }!.from
         var under: [V2]
-        if from == parent {
+        if parent >= 0 && from == parent {
             // The parent's coordinates at a corner are those where a ray from the
             // branch's base through the corner leaves the parent, eased in from
             // the corner itself as the weight leaves 0 so the projection is smooth
             // across the parent- or sibling-shared seam edges.
+            // Sighted projection is tapered toward the crotch (`inside * inside`),
+            // where radial projection folds back toward the parent's axis; the
+            // outside of the fork keeps its undistorted radial coordinates unless
+            // a stalled unfold asks for full sighting on this branch.
             let shared = (0..<3).map { meets($0, b) == parent }
             let seen = (0..<3).map { i -> V3 in
                 guard !shared[i], w[i] > 0 else { return p[i] }
-                let t = min(1, w[i] / GrowthBarkLayout.sight), s = t * t * (3 - 2 * t)
+                let t = min(1, w[i] / GrowthBarkLayout.sight)
+                var s = t * t * (3 - 2 * t)
+                if !fullSight {
+                    let inside = 0.5 + 0.5 * cosf(2 * .pi * spots[i].turn)
+                    s *= inside * inside
+                }
+                guard s > 0 else { return p[i] }
                 return p[i] + (sighted(p[i], from: b) - p[i]) * s
             }
             under = mapped(seen, on: parent, via: b) { i, branch in shared[i] ? meets(i, branch) : -1 }
