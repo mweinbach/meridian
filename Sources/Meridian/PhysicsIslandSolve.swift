@@ -314,8 +314,9 @@ extension PhysicsWorld {
             }
         }
         solved.removeAll()
+        let carry = changes.carried
         for row in constraints {
-            if let load = row.load(over: duration, sustained: sustained) { solved.append(load, to: row.shapes) }
+            if let load = row.load(over: duration, sustained: sustained, carry: carry) { solved.append(load, to: row.shapes) }
         }
         solved.close()
         swap(&manifolds, &solved)

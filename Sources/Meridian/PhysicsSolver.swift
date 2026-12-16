@@ -37,6 +37,10 @@ struct PhysicsConstraint {
     let point: D3
     private let feature: ContactFeature
     private let warm: ContactLoad?
+    /// Closing speed (m/s) at or above which a contact counts as a blow: it may
+    /// bounce when restitution is set, and may not raise a kept warm-start load.
+    static let blowSpeed = 0.5
+
     /// The approach is no faster than the loads driving it: support, not a blow.
     private let steady: Bool
     private let localA: V3
@@ -104,7 +108,7 @@ struct PhysicsConstraint {
         steady = -speed <= supportSpeed
         let other = j == 0 ? a.material : b.material
         let restitution = pair?.restitution ?? Double(min(a.material.restitution, other.restitution))
-        bounce = speed < -max(0.5, supportSpeed) ? -speed * restitution : 0
+        bounce = speed < -max(Self.blowSpeed, supportSpeed) ? -speed * restitution : 0
         friction = pair?.friction ?? Double(a.material.friction * other.friction).squareRoot()
         if surface.rollingLimit > 0 {
             let slide = incident - speed * n
@@ -215,15 +219,20 @@ struct PhysicsConstraint {
         b.angular -= u.angularB * next.x + v.angularB * next.y
     }
 
-    /// The sustained load to resume from. A blow, or a slice that continuous
-    /// collision cut short, measures an impulse and not the steady force, so
-    /// it may not raise the estimate. It may lower it: when the solver took
+    /// The sustained load to resume from. A slice that continuous collision
+    /// cut short, or a real blow (closing at or above `blowSpeed`), measures
+    /// an impulse and not the steady force, so it may not raise the estimate.
+    /// With `carry` (`PhysicsChange.carried`), slower sustained approaches are
+    /// kept even when they exceed `supportSpeed`, matching joint warm-starting
+    /// so a contact loaded across a joint or mass ratio cannot stay trapped in
+    /// a cold start. It may always lower the estimate: when the solver took
     /// back part of what was resumed, the point no longer bears that much,
     /// and resuming the old figure again would push the bodies apart.
-    func load(over duration: Double, sustained: Bool) -> ContactLoad? {
+    func load(over duration: Double, sustained: Bool, carry: Bool = true) -> ContactLoad? {
         guard impulse > 0 else { return nil }
         let scale = 1 / duration
-        if !(steady && sustained) {
+        let keep = sustained && (steady || (carry && -incident.projected(on: normal.axis) < Self.blowSpeed))
+        if !keep {
             guard let warm else { return nil }
             if impulse * scale >= warm.normal { return warm }
         }

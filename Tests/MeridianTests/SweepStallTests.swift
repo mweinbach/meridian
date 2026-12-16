@@ -9,10 +9,10 @@ import XCTest
 final class SweepStallTests: XCTestCase {
     func testAHeapOfFiguresKeepsFallingWhileItsLimbsMeet() throws {
         // Whether the limbs meet that way is a matter of how the heap falls.
-        // They do in the one that falls without `rollingLoad` and `corners`,
-        // so the rule is held against that heap as well as the one that
-        // falls now.
-        for without in [Set<PhysicsChange>(), [.rollingLoad], [.rollingLoad, .corners]] {
+        // They do in the one that falls without `rollingLoad`, `corners` and
+        // `carried`, so the rule is held against that heap as well as the one
+        // that falls now.
+        for without in [Set<PhysicsChange>(), [.rollingLoad], [.rollingLoad, .corners], [.rollingLoad, .corners, .carried]] {
             let heap = try PhysicsBenchmark.ragdolls.run(ticks: 80, timed: false, without: without)
             // Four substeps a tick, and a cut for each blow.
             XCTAssertLessThan(heap.slices, 80 * 6)
@@ -20,7 +20,7 @@ final class SweepStallTests: XCTestCase {
         }
         // Left out, three pairs of limbs spend all sixty-four slices of each
         // of twenty-five ticks on nothing, and the heap is still coming down.
-        let stalled = try PhysicsBenchmark.ragdolls.run(ticks: 80, timed: false, without: [.stalls, .rollingLoad, .corners])
+        let stalled = try PhysicsBenchmark.ragdolls.run(ticks: 80, timed: false, without: [.stalls, .rollingLoad, .corners, .carried])
         XCTAssertGreaterThan(stalled.slices, 80 * 20)
         XCTAssertGreaterThan(stalled.kineticEnergy, 1000)
     }

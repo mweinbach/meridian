@@ -90,13 +90,20 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// had it. Only with `corners`. See `ContactSurfaces.contact` and
     /// `RigidBody.flat(along:)`.
     case meshCorners
+    /// A sustained slice closing slower than a blow (`0.5 m/s`) keeps its
+    /// solved contact load, even when the closing speed exceeds the pair's own
+    /// driven `supportSpeed`. Before, a point loaded by a joint or another body
+    /// whose cold-started solve left a tiny residual closing speed failed the
+    /// `steady` check on the next substep and dropped its load every substep
+    /// while warm-started joints kept pushing into it. See `PhysicsConstraint.load`.
+    case carried
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
-    var shared = true, meshCorners = true
+    var shared = true, meshCorners = true, carried = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -114,5 +121,6 @@ struct PhysicsChanges: Equatable {
         wedged = !left.contains(.wedged)
         shared = !left.contains(.shared)
         meshCorners = !left.contains(.meshCorners)
+        carried = !left.contains(.carried)
     }
 }
