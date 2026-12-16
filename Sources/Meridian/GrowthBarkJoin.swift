@@ -35,6 +35,11 @@ extension GrowthBarkLayout {
     /// bark does not slip where three or more branches meet.
     static let tie: Float = 0.5
 
+    /// Weight over which the carried parent coordinates ease from the corner
+    /// itself to the ray-sighted point on the parent, so they do not step
+    /// across the jagged trunk-branch seam.
+    static let sight: Float = 0.35
+
     /// How far a point on a branch has come from the coordinates it eases
     /// out of to its own: 0 where the branch meets its parent, a sibling or
     /// a branch it touches, 1 from `reach` metres out, and sooner toward
@@ -168,10 +173,15 @@ extension GrowthBarkLayout {
         var under: [V2]
         if from == parent {
             // The parent's coordinates at a corner are those where a ray from the
-            // branch's base through the corner leaves the parent, except on the
-            // vertices the branch shares with its parent's or a sibling's triangles.
+            // branch's base through the corner leaves the parent, eased in from
+            // the corner itself as the weight leaves 0 so the projection is smooth
+            // across the parent- or sibling-shared seam edges.
             let shared = (0..<3).map { meets($0, b) == parent }
-            let seen = (0..<3).map { shared[$0] ? p[$0] : sighted(p[$0], from: b) }
+            let seen = (0..<3).map { i -> V3 in
+                guard !shared[i], w[i] > 0 else { return p[i] }
+                let t = min(1, w[i] / GrowthBarkLayout.sight), s = t * t * (3 - 2 * t)
+                return p[i] + (sighted(p[i], from: b) - p[i]) * s
+            }
             under = mapped(seen, on: parent, via: b) { i, branch in shared[i] ? meets(i, branch) : -1 }
         } else {
             under = mapped(p, on: from, via: -1, meets: meets)
