@@ -73,7 +73,7 @@ struct PhysicsConstraint {
 
     init(_ i: Int, _ j: Int, report: Int, a: RigidBody, b: RigidBody, hit: PhysicsHit,
          point: D3, surface: ContactSurface, localA: V3, localB: V3?, duration: Double,
-         shapes: UInt64 = 0, warm: ContactLoad? = nil, holds: Bool = true) {
+         shapes: UInt64 = 0, warm: ContactLoad? = nil, holds: Bool = true, face: Bool = false) {
         self.i = i
         self.j = j
         self.report = report
@@ -121,7 +121,13 @@ struct PhysicsConstraint {
                         max(0, b.external.velocity(at: rb).projected(on: n)))
         let carryClear = holds && drive > 0 ? min(drive * duration, 0.005 * duration / drive) : 0
         mayCarry = hit.depth + speed * duration >= -slop - carryClear && -speed < Self.blowSpeed
-        carryNoise = noise
+        // A flat face patch (with a centroid `meanSupport` row across 3+ corners)
+        // shares its weight across redundant rows. When a stack rocks, keeping a
+        // corner or re-impact row on a sub-slop-per-slice residual ratchets the
+        // tilt from side to side. Require a residual closing past `slop` within
+        // the slice itself (`slop / duration`), while keeping the per-tick floor
+        // (`slop / Game.timeStep`) for single-point and edge contacts.
+        carryNoise = face ? (duration > 0 ? max(noise, slop / duration) : .infinity) : noise
         let other = j == 0 ? a.material : b.material
         let restitution = pair?.restitution ?? Double(min(a.material.restitution, other.restitution))
         bounce = speed < -max(Self.blowSpeed, supportSpeed) ? -speed * restitution : 0
@@ -240,9 +246,11 @@ struct PhysicsConstraint {
     /// an impulse and not the steady force, so it may not raise the estimate.
     /// With `carry` (`PhysicsChange.carried`), an already-touching sustained
     /// contact closing below `blowSpeed` also keeps its load when the velocity
-    /// solve still leaves closing speed past the `slop / Game.timeStep` noise
-    /// floor, so a contact loaded across a joint or mass ratio cannot stay
-    /// trapped in a cold start while converged contacts keep the `steady` rule.
+    /// solve still leaves closing speed past `slop / Game.timeStep` (or past
+    /// `slop / duration` on a flat face patch with a centroid `meanSupport`
+    /// row, so redundant corners cannot ratchet a rocking stack), so a contact
+    /// loaded across a joint or mass ratio cannot stay trapped in a cold start
+    /// while converged contacts keep the `steady` rule.
     /// It may always lower the estimate: when the solver took back part of what
     /// was resumed, the point no longer bears that much, and resuming the old
     /// figure again would push the bodies apart.

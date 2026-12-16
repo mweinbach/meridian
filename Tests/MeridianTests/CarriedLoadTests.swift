@@ -4,14 +4,17 @@ import XCTest
 /// Regression tests for `PhysicsChange.carried`: sustained contacts that were
 /// already touching at the start of the slice (under each body's own inward
 /// normal drive), close slower than `PhysicsConstraint.blowSpeed`, and still
-/// leave closing speed past `slop / Game.timeStep` after the velocity solve
+/// leave closing speed past `slop / Game.timeStep` (or `slop / duration` on a
+/// flat face patch with a centroid `meanSupport` row) after the velocity solve
 /// keep their solved warm-start load, breaking the cold-start trap on
-/// `ragdolls` at `wedged` without perturbing converged or gap-crossing hits.
+/// `ragdolls` at `wedged` without perturbing converged/gap-crossing hits or
+/// ratcheting rocking face-face stacks.
 final class CarriedLoadTests: XCTestCase {
     private static let dt = Game.timeStep / Double(WorldPhysics().substeps)
 
     private func solvedRow(closing: Double, depth: Double = 0.00005, tangent: Double = 0.1,
-                           warm: ContactLoad? = nil, dynamicOther: Bool = false) -> PhysicsConstraint {
+                           warm: ContactLoad? = nil, dynamicOther: Bool = false,
+                           face: Bool = false) -> PhysicsConstraint {
         let g = RigidMotion(linear: D3(0, -WorldPhysics.standardGravity * Self.dt, 0))
         var other = dynamicOther
             ? RigidBody(Entity(id: "other", position: D3(0, -0.5, 0), body: Body(mass: 10, restitution: 0, friction: 0.5)))
@@ -24,7 +27,7 @@ final class CarriedLoadTests: XCTestCase {
         let surface = ContactSurface(pair: nil, water: nil, wetness: 0, rollingRadius: 0, rollingLimit: 0)
         var row = PhysicsConstraint(1, dynamicOther ? 2 : 0, report: 0, a: box, b: other, hit: hit, point: .zero,
                                     surface: surface, localA: V3(0, -0.5, 0), localB: dynamicOther ? V3(0, 0.5, 0) : nil,
-                                    duration: Self.dt, shapes: 1, warm: warm)
+                                    duration: Self.dt, shapes: 1, warm: warm, face: face)
         var a = box.motion, b = other.motion
         _ = row.solve(&a, &b)
         return row
@@ -56,6 +59,19 @@ final class CarriedLoadTests: XCTestCase {
         XCTAssertEqual(rising.load(over: Self.dt, sustained: true, a: tinyResidual, carry: true), small)
         let raised = try XCTUnwrap(rising.load(over: Self.dt, sustained: true, a: residual, carry: true))
         XCTAssertEqual(raised.normal, rising.impulse / Self.dt, accuracy: 1e-9)
+
+        // On a flat face patch (with a centroid `meanSupport` row across 3+ corners),
+        // require closing speed past `slop / duration` (0.0024 m/s at 4 substeps)
+        // rather than `slop / Game.timeStep` (0.0006 m/s), so sub-slop-per-slice
+        // residuals neither raise a rocking corner nor lock in a cold re-impact spike.
+        let faceCold = solvedRow(closing: 0.05, face: true)
+        let faceWarm = solvedRow(closing: 0.05, warm: small, face: true)
+        let strongResidual = RigidMotion(linear: D3(0, -0.003, 0))
+        XCTAssertNil(faceCold.load(over: Self.dt, sustained: true, a: residual, carry: true), "0.002 < slop / dt on a face patch")
+        XCTAssertEqual(faceWarm.load(over: Self.dt, sustained: true, a: residual, carry: true), small)
+        XCTAssertNotNil(faceCold.load(over: Self.dt, sustained: true, a: strongResidual, carry: true), "0.003 > slop / dt still carries")
+        XCTAssertEqual(try XCTUnwrap(faceWarm.load(over: Self.dt, sustained: true, a: strongResidual, carry: true)).normal,
+                       faceWarm.impulse / Self.dt, accuracy: 1e-9)
 
         // Two dynamic bodies in equal gravity have cancelled `bias = 0`, yet
         // keep the floor-like start-of-slice clearance from their own drive.
@@ -125,5 +141,46 @@ final class CarriedLoadTests: XCTestCase {
         rec328.physicsWorld.changes = PhysicsChanges(without: wedged)
         XCTAssertNotNil(restTick(of: rec328, limit: 150), "enabling carried mid-crawl should settle k=328")
         XCTAssertNil(restTick(of: crawl328, limit: 150), "leaving carried off should keep k=328 awake")
+    }
+
+    /// A yawed stack of four hull crates topped by an off-centre hull wedge
+    /// (from `ColliderDynamicsTests.testStacksOfRoundAndHullShapesStayUp`) has
+    /// flat 5–9 row face patches. Before raising the face-patch residual gate
+    /// to `slop / duration`, `carried` ratcheted `crate0-floor` corner loads
+    /// and carried the cold re-impact spike on `crate0-crate1`, keeping the
+    /// tower creeping past tick 600 on 100/100 gravity perturbations at 4 substeps.
+    func testYawedHullStackSleepsWithoutRatcheting() throws {
+        let wedge = prismMesh([(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5)])
+        let base = Game(terrain: false)
+        base.register(mesh: wedge, as: "wedge")
+        try base.upsert(Entity(id: "floor", position: D3(0, -0.5, 0), scale: V3(30, 1, 30), solid: true))
+        for i in 0..<4 {
+            try base.upsert(Entity(id: "crate\(i)", position: D3(3, 0.3 + 0.6 * Double(i), 0),
+                                   scale: V3(0.9, 0.6, 0.9), yaw: Float(i) * 0.4,
+                                   body: Body(restitution: 0, shape: .hull)))
+        }
+        try base.upsert(Entity(id: "wedge", mesh: "wedge", position: D3(3, 2.8, 0),
+                               scale: V3(0.8, 0.8, 0.8), body: Body(restitution: 0, shape: .hull)))
+        let start = base.entities
+        let cases: [(substeps: Int, k: Int)] = (0..<20).map { (4, $0) } + [(8, 0)]
+        for (substeps, k) in cases {
+            let game = try base.fork()
+            var physics = WorldPhysics()
+            physics.substeps = substeps
+            physics.gravity = WorldPhysics.standardGravity * (1 + Double(k) * 1e-6)
+            game.physics = physics
+            let rest = restTick(of: game, limit: 600)
+            XCTAssertNotNil(rest, "hull stack should sleep at substeps=\(substeps) k=\(k)")
+            for id in ["crate0", "crate1", "crate2", "crate3", "wedge"] {
+                let now = try XCTUnwrap(game.entities[id])
+                let before = try XCTUnwrap(start[id])
+                XCTAssertLessThan((now.position - before.position).norm, 0.02, "\(id) substeps=\(substeps) k=\(k)")
+                XCTAssertLessThan(now.velocity.norm, 0.002, "\(id) substeps=\(substeps) k=\(k)")
+            }
+        }
+        // Matches `without: [.carried]` exactly on the solo stack at default substeps.
+        let withCarried = try base.fork(), withoutCarried = try base.fork()
+        withoutCarried.physicsWorld.changes = PhysicsChanges(without: [.carried])
+        XCTAssertEqual(restTick(of: withCarried, limit: 600), restTick(of: withoutCarried, limit: 600))
     }
 }
