@@ -139,7 +139,11 @@ struct ContactSurfaces {
         // corner or an edge of its own, and not where a face of the body
         // rests on a peak or a ridge (Docs/Settling.md); without, a pair
         // with a mesh is left out.
-        let size = min(a.half.min() > 0 ? a.half.min() : .infinity, b.half.min() > 0 ? b.half.min() : .infinity)
+        // A triangle mesh is a surface, not a thin body; a flat sheet's
+        // `half` is clamped to 0.01 m for solver tolerances (PhysicsShapeBuild).
+        let spanA = a.mesh == nil && a.half.min() > 0 ? a.half.min() : .infinity
+        let spanB = b.mesh == nil && b.half.min() > 0 ? b.half.min() : .infinity
+        let size = min(spanA, spanB)
         var corner = resists && corners && radius == 0 && rows == 1 && size.isFinite
         if corner && (a.mesh != nil || b.mesh != nil) {
             if meshCorners, let normal, (a.mesh == nil) != (b.mesh == nil) {
