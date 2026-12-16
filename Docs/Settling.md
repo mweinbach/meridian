@@ -1,6 +1,6 @@
 # Driven bodies, friction against turning, and bodies that settle
 
-Fifteen corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
+Sixteen corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
 
 | `without` | What it leaves out |
 | --- | --- |
@@ -19,13 +19,14 @@ Fifteen corrections to the rigid-body solver. Each can be left out for a measure
 | `wedged` | Sleep for a body its contacts lift by half its weight, friction included |
 | `shared` | A corner's friction against spin bounded by what its sliding friction leaves of one budget, under `corners` |
 | `meshCorners` | `corners` applied against a triangle mesh where the other body meets it with a corner or an edge rather than a face |
+| `carried` | A sustained slice closing below 0.5 m/s keeps its solved contact load, even above its own driven `supportSpeed` |
 
 ```sh
 .build/release/meridian call physicsBenchmark '{"scene":"ragdolls","ticks":600,"without":"spin,stops"}'
 .build/release/meridian call physicsBenchmark '{"ticks":120,"without":"all"}'
 ```
 
-`"without":"all"` gives every checksum the benchmark had before them, `"without":"springs,rollingLoad,held,claimed,corners,wedged,shared,meshCorners"` every one it had with the first seven, `"without":"held,claimed,corners,wedged,shared,meshCorners"` every one `rollingLoad` gave on its own, `"without":"claimed,corners,wedged,shared,meshCorners"` every one it had with `held`, and `"without":"shared,meshCorners"` every one it had with `wedged`. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to the bytes before and now, and five each to the bytes of `held` and of `wedged`. A fork and a load keep the switches of the game they came from.
+`"without":"all"` gives every checksum the benchmark had before them, `"without":"springs,rollingLoad,held,claimed,corners,wedged,shared,meshCorners,carried"` every one it had with the first seven, `"without":"held,claimed,corners,wedged,shared,meshCorners,carried"` every one `rollingLoad` gave on its own, `"without":"claimed,corners,wedged,shared,meshCorners,carried"` every one it had with `held`, `"without":"shared,meshCorners,carried"` every one it had with `wedged`, and `"without":"carried"` every one it had with `shared` and `meshCorners`. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to the bytes before and now, five each to the bytes of `held` and of `wedged`, and six to the bytes of `shared` and `meshCorners`. A fork and a load keep the switches of the game they came from.
 
 ## A body a motor drives
 
@@ -304,6 +305,16 @@ With `meshCorners` paired with `shared`, `corners` also applies when one body is
 
 `CornerSpinTests` checks `flat(along:)` on axis-aligned and rotated boxes, spheres and convex hulls, and verifies that a box spinning on its face atop a mesh peak gets no spin resistance while a box spinning on its corner on a flat mesh triangle slows at the expected rate with `meshCorners` and spins freely without it.
 
+## A contact keeps its load
+
+Warm-starting was asymmetric between joints and contacts. `MechanismState.keep` (`PhysicsMechanisms.swift`) and distance-joint `linkLoads` (`PhysicsIslandSolve.swift`) keep every joint's solved load on any sustained slice (at least a quarter substep), with no speed gate. `PhysicsConstraint.load` (`PhysicsSolver.swift`), however, refused to store or raise a cached `ContactLoad` unless the contact also passed `steady` (`−speed ≤ supportSpeed`), where `supportSpeed = bias + slop / Game.timeStep` when touching (`0.04147 m/s` on a floor at four substeps, and only `0.0006 m/s` between two dynamic bodies sharing the same gravity because their external accelerations cancel to `bias = 0`).
+
+At `wedged` (`without: [.shared, .meshCorners, .carried]`), box-limbed `ragdolls` `k = 298` and `k = 328` stayed awake past tick 3,000. On `k = 298`, the isolated `doll4` figure sits with its 2 kg right upper arm (`doll4.armR`) bearing roughly 164 N from its 25 kg torso (a 12.5:1 mass ratio) through the shoulder joint onto floor corner `f = 2001`. Once that corner misses the contact cache, the shoulder joint continues warm-starting from ~164 N downward every substep while 24 velocity iterations cannot climb from zero to 164 N across the 12.5:1 mass ratio, leaving a residual closing speed of `−0.00678 m/s`. On the next substep gravity adds `−0.04087 m/s`, pushing the incoming closing speed to `0.0477–0.0511 m/s > 0.04147 m/s`, so `steady` is false and `load` drops the solved normal and friction forces again every substep while the figure's other floor contacts warm-start normally. That asymmetric cold-start rocks the figure on its corners with the pelvis sliding on the edge of its friction cone, creeping roughly 3.6 mm/s. Manually seeding `doll4.armR <-> floor` (`f = 2001`, 163.84 N) at tick 1,500 without altering any velocity puts `k = 298` to sleep at tick 1,525 (one `PhysicsRest.interval` of 24 ticks); retaining only the normal load without friction does not settle it until tick 2,477.
+
+With `carried`, `PhysicsConstraint.load` keeps its solved load (normal, friction and rolling/spin moments) on any sustained slice that either passes `steady` or closes slower than the solver's existing restitution blow threshold `PhysicsConstraint.blowSpeed` (`0.5 m/s`). Faster blows and short continuous-collision slices still cannot create or raise a cached load, and any slice may still lower an oversized one. Impact reporting and contact work (`accumulate`) still use `supportSpeed` unchanged.
+
+Because `carried` also stops dynamic-dynamic contacts in tumbling heaps from dropping their warm-start load whenever `bias = 0` (`supportSpeed = 0.0006 m/s`), it removes the `shapes` regression that appeared with `shared` without altering `shared` or `meshCorners`, and speeds up settling across `pile`, `mound`, `ragdolls` (box and capsule limbs) and `landscape`'s median. `CarriedLoadTests` checks both `PhysicsConstraint.load`'s gate (normal and friction kept below 0.5 m/s, short slices and blows `≥ 0.5 m/s` blocked, oversized loads lowered) and the `ragdolls` `k = 298` and `k = 328` runs on the `wedged` trajectory (both sleep from tick 0, and enabling `carried` on a fork of the crawling `k = 298` run at tick 1,000 puts it to sleep within 100 ticks while the fork left without it keeps crawling).
+
 ## Benchmark
 
 Four scenes were added to `physicsBenchmark`:
@@ -312,6 +323,69 @@ Four scenes were added to `physicsBenchmark`:
 - `rollers`: thirty-two balls, capsules and cylinders sent rolling at 1 to 3 m/s or spinning in place on cloths with `rolling` 0.05 and 0.02, and eight balls on two ramps of tangent 0.03 and 0.08 over the 0.05 cloth.
 - `sprung`: thirty-six bodies that springs push at thin things. Eight plates and twelve blades, all a centimetre thick, at two-centimetre walls and posts, four slabs at a floor, and two chains of four sprung links swung onto a rail. The springs run from 5 Hz to 10,000 Hz and from 10³ to 10¹⁵.
 - `loaded`: twenty-eight bodies on a rubber mat with no coefficient set: twelve balls and four drums of stone, wood, metal and rubber rolling at 1 m/s, two rubber balls of one size and 5 and 300 kg, and two boards of 20 and 400 kg, each carried on four rubber balls.
+
+### The last one, against `shared` and `meshCorners`
+
+Release build, Apple M5 Ultra, 16 December 2026, default solver settings, one thread, all in one binary, before being `"without":"carried"` (commit `4db6f02`). Rest ticks over 3,000 ticks; checksums at 120 ticks. Times are the least of five runs over 600 ticks, taking turns, on a busy machine (load average 46 at start of the full pass; `piles` and `pyramid` re-timed at load average 26 gave `19.1 → 30.6` and `4.10 → 4.56` ms/tick). Only `chain` and `rollers` did not change at 120 ticks.
+
+| Scene | Rest tick, `4db6f02` → now | ms per solved tick | Checksum at 120, `4db6f02` | Now | Moved by |
+| --- | --- | --- | --- | --- | --- |
+| stack | 38 → 37 | 0.330 → 0.242 | `e36f61f9d8f06b54` | `458a1db2f9c215be` | carried |
+| pyramid | 29 | 3.94 → 4.42 | `aa8392a7a400b024` | `5480aeebfcd2e7f` | carried |
+| chain | never | 0.0972 → 0.0974 | `2e9d3bc1517299c4` | the same | nothing |
+| pile | 612 → 499 | 5.92 → 5.75 | `c0cae5d753613ecd` | `3f68eb9cc520505f` | carried |
+| shapes | 365 → 549 | 7.85 → 8.34 | `87f675088fc9fb43` | `fd27487bf509e653` | carried |
+| landscape | 388 → 478 | 12.3 → 12.3 | `eb27bee4d99da148` | `9e536f4b439f80fa` | carried |
+| scatter | 31 | 66.4 → 66.5 | `c75c75eb55985b54` | `fd12b32b0b6a2e77` | carried |
+| bridge | 1429 → 1040 | 0.942 → 0.920 | `96ee45cf0ae54e01` | `3addadb5e33337de` | carried |
+| ragdolls | 184 → 149 | 2.97 → 2.85 | `f623ae04071576df` | `fed199db7a274ce6` | carried |
+| ragdolls, capsule limbs | 139 → 137 | 3.31 → 3.34 | `2f6b4cf9c7d91fc5` | `a0498de360375a83` | carried |
+| cart | never | 0.183 → 0.176 | `2ee93e99dd290552` | `593e9c4e6e5364a` | carried |
+| piles | 28 | 17.4 → 28.4 | `a59047a2b1e5b51c` | `8789a3802a761c78` | carried |
+| mound | 606 → 446 | 18.3 → 16.7 | `4e061d59d828515a` | `f484297f46834302` | carried |
+| field | 963 → 1048 | 3.63 → 3.70 | `b5abfc41f282a0bb` | `8e783cfa1baeb1bd` | carried |
+| crowd | 96 → 95 | 10.3 → 10.6 | `2c9b8e713980acb` | `8e0f956b87f9cc2` | carried |
+| crowd, capsule limbs | 94 → 96 | 8.96 → 8.88 | `1322fc6ba5b64916` | `65f2a6b9eb413b5f` | carried |
+| mill | 29 | 0.475 → 0.474 | `2bd2ca21cfec1e1c` | `a22e72e2ecd1763d` | carried |
+| rollers | 1347 | 0.348 → 0.348 | `97c29028d893c3c8` | the same | nothing |
+| sprung | 206 | 0.691 → 0.705 | `c3d1fb85ba01feed` | `c0c2686ee4fb48aa` | carried |
+| loaded | 1359 | 0.256 → 0.252 | `f9054517f1018fed` | `78fd2fe35d716497` | carried |
+
+`"without":"carried"` reproduces every `4db6f02` checksum above, `"without":"shared,meshCorners,carried"` reproduces every `wedged` checksum below, and `"without":"all"` still reproduces every checksum from before all sixteen corrections.
+
+**The heaps, under many gravities** (`g · (1 + k · 10⁻⁶)`, 3,000 ticks, awake counted as 3,000):
+
+| Rest tick | Runs | Median: `wedged` → `4db6f02` → now | Mean: `wedged` → `4db6f02` → now | Awake at 3,000 |
+| --- | ---: | --- | --- | --- |
+| pile | 240 | 524.0 → 515.5 → 499.0 | 558.0 → 550.5 → 524.6 | 0 → 0 → 0 |
+| shapes | 60 | 445.5 → 476.0 → 416.0 | 461.7 → 502.1 → 432.9 | 0 → 0 → 0 |
+| shapes, k 0–239 | 240 | 429.5 → 446.5 → 419.0 | 453.0 → 488.4 → 442.3 | 0 → 0 → 0 |
+| shapes, k 240–479 | 240 | 429.5 → 442.5 → 427.5 | 483.7 → 479.4 → 463.2 | 0 → 0 → 0 |
+| shapes, pooled | 480 | 429.5 → 445.0 → 422.5 | 468.4 → 483.9 → 452.8 | 0 → 0 → 0 |
+| landscape, k 0–239 | 240 | 616.0 → 629.0 → 583.5 | 726.8 → 729.9 → 712.4 | 0 → 0 → 1 |
+| landscape, k 240–479 | 240 | 594.5 → 584.0 → 603.5 | 685.1 → 689.0 → 718.7 | 0 → 0 → 0 |
+| landscape, pooled | 480 | 603.5 → 606.0 → 585.5 | 706.0 → 709.5 → 715.6 | 0 → 0 → 1 |
+| mound | 240 | 559.0 → 542.5 → 467.0 | 624.0 → 603.5 → 502.5 | 0 → 0 → 0 |
+| field | 60 | 969.0 → 969.0 → 1062.0 | 1067.0 → 1067.0 → 1149.6 | 0 → 0 → 0 |
+| ragdolls | 60 | 185.5 → 178.0 → 170.5 | 211.4 → 210.4 → 174.5 | 0 → 0 → 0 |
+| ragdolls, k 0–239 | 240 | 181.0 → 181.0 → 172.5 | 204.4 → 205.1 → 180.8 | 0 → 0 → 0 |
+| ragdolls, k 240–479 | 240 | 177.0 → 181.0 → 172.0 | 236.9 → 229.0 → 190.6 | 2 → 0 → 0 |
+| ragdolls, k 480–959 | 480 | 179.0 → 181.0 → 170.0 | 218.3 → 224.2 → 192.6 | 0 → 0 → 0 |
+| ragdolls, pooled | 960 | 179.0 → 181.0 → 171.0 | 219.5 → 220.6 → 189.1 | 2 → 0 → 0 |
+| ragdolls (`without: shared,meshCorners`) | 960 | 179.0 → – → 171.0 | 219.5 → – → 195.8 | 2 → – → 1 |
+| ragdolls, capsule limbs | 60 | 157.5 → 161.5 → 155.5 | 176.6 → 171.3 → 157.4 | 0 → 0 → 0 |
+| ragdolls, capsule limbs | 240 | 163.0 → 162.0 → 158.5 | 178.8 → 181.4 → 166.4 | 0 → 0 → 0 |
+
+What moved, and why:
+
+- **`shapes` drops below `wedged` on every statistic.** `shared` already excludes spheres and capsules (`ContactSurfaces.contact` sets `shares` only on single-row contacts with `radius == 0`), so the `4db6f02` rise was not from round-on-flat sharing. Measuring a second 240 gravities (`k 240–479`) confirmed a real median rise (`429.5 → 445.0` pooled, +15.5, 95% CI `[+2.5, +31.0]`), while the `k 0–239` mean jump (`453.0 → 488.4`) was amplified by a quiet `wedged` tail (2 runs `> 800` vs 9 in `k 240–479`). With `carried` on, `shapes` `k 0–239` falls to median `419.0` (−27.5 vs `4db6f02`, 95% CI `[−53.5, −6.5]`), mean `442.3` (−46.1, 95% CI `[−69.1, −24.0]`), exclusive quartiles `375.25` and `485.75` (down from `382.0` and `544.0`; `wedged` `383.0` and `498.75`), max `806` (down from `1,419`; `wedged` `980`), 0 awake. Out-of-sample `k 240–479` also beats both `4db6f02` and `wedged` (`427.5 / 463.2`), giving pooled 480 `422.5 / 452.8` (−22.5 median, 95% CI `[−39.0, −6.5]`; −31.1 mean, 95% CI `[−50.4, −12.4]`; 209 later, 268 earlier, 3 tied vs `4db6f02`). Once `carried` is on, turning `shared` off and on over `k 0–239` gives `419.5 / 451.1` vs `419.0 / 442.3` (median −0.5, 95% CI `[−19.0, +19.0]`; mean −8.8, 95% CI `[−30.2, +10.6]`; 120 later, 120 earlier): keeping warm-start loads across tumbling dynamic-dynamic contacts eliminates the regression without changing `shared`.
+- **`pile`, `mound` and `ragdolls` all settle sooner.** `pile` drops by 16.5 ticks in median and 25.9 in mean; `mound` drops by 75.5 in median and 101.0 in mean; capsule-limbed `ragdolls` drops to `158.5 / 166.4` (0 awake). Across 960 box-limbed `ragdolls`, median falls `181.0 → 171.0` (−10.0, 95% CI `[−13.0, −6.0]`) and mean falls `220.6 → 189.1` (−31.5, 95% CI `[−42.2, −20.3]`; 384 later, 570 earlier, 6 tied; 0 awake). With `shared` and `meshCorners` left off, median falls `179.0 → 171.0` (−8.0, 95% CI `[−12.0, −5.0]`) and mean falls `219.5 → 195.8` (−23.7, 95% CI `[−38.4, −9.5]`; 403 later, 547 earlier, 10 tied); both `k = 298` (165) and `k = 328` (162) now sleep, and 1 run (`k = 377`) stays awake (see open limits below).
+- **What got worse: `landscape` tail (1 awake), `field` 60, and `piles` per-tick cost.** On pooled 480 `landscape`, the median drops 20.5 ticks (`606.0 → 585.5`, 18.0 below `wedged`), while the mean ticks up slightly (`709.5 → 715.6`, +6.1) with 1 run awake at 3,000 (`k = 219`). Tracing `k = 219` shows a single capsule (`b184`, 0.31 × 0.62 m, 24.1 kg) rocking cleanly back and forth across a ~5 cm hollow crease on the dish at up to ~0.10 m/s—and staying awake past tick 3,000 even if `carried` is turned off at tick 2,500—the existing round-body-in-a-hollow limit below, not a warm-start stall. On `field` (60 runs, a single ball rolling through 1,600 sleeping crates), the median rose `969 → 1,062.0` and mean `1,067 → 1,149.6` (0 awake). On `piles` (100 six-box walls dropped across 1 cm gaps, landing at `√(2g · 0.01) ≈ 0.443 m/s`, just below the `0.5 m/s` blow threshold), keeping the brief landing impulse as a warm-start force over the next slice raised average velocity iterations from `7.44` to `23.12` (resumed fraction `0.925 → 0.810`) and per-tick cost from `17.4 → 28.4` ms/tick (`19.1 → 30.6` on re-run) while keeping the same 26 awake ticks and rest tick `28`. Conversely, `stack` dropped from `22.27` to `12.87` velocity iterations (`0.330 → 0.242` ms/tick, rest tick `38 → 37`), and `pyramid` rose `17.16 → 20.69` (`3.94 → 4.42` ms/tick, rest tick `29`).
+
+**What `carried` does to the bundled examples.** Ten scripts were replayed through `AgentSession` before (`without` `carried`) and after (all sixteen on): the seven checked for `shared`/`meshCorners` (`smoke`, `foundry`, `stormwatch-shots`, `stormwatch-replay`, `USDRoundTrip` with a fresh workspace, `RiggedArm`, `Deformables`) plus `ContactPatch`, `LiquidImpact` and `traverse`. Every script passed with zero errors. Eight of the ten—`smoke`, `stormwatch-shots` (including its exported EDL, OTIO and scene), `USDRoundTrip` (including both generated projects and USD exports), `RiggedArm`, `Deformables`, `ContactPatch`, `LiquidImpact` and `traverse`—are byte-identical, and `foundry.scene.json` saved by `foundry` is byte-identical. Only `foundry` and `stormwatch-replay` differ:
+
+- `foundry`: after the kiln wall breaks, rubble contacts rearrange (69 → 64 at tick 100, 60 → 69 at tick 232), `Counterweight`'s pre-impulse position shifts by ~0.14 µm and its contact on terrain at tick 232 by 0.41 mm, and the reported footfall at tick 227 moves from `Kiln wall/rubble:30.b` back to `Hearthstone` (both `stone`).
+- `stormwatch-replay`: before the break (`tick 460`) `Coal bin`'s contacts shift by ≤ 45 µm; after the break rubble contacts rearrange and a piece (`Kiln wall/rubble:79`) hits `Coal bin`, shifting its contact point by ~12–17 cm (`Counterweight` on it by ~5–6 cm). The reported footfall remains `Kiln wall/rubble:5` (`stone`) at tick 729 (excitation/point differ), and all assertions pass.
 
 ### The last two, against `wedged`
 
@@ -377,7 +451,7 @@ Across the 480 pooled `landscape` runs, `now` is later on 246, earlier on 232 an
 | `shared` + all mesh pairs | 240 | 653.0 | 765.4 | 0 |
 | `shared` + `meshCorners` (now) | 480 | 606.0 | 709.5 | 0 |
 
-**Why `shapes` rose.** `shapes` sits on terrain with no triangle mesh (`without: [.meshCorners]` gives identical ticks), so `shared` alone moves it. Over 240 runs (`k 0–239`), the shift is real and concentrated in the upper tail: median `429.5 → 446.5` (+17.0, 95% CI `[0.0, +45.5]`), mean `453.0 → 488.4` (+35.4 ± 23.7, 128 later, 110 earlier, 2 tied), lower quartile unchanged (`383 → 382`), upper quartile `498.75 → 544.0`, max `980 → 1,419`, 0 awake at 3,000. On the same 240 gravities, `shapes` without `corners` is `441.5 / 482.1 / 0`, and before `rollingLoad` (`without` the last eight) is `528.5 / 629.1 / 1`. Unshared `corners` had artificially damped sliding corners and shaved ~29 ticks off the mean below the un-cornered baseline; `shared` returns `shapes` to that baseline while remaining 15.5% faster in median than before `rollingLoad`. The four slowest `now` runs (`k = 18, 119, 124, 128`) all end on rolling spheres and capsules, not spinning boxes or hulls.
+**Why `shapes` rose** (resolved by `carried` above). `shapes` sits on terrain with no triangle mesh (`without: [.meshCorners]` gives identical ticks), so `shared` alone moves it. Over 240 runs (`k 0–239`), the shift is real and concentrated in the upper tail: median `429.5 → 446.5` (+17.0, 95% CI `[0.0, +45.5]`), mean `453.0 → 488.4` (+35.4 ± 23.7, 128 later, 110 earlier, 2 tied), lower quartile unchanged (`383 → 382`), upper quartile `498.75 → 544.0`, max `980 → 1,419`, 0 awake at 3,000. On the same 240 gravities, `shapes` without `corners` is `441.5 / 482.1 / 0`, and before `rollingLoad` (`without` the last eight) is `528.5 / 629.1 / 1`. Unshared `corners` had artificially damped sliding corners and shaved ~29 ticks off the mean below the un-cornered baseline; `shared` returns `shapes` to that baseline while remaining 15.5% faster in median than before `rollingLoad`. The four slowest `now` runs (`k = 18, 119, 124, 128`) all end on rolling spheres and capsules, not spinning boxes or hulls.
 
 **Why box-limbed ragdolls looked late at 60 runs.** The 60-gravity median has a standard error of about 12 ticks, and rest ticks are chaotic across gravities. Over 960 runs (`k 0–239`, `240–479`, `480–959`), `wedged` gave medians `181, 177, 179` against `181, 182.5, 181` before `rollingLoad`, so the earlier 185.5 vs 171 gap was sampling noise. With `shared` and `meshCorners`, the 60-run median is 178 and all three larger blocks have median 181 with 0 of 960 awake at 3,000.
 
@@ -540,7 +614,7 @@ What changed, and why:
   | rollers | 0.33 | 0.33 | 30 and 40 either way |
 
   Where the heap is the same, the time is the same. The landscape is now asleep at tick 534 and solves more rows a slice while it is awake; the mound is asleep at 525 where it was awake throughout. With `parted` and without, the heap of figures costs 3.01 and 3.08 ms a solved tick with box limbs, and 3.07 and 3.08 with capsule limbs over its first 150 ticks; the crowd 9.10 and 9.05, and 7.60 and 7.75 with capsule limbs.
-- **Replays pinned from older commits.** `RagdollGoldenTests` leaves every correction out to replay a scene saved before capsules, and `DistanceJointGoldenTests` leaves `spin` out, since its rods and ropes hang balls that roll on a floor; with those left out both give the bytes they always gave. No other pinned replay or example script moved.
+- **Replays pinned from older commits.** `RagdollGoldenTests` leaves every correction out to replay a scene saved before capsules, and `DistanceJointGoldenTests` leaves `spin` and `carried` out, since its rods and ropes hang balls that roll on a floor; with those left out both give the bytes they always gave. No other pinned replay or example script moved.
 - **Thread sanitizer.** `swift test --sanitize=thread --filter "PhysicsIslandTests|IslandCrossLaneTests|PhysicsIslandCommandTests|TurningSweepTests|DrivenSweepTests|TurningFrictionTests|SqueezedSleepTests|SweepStallTests|JointStopRestTests/testALimb|JointStopRestTests/testAFigure|PhysicsChangesTests/testAFork"` runs the island and sweep tests and the new ones: 43 tests, no failures, and no report from the sanitizer.
 
 ## What is approximate or missing
@@ -552,7 +626,7 @@ What changed, and why:
 - **The bound gives a driven body no more position correction than its weight's fall.** A weightless driven body is corrected only through its velocity.
 - **A kinematic body still drags what is welded to it through a fixed thing**, as the table of springs says.
 - **A corner's patch is a guess.** `corners` takes a corner as rounded to the least half-width of the thinner body (ignoring a triangle mesh's AABB, which clamps flat sheets to 0.01 m), as a ball of that size flattened by relief alone, because nothing in a box or a hull says how sharp its corners are. A sharp corner on a hard floor has a smaller patch and less friction against spin; the guess is enough to stop a hull or a box turning between two corners for good, which none of 480 heaps without a mesh did. A one-row contact of a box that is in fact an edge seen end-on is taken as a corner too. `shared` evaluates the remaining spin budget from the current iteration's stored `slide` before updating `slide`, and leaves warm start and `begin` unchanged.
-- **A box-limbed figure can crawl on its corners forever.** At `wedged` (`4b0d9cc`), 2 of 960 box-limbed ragdoll runs (`k = 298` and `k = 328`) never slept by tick 3,000, against 0 before `rollingLoad`. At `k = 298` a figure creeps across the floor at about 3.6 mm/s (13 cm from tick 1,000 to 3,000) while rocking on its corners. Turning any single correction off at tick 1,000 does not stop it; raising velocity iterations to 48 or 64 cuts the drift (0.019 / 0.013 over 600 ticks vs 0.044–0.047), and 2 or 8 substeps let it sleep, pointing to an unconverged-velocity-solve ratchet. With `shared` and `meshCorners` on, `k = 298` sleeps at 267 and `k = 328` at 181 (0 of 960 awake), which is trajectory luck rather than a fix.
+- **A multi-tick box-box parting cycle can still keep a ragdoll awake.** The self-sustaining cold-start crawl on `ragdolls` `k = 298` at `wedged` (where `doll4` crept ~3.6 mm/s past tick 3,000) is fixed by `carried`: with `carried` on and `shared,meshCorners` off, `k = 298` sleeps at tick 165 from tick 0 (and at tick 1,021 when `carried` is turned on at tick 1,000) and `k = 328` sleeps at tick 162 from tick 0; with all sixteen corrections on, 0 of 960 box-limbed runs are awake at tick 3,000 (`k = 298` at 175, `k = 328` at 183). However, a separate failure remains: once `k = 328` without `carried` is already allowed to reach tick 1,000, turning `carried` on (or even keeping every sustained load unconditionally and zeroing all 66 bodies' velocities) leaves it awake at tick 3,000 in a 3-tick position-parting cycle where `doll1.thighL` loses contact with `doll5.thighL` and `doll5.thighR` after position projection because `BoxTest.overlaps` (`PhysicsCollision.swift`) uses zero skin (`overlap < 0`), clearing their cached manifolds—the same mechanism noted above. In the 960-run sweep with `carried` on and `shared,meshCorners` left off, 1 run (`k = 377`) also stays awake in a similar period-3 jitter (`doll2.shinR` pinched between the floor and `doll6.thighL`/`thighR`). In a separate diagnostic check, adding a 0.1 mm skin (`1e-4`) to `BoxTest.overlaps` lowered the 960-run box-limbed mean from 189.1 to 178.7 (0 awake), confirming zero-skin box-box parting accounts for the remaining tail, but it was left out to keep this change minimal.
 - **`wedged` asks for half the weight over the tick.** A body lifted by less, a quarter of its weight by friction while it leans on a sleeping neighbour for the rest, is not borne by it. The body is borne by the lift of the tick as solved, so one whose contacts carry it only every other tick is not.
 - **Round bodies rock in the hollows of the land.** The last body awake in the long landscape runs is a ball, a capsule or a cylinder rolling to and fro in a hollow of the land, over a few centimetres, at up to 0.1 to 0.2 m/s, losing its motion only to rolling resistance and a little at each crease it crosses, or a ball rolling about the dish and back into the heap. One landscape in 240 with all three of these given to every pair ended with a cylinder rocking so at 3,000 ticks. Nothing here changes it.
 - **The patch is the last slice's.** A ball that has just landed is resisted by relief alone until its load is carried over, a tick or so, and a blow does not count as a load.
