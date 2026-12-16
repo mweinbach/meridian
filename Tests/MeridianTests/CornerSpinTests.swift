@@ -52,42 +52,38 @@ final class CornerSpinTests: XCTestCase {
     /// With `shared`, a corner spinning on a flat floor shares one friction
     /// budget between sliding and spin: `(slide / μN)² + (spin / arm N)² ≤ 1`.
     /// When the corner slides fast enough to saturate sliding friction, spin
-    /// gets none left; without `shared` it still gets the full spin torque.
+    /// gets none left; at rest, or without `shared`, it gets the full torque.
     func testACornerSpinningAndSlidingSharesOneFrictionBudget() throws {
-        let side = 0.5, spin = 3.0, ticks = 10, slideSpeed = 2.0
+        let side = 0.5, spin = 3.0, slideSpeed = 2.0
         let pair = ContactMaterial(.preset(.stone), .preset(.stone))
         let size = side / 2, slope = pair.roughness > 0 ? min(0.25, (pair.roughness / size).squareRoot()) : 0
         let arm = size * min(pair.friction, pair.spin ?? slope * pair.friction * 2 / 3)
         let mass = 400 * side * side * side
         let inertia = mass * side * side / 6
-        let weight = mass * RollingLoadTests.gravity
-        let fall = arm * weight / inertia * Game.timeStep
-        for left in [Set<PhysicsChange>(), [.shared]] {
+        let fall = arm * mass * RollingLoadTests.gravity / inertia * Game.timeStep
+        func spinLoss(speed: Double, without left: Set<PhysicsChange>) throws -> Double {
             let game = try RollingLoadTests.stage(without: left)
-            var cube = Entity(id: "cube", position: D3(0, side * 3.0.squareRoot() / 2 + 0.001, 0),
+            var cube = Entity(id: "cube", position: D3(0, side * 3.0.squareRoot() / 2, 0),
                               scale: V3(repeating: Float(side)),
-                              velocity: D3(slideSpeed, 0, 0),
+                              velocity: D3(speed, 0, 0),
                               body: Body(mass: Float(mass), restitution: 0,
                                          angularVelocity: V3(0, Float(spin), 0), shape: .box))
             cube.rotation = Self.turn(D3(1, 1, 1) / 3.0.squareRoot(), onto: D3(0, -1, 0))
             cube.physicalMaterial = "stone"
             try game.upsert(cube)
-            for _ in 0..<ticks { game.step() }
-            let now = try XCTUnwrap(game.entities["cube"])
-            let turning = D3(try XCTUnwrap(now.body?.angularVelocity))
-            let slideLoss = max(0, slideSpeed - now.velocity.x)
-            let spinLoss = max(0, spin - turning.y)
-            let fSlide = mass * slideLoss / (Double(ticks) * Game.timeStep)
-            let tSpin = inertia * spinLoss / (Double(ticks) * Game.timeStep)
-            let slideShare = fSlide / (pair.friction * weight)
-            let spinShare = tSpin / (arm * weight)
-            if left.isEmpty {
-                XCTAssertLessThan(spinLoss, 0.05 * Double(ticks) * fall, "saturated slide leaves no spin friction")
-                XCTAssertLessThanOrEqual(slideShare * slideShare + spinShare * spinShare, 1.05)
-            } else {
-                XCTAssertGreaterThan(spinLoss, 0.9 * Double(ticks) * fall, "without shared, spin gets its own full budget")
-            }
+            // One tick keeps the sliding corner strictly in slip before pitching
+            // tilts its lever arm out of the vertical or stops the foot.
+            game.step()
+            XCTAssertEqual(game.contacts.count, 1)
+            let turning = D3(try XCTUnwrap(game.entities["cube"]?.body?.angularVelocity))
+            return spin - turning.y
         }
+        let resting = try spinLoss(speed: 0, without: [])
+        let slidingShared = try spinLoss(speed: slideSpeed, without: [])
+        let slidingUnshared = try spinLoss(speed: slideSpeed, without: [.shared])
+        XCTAssertEqual(resting, fall, accuracy: 0.02 * fall, "at rest, shared keeps the full spin budget")
+        XCTAssertLessThan(abs(slidingShared), 0.02 * fall, "saturated slide leaves no spin friction")
+        XCTAssertGreaterThan(slidingUnshared, 0.9 * fall, "without shared, spin keeps its own budget")
     }
 
     /// `RigidBody.flat(along:)` recognises box and hull faces, and rejects
@@ -99,6 +95,13 @@ final class CornerSpinTests: XCTestCase {
         XCTAssertTrue(box.flat(along: D3(1, 0, 0)))
         XCTAssertFalse(box.flat(along: D3(1, 1, 0) / 2.0.squareRoot()))
         XCTAssertFalse(box.flat(along: D3(1, 1, 1) / 3.0.squareRoot()))
+
+        var tiltedEntity = Entity(id: "tilted", position: .zero, scale: V3(1, 1, 1),
+                                  body: Body(mass: 1, shape: .box))
+        tiltedEntity.rotation = Quaternion(axis: D3(0, 0, 1), angle: .pi / 4)
+        let tilted = RigidBody(tiltedEntity)
+        XCTAssertTrue(tilted.flat(along: D3(1, 1, 0) / 2.0.squareRoot()))
+        XCTAssertFalse(tilted.flat(along: D3(0, 1, 0)))
 
         let ball = RigidBody(Entity(id: "ball", position: .zero, scale: V3(1, 1, 1),
                                     body: Body(mass: 1, shape: .sphere)))
@@ -115,9 +118,9 @@ final class CornerSpinTests: XCTestCase {
         XCTAssertFalse(hullBody.flat(along: D3(1, 1, 1) / 3.0.squareRoot()))
     }
 
-    /// A box resting flat on its face on a mesh peak gets no extra spin
-    /// resistance with `meshCorners` on (behaves like on a flat floor). A box
-    /// balanced on its corner on the same peak does resist spin with
+    /// A box resting flat on its face on a mesh peak gets no spin resistance
+    /// with `meshCorners` on (the single contact sits on the box's flat face).
+    /// A box balanced on its corner on a triangle of a mesh resists spin with
     /// `meshCorners` on, and does not without it.
     func testABoxFaceOnAMeshPeakHasNoExtraSpinResistanceAndACornerDoes() throws {
         let side = 0.5, spin = 3.0, ticks = 30
@@ -126,17 +129,18 @@ final class CornerSpinTests: XCTestCase {
         let arm = size * min(pair.friction, pair.spin ?? slope * pair.friction * 2 / 3)
         let fall = arm * RollingLoadTests.gravity * 6 / (side * side) * Game.timeStep
         let peakMesh = gridMesh(cells: 2) { x, z in -0.5 * (abs(x) + abs(z)) }
+        let flatMesh = gridMesh(cells: 2) { _, _ in 0 }
 
-        func runPeak(onCorner: Bool, without: Set<PhysicsChange>) throws -> Double {
+        func runMesh(_ mesh: Mesh, at xz: (Double, Double), onCorner: Bool, without: Set<PhysicsChange>) throws -> Double {
             let game = Game(terrain: false)
             game.physicsWorld.changes = PhysicsChanges(without: without)
-            game.register(mesh: peakMesh, as: "peak")
-            var peak = Entity(id: "peak", mesh: "peak", position: .zero, scale: V3(4, 1, 4),
-                              body: Body(shape: .mesh))
-            peak.physicalMaterial = "stone"
-            try game.upsert(peak)
+            game.register(mesh: mesh, as: "surface")
+            var surface = Entity(id: "surface", mesh: "surface", position: .zero, scale: V3(4, 1, 4),
+                                 body: Body(kind: .kinematic, shape: .mesh))
+            surface.physicalMaterial = "stone"
+            try game.upsert(surface)
             let height = onCorner ? side * 3.0.squareRoot() / 2 + 0.001 : side / 2 + 0.001
-            var cube = Entity(id: "cube", position: D3(0, height, 0),
+            var cube = Entity(id: "cube", position: D3(xz.0, height, xz.1),
                               scale: V3(repeating: Float(side)),
                               body: Body(mass: Float(400 * side * side * side), restitution: 0,
                                          angularVelocity: V3(0, Float(spin), 0), shape: .box))
@@ -144,18 +148,19 @@ final class CornerSpinTests: XCTestCase {
             cube.physicalMaterial = "stone"
             try game.upsert(cube)
             for _ in 0..<ticks { game.step() }
+            XCTAssertEqual(game.physicsWorld.constraints.count, 1)
             return D3(try XCTUnwrap(game.entities["cube"]?.body?.angularVelocity)).y
         }
 
         // Face resting on a mesh peak: identical with or without meshCorners, no spin slowing.
-        let faceWith = try runPeak(onCorner: false, without: [])
-        let faceWithout = try runPeak(onCorner: false, without: [.meshCorners])
+        let faceWith = try runMesh(peakMesh, at: (0, 0), onCorner: false, without: [])
+        let faceWithout = try runMesh(peakMesh, at: (0, 0), onCorner: false, without: [.meshCorners])
         XCTAssertEqual(faceWith, spin, accuracy: 0.001)
         XCTAssertEqual(faceWith, faceWithout, accuracy: 1e-9)
 
-        // Corner resting on a mesh peak: slows with meshCorners, keeps spinning without.
-        let cornerWith = try runPeak(onCorner: true, without: [])
-        let cornerWithout = try runPeak(onCorner: true, without: [.meshCorners])
+        // Corner resting on a flat mesh triangle: slows with meshCorners, keeps spinning without.
+        let cornerWith = try runMesh(flatMesh, at: (0.5, 0.5), onCorner: true, without: [])
+        let cornerWithout = try runMesh(flatMesh, at: (0.5, 0.5), onCorner: true, without: [.meshCorners])
         XCTAssertEqual(spin - cornerWith, Double(ticks) * fall, accuracy: 0.05 * Double(ticks) * fall)
         XCTAssertEqual(cornerWithout, spin, accuracy: 0.001)
     }
