@@ -120,7 +120,10 @@ struct GLTFPrimitive: Sendable {
             guard surface.mapping == nil else { throw GLTFError("Missing texture coordinates for material") }
         }
         var material = surface.material
-        if let fork = attributes["_FORK"], surface.mapping == nil, attributes["TEXCOORD_0"] != nil {
+        let identityMapping = surface.mapping.map {
+            $0.set == 0 && $0.offset == .zero && $0.u == V2(1, 0) && $0.v == V2(0, 1)
+        } ?? true
+        if let fork = attributes["_FORK"], identityMapping, attributes["TEXCOORD_0"] != nil {
             // Forked bark's second set; see `Vertex.Fork`.
             guard try source.accessor(fork).componentType == 5122 else { throw GLTFError("_FORK must hold shorts") }
             try source.readValues(fork, "VEC4", count: count, as: SIMD4<Int16>.self) { i, e in
