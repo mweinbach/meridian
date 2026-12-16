@@ -100,13 +100,24 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// its load every substep while warm-started joints kept pushing into it.
     /// See `PhysicsConstraint.load`.
     case carried
+    /// A spring whose `maxForce` is zero (such as `Ragdoll.slack`, kept on limp
+    /// ragdoll joints so their load slots stay intact when power returns) cannot
+    /// push and is not treated as an active spring by `IslandSolver.hold` or
+    /// `PhysicsRest.settle`. Before, `JointRow.spring` cleared `sprung` for
+    /// `upper <= 0` while leaving `softness > 0`, and `Joint.gives` checked only
+    /// `drive != nil`, so every limp ragdoll skipped the position-pass hold
+    /// (falling by `g · dt²` each substep while inheriting uncompensated angular
+    /// `mechanism.lead` impulses), tightened its sleep speed limit from `slow`
+    /// (`0.04 m/s`) to `steady` (`0.0005 m/s`), and disabled `calming`.
+    /// See `Joint.Spring.active`, `IslandSolver.sprung` and `Joint.gives`.
+    case slack
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
-    var shared = true, meshCorners = true, carried = true
+    var shared = true, meshCorners = true, carried = true, slack = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -125,5 +136,6 @@ struct PhysicsChanges: Equatable {
         shared = !left.contains(.shared)
         meshCorners = !left.contains(.meshCorners)
         carried = !left.contains(.carried)
+        slack = !left.contains(.slack)
     }
 }

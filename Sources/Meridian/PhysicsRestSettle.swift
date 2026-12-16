@@ -146,7 +146,7 @@ extension PhysicsRest {
         let mechanism = world.mechanism
         for (index, link) in mechanism.links.enumerated() where wakeful || (mechanism.alive(index) && !link.slots.isEmpty) {
             tie(link.i, link.j)
-            if link.joint.gives { (sprung[link.i], sprung[link.j]) = (true, true) }
+            if link.joint.gives(activeOnly: world.changes.slack) { (sprung[link.i], sprung[link.j]) = (true, true) }
         }
         // Borne by something; and slow for the whole interval without moving.
         var borne = Array(repeating: false, count: count), candidate = borne, any = false, counting = false
