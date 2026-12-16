@@ -1,6 +1,6 @@
 # Driven bodies, friction against turning, and bodies that settle
 
-Thirteen corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
+Fifteen corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
 
 | `without` | What it leaves out |
 | --- | --- |
@@ -15,15 +15,17 @@ Thirteen corrections to the rigid-body solver. Each can be left out for a measur
 | `rollingLoad` | Rolling resisted by the travel of the contact, on a patch that grows with the load |
 | `held` | A point starting from rest held about the axis its loads would roll it on, under `rollingLoad` |
 | `claimed` | A contact on a ridge or a peak of a triangle mesh that no triangle about it reaches first |
-| `corners` | Friction against spin where two bodies that do not roll touch at one point, off a triangle mesh |
+| `corners` | Friction against spin where two bodies that do not roll touch at one point; against a triangle mesh only with `meshCorners` |
 | `wedged` | Sleep for a body its contacts lift by half its weight, friction included |
+| `shared` | A corner's friction against spin bounded by what its sliding friction leaves of one budget, under `corners` |
+| `meshCorners` | `corners` applied against a triangle mesh where the other body meets it with a corner or an edge rather than a face |
 
 ```sh
 .build/release/meridian call physicsBenchmark '{"scene":"ragdolls","ticks":600,"without":"spin,stops"}'
 .build/release/meridian call physicsBenchmark '{"ticks":120,"without":"all"}'
 ```
 
-`"without":"all"` gives every checksum the benchmark had before them, `"without":"springs,rollingLoad,held,claimed,corners,wedged"` every one it had with the first seven, `"without":"held,claimed,corners,wedged"` every one `rollingLoad` gave on its own, and `"without":"claimed,corners,wedged"` every one it had with `held`. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to the bytes before and now, and five to the bytes of `held`. A fork and a load keep the switches of the game they came from.
+`"without":"all"` gives every checksum the benchmark had before them, `"without":"springs,rollingLoad,held,claimed,corners,wedged,shared,meshCorners"` every one it had with the first seven, `"without":"held,claimed,corners,wedged,shared,meshCorners"` every one `rollingLoad` gave on its own, `"without":"claimed,corners,wedged,shared,meshCorners"` every one it had with `held`, and `"without":"shared,meshCorners"` every one it had with `wedged`. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to the bytes before and now, and five each to the bytes of `held` and of `wedged`. A fork and a load keep the switches of the game they came from.
 
 ## A body a motor drives
 
@@ -269,7 +271,7 @@ A ball touches the land at one point and loses it there. A capsule or a cylinder
 
 Friction against spin was given where a round body rolls, and nowhere else: a box or a hull caught at one corner had none. In two of 240 mounds with `held` a hull or a box ended turning for good between two corners, at 1 to 2.5 rad/s. The hull, b0099, touched the floor and a neighbour at one point each and turned at (0.67, −1.21, −0.95) rad/s, largely about the normals of both. Nothing in the contacts could stop it.
 
-With `corners`, a point where two bodies that do not roll touch alone, a contact of one row, is taken as a corner rounded to the least half-width of the thinner body by the relief of the pair, and given the friction against spin a ball of that size would have on relief alone: an arm of `size · min(μ, spin ?? slope · μ · 2/3)`, with `slope = min(¼, √(roughness / size))`, the same as for a ball, and never more than sliding friction at that size allows (`ContactSurfaces.contact`). A pair with a triangle mesh in it is left out, as the benchmark below explains.
+With `corners`, a point where two bodies that do not roll touch alone, a contact of one row, is taken as a corner rounded to the least half-width of the thinner body by the relief of the pair, and given the friction against spin a ball of that size would have on relief alone: an arm of `size · min(μ, spin ?? slope · μ · 2/3)`, with `slope = min(¼, √(roughness / size))`, the same as for a ball, and never more than sliding friction at that size allows (`ContactSurfaces.contact`). Originally pairs with a triangle mesh were left out; `meshCorners` enables them and `shared` bounds spin friction by the same budget as sliding, both below.
 
 A stone cube of half a metre balanced on one corner on a stone floor and spun at 3 rad/s about its upright diagonal slows by 1.19 rad/s² for as long as it stays balanced, within 2% of what the arm, its weight and its moment of `m s² / 6` give, and does not move off the spot. Without `corners` it spins at 3 rad/s for good; `CornerSpinTests`.
 
@@ -281,6 +283,27 @@ With `wedged`, the whole impulse each contact gave over the tick, friction inclu
 
 A rubber box jammed in a taper between two rubber walls that lean five degrees and face 140° apart is held there by friction. With `wedged` it counts its ticks and sleeps while a ball rolls on elsewhere in the world; without it the box is borne by nothing and stays awake while anything moves; `WedgedSleepTests`. Alone in its world the box comes to rest either way: once nothing moves at all the world stops without asking what bears what, at tick 9, and with `wedged` it sleeps by the count at tick 26. In the heap it is the count that matters. `wedged` moves no checksum, since a rule of sleep moves nothing awake, and no rest tick of the default runs; it shows in the many runs below.
 
+## One friction budget at a corner
+
+Before `shared`, a corner's friction against spin was a separate, full `arm · N` budget on top of its sliding friction `μN`. A tumbling body that struck a surface on one corner while sliding received a full spin-braking torque even when sliding had already saturated the Coulomb disk. That altered how heaps packed during landing and tumbling and caused `landscape` to settle later when `corners` was enabled against meshes.
+
+With `shared`, one patch holds one limit-surface friction budget (`PhysicsConstraint.solve`, `PhysicsSolver.swift`):
+
+```
+(slide / μN)² + (spin / arm·N)² ≤ 1
+turning = sqrt(max(0, (μN)² − |slide|²)) / μ
+```
+
+`ContactSurface.shares` carries the flag for corner contacts. Warm start and `begin` are unchanged, and `shared` applies only with `corners`. A spinning cube at rest on one corner keeps its full spin resistance; sliding fast enough to saturate friction leaves virtually none, whereas without `shared` it still receives the full torque (`CornerSpinTests`).
+
+## A corner on a triangle mesh
+
+`corners` originally left pairs containing a triangle mesh out because applying it to every single-row mesh contact delayed `landscape` (see below). Testing the earlier hypothesis—that a flat face resting on a mesh vertex or ridge was being misclassified—showed it was not the cause: excluding flat faces alone without `shared` made `landscape` worse (median 692.5, mean 856.4 over 240 runs). Branching identical states at tick 300 showed no systematic difference (54 later, 52 earlier, mean +5): the delay happens while bodies land and tumble, from unshared spin braking on sliding corners.
+
+With `meshCorners` paired with `shared`, `corners` also applies when one body is a triangle mesh and the other is not (`ContactSurfaces.contact`). The contact counts as a corner unless a face of the non-mesh body aligns with the outward contact normal, tested by `RigidBody.flat(along:)` (`PhysicsNarrowphase.swift`, dot product `> 1 − 1e-4` for hull faces, compound hull faces, and boxes with `radius == 0`). Capsules, cylinders and meshes are never flat, and mesh-against-mesh is never a corner. Because a triangle mesh is a surface rather than a solid—and a flat sheet has its half-extent clamped to 0.01 m for solver tolerances (`PhysicsShapeBuild`)—only the non-mesh body's least half-extent sets `size`, avoiding a fivefold drop in spin resistance on flat mesh floors. `meshCorners` applies only with `corners`.
+
+`CornerSpinTests` checks `flat(along:)` on axis-aligned and rotated boxes, spheres and convex hulls, and verifies that a box spinning on its face atop a mesh peak gets no spin resistance while a box spinning on its corner on a flat mesh triangle slows at the expected rate with `meshCorners` and spins freely without it.
+
 ## Benchmark
 
 Four scenes were added to `physicsBenchmark`:
@@ -289,6 +312,76 @@ Four scenes were added to `physicsBenchmark`:
 - `rollers`: thirty-two balls, capsules and cylinders sent rolling at 1 to 3 m/s or spinning in place on cloths with `rolling` 0.05 and 0.02, and eight balls on two ramps of tangent 0.03 and 0.08 over the 0.05 cloth.
 - `sprung`: thirty-six bodies that springs push at thin things. Eight plates and twelve blades, all a centimetre thick, at two-centimetre walls and posts, four slabs at a floor, and two chains of four sprung links swung onto a rail. The springs run from 5 Hz to 10,000 Hz and from 10³ to 10¹⁵.
 - `loaded`: twenty-eight bodies on a rubber mat with no coefficient set: twelve balls and four drums of stone, wood, metal and rubber rolling at 1 m/s, two rubber balls of one size and 5 and 300 kg, and two boards of 20 and 400 kg, each carried on four rubber balls.
+
+### The last two, against `wedged`
+
+Release build, Apple M5 Ultra, 15 December 2026, default solver settings, one thread, all in one binary, before being `"without":"shared,meshCorners"`. Rest ticks over 3,000 ticks; checksums at 120 ticks. Times below are the least of five runs over 600 ticks (the initial full sweep ran under load average 14–20; `landscape` and `scatter` were also re-timed together under lighter load in the cost check below). Rows not listed did not move: stack, pyramid, chain, cart, piles, field, mill, rollers, sprung and loaded.
+
+| Scene | Rest tick, `wedged` → now | ms per solved tick | Checksum at 120, `wedged` | Now | Moved by |
+| --- | --- | --- | --- | --- | --- |
+| pile | 559 → 612 | 5.90 → 5.84 | `51444b0f86fd2884` | `c0cae5d753613ecd` | shared |
+| shapes | 461 → 365 | 8.06 → 7.96 | `5230e244e7566f50` | `87f675088fc9fb43` | shared |
+| landscape | 516 → 388 | 9.21 → 12.5 | `24edec1bcca368d` | `eb27bee4d99da148` | shared, meshCorners |
+| scatter | 31 | 64.3 → 64.2 | `b742a45b46446c6a` | `c75c75eb55985b54` | meshCorners |
+| bridge | 1457 → 1429 | 0.953 → 0.947 | `58bef4f9ab9098f` | `96ee45cf0ae54e01` | shared |
+| ragdolls | 152 → 184 | 3.11 → 3.00 | `d15e248a097b314b` | `f623ae04071576df` | shared |
+| ragdolls, capsule limbs | 151 → 139 | 2.93 → 2.98 | `c8f3314bdc04d9b` | `2f6b4cf9c7d91fc5` | shared |
+| mound | 633 → 606 | 14.9 → 18.4 | `8d05984fd4623823` | `4e061d59d828515a` | shared |
+| crowd | 94 → 96 | 9.51 → 9.53 | `25fb0fd5b97b3491` | `2c9b8e713980acb` | shared |
+| crowd, capsule limbs | 94 | 7.93 → 7.86 | `c51622330ae46736` | `1322fc6ba5b64916` | shared |
+
+`"without":"shared,meshCorners"` reproduces every `wedged` checksum above, and `"without":"all"` still reproduces every checksum from before all fifteen corrections.
+
+**Per-tick cost.** The apparent rise in `ms per solved tick` on `landscape` and `mound` is a trajectory and tail-length artifact, not per-contact cost. `PhysicsBenchmark.Result.millisecondsPerTick` divides only by `awakeTicks` (ticks with at least one solved slice). In a dedicated 600-tick timing run (least of five per run, and least of five per tick for the binned breakdown):
+
+| Scene, 600 ticks | Condition | ms/tick | Awake ticks | Total ms | Rows/slice | Vel. iters/slice | Mean awake/tick (600) | Tail ticks (1–25 awake) | Heavy ticks (176–225 or 226–400 awake) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| landscape | `wedged` (both off) | 8.76 | 485 | 4084.0 | 335 | 18.1 | 123.0 | 139 × 0.46 ms | 346 × 11.62 ms |
+| landscape | `shared` only | 7.65 | 569 | 4486.1 | 315 | 23.7 | 130.5 | 201 × 0.56 ms | 368 × 11.88 ms |
+| landscape | `meshCorners` only | 11.1 | 328 | 3756.3 | 462 | 24.0 | 117.4 | none | 328 × 11.45 ms |
+| landscape | now (both on) | 11.2 | 356 | 3951.4 | 465 | 24.0 | 124.9 | none | 356 × 11.10 ms |
+| mound | `wedged` (both off) | 13.2 | 573 | 7496.8 | 737 | 18.6 | 299.8 | 132 × 1.11 ms | 441 × 16.67 ms |
+| mound | `shared` only | 16.8 | 573 | 9400.1 | 982 | 23.5 | 370.0 | 13 × 1.12 ms | 560 × 16.76 ms |
+| mound | `meshCorners` only | 13.8 | 573 | 7491.0 | 737 | 18.6 | 299.8 | 132 × 1.11 ms | 441 × 16.65 ms |
+| mound | now (both on) | 17.3 | 573 | 9391.1 | 982 | 23.5 | 370.0 | 13 × 1.12 ms | 560 × 16.74 ms |
+
+On `landscape`, `now` has no cheap 1–25-body straggler tail at all (356 heavy ticks vs 346 heavy + 139 tail ticks), so total time actually falls by 3.2% (4,084 → 3,951 ms) and heavy-tick cost falls by 4.5% (11.62 → 11.10 ms). On `mound`, `now` keeps the main island awake for 560 ticks instead of 441 + 132 tail ticks (driven purely by `shared`, as `mound` has no mesh), while heavy-tick cost is 16.67 → 16.74 ms (+0.4%). Stepping identical forked states from `wedged` for a single tick (least of nine) confirms zero measurable per-contact overhead across all active checkpoints: `landscape` `t = 60, 100, 150, 220, 300` (200–188 awake) runs `6.14 → 6.08`, `12.42 → 12.21`, `16.04 → 16.04`, `16.58 → 16.33`, `15.90 → 15.62` ms (−1.8% to 0.0%); `mound` `t = 60, 100, 150, 220, 320, 450` (392–377 awake) runs `5.53 → 5.45`, `14.92 → 14.92`, `19.10 → 19.11`, `20.41 → 20.26`, `20.26 → 20.28`, `19.72 → 19.85` ms (−1.4% to +0.7%). In the same run `scatter` timed 55.1 → 55.5 ms/tick (+0.7%) and `landscape` 8.22 → 11.2 ms/tick.
+
+**The heaps, under many gravities** (`g · (1 + k · 10⁻⁶)`, 3,000 ticks, awake counted as 3,000):
+
+| Rest tick | Runs | Median: `wedged` → now | Mean: `wedged` → now | Awake at 3,000 |
+| --- | ---: | --- | --- | --- |
+| pile | 240 | 524 → 515.5 | 558 → 550.5 | 0 → 0 |
+| shapes | 60 | 445.5 → 476.0 | 461.7 → 502.1 | 0 → 0 |
+| shapes | 240 | 429.5 → 446.5 | 453.0 → 488.4 | 0 → 0 |
+| landscape | 240 | 616 → 629 | 726.8 → 729.9 | 0 → 0 |
+| landscape, k from 240 | 240 | 594.5 → 584 | 685.1 → 689.0 | 0 → 0 |
+| landscape, pooled | 480 | 603.5 → 606 | 706.0 → 709.5 | 0 → 0 |
+| mound | 240 | 559 → 542.5 | 624 → 603.5 | 0 → 0 |
+| field | 60 | 969 → 969 | 1067 → 1067 | 0 → 0 |
+| ragdolls | 60 | 185.5 → 178 | 211.4 → 210.4 | 0 → 0 |
+| ragdolls, k 0–239 | 240 | 181 → 181 | 204.4 → 205.1 | 0 → 0 |
+| ragdolls, k 240–479 | 240 | 177 → 181 | – → 229.0 | 2 → 0 (of 960) |
+| ragdolls, k 480–959 | 480 | 179 → 181 | – → 224.2 | (included above) |
+| ragdolls, capsule limbs | 60 | 157.5 → 161.5 | 176.6 → 171.3 | 0 → 0 |
+| ragdolls, capsule limbs | 240 | 163 → 162 | 178.8 → 181.4 | 0 → 0 |
+
+Across the 480 pooled `landscape` runs, `now` is later on 246, earlier on 232 and tied on 2 (mean difference +3.5 ticks, 95% CI −28.5 to +36.5), showing no delay relative to `wedged`. Leaving either switch out hurts `landscape`:
+
+| Landscape combination | Runs | Median | Mean | Awake at 3,000 |
+| --- | ---: | ---: | ---: | ---: |
+| `wedged` (neither) | 480 | 603.5 | 706.0 | 0 |
+| `corners` on all mesh pairs (no `shared`) | 240 | 643.0 | 774.2 | 1 |
+| `meshCorners` alone (no `shared`) | 240 | 692.5 | 856.4 | 0 |
+| `shared` alone (no `meshCorners`) | 480 | 658.5 | 768.2 | 1 |
+| `shared` + all mesh pairs | 240 | 653.0 | 765.4 | 0 |
+| `shared` + `meshCorners` (now) | 480 | 606.0 | 709.5 | 0 |
+
+**Why `shapes` rose.** `shapes` sits on terrain with no triangle mesh (`without: [.meshCorners]` gives identical ticks), so `shared` alone moves it. Over 240 runs (`k 0–239`), the shift is real and concentrated in the upper tail: median `429.5 → 446.5` (+17.0, 95% CI `[0.0, +45.5]`), mean `453.0 → 488.4` (+35.4 ± 23.7, 128 later, 110 earlier, 2 tied), lower quartile unchanged (`383 → 382`), upper quartile `498.75 → 544.0`, max `980 → 1,419`, 0 awake at 3,000. On the same 240 gravities, `shapes` without `corners` is `441.5 / 482.1 / 0`, and before `rollingLoad` (`without` the last eight) is `528.5 / 629.1 / 1`. Unshared `corners` had artificially damped sliding corners and shaved ~29 ticks off the mean below the un-cornered baseline; `shared` returns `shapes` to that baseline while remaining 15.5% faster in median than before `rollingLoad`. The four slowest `now` runs (`k = 18, 119, 124, 128`) all end on rolling spheres and capsules, not spinning boxes or hulls.
+
+**Why box-limbed ragdolls looked late at 60 runs.** The 60-gravity median has a standard error of about 12 ticks, and rest ticks are chaotic across gravities. Over 960 runs (`k 0–239`, `240–479`, `480–959`), `wedged` gave medians `181, 177, 179` against `181, 182.5, 181` before `rollingLoad`, so the earlier 185.5 vs 171 gap was sampling noise. With `shared` and `meshCorners`, the 60-run median is 178 and all three larger blocks have median 181 with 0 of 960 awake at 3,000.
+
+**What the two do to the bundled examples.** Seven scripts were run with `.build/release/meridian run` before (`without` `shared,meshCorners`) and with both on: `smoke`, `foundry`, `stormwatch-shots`, `stormwatch-replay`, `USDRoundTrip` (with a fresh `--workspace`), `RiggedArm` and `Deformables`. Every script passed with zero errors. `smoke`, `stormwatch-shots` (including its exported EDL, OTIO and scene), `USDRoundTrip` (including both generated projects and USD exports), `RiggedArm` and `Deformables` are byte-identical, and `foundry.scene.json` saved by `foundry` is byte-identical. Only `foundry` and `stormwatch-replay` change, both after the kiln wall breaks: rubble contacts rearrange (`Coal bin` contact points shift by under 50 nm), and the reported footfall moves from grass to a rubble stone (`Kiln wall/rubble:30.b` at tick 227 in `foundry`; `Kiln wall/rubble:5` at tick 729 in `stormwatch-replay`).
 
 ### The last three, against `held`
 
@@ -333,7 +426,7 @@ Each correction left out alone, over the first 240 landscapes, with `corners` gi
 | Without `corners` | 600 | 742 | 3 |
 | Without `wedged` | 654 | 802 | 2 |
 
-**Why `corners` leaves a mesh alone.** Given to every pair, `corners` put the landscape's median at 643 and 657 over the two sets of 240, against 600 and 620 without it and 609 and 615 before `rollingLoad`. Over the 480 the median was 41 ticks later, with a 95% interval by resampling of 4 to 66, and the mean 34 ± 27. Most of the cost was in the slow half: the lower quartile was the same, and run by run it was later as often as it was earlier. The long runs traced are a ball or a capsule rolling to and fro in a hollow of the land, or a ball that rolled about the dish and back into the heap, none of them at a corner; the switch changes which runs end that way, and the cause was not found. On this land one point of contact is more often a vertex of the mesh under the face of a box or a gem than a corner of the body, and taking it as a corner rounded to the body's size gives it far more friction against spin than a vertex has. Left off pairs with a mesh, the landscape's medians are 616 and 595 and none of 480 is awake at 3,000. The case `corners` was made for, a hull or a box on a floor and between neighbours, is a pair of convex bodies and keeps it.
+**Why `corners` originally left a mesh alone** (resolved by `shared` and `meshCorners` above). Given to every pair, `corners` put the landscape's median at 643 and 657 over the two sets of 240, against 600 and 620 without it and 609 and 615 before `rollingLoad`. Over the 480 the median was 41 ticks later, with a 95% interval by resampling of 4 to 66, and the mean 34 ± 27. Most of the cost was in the slow half: the lower quartile was the same, and run by run it was later as often as it was earlier. The long runs traced are a ball or a capsule rolling to and fro in a hollow of the land, or a ball that rolled about the dish and back into the heap, none of them at a corner; the switch changes which runs end that way, and the cause was not found. On this land one point of contact is more often a vertex of the mesh under the face of a box or a gem than a corner of the body, and taking it as a corner rounded to the body's size gives it far more friction against spin than a vertex has. Left off pairs with a mesh, the landscape's medians are 616 and 595 and none of 480 is awake at 3,000. The case `corners` was made for, a hull or a box on a floor and between neighbours, is a pair of convex bodies and keeps it.
 
 **What the three do to the bundled examples.** The smoke test, the rigged arm, the contact patch, the workshop, the harbour, the lightkeeper, the traverse, the liquid impact, the deformables, Breakwater and Sluice give the same output, and the foundry, the harbour and the lightkeeper save the same scenes. In the foundry and in Stormwatch's replay the rubble of the broken kiln wall, whose pieces land on their corners, lies otherwise: the contacts reported at the end name other pieces with other impulses, and in the replay the footfall reported at tick 729 is taken on grass where it was taken on the hearthstone. No entity those two report moved, and every example finishes as before.
 
@@ -458,8 +551,8 @@ What changed, and why:
 - **With `depths` left out the over-measure is back**, whatever is asked of `parted`, so that the bytes from before both can be had.
 - **The bound gives a driven body no more position correction than its weight's fall.** A weightless driven body is corrected only through its velocity.
 - **A kinematic body still drags what is welded to it through a fixed thing**, as the table of springs says.
-- **A corner's patch is a guess.** `corners` takes a corner as rounded to the least half-width of the thinner body, as a ball of that size flattened by relief alone, because nothing in a box or a hull says how sharp its corners are. A sharp corner on a hard floor has a smaller patch and less friction against spin; the guess is enough to stop a hull or a box turning between two corners for good, which none of 480 heaps without a mesh did. A one-row contact of a box that is in fact an edge seen end-on is taken as a corner too.
-- **A corner on a triangle mesh has no friction against spin.** `corners` leaves a pair with a mesh out because, given it, the landscape settled later, and why was not found (see the benchmark). A hull caught between two corners on a mesh can still turn for good; none of 480 landscapes ended so.
+- **A corner's patch is a guess.** `corners` takes a corner as rounded to the least half-width of the thinner body (ignoring a triangle mesh's AABB, which clamps flat sheets to 0.01 m), as a ball of that size flattened by relief alone, because nothing in a box or a hull says how sharp its corners are. A sharp corner on a hard floor has a smaller patch and less friction against spin; the guess is enough to stop a hull or a box turning between two corners for good, which none of 480 heaps without a mesh did. A one-row contact of a box that is in fact an edge seen end-on is taken as a corner too. `shared` evaluates the remaining spin budget from the current iteration's stored `slide` before updating `slide`, and leaves warm start and `begin` unchanged.
+- **A box-limbed figure can crawl on its corners forever.** At `wedged` (`4b0d9cc`), 2 of 960 box-limbed ragdoll runs (`k = 298` and `k = 328`) never slept by tick 3,000, against 0 before `rollingLoad`. At `k = 298` a figure creeps across the floor at about 3.6 mm/s (13 cm from tick 1,000 to 3,000) while rocking on its corners. Turning any single correction off at tick 1,000 does not stop it; raising velocity iterations to 48 or 64 cuts the drift (0.019 / 0.013 over 600 ticks vs 0.044–0.047), and 2 or 8 substeps let it sleep, pointing to an unconverged-velocity-solve ratchet. With `shared` and `meshCorners` on, `k = 298` sleeps at 267 and `k = 328` at 181 (0 of 960 awake), which is trajectory luck rather than a fix.
 - **`wedged` asks for half the weight over the tick.** A body lifted by less, a quarter of its weight by friction while it leans on a sleeping neighbour for the rest, is not borne by it. The body is borne by the lift of the tick as solved, so one whose contacts carry it only every other tick is not.
 - **Round bodies rock in the hollows of the land.** The last body awake in the long landscape runs is a ball, a capsule or a cylinder rolling to and fro in a hollow of the land, over a few centimetres, at up to 0.1 to 0.2 m/s, losing its motion only to rolling resistance and a little at each crease it crosses, or a ball rolling about the dish and back into the heap. One landscape in 240 with all three of these given to every pair ended with a cylinder rocking so at 3,000 ticks. Nothing here changes it.
 - **The patch is the last slice's.** A ball that has just landed is resisted by relief alone until its load is carried over, a tick or so, and a blow does not count as a load.
