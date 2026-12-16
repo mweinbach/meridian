@@ -19,6 +19,9 @@ struct GLTFMapping: Equatable {
         v = V2(-sinf(angle), cosf(angle)) * scale.y
     }
 
+    /// No transform and the first coordinate set, as every plain map uses.
+    var isIdentity: Bool { self.set == 0 && offset == .zero && u == V2(1, 0) && v == V2(0, 1) }
+
     func apply(_ uv: V2) -> V2 { offset + u * uv.x + v * uv.y }
 }
 

@@ -167,6 +167,12 @@ final class ForkBakeTests: XCTestCase {
         let glbDraw = Draw(mesh: glbPart.mesh, material: glbPart.material, offset: .zero)
         try assertCarriesTheFork(glbDraw, of: fixture.live, "glTF")
 
+        // Asked not to bake, the textured file keeps _FORK and Meridian reads
+        // the second set back.
+        let raw = try XCTUnwrap(Model(data: fixture.game.exportGLB(entity: "tree", bakeBlend: false), baseURL: folder).parts.first)
+        XCTAssertTrue(raw.material.forked)
+        XCTAssertEqual(raw.mesh.vertices.map(\.liquid), fixture.live.mesh.vertices.map(\.liquid))
+
         let package = try fixture.game.exportUSD()
         let url = folder.appendingPathComponent("export/tree.usda"), project = folder.appendingPathComponent("project")
         for directory in [url.deletingLastPathComponent(), project] {
