@@ -208,29 +208,72 @@ struct GrowthBarkLayout: Sendable {
         place.reserveCapacity(vertices.count * 5 / 4)
         out.reserveCapacity(vertices.count * 5 / 4)
         result.reserveCapacity(indices.count)
-        for corner in indices.indices {
-            let t = corner / 3, c = corners[t], i = corner % 3, b = UInt32(c.branch)
-            var uv = c.own[i], fork = SIMD4<Int16>.zero
+        for t in 0..<count {
+            let c = corners[t], b = UInt32(c.branch)
+            var triUV = (c.own[0], c.own[1], c.own[2])
+            var triFork = (SIMD4<Int16>.zero, SIMD4<Int16>.zero, SIMD4<Int16>.zero)
             if let under = c.under {
-                uv = under[i] + (c.own[i] - under[i]) * c.weight[i]
-                let forks = (0..<3).map { Vertex.Fork(difference: c.own[$0] - under[$0], weight: c.weight[$0]) }
-                // A difference too large to keep leaves the triangle with the eased set alone.
-                if !forks.contains(nil) {
-                    fork = forks[i]!.stored
+                if let f0 = Vertex.Fork(difference: c.own[0] - under[0], weight: c.weight[0]),
+                   let f1 = Vertex.Fork(difference: c.own[1] - under[1], weight: c.weight[1]),
+                   let f2 = Vertex.Fork(difference: c.own[2] - under[2], weight: c.weight[2]) {
+                    let fs = (f0.stored, f1.stored, f2.stored)
+                    let k0 = Vertex.Fork(fs.0), k1 = Vertex.Fork(fs.1), k2 = Vertex.Fork(fs.2)
                     // Eased by the difference and weight as kept, so the carried set reads back
-                    // exactly: it is the one squeezed small, where rounding would turn it over.
-                    let kept = Vertex.Fork(fork)
-                    uv = under[i] + kept.difference * kept.weight
+                    // accurately: it is the one squeezed small, where rounding would turn it over.
+                    var u0 = under[0] + k0.difference * k0.weight
+                    var u1 = under[1] + k1.difference * k1.weight
+                    var u2 = under[2] + k2.difference * k2.weight
+                    @inline(__always) func firstArea(_ a: V2, _ b: V2, _ c: V2) -> Float {
+                        GrowthBarkLayout.area(k0.sets(a).first, k1.sets(b).first, k2.sets(c).first)
+                    }
+                    var ok = firstArea(u0, u1, u2) >= 0
+                    if !ok {
+                        // A near-degenerate triangle can flip across zero from Float32 rounding in
+                        // `uv - difference * weight`. Nudge a corner by a few ULPs before falling
+                        // back to the branch's own set alone.
+                        nudge: for steps in [2, 4, 8, 16] {
+                            for i in 0..<3 {
+                                let w = i == 0 ? k0.weight : (i == 1 ? k1.weight : k2.weight)
+                                guard w > 0 else { continue }
+                                let base = i == 0 ? u0 : (i == 1 ? u1 : u2)
+                                let scale = max(abs(base.x), abs(base.y), 1) * Float.ulpOfOne
+                                for (dx, dy) in [(steps, 0), (-steps, 0), (0, steps), (0, -steps),
+                                                 (steps, steps), (steps, -steps), (-steps, steps), (-steps, -steps)] {
+                                    let cand = V2(base.x + Float(dx) * scale, base.y + Float(dy) * scale)
+                                    let a = i == 0 ? firstArea(cand, u1, u2)
+                                          : (i == 1 ? firstArea(u0, cand, u2) : firstArea(u0, u1, cand))
+                                    if a > 0 {
+                                        if i == 0 { u0 = cand } else if i == 1 { u1 = cand } else { u2 = cand }
+                                        ok = true
+                                        break nudge
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if ok {
+                        triUV = (u0, u1, u2)
+                        triFork = fs
+                    }
+                } else {
+                    // A difference too large to keep leaves the triangle with the eased set alone.
+                    triUV = (under[0] + (c.own[0] - under[0]) * c.weight[0],
+                             under[1] + (c.own[1] - under[1]) * c.weight[1],
+                             under[2] + (c.own[2] - under[2]) * c.weight[2])
                 }
             }
-            let v = indices[corner], key = Corner(vertex: v, branch: b, u: uv.x.bitPattern, v: uv.y.bitPattern, fork: fork)
-            if let at = place[key] { result.append(at); continue }
-            var vertex = vertices[Int(v)]
-            vertex.uv = uv
-            vertex.liquid = fork
-            place[key] = UInt32(out.count)
-            result.append(UInt32(out.count))
-            out.append(vertex)
+            for i in 0..<3 {
+                let uv = i == 0 ? triUV.0 : (i == 1 ? triUV.1 : triUV.2)
+                let fork = i == 0 ? triFork.0 : (i == 1 ? triFork.1 : triFork.2)
+                let v = indices[3 * t + i], key = Corner(vertex: v, branch: b, u: uv.x.bitPattern, v: uv.y.bitPattern, fork: fork)
+                if let at = place[key] { result.append(at); continue }
+                var vertex = vertices[Int(v)]
+                vertex.uv = uv
+                vertex.liquid = fork
+                place[key] = UInt32(out.count)
+                result.append(UInt32(out.count))
+                out.append(vertex)
+            }
         }
         return (out, result)
     }
