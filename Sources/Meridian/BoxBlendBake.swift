@@ -180,17 +180,20 @@ struct BoxBlendBake {
             return texture
         }
         material.albedo = put(m.albedo, "color") { taps, _, map in taps.sample(map) }
-        material.normalMap = put(m.normalMap, "normal") { taps, point, map in
-            let (mapped, encoded) = taps.mapped(map, around: point.normal)
-            // Back into the layout's own tangent frame, as the renderers turn
-            // a charted texel on to the surface. The texel keeps the mean
-            // length of the texels it mixes, which roughness filtering reads.
-            let n = point.normal
-            let t = normalized(point.tangent - n * dot(n, point.tangent))
-            let b = cross(n, t)
-            let hand: Float = dot(b, point.bitangent) < 0 ? -1 : 1
-            let m = V3(dot(mapped, t), dot(mapped, b) * hand, dot(mapped, n)) * (2 * encoded.z - 1)
-            return V4(m * 0.5 + V3(repeating: 0.5), 1)
+        if forked, let normalMap = m.normalMap {
+            let texture = Self.forkNormalMap(normalMap, source: scaled, raster: bake)
+            maps.append((texture, "normal"))
+            material.normalMap = texture
+        } else {
+            material.normalMap = put(m.normalMap, "normal") { taps, point, map in
+                let (mapped, encoded) = taps.mapped(map, around: point.normal)
+                // Back into the layout's own tangent frame, as the renderers turn
+                // a charted texel on to the surface. The texel keeps the mean
+                // length of the texels it mixes, which roughness filtering reads.
+                let m = Self.encodeNormal(mapped, length: 2 * encoded.z - 1, around: point.normal,
+                                          tangent: point.tangent, bitangent: point.bitangent)
+                return V4(m * 0.5 + V3(repeating: 0.5), 1)
+            }
         }
         material.orm = put(m.orm, "orm") { taps, _, map in taps.sample(map) }
         material.emissionMap = put(m.emissionMap, "emission") { taps, _, map in taps.sample(map) }
@@ -201,6 +204,213 @@ struct BoxBlendBake {
         let baked = Mesh(deforming: mesh, vertices: vertices)
         let result = Draw(mesh: baked, material: material, offset: draw.offset, yaw: draw.yaw)
         return (result, maps)
+    }
+
+    /// Packs a surface-space normal into a triangle's layout tangent frame,
+    /// scaled by `span` so roughness filtering reads the same mean length.
+    @inline(__always)
+    private static func encodeNormal(_ mapped: V3, length span: Float, around n: V3,
+                                     tangent: V3, bitangent: V3) -> V3 {
+        let projected = tangent - n * dot(n, tangent)
+        guard dot(projected, projected) > 0 else { return V3(0, 0, span) }
+        let t = normalized(projected)
+        guard t.x.isFinite else { return V3(0, 0, span) }
+        let b = cross(n, t)
+        let hand: Float = dot(b, bitangent) < 0 ? -1 : 1
+        return V3(dot(mapped, t), dot(mapped, b) * hand, dot(mapped, n)) * span
+    }
+
+    /// Bakes a forked mesh's normal map without splitting extra charts. Margin
+    /// texels extrapolated far past a sliver are clamped back to the triangle,
+    /// and texels in the 2×2 bilinear footprint of mismatched forked triangles
+    /// are tuned with a bounded least-squares pass so filtering across a shared
+    /// edge whose source tangent frame turns does not bleed the neighbour in.
+    private static func forkNormalMap(_ map: Texture2D, source: Mesh, raster: Raster) -> Texture2D {
+        let srcVertices = source.vertices, srcIndices = source.indices
+        let layoutVertices = raster.mesh.vertices, layoutIndices = raster.mesh.indices
+        let size = raster.size, scale = Float(size), step = 1 / scale
+        return raster.texture({ point in
+            let i = point.triangle * 3
+            let a = srcVertices[Int(srcIndices[i])], b = srcVertices[Int(srcIndices[i + 1])], c = srcVertices[Int(srcIndices[i + 2])]
+            var w = point.weights, first = 1 - w.x - w.y, n = point.normal
+            let isForked = a.liquid != .zero || b.liquid != .zero || c.liquid != .zero
+            if isForked && (min(first, w.x, w.y) < -1e-5) {
+                let raw = a.normal * first + b.normal * w.x + c.normal * w.y
+                let centerSum = a.normal + b.normal + c.normal
+                let center = centerSum == .zero ? V3(0, 1, 0) : normalized(centerSum)
+                let rawLen = length(raw)
+                if min(first, w.x, w.y) < -0.5 || !(rawLen > 1e-6) || dot(raw, center) <= 0.5 * rawLen {
+                    let fa = layoutVertices[Int(layoutIndices[i])], fb = layoutVertices[Int(layoutIndices[i + 1])]
+                    let fc = layoutVertices[Int(layoutIndices[i + 2])]
+                    let o = V2(Float(point.index % size), Float(point.index / size))
+                    w = Raster.closestBarycentric(o, fa.uv * scale - 0.5, fb.uv * scale - 0.5, fc.uv * scale - 0.5)
+                    first = 1 - w.x - w.y
+                    let clamped = a.normal * first + b.normal * w.x + c.normal * w.y
+                    n = clamped == .zero ? V3(0, 1, 0) : normalized(clamped)
+                }
+            }
+            let taps = ForkTaps(a, b, c, ab: b.position - a.position, ac: c.position - a.position,
+                                at: V3(first, w.x, w.y), dx: point.across, dy: point.down)
+            let (mapped, encoded) = taps.mapped(map, around: n)
+            let m = encodeNormal(mapped, length: 2 * encoded.z - 1, around: n,
+                                 tangent: point.tangent, bitangent: point.bitangent)
+            return V4(m * 0.5 + V3(repeating: 0.5), 1)
+        }, refine: { pixels in
+            let triCount = layoutIndices.count / 3
+            @inline(__always) func stencil(_ uv: V2) -> (SIMD4<Int32>, V4) {
+                let p = uv * scale - 0.5
+                let x0 = Int(floorf(p.x)), y0 = Int(floorf(p.y))
+                let tx = p.x - Float(x0), ty = p.y - Float(y0)
+                let l = ((x0 % size) + size) % size, r = (l + 1) % size
+                let t = ((y0 % size) + size) % size, b = (t + 1) % size
+                return (SIMD4(Int32(t * size + l), Int32(t * size + r), Int32(b * size + l), Int32(b * size + r)),
+                        V4((1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty))
+            }
+            @inline(__always) func unpack(_ p: V4) -> V3 {
+                V3(p.x, p.y, p.z) * 2 - V3(repeating: 1)
+            }
+            @inline(__always) func target(_ tri: Int, _ bary: V3) -> (m: V3, uv: V2) {
+                let i = tri * 3
+                let a = srcVertices[Int(srcIndices[i])], b = srcVertices[Int(srcIndices[i + 1])], c = srcVertices[Int(srcIndices[i + 2])]
+                let fa = layoutVertices[Int(layoutIndices[i])], fb = layoutVertices[Int(layoutIndices[i + 1])]
+                let fc = layoutVertices[Int(layoutIndices[i + 2])]
+                let raw = a.normal * bary.x + b.normal * bary.y + c.normal * bary.z
+                let n = raw == .zero ? V3(0, 1, 0) : normalized(raw)
+                let (tg, bt) = raster.frame(of: tri)
+                let taps = ForkTaps(a, b, c, ab: b.position - a.position, ac: c.position - a.position,
+                                    at: bary, dx: tg * step, dy: bt * step)
+                let (mapped, encoded) = taps.mapped(map, around: n)
+                return (encodeNormal(mapped, length: 2 * encoded.z - 1, around: n, tangent: tg, bitangent: bt),
+                        fa.uv * bary.x + fb.uv * bary.y + fc.uv * bary.z)
+            }
+            let center = V3(repeating: 1.0 / 3)
+            let triggerCosine: Float = 0.99995
+            var active = [Bool](repeating: false, count: triCount)
+            var freeIndex: [Int32: Int] = [:]
+            var freeTexels: [Int] = []
+            for tri in 0..<triCount {
+                let i = tri * 3
+                let a = srcVertices[Int(srcIndices[i])], b = srcVertices[Int(srcIndices[i + 1])], c = srcVertices[Int(srcIndices[i + 2])]
+                guard a.liquid != .zero || b.liquid != .zero || c.liquid != .zero else { continue }
+                let (tg, bt) = raster.frame(of: tri)
+                guard tg != .zero || bt != .zero else { continue }
+                let uv = (layoutVertices[Int(layoutIndices[i])].uv
+                          + layoutVertices[Int(layoutIndices[i + 1])].uv
+                          + layoutVertices[Int(layoutIndices[i + 2])].uv) / 3
+                let (st, wt) = stencil(uv)
+                var allOwned = true, straddles = false
+                for q in 0..<4 {
+                    let k = Int(st[q])
+                    let owner = raster.ownerOf(k)
+                    if owner < 0 { allOwned = false; break }
+                    if wt[q] > 1e-5 && (owner != Int32(tri) || !raster.isInside(k)) { straddles = true }
+                }
+                guard allOwned, straddles else { continue }
+                let wanted = target(tri, center).m
+                let current = unpack(pixels[Int(st[0])]) * wt[0] + unpack(pixels[Int(st[1])]) * wt[1]
+                    + unpack(pixels[Int(st[2])]) * wt[2] + unpack(pixels[Int(st[3])]) * wt[3]
+                let curLen = length(current), wantLen = length(wanted)
+                if curLen > 0 && wantLen > 0 && dot(current, wanted) / (curLen * wantLen) >= triggerCosine { continue }
+                active[tri] = true
+                for q in 0..<4 where wt[q] > 1e-5 {
+                    let key = st[q]
+                    if freeIndex[key] == nil {
+                        freeIndex[key] = freeTexels.count
+                        freeTexels.append(Int(key))
+                    }
+                }
+            }
+            guard !freeTexels.isEmpty else { return }
+
+            // Symmetric seven-point interior quadrature keeps the whole triangle
+            // accurate instead of overfitting centroids alone, and covers
+            // neighbouring triangles sharing those texels so they do not drift.
+            let quadrature: [(V3, Float)] = [
+                (center, 0.4),
+                (V3(0.6, 0.2, 0.2), 0.1), (V3(0.2, 0.6, 0.2), 0.1), (V3(0.2, 0.2, 0.6), 0.1),
+                (V3(0.45, 0.45, 0.1), 0.1), (V3(0.45, 0.1, 0.45), 0.1), (V3(0.1, 0.45, 0.45), 0.1),
+            ]
+            struct Constraint { var st: SIMD4<Int32>; var wt: V4; var target: V3; var alpha: Float }
+            var constraints: [Constraint] = []
+            constraints.reserveCapacity(freeTexels.count * 7)
+            for tri in 0..<triCount {
+                let (tg, bt) = raster.frame(of: tri)
+                guard tg != .zero || bt != .zero else { continue }
+                var touches = active[tri]
+                if !touches {
+                    let i = tri * 3
+                    let uv = (layoutVertices[Int(layoutIndices[i])].uv
+                              + layoutVertices[Int(layoutIndices[i + 1])].uv
+                              + layoutVertices[Int(layoutIndices[i + 2])].uv) / 3
+                    let (st, wt) = stencil(uv)
+                    for q in 0..<4 where wt[q] > 1e-5 && freeIndex[st[q]] != nil {
+                        touches = true
+                        break
+                    }
+                }
+                guard touches else { continue }
+                for (bary, alpha) in quadrature {
+                    let wanted = target(tri, bary)
+                    let (st, wt) = stencil(wanted.uv)
+                    guard raster.ownerOf(Int(st[0])) >= 0 && raster.ownerOf(Int(st[1])) >= 0
+                            && raster.ownerOf(Int(st[2])) >= 0 && raster.ownerOf(Int(st[3])) >= 0 else { continue }
+                    constraints.append(Constraint(st: st, wt: wt, target: wanted.m, alpha: alpha))
+                }
+            }
+            let count = freeTexels.count
+            var incidence = [[(Int, Float)]](repeating: [], count: count)
+            for (ci, con) in constraints.enumerated() {
+                for q in 0..<4 where con.wt[q] > 0 {
+                    if let li = freeIndex[con.st[q]] { incidence[li].append((ci, con.wt[q])) }
+                }
+            }
+            let initial = freeTexels.map { unpack(pixels[$0]) }
+            var solved = initial
+            var residual = constraints.map { con in
+                unpack(pixels[Int(con.st[0])]) * con.wt[0] + unpack(pixels[Int(con.st[1])]) * con.wt[1]
+                    + unpack(pixels[Int(con.st[2])]) * con.wt[2] + unpack(pixels[Int(con.st[3])]) * con.wt[3] - con.target
+            }
+            let interiorDamping: Float = 0.02, marginDamping: Float = 0.001
+            let maxShift = 20 * Float.pi / 180
+            let minCosine = cosf(maxShift), maxSine = sinf(maxShift)
+            for _ in 0..<16 {
+                for li in 0..<count {
+                    let damping = raster.isInside(freeTexels[li]) ? interiorDamping : marginDamping
+                    var numerator = (initial[li] - solved[li]) * damping
+                    var denominator = damping
+                    for (ci, w) in incidence[li] {
+                        let aw = constraints[ci].alpha * w
+                        numerator -= residual[ci] * aw
+                        denominator += aw * w
+                    }
+                    guard denominator > 1e-12 else { continue }
+                    var next = solved[li] + numerator / denominator
+                    next.z = max(0.05, next.z)
+                    let origLen = length(initial[li]), safeOrig = max(0.05, origLen)
+                    let origDir = origLen > 1e-6 ? initial[li] / origLen : V3(0, 0, 1)
+                    let nextLen = length(next)
+                    if nextLen > 1e-6 {
+                        var dir = next / nextLen
+                        let cosine = dot(dir, origDir)
+                        if cosine < minCosine {
+                            let perp = dir - origDir * cosine
+                            let perpLen = length(perp)
+                            if perpLen > 1e-6 { dir = origDir * minCosine + (perp / perpLen) * maxSine }
+                        }
+                        let clampedLen = min(1, max(safeOrig * 0.8, min(safeOrig * 1.2, nextLen)))
+                        next = dir * clampedLen
+                    }
+                    let delta = next - solved[li]
+                    if dot(delta, delta) > 0 {
+                        solved[li] = next
+                        for (ci, w) in incidence[li] { residual[ci] += delta * w }
+                    }
+                }
+            }
+            for li in 0..<count {
+                pixels[freeTexels[li]] = V4(solved[li] * 0.5 + V3(repeating: 0.5), 1)
+            }
+        })
     }
 
     /// Which triangle covers each texel's center, and where in it.
@@ -214,10 +424,11 @@ struct BoxBlendBake {
             /// The source triangle and the second and third corners' shares.
             let triangle: Int
             let weights: V2
+            let index: Int
         }
 
         let size: Int
-        private let mesh: Mesh
+        let mesh: Mesh
         private let owner: [Int32]
         private let weights: [V2]
         /// Per triangle: the surface's change with each coordinate.
@@ -225,6 +436,37 @@ struct BoxBlendBake {
 
         /// Texels past a triangle's edge that still read from it.
         static let reach: Float = 2
+
+        /// Closest point on the triangle `(a, b, c)` to `p`, returned as the
+        /// second and third corners' barycentric shares.
+        @inline(__always)
+        static func closestBarycentric(_ p: V2, _ a: V2, _ b: V2, _ c: V2) -> V2 {
+            let ab = b - a, ac = c - a, ap = p - a
+            let d1 = ab.x * ap.x + ab.y * ap.y, d2 = ac.x * ap.x + ac.y * ap.y
+            if d1 <= 0 && d2 <= 0 { return .zero }
+            let bp = p - b, d3 = ab.x * bp.x + ab.y * bp.y, d4 = ac.x * bp.x + ac.y * bp.y
+            if d3 >= 0 && d4 <= d3 { return V2(1, 0) }
+            let vc = d1 * d4 - d3 * d2
+            if vc <= 0 && d1 >= 0 && d3 <= 0 { return V2(d1 / (d1 - d3), 0) }
+            let cp = p - c, d5 = ab.x * cp.x + ab.y * cp.y, d6 = ac.x * cp.x + ac.y * cp.y
+            if d6 >= 0 && d5 <= d6 { return V2(0, 1) }
+            let vb = d5 * d2 - d1 * d6
+            if vb <= 0 && d2 >= 0 && d6 <= 0 { return V2(0, d2 / (d2 - d6)) }
+            let va = d3 * d6 - d5 * d4
+            if va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0 {
+                let w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+                return V2(1 - w, w)
+            }
+            let inverse = 1 / (va + vb + vc)
+            return V2(vb * inverse, vc * inverse)
+        }
+
+        @inline(__always) func ownerOf(_ index: Int) -> Int32 { owner[index] }
+        @inline(__always) func isInside(_ index: Int) -> Bool {
+            let w = weights[index]
+            return w.x >= -1e-5 && w.y >= -1e-5 && w.x + w.y <= 1.00001
+        }
+        @inline(__always) func frame(of triangle: Int) -> (V3, V3) { frames[triangle] }
 
         /// Distance from `o` to the segment from `a` to `b`.
         private static func gap(_ o: V2, _ a: V2, _ b: V2) -> Float {
@@ -292,13 +534,13 @@ struct BoxBlendBake {
             return Point(position: a.position * first + b.position * w.x + c.position * w.y,
                          normal: n == .zero ? V3(0, 1, 0) : normalized(n),
                          across: tangent * step, down: bitangent * step, tangent: tangent, bitangent: bitangent,
-                         triangle: triangle, weights: w)
+                         triangle: triangle, weights: w, index: index)
         }
 
         /// Reads every covered texel, then spreads the charts' edges outwards
         /// and fills what is left with their mean, so filtering and smaller
         /// levels never pull in a colour from nowhere.
-        func texture(_ read: (Point) -> V4) -> Texture2D {
+        func texture(_ read: (Point) -> V4, refine: ((inout [V4]) -> Void)? = nil) -> Texture2D {
             let count = size * size, size = self.size
             var pixels = [V4](repeating: .zero, count: count)
             var filled = owner.map { $0 >= 0 }
@@ -315,6 +557,7 @@ struct BoxBlendBake {
                     }
                 }
             }
+            refine?(&pixels)
             var rest = filled.reduce(0) { $0 + ($1 ? 0 : 1) }
             if rest > 0 {
                 // Only the uncovered texels beside filled ones can change this
