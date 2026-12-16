@@ -28,26 +28,42 @@ extension GrowthBarkLayout {
     /// the fork, which shortens the break left where the coordinates wrap.
     static let crotch: Float = 0.3
 
+    /// Where the two nearest branches a point could ease out of are within
+    /// this share of the reach of each other, the point eases toward its own
+    /// coordinates, and where they are equally near it shows its own alone:
+    /// where one gives way to the other, neither's coordinates show, so the
+    /// bark does not slip where three or more branches meet.
+    static let tie: Float = 0.5
+
     /// How far a point on a branch has come from the coordinates it eases
     /// out of to its own: 0 where the branch meets its parent, a sibling or
     /// a branch it touches, 1 from `reach` metres out, and sooner toward
-    /// the crotch. `turn` is the point's turn round the branch. `from` is
-    /// whose coordinates it eases out of there: the parent's, which a
-    /// sibling's meet too, or those of the branch it touches.
+    /// the crotch and where two of those are about as near. `turn` is the
+    /// point's turn round the branch. `from` is whose coordinates it eases
+    /// out of there: the parent's, which a sibling's meet too, or those of
+    /// the branch it touches.
     func weight(_ p: V3, of b: Int, turn: Float) -> (weight: Float, from: Int) {
         let inside = 0.5 + 0.5 * cosf(2 * .pi * turn)
         let reach = reach[b] * (1 - (1 - GrowthBarkLayout.crotch) * inside * inside)
+        let span = reach * GrowthBarkLayout.tie
         let parent = branches[b].parent, own = distance(p, to: b)
-        var margin = reach, from = parent
+        // The nearest of them, and the nearest other, as far out as either matters.
+        var first = (margin: reach + span, from: parent), second = reach + span
         func consider(_ other: Int, _ gain: Float, as source: Int) {
-            guard gain * (outside(p, other) - own) < margin else { return }
+            guard gain * (outside(p, other) - own) < (source == first.from ? first.margin : second) else { return }
             let m = gain * (distance(p, to: other) - own)
-            if m < margin { (margin, from) = (m, source) }
+            if source == first.from {
+                first.margin = min(first.margin, m)
+            } else if m < first.margin {
+                (second, first) = (first.margin, (m, source))
+            } else {
+                second = min(second, m)
+            }
         }
         consider(parent, 1, as: parent)
         for other in children[parent] where other != b { consider(other, GrowthBarkLayout.siblings, as: parent) }
         for other in touches[b] { consider(other, GrowthBarkLayout.siblings, as: other) }
-        let x = max(0, min(1, margin / reach))
+        let x = max(0, min(1, first.margin / reach)), apart = max(0, min(1, (second - first.margin) / span))
         // Near the foot of a branch that eases out of this one, this one keeps
         // its own coordinates, which are what that branch starts from there.
         var lift: Float = 1
@@ -55,7 +71,7 @@ extension GrowthBarkLayout {
             let span = self.reach[other], y = max(0, min(1, (distance(p, to: other) - span) / span))
             lift = min(lift, y * y * (3 - 2 * y))
         }
-        return (1 - (1 - x * x * (3 - 2 * x)) * lift, from)
+        return (1 - (1 - x * x * (3 - 2 * x)) * apart * apart * (3 - 2 * apart) * lift, first.from)
     }
 
     /// The branches each branch eases out of where it touches them, besides
@@ -96,6 +112,9 @@ extension GrowthBarkLayout {
         return length(a + u * s - (c + v * t))
     }
 
+    /// What `meets` gives for a corner that keeps its branch's own coordinates.
+    static let keeps = -2
+
     /// Bark coordinates of a triangle's corners on one branch, eased into
     /// its parent's near its base. `child` is the branch the coordinates are
     /// wanted for when this one is its parent, or -1 for the branch's own
@@ -107,14 +126,28 @@ extension GrowthBarkLayout {
         return (0..<3).map { under[$0] + (c.own[$0] - under[$0]) * c.weight[$0] }
     }
 
+    /// How far each corner of a triangle on branch `b` has eased to the
+    /// branch's own coordinates, and out of whose. `meets` gives, for a
+    /// corner and a branch, when the corner is on a vertex that the branch
+    /// shares with another's triangles, whose coordinates the branch takes
+    /// alone there, as that other's triangles show them; `keeps` where it
+    /// keeps its own there; -1 for the rest.
+    func eases(_ p: [V3], on b: Int, meets: (Int, Int) -> Int) -> [(weight: Float, from: Int)]? {
+        guard branches[b].parent >= 0, reach[b] > 0 else { return nil }
+        return (0..<3).map { i in
+            let met = meets(i, b)
+            if met == GrowthBarkLayout.keeps { return (1, -1) }
+            return met >= 0 ? (0, met) : weight(p[i], of: b, turn: place(p[i], on: b).turn)
+        }
+    }
+
     /// The branch's own coordinates at a triangle's corners, and, where any
     /// corner is near enough a fork or a branch it touches to ease, the
-    /// coordinates it eases out of there and how far each corner has come
-    /// from them to its own. `meets` gives, for a corner and a branch, when
-    /// the corner is on a vertex that the branch shares with another's
-    /// triangles, whose coordinates the branch takes alone there, as that
-    /// other's triangles show them; -1 for the rest.
-    func corners(_ p: [V3], on b: Int, via child: Int, meets: (Int, Int) -> Int) -> (own: [V2], under: [V2]?, weight: [Float]) {
+    /// coordinates it eases out of there, how far each corner has come
+    /// from them to its own, and whose they are. `meets` is as `eases`
+    /// takes it; `eased`, when given, is what `eases` gave.
+    func corners(_ p: [V3], on b: Int, via child: Int, meets: (Int, Int) -> Int,
+                 eased given: [(weight: Float, from: Int)]? = nil) -> (own: [V2], under: [V2]?, weight: [Float], from: Int) {
         let spots = p.map { place($0, on: b) }
         var turns = spots.map(\.turn)
         if child >= 0 { turns = turns.map { anchor[child] + GrowthBarkLayout.half($0 - anchor[child]) } }
@@ -127,16 +160,50 @@ extension GrowthBarkLayout {
         let k = around[b] * sense[b], along = sense[b] / tile.y
         let own = (0..<3).map { V2(turns[$0] * k, spots[$0].along * along) + shift[b] }
         let parent = branches[b].parent, whole = [Float](repeating: 1, count: 3)
-        guard parent >= 0, reach[b] > 0 else { return (own, nil, whole) }
-        let eased = (0..<3).map { i in
-            let met = meets(i, b)
-            return met >= 0 ? (weight: Float(0), from: met) : weight(p[i], of: b, turn: spots[i].turn)
-        }
+        guard let eased = given ?? eases(p, on: b, meets: meets) else { return (own, nil, whole, -1) }
         let w = eased.map(\.weight)
-        guard w.contains(where: { $0 < 1 }) else { return (own, nil, whole) }
+        guard w.contains(where: { $0 < 1 }) else { return (own, nil, whole, -1) }
         // The whole triangle eases out of one branch's coordinates: the one its most eased corner does.
         let from = eased.min { $0.weight < $1.weight }!.from
-        return (own, mapped(p, on: from, via: from == parent ? b : -1, meets: meets), w)
+        var under: [V2]
+        if from == parent {
+            // The parent's coordinates at a corner are those where a ray from the
+            // branch's base through the corner leaves the parent, except on the
+            // vertices the branch shares with its parent's or a sibling's triangles.
+            let shared = (0..<3).map { meets($0, b) == parent }
+            let seen = (0..<3).map { shared[$0] ? p[$0] : sighted(p[$0], from: b) }
+            under = mapped(seen, on: parent, via: b) { i, branch in shared[i] ? meets(i, branch) : -1 }
+        } else {
+            under = mapped(p, on: from, via: -1, meets: meets)
+        }
+        // A corner on a vertex shared with another branch than the one the
+        // triangle eases out of, where three meet, takes that one's coordinates,
+        // as its triangles show them, whole repeats nearest the triangle's.
+        for i in 0..<3 {
+            let met = meets(i, b)
+            guard met >= 0, met != from else { continue }
+            let theirs = mapped([p[i], p[i], p[i]], on: met, via: met == parent ? b : -1) { _, branch in meets(i, branch) }[0]
+            under[i] = theirs - (theirs - under[i]).rounded(.toNearestOrAwayFromZero)
+        }
+        return (own, under, w, from)
+    }
+
+    /// Where the ray from the base of branch `b`, on its parent's axis,
+    /// through a point of its wood leaves the parent's wood. Seen from the
+    /// base, the branch's wood does not fold over itself: each point lies on
+    /// a ray of its own, which leaves the parent once, inside the branch's
+    /// foot. So the parent's coordinates carried on this way run inward from
+    /// the foot all round, where carried straight across from the parent's
+    /// axis they turn back on themselves in the crotch.
+    func sighted(_ p: V3, from b: Int) -> V3 {
+        let parent = branches[b].parent, q = eye[b]
+        guard distance(p, to: parent) > 0, distance(q, to: parent) < 0 else { return p }
+        var low: Float = 0, high: Float = 1
+        for _ in 0..<20 {
+            let mid = (low + high) * 0.5
+            if distance(q + (p - q) * mid, to: parent) < 0 { low = mid } else { high = mid }
+        }
+        return q + (p - q) * high
     }
 
     /// A difference of turns taken the short way round, -0.5...0.5.
@@ -183,5 +250,8 @@ extension GrowthBarkLayout {
         // The branch's own coordinates at the foot, before any easing.
         shift[b] = under - mapped([foot, foot, foot], on: b, via: -1)[0]
         reach[b] = blend * max(branch.radii[0], floor)
+        // A branch's radius back from where it leaves, toward where it starts on the parent's axis.
+        let back = branch.points[0] - leaves
+        eye[b] = leaves + back * min(1, radius / max(length(back), 1e-6))
     }
 }

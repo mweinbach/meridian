@@ -26,6 +26,8 @@ struct GrowthBarkLayout: Sendable {
     var shift: [V2]
     /// The turn round the parent at which the branch leaves it.
     var anchor: [Float]
+    /// The point inside each branch's parent, on its axis, from which the parent's coordinates are carried on to it.
+    var eye: [V3]
     /// The branches, neither its parent nor its siblings, that each branch touches and eases out of.
     var touches: [[Int]]
     /// The branches that ease out of each branch: its children and those that touch it.
@@ -64,6 +66,7 @@ struct GrowthBarkLayout: Sendable {
         reach = [Float](repeating: 0, count: branches.count)
         phase = reach
         anchor = reach
+        eye = branches.map { $0.points[0] }
         sense = [Float](repeating: 1, count: branches.count)
         shift = [V2](repeating: V2(0, 0), count: branches.count)
         touches = [[Int]](repeating: [], count: branches.count)
@@ -179,30 +182,47 @@ struct GrowthBarkLayout: Sendable {
             }
             return met
         }
-        let corners = formParallelMap(jobs, threads: threads) { job -> [(UInt32, V2, SIMD4<Int16>)] in
-            var result: [(UInt32, V2, SIMD4<Int16>)] = []
-            for t in job * portion..<min(count, (job + 1) * portion) {
+        // How far each corner has eased, and out of whose coordinates.
+        let eased = formParallelMap(jobs, threads: threads) { job -> [[(weight: Float, from: Int)]?] in
+            (job * portion..<min(count, (job + 1) * portion)).map { t in
+                eases((0..<3).map { vertices[Int(indices[3 * t + $0])].position }, on: owners[t]) { i, branch in meets(indices[3 * t + i], branch) }
+            }
+        }.flatMap { $0 }
+        let keeps = GrowthBarkLayout.keeping(eased, owners: owners, places: places, indices: indices) { meets(indices[$0], $1) >= 0 }
+        var corners = formParallelMap(jobs, threads: threads) { job -> [Eased] in
+            (job * portion..<min(count, (job + 1) * portion)).map { t in
                 let p = (0..<3).map { vertices[Int(indices[3 * t + $0])].position }
                 let b = owners[t]
-                let c = corners(p, on: b, via: -1) { i, branch in meets(indices[3 * t + i], branch) }
-                guard let under = c.under else {
-                    for uv in c.own { result.append((UInt32(b), uv, .zero)) }
-                    continue
+                @Sendable func held(_ i: Int, _ branch: Int) -> Int {
+                    let v = indices[3 * t + i], met = meets(v, branch)
+                    return met < 0 && keeps.contains(UInt64(places.isEmpty ? 0 : places[Int(v)]) << 32 | UInt64(branch)) ? GrowthBarkLayout.keeps : met
                 }
-                let forks = (0..<3).map { Vertex.Fork(difference: c.own[$0] - under[$0], weight: c.weight[$0]) }
-                for i in 0..<3 {
-                    let uv = under[i] + (c.own[i] - under[i]) * c.weight[i]
-                    // A difference too large to keep leaves the triangle with the eased set alone.
-                    result.append((UInt32(b), uv, forks.contains(nil) ? .zero : forks[i]!.stored))
-                }
+                let first = eased[t].map { e in (0..<3).map { held($0, b) == GrowthBarkLayout.keeps ? (Float(1), -1) : e[$0] } }
+                let c = self.corners(p, on: b, via: -1, meets: held, eased: first)
+                return Eased(branch: b, from: c.from, own: c.own, under: c.under, weight: c.weight,
+                             met: (0..<3).map { meets(indices[3 * t + $0], b) })
             }
-            return result
         }.flatMap { $0 }
+        GrowthBarkLayout.unfold(&corners, places: places, indices: indices)
         var place: [Corner: UInt32] = [:], out: [Vertex] = [], result: [UInt32] = []
         place.reserveCapacity(vertices.count * 5 / 4)
         out.reserveCapacity(vertices.count * 5 / 4)
         result.reserveCapacity(indices.count)
-        for (corner, (b, uv, fork)) in corners.enumerated() {
+        for corner in indices.indices {
+            let t = corner / 3, c = corners[t], i = corner % 3, b = UInt32(c.branch)
+            var uv = c.own[i], fork = SIMD4<Int16>.zero
+            if let under = c.under {
+                uv = under[i] + (c.own[i] - under[i]) * c.weight[i]
+                let forks = (0..<3).map { Vertex.Fork(difference: c.own[$0] - under[$0], weight: c.weight[$0]) }
+                // A difference too large to keep leaves the triangle with the eased set alone.
+                if !forks.contains(nil) {
+                    fork = forks[i]!.stored
+                    // Eased by the difference and weight as kept, so the carried set reads back
+                    // exactly: it is the one squeezed small, where rounding would turn it over.
+                    let kept = Vertex.Fork(fork)
+                    uv = under[i] + kept.difference * kept.weight
+                }
+            }
             let v = indices[corner], key = Corner(vertex: v, branch: b, u: uv.x.bitPattern, v: uv.y.bitPattern, fork: fork)
             if let at = place[key] { result.append(at); continue }
             var vertex = vertices[Int(v)]
