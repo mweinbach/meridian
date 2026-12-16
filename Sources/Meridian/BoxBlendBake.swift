@@ -3,23 +3,41 @@ import Foundation
 import Dispatch
 #endif
 
-/// A blended box projection written into maps of a part's own, for files and
-/// renderers that only read coordinates. The part is unwrapped into one
-/// layout with no overlaps, and each texel of the layout reads the source
-/// maps the way the renderers do at that point of the surface. The result
-/// carries no lines where the projections turn, because the blend it was
-/// read from has none.
+/// A blended box projection or forked bark written into maps of a part's
+/// own, for files and renderers that only read coordinates. The part is
+/// unwrapped into one layout with no overlaps, and each texel of the layout
+/// reads the source maps the way the renderers do at that point of the
+/// surface. The result carries no lines where the projections turn, or a
+/// slip where a fork's two sets ease into one, because the blend it was read
+/// from has none.
 struct BoxBlendBake {
     /// The largest layout, in texels on a side. The layout is sized to keep
     /// the projection's texel density, up to this.
     static let largest = 2048
     static let smallest = 256
 
-    /// The same part, unwrapped, with baked maps and no blend. Nil for a part
-    /// whose projection does not blend, or whose mesh cannot be unwrapped.
+    /// What a draw needs baked: a blended box projection, or forked bark's
+    /// two sets of coordinates.
+    enum Request: Hashable, Sendable {
+        case box(BoxBlend)
+        case fork
+    }
+
+    /// The bake this draw needs. Nil for a draw whose coordinates alone are
+    /// all it reads.
+    static func request(for draw: Draw) -> Request? {
+        guard draw.mesh.topology.strandColumns == 0 else { return nil }
+        if let blend = draw.material.boxBlend { return .box(blend) }
+        guard draw.material.forked, draw.mesh.vertices.contains(where: { $0.liquid != .zero }) else { return nil }
+        return .fork
+    }
+
+    /// The same part, unwrapped, with baked maps and no blend or fork. Nil
+    /// for a part whose projection does not blend and whose vertices carry no
+    /// fork, or whose mesh cannot be unwrapped.
     static func baked(_ draw: Draw) -> (draw: Draw, maps: [(Texture2D, String)])? {
-        guard let blend = draw.material.boxBlend, draw.mesh.topology.strandColumns == 0 else { return nil }
-        return BoxBlendBakeCache.shared.baked(draw, blend)
+        guard let request = Self.request(for: draw) else { return nil }
+        return BoxBlendBakeCache.shared.baked(draw, request)
     }
 
     /// Texels on a side that keep the projection's density over `area`, given
@@ -30,13 +48,86 @@ struct BoxBlendBake {
             max(Float(map.levels[0].width) * (blend.u * blend.u).sum().squareRoot(),
                 Float(map.levels[0].height) * (blend.v * blend.v).sum().squareRoot())
         }.max() ?? 0
+        return resolution(area: area, density: density, coverage: coverage)
+    }
+
+    /// Texels on a side that keep the density of the mesh's own maps over
+    /// `area`, given the share of the layout that charts cover.
+    static func resolution(_ material: Material, mesh: Mesh, area: Float, coverage: Float = 0.4) -> Int {
+        let maps = [material.albedo, material.normalMap, material.orm, material.emissionMap].compactMap { $0 }
+        let gradient = gradients(mesh)
+        let density = maps.map { map in
+            max(Float(map.levels[0].width) * gradient.u, Float(map.levels[0].height) * gradient.v)
+        }.max() ?? 0
+        return resolution(area: area, density: density, coverage: coverage)
+    }
+
+    static func resolution(area: Float, density: Float, coverage: Float) -> Int {
         let wanted = (max(0, area) / coverage).squareRoot() * density
         var size = smallest
         while size < largest && Float(size) < wanted { size *= 2 }
         return size
     }
 
-    fileprivate static func make(_ draw: Draw, _ blend: BoxBlend) -> (draw: Draw, maps: [(Texture2D, String)])? {
+    /// Root mean square growth of the mesh's texture coordinates, in repeats
+    /// per metre, over its surface. A forked triangle reads both sets, so its
+    /// steeper set sets the density.
+    private static func gradients(_ mesh: Mesh) -> (u: Float, v: Float) {
+        var area: Float = 0, u2: Float = 0, v2: Float = 0
+        let vertices = mesh.vertices, indices = mesh.indices
+        for i in stride(from: 0, to: indices.count, by: 3) {
+            let a = vertices[Int(indices[i])], b = vertices[Int(indices[i + 1])], c = vertices[Int(indices[i + 2])]
+            let ab = b.position - a.position, ac = c.position - a.position
+            let doubleArea = length(cross(ab, ac))
+            guard doubleArea > 0 else { continue }
+            let fa = a.fork.sets(a.uv), fb = b.fork.sets(b.uv), fc = c.fork.sets(c.uv)
+            func slope(_ p: V2, _ q: V2, _ r: V2) -> (u: Float, v: Float)? {
+                let s = q - p, t = r - p
+                let det = s.x * t.y - s.y * t.x
+                guard det != 0 else { return nil }
+                let along = (ab * t.y - ac * s.y) / det, down = (ac * s.x - ab * t.x) / det
+                let span = abs(det) / doubleArea
+                return (length(down) * span, length(along) * span)
+            }
+            guard let one = slope(fa.first, fb.first, fc.first),
+                  let two = slope(fa.second, fb.second, fc.second) else { continue }
+            let n = cross(ab, ac), squared = dot(n, n)
+            let ds = squared > 0 ? cross(ac, n) / squared : .zero, dt = squared > 0 ? cross(n, ab) / squared : .zero
+            let dw = length(ds * (b.fork.weight - a.fork.weight) + dt * (c.fork.weight - a.fork.weight))
+            let dx = max(abs(a.fork.difference.x), abs(b.fork.difference.x), abs(c.fork.difference.x))
+            let dy = max(abs(a.fork.difference.y), abs(b.fork.difference.y), abs(c.fork.difference.y))
+            let weight = doubleArea * 0.5
+            let du = max(one.u, two.u) + dx * dw, dv = max(one.v, two.v) + dy * dw
+            area += weight
+            u2 += weight * du * du
+            v2 += weight * dv * dv
+        }
+        guard area > 0 else { return (0, 0) }
+        return ((u2 / area).squareRoot(), (v2 / area).squareRoot())
+    }
+
+    /// The two ways the renderers read a surface, box blend or fork, so a
+    /// bake can read the maps the same way whichever it was given.
+    private enum Taps {
+        case box(BoxTaps)
+        case fork(ForkTaps)
+
+        func sample(_ map: Texture2D) -> V4 {
+            switch self {
+            case .box(let taps): return taps.sample(map)
+            case .fork(let taps): return taps.sample(map)
+            }
+        }
+
+        func mapped(_ map: Texture2D, around n: V3) -> (normal: V3, encoded: V3) {
+            switch self {
+            case .box(let taps): return taps.mapped(map, around: n)
+            case .fork(let taps): return taps.mapped(map, around: n)
+            }
+        }
+    }
+
+    fileprivate static func make(_ draw: Draw, _ request: Request) -> (draw: Draw, maps: [(Texture2D, String)])? {
         // Work in the draw's scaled local space, where the blend's axes live.
         let scaled = draw.mesh.applyingTransform(scale: draw.scale, pitch: 0, roll: 0)
         var area: Float = 0
@@ -45,7 +136,16 @@ struct BoxBlendBake {
             let a = source[Int(indices[i])].position
             area += 0.5 * length(cross(source[Int(indices[i + 1])].position - a, source[Int(indices[i + 2])].position - a))
         }
-        let size = resolution(draw.material, blend: blend, area: area)
+        let size: Int
+        let forked: Bool
+        switch request {
+        case .box(let blend):
+            size = resolution(draw.material, blend: blend, area: area)
+            forked = false
+        case .fork:
+            size = resolution(draw.material, mesh: scaled, area: area)
+            forked = true
+        }
         // Charts of faces within 40 degrees of one direction, each seen along
         // it: a little stretch costs a bake nothing, and a conformal solve
         // over a million triangles costs most of a minute.
@@ -57,12 +157,24 @@ struct BoxBlendBake {
         let m = draw.material
         var material = m
         material.boxBlend = nil
+        material.forked = false
         var maps: [(Texture2D, String)] = []
-        func put(_ map: Texture2D?, _ name: String, _ read: (BoxTaps, Raster.Point, Texture2D) -> V4) -> Texture2D? {
+        func put(_ map: Texture2D?, _ name: String, _ read: (Taps, Raster.Point, Texture2D) -> V4) -> Texture2D? {
             guard let map else { return nil }
             let texture = bake.texture { point in
-                read(BoxTaps(blend, draw: local, position: point.position, normal: point.normal,
-                             dx: point.across, dy: point.down), point, map)
+                let taps: Taps
+                switch request {
+                case .box(let blend):
+                    taps = .box(BoxTaps(blend, draw: local, position: point.position, normal: point.normal,
+                                        dx: point.across, dy: point.down))
+                case .fork:
+                    let i = point.triangle * 3
+                    let a = source[Int(indices[i])], b = source[Int(indices[i + 1])], c = source[Int(indices[i + 2])]
+                    let w = point.weights
+                    taps = .fork(ForkTaps(a, b, c, ab: b.position - a.position, ac: c.position - a.position,
+                                          at: V3(1 - w.x - w.y, w.x, w.y), dx: point.across, dy: point.down))
+                }
+                return read(taps, point, map)
             }
             maps.append((texture, name))
             return texture
@@ -82,7 +194,12 @@ struct BoxBlendBake {
         }
         material.orm = put(m.orm, "orm") { taps, _, map in taps.sample(map) }
         material.emissionMap = put(m.emissionMap, "emission") { taps, _, map in taps.sample(map) }
-        let result = Draw(mesh: mesh, material: material, offset: draw.offset, yaw: draw.yaw)
+        var vertices = mesh.vertices
+        if forked || m.forked {
+            for i in vertices.indices { vertices[i].liquid = .zero }
+        }
+        let baked = Mesh(deforming: mesh, vertices: vertices)
+        let result = Draw(mesh: baked, material: material, offset: draw.offset, yaw: draw.yaw)
         return (result, maps)
     }
 
@@ -94,6 +211,9 @@ struct BoxBlendBake {
             let across, down: V3
             /// The way the layout's coordinates grow over the triangle.
             let tangent, bitangent: V3
+            /// The source triangle and the second and third corners' shares.
+            let triangle: Int
+            let weights: V2
         }
 
         let size: Int
@@ -171,7 +291,8 @@ struct BoxBlendBake {
             let step = 1 / Float(size)
             return Point(position: a.position * first + b.position * w.x + c.position * w.y,
                          normal: n == .zero ? V3(0, 1, 0) : normalized(n),
-                         across: tangent * step, down: bitangent * step, tangent: tangent, bitangent: bitangent)
+                         across: tangent * step, down: bitangent * step, tangent: tangent, bitangent: bitangent,
+                         triangle: triangle, weights: w)
         }
 
         /// Reads every covered texel, then spreads the charts' edges outwards
@@ -195,12 +316,42 @@ struct BoxBlendBake {
                 }
             }
             var rest = filled.reduce(0) { $0 + ($1 ? 0 : 1) }
-            var round = 0
-            while rest > 0 && round < 16 {
-                round += 1
-                var next = pixels, grew = filled
+            if rest > 0 {
+                // Only the uncovered texels beside filled ones can change this
+                // round. Each such texel is read once, then its unfilled
+                // neighbors become the next round's edge.
+                var active: [Int] = []
+                active.reserveCapacity(count / 8)
+                var queued = [Bool](repeating: false, count: count)
                 for y in 0..<size {
-                    for x in 0..<size where !filled[y * size + x] {
+                    for x in 0..<size {
+                        let index = y * size + x
+                        guard !filled[index] else { continue }
+                        var near = false
+                        for dy in -1...1 where !near {
+                            let row = y + dy
+                            guard row >= 0, row < size else { continue }
+                            for dx in -1...1 {
+                                let column = x + dx
+                                guard column >= 0, column < size else { continue }
+                                if filled[row * size + column] { near = true; break }
+                            }
+                        }
+                        if near {
+                            queued[index] = true
+                            active.append(index)
+                        }
+                    }
+                }
+                var round = 0
+                while rest > 0 && round < 16 && !active.isEmpty {
+                    round += 1
+                    var next: [Int] = []
+                    next.reserveCapacity(active.count * 2)
+                    var grew: [Int] = []
+                    grew.reserveCapacity(active.count)
+                    for index in active {
+                        let y = index / size, x = index % size
                         var sum = V4.zero, n: Float = 0
                         for dy in -1...1 {
                             let row = y + dy
@@ -213,14 +364,30 @@ struct BoxBlendBake {
                             }
                         }
                         if n > 0 {
-                            next[y * size + x] = sum / n
-                            grew[y * size + x] = true
-                            rest -= 1
+                            pixels[index] = sum / n
+                            grew.append(index)
                         }
                     }
+                    for index in grew { filled[index] = true }
+                    rest -= grew.count
+                    for index in grew {
+                        let y = index / size, x = index % size
+                        for dy in -1...1 {
+                            let row = y + dy
+                            guard row >= 0, row < size else { continue }
+                            for dx in -1...1 {
+                                let column = x + dx
+                                guard column >= 0, column < size else { continue }
+                                let neighbor = row * size + column
+                                guard !filled[neighbor], !queued[neighbor] else { continue }
+                                queued[neighbor] = true
+                                next.append(neighbor)
+                            }
+                        }
+                    }
+                    for index in active { queued[index] = false }
+                    active = next
                 }
-                pixels = next
-                filled = grew
             }
             if rest > 0 {
                 var mean = V4.zero, n: Float = 0
@@ -247,7 +414,7 @@ final class BoxBlendBakeCache: @unchecked Sendable {
         let mesh: ObjectIdentifier
         let scale: V3
         let maps: [ObjectIdentifier?]
-        let blend: BoxBlend
+        let request: BoxBlendBake.Request
     }
     private struct Entry {
         // Keeping the sources alive keeps their identities from being reused.
@@ -264,22 +431,22 @@ final class BoxBlendBakeCache: @unchecked Sendable {
     /// Few parts blend, and each bake holds a few full maps.
     private let most = 8
 
-    private func key(_ draw: Draw, _ blend: BoxBlend) -> Key {
+    private func key(_ draw: Draw, _ request: BoxBlendBake.Request) -> Key {
         let m = draw.material
         return Key(mesh: ObjectIdentifier(draw.mesh), scale: draw.scale,
-                   maps: [m.albedo, m.normalMap, m.orm, m.emissionMap].map { $0.map(ObjectIdentifier.init) }, blend: blend)
+                   maps: [m.albedo, m.normalMap, m.orm, m.emissionMap].map { $0.map(ObjectIdentifier.init) }, request: request)
     }
 
     /// The bake for this draw: from the cache, or made now.
-    func baked(_ draw: Draw, _ blend: BoxBlend) -> Result? {
-        let key = key(draw, blend)
+    func baked(_ draw: Draw, _ request: BoxBlendBake.Request) -> Result? {
+        let key = key(draw, request)
         lock.lock()
         if let found = lookup(key) {
             lock.unlock()
             return found.map { placed($0, as: draw) }
         }
         lock.unlock()
-        let result = BoxBlendBake.make(draw, blend)
+        let result = BoxBlendBake.make(draw, request)
         lock.lock()
         store(key, draw, result)
         lock.unlock()
@@ -288,8 +455,8 @@ final class BoxBlendBakeCache: @unchecked Sendable {
 
     /// The bake for this draw if it is ready. Otherwise starts it in the
     /// background, once, and returns nil until it is done.
-    func ready(_ draw: Draw, _ blend: BoxBlend) -> Result? {
-        let key = key(draw, blend)
+    func ready(_ draw: Draw, _ request: BoxBlendBake.Request) -> Result? {
+        let key = key(draw, request)
         lock.lock()
         defer { lock.unlock() }
         if let found = lookup(key) { return found.map { placed($0, as: draw) } }
@@ -298,7 +465,7 @@ final class BoxBlendBakeCache: @unchecked Sendable {
         let m = draw.material
         entries[key] = Entry(mesh: draw.mesh, sources: [m.albedo, m.normalMap, m.orm, m.emissionMap], result: nil, used: clock)
         DispatchQueue.global(qos: .utility).async {
-            let result = BoxBlendBake.make(draw, blend)
+            let result = BoxBlendBake.make(draw, request)
             self.lock.lock()
             self.store(key, draw, result)
             self.lock.unlock()
@@ -338,6 +505,7 @@ final class BoxBlendBakeCache: @unchecked Sendable {
         material.orm = found.draw.material.orm
         material.emissionMap = found.draw.material.emissionMap
         material.boxBlend = nil
+        material.forked = false
         var placed = Draw(mesh: found.draw.mesh, material: material, offset: draw.offset, yaw: draw.yaw)
         placed.irradiance = draw.irradiance
         placed.object = draw.object
@@ -346,23 +514,24 @@ final class BoxBlendBakeCache: @unchecked Sendable {
 }
 
 @_spi(MeridianShaders) public extension RenderScene {
-    /// Bakes, now, every blended part that `Draw.coordinatesOnly` would
-    /// otherwise wait on, for a capture that must show the settled view.
+    /// Bakes, now, every blended or forked part that `Draw.coordinatesOnly`
+    /// would otherwise wait on, for a capture that must show the settled view.
     func settleBakes() {
         for draw in allDraws {
-            guard let blend = draw.material.boxBlend, draw.mesh.topology.strandColumns == 0 else { continue }
-            _ = BoxBlendBakeCache.shared.baked(draw, blend)
+            guard let request = BoxBlendBake.request(for: draw) else { continue }
+            _ = BoxBlendBakeCache.shared.baked(draw, request)
         }
     }
 }
 
 @_spi(MeridianShaders) public extension Draw {
     /// This draw as a renderer that reads coordinates alone should take it.
-    /// A part whose box projection blends gets its baked layout and maps
-    /// (`BoxBlendBake`), made in the background the first time it is asked
-    /// for; until then, and for every other draw, the draw is returned as is.
+    /// A part whose box projection blends or whose bark reads two sets of
+    /// coordinates gets its baked layout and maps (`BoxBlendBake`), made in
+    /// the background the first time it is asked for; until then, and for
+    /// every other draw, the draw is returned as is.
     var coordinatesOnly: Draw {
-        guard let blend = material.boxBlend, mesh.topology.strandColumns == 0 else { return self }
-        return BoxBlendBakeCache.shared.ready(self, blend)?.draw ?? self
+        guard let request = BoxBlendBake.request(for: self) else { return self }
+        return BoxBlendBakeCache.shared.ready(self, request)?.draw ?? self
     }
 }

@@ -6,9 +6,11 @@ public extension Game {
     /// current skinning, cloth and hair baked into each part. Scene logic, rigs,
     /// lights and audio stay in the editable Meridian project.
     ///
-    /// A part whose box projection blends (`UVMapping.blend`) is unwrapped and
-    /// its maps baked as the renderers blend them, since glTF can only carry
-    /// coordinates. `bakeBlend: false` writes the charted coordinates instead.
+    /// A part whose box projection blends (`UVMapping.blend`), or whose bark
+    /// carries a second set of coordinates at its forks, is unwrapped and its
+    /// maps baked as the renderers read them, since glTF can only carry
+    /// coordinates. `bakeBlend: false` writes the charted coordinates and any
+    /// fork attribute instead.
     func exportGLB(entity id: String, descendants: Bool = true, cellSize: Float? = nil, bakeBlend: Bool = true) throws -> Data {
         guard let root = presentedEntity(id) else { throw ModelingError("No entity named \(id)") }
         var ids = [id]
