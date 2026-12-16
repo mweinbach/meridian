@@ -295,4 +295,110 @@ final class GrowthBarkJoinTests: XCTestCase {
         let strain = Self.strain(mesh, tile: V2(0.3, 0.6))
         XCTAssertLessThanOrEqual(strain.strained, 0.053, "conifer single-set strain \(strain.strained)")
     }
+
+    /// Maximum intrinsic turn angle (degrees) of the along-coordinate grain
+    /// direction across shared edges whose incident triangles both satisfy `include`.
+    /// When `mixed` is true, each triangle blends the carried and own `v` gradients
+    /// by its mean fork weight; otherwise it differentiates the single eased `uv.y`.
+    static func chevron(_ mesh: Mesh, mixed: Bool = true, include: (V3, V3) -> Bool) -> (max: Float, over15: Int, edges: Int) {
+        struct Edge: Hashable { var a, b: SIMD3<UInt32> }
+        func key(_ p: V3) -> SIMD3<UInt32> { SIMD3(p.x.bitPattern, p.y.bitPattern, p.z.bitPattern) }
+        func before(_ a: SIMD3<UInt32>, _ b: SIMD3<UInt32>) -> Bool { a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z }
+        func gradient(_ p0: V3, _ p1: V3, _ p2: V3, _ f0: Float, _ f1: Float, _ f2: Float) -> (V3, V3) {
+            let e1 = p1 - p0, e2 = p2 - p0, n = cross(e1, e2), nn = dot(n, n)
+            guard nn > 1e-20 else { return (.zero, .zero) }
+            return ((cross(e2, n) * (f1 - f0) + cross(n, e1) * (f2 - f0)) / nn, n / nn.squareRoot())
+        }
+        func unpack(_ v: Vertex) -> (V2, V2, Float) {
+            guard v.liquid != .zero else { return (v.uv, v.uv, 1) }
+            let fork = v.fork, sets = fork.sets(v.uv)
+            return (sets.first, sets.second, fork.weight)
+        }
+        var seen: [Edge: (V3, V3)] = [:]
+        var worst: Float = 0
+        var over15 = 0, edges = 0
+        for t in stride(from: 0, to: mesh.indices.count, by: 3) {
+            let v0 = mesh.vertices[Int(mesh.indices[t])]
+            let v1 = mesh.vertices[Int(mesh.indices[t + 1])]
+            let v2 = mesh.vertices[Int(mesh.indices[t + 2])]
+            let center = (v0.position + v1.position + v2.position) / 3
+            let (baseGrad, normal) = gradient(v0.position, v1.position, v2.position, v0.uv.y, v1.uv.y, v2.uv.y)
+            guard length(normal) > 0, include(center, normal) else { continue }
+            let grain: V3
+            if mixed {
+                let s0 = unpack(v0), s1 = unpack(v1), s2 = unpack(v2)
+                let (g1, _) = gradient(v0.position, v1.position, v2.position, s0.0.y, s1.0.y, s2.0.y)
+                let (g2, _) = gradient(v0.position, v1.position, v2.position, s0.1.y, s1.1.y, s2.1.y)
+                let w = (s0.2 + s1.2 + s2.2) / 3
+                grain = g1 * (1 - w) + g2 * w
+            } else {
+                grain = baseGrad
+            }
+            let corners = [v0.position, v1.position, v2.position]
+            for e in 0..<3 {
+                var a = corners[e], b = corners[(e + 1) % 3]
+                if before(key(b), key(a)) { swap(&a, &b) }
+                let edge = Edge(a: key(a), b: key(b))
+                guard let other = seen[edge] else { seen[edge] = (grain, normal); continue }
+                let span = b - a, len = length(span)
+                guard len > 1e-8, length(grain) > 1e-6, length(other.0) > 1e-6 else { continue }
+                let eh = span / len, t1 = cross(normal, eh), t2 = cross(other.1, eh)
+                let a1 = atan2f(dot(grain, t1), dot(grain, eh))
+                let a2 = atan2f(dot(other.0, t2), dot(other.0, eh))
+                var delta = (a1 - a2).truncatingRemainder(dividingBy: 2 * .pi)
+                if delta > .pi { delta -= 2 * .pi } else if delta < -.pi { delta += 2 * .pi }
+                let angle = abs(delta) * 180 / .pi
+                worst = max(worst, angle)
+                if angle > 15 { over15 += 1 }
+                edges += 1
+            }
+        }
+        return (worst, over15, edges)
+    }
+
+    func testMultiRootBaseHasNoChevron() throws {
+        let json = #"{"seed":7,"detail":0.006,"junction":0.9,"trunk":{"length":0.25,"radius":0.05,"taper":0.8,"segments":4,"count":6,"spread":0.9,"randomness":0.3,"flare":0.8},"levels":[{"count":3,"start":0.6,"end":1,"length":1.4,"falloff":0,"radius":0.8,"taper":0.7,"angle":0.55,"arrangement":"opposite","segments":6,"randomness":0.5,"phototropism":1.5}],"bark":{"tile":[0.1,0.1]}}"#
+        let recipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data(json.utf8))
+        let detail: Float = 0.006
+        let kept = GrowthRecipe.thinned(try recipe.skeleton(), under: detail * GrowthRecipe.hidden)
+        let floor = detail * 0.8, junction = recipe.junction ?? 0.6, tile = V2(0.1, 0.1)
+        let field = GrowthWood.field(kept, floor: floor, junction: junction)
+        let (wood, _) = try GrowthWood.surface(field, detail: detail, threads: 8)
+        let shaded = FormShading.shade(wood, sharpAngle: 60, threads: 8)
+
+        let easedLayout = GrowthBarkLayout(kept, floor: floor, junction: junction, tile: tile, blend: 2.5)
+        XCTAssertTrue(easedLayout.multiRoot)
+        XCTAssertEqual(easedLayout.branches.count, kept.count + 1)
+        let easedReport = easedLayout.applyReport(shaded.vertices, shaded.indices, threads: 8)
+        XCTAssertEqual(easedReport.fallbacks, 0, "multi-stem coral has \(easedReport.fallbacks) fallback triangles")
+        let eased = Mesh(vertices: easedReport.mesh.vertices, indices: easedReport.mesh.indices)
+
+        let hardRaw = GrowthBarkLayout(kept, floor: floor, junction: junction, tile: tile, blend: 0).apply(shaded.vertices, shaded.indices, threads: 8)
+        let hard = Mesh(vertices: hardRaw.vertices, indices: hardRaw.indices)
+
+        let collar: (V3, V3) -> Bool = { p, _ in p.y >= -0.10 && p.y <= 0.04 }
+        let wall: (V3, V3) -> Bool = { p, n in p.y >= -0.10 && p.y <= 0.08 && hypot(p.x, p.z) <= 0.18 && abs(n.y) < 0.7 }
+        let hardCollar = Self.chevron(hard, include: collar)
+        let easedCollar = Self.chevron(eased, include: collar)
+        let hardWall = Self.chevron(hard, include: wall)
+        let easedWall = Self.chevron(eased, include: wall)
+        print("coral base chevron: collar \(hardCollar.max)° -> \(easedCollar.max)° (\(easedCollar.over15)/\(easedCollar.edges) >15°), wall \(hardWall.max)° -> \(easedWall.max)° (\(easedWall.over15)/\(easedWall.edges) >15°)")
+        XCTAssertGreaterThan(easedCollar.edges, 100)
+        XCTAssertGreaterThan(easedWall.edges, 100)
+        XCTAssertGreaterThan(hardCollar.max, 30, "hard join should show a sharp directional turn at the base")
+        XCTAssertLessThan(easedCollar.max, 15, "base collar turns \(easedCollar.max)° (\(easedCollar.over15) edges >15°)")
+        XCTAssertLessThan(easedWall.max, 15, "base wall turns \(easedWall.max)° (\(easedWall.over15) edges >15°)")
+
+        let mirrored = Self.mirrored(eased)
+        XCTAssertEqual(mirrored.first, 0, "multi-stem coral has \(mirrored.first) mirrored carried triangles")
+        let slip = Self.slips(eased, mixed: true)
+        XCTAssertEqual(slip.length, 0, "multi-stem coral has \(slip.length) m of slip (worst \(slip.worst))")
+
+        // Single-trunk growths never insert a virtual base trunk.
+        let singleRecipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data("{\(Self.tree),\"bark\":{\"tile\":[0.4,0.8]}}".utf8))
+        let singleKept = try singleRecipe.skeleton()
+        let singleLayout = GrowthBarkLayout(singleKept, floor: 0.005, junction: 0.6, tile: V2(0.4, 0.8), blend: 2.5)
+        XCTAssertFalse(singleLayout.multiRoot)
+        XCTAssertEqual(singleLayout.branches.count, singleKept.count)
+    }
 }
