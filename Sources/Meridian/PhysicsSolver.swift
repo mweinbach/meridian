@@ -37,8 +37,18 @@ struct PhysicsConstraint {
     let point: D3
     private let feature: ContactFeature
     private let warm: ContactLoad?
+    /// Closing speed (m/s) at or above which a contact counts as a blow: it may
+    /// bounce when restitution is set, and may not raise a kept warm-start load.
+    static let blowSpeed = 0.5
+
     /// The approach is no faster than the loads driving it: support, not a blow.
     private let steady: Bool
+    /// Already touching at the start of the slice (under each body's own normal
+    /// drive, so equal-gravity dynamic pairs keep their floor-like clearance)
+    /// and closing slower than `blowSpeed`. Used by `PhysicsChange.carried` to
+    /// retain a warm-start load only when the velocity solve leaves closing speed.
+    private let mayCarry: Bool
+    private let carryNoise: Double
     private let localA: V3
     private let localB: V3?
     private let ra, rb: D3
@@ -100,11 +110,21 @@ struct PhysicsConstraint {
         let touching = hit.depth + speed * duration >= -slop - clear
         // A nearby CCD split can be arbitrarily short. Use the fixed
         // clock for the noise floor so that it cannot mask a real blow.
-        supportSpeed = touching ? bias + slop / Game.timeStep : 1e-6
+        let noise = slop / Game.timeStep
+        supportSpeed = touching ? bias + noise : 1e-6
         steady = -speed <= supportSpeed
+        // Between two dynamic bodies in the same gravity, `driven` cancels to
+        // zero even when they rest on each other; use each body's own inward
+        // normal drive for the start-of-slice clearance so `carried` keeps
+        // already-touching dynamic-dynamic contacts while rejecting gap drops.
+        let drive = max(bias, max(0, -a.external.velocity(at: ra).projected(on: n)),
+                        max(0, b.external.velocity(at: rb).projected(on: n)))
+        let carryClear = holds && drive > 0 ? min(drive * duration, 0.005 * duration / drive) : 0
+        mayCarry = hit.depth + speed * duration >= -slop - carryClear && -speed < Self.blowSpeed
+        carryNoise = noise
         let other = j == 0 ? a.material : b.material
         let restitution = pair?.restitution ?? Double(min(a.material.restitution, other.restitution))
-        bounce = speed < -max(0.5, supportSpeed) ? -speed * restitution : 0
+        bounce = speed < -max(Self.blowSpeed, supportSpeed) ? -speed * restitution : 0
         friction = pair?.friction ?? Double(a.material.friction * other.friction).squareRoot()
         if surface.rollingLimit > 0 {
             let slide = incident - speed * n
@@ -215,15 +235,24 @@ struct PhysicsConstraint {
         b.angular -= u.angularB * next.x + v.angularB * next.y
     }
 
-    /// The sustained load to resume from. A blow, or a slice that continuous
-    /// collision cut short, measures an impulse and not the steady force, so
-    /// it may not raise the estimate. It may lower it: when the solver took
-    /// back part of what was resumed, the point no longer bears that much,
-    /// and resuming the old figure again would push the bodies apart.
-    func load(over duration: Double, sustained: Bool) -> ContactLoad? {
+    /// The sustained load to resume from. A slice that continuous collision
+    /// cut short, or a real blow (closing at or above `blowSpeed`), measures
+    /// an impulse and not the steady force, so it may not raise the estimate.
+    /// With `carry` (`PhysicsChange.carried`), an already-touching sustained
+    /// contact closing below `blowSpeed` also keeps its load when the velocity
+    /// solve still leaves closing speed past the `slop / Game.timeStep` noise
+    /// floor, so a contact loaded across a joint or mass ratio cannot stay
+    /// trapped in a cold start while converged contacts keep the `steady` rule.
+    /// It may always lower the estimate: when the solver took back part of what
+    /// was resumed, the point no longer bears that much, and resuming the old
+    /// figure again would push the bodies apart.
+    func load(over duration: Double, sustained: Bool, a: RigidMotion = RigidMotion(), b: RigidMotion = RigidMotion(),
+              carry: Bool = true) -> ContactLoad? {
         guard impulse > 0 else { return nil }
         let scale = 1 / duration
-        if !(steady && sustained) {
+        let keep = sustained && (steady || (carry && mayCarry
+            && (a.velocity(at: ra) - b.velocity(at: rb)).projected(on: normal.axis) < -carryNoise))
+        if !keep {
             guard let warm else { return nil }
             if impulse * scale >= warm.normal { return warm }
         }

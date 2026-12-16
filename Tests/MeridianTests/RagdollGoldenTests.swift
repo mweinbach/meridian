@@ -58,8 +58,10 @@ final class RagdollGoldenTests: XCTestCase {
     /// corners, so `corners` does. Left out one after the other, the fall is
     /// the one pinned before each.
     func testBoxLimbsFallAsPinnedBeforeEachLaterCorrection() throws {
-        let later: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners]
-        XCTAssertEqual(try fall(asBefore: false, without: [.shared, .meshCorners]), Self.beforeShared)
+        let later: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack]
+        XCTAssertEqual(try fall(asBefore: false, without: [.slack]), Self.corrected)
+        XCTAssertEqual(try fall(asBefore: false, without: [.carried, .slack]), Self.corrected)
+        XCTAssertEqual(try fall(asBefore: false, without: [.shared, .meshCorners, .carried, .slack]), Self.beforeShared)
         XCTAssertEqual(try fall(asBefore: false, without: later), Self.beforeCorners)
         XCTAssertEqual(try fall(asBefore: false, without: later.union([.rollingLoad])), Self.beforeRollingLoad)
         XCTAssertEqual(try fall(asBefore: false, without: later.union([.springs, .rollingLoad])), Self.beforeSprings)

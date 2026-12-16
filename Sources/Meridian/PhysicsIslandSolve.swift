@@ -29,6 +29,9 @@ struct IslandSolver {
     var boundsDrives = true
     /// Whether what a spring pushes is stopped as what a motor drives is.
     var boundsSprings = true
+    /// Whether a zero-`maxForce` (`slack`) spring is ignored when excluding
+    /// sprung bodies from `hold`.
+    var holdsSlack = true
     /// The largest change of speed in an iteration, in metres or radians a
     /// second, below which the contacts and locks have settled among
     /// themselves. A body left slower than this stays within the hundredth
@@ -238,7 +241,7 @@ extension PhysicsWorld {
         }
         let workers = threads > 1 && count > 1 && rows - largest >= Self.parallelRows ? min(threads, count) : 1
         let islands = islands, settings = settings, jointed = mechanism.rowCount > 0, inStep = inStep, holds = holds
-        let drives = changes.drives, springs = changes.springs
+        let drives = changes.drives, springs = changes.springs, slack = changes.slack
         func run(_ rows: MechanismRows?) {
             bodies.withUnsafeBufferPointer { bodies in
                 velocities.withUnsafeMutableBufferPointer { velocities in
@@ -257,6 +260,7 @@ extension PhysicsWorld {
                                                 positionIterations: settings.positionIterations, holds: holds)
                                             solver.boundsDrives = drives
                                             solver.boundsSprings = springs
+                                            solver.holdsSlack = slack
                                             if inStep { return solver.solveInStep() }
                                             guard workers > 1 else {
                                                 for n in 0..<count { solver.solve(n) }
@@ -314,8 +318,23 @@ extension PhysicsWorld {
             }
         }
         solved.removeAll()
-        for row in constraints {
-            if let load = row.load(over: duration, sustained: sustained) { solved.append(load, to: row.shapes) }
+        let carry = changes.carried
+        // An island whose springs or motors stayed contested (requiring `settle`)
+        // holds a transient, patience-clamped spring impulse rather than a steady
+        // carried load; keep it on the original `steady` rule so 1-substep stiff
+        // chains do not carry spike impulses across slices.
+        var contested = [Bool]()
+        if carry, spent.contains(where: { $0.velocityIterations > settings.velocityIterations }) {
+            contested = Array(repeating: false, count: constraints.count)
+            for n in 0..<islands.count where spent[n].velocityIterations > settings.velocityIterations {
+                for item in islands.contacts.items[islands.contacts.range(n)] { contested[Int(item)] = true }
+            }
+        }
+        for (k, row) in constraints.enumerated() {
+            let allow = carry && (contested.isEmpty || !contested[k])
+            if let load = row.load(over: duration, sustained: sustained, a: bodies[row.i].motion, b: bodies[row.j].motion, carry: allow) {
+                solved.append(load, to: row.shapes)
+            }
         }
         solved.close()
         swap(&manifolds, &solved)

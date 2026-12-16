@@ -90,13 +90,34 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// had it. Only with `corners`. See `ContactSurfaces.contact` and
     /// `RigidBody.flat(along:)`.
     case meshCorners
+    /// A sustained contact that was already touching at the start of the slice
+    /// (using each body's own inward normal drive so equal-gravity dynamic pairs
+    /// keep their floor-like clearance), closes slower than a blow (`0.5 m/s`),
+    /// and still leaves closing speed past `slop / Game.timeStep` after the
+    /// velocity solve keeps its solved contact load. Before, a point loaded by a
+    /// joint or another body whose cold-started solve left a tiny residual
+    /// closing speed failed the `steady` check on the next substep and dropped
+    /// its load every substep while warm-started joints kept pushing into it.
+    /// See `PhysicsConstraint.load`.
+    case carried
+    /// A spring whose `maxForce` is zero (such as `Ragdoll.slack`, kept on limp
+    /// ragdoll joints so their load slots stay intact when power returns) cannot
+    /// push and is not treated as an active spring by `IslandSolver.hold` or
+    /// `PhysicsRest.settle`. Before, `JointRow.spring` cleared `sprung` for
+    /// `upper <= 0` while leaving `softness > 0`, and `Joint.gives` checked only
+    /// `drive != nil`, so every limp ragdoll skipped the position-pass hold
+    /// (falling by `g · dt²` each substep while inheriting uncompensated angular
+    /// `mechanism.lead` impulses), tightened its sleep speed limit from `slow`
+    /// (`0.04 m/s`) to `steady` (`0.0005 m/s`), and disabled `calming`.
+    /// See `Joint.Spring.active`, `IslandSolver.sprung` and `Joint.gives`.
+    case slack
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
-    var shared = true, meshCorners = true
+    var shared = true, meshCorners = true, carried = true, slack = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -114,5 +135,7 @@ struct PhysicsChanges: Equatable {
         wedged = !left.contains(.wedged)
         shared = !left.contains(.shared)
         meshCorners = !left.contains(.meshCorners)
+        carried = !left.contains(.carried)
+        slack = !left.contains(.slack)
     }
 }

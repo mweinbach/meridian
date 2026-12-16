@@ -116,13 +116,20 @@ extension Joint {
 
 extension Joint {
     /// Whether some part of the joint gives under load: a spring, an
-    /// orientation drive or a stop with a stiffness.
-    var gives: Bool {
-        drive != nil || (linear + angular).contains { $0.spring != nil || $0.limit?.stiffness != nil }
+    /// orientation drive or a stop with a stiffness. With `activeOnly`
+    /// (`PhysicsChange.slack`), a zero-`maxForce` spring such as `Ragdoll.slack`
+    /// is ignored so a limp limb is not treated as held up by a spring.
+    func gives(activeOnly: Bool = true) -> Bool {
+        let on: (Joint.Spring?) -> Bool = { $0.map { !activeOnly || $0.active } ?? false }
+        return on(drive?.spring) || (linear + angular).contains { on($0.spring) || $0.limit?.stiffness != nil }
     }
 }
 
 extension Joint.Spring {
+    /// Whether the spring may exert any force. `Ragdoll.slack` sets `maxForce`
+    /// to zero; distinct from a live spring whose `patience` bound happens to
+    /// be zero at zero error and zero closing speed.
+    var active: Bool { (maxForce ?? .infinity) > 0 }
     /// Nil when usable, otherwise what is wrong with it.
     func validate() -> String? {
         let physical = stiffness != nil || damping != nil, relative = frequency != nil || dampingRatio != nil

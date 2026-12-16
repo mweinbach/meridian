@@ -103,6 +103,8 @@ struct JointRow {
     var drives = false
     /// A spring, a soft stop or one row of an orientation drive.
     var sprung = false
+    /// A spring whose `maxForce` is zero (`Ragdoll.slack`), so it can never push.
+    var slack = false
     /// Adds speed of its own, where a lock or a rigid stop only answers.
     var pushes: Bool { drives || sprung }
     /// Position pass: the shift wanted along the row and the bounds on what

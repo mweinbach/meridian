@@ -75,7 +75,7 @@ extension IslandSolver {
         }
         guard let mechanism else { return slots }
         for group in lists.groups {
-            for r in mechanism.extent[Int(group)] where mechanism.rows[r].softness > 0 {
+            for r in mechanism.extent[Int(group)] where mechanism.rows[r].softness > 0 && !(holdsSlack && mechanism.rows[r].slack) {
                 slots.append(mechanism.rows[r].i)
                 slots.append(mechanism.rows[r].j)
             }

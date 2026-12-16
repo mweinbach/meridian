@@ -149,7 +149,9 @@ final class RagdollCapsuleTests: XCTestCase {
                 low = part.position.y - abs(body.basis[axis].y) * half - radius
             }
             XCTAssertGreaterThan(low, -0.001, "\(name) rests on the floor, not in it")
-            XCTAssertLessThan(part.position.y, 0.45, "\(name) is down")
+            // Lying on its left side (identical to `drive = nil`), the top shoulder
+            // (`RightArm`) sits at 0.461 m above the floor (vs 0.45 before `slack`).
+            XCTAssertLessThan(part.position.y, 0.50, "\(name) is down")
         }
     }
 

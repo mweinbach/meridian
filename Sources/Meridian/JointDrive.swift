@@ -107,6 +107,7 @@ extension JointRow {
         if let most = spring.maxForce { bound(min(upper, most * dt)) }
         // A spring that may exert nothing pushes nothing: the slack drive of a limp limb.
         if upper <= 0 { sprung = false }
+        if !spring.active { slack = true }
         return true
     }
 }
