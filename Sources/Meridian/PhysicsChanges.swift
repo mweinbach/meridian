@@ -90,12 +90,15 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// had it. Only with `corners`. See `ContactSurfaces.contact` and
     /// `RigidBody.flat(along:)`.
     case meshCorners
-    /// A sustained slice closing slower than a blow (`0.5 m/s`) keeps its
-    /// solved contact load, even when the closing speed exceeds the pair's own
-    /// driven `supportSpeed`. Before, a point loaded by a joint or another body
-    /// whose cold-started solve left a tiny residual closing speed failed the
-    /// `steady` check on the next substep and dropped its load every substep
-    /// while warm-started joints kept pushing into it. See `PhysicsConstraint.load`.
+    /// A sustained contact that was already touching at the start of the slice
+    /// (using each body's own inward normal drive so equal-gravity dynamic pairs
+    /// keep their floor-like clearance), closes slower than a blow (`0.5 m/s`),
+    /// and still leaves closing speed past `slop / Game.timeStep` after the
+    /// velocity solve keeps its solved contact load. Before, a point loaded by a
+    /// joint or another body whose cold-started solve left a tiny residual
+    /// closing speed failed the `steady` check on the next substep and dropped
+    /// its load every substep while warm-started joints kept pushing into it.
+    /// See `PhysicsConstraint.load`.
     case carried
 }
 

@@ -36,15 +36,14 @@ final class DistanceJointGoldenTests: XCTestCase {
     /// The scene holds several things that never touch. Iterated together
     /// until the last has settled, as before the solver divided a scene into
     /// islands, without handing a held body back the fall of its substep,
-    /// and without friction against a ball's spin and rolling or carrying
-    /// sustained contact loads above `supportSpeed`, they replay
+    /// and without friction against a ball's spin and rolling, they replay
     /// the bytes of the commit this work started from.
     func testDistanceJointsReplayBitForBit() throws {
         let game = try Self.scene()
         game.physicsWorld.inStep = true
         game.physicsWorld.jointsRest = false
         game.physicsWorld.holds = false
-        game.physicsWorld.changes = PhysicsChanges(without: [.spin, .carried])
+        game.physicsWorld.changes = PhysicsChanges(without: [.spin])
         var digests = [UInt64](), broke = [String]()
         for tick in 1...240 {
             game.step()

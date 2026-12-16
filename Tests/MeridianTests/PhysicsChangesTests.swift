@@ -7,12 +7,12 @@ final class PhysicsChangesTests: XCTestCase {
     /// Checksums after 120 ticks: as each scene was before the corrections,
     /// and as it is with them. Only `carried` touches a stack of boxes.
     static let pinned: [(scene: PhysicsBenchmark, before: String, now: String)] = [
-        (.stack, "e36f61f9d8f06b54", "458a1db2f9c215be"),
-        (.bridge, "1efbdd701c663bdf", "3addadb5e33337de"),
-        (.pile, "118b2b9824c281f1", "3f68eb9cc520505f"),
-        (.shapes, "cba83c2e693aa8f", "fd27487bf509e653"),
-        (.cart, "112c02fed30a54e7", "593e9c4e6e5364a"),
-        (.ragdolls, "4161b94bcbd5dc69", "fed199db7a274ce6")
+        (.stack, "e36f61f9d8f06b54", "23c5a0a2650e7580"),
+        (.bridge, "1efbdd701c663bdf", "8acd199983c68eac"),
+        (.pile, "118b2b9824c281f1", "26f48e87d46d7dd9"),
+        (.shapes, "cba83c2e693aa8f", "5b9bb1643caf0e77"),
+        (.cart, "112c02fed30a54e7", "2ee93e99dd290552"),
+        (.ragdolls, "4161b94bcbd5dc69", "3213ce08efd4a551")
     ]
 
     func testWithEveryCorrectionLeftOutEachSceneIsSolvedAsItWasBefore() throws {

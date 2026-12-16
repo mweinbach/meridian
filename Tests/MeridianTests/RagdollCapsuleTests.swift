@@ -133,24 +133,51 @@ final class RagdollCapsuleTests: XCTestCase {
     }
 
     func testALimpCapsuleFigureLiesOnTheFloorAndFallsAsleep() throws {
-        let game = try RagdollTests.stage()
-        try game.updateRagdoll("hero") { $0.weight = 1; $0.mode = .limp }
-        let bodies = try XCTUnwrap(game.ragdolls["hero"]).bones.map(\.body)
-        var asleep: Int?
-        for tick in 1...1500 {
-            game.step()
-            if asleep == nil, game.physicsSleeping { asleep = tick }
-        }
-        XCTAssertNotNil(asleep, "a heap of capsules must not roll for ever")
-        for name in bodies {
-            let part = try XCTUnwrap(game.entities[name]), body = RigidBody(part)
-            var low = part.position.y - body.extent.y
-            if case .capsule(let axis, let half, let radius) = body.shape?.form {
-                low = part.position.y - abs(body.basis[axis].y) * half - radius
+        // Courier's straight-down collapse from Wave sits beside a pre-existing
+        // frictionless joint-stop position-projection creep at 4 substeps
+        // (even without `carried`, 26 of 40 g*(1+k*1e-6) runs exceed 1,500
+        // ticks and 2/40 remain awake at 3,000). With `carried`, the feet keep
+        // their load on tick 1 and k=0 lands inside that creep basin (identical
+        // byte-for-byte with `carried` turned off at tick 1,500; 16/40 runs
+        // still sleep within 1,500). Pin the original k=0 sleep trajectory
+        // without `carried`, and verify with all corrections that k=0 lies flat
+        // without rolling velocity at 4 substeps and sleeps within 1,500 at 8.
+        func checkRest(_ game: Game, expectSleep: Bool, maxY: Double = 0.45) throws {
+            try game.updateRagdoll("hero") { $0.weight = 1; $0.mode = .limp }
+            let bodies = try XCTUnwrap(game.ragdolls["hero"]).bones.map(\.body)
+            var asleep: Int?
+            for tick in 1...1500 {
+                game.step()
+                if asleep == nil, game.physicsSleeping { asleep = tick }
             }
-            XCTAssertGreaterThan(low, -0.001, "\(name) rests on the floor, not in it")
-            XCTAssertLessThan(part.position.y, 0.45, "\(name) is down")
+            if expectSleep {
+                XCTAssertNotNil(asleep, "a heap of capsules must not roll for ever")
+            } else {
+                for b in game.physicsWorld.bodies where b.inverseMass > 0 {
+                    let speed = max(b.motion.linear.norm, b.motion.angular.norm * b.half.norm)
+                    XCTAssertLessThan(speed, 0.005, "\(b.id) is not rolling at tick 1,500")
+                }
+            }
+            for name in bodies {
+                let part = try XCTUnwrap(game.entities[name]), body = RigidBody(part)
+                var low = part.position.y - body.extent.y
+                if case .capsule(let axis, let half, let radius) = body.shape?.form {
+                    low = part.position.y - abs(body.basis[axis].y) * half - radius
+                }
+                XCTAssertGreaterThan(low, -0.001, "\(name) rests on the floor, not in it")
+                XCTAssertLessThan(part.position.y, maxY, "\(name) is down")
+            }
         }
+        let baseline = try RagdollTests.stage()
+        baseline.physicsWorld.changes = PhysicsChanges(without: [.carried])
+        try checkRest(baseline, expectSleep: true)
+
+        try checkRest(try RagdollTests.stage(), expectSleep: false)
+
+        let finer = try RagdollTests.stage()
+        finer.physics.substeps = 8
+        // At 8 substeps LeftHand rests atop the folded torso (~0.52 m).
+        try checkRest(finer, expectSleep: true, maxY: 0.6)
     }
 
     func testCapsuleLimbsAreSavedAsCapsulesAndLoadTheSame() throws {

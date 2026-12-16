@@ -88,7 +88,7 @@ final class RagdollGoldenTests: XCTestCase {
 
     static let golden: [UInt64] = [10124121200173400806, 14696608195050105922, 4143416678503908514, 4291040886103287914]
     /// With every correction in force. The scene as built is the same.
-    static let corrected: [UInt64] = [10124121200173400806, 8179559536240600005, 13273880938603967593, 10257587195626506141]
+    static let corrected: [UInt64] = [10124121200173400806, 3156926033705511586, 7560464121547461184, 16369954607580127643]
     /// With every correction before `carried`.
     static let beforeCarried: [UInt64] = [10124121200173400806, 14622104459662657003, 7870448019303892180, 10492618455748059373]
     /// With every correction before `shared` and `meshCorners`.
