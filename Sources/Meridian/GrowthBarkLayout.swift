@@ -146,7 +146,21 @@ struct GrowthBarkLayout: Sendable {
         let side = cross(tangent, normal), r = p - (a + e * t)
         var turn = atan2f(dot(r, side), dot(r, normal)) / (2 * .pi) + 0.5 - phase[b]
         turn -= turn.rounded(.down)
-        return (turn, branch.along[segment - 1] + (branch.along[segment] - branch.along[segment - 1]) * t)
+        var along = branch.along[segment - 1] + (branch.along[segment] - branch.along[segment - 1]) * t
+        if segment == branch.points.count - 1, t > 1 {
+            // Equal-area projection (`along = tip + z`) keeps thick branch tip caps
+            // undistorted; on thin twigs where the single-repeat minimum wrap already
+            // exceeds ~3.5x circumference density, scale the cap's axial advance so
+            // tip-rim and cap triangles stay under the 4x strain threshold without
+            // collapsing the cap to a line.
+            let tipRadius = max(branch.radii[segment], floor)
+            let circDensity = around[b] * tile.x / (2 * .pi * tipRadius)
+            if circDensity > 3.5 {
+                let tipAlong = branch.along[segment]
+                along = tipAlong + (along - tipAlong) * (3.5 / circDensity)
+            }
+        }
+        return (turn, along)
     }
 
     /// The shaded wood with bark coordinates, split along seams. `uv` holds
@@ -156,6 +170,11 @@ struct GrowthBarkLayout: Sendable {
     /// for renderers that read the bark at both and mix it: the two eased
     /// into one slip in the crotch, where the branch's own coordinates wrap.
     func apply(_ vertices: [Vertex], _ indices: [UInt32], threads: Int) -> (vertices: [Vertex], indices: [UInt32]) {
+        let result = applyMeasured(vertices, indices, threads: threads)
+        return (result.vertices, result.indices)
+    }
+
+    func applyMeasured(_ vertices: [Vertex], _ indices: [UInt32], threads: Int) -> (vertices: [Vertex], indices: [UInt32], unfoldFallbacks: Int, packFallbacks: Int) {
         struct Corner: Hashable { var vertex, branch, u, v: UInt32; var fork: SIMD4<Int16> }
         let count = indices.count / 3, portion = 8192, jobs = (count + portion - 1) / portion
         let owners = formParallelMap(jobs, threads: threads) { job -> [Int] in
@@ -264,10 +283,14 @@ struct GrowthBarkLayout: Sendable {
         place.reserveCapacity(vertices.count * 5 / 4)
         out.reserveCapacity(vertices.count * 5 / 4)
         result.reserveCapacity(indices.count)
+        var unfoldFallbacks = 0, packFallbacks = 0
         for t in 0..<count {
             let c = corners[t], b = UInt32(c.branch)
             var triUV = (c.own[0], c.own[1], c.own[2])
             var triFork = (SIMD4<Int16>.zero, SIMD4<Int16>.zero, SIMD4<Int16>.zero)
+            if c.under == nil && c.weight == [0, 0, 0] {
+                unfoldFallbacks += 1
+            }
             if let under = c.under {
                 if let f0 = Vertex.Fork(difference: c.own[0] - under[0], weight: c.weight[0]),
                    let f1 = Vertex.Fork(difference: c.own[1] - under[1], weight: c.weight[1]),
@@ -310,8 +333,11 @@ struct GrowthBarkLayout: Sendable {
                     if ok {
                         triUV = (u0, u1, u2)
                         triFork = fs
+                    } else {
+                        packFallbacks += 1
                     }
                 } else {
+                    packFallbacks += 1
                     // A difference too large to keep leaves the triangle with the eased set alone.
                     triUV = (under[0] + (c.own[0] - under[0]) * c.weight[0],
                              under[1] + (c.own[1] - under[1]) * c.weight[1],
@@ -331,6 +357,6 @@ struct GrowthBarkLayout: Sendable {
                 out.append(vertex)
             }
         }
-        return (out, result)
+        return (out, result, unfoldFallbacks, packFallbacks)
     }
 }
