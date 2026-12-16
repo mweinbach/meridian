@@ -23,6 +23,34 @@ private struct RestGroups {
     }
 }
 
+extension RigidBody {
+    /// Fastest speed of any surface point from `motion.angular`. For a sphere,
+    /// capsule or cylinder this uses the exact surface distance from the
+    /// angular-velocity axis instead of `half.norm` (the bounding-box
+    /// half-diagonal), which overstates a sphere by √3 and a 2:1 capsule
+    /// rolling about its own axis by √6.
+    var surfaceTurnSpeed: Double {
+        let omega = motion.angular, rate = omega.norm
+        guard rate > 0 else { return 0 }
+        switch shape?.form {
+        case nil where radius > 0:
+            return rate * radius
+        case .capsule(let axis, let half, let radius):
+            let along = basis[axis]
+            let across = (omega - along * omega.projected(on: along)).norm
+            return across * half + rate * radius
+        case .cylinder(let axis, let half, let radius):
+            let along = basis[axis], spin = omega.projected(on: along)
+            let across = (omega - along * spin).norm, axial = abs(spin)
+            return radius * across >= half * axial
+                ? rate * (half * half + radius * radius).squareRoot()
+                : half * across + radius * axial
+        default:
+            return rate * half.norm
+        }
+    }
+}
+
 extension PhysicsWorld {
     /// Whether a body's velocity changed by less than `limit` over the
     /// tick, the turning counted at the reach of the body.
@@ -170,7 +198,8 @@ extension PhysicsRest {
                 speed = min(speed, (body.motion.linear + body.external.linear).norm)
                 limit = (Self.steady, Self.steady)
             }
-            guard speed < limit.travel, body.motion.angular.norm * body.half.norm < limit.turn else {
+            let turn = world.changes.rolled ? body.surfaceTurnSpeed : body.motion.angular.norm * body.half.norm
+            guard speed < limit.travel, turn < limit.turn else {
                 samples[id] = nil
                 continue
             }

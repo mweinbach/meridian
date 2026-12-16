@@ -172,11 +172,15 @@ final class TurningFrictionTests: XCTestCase {
     /// rolling and spinning on cloths that resist both, and on two ramps.
     func testEveryRollerOfTheBenchmarkComesToRest() throws {
         let rollers = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false)
-        XCTAssertEqual(rollers.restTick, 1347)
+        XCTAssertEqual(rollers.restTick, 1346)
         XCTAssertEqual(rollers.sleeping, 40)
         XCTAssertEqual(rollers.checksum, "ef739ea9619a518")
+        // Without `rolled` it rests one tick later at the same final bytes.
+        let beforeRolled = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rolled])
+        XCTAssertEqual(beforeRolled.restTick, 1347)
+        XCTAssertEqual(beforeRolled.checksum, "ef739ea9619a518")
         // Without the load in the patch they roll as they did.
-        let unloaded = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rollingLoad])
+        let unloaded = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rollingLoad, .rolled])
         XCTAssertEqual(unloaded.restTick, 1347)
         XCTAssertEqual(unloaded.checksum, "db2d45f8e6e969f0")
         // Left out, most of them are still going when the run ends.

@@ -28,17 +28,20 @@ final class PhysicsChangesTests: XCTestCase {
         }
     }
 
+    /// The corrections made after `slack`.
+    static let afterSlack: Set<PhysicsChange> = [.rolled]
+
     /// The corrections made after `carried`.
-    static let afterCarried: Set<PhysicsChange> = [.slack]
+    static let afterCarried: Set<PhysicsChange> = [.slack, .rolled]
 
     /// The corrections made after `shared` and `meshCorners`.
-    static let afterShared: Set<PhysicsChange> = [.carried, .slack]
+    static let afterShared: Set<PhysicsChange> = [.carried, .slack, .rolled]
 
     /// The corrections made after `wedged`.
-    static let afterWedged: Set<PhysicsChange> = [.shared, .meshCorners, .carried, .slack]
+    static let afterWedged: Set<PhysicsChange> = [.shared, .meshCorners, .carried, .slack, .rolled]
 
     /// The corrections made after `held`.
-    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack]
+    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .rolled]
 
     /// Without `held` and those after it, the bytes `rollingLoad` gave
     /// alone; with `rollingLoad` left out, leaving `held` out as well
@@ -84,7 +87,17 @@ final class PhysicsChangesTests: XCTestCase {
         }
     }
 
-    /// Without `slack`, the bytes every scene had with the first sixteen
+    /// Without `rolled`, the bytes every scene had with the first seventeen
+    /// corrections (`carried` and `slack`). `rolled` only replaces the
+    /// bounding-box half-diagonal with exact surface reach in `PhysicsRest.settle`,
+    /// so at 120 ticks all six are unchanged.
+    func testTheCorrectionsAfterSlackLeftOutGiveItsBytes() throws {
+        for (scene, _, bytes) in Self.pinned {
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterSlack).checksum, bytes, scene.rawValue)
+        }
+    }
+
+    /// Without `slack` and `rolled`, the bytes every scene had with the first sixteen
     /// corrections (`carried`). None of these benchmarks carries a
     /// zero-`maxForce` spring, so `slack` leaves all six unchanged.
     func testTheCorrectionsAfterCarriedLeftOutGiveItsBytes() throws {
@@ -132,6 +145,8 @@ final class PhysicsChangesTests: XCTestCase {
         XCTAssertFalse(try moved(.cart, by: .slack), "live springs with nil maxForce stay active")
         XCTAssertFalse(try moved(.sprung, by: .slack), "live springs at zero error stay active")
         XCTAssertFalse(try moved(.ragdolls, by: .slack), "benchmark ragdolls have no drive")
+        XCTAssertFalse(try moved(.cart, by: .rolled), "a rule of sleep moves nothing awake")
+        XCTAssertFalse(try moved(.pile, by: .rolled), "a rule of sleep moves nothing awake")
     }
 
     func testTheSwitchesNameEveryCorrection() {
@@ -140,7 +155,7 @@ final class PhysicsChangesTests: XCTestCase {
             XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
         }
         XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted", "springs", "rollingLoad", "held",
-                                                                    "claimed", "corners", "wedged", "shared", "meshCorners", "carried", "slack"])
+                                                                    "claimed", "corners", "wedged", "shared", "meshCorners", "carried", "slack", "rolled"])
     }
 
     /// A measurement that leaves corrections out goes on leaving them out in

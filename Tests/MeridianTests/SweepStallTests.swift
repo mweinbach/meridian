@@ -23,7 +23,7 @@ final class SweepStallTests: XCTestCase {
         }
         // Left out, three pairs of limbs spend all sixty-four slices of each
         // of twenty-five ticks on nothing, and the heap is still coming down.
-        let stalled = try PhysicsBenchmark.ragdolls.run(ticks: 80, timed: false, without: [.stalls, .rollingLoad, .corners, .carried, .slack])
+        let stalled = try PhysicsBenchmark.ragdolls.run(ticks: 80, timed: false, without: [.stalls, .rollingLoad, .corners, .carried, .slack, .rolled])
         XCTAssertGreaterThan(stalled.slices, 80 * 20)
         XCTAssertGreaterThan(stalled.kineticEnergy, 1000)
     }
