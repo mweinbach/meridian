@@ -61,8 +61,10 @@ extension GrowthBarkLayout {
     /// the place takes that one's own coordinates; such a place moves with
     /// them, in that one's triangles too, so the bark still runs on across.
     /// Any fold that cannot be removed keeps the branch's own coordinates alone.
-    static func unfold(_ corners: inout [Eased], places: [UInt32], indices: [UInt32]) {
-        guard !places.isEmpty else { return }
+    /// Returns the indices of any branches that still had a carried triangle fall back to its own set.
+    @discardableResult
+    static func unfold(_ corners: inout [Eased], vertices: [Vertex], tile: V2, places: [UInt32], indices: [UInt32]) -> Set<Int> {
+        guard !places.isEmpty else { return [] }
         // A place in one branch's coordinates: those it carries on from `from`, or its own where `from` is -1.
         struct Key: Hashable { var place: UInt32; var branch, from: Int32 }
         var slot: [Key: Int] = [:], value: [V2] = [], fixed: [Bool] = [], incCount: [Int] = []
@@ -152,24 +154,27 @@ extension GrowthBarkLayout {
         }
 
         let slotCount = value.count, memberCount = mTri.count
-        guard memberCount > 0 else { return }
+        guard memberCount > 0 else { return [] }
 
-        // How each triangle should look: its branch's own coordinates, turned the right way.
-        // Degenerate triangles fall back to an equilateral triangle sized to their own longest edge.
+        // How each triangle should look: its 3D shape flattened isometrically and
+        // scaled to tile units, so tip-cap triangles where `own` collapses never
+        // turn degenerate or inflate relative to their neighbors.
+        let invTile = 1 / max((tile.x * tile.y).squareRoot(), 1e-6)
         var shapes: [(V2, V2, V2)] = []
         shapes.reserveCapacity(memberCount)
         for m in 0..<memberCount {
-            let own = corners[Int(mTri[m])].own
-            let a = GrowthBarkLayout.area(own[0], own[1], own[2])
-            let e0 = own[1] - own[0], e1 = own[2] - own[1], e2 = own[0] - own[2]
-            let span = max(e0.x * e0.x + e0.y * e0.y, e1.x * e1.x + e1.y * e1.y, e2.x * e2.x + e2.y * e2.y)
-            if !(abs(a) > span * 1e-3) {
-                let side = max(span.squareRoot(), 1e-3)
-                shapes.append((V2(0, 0), V2(side, 0), V2(side * 0.5, side * 0.8660254)))
-            } else if a > 0 {
-                shapes.append((own[0], own[1], own[2]))
+            let t = Int(mTri[m])
+            let p0 = vertices[Int(indices[3 * t])].position
+            let p1 = vertices[Int(indices[3 * t + 1])].position
+            let p2 = vertices[Int(indices[3 * t + 2])].position
+            let e1 = p1 - p0, e2 = p2 - p0, e3 = p2 - p1
+            let len1 = length(e1), dbl = length(cross(e1, e2))
+            let span = max(dot(e1, e1), dot(e2, e2), dot(e3, e3))
+            if len1 > 0 && dbl > span * 1e-6 {
+                shapes.append((.zero, V2(len1 * invTile, 0), V2(dot(e2, e1) / len1 * invTile, dbl / len1 * invTile)))
             } else {
-                shapes.append((V2(-own[0].x, own[0].y), V2(-own[1].x, own[1].y), V2(-own[2].x, own[2].y)))
+                let side = max(span.squareRoot() * invTile, 1e-3)
+                shapes.append((.zero, V2(side, 0), V2(side * 0.5, side * 0.8660254)))
             }
         }
 
@@ -233,12 +238,25 @@ extension GrowthBarkLayout {
             return x.x * y.y - x.y * y.x < 0
         }
 
+        // Ignore own-set triangles that were already mirrored before unfolding so we do
+        // not waste budget or sacrifice a carried triangle trying to repair them.
+        var badOwn = [Bool](repeating: false, count: memberCount)
+        for m in 0..<memberCount where mOwn[m] { badOwn[m] = mirrored(m) }
+        // A carried triangle with a free corner at weight 1 can be untangled
+        // privately at the end without affecting any neighbour's displayed bark.
+        var privateFixable = [Bool](repeating: false, count: memberCount)
+        for m in 0..<memberCount where !mOwn[m] {
+            let c = corners[Int(mTri[m])]
+            privateFixable[m] = (0..<3).contains { c.weight[$0] >= 1 && c.met[$0] < 0 }
+        }
+        @inline(__always) func isWrong(_ m: Int) -> Bool { !badOwn[m] && mirrored(m) }
+
         // Reusable scratch buffers (zero per-call heap allocations in the inner loop).
         var edgeBuf: [(from: V2, to: V2)] = []
         edgeBuf.reserveCapacity(16)
         var kernelBuf: [V2] = [], clipBuf: [V2] = []
         kernelBuf.reserveCapacity(32); clipBuf.reserveCapacity(32)
-        var nbrBuf: [(aj: V2, bk: V2)] = []
+        var nbrBuf: [(aj: V2, bk: V2, idx: Int)] = []
         nbrBuf.reserveCapacity(16)
 
         // Moves a place into the kernel of its link, where every triangle round it is the right way up, if there is one.
@@ -249,6 +267,7 @@ extension GrowthBarkLayout {
             var allIn = true
             var low = start, high = start
             for idx in range {
+                if badOwn[Int(incMember[idx])] { continue }
                 let term = terms[idx]
                 let f = value[Int(term.sj)] + term.offJ
                 let t = value[Int(term.sk)] + term.offK
@@ -307,27 +326,29 @@ extension GrowthBarkLayout {
 
         // Moves a place downhill on its regularised mean-ratio strain a few steps;
         // held, it never turns more of the triangles round it over.
-        func ease(_ s: Int, held: Bool, relaxTiny: Bool) {
+        func ease(_ s: Int, held: Bool, relaxTiny: Bool, minDetFloor: Float = 1e-2) {
             let start = slotStart[s], end = slotStart[s + 1]
             let x0 = value[s]
             nbrBuf.removeAll(keepingCapacity: true)
             var reach2: Float = 0
             for idx in start..<end {
+                if badOwn[Int(incMember[idx])] { continue }
                 let term = terms[idx]
                 let aj = value[Int(term.sj)] + term.offJ
                 let bk = value[Int(term.sk)] + term.offK
-                nbrBuf.append((aj, bk))
+                nbrBuf.append((aj, bk, idx))
                 let da = aj - x0, db = bk - x0
                 reach2 = max(reach2, max(da.x * da.x + da.y * da.y, db.x * db.x + db.y * db.y))
             }
             let reach = reach2.squareRoot()
-            let count = end - start
+            let count = nbrBuf.count
+            guard count > 0 else { return }
 
             @inline(__always) func strainValue(_ x: V2, _ delta: Float) -> (value: Float, least: Float, turned: Int, neg: Int) {
                 var e: Float = 0, least = Float.infinity, turned = 0, neg = 0
                 let d4 = 4 * delta * delta
                 for k in 0..<count {
-                    let term = terms[start + k], nb = nbrBuf[k]
+                    let nb = nbrBuf[k], term = terms[nb.idx]
                     let a = nb.aj - x, b = nb.bk - x
                     let det = (a.x * b.y - a.y * b.x) * term.invW
                     if det < least { least = det }
@@ -347,7 +368,7 @@ extension GrowthBarkLayout {
                 var e: Float = 0, g = V2.zero
                 let d4 = 4 * delta * delta
                 for k in 0..<count {
-                    let term = terms[start + k], nb = nbrBuf[k]
+                    let nb = nbrBuf[k], term = terms[nb.idx]
                     let a = nb.aj - x, b = nb.bk - x
                     let det = (a.x * b.y - a.y * b.x) * term.invW
                     let root = (det * det + d4).squareRoot(), sigma = (det + root) * 0.5
@@ -369,14 +390,14 @@ extension GrowthBarkLayout {
                 let x = value[s]
                 var least = Float.infinity, turned = 0, neg = 0
                 for k in 0..<count {
-                    let term = terms[start + k], nb = nbrBuf[k]
+                    let nb = nbrBuf[k], term = terms[nb.idx]
                     let a = nb.aj - x, b = nb.bk - x
                     let det = (a.x * b.y - a.y * b.x) * term.invW
                     if det < least { least = det }
                     if det <= 0 { turned += 1 }
                     if det < 0 { neg += 1 }
                 }
-                let floor: Float = 1e-2
+                let floor = minDetFloor
                 let delta: Float
                 if turned > 0 {
                     delta = (floor * (floor - min(least, 0))).squareRoot()
@@ -431,21 +452,21 @@ extension GrowthBarkLayout {
                 var nextWrong: [Int] = []
                 for m in seed where triStamp[m] != tMark {
                     triStamp[m] = tMark
-                    if mirrored(m) { nextWrong.append(m) }
+                    if isWrong(m) { nextWrong.append(m) }
                 }
                 for s in bfsSlots {
                     for idx in slotStart[s]..<slotStart[s + 1] {
                         let m = Int(incMember[idx])
                         if triStamp[m] != tMark {
                             triStamp[m] = tMark
-                            if mirrored(m) { nextWrong.append(m) }
+                            if isWrong(m) { nextWrong.append(m) }
                         }
                     }
                 }
                 seed = nextWrong
             }
         }
-        var wrong = (0..<memberCount).filter(mirrored)
+        var wrong = (0..<memberCount).filter(isWrong)
         runOpen(&wrong, minHeight: 0)
 
         // Second: solve remaining folds one local patch at a time, so a stalled
@@ -514,7 +535,7 @@ extension GrowthBarkLayout {
             var patchCapMark = [Int](repeating: 0, count: memberCount)
 
             for initialPatch in patches {
-                let alive = initialPatch.filter(mirrored)
+                let alive = initialPatch.filter(isWrong)
                 if alive.isEmpty { continue }
                 pSnap &+= 1
                 patchSlots.removeAll(keepingCapacity: true)
@@ -540,7 +561,7 @@ extension GrowthBarkLayout {
                             let m = Int(incMember[idx])
                             if inScope[m] != pSnap {
                                 inScope[m] = pSnap
-                                if mirrored(m) {
+                                if isWrong(m) {
                                     bestCount += 1
                                     fewest += 1
                                     patchWrong.append(m)
@@ -569,27 +590,28 @@ extension GrowthBarkLayout {
                     tMark &+= 1
                     for m in alive where patchCapMark[m] != tMark {
                         patchCapMark[m] = tMark
-                        if mirrored(m) { patchMembers.append(m) }
+                        if isWrong(m) { patchMembers.append(m) }
                     }
                     for s in patchSlots {
                         for idx in slotStart[s]..<slotStart[s + 1] {
                             let m = Int(incMember[idx])
                             if patchCapMark[m] != tMark {
                                 patchCapMark[m] = tMark
-                                if mirrored(m) { patchMembers.append(m) }
+                                if isWrong(m) { patchMembers.append(m) }
                             }
                         }
                     }
                     patchWrong = patchMembers
                 }
 
-                let patchBudget = max(50_000, alive.count * 2_000)
+                let patchBudget = max(120_000, alive.count * 4_000)
                 var patchMoves = 0
                 for stage in stages {
                     if bestCount == 0 || patchMoves >= patchBudget { break }
                     restore()
                     refreshWrong()
                     if patchWrong.isEmpty { bestCount = 0; break }
+                    if stage.rings >= 8 && patchWrong.allSatisfy({ privateFixable[$0] }) { break }
                     var fewest = patchWrong.count, calm = 0
                     let maxRounds = stage.rings > 8 ? 64 : (stage.rings > 4 ? 128 : 192)
                     for _ in 0..<maxRounds where !patchWrong.isEmpty && patchMoves < patchBudget {
@@ -630,23 +652,123 @@ extension GrowthBarkLayout {
                         var nextWrong: [Int] = []
                         for m in patchWrong where patchCapMark[m] != tMark {
                             patchCapMark[m] = tMark
-                            if mirrored(m) { nextWrong.append(m) }
+                            if isWrong(m) { nextWrong.append(m) }
                         }
                         for s in bfsSlots {
                             for idx in slotStart[s]..<slotStart[s + 1] {
                                 let m = Int(incMember[idx])
                                 if patchCapMark[m] != tMark {
                                     patchCapMark[m] = tMark
-                                    if mirrored(m) { nextWrong.append(m) }
+                                    if isWrong(m) { nextWrong.append(m) }
                                 }
                             }
                         }
                         patchWrong = nextWrong
                         if patchWrong.count < bestCount { snapshot() }
                     }
+                    if !patchWrong.isEmpty {
+                        var opened = false
+                        sMark &+= 1
+                        bfsSlots.removeAll(keepingCapacity: true)
+                        for m in patchWrong {
+                            let sl = mSlots[m]
+                            for x in [Int(sl.x), Int(sl.y), Int(sl.z)] where !fixed[x] && slotStamp[x] != sMark {
+                                slotStamp[x] = sMark
+                                bfsSlots.append(x)
+                            }
+                        }
+                        recordSlots(bfsSlots, &fewest)
+                        bfsSlots.sort()
+                        for _ in 0..<8 where !bfsSlots.isEmpty {
+                            var moved = false
+                            for s in bfsSlots {
+                                let prev = value[s]
+                                open(s, minHeight: 0)
+                                if value[s] != prev { moved = true; opened = true }
+                            }
+                            if !moved { break }
+                        }
+                        if opened { refreshWrong() }
+                    }
                     if patchWrong.count < bestCount { snapshot() }
                 }
                 restore()
+                if bestCount > 0 && patchMoves < patchBudget {
+                    refreshWrong()
+                    if !patchWrong.allSatisfy({ privateFixable[$0] }) {
+                        // Escape symmetric local minima via local Laplacian smoothing followed by
+                        // softly regularised easing and kernel opening; snapshots guard against regression.
+                        for escapeRings in [3, 6] {
+                            if bestCount == 0 || patchWrong.allSatisfy({ privateFixable[$0] }) || patchMoves >= patchBudget { break }
+                            restore()
+                            refreshWrong()
+                            sMark &+= 1
+                            bfsSlots.removeAll(keepingCapacity: true)
+                            for m in patchWrong {
+                                let sl = mSlots[m]
+                                for x in [Int(sl.x), Int(sl.y), Int(sl.z)] where !fixed[x] && slotStamp[x] != sMark {
+                                    slotStamp[x] = sMark
+                                    bfsSlots.append(x)
+                                }
+                            }
+                            var ringStart = 0
+                            for _ in 0..<escapeRings {
+                                let ringEnd = bfsSlots.count
+                                if ringStart == ringEnd { break }
+                                for i in ringStart..<ringEnd {
+                                    let s = bfsSlots[i]
+                                    for idx in slotStart[s]..<slotStart[s + 1] {
+                                        let nsl = mSlots[Int(incMember[idx])]
+                                        for x in [Int(nsl.x), Int(nsl.y), Int(nsl.z)] where !fixed[x] && slotStamp[x] != sMark {
+                                            slotStamp[x] = sMark
+                                            bfsSlots.append(x)
+                                        }
+                                    }
+                                }
+                                ringStart = ringEnd
+                            }
+                            var dummy = 0
+                            recordSlots(bfsSlots, &dummy)
+                            bfsSlots.sort()
+                            var smoothed = [V2](repeating: .zero, count: bfsSlots.count)
+                            for _ in 0..<6 {
+                                for (bi, s) in bfsSlots.enumerated() {
+                                    var sum = V2.zero, wSum: Float = 0
+                                    for idx in slotStart[s]..<slotStart[s + 1] {
+                                        if badOwn[Int(incMember[idx])] { continue }
+                                        let term = terms[idx]
+                                        sum += (value[Int(term.sj)] + term.offJ) + (value[Int(term.sk)] + term.offK)
+                                        wSum += 2
+                                    }
+                                    smoothed[bi] = wSum > 0 ? sum / wSum : value[s]
+                                }
+                                for (bi, s) in bfsSlots.enumerated() { value[s] = smoothed[bi] }
+                            }
+                            for (held, floorVal, rounds) in [(false, Float(0.2), 16), (false, Float(0.01), 40), (true, Float(0.01), 40)] {
+                                for _ in 0..<rounds where !patchWrong.isEmpty && patchMoves < patchBudget {
+                                    for s in bfsSlots { ease(s, held: held, relaxTiny: true, minDetFloor: floorVal) }
+                                    patchMoves += bfsSlots.count
+                                    refreshWrong()
+                                    if patchWrong.count < bestCount { snapshot() }
+                                }
+                            }
+                            if !patchWrong.isEmpty {
+                                for _ in 0..<8 {
+                                    var moved = false
+                                    for s in bfsSlots {
+                                        let prev = value[s]
+                                        open(s, minHeight: 0)
+                                        if value[s] != prev { moved = true }
+                                    }
+                                    if !moved { break }
+                                }
+                                refreshWrong()
+                                if patchWrong.count < bestCount { snapshot() }
+                            }
+                        }
+                        restore()
+                    }
+                }
             }
         }
 
@@ -665,6 +787,7 @@ extension GrowthBarkLayout {
             var neg = 0, storedNeg = 0
             for idx in slotStart[s]..<slotStart[s + 1] {
                 let m = Int(incMember[idx])
+                if badOwn[m] { continue }
                 let sl = mSlots[m], of = mOff[m]
                 let p0 = value[Int(sl.x)] + of.0, p1 = value[Int(sl.y)] + of.1, p2 = value[Int(sl.z)] + of.2
                 let a = GrowthBarkLayout.area(p0, p1, p2)
@@ -781,14 +904,17 @@ extension GrowthBarkLayout {
         // Any triangle whose carried coordinates are still mirrored falls back
         // to the branch's own coordinates alone (weight 0, no fork data), so no
         // mirrored normal map shows.
+        var fallbackBranches = Set<Int>()
         for m in 0..<memberCount where !mOwn[m] {
             let t = Int(mTri[m])
             guard let under = corners[t].under else { continue }
             if GrowthBarkLayout.area(under[0], under[1], under[2]) < 0 {
+                fallbackBranches.insert(corners[t].branch)
                 corners[t].under = nil
                 corners[t].weight = [0, 0, 0]
             }
         }
+        return fallbackBranches
     }
 
     /// Twice the signed area of a triangle of coordinates.
