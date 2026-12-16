@@ -67,10 +67,15 @@ struct ForkTaps {
         let a = mesh.vertices[Int(mesh.indices[i])], b = mesh.vertices[Int(mesh.indices[i + 1])]
         let c = mesh.vertices[Int(mesh.indices[i + 2])]
         guard a.liquid != .zero || b.liquid != .zero || c.liquid != .zero else { return nil }
+        self.init(a, b, c, ab: draw.transform(b.position - a.position) - draw.offset,
+                  ac: draw.transform(c.position - a.position) - draw.offset, at: w, dx: dx, dy: dy)
+    }
+
+    /// The same taps from a triangle's corners and two of its edge vectors,
+    /// for a bake reading a mesh that has no draw of its own.
+    init(_ a: Vertex, _ b: Vertex, _ c: Vertex, ab: V3, ac: V3, at w: V3, dx: V3, dy: V3) {
         let fa = a.fork.sets(a.uv), fb = b.fork.sets(b.uv), fc = c.fork.sets(c.uv)
         weight = max(0, min(1, a.fork.weight * w.x + b.fork.weight * w.y + c.fork.weight * w.z))
-        let ab = draw.transform(b.position - a.position) - draw.offset
-        let ac = draw.transform(c.position - a.position) - draw.offset
         let n = cross(ab, ac), area = dot(n, n)
         // How far each step goes toward the second and third corners.
         let ds = area > 0 ? cross(ac, n) / area : .zero, dt = area > 0 ? cross(n, ab) / area : .zero

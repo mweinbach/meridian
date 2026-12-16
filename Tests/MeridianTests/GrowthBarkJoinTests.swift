@@ -179,7 +179,7 @@ final class GrowthBarkJoinTests: XCTestCase {
         try game.upsert(Entity(id: "tree", mesh: "tree", position: .zero))
         XCTAssertEqual(game.scene().draws.first?.material.forked, true)
 
-        let model = try Model(data: game.exportGLB(entity: "tree"), baseURL: FileManager.default.temporaryDirectory)
+        let model = try Model(data: game.exportGLB(entity: "tree", bakeBlend: false), baseURL: FileManager.default.temporaryDirectory)
         let read = try XCTUnwrap(model.parts.first)
         XCTAssertTrue(read.material.forked)
         XCTAssertEqual(read.mesh.vertices.map(\.liquid), bark.mesh.vertices.map(\.liquid))
