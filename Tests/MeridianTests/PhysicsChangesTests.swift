@@ -8,11 +8,11 @@ final class PhysicsChangesTests: XCTestCase {
     /// and as it is with them. Nothing in a stack of boxes is touched by any.
     static let pinned: [(scene: PhysicsBenchmark, before: String, now: String)] = [
         (.stack, "e36f61f9d8f06b54", "e36f61f9d8f06b54"),
-        (.bridge, "1efbdd701c663bdf", "58bef4f9ab9098f"),
-        (.pile, "118b2b9824c281f1", "51444b0f86fd2884"),
-        (.shapes, "cba83c2e693aa8f", "5230e244e7566f50"),
+        (.bridge, "1efbdd701c663bdf", "96ee45cf0ae54e01"),
+        (.pile, "118b2b9824c281f1", "c0cae5d753613ecd"),
+        (.shapes, "cba83c2e693aa8f", "87f675088fc9fb43"),
         (.cart, "112c02fed30a54e7", "2ee93e99dd290552"),
-        (.ragdolls, "4161b94bcbd5dc69", "d15e248a097b314b")
+        (.ragdolls, "4161b94bcbd5dc69", "f623ae04071576df")
     ]
 
     func testWithEveryCorrectionLeftOutEachSceneIsSolvedAsItWasBefore() throws {
@@ -28,8 +28,11 @@ final class PhysicsChangesTests: XCTestCase {
         }
     }
 
+    /// The corrections made after `wedged`.
+    static let afterWedged: Set<PhysicsChange> = [.shared, .meshCorners]
+
     /// The corrections made after `held`.
-    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged]
+    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners]
 
     /// Without `held` and those after it, the bytes `rollingLoad` gave
     /// alone; with `rollingLoad` left out, leaving `held` out as well
@@ -51,6 +54,16 @@ final class PhysicsChangesTests: XCTestCase {
                                                   (.cart, "2ee93e99dd290552"), (.ragdolls, "cc0d0eae02a7a017")]
         for (scene, bytes) in held {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterHeld).checksum, bytes, scene.rawValue)
+        }
+    }
+
+    /// Without `shared` and `meshCorners`, the bytes every scene had with the
+    /// first thirteen corrections.
+    func testTheCorrectionsAfterWedgedLeftOutGiveItsBytes() throws {
+        let wedged: [(PhysicsBenchmark, String)] = [(.bridge, "58bef4f9ab9098f"), (.pile, "51444b0f86fd2884"), (.shapes, "5230e244e7566f50"),
+                                                    (.cart, "2ee93e99dd290552"), (.ragdolls, "d15e248a097b314b")]
+        for (scene, bytes) in wedged {
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterWedged).checksum, bytes, scene.rawValue)
         }
     }
 
@@ -95,7 +108,7 @@ final class PhysicsChangesTests: XCTestCase {
             XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
         }
         XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted", "springs", "rollingLoad", "held",
-                                                                    "claimed", "corners", "wedged"])
+                                                                    "claimed", "corners", "wedged", "shared", "meshCorners"])
     }
 
     /// A measurement that leaves corrections out goes on leaving them out in

@@ -22,6 +22,9 @@ struct ContactSurface {
     /// With `held`: a point that travels slower than one substep of its
     /// loads would carry it is held, not rolled. See `TurningResistance`.
     var catches = false
+    /// With `shared`: a corner resists spin only with the friction its
+    /// slide leaves. See `PhysicsConstraint.solve`.
+    var shares = false
 }
 
 /// Immutable geometry and fluid arrays for one mechanical tick. Never
@@ -58,6 +61,12 @@ struct ContactSurfaces {
     /// friction against spin where they touch at one point. Only with
     /// `resists`.
     var corners = true
+    /// Measurement only. False lets a corner resist spin with the whole of
+    /// its friction however fast it slides. Only with `corners`.
+    var shared = true
+    /// Measurement only. False leaves every pair with a triangle mesh in it
+    /// out of `corners`. Only with `corners`.
+    var meshCorners = true
 
     private func fluid(at point: D3, basins: [BasinDomain]) -> FluidContact? {
         for tank in tanks {
@@ -124,11 +133,25 @@ struct ContactSurfaces {
         // touch at alone, is taken as rounded on the thinner of the two, as
         // the relief of the pair flattens it: the patch a ball of that size
         // would rest on, and the friction against spin that patch gives.
-        // Not on a triangle mesh, where one point is more often a vertex of
-        // the mesh under a face of the body than a corner of the body: so
-        // taken, it made the landscape settle later (Docs/Settling.md).
-        let size = min(a.half.min() > 0 ? a.half.min() : .infinity, b.half.min() > 0 ? b.half.min() : .infinity)
-        let corner = resists && corners && radius == 0 && rows == 1 && size.isFinite && a.mesh == nil && b.mesh == nil
+        // On a triangle mesh one point is as often a vertex of the mesh
+        // under a face of the body as a corner of the body. With
+        // `meshCorners` it is a corner where the body meets the mesh with a
+        // corner or an edge of its own, and not where a face of the body
+        // rests on a peak or a ridge (Docs/Settling.md); without, a pair
+        // with a mesh is left out.
+        // A triangle mesh is a surface, not a thin body; a flat sheet's
+        // `half` is clamped to 0.01 m for solver tolerances (PhysicsShapeBuild).
+        let spanA = a.mesh == nil && a.half.min() > 0 ? a.half.min() : .infinity
+        let spanB = b.mesh == nil && b.half.min() > 0 ? b.half.min() : .infinity
+        let size = min(spanA, spanB)
+        var corner = resists && corners && radius == 0 && rows == 1 && size.isFinite
+        if corner && (a.mesh != nil || b.mesh != nil) {
+            if meshCorners, let normal, (a.mesh == nil) != (b.mesh == nil) {
+                corner = a.mesh == nil ? !a.flat(along: -normal) : !b.flat(along: normal)
+            } else {
+                corner = false
+            }
+        }
         if legacy && radius == 0 && !corner {
             return ContactSurface(pair: nil, water: nil, wetness: 0, rollingRadius: 0, rollingLimit: 0)
         }
@@ -145,7 +168,7 @@ struct ContactSurfaces {
             let slope = pair.roughness > 0 ? min(0.25, sqrt(pair.roughness / size)) : 0
             let spin = size * min(pair.friction, pair.spin ?? slope * pair.friction * 2 / 3)
             return ContactSurface(pair: legacy ? nil : pair, water: water, wetness: Float(film), rollingRadius: 0,
-                                  rollingLimit: 0, spinLimit: spin)
+                                  rollingLimit: 0, spinLimit: spin, shares: shared)
         }
         // A deformed rolling patch shifts the center of pressure forward.
         // Bound the lever arm by local relief, material loss and traction.

@@ -51,6 +51,9 @@ struct PhysicsConstraint {
     private let water: FluidContact?
     private let wetness: Float
     private var rolling, twist: TurningResistance?
+    /// With `shared`: the moment against spin is bounded by what the
+    /// friction against sliding leaves of the point's budget.
+    private let shares: Bool
     private var displacement = 0.0, slide = SIMD2<Double>.zero
     private(set) var impulse = 0.0
     /// Whether the row can move each of its bodies. One that cannot be
@@ -110,6 +113,7 @@ struct PhysicsConstraint {
                 : TurningResistance(rolling: a, b, contact: surface, normal: n, slip: slide.norm, driven: driven)
         }
         if surface.spinLimit > 0 { twist = TurningResistance(spinning: a, b, contact: surface, normal: n) }
+        shares = surface.shares
         // A no-slip rolling patch is stationary relative to the bed while
         // the sphere's center continues sweeping through the liquid.
         let av = rolling == nil ? va : a.motion.linear
@@ -240,7 +244,16 @@ struct PhysicsConstraint {
         push(change, &a, &b)
         var error = abs(change) * normal.denominator
         if let angular = rolling?.solve(&a, &b, load: impulse) { error = max(error, angular) }
-        if let angular = twist?.solve(&a, &b, load: impulse) { error = max(error, angular) }
+        // One patch has one budget of friction. A corner sliding with the
+        // whole of it has none left to resist spin: so the bound against
+        // spin is the load less what the slide already takes, on the
+        // circle (slide / μN)² + (spin / arm N)² ≤ 1.
+        var turning = impulse
+        if shares, friction > 0 {
+            let budget = friction * impulse
+            turning = max(0, budget * budget - (slide * slide).sum()).squareRoot() / friction
+        }
+        if let angular = twist?.solve(&a, &b, load: turning) { error = max(error, angular) }
         if friction == 0 || (impulse == 0 && slide == .zero) { return error }
         let relative = a.velocity(at: ra) - b.velocity(at: rb)
         let x = relative.projected(on: u.axis), y = relative.projected(on: v.axis)

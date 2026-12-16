@@ -33,6 +33,8 @@ extension Game {
         surfaces.grows = physicsWorld.changes.rollingLoad
         surfaces.catches = physicsWorld.changes.held
         surfaces.corners = physicsWorld.changes.corners
+        surfaces.shared = physicsWorld.changes.shared
+        surfaces.meshCorners = physicsWorld.changes.meshCorners
         let basins = physicsBasins()
         var reports = [TurningReport]()
         for contact in touching {
