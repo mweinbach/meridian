@@ -33,8 +33,8 @@ extension GrowthBarkLayout {
     /// corner and a branch, that the corner is on a vertex shared with the
     /// branch it eases out of, which never keeps its own.
     static func keeping(_ eased: [[(weight: Float, from: Int)]?], owners: [Int], places: [UInt32], indices: [UInt32],
-                        met: (Int, Int) -> Bool) -> Set<UInt64> {
-        var keeps = Set<UInt64>()
+                        initial: Set<UInt64> = [], met: (Int, Int) -> Bool) -> Set<UInt64> {
+        var keeps = initial
         guard !places.isEmpty else { return keeps }
         var changed = true
         while changed {
@@ -64,7 +64,12 @@ extension GrowthBarkLayout {
     /// Returns the indices of any branches that still had a carried triangle fall back to its own set.
     @discardableResult
     static func unfold(_ corners: inout [Eased], vertices: [Vertex], tile: V2, places: [UInt32], indices: [UInt32]) -> Set<Int> {
-        guard !places.isEmpty else { return [] }
+        unfoldReport(&corners, vertices: vertices, tile: tile, places: places, indices: indices).branches
+    }
+
+    static func unfoldReport(_ corners: inout [Eased], vertices: [Vertex], tile: V2, places: [UInt32], indices: [UInt32])
+        -> (branches: Set<Int>, count: Int) {
+        guard !places.isEmpty else { return ([], 0) }
         // A place in one branch's coordinates: those it carries on from `from`, or its own where `from` is -1.
         struct Key: Hashable { var place: UInt32; var branch, from: Int32 }
         var slot: [Key: Int] = [:], value: [V2] = [], fixed: [Bool] = [], incCount: [Int] = []
@@ -154,7 +159,7 @@ extension GrowthBarkLayout {
         }
 
         let slotCount = value.count, memberCount = mTri.count
-        guard memberCount > 0 else { return [] }
+        guard memberCount > 0 else { return ([], 0) }
 
         // How each triangle should look: its 3D shape flattened isometrically and
         // scaled to tile units, so tip-cap triangles where `own` collapses never
@@ -904,17 +909,18 @@ extension GrowthBarkLayout {
         // Any triangle whose carried coordinates are still mirrored falls back
         // to the branch's own coordinates alone (weight 0, no fork data), so no
         // mirrored normal map shows.
-        var fallbackBranches = Set<Int>()
+        var fallbackBranches = Set<Int>(), fallbackCount = 0
         for m in 0..<memberCount where !mOwn[m] {
             let t = Int(mTri[m])
             guard let under = corners[t].under else { continue }
             if GrowthBarkLayout.area(under[0], under[1], under[2]) < 0 {
                 fallbackBranches.insert(corners[t].branch)
+                fallbackCount += 1
                 corners[t].under = nil
                 corners[t].weight = [0, 0, 0]
             }
         }
-        return fallbackBranches
+        return (fallbackBranches, fallbackCount)
     }
 
     /// Twice the signed area of a triangle of coordinates.

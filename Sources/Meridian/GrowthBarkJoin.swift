@@ -74,9 +74,19 @@ extension GrowthBarkLayout {
         // Near the foot of a branch that eases out of this one, this one keeps
         // its own coordinates, which are what that branch starts from there.
         var lift: Float = 1
-        for other in followers[b] where self.reach[other] > 0 && outside(p, other) < 2 * self.reach[other] {
-            let span = self.reach[other], y = max(0, min(1, (distance(p, to: other) - span) / span))
-            lift = min(lift, y * y * (3 - 2 * y))
+        for other in followers[b] where self.reach[other] > 0 {
+            let span = self.reach[other]
+            if multiRoot && parent == 0 {
+                let box = outside(p, other)
+                guard box == 0 || box - own < span else { continue }
+                let margin = max(0, distance(p, to: other) - own)
+                let limit = min(span, max(0, first.margin) + margin)
+                let y = limit > 0 ? max(0, min(1, margin / limit)) : 0
+                lift = min(lift, y * y * (3 - 2 * y))
+            } else if outside(p, other) < 2 * span {
+                let y = max(0, min(1, (distance(p, to: other) - span) / span))
+                lift = min(lift, y * y * (3 - 2 * y))
+            }
         }
         return (1 - (1 - x * x * (3 - 2 * x)) * apart * apart * (3 - 2 * apart) * lift, first.from)
     }
@@ -238,14 +248,18 @@ extension GrowthBarkLayout {
     mutating func join(_ b: Int, blend: Float) {
         let branch = branches[b], parent = branch.parent
         var segment = branch.points.count - 1, t: Float = 1, before = distance(branch.points[0], to: parent)
-        search: for s in 1..<branch.points.count {
-            for step in 1...4 {
-                let f = Float(step) / 4, d = distance(branch.points[s - 1] + (branch.points[s] - branch.points[s - 1]) * f, to: parent)
-                if d >= 0 {
-                    (segment, t) = (s, f - (d > before ? d / (d - before) : 0) / 4)
-                    break search
+        if multiRoot && parent == 0 && before >= 0 {
+            (segment, t) = (1, 0)
+        } else {
+            search: for s in 1..<branch.points.count {
+                for step in 1...4 {
+                    let f = Float(step) / 4, d = distance(branch.points[s - 1] + (branch.points[s] - branch.points[s - 1]) * f, to: parent)
+                    if d >= 0 {
+                        (segment, t) = (s, f - (d > before ? d / (d - before) : 0) / 4)
+                        break search
+                    }
+                    before = d
                 }
-                before = d
             }
         }
         let a = branch.points[segment - 1], e = branch.points[segment] - a, leaves = a + e * t
@@ -276,5 +290,23 @@ extension GrowthBarkLayout {
         // A branch's radius back from where it leaves, toward where it starts on the parent's axis.
         let back = branch.points[0] - leaves
         eye[b] = leaves + back * min(1, radius / max(length(back), 1e-6))
+        if multiRoot && parent == 0 && distance(eye[b], to: parent) >= 0 {
+            // A base-overlapping child can start just outside the virtual trunk; step back
+            // along its own axis so the sighting eye sits behind its foot inside the base.
+            let baseR = max(trunk.radii[0], floor), depth = min(radius * 0.25, baseR * 0.25)
+            var best = leaves - axis * radius, bestD = distance(best, to: parent)
+            for mult in [Float(1.5), 2, 2.5] where bestD >= -depth {
+                let cand = leaves - axis * (radius * mult), d = distance(cand, to: parent)
+                if d < bestD { (best, bestD) = (cand, d) }
+            }
+            if bestD >= -depth {
+                let ta = trunk.points[0], te = trunk.points[1] - ta
+                let u = dot(te, te) > 0 ? max(0, min(1, dot(best - ta, te) / dot(te, te))) : 0
+                let center = ta + te * u, offset = best - center, span = length(offset)
+                let target = max(0, baseR - min(radius * 0.5, baseR * 0.5))
+                best = span > 1e-6 ? center + offset * min(1, target / span) : center
+            }
+            eye[b] = best
+        }
     }
 }
