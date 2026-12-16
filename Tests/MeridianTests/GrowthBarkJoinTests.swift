@@ -271,4 +271,28 @@ final class GrowthBarkJoinTests: XCTestCase {
         XCTAssertEqual(mixed.length, single.length)
         XCTAssertGreaterThan(mixed.length, 5)
     }
+
+    func testSeparateRootStemsBlendWithoutSlip() throws {
+        let json = #"{"seed":7,"triangleBudget":40000,"junction":0.9,"trunk":{"length":0.25,"radius":0.05,"taper":0.8,"segments":4,"count":6,"spread":0.9,"randomness":0.3,"flare":0.8},"levels":[{"count":3,"start":0.6,"end":1,"length":1.4,"falloff":0,"radius":0.8,"taper":0.7,"angle":0.55,"arrangement":"opposite","segments":6,"randomness":0.5,"phototropism":1.5}],"bark":{"tile":[0.1,0.1]}}"#
+        let recipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data(json.utf8))
+        let mesh = try recipe.build(threads: 4).parts[0].mesh
+        let m = Self.mirrored(mesh)
+        XCTAssertGreaterThan(m.forked, 0)
+        XCTAssertEqual(m.first, 0, "multi-stem coral has \(m.first) mirrored carried triangles")
+        let slip = Self.slips(mesh, mixed: true)
+        XCTAssertEqual(slip.length, 0, "multi-stem coral has \(slip.length) m of slip (worst \(slip.worst))")
+    }
+
+    func testConiferWhorlsHaveNoSlipAndLowSingleSetStrain() throws {
+        let json = #"{"seed":11,"triangleBudget":60000,"trunk":{"length":7,"radius":0.18,"taper":0.05,"segments":14,"randomness":0.04,"flare":0.4},"levels":[{"count":60,"start":0.1,"end":0.98,"length":0.36,"falloff":0.92,"radius":0.25,"taper":0.2,"angle":1.45,"arrangement":"whorl","whorl":4,"randomness":0.15,"gravity":0.35,"phototropism":0.1},{"count":12,"start":0.1,"length":0.3,"falloff":0.5,"radius":0.5,"angle":0.8,"arrangement":"alternate","randomness":0.3,"gravity":0.2}],"envelope":{"kind":"cone","size":[5,7.4,5],"center":[0,3.7,0]},"bark":{}}"#
+        let recipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data(json.utf8))
+        let mesh = try recipe.build(threads: 4).parts[0].mesh
+        let m = Self.mirrored(mesh)
+        XCTAssertGreaterThan(m.forked, 0)
+        XCTAssertEqual(m.first, 0, "conifer has \(m.first) mirrored carried triangles")
+        let slip = Self.slips(mesh, mixed: true)
+        XCTAssertEqual(slip.length, 0, "conifer has \(slip.length) m of slip (worst \(slip.worst))")
+        let strain = Self.strain(mesh, tile: V2(0.3, 0.6))
+        XCTAssertLessThanOrEqual(strain.strained, 0.053, "conifer single-set strain \(strain.strained)")
+    }
 }
