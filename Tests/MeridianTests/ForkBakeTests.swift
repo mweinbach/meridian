@@ -152,10 +152,10 @@ final class ForkBakeTests: XCTestCase {
         XCTAssertLessThan(gap.orm.mean, 0.004, "\(label) ORM", file: path, line: line)
         XCTAssertLessThan(gap.emission.worst, 0.015, "\(label) emission", file: path, line: line)
         XCTAssertLessThan(gap.emission.mean, 0.004, "\(label) emission", file: path, line: line)
-        // The carried set, sighted and unfolded so it never turns over, bends
-        // inside a few crotch triangles; the bake's frame follows it to about 3°
-        // at the worst texel centre.
-        XCTAssertGreaterThan(gap.normal.worst, 0.998, "\(label) normal", file: path, line: line)
+        // Narrow forked triangles whose tangent frame jumps across a shared edge
+        // are isolated into their own bake charts so bilinear filtering does not
+        // bleed across the discontinuity, keeping agreement within 8-bit rounding.
+        XCTAssertGreaterThan(gap.normal.worst, 0.999, "\(label) normal", file: path, line: line)
         XCTAssertGreaterThan(gap.normal.mean, 0.9999, "\(label) normal", file: path, line: line)
     }
 

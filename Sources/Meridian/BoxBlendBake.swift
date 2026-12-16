@@ -149,8 +149,11 @@ struct BoxBlendBake {
         // Charts of faces within 40 degrees of one direction, each seen along
         // it: a little stretch costs a bake nothing, and a conformal solve
         // over a million triangles costs most of a minute.
-        let options = MeshUnwrapOptions(angle: 40, maximumStretch: 1.6, resolution: size, margin: 4, projected: true)
-        guard let layout = try? scaled.uvUnwrapped(options) else { return nil }
+        let baseOptions = MeshUnwrapOptions(angle: 40, maximumStretch: 1.6, resolution: size, margin: 4, projected: true)
+        var options = baseOptions
+        if forked, draw.material.normalMap != nil { options.seams = forkSeams(scaled, size: size, area: area) }
+        guard let layout = (try? scaled.uvUnwrapped(options))
+                ?? (options.seams.isEmpty ? nil : try? scaled.uvUnwrapped(baseOptions)) else { return nil }
         let mesh = layout.mesh
         let bake = Raster(mesh, size: size)
         let local = Draw(mesh: mesh, material: draw.material, offset: .zero)
@@ -201,6 +204,95 @@ struct BoxBlendBake {
         let baked = Mesh(deforming: mesh, vertices: vertices)
         let result = Draw(mesh: baked, material: material, offset: draw.offset, yaw: draw.yaw)
         return (result, maps)
+    }
+
+    /// Isolates narrow forked triangles whose active normal-map tangent frame
+    /// jumps sharply across a shared edge, so bilinear filtering in the baked
+    /// normal map does not bleed an incompatible neighbour into their centre.
+    private static func forkSeams(_ mesh: Mesh, size: Int, area: Float) -> [SIMD2<UInt32>] {
+        let vertices = mesh.vertices, indices = mesh.indices
+        let triCount = indices.count / 3
+        guard triCount > 0, area > 0 else { return [] }
+        let texelsPerMetre = Float(size) * (0.4 / area).squareRoot()
+        struct Edge: Hashable { var a, b: SIMD3<UInt32> }
+        @inline(__always) func key(_ p: V3) -> SIMD3<UInt32> { SIMD3(p.x.bitPattern, p.y.bitPattern, p.z.bitPattern) }
+        @inline(__always) func before(_ a: SIMD3<UInt32>, _ b: SIMD3<UInt32>) -> Bool {
+            a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z
+        }
+        struct Frame {
+            var u1, v1, u2, v2, n: V3
+            var minW, maxW: Float
+            var narrow, forked: Bool
+        }
+        func tangent(_ ab: V3, _ ac: V3, _ p: V2, _ q: V2, _ r: V2) -> (V3, V3) {
+            let s = q - p, t = r - p, det = s.x * t.y - s.y * t.x
+            let sign: Float = det == 0 ? 0 : (det < 0 ? -1 : 1)
+            return ((ab * t.y - ac * s.y) * sign, (ac * s.x - ab * t.x) * sign)
+        }
+        var frames: [Frame] = []
+        frames.reserveCapacity(triCount)
+        for t in 0..<triCount {
+            let i = t * 3
+            let a = vertices[Int(indices[i])], b = vertices[Int(indices[i + 1])], c = vertices[Int(indices[i + 2])]
+            let forked = a.liquid != .zero || b.liquid != .zero || c.liquid != .zero
+            let ab = b.position - a.position, ac = c.position - a.position
+            let dbl = length(cross(ab, ac))
+            let perim = length(ab) + length(ac) + length(c.position - b.position)
+            let inradius = perim > 0 ? dbl / perim * texelsPerMetre : 0
+            let fa = a.fork.sets(a.uv), fb = b.fork.sets(b.uv), fc = c.fork.sets(c.uv)
+            let f1 = tangent(ab, ac, fa.first, fb.first, fc.first)
+            let f2 = tangent(ab, ac, fa.second, fb.second, fc.second)
+            let nSum = a.normal + b.normal + c.normal
+            let n = nSum == .zero ? V3(0, 1, 0) : normalized(nSum)
+            frames.append(Frame(u1: f1.0, v1: f1.1, u2: f2.0, v2: f2.1, n: n,
+                                minW: min(a.fork.weight, b.fork.weight, c.fork.weight),
+                                maxW: max(a.fork.weight, b.fork.weight, c.fork.weight),
+                                narrow: inradius < 1.2, forked: forked))
+        }
+        func jumps(_ a: (V3, V3), _ b: (V3, V3), around n: V3) -> Bool {
+            let pa = a.0 - n * dot(a.0, n), pb = b.0 - n * dot(b.0, n)
+            let la = dot(pa, pa), lb = dot(pb, pb)
+            guard la > 1e-20, lb > 1e-20 else { return la > 1e-20 || lb > 1e-20 }
+            let ta = pa / la.squareRoot(), tb = pb / lb.squareRoot()
+            if dot(ta, tb) < 0.88 { return true }
+            return (dot(cross(n, ta), a.1) < 0) != (dot(cross(n, tb), b.1) < 0)
+        }
+        var seen: [Edge: Int] = [:]
+        var isolate = [Bool](repeating: false, count: triCount)
+        for t in 0..<triCount {
+            let i = t * 3
+            for e in 0..<3 {
+                let kp = key(vertices[Int(indices[i + e])].position)
+                let kq = key(vertices[Int(indices[i + (e + 1) % 3])].position)
+                let edge = before(kq, kp) ? Edge(a: kq, b: kp) : Edge(a: kp, b: kq)
+                guard let o = seen[edge] else { seen[edge] = t; continue }
+                let ft = frames[t], fo = frames[o]
+                guard ft.forked || fo.forked, ft.narrow || fo.narrow else { continue }
+                let nSum = ft.n + fo.n
+                let n = nSum == .zero ? ft.n : normalized(nSum)
+                let tHas1 = !ft.forked || ft.minW < 0.95, oHas1 = !fo.forked || fo.minW < 0.95
+                let tHas2 = !ft.forked || ft.maxW > 0.05, oHas2 = !fo.forked || fo.maxW > 0.05
+                let kink = (tHas1 && oHas1 && jumps((ft.u1, ft.v1), (fo.u1, fo.v1), around: n))
+                        || (tHas2 && oHas2 && jumps((ft.u2, ft.v2), (fo.u2, fo.v2), around: n))
+                if kink {
+                    if ft.narrow && ft.forked { isolate[t] = true }
+                    if fo.narrow && fo.forked { isolate[o] = true }
+                }
+            }
+        }
+        var seams: [SIMD2<UInt32>] = []
+        var added = Set<Edge>()
+        for t in 0..<triCount where isolate[t] {
+            let i = t * 3
+            for e in 0..<3 {
+                let ia = indices[i + e], ib = indices[i + (e + 1) % 3]
+                let kp = key(vertices[Int(ia)].position), kq = key(vertices[Int(ib)].position)
+                guard kp != kq else { continue }
+                let edge = before(kq, kp) ? Edge(a: kq, b: kp) : Edge(a: kp, b: kq)
+                if added.insert(edge).inserted { seams.append(SIMD2(ia, ib)) }
+            }
+        }
+        return seams
     }
 
     /// Which triangle covers each texel's center, and where in it.
