@@ -35,8 +35,9 @@ final class ForkBakeTests: XCTestCase {
     }
 
     /// A small grown tree with a striped bark set, mounted at the origin.
-    private static func buildTree() throws -> Fixture {
-        let recipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data(tree.utf8))
+    private static func buildTree(seed: Int = 3) throws -> Fixture {
+        let json = seed == 3 ? tree : tree.replacingOccurrences(of: "\"seed\":3", with: "\"seed\":\(seed)")
+        let recipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data(json.utf8))
         let maps = try sets()
         let built = try recipe.build(texture: { key in
             switch key {
@@ -152,10 +153,10 @@ final class ForkBakeTests: XCTestCase {
         XCTAssertLessThan(gap.orm.mean, 0.004, "\(label) ORM", file: path, line: line)
         XCTAssertLessThan(gap.emission.worst, 0.015, "\(label) emission", file: path, line: line)
         XCTAssertLessThan(gap.emission.mean, 0.004, "\(label) emission", file: path, line: line)
-        // The carried set, sighted and unfolded so it never turns over, bends
-        // inside a few crotch triangles; the bake's frame follows it to about 3°
-        // at the worst texel centre.
-        XCTAssertGreaterThan(gap.normal.worst, 0.998, "\(label) normal", file: path, line: line)
+        // Eight-bit maps, read between texels. Sliver margins are clamped and
+        // straddling forked texels are tuned by the filtering-aware bake pass
+        // without adding charts or seams, keeping centres well above 0.9995.
+        XCTAssertGreaterThan(gap.normal.worst, 0.9995, "\(label) normal", file: path, line: line)
         XCTAssertGreaterThan(gap.normal.mean, 0.9999, "\(label) normal", file: path, line: line)
     }
 
@@ -188,6 +189,29 @@ final class ForkBakeTests: XCTestCase {
         let back = try XCTUnwrap(fresh.presentedEntity("tree"))
         let usdDraw = try XCTUnwrap(fresh.draws(for: back, eye: .zero).first)
         try assertCarriesTheFork(usdDraw, of: fixture.live, "USD")
+    }
+
+    /// A seed whose narrow crotch triangle straddles a sharp carried-tangent
+    /// jump stays above 0.9995 after 8-bit GLB export without cutting extra
+    /// charts or seams or shifting texel density.
+    func testNarrowForkedTriangleStaysAlignedWithoutExtraSeams() throws {
+        let fixture = try Self.buildTree(seed: 30)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("meridian-fork-s30-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let part = try XCTUnwrap(Model(data: fixture.game.exportGLB(entity: "tree"), baseURL: folder).parts.first)
+        let baked = Draw(mesh: part.mesh, material: part.material, offset: .zero)
+        let gap = try compare(baked, with: fixture.live, "glTF seed 30")
+        XCTAssertGreaterThan(gap.normal.worst, 0.9995)
+        XCTAssertGreaterThan(gap.normal.mean, 0.9999)
+
+        let size = try XCTUnwrap(baked.material.normalMap?.levels[0].width)
+        let bakedMetrics = try baked.mesh.unwrapMetrics(resolution: size)
+        let plain = try fixture.live.mesh.uvUnwrapped(MeshUnwrapOptions(angle: 40, maximumStretch: 1.6, resolution: size, margin: 4, projected: true))
+        XCTAssertEqual(bakedMetrics.charts, plain.metrics.charts)
+        XCTAssertEqual(bakedMetrics.seamEdges, plain.metrics.seamEdges)
+        XCTAssertEqual(bakedMetrics.texelsPerMeter, plain.metrics.texelsPerMeter, accuracy: 1e-3)
     }
 
     /// The old single set slips across edges where the two sets ease into
