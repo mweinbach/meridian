@@ -68,8 +68,8 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// Two bodies that neither roll, touching at a single point, have
     /// friction against spin there, as a ball has. A box or a hull caught
     /// at a corner had none, and one held between two corners could turn
-    /// about the line through them for good. Not against a triangle mesh.
-    /// Only with `spin`. See `ContactSurfaces.contact`.
+    /// about the line through them for good. Not against a triangle mesh
+    /// but by `meshCorners`. Only with `spin`. See `ContactSurfaces.contact`.
     case corners
     /// A body whose contacts together carry its weight, friction included,
     /// is borne, though none of them is from below and their pushes do not
@@ -77,12 +77,26 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// bodies by friction alone, on normals all but level, kept its heap
     /// awake however still it stood. See `PhysicsRest.settle`.
     case wedged
+    /// A corner resists spin only with what its friction against sliding
+    /// leaves: one patch has one budget of friction, and a corner sliding
+    /// with the whole of it has none left for spin. Before, a corner that
+    /// struck and slid was also stopped turning, by a moment as large as at
+    /// rest. Only with `corners`. See `PhysicsConstraint.solve`.
+    case shared
+    /// A body that touches a triangle mesh at one point has friction
+    /// against spin there as `corners` gives it, where it meets the mesh
+    /// with a corner or an edge of its own, and not where a face of it
+    /// rests on a peak or a ridge of the mesh. Before, no pair with a mesh
+    /// had it. Only with `corners`. See `ContactSurfaces.contact` and
+    /// `RigidBody.flat(along:)`.
+    case meshCorners
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
+    var shared = true, meshCorners = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -98,5 +112,7 @@ struct PhysicsChanges: Equatable {
         claimed = !left.contains(.claimed)
         corners = !left.contains(.corners)
         wedged = !left.contains(.wedged)
+        shared = !left.contains(.shared)
+        meshCorners = !left.contains(.meshCorners)
     }
 }

@@ -1,0 +1,94 @@
+import XCTest
+@testable import Meridian
+
+// Scratch tracer, not committed.
+final class ZZTraceTests: XCTestCase {
+    func testTrace() throws {
+        let env = ProcessInfo.processInfo.environment
+        let scene = PhysicsBenchmark(rawValue: env["TSCENE"] ?? "ragdolls")!
+        let ks = (env["TK"] ?? "4").split(separator: ",").map { Int($0)! }
+        var without = Set<PhysicsChange>()
+        for n in (env["TWITHOUT"] ?? "").split(separator: ",") { without.insert(PhysicsChange(rawValue: String(n))!) }
+        let capsule = env["TCAPS"] == "1"
+        let window = Int(env["TWINDOW"] ?? "80")!
+        for k in ks {
+            let (game, _) = try scene.build(capsuleLimbs: capsule)
+            var physics = WorldPhysics()
+            physics.gravity = WorldPhysics.standardGravity * (1 + Double(k) * 1e-6)
+            game.physics = physics
+            game.physicsWorld.changes = PhysicsChanges(without: without)
+            var log = [String]()
+            var rest = 3000
+            for tick in 0..<3000 {
+                game.step()
+                if game.physicsSleeping { rest = tick + 1; break }
+                let w = game.physicsWorld
+                var line = "t\(tick + 1):"
+                // Per body: why it is not a candidate.
+                for (slot, body) in w.bodies.enumerated() where slot > 0 && !body.sleeping && body.inverseMass > 0 {
+                    let s = game.physicsRest.samples[body.id]
+                    let speed = body.motion.linear.norm, turn = body.motion.angular.norm * body.half.norm
+                    var dv = 0.0, dw = 0.0
+                    if slot < w.started.count {
+                        dv = (body.motion.linear - w.started[slot].linear).norm
+                        dw = (body.motion.angular - w.started[slot].angular).norm * body.half.norm
+                    }
+                    let ticks = s?.ticks ?? 0
+                    let ready = ticks >= PhysicsRest.interval - 1 && max(dv, dw) < PhysicsRest.steady
+                    if ready { continue }
+                    let drift = s.map { (game.entities[body.id]!.position - $0.origin).norm } ?? -1
+                    var touches = [String]()
+                    var pairs = [String: (Int, Double, Double)]()
+                    for (i, c) in w.contacts.enumerated() where !c.trigger {
+                        let (a, b) = w.touching[i]
+                        guard a == slot || b == slot else { continue }
+                        let other = a == slot ? (b == 0 ? "ground" : w.bodies[b].id) : (a == 0 ? "ground" : w.bodies[a].id)
+                        let ny = Double(a == slot ? c.normal.y : -c.normal.y)
+                        let e = pairs[other] ?? (0, 0, 0)
+                        pairs[other] = (e.0 + 1, e.1 + Double(c.impulse), ny)
+                    }
+                    for (o, e) in pairs.sorted(by: { $0.key < $1.key }) {
+                        touches.append("\(o.replacingOccurrences(of: "doll", with: "d"))x\(e.0)(\(String(format: "%.2f", e.1)),ny\(String(format: "%.2f", e.2)))")
+                    }
+                    line += " [\(body.id.replacingOccurrences(of: "doll", with: "d")) n\(ticks) v\(String(format: "%.4f", speed)) r\(String(format: "%.4f", turn)) dv\(String(format: "%.5f", dv)) dw\(String(format: "%.5f", dw)) d\(String(format: "%.4f", drift)) \(touches.joined(separator: " "))]"
+                }
+                if let prefix = env["TBODY"], (tick + 1) % Int(env["TEVERY"] ?? "10")! == 0 {
+                    for (slot, body) in w.bodies.enumerated() where slot > 0 && body.id.hasPrefix(prefix) {
+                        let f = { (v: D3) in String(format: "(%.4f,%.4f,%.4f)", v.x, v.y, v.z) }
+                        line += "\n   \(body.id) p\(f(body.position)) v\(f(body.motion.linear)) w\(f(body.motion.angular)) sleep\(body.sleeping)"
+                        for (i, c) in w.contacts.enumerated() where !c.trigger {
+                            let (a, b) = w.touching[i]
+                            guard a == slot || b == slot else { continue }
+                            let other = a == slot ? (b == 0 ? "ground" : w.bodies[b].id) : (a == 0 ? "ground" : w.bodies[a].id)
+                            line += "\n      -> \(other) pt\(f(c.point)) n\(f(D3(c.normal) * (a == slot ? 1 : -1))) J\(String(format: "%.3f", c.impulse)) slide\(String(format: "%.4f", c.tangentSpeed)) roll\(String(format: "%.4f", c.rollingSpeed))"
+                            if i < w.thrusts.count { line += " thrust\(f(w.thrusts[i] * (a == slot ? 1 : -1)))" }
+                        }
+                    }
+                }
+                log.append(line)
+            }
+            print("=== k=\(k) rest=\(rest)")
+            for l in log.suffix(window) { print(l) }
+        }
+    }
+
+    func testSwitch() throws {
+        let env = ProcessInfo.processInfo.environment
+        let k = Int(env["TK"] ?? "298")!, at = Int(env["TAT"] ?? "1000")!
+        let (game, _) = try PhysicsBenchmark.ragdolls.build()
+        var physics = WorldPhysics()
+        physics.gravity = WorldPhysics.standardGravity * (1 + Double(k) * 1e-6)
+        game.physics = physics
+        var start = [String: D3]()
+        for tick in 0..<(at + 600) {
+            if tick == at {
+                for (key, value) in env where key.hasPrefix("S_") { setenv(String(key.dropFirst(2)), value, 1) }
+                for (id, e) in game.entities where id.hasPrefix("doll") { start[id] = e.position }
+            }
+            game.step()
+            if game.physicsSleeping { print("SWITCH rest \(tick + 1)"); return }
+        }
+        let drift = start.map { (game.entities[$0.key]!.position - $0.value).norm }.max() ?? 0
+        print("SWITCH awake, drift over 600 \(drift)")
+    }
+}

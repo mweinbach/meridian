@@ -159,6 +159,8 @@ struct PhysicsWorld {
         self.surfaces.grows = changes.rollingLoad
         self.surfaces.catches = changes.held
         self.surfaces.corners = changes.corners
+        self.surfaces.shared = changes.shared
+        self.surfaces.meshCorners = changes.meshCorners
         mechanism.answers = changes.stops
         mechanism.paces = changes.springs
         dragWork.removeAll(keepingCapacity: true)

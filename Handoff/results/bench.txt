@@ -1,0 +1,20 @@
+stack | rest 38 -> 38 | ms 0.328 -> 0.321 | e36f61f9d8f06b54 -> same | 
+pyramid | rest 29 -> 29 | ms 3.86 -> 3.85 | aa8392a7a400b024 -> same | 
+chain | rest never -> never | ms 0.0977 -> 0.0975 | 2e9d3bc1517299c4 -> same | 
+pile | rest 559 -> 612 | ms 5.9 -> 5.84 | 51444b0f86fd2884 -> c0cae5d753613ecd | shared
+shapes | rest 461 -> 365 | ms 8.06 -> 7.96 | 5230e244e7566f50 -> 87f675088fc9fb43 | shared
+landscape | rest 516 -> 388 | ms 9.21 -> 12.5 | 24edec1bcca368d -> eb27bee4d99da148 | shared, meshCorners
+scatter | rest 31 -> 31 | ms 64.3 -> 64.2 | b742a45b46446c6a -> c75c75eb55985b54 | meshCorners
+bridge | rest 1457 -> 1429 | ms 0.953 -> 0.947 | 58bef4f9ab9098f -> 96ee45cf0ae54e01 | shared
+ragdolls | rest 152 -> 184 | ms 3.11 -> 3 | d15e248a097b314b -> f623ae04071576df | shared
+cart | rest never -> never | ms 0.187 -> 0.187 | 2ee93e99dd290552 -> same | 
+piles | rest 28 -> 28 | ms 17.2 -> 17.2 | a59047a2b1e5b51c -> same | 
+mound | rest 633 -> 606 | ms 14.9 -> 18.4 | 8d05984fd4623823 -> 4e061d59d828515a | shared
+field | rest 963 -> 963 | ms 3.03 -> 3.03 | b5abfc41f282a0bb -> same | 
+crowd | rest 94 -> 96 | ms 9.51 -> 9.53 | 25fb0fd5b97b3491 -> 2c9b8e713980acb | shared
+mill | rest 29 -> 29 | ms 0.466 -> 0.46 | 2bd2ca21cfec1e1c -> same | 
+rollers | rest 1347 -> 1347 | ms 0.326 -> 0.328 | 97c29028d893c3c8 -> same | 
+sprung | rest 206 -> 206 | ms 0.653 -> 0.648 | c3d1fb85ba01feed -> same | 
+loaded | rest 1359 -> 1359 | ms 0.231 -> 0.23 | f9054517f1018fed -> same | 
+ragdolls capsule | rest 151 -> 139 | ms 2.93 -> 2.98 | c8f3314bdc04d9b -> 2f6b4cf9c7d91fc5 | shared
+crowd capsule | rest 94 -> 94 | ms 7.93 -> 7.86 | c51622330ae46736 -> 1322fc6ba5b64916 | shared
