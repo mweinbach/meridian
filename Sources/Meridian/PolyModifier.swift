@@ -46,12 +46,42 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var resolution: Int?
     /// `unwrap`: texels between charts (default 4).
     public var margin: Int?
+    /// `shrinkwrap`: vertices farther than this from their target point stay where they are.
+    public var limit: Float?
+    /// `shrinkwrap`: distance kept from the target surface, along its normal (default 0).
+    public var gap: Float?
+    /// `shrinkwrap` mode `project`: `both` ways along the direction (default), only `forward` or only `backward`.
+    public var sides: String?
+    /// `smooth`: open boundaries move `along` themselves (default), stay `fixed`, or move `free`ly.
+    public var border: String?
+    /// `smooth`: follow each shrinking step with an inflating one (Taubin), so the volume holds.
+    public var preserve: Bool?
+    /// `lattice`: control points along x, y and z, 2...16 each.
+    public var grid: [Int]?
+    /// `lattice`: corners of the box the grid spans; default the bounds of the selection.
+    public var low: V3?
+    public var high: V3?
+    /// `lattice`: how far each control point moved, x fastest, then y, then z.
+    public var offsets: [V3]?
+    /// `curveDeform`: scale across the path at each path point.
+    public var radii: [Float]?
+    /// `array` mode `fit`: the length the copies fill.
+    public var length: Float?
+    /// `array`: a shape, mesh or model placed one step before the first copy.
+    public var startCap: String?
+    /// `array`: a shape, mesh or model placed one step after the last copy.
+    public var endCap: String?
+    /// Deforming kinds: fade the effect by position, between two points or around one.
+    public var gradient: PolyGradient?
+    /// `selection`: the name a selection is saved under, for the `named` selector.
+    public var name: String?
 
     public init() {}
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case operand, operandPart, merge, clip, side, even, rim, sweep, path, texture, seed, size, midlevel, ratio, lock,
-             orient, seams, stretch, resolution, margin, quads
+             orient, seams, stretch, resolution, margin, quads, limit, gap, sides, border, preserve, grid, low, high,
+             offsets, radii, length, startCap, endCap, gradient, name
     }
 
     static let keys = CodingKeys.allCases.map(\.rawValue)
@@ -64,7 +94,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
         "solidify": [.side, .even, .rim], "spin": [.sweep], "extrudeAlong": [.path, .sweep],
         "deform": [.sweep], "displace": [.texture, .seed, .size, .midlevel],
         "decimate": [.ratio, .lock, .quads], "repair": [.orient], "unwrap": [.seams, .stretch, .resolution, .margin],
-    ]
+    ].merging(deformerAccepted) { a, b in a.union(b) }
 
     func present() -> Set<CodingKeys> {
         let flags: [(CodingKeys, Bool)] = [
@@ -73,6 +103,10 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
             (.texture, texture != nil), (.seed, seed != nil), (.size, size != nil), (.midlevel, midlevel != nil),
             (.ratio, ratio != nil), (.lock, lock != nil), (.orient, orient != nil), (.seams, seams != nil),
             (.stretch, stretch != nil), (.resolution, resolution != nil), (.margin, margin != nil), (.quads, quads != nil),
+            (.limit, limit != nil), (.gap, gap != nil), (.sides, sides != nil), (.border, border != nil),
+            (.preserve, preserve != nil), (.grid, grid != nil), (.low, low != nil), (.high, high != nil),
+            (.offsets, offsets != nil), (.radii, radii != nil), (.length, length != nil), (.startCap, startCap != nil),
+            (.endCap, endCap != nil), (.gradient, gradient != nil), (.name, name != nil),
         ]
         return Set(flags.filter(\.1).map(\.0))
     }
@@ -123,7 +157,7 @@ extension PolyEdit {
     /// Stack entries added by the modifier lane. They run like any other edit;
     /// `boolean` and texture `displace` read other assets through `PolyModifierInputs`.
     public static let modifierKinds = ["boolean", "decimate", "repair", "unwrap", "limitedDissolve", "spin",
-                                       "extrudeAlong", "deform", "displace"]
+                                       "extrudeAlong", "deform", "displace"] + deformerKinds
 
     /// One line per field a modifier kind reads, for editors and agents that list kinds generically.
     public static let modifierParameters: [String: [String: String]] = [
@@ -155,12 +189,13 @@ extension PolyEdit {
         "array": ["mode": "linear | radial", "scale": "scale step per copy", "sweep": "radial: total angle, default 2π",
                   "pivot": "radial center", "axis": "radial axis"],
         "solidify": ["side": "−1 inside … 1 outside", "even": "even thickness", "rim": "close open boundaries, default true"],
-    ]
+    ].merging(deformerParameters) { a, b in a.merging(b) { x, _ in x } }
 
     static let modifierModes: [String: [String]] = [
         "boolean": MeshBooleanOperation.allCases.map(\.rawValue), "unwrap": MeshUnwrapOptions.Method.allCases.map(\.rawValue),
-        "deform": ["bend", "twist", "taper"], "displace": ["noise", "texture"], "array": ["linear", "radial"],
-    ]
+        "deform": ["bend", "twist", "taper", "stretch", "shear"], "displace": ["noise", "texture", "cell", "ridged", "billow"],
+        "array": ["linear", "radial", "fit", "path"],
+    ].merging(deformerModes) { a, _ in a }
 
     /// Every kind's `mode` choices, base kinds and modifiers together.
     public static var editModes: [String: [String]] { modes.merging(modifierModes) { a, _ in a } }
@@ -195,6 +230,7 @@ extension PolyEdit {
             throw ModelingError("\(kind) needs a non-empty asset name")
         }
         if case .index(let i)? = e.operandPart, i < 0 { throw ModelingError("operandPart must not be negative") }
+        try validateDeformerFields()
         guard Self.modifierKinds.contains(kind) else {
             if kind == "array", mode == "radial", count == nil { throw ModelingError("array needs a count") }
             if kind == "array", let s = scale, min(s.x, s.y, s.z) <= 0 { throw ModelingError("array scale step must be positive") }
@@ -210,7 +246,7 @@ extension PolyEdit {
         }
         if let mode, Self.modifierModes[kind]?.contains(mode) != true { throw ModelingError("\(kind) does not support mode \(mode)") }
         let counts: [String: ClosedRange<Int>] = ["decimate": 0...Int(Int32.max), "repair": 0...1_000_000, "unwrap": 0...1000,
-                                                  "spin": 1...1024, "displace": 1...8]
+                                                  "spin": 1...1024, "displace": 1...8].merging(Self.deformerCounts) { a, _ in a }
         if let count, counts[kind]?.contains(count) != true { throw ModelingError("\(kind) count is out of range") }
         switch kind {
         case "boolean":
@@ -226,12 +262,12 @@ extension PolyEdit {
         case "deform":
             guard let mode else { throw ModelingError("deform needs a mode: bend, twist or taper") }
             guard axis != nil else { throw ModelingError("deform needs an axis") }
-            if mode == "taper" { guard amount != nil else { throw ModelingError("taper needs an amount") } }
+            if ["taper", "stretch", "shear"].contains(mode) { guard amount != nil else { throw ModelingError("\(mode) needs an amount") } }
             else { guard e.sweep != nil else { throw ModelingError("\(mode) needs a sweep angle") } }
         case "displace":
             guard amount != nil else { throw ModelingError("displace needs an amount") }
             guard (mode == "texture") == (e.texture != nil) else { throw ModelingError("displace mode texture needs a texture, and only it") }
-        default: break
+        default: try validateDeformer()
         }
     }
 }
@@ -249,11 +285,12 @@ extension PolyMesh {
         case "spin", "extrudeAlong":
             if picked.element == .edge { return try sweeping(edges: picked.mask, edit) }
             return try sweeping(faces: as_(.face), edit)
-        case "deform": return try deformed(as_(.vertex), edit)
-        case "displace": return try displaced(as_(.vertex), edit, inputs: inputs)
+        case "deform": return try faded(edit) { try $0.deformed(as_(.vertex), edit) }
+        case "displace": return try faded(edit) { try $0.displaced(as_(.vertex), edit, inputs: inputs) }
         case "mirror": return try mirroredClipped(edit)
-        case "array": return try arrayedStepped(edit)
-        default: return try solidifiedShell(edit)
+        case "array": return try arrayedModifier(edit, inputs: inputs)
+        case "solidify": return try solidifiedShell(edit)
+        default: return try deforming(edit, picked, inputs: inputs)
         }
     }
 }
@@ -264,6 +301,7 @@ extension PolyEdit {
     /// stacks never take this path, so they rebuild exactly as before.
     var usesModifier: Bool {
         Self.modifierKinds.contains(kind) || !modifier.isEmpty || (kind == "array" && (mode != nil || scale != nil))
+            || (kind == "triangulate" && mode != nil)
     }
 
     /// The shared fields in declaration order, as synthesis would write them, then the modifier fields.

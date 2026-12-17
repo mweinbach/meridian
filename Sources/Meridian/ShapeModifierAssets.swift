@@ -32,7 +32,7 @@ extension Assets {
     func shapeInputs(_ recipe: ShapeRecipe) throws -> PolyModifierInputs {
         var inputs = PolyModifierInputs()
         for reference in recipe.references {
-            let label = "Edit \(reference.edit) (\(reference.kind == .operand ? "boolean" : "displace"))"
+            let label = "Edit \(reference.edit) (\(recipe.edits?[reference.edit].kind ?? "boolean"))"
             switch reference.kind {
             case .texture:
                 guard let map = textures[reference.name] else { throw ModelingError("\(label): no texture named \(reference.name)") }

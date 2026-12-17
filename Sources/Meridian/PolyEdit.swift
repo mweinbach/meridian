@@ -103,7 +103,8 @@ public struct PolyEdit: Codable, Sendable, Equatable {
     static let modes: [String: [String]] = [
         "extrude": ["region", "individual"], "inset": ["region", "individual"],
         "bisect": ["split", "above", "below"], "merge": ["distance", "center", "collapse"],
-        "recalculateNormals": ["outside", "inside"], "sharp": ["mark", "clear"], "array": ["linear", "radial"],
+        "recalculateNormals": ["outside", "inside"], "sharp": ["mark", "clear"], "array": ["linear", "radial", "fit", "path"],
+        "triangulate": ["clip", "beauty", "shortest", "longest", "fan"],
     ]
 
     /// Ranges that need no mesh: sizes within ±1000 km, angles within ±2π,
@@ -134,7 +135,7 @@ public struct PolyEdit: Codable, Sendable, Equatable {
         case "bisect", "knife":
             guard let n = normal, length(n) > 0 else { throw ModelingError("\(kind) needs a plane normal") }
         case "mirror": guard axis != nil else { throw ModelingError("mirror needs an axis") }
-        case "array": guard count != nil else { throw ModelingError("array needs a count") }
+        case "array": guard count != nil || mode == "fit" || mode == "path" else { throw ModelingError("array needs a count") }
         case "crease": guard let amount, (0...1).contains(amount) else { throw ModelingError("crease amount must be 0...1") }
         case "part": guard part != nil else { throw ModelingError("part edit needs a part") }
         case "autoSmooth": guard angle != nil else { throw ModelingError("autoSmooth needs an angle") }

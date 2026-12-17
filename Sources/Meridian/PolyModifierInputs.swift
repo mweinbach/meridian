@@ -30,6 +30,14 @@ public struct PolyModifierInputs: Sendable {
         return mesh
     }
 
+    /// A whole asset read by name, such as an array cap.
+    func operand(named name: String) throws -> PolyMesh {
+        guard let mesh = operands[Self.key(name, nil)] else {
+            throw ModelingError("Operand \(name) is not resolved; build the shape through Game, or pass it in PolyModifierInputs")
+        }
+        return mesh
+    }
+
     func texture(_ edit: PolyEdit) throws -> Texture2D {
         let name = edit.modifier.texture ?? ""
         guard let map = textures[name] else { throw ModelingError("Texture \(name) is not resolved") }
@@ -49,13 +57,16 @@ public struct ShapeReference: Hashable, Sendable {
 
 
 public extension ShapeRecipe {
-    /// Boolean operands and displacement textures, in stack order, each once.
+    /// Boolean and shrinkwrap operands, array caps and displacement textures, in stack order, each once.
     var references: [ShapeReference] {
         var result: [ShapeReference] = [], seen = Set<String>()
         for (i, edit) in (edits ?? []).enumerated() {
-            if edit.kind == "boolean", let name = edit.modifier.operand {
+            if let name = edit.modifier.operand {
                 let key = "o" + PolyModifierInputs.key(name, edit.modifier.operandPart)
                 if seen.insert(key).inserted { result.append(ShapeReference(kind: .operand, name: name, part: edit.modifier.operandPart, edit: i)) }
+            }
+            for name in [edit.modifier.startCap, edit.modifier.endCap].compactMap({ $0 }) where seen.insert("o" + name).inserted {
+                result.append(ShapeReference(kind: .operand, name: name, part: nil, edit: i))
             }
             if edit.kind == "displace", let name = edit.modifier.texture, seen.insert("t" + name).inserted {
                 result.append(ShapeReference(kind: .texture, name: name, part: nil, edit: i))
@@ -77,6 +88,8 @@ public extension ShapeRecipe {
             var edit = edit
             if edit.modifier.operand == old { edit.modifier.operand = name }
             if edit.modifier.texture == old { edit.modifier.texture = name }
+            if edit.modifier.startCap == old { edit.modifier.startCap = name }
+            if edit.modifier.endCap == old { edit.modifier.endCap = name }
             return edit
         }
         return copy

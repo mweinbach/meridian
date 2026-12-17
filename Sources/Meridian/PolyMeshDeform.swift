@@ -6,6 +6,10 @@ extension PolyMesh {
     /// `sweep` about the axis line through `pivot`, `taper` scales across the
     /// axis toward `amount`, and `bend` curls the axis by `sweep` toward
     /// `normal` (default the next axis), keeping lengths along the axis line.
+    /// `stretch` scales along the axis by `amount` about `pivot` and across it
+    /// by one over its square root, keeping the volume; `shear` moves toward
+    /// `normal` by `amount` metres per metre along the axis from the low end
+    /// (or from `pivot`).
     func deformed(_ chosen: [Bool], _ edit: PolyEdit) throws -> PolyMesh {
         let k = ["x", "y", "z"].firstIndex(of: edit.axis!)!
         var axis = V3.zero
@@ -17,6 +21,22 @@ extension PolyMesh {
         let pivot = edit.pivot ?? centroid(chosen)
         var out = positions
         switch edit.mode! {
+        case "stretch":
+            let factor = edit.amount!
+            guard factor > 0 else { throw ModelingError("stretch factor must be positive") }
+            let across = 1 / factor.squareRoot()
+            for v in picked {
+                var q = (positions[v] - pivot) * across
+                q[k] = (positions[v][k] - pivot[k]) * factor
+                out[v] = pivot + q
+            }
+        case "shear":
+            var d = edit.normal ?? { var n = V3.zero; n[(k + 1) % 3] = 1; return n }()
+            d -= axis * dot(d, axis)
+            guard length(d) > 1e-6 else { throw ModelingError("shear direction must not lie along the axis") }
+            d = normalized(d)
+            let start = edit.pivot?[k] ?? lo
+            for v in picked { out[v] = positions[v] + d * (edit.amount! * (positions[v][k] - start)) }
         case "twist":
             for v in picked {
                 let s = Float(Double(positions[v][k] - lo) / span)
@@ -54,7 +74,8 @@ extension PolyMesh {
     /// `midlevel` (default 0.5). The noise is integer-hashed and interpolated
     /// with polynomials only, so it is the same on every platform.
     func displaced(_ chosen: [Bool], _ edit: PolyEdit, inputs: PolyModifierInputs) throws -> PolyMesh {
-        let amount = edit.amount!, normals = (0..<vertexCount).map(vertexNormal)
+        let amount = edit.amount!, fixed = edit.normal.map(normalized)
+        let normals = fixed.map { [V3](repeating: $0, count: vertexCount) } ?? (0..<vertexCount).map(vertexNormal)
         var out = positions
         if edit.mode == "texture" {
             let map = try inputs.texture(edit), mid = edit.modifier.midlevel ?? 0.5
@@ -64,11 +85,11 @@ extension PolyMesh {
             }
         } else {
             let size = Double(edit.modifier.size ?? 1), seed = UInt64(bitPattern: Int64(edit.modifier.seed ?? 0))
-            let octaves = edit.count ?? 3, mid = edit.modifier.midlevel ?? 0
+            let octaves = edit.count ?? 3, mid = edit.modifier.midlevel ?? 0, mode = edit.mode ?? "noise"
             for v in 0..<vertexCount where chosen[v] {
                 var value = 0.0, weight = 1.0, total = 0.0, p = D3(positions[v]) / size
                 for o in 0..<octaves {
-                    value += weight * Self.valueNoise(p, seed: seed &+ UInt64(o) &* 0x9E37_79B9_7F4A_7C15)
+                    value += weight * Self.noise(mode, p, seed: seed &+ UInt64(o) &* 0x9E37_79B9_7F4A_7C15)
                     total += weight
                     weight *= 0.5
                     p *= 2
@@ -77,6 +98,40 @@ extension PolyMesh {
             }
         }
         return try moving(out)
+    }
+
+    /// One octave of a displacement pattern in −1...1: value `noise`, `billow` (its
+    /// folded absolute value), `ridged` (sharp crests where the noise crosses zero)
+    /// or `cell` (distance to the nearest of one jittered point per unit cell).
+    static func noise(_ mode: String, _ p: D3, seed: UInt64) -> Double {
+        switch mode {
+        case "billow": return 2 * abs(valueNoise(p, seed: seed)) - 1
+        case "ridged":
+            let ridge = 1 - abs(valueNoise(p, seed: seed))
+            return 2 * ridge * ridge - 1
+        case "cell": return 2 * min(1, cellDistance(p, seed: seed)) - 1
+        default: return valueNoise(p, seed: seed)
+        }
+    }
+
+    /// Distance from `p` to the nearest feature point, one per unit cell, placed by an integer hash.
+    static func cellDistance(_ p: D3, seed: UInt64) -> Double {
+        let base = p.rounded(.down)
+        var best = Double.infinity
+        for dz in -1...1 { for dy in -1...1 { for dx in -1...1 {
+            let c = base + D3(Double(dx), Double(dy), Double(dz))
+            var h = seed ^ UInt64(bitPattern: Int64(c.x) &* 0x1F1F_1F1F) ^ UInt64(bitPattern: Int64(c.y) &* 0x5851_F42D_4C95_7F2D)
+            h ^= UInt64(bitPattern: Int64(c.z) &* 0x2545_F491_4F6C_DD1D)
+            var jitter = D3.zero
+            for k in 0..<3 {
+                h = (h ^ (h >> 33)) &* 0xFF51_AFD7_ED55_8CCD
+                h = (h ^ (h >> 33)) &* 0xC4CE_B9FE_1A85_EC53
+                jitter[k] = Double(h >> 11) / Double(1 << 53)
+            }
+            let d = c + jitter - p
+            best = min(best, (d * d).sum())
+        } } }
+        return best.squareRoot()
     }
 
     /// Trilinear value noise in −1...1 with a quintic fade.
