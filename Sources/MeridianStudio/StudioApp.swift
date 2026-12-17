@@ -99,6 +99,7 @@ private func fail(_ error: Error) -> Never {
     private let renderer: AppleRenderer
     private let editor: Editor
     private let window: NSWindow
+    private let agentConnections = AgentConnectionsWindow()
     private var closed = false
 
     init(_ options: Options) throws {
@@ -254,6 +255,8 @@ private func fail(_ error: Error) -> Never {
             command.tag = tag
         }
         let app = submenu("Meridian Studio")
+        item(app, "Connect Agents…", "", #selector(connectAgents))
+        app.addItem(.separator())
         app.addItem(withTitle: "Hide Meridian Studio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Meridian Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = submenu("File")
@@ -319,7 +322,7 @@ private func fail(_ error: Error) -> Never {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(play): return editor.loadingScene == nil
-        case #selector(renderQueue): return true
+        case #selector(renderQueue), #selector(connectAgents): return true
         case #selector(reloadScene): return !editor.playing && editor.document != nil && editor.loadingScene == nil
         case #selector(undo): return editor.canUndo
         case #selector(redo): return editor.canRedo
@@ -334,6 +337,7 @@ private func fail(_ error: Error) -> Never {
     @objc private func makeNew(_ sender: NSMenuItem) {
         if let key = sender.representedObject as? String, let template = Editor.Template(rawValue: key) { editor.makeNew(template) }
     }
+    @objc private func connectAgents() { agentConnections.show() }
     @objc private func openScene() { editor.openPanel() }
     @objc private func reloadScene() {
         if let url = editor.document { editor.prepareToOpen(url) }

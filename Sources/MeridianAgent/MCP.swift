@@ -5,13 +5,15 @@ import Meridian
 /// simulation, workspace and SwiftPM permission gate.
 public final class MCPServer {
     private let session: AgentSession
+    private let listing: ToolListing
     private let encoder = JSONEncoder()
     private var protocolVersion: String?
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound"]
 
-    public init(session: AgentSession) {
+    public init(session: AgentSession, listing: ToolListing = .all) {
         self.session = session
+        self.listing = listing
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
     }
 
@@ -615,14 +617,52 @@ public final class MCPServer {
         return .object(shape)
     }
 
+    private var operations: [String: Operation] {
+        session.catalog.operations.filter { session.catalog.swiftPMEnabled || ($0.key != "test" && $0.key != "build") }
+    }
+
     private var tools: JSON {
-        let operations = session.catalog.operations
-        let tools: [JSON] = operations.keys.sorted().compactMap { name in
-            guard session.catalog.swiftPMEnabled || (name != "test" && name != "build") else { return nil }
-            let action = operations[name]!
-            return .object(["name": .string(name), "description": .string(action.description), "inputSchema": schema(action, name: name)])
+        let operations = operations
+        func tool(_ name: String, _ schema: JSON, _ note: String = "") -> JSON {
+            .object(["name": .string(name), "description": .string(operations[name]!.description + note), "inputSchema": schema,
+                     "annotations": ToolIndex.annotations(name)])
         }
-        return .object(["tools": .array(tools)])
+        if listing == .all {
+            return .object(["tools": .array(operations.keys.sorted().map { tool($0, schema(operations[$0]!, name: $0)) })])
+        }
+        let common = ToolIndex.common.map { name in
+            let full = schema(operations[name]!, name: name), short = ToolIndex.shallow(full)
+            return tool(name, short, short == full ? "" : " Nested objects are described by \(ToolIndex.find).")
+        }
+        return .object(["tools": .array(ToolIndex(operations: operations).tools + common)])
+    }
+
+    /// Answers `findTools`: exact schemas for named operations, or matches for a query.
+    private func find(_ args: [String: JSON]) throws -> JSON {
+        for key in args.keys where !["query", "names", "limit"].contains(key) { throw Fault("Unexpected field: \(key)") }
+        let index = ToolIndex(operations: operations)
+        if let names = args["names"] {
+            guard case .array(let values) = names, (1...8).contains(values.count) else { throw Fault("names must be an array of 1...8 operation names") }
+            return .object(["tools": .array(try values.map { value in
+                guard case .string(let name) = value, let action = index.operations[name] else {
+                    throw Fault("Unknown operation\(describe(value, index))")
+                }
+                return .object(["name": .string(name), "description": .string(action.description), "inputSchema": schema(action, name: name)])
+            })])
+        }
+        guard case .string(let query) = args["query"], !query.allSatisfy(\.isWhitespace) else { throw Fault("Pass query or names") }
+        var limit = ToolIndex.defaultLimit
+        if let value = args["limit"] {
+            guard case .integer(let n) = value, (1...50).contains(n) else { throw Fault("limit must be an integer in 1...50") }
+            limit = Int(n)
+        }
+        return index.listing(query: query, limit: limit)
+    }
+
+    private func describe(_ value: JSON, _ index: ToolIndex) -> String {
+        guard case .string(let name) = value else { return "" }
+        let near = index.suggestions(name)
+        return " \(name)." + (near.isEmpty ? " Search with \(ToolIndex.find)." : " Did you mean \(near.joined(separator: ", "))?")
     }
 
     private static let resources = [
@@ -658,8 +698,10 @@ public final class MCPServer {
             protocolVersion = version
             return try reply(.object([
                 "protocolVersion": .string(version), "capabilities": .object(["tools": .object([:]), "resources": .object([:])]),
-                "serverInfo": .object(["name": .string("meridian"), "version": .string("2.1.0")]),
-                "instructions": .string(session.catalog.coordinates + " " + session.catalog.files)
+                "serverInfo": .object(["name": .string("meridian"), "version": .string(EngineVersion.current)]),
+                "instructions": .string(session.catalog.coordinates + " " + session.catalog.files
+                    + " The workspace folder is \(session.workspace.path)."
+                    + (listing == .compact ? " " + ToolIndex(operations: operations).instructions : ""))
             ]))
         }
         if method == "ping" { return try reply(.object([:])) }
@@ -684,8 +726,30 @@ public final class MCPServer {
             ])])]))
         }
         guard method == "tools/call" else { return try failure(-32601, "Method not found") }
-        guard case .string(let op) = params["name"], session.catalog.operations[op] != nil,
-              case .object(var args) = params["arguments"] ?? .object([:]), args["op"] == nil, args["id"] == nil
+        guard case .string(var op) = params["name"], case .object(var args) = params["arguments"] ?? .object([:])
+        else { return try failure(-32602, "Invalid tool name or arguments") }
+        func problem(_ message: String) throws -> Data {
+            try reply(.object(["content": .array([.object(["type": .string("text"), "text": .string(message)])]), "isError": .bool(true)]))
+        }
+        if listing == .compact && op == ToolIndex.find {
+            do {
+                let text = String(decoding: try encoder.encode(find(args)), as: UTF8.self)
+                return try reply(.object(["content": .array([.object(["type": .string("text"), "text": .string(text)])]), "isError": .bool(false)]))
+            } catch let fault as Fault { return try problem(fault.message) }
+        }
+        if listing == .compact && op == ToolIndex.run {
+            for key in args.keys where key != "name" && key != "arguments" {
+                return try problem("Unexpected field: \(key). Put the operation's fields inside arguments.")
+            }
+            let index = ToolIndex(operations: operations)
+            guard let name = args["name"], case .string(let target) = name, index.operations[target] != nil else {
+                return try problem("Unknown operation\(args["name"].map { describe($0, index) } ?? ". Pass name.")")
+            }
+            guard case .object(let inner) = args["arguments"] ?? .object([:]) else { return try problem("arguments must be an object") }
+            guard inner["op"] == nil, inner["id"] == nil else { return try problem("Leave op and id out of arguments. The name field selects the operation.") }
+            (op, args) = (target, inner)
+        }
+        guard session.catalog.operations[op] != nil, args["op"] == nil, args["id"] == nil
         else { return try failure(-32602, "Invalid tool name or arguments") }
         args["op"] = .string(op)
         var attachment: JSON?
