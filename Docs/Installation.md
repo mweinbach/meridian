@@ -111,9 +111,13 @@ MERIDIAN_SIGN_IDENTITY="Developer ID Application: NAME (TEAM)" MERIDIAN_NOTARY_P
 
 ### Release on GitHub
 
-Pushing a tag such as `v2.1.0` runs the [release workflow](../.github/workflows/release.yml). It builds the package, signs it with the Developer ID, has Apple notarize it, installs it once on the runner and attaches it to a draft release. Publish the draft to make it the one `install.sh` downloads. Run the workflow by hand from `main` to get a signed package without a release.
+Run the [release workflow](../.github/workflows/release.yml) by hand from `main`, with **Start a draft release of this version** ticked. It builds the package, signs it with the Developer ID, has Apple notarize it, installs it once on the runner and attaches it to a draft release of `EngineVersion.current`. Publish the draft to make it the one `install.sh` downloads; GitHub creates the tag, such as `v2.1.0`, at that moment. Leave the box unticked to get a signed package without a release.
 
-The signing secrets live in the repository's `release` environment, which only `main` and `v*` tags can use:
+```sh
+gh workflow run release.yml --ref main -f draft=true
+```
+
+The signing secrets live in the repository's `release` environment, which only `main` can use. Keep it that way: a tag or another branch brings its own copy of the workflow and its scripts, and could read the secrets. Anyone who can push to `main` can use them too. The secrets are:
 
 | Secret | Value |
 | --- | --- |

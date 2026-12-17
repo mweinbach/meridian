@@ -1,15 +1,19 @@
 name: Release
-# Push a tag such as v2.1.0 to build, sign and notarize the package install.sh
-# downloads. The release starts as a draft, so nothing is public until someone
-# publishes it. Run the workflow by hand to get the same package as an artifact
-# without a release.
+# Run this by hand from main to build, sign and notarize the package install.sh
+# downloads. With "draft" it also starts a release of EngineVersion.current.
+# Nothing is public until someone publishes that draft, which is also when
+# GitHub creates the tag.
 #
 # The release environment holds the signing secrets; script/import-signing.sh
-# lists them. Only main and v* tags may use it.
+# lists them. Only main may use it. A tag or another branch would bring its own
+# copy of this file and of the scripts, so neither may ever be allowed there.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      draft:
+        description: Start a draft release of this version
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency: release-${{ github.ref }}
@@ -27,11 +31,13 @@ jobs:
           persist-credentials: false
       # Build before the signing key is on the machine.
       - run: for product in meridian meridian-metal meridian-studio; do swift build -c release --product "$product"; done
-      - name: Check that the tag is the engine version
-        if: github.ref_type == 'tag'
+      - name: Check that this version is not released yet
+        if: inputs.draft
         run: |
-          version="$(.build/release/meridian version | awk '{print $2}')"
-          [[ "v$version" == "$GITHUB_REF_NAME" ]] || { echo "The tag is $GITHUB_REF_NAME but EngineVersion.current is $version"; exit 1; }
+          tag="v$(.build/release/meridian version | awk '{print $2}')"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected version $tag"; exit 1; }
+          if [[ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]]; then echo "$tag already exists. Raise EngineVersion.current first."; exit 1; fi
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
       - run: script/import-signing.sh
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
@@ -40,7 +46,7 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
       # The recipes render with Metal ray tracing, which hosted runners may
-      # lack. Run script/check-skills.sh on a Mac before tagging.
+      # lack. Run script/check-skills.sh on a Mac first.
       - run: script/package.sh
         env:
           MERIDIAN_SKIP_RECIPES: 1
@@ -63,7 +69,7 @@ jobs:
           path: dist/Meridian-*
           if-no-files-found: error
       - name: Draft the release
-        if: github.ref_type == 'tag'
-        run: gh release create "$GITHUB_REF_NAME" dist/Meridian-*.tar.gz dist/Meridian-*.sha256 --draft --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+        if: inputs.draft
+        run: gh release create "$RELEASE_TAG" dist/Meridian-*.tar.gz dist/Meridian-*.sha256 --draft --target "$GITHUB_SHA" --title "Meridian ${RELEASE_TAG#v}" --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
