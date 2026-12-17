@@ -14,12 +14,15 @@ public struct ActorRoute: Codable, Equatable, Sendable {
     var steps = 0
 
     func validate(_ id: String, in entities: [String: Entity], assets: Assets) throws {
-        guard let actor = entities[id], actor.canNavigate, (0.05...12).contains(speed), yawOffset.isFinite,
-              (2...32770).contains(path.points.count), path.points.allSatisfy(\.inWorld),
+        guard let actor = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot navigate") }
+        if let reason = actor.navigationFault { throw SceneError.invalidEntity(id, reason: reason) }
+        guard (0.05...12).contains(speed) else { throw SceneError.invalidEntity(id, reason: "navigate speed is \(speed) m/s; use 0.05...12") }
+        guard yawOffset.isFinite else { throw SceneError.invalidEntity(id, reason: "navigate yawOffset must be finite radians") }
+        guard (2...32770).contains(path.points.count), path.points.allSatisfy(\.inWorld),
               (0...1e6).contains(path.distance), (0...32768).contains(path.expanded),
               (1...path.points.count).contains(waypoint), (status == .arrived) == (waypoint == path.points.count),
               (0...2).contains(stride), (0...Int.max / 2).contains(steps)
-        else { throw SceneError.invalidEntity(id) }
+        else { throw SceneError.invalidEntity(id, reason: "its saved route has an invalid path, waypoint or status") }
         for name in [walkClip, idleClip].compactMap({ $0 }) {
             try assets.validateClips([AnimationKey(tick: 0, clip: name)], on: actor)
         }
@@ -28,6 +31,19 @@ public struct ActorRoute: Codable, Equatable, Sendable {
 
 extension Entity {
     var canNavigate: Bool { !collides && parent == nil && !moves }
+
+    /// Why `canNavigate` is false, in words, or nil.
+    var navigationFault: String? {
+        let plain = "navigate moves a plain root with its visuals under it"
+        if let body {
+            return "has a \(body.kind.rawValue) body. \(plain); "
+                + (body.kind == .dynamic ? "push a dynamic body with impulse or a joint motor instead" : "remove the body, or move a kinematic body with slide")
+        }
+        if solid == true { return "is solid. \(plain); set solid to false and keep colliders off the actor" }
+        if let parent { return "has parent \(parent). navigate places the actor in the world, so it cannot have a parent" }
+        if moves { return "has a velocity or spin. navigate sets its motion, so both must be 0" }
+        return nil
+    }
 
     func hasNavigatingParent(in entities: [String: Entity], routes: [String: ActorRoute]) -> Bool {
         var id = parent
@@ -43,9 +59,14 @@ extension Game {
     @discardableResult public func navigate(_ id: String, to goal: D3, speed: Double = 2.2,
                                             yawOffset: Float = 0, walkClip: String? = nil,
                                             idleClip: String? = nil) throws -> NavigationPath {
-        guard avatar?.entity != id, let actor = entities[id], actor.canNavigate,
-              !subtree(id).dropFirst().contains(where: { entities[$0]?.collides == true }) else {
-            throw SceneError.invalidEntity(id)
+        guard avatar?.entity != id else {
+            throw SceneError.invalidEntity(id, reason: "is the player's avatar, which the controller moves. Clear the avatar first")
+        }
+        guard let actor = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot navigate") }
+        if let reason = actor.navigationFault { throw SceneError.invalidEntity(id, reason: reason) }
+        if let child = subtree(id).dropFirst().first(where: { entities[$0]?.collides == true }) {
+            throw SceneError.invalidEntity(id, reason: "has \(child), which is solid or has a body, below it. "
+                + "A navigating actor carries only visual children; make \(child) visual-only or unparent it")
         }
         let path = try findPath(from: actor.position, to: goal)
         let route = ActorRoute(path: path, waypoint: 1, status: .moving, speed: speed, yawOffset: yawOffset,

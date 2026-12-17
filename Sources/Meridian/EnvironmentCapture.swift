@@ -33,7 +33,9 @@ extension Game {
             throw ModelingError("Capture width must be an even number in \(EnvironmentCapture.widths)")
         }
         guard capture.position.inWorld else { throw ModelingError("Capture position is outside the world") }
-        for id in capture.exclude where entities[id] == nil { throw SceneError.invalidEntity(id) }
+        for id in capture.exclude where entities[id] == nil {
+            throw SceneError.invalidEntity(id, reason: "does not exist, so the capture cannot exclude it")
+        }
         let copy = try fork(suspendingGameplay: true)
         var hidden = Set(capture.exclude)
         var grew = true

@@ -33,7 +33,9 @@ actor SequenceSimulation {
         }
         cached = false
         guard var time = checkpoints.keys.filter({ $0 <= target }).max(),
-              var source = checkpoints[time] else { throw SceneError.invalidSnapshot }
+              var source = checkpoints[time] else {
+            throw SceneError.invalidSnapshot(reason: "No simulation checkpoint at or before tick \(target)")
+        }
         if let last, last.tick <= target, last.tick > time {
             time = last.tick
             source = last.game

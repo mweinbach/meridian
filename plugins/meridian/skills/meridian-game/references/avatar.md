@@ -50,7 +50,6 @@ A walk `speed` that matches the `move` speed, here 1.3 m/s, keeps the feet from 
 
 | What you see | Cause and fix |
 | --- | --- |
-| `invalidEntity("Hero")` from `avatar` | One of: a clip name the model lacks, a foot joint name not in the rig (`LeftFoot` instead of `mixamorig:LeftFoot`), an entity without a skinned `mesh`, a `solid`, or an actor with a parent. Check clips with `assetInfo` and joint names with `joints`. |
 | The character faces the wrong way | `yawOffset` defaults to pi, for a model whose front faces +Z. Use 0 for a model that faces -Z. |
 | Feet slide over the ground | The clip's speed does not match the player's. Set `walkStride` to the metres one clip cycle covers, or generate the clip at the move speed. |
 

@@ -84,10 +84,6 @@ Change `density`, `gravity`, `dynamicViscosity` in Pa·s, or add a `jet` inside 
 | What you see | Cause and fix |
 | --- | --- |
 | A heavy body falls through a basin and keeps going | A basin has no floor. Put a `solid` bed under it, or bake one with `bakeBasinBed`. |
-| `invalidEntity("A")` on a body with `displacement` and `buoyancy` | Pick one. |
-| `invalidEntity("B")` with `waveDamping` | It needs a positive `displacement`, not `buoyancy`. |
-| `invalidEntity("C")` on a `put` with `basin` and `liquid` | One water per entity. |
-| `invalidEntity("E")` on a big basin | At most 512 per side and 65,536 cells. Raise `cellSize` instead. |
 | `Physics properties require a body` | `displacement` or `buoyancy` on a `solid`. Floating needs `body:"dynamic"`. |
 | `basinSample` returns `null` | The point is outside the grid, which spans `columns` × `cellSize` centered on the entity, or the name is wrong. |
 | `oceanSample` returns `null` | The scene has no ocean. A `reset` gives none; set `environment.ocean`. |

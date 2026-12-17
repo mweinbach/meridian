@@ -892,7 +892,7 @@ enum StudioError: LocalizedError {
                 mission.steps.contains { $0.target == id || $0.reveal == id } ? mission : nil
             }
             if mission != nil { try game.setMission(title: "", steps: []) }
-            guard var item = game.entities[id] else { throw SceneError.invalidEntity(id) }
+            guard var item = game.entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist") }
             item.id = replacement
             try game.upsert(item)
             for var child in game.entities.values.filter({ $0.parent == id }) {
@@ -921,7 +921,7 @@ enum StudioError: LocalizedError {
                 avatar.entity = replacement
                 try game.setAvatar(avatar)
             }
-            guard game.remove(id) else { throw SceneError.invalidEntity(id) }
+            guard game.remove(id) else { throw SceneError.invalidEntity(id, reason: "is still used by the avatar, the mission, a trigger, a joint, a deformable pin, a sequence, a loop, a pose constraint or a camera focus; remove that use first") }
             if let mission {
                 var steps = mission.steps
                 for i in steps.indices {
@@ -978,7 +978,7 @@ enum StudioError: LocalizedError {
 @concurrent private func sampleBasinBed(_ copy: sending Game, id: String, sources: [String], terrain: Bool) async throws -> [Float] {
     try Task.checkCancellation()
     try copy.bakeBasinBed(id, from: sources, terrain: terrain)
-    guard let bed = copy.entities[id]?.basin?.bed else { throw SceneError.invalidEntity(id) }
+    guard let bed = copy.entities[id]?.basin?.bed else { throw SceneError.invalidEntity(id, reason: "has no basin bed after baking") }
     return bed
 }
 #endif

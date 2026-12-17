@@ -56,7 +56,9 @@ public struct GameProject: Sendable {
         self.manifest.entryScene = try manifest.expand(manifest.entryScene)
         guard manifest.version == 1, !manifest.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               Set(manifest.folders.keys) == Set(Self.defaults.keys),
-              self.manifest.entryScene.lowercased().hasSuffix(".scene.json") else { throw SceneError.invalidSnapshot }
+              self.manifest.entryScene.lowercased().hasSuffix(".scene.json") else {
+            throw SceneError.invalidSnapshot(reason: "The project manifest needs version 1, a nonblank name, the standard folders and an entry scene ending in .scene.json")
+        }
         _ = try SceneAsset.resolve(self.manifest.entryScene, root: root)
         for folder in manifest.folders.values {
             guard !folder.hasPrefix("@") else { throw SceneError.invalidAsset(folder) }

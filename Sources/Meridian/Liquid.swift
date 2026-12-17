@@ -150,6 +150,37 @@ public struct LiquidSettings: Codable, Equatable, Sendable {
         (1...8).contains(iterations) && (1...6).contains(substeps) && solverValid
     }
 
+    /// Why `isValid` is false, in words, or nil. Only for error messages.
+    var fault: String? {
+        if isValid { return nil }
+        guard (1...8).contains(iterations) else { return "liquid iterations is \(iterations); use 1...8" }
+        guard (1...6).contains(substeps) else { return "liquid substeps is \(substeps); use 1...6" }
+        guard (1...4096).contains(particleCount) else {
+            return "liquid fills \(particleCount) particles; use 1...4096 by raising spacing, shrinking size or narrowing fillMin...fillMax"
+        }
+        guard length(initialVelocity) <= 100 else { return "liquid initialVelocity must be at most 100 m/s" }
+        guard length(gravity) <= 100 else { return "liquid gravity must be at most 100 m/s²" }
+        guard (1...20_000).contains(massDensity) else { return "liquid density must be 1...20000 kg/m³" }
+        guard (0...1000).contains(dynamicViscosity ?? 0) else { return "liquid dynamicViscosity must be 0...1000 Pa·s" }
+        guard (0...1).contains(viscosity) else { return "liquid viscosity must be 0...1" }
+        guard (0...1).contains(aeration ?? 0) else { return "liquid aeration must be 0...1" }
+        guard (0...1).contains(surfaceTension ?? 0) else { return "liquid surfaceTension must be 0...1 N/m" }
+        if let jet {
+            let turbulence = jet.turbulence ?? 0
+            guard (0...0.25).contains(turbulence) else { return "liquid jet turbulence must be 0...0.25" }
+            guard turbulence == 0 || jet.nozzleRadius != nil else { return "liquid jet turbulence needs a nozzleRadius" }
+            if let outlet = jet.nozzleRadius, !(outlet > 0 && outlet <= min(jet.radius, 0.6 * spacing)) {
+                return "liquid jet nozzleRadius must be above 0 and at most \(min(jet.radius, 0.6 * spacing)) m, the smaller of radius and 0.6 × spacing"
+            }
+            guard (spacing * 0.5...size.max()).contains(jet.radius) else {
+                return "liquid jet radius must be \(spacing * 0.5)...\(size.max()) m, from half the spacing to the largest size"
+            }
+            guard length(jet.velocity) <= 100 else { return "liquid jet velocity must be at most 100 m/s" }
+            return "liquid jet center must lie inside the liquid's size"
+        }
+        return "liquid settings are out of range"
+    }
+
     /// The solver's own limits. An offline SimulationQuality may multiply
     /// the authored counts past `isValid`'s ranges for a single run.
     var solverValid: Bool {

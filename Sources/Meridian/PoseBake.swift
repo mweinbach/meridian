@@ -76,7 +76,7 @@ extension Game {
     public func bakePose(of id: String, sequence: String? = nil, from start: Int? = nil, through end: Int? = nil,
                          tolerance: PoseTolerance = PoseTolerance()) throws -> [String] {
         guard tolerance.isValid else { throw TrackError("Tolerances must be 0...1") }
-        guard let entity = entities[id] else { throw SceneError.invalidEntity(id) }
+        guard let entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so its pose cannot be baked") }
         let span: ClosedRange<Int>
         if let sequence {
             guard let shot = cutscenes[sequence] else { throw SceneError.missingAsset(sequence) }

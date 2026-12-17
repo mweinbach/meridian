@@ -25,7 +25,9 @@ extension Game {
 
     public func setCutscene(_ cutscene: Cutscene?, named name: String) throws {
         if let cutscene {
-            guard cutscenes.count < 256 || cutscenes[name] != nil else { throw SceneError.invalidSnapshot }
+            guard cutscenes.count < 256 || cutscenes[name] != nil else {
+                throw SceneError.invalidSnapshot(reason: "The scene already has 256 cutscenes; remove one or reuse a name")
+            }
             try cutscene.validate(name: name, entities: entities, assets: assets, lights: environment.lights.count,
                                   presets: environmentPresets)
             try validateEdits(replacing: name, with: cutscene)
@@ -45,7 +47,9 @@ extension Game {
 
     public func playCutscene(_ name: String, at tick: Int = 0) throws {
         guard let shot = cutscenes[name] else { throw SceneError.missingAsset(name) }
-        guard (0..<shot.duration).contains(tick) else { throw SceneError.invalidSnapshot }
+        guard (0..<shot.duration).contains(tick) else {
+            throw SceneError.invalidSnapshot(reason: "Cutscene \(name) runs ticks 0..<\(shot.duration); tick \(tick) is outside it")
+        }
         beginPlayback(name, at: tick)
     }
 
@@ -58,7 +62,10 @@ extension Game {
     }
 
     public func seekCutscene(to tick: Int) throws {
-        guard let shot = activeCutscene, (0..<shot.duration).contains(tick) else { throw SceneError.invalidSnapshot }
+        guard let shot = activeCutscene else { throw SceneError.invalidSnapshot(reason: "No cutscene is playing, so there is nothing to seek") }
+        guard (0..<shot.duration).contains(tick) else {
+            throw SceneError.invalidSnapshot(reason: "The playing cutscene runs ticks 0..<\(shot.duration); tick \(tick) is outside it")
+        }
         if playback?.tick != tick {
             playback?.tick = tick
             placeCostumes(after: shot, before: nil)

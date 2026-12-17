@@ -53,7 +53,7 @@ extension Game {
     /// Local node poses of a skinned actor as presented on a clock, with every
     /// layer, key, reach and constraint applied.
     func evaluatedPose(_ id: String, clock: PoseClock) throws -> (entity: Entity, scene: GLTFScene, local: [GLTFPose]) {
-        guard let source = entities[id] else { throw SceneError.invalidEntity(id) }
+        guard let source = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist") }
         guard let model = assets.models[source.mesh], let scene = model.scene, scene.rig != nil else {
             throw TrackError("\(id) has no skinned model")
         }
@@ -144,7 +144,7 @@ extension Game {
             clip.joints.removeAll { $0.rotation == nil && $0.translation == nil && $0.scale == nil }
             try setPoseClip(clip, named: name)
         case .stack(let id, let sequence):
-            guard let entity = entities[id] else { throw SceneError.invalidEntity(id) }
+            guard let entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot be posed") }
             var stack = (sequence == nil ? entity.poseStack : cutscenes[sequence!]?.poses?[id]) ?? PoseStack()
             var tracks = stack.joints ?? []
             for joint in offsets.keys.sorted() {

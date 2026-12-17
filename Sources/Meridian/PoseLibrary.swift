@@ -62,7 +62,7 @@ extension Game {
 
     /// Set or clear (nil) the world-clock layers, joint keys and constraints of an entity.
     public func setPoseStack(_ stack: PoseStack?, on id: String) throws {
-        guard var entity = entities[id] else { throw SceneError.invalidEntity(id) }
+        guard var entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot be posed") }
         entity.poseStack = stack?.isEmpty == true ? nil : stack
         try upsert(entity)
     }
@@ -70,7 +70,7 @@ extension Game {
     /// Set or clear (nil) a staged actor's stack on a sequence's clock.
     public func setPoseStack(_ stack: PoseStack?, on id: String, in sequence: String) throws {
         guard var shot = cutscenes[sequence] else { throw SceneError.missingAsset(sequence) }
-        guard entities[id] != nil else { throw SceneError.invalidEntity(id) }
+        guard entities[id] != nil else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot be posed") }
         shot.poses = shot.poses ?? [:]
         shot.poses?[id] = stack?.isEmpty == true ? nil : stack
         if shot.poses?.isEmpty == true { shot.poses = nil }
@@ -90,9 +90,9 @@ extension Game {
 extension Cutscene {
     func validatePoses(entities: [String: Entity], assets: Assets) throws {
         guard let poses else { return }
-        guard poses.count <= 256 else { throw SceneError.invalidSnapshot }
+        guard poses.count <= 256 else { throw SceneError.invalidSnapshot(reason: "A sequence poses at most 256 actors") }
         for id in poses.keys.sorted() {
-            guard let actor = entities[id] else { throw SceneError.invalidEntity(id) }
+            guard let actor = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, but a sequence poses it") }
             try assets.validatePoseStack(poses[id]!, on: actor, span: 0...Double(duration))
             try assets.validatePoseReferences(poses[id]!, owner: actor, in: entities)
         }

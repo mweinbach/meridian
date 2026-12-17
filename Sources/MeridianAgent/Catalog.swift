@@ -279,7 +279,7 @@ struct Catalog: Encodable {
             "hidden": "boolean; hide this subtree", "solid": "boolean; enable collision with full dimensions given by scale",
             "fracture": "fracture object to reset a stationary solid root cube as a wall (no body, pitch or roll), or null to clear",
             "body": "dynamic (no parent) | kinematic | trigger | null to clear; implies collision",
-            "collider": "body shape: box (default) | sphere (diameter is smallest scale component) | capsule | cylinder (length along colliderAxis, diameter the smaller of the other two) | hull (convex hull of the entity's mesh) | decomposed (convex parts of a concave mesh, for a dynamic body) | mesh (the mesh's own triangles, kinematic only); inspect body.shape and colliderReport",
+            "collider": "body shape: box (default, or sphere when a new body is put on the sphere mesh) | sphere (diameter is smallest scale component) | capsule | cylinder (length along colliderAxis, diameter the smaller of the other two) | hull (convex hull of the entity's mesh) | decomposed (convex parts of a concave mesh, for a dynamic body) | mesh (the mesh's own triangles, kinematic only); inspect body.shape and colliderReport",
             "colliderAxis": Catalog.colliderFields["colliderAxis"]!, "hullVertices": Catalog.colliderFields["hullVertices"]!,
             "colliderParts": Catalog.colliderFields["colliderParts"]!, "twoSided": Catalog.colliderFields["twoSided"]!,
             "angularVelocity": "body [x,y,z] in world radians/s, right-handed",

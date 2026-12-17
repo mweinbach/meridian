@@ -33,7 +33,7 @@ Full guides: `meridian docs Colliders`, `Joints`, `Ragdolls`, `Deformables`, `Co
 ## Rules that decide whether it works
 
 - A body sits at half its height: a box of `scale` 0.6 rests at y = 0.3. A sphere collider's diameter is the smallest `scale` component.
-- The built-in `sphere` mesh has radius 1 at scale 1. It shrinks to fit only when the body also has `"collider":"sphere"`. Without that the ball is drawn twice the size of its box collider.
+- The built-in `sphere` mesh has radius 1 at scale 1. It shrinks to fit a sphere collider. A new body put on the `sphere` mesh gets `"collider":"sphere"` unless you name another; with `"collider":"box"` the ball is drawn twice the size of its box.
 - Only `cube` and `sphere` are built-in meshes. Make a cylinder, capsule or plane with `shape` first.
 - A dynamic body must be at the root. Attach solid children to it to make one compound body; they move with it and never hit each other.
 - `mass` is 0.001 to 1e6 kg (default 1). Keep touching bodies within about 1:100 of each other.
@@ -166,9 +166,7 @@ A fractured wall must be a solid root cube with no body, pitch or roll. Debris p
 | --- | --- |
 | `Physics properties require a body` | `collider`, `mass` and friction need `body`. A static ball is `"body":"kinematic","collider":"sphere"`; `solid` is always a box. |
 | `Nothing named cylinder is registered in this scene` | Only `cube` and `sphere` are built in. Make the mesh with `shape` first. |
-| A ball sinks halfway into the floor and slides instead of rolling | `mesh:"sphere"` without `"collider":"sphere"` is a box collider half the drawn size. Add the collider. |
-| `invalidEntity("Kid")` on `put` | A dynamic body with a `parent`, or `mass` 0. Dynamic bodies live at the root; parent solid fixtures to them instead. |
-| `invalidEntity("Thing")` on `impulse` or `navigate` | The entity has no dynamic body (impulse), or has a body (navigate). |
+| A ball sinks halfway into the floor and slides instead of rolling | Its body has a box collider, half the drawn size: it was put with `"collider":"box"`, loaded from a scene saved that way, or had its body before its mesh became `sphere`. Set `"collider":"sphere"`. |
 | `A mesh collider needs a kinematic body` | Use `decomposed` or `hull` for a dynamic concave mesh. |
 | `colliderAxis applies to a capsule or cylinder collider` | Options only go with the collider that takes them. |
 | `Give orientation or yaw, pitch and roll, not both` | Pick one rotation form per `put`. |

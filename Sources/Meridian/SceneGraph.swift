@@ -109,6 +109,30 @@ extension Entity {
         return root
     }
 
+    /// Why `resolved(in:models:)` gives nil, in words. Only for errors.
+    func hierarchyFault(in entities: [String: Entity], models: [String: Model] = [:]) -> String {
+        guard parent != nil else { return "joint \(joint ?? "") needs a parent whose model has that joint" }
+        var path: [Entity] = [self]
+        while let key = path.last?.parent {
+            guard path.count < 64 else { return "has more than 64 ancestors, or its parents form a loop" }
+            guard let ancestor = entities[key] else {
+                return path.count == 1 ? "parent \(key) does not exist" : "ancestor \(key) does not exist"
+            }
+            path.append(ancestor)
+        }
+        let root = path.last!
+        for child in path.dropLast() {
+            guard let joint = child.joint else { continue }
+            guard !collides else {
+                return "is solid or has a body, so it cannot follow joint \(joint); only visual children follow a joint"
+            }
+            guard models[root.mesh]?.jointNames.contains(joint) == true else {
+                return "joint \(joint) is not a joint of \(root.mesh), the model of \(root.id)"
+            }
+        }
+        return "its position or scale composed with its parents leaves the world limits"
+    }
+
     private mutating func applyJoint(_ delta: GLTFAffine) -> Bool {
         guard delta != .identity else { return true }
         // Keep the attachment orthogonal under non-uniform animated scale.
@@ -132,11 +156,17 @@ extension Entity {
 
 extension Game {
     public func reparent(_ id: String, to parent: String?) throws {
-        guard var entity = worldEntity(id) else { throw SceneError.invalidEntity(id) }
+        guard var entity = worldEntity(id) else {
+            throw SceneError.invalidEntity(id, reason: entities[id].map { $0.hierarchyFault(in: entities, models: assets.models) }
+                ?? "does not exist")
+        }
         entity.hidden = entities[id]?.hidden
         entity.joint = nil
         if let parent {
-            guard let anchor = worldEntity(parent) else { throw SceneError.invalidEntity(parent) }
+            guard let anchor = worldEntity(parent) else {
+                throw SceneError.invalidEntity(parent, reason: entities[parent].map { $0.hierarchyFault(in: entities, models: assets.models) }
+                    ?? "does not exist, so nothing can be parented to it")
+            }
             entity = entity.relative(to: anchor)
         } else {
             entity.parent = nil
@@ -159,10 +189,14 @@ extension Game {
 
     /// Copies the complete subtree. The offset is in the root's parent space.
     public func clone(_ id: String, as name: String, offset: D3 = .zero) throws {
-        guard entities[id] != nil, !name.isEmpty, entities[name] == nil else { throw SceneError.invalidEntity(name) }
+        guard entities[id] != nil else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot be cloned") }
+        guard !name.isEmpty else { throw SceneError.invalidEntity(name, reason: "a clone needs a nonempty name") }
+        guard entities[name] == nil else { throw SceneError.invalidEntity(name, reason: "already exists; choose another name for the clone") }
         let ids = subtree(id)
         func renamed(_ key: String) -> String { key == id ? name : name + "/" + key }
-        for source in ids where entities[renamed(source)] != nil { throw SceneError.invalidEntity(renamed(source)) }
+        for source in ids where entities[renamed(source)] != nil {
+            throw SceneError.invalidEntity(renamed(source), reason: "already exists, and the clone of \(source) would take its name")
+        }
         do {
             for source in ids {
                 var copy = entities[source]!

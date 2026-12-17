@@ -152,11 +152,13 @@ public struct GameSound: Sendable {
                                oceanContacts: Set<String>? = nil) throws -> Data {
         guard frames > 0 && frames <= 48_000 * 30, !(waterOnly && receiverOnly) else { throw AudioClip.Failure.invalidSamples }
         if let solo, game.entities[solo] == nil, !(solo == "player" && game.player != nil) {
-            throw SceneError.invalidEntity(solo)
+            throw SceneError.invalidEntity(solo, reason: "does not exist, so it cannot be soloed")
         }
         if let oceanContacts {
             guard solo == nil, !oceanContacts.isEmpty else { throw AudioClip.Failure.invalidSamples }
-            for id in oceanContacts where game.entities[id] == nil { throw SceneError.invalidEntity(id) }
+            for id in oceanContacts where game.entities[id] == nil {
+                throw SceneError.invalidEntity(id, reason: "does not exist, so its ocean contacts cannot be heard")
+            }
         }
         var mixer = GameSound()
         let simulation = try game.fork()

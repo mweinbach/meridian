@@ -46,15 +46,21 @@ public struct ReachTrack: Codable, Equatable, Sendable {
 extension Assets {
     func validateReaches(_ tracks: [ReachTrack], on actor: Entity, through duration: Int,
                          in entities: [String: Entity]) throws {
-        guard let rig = models[actor.mesh]?.scene?.rig, (1...ReachTrack.maximumPerActor).contains(tracks.count)
-        else { throw SceneError.invalidEntity(actor.id) }
-        for track in tracks {
-            if let anchor = track.anchor, entities[anchor] == nil { throw SceneError.invalidEntity(anchor) }
-            guard track.anchor != nil || track.target != nil,
-                  track.target?.inWorld != false, track.pole?.inWorld != false,
-                  track.keys.validTrack(through: duration),
-                  LimbChain(rig, root: track.root, joint: track.joint, end: track.end) != nil
-            else { throw SceneError.invalidEntity(actor.id) }
+        func fail(_ reason: String) -> SceneError { .invalidEntity(actor.id, reason: reason) }
+        guard let rig = models[actor.mesh]?.scene?.rig else { throw fail("reaches need a skinned model; \(actor.mesh) has no rig") }
+        guard (1...ReachTrack.maximumPerActor).contains(tracks.count) else {
+            throw fail("has \(tracks.count) reaches; use 1...\(ReachTrack.maximumPerActor)")
+        }
+        for (i, track) in tracks.enumerated() {
+            if let anchor = track.anchor, entities[anchor] == nil {
+                throw SceneError.invalidEntity(anchor, reason: "does not exist, but reach \(i) of \(actor.id) anchors to it")
+            }
+            guard track.anchor != nil || track.target != nil else { throw fail("reach \(i) needs an anchor or a target") }
+            guard track.target?.inWorld != false, track.pole?.inWorld != false else { throw fail("reach \(i) target and pole must lie within 1e13 m") }
+            if let reason = track.keys.trackFault("reach \(i) weight", through: duration) { throw fail(reason) }
+            guard LimbChain(rig, root: track.root, joint: track.joint, end: track.end) != nil else {
+                throw fail("reach \(i) needs root, joint and end to be three joints of \(actor.mesh), each the ancestor of the next")
+            }
         }
     }
 }

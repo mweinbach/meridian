@@ -103,6 +103,34 @@ public struct BasinSettings: Codable, Equatable, Sendable {
             && (0.01...60).contains(foamHalfLife) && (0...1).contains(spray)
     }
 
+    /// Why `isValid` is false, in words, or nil. Only for error messages.
+    var fault: String? {
+        if isValid { return nil }
+        guard (2...512).contains(columns), (2...512).contains(rows) else {
+            return "basin is \(columns) columns by \(rows) rows; each must be 2...512, with at most 65536 cells. "
+                + "Raise cellSize to cover the same area with fewer cells"
+        }
+        guard columns * rows <= 65_536 else {
+            return "basin has \(columns * rows) cells; columns × rows must be at most 65536, such as 256 × 256. "
+                + "Raise cellSize to cover the same area with fewer cells"
+        }
+        guard (0.05...100).contains(cellSize) else { return "basin cellSize is \(cellSize) m; use 0.05...100 m" }
+        guard (0...1).contains(friction) else { return "basin friction must be 0...1" }
+        guard (0...1).contains(aeration) else { return "basin aeration must be 0...1" }
+        guard (0.01...60).contains(foamHalfLife) else { return "basin foamHalfLife must be 0.01...60 s" }
+        guard (0...1).contains(spray) else { return "basin spray must be 0...1" }
+        guard abs(level) <= 1000 else { return "basin level must be within ±1000 m" }
+        guard patches.count <= 256 else { return "basin takes at most 256 patches" }
+        guard patches.allSatisfy(\.isValid) else { return "basin patches need a size above 0 and center, size and height within limits" }
+        guard (initialVelocity * initialVelocity).sum() <= 10_000 else { return "basin initialVelocity must be at most 100 m/s" }
+        guard fillMin.x >= 0, fillMax.x <= 1, fillMin.x < fillMax.x, fillMin.y >= 0, fillMax.y <= 1, fillMin.y < fillMax.y else {
+            return "basin fillMin and fillMax are fractions in 0...1 with fillMin below fillMax on each axis"
+        }
+        if let bed, bed.count != columns * rows { return "basin bed has \(bed.count) heights; it needs columns × rows = \(columns * rows)" }
+        if let bed, !bed.allSatisfy({ abs($0) <= 1000 }) { return "basin bed heights must be within ±1000 m" }
+        return "basin water would be over 100 m deep somewhere in the fill region"
+    }
+
     public var isValid: Bool {
         guard validGrid, abs(level) <= 1000, patches.count <= 256, patches.allSatisfy(\.isValid),
               (initialVelocity * initialVelocity).sum() <= 10_000,

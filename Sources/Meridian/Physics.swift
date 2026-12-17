@@ -95,25 +95,67 @@ public struct Body: Codable, Sendable, Equatable {
         return 2 * t * (size.y * size.z + inner.x * size.z + inner.x * inner.y)
     }
 
-    public var isValid: Bool {
+    public var isValid: Bool { fault == nil }
+
+    /// The first setting the body cannot hold, in words, or nil. Text is
+    /// built only on failure, so `isValid` costs the same comparisons.
+    public var fault: String? {
+        let dynamic = kind == .dynamic
         if let k = radiusOfGyration {
+            guard dynamic else { return "radiusOfGyration needs a dynamic body; this one is \(kind.rawValue)" }
+            guard k.min() >= 0.0001, k.max() <= 1e6 else { return "radiusOfGyration needs each radius in 0.0001...1e6 m" }
             let squared = D3(k)*D3(k)
-            guard kind == .dynamic, k.min() >= 0.0001, k.max() <= 1e6,
-                  squared.max()*2 <= squared.sum() else { return false }
+            guard squared.max()*2 <= squared.sum() else {
+                return "radiusOfGyration cannot be met by any mass: the largest radius squared must not exceed the sum of the other two squared"
+            }
         }
-        return (0.001...1e6).contains(mass) && (0...1).contains(restitution) && (0...1).contains(friction)
-            && (-10...10).contains(gravity) && D3(angularVelocity ?? .zero).inWorld
-            && (kind == .dynamic || angularVelocity == nil || angularVelocity == .zero)
-            && (buoyancy.map { kind == .dynamic && (0...20).contains($0) } ?? true)
-            && (displacement.map { kind == .dynamic && buoyancy == nil && (0...1).contains($0) } ?? true)
-            && (waterDrag.map { displacement != nil && (0...10).contains($0) } ?? true)
-            && (waveDamping.map { (displacement ?? 0) > 0 && (0...4).contains($0) } ?? true)
-            && (solidFraction.map { kind == .dynamic && $0 > 0 && $0 <= 1 } ?? true)
-            && (ballast.map { kind == .dynamic && (0...1).contains($0) } ?? true)
-            && (collider.map { !$0.isEmpty && $0.valid(for: shape) } ?? true)
-            // A concave surface has no inside for a moving body to be pushed
-            // out of, and no volume to sense with. Decompose it instead.
-            && (shape != .mesh || kind == .kinematic)
+        guard (0.001...1e6).contains(mass) else { return "mass is \(mass) kg; use 0.001...1e6 kg" }
+        guard (0...1).contains(restitution) else { return "restitution is \(restitution); use 0...1" }
+        guard (0...1).contains(friction) else { return "friction is \(friction); use 0...1" }
+        guard (-10...10).contains(gravity) else { return "gravity is \(gravity) times world gravity; use -10...10" }
+        guard D3(angularVelocity ?? .zero).inWorld else { return "angularVelocity must be finite rad/s" }
+        guard dynamic || angularVelocity == nil || angularVelocity == .zero else {
+            return "angularVelocity needs a dynamic body; turn a \(kind.rawValue) body with spin instead"
+        }
+        if let buoyancy {
+            guard dynamic else { return "buoyancy needs a dynamic body; this one is \(kind.rawValue)" }
+            guard (0...20).contains(buoyancy) else { return "buoyancy is \(buoyancy); use 0...20 times the body's mass" }
+        }
+        if let displacement {
+            guard dynamic else { return "displacement needs a dynamic body; this one is \(kind.rawValue)" }
+            guard buoyancy == nil else {
+                return "displacement and buoyancy are two ways to float a body; set one and send the other as null"
+            }
+            guard (0...1).contains(displacement) else { return "displacement is \(displacement); use 0...1 of the collider's volume" }
+        }
+        if let waterDrag {
+            guard displacement != nil else { return "waterDrag needs displacement; it does not apply to a buoyancy ratio" }
+            guard (0...10).contains(waterDrag) else { return "waterDrag is \(waterDrag); use 0...10" }
+        }
+        if let waveDamping {
+            guard (displacement ?? 0) > 0 else {
+                return "waveDamping needs a displacement above 0; it spreads heave damping over the displaced waterplane"
+            }
+            guard (0...4).contains(waveDamping) else { return "waveDamping is \(waveDamping); use 0...4" }
+        }
+        if let solidFraction {
+            guard dynamic else { return "solidFraction needs a dynamic body; this one is \(kind.rawValue)" }
+            guard solidFraction > 0 && solidFraction <= 1 else { return "solidFraction is \(solidFraction); use above 0 and at most 1" }
+        }
+        if let ballast {
+            guard dynamic else { return "ballast needs a dynamic body; this one is \(kind.rawValue)" }
+            guard (0...1).contains(ballast) else { return "ballast is \(ballast); use 0...1 of the half-height" }
+        }
+        if let collider {
+            guard !collider.isEmpty else { return "collider options are empty; omit them" }
+            if let reason = collider.fault(for: shape) { return reason }
+        }
+        // A concave surface has no inside for a moving body to be pushed
+        // out of, and no volume to sense with. Decompose it instead.
+        guard shape != .mesh || kind == .kinematic else {
+            return "a mesh collider suits only a kinematic body; use hull or decomposed for a \(kind.rawValue) body"
+        }
+        return nil
     }
 }
 
@@ -201,18 +243,39 @@ extension Game {
         return Physics.dynamicOwner(shape, in: entities)
     }
 
+    /// Why `applyImpulse` has no dynamic body to push, in words.
+    private func impulseFault(_ id: String) -> String {
+        guard let shape = entities[id] else { return "does not exist, so no impulse can reach it" }
+        let advice = "impulse pushes a dynamic body or a collider fixed to one"
+        guard shape.collides else { return "has no body. \(advice); give it body dynamic first" }
+        if shape.body?.kind == .trigger { return "is a trigger, which senses contacts and takes no impulse" }
+        if let (actor, ragdoll) = ragdolls.first(where: { $0.value.bones.contains { $0.body == id } }) {
+            if ragdoll.weight == 0 && ragdoll.keys?.values.contains(where: { $0.weight != nil }) != true {
+                return "is a bone of ragdoll \(actor), which follows its animation while its weight is 0. Set the ragdoll's weight above 0 first, for example {\"op\":\"ragdoll\",\"entity\":\"\(actor)\",\"weight\":1}"
+            }
+            return "is a bone of ragdoll \(actor) that is kinematic now; its weight is 0 at this tick or the bone's mode is animated"
+        }
+        if let kind = shape.body?.kind { return "has a \(kind.rawValue) body, which moves only as it is told. \(advice)" }
+        return "is solid but no dynamic body carries it. \(advice)"
+    }
+
     /// Apply a world-space impulse in N·s through the specified point or
     /// the selected collider's center. Off-center fixtures produce torque.
     public func applyImpulse(_ impulse: D3, to id: String, at point: D3? = nil) throws {
-        guard let owner = dynamicOwner(of: id), var entity = entities[owner],
-              impulse.inWorld, point?.inWorld != false else { throw SceneError.invalidEntity(id) }
+        guard let owner = dynamicOwner(of: id), var entity = entities[owner] else {
+            throw SceneError.invalidEntity(id, reason: impulseFault(id))
+        }
+        guard impulse.inWorld else { throw SceneError.invalidEntity(id, reason: "impulse must be finite N·s, within 1e13") }
+        guard point?.inWorld != false else { throw SceneError.invalidEntity(id, reason: "impulse point must lie within 1e13 m of the origin") }
         let body = rigidBody(entity)
         entity.velocity += impulse * body.inverseMass
         if let point = point ?? (owner == id ? nil : worldEntity(id)?.position) {
             let torque = (point - body.position).crossed(with: impulse)
             entity.body?.angularVelocity = V3(body.motion.angular + body.inverseInertia(torque))
         }
-        guard entity.velocity.inWorld, entity.body?.isValid == true else { throw SceneError.invalidEntity(id) }
+        guard entity.velocity.inWorld, entity.body?.isValid == true else {
+            throw SceneError.invalidEntity(id, reason: "this impulse would spin or move \(owner) faster than the solver allows; use a smaller impulse")
+        }
         setMotion(owner, velocity: entity.velocity, angular: entity.body?.angularVelocity)
     }
 }

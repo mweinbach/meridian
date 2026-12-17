@@ -54,28 +54,42 @@ public struct DistanceJoint: Codable, Equatable, Sendable {
     }
 
     func validate(_ name: String, in entities: [String: Entity]) throws {
-        guard !name.isEmpty, name.count <= 160, a != b, anchorA.inWorld, anchorB.inWorld,
-              swingDamping.map({ mode == .rod && (0...1e9).contains($0) }) != false,
-              wireRadius.map({ (0.0001...1000).contains($0) }) != false, wireColor?.validRadiance != false,
-              (0.0001...1e9).contains(length), (0.01...60).contains(frequency),
-              (0...4).contains(dampingRatio), breakForce.map({ (0.0001...1e15).contains($0) }) != false
-        else { throw SceneError.invalidSnapshot }
+        func fail(_ reason: String) -> SceneError { .invalidSnapshot(reason: "Joint \(name): \(reason)") }
+        guard !name.isEmpty, name.count <= 160 else { throw SceneError.invalidSnapshot(reason: "A joint name has 1 to 160 characters") }
+        guard a != b else { throw fail("connects \(a) to itself") }
+        guard anchorA.inWorld, anchorB.inWorld else { throw fail("anchors must lie within 1e13 m") }
+        if let swingDamping {
+            guard mode == .rod else { throw fail("swingDamping applies only to a rod") }
+            guard (0...1e9).contains(swingDamping) else { throw fail("swingDamping must be 0...1e9") }
+        }
+        guard wireRadius.map({ (0.0001...1000).contains($0) }) != false else { throw fail("wireRadius must be 0.0001...1000 m") }
+        guard wireColor?.validRadiance != false else { throw fail("wireColor must be linear RGB in 0...65504") }
+        guard (0.0001...1e9).contains(length) else { throw fail("length is \(length) m; use 0.0001...1e9 m") }
+        guard (0.01...60).contains(frequency) else { throw fail("frequency is \(frequency) Hz; use 0.01...60 Hz") }
+        guard (0...4).contains(dampingRatio) else { throw fail("dampingRatio is \(dampingRatio); use 0...4") }
+        guard breakForce.map({ (0.0001...1e15).contains($0) }) != false else { throw fail("breakForce must be 0.0001...1e15 N") }
         for id in [a, b].compactMap({ $0 }) {
-            guard let entity = entities[id], entity.collides, entity.body?.kind != .trigger, entity.fracture == nil
-            else { throw SceneError.invalidEntity(id) }
+            guard let entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, but joint \(name) connects it") }
+            guard entity.collides, entity.body?.kind != .trigger, entity.fracture == nil else {
+                throw SceneError.invalidEntity(id, reason: "must be solid or have a body, and not be a trigger or a fracture wall, for joint \(name) to hold it")
+            }
         }
         let ownerA = entities[a].flatMap { Physics.dynamicOwner($0, in: entities) }
         let ownerB = b.flatMap { entities[$0] }.flatMap { Physics.dynamicOwner($0, in: entities) }
         // Nil denotes a static endpoint. A constraint between fixtures
         // on one dynamic owner would act against itself.
-        guard ownerA != ownerB else { throw SceneError.invalidEntity(a) }
+        guard ownerA != ownerB else {
+            throw SceneError.invalidEntity(a, reason: "belongs to the same dynamic body as \(b ?? ""), \(ownerA ?? ""), so joint \(name) would pull that body against itself")
+        }
     }
 }
 
 extension Game {
     public func setJoint(_ joint: DistanceJoint?, named name: String) throws {
         if let joint {
-            guard joints.count < 4096 || joints[name] != nil else { throw SceneError.invalidSnapshot }
+            guard joints.count < 4096 || joints[name] != nil else {
+                throw SceneError.invalidSnapshot(reason: "The scene already has 4096 distance joints; remove one first")
+            }
             guard mechanisms.joints[name] == nil, mechanisms.couplings[name] == nil
             else { throw JointError("Joint \(name): a six-axis joint or coupling already has this name") }
             try joint.validate(name, in: entities)

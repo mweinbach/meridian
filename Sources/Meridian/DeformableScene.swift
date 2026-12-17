@@ -112,7 +112,9 @@ extension Game {
     }
 
     func validateDeformable(_ entity: Entity) throws {
-        if Self.deformableFault(entity, in: entities, assets: assets) != nil { throw SceneError.invalidEntity(entity.id) }
+        if let fault = Self.deformableFault(entity, in: entities, assets: assets) {
+            throw SceneError.invalidEntity(entity.id, reason: fault.reason)
+        }
     }
 
     /// A loaded scene's deformables must compile, and its saved particles
@@ -120,15 +122,17 @@ extension Game {
     static func validateDeformables(_ states: [String: DeformableState]?, in restored: [String: Entity],
                                     assets: Assets) throws {
         for entity in restored.values where entity.deformable != nil {
-            guard deformableFault(entity, in: restored, assets: assets) == nil else {
-                throw SceneError.invalidEntity(entity.id)
+            if let fault = deformableFault(entity, in: restored, assets: assets) {
+                throw SceneError.invalidEntity(entity.id, reason: fault.reason)
             }
         }
         for (id, state) in states ?? [:] {
             guard let entity = restored[id], let settings = entity.deformable,
                   let world = entity.resolved(in: restored, models: assets.models),
                   let rig = try? deformableRig(settings, mesh: entity.mesh, scale: world.scale, assets: assets),
-                  state.valid(count: rig.count) else { throw SceneError.invalidSnapshot }
+                  state.valid(count: rig.count) else {
+                throw SceneError.invalidSnapshot(reason: "The saved particles of deformable \(id) do not match its mesh and settings")
+            }
         }
     }
 
@@ -137,7 +141,9 @@ extension Game {
     func validateDeformables(using meshes: [String], assets replacement: Assets) throws {
         for id in deformableIDs {
             guard let entity = entities[id], meshes.contains(entity.mesh) else { continue }
-            if Self.deformableFault(entity, in: entities, assets: replacement) != nil { throw SceneError.invalidEntity(id) }
+            if let fault = Self.deformableFault(entity, in: entities, assets: replacement) {
+                throw SceneError.invalidEntity(id, reason: "is made from \(entity.mesh), and the new geometry would break it: " + fault.reason)
+            }
         }
     }
 

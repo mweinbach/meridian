@@ -5,7 +5,9 @@ extension Mechanisms {
     /// against its entities and against the distance joints they share names with.
     init(joints: [String: Joint], couplings: [String: JointCoupling], ragdolls: [String: Ragdoll],
          beside links: [String: DistanceJoint], in entities: [String: Entity], assets: Assets) throws {
-        guard joints.count <= 4096, couplings.count <= 4096, ragdolls.count <= 256 else { throw SceneError.invalidSnapshot }
+        guard joints.count <= 4096, couplings.count <= 4096, ragdolls.count <= 256 else {
+            throw SceneError.invalidSnapshot(reason: "A scene holds at most 4096 joints, 4096 couplings and 256 ragdolls")
+        }
         for (name, joint) in joints {
             guard links[name] == nil else { throw JointError("Joint \(name): a distance joint already has this name") }
             try joint.validate(name, in: entities)

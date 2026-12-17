@@ -164,7 +164,7 @@ enum DeformableRules {
     /// Plain words for an engine error that names a deformable, such as a
     /// mesh edit refused because a cloth made from the mesh could not follow.
     static func explain(_ error: Error, in game: Game) -> String? {
-        guard case SceneError.invalidEntity(let id) = error, let settings = game.entities[id]?.deformable else { return nil }
+        guard case SceneError.invalidEntity(let id, _) = error, let settings = game.entities[id]?.deformable else { return nil }
         let thing = title(settings.kind).lowercased(), pinned = !(settings.pins ?? []).isEmpty
         var reason = "\(id) is a \(thing) made from this mesh, and the change would "
         reason += settings.kind == .soft ? "open the closed shape it needs" : "leave a mesh it cannot be made from"

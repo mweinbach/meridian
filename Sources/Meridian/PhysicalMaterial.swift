@@ -167,7 +167,9 @@ extension Game {
         let look = VisualMaterial.resolve(source, library: looks ?? assets.materials)
         let inherited = look.texture.flatMap { (files ?? assets.files)[$0]?.physicalMaterial }
         guard let key = look.physicalMaterial ?? inherited else {
-            if source.body?.solidFraction != nil { throw SceneError.invalidEntity(source.id) }
+            if source.body?.solidFraction != nil {
+                throw SceneError.invalidEntity(source.id, reason: "solidFraction needs a physicalMaterial for its density; bind one, or give mass instead")
+            }
             return source
         }
         guard let matter = Self.material(key, library: library) else { throw SceneError.missingAsset(key) }
@@ -178,7 +180,12 @@ extension Game {
             let volume = body.materialVolume(scale: source.scale, wallThickness: source.wallThickness)
             body.mass = Float(matter.density * volume * Double(fraction))
         }
-        guard body.isValid else { throw SceneError.invalidEntity(source.id) }
+        if let reason = body.fault {
+            let derived = body.solidFraction != nil && !(0.001...1e6).contains(body.mass)
+            throw SceneError.invalidEntity(source.id, reason: derived
+                ? "physical material \(key) gives a mass of \(body.mass) kg at this size and solidFraction; it must be 0.001...1e6 kg"
+                : reason)
+        }
         var result = source
         result.body = body
         return result

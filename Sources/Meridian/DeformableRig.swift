@@ -23,6 +23,9 @@ public enum DeformableFault: Error, Equatable, Sendable {
         case .ownTarget: return "A deformable cannot be pinned to itself. Leave out the target to pin it in its own frame."
         }
     }
+
+    /// The message as the reason of a `SceneError`, without its final full stop.
+    var reason: String { message.hasSuffix(".") ? String(message.dropLast()) : message }
 }
 
 /// The rest shape of a deformable, compiled once per mesh, scale and

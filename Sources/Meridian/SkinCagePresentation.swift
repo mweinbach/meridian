@@ -16,7 +16,7 @@ extension Game {
     /// tick of a sequence or the world clock, or now: what a script checks
     /// after posing, without rendering.
     public func posedCage(of id: String, sequence: String? = nil, tick: Int? = nil) throws -> [D3] {
-        guard let source = entities[id] else { throw SceneError.invalidEntity(id) }
+        guard let source = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist") }
         guard let built = assets.rigging.built[source.mesh], let model = assets.models[source.mesh] else {
             throw ModelingError("\(id) does not draw a bound shape")
         }

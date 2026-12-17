@@ -188,7 +188,6 @@ In the player: WASD move, Shift sprint, Space jump, F interact, Backspace back t
 | `Move within 1.0 meters of Goal to interact` | `interact` out of `radius`. Walk closer or raise `radius`. |
 | `steps[0].target: no entity named Nope` | Create the target before `mission`. It may be hidden. |
 | `Missing field: title for nonempty steps` | `mission` needs a `title`. |
-| `invalidEntity("Bot")` from `navigate` | The actor is a body or has solid children. Navigate a plain root and put visuals under it. |
 | `noSupport` from `findPath` or `navigate` | The destination is inside a solid or over nothing. Pick a point on a floor. |
 | The guard is a white cube sunk in the floor | A root without `mesh` draws the unit cube. Give it a small `shape`, as above. |
 | `Loop Swing: Tracks move Door, which carries the collider Door. Physics stays authoritative; animate a visual-only subtree.` | `sceneLoop` and cutscene tracks cannot move colliders. Move a kinematic body with `slide` or `velocity`. |

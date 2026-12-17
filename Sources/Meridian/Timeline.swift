@@ -17,6 +17,19 @@ extension Array where Element: TimelineKey {
             && allSatisfy(\.isValid) && zip(self, dropFirst()).allSatisfy { $0.tick < $1.tick }
     }
 
+    /// Why `validTrack` is false for the track called `label`, or nil.
+    func trackFault(_ label: String, through end: Int) -> String? {
+        guard let first, let last else { return "\(label) needs at least one key, the first at tick 0" }
+        guard count <= 4096 else { return "\(label) has \(count) keys; use at most 4096" }
+        guard first.tick == 0 else { return "\(label) starts at tick \(first.tick); its first key must be at tick 0" }
+        guard last.tick <= end else { return "\(label) has a key at tick \(last.tick), after the end at tick \(end)" }
+        if let i = firstIndex(where: { !$0.isValid }) { return "\(label) key \(i), at tick \(self[i].tick), has a value out of range" }
+        if let i = indices.dropFirst().first(where: { self[$0 - 1].tick >= self[$0].tick }) {
+            return "\(label) key \(i) at tick \(self[i].tick) must come after tick \(self[i - 1].tick); keep keys in increasing tick order"
+        }
+        return nil
+    }
+
     /// Find a segment without scanning every preceding shot on a seek. Looping
     /// tracks can interpolate back to the first key over the unkeyed tail.
     func segment(at tick: Int, loop: Int? = nil, defaultInterpolation: Interpolation = .linear) -> (Element, Element, Float) {

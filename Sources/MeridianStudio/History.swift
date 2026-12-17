@@ -149,7 +149,7 @@ extension Game {
         }
         for (target, _) in ordered.filter({ $0.0.value == nil }).sorted(by: { $0.1 > $1.1 })
         where entities[target.id] != nil {
-            guard remove(target.id) else { throw SceneError.invalidEntity(target.id) }
+            guard remove(target.id) else { throw SceneError.invalidEntity(target.id, reason: "is still used by the avatar, the mission, a trigger, a joint, a deformable pin, a sequence, a loop, a pose constraint or a camera focus; remove that use first") }
         }
     }
 }

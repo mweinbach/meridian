@@ -89,7 +89,7 @@ extension Game {
     /// distance to each oriented brick, not to the center of its parent wall.
     @discardableResult public func damage(at point: D3, radius: Double, energy: Float) throws -> DamageReport {
         guard point.inWorld, DamageReport.valid(radius: radius, energy: energy) else {
-            throw SceneError.invalidEntity("damage")
+            throw SceneError.invalidEntity("damage", reason: "needs a point within 1e13 m of the origin, radius above 0 and at most 1e9 m, and energy above 0 and at most 1e6 J")
         }
         let ids = entities.compactMap { $0.value.fracture == nil ? nil : $0.key }.sorted()
         return try apply(FractureHit(point: point, radius: radius, energy: energy), to: ids)

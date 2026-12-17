@@ -73,7 +73,9 @@ extension Game {
     /// Delete a scene light. Its tracks go with it and later lights renumber
     /// in every sequence and loop. A loop left without tracks is removed.
     public func removeLight(at index: Int) throws {
-        guard environment.lights.indices.contains(index) else { throw SceneError.invalidSnapshot }
+        guard environment.lights.indices.contains(index) else {
+            throw SceneError.invalidSnapshot(reason: "No scene light at index \(index); the scene has \(environment.lights.count)")
+        }
         environment.lights.remove(at: index)
         for (name, shot) in cutscenes where shot.tracks != nil {
             var next = shot.removingLight(index)
