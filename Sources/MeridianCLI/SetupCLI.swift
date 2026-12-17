@@ -34,6 +34,10 @@ enum SetupCLI {
     }
 
     private static func agents(_ args: [String], usage: String) throws -> Int32 {
+        #if os(Windows)
+        // The launcher is a link, and the plugin starts it through a shell.
+        throw ProjectCLI.Invalid("Meridian connects agents on macOS and Linux. On Windows, add an MCP server to your agent that runs: \(try Installation.current().executable.path) mcp --tools compact")
+        #else
         var args = args
         let json = args.contains("--json")
         args.removeAll { $0 == "--json" }
@@ -88,6 +92,7 @@ enum SetupCLI {
             note(usage)
             return 2
         }
+        #endif
     }
 
     private static func describe(_ status: AgentStatus) -> String {

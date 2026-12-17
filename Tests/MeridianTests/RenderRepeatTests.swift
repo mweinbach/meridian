@@ -17,7 +17,10 @@ final class RenderRepeatTests: XCTestCase {
 
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
 
-    func testTrigonometryRoundsLikeTheLibraryInEveryBuild() {
+    func testTrigonometryRoundsLikeTheLibraryInEveryBuild() throws {
+        #if os(Windows)
+        throw XCTSkip("The Windows library rounds the last bit of these sines differently")
+        #endif
         // An optimised build used to pair these into one sincos call that
         // rounds the last bit differently for these angles.
         let mesh = Mesh(vertices: [Vertex(position: .zero, normal: V3(0, 1, 0), uv: .zero)], indices: [0, 0, 0])

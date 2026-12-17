@@ -10,8 +10,9 @@ final class AgentSetupTests: XCTestCase {
     private var replies: [String: AgentSetup.Output] = [:]
 
     override func setUpWithError() throws {
-        home = FileManager.default.temporaryDirectory.appendingPathComponent("setup-\(UUID().uuidString)").resolvingSymlinksInPath()
+        home = FileManager.default.temporaryDirectory.appendingPathComponent("setup-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        home = home.resolvingSymlinksInPath()
     }
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: home) }
 
@@ -36,6 +37,9 @@ final class AgentSetupTests: XCTestCase {
     }
 
     private func setup(_ installation: Installation, agents: [String] = ["claude", "codex", "opencode"]) throws -> AgentSetup {
+        #if os(Windows)
+        throw XCTSkip("Meridian connects agents on macOS and Linux")
+        #endif
         for agent in agents { _ = try program("bin/" + agent) }
         return AgentSetup(installation: installation, environment: ["PATH": home.appendingPathComponent("bin").path], home: home) { [unowned self] url, arguments, _ in
             let line = [url.lastPathComponent] + arguments

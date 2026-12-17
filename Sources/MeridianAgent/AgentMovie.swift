@@ -129,7 +129,7 @@ extension AgentSession {
         guard process.terminationStatus == 0, let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
             throw Fault("Native movie capture failed. \(message)", code: "captureFailed")
         }
-        let summary = message.split(separator: "\n").last { !$0.hasPrefix("{") }.map(String.init) ?? ""
+        let summary = message.split(whereSeparator: \.isNewline).last { !$0.hasPrefix("{") }.map(String.init) ?? ""
         return JSON.object(["path": .string(path), "bytes": .integer(size), "ticks": .integer(ticks), "fps": .integer(fps),
                              "width": .integer(width), "height": .integer(height), "audio": .bool(!mute),
                              "renderer": .string(summary.components(separatedBy: " · ").prefix(2).joined(separator: " · "))])

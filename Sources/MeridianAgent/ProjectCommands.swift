@@ -76,7 +76,8 @@ extension AgentSession {
     func readScript(_ url: URL) throws -> [(line: Int, command: JSON)] {
         var commands: [(line: Int, command: JSON)] = []
         let source = try String(contentsOf: url, encoding: .utf8)
-        for (i, line) in source.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        // Swift reads a Windows line ending as one character.
+        for (i, line) in source.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }).enumerated() {
             if line.allSatisfy(\.isWhitespace) { continue }
             guard line.utf8.count <= Self.maximumRequestBytes,
                   let command = try? JSONDecoder().decode(JSON.self, from: Data(line.utf8)) else {
