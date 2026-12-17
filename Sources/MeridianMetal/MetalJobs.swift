@@ -48,8 +48,9 @@ struct JobFailure: Error, CustomStringConvertible {
 /// Execute every item of a job file in order. Relative paths resolve beside the job.
 @MainActor func runJob(at url: URL) async throws {
     let job: RenderJob
-    do { job = try JSONDecoder().decode(RenderJob.self, from: Data(contentsOf: url)) }
-    catch { throw JobFailure(description: "Cannot read render job \(url.path): \(error)") }
+    do { job = try RenderJob.decode(Data(contentsOf: url)) }
+    catch let error as RenderJobError { throw JobFailure(description: "Invalid render job \(url.path): \(error.message)") }
+    catch { throw JobFailure(description: "Cannot read render job \(url.path): \(error.localizedDescription)") }
     let base = url.deletingLastPathComponent()
     _ = try job.plans()
     let plans = try job.expandingShots(base: base).plans()
@@ -138,7 +139,7 @@ struct JobFailure: Error, CustomStringConvertible {
     let player = try RenderEdit.player(plan, game: game)
     try RenderEdit.attachCaches(plan, player: player, game: game, base: base)
     let made = try await AppleEditMovie.export(player, base: game, to: target, frames: frames, settings: plan.settings, fps: plan.fps,
-                                               shutter: plan.shutter, audio: plan.audio, codec: plan.codec,
+                                               shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
                                                transform: plan.transform, hdr: plan.hdr, animatic: plan.animatic,
                                                progress: { frame, count in
         JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,

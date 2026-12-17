@@ -105,6 +105,7 @@ final class GenerateTrackCommandTests: XCTestCase {
         try send(#"{\#(head),"path":"colour","recipe":{"kind":"wave"}}"#, error: "Unknown property 'colour'")
         try send(#"{\#(head),"path":"position","recipe":{"kind":"wave"},"from":100,"to":400}"#, error: "must lie within")
         try send(#"{\#(head),"path":"position","recipe":{"kind":"follow"}}"#, error: "source")
+        try send(#"{\#(head),"path":"position","recipe":{"kind":"wave"},"recipes":[]}"#, error: "not both")
         try send(#"{"op":"put","name":"crate","mesh":"cube","body":"dynamic","position":[0,2,0]}"#)
         try send(#"{"op":"generateTrack","sequence":"shot","target":"entity:crate","path":"position","recipe":{"kind":"wave"}}"#, error: "crate")
         XCTAssertNil(session.game.cutscenes["shot"]?.tracks?.first { $0.target == .entity("crate") })

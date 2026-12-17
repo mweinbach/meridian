@@ -75,10 +75,9 @@ public enum EditExport {
                                 fadeOut: try span.clip.fadeOut.map { try frames($0, "\(label) fadeOut") })
         }
         // A dissolve plays the outgoing clip past its out point: the media must hold it.
-        for (a, b) in zip(events, events.dropFirst()) {
-            if let d = b.dissolve, a.sourceOut + d > a.mediaStart + a.mediaFrames {
-                throw TrackError("\(a.name) needs \(d) frames after its out for the dissolve into \(b.name); raise handles")
-            }
+        if let (a, b, ticks) = timeline.dissolveHandles.first(where: { $0.ticks > conform.handles }) {
+            throw TrackError("\(a.clip.label) needs \(events[b.index].dissolve ?? 0) frames after its out for the dissolve into "
+                             + "\(b.clip.label); raise handles to at least \(ticks) ticks")
         }
         return events
     }

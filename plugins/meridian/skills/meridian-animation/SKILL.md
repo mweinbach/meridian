@@ -164,7 +164,7 @@ The reply to `generateClip` gives `rootSpeed` (1.306 m/s here), `footSlide`, `lo
 {"op":"assert","path":"/entities/Twin/retarget/rootMotion","equals":true}
 ```
 
-Joints are matched by role (`thigh.L` to `mixamorig:LeftUpLeg`). Pass `bones` (source name to target name) for rigs it cannot match. Keep `rootMotion: true` for an in-place cycle: without it the hips lose their bob and sway, and the planted foot floats about 1.6 cm.
+Joints are matched by role (`thigh.L` to `mixamorig:LeftUpLeg`). Pass `bones` (source name to target name) for rigs it cannot match. Without `rootMotion` the hips keep their vertical bob but not their travel or sway, so planted feet stay on the ground. Set `rootMotion: true` to carry the source's travel as well.
 
 ### Simulation baked to keys
 
@@ -201,6 +201,7 @@ Joints are matched by role (`thigh.L` to `mixamorig:LeftUpLeg`). Pass `bones` (s
 | `needs shape key 'inhale' set on Fig; give the entity a value for it first` | Run `shapeKey` `action: value` with the `entity` before keying `shapeKey.inhale`. |
 | `Camera tracks play only inside a sequence` | `target: camera` works only with `sequence`, never `loop`. |
 | `Loop Sway has no tracks` | `sceneLoop` refuses an empty loop. Create it with `generateTrack` or `trackKey` plus `duration`. |
+| `Give recipe or recipes, not both` | `generateTrack` takes one `recipe`, or a `recipes` list to layer. Put every recipe in `recipes`. |
 | `keys[0]: Unexpected field: ease` | The field is `easing`, and it applies only to `linear` keys. |
 | `No four legs found; ...` or `A biped walks, jogs, runs or sneaks; gallop needs four legs` | The gait does not fit the rig. Two legs: `walk`, `jog`, `run`, `sneak`. Four: `trot`, `pace`, `canter`, `gallop`. |
 | `constraint 0 (chain) names no joint 'hand'` | Use the rig's exact names. `inspect` `/models/<model>/jointNames` lists them. |

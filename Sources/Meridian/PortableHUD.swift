@@ -117,8 +117,9 @@ public struct PortableHUD: Sendable {
     }
 
     /// Reuse the same HUD for successive frames to retain its instance buffer.
+    /// `skip` false leaves out the interactive skip prompt, as stills do.
     public mutating func layout(_ game: Game, width: Int, height: Int, touch: Bool = false,
-                                gamepad: Bool = false, feedback: String? = nil) {
+                                gamepad: Bool = false, feedback: String? = nil, skip: Bool = true) {
         strokes.removeAll(keepingCapacity: true)
         buttons.removeAll(keepingCapacity: true)
         guard width > 0, height > 0 else { return }
@@ -135,7 +136,7 @@ public struct PortableHUD: Sendable {
                     label(row, width / 2 - Float(row.count) * 6, top + Float(i) * 19, 12, ivory)
                 }
             }
-            if shot.skippable {
+            if skip && shot.skippable {
                 let text = gamepad ? "X  SKIP" : (touch ? "TAP TO SKIP" : "F  SKIP")
                 let span = Float(text.count) * 10
                 box(width - span - 38, height - 41, span + 24, 28, 12, navy)
@@ -240,15 +241,16 @@ public struct PortableHUD: Sendable {
     }
 
     /// Opaque, packed RGBA8 in top-to-bottom order, after display transfer.
-    public static func draw(_ game: Game, width: Int, height: Int, pixels: inout [UInt8], touch: Bool = false) {
+    public static func draw(_ game: Game, width: Int, height: Int, pixels: inout [UInt8], touch: Bool = false, skip: Bool = true) {
         var hud = PortableHUD()
-        hud.layout(game, width: width, height: height, touch: touch)
+        hud.layout(game, width: width, height: height, touch: touch, skip: skip)
         hud.draw(width: width, height: height, pixels: &pixels)
     }
 
+    /// A still with captions and objectives, without the skip prompt it could not answer.
     public static func capture(_ game: Game, frame: HDRFrame, settings: RenderSettings) -> Data {
         var rgba = frame.rgba8(settings: settings)
-        draw(game, width: settings.width, height: settings.height, pixels: &rgba)
+        draw(game, width: settings.width, height: settings.height, pixels: &rgba, skip: false)
         let count = settings.width * settings.height
         for i in 0..<count {
             rgba[3 * i] = rgba[4 * i]

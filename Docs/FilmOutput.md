@@ -149,7 +149,7 @@ The display transform is chosen explicitly with `--transform`. It is applied aft
 ffprobe -v error -show_entries stream=codec_name,profile,pix_fmt,color_primaries,color_transfer,color_space /tmp/storm-pq.mp4
 ```
 
-`--hud` burns in captions. It is only allowed with SDR transforms.
+`--hud` burns in captions. It is only allowed with SDR transforms. A still from the agent's `render` with `hud` shows captions and objectives without the skip prompt.
 
 ### HDR metadata
 
@@ -224,7 +224,7 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `scene` | live scene (agent) | Scene file, project folder or manifest |
 | `sequence`, `startTick`, `ticks` | full scene | Cutscene to play; ticks to skip before the first frame; clip length in 60 Hz ticks |
 | `width`, `height`, `scale`, `exposure` | 1920, 1080, 1, 0 | Movie sizes must be even. `exposure` does not affect `linear` EXR. |
-| `fps`, `shutter` | 30, 0 | Rates 24, 25, 30 or 60. Without `shutterSamples`, the shutter must cover at least one tick. |
+| `fps`, `shutter` | 30, 0 | Rates 24, 25, 30 or 60. NTSC rates such as 23.976 are refused: frames sit on the 60 Hz tick clock, so render at 24 and retime in an editor. Without `shutterSamples`, the shutter must cover at least one tick. |
 | `renderer` | `metal` | `metal` (raster), `software`, `metalPath`, `cpuPath` |
 | `samples`, `bounces`, `denoise` | 64, 3, false | Path renderers only; `denoise` is for `metalPath` only |
 | `clamp` | none | Path renderers only. Cap on the bounced light a sample adds past its first blurry surface, above 0. Biased; omit for the true image. |
@@ -235,7 +235,7 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 | `compression` | `zip` | EXR `none`, `rle`, `zip` or `piz` |
 | `pixelType` | per channel | `half` or `float` for every EXR channel but Cryptomatte. Omitted: half colour and normals, float depth and motion. |
 | `firstFrame`, `resume`, `overwrite` | 1, true, false | `resume: false` fails if any frame exists, unless `overwrite` is set |
-| `audio`, `hud` | true, false | Movies only |
+| `audio`, `hud` | true, false | Movies only. `hud` burns in the captions of sequence and edit movies on whole ticks, so it excludes `shutterSamples`, sub-tick `subTick` and, for sequences, `cache`. |
 | `cache`, `bake` | none, false | Play a baked `.mcache` instead of stepping. `{sequence}` names one cache per sequence, and is required for edits. `bake` bakes or resumes it first. |
 | `subTick` | `nearest` | `nearest`, `blend` or `velocity` between 60 Hz ticks, for sequences, shots and edits. `blend` is the default with `shutterSamples` above 1. |
 | `shutterSamples`, `shutterCurve` | 1, `box` | Stratified time samples per frame (1…64), and `box`, `triangle` or `cosine` weighting. Any shutter from 0 to 360° then works. |
@@ -245,7 +245,7 @@ Progress is printed as one JSON line per frame, for example `{"progress":{"item"
 
 ## Agent operations
 
-`renderJob` accepts a job inline as `job` or as a project-relative `path`. Every `output` and `scene` must stay inside the project. An item without a `scene` renders a copy of the live session, and the session itself is never advanced. Portable items run in-process. If any item needs Metal or a movie, the whole job runs through `meridian-metal --job` next to the CLI.
+`renderJob` accepts a job inline as `job` or as a project-relative `path`. Every `output` and `scene` must stay inside the project. An item without a `scene` renders a copy of the live session, and the session itself is never advanced. Portable items run in-process. If any item needs Metal or a movie, the whole job runs through `meridian-metal --job` next to the CLI. A value of the wrong type is reported with its path and what was expected, such as `items[0].width: expected a whole number, found a string`.
 
 ```sh
 "$m" call renderJob '{"job":{"items":[{"output":"Renders/shot.####.exr","renderer":"cpuPath","samples":8,"width":640,"height":360,"ticks":60,"fps":24,"shutter":180,"passes":["depth","motion","object"]}]}}' --project Examples/Sluice

@@ -236,5 +236,5 @@ A stage with a blade spinning at 60 rad/s, a blade at 240 rad/s (four radians a 
 - **Lossy caches.** A lossy cache (`floatBits`) is for presentation only. It is not exact between key frames, and the game never plays it.
 - **Restore cost.** Restoring a frame re-validates and reinstalls the whole scene state. For small scenes this costs about as much as a tick. The saving is in heavy solvers, such as liquids, fabric and the volume ocean, and in not stepping to the first frame.
 - **Sub-tick sampling.** Animatics and contact sheets hold whole ticks. `frameRange` applies to sequence and shot renders, not to edits.
-- **HUD.** The movie HUD draws whole ticks, so it is refused with sub-tick and cached renders.
+- **HUD.** The movie HUD draws whole ticks, so it is refused with sub-tick renders and cached sequence renders.
 - **Timed movies.** These step a separate copy of the clip on the 60 Hz clock for the soundtrack. A timed edit's soundtrack steps every clip from its sequence's start, with or without caches, so the sound is the same either way.

@@ -96,7 +96,24 @@ final class USDCommandTests: XCTestCase {
         XCTAssertEqual(try report.at("/sequence"), .string("Back"))
         try call(#"{"op":"assert","path":"/entities/Lens/camera/focalLength","min":39.999,"max":40.001}"#)
         try call(#"{"op":"assert","path":"/cutscenes/Back/shots/0/camera","equals":"Lens"}"#)
-        try call(#"{"op":"assert","path":"/cutscenes/Back/duration","equals":118}"#)
+        // The stage ends on frame 59 at 30 fps, which lasts until tick 120: the round trip keeps the length.
+        try call(#"{"op":"assert","path":"/cutscenes/Back/duration","equals":120}"#)
+    }
+
+    func testImportUnderAnUnevenlyScaledParentKeepsTheWorldShape() throws {
+        try call(#"{"op":"put","name":"Gem","position":[1.7,1,2.95],"yaw":0.6,"pitch":0.6,"roll":0.4,"mesh":"cube","scale":[0.18,0.18,0.18]}"#)
+        try call(#"{"op":"exportUSD","path":"gem.usdz","root":"Gem","camera":false}"#)
+        try call(#"{"op":"put","name":"Shelf","position":[4,0.5,4],"scale":[0.8,1,0.8]}"#)
+        try call(#"{"op":"importUSD","source":"Works/gem.usdz","name":"GemProp","parent":"Shelf"}"#)
+        // Scale composes per axis, never as shear, so the local scale divides the parent's out.
+        let local = try XCTUnwrap(session.game.entities["Gem_2"]?.scale) - V3(0.225, 0.18, 0.225)
+        XCTAssertLessThan(length(local), 1e-6)
+        let gem = try XCTUnwrap(session.game.worldEntity("Gem")), copy = try XCTUnwrap(session.game.worldEntity("Gem_2"))
+        let offset = copy.position - gem.position
+        XCTAssertLessThan((offset * offset).sum(), 1e-10)
+        XCTAssertLessThan(length(copy.scale - gem.scale), 1e-5)
+        let a = gem.rotation, b = copy.rotation
+        XCTAssertGreaterThan(abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w), 1 - 1e-6)
     }
 
     func testBinaryUSDAndMissingFilesReportClearly() throws {

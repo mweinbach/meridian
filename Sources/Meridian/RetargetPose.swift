@@ -208,6 +208,9 @@ struct RetargetPose {
                     }
                 }
                 delta.offset += offset
+            } else {
+                // Without root motion only travel goes: the root keeps its bob, so planted feet stay down.
+                delta.offset.y += step.sourceParent.direction(pose.translation - base.translation).y
             }
             if pose.rotation != base.rotation {
                 let r = base.rotation

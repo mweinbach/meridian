@@ -98,6 +98,14 @@ extension Game {
         return eye
     }
 
+    /// The first collider on the line from a camera position to the centre of
+    /// the framed entities, unless it is one of them: the camera is inside or behind it.
+    public func obstruction(of ids: [String], from position: D3) -> ColliderHit? {
+        guard let box = bounds(of: ids), let hit = castSegment(from: position, to: (box.low + box.high) * 0.5),
+              !ids.contains(hit.id) else { return nil }
+        return hit
+    }
+
     /// Entities whose bounds fall in the frame, largest first.
     public func visibleEntities(from eye: Camera? = nil, aspect: Double = 16.0 / 9.0, minimum: Double = 0.0001) -> [ShotVisibility] {
         let scene = self.scene(indirect: false, from: eye, aspect: Float(aspect))

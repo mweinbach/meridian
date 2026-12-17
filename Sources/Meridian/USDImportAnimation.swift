@@ -37,9 +37,11 @@ extension USDImportPlan {
         guard rate.isFinite, (1...1000).contains(rate) else { throw USDError("timeCodesPerSecond must be 1...1000") }
         let start = source.layer.metadata["startTimeCode"]?.number ?? times.values.compactMap(\.first).min()!
         func tick(_ t: Double) -> Double { (t - start) * 60 / rate }
+        // The stage plays through its end time code, which lasts one code like any other.
         let last = times.values.compactMap(\.last).max()!
-        guard tick(last) <= 216_000 else { throw USDError("The animation runs past 216000 ticks (one hour)") }
-        let duration = max(1, Int(tick(last).rounded(.up)))
+        let end = source.layer.metadata["endTimeCode"]?.number.map { tick($0 + 1) } ?? tick(last)
+        guard tick(last) <= 216_000, end <= 216_000 else { throw USDError("The animation runs past 216000 ticks (one hour)") }
+        let duration = max(1, Int(max(end, tick(last)).rounded(.up)))
         // Parents are visited before children, so a parent's pose at t is placed first.
         let moving = Set(times.keys)
         let needed = entities.filter { e in moving.contains(e.id) || entities.contains { moving.contains($0.id) && isAncestor(e.id, of: $0) } }

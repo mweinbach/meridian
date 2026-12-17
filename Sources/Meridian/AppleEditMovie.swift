@@ -8,15 +8,16 @@ import CoreVideo
 @available(macOS 26, *)
 public enum AppleEditMovie {
     /// Runs on the caller's actor, so a host can encode off the main thread.
+    /// `hud` burns in the caption of the clip with the most picture weight.
     @discardableResult
     nonisolated(nonsending) public static func export(_ player: EditPlayer, base: Game, to url: URL, frames: FrameRenderer, settings: RenderSettings,
-                              fps: Int = 24, shutter: Double = 0, audio: Bool = true, codec: MovieCodec = .h264,
+                              fps: Int = 24, shutter: Double = 0, hud: Bool = false, audio: Bool = true, codec: MovieCodec = .h264,
                               transform: DisplayTransform = .filmic, hdr: MovieHDR? = nil, animatic: Bool = false,
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> AppleMovie.Report {
         let w = settings.width, h = settings.height, ticks = player.duration
         guard url.isFileURL, ["mp4", "mov"].contains(url.pathExtension.lowercased()), player.tick == 0,
               w.isMultiple(of: 2), h.isMultiple(of: 2), (1...216000).contains(ticks),
-              [24, 25, 30, 60].contains(fps), transform != .linear, !transform.isHDR || codec.supportsHDR,
+              [24, 25, 30, 60].contains(fps), transform != .linear, !transform.isHDR || codec.supportsHDR, !(hud && transform.isHDR),
               !codec.requiresMOV || url.pathExtension.lowercased() == "mov", hdr == nil || transform.isHDR
         else { throw AppleMovie.Failure.invalidSettings }
         let meter = hdr?.measure == true ? LightMeter(transform) : nil
@@ -58,6 +59,7 @@ public enum AppleEditMovie {
         let stills = animatic ? try RenderEdit.stills(player, base: base, renderer: frames, settings: settings, display: true) : nil
         var frame = 0, integrated = 0, renders = stills?.count ?? 0
         var exposure = MovieExposure(), previous: EditPlayer.Pose?
+        var overlay: MissionOverlay.Snapshot?
         let end = CMTime(value: Int64(ticks), timescale: 60)
         do {
             try writer.start()
@@ -71,6 +73,7 @@ public enum AppleEditMovie {
                 while frame < schedule.frames, schedule[frame].first <= tick {
                     let window = schedule[frame]
                     if previous?.continues(into: player) != false {
+                        if hud && exposure.samples == 0 { overlay = player.caption.map { MissionOverlay.Snapshot(caption: $0) } }
                         if mixed == nil {
                             if let stills { mixed = RenderEdit.held(stills, player.layers, settings: settings) }
                             else {
@@ -84,16 +87,25 @@ public enum AppleEditMovie {
                             break
                         }
                     }
-                    let pixels = try autoreleasepool {
-                        if deep { return try AppleMovie.deepBuffer(pool, exposure.image, hud: nil, settings: settings, transform: transform, meter: meter) }
-                        var rgba = exposure.image.rgba8(settings: settings)
-                        return try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h)
+                    let image = exposure.image
+                    let pixels: CVReadOnlyPixelBuffer
+                    if deep {
+                        var heads: (plain: [UInt8], drawn: [UInt8])?
+                        if let overlay { heads = try await AppleMovie.deepHeads(overlay, image, settings: settings, transform: transform) }
+                        pixels = try autoreleasepool {
+                            try AppleMovie.deepBuffer(pool, image, hud: heads, settings: settings, transform: transform, meter: meter)
+                        }
+                    } else {
+                        var rgba = image.rgba8(settings: settings)
+                        if let overlay { rgba = try await AppleMovie.heads(overlay, over: rgba, settings: settings) }
+                        pixels = try autoreleasepool { try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h) }
                     }
                     try await pictures.append(pixels, with: CMTime(value: Int64(frame), timescale: Int32(fps)))
                     progress(frame, schedule.frames)
                     if exposure.samples > 1 { integrated += 1 }
                     exposure = MovieExposure()
                     previous = nil
+                    overlay = nil
                     frame += 1
                 }
                 if let sound { try await sound.append(AppleMovie.audioBuffer(player.sound(), format: pcm, tick: tick)) }

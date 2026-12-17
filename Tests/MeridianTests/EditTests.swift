@@ -93,6 +93,26 @@ final class EditTests: XCTestCase {
         }
     }
 
+    func testCaptionsFollowThePictureThroughADissolve() throws {
+        let game = try ShotTests.staged()
+        var scene = try XCTUnwrap(game.cutscenes["scene"])
+        scene.cues = [CutsceneCue(tick: 50, duration: 30, caption: "Scene")]
+        try game.setCutscene(scene, named: "scene")
+        var other = Cutscene(duration: 60, cameras: [CameraKey(tick: 0, position: D3(0, 2, 6))])
+        other.cues = [CutsceneCue(tick: 0, duration: 60, caption: "Other")]
+        try game.setCutscene(other, named: "other")
+        var next = EditClip(sequence: "other", start: 0, end: 60)
+        next.dissolve = 12
+        let player = try EditPlayer(game, edit: Edit(clips: [EditClip(sequence: "scene", shot: "wide"), next], fps: 30))
+        var captions = [Int: String?]()
+        while !player.finished {
+            if [30, 55, 65, 66, 100].contains(player.tick) { captions[player.tick] = player.caption }
+            player.skip()
+        }
+        // Each clip reads its own sequence's cues; the dissolve hands over at its midpoint.
+        XCTAssertEqual(captions, [30: nil, 55: "Scene", 65: "Scene", 66: "Other", 100: "Other"])
+    }
+
     func testLookingAheadPreparesTheSameSourcesEarly() throws {
         let game = try ShotTests.staged()
         let renderer = try FrameRenderer.portable(.software, samples: 1, bounces: 1)
@@ -223,7 +243,14 @@ final class EditTests: XCTestCase {
         XCTAssertThrowsError(try EditExport.edl(cut(), sequences: game.cutscenes, conform: film))
         var short = conform
         short.handles = 6
-        XCTAssertThrowsError(try EditExport.edl(cut(), sequences: game.cutscenes, conform: short), "the dissolve needs 12 ticks of handle")
+        XCTAssertThrowsError(try EditExport.edl(cut(), sequences: game.cutscenes, conform: short)) {
+            XCTAssertTrue(($0 as? TrackError)?.message.contains("raise handles to at least 12 ticks") == true, "\($0)")
+        }
+        // The edit itself says so before anything renders.
+        let timeline = try cut().timeline(game.cutscenes)
+        XCTAssertEqual(timeline.dissolveHandles.map(\.ticks), [12])
+        XCTAssertEqual(timeline.handleWarnings(6).count, 1)
+        XCTAssertEqual(timeline.handleWarnings(12), [])
         XCTAssertEqual(EditExport.timecode(3600 * 30 + 31, fps: 30), "01:00:01:01")
     }
 }

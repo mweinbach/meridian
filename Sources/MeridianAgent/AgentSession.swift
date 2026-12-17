@@ -489,9 +489,18 @@ public final class AgentSession {
             return changed(game.slides[id])
         case "cutscene":
             let name = try a.string("name")
-            let sequence: Cutscene? = try a.patch("timeline", nil, schema: Catalog.timeline)
-            try game.setCutscene(sequence, named: name)
-            return changed(sequence)
+            var sequence: Cutscene? = try a.patch("timeline", nil, schema: Catalog.timeline)
+            // Keys other operations wrote (cameraMove, curves, poses) survive a timeline that leaves them out.
+            let old = game.cutscenes[name]
+            let kept = sequence != nil && sequence?.tracks == nil && old?.tracks?.isEmpty == false
+            if sequence?.tracks == nil { sequence?.tracks = old?.tracks }
+            if sequence?.tracks?.isEmpty == true { sequence?.tracks = nil }
+            if sequence != nil { sequence?.poses = old?.poses }
+            do { try game.setCutscene(sequence, named: name) }
+            catch let error as TrackError where kept {
+                throw Fault("\(error.message). The tracks were kept from the earlier timeline; send tracks to replace them, or [] to drop them")
+            }
+            return changed(game.cutscenes[name])
         case "director":
             try direct(a)
             return changed(game.cutsceneStatus)

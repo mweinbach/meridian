@@ -161,6 +161,36 @@ final class FilmOutputTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(RenderJob.self, from: Data(#"{"items":[],"extra":1}"#.utf8)))
     }
 
+    func testJobDecodingNamesTheFieldAndWhatItExpects() throws {
+        func message(_ item: String) -> String {
+            do { _ = try RenderJob.decode(Data(#"{"items":[{"output":"a.mov"},"#.utf8 + Data(item.utf8) + Data("]}".utf8))) }
+            catch { return (error as? RenderJobError)?.message ?? "\(error)" }
+            return "decoded"
+        }
+        XCTAssertEqual(message(#"{"output":"b.mov","width":"wide"}"#), "items[1].width: expected a whole number, found a string")
+        XCTAssertEqual(message(#"{"output":"b.mov","frameRange":[0,2.5]}"#), "items[1].frameRange: expected a whole number, found 2.5")
+        XCTAssertEqual(message(#"{"width":640}"#), "items[1].output: required")
+        XCTAssertEqual(message(#"{"output":"b.mov","renderer":"gpu"}"#), "items[1].renderer: expected one of metal, software, metalPath, cpuPath")
+        XCTAssertTrue(message(#"{"output":"b.####.exr","passes":["depth","fog"]}"#).hasPrefix("items[1].passes[1]: expected one of "))
+        for rate in ["23.976", #""24000/1001""#] {
+            XCTAssertTrue(message(#"{"output":"b.mov","fps":"# + rate + "}").hasPrefix("items[1].fps: expected 24, 25, 30 or 60, found \(rate)."))
+        }
+        XCTAssertEqual(message(#"{"output":"b.mov","fps":24.0}"#), "decoded")
+    }
+
+    func testHUDErrorsNameTheFieldThatRulesItOut() {
+        func problem(_ item: RenderJobItem) -> String? {
+            do { _ = try item.plan() } catch { return (error as? RenderJobError)?.message }
+            return nil
+        }
+        var still = RenderJobItem(output: "s.####.png")
+        (still.hud, still.frameRange) = (true, [1, 3])
+        XCTAssertEqual(problem(still), "codec, audio and hud apply to movies")
+        var blurred = RenderJobItem(output: "m.mov")
+        (blurred.hud, blurred.shutter, blurred.shutterSamples) = (true, 180, 4)
+        XCTAssertEqual(problem(blurred), "hud draws captions on whole ticks; it does not combine with cache, shutterSamples or subTick blend or velocity")
+    }
+
     func testPathTracerSeedsAreStableAndSequenceSeedsDecorrelate() throws {
         let scene = RenderScene(camera: Camera(position: D3(0, 1, 0), pitch: -0.3), draws: [quad(material: Material(roughness: 0.5))])
         let settings = try RenderSettings(width: 24, height: 16)

@@ -61,7 +61,7 @@ final class RenderTimingTests: XCTestCase {
         XCTAssertEqual(draft.problem, "frameRange applies to EXR and PNG sequences")
         draft.timing.frameRange = nil
         draft.hud = true
-        XCTAssertEqual(draft.problem, "the HUD draws whole ticks; omit hud for cached and sub-tick renders")
+        XCTAssertEqual(draft.problem, "hud draws captions on whole ticks; it does not combine with cache, shutterSamples or subTick blend or velocity")
         draft.hud = false
         draft.timing.cache = .file(URL(fileURLWithPath: "/tmp/cache.bin"))
         XCTAssertEqual(draft.problem, "cache must end in .mcache")

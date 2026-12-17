@@ -333,7 +333,7 @@ struct Catalog: Encodable {
         "slide": Operation("Move a kinematic root to a world point. A null destination stops it.", required: ["name", "to"], [
             "name": "object ID", "to": "world position or null", "duration": "duration in ticks, default 60"
         ]),
-        "cutscene": Operation("Set a named, 60 Hz in-engine sequence, or remove it by sending null.", required: ["name", "timeline"], [
+        "cutscene": Operation("Set a named, 60 Hz in-engine sequence, or remove it by sending null. A timeline without tracks keeps the sequence's tracks and pose stacks. Returns the stored sequence.", required: ["name", "timeline"], [
             "name": "unique sequence name", "timeline": "timeline object with duration and camera keys, or null"
         ]),
         "director": Operation("Control the active cutscene. Returns its status or null after playback ends.", required: ["action"], [

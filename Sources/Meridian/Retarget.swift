@@ -9,6 +9,7 @@ public struct Retarget: Codable, Sendable, Hashable {
     /// Blend from the target's authored rest pose to the transferred pose.
     public var weight: Float
     /// Apply the source skeleton's displacement within the current loop.
+    /// Without it the root keeps only its vertical offset, so a cycle plays in place.
     public var rootMotion: Bool
 
     public init(source: String, clip: String, bones: [String: String] = [:], weight: Float = 1,

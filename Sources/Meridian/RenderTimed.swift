@@ -34,8 +34,10 @@ extension RenderJobPlan {
             try check(item.contactSheet != true && item.animatic != true, "contact sheets and animatics do not read caches")
         }
         try check(item.bake == nil || item.cache != nil, "bake needs a cache")
-        let timed = (item.cache != nil && !edit) || samplesTime(item) || item.frameRange != nil
-        try check(!timed || item.hud != true, "the HUD draws whole ticks; omit hud for cached and sub-tick renders")
+        // Frame sequences reject hud later, with every other movie-only field.
+        let timed = (item.cache != nil && !edit) || samplesTime(item)
+        try check(format != .movie || !timed || item.hud != true,
+                  "hud draws captions on whole ticks; it does not combine with \(edit ? "" : "cache, ")shutterSamples or subTick blend or velocity")
     }
 
     /// Rendered at exact frame times: from a cache, between ticks or as a frame range.
