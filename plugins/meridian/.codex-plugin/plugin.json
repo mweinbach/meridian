@@ -5,6 +5,7 @@
   "author": {
     "name": "Meridian"
   },
+  "license": "MIT",
   "keywords": ["3d", "game-engine", "animation", "physics", "rendering", "modeling"],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

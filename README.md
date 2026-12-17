@@ -80,9 +80,11 @@ MERIDIAN_VERIFY_MARA=1 swift test -c release -j 4
 Use `./script/build_and_run.sh --stormwatch` or `./script/build_and_run.sh --studio --stormwatch` to open the original foundry level. After its opening, use **G** at the kiln, cross the boardwalk with **W** and use **F** at the flywheel.
 
 ```sh
-swift test -j 4
+swift test -c release
 swift run -c release meridian run Examples/stormwatch-replay.jsonl
 ```
+
+Run the tests optimized. The whole suite takes about five minutes that way on an M5 Ultra and about two hours in a debug build.
 
 The [replay check](Examples/stormwatch-replay.jsonl) runs the saved scene for 1,110 ticks. It checks the opening, breach, boardwalk contact, steward route, pendulum joint, moving gate, power restoration, finale and return to gameplay. To regenerate the editable scene from the Foundry assets, run `swift run -c release meridian run Examples/stormwatch.jsonl`. That command replaces `Examples/stormwatch.scene.json`.
 
@@ -123,3 +125,9 @@ The CLI accepts one JSON object per line. The schema lists operations, fields an
 - The [Android build](Android/build.sh) needs the Swift 6.3.3 Android SDK, its configured NDK, Android SDK platform 36, build-tools 36.0.0, JDK and zip. Run `Android/build.sh arm64-v8a Examples/Breakwater dist/Breakwater-arm64-v8a.apk --max-texture 512`. The player uses EGL and OpenGL ES 3 with adaptive internal resolution, a display-resolution HUD, AAudio and touch input. Software rendering is the fallback. Use the left half to walk, the right half to look, and the lower-right prompt to skip a cinematic.
 - iOS hosts can import the `Meridian` library and use `AppleRenderer`, `AppleSound` and `Game`. This project does not include a standalone iOS application.
 - The portable library and CLI use SwiftPM. The CI workflow covers macOS, Linux and Windows builds. Local cross-compilation alone does not establish device performance.
+
+## License
+
+Meridian is available under the [MIT License](LICENSE). It covers the engine, the tools, the plugin, the guides and the example content made for this project.
+
+The examples also use some CC0 assets by other artists: the character and harbor sources listed in the [Breakwater credits](Examples/Breakwater/CREDITS.md), the [Tucker Wreck](https://polyhaven.com/a/tucker_wreck) sky in Sluice, and [Ship Pinnace](https://polyhaven.com/a/ship_pinnace) by James Ray Cock, Rico Cilliers, Nicolò Zubbini and Yann Kervran in `Examples/Models/Pinnace.glb`.

@@ -5,6 +5,7 @@
   "author": {
     "name": "Meridian"
   },
+  "license": "MIT",
   "homepage": "https://github.com/mweinbach/meridian",
   "keywords": ["3d", "game-engine", "animation", "physics", "rendering", "modeling"]
 }
