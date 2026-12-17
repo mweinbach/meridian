@@ -204,3 +204,47 @@ struct RayBVH: Sendable {
         }
     }
 }
+
+extension RayBounds {
+    /// Squared distance from a point to the box; zero inside.
+    @inline(__always)
+    func squaredDistance(to p: V3) -> Float {
+        let d = pointwiseMax(pointwiseMax(low - p, p - high), .zero)
+        return dot(d, d)
+    }
+}
+
+extension RayBVH {
+    /// Visit items whose boxes lie within `limit` (a squared distance) of a
+    /// point, nearer children first. The visitor may tighten the limit. Items
+    /// exactly at the limit are visited, so a tie can be settled by index.
+    @inline(__always)
+    func visit(near p: V3, limit: inout Float, _ visitor: (Int, inout Float) -> Void) {
+        guard let root = nodes.first, root.box.squaredDistance(to: p) <= limit else { return }
+        withUnsafeTemporaryAllocation(of: Pending.self, capacity: Self.depthLimit + 1) { pending in
+            var top = 0, current = 0
+            while true {
+                let node = nodes[current]
+                if node.count > 0 {
+                    for i in node.start..<(node.start + node.count) { visitor(indices[i], &limit) }
+                } else {
+                    let a = nodes[node.start].box.squaredDistance(to: p), b = nodes[node.start + 1].box.squaredDistance(to: p)
+                    let near = a <= b ? node.start : node.start + 1, far = a <= b ? node.start + 1 : node.start
+                    if max(a, b) <= limit {
+                        pending[top] = Pending(index: far, entry: max(a, b))
+                        top += 1
+                    }
+                    if min(a, b) <= limit {
+                        current = near
+                        continue
+                    }
+                }
+                repeat {
+                    guard top != 0 else { return }
+                    top -= 1
+                } while pending[top].entry > limit
+                current = pending[top].index
+            }
+        }
+    }
+}

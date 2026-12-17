@@ -1,0 +1,168 @@
+import Foundation
+
+/// The camera of an asset preview, kept as data so a picture can be pointed
+/// at. The object is scaled to a unit stage with `target` at the middle of
+/// the image. `ray` turns a place in the picture back into a ray in the
+/// object's own space, which is how an agent that has looked at a preview
+/// aims a brush at what it saw.
+public struct InspectionView: Codable, Sendable, Equatable {
+    public var yaw, pitch: Float
+    /// Object-space point at the center of the image.
+    public var target: V3
+    /// Object extent in meters that fills the stage at zoom 1.
+    public var size: Float
+    /// Narrows the lens and never moves the eye, so a close look stays outside the object. 0.25...50.
+    public var zoom: Float
+    /// Output pixels.
+    public var width, height: Int
+
+    public init(yaw: Float = 0.26, pitch: Float = -0.065, target: V3, size: Float, zoom: Float = 1,
+                width: Int = 640, height: Int = 640) {
+        self.yaw = yaw
+        self.pitch = pitch
+        self.target = target
+        self.size = size
+        self.zoom = zoom
+        self.width = width
+        self.height = height
+    }
+
+    /// Frame a box: its center in the middle, its longest side filling the stage.
+    public init(framing low: V3, _ high: V3, yaw: Float = 0.26, pitch: Float = -0.065, zoom: Float = 1,
+                width: Int = 640, height: Int = 640) {
+        self.init(yaw: yaw, pitch: pitch, target: (low + high) * 0.5, size: (high - low).max(), zoom: zoom,
+                  width: width, height: height)
+    }
+
+    public func validate() throws {
+        guard size.isFinite, size > 0, PolyBuilder.valid(target) else { throw ModelingError("The view has no visible extent") }
+        guard (0.25...50).contains(zoom) else { throw ModelingError("View zoom must be 0.25...50") }
+        guard (1...8192).contains(width), (1...8192).contains(height) else { throw ModelingError("View pixels must be 1...8192") }
+        guard camera.isValid else { throw ModelingError("Invalid inspection camera") }
+    }
+
+    public var aspect: Float { Float(width) / Float(height) }
+
+    /// The camera on the unit stage, where the object is scaled by `1 / size` about `target`.
+    public var camera: Camera {
+        let fov: Float = 0.56
+        var camera = Camera(yaw: yaw, pitch: pitch, fovY: zoom == 1 ? fov : 2 * atanf(tanf(fov * 0.5) / zoom), near: 0.01, far: 100)
+        camera.position = -D3(camera.forward) * (2.24 * max(1, Double(height) / Double(width)))
+        return camera
+    }
+
+    /// The eye in object space.
+    public var eye: V3 { target + V3(camera.position) * size }
+
+    /// The object-space ray through a place in the picture: [0, 0] is the top left corner, [1, 1] the bottom right.
+    public func ray(through uv: V2) -> (origin: V3, direction: V3) {
+        (eye, camera.ray(through: uv, aspect: aspect))
+    }
+
+    /// Where an object-space point appears, and its depth from the eye in meters. Nil behind the eye.
+    public func project(_ point: V3) -> (uv: V2, depth: Float)? {
+        let camera = camera, offset = point - eye, depth = dot(offset, camera.forward)
+        guard depth > 0 else { return nil }
+        let extent = tanf(camera.fovY * 0.5) * depth
+        return (V2(0.5 + dot(offset, camera.right) / (2 * extent * aspect), 0.5 - dot(offset, camera.up) / (2 * extent)), depth)
+    }
+}
+
+/// Where a stroke goes, written the way its author knows it: as points near
+/// the object, or as places in a picture of it. Resolving one against a
+/// surface gives samples that lie on that surface.
+public struct BrushPath: Codable, Sendable, Equatable {
+    /// Object-space points. Each is moved to the nearest point of the surface.
+    public var points: [V3]?
+    /// Places in the picture `view` describes, [0, 0] top left to [1, 1] bottom right.
+    public var pixels: [V2]?
+    public var view: InspectionView?
+    /// One pressure per point or pixel. Default 1 throughout.
+    public var pressure: [Float]?
+    /// Pass through the points in a smooth curve rather than straight lines.
+    public var curved: Bool?
+
+    public init(points: [V3]? = nil, pixels: [V2]? = nil, view: InspectionView? = nil, pressure: [Float]? = nil, curved: Bool? = nil) {
+        self.points = points
+        self.pixels = pixels
+        self.view = view
+        self.pressure = pressure
+        self.curved = curved
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case points, pixels, view, pressure, curved }
+
+    public init(from decoder: Decoder) throws {
+        try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "path")
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(points: try c.decodeIfPresent([V3].self, forKey: .points), pixels: try c.decodeIfPresent([V2].self, forKey: .pixels),
+                  view: try c.decodeIfPresent(InspectionView.self, forKey: .view),
+                  pressure: try c.decodeIfPresent([Float].self, forKey: .pressure),
+                  curved: try c.decodeIfPresent(Bool.self, forKey: .curved))
+    }
+
+    public func validate() throws {
+        guard (points == nil) != (pixels == nil) else { throw ModelingError("A path takes either points or pixels") }
+        let count = points?.count ?? pixels?.count ?? 0
+        guard (1...4096).contains(count) else { throw ModelingError("A path takes 1...4096 points") }
+        guard points?.allSatisfy(PolyBuilder.valid) != false, pixels?.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 16 && abs($0.y) <= 16 }) != false else {
+            throw ModelingError("Path points must be finite and in range")
+        }
+        guard pressure.map({ values in values.count == count && values.allSatisfy { (0...1).contains($0) } }) != false else {
+            throw ModelingError("A path takes one pressure of 0...1 per point")
+        }
+        if pixels != nil {
+            guard let view else { throw ModelingError("A path of pixels needs the view they were read from") }
+            try view.validate()
+        }
+    }
+
+    /// The path laid on a surface, with a sample at least every `step`
+    /// meters or so. A path of pixels that leaves the object splits there:
+    /// each returned run is one unbroken stroke. Throws when all of it misses.
+    public func samples(on surface: SurfaceTree, step: Float) throws -> [[BrushSample]] {
+        try validate()
+        let marks = points ?? pixels!.map { V3($0.x, $0.y, 0) }
+        /// Meters one unit of the path's own coordinates spans, for choosing how finely to cut it.
+        let unit = pixels == nil ? 1 : view!.size / view!.zoom * max(1, view!.aspect) * 1.5
+        func place(_ q: V3, _ pressure: Float) -> BrushSample? {
+            let hit: SurfaceTree.Hit?
+            if let view {
+                let ray = view.ray(through: V2(q.x, q.y))
+                hit = pixels == nil ? surface.closest(to: q) : surface.raycast(from: ray.origin, direction: ray.direction, frontOnly: true)
+            } else { hit = surface.closest(to: q) }
+            return hit.map { BrushSample($0.position, normal: $0.normal, pressure: pressure) }
+        }
+        var runs: [[BrushSample]] = [], run: [BrushSample] = []
+        func add(_ q: V3, _ pressure: Float) {
+            if let sample = place(q, pressure) { run.append(sample) }
+            else if !run.isEmpty {
+                runs.append(run)
+                run = []
+            }
+        }
+        add(marks[0], pressure?[0] ?? 1)
+        for i in 1..<max(1, marks.count) {
+            let a = marks[i - 1], b = marks[i], before = marks[max(0, i - 2)], after = marks[min(marks.count - 1, i + 1)]
+            let from = pressure?[i - 1] ?? 1, to = pressure?[i] ?? 1
+            let pieces = max(1, min(4096, Int((length(b - a) * unit / max(step, 1e-9)).rounded(.up))))
+            for k in 1...pieces {
+                let t = Float(k) / Float(pieces)
+                var q = k == pieces ? b : mix(a, b, t)
+                if curved == true, k < pieces {
+                    // Catmull-Rom through the neighbors.
+                    let m0 = (b - before) * 0.5, m1 = (after - a) * 0.5, t2 = t * t, t3 = t2 * t
+                    let p0 = a * (2 * t3 - 3 * t2 + 1), p1 = b * (3 * t2 - 2 * t3)
+                    q = p0 + p1 + m0 * (t3 - 2 * t2 + t) + m1 * (t3 - t2)
+                }
+                add(q, from + (to - from) * t)
+            }
+        }
+        if !run.isEmpty { runs.append(run) }
+        guard !runs.isEmpty else { throw ModelingError("The path does not meet the surface") }
+        guard runs.reduce(0, { $0 + $1.count }) <= BrushStroke.maximumSamples else {
+            throw ModelingError("The path is too long for its brush; use a larger radius or split it")
+        }
+        return runs
+    }
+}

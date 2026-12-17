@@ -4,7 +4,9 @@ import Meridian
 extension Catalog {
     static let previewAsset = Operation("Inspect a texture, HDR panorama, material set, mesh or one model pose without altering the level. Returns an inline image over MCP.", required: ["name"], [
         "name": "asset or material key", "width": "output pixels, default 640", "height": "default 640 or the texture aspect ratio",
-        "yaw": "inspection camera heading in radians", "pitch": "camera tilt in radians", "exposure": "exposure offset in stops",
+        "yaw": "inspection camera heading in radians", "pitch": "camera tilt in radians",
+        "target": "model-space point [x,y,z] at the middle of the picture, default the center", "zoom": "0.25...50, default 1. Above 1 looks closer.",
+        "exposure": "exposure offset in stops",
         "animation": "optional model clip name", "time": "clip time in seconds", "backend": "software or metal for geometry",
         "reach": "optional named two-bone reach in model space",
         "png": "optional output path"
@@ -69,12 +71,12 @@ extension AgentSession {
             }
             let size = (hi - lo).max()
             guard size.isFinite, size > 0 else { throw Fault("Asset has no visible extent") }
-            let scale = V3(repeating: 1 / size)
-            let yaw = try a.float("yaw", default: 0.26), pitch = try a.float("pitch", default: -0.065)
-            var camera = Camera(yaw: yaw, pitch: pitch, fovY: 0.56, near: 0.01, far: 100)
-            guard camera.isValid else { throw Fault("Invalid inspection camera") }
-            camera.position = -D3(camera.forward) * (2.24 * max(1, Double(height) / Double(width)))
-            let offset = -(lo + hi) * scale * 0.5 - V3(camera.position)
+            var view = InspectionView(framing: lo, hi, yaw: try a.float("yaw", default: 0.26), pitch: try a.float("pitch", default: -0.065),
+                                      zoom: try a.float("zoom", default: 1), width: width, height: height)
+            view.target = try a.vector("target", default: view.target)
+            try view.validate()
+            let scale = V3(repeating: 1 / size), yaw = view.yaw, camera = view.camera
+            let offset = -view.target * scale - V3(camera.position)
             var draws = parts.map { Draw(mesh: $0.mesh, material: $0.material, offset: offset, scale: scale) }
             // The wall is a backdrop, not a lamp: it lights nothing it stands behind.
             var wall = Material(color: .zero, roughness: 1, emission: V3(0.034, 0.043, 0.06))
