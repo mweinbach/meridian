@@ -148,6 +148,17 @@ final class USDAnimationImportTests: XCTestCase {
         XCTAssertNil(quiet.sequence)
     }
 
+    func testTheStageEndTimeSetsTheLength() throws {
+        // The end time code lasts one code: codes 10 through 57 are 48 codes, two seconds at 24.
+        let ended = door.replacingOccurrences(of: "startTimeCode = 10", with: "startTimeCode = 10\n    endTimeCode = 57")
+        let (game, _) = try load(try write(ended, "ended.usda")) { $0.sequence = "Open" }
+        XCTAssertEqual(game.cutscenes["Open"]?.duration, 120)
+        // An end time before the last sample never cuts the animation short.
+        let early = door.replacingOccurrences(of: "startTimeCode = 10", with: "startTimeCode = 10\n    endTimeCode = 20")
+        let (short, _) = try load(try write(early, "early.usda")) { $0.sequence = "Open" }
+        XCTAssertEqual(short.cutscenes["Open"]?.duration, 60)
+    }
+
     func testAnimationImportIsBoundedAndValidated() throws {
         let url = try write(door)
         XCTAssertThrowsError(try load(url) { $0.sequence = "Open"; $0.maxSamples = 2 })
