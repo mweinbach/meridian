@@ -38,7 +38,7 @@ import Meridian
     }
 
     var outputURL: URL {
-        let path = plan.format == .movie ? plan.output : plan.path(frame: 0)
+        let path = plan.format == .movie || plan.contactSheet ? plan.output : plan.path(frame: 0)
         return URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL
     }
 
@@ -155,7 +155,7 @@ import Meridian
     /// Frames for a job on a worker thread. The raster renderer lives on the
     /// main actor and is borrowed one frame at a time; a cancel stops before the next frame.
     nonisolated static func frames(_ plan: RenderJobPlan, raster: AppleRenderer?) throws -> FrameRenderer {
-        let inner: FrameRenderer
+        var inner: FrameRenderer
         if let raster {
             inner = FrameRenderer(name: "Metal raster", indirect: true) { scene, settings, _ in
                 try DispatchQueue.main.sync { try MainActor.assumeIsolated { try raster.render(scene, settings: settings) } }
@@ -167,13 +167,24 @@ import Meridian
                 scene, settings, seed in
                 try tracer.render(scene, settings: settings, samples: plan.samples, bounces: plan.bounces, denoise: plan.denoise, seed: seed)
             }
+            inner.traced = { scene, settings, seed, count in
+                try tracer.render(scene, settings: settings, samples: count, bounces: plan.bounces, denoise: plan.denoise, seed: seed)
+            }
         } else {
             inner = try FrameRenderer.portable(plan)
         }
-        return FrameRenderer(name: inner.name, indirect: inner.indirect, samples: inner.samples, bounces: inner.bounces) {
+        let render = inner.render
+        var frames = FrameRenderer(name: inner.name, indirect: inner.indirect, samples: inner.samples, bounces: inner.bounces) {
             try Task.checkCancellation()
-            return try inner.render($0, $1, $2)
+            return try render($0, $1, $2)
         }
+        if let traced = inner.traced {
+            frames.traced = {
+                try Task.checkCancellation()
+                return try traced($0, $1, $2, $3)
+            }
+        }
+        return frames
     }
 
     /// Progress for each encoded movie frame, timed from the one before.

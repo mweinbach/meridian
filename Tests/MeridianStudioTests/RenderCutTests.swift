@@ -109,6 +109,8 @@ final class RenderCutTests: XCTestCase {
         XCTAssertThrowsError(try queue.enqueueAll(draft(out, .shot("missing")).item(), from: game, base: out))
         await queue.idle()
         for entry in [one, cut, contact] + every { XCTAssertEqual(entry.status, .done, entry.plan.name) }
+        XCTAssertEqual(contact.outputURL.lastPathComponent, "Sheet.png", "a sheet is one file with no frame number")
+        XCTAssertEqual(one.outputURL.lastPathComponent, "Handles.0001.png")
         XCTAssertEqual(cut.written, 12)
         XCTAssertTrue(FileManager.default.fileExists(atPath: out.appendingPathComponent("Sheet.png").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: out.appendingPathComponent("S_two.0001.png").path))

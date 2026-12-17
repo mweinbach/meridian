@@ -176,6 +176,27 @@ final class RenderQueueTests: XCTestCase {
         XCTAssertEqual(try files.contentsOfDirectory(atPath: out.path), ["Next.mp4"], "no partial movie or temporary file is left")
     }
 
+    /// A frame sampled at several times shares its paths between them, as on the command line.
+    @MainActor func testPathTracersSplitTheirSamplesAcrossTheShutter() throws {
+        let game = Game(terrain: false)
+        try game.upsert(Entity(id: "Box", position: D3(0, 0, -3)))
+        let scene = game.scene(indirect: false)
+        func frames(_ renderer: RenderJobRenderer) throws -> (RenderJobPlan, FrameRenderer) {
+            var item = RenderJobItem(output: "####.png")
+            (item.width, item.height, item.renderer) = (16, 16, renderer)
+            if renderer != .software { item.samples = 16 }
+            let plan = try item.plan()
+            return (plan, try RenderQueue.frames(plan, raster: nil))
+        }
+        let (plan, cpu) = try frames(.cpuPath)
+        let split = try XCTUnwrap(cpu.traced)(scene, plan.settings, 1, 2)
+        let two = try RayRenderer().render(scene, settings: plan.settings, samples: 2, bounces: plan.bounces, seed: 1)
+        XCTAssertEqual(split.pixels, two.pixels, "traces the share it is given")
+        XCTAssertNotEqual(split.pixels, try cpu.render(scene, plan.settings, 1).pixels)
+        XCTAssertNil(try frames(.software).1.traced)
+        if (try? MetalRayRenderer()) != nil { XCTAssertNotNil(try frames(.metalPath).1.traced) }
+    }
+
     @MainActor func testMovieJobsSampleBetweenTicks() async throws {
         guard #available(macOS 26, *) else { throw XCTSkip("Movie output needs macOS 26") }
         let out = try folder()
