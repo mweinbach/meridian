@@ -64,6 +64,8 @@ final class EntityErrorTests: XCTestCase {
             let cases: [(String, [String])] = [
                 (#"{"op":"put","name":"Hull","body":"dynamic","displacement":0.5,"buoyancy":2}"#,
                  ["Entity Hull:", "displacement and buoyancy", "set one"]),
+                (#"{"op":"put","name":"Post","solid":true,"friction":0.4,"twoSided":true}"#,
+                 ["friction, twoSided need a body", "kinematic"]),
                 (#"{"op":"put","name":"Hull","body":"dynamic","waveDamping":0.5}"#,
                  ["waveDamping needs a displacement above 0"]),
                 (#"{"op":"put","name":"Pool","basin":{"columns":8,"rows":8,"cellSize":0.125,"level":0.5},"liquid":{"size":[1,1,1],"spacing":0.05}}"#,

@@ -23,7 +23,7 @@ extension Catalog {
         "colliderAxis": "long axis of a capsule or cylinder collider: x | y | z, default y. Null clears.",
         "hullVertices": "most vertices a hull collider, or each part of a decomposed one, may keep: 4...64, default 32. Null clears.",
         "colliderParts": "most convex parts a decomposed collider may have: 1...32, default 8. Null clears.",
-        "twoSided": "boolean; a mesh collider that also collides from behind its faces. Null clears."
+        "twoSided": "boolean; a body's mesh collider also collides from behind its faces. Does not change how it is drawn. Null clears."
     ]
 
     static func colliderParameter(_ name: String, _ description: String, operation: String) -> JSON? {

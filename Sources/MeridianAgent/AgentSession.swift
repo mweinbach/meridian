@@ -1017,10 +1017,13 @@ public final class AgentSession {
             if let velocity = a.fields["angularVelocity"] { body.angularVelocity = try velocity.vector("angularVelocity") }
             try editCollider(&body, a)
             e.body = body
-        } else if (["mass", "restitution", "friction", "gravity", "angularVelocity", "collider", "buoyancy", "ballast",
-                    "displacement", "waterDrag", "waveDamping", "solidFraction", "radiusOfGyration"] + Catalog.colliderFields.keys)
-            .contains(where: { a.fields[$0] != nil }) {
-            throw Fault("Physics properties require a body")
+        } else {
+            let physical = Set(["mass", "restitution", "friction", "gravity", "angularVelocity", "collider", "buoyancy", "ballast",
+                                "displacement", "waterDrag", "waveDamping", "solidFraction", "radiusOfGyration"] + Catalog.colliderFields.keys)
+            let given = a.fields.keys.filter(physical.contains).sorted()
+            guard given.isEmpty else {
+                throw Fault("\(given.joined(separator: ", ")) \(given.count == 1 ? "needs" : "need") a body. Add \"body\":\"kinematic\" for an object that stays in place or \"dynamic\" for one that falls. solid alone is a plain box")
+            }
         }
         return e
     }
