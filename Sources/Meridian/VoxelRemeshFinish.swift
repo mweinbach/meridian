@@ -100,7 +100,7 @@ struct VoxelFinish: Sendable {
     /// Pull vertices toward the nearest point of the input that faces the same
     /// way, so detail finer than a voxel comes back. A point on the far side of
     /// a thin part faces the other way and is passed over.
-    func project(_ skin: inout VoxelSkin, _ neighbours: VoxelNeighbours, amount: Float) {
+    func project(_ skin: inout VoxelSkin, amount: Float) {
         let positions = skin.positions, feature = skin.feature, normal = normals(skin), reach = 2 * cell, sign: Float = flipped ? -1 : 1
         skin.positions = perVertex(positions.count) { v in
             let p = positions[v]
@@ -192,20 +192,75 @@ struct VoxelFinish: Sendable {
 
     /// The finished polygon mesh. With a sharp angle, edges bent more than it are marked sharp.
     func polygons(_ skin: VoxelSkin, sharpAngle: Float?) throws -> PolyMesh {
-        var builder = PolyBuilder(positions: skin.positions)
-        builder.corners.reserveCapacity(4 * skin.quads.count)
-        builder.faceStart.reserveCapacity(skin.quads.count + 1)
-        for q in skin.quads {
-            builder.corners += [Int(q.x), Int(q.y), Int(q.z), Int(q.w)]
-            builder.faceStart.append(builder.corners.count)
-        }
-        builder.uvs = [V2](repeating: .zero, count: builder.corners.count)
-        builder.parts = [Int](repeating: 0, count: skin.quads.count)
-        let mesh = try builder.build(keepingUnused: true)
+        let mesh = try PolyMesh.closedQuads(skin.positions, skin.quads)
         guard let sharpAngle else { return mesh }
         let sharp = (0..<mesh.edgeCount).map { (mesh.dihedral($0) ?? 0) > sharpAngle }
         return PolyMesh(positions: mesh.positions, faceStart: mesh.faceStart, corners: mesh.corners, uvs: mesh.uvs, parts: mesh.parts,
                         creases: mesh.creases, sharp: sharp, twins: mesh.twins, cornerFaces: mesh.cornerFaces, edges: mesh.edges,
                         edgeCorners: mesh.edgeCorners, vertexCorners: mesh.vertexCorners)
+    }
+}
+
+extension PolyMesh {
+    /// A closed, manifold mesh of quads, indexed as `PolyBuilder` indexes it
+    /// but by sorting edges rather than hashing them. Anything else is handed
+    /// to `PolyBuilder`, which names what is wrong.
+    static func closedQuads(_ positions: [V3], _ quads: [SIMD4<Int32>]) throws -> PolyMesh {
+        func slow() throws -> PolyMesh {
+            var builder = PolyBuilder(positions: positions)
+            for q in quads { builder.face([Int(q.x), Int(q.y), Int(q.z), Int(q.w)], [V2](repeating: .zero, count: 4), part: 0) }
+            return try builder.build(keepingUnused: true)
+        }
+        let count = 4 * quads.count
+        guard positions.allSatisfy(PolyBuilder.valid), 2 * quads.count <= maximumTriangles else { return try slow() }
+        var corners = [Int](repeating: 0, count: count)
+        for (f, q) in quads.enumerated() { for i in 0..<4 { corners[4 * f + i] = Int(q[i]) } }
+        @inline(__always) func next(_ h: Int) -> Int { h & 3 == 3 ? h - 3 : h + 1 }
+        @inline(__always) func prev(_ h: Int) -> Int { h & 3 == 0 ? h + 3 : h - 1 }
+        var keyed = [(UInt64, UInt32)](repeating: (0, 0), count: count)
+        for h in 0..<count {
+            let a = corners[h], b = corners[next(h)]
+            guard a != b else { return try slow() }
+            keyed[h] = ((UInt64(min(a, b)) << 32) | UInt64(max(a, b)), UInt32(h))
+        }
+        radixSort(&keyed)
+        var twins = [Int](repeating: -1, count: count)
+        var k = 0
+        while k < count {
+            guard k + 1 < count, keyed[k].0 == keyed[k + 1].0, k + 2 >= count || keyed[k + 2].0 != keyed[k].0 else { return try slow() }
+            let h = Int(keyed[k].1), g = Int(keyed[k + 1].1)
+            guard corners[h] == corners[next(g)] else { return try slow() }
+            twins[h] = g
+            twins[g] = h
+            k += 2
+        }
+        var seed = [Int](repeating: -1, count: positions.count), uses = [Int](repeating: 0, count: positions.count)
+        for h in 0..<count {
+            if seed[corners[h]] < 0 { seed[corners[h]] = h }
+            uses[corners[h]] += 1
+        }
+        var vertexCorners = [Int](repeating: -1, count: positions.count)
+        for v in positions.indices where seed[v] >= 0 {
+            // One fan per vertex: walking round from the first corner meets every corner of the vertex.
+            var h = seed[v], walked = 0
+            repeat {
+                walked += 1
+                h = twins[prev(h)]
+            } while h != seed[v] && walked <= uses[v]
+            guard walked == uses[v] else { return try slow() }
+            vertexCorners[v] = twins[prev(seed[v])]
+        }
+        var edges = [Int](repeating: -1, count: count), edgeCorners: [Int] = []
+        edgeCorners.reserveCapacity(count / 2)
+        for h in 0..<count where edges[h] < 0 {
+            edges[h] = edgeCorners.count
+            edges[twins[h]] = edgeCorners.count
+            edgeCorners.append(h)
+        }
+        return PolyMesh(positions: positions, faceStart: Array(stride(from: 0, through: count, by: 4)), corners: corners,
+                        uvs: [V2](repeating: .zero, count: count), parts: [Int](repeating: 0, count: quads.count),
+                        creases: [Float](repeating: 0, count: edgeCorners.count), sharp: [Bool](repeating: false, count: edgeCorners.count),
+                        twins: twins, cornerFaces: (0..<count).map { $0 >> 2 }, edges: edges, edgeCorners: edgeCorners,
+                        vertexCorners: vertexCorners)
     }
 }

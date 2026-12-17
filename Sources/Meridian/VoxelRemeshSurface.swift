@@ -76,7 +76,7 @@ struct VoxelRemesher: Sendable {
 
     /// Sample the field at one voxel size, made manifold unless only counting.
     func field(cell: Float, repair: Bool) throws -> VoxelRemeshField {
-        let shell = shellThickness(cell), reach = 2 * cell + shell * 0.5
+        let shell = shellThickness(cell), reach = 1.25 * cell + shell * 0.5
         let (low, high) = bounds
         let lattice = try VoxelLattice(low: low, high: high, cell: cell, margin: reach + 2 * cell, symmetry: options.symmetryAxis)
         let sampler = VoxelSampler(tree: tree, winding: winding, lattice: lattice, shellHalf: shell * 0.5, reach: reach,
@@ -132,9 +132,11 @@ struct VoxelRemesher: Sendable {
                                  threads: options.threads, flipped: soup.isInsideOut)
         finish.symmetrize(&skin.positions, skin)
         skin.fitted = skin.positions
-        let neighbours = VoxelNeighbours(skin)
-        for _ in 0..<options.smooth { finish.smooth(&skin, neighbours) }
-        if options.project > 0 { finish.project(&skin, neighbours, amount: options.project) }
+        if options.smooth > 0 {
+            let neighbours = VoxelNeighbours(skin)
+            for _ in 0..<options.smooth { finish.smooth(&skin, neighbours) }
+        }
+        if options.project > 0 { finish.project(&skin, amount: options.project) }
         var merged = 0
         let held = finish.unfold(&skin)
         if options.adaptivity > 0 { merged = VoxelAdaptive(finish: finish).merge(&skin, adaptivity: options.adaptivity) }

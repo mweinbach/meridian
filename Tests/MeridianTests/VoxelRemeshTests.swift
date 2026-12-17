@@ -51,4 +51,13 @@ final class VoxelRemeshTests: XCTestCase {
         XCTAssertEqual(one, many)
         XCTAssertEqual(one.positions.map { $0.x.bitPattern }, many.positions.map { $0.x.bitPattern })
     }
+
+    func testSortedQuadIndexMatchesTheBuilder() throws {
+        let mesh = try PolyMesh(Mesh.sphere(segments: 32)).voxelRemeshed(VoxelRemeshOptions(resolution: 20)).mesh
+        var builder = PolyBuilder(positions: mesh.positions)
+        for f in 0..<mesh.faceCount { builder.face(mesh.faceVertices(f), [V2](repeating: .zero, count: 4), part: 0) }
+        XCTAssertEqual(try builder.build(keepingUnused: true), mesh)
+        // A pair of quads sharing an edge the same way round is not manifold; the builder names it.
+        XCTAssertThrowsError(try PolyMesh.closedQuads([V3(0, 0, 0), V3(1, 0, 0), V3(1, 1, 0), V3(0, 1, 0)], [SIMD4(0, 1, 2, 3), SIMD4(0, 1, 2, 3)]))
+    }
 }

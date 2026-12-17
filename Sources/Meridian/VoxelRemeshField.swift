@@ -130,7 +130,7 @@ struct VoxelSampler: Sendable {
     /// mirror image under symmetry, ascending.
     func nearBlocks() -> [Int] {
         let h = lattice.cell, side = Float(VoxelLattice.side)
-        let margin = reach + h, halfDiagonal = 0.5 * (side - 1) * h * 3.0.squareRoot().float
+        let margin = reach + 0.25 * h, halfDiagonal = 0.5 * (side - 1) * h * 3.0.squareRoot().float
         let count = tree.triangles.count, chunk = 4096, jobs = (count + chunk - 1) / chunk
         let mirrors = lattice.symmetry == nil ? [false] : [false, true]
         let found = formParallelMap(jobs, threads: threads) { job -> [Int] in
@@ -233,7 +233,12 @@ struct VoxelSampler: Sendable {
         return marked.flatMap { $0 }
     }
 
-    /// Per-point values of the given blocks, in their order.
+    /// Per-point values of the given blocks, in their order. Winding numbers
+    /// are found only within `reach` of the surface. No triangle lies between a
+    /// point beyond it and a lattice neighbour, so such points take the answer
+    /// of the known points their group touches within the block; a group that
+    /// touches none asks at its first point, and a group whose neighbours
+    /// disagree, as across a large hole, asks at every point.
     func sample(_ blocks: [Int]) -> (inside: [UInt8], distance: [Float], shelled: Int) {
         let portion = 8, jobs = (blocks.count + portion - 1) / portion
         let parts = formParallelMap(jobs, threads: threads) { job -> ([UInt8], [Float], Int) in
@@ -241,16 +246,56 @@ struct VoxelSampler: Sendable {
             let range = job * portion..<min(blocks.count, (job + 1) * portion)
             inside.reserveCapacity(range.count * VoxelLattice.volume)
             distance.reserveCapacity(range.count * VoxelLattice.volume)
+            var state = [Int8](repeating: 0, count: VoxelLattice.volume), group = [Int32](repeating: -1, count: VoxelLattice.volume)
+            var points = [V3](repeating: .zero, count: VoxelLattice.volume), stack: [Int] = [], members: [Int] = []
             for b in range {
                 let base = lattice.block(blocks[b]) &* VoxelLattice.side
+                // 1 inside, -1 outside, 0 not yet known.
                 for local in 0..<VoxelLattice.volume {
                     let p = base &+ SIMD3(Int32(local & 7), Int32(local >> 3 & 7), Int32(local >> 6))
                     let point = lattice.world(lattice.canonical(V3(Float(p.x), Float(p.y), Float(p.z))))
-                    let (isInside, magnitude, sheet) = value(at: point)
-                    inside.append(isInside ? 1 : 0)
-                    distance.append(magnitude)
-                    if sheet && isInside { shelled += 1 }
+                    points[local] = point
+                    group[local] = -1
+                    if let hit = tree.closest(to: point, within: reach) {
+                        let (isInside, magnitude, sheet) = value(at: point, hit)
+                        state[local] = isInside ? 1 : -1
+                        distance.append(magnitude)
+                        if sheet && isInside { shelled += 1 }
+                    } else {
+                        state[local] = 0
+                        distance.append(reach)
+                    }
                 }
+                for seed in 0..<VoxelLattice.volume where state[seed] == 0 && group[seed] < 0 {
+                    group[seed] = Int32(seed)
+                    stack = [seed]
+                    members = []
+                    var vote: Int8 = 0, split = false
+                    func visit(_ n: Int) {
+                        if state[n] != 0 {
+                            if vote == 0 { vote = state[n] } else if vote != state[n] { split = true }
+                        } else if group[n] < 0 {
+                            group[n] = Int32(seed)
+                            stack.append(n)
+                        }
+                    }
+                    while let k = stack.popLast() {
+                        members.append(k)
+                        if k & 7 != 0 { visit(k - 1) }
+                        if k & 7 != 7 { visit(k + 1) }
+                        if k >> 3 & 7 != 0 { visit(k - 8) }
+                        if k >> 3 & 7 != 7 { visit(k + 8) }
+                        if k >> 6 != 0 { visit(k - 64) }
+                        if k >> 6 != 7 { visit(k + 64) }
+                    }
+                    if split {
+                        for k in members { state[k] = abs(winding.number(at: points[k])) > 0.5 ? 2 : -2 }
+                    } else {
+                        if vote == 0 { vote = abs(winding.number(at: points[seed])) > 0.5 ? 1 : -1 }
+                        for k in members { state[k] = vote * 2 }
+                    }
+                }
+                for local in 0..<VoxelLattice.volume { inside.append(state[local] > 0 ? 1 : 0) }
             }
             return (inside, distance, shelled)
         }
@@ -258,11 +303,9 @@ struct VoxelSampler: Sendable {
     }
 
     /// Inside, distance to the skin, and whether the point lies beside an open sheet.
-    @inline(__always) func value(at point: V3) -> (Bool, Float, Bool) {
+    @inline(__always) func value(at point: V3, _ hit: SurfaceTree.Hit) -> (Bool, Float, Bool) {
         let w = winding.number(at: point)
-        let hit = tree.closest(to: point, within: reach)
         let inside = abs(w) > 0.5
-        guard let hit else { return (inside, reach, false) }
         guard shellHalf > 0, !inside else { return (inside, hit.distance, false) }
         // Beside a sheet the winding number is near ±½ on either side, so it
         // is near 0 on the sheet itself; on a closed skin it is near ½ there.
