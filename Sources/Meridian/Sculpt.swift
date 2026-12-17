@@ -267,6 +267,22 @@ struct SculptView: @unchecked Sendable {
         let p = position(i), r = rings(i), open = spokes[r.upperBound - 1] < 0
         var sum = SculptSum(snap: areaSnap)
         var a = position(Int(ring[open ? r.lowerBound : r.upperBound - 1])) - p
+        if !open, r.count == 2 {
+            // Two faces that share both edges at this vertex: its neighbors alone span no area,
+            // so each quad adds the corner across from it.
+            for k in r {
+                let c = faces[Int(spokes[k])], b = position(Int(ring[k == r.lowerBound ? k + 1 : r.lowerBound])) - p
+                let a = position(Int(ring[k])) - p
+                guard c.w >= 0 else { sum.add(cross(a, b)); continue }
+                let at = c.x == Int32(i) ? 0 : c.y == Int32(i) ? 1 : c.z == Int32(i) ? 2 : 3
+                let far = position(Int(c[(at + 2) & 3])) - p
+                sum.add(cross(a, far))
+                sum.add(cross(far, b))
+            }
+            let total = sum.total, size = (total * total).sum()
+            guard size > 0 else { return n[i >> 8][i & 255] }
+            return V3(total / size.squareRoot())
+        }
         for k in (open ? r.lowerBound + 1 : r.lowerBound)..<r.upperBound {
             let b = position(Int(ring[k])) - p
             sum.add(cross(a, b))

@@ -586,7 +586,7 @@ public final class Game {
         return (level, root)
     }
 
-    private func invalidateDeformations(using key: String) {
+    func invalidateDeformations(using key: String) {
         invalidateOcean()
         groomRigs[key] = nil
         groomLevels[key] = nil
@@ -1581,6 +1581,8 @@ public final class Game {
         var ragdolls: [String: Ragdoll]? = nil
         var skeletons: [String: Skeleton]? = nil
         var bindings: [String: SkinBinding]? = nil
+        /// The content key of each sculpt; the surfaces are in their files.
+        var sculpts: [String: String]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1640,7 +1642,8 @@ public final class Game {
                                 couplings: mechanisms.couplings.isEmpty ? nil : mechanisms.couplings,
                                 ragdolls: ragdolls.isEmpty ? nil : ragdolls,
                                 skeletons: assets.rigging.skeletons.isEmpty ? nil : assets.rigging.skeletons,
-                                bindings: assets.rigging.bindings.isEmpty ? nil : assets.rigging.bindings)
+                                bindings: assets.rigging.bindings.isEmpty ? nil : assets.rigging.bindings,
+                                sculpts: assets.sculptKeys())
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1748,6 +1751,7 @@ public final class Game {
         } else if snapshot.meridianAssets != library.files {
             throw corrupt("its assets differ from the ones loaded, and no asset folder was given to load them from")
         }
+        try library.restoreSculpts(snapshot.sculpts ?? [:], fromFiles: root != nil)
         if let sky = snapshot.environment?.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
         if let presets = snapshot.environmentPresets {
             guard presets.count <= 128 else { throw corrupt("it has \(presets.count) environment presets; at most 128") }

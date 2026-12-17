@@ -18,6 +18,8 @@ struct Checkpoint {
     let files: [String: SceneAsset]
     let root: URL
     var state: EditorState
+    /// The sculpts the scene image names by key, held so that they outlive the engine's own short memory of them.
+    var sculpts: [String: Sculpt] = [:]
 }
 
 struct EntityDelta: Equatable {

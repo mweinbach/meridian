@@ -119,11 +119,12 @@ final class SculptTopology: @unchecked Sendable {
             for v in (p << shift)..<min(n, (p + 1) << shift) {
                 for i in Int(ringStart[v])..<Int(ringStart[v + 1]) {
                     if Int(ring[i]) >> shift != p { near.append(ring[i] >> Int32(shift)) }
-                    // The far corner of a quad is no neighbor, but its box reads this vertex.
+                    // The far corner of a quad is no neighbor, but the face's box reads this vertex,
+                    // and so does that corner's normal when only two faces meet there.
                     let f = Int(spokes[i])
                     if f >= 0 {
-                        let owner = Self.lowest(faces[f]) >> Int32(shift)
-                        if Int(owner) != p { near.append(owner) }
+                        let c = faces[f]
+                        for k in 0..<4 where c[k] >= 0 && Int(c[k]) >> shift != p { near.append(c[k] >> Int32(shift)) }
                     }
                 }
             }

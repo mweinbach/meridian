@@ -70,10 +70,11 @@ extension Game {
         let stage = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: stage, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: stage) }
-        for asset in meridianAssets.values {
+        for asset in meridianAssets.values where asset.kind != "sculpt" {
             try SceneAsset.copy(from: SceneAsset.resolve(asset.path, root: root),
                                 to: SceneAsset.resolve(asset.path, root: stage))
         }
+        try writeSculpts(assetRoot: stage)
         if let maxTexture {
             var cook = SurfaceCook(limit: maxTexture)
             try cook.run(game: self, stage: stage)

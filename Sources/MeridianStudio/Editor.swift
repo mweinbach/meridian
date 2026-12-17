@@ -291,13 +291,14 @@ enum StudioError: LocalizedError {
     }
 
     func checkpoint() throws -> Checkpoint {
-        try Checkpoint(data: game.save(), files: game.meridianAssets, root: root, state: editorState)
+        try Checkpoint(data: game.save(), files: game.meridianAssets, root: root, state: editorState, sculpts: game.sculpts)
     }
 
     /// Load a full scene image. The free camera is a view, not document state, so it stays.
     func restore(_ image: Checkpoint, keepingCamera: Bool = true) throws {
         let camera = game.camera
         // Reuse decoded models and textures. Only crossing an import boundary needs disk I/O.
+        Game.keep(sculpts: image.sculpts)
         if image.files == game.meridianAssets { try game.load(image.data) }
         else {
             try game.load(image.data, assetRoot: image.root)

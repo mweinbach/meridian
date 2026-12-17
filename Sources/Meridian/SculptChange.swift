@@ -133,6 +133,14 @@ struct SculptDigests: Sendable {
         return digest
     }
 
+    static func text(_ digest: StackDigest) -> String {
+        func hex(_ x: UInt64) -> String {
+            let text = String(x, radix: 16)
+            return String(repeating: "0", count: 16 - text.count) + text
+        }
+        return hex(digest.a) + hex(digest.b)
+    }
+
     mutating func all(_ s: Sculpt) -> StackDigest {
         var digest = s.topology.digest
         digest.mix(Self.fill(&vertices, s.vertices))
@@ -149,14 +157,7 @@ struct SculptDigests: Sendable {
 extension Sculpt: Equatable {
     /// 32 hexadecimal digits naming the exact content: form, masks, groups,
     /// connections, coordinates and saved base. Equal keys mean equal bytes.
-    public mutating func contentKey() -> String {
-        let digest = digests.all(self)
-        func hex(_ x: UInt64) -> String {
-            let text = String(x, radix: 16)
-            return String(repeating: "0", count: 16 - text.count) + text
-        }
-        return hex(digest.a) + hex(digest.b)
-    }
+    public mutating func contentKey() -> String { SculptDigests.text(digests.all(self)) }
 
     public var key: String {
         var copy = self
