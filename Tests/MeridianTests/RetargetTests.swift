@@ -41,6 +41,7 @@ final class RetargetTests: XCTestCase {
             let x = floats([0,0,0,1, s,0,0,s, 0,0,0,1], "VEC4")
             let z = floats([0,0,0,1, 0,0,s,s, 0,0,0,1], "VEC4")
             let translation = floats([0,1,0, 1,1,0, 2,1,0], "VEC3")
+            let bob = floats([0,1,0, 0,1.5,0, 0,1,0], "VEC3")
             func clip(_ name: String, tracks: [(Int, String, Int)]) -> Object {
                 let samplers = tracks.map { ["input": time, "output": $0.2] }
                 let channels: [Object] = tracks.enumerated().map { i, track in
@@ -50,7 +51,8 @@ final class RetargetTests: XCTestCase {
             }
             json["animations"] = [clip("Bend", tracks: [(2,"rotation",x), (1,"translation",translation)]),
                                   clip("Both", tracks: [(2,"rotation",x), (1,"rotation",z)]),
-                                  clip("Prop", tracks: [(4,"rotation",x)])]
+                                  clip("Prop", tracks: [(4,"rotation",x)]),
+                                  clip("Bob", tracks: [(1,"translation",bob)])]
         }
         json["buffers"] = [["byteLength": bytes.count, "uri": "data:application/octet-stream;base64," + bytes.base64EncodedString()] as Object]
         json["bufferViews"] = views
@@ -79,6 +81,18 @@ final class RetargetTests: XCTestCase {
         XCTAssertEqual(length(half[1].position - half[0].position), 2, accuracy: 1e-5)
         binding.weight = 0
         XCTAssertTrue(target.parts(retarget: binding, from: source, time: 1)[0].mesh === target.parts[0].mesh)
+    }
+
+    func testWithoutRootMotionTheHipsKeepTheirBob() throws {
+        let source = try rig(target: false, names: ["mixamorig:Hips", "mixamorig:LeftArm"])
+        let target = try rig(target: true, names: ["Pelvis", "upper_arm.L"])
+        var binding = Retarget(source: "actor", clip: "Bob")
+        let still = target.parts(retarget: binding, from: source, time: 1)[0].mesh.vertices
+        binding.rootMotion = true
+        let moving = target.parts(retarget: binding, from: source, time: 1)[0].mesh.vertices
+        // Only travel is dropped: a cycle that bobs keeps its planted feet on the ground.
+        XCTAssertLessThan(length(still[0].position - moving[0].position), 1e-5)
+        XCTAssertGreaterThan(abs(still[0].position.y - 5), 0.5)
     }
 
     func testParentMotionComposesExactlyOnceAcrossExplicitMapping() throws {
