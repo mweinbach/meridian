@@ -40,6 +40,17 @@ extension GrowthBarkLayout {
     /// across the jagged trunk-branch seam.
     static let sight: Float = 0.35
 
+    /// True when a point on a multi-stem base lies on the upper plateau rather than
+    /// the cylindrical collar, so sibling root stems ease out of the planar cap instead
+    /// of stretching the virtual trunk's cylindrical coordinates across the flat top.
+    func inCapZone(_ p: V3) -> Bool {
+        guard useCap else { return false }
+        let origin = branches[0].points[0], e = branches[0].points[1] - origin
+        let axis = length(e) > 0 ? normalized(e) : V3(0, 1, 0)
+        let r = max(branches[0].radii[0], floor), rel = p - origin
+        return dot(rel, axis) > r * 0.85 && dot(rel, rel) < r * r * 2.56
+    }
+
     /// How far a point on a branch has come from the coordinates it eases
     /// out of to its own: 0 where the branch meets its parent, a sibling or
     /// a branch it touches, 1 from `reach` metres out, and sooner toward
@@ -67,7 +78,8 @@ extension GrowthBarkLayout {
         }
         if parent >= 0 {
             consider(parent, 1, as: parent)
-            for other in children[parent] where other != b { consider(other, GrowthBarkLayout.siblings, as: parent) }
+            let siblingSource = parent == 0 && inCapZone(p) ? cap : parent
+            for other in children[parent] where other != b { consider(other, GrowthBarkLayout.siblings, as: siblingSource) }
         }
         for other in touches[b] { consider(other, GrowthBarkLayout.siblings, as: other) }
         let x = max(0, min(1, first.margin / reach)), apart = max(0, min(1, (second - first.margin) / span))
@@ -168,12 +180,14 @@ extension GrowthBarkLayout {
                  fullSight: Bool = false) -> (own: [V2], under: [V2]?, weight: [Float], from: Int) {
         let spots = p.map { place($0, on: b) }
         var turns = spots.map(\.turn)
-        if child >= 0 { turns = turns.map { anchor[child] + GrowthBarkLayout.half($0 - anchor[child]) } }
-        if turns.max()! - turns.min()! > 0.5 {
-            // The triangle lies across the wrap: count its corners from the furthest round.
-            let last = turns.max()!
-            turns = turns.map { last + GrowthBarkLayout.half($0 - last) }
-            if child < 0 { turns = turns.map { $0 < 0.5 ? $0 + 1 : $0 } }
+        if b != cap {
+            if child >= 0 { turns = turns.map { anchor[child] + GrowthBarkLayout.half($0 - anchor[child]) } }
+            if turns.max()! - turns.min()! > 0.5 {
+                // The triangle lies across the wrap: count its corners from the furthest round.
+                let last = turns.max()!
+                turns = turns.map { last + GrowthBarkLayout.half($0 - last) }
+                if child < 0 { turns = turns.map { $0 < 0.5 ? $0 + 1 : $0 } }
+            }
         }
         let k = around[b] * sense[b], along = sense[b] / tile.y
         let own = (0..<3).map { V2(turns[$0] * k, spots[$0].along * along) + shift[b] }
@@ -248,18 +262,14 @@ extension GrowthBarkLayout {
     mutating func join(_ b: Int, blend: Float) {
         let branch = branches[b], parent = branch.parent
         var segment = branch.points.count - 1, t: Float = 1, before = distance(branch.points[0], to: parent)
-        if multiRoot && parent == 0 && before >= 0 {
-            (segment, t) = (1, 0)
-        } else {
-            search: for s in 1..<branch.points.count {
-                for step in 1...4 {
-                    let f = Float(step) / 4, d = distance(branch.points[s - 1] + (branch.points[s] - branch.points[s - 1]) * f, to: parent)
-                    if d >= 0 {
-                        (segment, t) = (s, f - (d > before ? d / (d - before) : 0) / 4)
-                        break search
-                    }
-                    before = d
+        search: for s in 1..<branch.points.count {
+            for step in 1...4 {
+                let f = Float(step) / 4, d = distance(branch.points[s - 1] + (branch.points[s] - branch.points[s - 1]) * f, to: parent)
+                if d >= 0 {
+                    (segment, t) = (s, f - (d > before ? d / (d - before) : 0) / 4)
+                    break search
                 }
+                before = d
             }
         }
         let a = branch.points[segment - 1], e = branch.points[segment] - a, leaves = a + e * t
@@ -290,23 +300,5 @@ extension GrowthBarkLayout {
         // A branch's radius back from where it leaves, toward where it starts on the parent's axis.
         let back = branch.points[0] - leaves
         eye[b] = leaves + back * min(1, radius / max(length(back), 1e-6))
-        if multiRoot && parent == 0 && distance(eye[b], to: parent) >= 0 {
-            // A base-overlapping child can start just outside the virtual trunk; step back
-            // along its own axis so the sighting eye sits behind its foot inside the base.
-            let baseR = max(trunk.radii[0], floor), depth = min(radius * 0.25, baseR * 0.25)
-            var best = leaves - axis * radius, bestD = distance(best, to: parent)
-            for mult in [Float(1.5), 2, 2.5] where bestD >= -depth {
-                let cand = leaves - axis * (radius * mult), d = distance(cand, to: parent)
-                if d < bestD { (best, bestD) = (cand, d) }
-            }
-            if bestD >= -depth {
-                let ta = trunk.points[0], te = trunk.points[1] - ta
-                let u = dot(te, te) > 0 ? max(0, min(1, dot(best - ta, te) / dot(te, te))) : 0
-                let center = ta + te * u, offset = best - center, span = length(offset)
-                let target = max(0, baseR - min(radius * 0.5, baseR * 0.5))
-                best = span > 1e-6 ? center + offset * min(1, target / span) : center
-            }
-            eye[b] = best
-        }
     }
 }

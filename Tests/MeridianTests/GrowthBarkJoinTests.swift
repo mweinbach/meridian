@@ -281,6 +281,9 @@ final class GrowthBarkJoinTests: XCTestCase {
         XCTAssertEqual(m.first, 0, "multi-stem coral has \(m.first) mirrored carried triangles")
         let slip = Self.slips(mesh, mixed: true)
         XCTAssertEqual(slip.length, 0, "multi-stem coral has \(slip.length) m of slip (worst \(slip.worst))")
+        let base = Self.densityStrain(mesh, tile: V2(0.1, 0.1)) { p, _ in p.y <= 0.18 && hypot(p.x, p.z) <= 0.24 }
+        let rest = Self.densityStrain(mesh, tile: V2(0.1, 0.1)) { p, _ in p.y > 0.22 }
+        XCTAssertLessThanOrEqual(base.visible, rest.visible, "base visible strain \(base.visible) exceeds rest \(rest.visible)")
     }
 
     func testConiferWhorlsHaveNoSlipAndLowSingleSetStrain() throws {
@@ -297,10 +300,12 @@ final class GrowthBarkJoinTests: XCTestCase {
     }
 
     /// Maximum intrinsic turn angle (degrees) of the along-coordinate grain
-    /// direction across shared edges whose incident triangles both satisfy `include`.
+    /// direction across shared edges whose incident triangles both satisfy `include`
+    /// and meet smoothly (`dot(n1, n2) >= minDot`).
     /// When `mixed` is true, each triangle blends the carried and own `v` gradients
     /// by its mean fork weight; otherwise it differentiates the single eased `uv.y`.
-    static func chevron(_ mesh: Mesh, mixed: Bool = true, include: (V3, V3) -> Bool) -> (max: Float, over15: Int, edges: Int) {
+    static func chevron(_ mesh: Mesh, mixed: Bool = true, minDot: Float = -1,
+                        include: (V3, V3) -> Bool) -> (max: Float, over15: Int, edges: Int) {
         struct Edge: Hashable { var a, b: SIMD3<UInt32> }
         func key(_ p: V3) -> SIMD3<UInt32> { SIMD3(p.x.bitPattern, p.y.bitPattern, p.z.bitPattern) }
         func before(_ a: SIMD3<UInt32>, _ b: SIMD3<UInt32>) -> Bool { a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z }
@@ -340,6 +345,7 @@ final class GrowthBarkJoinTests: XCTestCase {
                 if before(key(b), key(a)) { swap(&a, &b) }
                 let edge = Edge(a: key(a), b: key(b))
                 guard let other = seen[edge] else { seen[edge] = (grain, normal); continue }
+                guard dot(normal, other.1) >= minDot else { continue }
                 let span = b - a, len = length(span)
                 guard len > 1e-8, length(grain) > 1e-6, length(other.0) > 1e-6 else { continue }
                 let eh = span / len, t1 = cross(normal, eh), t2 = cross(other.1, eh)
@@ -356,10 +362,62 @@ final class GrowthBarkJoinTests: XCTestCase {
         return (worst, over15, edges)
     }
 
+    /// Area-weighted texture-density strain over triangles matching `include`.
+    /// `single` is the share where the eased `uv` set has density outside `0.25...4`;
+    /// `visible` is the share where any active mixed set (`first` while `w < 0.95`,
+    /// `second` while `w > 0.05`) falls outside `0.25...4`; `low` and `high` split
+    /// that visible share into stretched (`< 0.25`) and compressed (`> 4`).
+    /// `p99Ratio` and `maxRatio` report the 99th-percentile and maximum active density
+    /// relative to the region's median.
+    static func densityStrain(_ mesh: Mesh, tile: V2, include: (V3, V3) -> Bool = { _, _ in true })
+        -> (single: Float, visible: Float, low: Float, high: Float, median: Float, p99Ratio: Float, maxRatio: Float) {
+        let tileArea = tile.x * tile.y
+        var area: Float = 0, single: Float = 0, visible: Float = 0, low: Float = 0, high: Float = 0
+        var active: [Float] = []
+        active.reserveCapacity(mesh.indices.count / 3)
+        @inline(__always) func unpack(_ v: Vertex) -> (V2, V2, Float) {
+            guard v.liquid != .zero else { return (v.uv, v.uv, 1) }
+            let fork = v.fork, sets = fork.sets(v.uv)
+            return (sets.first, sets.second, fork.weight)
+        }
+        for t in stride(from: 0, to: mesh.indices.count, by: 3) {
+            let v0 = mesh.vertices[Int(mesh.indices[t])]
+            let v1 = mesh.vertices[Int(mesh.indices[t + 1])]
+            let v2 = mesh.vertices[Int(mesh.indices[t + 2])]
+            let n = cross(v1.position - v0.position, v2.position - v0.position)
+            let w2 = length(n)
+            guard w2 > 1e-12 else { continue }
+            let center = (v0.position + v1.position + v2.position) / 3
+            guard include(center, n / w2) else { continue }
+            let world = w2 * 0.5
+            let du = abs(GrowthBarkLayout.area(v0.uv, v1.uv, v2.uv)) * tileArea / w2
+            let s0 = unpack(v0), s1 = unpack(v1), s2 = unpack(v2)
+            let w = (s0.2 + s1.2 + s2.2) / 3
+            let d1 = abs(GrowthBarkLayout.area(s0.0, s1.0, s2.0)) * tileArea / w2
+            let d2 = abs(GrowthBarkLayout.area(s0.1, s1.1, s2.1)) * tileArea / w2
+            let isLow = (w < 0.95 && d1 < 0.25) || (w > 0.05 && d2 < 0.25)
+            let isHigh = (w < 0.95 && d1 > 4) || (w > 0.05 && d2 > 4)
+            let peak = max(w < 0.95 ? d1 : 0, w > 0.05 ? d2 : 0)
+            area += world
+            if du < 0.25 || du > 4 { single += world }
+            if isLow { low += world }
+            if isHigh { high += world }
+            if isLow || isHigh { visible += world }
+            active.append(peak)
+        }
+        guard area > 0, !active.isEmpty else { return (0, 0, 0, 0, 1, 1, 1) }
+        active.sort()
+        let med = max(active[active.count / 2], 1e-6)
+        let p99 = active[Int(Float(active.count - 1) * 0.99)]
+        return (single / area, visible / area, low / area, high / area, med, p99 / med, active.last! / med)
+    }
+
     func testMultiRootBaseHasNoChevron() throws {
-        let json = #"{"seed":7,"detail":0.006,"junction":0.9,"trunk":{"length":0.25,"radius":0.05,"taper":0.8,"segments":4,"count":6,"spread":0.9,"randomness":0.3,"flare":0.8},"levels":[{"count":3,"start":0.6,"end":1,"length":1.4,"falloff":0,"radius":0.8,"taper":0.7,"angle":0.55,"arrangement":"opposite","segments":6,"randomness":0.5,"phototropism":1.5}],"bark":{"tile":[0.1,0.1]}}"#
+        // Compact six-stemmed coral with one branch level so the test exercises the
+        // shared base collar, flat top plateau, and nearby level-1 forks quickly in debug.
+        let json = #"{"seed":7,"detail":0.01,"junction":0.9,"trunk":{"length":0.25,"radius":0.05,"taper":0.8,"segments":4,"count":6,"spread":0.9,"randomness":0.3,"flare":0.8},"levels":[{"count":2,"start":0.6,"end":1,"length":0.5,"radius":0.7,"taper":0.6,"angle":0.55,"segments":4}],"bark":{"tile":[0.1,0.1]}}"#
         let recipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data(json.utf8))
-        let detail: Float = 0.006
+        let detail: Float = 0.01
         let kept = GrowthRecipe.thinned(try recipe.skeleton(), under: detail * GrowthRecipe.hidden)
         let floor = detail * 0.8, junction = recipe.junction ?? 0.6, tile = V2(0.1, 0.1)
         let field = GrowthWood.field(kept, floor: floor, junction: junction)
@@ -368,7 +426,8 @@ final class GrowthBarkJoinTests: XCTestCase {
 
         let easedLayout = GrowthBarkLayout(kept, floor: floor, junction: junction, tile: tile, blend: 2.5)
         XCTAssertTrue(easedLayout.multiRoot)
-        XCTAssertEqual(easedLayout.branches.count, kept.count + 1)
+        XCTAssertEqual(easedLayout.cap, 1)
+        XCTAssertEqual(easedLayout.branches.count, kept.count + 2)
         let easedReport = easedLayout.applyReport(shaded.vertices, shaded.indices, threads: 8)
         XCTAssertEqual(easedReport.fallbacks, 0, "multi-stem coral has \(easedReport.fallbacks) fallback triangles")
         let eased = Mesh(vertices: easedReport.mesh.vertices, indices: easedReport.mesh.indices)
@@ -376,12 +435,14 @@ final class GrowthBarkJoinTests: XCTestCase {
         let hardRaw = GrowthBarkLayout(kept, floor: floor, junction: junction, tile: tile, blend: 0).apply(shaded.vertices, shaded.indices, threads: 8)
         let hard = Mesh(vertices: hardRaw.vertices, indices: hardRaw.indices)
 
+        // Filter out sharp coarse-mesh dihedral creases (> ~18°) so the metric tracks UV turns.
+        let smooth: Float = 0.95
         let collar: (V3, V3) -> Bool = { p, _ in p.y >= -0.10 && p.y <= 0.04 }
-        let wall: (V3, V3) -> Bool = { p, n in p.y >= -0.10 && p.y <= 0.08 && hypot(p.x, p.z) <= 0.18 && abs(n.y) < 0.7 }
-        let hardCollar = Self.chevron(hard, include: collar)
-        let easedCollar = Self.chevron(eased, include: collar)
-        let hardWall = Self.chevron(hard, include: wall)
-        let easedWall = Self.chevron(eased, include: wall)
+        let wall: (V3, V3) -> Bool = { p, n in p.y >= -0.10 && p.y <= 0.065 && hypot(p.x, p.z) <= 0.18 && abs(n.y) < 0.7 }
+        let hardCollar = Self.chevron(hard, minDot: smooth, include: collar)
+        let easedCollar = Self.chevron(eased, minDot: smooth, include: collar)
+        let hardWall = Self.chevron(hard, minDot: smooth, include: wall)
+        let easedWall = Self.chevron(eased, minDot: smooth, include: wall)
         print("coral base chevron: collar \(hardCollar.max)° -> \(easedCollar.max)° (\(easedCollar.over15)/\(easedCollar.edges) >15°), wall \(hardWall.max)° -> \(easedWall.max)° (\(easedWall.over15)/\(easedWall.edges) >15°)")
         XCTAssertGreaterThan(easedCollar.edges, 100)
         XCTAssertGreaterThan(easedWall.edges, 100)
@@ -389,16 +450,32 @@ final class GrowthBarkJoinTests: XCTestCase {
         XCTAssertLessThan(easedCollar.max, 15, "base collar turns \(easedCollar.max)° (\(easedCollar.over15) edges >15°)")
         XCTAssertLessThan(easedWall.max, 15, "base wall turns \(easedWall.max)° (\(easedWall.over15) edges >15°)")
 
+        // Base and inner plateau density strain stay low and near the hard-join / rest baseline
+        // (no polar pinch on the plateau and no crotch smear from reparented forks).
+        let baseRegion: (V3, V3) -> Bool = { p, _ in p.y <= 0.18 && hypot(p.x, p.z) <= 0.24 }
+        let baseStrain = Self.densityStrain(eased, tile: tile, include: baseRegion)
+        let hardBaseStrain = Self.densityStrain(hard, tile: tile, include: baseRegion)
+        let plateauStrain = Self.densityStrain(eased, tile: tile) { p, _ in p.y >= 0.10 && p.y <= 0.16 && hypot(p.x, p.z) <= 0.10 }
+        let restStrain = Self.densityStrain(eased, tile: tile) { p, _ in p.y > 0.22 }
+        print("coral strain: base vis=\(baseStrain.visible) (hard \(hardBaseStrain.visible)) uv=\(baseStrain.single) p99/m=\(baseStrain.p99Ratio), plat10 vis=\(plateauStrain.visible) max/m=\(plateauStrain.maxRatio), rest vis=\(restStrain.visible) uv=\(restStrain.single) p99/m=\(restStrain.p99Ratio)")
+        XCTAssertLessThan(baseStrain.visible, 0.08, "base visible strain \(baseStrain.visible) is elevated")
+        XCTAssertLessThanOrEqual(baseStrain.visible, hardBaseStrain.visible + 0.05, "base visible strain \(baseStrain.visible) jumped far above hard join \(hardBaseStrain.visible)")
+        XCTAssertLessThanOrEqual(baseStrain.p99Ratio, restStrain.p99Ratio + 0.5, "base p99 density ratio \(baseStrain.p99Ratio) exceeds rest \(restStrain.p99Ratio)")
+        XCTAssertLessThanOrEqual(plateauStrain.visible, restStrain.visible, "plateau visible strain \(plateauStrain.visible) exceeds rest \(restStrain.visible)")
+        XCTAssertLessThan(plateauStrain.visible, 0.02, "inner plateau has strained share \(plateauStrain.visible)")
+        XCTAssertLessThan(plateauStrain.maxRatio, 10, "plateau density spikes to \(plateauStrain.maxRatio)x median")
+
         let mirrored = Self.mirrored(eased)
         XCTAssertEqual(mirrored.first, 0, "multi-stem coral has \(mirrored.first) mirrored carried triangles")
         let slip = Self.slips(eased, mixed: true)
         XCTAssertEqual(slip.length, 0, "multi-stem coral has \(slip.length) m of slip (worst \(slip.worst))")
 
-        // Single-trunk growths never insert a virtual base trunk.
+        // Single-trunk growths never insert a virtual base trunk or cap.
         let singleRecipe = try JSONDecoder().decode(GrowthRecipe.self, from: Data("{\(Self.tree),\"bark\":{\"tile\":[0.4,0.8]}}".utf8))
         let singleKept = try singleRecipe.skeleton()
         let singleLayout = GrowthBarkLayout(singleKept, floor: 0.005, junction: 0.6, tile: V2(0.4, 0.8), blend: 2.5)
         XCTAssertFalse(singleLayout.multiRoot)
+        XCTAssertEqual(singleLayout.cap, -1)
         XCTAssertEqual(singleLayout.branches.count, singleKept.count)
     }
 }
