@@ -94,6 +94,7 @@ extension Catalog {
     static func decodeGenerator<T: Decodable>(_ value: JSON, _ schema: String, at path: String) throws -> T {
         try generatorSchemas[schema]!.decode(value, at: path) { _ in () }
         do { return try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value)) }
+        catch let error as DecodingError { throw Fault("Invalid \(path): \(error.fieldMessage)") }
         catch { throw Fault("Invalid \(path): \(error)") }
     }
 }
@@ -126,6 +127,9 @@ extension AgentSession {
         let targets = try names.map { text -> AnimationTarget in
             guard let t = AnimationTarget(text) else { throw Fault("Unknown animation target '\(text)'") }
             return t
+        }
+        guard a.fields["recipe"] == nil || a.fields["recipes"] == nil else {
+            throw Fault("Give recipe or recipes, not both; put every recipe in recipes to layer them")
         }
         var recipes: [TrackRecipe] = []
         if let one = a.fields["recipe"] { recipes.append(try Catalog.decodeGenerator(one, "trackRecipe", at: "recipe")) }

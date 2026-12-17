@@ -55,14 +55,13 @@ extension AgentSession {
         do {
             switch (a.fields["job"], a.fields["path"]) {
             case (.some(let value), nil):
-                job = try JSONDecoder().decode(RenderJob.self, from: JSONEncoder().encode(value))
+                job = try RenderJob.decode(JSONEncoder().encode(value))
             case (nil, .some):
                 let url = try project.resolve(expanded(a.string("path")))
-                job = try JSONDecoder().decode(RenderJob.self, from: Data(contentsOf: url))
+                job = try RenderJob.decode(Data(contentsOf: url))
             default: throw Fault("Specify exactly one of job or path")
             }
-        } catch let error as DecodingError { throw Fault("Invalid render job: \(error)") }
-        catch let error as RenderJobError { throw Fault(error.message) }
+        } catch let error as RenderJobError { throw Fault(error.message) }
         // Pin every path inside the project before anything is rendered.
         for i in job.items.indices {
             job.items[i].output = try project.resolve(expanded(job.items[i].output)).path

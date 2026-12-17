@@ -39,18 +39,54 @@ extension RenderJob {
         if let key = container.allKeys.first(where: { $0.stringValue != "items" }) {
             throw RenderJobError("Unexpected job field \(key.stringValue)")
         }
-        let known = Set(Mirror(reflecting: RenderJobItem(output: "")).children.compactMap(\.label))
+        let fields = Mirror(reflecting: RenderJobItem(output: "")).children
+        let known = Set(fields.compactMap(\.label))
+        let whole = Set(fields.filter { $0.value is Int? || $0.value is [Int]? }.compactMap(\.label))
         var list = try container.nestedUnkeyedContainer(forKey: Key("items"))
         var items = [RenderJobItem]()
         while !list.isAtEnd {
             let element = try list.superDecoder()
-            if let key = try element.container(keyedBy: Key.self).allKeys.first(where: { !known.contains($0.stringValue) }) {
+            let item = try element.container(keyedBy: Key.self)
+            if let key = item.allKeys.first(where: { !known.contains($0.stringValue) }) {
                 throw RenderJobError("items[\(items.count)]: unexpected field \(key.stringValue)")
+            }
+            if let key = item.allKeys.first(where: { $0.stringValue == "fps" }), (try? item.decode(Int.self, forKey: key)) == nil {
+                let found = (try? item.decode(Double.self, forKey: key)).map { "\($0)" }
+                    ?? (try? item.decode(String.self, forKey: key)).map { "\"\($0)\"" } ?? "another value"
+                throw RenderJobError("items[\(items.count)].fps: expected 24, 25, 30 or 60, found \(found). Frames sit on the 60 Hz tick clock, "
+                                     + "which NTSC rates such as 24000/1001 do not divide; render at 24, 30 or 60 and retime in the editor")
+            }
+            // JSONDecoder reports a fraction in an integer field without its path, so name it here.
+            for key in item.allKeys where whole.contains(key.stringValue) {
+                let values = (try? item.decode([Double].self, forKey: key)) ?? (try? item.decode(Double.self, forKey: key)).map { [$0] } ?? []
+                guard let value = values.first(where: { $0 != $0.rounded() }) else { continue }
+                throw RenderJobError("items[\(items.count)].\(key.stringValue): expected a whole number, found \(value)")
             }
             items.append(try RenderJobItem(from: element))
         }
         self.items = items
     }
+
+    /// Decode a job, naming the field of any value of the wrong type.
+    public static func decode(_ data: Data) throws -> RenderJob {
+        do { return try JSONDecoder().decode(RenderJob.self, from: data) }
+        catch let error as DecodingError {
+            if case .dataCorrupted(let context) = error,
+               let key = context.codingPath.last(where: { $0.intValue == nil }), let values = choices[key.stringValue] {
+                throw RenderJobError("\(DecodingError.path(context.codingPath)): expected one of \(values.joined(separator: ", "))")
+            }
+            throw RenderJobError(error.fieldMessage)
+        }
+    }
+
+    /// Fields that take one of a set of names.
+    static let choices: [String: [String]] = [
+        "renderer": RenderJobRenderer.allCases.map(\.rawValue), "codec": MovieCodec.allCases.map(\.rawValue),
+        "transform": DisplayTransform.allCases.map(\.rawValue), "compression": EXRCompression.allCases.map(\.rawValue),
+        "pixelType": EXRPixelType.allCases.map(\.rawValue), "subTick": SubTickMode.allCases.map(\.rawValue),
+        "shutterCurve": ShutterCurve.allCases.map(\.rawValue), "masteringPrimaries": MasteringPrimaries.allCases.map(\.rawValue),
+        "passes": RenderPass.allCases.map(\.rawValue)
+    ]
 }
 
 public enum RenderJobRenderer: String, Codable, CaseIterable, Sendable {
