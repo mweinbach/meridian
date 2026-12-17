@@ -93,14 +93,15 @@ final class JointBenchmarkTests: XCTestCase {
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.rolled, .downslope, .stacked, .paired]).checksum, "ce3eec5b84835cd5")
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.slack, .rolled, .downslope, .stacked, .paired]).checksum, "ce3eec5b84835cd5")
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.carried, .slack, .rolled, .downslope, .stacked, .paired]).checksum, "f623ae04071576df")
-        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.shared, .meshCorners, .paired]).checksum, "58a7e60c9a27c506")
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.shared, .meshCorners, .paired]).checksum, "a318051d050c31c0")
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.shared, .meshCorners, .stacked, .paired]).checksum, "58a7e60c9a27c506")
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired]).checksum, "d15e248a097b314b")
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.rollingLoad, .paired]).checksum, "5614659cd67a0a3e")
-        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.rollingLoad, .shared, .meshCorners, .paired]).checksum, "532215a4f11563d1")
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.rollingLoad, .shared, .meshCorners, .paired]).checksum, "2724d2eff9251a29")
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.rollingLoad, .shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired]).checksum, "3d5dcea0fc58692")
-        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.corners, .paired]).checksum, "4f34ddeec380d676")
+        XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.corners, .paired]).checksum, "4243d899495dd0c8")
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 120, timed: false, without: [.rollingLoad, .corners, .paired]).checksum,
-                       "2955936ea48e8687")
+                       "72a2d4db98d473ae")
         // At two seconds the heap is still falling in and overlaps by millimetres whatever the limbs
         // are, so the capsules are judged a little later, once it lies.
         let capsules = try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true)

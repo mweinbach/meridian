@@ -165,7 +165,16 @@ struct ContactPatch {
     /// triangle claims is kept. See `TriangleMesh.unclaimed`.
     var claims = true
 
-    mutating func intersect(_ a: RigidBody, _ b: RigidBody, paired: Bool = false) {
+    /// If `feature` is the centroid `meanSupport` row (`0x7f`) of a box-box
+    /// face patch (not an edge-edge contact, bit 20), return its encoded
+    /// reference-face index (`0...2` on A, `3...5` on B).
+    static func boxReferenceFace(of feature: ContactFeature) -> Int? {
+        guard (feature & (1 << 20)) == 0, (feature & 0x7f) == 0x7f else { return nil }
+        let face = Int(feature >> 11) & 7
+        return face < 6 ? face : nil
+    }
+
+    mutating func intersect(_ a: RigidBody, _ b: RigidBody, paired: Bool = false, previousFace: Int? = nil) {
         hits.removeAll(keepingCapacity: true)
         if a.shape != nil || b.shape != nil { return general(a, b, paired: paired) }
         let delta = a.position - b.position
@@ -199,7 +208,7 @@ struct ContactPatch {
             var test = BoxTest()
             guard test.overlaps(a, b, delta, paired: paired) else { return }
             if test.feature < 6 {
-                faceContacts(a, b, delta, test)
+                faceContacts(a, b, delta, test, previousFace: previousFace)
             } else {
                 let i = (test.feature - 6) / 3, j = test.feature % 3
                 let x = a.basis[i], y = b.basis[j]
@@ -220,11 +229,37 @@ struct ContactPatch {
 
     /// Clip the incident face against the four sides of the reference face.
     /// A broad flat contact needs a polygon to resist tipping, not one support point.
-    private mutating func faceContacts(_ a: RigidBody, _ b: RigidBody, _ delta: D3, _ test: BoxTest) {
-        let first = test.feature < 3
+    /// With `previousFace` (`PhysicsChange.stacked`), retain the prior slice's
+    /// reference face (`0...5`) when its axis stays within `0.01` cosine of the
+    /// SAT normal (matching `PhysicsClip.swift`'s hysteresis) and the clipped
+    /// patch still keeps at least three corners plus its centroid row (`>= 4`
+    /// hits). This stops sub-millimetre tilt differences from swapping A and B
+    /// as the reference face and renaming every cached feature.
+    private mutating func faceContacts(_ a: RigidBody, _ b: RigidBody, _ delta: D3, _ test: BoxTest,
+                                       previousFace: Int? = nil) {
+        let satFirst = test.feature < 3, satAxis = test.feature % 3
+        var first = satFirst, face = satAxis, refFeature = test.feature
+        if let prior = previousFace, prior >= 0, prior < 6, prior != test.feature {
+            let priorFirst = prior < 3, priorAxis = prior % 3
+            let priorBody = priorFirst ? a : b
+            if abs(priorBody.basis[priorAxis].projected(on: test.normal)) >= 0.99 {
+                first = priorFirst
+                face = priorAxis
+                refFeature = prior
+            }
+        }
+        let projected = refFeature != test.feature
+        emitFace(a, b, delta, test, first: first, face: face, refFeature: refFeature, projected: projected)
+        if projected && hits.count < 4 {
+            hits.removeAll(keepingCapacity: true)
+            emitFace(a, b, delta, test, first: satFirst, face: satAxis, refFeature: test.feature, projected: false)
+        }
+    }
+
+    private mutating func emitFace(_ a: RigidBody, _ b: RigidBody, _ delta: D3, _ test: BoxTest,
+                                   first: Bool, face: Int, refFeature: Int, projected: Bool) {
         let reference = first ? a : b, incident = first ? b : a
         let out = first ? -test.normal : test.normal
-        let face = test.feature % 3
         let alignment = incident.basis.inverse(out)
         let mag = alignment.absolute
         let i = mag.x >= max(mag.y, mag.z) ? 0 : (mag.y >= mag.z ? 1 : 2)
@@ -245,10 +280,19 @@ struct ContactPatch {
             plane += 2
         }
         // The reference face and its side, then the incident face and its side.
-        let faces = ContactFeature(test.feature) << 1 | (out.projected(on: reference.basis[face]) < 0 ? 1 : 0)
+        let refAxis = reference.basis[face]
+        let refDot = out.projected(on: refAxis)
+        let faces = ContactFeature(refFeature) << 1 | (refDot < 0 ? 1 : 0)
         let pair = (faces << 3 | ContactFeature(i) << 1 | (alignment[i] < 0 ? 1 : 0)) << 7
+        // When keeping a slightly tilted prior reference face, measure depth
+        // along `out` to that plane and cap at `test.depth` (as `PhysicsClip`
+        // does) so a projected corner never exceeds the pair's overlap or turns
+        // a negative `paired` skin gap positive.
+        let planeNormal = projected ? refAxis * (refDot < 0 ? -1.0 : 1.0) : out
+        let facing = projected ? planeNormal.projected(on: out) : 1.0
         for (vertex, corner) in zip(polygon, corners) {
-            let depth = reference.half[face] - vertex.projected(on: out)
+            let depth = projected ? min(test.depth, (reference.half[face] - vertex.projected(on: planeNormal)) / facing)
+                                  : reference.half[face] - vertex.projected(on: out)
             if depth < -test.margin { continue }
             let arm = vertex + out * (depth * 0.5) - (first ? .zero : delta)
             hits.append(PhysicsHit(normal: test.normal, arm: arm, depth: depth, feature: pair | ContactFeature(corner)))

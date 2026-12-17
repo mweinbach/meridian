@@ -126,15 +126,23 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// turnaround apex when the slope exceeds what rolling resistance or
     /// friction can hold.
     case downslope
-    /// On a flat face patch produced by `ContactPatch.general` (`face` has a
-    /// centroid `meanSupport` row across 3+ corners and `a.shape != nil ||
-    /// b.shape != nil`), a hovering row (`depth < 0`, kept inside the clipping
-    /// `margin` so the patch stays coherent) that was already touching at the
-    /// start of the slice and closes below `blowSpeed` gets the speculative
-    /// velocity target `depth / duration` instead of `0`. Without it, hovering
-    /// corners and the centroid row catch a tilting face in mid-air and pry
-    /// the touching corner off its support past `skin`, dropping the
-    /// warm-start manifold on a rocking hull stack.
+    /// Stabilizes resting flat face patches (3+ corners with a centroid
+    /// `meanSupport` row) at low and default substep counts. First, a hovering
+    /// row (`depth < 0`, kept inside the clipping `margin` so the patch stays
+    /// coherent) that was already touching at the start of the slice and closes
+    /// below `blowSpeed` (`mayCarry`) gets the speculative velocity target
+    /// `depth / duration` instead of `0` on every `ContactPatch.general` flat
+    /// face patch (`a.shape != nil || b.shape != nil`) and on primitive box-box
+    /// flat face patches on coarse slices where `clear` saturates (`drive *
+    /// drive > 0.005`, i.e. 1 and 2 substeps under standard gravity), so
+    /// hovering corners and the centroid cannot catch a tilting face in mid-air
+    /// and pry the touching corner off. Second, `ContactPatch.faceContacts`
+    /// keeps a primitive box-box pair's prior cached `meanSupport` reference
+    /// face when its axis stays within `0.01` cosine of the SAT normal
+    /// (matching `PhysicsClip.swift`) and the clipped patch still has at least
+    /// three corners plus its centroid row (`>= 4` hits), preventing tiny tilt
+    /// changes from swapping A and B as the reference face and dropping the
+    /// warm-start cache.
     case stacked
     /// Keeps coupled contacts and rigid joint stops from flipping across zero on
     /// alternate substeps. First, a rigid stop (`JointRow.limit`, including a

@@ -131,20 +131,25 @@ struct PhysicsConstraint {
         carryNoise = face ? (duration > 0 ? max(noise, slop / duration) : .infinity) : noise
         let other = j == 0 ? a.material : b.material
         let restitution = pair?.restitution ?? Double(min(a.material.restitution, other.restitution))
-        // `ContactPatch.general` (`a.shape != nil || b.shape != nil`) clips a
-        // face patch to up to 8 corners plus a centroid `meanSupport` row,
-        // keeping hovering rows down to `-margin` (`depth < 0`). `correction`
-        // already allows the position pass to close those gaps; match it in the
-        // velocity pass with the speculative target `depth / duration` for
-        // already-touching, slow-closing rows (`mayCarry`) so hovering corners
-        // and the centroid cannot catch a tilting face in mid-air and pry the
-        // touching corner off past `skin`. Fast blows keep restitution,
-        // gap-crossing landings stay untouched, and `BoxTest` / 2-point patches
-        // stay on `0` (where speculative bias reduced `carried` warm-start
-        // retention on `pile` and `ragdolls` and lowered damping on `bridge`).
+        // Clipped flat face patches keep up to 8 corners down to `-margin`
+        // (`depth < 0`) plus a centroid `meanSupport` row averaging their
+        // depths. `correction` already allows the position pass to close those
+        // gaps; match it in the velocity pass with the speculative target
+        // `depth / duration` for already-touching, slow-closing rows
+        // (`mayCarry`) so hovering corners and the centroid cannot catch a
+        // tilting face in mid-air and pry the touching corner off. Apply it to
+        // every `ContactPatch.general` flat face patch (`a.shape != nil ||
+        // b.shape != nil`) and to primitive box-box flat face patches on coarse
+        // slices where `clear` / `carryClear` saturates (`drive * drive >
+        // 0.005`, i.e. 1 and 2 substeps under standard gravity). Fast blows
+        // keep restitution, gap-crossing landings stay untouched, and
+        // default-substep `BoxTest` / 2-point patches stay on `0` (where
+        // speculative bias reduced `carried` warm-start retention on `pile` and
+        // `ragdolls` and lowered damping on `bridge`).
         if speed < -max(Self.blowSpeed, supportSpeed) {
             bounce = -speed * restitution
-        } else if stacked && mayCarry && face && (a.shape != nil || b.shape != nil) && hit.depth < 0 && duration > 0 {
+        } else if stacked && mayCarry && face && (a.shape != nil || b.shape != nil || drive * drive > 0.005)
+            && hit.depth < 0 && duration > 0 {
             bounce = hit.depth / duration
         } else {
             bounce = 0

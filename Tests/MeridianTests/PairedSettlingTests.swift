@@ -190,11 +190,14 @@ final class PairedSettlingTests: XCTestCase {
                                      "k=1093 (all-on) should sleep within 600 ticks with paired")
         XCTAssertLessThan(rest1093, 600)
 
-        let awake1478 = try ragdolls(k: 1478, without: nosmc.union([.paired]))
-        XCTAssertNil(restTick(of: awake1478, limit: 1500), "k=1478 stays awake past 1,500 without paired")
+        // Leave `stacked` out as well to reach the pre-`stacked` k=1478 crawl
+        // (with box-box reference-face hysteresis on, k=1478 already sleeps at
+        // tick 1,139 without `paired`).
+        let awake1478 = try ragdolls(k: 1478, without: nosmc.union([.stacked, .paired]))
+        XCTAssertNil(restTick(of: awake1478, limit: 1500), "k=1478 stays awake past 1,500 without stacked and paired")
         let rec1478 = try awake1478.fork()
         rec1478.mechanisms.groups = awake1478.mechanisms.groups
-        rec1478.physicsWorld.changes = PhysicsChanges(without: nosmc)
+        rec1478.physicsWorld.changes = PhysicsChanges(without: nosmc.union([.stacked]))
         XCTAssertNotNil(restTick(of: rec1478, limit: 60), "enabling paired mid-run should settle k=1478")
         XCTAssertNil(restTick(of: awake1478, limit: 80), "leaving paired off keeps k=1478 awake")
 
@@ -227,24 +230,24 @@ final class PairedSettlingTests: XCTestCase {
         }
         let pinnedBeforePaired: [(PhysicsBenchmark, String)] = [
             (.stack, "9b7fe24d997c489b"),
-            (.pyramid, "aa8392a7a400b024"),
+            (.pyramid, "ff8e441cd960547a"),
             (.bridge, "8acd199983c68eac"),
-            (.pile, "e94fc52cf7f549b2"),
-            (.shapes, "27ea60f3aaf0b828"),
-            (.landscape, "b979873aa3854677"),
+            (.pile, "986e30aafc957488"),
+            (.shapes, "956f2db5d541b7c"),
+            (.landscape, "db5cdc2f941ccf99"),
             (.scatter, "f758870c037056e6"),
             (.ragdolls, "ce3eec5b84835cd5"),
-            (.mound, "b45c2ede4913cb7e"),
+            (.mound, "cd41e9a308f37aa3"),
             (.sprung, "c3d1fb85ba01feed")
         ]
         for (scene, expected) in pinnedBeforePaired {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.paired]).checksum, expected, "\(scene.rawValue) before paired")
         }
         let pinnedCombined: [(PhysicsBenchmark, String)] = [
-            (.shapes, "86b18ec633510c1a"),
-            (.landscape, "788dad339e90e371"),
+            (.shapes, "c6642328b7c001e2"),
+            (.landscape, "851b34f7e15542bb"),
             (.scatter, "f758870c037056e6"),
-            (.mound, "bf6c35fe40b45d04")
+            (.mound, "8294a659681f91a4")
         ]
         for (scene, expected) in pinnedCombined {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false).checksum, expected, "\(scene.rawValue) all 21")

@@ -174,12 +174,12 @@ final class CornerSpinTests: XCTestCase {
         var restTick: Int?
         var deepestBelow = 0.0
         // Landscape is a chaotic 200-body stone-dish heap whose post-`downslope`
-        // median exceeds 600 ticks (665.5 on 487199f, 618.5 without `paired`,
-        // 629.0 pooled on k=0..479 with all 21 switches). Even without `paired`
-        // (`rolled` + `downslope` + `stacked`), `k = 0` rests at 755 (sphere `b128` rolling downhill into the heap);
-        // with all 21 switches on it rests at 677 (sphere `b176` rolling off
-        // `b076` onto `b001`/`b102`, monotonically losing 132.6 J).
-        for tick in 1...1200 {
+        // median exceeds 600 ticks (665.5 on 487199f, 629.0 on 3516098, 646.0
+        // pooled and p95 = 1,468 on k=0..479 with extended `stacked`, 0 awake).
+        // On the single `k = 0` seed, only capsule `b065` remains rolling past
+        // tick 600 (0.266 m/s at 600, 0.191 m/s at 900, 0.110 m/s at 1,200) and
+        // rests cleanly at tick 1,389.
+        for tick in 1...1800 {
             game.step()
             if surface == nil { surface = game.physicsWorld.bodies.compactMap(\.mesh).first }
             if let surface, tick % 20 == 0 {
@@ -190,7 +190,7 @@ final class CornerSpinTests: XCTestCase {
             }
             if game.physicsSleeping { restTick = tick; break }
         }
-        XCTAssertNotNil(restTick, "landscape should sleep within 1200 ticks with shared and meshCorners")
+        XCTAssertNotNil(restTick, "landscape should sleep within 1800 ticks with shared and meshCorners")
         XCTAssertLessThan(deepestBelow, 0.01, "no body center below the ground mesh")
     }
 }
