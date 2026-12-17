@@ -77,6 +77,8 @@ final class FilmAgentTests: XCTestCase {
 
     func testMovieReportReadsAFinishedMovieAndShowsItsFrames() async throws {
         guard #available(macOS 26, *) else { throw XCTSkip("Movie export requires macOS 26") }
+        let closed = try send(#"{"op":"movieReport","path":"@renders/none.mp4"}"#, ok: false)
+        XCTAssertEqual(try closed.at("/code"), .string("noProject"))
         try send(#"{"op":"createProject","path":"Harbor"}"#)
         try send(#"{"op":"movieReport","path":"Renders/none.mp4"}"#, ok: false)
         try send(#"{"op":"save"}"#)
