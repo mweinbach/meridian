@@ -1,0 +1,15 @@
+{
+  "name": "meridian",
+  "description": "Build, animate, simulate and render 3D scenes with the Meridian engine.",
+  "owner": {
+    "name": "Meridian"
+  },
+  "plugins": [
+    {
+      "name": "meridian",
+      "description": "Meridian engine tools and skills for modeling, animation, physics, film and games.",
+      "source": "./plugins/meridian",
+      "category": "development"
+    }
+  ]
+}

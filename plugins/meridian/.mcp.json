@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "meridian": {
+      "command": "/bin/sh",
+      "args": ["-c", "exec \"${MERIDIAN_BIN:-$HOME/.local/bin/meridian}\" mcp --tools compact"]
+    }
+  }
+}

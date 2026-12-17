@@ -1,0 +1,22 @@
+{
+  "name": "meridian",
+  "version": "2.1.0",
+  "description": "Build, animate, simulate and render 3D scenes and games with the Meridian engine on macOS.",
+  "author": {
+    "name": "Meridian"
+  },
+  "keywords": ["3d", "game-engine", "animation", "physics", "rendering", "modeling"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Meridian",
+    "shortDescription": "Model, animate, simulate and render 3D scenes",
+    "longDescription": "Build, animate, simulate and render 3D scenes and games with the Meridian engine on macOS.",
+    "developerName": "Meridian",
+    "category": "Developer Tools",
+    "defaultPrompt": [
+      "Use Meridian to build a small scene and show me a render."
+    ],
+    "capabilities": ["Read", "Write"]
+  }
+}
