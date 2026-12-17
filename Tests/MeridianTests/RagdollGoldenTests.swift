@@ -58,13 +58,14 @@ final class RagdollGoldenTests: XCTestCase {
     /// corners, so `corners` does. Left out one after the other, the fall is
     /// the one pinned before each.
     func testBoxLimbsFallAsPinnedBeforeEachLaterCorrection() throws {
-        let later: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .rolled, .downslope, .paired]
+        let later: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired]
         XCTAssertEqual(try fall(asBefore: false, without: [.paired]), Self.beforePaired)
-        XCTAssertEqual(try fall(asBefore: false, without: [.downslope, .paired]), Self.beforePaired)
-        XCTAssertEqual(try fall(asBefore: false, without: [.rolled, .downslope, .paired]), Self.beforePaired)
-        XCTAssertEqual(try fall(asBefore: false, without: [.slack, .rolled, .downslope, .paired]), Self.beforePaired)
-        XCTAssertEqual(try fall(asBefore: false, without: [.carried, .slack, .rolled, .downslope, .paired]), Self.beforePaired)
-        XCTAssertEqual(try fall(asBefore: false, without: [.shared, .meshCorners, .carried, .slack, .rolled, .downslope, .paired]), Self.beforeShared)
+        XCTAssertEqual(try fall(asBefore: false, without: [.stacked, .paired]), Self.beforePaired)
+        XCTAssertEqual(try fall(asBefore: false, without: [.downslope, .stacked, .paired]), Self.beforePaired)
+        XCTAssertEqual(try fall(asBefore: false, without: [.rolled, .downslope, .stacked, .paired]), Self.beforePaired)
+        XCTAssertEqual(try fall(asBefore: false, without: [.slack, .rolled, .downslope, .stacked, .paired]), Self.beforePaired)
+        XCTAssertEqual(try fall(asBefore: false, without: [.carried, .slack, .rolled, .downslope, .stacked, .paired]), Self.beforePaired)
+        XCTAssertEqual(try fall(asBefore: false, without: [.shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired]), Self.beforeShared)
         XCTAssertEqual(try fall(asBefore: false, without: later), Self.beforeCorners)
         XCTAssertEqual(try fall(asBefore: false, without: later.union([.rollingLoad])), Self.beforeRollingLoad)
         XCTAssertEqual(try fall(asBefore: false, without: later.union([.springs, .rollingLoad])), Self.beforeSprings)

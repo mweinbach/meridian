@@ -514,7 +514,8 @@ struct PhysicsWorld {
             let warm = cached.first { $0.feature == hit.feature }
             constraints.append(PhysicsConstraint(left, right, report: report, a: bodies[left], b: bodies[right],
                                                  hit: offset, point: probe, surface: surface, localA: localA, localB: localB,
-                                                 duration: duration, shapes: shapes, warm: warm, holds: holds, face: face))
+                                                 duration: duration, shapes: shapes, warm: warm, holds: holds, face: face,
+                                                 stacked: changes.stacked))
             work.depth = max(work.depth, hit.depth)
             if warm != nil { work.resumed += 1 }
         }

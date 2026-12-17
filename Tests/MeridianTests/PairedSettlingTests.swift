@@ -161,21 +161,38 @@ final class PairedSettlingTests: XCTestCase {
         XCTAssertNil(restTick(of: cycle1362, limit: 80), "leaving paired off keeps k=1362 awake")
     }
 
-    /// Leaving `paired` out reproduces the 17-correction (`dc4aa8d`) checksums bit for bit.
-    func testWithoutPairedReproducesSeventeenCorrections() throws {
-        let pinned: [(PhysicsBenchmark, String)] = [
+    /// Leaving `stacked` and `paired` out reproduces `487199f` bit for bit, and
+    /// leaving `paired` out alone reproduces `487199f` + `stacked` bit for bit.
+    func testWithoutPairedReproducesPriorCorrections() throws {
+        let pinnedBeforeStacked: [(PhysicsBenchmark, String)] = [
             (.stack, "9b7fe24d997c489b"),
             (.pyramid, "aa8392a7a400b024"),
             (.bridge, "8acd199983c68eac"),
             (.pile, "e94fc52cf7f549b2"),
             (.shapes, "9b5c483b0d7982db"),
             (.landscape, "2732cb9bec52949c"),
+            (.scatter, "c75c75eb55985b54"),
             (.ragdolls, "ce3eec5b84835cd5"),
             (.mound, "93e9c518ff4bf36"),
             (.sprung, "c3d1fb85ba01feed")
         ]
-        for (scene, expected) in pinned {
-            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.paired]).checksum, expected, scene.rawValue)
+        for (scene, expected) in pinnedBeforeStacked {
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.stacked, .paired]).checksum, expected, "\(scene.rawValue) before stacked")
+        }
+        let pinnedBeforePaired: [(PhysicsBenchmark, String)] = [
+            (.stack, "9b7fe24d997c489b"),
+            (.pyramid, "aa8392a7a400b024"),
+            (.bridge, "8acd199983c68eac"),
+            (.pile, "e94fc52cf7f549b2"),
+            (.shapes, "27ea60f3aaf0b828"),
+            (.landscape, "b979873aa3854677"),
+            (.scatter, "f758870c037056e6"),
+            (.ragdolls, "ce3eec5b84835cd5"),
+            (.mound, "b45c2ede4913cb7e"),
+            (.sprung, "c3d1fb85ba01feed")
+        ]
+        for (scene, expected) in pinnedBeforePaired {
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.paired]).checksum, expected, "\(scene.rawValue) before paired")
         }
     }
 }

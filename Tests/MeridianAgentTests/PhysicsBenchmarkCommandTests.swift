@@ -93,8 +93,8 @@ final class PhysicsBenchmarkCommandTests: XCTestCase {
         XCTAssertEqual(try stops.at("/without"), .array([.string("squeezed"), .string("stops")]))
         XCTAssertEqual(try stops.at("/warm/0/checksum"), try now.at("/warm/0/checksum"))
         let all = try send(s, #"{"op":"physicsBenchmark","scene":"cart","ticks":120,"without":"all"}"#)
-        XCTAssertEqual(try all.at("/without"), .array(["carried", "claimed", "corners", "depths", "downslope", "drives", "held", "meshCorners", "paired", "parted", "rolled", "rollingLoad", "shared", "slack", "spin", "springs", "squeezed", "stalls",
-                                                         "stops", "wedged"].map(JSON.string)))
+        XCTAssertEqual(try all.at("/without"), .array(["carried", "claimed", "corners", "depths", "downslope", "drives", "held", "meshCorners", "paired", "parted", "rolled", "rollingLoad", "shared", "slack", "spin", "springs", "squeezed", "stacked",
+                                                         "stalls", "stops", "wedged"].map(JSON.string)))
         XCTAssertEqual(try all.at("/warm/0/checksum"), .string("112c02fed30a54e7"), "the cart as it drove before the corrections")
         // The blades of the mill stop at their posts and the scene sleeps.
         let mill = try send(s, #"{"op":"physicsBenchmark","scene":"mill","ticks":60,"substeps":1}"#)

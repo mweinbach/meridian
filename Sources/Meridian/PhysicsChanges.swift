@@ -126,6 +126,16 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// turnaround apex when the slope exceeds what rolling resistance or
     /// friction can hold.
     case downslope
+    /// On a flat face patch produced by `ContactPatch.general` (`face` has a
+    /// centroid `meanSupport` row across 3+ corners and `a.shape != nil ||
+    /// b.shape != nil`), a hovering row (`depth < 0`, kept inside the clipping
+    /// `margin` so the patch stays coherent) that was already touching at the
+    /// start of the slice and closes below `blowSpeed` gets the speculative
+    /// velocity target `depth / duration` instead of `0`. Without it, hovering
+    /// corners and the centroid row catch a tilting face in mid-air and pry
+    /// the touching corner off its support past `skin`, dropping the
+    /// warm-start manifold on a rocking hull stack.
+    case stacked
     /// Keeps coupled contacts and rigid joint stops from flipping across zero on
     /// alternate substeps. First, a rigid stop (`JointRow.limit`, including a
     /// swing cone) that is built speculatively (`gap >= 0`) also projects in the
@@ -144,7 +154,7 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
-    var shared = true, meshCorners = true, carried = true, slack = true, rolled = true, downslope = true, paired = true
+    var shared = true, meshCorners = true, carried = true, slack = true, rolled = true, downslope = true, stacked = true, paired = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -166,6 +176,7 @@ struct PhysicsChanges: Equatable {
         slack = !left.contains(.slack)
         rolled = !left.contains(.rolled)
         downslope = !left.contains(.downslope)
+        stacked = !left.contains(.stacked)
         paired = !left.contains(.paired)
     }
 }
