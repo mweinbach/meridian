@@ -9,8 +9,8 @@ final class PhysicsChangesTests: XCTestCase {
     static let pinned: [(scene: PhysicsBenchmark, before: String, now: String)] = [
         (.stack, "e36f61f9d8f06b54", "9b7fe24d997c489b"),
         (.bridge, "1efbdd701c663bdf", "2e5bc6fae9ed5991"),
-        (.pile, "118b2b9824c281f1", "3c194b919e3cde76"),
-        (.shapes, "cba83c2e693aa8f", "86b18ec633510c1a"),
+        (.pile, "118b2b9824c281f1", "c876d468ca79fbfa"),
+        (.shapes, "cba83c2e693aa8f", "c6642328b7c001e2"),
         (.cart, "112c02fed30a54e7", "2ee93e99dd290552"),
         (.ragdolls, "4161b94bcbd5dc69", "5fdbcf6cbb92eedc")
     ]
@@ -109,7 +109,7 @@ final class PhysicsChangesTests: XCTestCase {
     /// corrections (`rolled`, `downslope` and `stacked`).
     func testTheCorrectionsAfterStackedLeftOutGiveItsBytes() throws {
         let stacked: [(PhysicsBenchmark, String)] = [(.stack, "9b7fe24d997c489b"), (.bridge, "8acd199983c68eac"),
-                                                     (.pile, "e94fc52cf7f549b2"), (.shapes, "27ea60f3aaf0b828"),
+                                                     (.pile, "986e30aafc957488"), (.shapes, "956f2db5d541b7c"),
                                                      (.cart, "2ee93e99dd290552"), (.ragdolls, "ce3eec5b84835cd5")]
         for (scene, bytes) in stacked {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterStacked).checksum, bytes, scene.rawValue)
@@ -193,9 +193,9 @@ final class PhysicsChangesTests: XCTestCase {
         XCTAssertFalse(try moved(.cart, by: .downslope), "a rule of sleep moves nothing awake")
         XCTAssertFalse(try moved(.pile, by: .downslope), "a rule of sleep moves nothing awake")
         XCTAssertTrue(try moved(.shapes, by: .stacked), "hulls and cylinders produce clipped flat face patches")
-        XCTAssertFalse(try moved(.pile, by: .stacked), "box-box patches stay on the zero-gap target")
-        XCTAssertFalse(try moved(.ragdolls, by: .stacked), "box-limbed ragdolls have no general shape")
-        XCTAssertFalse(try moved(.bridge, by: .stacked), "bridge crates and planks are boxes")
+        XCTAssertTrue(try moved(.pile, by: .stacked), "box-box flat face patches keep their prior reference face")
+        XCTAssertFalse(try moved(.ragdolls, by: .stacked), "no box-box flat face flips within the first 60 ticks")
+        XCTAssertFalse(try moved(.bridge, by: .stacked), "bridge crate-plank contacts stay below three corners")
         XCTAssertTrue(try moved(.ragdolls, by: .paired), "limbs lie on rigid stops and meet box-on-box")
         XCTAssertTrue(try moved(.bridge, by: .paired), "crates meet hinged box planks")
         XCTAssertFalse(try moved(.cart, by: .paired), "the wheels are balls")

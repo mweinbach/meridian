@@ -256,16 +256,16 @@ struct PhysicsWorld {
                     }
                 }
                 for (i, j) in pairs {
-                    let wasPaired: Bool
-                    if changes.paired && !bodies[i].sleeping && !bodies[j].sleeping
+                    let isBoxBox = bodies[i].shape == nil && bodies[j].shape == nil && bodies[i].radius == 0 && bodies[j].radius == 0
+                    let canPair = changes.paired && !bodies[i].sleeping && !bodies[j].sleeping
                         && bodies[slot(i)].inverseMass > 0 && bodies[slot(j)].inverseMass > 0
-                        && ((bodies[i].shape == nil && bodies[j].shape == nil && bodies[i].radius == 0 && bodies[j].radius == 0)
-                            || ((bodies[i].shape != nil || bodies[j].shape != nil) && bodies[i].mesh == nil && bodies[j].mesh == nil)) {
-                        wasPaired = !manifolds.loads(ManifoldCache.key(i, j)).isEmpty
-                    } else {
-                        wasPaired = false
-                    }
-                    patch.intersect(bodies[i], bodies[j], paired: wasPaired)
+                        && (isBoxBox || ((bodies[i].shape != nil || bodies[j].shape != nil) && bodies[i].mesh == nil && bodies[j].mesh == nil))
+                    let canKeepFace = changes.stacked && isBoxBox
+                    let lookedUp = (canPair || canKeepFace) && !manifolds.isEmpty
+                    let prior: ArraySlice<ContactLoad> = lookedUp ? manifolds.loads(ManifoldCache.key(i, j)) : []
+                    let wasPaired = canPair && !prior.isEmpty
+                    let previousFace = canKeepFace ? prior.first.flatMap { ContactPatch.boxReferenceFace(of: $0.feature) } : nil
+                    patch.intersect(bodies[i], bodies[j], paired: wasPaired, previousFace: previousFace)
                     guard !patch.hits.isEmpty else { continue }
                     if (bodies[i].sleeping || bodies[j].sleeping) &&
                         bodies[i].material.kind != .trigger && bodies[j].material.kind != .trigger {
@@ -273,7 +273,7 @@ struct PhysicsWorld {
                         wake = bodies[slot(bodies[i].sleeping ? i : j)].id
                         return
                     }
-                    register(i, j, duration: duration)
+                    register(i, j, duration: duration, kept: lookedUp ? prior : nil)
                 }
                 if !links.isEmpty {
                     joints.removeAll(keepingCapacity: true)
@@ -461,7 +461,7 @@ struct PhysicsWorld {
         return !mechanism.isEmpty && (mechanism.binds(left) || mechanism.binds(right)) ? 1 : sweep
     }
 
-    private mutating func register(_ i: Int, _ j: Int, duration: Double) {
+    private mutating func register(_ i: Int, _ j: Int, duration: Double, kept preloaded: ArraySlice<ContactLoad>? = nil) {
         let a = bodies[i], b = bodies[j]
         let key = pairKey(i, j)
         let trigger = a.material.kind == .trigger || b.material.kind == .trigger
@@ -490,7 +490,7 @@ struct PhysicsWorld {
         let ma = bodies[left].inverseMass, mb = bodies[right].inverseMass
         let correction = j == 0 ? 1 : 0.5 * (ma - mb) / (ma + mb)
         let start = constraints.count
-        let shapes = ManifoldCache.key(i, j), kept = manifolds.loads(shapes), cached = warmStarts ? kept : []
+        let shapes = ManifoldCache.key(i, j), kept = preloaded ?? manifolds.loads(shapes), cached = warmStarts ? kept : []
         let borne = kept.reduce(0) { $0 + $1.normal }
         let face = patch.hits.contains(where: \.meanSupport)
         var mean: ContactSurface?

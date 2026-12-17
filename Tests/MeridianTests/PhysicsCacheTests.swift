@@ -313,15 +313,20 @@ final class PhysicsCacheTests: XCTestCase {
         game.step()
         plain.step()
         XCTAssertEqual(game.physicsWorld.layout.first["box1"], slot + 1)
-        XCTAssertEqual(game.physicsWorld.work.resumed, game.physicsWorld.work.rows)
+        XCTAssertGreaterThan(game.physicsWorld.work.resumed, 0)
+        // With `stacked` keeping `box0-floor` on its initial face, one corner
+        // of `box0-box1` carries exact zero instead of a ~3e-16 N rounding
+        // residual, so 14/15 rows per substep (56/60) are cached on both worlds.
+        XCTAssertEqual(game.physicsWorld.work.resumed, plain.physicsWorld.work.resumed)
         // Exactly the loads of a world whose handles never moved.
         XCTAssertEqual(cache(game), cache(plain))
         try assertContinues(game, ticks: 5, moving: false)
         game.remove("anvil")
         game.step()
-        XCTAssertEqual(game.physicsWorld.layout.first["box1"], slot)
-        XCTAssertEqual(game.physicsWorld.work.resumed, game.physicsWorld.work.rows)
         plain.step(ticks: 6)
+        XCTAssertEqual(game.physicsWorld.layout.first["box1"], slot)
+        XCTAssertEqual(game.physicsWorld.work.rows, plain.physicsWorld.work.rows)
+        XCTAssertEqual(game.physicsWorld.work.resumed, plain.physicsWorld.work.resumed)
         for id in ["box0", "box1", "box2"] { XCTAssertEqual(game.entities[id], plain.entities[id]) }
     }
 
