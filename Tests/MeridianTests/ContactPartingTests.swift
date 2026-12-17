@@ -125,7 +125,15 @@ final class ContactPartingTests: XCTestCase {
                 print("ragdolls, \(capsules ? "capsule" : "box") limbs, \(substeps) substeps: asleep at \(heap.restTick ?? -1)")
             }
         }
-        let before = try PhysicsBenchmark.ragdolls.run(ticks: 1500, timed: false, capsuleLimbs: true, without: [.parted])
+        // Leave out `parted` and every correction that landed after it so the
+        // control reproduces the original 6-correction state (before `parted`:
+        // 33 of 88 asleep past tick 1,500) rather than later settling fixes
+        // masking it.
+        let beforeParted: Set<PhysicsChange> = [
+            .parted, .springs, .rollingLoad, .held, .claimed, .corners, .wedged,
+            .shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired
+        ]
+        let before = try PhysicsBenchmark.ragdolls.run(ticks: 1500, timed: false, capsuleLimbs: true, without: beforeParted)
         XCTAssertNil(before.restTick)
         XCTAssertEqual(before.sleeping, 33)
     }

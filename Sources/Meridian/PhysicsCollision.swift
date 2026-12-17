@@ -50,8 +50,9 @@ private struct BoxTest {
     // zero. Keep a face patch coherent through submillimetre tilt and drift.
     var margin = 0.0
 
-    mutating func overlaps(_ a: RigidBody, _ b: RigidBody, _ delta: D3, travel: D3 = .zero) -> Bool {
+    mutating func overlaps(_ a: RigidBody, _ b: RigidBody, _ delta: D3, travel: D3 = .zero, paired: Bool = false) -> Bool {
         margin = min(0.001, 0.005 * min(a.half.min(), b.half.min()))
+        let keep = paired ? min(ContactPatch.persistenceSkin, margin * 0.5) : 0
         for i in 0..<15 {
             let axis: D3
             if i < 6 {
@@ -73,7 +74,7 @@ private struct BoxTest {
                     exit = min(exit, max(t, u))
                     if entry > exit || exit < 0 { return false }
                 } else if overlap < 0 { return false }
-            } else if overlap < 0 { return false }
+            } else if overlap < -keep { return false }
             // Prefer a face manifold over an almost parallel edge contact.
             if overlap < (i < 6 ? depth : depth * 0.99 - margin) {
                 depth = overlap
@@ -155,13 +156,18 @@ struct ContactPatch {
     /// Scratch for every shape but boxes and spheres.
     var convex = ConvexContacts()
     var candidates = [Int32]()
+    /// Maximum persistence skin (m) retained for an awake dynamic-dynamic
+    /// box-box or non-mesh convex pair that already holds a kept contact load
+    /// (`PhysicsChange.paired`). Also capped at half the pair's `margin` so
+    /// clipped manifolds keep the closest vertices even on thin shapes.
+    static let persistenceSkin = 0.0001
     /// With `claimed`: a contact at a ridge or a peak of a mesh that no
     /// triangle claims is kept. See `TriangleMesh.unclaimed`.
     var claims = true
 
-    mutating func intersect(_ a: RigidBody, _ b: RigidBody) {
+    mutating func intersect(_ a: RigidBody, _ b: RigidBody, paired: Bool = false) {
         hits.removeAll(keepingCapacity: true)
-        if a.shape != nil || b.shape != nil { return general(a, b) }
+        if a.shape != nil || b.shape != nil { return general(a, b, paired: paired) }
         let delta = a.position - b.position
         if a.radius > 0 && b.radius > 0 {
             let distance = delta.norm
@@ -191,7 +197,7 @@ struct ContactPatch {
                                    arm: a.radius == 0 ? arm - delta : arm, depth: depth))
         } else {
             var test = BoxTest()
-            guard test.overlaps(a, b, delta) else { return }
+            guard test.overlaps(a, b, delta, paired: paired) else { return }
             if test.feature < 6 {
                 faceContacts(a, b, delta, test)
             } else {

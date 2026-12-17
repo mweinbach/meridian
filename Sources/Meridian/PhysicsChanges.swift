@@ -126,13 +126,37 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// turnaround apex when the slope exceeds what rolling resistance or
     /// friction can hold.
     case downslope
+    /// On a flat face patch produced by `ContactPatch.general` (`face` has a
+    /// centroid `meanSupport` row across 3+ corners and `a.shape != nil ||
+    /// b.shape != nil`), a hovering row (`depth < 0`, kept inside the clipping
+    /// `margin` so the patch stays coherent) that was already touching at the
+    /// start of the slice and closes below `blowSpeed` gets the speculative
+    /// velocity target `depth / duration` instead of `0`. Without it, hovering
+    /// corners and the centroid row catch a tilting face in mid-air and pry
+    /// the touching corner off its support past `skin`, dropping the
+    /// warm-start manifold on a rocking hull stack.
+    case stacked
+    /// Keeps coupled contacts and rigid joint stops from flipping across zero on
+    /// alternate substeps. First, a rigid stop (`JointRow.limit`, including a
+    /// swing cone) that is built speculatively (`gap >= 0`) also projects in the
+    /// position pass with `correction = low ? -gap : gap` and a unilateral shift
+    /// bound, leaving non-crossing shifts alone while preventing a contact shift
+    /// from rolling a resting limb past its stop. Second, an awake
+    /// dynamic-dynamic box-box or non-mesh convex pair (capsule, cylinder, hull
+    /// or compound) that already holds a kept contact load in `manifolds` keeps
+    /// a persistence skin of `min(0.0001, 0.5 * margin)` in `BoxTest.overlaps`
+    /// and `ContactPatch.general` so a transient position-pass separation
+    /// between pinched limbs does not drop the manifold and its warm-start load,
+    /// leaving cold pairs, sleeping pairs, triggers, meshes and dynamic-static
+    /// pairs unchanged.
+    case paired
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
-    var shared = true, meshCorners = true, carried = true, slack = true, rolled = true, downslope = true
+    var shared = true, meshCorners = true, carried = true, slack = true, rolled = true, downslope = true, stacked = true, paired = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -154,5 +178,7 @@ struct PhysicsChanges: Equatable {
         slack = !left.contains(.slack)
         rolled = !left.contains(.rolled)
         downslope = !left.contains(.downslope)
+        stacked = !left.contains(.stacked)
+        paired = !left.contains(.paired)
     }
 }

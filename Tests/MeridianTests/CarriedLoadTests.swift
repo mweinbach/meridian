@@ -128,17 +128,18 @@ final class CarriedLoadTests: XCTestCase {
         let fromZero328 = try restTick(of: ragdolls(k: 328, without: wedged), limit: 600)
         XCTAssertNotNil(fromZero328, "k=328 should sleep within 600 ticks with carried on")
 
-        let crawling = try ragdolls(k: 298, without: wedged.union([.carried]))
+        let wedgedBeforePaired: Set<PhysicsChange> = [.shared, .meshCorners, .paired]
+        let crawling = try ragdolls(k: 298, without: wedgedBeforePaired.union([.carried]))
         XCTAssertNil(restTick(of: crawling, limit: 1000), "k=298 should still be crawling at tick 1,000 without carried")
         let recovered = try crawling.fork()
-        recovered.physicsWorld.changes = PhysicsChanges(without: wedged)
+        recovered.physicsWorld.changes = PhysicsChanges(without: wedgedBeforePaired)
         XCTAssertNotNil(restTick(of: recovered, limit: 100), "enabling carried mid-crawl should settle k=298")
         XCTAssertNil(restTick(of: crawling, limit: 100), "leaving carried off should keep k=298 crawling")
 
-        let crawl328 = try ragdolls(k: 328, without: wedged.union([.carried]))
+        let crawl328 = try ragdolls(k: 328, without: wedgedBeforePaired.union([.carried]))
         XCTAssertNil(restTick(of: crawl328, limit: 1000), "k=328 should still be awake at tick 1,000 without carried")
         let rec328 = try crawl328.fork()
-        rec328.physicsWorld.changes = PhysicsChanges(without: wedged)
+        rec328.physicsWorld.changes = PhysicsChanges(without: wedgedBeforePaired)
         XCTAssertNotNil(restTick(of: rec328, limit: 150), "enabling carried mid-crawl should settle k=328")
         XCTAssertNil(restTick(of: crawl328, limit: 150), "leaving carried off should keep k=328 awake")
     }

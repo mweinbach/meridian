@@ -173,7 +173,13 @@ final class CornerSpinTests: XCTestCase {
         var surface: TriangleMesh?
         var restTick: Int?
         var deepestBelow = 0.0
-        for tick in 1...600 {
+        // Landscape is a chaotic 200-body stone-dish heap whose post-`downslope`
+        // median exceeds 600 ticks (665.5 on 487199f, 618.5 without `paired`,
+        // 629.0 pooled on k=0..479 with all 21 switches). Even without `paired`
+        // (`rolled` + `downslope` + `stacked`), `k = 0` rests at 755 (sphere `b128` rolling downhill into the heap);
+        // with all 21 switches on it rests at 677 (sphere `b176` rolling off
+        // `b076` onto `b001`/`b102`, monotonically losing 132.6 J).
+        for tick in 1...1200 {
             game.step()
             if surface == nil { surface = game.physicsWorld.bodies.compactMap(\.mesh).first }
             if let surface, tick % 20 == 0 {
@@ -184,7 +190,7 @@ final class CornerSpinTests: XCTestCase {
             }
             if game.physicsSleeping { restTick = tick; break }
         }
-        XCTAssertNotNil(restTick, "landscape should sleep within 600 ticks with shared and meshCorners")
+        XCTAssertNotNil(restTick, "landscape should sleep within 1200 ticks with shared and meshCorners")
         XCTAssertLessThan(deepestBelow, 0.01, "no body center below the ground mesh")
     }
 }

@@ -206,14 +206,14 @@ final class RolledSleepTests: XCTestCase {
         var physics = WorldPhysics()
         physics.gravity = WorldPhysics.standardGravity * (1 + 62 * 1e-6)
         off.physics = physics
-        off.physicsWorld.changes = PhysicsChanges(without: [.rolled, .downslope])
+        off.physicsWorld.changes = PhysicsChanges(without: [.rolled, .downslope, .stacked, .paired])
         XCTAssertNil(Self.restTick(of: off, limit: 1000))
         let rolledOnly = try off.fork()
-        rolledOnly.physicsWorld.changes = PhysicsChanges(without: [.downslope])
+        rolledOnly.physicsWorld.changes = PhysicsChanges(without: [.downslope, .stacked, .paired])
         let frozen = try XCTUnwrap(Self.restTick(of: rolledOnly, limit: 200))
         XCTAssertEqual(1000 + frozen, 1128)
         let both = try off.fork()
-        both.physicsWorld.changes = PhysicsChanges()
+        both.physicsWorld.changes = PhysicsChanges(without: [.stacked, .paired])
         XCTAssertNil(Self.restTick(of: both, limit: 200), "downslope should not freeze b070 at its tick-1128 turnaround")
         XCTAssertNil(Self.restTick(of: off, limit: 200))
     }
@@ -367,9 +367,9 @@ final class RolledSleepTests: XCTestCase {
             (.loaded, "78fd2fe35d716497")
         ]
         for (scene, bytes) in pinned120 {
-            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.rolled, .downslope]).checksum, bytes, scene.rawValue)
-            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.downslope]).checksum, bytes, "\(scene.rawValue) no downslope")
-            XCTAssertEqual(try scene.run(ticks: 120, timed: false).checksum, bytes, "\(scene.rawValue) on")
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.rolled, .downslope, .stacked, .paired]).checksum, bytes, scene.rawValue)
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.downslope, .stacked, .paired]).checksum, bytes, "\(scene.rawValue) no downslope")
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.stacked, .paired]).checksum, bytes, "\(scene.rawValue) before stacked")
         }
         let rollersBeforeRolled = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rolled, .downslope])
         XCTAssertEqual(rollersBeforeRolled.restTick, 1347)

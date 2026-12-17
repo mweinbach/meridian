@@ -8,11 +8,11 @@ final class PhysicsChangesTests: XCTestCase {
     /// and as it is with them. Only `carried` touches a stack of boxes.
     static let pinned: [(scene: PhysicsBenchmark, before: String, now: String)] = [
         (.stack, "e36f61f9d8f06b54", "9b7fe24d997c489b"),
-        (.bridge, "1efbdd701c663bdf", "8acd199983c68eac"),
-        (.pile, "118b2b9824c281f1", "e94fc52cf7f549b2"),
-        (.shapes, "cba83c2e693aa8f", "9b5c483b0d7982db"),
+        (.bridge, "1efbdd701c663bdf", "2e5bc6fae9ed5991"),
+        (.pile, "118b2b9824c281f1", "3c194b919e3cde76"),
+        (.shapes, "cba83c2e693aa8f", "86b18ec633510c1a"),
         (.cart, "112c02fed30a54e7", "2ee93e99dd290552"),
-        (.ragdolls, "4161b94bcbd5dc69", "ce3eec5b84835cd5")
+        (.ragdolls, "4161b94bcbd5dc69", "5fdbcf6cbb92eedc")
     ]
 
     func testWithEveryCorrectionLeftOutEachSceneIsSolvedAsItWasBefore() throws {
@@ -28,23 +28,29 @@ final class PhysicsChangesTests: XCTestCase {
         }
     }
 
+    /// The corrections made after `stacked` (`487199f` + `t3/hull-stack-settling`).
+    static let afterStacked: Set<PhysicsChange> = [.paired]
+
+    /// The corrections made after `downslope` (commit `487199f`).
+    static let afterDownslope: Set<PhysicsChange> = [.stacked, .paired]
+
     /// The corrections made after `rolled`.
-    static let afterRolled: Set<PhysicsChange> = [.downslope]
+    static let afterRolled: Set<PhysicsChange> = [.downslope, .stacked, .paired]
 
     /// The corrections made after `slack`.
-    static let afterSlack: Set<PhysicsChange> = [.rolled, .downslope]
+    static let afterSlack: Set<PhysicsChange> = [.rolled, .downslope, .stacked, .paired]
 
     /// The corrections made after `carried`.
-    static let afterCarried: Set<PhysicsChange> = [.slack, .rolled, .downslope]
+    static let afterCarried: Set<PhysicsChange> = [.slack, .rolled, .downslope, .stacked, .paired]
 
     /// The corrections made after `shared` and `meshCorners`.
-    static let afterShared: Set<PhysicsChange> = [.carried, .slack, .rolled, .downslope]
+    static let afterShared: Set<PhysicsChange> = [.carried, .slack, .rolled, .downslope, .stacked, .paired]
 
     /// The corrections made after `wedged`.
-    static let afterWedged: Set<PhysicsChange> = [.shared, .meshCorners, .carried, .slack, .rolled, .downslope]
+    static let afterWedged: Set<PhysicsChange> = [.shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired]
 
     /// The corrections made after `held`.
-    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .rolled, .downslope]
+    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired]
 
     /// Without `held` and those after it, the bytes `rollingLoad` gave
     /// alone; with `rollingLoad` left out, leaving `held` out as well
@@ -90,27 +96,52 @@ final class PhysicsChangesTests: XCTestCase {
         }
     }
 
-    /// Without `downslope`, the bytes every scene had with the first eighteen
-    /// corrections (`rolled`).
+    /// Without `slack`, `rolled`, `downslope`, `stacked` and `paired`, the bytes
+    /// every scene had with the first sixteen corrections (`carried`). None of
+    /// these six benchmarks diverges at 120 ticks under `slack`, `rolled` or
+    /// `downslope`, so `afterCarried`, `afterSlack`, `afterRolled` and
+    /// `afterDownslope` (commit `487199f`) all match them.
+    static let carriedBytes: [(PhysicsBenchmark, String)] = [(.stack, "9b7fe24d997c489b"), (.bridge, "8acd199983c68eac"),
+                                                             (.pile, "e94fc52cf7f549b2"), (.shapes, "9b5c483b0d7982db"),
+                                                             (.cart, "2ee93e99dd290552"), (.ragdolls, "ce3eec5b84835cd5")]
+
+    /// Without `paired`, the bytes every scene had with the first twenty
+    /// corrections (`rolled`, `downslope` and `stacked`).
+    func testTheCorrectionsAfterStackedLeftOutGiveItsBytes() throws {
+        let stacked: [(PhysicsBenchmark, String)] = [(.stack, "9b7fe24d997c489b"), (.bridge, "8acd199983c68eac"),
+                                                     (.pile, "e94fc52cf7f549b2"), (.shapes, "27ea60f3aaf0b828"),
+                                                     (.cart, "2ee93e99dd290552"), (.ragdolls, "ce3eec5b84835cd5")]
+        for (scene, bytes) in stacked {
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterStacked).checksum, bytes, scene.rawValue)
+        }
+    }
+
+    /// Without `stacked` and `paired`, the bytes every scene had with the first
+    /// nineteen corrections (`rolled` and `downslope`, commit `487199f`).
+    func testTheCorrectionsAfterDownslopeLeftOutGiveItsBytes() throws {
+        for (scene, bytes) in Self.carriedBytes {
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterDownslope).checksum, bytes, scene.rawValue)
+        }
+    }
+
+    /// Without `downslope`, `stacked` and `paired`, the bytes every scene had
+    /// with the first eighteen corrections (`rolled`).
     func testTheCorrectionsAfterRolledLeftOutGiveItsBytes() throws {
-        for (scene, _, bytes) in Self.pinned {
+        for (scene, bytes) in Self.carriedBytes {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterRolled).checksum, bytes, scene.rawValue)
         }
     }
 
-    /// Without `rolled` and `downslope`, the bytes every scene had with the first
-    /// seventeen corrections (`carried` and `slack`).
+    /// Without `rolled`, `downslope`, `stacked` and `paired`, the bytes every
+    /// scene had with the first seventeen corrections (`carried` and `slack`).
     func testTheCorrectionsAfterSlackLeftOutGiveItsBytes() throws {
-        for (scene, _, bytes) in Self.pinned {
+        for (scene, bytes) in Self.carriedBytes {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterSlack).checksum, bytes, scene.rawValue)
         }
     }
 
-    /// Without `slack` and `rolled`, the bytes every scene had with the first sixteen
-    /// corrections (`carried`). None of these benchmarks carries a
-    /// zero-`maxForce` spring, so `slack` leaves all six unchanged.
     func testTheCorrectionsAfterCarriedLeftOutGiveItsBytes() throws {
-        for (scene, _, bytes) in Self.pinned {
+        for (scene, bytes) in Self.carriedBytes {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterCarried).checksum, bytes, scene.rawValue)
         }
     }
@@ -121,8 +152,8 @@ final class PhysicsChangesTests: XCTestCase {
     /// landing contacts keep their load when closing past `slop / duration`,
     /// still settling at tick 38).
     func testEachCorrectionMovesOnlyTheScenesItTouches() throws {
-        func moved(_ scene: PhysicsBenchmark, by change: PhysicsChange) throws -> Bool {
-            try scene.run(ticks: 60, timed: false).checksum != scene.run(ticks: 60, timed: false, without: [change]).checksum
+        func moved(_ scene: PhysicsBenchmark, by change: PhysicsChange, ticks: Int = 60) throws -> Bool {
+            try scene.run(ticks: ticks, timed: false).checksum != scene.run(ticks: ticks, timed: false, without: [change]).checksum
         }
         for change in PhysicsChange.allCases where change != .carried { XCTAssertFalse(try moved(.stack, by: change), change.rawValue) }
         XCTAssertTrue(try moved(.stack, by: .carried), "landing contacts in the stack keep their warm-start load sooner")
@@ -146,7 +177,10 @@ final class PhysicsChangesTests: XCTestCase {
         XCTAssertFalse(try moved(.cart, by: .held))
         XCTAssertTrue(try moved(.landscape, by: .claimed), "bodies roll over the gentle ridges of the dish")
         XCTAssertFalse(try moved(.scatter, by: .claimed), "a flat sheet has no ridge and no peak")
-        XCTAssertTrue(try moved(.bridge, by: .corners), "planks touch at their corners")
+        // With `paired`, crates keep their multi-point plank patches through tick 60
+        // (without `paired`, a transient single-point corner moves `bridge` by tick 60);
+        // `corners` still moves `bridge` by tick 120 once the deck sways onto corners.
+        XCTAssertTrue(try moved(.bridge, by: .corners, ticks: 120), "planks touch at their corners")
         XCTAssertTrue(try moved(.pile, by: .corners), "boxes and gems tumble onto their corners")
         XCTAssertFalse(try moved(.cart, by: .corners), "a wheel is a ball")
         XCTAssertFalse(try moved(.field, by: .corners))
@@ -158,6 +192,17 @@ final class PhysicsChangesTests: XCTestCase {
         XCTAssertFalse(try moved(.pile, by: .rolled), "a rule of sleep moves nothing awake")
         XCTAssertFalse(try moved(.cart, by: .downslope), "a rule of sleep moves nothing awake")
         XCTAssertFalse(try moved(.pile, by: .downslope), "a rule of sleep moves nothing awake")
+        XCTAssertTrue(try moved(.shapes, by: .stacked), "hulls and cylinders produce clipped flat face patches")
+        XCTAssertFalse(try moved(.pile, by: .stacked), "box-box patches stay on the zero-gap target")
+        XCTAssertFalse(try moved(.ragdolls, by: .stacked), "box-limbed ragdolls have no general shape")
+        XCTAssertFalse(try moved(.bridge, by: .stacked), "bridge crates and planks are boxes")
+        XCTAssertTrue(try moved(.ragdolls, by: .paired), "limbs lie on rigid stops and meet box-on-box")
+        XCTAssertTrue(try moved(.bridge, by: .paired), "crates meet hinged box planks")
+        XCTAssertFalse(try moved(.cart, by: .paired), "the wheels are balls")
+        XCTAssertFalse(try moved(.sprung, by: .paired), "obstacles are static, not dynamic-dynamic")
+        XCTAssertFalse(try moved(.mill, by: .paired), "posts are static")
+        XCTAssertFalse(try moved(.piles, by: .paired), "separate walls do not transiently part")
+        XCTAssertFalse(try moved(.field, by: .paired))
     }
 
     func testTheSwitchesNameEveryCorrection() {
@@ -166,7 +211,7 @@ final class PhysicsChangesTests: XCTestCase {
             XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
         }
         XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted", "springs", "rollingLoad", "held",
-                                                                    "claimed", "corners", "wedged", "shared", "meshCorners", "carried", "slack", "rolled", "downslope"])
+                                                                    "claimed", "corners", "wedged", "shared", "meshCorners", "carried", "slack", "rolled", "downslope", "stacked", "paired"])
     }
 
     /// A measurement that leaves corrections out goes on leaving them out in

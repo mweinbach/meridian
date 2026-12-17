@@ -76,6 +76,9 @@ struct MechanismState {
     /// Measurement only. False gives a spring the whole of its step in every
     /// slice, however short the slice. See `JointRow.oscillator`.
     var paces = true
+    /// With `paired`: speculative rigid stops (`gap >= 0`) also project in the
+    /// position pass. See `JointRow.limit`.
+    var projectsStops = true
     private var scratch: [Double] = []
 
     var isEmpty: Bool { links.isEmpty }
@@ -216,7 +219,8 @@ struct MechanismState {
                 if !dead[index] && !idle[n] {
                     link.build(index: index, bodies[link.i], bodies[link.j], stiffness.poses[index], dt: dt,
                                loads: warm ? loads[index] : nil, answers: answers,
-                               span: paces ? SliceSpan(substep: substep, elapsed: duration) : nil, into: &rows, scratch: &scratch)
+                               span: paces ? SliceSpan(substep: substep, elapsed: duration) : nil,
+                               projectsStops: projectsStops, into: &rows, scratch: &scratch)
                 }
                 spans[index] = first..<rows.count
             }

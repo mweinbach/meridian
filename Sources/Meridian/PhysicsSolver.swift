@@ -73,7 +73,8 @@ struct PhysicsConstraint {
 
     init(_ i: Int, _ j: Int, report: Int, a: RigidBody, b: RigidBody, hit: PhysicsHit,
          point: D3, surface: ContactSurface, localA: V3, localB: V3?, duration: Double,
-         shapes: UInt64 = 0, warm: ContactLoad? = nil, holds: Bool = true, face: Bool = false) {
+         shapes: UInt64 = 0, warm: ContactLoad? = nil, holds: Bool = true, face: Bool = false,
+         stacked: Bool = true) {
         self.i = i
         self.j = j
         self.report = report
@@ -130,7 +131,24 @@ struct PhysicsConstraint {
         carryNoise = face ? (duration > 0 ? max(noise, slop / duration) : .infinity) : noise
         let other = j == 0 ? a.material : b.material
         let restitution = pair?.restitution ?? Double(min(a.material.restitution, other.restitution))
-        bounce = speed < -max(Self.blowSpeed, supportSpeed) ? -speed * restitution : 0
+        // `ContactPatch.general` (`a.shape != nil || b.shape != nil`) clips a
+        // face patch to up to 8 corners plus a centroid `meanSupport` row,
+        // keeping hovering rows down to `-margin` (`depth < 0`). `correction`
+        // already allows the position pass to close those gaps; match it in the
+        // velocity pass with the speculative target `depth / duration` for
+        // already-touching, slow-closing rows (`mayCarry`) so hovering corners
+        // and the centroid cannot catch a tilting face in mid-air and pry the
+        // touching corner off past `skin`. Fast blows keep restitution,
+        // gap-crossing landings stay untouched, and `BoxTest` / 2-point patches
+        // stay on `0` (where speculative bias reduced `carried` warm-start
+        // retention on `pile` and `ragdolls` and lowered damping on `bridge`).
+        if speed < -max(Self.blowSpeed, supportSpeed) {
+            bounce = -speed * restitution
+        } else if stacked && mayCarry && face && (a.shape != nil || b.shape != nil) && hit.depth < 0 && duration > 0 {
+            bounce = hit.depth / duration
+        } else {
+            bounce = 0
+        }
         friction = pair?.friction ?? Double(a.material.friction * other.friction).squareRoot()
         if surface.rollingLimit > 0 {
             let slide = incident - speed * n

@@ -164,6 +164,7 @@ struct PhysicsWorld {
         self.surfaces.meshCorners = changes.meshCorners
         mechanism.answers = changes.stops
         mechanism.paces = changes.springs
+        mechanism.projectsStops = changes.paired
         dragWork.removeAll(keepingCapacity: true)
         contacts.removeAll(keepingCapacity: true)
         thrusts.removeAll(keepingCapacity: true)
@@ -255,7 +256,16 @@ struct PhysicsWorld {
                     }
                 }
                 for (i, j) in pairs {
-                    patch.intersect(bodies[i], bodies[j])
+                    let wasPaired: Bool
+                    if changes.paired && !bodies[i].sleeping && !bodies[j].sleeping
+                        && bodies[slot(i)].inverseMass > 0 && bodies[slot(j)].inverseMass > 0
+                        && ((bodies[i].shape == nil && bodies[j].shape == nil && bodies[i].radius == 0 && bodies[j].radius == 0)
+                            || ((bodies[i].shape != nil || bodies[j].shape != nil) && bodies[i].mesh == nil && bodies[j].mesh == nil)) {
+                        wasPaired = !manifolds.loads(ManifoldCache.key(i, j)).isEmpty
+                    } else {
+                        wasPaired = false
+                    }
+                    patch.intersect(bodies[i], bodies[j], paired: wasPaired)
                     guard !patch.hits.isEmpty else { continue }
                     if (bodies[i].sleeping || bodies[j].sleeping) &&
                         bodies[i].material.kind != .trigger && bodies[j].material.kind != .trigger {
@@ -508,7 +518,8 @@ struct PhysicsWorld {
             let warm = cached.first { $0.feature == hit.feature }
             constraints.append(PhysicsConstraint(left, right, report: report, a: bodies[left], b: bodies[right],
                                                  hit: offset, point: probe, surface: surface, localA: localA, localB: localB,
-                                                 duration: duration, shapes: shapes, warm: warm, holds: holds, face: face))
+                                                 duration: duration, shapes: shapes, warm: warm, holds: holds, face: face,
+                                                 stacked: changes.stacked))
             work.depth = max(work.depth, hit.depth)
             if warm != nil { work.resumed += 1 }
         }
