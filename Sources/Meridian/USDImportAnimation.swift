@@ -12,10 +12,11 @@ extension USDImportPlan {
         for e in entities {
             guard let path = frames[e.id], let prim = source.layer.index[path] else { continue }
             var set = Set<Double>()
-            for p in chain(prim, below: e.parent.flatMap { frames[$0] }) {
+            for p in prims(of: e) {
+                set.formUnion(p.attributes["visibility"]?.sampleTimes ?? [])
+                if p.path == folded[e.id] { continue }
                 for (attribute, value) in p.attributes where attribute.hasPrefix("xformOp:") { set.formUnion(value.sampleTimes) }
             }
-            set.formUnion(prim.attributes["visibility"]?.sampleTimes ?? [])
             if e.camera?.focalLength != nil {
                 for attribute in Self.lensAttributes { set.formUnion(prim.attributes[attribute]?.sampleTimes ?? []) }
             }
@@ -59,14 +60,13 @@ extension USDImportPlan {
                       let (position, basis, raw) = world.decomposed() else { continue }
                 var posed = e
                 place(&posed, position: position, basis: basis, scale: raw / source.metersPerUnit)
-                if source.value(prim, "visibility", at: t)?.text == "invisible" { posed.hidden = true } else { posed.hidden = e.hidden }
+                posed.hidden = hides(e, at: t)
                 if times[e.id]?.contains(t) == true { keys[e.id, default: []].append((tick(t), posed, e.camera?.focalLength != nil ? rig(prim, at: t) : nil)) }
             }
         }
         var tracks: [PropertyTrack] = []
         for e in entities {
             guard let samples = keys[e.id], samples.count > 1 else { continue }
-            let prim = frames[e.id].flatMap { source.layer.index[$0] }
             func add(_ path: String, _ values: [[Double]], _ interpolation: CurveInterpolation = .linear) {
                 // Float noise in a static channel, such as cos 90°, is not motion.
                 guard let first = values.first, values.contains(where: { v in
@@ -77,8 +77,10 @@ extension USDImportPlan {
             add("position", samples.map { $0.1.position.channels })
             add("rotation", samples.map { [Double($0.1.yaw), Double($0.1.pitch ?? 0), Double($0.1.roll ?? 0)] })
             add("scale", samples.map { [Double($0.1.scale.x), Double($0.1.scale.y), Double($0.1.scale.z)] })
-            if prim?.attributes["visibility"]?.samples.isEmpty == false {
-                add("hidden", samples.map { [$0.1.hidden == true ? 1 : 0] }, .constant)
+            // Samples that never change still need a track if they differ from the imported scene.
+            if samples.contains(where: { $0.1.hidden != (e.hidden == true) }) {
+                tracks.append(PropertyTrack(target: .entity(e.id), path: "hidden",
+                                            keys: samples.map { ($0.0, [$0.1.hidden == true ? 1 : 0]) }, interpolation: .constant))
             }
             let rigs = samples.compactMap(\.2)
             if rigs.count == samples.count, rigs.allSatisfy({ $0.problem == nil }) {
@@ -104,16 +106,6 @@ extension USDImportPlan {
                                                                     fovY: eye.fovY, lens: eye.lens)], tracks: tracks)
         if let lead = cameraIDs.first { cut.shots = [Shot(name: lead, start: 0, end: duration, camera: lead)] }
         sequence = cut
-    }
-
-    /// The prim and its ancestors whose transforms move it relative to `frame`, the parent entity's prim.
-    private func chain(_ prim: USDPrim, below frame: String?) -> [USDPrim] {
-        var list: [USDPrim] = [], node: USDPrim? = prim
-        while let p = node, p.path != frame {
-            list.append(p)
-            node = p.parent
-        }
-        return list
     }
 
     /// World transform at a time code, honouring `!resetXformStack!`.

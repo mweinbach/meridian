@@ -67,6 +67,8 @@ struct USDImportPlan {
     var sequence: Cutscene?
     /// The prim whose world transform is each imported entity's frame.
     var frames: [String: String] = [:]
+    /// The mesh prim of each entity that stands for a transform and the mesh under it.
+    var folded: [String: String] = [:]
     let source: USDSource
     var worlds: [String: USDAffine] = [:]
     var placed: [String: (position: D3, basis: Basis, scale: D3)] = [:]
@@ -89,7 +91,7 @@ struct USDImportPlan {
         }
         if let parent { placed[parent.id] = parent.placement }
         for prim in source.layer.prims {
-            try visit(prim, parentWorld: source.stage, entity: parent?.id, invisible: false, game: game)
+            try visit(prim, parentWorld: source.stage, entity: parent?.id, game: game)
         }
         if options.sequence != nil { try animate(game: game) }
         if entities.isEmpty && worldLights.isEmpty && camera == nil && sun == nil && sky == nil {
@@ -109,33 +111,36 @@ struct USDImportPlan {
         }
     }
 
-    private mutating func visit(_ prim: USDPrim, parentWorld: USDAffine, entity parent: String?, invisible: Bool, game: Game) throws {
+    private mutating func visit(_ prim: USDPrim, parentWorld: USDAffine, entity parent: String?, game: Game) throws {
         guard prim.specifier == "def", prim.metadata["active"]?.number != 0 else { return }
         if ["Material", "Shader", "NodeGraph", "GeomSubset"].contains(prim.type) { return }
         let local = try source.local(prim)
         let reset = source.value(prim, "xformOpOrder")?.items.first?.text == "!resetXformStack!"
         let world = local.then(reset ? source.stage : parentWorld)
         worlds[prim.path] = world
-        let hidden = invisible || source.value(prim, "visibility")?.text == "invisible"
         switch prim.type {
         case "Mesh":
-            try entity(for: prim, mesh: prim, world: world, parent: parent, hidden: hidden, game: game)
+            try entity(for: prim, mesh: prim, world: world, parent: parent, game: game)
         case "Xform", "", "Scope", "SkelRoot":
-            let meshes = prim.children.filter { $0.type == "Mesh" && $0.specifier == "def" && $0.metadata["active"]?.number != 0 }
+            let kept = prim.children.filter { $0.specifier == "def" && $0.metadata["active"]?.number != 0 }
+            let meshes = kept.filter { $0.type == "Mesh" }
             var owner = parent
-            if meshes.count == 1, prim.type != "Scope" {
+            // An entity hides everything under it, so a mesh that is hidden on its own stays apart from its siblings.
+            let folds = meshes.count == 1 && prim.type != "Scope"
+                && (kept.count == 1 || meshes[0].attributes["visibility"]?.everReads("invisible") != true)
+            if folds {
                 worlds[meshes[0].path] = try source.local(meshes[0]).then(world)
-                owner = try entity(for: prim, mesh: meshes[0], world: world, parent: parent, hidden: hidden, game: game)
+                owner = try entity(for: prim, mesh: meshes[0], world: world, parent: parent, game: game)
             }
-            for child in prim.children where !(meshes.count == 1 && child === meshes[0] && prim.type != "Scope") {
-                try visit(child, parentWorld: world, entity: owner, invisible: hidden, game: game)
+            for child in prim.children where !(folds && child === meshes[0]) {
+                try visit(child, parentWorld: world, entity: owner, game: game)
             }
             return
         case "Camera":
             try importCamera(prim, world: world)
             if options.cameras {
-                let owner = try cameraEntity(prim, world: world, parent: parent, hidden: hidden) ?? parent
-                for child in prim.children { try visit(child, parentWorld: world, entity: owner, invisible: hidden, game: game) }
+                let owner = try cameraEntity(prim, world: world, parent: parent) ?? parent
+                for child in prim.children { try visit(child, parentWorld: world, entity: owner, game: game) }
                 return
             }
         case "DistantLight":
@@ -155,11 +160,11 @@ struct USDImportPlan {
         default:
             report.warnings.append("\(prim.path): \(prim.type) prims are not imported")
         }
-        for child in prim.children { try visit(child, parentWorld: world, entity: parent, invisible: hidden, game: game) }
+        for child in prim.children { try visit(child, parentWorld: world, entity: parent, game: game) }
     }
 
     @discardableResult
-    private mutating func entity(for prim: USDPrim, mesh: USDPrim, world: USDAffine, parent: String?, hidden: Bool, game: Game) throws -> String? {
+    private mutating func entity(for prim: USDPrim, mesh: USDPrim, world: USDAffine, parent: String?, game: Game) throws -> String? {
         guard let (position, basis, rawScale) = world.decomposed() else {
             report.warnings.append("\(prim.path): degenerate transform skipped")
             return nil
@@ -185,10 +190,10 @@ struct USDImportPlan {
         let id = uniqueID(prim)
         var e = Entity(id: id, mesh: try polygonShape(mesh, key: key, geometry: geometry.obj, bake: bake), position: position, scale: V3(scale))
         e.parent = parent
-        // Meridian children inherit a hidden parent, so only mark where visibility starts.
-        if hidden && parent.flatMap({ p in entities.first { $0.id == p } })?.hidden != true { e.hidden = true }
-        place(&e, position: position, basis: basis, scale: scale)
         frames[id] = prim.path
+        if mesh !== prim { folded[id] = mesh.path }
+        if hides(e) { e.hidden = true }
+        place(&e, position: position, basis: basis, scale: scale)
         if let path = binding(mesh) {
             e.visualMaterial = look(path, game: game)
         } else if let tint = source.value(mesh, "primvars:displayColor").flatMap({ $0.items.first?.v3 ?? $0.v3 }) {
@@ -196,6 +201,22 @@ struct USDImportPlan {
         }
         entities.append(e)
         return id
+    }
+
+    /// The prims an entity stands for: its mesh or camera and every prim up to its parent entity's.
+    func prims(of e: Entity) -> [USDPrim] {
+        let top = e.parent.flatMap { frames[$0] }
+        var list: [USDPrim] = [], node = (folded[e.id] ?? frames[e.id]).flatMap { source.layer.index[$0] }
+        while let p = node, p.path != top {
+            list.append(p)
+            node = p.parent
+        }
+        return list
+    }
+
+    /// Whether one of those prims is invisible. The entity inherits the rest from its parent.
+    func hides(_ e: Entity, at time: Double? = nil) -> Bool {
+        prims(of: e).contains { source.value($0, "visibility", at: time)?.text == "invisible" }
     }
 
     /// The saved Meridian ID, or the prim name, made unique in the scene.

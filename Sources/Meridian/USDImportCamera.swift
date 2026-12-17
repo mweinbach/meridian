@@ -30,7 +30,7 @@ extension USDImportPlan {
     }
 
     /// A camera entity at the prim, unscaled, with the prim's lens.
-    mutating func cameraEntity(_ prim: USDPrim, world: USDAffine, parent: String?, hidden: Bool) throws -> String? {
+    mutating func cameraEntity(_ prim: USDPrim, world: USDAffine, parent: String?) throws -> String? {
         guard let (position, basis, rawScale) = world.decomposed(), position.inWorld else {
             report.warnings.append("\(prim.path): camera transform outside the world limits skipped")
             return nil
@@ -49,10 +49,10 @@ extension USDImportPlan {
         var e = Entity(id: id, position: position)
         e.parent = parent
         e.camera = rig
-        if hidden && parent.flatMap({ p in entities.first { $0.id == p } })?.hidden != true { e.hidden = true }
+        frames[id] = prim.path
+        if hides(e) { e.hidden = true }
         place(&e, position: position, basis: basis, scale: rawScale / source.metersPerUnit)
         // A camera is never drawn, so its own scale only reaches its children.
-        frames[id] = prim.path
         cameraIDs.append(id)
         entities.append(e)
         return id

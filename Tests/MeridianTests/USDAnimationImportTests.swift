@@ -148,6 +148,43 @@ final class USDAnimationImportTests: XCTestCase {
         XCTAssertNil(quiet.sequence)
     }
 
+    /// Visibility comes from every prim an entity stands for: its transform, its mesh and the groups above.
+    func testVisibilityFollowsEveryPrimAnEntityStandsFor() throws {
+        let mesh = """
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+        """
+        let late = #"token visibility.timeSamples = { 0: "invisible", 12: "inherited" }"#, off = #"token visibility = "invisible""#
+        func stage(_ prims: String) -> String { "#usda 1.0\n(\n    startTimeCode = 0\n    endTimeCode = 23\n    timeCodesPerSecond = 24\n)\n" + prims }
+        func xform(_ name: String, _ own: String = "", mesh state: String = "", _ rest: String = "") -> String {
+            "def Xform \"\(name)\" {\n\(own)\ndef Mesh \"\(name)_mesh\" {\n\(state)\n\(mesh)\n}\n\(rest)\n}\n"
+        }
+        let url = try write(stage(xform("Late", late) + xform("LateMesh", mesh: late)
+            + "def Scope \"Group\" {\n\(late)\n" + xform("Grouped") + "}\n"
+            + xform("Box", late, xform("Lid", off)) + xform("Always")
+            + xform("Shown", off + "\n" + #"token visibility.timeSamples = { 0: "inherited", 12: "inherited" }"#)
+            + xform("Stand", mesh: off, xform("Lamp")) + xform("Alone", mesh: off)))
+        let (game, _) = try load(url) { $0.sequence = "Show" }
+        func hidden(_ id: String) throws -> Bool { try XCTUnwrap(game.entities[id], id).hidden == true }
+        for id in ["Late", "LateMesh", "Grouped", "Box", "Lid", "Alone"] { XCTAssertTrue(try hidden(id), "\(id) starts hidden") }
+        // The stand's own mesh is hidden; the lamp standing on it is not.
+        XCTAssertNil(game.entities["Stand"])
+        XCTAssertTrue(try hidden("Stand_mesh"))
+        for id in ["Lamp", "Always"] { XCTAssertFalse(try hidden(id), id) }
+        XCTAssertNil(game.entities["Lamp"]?.parent)
+
+        let tracks = try XCTUnwrap(game.cutscenes["Show"]?.tracks)
+        func track(_ id: String) -> PropertyTrack? { tracks.first { $0.label == "entity:\(id).hidden" } }
+        for id in ["Late", "LateMesh", "Grouped", "Box"] {
+            XCTAssertEqual(track(id)?.sample(at: 29), [1], id)
+            XCTAssertEqual(track(id)?.sample(at: 31), [0], "\(id) appears at code 12")
+        }
+        XCTAssertNil(track("Lid"), "still hidden once its box shows")
+        XCTAssertEqual(track("Shown")?.sample(at: 5), [0], "samples win over the default")
+        for id in ["Always", "Lamp", "Stand_mesh", "Alone"] { XCTAssertNil(track(id), id) }
+    }
+
     func testTheStageEndTimeSetsTheLength() throws {
         // The end time code lasts one code: codes 10 through 57 are 48 codes, two seconds at 24.
         let ended = door.replacingOccurrences(of: "startTimeCode = 10", with: "startTimeCode = 10\n    endTimeCode = 57")

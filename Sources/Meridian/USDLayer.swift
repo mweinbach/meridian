@@ -57,6 +57,9 @@ struct USDAttribute {
     }
 
     var sampleTimes: [Double] { samples.map(\.time) }
+
+    /// Whether the default or any sample is this token.
+    func everReads(_ token: String) -> Bool { value?.text == token || samples.contains { $0.value.text == token } }
 }
 
 final class USDPrim {
