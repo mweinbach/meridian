@@ -131,6 +131,24 @@ public struct EditTimeline: Sendable {
         duration = record
     }
 
+    /// Dissolves that play a shot past its end, with the handle ticks a render
+    /// of that shot alone needs to hold them, as conform exports require.
+    public var dissolveHandles: [(from: Span, to: Span, ticks: Int)] {
+        zip(spans, spans.dropFirst()).compactMap { a, b in
+            guard let dissolve = b.clip.dissolve, a.clip.shot != nil else { return nil }
+            let ticks = a.source.upperBound + dissolve - a.available.upperBound
+            return ticks > 0 ? (a, b, ticks) : nil
+        }
+    }
+
+    /// Warnings for an edit whose dissolves need more handles than it has.
+    public func handleWarnings(_ handles: Int) -> [String] {
+        dissolveHandles.filter { $0.ticks > handles }.map {
+            "\($0.to.clip.label) dissolves over \($0.ticks) ticks of \($0.from.clip.label) after its shot ends: renders play them, "
+                + "but exportEdit and shot renders need handles of at least \($0.ticks)"
+        }
+    }
+
     public func span(at tick: Int) -> Span? {
         guard (0..<duration).contains(tick) else { return nil }
         var lo = 0, hi = spans.count

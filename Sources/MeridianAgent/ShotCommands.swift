@@ -88,6 +88,7 @@ struct ShotReport: Encodable {
     let camera: Camera
     let visible: [ShotVisibility]
     let focus: [FocusReport]
+    var warnings: [String]? = nil
 }
 
 extension AgentSession {
@@ -137,7 +138,12 @@ extension AgentSession {
             let name = try a.string("name")
             let edit: Edit? = try a.patch("edit", nil, schema: Catalog.sceneEdit)
             try game.setEdit(edit, named: name)
-            return changed(edit)
+            guard let edit else { return changed(edit) }
+            let warnings = try edit.timeline(game.cutscenes).handleWarnings(edit.handles ?? 0)
+            guard !warnings.isEmpty, case .object(var reply) = try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(edit))
+            else { return changed(edit) }
+            reply["warnings"] = .array(warnings.map(JSON.string))
+            return changed(JSON.object(reply))
         case "sampleEdit":
             let timeline = try chosenEdit(a).timeline(game.cutscenes)
             let tick = a.fields["tick"] == nil ? nil : try a.integer("tick", default: 0)
@@ -216,6 +222,10 @@ extension AgentSession {
         let direction: D3? = a.fields["direction"] == nil ? nil : try a.vector("direction", default: D3(0, 0, 1))
         let eye = try view.framing(ids, fill: a.double("fill", default: 0.6, in: 0.01...1), direction: direction, from: start,
                                    aspect: a.double("aspect", default: 16.0 / 9.0, in: 0.1...10))
+        let warnings = view.obstruction(of: ids, from: eye.position).map { hit in
+            ["\(hit.id) is between the camera and the subjects, \(String(format: "%.2f", hit.distance)) m from the camera: "
+             + "the camera is inside or behind it. Change direction to see past it"]
+        }
         if try a.bool("apply", default: false) {
             if let subject {
                 guard var entity = game.entities[subject], entity.parent == nil else { throw Fault("\(subject) must be a root camera entity") }
@@ -237,6 +247,6 @@ extension AgentSession {
             }
             frame = nil
         }
-        return ShotReport(sequence: sequence, shot: shot, tick: tick, camera: eye, visible: [], focus: [])
+        return ShotReport(sequence: sequence, shot: shot, tick: tick, camera: eye, visible: [], focus: [], warnings: warnings)
     }
 }

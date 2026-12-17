@@ -135,7 +135,7 @@ extension Catalog {
         "clips": "entity IDs mapped to arrays of animation keys",
         "reaches": "entity IDs mapped to arrays of reachTrack objects applied in order",
         "sky": "optional sky keys", "cues": "ordered captions and sounds", "skippable": "allow interact to skip, default true",
-        "tracks": "property curves applied after camera, actor and sky keys, in order",
+        "tracks": "property curves applied after camera, actor and sky keys, in order; omit to keep the sequence's tracks, [] to clear them",
         "shots": "ordered, non-overlapping shot objects; boundaries are cuts"
     ])
     static let emitter = Operation("Point source following the entity, including joint transforms.", required: ["clip"], [
@@ -192,6 +192,7 @@ extension Arguments {
         guard value != .null else { return nil }
         if let schema { try validate(value, operation: schema, at: key) }
         do { return try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value)) }
+        catch let error as DecodingError { throw Fault("Invalid \(key): \(error.fieldMessage)") }
         catch { throw Fault("Invalid \(key) for \(T.self): \(error)") }
     }
 

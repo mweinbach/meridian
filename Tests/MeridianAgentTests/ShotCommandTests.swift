@@ -22,6 +22,11 @@ final class ShotCommandTests: XCTestCase {
         return try XCTUnwrap(body.at(ok ? "/result" : "/error"), file: file, line: number)
     }
 
+    private func text(_ json: JSON, _ path: String) throws -> String {
+        guard case .string(let value) = try json.at(path) else { XCTFail("No text at \(path) in \(json)"); return "" }
+        return value
+    }
+
     private func stage() throws {
         try send(#"{"op":"put","name":"hero","position":[0,1,-5],"velocity":[1,0,0]}"#)
         try send(#"{"op":"put","name":"prop","position":[3,1,-8]}"#)
@@ -101,6 +106,37 @@ final class ShotCommandTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: renders.appendingPathComponent("close").path).count, 33)
         XCTAssertTrue(FileManager.default.fileExists(atPath: renders.appendingPathComponent("sheet.png").path))
         try send(#"{"op":"renderJob","job":{"items":[{"sequence":"scene","shot":"*","output":"Renders/all.####.png",\#(item)}]}}"#, ok: false)
+    }
+
+    func testResentTimelinesKeepTracksAndRepliesWarn() throws {
+        try send(#"{"op":"createProject","path":"Film"}"#)
+        try send(#"{"op":"reset","terrain":false}"#)
+        try stage()
+        try send(#"{"op":"cameraMove","sequence":"scene","kind":"dolly","from":60,"to":100,"distance":1.5}"#)
+        let tracks = try XCTUnwrap(session.game.cutscenes["scene"]?.tracks)
+        let shots = #""cameras":[{"tick":0,"position":[0,2,6]}],"shots":[{"name":"wide","start":0,"end":60},{"name":"close","start":60,"end":120,"camera":"cam A"}]"#
+        // A timeline without tracks keeps the keys other operations wrote.
+        try send(#"{"op":"cutscene","name":"scene","timeline":{"duration":150,\#(shots)}}"#)
+        XCTAssertEqual(session.game.cutscenes["scene"]?.tracks, tracks)
+        let short = try send(#"{"op":"cutscene","name":"scene","timeline":{"duration":90,"cameras":[{"tick":0,"position":[0,2,6]}]}}"#, ok: false)
+        XCTAssertTrue(try text(short, "/message").contains("The tracks were kept from the earlier timeline"))
+        try send(#"{"op":"cutscene","name":"scene","timeline":{"duration":120,"tracks":[],\#(shots)}}"#)
+        XCTAssertNil(session.game.cutscenes["scene"]?.tracks)
+
+        let clips = #""clips":[{"sequence":"scene","shot":"wide"},{"sequence":"scene","shot":"close","dissolve":12}]"#
+        let thin = try send(#"{"op":"edit","name":"cut","edit":{"fps":30,"handles":6,\#(clips)}}"#)
+        XCTAssertTrue(try text(thin, "/warnings/0").contains("handles of at least 12"))
+        XCTAssertNil(try send(#"{"op":"edit","name":"cut","edit":{"fps":30,"handles":12,\#(clips)}}"#).at("/warnings"))
+
+        try send(#"{"op":"put","name":"Floor","mesh":"cube","position":[0,-0.25,0],"scale":[40,0.5,40],"solid":true}"#)
+        let below = try send(#"{"op":"frameShot","entities":["prop"],"camera":"cam A","direction":[0,-1,0]}"#)
+        XCTAssertTrue(try text(below, "/warnings/0").hasPrefix("Floor is between the camera and the subjects"))
+        XCTAssertNil(try send(#"{"op":"frameShot","entities":["prop"],"camera":"cam A","direction":[0.4,0.05,1]}"#).at("/warnings"))
+
+        let rate = try send(#"{"op":"renderJob","job":{"items":[{"sequence":"scene","output":"a.mov","fps":23.976}]}}"#, ok: false)
+        XCTAssertTrue(try text(rate, "/message").hasPrefix("items[0].fps: expected 24, 25, 30 or 60, found 23.976."))
+        let width = try send(#"{"op":"renderJob","job":{"items":[{"sequence":"scene","output":"a.mov","width":"wide"}]}}"#, ok: false)
+        XCTAssertEqual(try width.at("/message"), .string("items[0].width: expected a whole number, found a string"))
     }
 
     func testSchemasDescribeShotsEditsAndCameraComponents() throws {
