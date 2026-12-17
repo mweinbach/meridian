@@ -131,7 +131,7 @@ extension USDImportPlan {
             for raw in (source.value(p, "xformOpOrder")?.items ?? []).compactMap(\.text).reversed() {
                 let name = raw.hasPrefix("!invert!") ? String(raw.dropFirst(8)) : raw
                 guard let op = p.attributes[name] else { continue }
-                if name.hasPrefix("xformOp:rotate"), op.samples.count > 1 { turns.append((op, offset)) }
+                if name.hasPrefix("xformOp:rotate") || name.hasPrefix("xformOp:orient"), op.samples.count > 1 { turns.append((op, offset)) }
                 offset = offset || (op.samples.map(\.value) + [op.value].compactMap { $0 }).contains {
                     (try? USDSource.operation(name, $0, path: p.path))?.t ?? .zero != .zero
                 }
@@ -139,14 +139,19 @@ extension USDImportPlan {
             if source.resets(p) { break }
         }
         guard !turns.isEmpty, times.count > 1 else { return times }
-        func angles(_ op: USDAttribute, _ t: Double) -> [Double] {
-            op.interpolated(at: t).map { v in v.number.map { [$0] } ?? v.numbers } ?? []
+        /// Degrees an op turns from one time to another.
+        func turned(_ op: USDAttribute, _ a: Double, _ b: Double) -> Double {
+            guard let from = op.interpolated(at: a), let to = op.interpolated(at: b) else { return 0 }
+            if let p = USDAttribute.quaternion(from), let q = USDAttribute.quaternion(to) {
+                let turn = (q * p.conjugate).rotationVector
+                return (turn * turn).sum().squareRoot() * 180 / .pi
+            }
+            if let p = from.number, let q = to.number { return abs(q - p) }
+            return zip(from.numbers, to.numbers).reduce(0) { $0 + abs($1.1 - $1.0) }
         }
         for arc in [15.0, 90] {
             let parts = zip(times, times.dropFirst()).map { a, b in
-                let total = turns.reduce(0.0) { sum, turn in
-                    zip(angles(turn.op, a), angles(turn.op, b)).reduce(sum) { $0 + abs($1.1 - $1.0) / (turn.swings ? arc : 90) }
-                }
+                let total = turns.reduce(0.0) { $0 + turned($1.op, a, b) / ($1.swings ? arc : 90) }
                 return max(1, (total - 1e-9).rounded(.up))
             }
             if parts.allSatisfy({ $0 == 1 }) { return times }

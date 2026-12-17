@@ -287,6 +287,41 @@ final class USDAnimationImportTests: XCTestCase {
         XCTAssertTrue(report.warnings.contains { $0.contains("Mad turns too far") }, "\(report.warnings)")
     }
 
+    /// Opposite quaternions are the same rotation, so the way between two samples is the shorter arc.
+    func testOrientSamplesBlendAsRotations() throws {
+        // The translation samples at 30 read the orientation halfway between its own.
+        func ops(_ samples: String) -> String {
+            """
+            quatf xformOp:orient.timeSamples = { \(samples) }
+            double3 xformOp:translate.timeSamples = { 0: (0, 0, 0), 30: (1, 0, 0), 60: (3, 0, 0) }
+            """
+        }
+        let order = #""xformOp:translate", "xformOp:orient""#, half = 0.5.squareRoot()
+        let orbit = """
+        double3 xformOp:translate:pivot = (2, 0, 0)
+        quatd xformOp:orient.timeSamples = { 0: (1, 0, 0, 0), 60: (-0.5, 0, 0, \(-0.75.squareRoot())) }
+        """
+        let url = try write(stage(box("Still", ops("0: (1, 0, 0, 0), 60: (-1, 0, 0, 0)"), order)
+            + box("Turn", ops("0: (1, 0, 0, 0), 60: (\(-half), 0, 0, \(-half))"), order)
+            + box("Orbit", orbit, #""xformOp:translate:pivot", "xformOp:orient", "!invert!xformOp:translate:pivot""#)))
+        let (game, _) = try load(url) { $0.sequence = "Show" }
+        let tracks = try XCTUnwrap(game.cutscenes["Show"]?.tracks)
+        func track(_ label: String) -> PropertyTrack? { tracks.first { $0.label == "entity:" + label } }
+        XCTAssertNil(track("Still.rotation"))
+        XCTAssertEqual(track("Still.position")?.sample(at: 30)?[0] ?? 0, 1, accuracy: 1e-9)
+        // A quarter turn about Z, by way of an eighth.
+        let turn = try XCTUnwrap(track("Turn.rotation"))
+        XCTAssertEqual(abs(turn.sample(at: 30)?[2] ?? 0), .pi / 4, accuracy: 1e-6)
+        XCTAssertEqual(abs(turn.sample(at: 60)?[2] ?? 0), .pi / 2, accuracy: 1e-6)
+        // A third of a turn about a pivot follows the circle.
+        let path = try XCTUnwrap(track("Orbit.position"))
+        for tick in stride(from: 0.0, through: 60, by: 3) {
+            let p = try XCTUnwrap(path.sample(at: tick)), a = tick / 60 * 2 * .pi / 3
+            XCTAssertEqual(p[0], 2 - 2 * cos(a), accuracy: 0.02, "\(tick)")
+            XCTAssertEqual(p[1], -2 * sin(a), accuracy: 0.02, "\(tick)")
+        }
+    }
+
     /// A prim that resets its transform stack ignores the transforms above it, at rest and in motion.
     func testAResetTransformStackIgnoresWhatIsAbove() throws {
         let mesh = """

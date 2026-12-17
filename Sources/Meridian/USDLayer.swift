@@ -37,7 +37,8 @@ struct USDAttribute {
     }
 
     /// Samples win over a default here, as USD resolves them, and numbers
-    /// between two samples blend linearly; anything else holds.
+    /// between two samples blend linearly, quaternions along the shorter arc;
+    /// anything else holds.
     func interpolated(at time: Double) -> USDValue? {
         guard !samples.isEmpty else { return value }
         // Samples are sorted: find the first one after `time`.
@@ -50,7 +51,18 @@ struct USDAttribute {
         guard next > 0 else { return samples[0].value }
         let a = samples[next - 1], b = samples[next]
         let u = (time - a.time) / (b.time - a.time)
-        return u.isFinite ? Self.blend(a.value, b.value, u) : a.value
+        guard u.isFinite else { return a.value }
+        if type.hasPrefix("quat"), let from = Self.quaternion(a.value), let to = Self.quaternion(b.value) {
+            let q = from.slerp(to: to, u)
+            return .tuple([q.w, q.x, q.y, q.z].map { .number($0) })
+        }
+        return Self.blend(a.value, b.value, u)
+    }
+
+    /// A value written real part first, as USD does, made a unit quaternion.
+    static func quaternion(_ value: USDValue) -> Quaternion? {
+        let n = value.numbers
+        return n.count == 4 ? Quaternion(x: n[1], y: n[2], z: n[3], w: n[0]).normalized : nil
     }
 
     static func blend(_ a: USDValue, _ b: USDValue, _ u: Double) -> USDValue {
