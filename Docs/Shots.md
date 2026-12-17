@@ -60,6 +60,8 @@ A shot boundary is a cut. The camera switches on the first tick of the next shot
 
 `shot` sets, replaces or removes (`"shot": null`) one shot and keeps the list sorted. Shots can also be given in full with `cutscene`'s `timeline.shots`.
 
+Sending `cutscene` again replaces the shots, cues and camera keys. A timeline without `tracks` keeps the sequence's tracks and pose stacks, so keys written by `cameraMove`, `generateTrack` or curve edits survive; `"tracks": []` clears them. If a kept key falls outside a shorter timeline, the reply says the tracks were kept and nothing changes.
+
 ### Pinned shots and handles
 
 A render of one shot can include handles: extra ticks before and after the shot for an editor to trim into. Handles play through the shot's own camera, lens, look and visibility, as though the shot ran on. `Game.pinShot(_:)` does this for any playback. While a shot is pinned, the camera does not cut to the next shot. A pin changes only the view: the simulation runs as the sequence does, and staged cloth and hair are still placed at each shot boundary. A shot, a clip of an edit and a cache of the sequence therefore hold the same state on every tick.
@@ -89,7 +91,7 @@ Moves ease in and out (`"easing": "linear"` for constant speed) and key every 4 
 
 ## Framing and checking a shot
 
-`frameShot` places a camera so a group of entities fills a fraction of the frame. It takes the bounding sphere of the entities' geometry, places the camera along `direction` (pointing from the subject toward the camera; default the current direction), aims at the centre and focuses there. `fill` is the sphere's share of the narrower frame axis. With `apply`, it moves a root camera entity, or writes a camera key at `tick` of the sequence.
+`frameShot` places a camera so a group of entities fills a fraction of the frame. It takes the bounding sphere of the entities' geometry, places the camera along `direction` (pointing from the subject toward the camera; default the current direction), aims at the centre and focuses there. `fill` is the sphere's share of the narrower frame axis. With `apply`, it moves a root camera entity, or writes a camera key at `tick` of the sequence. When another entity lies on the line from the camera to the subjects, such as a floor under a camera placed from below, the camera is still placed and the reply's `warnings` names that entity and its distance from the camera.
 
 `shotReport` answers two questions about a frame:
 
@@ -125,11 +127,13 @@ The edit's `fps` (24, 25, 30 or 60, default 24) sets the conform frame rate. `ha
   {"sequence":"Last shift","shot":"kiln","trimEnd":60,"fadeOut":24}]}}
 ```
 
-A dissolve starts at the cut. The incoming clip starts at its in point. The outgoing clip plays on past its out point for the length of the dissolve, as in an editor, so the outgoing sequence must have that much material after the out point. A clip cannot both dissolve and fade in, and a clip that fades out cannot dissolve into the next one.
+A dissolve starts at the cut. The incoming clip starts at its in point. The outgoing clip plays on past its out point for the length of the dissolve, as in an editor, so the outgoing sequence must have that much material after the out point. A clip cannot both dissolve and fade in, and a clip that fades out cannot dissolve into the next one. When a shot's tail is longer than the edit's `handles`, the `edit` reply carries `warnings`: renders of the edit play the tail anyway, but `exportEdit` and shot renders need handles that long.
 
 Pictures mix in scene-linear light before tone mapping. Inside a dissolve, the weight of the incoming clip at edit tick *t* is (*t* + ½) ÷ *D*. Fades multiply by the same ramp toward black. Shot exposure applies to each clip before the mix.
 
 Sound keeps playing across cuts. Each clip runs its own mix, which is warmed for 30 ticks before the clip starts, so reverb and looping emitters are already running at the first frame. Dissolves cross-fade at equal power. A hard cut overlaps the outgoing sound for one tick so the join never clicks. Fades ramp the sound with the picture.
+
+A movie of an edit with `hud` burns in each clip's captions from its own sequence. Inside a dissolve it shows the caption of the clip with more of the picture, so the caption changes at the dissolve's midpoint. A clip faded fully to black shows none.
 
 `sampleEdit` lists the clips on the record timeline. With a `tick`, it also lists which source ticks are on screen and in the mix, with their weights and gains. With `sequence` in place of `name`, it uses the sequence's shots in order. That is also what renders and exports do for a sequence.
 

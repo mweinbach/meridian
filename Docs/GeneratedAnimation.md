@@ -27,7 +27,7 @@ The ball falls from 2.2 m, keeps 62 % of its speed at each impact and comes to r
 
 ### Layers
 
-`recipes` is a list evaluated in order. Each layer starts from the values below it: the existing track, the sequence camera for `camera.position`, or the property's current value. It then combines its own values with them:
+`recipes` is a list evaluated in order, given in place of `recipe`, never beside it. Each layer starts from the values below it: the existing track, the sequence camera for `camera.position`, or the property's current value. It then combines its own values with them:
 
 | `blend` | Result | Default for |
 | --- | --- | --- |

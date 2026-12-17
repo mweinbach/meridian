@@ -56,7 +56,7 @@ Moves ease in and out; `"easing":"linear"` keeps a constant speed. A move replac
 | `cache`, `bake` | none, false | Play a `.mcache`; `bake` makes or extends it first |
 | `frameRange` | all | `[first, last]`, to split a shot across processes |
 | `contactSheet`, `animatic` | false | One PNG of every shot; one held pose per clip |
-| `hud`, `audio` | false, true | Captions burn into sequence movies; movies carry the mix |
+| `hud`, `audio` | false, true | Captions burn into sequence and edit movies; movies carry the mix |
 
 | Codec | Container | Transforms |
 | --- | --- | --- |

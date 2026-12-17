@@ -31,7 +31,7 @@ A film is a **sequence** (`cutscene`) cut into **shots**, each looking through a
 - A shot's `end` is the tick after its last frame. Shots must not overlap. `timeline.cameras` is required, even when every shot names its own camera; one key is enough.
 - `frameShot` `direction` points from the subjects **toward the camera**. `[0.5,0.25,0.8]` is front-right and a little above. `fill` is the share of the shorter frame axis. It also sets the lens focus on the subjects.
 - A `focusPull` racks to its target over the first 12 ticks after `from`, then holds it. Pull before the moment the audience should look.
-- Sending `cutscene` again replaces the whole timeline, **including every `cameraMove` key**. Define shots and cues first, then key moves. To change one shot later use `shot`.
+- Sending `cutscene` again replaces shots, cues and cameras. A timeline without `tracks` keeps the sequence's tracks, so `cameraMove` keys survive; `"tracks": []` clears them. To change one shot use `shot`.
 - `render` with `sequence` and every `renderJob` play the sequence on a copy. The live scene never advances.
 
 ## Recipes
@@ -149,14 +149,14 @@ Raise sizes and samples only after the low-resolution pass looks right. [Render 
 
 | You see | Cause and fix |
 | --- | --- |
-| Camera moves vanish; `inspect` `/cutscenes/Drop/tracks` says `No value at /cutscenes/Drop/tracks` | `cutscene` was sent again after `cameraMove`. Define the timeline first, then key moves; use `shot` to change one shot. |
+| `... key at tick 140.0 is outside 0.0...90.0. The tracks were kept from the earlier timeline` | A shorter `cutscene` kept `cameraMove` keys past its new end. Send `tracks` with the keys to keep, or `"tracks": []` and key the moves again. |
 | `timeline: Missing field: cameras` | Give `timeline.cameras` one key even when every shot names a camera. `cameras: []` fails with `invalidSnapshot`. |
 | `shot a: Plinth has no camera component` | Shots look through camera entities. `put` the camera with `camera` first. |
-| A frame of floor, or the camera under the set | `frameShot` `direction` points from subject to camera. A negative y puts the camera below the floor. |
+| A frame of floor, or the camera under the set; `frameShot` warns `Floor is between the camera and the subjects` | `frameShot` `direction` points from subject to camera. A negative y puts the camera below the floor. |
 | `Cam2 already focuses on Orb` | A camera with `focusTarget` cannot be pulled. Remove `focusTarget`, or skip the `focusPull`. |
 | A rack focus that shows nothing | f/8 and a wide lens keep everything sharp. Use 85 mm or longer and f/2 or lower, and check `inFocus` with `shotReport`. |
 | `clip 1 (a) out point is 37 ticks, between frames at 24 fps; use a multiple of 5 ticks` | `exportEdit` needs cuts on frames. Put shot bounds, fades and dissolves on multiples of 5 ticks for 24 fps. |
-| `wide needs 12 frames after its out for the dissolve into close; raise handles` | Set `handles` on the edit to at least the longest dissolve. |
+| `wide needs 12 frames after its out for the dissolve into close; raise handles to at least 30 ticks` | The `edit` reply warns about this first. Renders play the dissolve anyway; set `handles` on the edit to the ticks named for `exportEdit` and shot renders. |
 | `rendering every shot needs {shot} in output` | `shot: "*"` writes one sequence per shot. Put `{shot}` in the path. |
 | `shots and edits set their own range; omit startTick and ticks` | With `shot` or `edit`, trim with the shot bounds or `frameRange`. |
 | `PQ and HLG need hevc10, prores422HQ or prores4444` / `ProRes needs a .mov output` | H.264 is 8-bit SDR only. ProRes goes in `.mov`. |
@@ -164,11 +164,10 @@ Raise sizes and samples only after the low-resolution pass looks right. [Render 
 | `denoise needs the metalPath renderer` | `denoise` is Metal path tracing only. With `cpuPath`, raise `samples`. |
 | `At 24 fps use a shutter of 0° for a sharp frame or 144° through 360°` | Without `shutterSamples` the shutter must cover a whole tick. Add `shutterSamples` for smaller angles. |
 | `write passes with an EXR or PNG sequence` | Movies carry no passes. Render passes to a frame sequence. |
-| `the HUD draws whole ticks; omit hud for cached and sub-tick renders` | `hud` does not mix with `cache`, `shutterSamples` or `frameRange`. Burn captions in a separate sequence movie. |
-| No captions in an edit movie with `hud: true` | Edit movies burn no captions. Render the sequence as a movie with `hud` for a captioned review. |
-| `render` with `hud` shows an `F SKIP` prompt | That is the game HUD. Leave `hud` off stills. |
+| `hud draws captions on whole ticks; it does not combine with cache, shutterSamples or subTick blend or velocity` | Burn captions in a separate movie without those fields. Frame sequences refuse `hud` with `codec, audio and hud apply to movies`. |
+| A caption changes halfway through a dissolve | An edit movie with `hud` shows the caption of the clip with more of the picture: the outgoing one until the dissolve's midpoint. |
 | `no cache at ...; bake it with bakeCache or set bake true` / `is stale: entity Ball changed. Bake it again.` | Bake after the last scene change, or add `"bake": true` to the item. |
-| `Number 23.976 is not representable` | `fps` is 24, 25, 30 or 60. |
+| `items[0].fps: expected 24, 25, 30 or 60, found 23.976` | Frames sit on the 60 Hz tick clock, which NTSC rates do not divide. Render at 24 and retime in the editor. |
 
 ## More
 
