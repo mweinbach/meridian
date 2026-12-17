@@ -279,11 +279,13 @@ struct SculptView: @unchecked Sendable {
     }
 
     /// Mean of the neighbors. A border vertex averages its two border
-    /// neighbors only, so smoothing never pulls an opening inward.
+    /// neighbors only, so smoothing never pulls an opening inward, and a
+    /// corner of a border, which has no others, answers with itself.
     @inline(__always) func average(_ i: Int) -> V3 {
         let r = rings(i)
         var sum = SculptSum(snap: positionSnap)
         if spokes[r.upperBound - 1] < 0 {
+            if r.count == 2 { return position(i) }
             sum.add(position(Int(ring[r.lowerBound])))
             sum.add(position(Int(ring[r.upperBound - 1])))
             return V3(sum.total * 0.5)

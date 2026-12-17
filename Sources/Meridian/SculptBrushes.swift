@@ -106,7 +106,8 @@ struct SculptKernel: Sendable {
         var sum: Float = 0
         for i in 0..<steps {
             let d = (Float(i) + 0.5) / Float(steps)
-            sum += shaped(stroke.brush, stroke.stroke.falloff.weight(at: d, hardness: stroke.stroke.hardness))
+            let hardness = stroke.brush == .clayStrips ? max(stroke.stroke.hardness, 0.3) : stroke.stroke.hardness
+            sum += shaped(stroke.brush, stroke.stroke.falloff.weight(at: d, hardness: hardness))
         }
         return max(2 * sum / Float(steps), 0.05)
     }
@@ -128,9 +129,10 @@ struct SculptKernel: Sendable {
     @inline(__always) func weight(_ q: V3, _ falloff: BrushFalloff, _ hardness: Float) -> Float {
         switch brush {
         case .clayStrips:
-            let d = max(abs(dot(q, tipAlong)), abs(dot(q, tipAcross))) / radius
-            guard d < 1, abs(dot(q, frame.normal)) < radius else { return 0 }
-            return falloff.weight(at: d, hardness: hardness)
+            // A square tip: a broad flat middle with a short edge across the stroke, softer along it.
+            let along = abs(dot(q, tipAlong)) / radius, across = abs(dot(q, tipAcross)) / radius
+            guard along < 1, across < 1, abs(dot(q, frame.normal)) < radius else { return 0 }
+            return falloff.weight(at: along, hardness: max(hardness, 0.3)) * falloff.weight(at: across, hardness: max(hardness, 0.7))
         case .elastic:
             let d = dot(q, q).squareRoot() / radius
             return d < 3 ? Self.ramp((3 - d) / 1.5) : 0

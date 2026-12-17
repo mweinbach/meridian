@@ -172,10 +172,11 @@ public final class SculptSession {
         return frame
     }
 
-    /// Average normal and height of the surface in the middle of the brush.
+    /// Average normal and height of the surface under the brush, weighted toward its middle.
+    /// A brush smaller than the faces it sits on reads twice as wide.
     private func sample(_ source: Sculpt, _ frame: inout SculptFrame) {
         let view = source.view, facing = frame.normal, center = frame.center + pivot
-        for share in [Float(0.5), 1] {
+        for share in [Float(1), 2] {
             let radius = frame.radius * share, pages = source.pages(within: radius, of: center)
             let sums = formParallelMap(pages.count, threads: pages.count > 32 ? ProcessInfo.processInfo.activeProcessorCount : 1) { i -> (D3, D3, Double) in
                 var n = D3.zero, p = D3.zero, total = 0.0
