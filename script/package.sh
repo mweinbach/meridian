@@ -7,6 +7,8 @@
 #
 # MERIDIAN_SIGN_IDENTITY   "Developer ID Application: ..." (default: ad hoc)
 # MERIDIAN_NOTARY_PROFILE  a notarytool keychain profile; needs the identity
+# MERIDIAN_NOTARY_KEY      or an App Store Connect API key file, with
+#                          MERIDIAN_NOTARY_KEY_ID and MERIDIAN_NOTARY_ISSUER
 # MERIDIAN_SKIP_RECIPES    set to 1 to skip running the skill recipes
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,8 +21,13 @@ case "${1:-}" in
 esac
 [[ "$(uname -s)" == Darwin ]] || { echo "Meridian Studio is packaged on macOS." >&2; exit 1; }
 identity="${MERIDIAN_SIGN_IDENTITY:--}"
-notary="${MERIDIAN_NOTARY_PROFILE:-}"
-[[ -z "$notary" || "$identity" != - ]] || { echo "Set MERIDIAN_SIGN_IDENTITY to notarize." >&2; exit 2; }
+notary=()
+if [[ -n "${MERIDIAN_NOTARY_KEY:-}" ]]; then
+    notary=(--key "$MERIDIAN_NOTARY_KEY" --key-id "${MERIDIAN_NOTARY_KEY_ID:?}" --issuer "${MERIDIAN_NOTARY_ISSUER:?}")
+elif [[ -n "${MERIDIAN_NOTARY_PROFILE:-}" ]]; then
+    notary=(--keychain-profile "$MERIDIAN_NOTARY_PROFILE")
+fi
+[[ ${#notary[@]} -eq 0 || "$identity" != - ]] || { echo "Set MERIDIAN_SIGN_IDENTITY to notarize." >&2; exit 2; }
 
 for product in meridian meridian-metal meridian-studio; do
     swift build -c release --product "$product" >&2
@@ -47,6 +54,7 @@ install -m 755 "$bin/meridian" "$bin/meridian-metal" "$contents/Helpers/"
 strip -x "$contents/MacOS/$name" "$contents/Helpers/"* 2>/dev/null
 cp -R .claude-plugin .agents plugins "$contents/Resources/Agents/"
 cp Docs/*.md "$contents/Resources/Docs/"
+cp LICENSE "$contents/Resources/"
 find "$contents/Resources" -name .DS_Store -delete
 cat >"$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,18 +67,25 @@ cat >"$contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHumanReadableCopyright</key><string>$(sed -n 's/^Copyright (c)/©/p' LICENSE). MIT License.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
 options=(--force --sign "$identity")
 if [[ "$identity" != - ]]; then options+=(--options runtime --timestamp); fi
-codesign "${options[@]}" "$contents/Helpers/meridian" "$contents/Helpers/meridian-metal" 2>/dev/null
-codesign "${options[@]}" "$stage/$name.app" 2>/dev/null
+codesign "${options[@]}" "$contents/Helpers/meridian" "$contents/Helpers/meridian-metal"
+codesign "${options[@]}" "$stage/$name.app"
 codesign --verify --strict --deep "$stage/$name.app"
-if [[ -n "$notary" ]]; then
+if [[ ${#notary[@]} -gt 0 ]]; then
     ditto -c -k --keepParent "$stage/$name.app" "$stage/notarize.zip"
-    xcrun notarytool submit "$stage/notarize.zip" --keychain-profile "$notary" --wait >&2
+    xcrun notarytool submit "$stage/notarize.zip" "${notary[@]}" --wait --output-format json > "$stage/notary.json" || true
+    if [[ "$(plutil -extract status raw "$stage/notary.json" 2>/dev/null)" != Accepted ]]; then
+        cat "$stage/notary.json" >&2
+        id="$(plutil -extract id raw "$stage/notary.json" 2>/dev/null)" && xcrun notarytool log "$id" "${notary[@]}" >&2
+        echo "Apple did not notarize the app." >&2
+        exit 1
+    fi
     xcrun stapler staple "$stage/$name.app" >&2
 fi
 

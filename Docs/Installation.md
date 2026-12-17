@@ -109,4 +109,17 @@ The package is signed ad hoc by default. That is enough for `install.sh`, becaus
 MERIDIAN_SIGN_IDENTITY="Developer ID Application: NAME (TEAM)" MERIDIAN_NOTARY_PROFILE=PROFILE script/package.sh
 ```
 
-Pushing a tag such as `v2.1.0` runs the [release workflow](../.github/workflows/release.yml), which builds the package and attaches it to a draft release. Publish the draft to make it the one `install.sh` downloads.
+### Release on GitHub
+
+Pushing a tag such as `v2.1.0` runs the [release workflow](../.github/workflows/release.yml). It builds the package, signs it with the Developer ID, has Apple notarize it, installs it once on the runner and attaches it to a draft release. Publish the draft to make it the one `install.sh` downloads. Run the workflow by hand from `main` to get a signed package without a release.
+
+The signing secrets live in the repository's `release` environment, which only `main` and `v*` tags can use:
+
+| Secret | Value |
+| --- | --- |
+| `DEVELOPER_ID_P12` | The Developer ID Application certificate with its private key, as base64 |
+| `DEVELOPER_ID_P12_PASSWORD` | The password chosen when that file was exported |
+| `NOTARY_KEY` | The text of an App Store Connect API key (`.p8`) with the Developer role |
+| `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` | The identifiers shown beside the key |
+
+The certificate and the key expire or can be revoked. Replace the secrets when that happens; nothing in the repository changes.

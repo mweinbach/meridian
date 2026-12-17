@@ -1,7 +1,16 @@
 name: Engine
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# The tests run optimized. The physics, growth and modeling ones take hours in a
+# debug build and minutes in this one.
 jobs:
   portable:
     uses: swiftlang/github-workflows/.github/workflows/swift_package_test.yml@0.0.19
@@ -9,7 +18,9 @@ jobs:
       linux_swift_versions: '["6.3"]'
       windows_swift_versions: '["6.3"]'
       enable_windows_docker: false
-      linux_build_command: swift test && swift run meridian run Examples/smoke.jsonl && swift run meridian run Examples/foundry.jsonl
+      linux_build_timeout: 180
+      windows_build_timeout: 180
+      linux_build_command: swift test -c release && .build/release/meridian run Examples/smoke.jsonl && .build/release/meridian run Examples/foundry.jsonl
       windows_build_command: |
         Invoke-WebRequest https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-devel-3.4.18-VC.zip -OutFile SDL.zip
         Expand-Archive SDL.zip -DestinationPath .
@@ -18,14 +29,23 @@ jobs:
         Invoke-Program swift run -c release --skip-build meridian run Examples/smoke.jsonl
         Invoke-Program swift run -c release --skip-build meridian run Examples/foundry.jsonl
   apple:
-    runs-on: macos-26
+    # Xcode 27, which releases are built with. It compiles the Metal 4 renderer.
+    runs-on: xcode-27
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v6
-      - run: swift run -c release meridian run Examples/stormwatch-replay.jsonl > /dev/null
-      - run: swift test
-      - run: swift run meridian run Examples/foundry.jsonl
+      - run: swift test -c release
+      - run: .build/release/meridian run Examples/stormwatch-replay.jsonl > /dev/null
+      - run: .build/release/meridian run Examples/foundry.jsonl
       - run: brew install sdl3 pkgconf
       - run: swift build --package-path Desktop
+  apple-older-swift:
+    # Everything must still compile with the Swift in Xcode 26.
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - run: swift build --build-tests
   linux-player:
     runs-on: ubuntu-26.04
     env:

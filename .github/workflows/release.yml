@@ -1,22 +1,69 @@
 name: Release
-# Push a tag such as v2.1.0 to build the package install.sh downloads. The
-# release starts as a draft, so nothing is public until someone publishes it.
+# Push a tag such as v2.1.0 to build, sign and notarize the package install.sh
+# downloads. The release starts as a draft, so nothing is public until someone
+# publishes it. Run the workflow by hand to get the same package as an artifact
+# without a release.
+#
+# The release environment holds the signing secrets; script/import-signing.sh
+# lists them. Only main and v* tags may use it.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
+concurrency: release-${{ github.ref }}
 jobs:
   package:
-    runs-on: macos-26
+    # Xcode 27. An older one leaves out the Metal 4 renderer.
+    runs-on: xcode-27
+    environment: release
+    timeout-minutes: 120
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v6
-      # The skill recipes render with Metal ray tracing, which hosted runners
-      # may lack. Run script/check-skills.sh on a Mac before tagging.
+        with:
+          persist-credentials: false
+      # Build before the signing key is on the machine.
+      - run: for product in meridian meridian-metal meridian-studio; do swift build -c release --product "$product"; done
+      - name: Check that the tag is the engine version
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(.build/release/meridian version | awk '{print $2}')"
+          [[ "v$version" == "$GITHUB_REF_NAME" ]] || { echo "The tag is $GITHUB_REF_NAME but EngineVersion.current is $version"; exit 1; }
+      - run: script/import-signing.sh
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+      # The recipes render with Metal ray tracing, which hosted runners may
+      # lack. Run script/check-skills.sh on a Mac before tagging.
       - run: script/package.sh
         env:
           MERIDIAN_SKIP_RECIPES: 1
-      - run: test -f "dist/Meridian-${GITHUB_REF_NAME#v}-macos-arm64.tar.gz" || { echo "The tag does not match EngineVersion.current"; exit 1; }
-      - run: gh release create "$GITHUB_REF_NAME" dist/Meridian-*.tar.gz dist/Meridian-*.sha256 --draft --verify-tag --generate-notes
+      - name: Install the package the way a user does
+        run: |
+          ./install.sh --archive dist/Meridian-*-macos-arm64.tar.gz --app-dir "$RUNNER_TEMP/Apps"
+          app="$RUNNER_TEMP/Apps/Meridian Studio.app"
+          xcrun stapler validate "$app"
+          codesign --verify --strict --deep -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13]' "$app"
+          spctl --assess --type execute -vv "$app" || true
+          ./install.sh --app-dir "$RUNNER_TEMP/Apps" --uninstall
+      - name: Delete the signing key
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: meridian-macos-arm64
+          path: dist/Meridian-*
+          if-no-files-found: error
+      - name: Draft the release
+        if: github.ref_type == 'tag'
+        run: gh release create "$GITHUB_REF_NAME" dist/Meridian-*.tar.gz dist/Meridian-*.sha256 --draft --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
