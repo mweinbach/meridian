@@ -114,13 +114,25 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// (`0.04 m/s`) to `steady` (`0.0005 m/s`), and disabled `calming`.
     /// See `Joint.Spring.active`, `IslandSolver.sprung` and `Joint.gives`.
     case slack
+    /// Keeps coupled contacts and rigid joint stops from flipping across zero on
+    /// alternate substeps. First, a rigid stop (`JointRow.limit`, including a
+    /// swing cone) that is built speculatively (`gap >= 0`) also projects in the
+    /// position pass with `correction = low ? -gap : gap` and a unilateral shift
+    /// bound, leaving non-crossing shifts alone while preventing a contact shift
+    /// from rolling a resting limb past its stop. Second, an awake
+    /// dynamic-dynamic box-box pair that already holds a kept contact load in
+    /// `manifolds` keeps a persistence skin of `min(0.0001, 0.5 * margin)` in
+    /// `BoxTest.overlaps` so a transient position-pass separation between pinched
+    /// limbs does not drop the manifold and its warm-start load, leaving cold
+    /// pairs, sleeping pairs, triggers and dynamic-static pairs unchanged.
+    case paired
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
-    var shared = true, meshCorners = true, carried = true, slack = true
+    var shared = true, meshCorners = true, carried = true, slack = true, paired = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -140,5 +152,6 @@ struct PhysicsChanges: Equatable {
         meshCorners = !left.contains(.meshCorners)
         carried = !left.contains(.carried)
         slack = !left.contains(.slack)
+        paired = !left.contains(.paired)
     }
 }

@@ -21,7 +21,8 @@ struct MechanismLink {
     /// of its row, so a stop resumes only while it is still engaged and a
     /// motor never starts above its present maximum.
     func build(index: Int, _ a: RigidBody, _ b: RigidBody, _ pose: JointPose, dt: Double, loads: [Double]?,
-               answers: Bool = true, span: SliceSpan? = nil, into rows: inout [JointRow], scratch: inout [Double]) {
+               answers: Bool = true, span: SliceSpan? = nil, projectsStops: Bool = true,
+               into rows: inout [JointRow], scratch: inout [Double]) {
         let all = joint.linear + joint.angular
         let first = rows.count
         for (n, slot) in slots.enumerated() where slot.role == .lock {
@@ -55,13 +56,15 @@ struct MechanismLink {
             switch slot.role {
             case .lock: continue
             case .limit:
-                guard row.limit(all[k].limit!, at: pose.coordinate(k), approach: row.speed(a.motion, b.motion), dt: dt, span: span)
+                guard row.limit(all[k].limit!, at: pose.coordinate(k), approach: row.speed(a.motion, b.motion), dt: dt,
+                                span: span, speculativeProjection: projectsStops)
                 else { continue }
             case .cone:
                 guard let most = pose.coneLimit(joint), let edge = joint.angular[1].limit else { continue }
                 let cone = Joint.Limit(lower: -1e30, upper: most, restitution: edge.restitution, stiffness: edge.stiffness,
                                        damping: edge.damping)
-                guard row.limit(cone, at: pose.swing, approach: row.speed(a.motion, b.motion), dt: dt, span: span) else { continue }
+                guard row.limit(cone, at: pose.swing, approach: row.speed(a.motion, b.motion), dt: dt, span: span,
+                                speculativeProjection: projectsStops) else { continue }
             case .motor:
                 if let motor = all[k].motor {
                     row.bias = -motor.velocity

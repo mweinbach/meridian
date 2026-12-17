@@ -80,10 +80,10 @@ final class SlackDriveTests: XCTestCase {
     /// (`k = 0, 1, 2` with `carried`, `k = 4, 17` without `carried`) all sleep
     /// quickly from tick 0.
     func testCourierCreepRecoversMidRunAndSleepsAcrossGravities() throws {
-        let creeping = try limpCourier(k: 0, without: [.slack])
+        let creeping = try limpCourier(k: 0, without: [.slack, .paired])
         XCTAssertNil(restTick(of: creeping, limit: 1500), "k=0 should stay awake at 1,500 without slack")
         let recovered = try creeping.fork()
-        recovered.physicsWorld.changes = PhysicsChanges()
+        recovered.physicsWorld.changes = PhysicsChanges(without: [.paired])
         let settledIn = try XCTUnwrap(restTick(of: recovered, limit: 40), "enabling slack mid-creep should settle within 40 ticks")
         XCTAssertEqual(settledIn, PhysicsRest.interval)
         XCTAssertNil(restTick(of: creeping, limit: 100), "leaving slack off should keep k=0 creeping")

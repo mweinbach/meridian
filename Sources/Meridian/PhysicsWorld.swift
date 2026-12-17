@@ -163,6 +163,7 @@ struct PhysicsWorld {
         self.surfaces.meshCorners = changes.meshCorners
         mechanism.answers = changes.stops
         mechanism.paces = changes.springs
+        mechanism.projectsStops = changes.paired
         dragWork.removeAll(keepingCapacity: true)
         contacts.removeAll(keepingCapacity: true)
         thrusts.removeAll(keepingCapacity: true)
@@ -254,7 +255,12 @@ struct PhysicsWorld {
                     }
                 }
                 for (i, j) in pairs {
-                    patch.intersect(bodies[i], bodies[j])
+                    let wasPaired = changes.paired && bodies[i].shape == nil && bodies[j].shape == nil
+                        && bodies[i].radius == 0 && bodies[j].radius == 0
+                        && !bodies[i].sleeping && !bodies[j].sleeping
+                        && bodies[slot(i)].inverseMass > 0 && bodies[slot(j)].inverseMass > 0
+                        && !manifolds.loads(ManifoldCache.key(i, j)).isEmpty
+                    patch.intersect(bodies[i], bodies[j], paired: wasPaired)
                     guard !patch.hits.isEmpty else { continue }
                     if (bodies[i].sleeping || bodies[j].sleeping) &&
                         bodies[i].material.kind != .trigger && bodies[j].material.kind != .trigger {

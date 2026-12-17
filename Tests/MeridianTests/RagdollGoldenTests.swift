@@ -58,10 +58,11 @@ final class RagdollGoldenTests: XCTestCase {
     /// corners, so `corners` does. Left out one after the other, the fall is
     /// the one pinned before each.
     func testBoxLimbsFallAsPinnedBeforeEachLaterCorrection() throws {
-        let later: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack]
-        XCTAssertEqual(try fall(asBefore: false, without: [.slack]), Self.corrected)
-        XCTAssertEqual(try fall(asBefore: false, without: [.carried, .slack]), Self.corrected)
-        XCTAssertEqual(try fall(asBefore: false, without: [.shared, .meshCorners, .carried, .slack]), Self.beforeShared)
+        let later: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .paired]
+        XCTAssertEqual(try fall(asBefore: false, without: [.paired]), Self.beforePaired)
+        XCTAssertEqual(try fall(asBefore: false, without: [.slack, .paired]), Self.beforePaired)
+        XCTAssertEqual(try fall(asBefore: false, without: [.carried, .slack, .paired]), Self.beforePaired)
+        XCTAssertEqual(try fall(asBefore: false, without: [.shared, .meshCorners, .carried, .slack, .paired]), Self.beforeShared)
         XCTAssertEqual(try fall(asBefore: false, without: later), Self.beforeCorners)
         XCTAssertEqual(try fall(asBefore: false, without: later.union([.rollingLoad])), Self.beforeRollingLoad)
         XCTAssertEqual(try fall(asBefore: false, without: later.union([.springs, .rollingLoad])), Self.beforeSprings)
@@ -89,7 +90,9 @@ final class RagdollGoldenTests: XCTestCase {
 
     static let golden: [UInt64] = [10124121200173400806, 14696608195050105922, 4143416678503908514, 4291040886103287914]
     /// With every correction in force. The scene as built is the same.
-    static let corrected: [UInt64] = [10124121200173400806, 14622104459662657003, 7870448019303892180, 10492618455748059373]
+    static let corrected: [UInt64] = [10124121200173400806, 4273004016943776026, 12109263817810658734, 15288268948775265363]
+    /// With every correction before `paired`.
+    static let beforePaired: [UInt64] = [10124121200173400806, 14622104459662657003, 7870448019303892180, 10492618455748059373]
     /// With every correction before `shared` and `meshCorners`.
     static let beforeShared: [UInt64] = [10124121200173400806, 439912154788399970, 9230951276952587388, 17273591732319163652]
     /// With every correction before `claimed`, `corners` and `wedged`.

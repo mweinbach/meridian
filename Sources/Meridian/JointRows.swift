@@ -189,9 +189,14 @@ struct JointRow {
 
     /// A stop on one side of a range. Rigid stops are speculative: the row
     /// exists before the stop is reached and lets the axis arrive exactly at
-    /// it, so a fast door cannot pass through its limit in one slice. Returns
-    /// false when the stop cannot be reached in this slice.
-    mutating func limit(_ limit: Joint.Limit, at value: Double, approach: Double, dt: Double, span: SliceSpan? = nil) -> Bool {
+    /// it, so a fast door cannot pass through its limit in one slice. With
+    /// `speculativeProjection` (`PhysicsChange.paired`), a rigid stop with
+    /// `gap >= 0` also projects in the position pass so another row's shift
+    /// cannot roll a resting limb across its stop while leaving non-crossing
+    /// shifts untouched. Returns false when the stop cannot be reached in this
+    /// slice.
+    mutating func limit(_ limit: Joint.Limit, at value: Double, approach: Double, dt: Double,
+                        span: SliceSpan? = nil, speculativeProjection: Bool = true) -> Bool {
         if limit.lower == limit.upper {
             lock(error: value - limit.lower)
             return true
@@ -220,6 +225,10 @@ struct JointRow {
         if gap < 0 {
             projects = true
             correction = low ? -0.92 * gap : 0.92 * gap
+            if low { shiftLower = 0 } else { shiftUpper = 0 }
+        } else if speculativeProjection {
+            projects = true
+            correction = low ? -gap : gap
             if low { shiftLower = 0 } else { shiftUpper = 0 }
         }
         return true
