@@ -7,6 +7,8 @@ struct USDTextureTable {
         let data: Data
     }
     let prefix: String
+    /// The most pixels a packed map may have: what a texture may hold. Larger combinations are halved until they fit.
+    var packingLimit = 8192 * 8192
     private(set) var files: [File] = []
     private var index: [String: String] = [:]
     private var keys = USDNames()
@@ -90,7 +92,7 @@ enum USDImportMaterial {
                 m.orm = textures.key(path: first.file, kind: "orm", source: source, warnings: &warnings)
                 if channels[1].0 != nil { m.roughness = Float(first.scale[1]) }
                 if channels[2].0 != nil { m.metallic = Float(first.scale[2]) }
-            } else if let packed = pack(channels.map { $0.0 }, constants: [1, m.roughness, m.metallic], source: source) {
+            } else if let packed = pack(channels.map { $0.0 }, constants: [1, m.roughness, m.metallic], limit: textures.packingLimit, source: source) {
                 // ORM channels multiply the factors, so the packed map carries the constants too.
                 m.orm = textures.add(packed, name: prim.name + "_orm", kind: "orm")
                 m.roughness = 1
@@ -132,20 +134,26 @@ enum USDImportMaterial {
 
     /// A new ORM from separate single-channel maps, sampled at the largest size.
     private static func pack(_ maps: [(node: USDPrim, output: String, file: String, scale: [Double])?],
-                             constants: [Float], source: USDSource) -> Texture2D? {
-        var levels: [(Texture2D.Level, Int, Float)?] = []
+                             constants: [Float], limit: Int, source: USDSource) -> Texture2D? {
+        var inputs: [(texture: Texture2D, channel: Int, scale: Float)?] = []
         var width = 1, height = 1
         for map in maps {
-            guard let map else { levels.append(nil); continue }
+            guard let map else { inputs.append(nil); continue }
             guard let data = source.asset(map.file), let texture = try? Texture2D(data: data, sRGB: false) else { return nil }
             let base = texture.levels[0]
             let channel = ["outputs:g": 1, "outputs:b": 2, "outputs:a": 3][map.output] ?? 0
-            levels.append((base, channel, Float(map.scale[channel])))
+            inputs.append((texture, channel, Float(map.scale[channel])))
             width = max(width, base.width)
             height = max(height, base.height)
         }
-        guard width * height <= 4096 * 4096 else { return nil }
-        var pixels = [V4](repeating: V4(1, 1, 1, 1), count: width * height)
+        while width * height > limit, width * height > 1 { (width, height) = (max(1, width / 2), max(1, height / 2)) }
+        // The sharpest mip of each map that fits, which is the map itself unless the size was halved.
+        let levels = inputs.map { input in
+            input.map { i in (i.texture.levels.first { $0.width <= width && $0.height <= height } ?? i.texture.levels.last!, i.channel, i.scale) }
+        }
+        // Bytes, as the PNG will hold: an 8K map would take a gigabyte in floats.
+        var pixels = [SIMD4<UInt8>]()
+        pixels.reserveCapacity(width * height)
         for y in 0..<height {
             for x in 0..<width {
                 var p = V4(constants[0], constants[1], constants[2], 1)
@@ -154,9 +162,9 @@ enum USDImportMaterial {
                     let sx = x * base.width / width, sy = y * base.height / height
                     p[c] = min(1, max(0, base[sy * base.width + sx][channel] * scale))
                 }
-                pixels[y * width + x] = p
+                pixels.append(Texture2D.Level.encoded(p, sRGB: false))
             }
         }
-        return try? Texture2D(width: width, height: height, pixels: pixels)
+        return Texture2D(singleLevel: Texture2D.Level(validatedWidth: width, height: height, storage: .rgba8(pixels, sRGB: false)))
     }
 }

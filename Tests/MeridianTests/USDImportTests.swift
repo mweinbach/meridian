@@ -147,6 +147,46 @@ final class USDImportTests: XCTestCase {
         }
     }
 
+    /// Maps too large to pack at full size are packed smaller, not dropped.
+    func testOversizedMapsArePackedSmaller() throws {
+        let map = try Texture2D(width: 8, height: 8, pixels: (0..<64).map { V4(0, $0 % 8 < 4 ? 0.25 : 0.75, 0.5, 1) })
+        try map.png(sRGB: false).write(to: folder.appendingPathComponent("big.png"))
+        let url = folder.appendingPathComponent("big.usda")
+        try Data("""
+        #usda 1.0
+        def Material "Steel" {
+            token outputs:surface.connect = </Steel/PBR.outputs:surface>
+            def Shader "PBR" {
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:roughness.connect = </Steel/Map.outputs:g>
+                float inputs:metallic.connect = </Steel/Map.outputs:b>
+                token outputs:surface
+            }
+            def Shader "Map" {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @./big.png@
+                float outputs:g
+                float outputs:b
+            }
+        }
+        """.utf8).write(to: url)
+        let source = try USDSource(url: url)
+        for (limit, size) in [(64, 8), (63, 4), (16, 4), (4, 2), (1, 1)] {
+            var textures = USDTextureTable(prefix: "In"), warnings: [String] = []
+            textures.packingLimit = limit
+            let look = USDImportMaterial.material(try XCTUnwrap(source.layer.index["/Steel"]), source: source, textures: &textures, warnings: &warnings)
+            XCTAssertEqual(warnings, [])
+            XCTAssertNotNil(look.orm)
+            let packed = try Texture2D(data: XCTUnwrap(textures.files.first).data, sRGB: false).levels[0]
+            XCTAssertEqual([packed.width, packed.height], [size, size])
+            let first = packed[0], last = packed[packed.count - 1]
+            XCTAssertEqual(first.x, 1)
+            XCTAssertEqual(first.z, 0.5, accuracy: 0.005)
+            XCTAssertEqual(first.y, size == 1 ? 0.5 : 0.25, accuracy: 0.01)
+            XCTAssertEqual(last.y, size == 1 ? 0.5 : 0.75, accuracy: 0.01)
+        }
+    }
+
     func testForeignZUpCentimetreStageWithNGonsAndSeparateMaps() throws {
         try Texture2D(width: 2, height: 1, pixels: [V4(0.25, 0.25, 0.25, 1), V4(0.75, 0.75, 0.75, 1)]).png(sRGB: false)
             .write(to: folder.appendingPathComponent("rough.png"))
