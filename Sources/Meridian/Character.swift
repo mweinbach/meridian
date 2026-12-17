@@ -49,6 +49,16 @@ public struct CharacterController: Codable, Sendable, Equatable {
                                 ground: (Double, Double) -> Double?, obstacles: [Entity],
                                 waterLevel: Double? = nil, carry: D3 = .zero, strideLengths: V2? = nil,
                                 physics: WorldPhysics = .init(), current: V2 = .zero) {
+        update(input: input, camera: &camera, dt: dt, ground: ground, obstacles: obstacles, colliders: nil,
+               waterLevel: waterLevel, carry: carry, strideLengths: strideLengths, physics: physics, current: current)
+    }
+
+    /// With `colliders`, a capsule, cylinder, hull, decomposition or mesh is
+    /// met as its own geometry, not as the box of its scale.
+    mutating func update(input: Input, camera: inout Camera, dt: Double,
+                         ground: (Double, Double) -> Double?, obstacles: [Entity], colliders: ColliderSource?,
+                         waterLevel: Double? = nil, carry: D3 = .zero, strideLengths: V2? = nil,
+                         physics: WorldPhysics = .init(), current: V2 = .zero) {
         guard mode != .fly, dt >= 0, dt.isFinite, input.move.x.isFinite, input.move.z.isFinite,
               current.x.isFinite, current.y.isFinite, physics.isValid else { return }
         let right = D3(camera.right)
@@ -69,6 +79,16 @@ public struct CharacterController: Codable, Sendable, Equatable {
         let range = Self.reach + 2 + min(dt, 1) * 55
         var boxes = [CharacterObstacle]()
         for entity in obstacles {
+            if let shape = colliders?.collider(of: entity) {
+                // Of a mesh, only the triangles this update can reach, and
+                // those the third-person camera's arm passes.
+                let far = Self.radius + 1 + min(dt, 1) * 55
+                let arm = D3(camera.right) * 0.46 - D3(camera.forward) * Self.reach
+                CharacterObstacle.gather(entity, shape, near: feet, range: range,
+                                         reach: (D3(-far, -far, -far), D3(far, Self.height + far, far)),
+                                         sight: mode == .firstPerson ? nil : (feet + D3(0, 1.55, 0), arm), into: &boxes)
+                continue
+            }
             let relative = entity.position - feet
             let radius = 0.5 * D3(entity.scale).norm
             if relative.absolute.max() <= range + radius {
@@ -353,19 +373,31 @@ private extension D3 {
 }
 
 extension CharacterController {
-    static func spawnHeight(under eye: D3, obstacles: [Entity]) -> Double? {
+    static func spawnHeight(under eye: D3, obstacles: [Entity], colliders: ColliderSource? = nil) -> Double? {
         var highest: Double?
+        var shapes = [CharacterObstacle]()
         for entity in obstacles {
-            if let span = CharacterObstacle(entity).span(eye, radius),
-               span.top <= eye.y && span.top > (highest ?? -.infinity) {
-                highest = span.top
+            shapes.removeAll(keepingCapacity: true)
+            if let shape = colliders?.collider(of: entity) {
+                CharacterObstacle.gather(entity, shape, near: eye, range: radius, into: &shapes)
+            } else { shapes.append(CharacterObstacle(entity)) }
+            for shape in shapes {
+                if let span = shape.span(eye, radius), span.top <= eye.y && span.top > (highest ?? -.infinity) {
+                    highest = span.top
+                }
             }
         }
         return highest
     }
 
-    func overlapsTrigger(_ box: Entity) -> Bool {
-        guard let span = CharacterObstacle(box).span(feet, Self.radius) else { return false }
-        return feet.y < span.top && feet.y > span.clearance
+    func overlapsTrigger(_ box: Entity, colliders: ColliderSource? = nil) -> Bool {
+        var shapes = [CharacterObstacle]()
+        if let shape = colliders?.collider(of: box) {
+            CharacterObstacle.gather(box, shape, near: feet, range: Self.radius + Self.height, into: &shapes)
+        } else { shapes.append(CharacterObstacle(box)) }
+        return shapes.contains {
+            guard let span = $0.span(feet, Self.radius) else { return false }
+            return feet.y < span.top && feet.y > span.clearance
+        }
     }
 }

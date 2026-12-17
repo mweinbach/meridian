@@ -1,0 +1,38 @@
+#if os(macOS)
+import AppKit
+import Meridian
+
+extension Editor {
+    /// Inside a dissolve or fade the viewport shows the edit's mixed frame,
+    /// rendered and mixed as an edit render mixes it, at most 1280 pixels
+    /// wide. Nil when one clip fills the frame; the viewport draws that
+    /// directly, adding the shot's exposure to its own.
+    func editMix(_ renderer: AppleRenderer, settings: RenderSettings) throws -> (frame: HDRFrame, settings: RenderSettings)? {
+        guard previewedEdit != nil, let preview = editPreview(), preview.single == nil else { return nil }
+        let shrink = max(1, Double(settings.width) / 1280)
+        func even(_ size: Int) -> Int { max(2, Int(Double(size) / shrink / 2) * 2) }
+        let output = try RenderSettings(width: even(settings.width), height: even(settings.height),
+                                        scale: settings.scale, exposure: settings.exposure)
+        let frames = FrameRenderer(name: renderer.name, indirect: true) { scene, settings, _ in try renderer.render(scene, settings: settings) }
+        return (try preview.picture(frames, settings: output, view: framed), output)
+    }
+}
+
+/// The edit's mixed frame over the Metal view while a dissolve or fade shows.
+@MainActor final class EditMixView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.contentsGravity = .resize
+        isHidden = true
+    }
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ mix: (frame: HDRFrame, settings: RenderSettings)?) {
+        let image = mix.flatMap { Editor.image($0.frame.rgba8(settings: $0.settings), width: $0.settings.width, height: $0.settings.height) }
+        layer?.contents = image
+        isHidden = image == nil
+    }
+}
+#endif

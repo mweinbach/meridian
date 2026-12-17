@@ -9,8 +9,14 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--metal4 | --classic] [--metalfx] [--view fly|firstPerson|thirdPerson] [--ticks N]
   [--raytrace | --cpu-trace] [--samples 1...4096] [--bounces 1...16] [--denoise | --raw]
   [--capture PATH.png|PATH.hdr|PATH.pfm|PATH.exr --size WIDTHxHEIGHT] [--portrait] [--hud] [--mute]
-  [--sequence NAME] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps 24|25|30|60 --duration SECONDS --shutter DEGREES]
-  [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
+  [--sequence NAME [--shot NAME|*] | --edit NAME [--animatic]] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps 24|25|30|60 --duration SECONDS --shutter DEGREES]
+  [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|pq|hlg|linear]
+  [--mastering rec709|p3D65|rec2020:BLACK:PEAK] [--light-level MAXCLL:MAXFALL|measure]
+  [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object [--pass-samples 1...256]
+   [--exr-compression none|rle|zip|piz] [--exr-type half|float]]
+  [--job PATH.json] [--benchmark FRAMES | --benchmark-live FRAMES] [--warmup FRAMES]
+  [--cache PATH.mcache [--bake-cache]] [--subtick nearest|blend|velocity] [--shutter-samples 1...64]
+  [--shutter-curve box|triangle|cosine] [--frame-range FIRST-LAST] [--baked DIR]
 1 free flight, 2 first person, 3 third person. WASD move, Shift sprint, Space jump, Q/E fly down/up.
 F interact, Backspace return to checkpoint, Return restart completed mission. --hud includes UI in PNG captures.
 T cycles authored environments. H hides or shows the interface. --view overrides a saved opening sequence.
@@ -25,9 +31,25 @@ Metal path tracing denoises live images by default (--raw disables); captures ar
 The ray player accumulates one sample per frame up to --samples (default 64) while the scene is still.
 Capture renders without a window. PNG is display mapped, HDR formats preserve linear values.
 Movie export uses raster Metal and the 48 kHz game mix on macOS 26 or later. Use --hud for subtitles.
+--raytrace or --cpu-trace renders movies and --frames sequences with --samples per pose (default 16).
+--codec defaults to h264 (8-bit). hevc10 and ProRes accept --transform pq or hlg (Rec.2020); ProRes needs .mov.
+--mastering records the grading display of a pq or hlg movie, with its black and peak in cd/m²; --light-level
+records MaxCLL and MaxFALL, or measures them from the frames.
+--frames writes an EXR (scene-linear, multi-layer passes) or PNG sequence with the --fps/--duration/--shutter
+clock and resumes by skipping complete frames. --job runs a JSON render job; see Docs/FilmOutput.md.
+--pass-samples traces that many rays per pixel for the passes, with the beauty's sub-pixel and lens samples.
+--exr-compression none|rle|zip|piz and --exr-type half|float choose how EXR frames are stored (default zip,
+with half colour and float depth and motion).
 --shutter 0 (default) samples a single pose. For motion integration, use 144...360° at 24 fps,
 150...360° at 25, 180...360° at 30 or 360° at 60. The renderer samples actual 60 Hz poses.
 The default duration is the remaining sequence. F skips a skippable sequence during live play.
+--cache plays a --sequence from a baked simulation cache instead of stepping it; --bake-cache bakes or resumes it
+first. --shutter-samples renders that many stratified times per frame between 60 Hz ticks (--subtick blend by
+default), so any --shutter from 0 to 360° works, for a --sequence, a --shot or an --edit; --frame-range renders part of a --frames sequence, for splitting
+a render across processes. --baked plays each sequence from DIR/NAME.mcache when it matches the sequence's start,
+and simulates live otherwise. See Docs/SimulationCache.md.
+--shot renders one shot of --sequence, or * for each, with its camera and look; --edit renders a stored
+edit with its transitions, and --animatic holds one pose per clip. Both need --movie or --frames.
 --benchmark measures offscreen frames including HDR readback, with JSON timings in milliseconds.
 --benchmark-live measures completed offscreen SDR frames with up to three GPU submissions in flight.
 CPU submission times cover rendering commands. CPU frame times also include simulation, scene and audio.
@@ -55,15 +77,35 @@ private struct Options {
     var ticks = 0
     var capture: URL?
     var sequence: String?
+    var shot, edit: String?
+    var animatic = false
     var preset: String?
     var replay: URL?
     var movie: URL?
+    var frames: String?
+    var job: URL?
+    var passes: [RenderPass]?
+    var codec: MovieCodec?
+    var transform: DisplayTransform?
     var fps: Int?
     var shutter: Double?
     var duration: Int?
     var benchmark, warmup: Int?
     var benchmarkLive = false
     var width = 1920, height = 1080
+    var cache: String?
+    var bakeCache = false
+    var subTick: SubTickMode?
+    var shutterSamples, passSamples: Int?
+    var compression: EXRCompression?
+    var pixelType: EXRPixelType?
+    var mastering: (MasteringPrimaries, [Double])?
+    var light: (Int, Int)?
+    var measureLight = false
+    var shutterCurve: ShutterCurve?
+    var frameRange: [Int]?
+    var baked: URL?
+    var timed: Bool { cache != nil || subTick != nil || shutterSamples != nil || frameRange != nil }
 
     init() throws {
         var args = CommandLine.arguments.dropFirst().makeIterator()
@@ -115,6 +157,10 @@ private struct Options {
             case "--sequence":
                 guard let name = args.next(), !name.isEmpty else { throw UsageError() }
                 sequence = name
+            case "--shot", "--edit":
+                guard let name = args.next(), !name.isEmpty else { throw UsageError() }
+                if flag == "--shot" { shot = name } else { edit = name }
+            case "--animatic": animatic = true
             case "--preset":
                 guard let name = args.next(), !name.isEmpty else { throw UsageError() }
                 preset = name
@@ -124,6 +170,24 @@ private struct Options {
             case "--movie":
                 guard let path = args.next(), !path.isEmpty else { throw UsageError() }
                 movie = URL(fileURLWithPath: path)
+            case "--frames":
+                guard let pattern = args.next(), !pattern.isEmpty else { throw UsageError() }
+                frames = pattern
+            case "--job":
+                guard let path = args.next(), !path.isEmpty else { throw UsageError() }
+                job = URL(fileURLWithPath: path)
+            case "--passes":
+                guard let list = args.next() else { throw UsageError() }
+                passes = try list.split(separator: ",").map { name in
+                    guard let pass = RenderPass(rawValue: String(name)) else { throw UsageError() }
+                    return pass
+                }
+            case "--codec":
+                guard let raw = args.next(), let value = MovieCodec(rawValue: raw) else { throw UsageError() }
+                codec = value
+            case "--transform":
+                guard let raw = args.next(), let value = DisplayTransform(rawValue: raw) else { throw UsageError() }
+                transform = value
             case "--fps":
                 guard let raw = args.next(), let rate = Int(raw), [24, 25, 30, 60].contains(rate) else { throw UsageError() }
                 fps = rate
@@ -145,27 +209,81 @@ private struct Options {
                       let w = Int(size[0]), let h = Int(size[1]) else { throw UsageError() }
                 width = w
                 height = h
+            case "--cache":
+                guard let path = args.next(), !path.isEmpty else { throw UsageError() }
+                cache = path
+            case "--bake-cache": bakeCache = true
+            case "--baked":
+                guard let path = args.next(), !path.isEmpty else { throw UsageError() }
+                baked = URL(fileURLWithPath: path, isDirectory: true)
+            case "--subtick":
+                guard let raw = args.next(), let mode = SubTickMode(rawValue: raw) else { throw UsageError() }
+                subTick = mode
+            case "--shutter-samples":
+                guard let raw = args.next(), let n = Int(raw), (1...64).contains(n) else { throw UsageError() }
+                shutterSamples = n
+            case "--pass-samples":
+                guard let raw = args.next(), let n = Int(raw) else { throw UsageError() }
+                passSamples = n
+            case "--mastering":
+                guard let parts = args.next()?.split(separator: ":"), parts.count == 3, let gamut = MasteringPrimaries(rawValue: String(parts[0])),
+                      let black = Double(parts[1]), let peak = Double(parts[2]) else { throw UsageError() }
+                mastering = (gamut, [black, peak])
+            case "--light-level":
+                guard let raw = args.next() else { throw UsageError() }
+                let parts = raw.split(separator: ":").compactMap { Int($0) }
+                if raw == "measure" { measureLight = true } else if parts.count == 2 { light = (parts[0], parts[1]) } else { throw UsageError() }
+            case "--exr-compression":
+                guard let raw = args.next(), let codec = EXRCompression(rawValue: raw) else { throw UsageError() }
+                compression = codec
+            case "--exr-type":
+                guard let raw = args.next(), let type = EXRPixelType(rawValue: raw) else { throw UsageError() }
+                pixelType = type
+            case "--shutter-curve":
+                guard let raw = args.next(), let curve = ShutterCurve(rawValue: raw) else { throw UsageError() }
+                shutterCurve = curve
+            case "--frame-range":
+                guard let raw = args.next()?.split(separator: "-"), raw.count == 2,
+                      let first = Int(raw[0]), let last = Int(raw[1]) else { throw UsageError() }
+                frameRange = [first, last]
             case "--help", "-h": print(usage); exit(EXIT_SUCCESS)
             default: throw UsageError()
             }
         }
+        if job != nil && CommandLine.arguments.count != 3 { throw UsageError() }
+        let offline = capture != nil || movie != nil || frames != nil
         if denoise != nil && trace != .metal { throw UsageError() }
         if let trace {
-            guard backend == .automatic, !metalFX, trace != .cpu || capture != nil else { throw UsageError() }
-            if !explicitScale && capture == nil { scale = 0.5 }
-            if !explicitSamples && capture != nil { samples = 16 }
+            guard backend == .automatic, !metalFX, trace != .cpu || offline else { throw UsageError() }
+            if !explicitScale && !offline { scale = 0.5 }
+            if !explicitSamples && offline { samples = 16 }
         } else if explicitSamples || explicitBounces { throw UsageError() }
         if metalFX && !explicitScale { scale = 2.0 / 3.0 }
         if metalFX && (scale >= 1 || backend == .classic) { throw UsageError() }
         if capture != nil && smoke { throw UsageError() }
         if portrait && (capture == nil || sequence != nil || replay != nil) { throw UsageError() }
-        if movie != nil && (capture != nil || smoke || trace != nil || edr) { throw UsageError() }
-        if movie == nil && (duration != nil || fps != nil || shutter != nil) { throw UsageError() }
-        if let shutter { try MovieShutter.validate(shutter, fps: fps ?? 30) }
+        if movie != nil && (capture != nil || smoke || edr || frames != nil) { throw UsageError() }
+        if frames != nil && (capture != nil || smoke || edr || hud || codec != nil) { throw UsageError() }
+        if movie == nil && frames == nil && (duration != nil || fps != nil || shutter != nil) { throw UsageError() }
+        if movie == nil && (codec != nil || (transform != nil && frames == nil)) { throw UsageError() }
+        if (passes != nil && frames == nil) || (passSamples != nil && passes == nil) { throw UsageError() }
+        if frames == nil && (compression != nil || pixelType != nil) { throw UsageError() }
+        if movie == nil && (mastering != nil || light != nil || measureLight) { throw UsageError() }
+        if shot != nil || edit != nil || animatic {
+            guard movie != nil || frames != nil, ticks == 0, duration == nil, replay == nil, viewMode == nil, preset == nil,
+                  (shot == nil) != (edit == nil) || animatic, !(animatic && shot != nil) else { throw UsageError() }
+            if shot == "*" && !(movie?.path ?? frames ?? "").contains("{shot}") { throw UsageError() }
+        }
+        if timed {
+            guard movie != nil || frames != nil, sequence != nil || edit != nil, ticks == 0, replay == nil, viewMode == nil,
+                  preset == nil, !bakeCache || cache != nil else { throw UsageError() }
+        } else if bakeCache || shutterCurve != nil { throw UsageError() }
+        if let shutter, shutterSamples == nil, subTick == nil || subTick == .nearest { try MovieShutter.validate(shutter, fps: fps ?? 30) }
         if benchmark != nil && (trace != nil || movie != nil || capture != nil || smoke || edr || mute) { throw UsageError() }
         if warmup != nil && benchmark == nil { throw UsageError() }
         if hud && capture?.pathExtension.lowercased() != "png" && movie == nil { throw UsageError() }
         _ = try settings()
+        if movie != nil || frames != nil { _ = try item(ticks: 1).plan() }
     }
 
     func settings() throws -> RenderSettings {
@@ -178,6 +296,7 @@ private struct Options {
     }
 
     func applyOptions(_ game: Game) throws {
+        if let baked { game.playBakedSequences(from: baked) }
         if let preset { try game.applyEnvironment(named: preset) }
         if portrait || viewMode != nil { game.stopCutscene() }
         if let viewMode { game.setView(viewMode) }
@@ -197,20 +316,72 @@ private struct Options {
         return next
     }
 
-    @MainActor func export(to url: URL) async throws {
-        guard #available(macOS 26, *) else { throw MovieError.requiresMacOS26 }
+    /// The movie or sequence these options describe, as a render-job item.
+    func item(ticks: Int?) -> RenderJobItem {
+        var item = RenderJobItem(output: movie?.path ?? frames ?? "")
+        item.ticks = shot == nil && edit == nil ? ticks : nil
+        (item.shot, item.edit, item.animatic) = (shot, edit, animatic ? true : nil)
+        if shot != nil || edit != nil || animatic || timed { (item.scene, item.sequence) = (scene?.path, edit == nil ? sequence : nil) }
+        (item.cache, item.bake, item.subTick) = (cache, bakeCache ? true : nil, subTick)
+        (item.shutterSamples, item.shutterCurve, item.frameRange) = (shutterSamples, shutterCurve, frameRange)
+        (item.width, item.height, item.scale, item.exposure) = (width, height, scale, exposure)
+        (item.fps, item.shutter, item.codec, item.transform) = (fps, shutter, codec, transform)
+        switch trace {
+        case .metal: item.renderer = .metalPath
+        case .cpu: item.renderer = .cpuPath
+        case nil: item.renderer = .metal
+        }
+        if trace != nil { (item.samples, item.bounces) = (samples, bounces) }
+        if trace == .metal, denoise == true { item.denoise = true }
+        if movie != nil {
+            item.audio = !mute
+            item.hud = hud
+            item.overwrite = true
+            (item.masteringPrimaries, item.masteringLuminance) = (mastering?.0, mastering?.1)
+            (item.maxCLL, item.maxFALL, item.measureLightLevel) = (light?.0, light?.1, measureLight ? true : nil)
+        } else {
+            item.passes = passes
+            item.passSamples = passSamples
+            (item.compression, item.pixelType) = (compression, pixelType)
+        }
+        return item
+    }
+
+    /// Movies and frame sequences share the render-job path after these options prepare the game.
+    @MainActor func export() async throws {
+        if shot != nil || edit != nil || animatic || timed { return try await exportShots() }
         let game = Game(terrain: scene == nil)
         try prepare(game)
         guard let count = duration ?? game.replay?.remaining ?? game.cutsceneStatus.map({ $0.duration - $0.tick }) else { throw UsageError() }
-        let renderer = try AppleRenderer(backend: backend, metalFX: metalFX)
-        let report = try await AppleMovie.export(game, to: url, renderer: renderer, settings: settings(),
-                                                 ticks: count, fps: fps ?? 30, shutter: shutter ?? 0, hud: hud, audio: !mute)
+        let plan = try item(ticks: count).plan()
+        let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        let report = try await renderItem(plan, game: game, ticks: count, base: directory, item: 0,
+                                                     backend: backend, metalFX: metalFX)
         let sampling = (shutter ?? 0) > 0
             ? " · \(report.integratedFrames)/\(report.frames) frames integrated from \(report.renderedPoses) native poses" : ""
-        print("\(renderer.name) · \(width)×\(height) · \(fps ?? 30) fps · \(count) ticks\(sampling) · \(url.path)")
+        let quality = report.samples.map { " · \($0) spp · \(report.bounces ?? 0) bounces" } ?? ""
+        let skipped = report.skipped > 0 ? " · \(report.skipped) complete frames kept" : ""
+        print("\(report.renderer)\(quality) · \(width)×\(height) · \(report.fps) fps · \(count) ticks\(sampling)\(skipped)\(report.lightLevels) · \(plan.output)")
     }
 
-    enum MovieError: Error { case requiresMacOS26 }
+
+    /// Shots and edits run as a render job, so they match `--job` output exactly.
+    @MainActor func exportShots() async throws {
+        let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        for (index, plan) in try RenderJob(items: [item(ticks: duration)]).expandingShots(base: directory).plans().enumerated() {
+            let report: RenderItemReport
+            if RenderEdit.handles(plan) { report = try await renderEdit(plan, base: directory, item: index) }
+            else {
+                let (game, ticks) = try RenderSequence.prepare(plan, base: directory)
+                report = try await renderItem(plan, game: game, ticks: ticks, base: directory, item: index, backend: backend, metalFX: metalFX)
+            }
+            let range = report.startTick.map { " · ticks \($0)..<\($0 + report.ticks)" } ?? " · \(report.ticks) ticks"
+            let times = report.timeSamples.map { $0 > 1 ? " · \($0) time samples" : "" } ?? ""
+            let cached = report.cache.map { " · from \(($0 as NSString).lastPathComponent)" } ?? ""
+            let seconds = report.secondsPerFrame.map { String(format: " · %.3f s/frame", $0) } ?? ""
+            print("\(report.renderer) · \(report.width)×\(report.height) · \(report.fps) fps · \(report.frames) frames\(range)\(times)\(cached)\(seconds)\(report.lightLevels) · \(plan.output)")
+        }
+    }
 
     @MainActor func profile(_ frames: Int) throws {
         let game = Game(terrain: scene == nil)
@@ -667,7 +838,8 @@ private struct Options {
                 try options.render(to: url)
                 return
             }
-            if let movie = options.movie { try await options.export(to: movie); return }
+            if let job = options.job { try await runJob(at: job); return }
+            if options.movie != nil || options.frames != nil { try await options.export(); return }
             if let frames = options.benchmark { try options.profile(frames); return }
             try play(options)
         } catch is Options.UsageError {

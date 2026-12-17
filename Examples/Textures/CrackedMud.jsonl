@@ -1,0 +1,10 @@
+{"op":"generateTexture","name":"CrackedMud","size":2048,"seed":3,"nodes":{"big":{"kind":"cracks","scale":5,"width":0.007,"distortion":0.45,"seed":1},"fine":{"kind":"cracks","scale":17,"width":0.0018,"distortion":0.35,"seed":2},"curl":{"kind":"blur","input":"big","radius":0.012},"dust":{"kind":"fractal","scale":6,"octaves":6,"seed":5},"mud":{"kind":"ramp","input":"dust","stops":[[0,"#6a4e34"],[1,"#a8875c"]]},"dark":{"kind":"max","a":"big","b":"fineDark"},"fineDark":{"kind":"multiply","a":"fine","b":0.7},"color":{"kind":"mix","a":"mud","b":"#2a1c10","t":"dark"},"lift":{"kind":"multiply","a":"curl","b":0.35},"deep":{"kind":"multiply","a":"big","b":0.45},"shallow":{"kind":"multiply","a":"fine","b":0.12},"grain":{"kind":"multiply","a":"dust","b":0.06},"h1":{"kind":"add","a":0.5,"b":"lift"},"h2":{"kind":"subtract","a":"h1","b":"deep"},"h3":{"kind":"subtract","a":"h2","b":"shallow"},"height":{"kind":"add","a":"h3","b":"grain"},"rough":{"kind":"remap","input":"dust","to":[0.82,0.97]},"ao":{"kind":"occlusion","input":"height","radius":0.015,"depth":0.1}},"outputs":{"color":"color","height":"height","roughness":"rough","occlusion":"ao"}}
+{"op":"generateMesh","name":"CrackedMudTile","form":"plane","span":[1,1],"segments":512,"rings":512,"heightMap":"CrackedMud/height","displacement":0.03125}
+{"op":"generateMesh","name":"CrackedMudRepeat","form":"plane","span":[3,3],"segments":1,"rings":1,"uvScale":[3,3]}
+{"op":"put","name":"CrackedMud","mesh":"CrackedMudTile","material":"CrackedMud","position":[0,0,-1]}
+{"op":"put","name":"CrackedMudRepeat","mesh":"CrackedMudRepeat","material":"CrackedMud","position":[40,0,0]}
+{"op":"environment","sunDirection":[-0.62,0.55,-0.56],"sunColor":[3.6,3.4,3.1],"fogDensity":0}
+{"op":"camera","position":[0,0.42,-0.22],"pitch":-0.72,"yaw":0,"fovY":0.95,"near":0.01}
+{"op":"render","backend":"metal","width":960,"height":540,"png":"@renders/CrackedMud.png"}
+{"op":"camera","position":[40,2.6,0],"pitch":-1.5707,"yaw":0,"fovY":1.05,"near":0.05}
+{"op":"render","backend":"metal","width":720,"height":720,"png":"@renders/CrackedMud-repeat.png"}

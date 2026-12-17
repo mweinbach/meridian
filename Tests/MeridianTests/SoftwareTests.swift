@@ -14,8 +14,11 @@ final class SoftwareTests: XCTestCase {
         Draw(mesh: Mesh(vertices: vertices, indices: [0, 1, 2]), material: material, offset: .zero)
     }
 
+    /// A flat colour that lights nothing else, so a pixel is exactly its own.
     private func emissive(_ color: V3) -> Material {
-        Material(color: .zero, metallic: 1, emission: color)
+        var material = Material(color: .zero, metallic: 1, emission: color)
+        material.emissionLight = false
+        return material
     }
 
     private func render(_ draws: [Draw], size: Int = 33, camera: Camera? = nil,
@@ -110,7 +113,7 @@ final class SoftwareTests: XCTestCase {
         let center = 16 * 33 + 16
         let sky = try render([], sun: sun, light: light).pixels[center]
         XCTAssertGreaterThan(sky.x, 1)
-        let fogged = try render([surface], sun: sun, light: light, fog: log(2.0 as Float) / 2).pixels[center]
+        let fogged = try render([surface], sun: sun, light: light, fog: logf(2) / 2).pixels[center]
         XCTAssertLessThan(length(fogged - (sky + red) / 2), 0.0001)
     }
 

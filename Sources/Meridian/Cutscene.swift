@@ -38,6 +38,7 @@ public struct CameraKey: Codable, Equatable, Sendable, TimelineKey {
         result.pitch = pitch ?? 0
         result.fovY = fovY ?? game.camera.fovY
         result.lens = lens
+        result.roll = nil
         if let anchor, let parent = game.presentedEntity(anchor) {
             let p = parent.position + Basis(parent).rotate(position)
             result.position = p.inWorld ? p : parent.position
@@ -131,10 +132,17 @@ public struct Cutscene: Codable, Equatable, Sendable {
     public var sky: [SkyKey]?
     public var cues: [CutsceneCue]?
     public var skippable: Bool?
+    /// Property curves applied after camera, actor and sky keys, in order.
+    public var tracks: [PropertyTrack]?
+    /// Actor IDs mapped to layers, joint keys and constraints on this clock.
+    public var poses: [String: PoseStack]?
+    /// Ordered, non-overlapping shots, each with its own camera and look.
+    public var shots: [Shot]?
 
     public init(duration: Int, cameras: [CameraKey], actors: [String: [ActorKey]]? = nil,
                 sky: [SkyKey]? = nil, cues: [CutsceneCue]? = nil, skippable: Bool = true,
-                clips: [String: [AnimationKey]]? = nil, reaches: [String: [ReachTrack]]? = nil) {
+                clips: [String: [AnimationKey]]? = nil, reaches: [String: [ReachTrack]]? = nil,
+                tracks: [PropertyTrack]? = nil) {
         self.duration = duration
         self.cameras = cameras
         self.actors = actors
@@ -143,6 +151,7 @@ public struct Cutscene: Codable, Equatable, Sendable {
         self.sky = sky
         self.cues = cues
         self.skippable = skippable
+        self.tracks = tracks
     }
 
     /// Update all references together when an entity is renamed.
@@ -161,6 +170,9 @@ public struct Cutscene: Codable, Equatable, Sendable {
         if let cues {
             for i in cues.indices where cues[i].source == old { shot.cues?[i].source = name }
         }
+        shot.tracks = tracks?.renamingEntity(old, to: name)
+        shot.poses = renamingPoses(old, to: name)
+        shot.shots = shots?.map { $0.renaming(old, to: name) }
         return shot
     }
 
@@ -172,53 +184,104 @@ public struct Cutscene: Codable, Equatable, Sendable {
             || actors?.keys.contains(where: ids.contains) == true
             || clips?.keys.contains(where: ids.contains) == true
             || cues?.contains { $0.source.map(ids.contains) == true } == true
+            || tracks?.references(anyOf: ids) == true
+            || posesReference(ids)
+            || shots?.contains { $0.references(ids) } == true
     }
 
-    func validate(name: String, entities: [String: Entity], assets: Assets) throws {
-        func require(_ id: String?) throws {
-            if let id, entities[id] == nil { throw SceneError.invalidEntity(id) }
+    /// Drop tracks of a deleted scene light and renumber later lights.
+    public func removingLight(_ index: Int) -> Self {
+        var shot = self
+        shot.tracks = tracks?.removingLight(index)
+        return shot
+    }
+
+    func validate(name: String, entities: [String: Entity], assets: Assets, lights: Int? = nil,
+                  presets: [String: SceneEnvironment]? = nil) throws {
+        func require(_ id: String?, _ role: String) throws {
+            if let id, entities[id] == nil {
+                throw SceneError.invalidEntity(id, reason: "does not exist, but cutscene \(name) names it as \(role)")
+            }
         }
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 160,
-              (1...216000).contains(duration), cameras.validTrack(through: duration),
-              sky?.validTrack(through: duration) != false, (actors?.count ?? 0) <= 256,
-              (cues?.count ?? 0) <= 1024, (clips?.count ?? 0) <= 256, (reaches?.count ?? 0) <= 256
-        else { throw SceneError.invalidSnapshot }
-        for key in cameras {
-            try require(key.anchor)
-            try require(key.target)
+        func fail(_ reason: String) -> SceneError { .invalidSnapshot(reason: "Cutscene \(name): \(reason)") }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 160 else {
+            throw SceneError.invalidSnapshot(reason: "A cutscene name must be nonblank and at most 160 characters")
+        }
+        guard (1...216000).contains(duration) else { throw fail("duration is \(duration) ticks; use 1...216000") }
+        if let reason = cameras.trackFault("cameras", through: duration) {
+            throw fail(reason + (cameras.isEmpty && shots?.isEmpty == false
+                ? ". Shots that name a camera entity still need this track as the view between and around them" : ""))
+        }
+        if let reason = sky?.trackFault("sky", through: duration) { throw fail(reason) }
+        guard (actors?.count ?? 0) <= 256 else { throw fail("stages \(actors?.count ?? 0) actors; use at most 256") }
+        guard (cues?.count ?? 0) <= 1024 else { throw fail("has \(cues?.count ?? 0) cues; use at most 1024") }
+        guard (clips?.count ?? 0) <= 256 else { throw fail("sets clips on \(clips?.count ?? 0) entities; use at most 256") }
+        guard (reaches?.count ?? 0) <= 256 else { throw fail("sets reaches on \(reaches?.count ?? 0) entities; use at most 256") }
+        for (i, key) in cameras.enumerated() {
+            try require(key.anchor, "the anchor of camera key \(i)")
+            try require(key.target, "the target of camera key \(i)")
         }
         if let actors {
             for (id, keys) in actors {
-                try require(id)
-                guard keys.validTrack(through: duration) else { throw SceneError.invalidEntity(id) }
+                try require(id, "an actor")
+                if let reason = keys.trackFault("its actor track", through: duration) {
+                    throw SceneError.invalidEntity(id, reason: "in cutscene \(name), \(reason)")
+                }
             }
             for entity in entities.values where entity.collides {
-                if entity.hasStagedAncestor(in: entities, actors: actors) { throw SceneError.invalidEntity(entity.id) }
+                if entity.hasStagedAncestor(in: entities, actors: actors) {
+                    throw SceneError.invalidEntity(entity.id, reason: actors[entity.id] != nil
+                        ? "is solid or has a body, so cutscene \(name) cannot stage it as an actor; only visual entities can be staged"
+                        : Game.carriedCollider("an ancestor staged as an actor in cutscene \(name)"))
+                }
             }
         }
         for (id, track) in clips ?? [:] {
-            guard let entity = entities[id] else { throw SceneError.invalidEntity(id) }
+            guard let entity = entities[id] else {
+                throw SceneError.invalidEntity(id, reason: "does not exist, but cutscene \(name) plays clips on it")
+            }
             try assets.validateClips(track, on: entity, through: duration)
         }
         for (id, tracks) in reaches ?? [:] {
-            guard let actor = entities[id] else { throw SceneError.invalidEntity(id) }
+            guard let actor = entities[id] else {
+                throw SceneError.invalidEntity(id, reason: "does not exist, but cutscene \(name) gives it reaches")
+            }
             try assets.validateReaches(tracks, on: actor, through: duration, in: entities)
         }
         var lastTick = -1, captionEnd = 0
-        for cue in cues ?? [] {
-            guard cue.tick >= lastTick, (0..<duration).contains(cue.tick), cue.duration > 0,
-                  cue.duration <= duration - cue.tick, (0...4).contains(cue.gain ?? 1),
-                  cue.caption != nil || cue.sound != nil, cue.source == nil || cue.sound != nil
-            else { throw SceneError.invalidSnapshot }
+        for (i, cue) in (cues ?? []).enumerated() {
+            let label = "cue \(i) at tick \(cue.tick)"
+            guard cue.tick >= lastTick else { throw fail("\(label) comes before tick \(lastTick); keep cues in tick order") }
+            guard (0..<duration).contains(cue.tick) else { throw fail("\(label) must start in 0..<\(duration)") }
+            guard cue.duration > 0, cue.duration <= duration - cue.tick else {
+                throw fail("\(label) lasts \(cue.duration) ticks; use 1...\(duration - cue.tick) so it ends by the cutscene's end")
+            }
+            guard (0...4).contains(cue.gain ?? 1) else { throw fail("\(label) gain must be 0...4") }
+            guard cue.caption != nil || cue.sound != nil else { throw fail("\(label) needs a caption, a sound or both") }
+            guard cue.source == nil || cue.sound != nil else { throw fail("\(label) has a source but no sound to play from it") }
             if let caption = cue.caption {
-                guard !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, caption.count <= 160,
-                      cue.tick >= captionEnd else { throw SceneError.invalidSnapshot }
+                guard !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, caption.count <= 160 else {
+                    throw fail("\(label) caption must be nonblank and at most 160 characters")
+                }
+                guard cue.tick >= captionEnd else {
+                    throw fail("\(label) caption starts before the previous caption ends at tick \(captionEnd); captions cannot overlap")
+                }
                 captionEnd = cue.tick + cue.duration
             }
             if let sound = cue.sound, assets.sounds[sound] == nil { throw SceneError.missingAsset(sound) }
-            try require(cue.source)
+            try require(cue.source, "the source of \(label)")
             lastTick = cue.tick
         }
+        try validatePoses(entities: entities, assets: assets)
+        if let tracks {
+            do {
+                try tracks.validate(entities: entities, lights: lights, span: 0...Double(duration), allowsCamera: true,
+                                    materials: assets.materials)
+            } catch let error as TrackError {
+                throw TrackError("Sequence \(name): \(error.message)")
+            }
+        }
+        try validateShots(name: name, entities: entities, presets: presets)
     }
 }
 
@@ -237,6 +300,8 @@ public struct CutscenePlayback: Codable, Equatable, Sendable {
     public let name: String
     public internal(set) var tick: Int
     public internal(set) var paused: Bool
+    /// A shot held for the whole playback; see `Game.pinShot`.
+    public internal(set) var shot: String?
 
     public init(name: String, tick: Int = 0, paused: Bool = false) {
         self.name = name

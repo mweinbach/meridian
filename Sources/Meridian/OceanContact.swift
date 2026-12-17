@@ -123,7 +123,7 @@ extension Game {
         for id in candidates ?? orderedIDs {
             guard var e = entities[id], !e.isFluid, e.hair == nil,
                   e.cloth == nil, e.garment == nil,
-                  e.body?.kind != .trigger, (e.alphaCutoff ?? 0) == 0 else { continue }
+                  e.body?.kind != .trigger, (appearance(of: e).alphaCutoff ?? 0) == 0 else { continue }
             if breaker != nil && !isFixedShore(e) { continue }
             if e.parent == nil { clock.place(&e) }
             else if let child = e.resolved(in: entities, models: assets.models, clock: clock) { e = child }
@@ -166,7 +166,7 @@ extension Game {
                                             covers: breaker == nil ? waterlineCovers(e.id,relativeTo:origin) : []))
             }
             if let mesh = assets.meshes[e.mesh] {
-                guard e.shading == nil || e.shading == .standard else { continue }
+                guard [nil, .standard].contains(appearance(of: e).shading) else { continue }
                 let delta = V3(e.position - origin)
                 let r = mesh.radius * e.visualScale.max()
                 guard abs(delta.y) <= r + band, max(abs(delta.x),abs(delta.z)) <= OceanContact.reach + r else { continue }

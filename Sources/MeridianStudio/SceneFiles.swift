@@ -109,10 +109,12 @@ extension Editor {
     }
 
     func writeScene(to destination: URL) throws {
-        if let project = try GameProject.locate(destination).project {
-            try project.withExclusiveAccess { try commitScene(to: destination, project: project) }
-        } else {
-            try commitScene(to: destination, project: nil)
+        try withFreeCamera {
+            if let project = try GameProject.locate(destination).project {
+                try project.withExclusiveAccess { try commitScene(to: destination, project: project) }
+            } else {
+                try commitScene(to: destination, project: nil)
+            }
         }
     }
 
@@ -141,9 +143,9 @@ extension Editor {
         guard !playing else { return }
         let geometry = kind == "mesh"
         let panel = NSOpenPanel()
-        let extensions = kind == "environment" ? ["hdr"] : kind == "audio" ? ["wav"] : motionOnly ? ["glb", "gltf"] : geometry ? ["obj", "glb", "gltf", "json"] : ["png", "ppm"]
+        let extensions = kind == "environment" ? ["hdr", "exr"] : kind == "audio" ? ["wav"] : motionOnly ? ["glb", "gltf"] : geometry ? ["obj", "glb", "gltf", "json"] : ["png", "ppm", "exr"]
         panel.allowedContentTypes = extensions.compactMap { UTType(filenameExtension: $0) }
-        panel.title = kind == "environment" ? "Import HDR panorama" : kind == "audio" ? "Import WAV audio" : motionOnly ? "Import animated glTF" : geometry ? "Import OBJ, glTF or groom" : "Import \(kind.uppercased()) map"
+        panel.title = kind == "environment" ? "Import HDR or EXR panorama" : kind == "audio" ? "Import WAV audio" : motionOnly ? "Import animated glTF" : geometry ? "Import OBJ, glTF or groom" : "Import \(kind.uppercased()) map"
         guard panel.runModal() == .OK, let source = panel.url else { return }
         importAsset(source, kind: kind, motionOnly: motionOnly, assign: assign)
     }

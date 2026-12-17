@@ -15,7 +15,7 @@ public struct Entity: Codable, Sendable, Equatable {
     public var id, mesh: String
     public var position: D3
     public var scale: V3
-    public var yaw: Float
+    public var yaw: Float { didSet { if yaw != oldValue, orientation != nil { orientation = nil } } }
     public var velocity: D3
     public var spin: Float
     public var color, emission: V3
@@ -25,7 +25,24 @@ public struct Entity: Codable, Sendable, Equatable {
     public var hidden, solid: Bool?
     public var animation, orm: String?
     public var clips: [AnimationKey]?
-    public var pitch, roll: Float?
+    public var pitch: Float? { didSet { if pitch != oldValue, orientation != nil { orientation = nil } } }
+    public var roll: Float? { didSet { if roll != oldValue, orientation != nil { orientation = nil } } }
+    /// Rotation in the parent's space as a unit quaternion. When present it
+    /// is authoritative and the angles mirror it in single precision for
+    /// renderers and tools. Writing an angle authors Euler rotation again.
+    public var orientation: Quaternion? {
+        didSet {
+            guard let q = orientation else { return }
+            let angles = q.euler
+            let pitch = Float(angles.pitch), roll = Float(angles.roll)
+            yaw = Float(angles.yaw)
+            self.pitch = pitch == 0 ? nil : pitch
+            self.roll = roll == 0 ? nil : roll
+            // Each assignment above read as an edit of the angles and dropped
+            // the quaternion. Restore it; an observer never re-enters itself.
+            orientation = q
+        }
+    }
     public var body: Body?
     public var fracture: Fracture?
     public var retarget: Retarget?
@@ -49,8 +66,30 @@ public struct Entity: Codable, Sendable, Equatable {
     public var garment: GarmentSettings?
     public var liquid: LiquidSettings?
     public var basin: BasinSettings?
+    /// Cloth, rope or soft-body particles in place of a rigid shape; see Deformable.
+    public var deformable: Deformable?
+    /// Scene library material or preset. The inline look above overrides it; see VisualMaterial.
+    public var visualMaterial: String?
+    /// Inline `metallic` or `roughness` kept even at its neutral value while a
+    /// material is bound, so an override can be exactly 0 or 0.7. Sorted, unique.
+    public var materialOverrides: [String]?
+    /// Colour texture whose texels scale `emission`, so a surface glows in a
+    /// pattern. A map with no emission colour glows at its own values.
+    public var emissionMap: String?
+    /// Multiplies the emitted radiance of the colour and the map. Absent means 1.
+    public var emissionStrength: Float?
+    /// Whether the real-time renderers light the scene from this entity's
+    /// glow. Absent, it does unless the entity carries its own `light`,
+    /// which then stands in for it. Path tracers always carry the glow's light.
+    public var emissionLight: Bool?
     /// Attach visual children in parent model rest space, not joint-local axes.
     public var joint: String?
+    /// Layers, joint keys and constraints over the clip, on the world clock.
+    public var poseStack: PoseStack?
+    /// Shape key values on this entity, by key name, over the model's own.
+    public var shapeKeys: [String: Float]?
+    /// Makes this entity a camera that shots can look through. Never drawn.
+    public var camera: CameraRig?
     var fragment: FractureFragment?
 
     public init(id: String, mesh: String = "cube", position: D3, scale: V3 = V3(repeating: 1),
@@ -98,8 +137,41 @@ public struct Entity: Codable, Sendable, Equatable {
     }
 }
 
-public enum SceneError: Error, Equatable {
-    case invalidEntity(String), missingAsset(String), invalidAsset(String), invalidSnapshot
+/// A rejected change. The optional reason says which setting is wrong and
+/// what would be accepted. Equality ignores it, so a test can compare the
+/// kind of error and the entity without repeating the sentence.
+public enum SceneError: Error, Equatable, CustomStringConvertible {
+    case invalidEntity(String, reason: String? = nil), missingAsset(String), invalidAsset(String)
+    case invalidSnapshot(reason: String?)
+
+    public static var invalidSnapshot: SceneError { .invalidSnapshot(reason: nil) }
+
+    /// Why the change was refused, when the throw site said.
+    public var reason: String? {
+        switch self {
+        case .invalidEntity(_, let reason), .invalidSnapshot(let reason): reason
+        case .missingAsset, .invalidAsset: nil
+        }
+    }
+
+    public var description: String {
+        switch self {
+        case .invalidEntity(let id, let reason?): "Entity \(id): \(reason)"
+        case .invalidEntity(let id, nil): "Entity \(id) has settings the scene cannot hold"
+        case .missingAsset(let key): "Nothing named \(key) is registered in this scene, or it is another kind of asset"
+        case .invalidAsset(let key): "Asset \(key) is invalid, or its name is reserved"
+        case .invalidSnapshot(let reason): reason ?? "The scene data is invalid"
+        }
+    }
+
+    public static func == (a: SceneError, b: SceneError) -> Bool {
+        switch (a, b) {
+        case (.invalidEntity(let x, _), .invalidEntity(let y, _)): x == y
+        case (.missingAsset(let x), .missingAsset(let y)), (.invalidAsset(let x), .invalidAsset(let y)): x == y
+        case (.invalidSnapshot, .invalidSnapshot): true
+        default: false
+        }
+    }
 }
 
 /// Single-writer simulation. Pass immutable RenderScene snapshots to a rendering thread.
@@ -113,7 +185,7 @@ public final class Game {
     public var residentCount: Int { terrain?.residentCount ?? 0 }
     public var meridianAssets: [String: SceneAsset] { assets.files }
     public var terrainEnabled: Bool { terrain != nil }
-    private(set) var assets = Assets()
+    var assets = Assets()
     private var remainder = 0.0
     private var levelStart: (state: Snapshot, library: Assets)?
     private var moving = Set<String>()
@@ -139,6 +211,8 @@ public final class Game {
     var soundGeneration = UUID()
     var physicsSleeping = false
     var physicsRest = PhysicsRest()
+    var physicsWorld = PhysicsWorld()
+    let colliderShapes = ColliderShapeCache()
     var colliderMaterials: [String: PhysicalMaterial]?
     private var variants: [String: [Int: MeshVariant]] = [:]
     private var wallCount = 0
@@ -148,6 +222,8 @@ public final class Game {
     var oceanSpray: [HullSplash] = []
     private var irradiance: IrradianceCache?
     var lightingMetrics: IrradianceMetrics? { irradiance?.metrics }
+    /// Drop raster light history: the next scene's indirect light is traced from this state alone.
+    func forgetLighting() { irradiance = nil }
     var queryCache = RayCache()
     var groomIDs: [String]?
     var groomMotion: [String: HairMotion] = [:]
@@ -165,7 +241,10 @@ public final class Game {
     var basinIDs: [String]?
     var basinStates: [String: BasinState] = [:]
     var basinMeshes: [String: Mesh] = [:]
+    var deformables = DeformableRuntime()
     private var maskCache = MaskedTextures()
+    /// The animated material library for the frame being built; see `presentedVisualMaterials`.
+    var materialStage: [String: VisualMaterial]?
 
     public func worldEntity(_ id: String) -> Entity? {
         guard let entity = entities[id] else { return nil }
@@ -188,7 +267,13 @@ public final class Game {
     private var poseTick = -1
     private var poses: [PoseKey: BakedPose] = [:]
     public internal(set) var mission: Mission?
-    public internal(set) var cutscenes: [String: Cutscene] = [:]
+    public internal(set) var cutscenes: [String: Cutscene] = [:] { didSet { presentedShot = nil } }
+    /// The playing sequence with its current shot's visibility tracks.
+    var presentedShot: (name: String, shot: Int?, sequence: Cutscene)?
+    /// Named edits of sequences and shots, with transitions.
+    public internal(set) var edits: [String: Edit] = [:]
+    /// Visual property loops on the world clock, keyed by name.
+    public internal(set) var animations: [String: SceneLoop] = [:]
     public internal(set) var environmentPresets: [String: SceneEnvironment] = [:]
     public internal(set) var replay: ReplayState?
     public internal(set) var playback: CutscenePlayback? {
@@ -220,6 +305,14 @@ public final class Game {
     var recentContactSounds: [ContactSoundEvent] = []
     var fluidSoundHistory: FluidSoundHistory?
     var dragWork: [String: WaterDragWork] = [:]
+    /// Offline solver settings for a simulation-cache bake. Never saved or forked.
+    var simulationQuality: SimulationQuality?
+    /// Sequences presented from baked caches; see SimulationPlayback.swift.
+    public internal(set) var bakedPlayback: BakedPlayback?
+    /// Presentation time relative to `tick` for sub-tick rendering, in
+    /// -0.5..<0.5: a blended state keeps the nearer tick's counters. Cameras,
+    /// curves and clips sample at the exact time; simulation never reads it.
+    public internal(set) var presentationFraction: Double = 0
     /// Physics belongs to the world. A change of sky or a director key must
     /// never change the gravity used by the waves, the player, or the props.
     public var physics = WorldPhysics() {
@@ -227,6 +320,7 @@ public final class Game {
             guard physics.isValid else { physics = oldValue; return }
             guard physics != oldValue else { return }
             wakePhysics()
+            physicsWorld.forgetAll()
             if physics.gravity != oldValue.gravity || physics.waterDensity != oldValue.waterDensity
                 || physics.airDensity != oldValue.airDensity || physics.surfaceTension != oldValue.surfaceTension
                 || physics.dynamicViscosity != oldValue.dynamicViscosity {
@@ -257,9 +351,14 @@ public final class Game {
     public private(set) var player: CharacterController?
     public internal(set) var avatar: PlayerAvatar?
     var footPoseCache: FootPoseCache?
+    /// Set while a pose constraint resolves its target, which may itself be posed.
+    var resolvingPoseTargets = false
     public var viewMode: ViewMode { player?.mode ?? .fly }
     public private(set) var contacts: [Contact] = []
     public internal(set) var joints: [String: DistanceJoint] = [:]
+    /// Six-axis joints, couplings and ragdolls. See GameJoints.swift.
+    var mechanisms = Mechanisms()
+    public internal(set) var ragdolls: [String: Ragdoll] = [:]
     var jointMeshes: [String: (axis: V3, mesh: Mesh)] = [:]
     public internal(set) var routes: [String: ActorRoute] = [:]
     public internal(set) var triggers: [String: TriggerBinding] = [:]
@@ -271,7 +370,7 @@ public final class Game {
         var ids = [String]()
         let margin = D3(0.31, 0, 0.31)
         collisionIndex.visit(self, low: player.feet - margin, high: player.feet + margin + D3(0, CharacterController.height, 0)) { box in
-            if box.body?.kind == .trigger && player.overlapsTrigger(box) { ids.append(box.id) }
+            if box.body?.kind == .trigger && player.overlapsTrigger(box, colliders: colliderSource) { ids.append(box.id) }
         }
         return ids.sorted()
     }
@@ -287,16 +386,25 @@ public final class Game {
 
     public func modelShape(_ recipe: ShapeRecipe, as key: String) throws {
         for entity in entities.values where entity.mesh == key && entity.cloth?.valid(for: recipe) == false {
-            throw SceneError.invalidEntity(entity.id)
+            throw SceneError.invalidEntity(entity.id, reason: "is cloth made from \(key), which must stay a plane of at most 32 segments without edits or smoothing")
         }
         if recipe.kind != "hair", let entity = entities.values.first(where: { $0.mesh == key && $0.hair != nil }) {
-            throw SceneError.invalidEntity(entity.id)
+            throw SceneError.invalidEntity(entity.id, reason: "is hair made from \(key), which must stay a hair shape")
         }
         var updated = assets
         try updated.build(recipe, as: key)
         try updated.prepareVibrations(in: entities, materials: physicalMaterials)
-        assets = updated
-        invalidateDeformations(using: key)
+        // Colliders built from this shape, or from shapes that read it, must still build from the new geometry.
+        let rebuilt = [key] + ShapeDependencies.dependants(of: key, in: updated.shapes)
+        for id in entities.keys.sorted() where rebuilt.contains(entities[id]!.mesh) {
+            try validateCollider(entities[id]!, in: entities, assets: updated)
+        }
+        try validateDeformables(using: rebuilt, assets: updated)
+        try installShapes(updated, changed: key)
+        for name in rebuilt {
+            invalidateDeformations(using: name)
+            refreshColliders(using: name)
+        }
     }
 
     public init(seed: UInt64 = 1, terrain: Bool = true) {
@@ -334,7 +442,7 @@ public final class Game {
         } else {
             let p = camera.position
             let ground = groundHeight(x: p.x, z: p.z).map { max($0, -1.25) }
-            let platform = CharacterController.spawnHeight(under: p, obstacles: playerObstacles)
+            let platform = CharacterController.spawnHeight(under: p, obstacles: playerObstacles, colliders: colliderSource)
             let height = max(ground ?? -.infinity, platform ?? -.infinity)
             let y = height.isFinite ? height : max(-1e13, p.y - 1.7)
             player = CharacterController(mode: mode, feet: D3(p.x, y, p.z))
@@ -401,7 +509,7 @@ public final class Game {
                                  let sample = state.sample(at: basin.basinPoint(SIMD2(x,z)), settings: settings)
                            else { return ground }
                            return max(ground ?? -.infinity, basin.position.y + Double(sample.bed))
-                       }, obstacles: obstacles,
+                       }, obstacles: obstacles, colliders: colliderSource,
                        waterLevel: water, carry: carry,
                        strideLengths: avatar.map { V2($0.walkStride, $0.run == nil ? $0.walkStride : $0.runStride) },
                        physics: physics, current: flow)
@@ -409,12 +517,20 @@ public final class Game {
         if dt > 0 { recordFootfall(from: previous, input: input, carry: carry) }
     }
 
+    /// Step-time writes by code that owns a collider between ticks, as the
+    /// physics step owns dynamic bodies: no checks, and no cache but rest.
+    func carry(_ id: String, _ change: (inout Entity) -> Void) {
+        guard entities[id] != nil else { return }
+        change(&entities[id]!)
+        spatialIndex = nil
+        physicsSleeping = false
+    }
+
     func setMotion(_ id: String, velocity: D3, angular: V3?) {
         invalidateOceanFrame()
         entities[id]?.velocity = velocity
         entities[id]?.body?.angularVelocity = angular
-        if !physicsRest.isEmpty { physicsRest.wake(id) }
-        physicsSleeping = false
+        wakeIsland(of: id)
     }
 
     /// Studio exports a folder containing a scene and its assets. Agent scripts may
@@ -480,6 +596,7 @@ public final class Game {
             resetHair(entity.id)
             resetCloth(entity.id)
             garments.reset(entity.id)
+            if entity.deformable != nil { deformables.reset(entity.id) }
         }
     }
 
@@ -498,16 +615,21 @@ public final class Game {
         updated.models[key] = model
         updated.shapes[key] = nil
         updated.files[key] = nil
-        guard (try? updated.prepareVibrations(in: entities, materials: physicalMaterials)) != nil else { return false }
+        guard (try? updated.rebuildDependants(of: key)) != nil,
+              (try? updated.prepareVibrations(in: entities, materials: physicalMaterials)) != nil else { return false }
+        let rebuilt = [key] + ShapeDependencies.dependants(of: key, in: updated.shapes)
+        guard (try? validateDeformables(using: rebuilt, assets: updated)) != nil else { return false }
+        for name in rebuilt where name != key { resetDeformables(using: name) }
         invalidateDeformations(using: key)
         poses.removeAll(keepingCapacity: true)
         assets = updated
+        refreshColliders(using: key)
         return true
     }
 
     public func register(texture: Texture2D, as key: String) {
         if let original = assets.files[key]?.physicalMaterial {
-            let bound = entities.values.filter { $0.texture == key && $0.physicalMaterial == nil }
+            let bound = entities.values.filter { appearance(of: $0).texture == key && appearance(of: $0).physicalMaterial == nil }
             for object in bound { entities[object.id]?.physicalMaterial = original }
         }
         assets.textures[key] = texture
@@ -531,7 +653,7 @@ public final class Game {
         if asset.kind == "texture", assets.files[key]?.physicalMaterial != asset.physicalMaterial {
             var files = assets.files
             files[key] = asset
-            for e in entities.values where e.texture == key && e.physicalMaterial == nil {
+            for e in entities.values where appearance(of: e).texture == key && appearance(of: e).physicalMaterial == nil {
                 updates.append(try resolvingMaterial(on: e, library: physicalMaterials, files: files))
             }
         }
@@ -554,9 +676,12 @@ public final class Game {
             try installModel(replacement, as: key, publish: publish)
         } else {
             try replacement.prepareVibrations(in: entities, materials: physicalMaterials)
+            let rebuilt = [key] + ShapeDependencies.dependants(of: key, in: replacement.shapes)
+            try validateDeformables(using: rebuilt, assets: replacement)
             try publish()
             assets = replacement
-            for updated in updates { entities[updated.id] = updated }
+            for name in rebuilt { resetDeformables(using: name) }
+            for updated in updates { entities[updated.id] = updated; physicsWorld.forget(updated.id) }
             if !updates.isEmpty { spatialIndex = nil }
             if asset.kind == "groom" { invalidateDeformations(using: key) }
             if asset.kind == "mesh" || asset.kind == "texture" || asset.kind == "model" {
@@ -568,6 +693,14 @@ public final class Game {
 
     /// Validate rig and clip dependencies before a generated GLB replaces a
     /// project file. A failed write also leaves the in-memory model untouched.
+    /// Commit an edited pose clip library. Clips keep their names when their
+    /// curves change, so poses cached by clip name must be baked again.
+    func installPoseLibrary(_ replacement: Assets) {
+        assets = replacement
+        poses.removeAll(keepingCapacity: true)
+        footPoseCache = nil
+    }
+
     func installModel(_ replacement: Assets, as key: String, publish: () throws -> Void = {}) throws {
         if assets.models[key] != nil {
             try avatar?.validateHierarchy(entities, assets: replacement)
@@ -576,7 +709,7 @@ public final class Game {
             }
             for entity in entities.values where entity.joint != nil {
                 guard entity.resolved(in: entities, models: replacement.models) != nil else {
-                    throw SceneError.invalidEntity(entity.id)
+                    throw SceneError.invalidEntity(entity.id, reason: entity.hierarchyFault(in: entities, models: replacement.models))
                 }
             }
             for (name, shot) in cutscenes {
@@ -589,6 +722,7 @@ public final class Game {
         try publish()
         assets = updated
         invalidateDeformations(using: key)
+        refreshColliders(using: key)
         poses.removeAll(keepingCapacity: true)
     }
 
@@ -607,17 +741,21 @@ public final class Game {
         }
         try assets.prepareVibrations(in: entities, materials: proposed)
         physicalMaterials = proposed
-        for entity in users { entities[entity.id] = entity }
+        for entity in users { entities[entity.id] = entity; physicsWorld.forget(entity.id) }
         if !users.isEmpty { wakePhysics(); spatialIndex = nil; invalidateOcean() }
     }
 
     public func upsert(_ entity: Entity) throws {
         let entity = try resolvingMaterial(on: entity, library: physicalMaterials)
         try assets.validate(entity)
-        if triggers[entity.id] != nil && entity.body?.kind != .trigger { throw SceneError.invalidEntity(entity.id) }
+        try assets.validatePoseReferences(entity, in: entities)
+        try validateCamera(entity)
+        if triggers[entity.id] != nil && entity.body?.kind != .trigger {
+            throw SceneError.invalidEntity(entity.id, reason: "has a trigger binding, so its body must stay a trigger; clear the binding first")
+        }
         if !entity.canSlide && triggers.values.contains(where: {
             $0.enter?.slide?.target == entity.id || $0.exit?.slide?.target == entity.id
-        }) { throw SceneError.invalidEntity(entity.id) }
+        }) { throw SceneError.invalidEntity(entity.id, reason: "is the target of a trigger's slide, so it must stay " + Slide.requirement) }
         if let old = entities[entity.id], old.mesh != entity.mesh || old.retarget != entity.retarget {
             for shot in cutscenes.values {
                 if let keys = shot.clips?[entity.id] {
@@ -626,11 +764,14 @@ public final class Game {
                 if let reaches = shot.reaches?[entity.id] {
                     try assets.validateReaches(reaches, on: entity, through: shot.duration, in: entities)
                 }
+                if let stack = shot.poses?[entity.id] { try assets.validatePoseStack(stack, on: entity, span: 0...Double(shot.duration)) }
             }
         }
         let old = entities.updateValue(entity, forKey: entity.id)
         do {
             try validateReplacement(entity, replacing: old)
+            try validateCollider(entity, in: entities, assets: assets)
+            try validateDeformable(entity)
             if entity.vibration != nil || !assets.vibrations.isEmpty {
                 try assets.prepareVibrations(in: entities, materials: physicalMaterials, changing: entity.id)
             }
@@ -648,7 +789,7 @@ public final class Game {
     // separate call frames. No simulation cache changes until validation.
     private func validateReplacement(_ entity: Entity, replacing old: Entity?) throws {
         guard entity.resolved(in: entities, models: assets.models) != nil else {
-            throw SceneError.invalidEntity(entity.id)
+            throw SceneError.invalidEntity(entity.id, reason: entity.hierarchyFault(in: entities, models: assets.models))
         }
         if let avatar, entity.id == avatar.entity || entity.collides || old?.parent != entity.parent {
             try avatar.validateHierarchy(entities, assets: assets)
@@ -659,17 +800,21 @@ public final class Game {
             // fixture endpoint, even when neither endpoint was edited.
             for (name, joint) in joints { try joint.validate(name, in: entities) }
         }
-        if (!cutscenes.isEmpty || !routes.isEmpty) && (entity.collides || old?.parent != entity.parent) {
+        if let old, !mechanisms.joints.isEmpty { try validateMechanisms(entity, replacing: old) }
+        if (!cutscenes.isEmpty || !routes.isEmpty || !animations.isEmpty) && (entity.collides || old?.parent != entity.parent) {
             let affected = old?.parent == entity.parent ? [entity.id] : subtree(entity.id)
             for id in affected {
                 guard let child = entities[id], child.collides else { continue }
                 if !routes.isEmpty && child.hasNavigatingParent(in: entities, routes: routes) {
-                    throw SceneError.invalidEntity(id)
+                    throw SceneError.invalidEntity(id, reason: Self.carriedCollider("an ancestor that is navigating"))
                 }
-                for shot in cutscenes.values {
+                for (name, shot) in cutscenes {
                     if let actors = shot.actors, child.hasStagedAncestor(in: entities, actors: actors) {
-                        throw SceneError.invalidEntity(id)
+                        throw SceneError.invalidEntity(id, reason: Self.carriedCollider("an ancestor staged as an actor in cutscene \(name)"))
                     }
+                }
+                if child.carriedByTracks(cutscenes.values.map(\.tracks) + animations.values.map(\.tracks), in: entities) {
+                    throw SceneError.invalidEntity(id, reason: Self.carriedCollider("an ancestor moved by an animation track"))
                 }
             }
         }
@@ -678,9 +823,16 @@ public final class Game {
             || old.mesh != entity.mesh || old.joint != entity.joint {
             // Reparenting the root can overflow a descendant's depth or composed transform.
             if let invalid = subtree(entity.id).dropFirst().first(where: { worldEntity($0) == nil }) {
-                throw SceneError.invalidEntity(invalid)
+                throw SceneError.invalidEntity(invalid, reason: "is under \(entity.id), and after this edit "
+                    + (entities[invalid]?.hierarchyFault(in: entities, models: assets.models) ?? "it cannot be placed"))
             }
         }
+    }
+
+    /// A collider moved by its parent would skip the solver: it would pass
+    /// through bodies instead of pushing them.
+    static func carriedCollider(_ carrier: String) -> String {
+        "is solid or has a body and has \(carrier). Moving it that way would skip collisions; make it visual-only, or unparent it"
     }
 
     private func refreshBindings(_ entity: Entity, replacing old: Entity?) {
@@ -698,6 +850,7 @@ public final class Game {
         if meshChanged || old?.garment != entity.garment || old?.retarget != entity.retarget {
             garments.reset(entity.id)
         }
+        refreshDeformable(entity, replacing: old)
         if meshChanged || (entity.pitch == nil && entity.roll == nil && entity.uv == nil) {
             variants[entity.id] = nil
         }
@@ -727,6 +880,7 @@ public final class Game {
             dragWork[entity.id] = nil
         }
         if old?.collides != entity.collides { colliderIDs = nil }
+        if let old { forgetLoads(of: entity, replacing: old) }
         if entity.collides || old?.collides == true || old?.position != entity.position || old?.scale != entity.scale ||
             old?.yaw != entity.yaw || old?.pitch != entity.pitch || old?.roll != entity.roll ||
             old?.velocity != entity.velocity || old?.spin != entity.spin || old?.parent != entity.parent {
@@ -764,7 +918,12 @@ public final class Game {
         guard mission?.references(anyOf: removed) != true,
               !triggers.contains(where: { !removed.contains($0.key) && $0.value.references(removed) }),
               !joints.values.contains(where: { removed.contains($0.a) || $0.b.map(removed.contains) == true }),
-              !cutscenes.values.contains(where: { $0.references(anyOf: removed) }) else { return false }
+              !mechanismsReference(removed), !deformablesReference(removed),
+              !cutscenes.values.contains(where: { $0.references(anyOf: removed) }),
+              !animations.values.contains(where: { $0.references(anyOf: removed) }),
+              !entities.values.contains(where: { !removed.contains($0.id) && $0.poseStack?.references(anyOf: removed) == true }),
+              !entities.values.contains(where: { !removed.contains($0.id) && $0.camera?.focusTarget.map(removed.contains) == true })
+        else { return false }
         for key in keys {
             if entities[key]?.fracture != nil { wallCount -= 1 }
             fractureCache.remove(key)
@@ -773,8 +932,10 @@ public final class Game {
             garments.reset(key)
             resetLiquid(key)
             resetBasin(key)
+            deformables.reset(key)
             assets.vibrations[key] = nil
             dragWork[key] = nil
+            physicsWorld.forget(key)
             routes[key] = nil
             triggers[key] = nil
             slides[key] = nil
@@ -800,6 +961,7 @@ public final class Game {
         precondition(ticks >= 0)
         for _ in 0..<ticks {
             if playback?.paused == true { return }
+            if bakedPlayback != nil, advanceBaked() { continue }
             FluidSoundSource.retain(self)
             let submitted = replay == nil ? input : nextReplayInput()
             let input = playback == nil ? submitted : Input()
@@ -821,7 +983,7 @@ public final class Game {
                     let next = body.position + body.velocity * Game.timeStep
                     if next.inWorld { body.position = next }
                 }
-                body.yaw = (body.yaw + body.spin / 60).remainder(dividingBy: 2 * .pi)
+                body.turn(yaw: body.spin / 60)
                 entities[id] = body
             }
             let sliding = Array(slides.keys)
@@ -837,6 +999,7 @@ public final class Game {
                 slides[id] = move.tick == move.slide.duration ? nil : move
                 physicsSleeping = false
             }
+            if !ragdolls.isEmpty { driveRagdolls() }
             let ids = colliders
             var entries = [OceanEntry]()
             dragWork = [:]
@@ -848,11 +1011,13 @@ public final class Game {
                     let reactions: [BasinReaction]
                     let water = liveOcean
                     (contacts, physicsSleeping, brokenJoints, entries, reactions, dragWork) = Physics.step(
-                        &entities, ids: ids, ground: terrain, joints: joints, rest: &physicsRest,
-                        ocean: water, seconds: Double(tick) * Self.timeStep, beds: beds,
-                        settings: physics, basins: basins, surfaces: surfaces)
+                        &entities, ids: ids, ground: terrain, joints: joints, mechanisms: mechanisms, rest: &physicsRest,
+                        world: &physicsWorld, ocean: water, seconds: Double(tick) * Self.timeStep, beds: beds,
+                        settings: simulationQuality?.physics(physics) ?? physics, basins: basins, surfaces: surfaces,
+                        shapes: colliderSource)
                     if !reactions.isEmpty { applyBasinReactions(reactions) }
                     for key in brokenJoints { joints[key] = nil; jointMeshes[key] = nil }
+                    if !brokenJoints.isEmpty, !mechanisms.joints.isEmpty { retireMechanisms(brokenJoints) }
                     if hasFractures && !contacts.isEmpty { resolveImpacts(contacts) }
                 } else {
                     contacts.removeAll(keepingCapacity: true)
@@ -903,6 +1068,7 @@ public final class Game {
         updateHair()
         updateCloth(overlap: overlap, water: water)
         if let pending { liquidStates[pending.id] = pending.task.finish() }
+        advanceDeformables(coupleBodies: coupleBodies)
     }
 
     /// Interactive hosts cap catch-up after a suspend. Replays use `step` directly.
@@ -961,6 +1127,13 @@ public final class Game {
             variants[entity.id, default: [:]][part] = variant
             result = variant.result
         }
+        var material = material
+        // A strand mesh keeps its coordinates: they run along the strands.
+        material.boxBlend = result.topology.strandColumns > 0 ? nil
+            : BoxBlend(entity.uv, material: material, pitch: pitch, roll: roll)
+        // A mapping of the entity's own moves or replaces the first set of a
+        // forked mesh and not the second: read the first alone.
+        if let uv = entity.uv, uv != UVMapping() { material.forked = false }
         return Draw(mesh: result, material: material, offset: relative,
                     scale: tilted ? V3(repeating: 1) : scale, yaw: entity.yaw)
     }
@@ -1003,7 +1176,7 @@ public final class Game {
         var pending: [String: SceneGeometryTask<MeshVariant>] = [:]
         for id in candidates {
             guard let source = entities[id], source.joint != nil, let groom = assets.grooms[source.mesh],
-                  let entity = source.resolved(in: entities, models: assets.models, clock: clock),
+                  let entity = source.resolved(in: entities, models: assets.models, clock: clock).map(appearance),
                   entity.hidden != true else { continue }
             let scale = entity.visualScale, pitch = entity.pitch ?? 0, roll = entity.roll ?? 0, uv = entity.uv
             guard pitch != 0 || roll != 0 else { continue }
@@ -1032,7 +1205,7 @@ public final class Game {
         return nil
     }
 
-    private func parts(of model: Model, for entity: Entity, eye: D3, fovY: Float?) -> [Model.Part] {
+    func parts(of model: Model, for entity: Entity, eye: D3, fovY: Float?) -> [Model.Part] {
         guard let key = poseKey(for: entity, clock: poseClock, eye: eye, fovY: fovY) else { return model.parts }
         let parts: [Model.Part]
         switch poses[key] {
@@ -1053,16 +1226,22 @@ public final class Game {
         return output
     }
 
-    private func appendDraws(for entity: Entity, eye: D3, fovY: Float?,
+    private func appendDraws(for source: Entity, eye: D3, fovY: Float?,
                              liquidQuality: LiquidSurface.Quality?, basinFilm: BasinFilmSource? = nil,
                              to output: inout [Draw]) {
+        let first = output.count
+        defer { ObjectMatte.tag(&output, from: first, entity: source.id) }
+        let entity = VisualMaterial.resolve(source, library: materialStage ?? presentedVisualMaterials)
         let albedo = entity.texture.flatMap { assets.textures[$0] }
         let normal = entity.normalMap.flatMap { assets.textures[$0] }
         let orm = entity.orm.flatMap { assets.textures[$0] }
+        let glow = entity.emissionMap.flatMap { assets.textures[$0] }
         if entity.isFluid {
             let mesh: Mesh?
             var surface = Material(color: entity.liquidColor, roughness: entity.liquidRoughness,
-                                   emission: entity.emission, albedo: albedo, normalMap: normal, kind: .liquid, orm: orm)
+                                   emission: entity.emitted(.zero, mapped: false), albedo: albedo, normalMap: normal,
+                                   kind: .liquid, orm: orm)
+            surface.emissionLight = source.lightsFromEmission
             if let liquid = entity.liquid {
                 let quality = selectedLiquidQuality(for: entity, eye: eye, fovY: fovY ?? viewCamera.fovY, override: liquidQuality)
                 mesh = liquidMesh(entity.id, quality: quality)
@@ -1092,7 +1271,9 @@ public final class Game {
             for (i, part) in parts.enumerated() {
                 var material = part.material
                 material.color *= entity.color
-                material.emission += entity.emission
+                material.emissionMap = glow ?? material.emissionMap
+                material.emission = entity.emitted(material.emission, mapped: glow != nil)
+                material.emissionLight = source.lightsFromEmission
                 material.albedo = albedo ?? material.albedo
                 material.normalMap = normal ?? material.normalMap
                 material.orm = orm ?? material.orm
@@ -1114,12 +1295,17 @@ public final class Game {
         let cutoff = entity.alphaCutoff ?? 0
         let colorMap = cutoff > 0 ? maskCache.filtered(albedo, cutoff: cutoff) : albedo
         var material = Material(color: entity.color, metallic: entity.metallic, roughness: entity.roughness,
-                                emission: entity.emission, albedo: colorMap, normalMap: normal, kind: kind,
-                                orm: orm, alphaCutoff: cutoff)
+                                emission: entity.emitted(.zero, mapped: glow != nil), albedo: colorMap, normalMap: normal,
+                                kind: kind, orm: orm, alphaCutoff: cutoff, emissionMap: glow)
+        material.emissionLight = source.lightsFromEmission
         basinFilm?.bind(&material, entity:entity, game:self)
         if entity.cloth != nil { applyFabricMoisture(to: &material, on: entity) }
         if entity.fracture != nil || entity.fragment != nil {
             output.append(contentsOf: fractureDraws(for: entity, material: material, eye: eye))
+            return
+        }
+        if let soft = entity.deformable {
+            if let drawn = deformableDraw(entity, soft, material: material, eye: eye) { output.append(drawn) }
             return
         }
         let rest = assets.meshes[entity.mesh]!
@@ -1139,6 +1325,8 @@ public final class Game {
         precondition(camera.isValid)
         let illuminate = indirect && (environment.indirect ?? 0) > 0
         var clock = poseClock
+        materialStage = presentedVisualMaterials
+        defer { materialStage = nil }
         // An external portrait lens can see the body even when the player's
         // own first-person or retracted camera must hide it.
         if showAvatar && clock.avatar?.hidden == true { clock.avatar = drivenActor(hide: false) }
@@ -1218,8 +1406,10 @@ public final class Game {
                         keep(part.material.albedo)
                         keep(part.material.normalMap)
                         keep(part.material.orm)
+                        keep(part.material.emissionMap)
                     }
                 } else if entity.parent == cinematic, entity.cloth != nil || assets.grooms[entity.mesh] != nil {
+                    let entity = appearance(of: entity)
                     let map = entity.texture.flatMap { assets.textures[$0] }
                     let cutoff = entity.alphaCutoff ?? 0
                     keep(cutoff > 0 ? maskCache.filtered(map, cutoff: cutoff) : map)
@@ -1233,7 +1423,7 @@ public final class Game {
                 guard let resolved = entity.resolved(in: entities, models: assets.models, clock: clock) else { continue }
                 entity = resolved
             }
-            guard entity.hidden != true else { continue }
+            guard entity.hidden != true, entity.camera == nil else { continue }
             if let liquid, entity.liquid != nil, liquid.id == id {
                 liquidMeshes[id, default: [:]][liquid.quality] = liquid.task.finish()
             }
@@ -1241,7 +1431,7 @@ public final class Game {
             if let light = entity.light { environment.lights.append(light.attached(to: entity)) }
             // Flexible meshes would invalidate the indirect lighting acceleration
             // structure every tick. Direct shadows and path tracing use the posed mesh.
-            if illuminate && (entity.isFluid || entity.cloth != nil || entity.garment != nil || assets.dynamicGuideCount(entity.mesh) != nil) {
+            if illuminate && (entity.isFluid || entity.cloth != nil || entity.garment != nil || entity.deformable != nil || assets.dynamicGuideCount(entity.mesh) != nil) {
                 appendDraws(for: entity, eye: camera.position, fovY: camera.fovY,
                             liquidQuality: liquidQuality, to: &flexible)
                 continue
@@ -1308,6 +1498,7 @@ public final class Game {
                                 weather: environment.weather, cloudOffset: V2(cloudPhase))
         frame.shadowRadius = camera.lens?.shadowRadius ?? environment.shadowRadius
         frame.geometryError = environment.geometryError ?? 1
+        frame.emitterBudget = environment.emitterBudget ?? EmitterLights.most
         frame.textureBudgetMiB = environment.textureBudgetMiB
         if override == nil && environment.textureBudgetMiB == nil {
             frame.upcomingCamera = playback == nil ? approachingCamera() : destination
@@ -1337,12 +1528,12 @@ public final class Game {
         return frame
     }
 
-    private struct Snapshot: Codable {
+    struct Snapshot: Codable {
         let version: Int
         let seed: UInt64
         let terrain: Bool
         let camera: Camera
-        let entities: [Entity]
+        var entities: [Entity]
         let tick: Int
         let remainder: Double
         let meridianAssets: [String: SceneAsset]
@@ -1375,10 +1566,21 @@ public final class Game {
         let cloudPhase: SIMD2<Double>?
         let joints: [String: DistanceJoint]?
         let physicsRest: PhysicsRest?
+        let physicsCache: PhysicsCache?
         let replay: ReplayState?
         let routes: [String: ActorRoute]?
         let triggers: [String: TriggerBinding]?
         let slides: [String: SlidePlayback]?
+        var deformableStates: [String: DeformableState]? = nil
+        var animations: [String: SceneLoop]? = nil
+        var visualMaterials: [String: VisualMaterial]? = nil
+        var poseClips: [String: PoseClip]? = nil
+        var edits: [String: Edit]? = nil
+        var bodyJoints: [String: Joint]? = nil
+        var couplings: [String: JointCoupling]? = nil
+        var ragdolls: [String: Ragdoll]? = nil
+        var skeletons: [String: Skeleton]? = nil
+        var bindings: [String: SkinBinding]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1391,12 +1593,15 @@ public final class Game {
         return try encoder.encode(snapshot)
     }
 
-    private func snapshot(startingWith playback: CutscenePlayback?) throws -> Snapshot {
+    func snapshot(startingWith playback: CutscenePlayback?) throws -> Snapshot {
         if let playback {
-            guard let shot = cutscenes[playback.name], (0..<shot.duration).contains(playback.tick)
-            else { throw SceneError.invalidSnapshot }
+            guard let shot = cutscenes[playback.name], (0..<shot.duration).contains(playback.tick) else {
+                throw SceneError.invalidSnapshot(reason: "Cutscene \(playback.name) does not exist or is shorter than tick \(playback.tick)")
+            }
         }
-        guard camera.isValid, environment.isValid, player?.isValid != false else { throw SceneError.invalidSnapshot }
+        guard camera.isValid, environment.isValid, player?.isValid != false else {
+            throw SceneError.invalidSnapshot(reason: "The camera, environment or player has a setting out of range, so the scene cannot be saved")
+        }
         if let sky = environment.skyLight, assets.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
         return Snapshot(version: 1, seed: seed, terrain: terrain != nil, camera: camera,
                                 entities: orderedIDs.map { entities[$0]! }, tick: tick, remainder: remainder,
@@ -1423,8 +1628,19 @@ public final class Game {
                                 surfaceWater: surfaceWater == 0 ? nil : surfaceWater,
                                 cloudPhase: tick == 0 ? nil : cloudPhase,
                                 joints: joints.isEmpty ? nil : joints, physicsRest: physicsRest.isEmpty ? nil : physicsRest,
+                                physicsCache: physicsWorld.saved(for: joints, mechanisms: mechanisms),
                                 replay: replay, routes: routes.isEmpty ? nil : routes,
-                                triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides)
+                                triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides,
+                                deformableStates: deformables.states.isEmpty ? nil : deformables.states,
+                                animations: animations.isEmpty ? nil : animations,
+                                visualMaterials: assets.materials.isEmpty ? nil : assets.materials,
+                                poseClips: assets.poseClips.isEmpty ? nil : assets.poseClips,
+                                edits: edits.isEmpty ? nil : edits,
+                                bodyJoints: mechanisms.joints.isEmpty ? nil : mechanisms.joints,
+                                couplings: mechanisms.couplings.isEmpty ? nil : mechanisms.couplings,
+                                ragdolls: ragdolls.isEmpty ? nil : ragdolls,
+                                skeletons: assets.rigging.skeletons.isEmpty ? nil : assets.rigging.skeletons,
+                                bindings: assets.rigging.bindings.isEmpty ? nil : assets.rigging.bindings)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1462,6 +1678,7 @@ public final class Game {
         let copy = Game(seed: seed, terrain: false)
         copy.terrain = terrain?.fork()
         copy.install(try snapshot(startingWith: playback), library: assets, restored: entities)
+        copy.physicsWorld.changes = physicsWorld.changes
         if suspendingGameplay {
             // Stop driving the pose, but keep the exact visibility and
             // transforms at the inspection point, even mid-mission.
@@ -1480,33 +1697,44 @@ public final class Game {
     }
 
     private func restore(_ data: Data, root: URL?, overlay: URL? = nil) throws {
-        let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
+        try restore(JSONDecoder().decode(Snapshot.self, from: data), root: root, overlay: overlay)
+    }
+
+    /// A simulation cache restores decoded state; `sharedShapes` keeps the
+    /// built shape library when the snapshot's recipes are the live ones.
+    func restore(_ snapshot: Snapshot, root: URL?, overlay: URL? = nil, sharedShapes: Bool = false) throws {
+        func corrupt(_ reason: String) -> SceneError { .invalidSnapshot(reason: "The saved scene is invalid: \(reason)") }
         guard snapshot.version == 1, snapshot.camera.isValid, (0..<Int.max / 2).contains(snapshot.tick),
               snapshot.replay?.isValid != false, snapshot.physics?.isValid != false,
               (snapshot.rainPhase ?? .zero).absolute.max() <= RainField.side * 0.5,
               (0...1).contains(snapshot.surfaceWater ?? 0),
               snapshot.surfaceWater == nil || snapshot.environment?.weatherSystem != nil,
               snapshot.cloudPhase.map({ abs($0.x) <= 1e15 && abs($0.y) <= 1e15 }) != false,
-              (0..<1).contains(snapshot.remainder) else { throw SceneError.invalidSnapshot }
+              (0..<1).contains(snapshot.remainder) else {
+            throw corrupt("its version, camera, tick, replay, physics, rain, surface water, clouds or remainder is out of range")
+        }
         let edits = snapshot.terrainEdits ?? []
         let events = snapshot.fractures ?? []
         let spray = snapshot.oceanSpray ?? []
         if let state=snapshot.oceanVolumeState {
             guard let box=snapshot.environment?.ocean?.volume, box.isValid, state.valid(box,at:snapshot.tick)
-            else { throw SceneError.invalidSnapshot }
+            else { throw corrupt("oceanVolumeState does not match the ocean volume") }
         }
         guard spray.isEmpty || ((snapshot.environment?.ocean?.spray ?? 0) > 0 &&
             spray.count <= HullSplash.capacity && spray.allSatisfy({ $0.valid(at: snapshot.tick) }))
-        else { throw SceneError.invalidSnapshot }
+        else { throw corrupt("oceanSpray needs ocean spray above 0 and at most \(HullSplash.capacity) live splashes") }
         guard (snapshot.terrain || edits.isEmpty), edits.count <= TerrainEdit.maximumCount,
               edits.allSatisfy(\.isValid), events.count <= FractureEvent.capacity,
               events.allSatisfy({ $0.valid(at: snapshot.tick) }),
               zip(events, events.dropFirst()).allSatisfy({ $0.tick <= $1.tick })
-        else { throw SceneError.invalidSnapshot }
+        else { throw corrupt("terrainEdits or fractures are out of range, out of order, or edit a scene without terrain") }
         var library = assets
-        guard snapshot.environment?.isValid != false, snapshot.player?.isValid != false, snapshot.player?.mode != .fly
-        else { throw SceneError.invalidSnapshot }
-        library.clearShapes()
+        guard snapshot.environment?.isValid != false else { throw corrupt("its environment has a setting out of range") }
+        guard snapshot.player?.isValid != false, snapshot.player?.mode != .fly else {
+            throw corrupt("its player must be valid and in firstPerson or thirdPerson mode")
+        }
+        let keepShapes = sharedShapes && root == nil && (snapshot.shapes ?? [:]) == library.shapes
+        if !keepShapes { library.clearShapes() }
         if let root {
             library.clearFiles()
             for (key, asset) in snapshot.meridianAssets {
@@ -1518,97 +1746,136 @@ public final class Game {
                 try library.register(asset, as: key, root: draft ?? root)
             }
         } else if snapshot.meridianAssets != library.files {
-            throw SceneError.invalidSnapshot
+            throw corrupt("its assets differ from the ones loaded, and no asset folder was given to load them from")
         }
         if let sky = snapshot.environment?.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
         if let presets = snapshot.environmentPresets {
-            guard presets.count <= 128 else { throw SceneError.invalidSnapshot }
+            guard presets.count <= 128 else { throw corrupt("it has \(presets.count) environment presets; at most 128") }
             for (name, preset) in presets {
                 guard preset.isValid, name.count <= 160, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                else { throw SceneError.invalidSnapshot }
+                else { throw corrupt("environment preset \(name) is out of range, or its name is blank or over 160 characters") }
                 if let sky = preset.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
             }
         }
-        for (key, shape) in snapshot.shapes ?? [:] {
+        let shapes = keepShapes ? [:] : snapshot.shapes ?? [:]
+        for key in try ShapeDependencies.order(shapes) {
             try Task.checkCancellation()
-            try library.build(shape, as: key)
+            try library.build(shapes[key]!, as: key)
         }
+        try library.installRigging(skeletons: snapshot.skeletons ?? [:], bindings: snapshot.bindings ?? [:], keeping: keepShapes)
+        try library.installPoseClips(snapshot.poseClips ?? [:])
         let materials = snapshot.physicalMaterials ?? [:]
         guard materials.count <= 4096, materials.allSatisfy({ Self.validMaterialName($0.key) && $0.value.isValid }),
               snapshot.footwear.map({ Self.material($0, library: materials) != nil }) != false else {
-            throw SceneError.invalidSnapshot
+            throw corrupt("physical materials need valid names and values, at most 4096, and footwear must name one")
         }
         for asset in library.files.values {
             if let key = asset.physicalMaterial, Self.material(key, library: materials) == nil {
                 throw SceneError.missingAsset(key)
             }
         }
+        library.materials = snapshot.visualMaterials ?? [:]
+        guard library.materials.count <= 4096 else { throw corrupt("it has more than 4096 visual materials") }
+        for (name, look) in library.materials {
+            guard VisualMaterial.validName(name) else { throw corrupt("visual material name \(name) is blank or reserved") }
+            try library.validate(look, named: name, physical: materials)
+        }
         var restored: [String: Entity] = [:]
         for saved in snapshot.entities {
-            let entity = try resolvingMaterial(on: saved, library: materials, files: library.files)
+            let entity = try resolvingMaterial(on: saved, library: materials, files: library.files, looks: library.materials)
             try library.validate(entity)
-            guard restored.updateValue(entity, forKey: entity.id) == nil else { throw SceneError.invalidEntity(entity.id) }
+            guard restored.updateValue(entity, forKey: entity.id) == nil else {
+                throw SceneError.invalidEntity(entity.id, reason: "appears twice in the saved scene")
+            }
         }
         for entity in restored.values where entity.resolved(in: restored, models: library.models) == nil {
-            throw SceneError.invalidEntity(entity.id)
+            throw SceneError.invalidEntity(entity.id, reason: entity.hierarchyFault(in: restored, models: library.models))
         }
+        for id in restored.keys.sorted() { try library.validatePoseReferences(restored[id]!, in: restored) }
+        for id in restored.keys.sorted() { try restored[id]!.camera?.validate(on: restored[id]!, in: restored) }
         for (id, work) in snapshot.waterDragWork ?? [:] {
-            guard restored[id]?.body?.displacesWater == true, work.isValid else { throw SceneError.invalidSnapshot }
+            guard restored[id]?.body?.displacesWater == true, work.isValid else {
+                throw corrupt("waterDragWork for \(id) needs a body that displaces water")
+            }
         }
         let grooms = snapshot.groomMotion ?? [:]
         for (id, motion) in grooms {
             guard let entity = restored[id], let count = library.dynamicGuideCount(entity.mesh),
                   count > 0, motion.valid(guideCount: count)
-            else { throw SceneError.invalidSnapshot }
+            else { throw corrupt("groomMotion for \(id) does not match its hair") }
         }
         for (id, motion) in snapshot.clothMotion ?? [:] {
             guard let entity = restored[id], entity.cloth != nil, let recipe = library.shapes[entity.mesh],
-                  motion.valid(for: recipe) else { throw SceneError.invalidSnapshot }
+                  motion.valid(for: recipe) else { throw corrupt("clothMotion for \(id) does not match its cloth") }
         }
         let shots = snapshot.cutscenes ?? [:]
         for (id, motion) in snapshot.garmentMotion ?? [:] {
-            guard let settings = restored[id]?.garment, motion.valid(for: settings) else { throw SceneError.invalidSnapshot }
+            guard let settings = restored[id]?.garment, motion.valid(for: settings) else {
+                throw corrupt("garmentMotion for \(id) does not match its garment")
+            }
         }
         for (id, state) in snapshot.liquidStates ?? [:] {
-            guard let settings = restored[id]?.liquid, state.valid(for: settings) else { throw SceneError.invalidSnapshot }
+            guard let settings = restored[id]?.liquid, state.valid(for: settings) else {
+                throw corrupt("liquidStates for \(id) does not match its liquid")
+            }
         }
         for (id, state) in snapshot.basinStates ?? [:] {
             guard let settings = restored[id]?.basin, state.valid(for: settings),
                   state.hullMarks?.keys.allSatisfy({ restored[$0] != nil }) != false
-            else { throw SceneError.invalidSnapshot }
+            else { throw corrupt("basinStates for \(id) does not match its basin") }
         }
         let routes = snapshot.routes ?? [:]
         if let avatar = snapshot.avatar {
             try avatar.validateHierarchy(restored, assets: library)
-            guard routes[avatar.entity] == nil else { throw SceneError.invalidEntity(avatar.entity) }
+            guard routes[avatar.entity] == nil else {
+                throw SceneError.invalidEntity(avatar.entity, reason: "is both the avatar and navigating; a saved scene can hold only one")
+            }
         }
         for (id, route) in routes { try route.validate(id, in: restored, assets: library) }
         if !routes.isEmpty {
             for child in restored.values where child.collides && child.hasNavigatingParent(in: restored, routes: routes) {
-                throw SceneError.invalidEntity(child.id)
+                throw SceneError.invalidEntity(child.id, reason: Self.carriedCollider("an ancestor that is navigating"))
             }
         }
+        for entity in restored.values { try validateCollider(entity, in: restored, assets: library) }
+        try Self.validateDeformables(snapshot.deformableStates, in: restored, assets: library)
         let links = snapshot.joints ?? [:]
-        guard links.count <= 4096 else { throw SceneError.invalidSnapshot }
+        guard links.count <= 4096 else { throw corrupt("it has more than 4096 distance joints") }
         for (name, joint) in links { try joint.validate(name, in: restored) }
-        guard snapshot.physicsRest?.valid(in: restored, joints: links, terrain: snapshot.terrain) != false
-        else { throw SceneError.invalidSnapshot }
+        let machinery = try Mechanisms(joints: snapshot.bodyJoints ?? [:], couplings: snapshot.couplings ?? [:],
+                                       ragdolls: snapshot.ragdolls ?? [:], beside: links, in: restored, assets: library)
+        guard snapshot.physicsRest?.valid(in: restored, joints: links, mechanisms: machinery, terrain: snapshot.terrain) != false,
+              snapshot.physicsCache?.valid(in: restored, joints: links, mechanisms: machinery,
+                                           terrain: snapshot.terrain) != false
+        else { throw corrupt("its saved rest or physics cache does not match its bodies and joints") }
         try library.validateFootsteps(snapshot.footstepSounds ?? [:])
         let sounds = snapshot.soundEvents ?? []
-        guard sounds.count <= 64, Set(sounds.map(\.id)).count == sounds.count else { throw SceneError.invalidSnapshot }
+        guard sounds.count <= 64, Set(sounds.map(\.id)).count == sounds.count else {
+            throw corrupt("soundEvents holds at most 64 sounds with distinct ids")
+        }
         for event in sounds {
             guard let clip = library.sounds[event.emitter.clip], event.point.inWorld, event.emitter.isValid,
-                  !event.emitter.loop, event.playing(at: snapshot.tick, clip: clip) else { throw SceneError.invalidSnapshot }
+                  !event.emitter.loop, event.playing(at: snapshot.tick, clip: clip) else {
+                throw corrupt("sound event \(event.id) is not a one-shot sound still playing")
+            }
         }
-        guard shots.count <= 256 else { throw SceneError.invalidSnapshot }
+        guard shots.count <= 256 else { throw corrupt("it has more than 256 cutscenes") }
         for (name, shot) in shots { try shot.validate(name: name, entities: restored, assets: library) }
+        guard (snapshot.animations?.count ?? 0) <= SceneLoop.maximumCount else {
+            throw corrupt("it has more than \(SceneLoop.maximumCount) animation loops")
+        }
+        for (name, loop) in snapshot.animations ?? [:] {
+            try loop.validate(name: name, entities: restored, lights: snapshot.environment?.lights.count ?? 0,
+                              materials: library.materials)
+        }
+        for (name, edit) in snapshot.edits ?? [:] { try edit.validate(name: name, sequences: shots) }
         for (id, binding) in snapshot.triggers ?? [:] {
             try binding.validate(id, in: restored, shots: shots, assets: library)
         }
         for (id, slide) in snapshot.slides ?? [:] { try slide.validate(id, in: restored) }
         if let current = snapshot.playback {
             guard let shot = shots[current.name], (0..<shot.duration).contains(current.tick)
-            else { throw SceneError.invalidSnapshot }
+            else { throw corrupt("its playback names cutscene \(current.name), which is missing or shorter than tick \(current.tick)") }
         }
         try snapshot.mission?.validate(in: restored, cutscenes: shots)
         try library.prepareVibrations(in: restored, materials: materials, loading: true)
@@ -1616,7 +1883,7 @@ public final class Game {
         install(snapshot, library: library, restored: restored)
     }
 
-    private func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity]) {
+    func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity]) {
         assets = library
         entities = restored
         moving = Set(snapshot.entities.lazy.filter(\.moves).map(\.id))
@@ -1661,11 +1928,14 @@ public final class Game {
         basinIDs = nil
         basinStates = snapshot.basinStates ?? [:]
         basinMeshes.removeAll()
+        deformables = DeformableRuntime(states: snapshot.deformableStates ?? [:])
         clothIDs = nil
         clothMeshes.removeAll()
         clothGrids.removeAll()
         mission = snapshot.mission
         cutscenes = snapshot.cutscenes ?? [:]
+        animations = snapshot.animations ?? [:]
+        edits = snapshot.edits ?? [:]
         playback = snapshot.playback
         replay = snapshot.replay
         routes = snapshot.routes ?? [:]
@@ -1674,6 +1944,9 @@ public final class Game {
         soundRevision &+= 1
         contacts.removeAll()
         joints = snapshot.joints ?? [:]
+        mechanisms = Mechanisms(joints: snapshot.bodyJoints ?? [:], couplings: snapshot.couplings ?? [:],
+                                ragdolls: snapshot.ragdolls ?? [:])
+        ragdolls = snapshot.ragdolls ?? [:]
         jointMeshes.removeAll()
         brokenJoints.removeAll()
         player = snapshot.player
@@ -1684,6 +1957,10 @@ public final class Game {
         oceanSpray = snapshot.oceanSpray ?? []
         environmentPresets = (snapshot.environmentPresets ?? [:]).mapValues(physics.binding)
         physicsRest = snapshot.physicsRest ?? PhysicsRest()
+        let corrections = physicsWorld.changes
+        physicsWorld = PhysicsWorld()
+        physicsWorld.changes = corrections
+        physicsWorld.pending = snapshot.physicsCache
         invalidateOcean()
         surfaceWater = snapshot.surfaceWater ?? 0
         camera = snapshot.camera

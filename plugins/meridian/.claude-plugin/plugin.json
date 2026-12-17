@@ -1,0 +1,11 @@
+{
+  "name": "meridian",
+  "version": "2.1.0",
+  "description": "Build, animate, simulate and render 3D scenes and games with the Meridian engine on macOS.",
+  "author": {
+    "name": "Meridian"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/mweinbach/meridian",
+  "keywords": ["3d", "game-engine", "animation", "physics", "rendering", "modeling"]
+}

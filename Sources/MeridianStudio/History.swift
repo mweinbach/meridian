@@ -1,0 +1,156 @@
+#if os(macOS)
+import Foundation
+import Meridian
+
+/// Editor state that travels with each undo step but is not part of the saved scene.
+struct EditorState: Equatable {
+    var selection: Selection
+    var picked: Set<Selection>
+    var step: Int
+    var token: UUID
+    var opening: CutscenePlayback?
+}
+
+/// A complete scene image. Play, physics preview and the rare edit that touches
+/// global state (mission, sequences, terrain, assets, physics settings) use this.
+struct Checkpoint {
+    let data: Data
+    let files: [String: SceneAsset]
+    let root: URL
+    var state: EditorState
+}
+
+struct EntityDelta: Equatable {
+    let id: String
+    var before, after: Entity?
+}
+
+struct HistoryRecord {
+    enum Change {
+        /// Reversible in place. `residual` fingerprints everything else in the scene.
+        case entities([EntityDelta], residual: UInt64)
+        /// The scene to load when this record is applied next.
+        case scene(Checkpoint)
+    }
+    var label: String
+    var change: Change
+    var before, after: EditorState
+    var coalesce: String?
+    var time: Date
+
+    /// Approximate retained bytes: encoded entities or the stored scene image.
+    var footprint: Int {
+        switch change {
+        case .scene(let image): return image.data.count
+        case .entities(let deltas, _):
+            let encoder = JSONEncoder()
+            return deltas.reduce(64) { sum, delta in
+                sum + delta.id.utf8.count + [delta.before, delta.after].reduce(0) { total, value in
+                    total + (value.flatMap { try? encoder.encode($0).count } ?? 0)
+                }
+            }
+        }
+    }
+
+    var isCompact: Bool { if case .entities = change { true } else { false } }
+}
+
+/// Bounded undo and redo stacks. Entity deltas are small, so the depth is high;
+/// scene images count against a byte budget and are dropped oldest first.
+struct History {
+    static let depth = 2_000
+    static let sceneBudget = 192 << 20
+    static let coalesceWindow: TimeInterval = 1.5
+
+    private(set) var undo = [HistoryRecord]()
+    private(set) var redo = [HistoryRecord]()
+
+    var isEmpty: Bool { undo.isEmpty && redo.isEmpty }
+
+    mutating func clear() {
+        undo.removeAll()
+        redo.removeAll()
+    }
+
+    /// Merge a continuous adjustment of the same objects into the previous step.
+    mutating func push(_ record: HistoryRecord) {
+        redo.removeAll(keepingCapacity: true)
+        if let key = record.coalesce, var last = undo.last, last.coalesce == key,
+           record.time.timeIntervalSince(last.time) < Self.coalesceWindow,
+           case .entities(let old, let residual) = last.change,
+           case .entities(let new, let next) = record.change, residual == next {
+            var merged = old
+            for delta in new {
+                if let i = merged.firstIndex(where: { $0.id == delta.id }) { merged[i].after = delta.after }
+                else { merged.append(delta) }
+            }
+            last.change = .entities(merged.filter { $0.before != $0.after }, residual: residual)
+            last.after = record.after
+            last.time = record.time
+            undo[undo.count - 1] = last
+            return
+        }
+        // A continuous scene-level edit, such as dragging a shared material's colour,
+        // keeps the oldest image so one undo returns to before the whole adjustment.
+        if let key = record.coalesce, var last = undo.last, last.coalesce == key,
+           record.time.timeIntervalSince(last.time) < Self.coalesceWindow,
+           case .scene = last.change, case .scene = record.change {
+            last.after = record.after
+            last.time = record.time
+            undo[undo.count - 1] = last
+            return
+        }
+        undo.append(record)
+        trim()
+    }
+
+    private mutating func trim() {
+        if undo.count > Self.depth { undo.removeFirst(undo.count - Self.depth) }
+        var bytes = 0
+        for (i, record) in undo.enumerated().reversed() {
+            guard case .scene(let image) = record.change else { continue }
+            bytes += image.data.count
+            if bytes > Self.sceneBudget { undo.removeFirst(i + 1); return }
+        }
+    }
+
+    mutating func popUndo() -> HistoryRecord? { undo.popLast() }
+    mutating func popRedo() -> HistoryRecord? { redo.popLast() }
+    mutating func pushRedo(_ record: HistoryRecord) { redo.append(record) }
+    mutating func pushUndo(_ record: HistoryRecord) { undo.append(record) }
+
+    var footprint: Int { (undo + redo).reduce(0) { $0 + $1.footprint } }
+}
+
+extension EntityDelta {
+    /// Every entity whose stored value differs between two scene states.
+    static func diff(_ old: [String: Entity], _ new: [String: Entity]) -> [EntityDelta] {
+        var result = [EntityDelta]()
+        for (id, value) in new where old[id] != value { result.append(EntityDelta(id: id, before: old[id], after: value)) }
+        for (id, value) in old where new[id] == nil { result.append(EntityDelta(id: id, before: value, after: nil)) }
+        return result.sorted { $0.id < $1.id }
+    }
+}
+
+extension Game {
+    /// Install the given values. Parents are written before children so every upsert
+    /// validates against a consistent hierarchy; removals then run leaves first.
+    func apply(_ targets: [(id: String, value: Entity?)]) throws {
+        var final = entities
+        for target in targets { final[target.id] = target.value }
+        func depth(_ id: String) -> Int {
+            var count = 0, key = final[id]?.parent ?? entities[id]?.parent
+            while let parent = key, count < 64 { count += 1; key = final[parent]?.parent }
+            return count
+        }
+        let ordered = targets.map { ($0, depth($0.id)) }
+        for (target, _) in ordered.filter({ $0.0.value != nil }).sorted(by: { $0.1 < $1.1 }) {
+            try upsert(target.value!)
+        }
+        for (target, _) in ordered.filter({ $0.0.value == nil }).sorted(by: { $0.1 > $1.1 })
+        where entities[target.id] != nil {
+            guard remove(target.id) else { throw SceneError.invalidEntity(target.id, reason: "is still used by the avatar, the mission, a trigger, a joint, a deformable pin, a sequence, a loop, a pose constraint or a camera focus; remove that use first") }
+        }
+    }
+}
+#endif

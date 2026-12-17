@@ -57,6 +57,7 @@ private struct Snapshot: Encodable {
     let missionStatus: MissionStatus?
     let physics: WorldPhysics
     let physicalMaterials: [String: PhysicalMaterial]
+    let visualMaterials: [String: VisualMaterial]
     let footwear: String?
     let usesRecordedAudio: Bool
     let environment: SceneEnvironment
@@ -64,6 +65,7 @@ private struct Snapshot: Encodable {
     let currentEnvironment: SceneEnvironment
     let gameplayCamera: Camera
     let cutscenes: [String: Cutscene]
+    let animations: [String: SceneLoop]
     let cutsceneStatus: CutsceneStatus?
     let lastFootfall: Footfall?
     let recentFootfalls: [Footfall]
@@ -74,6 +76,10 @@ private struct Snapshot: Encodable {
     let slides: [String: SlidePlayback]
     let sleepingBodyCount: Int
     let joints: [String: DistanceJoint]
+    let bodyJoints: [String: Joint]
+    let jointStates: [String: JointState]
+    let couplings: [String: JointCoupling]
+    let ragdolls: [String: Ragdoll]
     let brokenJoints: [String]
     let entities: [String: Entity]
     let entityCount: Int
@@ -104,6 +110,8 @@ public final class AgentSession {
     var frame: FrameMetrics?
     var onRender: ((HDRFrame, RenderSettings, Game?) throws -> Void)?
     var onSound: ((Data) -> Void)?
+    /// A finished PNG to show, such as a movie's contact sheet.
+    var onPicture: ((Data) -> Void)?
 
     /// Enable SwiftPM only for a trusted package: manifests, plugins and tests execute code.
     public init(workspace: URL, allowSwiftPM: Bool = false, project: String? = nil, deferScene: Bool = false) throws {
@@ -169,10 +177,21 @@ public final class AgentSession {
         // A worker may feed another session a list of scene commands. Keep
         // that outer call off the much larger stack frame for game values.
         if Catalog.workCommands[op] != nil { return try workOperation(op, a) }
+        if Catalog.benchmarkCommands[op] != nil { return try solverCommand(op, a) }
         if let pendingProject, !["schema", "createProject", "linkProject", "readScript"].contains(op) {
             try openProject(pendingProject.path)
         }
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
+        if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
+        if Catalog.colliderCommands[op] != nil { return try colliderOperation(op, a) }
+        if Catalog.formCommands[op] != nil { return try formOperation(op, a) }
+        if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
+        if Catalog.rigCommands[op] != nil { return try rigOperation(op, a) }
+        if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
+        if Catalog.cacheCommands[op] != nil { return try cacheOperation(op, a) }
+        if Catalog.jointCommands[op] != nil { return try jointOperation(op, a) }
+        if Catalog.deformableCommands[op] != nil { return try deformableOperation(op, a) }
+        if Catalog.generatorCommands[op] != nil { return try generatorOperation(op, a) }
         if op == "put" { return try putEntity(a) }
         return try sceneOperation(op, a)
     }
@@ -181,6 +200,7 @@ public final class AgentSession {
     /// Keep nested graph validation off the general command switch's stack.
     private func putEntity(_ args: Arguments) throws -> any Encodable {
         let entity = try editedEntity(args)
+        if let fault = game.colliderFault(for: entity) { throw Fault(fault.message) }
         try game.upsert(entity)
         return changed(game.entities[entity.id])
     }
@@ -224,6 +244,9 @@ public final class AgentSession {
             fields["kinematicViscosity"] = .real(physics.kinematicViscosity)
             return fields
         case "physicalMaterial": return try physicalMaterial(a)
+        case "material": return try material(a)
+        case "exportUSD": return try exportUSD(a)
+        case "importUSD": return try importUSD(a)
         case "acoustics":
             return try MechanicalReport(previewGame(a), filter: a.optionalString("name"))
         case "vibrationReport":
@@ -300,8 +323,13 @@ public final class AgentSession {
         case "oceanSurvey": return try oceanSurvey(a)
         case "previewAsset": return try previewAsset(a, renderer: renderer)
         case "renderMovie": return try renderMovie(a)
+        case "movieReport": return try movieReport(a)
+        case "renderJob": return try renderJob(a)
         case "generateMaterial": return try generateMaterial(a)
+        case "generateTexture": return try generateTexture(a)
+        case "generateEnvironment", "captureEnvironment": return try environmentCommand(op, a)
         case "generateMesh": return try generateMesh(a)
+        case "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh": return try meshTool(op, a)
         case "refineModel": return try refineModel(a)
         case "paintTexture": return try paintTexture(a)
         case "generateHairAtlas": return try generateHairAtlas(a)
@@ -401,11 +429,14 @@ public final class AgentSession {
             let recipe = try shapeRecipe(a)
             try game.modelShape(recipe, as: a.string("name"))
             return changed(recipe)
+        case "shapeEdits": return try shapeEdits(a)
+        case "shapeTopology": return try shapeTopology(a)
+        case "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers": return try modifierCommand(op, a)
         case "exportOBJ":
             let path = try a.string("path")
             let url = try file(path, suffix: ".obj")
-            let mesh = try exportMesh(a)
-            try mesh.exportOBJ().write(to: url, atomically: true, encoding: .utf8)
+            let text = try a.bool("polygons", default: false) ? try polygonOBJ(a) : try exportMesh(a).exportOBJ()
+            try text.write(to: url, atomically: true, encoding: .utf8)
             return ["path": path]
         case "asset":
             let key = try a.string("name")
@@ -417,7 +448,7 @@ public final class AgentSession {
             try game.register(asset, as: key, assetRoot: base)
             return changed(asset)
         case "world":
-            return try worldEntity(a.string("name"))
+            return try WorldPose(entity: worldEntity(a.string("name")))
         case "presented":
             let name = try a.string("name")
             guard let entity = game.presentedEntity(name) else { throw Fault("No entity named \(name)", code: "notFound") }
@@ -458,9 +489,18 @@ public final class AgentSession {
             return changed(game.slides[id])
         case "cutscene":
             let name = try a.string("name")
-            let sequence: Cutscene? = try a.patch("timeline", nil, schema: Catalog.timeline)
-            try game.setCutscene(sequence, named: name)
-            return changed(sequence)
+            var sequence: Cutscene? = try a.patch("timeline", nil, schema: Catalog.timeline)
+            // Keys other operations wrote (cameraMove, curves, poses) survive a timeline that leaves them out.
+            let old = game.cutscenes[name]
+            let kept = sequence != nil && sequence?.tracks == nil && old?.tracks?.isEmpty == false
+            if sequence?.tracks == nil { sequence?.tracks = old?.tracks }
+            if sequence?.tracks?.isEmpty == true { sequence?.tracks = nil }
+            if sequence != nil { sequence?.poses = old?.poses }
+            do { try game.setCutscene(sequence, named: name) }
+            catch let error as TrackError where kept {
+                throw Fault("\(error.message). The tracks were kept from the earlier timeline; send tracks to replace them, or [] to drop them")
+            }
+            return changed(game.cutscenes[name])
         case "director":
             try direct(a)
             return changed(game.cutsceneStatus)
@@ -685,12 +725,12 @@ public final class AgentSession {
         }
         do {
             try game.setMission(title: name, steps: steps)
-        } catch SceneError.invalidEntity(let id) {
+        } catch SceneError.invalidEntity(let id, let reason) {
             if game.entities[id] == nil, let i = steps.firstIndex(where: { $0.target == id || $0.reveal == id }) {
                 let key = steps[i].target == id ? "target" : "reveal"
                 throw Fault("steps[\(i)].\(key): no entity named \(id)", code: "notFound")
             }
-            throw Fault("Cannot hide and reveal \(id) in the same step")
+            throw Fault(reason.map { "Mission step for \(id): \($0)" } ?? "Cannot hide and reveal \(id) in the same step")
         }
     }
 
@@ -708,6 +748,7 @@ public final class AgentSession {
         environment.skyLight = try a.patch("skyLight", environment.skyLight, schema: Catalog.skyLight)
         environment.shadowRadius = try a.patch("shadowRadius", environment.shadowRadius)
         environment.geometryError = try a.patch("geometryError", environment.geometryError)
+        environment.emitterBudget = try a.patch("emitterBudget", environment.emitterBudget)
         environment.textureBudgetMiB = try a.patch("textureBudgetMiB", environment.textureBudgetMiB)
         environment.effects = try a.patch("effects", environment.effects, schema: Catalog.effects)
         environment.skin = try a.patch("skin", environment.skin, schema: Catalog.skin)
@@ -757,6 +798,10 @@ public final class AgentSession {
                 try point.vector("profile[\(i)]")
             }
         }
+        recipe.edits = try a.patch("edits", nil)
+        recipe.source = try a.optionalString("source")
+        recipe.sourcePart = try a.patch("sourcePart", nil)
+        if a.fields["smoothing"] != nil { recipe.smoothing = try a.float("smoothing", default: 0) }
         return recipe
     }
 
@@ -859,9 +904,13 @@ public final class AgentSession {
         let key = try a.string("name")
         var e = game.entities[key] ?? Entity(id: key, position: .zero)
         if let material = try a.optionalString("material") {
+            guard game.texture(material + "/color") != nil else {
+                throw Fault("No texture set named \(material) has a color map. Make one with generateMaterial or generateTexture. A library material goes in visualMaterial")
+            }
             e.texture = material + "/color"
             e.normalMap = material + "/normal"
             e.orm = material + "/orm"
+            e.emissionMap = game.texture(material + "/emission") == nil ? nil : material + "/emission"
             e.roughness = 1
             e.metallic = 1
             e.color = V3(repeating: 1)
@@ -872,6 +921,20 @@ public final class AgentSession {
         e.yaw = try a.float("yaw", default: e.yaw)
         if a.fields["pitch"] != nil { e.pitch = try a.float("pitch", default: 0) }
         if a.fields["roll"] != nil { e.roll = try a.float("roll", default: 0) }
+        if let value = a.fields["orientation"] {
+            // Null returns to the angles, which already mirror the rotation.
+            if value == .null { e.orientation = nil } else {
+                guard a.fields["yaw"] == nil, a.fields["pitch"] == nil, a.fields["roll"] == nil else {
+                    throw Fault("Give orientation or yaw, pitch and roll, not both")
+                }
+                let v: SIMD4<Double> = try value.vector("orientation")
+                let q = Quaternion(x: v.x, y: v.y, z: v.z, w: v.w)
+                guard (1e-6...1e6).contains(q.lengthSquared), let unit = q.normalized else {
+                    throw Fault("orientation must be a nonzero quaternion [x,y,z,w]")
+                }
+                e.orientation = unit
+            }
+        }
         e.velocity = try a.vector("velocity", default: e.velocity)
         e.spin = try a.float("spin", default: e.spin)
         e.color = try a.vector("color", default: e.color)
@@ -881,11 +944,15 @@ public final class AgentSession {
         e.texture = try a.mapName("texture", keeping: e.texture)
         e.normalMap = try a.mapName("normalMap", keeping: e.normalMap)
         e.orm = try a.mapName("orm", keeping: e.orm)
+        e.emissionMap = try a.mapName("emissionMap", keeping: e.emissionMap)
+        e.emissionStrength = try a.patch("emissionStrength", e.emissionStrength)
+        e.emissionLight = try a.patch("emissionLight", e.emissionLight)
         e.shading = try a.patch("shading", e.shading)
         e.partShading = try a.patch("partShading", e.partShading)
         e.alphaCutoff = try a.patch("alphaCutoff", e.alphaCutoff)
         e.surface = try a.patch("surface", e.surface)
         e.physicalMaterial = try a.mapName("physicalMaterial", keeping: e.physicalMaterial)
+        e.visualMaterial = try a.mapName("visualMaterial", keeping: e.visualMaterial)
         e.wallThickness = try a.patch("wallThickness", e.wallThickness)
         e.vibration = try a.patch("vibration", e.vibration, schema: Catalog.vibration)
         e.audio = try a.patch("audio", e.audio, schema: Catalog.emitter)
@@ -916,19 +983,10 @@ public final class AgentSession {
                 return wall
             }
         }
-        if let value = a.fields["uv"] {
-            e.uv = value == .null ? nil : try Catalog.mapping.decode(value, at: "uv") { args in
-                guard let projection = try UVMapping.Projection(rawValue: args.string("projection", default: "original")) else {
-                    throw Fault("Unknown UV projection")
-                }
-                let mapping = try UVMapping(projection: projection, scale: args.vector("scale", default: V2(repeating: 1)),
-                                            offset: args.vector("offset", default: .zero), rotation: args.float("rotation", default: 0))
-                guard mapping.isValid else { throw Fault("Invalid UV transform") }
-                return mapping
-            }
-        }
+        if let value = a.fields["uv"] { e.uv = value == .null ? nil : try uvMapping(value) }
         e.parent = try a.mapName("parent", keeping: e.parent)
         e.joint = try a.mapName("joint", keeping: e.joint)
+        e.camera = try a.patch("camera", e.camera, schema: Catalog.cameraRig)
         if a.fields["hidden"] != nil { e.hidden = try a.bool("hidden", default: false) }
         if a.fields["solid"] != nil { e.solid = try a.bool("solid", default: false) }
         if a.fields["body"] == .null {
@@ -937,6 +995,9 @@ public final class AgentSession {
             guard let kind = try Body.Kind(rawValue: a.string("body")) else { throw Fault("Unknown body kind") }
             var body = e.body ?? Body()
             body.kind = kind
+            // A new body on the built-in sphere rolls as a ball unless the
+            // caller names a collider. Saved scenes keep their own shape.
+            if e.body == nil, e.mesh == "sphere", a.fields["collider"] == nil { body.shape = .sphere }
             e.body = body
         }
         if var body = e.body {
@@ -963,15 +1024,15 @@ public final class AgentSession {
                 body.radiusOfGyration = radii == .null ? nil : try radii.vector("radiusOfGyration")
             }
             if let velocity = a.fields["angularVelocity"] { body.angularVelocity = try velocity.vector("angularVelocity") }
-            if a.fields["collider"] != nil {
-                guard let shape = try Body.Shape(rawValue: a.string("collider")) else { throw Fault("Unknown collider shape") }
-                body.shape = shape
-            }
+            try editCollider(&body, a)
             e.body = body
-        } else if ["mass", "restitution", "friction", "gravity", "angularVelocity", "collider", "buoyancy", "ballast",
-                   "displacement", "waterDrag", "waveDamping", "solidFraction", "radiusOfGyration"]
-            .contains(where: { a.fields[$0] != nil }) {
-            throw Fault("Physics properties require a body")
+        } else {
+            let physical = Set(["mass", "restitution", "friction", "gravity", "angularVelocity", "collider", "buoyancy", "ballast",
+                                "displacement", "waterDrag", "waveDamping", "solidFraction", "radiusOfGyration"] + Catalog.colliderFields.keys)
+            let given = a.fields.keys.filter(physical.contains).sorted()
+            guard given.isEmpty else {
+                throw Fault("\(given.joined(separator: ", ")) \(given.count == 1 ? "needs" : "need") a body. Add \"body\":\"kinematic\" for an object that stays in place or \"dynamic\" for one that falls. solid alone is a plain box")
+            }
         }
         return e
     }
@@ -995,15 +1056,18 @@ public final class AgentSession {
                         lastDamage: lastDamage, tick: game.tick, camera: game.viewCamera,
                         viewMode: game.viewMode, player: game.player, avatar: game.avatar, contacts: game.contacts,
                         playerTriggers: game.playerTriggers, mission: game.mission, missionStatus: game.missionStatus,
-                        physics: game.physics, physicalMaterials: game.physicalMaterials, footwear: game.footwear,
+                        physics: game.physics, physicalMaterials: game.physicalMaterials,
+                        visualMaterials: game.visualMaterials, footwear: game.footwear,
                         usesRecordedAudio: game.usesRecordedAudio, environment: game.environment, environmentPresets: game.environmentPresets,
                         currentEnvironment: game.currentEnvironment, gameplayCamera: game.camera,
-                        cutscenes: game.cutscenes, cutsceneStatus: game.cutsceneStatus,
+                        cutscenes: game.cutscenes, animations: game.animations, cutsceneStatus: game.cutsceneStatus,
                         lastFootfall: game.lastFootfall, recentFootfalls: game.recentFootfalls, footstepSounds: game.footstepSounds,
                         replay: game.replay,
                         routes: game.routes,
                         triggers: game.triggers, slides: game.slides, sleepingBodyCount: game.sleepingBodyCount,
-                        joints: game.joints, brokenJoints: game.brokenJoints,
+                        joints: game.joints, bodyJoints: game.bodyJoints,
+                        jointStates: game.bodyJoints.keys.reduce(into: [:]) { $0[$1] = game.jointState(named: $1) },
+                        couplings: game.couplings, ragdolls: game.ragdolls, brokenJoints: game.brokenJoints,
                         entities: game.entities, entityCount: game.entities.count, assets: game.meridianAssets,
                         meshNames: names, models: models, shapes: game.shapes, residentCount: game.residentCount, frame: frame)
     }
@@ -1039,7 +1103,13 @@ public final class AgentSession {
         let url = try SceneAsset.resolve(expanded(path), root: root)
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path, isDirectory: &directory),
-              directory.boolValue else { throw Fault("Parent directory must exist: \(path)") }
+              directory.boolValue else {
+            // Without a project, @models is an ordinary folder name.
+            if path.hasPrefix("@"), link == nil, pendingProject == nil {
+                throw Fault("\(path) is in a project folder, and no project is open. Use linkProject, or start meridian with --linked or --project PATH.", code: "noProject")
+            }
+            throw Fault("Parent directory must exist: \(path)")
+        }
         return url
     }
 
@@ -1081,10 +1151,12 @@ public final class AgentSession {
         let camera = try a.viewpoint(default: game.viewCamera)
         let scene = game.scene(indirect: !trace, from: camera, aspect: settings.renderAspect)
         let (image, label) = try renderer.render(scene, settings: settings, backend: a.string("backend", default: "software"),
-                                                 samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false))
+                                                 samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false),
+                                                 clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0))
         let metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: game.tick,
                                        samples: trace ? samples : nil, bounces: trace ? bounces : nil, renderer: label,
-                                       textureResidency: renderer.lastTextureResidency)
+                                       textureResidency: renderer.lastTextureResidency,
+                                       emitters: trace ? nil : scene.emitterReport)
         if let ppm { try image.ppm(settings: settings).write(to: ppm, options: .atomic) }
         if let pfm { try image.pfm().write(to: pfm, options: .atomic) }
         if let hdr { try image.radiance().write(to: hdr, options: .atomic) }

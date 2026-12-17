@@ -1,6 +1,6 @@
 import Foundation
 
-struct Fault: Error, Encodable {
+struct Fault: Error, Encodable, CustomStringConvertible {
     let code: String
     let message: String
 
@@ -8,6 +8,8 @@ struct Fault: Error, Encodable {
         self.code = code
         self.message = message
     }
+
+    var description: String { message }
 }
 
 // Keep booleans distinct from numbers and preserve integer request IDs across a round trip.

@@ -17,7 +17,7 @@ struct OceanGridState: Codable, Sendable {
         edited=try c.decodeIfPresent(Bool.self,forKey:.edited) ?? false
         let blob=try c.decode(Data.self,forKey:.cells)
         let stride=MemoryLayout<MOCell>.stride
-        guard blob.count%stride==0,blob.count/stride<=OceanVolume.maximumCells*3 else { throw SceneError.invalidSnapshot }
+        guard blob.count%stride==0,blob.count/stride<=OceanVolume.maximumCells*3 else { throw SceneError.invalidSnapshot(reason: "The saved ocean volume cells have the wrong size") }
         cells=Array(repeating:MOCell(),count:blob.count/stride)
         _=cells.withUnsafeMutableBytes { blob.copyBytes(to:$0) }
     }
@@ -61,7 +61,7 @@ private struct OceanHulls {
                 let ring=Int32(rings.count)
                 var factor: Float=1
                 let half=part.visualScale*0.5
-                if let shape=game.shapes[part.mesh],shape.kind=="lathe" {
+                if let shape=game.shapes[part.mesh],shape.kind=="lathe",shape.edits==nil {
                     var sum=0.0
                     for (p,q) in zip(shape.profile,shape.profile.dropFirst()) {
                         sum+=Double(q.y-p.y)*Double(p.x*p.x+p.x*q.x+q.x*q.x)

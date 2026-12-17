@@ -1,0 +1,8 @@
+{"op":"reset","terrain":false,"seed":1}
+{"op":"generateGrowth","name":"Coral","seed":7,"triangleBudget":250000,"junction":0.9,"trunk":{"length":0.25,"radius":0.05,"taper":0.8,"segments":4,"count":6,"spread":0.9,"randomness":0.3,"flare":0.8},"levels":[{"count":3,"start":0.6,"end":1,"length":1.6,"falloff":0,"radius":0.8,"taper":0.7,"angle":0.55,"arrangement":"opposite","segments":8,"randomness":0.6,"phototropism":1.6},{"count":3,"start":0.4,"end":1,"length":0.6,"falloff":0.2,"radius":0.8,"taper":0.6,"angle":0.5,"segments":6,"randomness":0.6,"phototropism":1.4},{"count":2,"start":0.5,"end":1,"length":0.5,"radius":0.85,"taper":0.5,"angle":0.45,"segments":5,"randomness":0.5,"phototropism":1.2}],"envelope":{"kind":"ellipsoid","center":[0,0,0],"size":[1.8,2.2,1.8]},"bark":{"color":[0.78,0.42,0.36],"roughness":0.75,"tile":[0.1,0.1]}}
+{"op":"inspectMesh","source":"Coral","part":0}
+{"op":"put","name":"Reef","mesh":"Coral"}
+{"op":"put","name":"Floor","position":[0,-0.05,0],"scale":[10,0.1,10],"color":[0.68,0.62,0.48],"roughness":0.95}
+{"op":"environment","sunDirection":[-0.4,0.8,0.45],"sunColor":[3.6,3.9,4.2]}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[1.7,0.9,1.9],"lookAt":[0,0.45,0],"fovY":0.7},"png":"Coral.png"}
+{"op":"render","width":1280,"height":800,"backend":"metal","samples":96,"denoise":true,"viewpoint":{"position":[-0.7,0.35,0.8],"lookAt":[0,0.4,0],"fovY":0.7},"png":"Coral-close.png"}

@@ -19,8 +19,10 @@ public struct AnimationKey: Codable, Hashable, Sendable {
         self.loop = loop
     }
 
-    func sample(at tick: Int) -> ClipSample {
-        let seconds = Float(Double(tick - self.tick) / 60)
+    func sample(at tick: Int) -> ClipSample { sample(at: Double(tick)) }
+
+    func sample(at time: Double) -> ClipSample {
+        let seconds = Float((time - Double(tick)) / 60)
         return ClipSample(clip: clip, time: (offset ?? 0) + seconds * (speed ?? 1), loop: loop ?? true)
     }
 }
@@ -37,6 +39,12 @@ struct PoseSample: Hashable, Sendable {
     var weight: Float = 1
     var grounded: GroundedPose?
     var reaches: [ReachSample] = []
+    var layers: [LayerSample] = []
+    var keys: [JointSample] = []
+    var constraints: [ConstraintSample] = []
+    var ragdoll: RagdollSample?
+    /// Shape key values set on the entity, in name order.
+    var shapeKeys: [ShapeKeySample] = []
 }
 
 /// Use the same sampler for mesh skinning and joint-relative children. Only
@@ -47,21 +55,34 @@ struct PoseClock {
     var shot: Cutscene?
     var avatar: DrivenActor?
     var game: Game?
+    /// World-clock loops with entity tracks, in name order.
+    var loops: [SceneLoop] = []
+    /// The game whose ragdoll bodies pose their actors. Nil shows animation alone.
+    var simulated: Game?
+    /// Apply pose stacks. Off while resolving their targets.
+    var posing = true
+    /// Presentation between ticks: curves and clips sample this far past the tick.
+    var fraction: Double = 0
 
+    /// Layers in order: driven avatar, world loops, actor keys, then the
+    /// sequence's property tracks. Each later layer wins for what it writes.
     func place(_ entity: inout Entity) {
         if let avatar, avatar.id == entity.id {
             entity.position = avatar.feet
             entity.yaw = avatar.yaw
             if avatar.hidden { entity.hidden = true }
         }
+        for loop in loops { loop.tracks.apply(to: &entity, at: loop.time(at: Double(worldTick) + fraction)) }
         if let keys = shot?.actors?[entity.id], let tick = playback?.tick {
-            ActorKey.apply(keys.segment(at: tick), to: &entity)
+            ActorKey.apply(fraction == 0 ? keys.segment(at: tick) : keys.segment(at: Double(tick) + fraction), to: &entity)
         }
+        if let tracks = shot?.tracks, let tick = playback?.tick { tracks.apply(to: &entity, at: Double(tick) + fraction) }
+        if game != nil { follow(&entity) }
     }
 
     func sample(_ entity: Entity) -> PoseSample? {
         var sample = motion(entity)
-        guard let game else { return sample }
+        guard let game else { return posed(sample, entity) }
         // Only sample ground on demand for this actor. Resolving the ordinary
         // colliders visited by a floor probe must never start another probe.
         if let binding = game.avatar, binding.groundFeet == true, entity.id == binding.entity,
@@ -71,20 +92,24 @@ struct PoseClock {
             place(&actor)
             sample = game.groundedPose(raw, actor: actor, avatar: binding)
         }
-        guard let tracks = shot?.reaches?[entity.id], let tick = playback?.tick else { return sample }
+        guard let tracks = shot?.reaches?[entity.id], let tick = playback?.tick else { return posed(sample, entity) }
         let reaches = reachSamples(tracks, at: tick, on: entity, game: game)
-        guard !reaches.isEmpty else { return sample }
+        guard !reaches.isEmpty else { return posed(sample, entity) }
         var adjusted = sample ?? PoseSample(current: ClipSample(clip: nil, time: 0, loop: false))
         adjusted.reaches = reaches
-        return adjusted
+        return posed(adjusted, entity)
     }
 
     func motion(_ entity: Entity) -> PoseSample? {
         let staged = shot?.actors?[entity.id] != nil || shot?.clips?[entity.id] != nil
         if !staged, let avatar, entity.id == avatar.id { return avatar.sample }
-        let tick = staged ? (playback?.tick ?? worldTick) : worldTick
+        let presented = staged ? (playback?.tick ?? worldTick) : worldTick
+        // A blended state keeps the nearer tick's counters, so the fraction
+        // may be negative; keys are looked up at the tick the time falls in.
+        let tick = self.fraction == 0 ? presented : Int((Double(presented) + self.fraction).rounded(.down))
+        let fraction = Double(presented) + self.fraction - Double(tick)
         let base = entity.animation ?? entity.retarget?.clip
-        let initial = ClipSample(clip: base, time: Float(Double(tick) / 60), loop: true)
+        let initial = ClipSample(clip: base, time: Float((Double(tick) + fraction) / 60), loop: true)
         guard let track = shot?.clips?[entity.id] ?? entity.clips, let first = track.first, first.tick <= tick else {
             return base == nil ? nil : PoseSample(current: initial)
         }
@@ -93,11 +118,11 @@ struct PoseClock {
             let mid = (i + end) / 2
             if track[mid].tick <= tick { i = mid } else { end = mid }
         }
-        let key = track[i], age = tick - key.tick, fade = key.fadeTicks ?? 0
-        let now = key.sample(at: tick)
-        if age >= fade { return PoseSample(current: now) }
-        let prior = i == 0 ? initial : track[i - 1].sample(at: tick)
-        let t = Float(age) / Float(fade)
+        let key = track[i], age = Double(tick - key.tick) + fraction, fade = key.fadeTicks ?? 0
+        let now = key.sample(at: Double(tick) + fraction)
+        if age >= Double(fade) { return PoseSample(current: now) }
+        let prior = i == 0 ? initial : track[i - 1].sample(at: Double(tick) + fraction)
+        let t = fraction == 0 ? Float(tick - key.tick) / Float(fade) : Float(age / Double(fade))
         return PoseSample(current: now, previous: prior, weight: t * t * (3 - 2 * t))
     }
 }
@@ -106,14 +131,16 @@ extension Game {
     var poseClock: PoseClock {
         let shot = activeCutscene
         return PoseClock(worldTick: tick, playback: playback, shot: shot, avatar: drivenActor(hide: playback == nil),
-                         game: avatar?.groundFeet == true || shot?.reaches != nil ? self : nil)
+                         game: avatar?.groundFeet == true || shot?.reaches != nil || posesNeedPresentation ? self : nil,
+                         loops: animations.isEmpty ? [] : orderedLoops.filter { $0.tracks.animatesEntities },
+                         simulated: ragdolls.isEmpty ? nil : self, fraction: presentationFraction)
     }
 
     /// Runtime state change. Keep the previous key only while it can contribute
     /// to this transition, so a long session doesn't build an unbounded timeline.
     public func playAnimation(_ clip: String?, on id: String, fadeTicks: Int = 0, speed: Float = 1,
                               offset: Float = 0, loop: Bool = true) throws {
-        guard var actor = entities[id] else { throw SceneError.invalidEntity(id) }
+        guard var actor = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot play a clip") }
         let cue = AnimationKey(tick: tick, clip: clip, fadeTicks: fadeTicks, speed: speed, offset: offset, loop: loop)
         var keys = [cue]
         if fadeTicks > 0, var last = actor.clips?.last(where: { $0.tick < tick }) {
@@ -127,16 +154,21 @@ extension Game {
 
 extension Assets {
     func validateClips(_ keys: [AnimationKey], on entity: Entity, through end: Int = Int.max / 2) throws {
-        guard let model = models[entity.mesh], (1...4096).contains(keys.count) else { throw SceneError.invalidEntity(entity.id) }
+        func fail(_ reason: String) -> SceneError { .invalidEntity(entity.id, reason: reason) }
+        guard let model = models[entity.mesh] else { throw fail("plays clips, but its mesh \(entity.mesh) is not a skinned model") }
+        guard (1...4096).contains(keys.count) else { throw fail("clips has \(keys.count) keys; use 1...4096") }
         var previousEnd = -1, previousTick = -1
         var checked = Set<String>()
-        for key in keys {
-            let fade = key.fadeTicks ?? 0
-            guard key.tick > previousTick, key.tick >= previousEnd, key.tick <= end,
-                  (0...216000).contains(fade), fade <= end - key.tick,
-                  (-16...16).contains(key.speed ?? 1), abs(key.offset ?? 0) <= 1e6 else {
-                throw SceneError.invalidEntity(entity.id)
+        for (i, key) in keys.enumerated() {
+            let fade = key.fadeTicks ?? 0, label = "clip key \(i) at tick \(key.tick)"
+            guard key.tick > previousTick else { throw fail("\(label) must come after tick \(previousTick); keep keys in increasing tick order") }
+            guard key.tick >= previousEnd else { throw fail("\(label) starts before the previous fade ends at tick \(previousEnd)") }
+            guard key.tick <= end else { throw fail("\(label) is after the end at tick \(end)") }
+            guard (0...216000).contains(fade), fade <= end - key.tick else {
+                throw fail("\(label) fadeTicks is \(fade); use 0...\(min(216000, end - key.tick)) so the fade ends in time")
             }
+            guard (-16...16).contains(key.speed ?? 1) else { throw fail("\(label) speed must be -16...16") }
+            guard abs(key.offset ?? 0) <= 1e6 else { throw fail("\(label) offset must be within ±1e6 s") }
             previousTick = key.tick
             previousEnd = key.tick + fade
             guard let clip = key.clip, checked.insert(clip).inserted else { continue }
@@ -183,11 +215,20 @@ extension Model {
         if let binding {
             guard let source else { throw GLTFError("Missing retarget source") }
             local = try RetargetPose(binding, source: source, target: self).localPose(sample)
+            // A retarget returns its joints as matrices, which layers, joint keys
+            // and constraints skip as fixed. It only turns and moves a rest
+            // transform, so the components can be recovered without loss.
+            if !sample.layers.isEmpty || !sample.keys.isEmpty || !sample.constraints.isEmpty {
+                for n in local.indices where local[n].matrix != nil && scene.poses[n].matrix == nil {
+                    local[n].setLocal(local[n].transform)
+                }
+            }
         } else if let grounded = sample.grounded, grounded.skeleton === scene.rig?.plans {
             local = grounded.local
         } else {
             local = try scene.sampled(sample)
         }
+        try scene.layer(sample, onto: &local)
         for reach in sample.reaches {
             let goal = reach.goal
             guard let rig = scene.rig, let chain = LimbChain(rig, root: goal.root, joint: goal.joint, end: goal.end)
@@ -195,6 +236,9 @@ extension Model {
             let pose = LimbPose(rig, local: local)
             try pose.reach(chain, target: goal.target, pole: goal.pole, weight: reach.weight, local: &local)
         }
+        try scene.constrain(sample.constraints, local: &local)
+        scene.apply(sample.shapeKeys, to: &local)
+        if let ragdoll = sample.ragdoll { scene.apply(ragdoll, to: &local) }
         return local
     }
 

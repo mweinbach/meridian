@@ -82,7 +82,6 @@ struct GLTFPrimitive: Sendable {
         let count = try source.accessor(position).count
         guard (1...8_388_608).contains(count) else { throw GLTFError("Invalid vertex count") }
         let surface = try materials.surface(primitive.material)
-        material = surface.material
         materialName = primitive.material.flatMap { source.document.materials?[$0].name }
         // Stream each column into the final layout. A four-million-vertex
         // surface would otherwise keep another 160 MB of decoded arrays.
@@ -120,6 +119,17 @@ struct GLTFPrimitive: Sendable {
         } else {
             guard surface.mapping == nil else { throw GLTFError("Missing texture coordinates for material") }
         }
+        var material = surface.material
+        if let fork = attributes["_FORK"], surface.mapping?.isIdentity ?? true, attributes["TEXCOORD_0"] != nil {
+            // Forked bark's second set; see `Vertex.Fork`.
+            guard try source.accessor(fork).componentType == 5122 else { throw GLTFError("_FORK must hold shorts") }
+            try source.readValues(fork, "VEC4", count: count, as: SIMD4<Int16>.self) { i, e in
+                packed[i].liquid = SIMD4(Int16(truncatingIfNeeded: e.unsigned()), Int16(truncatingIfNeeded: e.unsigned(1)),
+                                         Int16(truncatingIfNeeded: e.unsigned(2)), Int16(truncatingIfNeeded: e.unsigned(3)))
+            }
+            material.forked = true
+        }
+        self.material = material
         vertices = packed
         let topology = try Self.triangles(primitive, count: count, source: source)
         indices = topology
@@ -221,6 +231,19 @@ struct GLTFPrimitive: Sendable {
 
     func affected(by moved: [Bool], skin: GLTFSkin) -> Bool {
         weightedJoints.contains { moved[skin.joints[Int($0)]] }
+    }
+
+    /// Every skinned source vertex in a pose with the skin joint that weighs
+    /// most on it, for fitting bodies to bones.
+    func skinPoints(transform: GLTFAffine, weights: [Float], palette: GLTFPalette) throws -> [(joint: Int, point: V3)] {
+        let vertex = deformer(transform, weights: weights, palette: palette)
+        return try vertices.indices.map { i in
+            var best = UInt16(0), most = Float(-1)
+            for group in influences {
+                for j in 0..<4 where group.weights[i][j] > most { (best, most) = (group.joints[i][j], group.weights[i][j]) }
+            }
+            return (Int(best), try vertex(i).position)
+        }
     }
 
     private func blended(_ i: Int, _ palette: [GLTFAffine]) -> GLTFAffine {
@@ -369,5 +392,15 @@ struct GLTFPrimitive: Sendable {
         let ribbons = material.kind == .hair && material.alphaCutoff == 0 && Mesh.isStrandStrip(result, triangles)
         let mesh = Mesh(vertices: result, indices: triangles, strandColumns: ribbons ? 2 : 0)
         return Model.Part(mesh: mesh, material: material, materialName: materialName)
+    }
+}
+
+extension GLTFPrimitive {
+    /// Bind-pose geometry, joint influences and morph offsets, for exporters
+    /// that skin elsewhere. `normals` is false when the source had none.
+    var bindData: (vertices: [Vertex], indices: [UInt32], normals: Bool, joints: [[SIMD4<UInt16>]], weights: [[V4]],
+                   targets: [(positions: [V3]?, normals: [V3]?)], material: Material) {
+        (vertices, indices, !flat, influences.map(\.joints), influences.map(\.weights),
+         targets.map { ($0.positions, $0.normals) }, material)
     }
 }

@@ -26,6 +26,12 @@ public struct ModelingError: LocalizedError, CustomStringConvertible, Sendable {
 /// disk at -height/2, toward +Y. `thickness` is a lock's root diameter. Up to
 /// eight optional XZ offsets in meters steer the groom as Bézier control points
 /// after an implicit (0, 0) root; the last point is the nominal tip offset.
+///
+/// Optional `edits` run a polygon modeling stack over the built shape (see
+/// `PolyEdit`); kind `mesh` starts the stack from the mesh, model or other
+/// shape named by `source` instead, and kind `polygons` from `base`, the
+/// polygons an applied stack left behind. Edited shapes render with
+/// `smoothing` radians as the auto-smooth angle (default 30°).
 public struct ShapeRecipe: Codable, Sendable, Equatable {
     public static let kinds = ["box", "roundedBox", "sphere", "cylinder", "cone", "torus", "plane",
                                "capsule", "tube", "extrude", "lathe", "sweep", "hair"]
@@ -37,9 +43,17 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     public var profile: [V2]
     public var spine: [V3]?
     public var radii: [Float]?
+    public var edits: [PolyEdit]?
+    public var source: String?
+    public var smoothing: Float?
+    /// Kind `mesh` with a model `source`: the part to start from, by index or material name.
+    public var sourcePart: ModelPartReference?
+    /// Kind `polygons`: the starting polygon mesh, with every attribute it carries.
+    public var base: PolyMesh?
 
     public init(kind: String, radius: Float = 0.5, height: Float = 1, thickness: Float = 0.1,
-                segments: Int = 32, profile: [V2] = [], spine: [V3]? = nil, radii: [Float]? = nil) {
+                segments: Int = 32, profile: [V2] = [], spine: [V3]? = nil, radii: [Float]? = nil,
+                edits: [PolyEdit]? = nil, source: String? = nil, smoothing: Float? = nil) {
         self.kind = kind
         self.radius = radius
         self.height = height
@@ -48,6 +62,9 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
         self.profile = profile
         self.spine = spine
         self.radii = radii
+        self.edits = edits
+        self.source = source
+        self.smoothing = smoothing
     }
 
     public init(from decoder: Decoder) throws {
@@ -60,10 +77,30 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
         profile = try c.decodeIfPresent([V2].self, forKey: .profile) ?? profile
         spine = try c.decodeIfPresent([V3].self, forKey: .spine)
         radii = try c.decodeIfPresent([Float].self, forKey: .radii)
+        edits = try c.decodeIfPresent([PolyEdit].self, forKey: .edits)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        smoothing = try c.decodeIfPresent(Float.self, forKey: .smoothing)
+        sourcePart = try c.decodeIfPresent(ModelPartReference.self, forKey: .sourcePart)
+        base = try c.decodeIfPresent(PolyMesh.self, forKey: .base)
+    }
+
+    /// Whether the shape builds through polygons and the stack, rather than as a plain primitive.
+    public var isPolygonal: Bool {
+        edits != nil || source != nil || sourcePart != nil || smoothing != nil || kind == "mesh" || kind == "polygons"
     }
 
     /// Generates outward-facing triangles, unit normals, and top-origin UVs.
-    public func build() throws -> Mesh {
+    /// A `mesh` recipe needs its `source` mesh.
+    public func build(source base: Mesh? = nil, inputs: PolyModifierInputs = .init()) throws -> Mesh {
+        try build(start: base.map(ShapeStart.mesh), inputs: inputs)
+    }
+
+    func build(start: ShapeStart?, inputs: PolyModifierInputs) throws -> Mesh {
+        guard isPolygonal else { return try primitive() }
+        return try polygons(start: start, inputs: inputs).mesh(smoothingAngle: smoothing ?? .pi / 6)
+    }
+
+    func primitive() throws -> Mesh {
         let sizes: ClosedRange<Float> = 0.0001...1_000_000
         guard sizes.contains(radius), sizes.contains(height), sizes.contains(thickness) else {
             throw ModelingError("Dimensions must be between 0.0001 and 1000000 meters")

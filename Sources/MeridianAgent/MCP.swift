@@ -5,13 +5,15 @@ import Meridian
 /// simulation, workspace and SwiftPM permission gate.
 public final class MCPServer {
     private let session: AgentSession
+    private let listing: ToolListing
     private let encoder = JSONEncoder()
     private var protocolVersion: String?
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-    private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound"]
+    private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound", "movieReport"]
 
-    public init(session: AgentSession) {
+    public init(session: AgentSession, listing: ToolListing = .all) {
         self.session = session
+        self.listing = listing
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
     }
 
@@ -25,6 +27,12 @@ public final class MCPServer {
     }
 
     private func parameter(_ name: String, _ description: String, operation: String) -> JSON {
+        if let tool = Catalog.meshToolParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.colliderParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.deformableParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.textureGraphParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.generatorParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.formParameter(name, description, operation: operation) { return tool }
         var shape: [String: JSON] = [:]
         func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
             ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
@@ -36,7 +44,37 @@ public final class MCPServer {
             ["type": .string("array"), "items": schema(definition, name: label), "maxItems": .integer(max)]
         }
         let brush = operation == "sculpt" || operation == "terrainEdit"
+        if let shot = shotParameter(name, operation: operation) {
+            shape = shot
+            shape["description"] = .string(description)
+            return .object(shape)
+        }
+        if let film = filmParameter(name, operation: operation) ?? poseParameter(name, operation: operation)
+            ?? usdParameter(name, operation: operation) ?? jointParameter(name, operation: operation)
+            ?? rigParameter(name, operation: operation) ?? environmentParameter(name, operation: operation) {
+            shape = film
+            shape["description"] = .string(description)
+            return .object(shape)
+        }
         switch name {
+        case "uv" where operation == "material": return schema(Catalog.mapping, name: "uvMapping", nullable: true, description: description)
+        case _ where Self.interchangeOperations.contains(operation): shape = interchangeShape(name, operation: operation)
+        case "edits" where operation == "shape" || operation == "shapeEdits":
+            shape = ["type": .string("array"), "maxItems": .integer(PolyEdit.maximumStack), "items": .object([
+                "type": .string("object"), "required": .array([.string("kind")]),
+                "properties": .object(["kind": .object(choices(PolyEdit.kinds)),
+                                       "select": .object(["type": .string("object")]),
+                                       "disabled": .object(["type": .string("boolean")])])])]
+        case "select" where operation == "shapeTopology": shape["type"] = .string("object")
+        case "source" where operation == "shape": shape = ["type": .string("string"), "pattern": .string(#"\S"#)]
+        case "sourcePart" where operation == "shape": shape = ["type": .array([.string("integer"), .string("string")]), "minimum": .integer(0)]
+        case "action" where operation == "shapeEdits": shape = choices(Catalog.stackActions)
+        case "index" where operation == "shapeEdits", "count" where operation == "shapeEdits",
+             "upTo" where operation == "shapeTopology" || operation == "shapeEdits":
+            shape = ["type": .string("integer"), "minimum": .integer(0)]
+        case "limit" where operation == "shapeTopology": shape = number(0, 4096, integer: true)
+        case "polygons" where operation == "exportOBJ": shape["type"] = .string("boolean")
+        case "smoothing" where operation == "shape": shape = number(0, Double.pi)
         case "volume" where operation == "ocean":
             return schema(Catalog.oceanVolume,name:"oceanVolume",nullable:true,description:description)
         case "cells" where operation == "oceanVolume":
@@ -54,7 +92,7 @@ public final class MCPServer {
             shape=number(2,1024,integer:true)
         case "depths" where operation == "soundings":
             shape=["type":.string("array"),"items":.object(number(-512,512)),"maxItems":.integer(1048576)]
-        case "physicalMaterial", "footwear":
+        case "physicalMaterial", "footwear", "visualMaterial":
             shape["type"] = .array([.string("string"), .string("null")])
         case "vibration": return schema(Catalog.vibration, name: name, nullable: true, description: description)
         case "order" where operation == "vibration": shape = number(2, Double(MeshModes.maximumOrder), integer: true)
@@ -71,6 +109,7 @@ public final class MCPServer {
         case "youngModulus": shape = number(100, 2e12)
         case "poissonRatio": shape = number(-0.99, 0.5)
         case "lossFactor", "porosity": shape = number(0, 1)
+        case "rolling", "spin" where operation == "physicalMaterial": shape = ["type": .array([.string("number"), .string("null")]), "minimum": .integer(0), "maximum": .integer(1)]
         case "usesRecordedAudio", "remove": shape["type"] = .string("boolean")
         case "textureBudgetMiB":
             shape = number(1, 16384, integer: true)
@@ -104,8 +143,12 @@ public final class MCPServer {
         case "airPressure": shape = number(1000, 500_000)
         case "reflectionPaths": shape = number(0, 4, integer: true)
         case "characterGravityScale": shape = number(0, 10)
-        case "substeps" where operation == "physics": shape = number(1, 16, integer: true)
+        case "substeps" where operation == "physics" || operation == "physicsBenchmark": shape = number(1, 16, integer: true)
         case "velocityIterations": shape = number(1, 64, integer: true)
+        case "threads" where operation == "physicsBenchmark" || operation == "physicsThreads": shape = number(1, 64, integer: true)
+        case "islands" where operation == "physicsBenchmark": shape = choices(["split", "together", "before"])
+        case "limbs" where operation == "physicsBenchmark": shape = choices(["box", "capsule"])
+        case "sweeps" where operation == "physicsBenchmark": shape = choices(["turning", "travel"])
         case "positionIterations": shape = number(1, 48, integer: true)
         case "reset", "previewOnly", "twoWay", "highResolution": shape["type"] = .string("boolean")
         case "dynamicViscosity":
@@ -115,6 +158,9 @@ public final class MCPServer {
             shape = number(0, 1)
             shape["type"] = .array([.string("number"), .string("null")])
         case "heightMap" where operation == "generateMaterial": shape["type"] = .string("boolean")
+        case "emitterBudget":
+            shape = number(0, 32, integer: true)
+            shape["type"] = .array([.string("integer"), .string("null")])
         case "geometryError":
             shape = number(0, 16)
             shape["type"] = .array([.string("number"), .string("null")])
@@ -323,6 +369,31 @@ public final class MCPServer {
         case "wireColor": shape = vector(3)
         case "anchorA", "anchorB": shape = vector(3)
         case "timeline": return schema(Catalog.timeline, name: name, nullable: true, description: description)
+        case "tracks": shape = track(Catalog.propertyTrack, "propertyTrack", max: PropertyTrack.maximumPerTimeline)
+        case "channels":
+            shape = track(Catalog.curve, "curve", max: 3)
+            if operation == "track" { shape["type"] = .array([.string("array"), .string("null")]) }
+        case "keys" where operation == "curve": shape = track(Catalog.curveKey, "curveKey", max: Curve.maximumKeys)
+        case "before", "after": shape = choices(Extrapolation.allCases.map(\.rawValue))
+        case "interpolation" where operation == "curveKey" || operation == "trackKey":
+            shape = choices(CurveInterpolation.allCases.map(\.rawValue))
+        case "easing": shape = choices(CurveEasing.allCases.map(\.rawValue))
+        case "handleMode": shape = choices(HandleMode.allCases.map(\.rawValue))
+        case "inHandle", "outHandle": shape = vector(2)
+        case "loop" where operation == "sceneLoop": return schema(Catalog.sceneLoop, name: "sceneLoop", nullable: true, description: description)
+        case "value" where operation == "curveKey": shape["type"] = .string("number")
+        case "value" where operation == "trackKey":
+            shape = ["type": .array([.string("number"), .string("array")]), "items": .object(["type": .string("number")]),
+                     "maxItems": .integer(3)]
+        case "tick" where operation == "curveKey" || operation == "trackKey" || operation == "sampleTrack",
+             "from" where Catalog.curveCommands[operation] != nil, "to" where Catalog.curveCommands[operation] != nil,
+             "pivot", "step" where Catalog.curveCommands[operation] != nil, "offset" where Catalog.curveCommands[operation] != nil:
+            shape["type"] = .string(name == "step" && operation == "convertTrack" ? "integer" : "number")
+        case "offset" where operation == "sceneLoop": shape = number(-5184000, 5184000, integer: true)
+        case "duration" where operation == "sceneLoop" || operation == "track" || operation == "trackKey":
+            shape = number(1, 5184000, integer: true)
+        case "scale" where operation == "retimeTrack": shape = ["type": .string("number"), "exclusiveMinimum": .integer(0)]
+        case "camera" where operation == "convertTrack", "delete" where operation == "trackKey": shape["type"] = .string("boolean")
         case "lens": return schema(Catalog.lens, name: name, nullable: operation == "camera", description: description)
         case "fStop": shape = number(0.7, 64)
         case "focusDistance": shape = number(0.01, 1e9)
@@ -334,6 +405,8 @@ public final class MCPServer {
         case "bus": shape = choices(SoundBus.allCases.map(\.rawValue))
         case "wet", "outdoorGain": shape = number(0, 1)
         case "decay": shape = number(0.1, 8)
+        case "blend" where operation == "uvMapping":
+            shape = number(Double(UVMapping.blendRange.lowerBound), Double(UVMapping.blendRange.upperBound))
         case "blend": shape = number(0, 1000)
         case "priority": shape = number(-1000, 1000, integer: true)
         case "hair": return schema(Catalog.hairInput, name: name, nullable: true, description: description)
@@ -437,10 +510,12 @@ public final class MCPServer {
         case "radius" where operation == "missionStep": shape = number(Mission.radii.lowerBound, Mission.radii.upperBound)
         case "seconds" where operation == "renderMovie": shape = number(1.0 / 60, 3600)
         case "seconds": shape = number(Catalog.soundDuration.lowerBound, Catalog.soundDuration.upperBound)
+        case "width" where operation == "movieReport": shape = number(64, 1920, integer: true)
         case "height", "width":
             if operation == "previewAsset" { shape = number(1, 4096, integer: true) }
             else { shape = ["render", "reviewWork", "renderMovie", "profile"].contains(operation) ? number(1, 16384, integer: true) : number(0.0001, 1e6) }
-        case "frames": shape = number(1, 3600, integer: true)
+        case "frames": shape = number(1, operation == "movieReport" ? 24 : 3600, integer: true)
+        case "at" where operation == "movieReport": shape = number(0, 86400)
         case "warmup": shape = number(0, 600, integer: true)
         case "radius", "thickness", "mass": shape = number(operation == "shape" ? 0.0001 : 0.001, 1e6)
         case "backend": shape = choices(["software", "metal"])
@@ -458,13 +533,15 @@ public final class MCPServer {
         case "seed", "part": shape = ["type": .string("integer"), "minimum": .integer(0)]
         case "mode": shape = choices(brush ? TerrainEdit.Mode.allCases.map(\.rawValue) : ["fly", "firstPerson", "thirdPerson"])
         case "kind":
-            let kinds = operation == "shape" ? ShapeRecipe.kinds : ["mesh", "model", "groom", "environment", "texture", "normal", "orm", "height", "audio"]
+            let kinds = operation == "shape" ? ShapeRecipe.kinds + ["mesh"] : ["mesh", "model", "groom", "environment", "texture", "normal", "orm", "height", "audio"]
             shape = choices(kinds)
         case "body":
             shape = ["type": .array([.string("string"), .string("null")]),
                      "enum": .array([.string("dynamic"), .string("kinematic"), .string("trigger"), .null])]
         case "animation" where operation == "exportOBJ": shape["type"] = .string("string")
-        case "texture", "normalMap", "orm", "animation", "parent", "joint", "reveal", "cutscene": shape["type"] = .array([.string("string"), .string("null")])
+        case "texture", "normalMap", "orm", "emissionMap", "animation", "parent", "joint", "reveal", "cutscene": shape["type"] = .array([.string("string"), .string("null")])
+        case "emissionLight": shape["type"] = .array([.string("boolean"), .string("null")])
+        case "emissionStrength": shape = ["type": .array([.string("number"), .string("null")]), "minimum": .integer(0), "maximum": .integer(65504)]
         case "yaw", "pitch", "roll", "near", "far", "fovY", "spin", "min", "max": shape["type"] = .string("number")
         case "exposure": shape = number(-24, 24)
         case "scale" where ["render","reviewWork","renderMovie"].contains(operation): shape = number(0.1, 4)
@@ -477,6 +554,9 @@ public final class MCPServer {
         case "color", "emission", "position", "scale", "velocity", "move", "feet", "offset", "sunDirection", "sunColor",
              "angularVelocity", "impulse", "point":
             shape = vector(3)
+        case "orientation":
+            shape = vector(4)
+            shape["type"] = .array([.string("array"), .string("null")])
         case "center", "xz":
             shape = vector(2)
             if brush || operation == "oceanSample" { shape["items"] = .object(number(-1e13, 1e13)) }
@@ -498,6 +578,8 @@ public final class MCPServer {
         shape["description"] = .string(description)
         return .object(shape)
     }
+
+    func filmSchema(_ action: Operation, name: String) -> JSON { schema(action, name: name) }
 
     private func schema(_ action: Operation, name: String, nullable: Bool = false, description: String? = nil) -> JSON {
         var properties: [String: JSON] = [:]
@@ -537,14 +619,90 @@ public final class MCPServer {
         return .object(shape)
     }
 
+    private var operations: [String: Operation] {
+        session.catalog.operations.filter { session.catalog.swiftPMEnabled || ($0.key != "test" && $0.key != "build") }
+    }
+
     private var tools: JSON {
-        let operations = session.catalog.operations
-        let tools: [JSON] = operations.keys.sorted().compactMap { name in
-            guard session.catalog.swiftPMEnabled || (name != "test" && name != "build") else { return nil }
-            let action = operations[name]!
-            return .object(["name": .string(name), "description": .string(action.description), "inputSchema": schema(action, name: name)])
+        let operations = operations
+        func tool(_ name: String, _ schema: JSON, _ note: String = "") -> JSON {
+            .object(["name": .string(name), "description": .string(operations[name]!.description + note), "inputSchema": schema,
+                     "annotations": ToolIndex.annotations(name)])
         }
-        return .object(["tools": .array(tools)])
+        if listing == .all {
+            return .object(["tools": .array(operations.keys.sorted().map { tool($0, schema(operations[$0]!, name: $0)) })])
+        }
+        let common = ToolIndex.common.map { name in
+            let full = schema(operations[name]!, name: name), short = ToolIndex.shallow(full)
+            return tool(name, short, short == full ? "" : " \(ToolIndex.find) describes a nested object when you name it, such as \(name).\(ToolIndex.trimmed(full, short)).")
+        }
+        return .object(["tools": .array(ToolIndex(operations: operations).tools + common)])
+    }
+
+    /// Answers `findTools`: exact schemas for named operations, or matches for a query.
+    private func find(_ args: [String: JSON]) throws -> JSON {
+        for key in args.keys where !["query", "names", "limit"].contains(key) { throw Fault("Unexpected field: \(key)") }
+        let index = ToolIndex(operations: operations)
+        if let names = args["names"] {
+            guard case .array(let values) = names, (1...ToolIndex.mostNames).contains(values.count) else {
+                throw Fault("names must be an array of 1...\(ToolIndex.mostNames) operation names")
+            }
+            return try describe(values, index)
+        }
+        guard case .string(let query) = args["query"], !query.allSatisfy(\.isWhitespace) else { throw Fault("Pass query or names") }
+        var limit = ToolIndex.defaultLimit
+        if let value = args["limit"] {
+            guard case .integer(let n) = value, (1...50).contains(n) else { throw Fault("limit must be an integer in 1...50") }
+            limit = Int(n)
+        }
+        return index.listing(query: query, limit: limit)
+    }
+
+    /// The named operations' schemas. The smallest are given in full until the
+    /// reply is long enough. The rest name the fields to ask for next.
+    private func describe(_ names: [JSON], _ index: ToolIndex) throws -> JSON {
+        var found: [(name: String, description: String, schema: JSON)] = [], unknown: [String] = []
+        for value in names {
+            guard case .string(let name) = value else { throw Fault("names must be operation names") }
+            let parts = name.split(separator: ".", maxSplits: 1).map(String.init)
+            guard let root = parts.first, let action = index.operations[root] else {
+                unknown.append("Unknown operation\(describe(value, index))")
+                continue
+            }
+            let whole = schema(action, name: root)
+            guard parts.count == 2 else { found.append((name, action.description, whole)); continue }
+            guard let field = try? whole.at("/properties/" + parts[1].replacingOccurrences(of: ".", with: "/properties/")) else {
+                unknown.append("\(root) has no field \(parts[1]). It takes \(action.fields.keys.sorted().joined(separator: ", "))")
+                continue
+            }
+            found.append((name, action.fields[parts[1]] ?? "", field))
+        }
+        guard !found.isEmpty else { throw Fault(unknown.joined(separator: " ")) }
+        // Start with every schema shortened, then complete the ones that cost least.
+        let shorts = found.map { ToolIndex.shallow($0.schema) }
+        var left = ToolIndex.replyBytes - shorts.reduce(0) { $0 + ToolIndex.size($1) }, whole = Set<Int>()
+        let extra = found.indices.map { ($0, ToolIndex.size(found[$0].schema) - ToolIndex.size(shorts[$0])) }
+        for (i, size) in extra.sorted(by: { $0.1 < $1.1 }) where size <= left {
+            left -= size
+            whole.insert(i)
+        }
+        var reply: [String: JSON] = ["tools": .array(found.enumerated().map { i, tool in
+            var entry: [String: JSON] = ["name": .string(tool.name), "description": .string(tool.description)]
+            let short = whole.contains(i) ? tool.schema : shorts[i]
+            entry["inputSchema"] = short
+            if short != tool.schema {
+                entry["note"] = .string("Shortened. Name a field for its contents, such as \(tool.name).\(ToolIndex.trimmed(tool.schema, short))")
+            }
+            return .object(entry)
+        })]
+        if !unknown.isEmpty { reply["unknown"] = .array(unknown.map(JSON.string)) }
+        return .object(reply)
+    }
+
+    private func describe(_ value: JSON, _ index: ToolIndex) -> String {
+        guard case .string(let name) = value else { return "" }
+        let near = index.suggestions(name)
+        return " \(name)." + (near.isEmpty ? " Search with \(ToolIndex.find)." : " Did you mean \(near.joined(separator: ", "))?")
     }
 
     private static let resources = [
@@ -580,8 +738,10 @@ public final class MCPServer {
             protocolVersion = version
             return try reply(.object([
                 "protocolVersion": .string(version), "capabilities": .object(["tools": .object([:]), "resources": .object([:])]),
-                "serverInfo": .object(["name": .string("meridian"), "version": .string("2.1.0")]),
-                "instructions": .string(session.catalog.coordinates + " " + session.catalog.files)
+                "serverInfo": .object(["name": .string("meridian"), "version": .string(EngineVersion.current)]),
+                "instructions": .string(session.catalog.coordinates + " " + session.catalog.files
+                    + " The workspace folder is \(session.workspace.path)."
+                    + (listing == .compact ? " " + ToolIndex(operations: operations).instructions : ""))
             ]))
         }
         if method == "ping" { return try reply(.object([:])) }
@@ -606,8 +766,30 @@ public final class MCPServer {
             ])])]))
         }
         guard method == "tools/call" else { return try failure(-32601, "Method not found") }
-        guard case .string(let op) = params["name"], session.catalog.operations[op] != nil,
-              case .object(var args) = params["arguments"] ?? .object([:]), args["op"] == nil, args["id"] == nil
+        guard case .string(var op) = params["name"], case .object(var args) = params["arguments"] ?? .object([:])
+        else { return try failure(-32602, "Invalid tool name or arguments") }
+        func problem(_ message: String) throws -> Data {
+            try reply(.object(["content": .array([.object(["type": .string("text"), "text": .string(message)])]), "isError": .bool(true)]))
+        }
+        if listing == .compact && op == ToolIndex.find {
+            do {
+                let text = String(decoding: try encoder.encode(find(args)), as: UTF8.self)
+                return try reply(.object(["content": .array([.object(["type": .string("text"), "text": .string(text)])]), "isError": .bool(false)]))
+            } catch let fault as Fault { return try problem(fault.message) }
+        }
+        if listing == .compact && op == ToolIndex.run {
+            for key in args.keys where key != "name" && key != "arguments" {
+                return try problem("Unexpected field: \(key). Put the operation's fields inside arguments.")
+            }
+            let index = ToolIndex(operations: operations)
+            guard let name = args["name"], case .string(let target) = name, index.operations[target] != nil else {
+                return try problem("Unknown operation\(args["name"].map { describe($0, index) } ?? ". Pass name.")")
+            }
+            guard case .object(let inner) = args["arguments"] ?? .object([:]) else { return try problem("arguments must be an object") }
+            guard inner["op"] == nil, inner["id"] == nil else { return try problem("Leave op and id out of arguments. The name field selects the operation.") }
+            (op, args) = (target, inner)
+        }
+        guard session.catalog.operations[op] != nil, args["op"] == nil, args["id"] == nil
         else { return try failure(-32602, "Invalid tool name or arguments") }
         args["op"] = .string(op)
         var attachment: JSON?
@@ -616,7 +798,11 @@ public final class MCPServer {
             guard case .bool(let enabled) = supplied else { return try failure(-32602, "includeMedia must be a boolean") }
             includeMedia = enabled
         }
-        if includeMedia && op != "sound" {
+        if includeMedia && op == "movieReport" {
+            session.onPicture = { png in
+                attachment = .object(["type": .string("image"), "mimeType": .string("image/png"), "data": .string(png.base64EncodedString())])
+            }
+        } else if includeMedia && op != "sound" {
             session.onRender = { frame, settings, hud in
                 let factor = min(1.0, 640.0 / Double(max(settings.width, settings.height)))
                 let preview = try RenderSettings(width: max(1, Int((Double(settings.width) * factor).rounded())),
@@ -632,7 +818,7 @@ public final class MCPServer {
                                       "data": .string(wave.base64EncodedString())])
             }
         }
-        defer { session.onRender = nil; session.onSound = nil }
+        defer { session.onRender = nil; session.onSound = nil; session.onPicture = nil }
         let replyData = try session.execute(encoder.encode(args))
         var content: [JSON] = [.object(["type": .string("text"), "text": .string(String(decoding: replyData.response, as: UTF8.self))])]
         if let attachment { content.append(attachment) }

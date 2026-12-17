@@ -57,6 +57,14 @@ import AppKit
             impact = game.hasFractures
             shot = game.cutsceneStatus
         }
+
+        /// Only a caption, as an edit shows it.
+        init(caption: String) {
+            status = nil
+            camera = Camera()
+            impact = false
+            shot = CutsceneStatus(name: "", tick: 0, duration: 1, paused: false, skippable: false, caption: caption)
+        }
     }
 
     static func composite(_ game: Game, into pixels: inout [UInt8], settings: RenderSettings,

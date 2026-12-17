@@ -13,9 +13,18 @@ public struct Slide: Codable, Equatable, Sendable {
         self.duration = duration
     }
 
+    /// What a slide target must be, as a clause.
+    static let requirement = "a kinematic body with no parent and zero velocity"
+
     func validate(in entities: [String: Entity]) throws {
-        guard entities[target]?.canSlide == true, to.inWorld, (1...216000).contains(duration)
-        else { throw SceneError.invalidEntity(target) }
+        guard let entity = entities[target] else {
+            throw SceneError.invalidEntity(target, reason: "does not exist, so a slide cannot move it; put it first, as \(Self.requirement)")
+        }
+        guard entity.canSlide else { throw SceneError.invalidEntity(target, reason: "is the target of a slide, so it must be \(Self.requirement)") }
+        guard to.inWorld else { throw SceneError.invalidEntity(target, reason: "slide destination must lie within 1e13 m of the origin") }
+        guard (1...216000).contains(duration) else {
+            throw SceneError.invalidEntity(target, reason: "slide duration is \(duration) ticks; use 1...216000")
+        }
     }
 }
 
@@ -46,7 +55,9 @@ public struct SlidePlayback: Codable, Equatable, Sendable {
     func validate(_ id: String, in entities: [String: Entity]) throws {
         try slide.validate(in: entities)
         guard id == slide.target, start.inWorld, (0..<slide.duration).contains(tick),
-              entities[id]?.position == position else { throw SceneError.invalidSnapshot }
+              entities[id]?.position == position else {
+            throw SceneError.invalidSnapshot(reason: "Slide of \(id) does not match its target, tick or current position")
+        }
     }
 }
 
@@ -64,8 +75,15 @@ public struct TriggerAction: Codable, Equatable, Sendable {
     }
 
     func validate(in entities: [String: Entity], shots: [String: Cutscene], assets: Assets) throws {
-        guard self != Self(), show == nil || show != hide else { throw SceneError.invalidSnapshot }
-        for id in [show, hide].compactMap({ $0 }) where entities[id] == nil { throw SceneError.invalidEntity(id) }
+        guard self != Self() else {
+            throw SceneError.invalidSnapshot(reason: "A trigger action needs at least one of show, hide, sound, cutscene or slide")
+        }
+        guard show == nil || show != hide else {
+            throw SceneError.invalidSnapshot(reason: "A trigger action cannot show and hide the same entity, \(show ?? "")")
+        }
+        for (key, id) in [("show", show), ("hide", hide)] {
+            if let id, entities[id] == nil { throw SceneError.invalidEntity(id, reason: "does not exist, so a trigger cannot \(key) it") }
+        }
         if let cutscene, shots[cutscene] == nil { throw SceneError.missingAsset(cutscene) }
         if let sound, assets.sounds[sound] == nil { throw SceneError.missingAsset(sound) }
         try slide?.validate(in: entities)
@@ -104,8 +122,14 @@ public struct TriggerBinding: Codable, Equatable, Sendable {
     }
 
     func validate(_ id: String, in entities: [String: Entity], shots: [String: Cutscene], assets: Assets) throws {
-        guard entities[id]?.body?.kind == .trigger, enter != nil || exit != nil,
-              !finished || (once && !inside) else { throw SceneError.invalidEntity(id) }
+        guard let entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist; put it with body trigger first") }
+        guard entity.body?.kind == .trigger else {
+            throw SceneError.invalidEntity(id, reason: "needs body trigger to take a trigger binding; it has " + (entity.body.map { "body \($0.kind.rawValue)" } ?? "no body"))
+        }
+        guard enter != nil || exit != nil else { throw SceneError.invalidEntity(id, reason: "a trigger binding needs an enter or an exit action") }
+        guard !finished || (once && !inside) else {
+            throw SceneError.invalidEntity(id, reason: "a finished trigger must fire once and have the player outside")
+        }
         try enter?.validate(in: entities, shots: shots, assets: assets)
         try exit?.validate(in: entities, shots: shots, assets: assets)
     }
@@ -167,8 +191,7 @@ extension Game {
         spatialIndex = nil
         // Move the whole supported stack on the next step. Leave distant
         // islands asleep, including those on the same static foundation.
-        physicsRest.wake(slide.target)
-        physicsSleeping = false
+        wakeIsland(of: slide.target)
     }
 
     func advanceTriggers() {

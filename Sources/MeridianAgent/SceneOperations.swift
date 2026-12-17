@@ -134,7 +134,9 @@ extension Catalog {
         "duration": "length in ticks at 60 Hz", "cameras": "camera keys", "actors": "entity IDs mapped to arrays of actor keys",
         "clips": "entity IDs mapped to arrays of animation keys",
         "reaches": "entity IDs mapped to arrays of reachTrack objects applied in order",
-        "sky": "optional sky keys", "cues": "ordered captions and sounds", "skippable": "allow interact to skip, default true"
+        "sky": "optional sky keys", "cues": "ordered captions and sounds", "skippable": "allow interact to skip, default true",
+        "tracks": "property curves applied after camera, actor and sky keys, in order; omit to keep the sequence's tracks, [] to clear them",
+        "shots": "ordered, non-overlapping shot objects; boundaries are cuts"
     ])
     static let emitter = Operation("Point source following the entity, including joint transforms.", required: ["clip"], [
         "bus": "mix channel, default effects", "spatial": "false preserves the stereo image without distance falloff",
@@ -190,6 +192,7 @@ extension Arguments {
         guard value != .null else { return nil }
         if let schema { try validate(value, operation: schema, at: key) }
         do { return try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value)) }
+        catch let error as DecodingError { throw Fault("Invalid \(key): \(error.fieldMessage)") }
         catch { throw Fault("Invalid \(key) for \(T.self): \(error)") }
     }
 
@@ -221,6 +224,14 @@ extension Arguments {
                         try validate(shoal, operation: Catalog.shoal, at: "\(nested)[\(i)]")
                     }
                 case "lens": try validate(item, operation: Catalog.lens, at: nested)
+                case "shots":
+                    for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.shot, at: "shots[\(i)]") }
+                case "tracks", "channels",
+                     "keys" where path.hasPrefix("channels"):
+                    let schema = name == "tracks" ? Catalog.propertyTrack : (name == "channels" ? Catalog.curve : Catalog.curveKey)
+                    for (i, entry) in try args.array(name).enumerated() {
+                        try validate(entry, operation: schema, at: "\(name)[\(i)]")
+                    }
                 case "keys", "sky", "cameras", "capsules", "cues":
                     let schema: Operation
                     switch name {
@@ -233,6 +244,8 @@ extension Arguments {
                     for (i, entry) in try args.array(name).enumerated() {
                         try validate(entry, operation: schema, at: "\(name)[\(i)]")
                     }
+                case "clips" where path == "edit":
+                    for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editClip, at: "clips[\(i)]") }
                 case "actors", "clips", "reaches":
                     guard case .object(let tracks) = item else { throw Fault("\(name) must be an object") }
                     let schema = name == "actors" ? Catalog.actorKey : (name == "clips" ? Catalog.animationKey : Catalog.reachTrack)

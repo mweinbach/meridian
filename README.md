@@ -2,7 +2,9 @@
 
 Meridian is a Swift game engine with a fixed 60 Hz simulation, a macOS scene editor, native Metal and OpenGL players, an Android NativeActivity, a portable software renderer and CPU and Metal path tracers.
 
-**Start with [Breakwater](Docs/Breakwater.md).** Take the night watch as Mara. Check the log in Slip 04, test the wash pump and cross the causeway to ring the bell. Everything runs in one simulation, from the opening camera move through the player’s last interaction.
+**Make something with an agent.** `./install.sh --build --agents all` installs Meridian Studio and the `meridian` command, then connects Claude Code, Codex and OpenCode. Open one of them in an empty folder and ask for a model, a shot or a level. [Installation](Docs/Installation.md) covers downloads, updates, the bundled skills and removal.
+
+**Or start with [Breakwater](Docs/Breakwater.md).** Take the night watch as Mara. Check the log in Slip 04, test the wash pump and cross the causeway to ring the bell. Everything runs in one simulation, from the opening camera move through the player’s last interaction.
 
 ![The Breakwater pier, bell buoy and skerry](Examples/Breakwater/Review/Ocean-Overview.png)
 
@@ -12,13 +14,14 @@ Install [Git LFS](https://git-lfs.com/) before cloning to fetch the full charact
 - [Hear water strike wood, stone, steel and rubber](Docs/Previews/Water-Materials.wav), [listen to changes in panel stiffness](Docs/Previews/Panel-Stiffness.wav) or [open the controlled experiment in Studio](Docs/WaterMaterials.md). The same measured impacts drive the liquid and the surface it hits.
 - [Watch Mara in close-up](Examples/Breakwater/Review/Mara-Detail.mp4), inspect the [4K complexion](Examples/Breakwater/Review/Mara-detail.png) and [gloved hand](Examples/Breakwater/Review/Mara-grip.png), or [rebuild the rig and its textures with MCP](Examples/Breakwater/Scripts/Character/README.md#build-with-the-project-tools).
 - **[Watch Sluice No. 4](Examples/Sluice/Review/Tidal-release.mp4)**, [compare a thicker liquid](Examples/Sluice/Review/High-viscosity.mp4) or [open its editable project](Examples/Sluice/Meridian.project.json). A surge lifts a moored float, swings a pendulum and excites a bronze shell. The scene has no audio assets or timed strikes. [Run the controls](Docs/WorldPhysics.md).
-- [Set gravity and materials](Docs/WorldPhysics.md), [build a compound body](Docs/CompoundBodies.md), [measure mesh vibration](Docs/MeshModes.md) and [listen to contact](Docs/ContactAcoustics.md) or [fluid motion](Docs/FluidSound.md).
+- [Set gravity and materials](Docs/WorldPhysics.md), [read how orientation and solver state are kept](Docs/RigidBodyState.md), [see how bodies are solved, slept and woken in islands](Docs/Islands.md), [see how driven bodies are stopped, spin is resisted and heaps settle](Docs/Settling.md), [build a compound body](Docs/CompoundBodies.md), [choose a collider shape](Docs/Colliders.md), [join bodies with hinges, sliders and motors](Docs/Joints.md), [turn a rig into a ragdoll](Docs/Ragdolls.md), [simulate cloth, rope and soft bodies](Docs/Deformables.md), [measure mesh vibration](Docs/MeshModes.md) and [listen to contact](Docs/ContactAcoustics.md) or [fluid motion](Docs/FluidSound.md).
 - [Model a channel](Docs/Basins.md), [bake its bed and wet lines](Docs/BasinWetness.md), [drive coastal waves](Docs/OceanPhysics.md) or [shade a particle jet](Docs/FluidMaterials.md).
-- [Generate dense GLBs](Docs/DenseModels.md), [build high-resolution maps](Docs/HighResolutionTextures.md), [choose geometry detail](Docs/GeometryDetail.md) and [budget Metal mip residency](Docs/TextureResidency.md).
+- [Generate dense GLBs](Docs/DenseModels.md), [build models from a recipe of solids, sweeps, scatters and grown trees](Docs/GeneratedModels.md), [build high-resolution maps](Docs/HighResolutionTextures.md), [compose any surface from a texture graph](Docs/TextureGraphs.md), [generate or capture HDR environments](Docs/Environments.md), [choose geometry detail](Docs/GeometryDetail.md) and [budget Metal mip residency](Docs/TextureResidency.md).
 - [Run High Water](Docs/CoastalWater.md#see-the-same-event-in-a-game), [inspect the rock from a fixed camera](Examples/Breakwater/Review/Breakers.mp4) or [follow the buoy and pilings](Examples/Breakwater/Review/Waterline.mp4). [Coastal water](Docs/CoastalWater.md) covers placing a wave, choosing materials and sampling the results.
 - [Inspect the scarf and valve grip](Examples/Breakwater/Review/Fabric-and-grip.mp4) at one-fifth speed or [compare skin oil and rain](Docs/Breakwater.md#oil-and-rain-in-the-same-light).
 - [Render the opening and walkthrough](Docs/Breakwater.md#render-from-the-command-line) or [replay the route](Examples/Breakwater/Scripts/Walkthrough.json).
-- [Build a project with the CLI and MCP](Docs/AgentProjects.md). [Coordinate parallel workers](Docs/ParallelAuthoring.md) through a shared assignment board and isolated drafts.
+- [Install Meridian and connect your agents](Docs/Installation.md). [Build a project with the CLI and MCP](Docs/AgentProjects.md). [Coordinate parallel workers](Docs/ParallelAuthoring.md) through a shared assignment board and isolated drafts.
+- [Model with polygons](Docs/PolygonModeling.md), [stack non-destructive modifiers](Docs/Modifiers.md), [cut, repair, unwrap and reduce meshes](Docs/MeshTools.md), [share materials between entities](Docs/Materials.md), [light a scene from emissive surfaces](Docs/Materials.md#emission), [animate any property with curves](Docs/AnimationCurves.md), [build a skeleton, bind a shape and paint weights](Docs/Rigging.md), [pose and key a rig](Docs/PoseAnimation.md), [generate motion from recipes](Docs/GeneratedAnimation.md), [send a character on two, four or six legs along a route with planted feet](Docs/GeneratedTravel.md), [cut shots into an edit](Docs/Shots.md), [render path-traced sequences, passes and HDR movies](Docs/FilmOutput.md), [bake simulation caches and render sub-tick motion blur](Docs/SimulationCache.md) and [exchange scenes as USD](Docs/USD.md).
 - [Edit the character](Examples/Breakwater/Scripts/Character/README.md), [fit a skinned garment](Docs/Garments.md) or [build a liquid simulation](Docs/Liquids.md). [Asset credits](Examples/Breakwater/CREDITS.md) travel with the project.
 
 ## Try the 3D ocean
@@ -43,7 +46,7 @@ Use Swift 6.2 or newer. Run from the project root. Studio uses the same saved pr
 ./script/build_and_run.sh --studio
 ```
 
-The first command stages and opens `dist/Breakwater.app` with its models, textures and WAV files. The second opens the project scene in `dist/Meridian Studio.app`. Both are local, ad hoc signed builds. Use `--build` to package without opening a window or `--verify` for a hidden launch and frame capture. The same flags work after `--studio`.
+The first command stages and opens `dist/Breakwater.app` with its models, textures and WAV files. The second opens the project scene in `dist/Meridian Studio.app`, which also holds the `meridian` command and the agent plugin. Both are local, ad hoc signed builds. Use `--build` to package without opening a window or `--verify` for a hidden launch and frame capture. The same flags work after `--studio`.
 
 | Control | Action |
 | --- | --- |
@@ -77,9 +80,11 @@ MERIDIAN_VERIFY_MARA=1 swift test -c release -j 4
 Use `./script/build_and_run.sh --stormwatch` or `./script/build_and_run.sh --studio --stormwatch` to open the original foundry level. After its opening, use **G** at the kiln, cross the boardwalk with **W** and use **F** at the flywheel.
 
 ```sh
-swift test -j 4
+swift test -c release
 swift run -c release meridian run Examples/stormwatch-replay.jsonl
 ```
+
+Run the tests optimized. The whole suite takes about five minutes that way on an M5 Ultra and about two hours in a debug build.
 
 The [replay check](Examples/stormwatch-replay.jsonl) runs the saved scene for 1,110 ticks. It checks the opening, breach, boardwalk contact, steward route, pendulum joint, moving gate, power restoration, finale and return to gameplay. To regenerate the editable scene from the Foundry assets, run `swift run -c release meridian run Examples/stormwatch.jsonl`. That command replaces `Examples/stormwatch.scene.json`.
 
@@ -120,3 +125,9 @@ The CLI accepts one JSON object per line. The schema lists operations, fields an
 - The [Android build](Android/build.sh) needs the Swift 6.3.3 Android SDK, its configured NDK, Android SDK platform 36, build-tools 36.0.0, JDK and zip. Run `Android/build.sh arm64-v8a Examples/Breakwater dist/Breakwater-arm64-v8a.apk --max-texture 512`. The player uses EGL and OpenGL ES 3 with adaptive internal resolution, a display-resolution HUD, AAudio and touch input. Software rendering is the fallback. Use the left half to walk, the right half to look, and the lower-right prompt to skip a cinematic.
 - iOS hosts can import the `Meridian` library and use `AppleRenderer`, `AppleSound` and `Game`. This project does not include a standalone iOS application.
 - The portable library and CLI use SwiftPM. The CI workflow covers macOS, Linux and Windows builds. Local cross-compilation alone does not establish device performance.
+
+## License
+
+Meridian is available under the [MIT License](LICENSE). It covers the engine, the tools, the plugin, the guides and the example content made for this project.
+
+The examples also use some CC0 assets by other artists: the character and harbor sources listed in the [Breakwater credits](Examples/Breakwater/CREDITS.md), the [Tucker Wreck](https://polyhaven.com/a/tucker_wreck) sky in Sluice, and [Ship Pinnace](https://polyhaven.com/a/ship_pinnace) by James Ray Cock, Rico Cilliers, Nicolò Zubbini and Yann Kervran in `Examples/Models/Pinnace.glb`.

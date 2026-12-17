@@ -1,0 +1,96 @@
+#if os(macOS)
+import SwiftUI
+import Meridian
+
+/// Inspector section for a camera entity: lens, focus, clipping, the view
+/// controls and guides. Values are keyed through the timeline when it animates them.
+struct CameraPanel: View {
+    @ObservedObject var editor: Editor
+    let item: Entity
+
+    var body: some View {
+        let rig = item.camera ?? CameraRig(), id = item.id
+        GroupPanel("Camera", "video") {
+            HStack(spacing: 4) {
+                GlyphButton("eye", "Look through \(id)  ⌥⌘C", active: editor.shots.camera == id) {
+                    editor.lookThrough(editor.shots.camera == id ? nil : id)
+                }
+                GlyphButton("lock", "Lock camera to view: navigation flies \(id)", active: editor.shots.lockToView) {
+                    editor.shots.lockToView.toggle()
+                }
+                GlyphButton("pip", "Picture-in-picture of the selected camera", active: editor.shots.pictureInPicture) {
+                    editor.shots.pictureInPicture.toggle()
+                }
+                GlyphButton("viewfinder", "Frame the other selected objects with \(id)") {
+                    editor.frame(editor.selectedIDs.sorted(), with: id)
+                }
+                Spacer()
+                lensMode(rig, id: id)
+            }
+            if rig.focalLength != nil {
+                number("Focal length · mm", Double(rig.focalLength ?? 35)) { v in editor.updateRig(id) { $0.focalLength = Float(v) } }
+                    .keyable(editor, .entity(id), "camera.focalLength")
+            } else {
+                number("Field of view · °", Double(rig.verticalFieldOfView) * 180 / .pi) { v in
+                    editor.updateRig(id) { $0.fovY = Float(v * .pi / 180) }
+                }.keyable(editor, .entity(id), "camera.fovY")
+            }
+            choice("Gate", value: CameraGuides.gates.first { abs($0.heightMM - rig.gate) < 0.01 }?.name ?? String(format: "%.2f mm", rig.gate),
+                   options: CameraGuides.gates.map(\.name), optional: false) { name in
+                guard let gate = CameraGuides.gates.first(where: { $0.name == name }) else { return }
+                editor.updateRig(id, label: "Set gate") { $0.sensorHeightMM = gate.heightMM == CameraRig.defaultSensorHeightMM ? nil : gate.heightMM }
+            }
+            number("f-stop (0 = pinhole)", Double(rig.fStop ?? 0)) { v in editor.updateRig(id) { $0.fStop = v <= 0 ? nil : Float(v) } }
+                .keyable(editor, .entity(id), "camera.fStop")
+            HStack(spacing: 4) {
+                choice("Focus on", value: rig.focusTarget, options: editor.game.entities.keys.filter { $0 != id }.sorted(), fallback: "Distance") { target in
+                    editor.updateRig(id, label: target.map { "Focus \(id) on \($0)" } ?? "Focus \(id) by distance") {
+                        $0.focusTarget = target
+                        if target != nil { $0.focusDistance = nil } else if $0.focusDistance == nil { $0.focusDistance = 5 }
+                    }
+                }
+                GlyphButton("scope", "Pick the focus target in the viewport", active: editor.shots.pickingFocus == id) {
+                    editor.shots.pickingFocus = editor.shots.pickingFocus == id ? nil : id
+                    editor.focusViewport()
+                }
+            }
+            if rig.focusTarget == nil {
+                number("Focus · m", Double(rig.focusDistance ?? 0)) { v in editor.updateRig(id) { $0.focusDistance = v <= 0 ? nil : Float(v) } }
+                    .keyable(editor, .entity(id), "camera.focusDistance")
+            }
+            number("Near · m", Double(rig.near ?? 0.05)) { v in editor.updateRig(id) { $0.near = Float(v) } }
+                .keyable(editor, .entity(id), "camera.near")
+            number("Far · m", Double(rig.far ?? 500)) { v in editor.updateRig(id) { $0.far = Float(v) } }
+                .keyable(editor, .entity(id), "camera.far")
+        }
+        GuidesPanel(editor: editor)
+        CameraMovePanel(editor: editor, camera: id)
+        ShotReportPanel(editor: editor, camera: id)
+    }
+
+    private func lensMode(_ rig: CameraRig, id: String) -> some View {
+        Picker("", selection: Binding(get: { rig.focalLength != nil }, set: { editor.setLensMode(id, focal: $0) })) {
+            Text("mm").tag(true)
+            Text("FOV").tag(false)
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 92).help("Lens by focal length or by field of view")
+    }
+}
+
+/// Frame guides for looking through a camera, shared by every camera.
+struct GuidesPanel: View {
+    @ObservedObject var editor: Editor
+
+    var body: some View {
+        GroupPanel("Frame guides", "rectangle.dashed", expanded: false) {
+            choice("Aspect", value: CameraGuides.aspects.first { abs($0.value - editor.shots.guides.aspect) < 0.001 }?.name,
+                   options: CameraGuides.aspects.map(\.name), optional: false) { name in
+                if let aspect = CameraGuides.aspects.first(where: { $0.name == name }) { editor.shots.guides.aspect = aspect.value }
+            }
+            Toggle("Mask outside the frame", isOn: $editor.shots.guides.mask)
+            Toggle("Action and title safe", isOn: $editor.shots.guides.safe)
+            Toggle("Rule of thirds", isOn: $editor.shots.guides.thirds)
+            Toggle("Lens readout", isOn: $editor.shots.guides.focus)
+        }
+    }
+}
+#endif

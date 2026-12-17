@@ -5,11 +5,13 @@ struct RaySampler {
 
     // Each path has its own stream. Tile order, early termination and the number
     // of workers never influence the samples of another path.
-    init(pixel: Int, sample: Int) {
-        state = Self.hash(UInt32(pixel)) &+ (UInt32(sample) &* 0x9e3779b9)
+    // A nonzero frame seed decorrelates sequences; hash(0) is zero, so seed 0
+    // reproduces the original still-image streams bit for bit.
+    init(pixel: Int, sample: Int, seed: UInt32 = 0) {
+        state = Self.hash(UInt32(pixel)) &+ (UInt32(sample) &* 0x9e3779b9) &+ Self.hash(seed)
     }
 
-    private static func hash(_ value: UInt32) -> UInt32 {
+    static func hash(_ value: UInt32) -> UInt32 {
         var v = (value ^ (value >> 16)) &* 0x7feb352d
         v = (v ^ (v >> 15)) &* 0x846ca68b
         return v ^ (v >> 16)
@@ -21,11 +23,11 @@ struct RaySampler {
     }
 
     // A randomly shifted low-discrepancy R2 sequence within the pixel.
-    static func offset(pixel: Int, sample: Int, samples: Int) -> V2 {
+    static func offset(pixel: Int, sample: Int, samples: Int, seed: UInt32 = 0) -> V2 {
         if samples == 1 { return V2(repeating: 0.5) }
         let p = UInt32(pixel), s = UInt32(sample)
-        let x = hash(p) &+ (s &* 0xc13fa9a9)
-        let y = hash(p ^ 0xa511e9b3) &+ (s &* 0x91e10da5)
+        let x = hash(p) &+ (s &* 0xc13fa9a9) &+ hash(seed)
+        let y = hash(p ^ 0xa511e9b3) &+ (s &* 0x91e10da5) &+ hash(seed &* 0x2545f491)
         return V2(Float(x >> 8), Float(y >> 8)) * 0x1p-24
     }
 }
@@ -53,6 +55,8 @@ private struct RayTexture {
     let uv: SoftwareUV
     let heightGradient: V2
     let tangent, bitangent: V3
+    let box: BoxTaps?
+    let fork: ForkTaps?
 
     init(_ hit: RayHit, draw: Draw, direction: V3, footprint: Float) {
         let mesh = draw.mesh, i = hit.triangle
@@ -69,6 +73,8 @@ private struct RayTexture {
         let minor = dot(lateral, lateral) > 1e-8 ? normalized(lateral) : RayFrame(n).x
         let dx = minor * footprint, dy = cross(n, minor) * (footprint / incidence)
         heightGradient = V2(dx.y, dy.y) / 8
+        box = draw.material.boxBlend.map { BoxTaps($0, draw: draw, a, b, c, at: hit.weights, dx: dx, dy: dy) }
+        fork = draw.material.forked ? ForkTaps(draw, triangle: i, at: hit.weights, dx: dx, dy: dy) : nil
         let area = dot(n, cross(ab, ac))
         let scale: Float = area == 0 ? 0 : 1 / area
         let ds = cross(ac, n) * scale, dt = cross(n, ab) * scale
@@ -80,6 +86,13 @@ private struct RayTexture {
         bitangent = (ac * s.x - ab * t.x) * sign
     }
 
+    func sampled(_ map: Texture2D, around n: V3) -> (normal: V3, encoded: V3) {
+        if let box { return box.mapped(map, around: n) }
+        if let fork { return fork.mapped(map, around: n) }
+        let encoded = uv.detail(map)
+        return (mapped(n, encoded), encoded)
+    }
+
     func mapped(_ n: V3, _ encoded: V3) -> V3 {
         let t = normalized(tangent - n * dot(tangent, n))
         let b = cross(n, t)
@@ -87,6 +100,21 @@ private struct RayTexture {
         guard handedness != 0 else { return n }
         let m = encoded * 2 - V3(repeating: 1)
         return normalized(t * m.x + b * (handedness < 0 ? -m.y : m.y) + n * m.z)
+    }
+}
+
+extension Material {
+    /// Emission a traced ray sees. A camera ray filters the map over its
+    /// footprint. A scattered ray reads it unfiltered, exactly as direct
+    /// sampling does, so the two estimates weigh the same light.
+    func tracedEmission(_ hit: RayHit, draw: Draw, direction: V3, footprint: Float, primary: Bool) -> V3 {
+        guard let emissionMap, emission != .zero else { return emission }
+        guard primary else {
+            return emitted(draw, triangle: hit.triangle, at: V2(hit.weights.y, hit.weights.z))
+        }
+        let texture = RayTexture(hit, draw: draw, direction: direction, footprint: footprint)
+        let texel = texture.box?.rgb(emissionMap) ?? texture.fork?.rgb(emissionMap) ?? texture.uv.rgb(emissionMap)
+        return emission * V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
     }
 }
 
@@ -125,7 +153,9 @@ extension SoftwareSurface {
             let coordinates = lighting.ocean == nil ? uv.uv : (lighting.originXZ + V2(position.x, position.z)) / 16
             uv = SoftwareUV(uv: coordinates + V2(-0.009, 0.004) * lighting.waterTime, dx: uv.dx, dy: uv.dy)
         }
-        var s = SoftwareSurface(material, hit.normal, uv, skin: weather.skin)
+        var s = SoftwareSurface(material, hit.normal, uv, skin: weather.skin,
+                                factors: texture.box.flatMap { box in material.orm.map(box.sample) }
+                                    ?? texture.fork.flatMap { fork in material.orm.map(fork.sample) })
         if material.kind == .terrain {
             s.terrain(material, uv, height: lighting.height + position.y, heightGradient: texture.heightGradient)
         } else if material.kind == .water {
@@ -140,11 +170,11 @@ extension SoftwareSurface {
                 if material.corneaRadius > 0 && s.character.mask > 0 {
                     s.eyeColor(map, radius: material.corneaRadius, uv: uv, view: view,
                                tangent: texture.tangent, bitangent: texture.bitangent)
-                } else { s.base *= uv.rgb(map) }
+                } else { s.base *= texture.box?.rgb(map) ?? texture.fork?.rgb(map) ?? uv.rgb(map) }
             }
             if let map = material.normalMap {
-                let sample = uv.detail(map)
-                s.normal = texture.mapped(hit.normal, sample)
+                let (mapped, sample) = texture.sampled(map, around: hit.normal)
+                s.normal = mapped
                 s.filterNormal(sample)
             }
         }

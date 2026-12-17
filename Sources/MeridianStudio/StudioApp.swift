@@ -4,7 +4,7 @@ import AppKit
 import Meridian
 import SwiftUI
 
-private let usage = "Usage: meridian-studio [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--metalfx]"
+private let usage = "Usage: meridian-studio [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME [--pose BONE]] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--metalfx]"
 
 private struct Options {
     var scene: URL?
@@ -18,6 +18,7 @@ private struct Options {
     var probe: V2?
     var sculpt = false
     var selection: String?
+    var pose: String?
     var metalFX = false
 
     init() throws {
@@ -52,12 +53,16 @@ private struct Options {
             case "--select":
                 guard let name = args.next(), !name.isEmpty else { throw StudioError.message(usage) }
                 selection = name
+            case "--pose":
+                guard let name = args.next(), !name.isEmpty else { throw StudioError.message(usage) }
+                pose = name
             case "--metalfx": metalFX = true
             case "--help", "-h": print(usage); exit(EXIT_SUCCESS)
             default: throw StudioError.message(usage)
             }
         }
         if [world, mission, director, sculpt, selection != nil].filter({ $0 }).count > 1 { throw StudioError.message(usage) }
+        if pose != nil && selection == nil { throw StudioError.message(usage) }
         let capturing = sequence != nil || physics
         if capturing && smoke == nil || (probe != nil || ticks != nil) && !capturing ||
             physics && (mission || director || sculpt) {
@@ -94,6 +99,7 @@ private func fail(_ error: Error) -> Never {
     private let renderer: AppleRenderer
     private let editor: Editor
     private let window: NSWindow
+    private let agentConnections = AgentConnectionsWindow()
     private var closed = false
 
     init(_ options: Options) throws {
@@ -120,6 +126,13 @@ private func fail(_ error: Error) -> Never {
             editor.showingMission = false
             editor.choose(.entity(name))
             editor.activate(.select)
+            if let bone = options.pose {
+                editor.enterPoseMode()
+                guard editor.posed != nil, editor.presentedRig()?[bone] != nil else { throw StudioError.message("\(name) has no bone \(bone)") }
+                editor.frameBones()
+                editor.clickBone(bone, mode: .replace)
+                editor.activate(.rotate)
+            }
         }
         if options.metalFX { editor.renderScale = 0.75 }
         let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
@@ -233,12 +246,17 @@ private func fail(_ error: Error) -> Never {
             item.submenu = menu
             return menu
         }
-        func item(_ parent: NSMenu, _ name: String, _ key: String, _ action: Selector, shift: Bool = false) {
+        func item(_ parent: NSMenu, _ name: String, _ key: String, _ action: Selector, shift: Bool = false,
+                  option: Bool = false, tag: Int = 0) {
             let command = parent.addItem(withTitle: name, action: action, keyEquivalent: key)
             if shift { command.keyEquivalentModifierMask = [.shift, .command] }
+            if option { command.keyEquivalentModifierMask = key.isEmpty ? [] : [.option, .command] }
             command.target = self
+            command.tag = tag
         }
         let app = submenu("Meridian Studio")
+        item(app, "Connect Agents…", "", #selector(connectAgents))
+        app.addItem(.separator())
         app.addItem(withTitle: "Hide Meridian Studio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Meridian Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = submenu("File")
@@ -255,10 +273,12 @@ private func fail(_ error: Error) -> Never {
         file.addItem(.separator())
         item(file, "Import OBJ / glTF…", "i", #selector(importModel))
         item(file, "Import WAV…", "i", #selector(importAudio), shift: true)
+        editor.materialStudio.menu.install(in: file, editor: editor)
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = submenu("Edit")
         item(edit, "Undo", "z", #selector(undo))
         item(edit, "Redo", "z", #selector(redo), shift: true)
+        item(edit, "Undo History…", "z", #selector(history), option: true)
         edit.addItem(.separator())
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
@@ -266,9 +286,35 @@ private func fail(_ error: Error) -> Never {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         item(edit, "Duplicate", "d", #selector(duplicate))
+        item(edit, "Group", "g", #selector(group))
+        item(edit, "Unparent, Keep Transform", "p", #selector(unparent), option: true)
+        let select = submenu("Select")
+        item(select, "Deselect All", "a", #selector(selectNone), shift: true)
+        item(select, "Invert Selection", "i", #selector(invertSelection))
+        select.items.last?.keyEquivalentModifierMask = [.control, .command]
+        select.addItem(.separator())
+        item(select, "Select Children", "", #selector(selectChildren))
+        item(select, "Select Hierarchy", "", #selector(selectHierarchy))
+        select.addItem(.separator())
+        let arrange = NSMenu(title: "Align & Distribute")
+        for axis in 0..<3 {
+            for (i, edge) in AlignEdge.allCases.enumerated() {
+                item(arrange, "Align \(["X", "Y", "Z"][axis]) · \(edge.rawValue)", "", #selector(align(_:)), tag: axis * 4 + i)
+            }
+            arrange.addItem(.separator())
+        }
+        for axis in 0..<3 { item(arrange, "Distribute along \(["X", "Y", "Z"][axis])", "", #selector(distribute(_:)), tag: axis) }
+        select.addItem(withTitle: "Align & Distribute", action: nil, keyEquivalent: "").submenu = arrange
+        item(select, "Cursor to Selection", "", #selector(cursorToSelection))
         item(edit, "Frame Selection", "f", #selector(frameSelection))
         item(edit, "Add Selection to Mission", "m", #selector(addObjective), shift: true)
         item(edit, "Sequences", "k", #selector(director), shift: true)
+        item(edit, "Timeline", "t", #selector(timeline), shift: true)
+        item(edit, "Render Queue…", "r", #selector(renderQueue), option: true)
+        item(edit, "Look Through Camera", "c", #selector(lookThroughCamera), option: true)
+        item(edit, "Lock Camera to View", "", #selector(lockCameraToView))
+        item(edit, "Shots", "", #selector(shotList))
+        item(edit, "Edit", "", #selector(editPanel))
         item(edit, "Play / Stop", "\r", #selector(play))
         NSApp.mainMenu = root
     }
@@ -276,17 +322,22 @@ private func fail(_ error: Error) -> Never {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(play): return editor.loadingScene == nil
+        case #selector(renderQueue), #selector(connectAgents): return true
         case #selector(reloadScene): return !editor.playing && editor.document != nil && editor.loadingScene == nil
         case #selector(undo): return editor.canUndo
         case #selector(redo): return editor.canRedo
         case #selector(addObjective): return !editor.playing && editor.entity != nil
         case #selector(duplicate), #selector(frameSelection): return !editor.playing && editor.selection != .world
+        case #selector(history): return !editor.playing && !editor.history.isEmpty
+        case #selector(group), #selector(cursorToSelection): return !editor.playing && editor.canTransform
+        case #selector(align(_:)), #selector(distribute(_:)): return !editor.playing && editor.picked.count > 1
         default: return !editor.playing
         }
     }
     @objc private func makeNew(_ sender: NSMenuItem) {
         if let key = sender.representedObject as? String, let template = Editor.Template(rawValue: key) { editor.makeNew(template) }
     }
+    @objc private func connectAgents() { agentConnections.show() }
     @objc private func openScene() { editor.openPanel() }
     @objc private func reloadScene() {
         if let url = editor.document { editor.prepareToOpen(url) }
@@ -296,9 +347,25 @@ private func fail(_ error: Error) -> Never {
     @objc private func importModel() { editor.importPanel() }
     @objc private func importAudio() { editor.importPanel(kind: "audio", assign: false) }
     @objc private func director() { editor.toggleDirector() }
+    @objc private func timeline() { editor.toggleTimeline() }
+    @objc private func renderQueue() { editor.showingRenders = true }
+    @objc private func lookThroughCamera() { editor.toggleLookThrough() }
+    @objc private func lockCameraToView() { editor.shots.lockToView.toggle() }
+    @objc private func shotList() { editor.shots.showingShots.toggle() }
+    @objc private func editPanel() { editor.shots.showingEdit.toggle() }
     @objc private func undo() { editor.undo() }
     @objc private func redo() { editor.redo() }
     @objc private func duplicate() { editor.duplicate() }
+    @objc private func history() { editor.showingHistory = true }
+    @objc private func group() { editor.groupSelection() }
+    @objc private func unparent() { editor.unparentSelection() }
+    @objc private func selectNone() { editor.selectNone() }
+    @objc private func invertSelection() { editor.invertSelection() }
+    @objc private func selectChildren() { editor.selectChildren() }
+    @objc private func selectHierarchy() { editor.selectHierarchy() }
+    @objc private func cursorToSelection() { editor.cursorToSelection() }
+    @objc private func align(_ sender: NSMenuItem) { editor.align(axis: sender.tag / 4, to: AlignEdge.allCases[sender.tag % 4]) }
+    @objc private func distribute(_ sender: NSMenuItem) { editor.distribute(axis: sender.tag) }
     @objc private func frameSelection() { editor.focus() }
     @objc private func addObjective() {
         editor.focusViewport()

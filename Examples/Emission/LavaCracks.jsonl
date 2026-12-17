@@ -1,0 +1,13 @@
+{"op":"reset","terrain":false}
+{"op":"generateTexture","name":"Lava","size":1024,"seed":7,"exr":["emission"],"nodes":{"veins":{"kind":"cracks","scale":5,"width":0.012,"distortion":0.35,"seed":4},"wide":{"kind":"blur","input":"veins","radius":0.012},"heat":{"kind":"smoothstep","input":"wide","low":0.04,"high":0.55},"molten":{"kind":"ramp","input":"heat","stops":[[0,"#000000"],[0.25,"#5a0a00"],[0.6,"#ff4a00"],[1,"#ffe27a"]]},"emission":{"kind":"multiply","a":"molten","b":18},"grain":{"kind":"fractal","scale":6,"octaves":5,"seed":2},"rock":{"kind":"ramp","input":"grain","stops":[[0,"#141211"],[1,"#3a3431"]]},"crust":{"kind":"remap","input":"wide","from":[0,1],"to":[0.6,0.2],"clamp":true},"bumps":{"kind":"multiply","a":"grain","b":0.15},"height":{"kind":"add","a":"crust","b":"bumps"},"rough":{"kind":"remap","input":"heat","from":[0,1],"to":[0.9,0.35]}},"outputs":{"color":"rock","height":"height","roughness":"rough","emission":"emission"}}
+{"op":"generateEnvironment","name":"Dusk","path":"dusk.hdr","width":1024,"sky":{"model":"gradient","zenith":[0.004,0.006,0.012],"horizon":[0.014,0.012,0.016],"nadir":[0.002,0.002,0.002]},"overwrite":true}
+{"op":"environment","skyLight":{"map":"Dusk"},"sunColor":[0,0,0],"fogDensity":0}
+{"op":"generateMesh","name":"LavaField","form":"plane","span":[10,10],"segments":1,"rings":1,"uvScale":[2.5,2.5]}
+{"op":"put","name":"field","mesh":"LavaField","material":"Lava","position":[0,0,-4]}
+{"op":"put","name":"boulder","mesh":"sphere","position":[0.5,0.42,-3.6],"scale":[0.7,0.5,0.6],"color":[0.2,0.19,0.18],"roughness":0.85}
+{"op":"put","name":"pillar","mesh":"cube","position":[-1.5,1.0,-5.2],"scale":[0.5,2,0.5],"yaw":0.4,"color":[0.72,0.7,0.66],"roughness":0.9}
+{"op":"camera","position":[0,1.15,-0.2],"yaw":0,"pitch":-0.28,"fovY":0.85}
+{"op":"render","width":640,"height":360,"samples":256,"bounces":4,"exposure":1.0,"png":"@renders/LavaCracks-cpu.png"}
+{"op":"render","width":640,"height":360,"backend":"metal","samples":256,"bounces":4,"exposure":1.0,"png":"@renders/LavaCracks-metal.png"}
+{"op":"render","width":640,"height":360,"backend":"metal","exposure":1.0,"png":"@renders/LavaCracks-raster.png"}
+{"op":"render","width":640,"height":360,"exposure":1.0,"png":"@renders/LavaCracks-software.png"}

@@ -8,6 +8,7 @@ Usage: meridian <command> [--workspace DIR] [--project PATH] [--allow-swiftpm]
   schema          Print the machine-readable command catalog (result.operations).
   serve           Read JSONL from stdin, one response per request. Continue after errors.
   mcp             Serve Model Context Protocol tools over stdio with inline PNG previews.
+                  --tools compact lists the common tools plus findTools and runTool.
   run FILE        Replay a JSONL scenario. Stop at the first failure and exit nonzero.
   call OP [JSON]  Run one operation. Add --save to persist the resulting scene.
   project create DIR [--name NAME] [--folder role=path] [--entry PATH] [--terrain]
@@ -22,6 +23,14 @@ Usage: meridian <command> [--workspace DIR] [--project PATH] [--allow-swiftpm]
   work release TASK --revision N [--worker NAME] [--note TEXT] [--cancel]
   project info | files [--folder ROLE] | configure [--folder role=path] [--entry PATH]
   bundle FILE DIR [--max-texture PIXELS] Package DIR/main.scene.json. Optionally cap surface maps and sky height.
+
+  agents [status]                   Show whether Claude Code, Codex and OpenCode are connected.
+  agents install [NAME...|all]      Connect agents to the Meridian tools and skills.
+  agents link                       Point ~/.local/bin/meridian at this copy of the engine.
+  agents remove [NAME...|all]       Disconnect agents. Add --json to any agents command for a report.
+  docs [NAME]                       List the guides, or print one.
+  doctor                            Check the installation and start the server as an agent would.
+  version                           Print the engine version.
 
 The workspace defaults to the current directory. Create and link remember the
 project for mcp, call and project commands unless --no-remember is given.
@@ -43,6 +52,7 @@ private func run() throws -> Int32 {
         print(usage)
         return 0
     }
+    if SetupCLI.commands.contains(command) { return try SetupCLI.run(command, Array(args), usage: usage) }
     if command == "bundle" {
         guard let input = args.popFirst(), let output = args.popFirst() else {
             report(usage)
@@ -68,11 +78,12 @@ private func run() throws -> Int32 {
         report(usage)
         return 2
     }
-    var workspace = FileManager.default.currentDirectoryPath
+    var workspace: String?
     var allowSwiftPM = false
     var project: String?
     var linked = command == "mcp" || !call.request.isEmpty
     var save = false
+    var listing = ToolListing.all
     while let option = args.popFirst() {
         switch option {
         case "--workspace":
@@ -83,12 +94,22 @@ private func run() throws -> Int32 {
             guard let path = args.popFirst() else { report(usage); return 2 }
             project = path
         case "--linked": linked = true
+        case "--tools" where command == "mcp":
+            guard let name = args.popFirst(), let value = ToolListing(rawValue: name) else {
+                report("Use --tools all or --tools compact.")
+                return 2
+            }
+            listing = value
         case "--save" where command == "run" || command == "call": save = true
         case _ where command == "project" || command == "work": try call.option(option, args: &args)
         default: report("Unknown option: \(option)\n\(usage)"); return 2
         }
     }
-    let directory = URL(fileURLWithPath: workspace, isDirectory: true)
+    if workspace == nil, let path = project, path.hasPrefix("/") {
+        workspace = path
+        project = "."
+    }
+    let directory = URL(fileURLWithPath: workspace ?? FileManager.default.currentDirectoryPath, isDirectory: true)
     let session: AgentSession
     let lazy = command == "work" || command == "mcp" || command == "call"
     if let project {
@@ -106,7 +127,7 @@ private func run() throws -> Int32 {
     } else {
         session = try AgentSession(workspace: directory, allowSwiftPM: allowSwiftPM)
     }
-    let mcp = command == "mcp" ? MCPServer(session: session) : nil
+    let mcp = command == "mcp" ? MCPServer(session: session, listing: listing) : nil
     func send(_ line: Data) throws -> Bool {
         if let mcp {
             if var response = try mcp.execute(line) {

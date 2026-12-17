@@ -1,0 +1,260 @@
+import Foundation
+#if canImport(Dispatch)
+import Dispatch
+#endif
+
+/// Auxiliary compositing data. Every renderer draws the same `RenderScene`, so
+/// one portable primary-visibility trace serves raster and path-traced frames.
+public enum RenderPass: String, Codable, CaseIterable, Sendable, Comparable {
+    case depth, normal, albedo, emission, motion, object
+
+    public static func < (a: Self, b: Self) -> Bool { allCases.firstIndex(of: a)! < allCases.firstIndex(of: b)! }
+
+    /// OpenEXR channel names, in the conventions Nuke, Resolve/Fusion and Blender read.
+    public var channels: [String] {
+        switch self {
+        case .depth: ["Z"]
+        case .normal: ["N.X", "N.Y", "N.Z"]
+        case .albedo: ["albedo.R", "albedo.G", "albedo.B"]
+        case .emission: ["emission.R", "emission.G", "emission.B"]
+        case .motion: ["motion.u", "motion.v"]
+        case .object: (0..<2).flatMap { i in ["R", "G", "B", "A"].map { "\(ObjectMatte.layer)0\(i).\($0)" } }
+        }
+    }
+}
+
+/// Planar pass data at one resolution. Missing passes are empty arrays.
+public struct PassFrame: Sendable {
+    public static let background: Float = 1e10
+    public static let matteRanks = 4
+    public let width, height: Int
+    public var depth = [Float](), normal = [V3](), albedo = [V3](), emission = [V3]()
+    /// Pixels in y-up image space: current position minus previous position.
+    public var motion = [V2]()
+    /// Ranked (Cryptomatte ID bits, coverage) pairs, `matteRanks` per pixel.
+    public var matte = [(id: UInt32, coverage: Float)]()
+    public var names = [String]()
+
+    /// Add channels and Cryptomatte metadata to a multi-layer image.
+    public func write(into image: inout ImageLayers) {
+        precondition(image.width == width && image.height == height)
+        if !depth.isEmpty { image.set("Z", depth) }
+        if !normal.isEmpty {
+            image.set("N.X", normal.map(\.x))
+            image.set("N.Y", normal.map(\.y))
+            image.set("N.Z", normal.map(\.z))
+        }
+        if !albedo.isEmpty { image.set(rgb: "albedo", albedo) }
+        if !emission.isEmpty { image.set(rgb: "emission", emission) }
+        if !motion.isEmpty {
+            image.set("motion.u", motion.map(\.x))
+            image.set("motion.v", motion.map(\.y))
+        }
+        if !matte.isEmpty {
+            for layer in 0..<(Self.matteRanks / 2) {
+                for (c, name) in ["R", "G", "B", "A"].enumerated() {
+                    let rank = layer * 2 + c / 2, id = c % 2 == 0
+                    image.set("\(ObjectMatte.layer)0\(layer).\(name)", (0..<(width * height)).map { p in
+                        let entry = matte[p * Self.matteRanks + rank]
+                        return id ? Float(bitPattern: entry.id) : entry.coverage
+                    })
+                }
+            }
+            let key = "cryptomatte/" + ObjectMatte.key + "/"
+            image.attributes[key + "name"] = ObjectMatte.layer
+            image.attributes[key + "hash"] = "MurmurHash3_32"
+            image.attributes[key + "conversion"] = "uint32_to_float32"
+            image.attributes[key + "manifest"] = ObjectMatte.manifest(names)
+        }
+    }
+
+    /// The image a compositor isolates: per-pixel coverage of one entity.
+    public func coverage(of entity: String) -> [Float] {
+        let id = ObjectMatte.id(entity)
+        return (0..<(width * height)).map { p in
+            (0..<Self.matteRanks).reduce(0) { sum, r in
+                let entry = matte[p * Self.matteRanks + r]
+                return entry.id == id && entry.coverage > 0 ? sum + entry.coverage : sum
+            }
+        }
+    }
+}
+
+/// Reuse one tracer across a sequence to share mesh BVHs between frames.
+public final class PassTracer {
+    let cache = RayCache()
+
+    public init() {}
+
+    /// Traces pixel centers for data passes and an n×n stratified grid for matte
+    /// coverage. `previous` is the scene one 60 Hz tick earlier, for motion.
+    public func render(_ scene: RenderScene, previous: RenderScene?, width: Int, height: Int,
+                       passes: Set<RenderPass>, matteSamples: Int = 3, names: [String] = []) -> PassFrame {
+        precondition(RenderSettings.validSize(width, height) && (1...8).contains(matteSamples))
+        var frame = PassFrame(width: width, height: height)
+        frame.names = names
+        guard !passes.isEmpty else { return frame }
+        let world = cache.world(scene.allDraws)
+        let trace = PassTrace(scene, previous: previous, world: world, width: width, height: height)
+        let count = width * height
+        let shading = passes.contains(.normal) || passes.contains(.albedo) || passes.contains(.emission)
+        var depth = [Float](repeating: PassFrame.background, count: passes.contains(.depth) ? count : 0)
+        var normal = [V3](repeating: .zero, count: passes.contains(.normal) ? count : 0)
+        var albedo = [V3](repeating: .zero, count: passes.contains(.albedo) ? count : 0)
+        var emission = [V3](repeating: .zero, count: passes.contains(.emission) ? count : 0)
+        var motion = [V2](repeating: .zero, count: passes.contains(.motion) ? count : 0)
+        let ranks = PassFrame.matteRanks
+        var matte = [(id: UInt32, coverage: Float)](repeating: (0, 0), count: passes.contains(.object) ? count * ranks : 0)
+        let lighting = shading ? SoftwareLighting(scene, extent: V2(Float(width), Float(height)) * 0.5 * trace.pixelSize,
+                                                  shadows: nil, reflection: nil) : nil
+        depth.withUnsafeMutableBufferPointer { depth in
+        normal.withUnsafeMutableBufferPointer { normal in
+        albedo.withUnsafeMutableBufferPointer { albedo in
+        emission.withUnsafeMutableBufferPointer { emission in
+        motion.withUnsafeMutableBufferPointer { motion in
+        matte.withUnsafeMutableBufferPointer { matte in
+            nonisolated(unsafe) let output = (depth, normal, albedo, emission, motion, matte)
+            let row: @Sendable (Int) -> Void = { y in
+                var weights = [(UInt32, Float)]()
+                for x in 0..<width {
+                    let i = y * width + x
+                    let center = V2(Float(x) + 0.5, Float(y) + 0.5)
+                    let ray = trace.ray(center)
+                    let hit = world.hit(origin: .zero, direction: ray.direction, minimum: ray.minimum, maximum: ray.maximum)
+                    if let hit {
+                        let position = ray.direction * hit.distance
+                        if !output.0.isEmpty { output.0[i] = dot(position, trace.forward) }
+                        if let lighting {
+                            let draw = world.draws[hit.draw]
+                            let surface = SoftwareSurface.traced(hit, draw: draw, view: -ray.direction, position: position,
+                                                                 footprint: hit.distance * trace.pixelSize, lighting: lighting)
+                            if !output.1.isEmpty { output.1[i] = normalized(surface.normal) }
+                            if !output.2.isEmpty { output.2[i] = surface.base }
+                            if !output.3.isEmpty {
+                                output.3[i] = draw.material.tracedEmission(hit, draw: draw, direction: ray.direction,
+                                    footprint: hit.distance * trace.pixelSize, primary: true)
+                            }
+                        }
+                    }
+                    if !output.4.isEmpty { output.4[i] = trace.motion(center, ray: ray.direction, hit: hit, world: world) }
+                    if !output.5.isEmpty {
+                        weights.removeAll(keepingCapacity: true)
+                        let share = 1 / Float(matteSamples * matteSamples)
+                        for sy in 0..<matteSamples {
+                            for sx in 0..<matteSamples {
+                                let p = V2(Float(x) + (Float(sx) + 0.5) / Float(matteSamples),
+                                           Float(y) + (Float(sy) + 0.5) / Float(matteSamples))
+                                let r = trace.ray(p)
+                                let id = world.hit(origin: .zero, direction: r.direction, minimum: r.minimum,
+                                                   maximum: r.maximum).map { world.draws[$0.draw].object } ?? 0
+                                if let k = weights.firstIndex(where: { $0.0 == id }) { weights[k].1 += share }
+                                else { weights.append((id, share)) }
+                            }
+                        }
+                        weights.sort { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+                        for r in 0..<min(ranks, weights.count) { output.5[i * ranks + r] = weights[r] }
+                    }
+                }
+            }
+            #if canImport(Dispatch)
+            DispatchQueue.concurrentPerform(iterations: height, execute: row)
+            #else
+            for y in 0..<height { row(y) }
+            #endif
+        }}}}}}
+        frame.depth = depth
+        frame.normal = normal
+        frame.albedo = albedo
+        frame.emission = emission
+        frame.motion = motion
+        frame.matte = matte
+        return frame
+    }
+}
+
+/// Camera geometry for both poses. Draw offsets are camera-relative, so points
+/// move between the two camera frames without large world coordinates.
+struct PassTrace: Sendable {
+    let forward, right, up: V3
+    let pixelSize, near, far: Float
+    let center: V2
+    let previous: (camera: Camera, shift: V3, pixelSize: Float, draws: [Draw], match: [Int: Int])?
+
+    init(_ scene: RenderScene, previous: RenderScene?, world: RayWorld, width: Int, height: Int) {
+        let camera = scene.camera
+        forward = camera.forward
+        right = camera.right
+        up = camera.up
+        center = V2(Float(width), Float(height)) * 0.5
+        pixelSize = tanf(camera.fovY * 0.5) / center.y
+        near = camera.near
+        far = camera.far
+        guard let previous else {
+            self.previous = nil
+            return
+        }
+        // Pair each entity's draws by order within that entity, and only when the
+        // topology agrees so the same triangle and barycentrics remain meaningful.
+        func groups(_ draws: [Draw]) -> [UInt32: [Int]] {
+            var result = [UInt32: [Int]]()
+            for (i, draw) in draws.enumerated() where draw.object != 0 { result[draw.object, default: []].append(i) }
+            return result
+        }
+        let old = groups(previous.allDraws), now = groups(scene.allDraws)
+        var match = [Int: Int]()
+        for (object, current) in now {
+            guard let before = old[object] else { continue }
+            for (a, b) in zip(current, before) {
+                let x = scene.allDraws[a].mesh, y = previous.allDraws[b].mesh
+                if x.vertices.count == y.vertices.count && x.indices.count == y.indices.count { match[a] = b }
+            }
+        }
+        let shift = V3(camera.position - previous.camera.position)
+        self.previous = (previous.camera, shift, tanf(previous.camera.fovY * 0.5) / center.y, previous.allDraws, match)
+    }
+
+    func ray(_ pixel: V2) -> (direction: V3, minimum: Float, maximum: Float) {
+        let p = (pixel - center) * pixelSize
+        let ray = forward + right * p.x - up * p.y
+        let distance = length(ray)
+        return (ray / distance, near * distance, far * distance)
+    }
+
+    /// Where the surface point at `position` was in the previous scene, in the previous camera's frame.
+    func prior(_ position: V3, hit: RayHit, world: RayWorld) -> V3 {
+        guard let previous else { return position }
+        let draw = world.draws[hit.draw]
+        guard let old = previous.match[hit.draw] else { return position + previous.shift }
+        let mesh = draw.mesh, indices = mesh.indices, t = hit.triangle
+        let a = mesh.vertices[Int(indices[t])].position, b = mesh.vertices[Int(indices[t + 1])].position
+        let c = mesh.vertices[Int(indices[t + 2])].position
+        let local = draw.unrotate(position - draw.offset) / draw.scale
+        let w = barycentric(local, a, b, c)
+        let before = previous.draws[old], prior = before.mesh
+        let p = prior.vertices[Int(indices[t])].position * w.x + prior.vertices[Int(indices[t + 1])].position * w.y
+            + prior.vertices[Int(indices[t + 2])].position * w.z
+        return before.transform(p)
+    }
+
+    func motion(_ pixel: V2, ray: V3, hit: RayHit?, world: RayWorld) -> V2 {
+        guard let previous else { return .zero }
+        let camera = previous.camera
+        // A sky ray is a direction at infinity and moves only with camera rotation.
+        let point = hit.map { prior(ray * $0.distance, hit: $0, world: world) } ?? ray, direction = hit == nil
+        let z = dot(point, camera.forward)
+        guard z > (direction ? 1e-6 : camera.near * 0.5) else { return .zero }
+        let x = center.x + dot(point, camera.right) / (z * previous.pixelSize)
+        let y = center.y - dot(point, camera.up) / (z * previous.pixelSize)
+        let delta = V2(pixel.x - x, y - pixel.y)
+        return delta.x.isFinite && delta.y.isFinite ? delta : .zero
+    }
+
+    private func barycentric(_ p: V3, _ a: V3, _ b: V3, _ c: V3) -> V3 {
+        let e0 = b - a, e1 = c - a, d = p - a
+        let d00 = dot(e0, e0), d01 = dot(e0, e1), d11 = dot(e1, e1), d20 = dot(d, e0), d21 = dot(d, e1)
+        let denominator = d00 * d11 - d01 * d01
+        guard abs(denominator) > 1e-20 else { return V3(1, 0, 0) }
+        let v = (d11 * d20 - d01 * d21) / denominator, w = (d00 * d21 - d01 * d20) / denominator
+        return V3(1 - v - w, v, w)
+    }
+}

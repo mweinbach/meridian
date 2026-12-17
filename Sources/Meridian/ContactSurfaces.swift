@@ -6,7 +6,25 @@ struct ContactSurface {
     let pair: ContactMaterial?
     let water: FluidContact?
     let wetness: Float
+    /// The radius the pair rolls on, and the lever arms in metres that the
+    /// normal load resists rolling and spinning with. Zero resists nothing.
     let rollingRadius, rollingLimit: Double
+    var spinLimit = 0.0
+    /// A body standing still is held against starting to roll.
+    var holdsStill = false
+    /// With `rollingLoad`: how the travel of the point of contact takes its
+    /// share of the slide, the one direction a line contact rolls along,
+    /// the load in newtons the patch was sized for and its half-width in
+    /// metres. See `RollingPatch`.
+    var travels = false
+    var lean = 0.0, load = 0.0, width = 0.0
+    var track: D3?
+    /// With `held`: a point that travels slower than one substep of its
+    /// loads would carry it is held, not rolled. See `TurningResistance`.
+    var catches = false
+    /// With `shared`: a corner resists spin only with the friction its
+    /// slide leaves. See `PhysicsConstraint.solve`.
+    var shares = false
 }
 
 /// Immutable geometry and fluid arrays for one mechanical tick. Never
@@ -29,6 +47,26 @@ struct ContactSurfaces {
     var settings = WorldPhysics()
     var tanks = [Tank]()
     var beds = BreakerBeds()
+    /// Measurement only. False resists rolling as before: by relief and
+    /// loss alone, once a body is already rolling, and spinning not at all.
+    var resists = true
+    /// Measurement only. False sizes the patch by relief alone, whatever it
+    /// bears, and resists every turn about a tangent as rolling. Only with
+    /// `resists`. See `RollingPatch`.
+    var grows = true
+    /// Measurement only. False lets the travel left at a point decide the
+    /// axis however slow it is. Only with `grows`. See `TurningResistance`.
+    var catches = true
+    /// Measurement only. False gives two bodies that do not roll no
+    /// friction against spin where they touch at one point. Only with
+    /// `resists`.
+    var corners = true
+    /// Measurement only. False lets a corner resist spin with the whole of
+    /// its friction however fast it slides. Only with `corners`.
+    var shared = true
+    /// Measurement only. False leaves every pair with a triangle mesh in it
+    /// out of `corners`. Only with `corners`.
+    var meshCorners = true
 
     private func fluid(at point: D3, basins: [BasinDomain]) -> FluidContact? {
         for tank in tanks {
@@ -75,7 +113,10 @@ struct ContactSurfaces {
                             dynamicViscosity: settings.dynamicViscosity)
     }
 
-    func contact(a: RigidBody, b: RigidBody, at point: D3, basins: [BasinDomain]) -> ContactSurface {
+    /// `normal` runs from b to a. `load` is what the pair bore a moment ago,
+    /// in newtons, over `rows` points of contact.
+    func contact(a: RigidBody, b: RigidBody, at point: D3, basins: [BasinDomain], normal: D3? = nil,
+                 load: Double = 0, rows: Int = 1) -> ContactSurface {
         let water = fluid(at: point, basins: basins)
         var film = wetness
         if water != nil { film = 1 }
@@ -85,9 +126,33 @@ struct ContactSurfaces {
         let lhs = profiles[a.id], rhs = profiles[b.id]
         // Untagged dry contacts keep their authored rigid coefficients.
         let legacy = lhs == nil && rhs == nil && film == 0 && basins.isEmpty && sea == nil
-        let ra = a.radius, rb = b.radius
-        let radius = ra > 0 && rb > 0 ? ra * rb / (ra + rb) : max(ra, rb)
-        if legacy && radius == 0 {
+        let patch = resists && grows ? normal.map { RollingPatch(a, b, normal: $0) } : nil
+        let ra = a.rollingRadius, rb = b.rollingRadius
+        let radius = patch?.radius ?? (ra > 0 && rb > 0 ? ra * rb / (ra + rb) : max(ra, rb))
+        // With `corners`: a corner, or any point two bodies that do not roll
+        // touch at alone, is taken as rounded on the thinner of the two, as
+        // the relief of the pair flattens it: the patch a ball of that size
+        // would rest on, and the friction against spin that patch gives.
+        // On a triangle mesh one point is as often a vertex of the mesh
+        // under a face of the body as a corner of the body. With
+        // `meshCorners` it is a corner where the body meets the mesh with a
+        // corner or an edge of its own, and not where a face of the body
+        // rests on a peak or a ridge (Docs/Settling.md); without, a pair
+        // with a mesh is left out.
+        // A triangle mesh is a surface, not a thin body; a flat sheet's
+        // `half` is clamped to 0.01 m for solver tolerances (PhysicsShapeBuild).
+        let spanA = a.mesh == nil && a.half.min() > 0 ? a.half.min() : .infinity
+        let spanB = b.mesh == nil && b.half.min() > 0 ? b.half.min() : .infinity
+        let size = min(spanA, spanB)
+        var corner = resists && corners && radius == 0 && rows == 1 && size.isFinite
+        if corner && (a.mesh != nil || b.mesh != nil) {
+            if meshCorners, let normal, (a.mesh == nil) != (b.mesh == nil) {
+                corner = a.mesh == nil ? !a.flat(along: -normal) : !b.flat(along: normal)
+            } else {
+                corner = false
+            }
+        }
+        if legacy && radius == 0 && !corner {
             return ContactSurface(pair: nil, water: nil, wetness: 0, rollingRadius: 0, rollingLimit: 0)
         }
         func fallback(_ rigid: RigidBody) -> PhysicalMaterial {
@@ -99,15 +164,38 @@ struct ContactSurfaces {
         let one = lhs ?? fallback(a)
         let two = rhs ?? (b.id.isEmpty ? .preset(terrain?.footing(at: point) ?? .stone) : fallback(b))
         let pair = ContactMaterial(one, two, wetness: film)
+        if corner {
+            let slope = pair.roughness > 0 ? min(0.25, sqrt(pair.roughness / size)) : 0
+            let spin = size * min(pair.friction, pair.spin ?? slope * pair.friction * 2 / 3)
+            return ContactSurface(pair: legacy ? nil : pair, water: water, wetness: Float(film), rollingRadius: 0,
+                                  rollingLimit: 0, spinLimit: spin, shares: shared)
+        }
         // A deformed rolling patch shifts the center of pressure forward.
         // Bound the lever arm by local relief, material loss and traction.
-        var limit = 0.0
-        if radius > 0 && pair.roughness > 0 {
-            let slope = min(0.25, sqrt(pair.roughness / radius))
-            limit = radius * min(pair.friction, slope * pair.lossFactor)
+        // The half-width of the patch over the rolling radius: what the
+        // relief of the two surfaces flattens, to a quarter at most.
+        var limit = 0.0, spin = 0.0
+        if let patch {
+            let slopes = patch.slopes(pair, load: load, rows: rows)
+            if radius > 0 {
+                limit = radius * min(pair.friction, pair.rolling ?? slopes.rolling * pair.lossFactor)
+                spin = radius * min(pair.friction, pair.spin ?? slopes.spin * pair.friction)
+            }
+            return ContactSurface(pair: legacy ? nil : pair, water: water, wetness: Float(film), rollingRadius: radius,
+                                  rollingLimit: limit, spinLimit: spin, holdsStill: true, travels: true, lean: patch.lean,
+                                  load: load, width: slopes.width, track: patch.track, catches: catches)
+        }
+        let slope = radius > 0 && pair.roughness > 0 ? min(0.25, sqrt(pair.roughness / radius)) : 0
+        if !resists {
+            if slope > 0 { limit = radius * min(pair.friction, slope * pair.lossFactor) }
+        } else if radius > 0 {
+            // Neither can exceed what sliding friction gives at the full radius.
+            let rolling = pair.rolling ?? slope * pair.lossFactor
+            limit = radius * min(pair.friction, rolling)
+            spin = radius * min(pair.friction, pair.spin ?? slope * pair.friction * 2 / 3)
         }
         return ContactSurface(pair: legacy ? nil : pair, water: water, wetness: Float(film),
-                              rollingRadius: radius, rollingLimit: limit)
+                              rollingRadius: radius, rollingLimit: limit, spinLimit: spin, holdsStill: resists)
     }
 }
 

@@ -1,0 +1,8 @@
+{"op":"reset","terrain":false,"seed":1}
+{"op":"generateForm","name":"Mug","triangleBudget":500000,"sharpAngle":50,"form":{"kind":"union","blend":0.004,"children":[{"kind":"round","radius":0.0008,"children":[{"kind":"revolve","profile":[[0,0],[0.039,0],[0.042,0.003],[0.042,0.094],[0.03975,0.095],[0.037500000000000006,0.094],[0.037500000000000006,0.01],[0.0345,0.007],[0,0.007]]}]},{"kind":"intersect","children":[{"kind":"torus","radius":0.027,"tubeRadius":0.0058,"pitch":1.5707963,"position":[0.054000000000000006,0.05,0],"scale":[0.85,1,1]},{"kind":"plane","normal":[-1,0,0],"offset":-0.04}]}],"part":"glaze","color":[0.82,0.8,0.74],"roughness":0.22}}
+{"op":"inspectMesh","source":"Mug","merge":true}
+{"op":"put","name":"Cup","mesh":"Mug","yaw":0.5}
+{"op":"put","name":"Floor","position":[0,-0.01,0],"scale":[2,0.02,2],"color":[0.33,0.24,0.17],"roughness":0.6}
+{"op":"environment","sunDirection":[-0.5,0.62,0.6],"sunColor":[4.2,3.8,3.3]}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[0.2,0.17,0.24],"lookAt":[0.005,0.045,0],"fovY":0.5},"png":"Mug.png","samples":96,"denoise":true}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[-0.1,0.26,-0.16],"lookAt":[0.005,0.05,0],"fovY":0.5},"png":"Mug-above.png"}

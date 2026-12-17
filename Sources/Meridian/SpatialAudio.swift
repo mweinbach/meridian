@@ -51,10 +51,21 @@ public struct SoundEmitter: Codable, Equatable, Sendable {
                       waterline: c.decodeIfPresent(Bool.self, forKey: .waterline))
     }
 
-    public var isValid: Bool {
-        (waterline != true || spatial) && !clip.isEmpty && (0...4).contains(gain) && (0.25...4).contains(pitch)
-            && referenceDistance >= 0.01 && referenceDistance < maxDistance && maxDistance <= 1e6
-            && (0...Int.max / 2).contains(startTick)
+    public var isValid: Bool { fault == nil }
+
+    /// The first setting out of range, in words, or nil.
+    public var fault: String? {
+        guard waterline != true || spatial else { return "audio waterline needs spatial sound" }
+        guard !clip.isEmpty else { return "audio needs a clip name" }
+        guard (0...4).contains(gain) else { return "audio gain is \(gain); use 0...4" }
+        guard (0.25...4).contains(pitch) else { return "audio pitch is \(pitch); use 0.25...4" }
+        guard referenceDistance >= 0.01 else { return "audio referenceDistance is \(referenceDistance) m; use at least 0.01 m" }
+        guard referenceDistance < maxDistance else {
+            return "audio maxDistance \(maxDistance) m must be greater than referenceDistance \(referenceDistance) m"
+        }
+        guard maxDistance <= 1e6 else { return "audio maxDistance is \(maxDistance) m; use at most 1e6 m" }
+        guard (0...Int.max / 2).contains(startTick) else { return "audio startTick must be 0 or later" }
+        return nil
     }
 }
 

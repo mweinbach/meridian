@@ -67,8 +67,11 @@ extension Game {
     }
 
     public func stirLiquid(_ id: String, at point: D3, velocity: V3, radius: Float) throws {
-        guard let tank = worldEntity(id), let settings = tank.liquid, point.inWorld,
-              (0.0001...1e6).contains(radius), length(velocity) <= 100 else { throw SceneError.invalidEntity(id) }
+        guard let tank = worldEntity(id) else { throw SceneError.invalidEntity(id, reason: "does not exist") }
+        guard let settings = tank.liquid else { throw SceneError.invalidEntity(id, reason: "has no liquid to stir") }
+        guard point.inWorld else { throw SceneError.invalidEntity(id, reason: "stir point must lie within 1e13 m of the origin") }
+        guard (0.0001...1e6).contains(radius) else { throw SceneError.invalidEntity(id, reason: "stir radius is \(radius) m; use 0.0001...1e6 m") }
+        guard length(velocity) <= 100 else { throw SceneError.invalidEntity(id, reason: "stir velocity must be at most 100 m/s") }
         let basis = Basis(tank)
         let delta = V3(basis.inverse(D3(velocity))), center = V3(basis.inverse(point - tank.position))
         liquidStates[id, default: LiquidState(settings: settings)].addVelocity(delta, at: center, radius: radius)
@@ -89,7 +92,8 @@ extension Game {
         liquidMeshes.removeAll(keepingCapacity: true)
         for id in liquidIDs {
             guard let tank = worldEntity(id), let recipe = tank.liquid else { continue }
-            let settings = effectiveLiquidSettings(recipe)
+            let authored = effectiveLiquidSettings(recipe)
+            let settings = simulationQuality.map { $0.liquid(authored) } ?? authored
             var obstacles: [LiquidObstacle] = []
             var bodies: [LiquidBody] = []
             if settings.collisions {
@@ -138,7 +142,7 @@ extension Game {
                     return next
                 })
             } else {
-                liquidStates[id, default: LiquidState(settings: settings)].step(
+                liquidStates[id, default: LiquidState(settings: authored)].step(
                     settings: settings, obstacles: obstacles, bodies: &bodies, velocityIterations: physics.velocityIterations)
                 // Commit in collider order before gathering the next tank.
                 // A single body may intersect several adjacent domains.

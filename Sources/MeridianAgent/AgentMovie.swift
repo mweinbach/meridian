@@ -8,12 +8,60 @@ extension Catalog {
         "fps": "24, 25, 30 or 60 fps, default 30", "width": "even output width, default 1920",
         "shutter": "degrees of motion integration, default 0 (sharp). Use 144...360 at 24 fps, 150...360 at 25, 180...360 at 30 or 360 at 60",
         "height": "even output height, default 1080", "exposure": "exposure offset in stops", "scale": "render scale 0.1...4",
-        "hud": "include on-screen captions and objective overlay", "mute": "omit all audio",
-        "overwrite": "replace an existing movie"
+        "hud": "include on-screen captions and objective overlay (SDR only)", "mute": "omit all audio",
+        "overwrite": "replace an existing movie",
+        "renderer": "metal (raster, default), metalPath (Metal path tracing) or cpuPath (CPU path tracing)",
+        "samples": "path tracing samples per pose, integer \(RayRenderer.sampleRange), default 16; needs a path renderer",
+        "bounces": "path tracing bounces, integer \(RayRenderer.bounceRange), default 3; needs a path renderer",
+        "denoise": "denoise each metalPath pose, default false",
+        "codec": "h264 (8-bit, default), hevc10 (Main10), prores422HQ or prores4444 (.mov only)",
+        "transform": "filmic (sRGB, default), filmicRec709 (BT.1886), pq or hlg (Rec.2020 HDR; hevc10 or ProRes)"
     ])
 }
 
 extension AgentSession {
+    /// Validate renderer, codec and colour choices with the job model before
+    /// launching the player, and translate them to its flags.
+    func movieOptions(_ a: Arguments) throws -> [String] {
+        var item = RenderJobItem(output: "check.mov")
+        if let raw = try a.optionalString("renderer") {
+            guard let renderer = RenderJobRenderer(rawValue: raw), renderer != .software else {
+                throw Fault("Expected renderer metal, metalPath or cpuPath")
+            }
+            item.renderer = renderer
+        }
+        if a.fields["samples"] != nil { item.samples = try a.integer("samples", default: 16) }
+        if a.fields["bounces"] != nil { item.bounces = try a.integer("bounces", default: 3) }
+        if a.fields["denoise"] != nil { item.denoise = try a.bool("denoise", default: false) }
+        if let raw = try a.optionalString("codec") {
+            guard let codec = MovieCodec(rawValue: raw) else { throw Fault("Expected codec \(MovieCodec.allCases.map(\.rawValue))") }
+            item.codec = codec
+        }
+        if let raw = try a.optionalString("transform") {
+            guard let transform = DisplayTransform(rawValue: raw) else {
+                throw Fault("Expected transform \(DisplayTransform.allCases.map(\.rawValue))")
+            }
+            item.transform = transform
+        }
+        if try a.bool("hud", default: false) { item.hud = true }
+        if (item.renderer ?? .metal).traces && item.samples == nil { item.samples = 16 }
+        let path = try a.string("path")
+        let plan: RenderJobPlan
+        do {
+            if !path.lowercased().hasSuffix(".mov") && item.codec?.requiresMOV == true { throw Fault("ProRes needs a .mov path") }
+            plan = try item.plan()
+        } catch let error as RenderJobError { throw Fault(error.message) }
+        var flags = ["--codec", plan.codec.rawValue, "--transform", plan.transform.rawValue]
+        switch plan.renderer {
+        case .metalPath: flags += ["--raytrace"]
+        case .cpuPath: flags += ["--cpu-trace"]
+        default: return flags
+        }
+        flags += ["--samples", "\(plan.samples)", "--bounces", "\(plan.bounces)"]
+        if plan.renderer == .metalPath { flags.append(plan.denoise ? "--denoise" : "--raw") }
+        return flags
+    }
+
     func renderMovie(_ a: Arguments) throws -> any Encodable {
         #if os(macOS)
         guard #available(macOS 26, *) else { throw Fault("Movie export requires macOS 26 or later") }
@@ -33,6 +81,7 @@ extension AgentSession {
         let shutter = try a.double("shutter", default: 0, in: 0...360)
         do { try MovieShutter.validate(shutter, fps: fps) }
         catch { throw Fault(String(describing: error)) }
+        let options = try movieOptions(a)
         let sequence = try a.optionalString("sequence")
         let clip: CutscenePlayback?
         if let sequence {
@@ -66,7 +115,7 @@ extension AgentSession {
                              "--fps", "\(fps)", "--duration", "\(Double(ticks) / 60)",
                              "--scale", "\(settings.scale)", "--exposure", "\(settings.exposure)"] +
                             (shutter > 0 ? ["--shutter", "\(shutter)"] : []) +
-                            (mute ? ["--mute"] : []) + (hud ? ["--hud"] : [])
+                            (mute ? ["--mute"] : []) + (hud ? ["--hud"] : []) + options
         // The player's actor-isolated AVFoundation export drains audio and video
         // asynchronously. Keep both its streams out of the MCP stdout transport.
         let pipe = Pipe()
@@ -80,8 +129,10 @@ extension AgentSession {
         guard process.terminationStatus == 0, let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
             throw Fault("Native movie capture failed. \(message)", code: "captureFailed")
         }
+        let summary = message.split(whereSeparator: \.isNewline).last { !$0.hasPrefix("{") }.map(String.init) ?? ""
         return JSON.object(["path": .string(path), "bytes": .integer(size), "ticks": .integer(ticks), "fps": .integer(fps),
-                             "width": .integer(width), "height": .integer(height), "audio": .bool(!mute)])
+                             "width": .integer(width), "height": .integer(height), "audio": .bool(!mute),
+                             "renderer": .string(summary.components(separatedBy: " · ").prefix(2).joined(separator: " · "))])
         #else
         throw Fault("Native movie capture requires macOS 26 or later")
         #endif

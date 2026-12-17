@@ -18,7 +18,7 @@ let package = Package(
         .target(name: "MeridianAgent", dependencies: ["Meridian"]),
         .executableTarget(name: "MeridianCLI", dependencies: ["Meridian", "MeridianAgent"]),
         .executableTarget(name: "MeridianMetal", dependencies: ["Meridian"]),
-        .executableTarget(name: "MeridianStudio", dependencies: ["Meridian"]),
+        .executableTarget(name: "MeridianStudio", dependencies: ["Meridian", "MeridianAgent"]),
         .target(name: "CAndroidApp", linkerSettings: [
             .linkedLibrary("android", .when(platforms: [.android])),
             .linkedLibrary("aaudio", .when(platforms: [.android])),
@@ -36,7 +36,7 @@ let package = Package(
         ]),
         .testTarget(name: "MeridianTests", dependencies: ["Meridian"]),
         .testTarget(name: "MeridianAgentTests", dependencies: ["MeridianAgent", "Meridian"]),
-        .testTarget(name: "MeridianStudioTests", dependencies: ["MeridianStudio", "Meridian"]),
+        .testTarget(name: "MeridianStudioTests", dependencies: ["MeridianStudio", "MeridianAgent", "Meridian"]),
         .testTarget(name: "MeridianAndroidTests", dependencies: ["MeridianAndroid", "Meridian"], path: "Android/Tests"),
     ]
 )

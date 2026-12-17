@@ -226,6 +226,19 @@ final class ProjectTests: XCTestCase {
         XCTAssertTrue(try session.projectOverview().unsavedChanges)
     }
 
+    /// A script saved on Windows ends its lines with two characters that Swift reads as one.
+    func testScriptsMayUseWindowsLineEndings() throws {
+        try create()
+        try send(#"{"op":"writeScript","path":"@scripts/layout.jsonl","commands":[{"op":"put","name":"Post"}]}"#)
+        let file = try session.scriptURL("@scripts/layout.jsonl")
+        let lines = [#"{"op":"put","name":"Post"}"#, "", #"{"op":"put","name":"Line","parent":"Post"}"#, #"{"op":"put","name":"Bad","mesh":"missing"}"#]
+        try Data(lines.joined(separator: "\r\n").utf8).write(to: file)
+        let error = try send(#"{"op":"runScript","path":"@scripts/layout.jsonl"}"#, ok: false)
+        guard case .string(let message) = try error.at("/message") else { return XCTFail("Missing diagnostic") }
+        XCTAssertTrue(message.contains("line 4"), message)
+        XCTAssertEqual(session.game.entities["Line"]?.parent, "Post")
+    }
+
     func testProjectScriptsComposeWithoutEscapingEditGroups() throws {
         try create()
         try send(#"{"op":"writeScript","path":"@scripts/rig.jsonl","commands":[{"op":"put","name":"Winch"}]}"#)

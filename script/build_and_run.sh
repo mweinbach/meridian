@@ -44,16 +44,21 @@ if [[ "$mode" == run && "$product" == meridian-metal ]]; then
     # Only our staged game may be relaunched. An editor can have unsaved work.
     pkill -f "^$executable( |$)" 2>/dev/null || true
 fi
-swift build -c release -j 4 --product "$product"
-bin="$(swift build -c release --show-bin-path)"
-mkdir -p "$root/dist"
-stage="$(mktemp -d "$root/dist/.meridian.XXXXXXXX")"
-trap 'rm -rf "$stage"' EXIT
-contents="$stage/$name.app/Contents"
-mkdir -p "$contents/MacOS"
-install -m 755 "$bin/$product" "$contents/MacOS/$name"
-if [[ "$product" == meridian-metal ]]; then
+if [[ "$product" == meridian-studio ]]; then
+    # Studio carries the engine command and the agent plugin, as a release does.
+    MERIDIAN_SKIP_RECIPES=1 "$root/script/package.sh" --app-only >/dev/null
+    stage="$(mktemp -d "$root/dist/.meridian.XXXXXXXX")"
+    trap 'rm -rf "$stage"' EXIT
+else
+    swift build -c release -j 4 --product meridian-metal
     swift build -c release -j 4 --product meridian
+    bin="$(swift build -c release --show-bin-path)"
+    mkdir -p "$root/dist"
+    stage="$(mktemp -d "$root/dist/.meridian.XXXXXXXX")"
+    trap 'rm -rf "$stage"' EXIT
+    contents="$stage/$name.app/Contents"
+    mkdir -p "$contents/MacOS"
+    install -m 755 "$bin/meridian-metal" "$contents/MacOS/$name"
     "$bin/meridian" bundle "$scene" "$contents/Resources"
     if [[ -f "$scene/CREDITS.md" ]]; then
         install -m 644 "$scene/CREDITS.md" "$contents/Resources/CREDITS.md"
@@ -67,8 +72,7 @@ if [[ "$product" == meridian-metal ]]; then
         done
         iconutil -c icns "$icon" -o "$contents/Resources/AppIcon.icns"
     fi
-fi
-cat >"$contents/Info.plist" <<PLIST
+    cat >"$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -81,19 +85,20 @@ cat >"$contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-if [[ -f "$contents/Resources/AppIcon.icns" ]]; then
-    plutil -insert CFBundleIconFile -string "AppIcon.icns" "$contents/Info.plist"
-fi
-codesign --force --sign - "$stage/$name.app"
-codesign --verify --strict "$stage/$name.app"
-if [[ -e "$app" ]]; then
-    existing="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
-    [[ "$existing" == "$identifier" ]] || { echo "Another app already exists at $app" >&2; exit 1; }
-    mv "$app" "$stage/previous.app"
-fi
-if ! mv "$stage/$name.app" "$app"; then
-    if [[ -d "$stage/previous.app" ]]; then mv "$stage/previous.app" "$app"; fi
-    exit 1
+    if [[ -f "$contents/Resources/AppIcon.icns" ]]; then
+        plutil -insert CFBundleIconFile -string "AppIcon.icns" "$contents/Info.plist"
+    fi
+    codesign --force --sign - "$stage/$name.app"
+    codesign --verify --strict "$stage/$name.app"
+    if [[ -e "$app" ]]; then
+        existing="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
+        [[ "$existing" == "$identifier" ]] || { echo "Another app already exists at $app" >&2; exit 1; }
+        mv "$app" "$stage/previous.app"
+    fi
+    if ! mv "$stage/$name.app" "$app"; then
+        if [[ -d "$stage/previous.app" ]]; then mv "$stage/previous.app" "$app"; fi
+        exit 1
+    fi
 fi
 launch() {
     if [[ ${#args[@]} == 0 ]]; then /usr/bin/open -n "$app"

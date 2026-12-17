@@ -1,0 +1,171 @@
+import Foundation
+import Meridian
+
+extension Catalog {
+    static let materialCommands: [String: Operation] = [
+        "material": Operation("Manage the scene's named surface materials. Bind with put.visualMaterial; an entity's inline color tints, emission adds (its map and strength override), nonzero metallic, roughness other than 0.7 and any map, shading, alphaCutoff, uv or physicalMaterial override the material.", required: ["action"], [
+            "action": "list | get | set | rename | remove | assign | users | extract",
+            "name": "material key; built-in presets: \(VisualMaterial.presets.keys.sorted().joined(separator: ", "))",
+            "base": "set: copy a material or preset before applying fields",
+            "color": "base color linear RGB", "emission": "emitted radiance linear RGB",
+            "emissionMap": "color texture key whose texels scale emission, or null; with no emission color the map glows at its own values",
+            "emissionStrength": "multiplier on emitted radiance, 0...65504, or null for 1",
+            "metallic": "0...1", "roughness": "0...1",
+            "texture": "sRGB color texture key or null", "normalMap": "normal key or null", "orm": "ORM key or null",
+            "height": "height texture key or null; exported as USD displacement",
+            "shading": "standard | foliage | skin | hair | fabric | eye | glass or null",
+            "alphaCutoff": "alpha test in 0...1 or null", "uv": "uvMapping object or null",
+            "physicalMaterial": "physical material for contact mechanics or null",
+            "to": "rename: new key", "entities": "assign: entity IDs", "entity": "extract: entity whose inline look becomes the material",
+            "keepOverrides": "assign: keep each entity's inline look as overrides, default true; false resets it to neutral"
+        ])
+    ]
+}
+
+private struct MaterialListing: Encodable {
+    let materials: [String: VisualMaterial]
+    let presets: [String]
+    let users: [String: [String]]
+}
+
+extension AgentSession {
+    func material(_ a: Arguments) throws -> any Encodable {
+        let action = try a.string("action")
+        let allowed: Set<String>
+        switch action {
+        case "list": allowed = []
+        case "get", "users", "remove": allowed = ["name"]
+        case "set": allowed = ["name", "base", "color", "emission", "metallic", "roughness", "texture", "normalMap", "orm",
+                               "height", "shading", "alphaCutoff", "uv", "physicalMaterial", "emissionMap", "emissionStrength"]
+        case "rename": allowed = ["name", "to"]
+        case "assign": allowed = ["name", "entities", "keepOverrides"]
+        case "extract": allowed = ["name", "entity"]
+        default: throw Fault("Unknown material action \(action)")
+        }
+        for key in a.fields.keys where !["op", "id", "action"].contains(key) && !allowed.contains(key) {
+            throw Fault("\(key) does not apply to material \(action)")
+        }
+        do {
+            return try materialAction(action, a)
+        } catch let error as SceneError {
+            throw Fault(Self.describe(error))
+        }
+    }
+
+    private static func describe(_ error: SceneError) -> String {
+        switch error {
+        case .missingAsset(let key): "Unknown material, texture or physical material \(key)"
+        case .invalidAsset(let key): "Invalid or reserved material \(key)"
+        case .invalidEntity(let id, let reason?): "Material rejected by entity \(id): \(reason)"
+        case .invalidEntity(let id, nil): "Material is in use or rejected by entity \(id)"
+        case .invalidSnapshot(let reason): reason ?? "Invalid scene"
+        }
+    }
+
+    func uvMapping(_ value: JSON) throws -> UVMapping {
+        try Catalog.mapping.decode(value, at: "uv") { args in
+            guard let projection = try UVMapping.Projection(rawValue: args.string("projection", default: "original")) else {
+                throw Fault("Unknown UV projection")
+            }
+            let mapping = try UVMapping(projection: projection, scale: args.vector("scale", default: V2(repeating: 1)),
+                                        offset: args.vector("offset", default: .zero), rotation: args.float("rotation", default: 0),
+                                        blend: args.float("blend", default: 0))
+            guard mapping.blend == 0 || projection == .box else { throw Fault("blend needs the box projection") }
+            guard UVMapping.blendRange.contains(mapping.blend) else { throw Fault("blend must be in 0...0.5") }
+            guard mapping.isValid else { throw Fault("Invalid UV transform") }
+            return mapping
+        }
+    }
+
+    private func materialAction(_ action: String, _ a: Arguments) throws -> any Encodable {
+        switch action {
+        case "list":
+            let names = Set(game.entities.values.compactMap(\.visualMaterial))
+            return MaterialListing(materials: game.visualMaterials, presets: VisualMaterial.presets.keys.sorted(),
+                                   users: Dictionary(uniqueKeysWithValues: names.map { ($0, game.visualMaterialUsers($0)) }))
+        case "get":
+            let name = try a.string("name")
+            guard let value = game.visualMaterial(named: name) else { throw Fault("Unknown material \(name)", code: "notFound") }
+            return value
+        case "users": return game.visualMaterialUsers(try a.string("name"))
+        case "remove":
+            let name = try a.string("name")
+            guard game.visualMaterials[name] != nil else { throw Fault("Unknown material \(name)", code: "notFound") }
+            let users = game.visualMaterialUsers(name)
+            guard users.isEmpty else { throw Fault("Material \(name) is used by \(users.joined(separator: ", "))") }
+            try game.setVisualMaterial(nil, named: name)
+            return changed(["removed": name])
+        case "rename":
+            let name = try a.string("name"), to = try a.string("to")
+            try game.renameVisualMaterial(name, to: to)
+            return changed(["name": to])
+        case "assign":
+            let name = try a.mapName("name", keeping: nil)
+            let ids = try a.array("entities").map { value -> String in
+                guard case .string(let id) = value else { throw Fault("entities must be strings") }
+                return id
+            }
+            try game.assignVisualMaterial(name, to: ids, keepOverrides: a.bool("keepOverrides", default: true))
+            return changed(ids.compactMap { game.entities[$0] })
+        case "extract":
+            return changed(try game.extractVisualMaterial(from: a.string("entity"), as: a.string("name")))
+        default:
+            let name = try a.string("name")
+            var m: VisualMaterial
+            if let base = try a.optionalString("base") {
+                guard let source = game.visualMaterial(named: base) else { throw Fault("Unknown base material \(base)") }
+                m = source
+            } else { m = game.visualMaterials[name] ?? VisualMaterial() }
+            m.color = try a.vector("color", default: m.color)
+            m.emission = try a.vector("emission", default: m.emission)
+            m.metallic = try a.float("metallic", default: m.metallic)
+            m.roughness = try a.float("roughness", default: m.roughness)
+            m.texture = try a.mapName("texture", keeping: m.texture)
+            m.normalMap = try a.mapName("normalMap", keeping: m.normalMap)
+            m.orm = try a.mapName("orm", keeping: m.orm)
+            m.height = try a.mapName("height", keeping: m.height)
+            m.emissionMap = try a.mapName("emissionMap", keeping: m.emissionMap)
+            m.emissionStrength = try a.patch("emissionStrength", m.emissionStrength)
+            m.shading = try a.patch("shading", m.shading)
+            m.alphaCutoff = try a.patch("alphaCutoff", m.alphaCutoff)
+            if let value = a.fields["uv"] { m.uv = value == .null ? nil : try uvMapping(value) }
+            m.physicalMaterial = try a.mapName("physicalMaterial", keeping: m.physicalMaterial)
+            guard m.isValid else { throw Fault("Use radiance colors, metallic, roughness and alphaCutoff in 0...1, emissionStrength in 0...65504 and a valid UV transform") }
+            try game.setVisualMaterial(m, named: name)
+            return changed(m)
+        }
+    }
+}
+
+extension MCPServer {
+    static let interchangeOperations: Set<String> = ["material", "exportUSD", "importUSD"]
+
+    func interchangeShape(_ name: String, operation: String) -> [String: JSON] {
+        func number(_ low: Double, _ high: Double, integer: Bool = false, nullable: Bool = false) -> [String: JSON] {
+            let type = JSON.string(integer ? "integer" : "number")
+            return ["type": nullable ? .array([type, .string("null")]) : type, "minimum": .real(low), "maximum": .real(high)]
+        }
+        let nullableString: [String: JSON] = ["type": .array([.string("string"), .string("null")])]
+        switch name {
+        case "action":
+            return ["type": .string("string"), "enum": .array(["list", "get", "set", "rename", "remove", "assign", "users", "extract"].map(JSON.string))]
+        case "color", "emission":
+            return ["type": .string("array"), "items": .object(["type": .string("number"), "minimum": .integer(0)]),
+                    "minItems": .integer(3), "maxItems": .integer(3)]
+        case "metallic", "roughness": return number(0, 1)
+        case "alphaCutoff": return number(0, 1, nullable: true)
+        case "texture", "normalMap", "orm", "height", "physicalMaterial", "emissionMap": return nullableString
+        case "emissionStrength": return number(0, 65504, nullable: true)
+        case "name" where operation == "material": return nullableString
+        case "shading":
+            return ["type": .array([.string("string"), .string("null")]),
+                    "enum": .array(ShadingModel.allCases.map { JSON.string($0.rawValue) } + [.null])]
+        case "entities": return ["type": .string("array"), "items": .object(["type": .string("string")])]
+        case "keepOverrides", "deforming", "camera", "lights": return ["type": .string("boolean")]
+        case "ticks": return number(0, Double(USDExportOptions.maximumTicks), integer: true)
+        case "stride": return number(1, 600, integer: true)
+        case "aspect": return number(0.1, 10)
+        default: return ["type": .string("string")]
+        }
+    }
+}

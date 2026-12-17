@@ -87,6 +87,12 @@ public final class EnvironmentProbe: Sendable {
         }
         self.init(panorama: pixels)
     }
+
+    /// A Radiance .hdr or OpenEXR panorama, told apart by its first bytes.
+    public convenience init(file data: Data) throws {
+        guard data.starts(with: [0x76, 0x2f, 0x31, 0x01]) else { try self.init(radiance: data); return }
+        try self.init(panorama: Texture2D(environmentEXR: data))
+    }
 }
 
 public struct ImageLighting: Sendable, Equatable {

@@ -1,19 +1,38 @@
 import Foundation
 
 extension Game {
-    public var activeCutscene: Cutscene? { playback.flatMap { cutscenes[$0.name] } }
+    /// The playing sequence. A shot that hides or shows entities adds
+    /// visibility tracks after the sequence's own, cached per shot.
+    public var activeCutscene: Cutscene? {
+        guard let playback, let sequence = cutscenes[playback.name] else { return nil }
+        guard sequence.shots?.contains(where: \.changesVisibility) == true else { return sequence }
+        let index = shotIndex(in: sequence, playback: playback)
+        if let cached = presentedShot, cached.name == playback.name, cached.shot == index { return cached.sequence }
+        var staged = sequence
+        if let index, let shot = sequence.shots?[index], shot.changesVisibility {
+            staged.tracks = (sequence.tracks ?? []) + shot.visibilityTracks
+        }
+        presentedShot = (playback.name, index, staged)
+        return staged
+    }
 
     public var cutsceneStatus: CutsceneStatus? {
         guard let playback, let shot = activeCutscene else { return nil }
-        let caption = shot.cues?.first { $0.caption != nil && $0.active(at: playback.tick) }?.caption
+        let caption = shot.caption(at: playback.tick)
         return CutsceneStatus(name: playback.name, tick: playback.tick, duration: shot.duration,
                               paused: playback.paused, skippable: shot.skippable ?? true, caption: caption)
     }
 
     public func setCutscene(_ cutscene: Cutscene?, named name: String) throws {
         if let cutscene {
-            guard cutscenes.count < 256 || cutscenes[name] != nil else { throw SceneError.invalidSnapshot }
-            try cutscene.validate(name: name, entities: entities, assets: assets)
+            guard cutscenes.count < 256 || cutscenes[name] != nil else {
+                throw SceneError.invalidSnapshot(reason: "The scene already has 256 cutscenes; remove one or reuse a name")
+            }
+            try cutscene.validate(name: name, entities: entities, assets: assets, lights: environment.lights.count,
+                                  presets: environmentPresets)
+            try validateEdits(replacing: name, with: cutscene)
+        } else if edits.values.contains(where: { $0.clips.contains { $0.sequence == name } }) {
+            throw TrackError("An edit uses sequence \(name); remove its clips first")
         } else if mission?.steps.contains(where: { $0.cutscene == name }) == true ||
                     triggers.values.contains(where: { $0.enter?.cutscene == name || $0.exit?.cutscene == name }) {
             throw SceneError.invalidAsset(name)
@@ -21,13 +40,16 @@ extension Game {
         if playback?.name == name { stopCutscene() }
         let old = cutscenes[name]
         if old?.actors?.keys != cutscene?.actors?.keys || old?.clips?.keys != cutscene?.clips?.keys ||
-            old?.reaches?.keys != cutscene?.reaches?.keys { invalidateOcean() }
+            old?.reaches?.keys != cutscene?.reaches?.keys || old?.tracks != cutscene?.tracks ||
+            old?.poses?.keys != cutscene?.poses?.keys { invalidateOcean() }
         cutscenes[name] = cutscene
     }
 
     public func playCutscene(_ name: String, at tick: Int = 0) throws {
         guard let shot = cutscenes[name] else { throw SceneError.missingAsset(name) }
-        guard (0..<shot.duration).contains(tick) else { throw SceneError.invalidSnapshot }
+        guard (0..<shot.duration).contains(tick) else {
+            throw SceneError.invalidSnapshot(reason: "Cutscene \(name) runs ticks 0..<\(shot.duration); tick \(tick) is outside it")
+        }
         beginPlayback(name, at: tick)
     }
 
@@ -40,7 +62,10 @@ extension Game {
     }
 
     public func seekCutscene(to tick: Int) throws {
-        guard let shot = activeCutscene, (0..<shot.duration).contains(tick) else { throw SceneError.invalidSnapshot }
+        guard let shot = activeCutscene else { throw SceneError.invalidSnapshot(reason: "No cutscene is playing, so there is nothing to seek") }
+        guard (0..<shot.duration).contains(tick) else {
+            throw SceneError.invalidSnapshot(reason: "The playing cutscene runs ticks 0..<\(shot.duration); tick \(tick) is outside it")
+        }
         if playback?.tick != tick {
             playback?.tick = tick
             placeCostumes(after: shot, before: nil)
@@ -57,12 +82,7 @@ extension Game {
     }
 
     private func placeCostumes(after old: Cutscene?, before new: Cutscene?) {
-        var staged = Set<String>()
-        for shot in [old, new].compactMap({ $0 }) {
-            if let actors = shot.actors { staged.formUnion(actors.keys) }
-            if let clips = shot.clips { staged.formUnion(clips.keys) }
-            if let reaches = shot.reaches { staged.formUnion(reaches.keys) }
-        }
+        let staged = [old, new].compactMap { $0 }.reduce(into: Set<String>()) { $0.formUnion($1.stagedEntities) }
         if !staged.isEmpty { placeCostumes(on: staged) }
     }
 
@@ -96,6 +116,13 @@ extension Game {
         guard let current = playback, let shot = activeCutscene, !current.paused else { return }
         if current.tick + 1 >= shot.duration { stopCutscene(); return }
         playback?.tick += 1
+        // A shot boundary is a cut for everything the sequence stages, with
+        // or without a pinned shot: a pin changes the view, never the
+        // simulation, so a shot, a clip and a cache of the sequence agree.
+        if shot.shots != nil, shot.shotIndex(at: current.tick) != shot.shotIndex(at: current.tick + 1) {
+            let staged = shot.stagedEntities
+            if !staged.isEmpty { placeCostumes(on: staged) }
+        }
         if let actors = shot.actors {
             var jumps = Set<String>()
             for (id, keys) in actors {
@@ -106,14 +133,27 @@ extension Game {
             }
             if !jumps.isEmpty { placeCostumes(on: jumps) }
         }
+        if let tracks = shot.tracks {
+            // A constant key is a cut: settle cloth and hair at the new pose.
+            let jumps = Set(tracks.compactMap { track -> String? in
+                guard let id = track.movesEntity, let curve = track.channels.first else { return nil }
+                let i = curve.segment(containing: Double(current.tick + 1))
+                return curve.keys[i].tick == Double(current.tick + 1) && i > 0 && curve.keys[i - 1].shape == .constant ? id : nil
+            })
+            if !jumps.isEmpty { placeCostumes(on: jumps) }
+        }
     }
 
     /// Resolve staging through parents and joint attachments. Gameplay queries
     /// continue to use worldEntity, independent of temporary visual blocking.
     public func presentedEntity(_ id: String) -> Entity? {
         guard let entity = entities[id] else { return nil }
-        if entity.parent == nil && avatar?.entity != id && activeCutscene?.actors?[id] == nil { return entity }
-        if avatar == nil && activeCutscene?.actors == nil && activeCutscene?.clips == nil && activeCutscene?.reaches == nil {
+        // Property tracks can move an ancestor, so take the posed path for them.
+        let tracked = activeCutscene?.tracks?.animatesEntities == true
+            || animations.values.contains { $0.tracks.animatesEntities } || posesNeedPresentation
+        if !tracked && entity.parent == nil && avatar?.entity != id && activeCutscene?.actors?[id] == nil { return entity }
+        if !tracked && avatar == nil && activeCutscene?.actors == nil && activeCutscene?.clips == nil
+            && activeCutscene?.reaches == nil {
             return worldEntity(id)
         }
         return entity.resolved(in: entities, models: assets.models, clock: poseClock)
@@ -123,11 +163,26 @@ extension Game {
     /// left alone, including first-person look, third-person spring arm and FOV.
     public var viewCamera: Camera {
         guard let shot = activeCutscene, let playback else { return camera }
-        return sequenceCamera(shot, at: playback.tick)
+        return sequenceCamera(shot, at: playback.tick, pinned: playback.shot, fraction: presentationFraction)
     }
 
-    func sequenceCamera(_ shot: Cutscene, at tick: Int) -> Camera {
-        let (a, b, t) = shot.cameras.segment(at: tick)
+    /// A shot bound to a camera entity looks through it; other ticks use the
+    /// sequence's camera keys and camera tracks. The shot's lens comes last.
+    func sequenceCamera(_ shot: Cutscene, at tick: Int, pinned: String? = nil, fraction: Double = 0) -> Camera {
+        let index = pinned.flatMap { name in shot.shots?.firstIndex { $0.name == name } } ?? shot.shotIndex(at: tick)
+        let take = index.map { shot.shots![$0] }
+        var eye: Camera
+        if let id = take?.camera, let view = cameraView(id) { eye = view }
+        else {
+            eye = keyedCamera(shot, at: tick, fraction: fraction)
+            if let tracks = shot.tracks { tracks.apply(to: &eye, at: Double(tick) + fraction) }
+        }
+        take?.adjust(&eye)
+        return eye
+    }
+
+    func keyedCamera(_ shot: Cutscene, at tick: Int, fraction: Double = 0) -> Camera {
+        let (a, b, t) = fraction == 0 ? shot.cameras.segment(at: tick) : shot.cameras.segment(at: Double(tick) + fraction)
         var eye = a.camera(in: self)
         if t == 0 { return eye }
         let end = b.camera(in: self)
@@ -164,13 +219,25 @@ extension Game {
     }
 
     var authoredEnvironment: SceneEnvironment {
-        var sky = environment
-        if let cycle = environment.cycle, cycle.duration > 0, !cycle.keys.isEmpty {
+        let take = currentShot
+        var sky = take?.base(environment, presets: environmentPresets) ?? environment
+        if let cycle = sky.cycle, cycle.duration > 0, !cycle.keys.isEmpty {
             sky = sky.applying(cycle.keys.segment(at: tick % cycle.duration, loop: cycle.duration))
         }
+        let f = presentationFraction
+        for loop in orderedLoops { loop.tracks.apply(to: &sky, at: loop.time(at: Double(tick) + f)) }
         if let playback, let keys = activeCutscene?.sky {
-            sky = sky.applying(keys.segment(at: playback.tick))
+            sky = sky.applying(f == 0 ? keys.segment(at: playback.tick) : keys.segment(at: Double(playback.tick) + f))
         }
+        if let playback, let tracks = activeCutscene?.tracks { tracks.apply(to: &sky, at: Double(playback.tick) + f) }
+        if let radius = take?.shadowRadius { sky.shadowRadius = radius }
         return sky
+    }
+}
+
+extension Cutscene {
+    /// The caption on screen at a sequence tick.
+    public func caption(at tick: Int) -> String? {
+        cues?.first { $0.caption != nil && $0.active(at: tick) }?.caption
     }
 }

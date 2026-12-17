@@ -11,9 +11,9 @@ struct ScenePatch {
         var action: String { before == nil ? "add" : after == nil ? "remove" : "update" }
     }
     private static let groups: Set<String> = [
-        "entities", "environment", "meridianAssets", "shapes", "cutscenes", "joints",
+        "entities", "environment", "meridianAssets", "shapes", "cutscenes", "joints", "bodyJoints", "couplings", "ragdolls",
         "routes", "triggers", "slides", "footstepSounds", "clothMotion", "groomMotion", "liquidStates",
-        "garmentMotion", "basinStates", "environmentPresets", "physics", "physicalMaterials"
+        "garmentMotion", "basinStates", "environmentPresets", "physics", "physicalMaterials", "visualMaterials"
     ]
     let changes: [Change]
     let conflicts: [String]

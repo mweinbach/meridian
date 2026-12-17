@@ -16,7 +16,7 @@ extension Editor {
         finishGesture()
         syncSequenceSelection()
         showingDirector.toggle()
-        if showingDirector { showingMission = false }
+        if showingDirector { showingMission = false; showingTimeline = true; timeline.loop = nil }
         if tool == .sculpt { tool = .move }
     }
 
@@ -57,9 +57,10 @@ extension Editor {
         let editingReach = shot.reaches != sequence?.reaches
         edit { game in
             do { try game.setCutscene(shot, named: sequenceName) }
-            catch SceneError.invalidSnapshot {
-                throw StudioError.message("Keep keys in order and captions within the sequence without overlapping.")
-            } catch SceneError.invalidEntity(let id) {
+            catch SceneError.invalidSnapshot(let reason) {
+                throw StudioError.message(reason ?? "Keep keys in order and captions within the sequence without overlapping.")
+            } catch SceneError.invalidEntity(let id, let reason) {
+                if let reason { throw StudioError.message("“\(id)”: \(reason).") }
                 if editingReach {
                     throw StudioError.message("Choose three connected joints in order and keep reach weights between 0% and 100%.")
                 }

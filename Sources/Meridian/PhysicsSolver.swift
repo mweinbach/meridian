@@ -15,40 +15,6 @@ struct AxisResponse {
     }
 }
 
-/// Opposing torques act about the tangent axis of the relative spin.
-/// The same accumulated normal load that bounds friction bounds this
-/// rolling moment. An implicit angular impulse cannot reverse the roll.
-private struct RollingResistance {
-    let axis, responseA, responseB: D3
-    let inverse, radius, arm, before: Double
-    private(set) var impulse = 0.0
-
-    init?(_ a: RigidBody, _ b: RigidBody, contact: ContactSurface, normal: D3, slip: Double) {
-        guard contact.rollingLimit > 0 else { return nil }
-        let spin = a.motion.angular - b.motion.angular
-        let tangent = spin - normal * spin.projected(on: normal)
-        before = tangent.norm
-        radius = contact.rollingRadius
-        guard before * radius > max(1e-9, slip) else { return nil }
-        axis = tangent / before
-        responseA = a.inverseInertia(axis)
-        responseB = b.inverseInertia(axis)
-        inverse = axis.projected(on: responseA + responseB)
-        guard inverse > 0 else { return nil }
-        arm = contact.rollingLimit * (1 - slip / (before * radius))
-    }
-
-    mutating func solve(_ a: inout RigidMotion, _ b: inout RigidMotion, load: Double) -> Double {
-        let speed = axis.projected(on: a.angular - b.angular)
-        let next = min(arm * load, max(-arm * load, impulse - speed / inverse))
-        let delta = next - impulse
-        impulse = next
-        a.angular += responseA * delta
-        b.angular -= responseB * delta
-        return abs(delta) * inverse * radius
-    }
-}
-
 struct PhysicsConstraint {
     /// The unit generalized impulse of a broad hit is the sum of all
     /// loaded rows divided by their total normal impulse. Evaluate its
@@ -66,7 +32,23 @@ struct PhysicsConstraint {
     }
 
     let i, j, report: Int
+    /// Manifold key of the two shapes, which may be fixtures of i and j.
+    let shapes: UInt64
     let point: D3
+    private let feature: ContactFeature
+    private let warm: ContactLoad?
+    /// Closing speed (m/s) at or above which a contact counts as a blow: it may
+    /// bounce when restitution is set, and may not raise a kept warm-start load.
+    static let blowSpeed = 0.5
+
+    /// The approach is no faster than the loads driving it: support, not a blow.
+    private let steady: Bool
+    /// Already touching at the start of the slice (under each body's own normal
+    /// drive, so equal-gravity dynamic pairs keep their floor-like clearance)
+    /// and closing slower than `blowSpeed`. Used by `PhysicsChange.carried` to
+    /// retain a warm-start load only when the velocity solve leaves closing speed.
+    private let mayCarry: Bool
+    private let carryNoise: Double
     private let localA: V3
     private let localB: V3?
     private let ra, rb: D3
@@ -78,15 +60,27 @@ struct PhysicsConstraint {
     private let incoming: V3
     private let water: FluidContact?
     private let wetness: Float
-    private var rolling: RollingResistance?
+    private var rolling, twist: TurningResistance?
+    /// With `shared`: the moment against spin is bounded by what the
+    /// friction against sliding leaves of the point's budget.
+    private let shares: Bool
     private var displacement = 0.0, slide = SIMD2<Double>.zero
     private(set) var impulse = 0.0
+    /// Whether the row can move each of its bodies. One that cannot be
+    /// moved is read by the solve and never written.
+    var movesA: Bool { massA > 0 }
+    var movesB: Bool { massB > 0 }
 
     init(_ i: Int, _ j: Int, report: Int, a: RigidBody, b: RigidBody, hit: PhysicsHit,
-         point: D3, surface: ContactSurface, localA: V3, localB: V3?, duration: Double) {
+         point: D3, surface: ContactSurface, localA: V3, localB: V3?, duration: Double,
+         shapes: UInt64 = 0, warm: ContactLoad? = nil, holds: Bool = true, face: Bool = false,
+         stacked: Bool = true) {
         self.i = i
         self.j = j
         self.report = report
+        self.shapes = shapes
+        self.warm = warm
+        feature = hit.feature
         self.point = point
         self.localA = localA
         self.localB = localB
@@ -106,19 +100,69 @@ struct PhysicsConstraint {
         // Reconstruct the normal gap at the start of this swept slice.
         // A fall across a real gap can strike even within the first slice.
         // Sustained loads include buoyancy, drag and the induced torque.
-        let touching = hit.depth + speed * duration >= -slop
         let driven = a.external.velocity(at: ra) - b.external.velocity(at: rb)
         let bias = max(0, -driven.projected(on: n))
+        // A resting body is put back where the slice found it, so it may
+        // rest a hair clear of the surface: by no more than its loads
+        // carry it in the slice, which is how it came to touch, and no
+        // farther than a fall that lands slower than a tenth of a metre a
+        // second. Across a wider gap it strikes.
+        let clear = holds && bias > 0 ? min(bias * duration, 0.005 * duration / bias) : 0
+        let touching = hit.depth + speed * duration >= -slop - clear
         // A nearby CCD split can be arbitrarily short. Use the fixed
         // clock for the noise floor so that it cannot mask a real blow.
-        supportSpeed = touching ? bias + slop / Game.timeStep : 1e-6
+        let noise = slop / Game.timeStep
+        supportSpeed = touching ? bias + noise : 1e-6
+        steady = -speed <= supportSpeed
+        // Between two dynamic bodies in the same gravity, `driven` cancels to
+        // zero even when they rest on each other; use each body's own inward
+        // normal drive for the start-of-slice clearance so `carried` keeps
+        // already-touching dynamic-dynamic contacts while rejecting gap drops.
+        let drive = max(bias, max(0, -a.external.velocity(at: ra).projected(on: n)),
+                        max(0, b.external.velocity(at: rb).projected(on: n)))
+        let carryClear = holds && drive > 0 ? min(drive * duration, 0.005 * duration / drive) : 0
+        mayCarry = hit.depth + speed * duration >= -slop - carryClear && -speed < Self.blowSpeed
+        // A flat face patch (with a centroid `meanSupport` row across 3+ corners)
+        // shares its weight across redundant rows. When a stack rocks, keeping a
+        // corner or re-impact row on a sub-slop-per-slice residual ratchets the
+        // tilt from side to side. Require a residual closing past `slop` within
+        // the slice itself (`slop / duration`), while keeping the per-tick floor
+        // (`slop / Game.timeStep`) for single-point and edge contacts.
+        carryNoise = face ? (duration > 0 ? max(noise, slop / duration) : .infinity) : noise
         let other = j == 0 ? a.material : b.material
         let restitution = pair?.restitution ?? Double(min(a.material.restitution, other.restitution))
-        bounce = speed < -max(0.5, supportSpeed) ? -speed * restitution : 0
+        // Clipped flat face patches keep up to 8 corners down to `-margin`
+        // (`depth < 0`) plus a centroid `meanSupport` row averaging their
+        // depths. `correction` already allows the position pass to close those
+        // gaps; match it in the velocity pass with the speculative target
+        // `depth / duration` for already-touching, slow-closing rows
+        // (`mayCarry`) so hovering corners and the centroid cannot catch a
+        // tilting face in mid-air and pry the touching corner off. Apply it to
+        // every `ContactPatch.general` flat face patch (`a.shape != nil ||
+        // b.shape != nil`) and to primitive box-box flat face patches on coarse
+        // slices where `clear` / `carryClear` saturates (`drive * drive >
+        // 0.005`, i.e. 1 and 2 substeps under standard gravity). Fast blows
+        // keep restitution, gap-crossing landings stay untouched, and
+        // default-substep `BoxTest` / 2-point patches stay on `0` (where
+        // speculative bias reduced `carried` warm-start retention on `pile` and
+        // `ragdolls` and lowered damping on `bridge`).
+        if speed < -max(Self.blowSpeed, supportSpeed) {
+            bounce = -speed * restitution
+        } else if stacked && mayCarry && face && (a.shape != nil || b.shape != nil || drive * drive > 0.005)
+            && hit.depth < 0 && duration > 0 {
+            bounce = hit.depth / duration
+        } else {
+            bounce = 0
+        }
         friction = pair?.friction ?? Double(a.material.friction * other.friction).squareRoot()
         if surface.rollingLimit > 0 {
-            rolling = RollingResistance(a, b, contact: surface, normal: n, slip: (incident - speed * n).norm)
+            let slide = incident - speed * n
+            rolling = surface.travels
+                ? TurningResistance(travelling: a, b, contact: surface, normal: n, slide: slide, driven: driven)
+                : TurningResistance(rolling: a, b, contact: surface, normal: n, slip: slide.norm, driven: driven)
         }
+        if surface.spinLimit > 0 { twist = TurningResistance(spinning: a, b, contact: surface, normal: n) }
+        shares = surface.shares
         // A no-slip rolling patch is stationary relative to the bed while
         // the sphere's center continues sweeping through the liquid.
         let av = rolling == nil ? va : a.motion.linear
@@ -141,7 +185,9 @@ struct PhysicsConstraint {
     /// Work is the final accumulated impulse dotted with the mean contact
     /// velocity across the solve. Measuring once here avoids counting the
     /// same energy on every iteration or when a friction row is relaxed.
-    func accumulate(in contact: inout Contact, a: RigidMotion, b: RigidMotion, load: inout PatchLoad) {
+    func accumulate(in contact: inout Contact, a: RigidMotion, b: RigidMotion, load: inout PatchLoad,
+                    thrust: inout D3) {
+        thrust += normal.axis * impulse + u.axis * slide.x + v.axis * slide.y
         let total = Double(contact.impulse) + impulse
         contact.point += (point - contact.point) * (impulse / total)
         let weight = Float(impulse / total)
@@ -181,10 +227,10 @@ struct PhysicsConstraint {
         let drag = u.axis * slide.x + v.axis * slide.y
         contact.frictionWork += Float(-0.5 * drag.projected(on: incident + after))
         if let rolling, rolling.impulse != 0 {
-            let final = rolling.axis.projected(on: a.angular - b.angular)
-            contact.rollingWork += Float(-0.5 * rolling.impulse * (rolling.before + final))
+            contact.rollingWork += Float(rolling.work(a, b))
             contact.rollingSpeed = max(contact.rollingSpeed, Float(roll))
         }
+        if let twist, twist.impulse != 0 { contact.rollingWork += Float(twist.work(a, b)) }
     }
 
     private func push(_ delta: Double, _ a: inout RigidMotion, _ b: inout RigidMotion) {
@@ -193,6 +239,59 @@ struct PhysicsConstraint {
         b.linear -= force * massB
         a.angular += normal.angularA * delta
         b.angular -= normal.angularB * delta
+    }
+
+    /// Start the solve from the load this point carried last time instead of
+    /// from zero. In a resting stack that is already the answer, and each
+    /// iteration only corrects what changed. Friction and rolling resume in
+    /// world axes and are clamped to the cone of the resumed normal load.
+    mutating func warmStart(_ a: inout RigidMotion, _ b: inout RigidMotion, duration: Double) {
+        guard let warm, warm.normal > 0 else { return }
+        impulse = warm.normal * duration
+        push(impulse, &a, &b)
+        rolling?.begin(&a, &b, warm.rolling * duration, load: impulse)
+        twist?.begin(&a, &b, warm.rolling * duration, load: impulse)
+        guard friction > 0, warm.friction != .zero else { return }
+        var next = SIMD2(warm.friction.projected(on: u.axis), warm.friction.projected(on: v.axis)) * duration
+        let limit = friction * impulse
+        let squared = (next * next).sum()
+        if squared > limit * limit { next *= limit / squared.squareRoot() }
+        slide = next
+        let drag = u.axis * next.x + v.axis * next.y
+        a.linear += drag * massA
+        b.linear -= drag * massB
+        a.angular += u.angularA * next.x + v.angularA * next.y
+        b.angular -= u.angularB * next.x + v.angularB * next.y
+    }
+
+    /// The sustained load to resume from. A slice that continuous collision
+    /// cut short, or a real blow (closing at or above `blowSpeed`), measures
+    /// an impulse and not the steady force, so it may not raise the estimate.
+    /// With `carry` (`PhysicsChange.carried`), an already-touching sustained
+    /// contact closing below `blowSpeed` also keeps its load when the velocity
+    /// solve still leaves closing speed past `slop / Game.timeStep` (or past
+    /// `slop / duration` on a flat face patch with a centroid `meanSupport`
+    /// row, so redundant corners cannot ratchet a rocking stack), so a contact
+    /// loaded across a joint or mass ratio cannot stay trapped in a cold start
+    /// while converged contacts keep the `steady` rule.
+    /// It may always lower the estimate: when the solver took back part of what
+    /// was resumed, the point no longer bears that much, and resuming the old
+    /// figure again would push the bodies apart.
+    func load(over duration: Double, sustained: Bool, a: RigidMotion = RigidMotion(), b: RigidMotion = RigidMotion(),
+              carry: Bool = true) -> ContactLoad? {
+        guard impulse > 0 else { return nil }
+        let scale = 1 / duration
+        let keep = sustained && (steady || (carry && mayCarry
+            && (a.velocity(at: ra) - b.velocity(at: rb)).projected(on: normal.axis) < -carryNoise))
+        if !keep {
+            guard let warm else { return nil }
+            if impulse * scale >= warm.normal { return warm }
+        }
+        // One moment in world axes: rolling about a tangent, spin about the normal.
+        var moment = rolling.map { $0.axis * ($0.impulse * scale) } ?? .zero
+        if let twist { moment += twist.axis * (twist.impulse * scale) }
+        return ContactLoad(feature: feature, normal: impulse * scale,
+                           friction: (u.axis * slide.x + v.axis * slide.y) * scale, rolling: moment)
     }
 
     /// Sequential impulses with unilateral normal constraints. Project the total
@@ -205,6 +304,16 @@ struct PhysicsConstraint {
         push(change, &a, &b)
         var error = abs(change) * normal.denominator
         if let angular = rolling?.solve(&a, &b, load: impulse) { error = max(error, angular) }
+        // One patch has one budget of friction. A corner sliding with the
+        // whole of it has none left to resist spin: so the bound against
+        // spin is the load less what the slide already takes, on the
+        // circle (slide / μN)² + (spin / arm N)² ≤ 1.
+        var turning = impulse
+        if shares, friction > 0 {
+            let budget = friction * impulse
+            turning = max(0, budget * budget - (slide * slide).sum()).squareRoot() / friction
+        }
+        if let angular = twist?.solve(&a, &b, load: turning) { error = max(error, angular) }
         if friction == 0 || (impulse == 0 && slide == .zero) { return error }
         let relative = a.velocity(at: ra) - b.velocity(at: rb)
         let x = relative.projected(on: u.axis), y = relative.projected(on: v.axis)

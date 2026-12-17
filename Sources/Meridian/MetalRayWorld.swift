@@ -7,9 +7,18 @@ import Metal
 private struct MetalRayObject {
     let object: ObjectUniforms
     let vertices, indices: UInt64
-    let albedo, normals, orm: MTLResourceID
+    let albedo, normals, orm, emissive: MTLResourceID
     let triangleCount: UInt32
-    let lightLimit: Float
+    let lightFirst: Int32
+    let lightDivisions: UInt32
+    let box: BoxUniforms
+    let forked: UInt32
+}
+
+/// How many patches the emitter list holds and the sum of their weights.
+private struct MetalRayEmitterCount {
+    var count: UInt32 = 0
+    var total: Float = 0
 }
 
 private struct MetalRayPrimitive {
@@ -86,15 +95,24 @@ final class MetalRayWorld {
     private var draws = [Draw]()
     private var resources = [any MTLResource]()
     private var objects: (any MTLBuffer)?
+    private var patches, densities: (any MTLBuffer)?
+    private var emitters = MetalRayEmitterCount()
+    private let empty: any MTLBuffer
     private var structure: (any MTLAccelerationStructure)?
     private var instanceCount: UInt32 = 0
     let white: any MTLTexture
 
     init(device: any MTLDevice) throws {
         white = try metalTexture(Texture2D(width: 1, height: 1, pixels: [V4(repeating: 1)]), device: device)
+        guard let empty = device.makeBuffer(length: 64, options: .storageModeShared) else {
+            throw MetalFailure("Cannot allocate Metal ray light buffer")
+        }
+        self.empty = empty
     }
 
     var isEmpty: Bool { structure == nil }
+    /// Bound in place of a light list a scene does not have.
+    var emptyBuffer: any MTLBuffer { empty }
 
     func matches(_ next: [Draw]) -> Bool {
         guard draws.count == next.count else { return false }
@@ -109,7 +127,8 @@ final class MetalRayWorld {
                   x.liquidIsOpen == y.liquidIsOpen, x.liquidFrequencies == y.liquidFrequencies,
                   x.liquidStrength == y.liquidStrength, x.albedo === y.albedo,
                   x.basinResponse == y.basinResponse,
-                  x.normalMap === y.normalMap, x.orm === y.orm else { return false }
+                  x.normalMap === y.normalMap, x.orm === y.orm, x.emissionMap === y.emissionMap,
+                  x.boxBlend == y.boxBlend, x.forked == y.forked else { return false }
         }
         return true
     }
@@ -119,6 +138,9 @@ final class MetalRayWorld {
         encoder.setAccelerationStructure(structure, bufferIndex: 2)
         encoder.setBuffer(objects, offset: 0, index: 3)
         encoder.setBytes(&instanceCount, length: MemoryLayout<UInt32>.size, index: 4)
+        encoder.setBytes(&emitters, length: MemoryLayout<MetalRayEmitterCount>.stride, index: 7)
+        encoder.setBuffer(patches ?? empty, offset: 0, index: 8)
+        encoder.setBuffer(densities ?? empty, offset: 0, index: 9)
         encoder.useResources(resources, usage: .read)
     }
 
@@ -128,6 +150,9 @@ final class MetalRayWorld {
         resources.removeAll(keepingCapacity: true)
         structure = nil
         objects = nil
+        patches = nil
+        densities = nil
+        emitters = MetalRayEmitterCount()
         defer {
             primitives.endFrame()
             geometry.endFrame()
@@ -163,7 +188,20 @@ final class MetalRayWorld {
         var build = MetalRayBuild(device: device)
         var encoder: (any MTLAccelerationStructureCommandEncoder)?
         defer { encoder?.endEncoding() }
-        var lightLimit: Float = 0
+        // The same list the CPU path tracer samples, indexed by instance.
+        let lights = RayEmitters(next.filter { !$0.mesh.indices.isEmpty })
+        if lights.total > 0, !lights.patches.isEmpty {
+            func upload<T>(_ values: [T]) throws -> any MTLBuffer {
+                let length = values.count * MemoryLayout<T>.stride
+                guard length <= device.maxBufferLength, let buffer = values.withUnsafeBytes({
+                    device.makeBuffer(bytes: $0.baseAddress!, length: length, options: .storageModeShared)
+                }) else { throw MetalFailure("Cannot allocate Metal ray light buffer") }
+                return buffer
+            }
+            patches = try upload(lights.patches)
+            densities = try upload(lights.densities)
+            emitters = MetalRayEmitterCount(count: UInt32(lights.patches.count), total: lights.total)
+        }
         var i = 0
         for draw in next where !draw.mesh.indices.isEmpty {
             guard draw.scale.x != 0, draw.scale.y != 0, draw.scale.z != 0 else {
@@ -188,17 +226,13 @@ final class MetalRayWorld {
                 resources.append(primitive.mesh.indices)
             }
             descriptors[i] = instance(draw, primitive: index)
-            // Approximate area for light selection only. The shader uses the exact
-            // area of the sampled triangle when converting to solid-angle PDF.
-            if draw.material.emission != .zero {
-                let power = dot(draw.material.emission, V3(0.2126, 0.7152, 0.0722))
-                let radius = draw.radius
-                lightLimit += power * radius * radius
-            }
             records[i] = try MetalRayObject(object: ObjectUniforms(draw), vertices: primitive.mesh.vertices.gpuAddress,
                                             indices: primitive.mesh.indices.gpuAddress, albedo: texture(draw.material.albedo),
                                             normals: texture(draw.material.normalMap), orm: texture(draw.material.orm),
-                                            triangleCount: UInt32(draw.mesh.indices.count / 3), lightLimit: lightLimit)
+                                            emissive: texture(draw.material.emissionMap),
+                                            triangleCount: UInt32(draw.mesh.indices.count / 3),
+                                            lightFirst: lights.tables[i].first, lightDivisions: UInt32(lights.tables[i].divisions),
+                                            box: BoxUniforms(draw), forked: draw.material.forked ? 1 : 0)
             i += 1
         }
         // Separate encoders establish a dependency on all new primitive builds.

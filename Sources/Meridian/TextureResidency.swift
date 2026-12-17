@@ -62,7 +62,7 @@ struct TextureDemand {
         for draw in draws where !draw.mesh.indices.isEmpty {
             pin(draw.irradiance?.texture)
             let m = draw.material
-            guard m.albedo != nil || m.normalMap != nil || m.orm != nil else { continue }
+            guard m.albedo != nil || m.normalMap != nil || m.orm != nil || m.emissionMap != nil else { continue }
             // The sea addresses explicit mip levels and the landscape uses
             // several unrelated scales on one chart. Do not change either.
             let pixels: Float
@@ -82,6 +82,7 @@ struct TextureDemand {
             request(m.albedo, pixels: m.alphaCutoff > 0 ? .infinity : pixels)
             request(m.normalMap, pixels: pixels)
             request(m.orm, pixels: pixels)
+            request(m.emissionMap, pixels: pixels)
         }
     }
 
@@ -162,11 +163,11 @@ extension RenderScene {
             let forward = view.forward, right = view.right, up = view.up
             for draw in allDraws {
                 let m = draw.material
-                guard m.albedo != nil || m.normalMap != nil || m.orm != nil else { continue }
+                guard m.albedo != nil || m.normalMap != nil || m.orm != nil || m.emissionMap != nil else { continue }
                 let p = draw.offset + delta, r = draw.radius, z = dot(p,forward)
                 guard z + r >= view.near, z - r <= view.far,
                       abs(dot(p,right)) <= x*z + r*nx, abs(dot(p,up)) <= y*z + r*ny else { continue }
-                for map in [m.albedo, m.normalMap, m.orm] {
+                for map in [m.albedo, m.normalMap, m.orm, m.emissionMap] {
                     if let map, seen.insert(ObjectIdentifier(map)).inserted { result.append(map) }
                 }
             }

@@ -7,6 +7,10 @@ import QuartzCore
 public final class MetalRayRenderer {
     public let device: any MTLDevice
     public private(set) var accumulatedSamples = 0
+    /// The most luminance one sample may add past its first blurry surface,
+    /// as `RayRenderer.clamp`. Nil, the default, is the unbiased image. Set
+    /// it before a render; it is not part of the scene.
+    public var clamp: Float?
     @MainActor public var onPresented: (@Sendable (CFTimeInterval) -> Void)?
 
     private let queue: any MTLCommandQueue
@@ -17,6 +21,7 @@ public final class MetalRayRenderer {
     private var world: MetalRayWorld?
     private var sceneTextures = MetalCache<Texture2D, any MTLTexture>()
     private var panorama, shoreline: (any MTLTexture)?
+    private var environment: MetalRayEnvironment?
     private struct SeaMedium {
         var extinction, tint: V3
     }
@@ -80,6 +85,7 @@ public final class MetalRayRenderer {
         panorama = try scene.imageLighting.map { lighting in
             try sceneTextures.resource(for: lighting.probe.panorama) { try metalTexture($0, device: device) }
         }
+        environment = try MetalRayEnvironment.matching(scene.imageLighting, previous: environment, device: device)
         shoreline = try scene.shorelineAtlas.map { chart in
             try sceneTextures.resource(for: chart) { try metalTexture($0, device: device) }
         }
@@ -120,7 +126,7 @@ public final class MetalRayRenderer {
 
     private func encode(_ world: MetalRayWorld, frame: inout FrameUniforms, image: any MTLTexture,
                         filter: MetalRayDenoise.Targets?,
-                        from: Int, samples: Int, bounces: Int, y: Int, rows: Int,
+                        from: Int, samples: Int, bounces: Int, y: Int, rows: Int, seed: UInt32 = 0,
                         in command: any MTLCommandBuffer) throws {
         guard let encoder = command.makeComputeCommandEncoder() else { throw MetalFailure("Cannot encode Metal ray tracing") }
         let pipeline = world.isEmpty ? sky : (filter?.program.integrate ?? integrate)
@@ -128,7 +134,12 @@ public final class MetalRayRenderer {
         encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         var batch = SIMD4<UInt32>(UInt32(from), UInt32(samples), UInt32(bounces), UInt32(y))
         encoder.setBytes(&batch, length: MemoryLayout.size(ofValue: batch), index: 1)
+        var seed = seed
+        encoder.setBytes(&seed, length: MemoryLayout<UInt32>.size, index: 6)
         world.bind(encoder)
+        MetalRayEnvironment.bind(environment, to: encoder, empty: world.emptyBuffer)
+        var limit = max(0, clamp ?? 0)
+        encoder.setBytes(&limit, length: MemoryLayout<Float>.size, index: 14)
         encoder.setTexture(image, index: 0)
         encoder.setTexture(panorama ?? world.white, index: 3)
         if !world.isEmpty {
@@ -145,8 +156,10 @@ public final class MetalRayRenderer {
 
     /// Synchronous capture before display mapping, without a window or drawable.
     /// Filtering is opt-in so HDR exports are raw Monte Carlo estimates by default.
+    /// Every call starts a fresh accumulation. Sequences pass a per-frame seed so
+    /// noise decorrelates between frames; seed 0 reproduces still captures.
     public func render(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
-                       denoise: Bool = false) throws -> HDRFrame {
+                       denoise: Bool = false, seed: UInt32 = 0) throws -> HDRFrame {
         try validate(scene, samples: samples, bounces: bounces)
         let world = try prepare(scene)
         let filter = denoise && !world.isEmpty ? try makeFilter(settings, capture: true) : nil
@@ -166,7 +179,8 @@ public final class MetalRayRenderer {
                     let command = try begin()
                     command.label = "Integrate path samples"
                     try encode(world, frame: &frame, image: image, filter: filter, from: start,
-                               samples: min(samples - start, batch), bounces: bounces, y: y, rows: count, in: command)
+                               samples: min(samples - start, batch), bounces: bounces, y: y, rows: count, seed: seed,
+                               in: command)
                     let last = y + count == height && start + batch >= samples
                     if last { try filter?.filter(image, samples: samples, camera: scene.camera, in: command) }
                     if output.storageMode == .managed && last {

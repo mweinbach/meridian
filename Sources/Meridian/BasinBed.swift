@@ -24,10 +24,10 @@ extension Game {
     /// Keep the highest hit for each column. Terrain is optional, and gaps
     /// fall back to a flat bed at local Y = 0. Manual patches apply last.
     public func bakeBasinBed(_ id: String, from sources: [String], terrain includeTerrain: Bool) throws {
-        guard var tank = entities[id], var settings = tank.basin,
-              includeTerrain || !sources.isEmpty, !includeTerrain || terrainEnabled else {
-            throw SceneError.invalidEntity(id)
-        }
+        guard var tank = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist") }
+        guard var settings = tank.basin else { throw SceneError.invalidEntity(id, reason: "has no basin whose bed could be baked") }
+        guard includeTerrain || !sources.isEmpty else { throw SceneError.invalidEntity(id, reason: "baking a basin bed needs terrain, sources or both") }
+        guard !includeTerrain || terrainEnabled else { throw SceneError.invalidEntity(id, reason: "the scene has no terrain to bake into the basin bed") }
         let allowed = Set(basinBedSources)
         let frame = Basis(tank)
         var bed = Array(repeating: -Float.infinity, count: settings.columns * settings.rows)
@@ -44,7 +44,8 @@ extension Game {
         }
         for source in Set(sources).sorted() {
             guard allowed.contains(source), var e = worldEntity(source) else {
-                throw SceneError.invalidEntity(source)
+                throw SceneError.invalidEntity(source, reason: entities[source] == nil ? "does not exist, so it cannot shape a basin bed"
+                    : "cannot shape a basin bed: a source must be a visible, still surface, not a fluid, a dynamic body, a trigger, an animated or deforming entity, or the avatar")
             }
             // Projection only needs positions. Avoid re-charting a dense
             // model or including its camera-dependent raster reductions.

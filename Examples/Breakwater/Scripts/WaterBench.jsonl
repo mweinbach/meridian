@@ -113,7 +113,7 @@
 {"op":"shape","name":"Lamp cage","kind":"torus","segments":40,"radius":0.053,"thickness":0.0028}
 {"op":"put","name":"Lamp support","mesh":"Fillet","material":"Enamel","position":[-0.442,-0.278,-0.313],"scale":[0.083,0.263,0.082],"color":[1,1,1],"uv":{"projection":"box","scale":[2.32,2.32]}}
 {"op":"put","name":"Lamp base","mesh":"Fillet","material":"Brass","position":[-0.442,-0.138,-0.313],"scale":[0.145,0.031,0.125],"color":[1,1,1],"uv":{"projection":"box","scale":[2.32,2.32]}}
-{"op":"put","name":"Globe","mesh":"Lamp globe","material":"Hide","position":[-0.442,-0.049,-0.313],"emission":[5.1,2.38,0.81]}
+{"op":"put","name":"Globe","mesh":"Lamp globe","material":"Hide","position":[-0.442,-0.049,-0.313],"emission":[5.1,2.38,0.81],"emissionLight":false}
 {"op":"put","name":"Shade","mesh":"Lamp hood","material":"Brass","position":[-0.442,-0.021,-0.313]}
 {"op":"put","name":"Guard 0","mesh":"Lamp wire","material":"Brass","position":[-0.389,-0.058,-0.313]}
 {"op":"put","name":"Guard 1","mesh":"Lamp wire","material":"Brass","position":[-0.40895504,-0.058,-0.271562931]}

@@ -6,10 +6,19 @@ import Foundation
 public struct PhysicalMaterial: Codable, Equatable, Sendable {
     public var density, youngModulus, poissonRatio, lossFactor: Double
     public var friction, restitution, roughness, porosity: Double
+    /// Resistance to rolling and to spinning in place, for a ball, a capsule
+    /// or a cylinder: the moment that opposes the turn, over the load on
+    /// the contact times the radius the body rolls on. A ball rolling on a
+    /// level floor loses speed as if dragged by `rolling` times its weight,
+    /// and stands still on a slope whose tangent is less. Absent, both
+    /// follow from relief, stiffness, loss and friction and from the load,
+    /// and are small for a hard smooth pair: see `RollingPatch`. Of two
+    /// materials that meet, the larger decides.
+    public var rolling, spin: Double?
 
     public init(density: Double, youngModulus: Double, poissonRatio: Double = 0.3, lossFactor: Double = 0.035,
                 friction: Double = 0.6, restitution: Double = 0.15, roughness: Double = 0.0001,
-                porosity: Double = 0) {
+                porosity: Double = 0, rolling: Double? = nil, spin: Double? = nil) {
         self.density = density
         self.youngModulus = youngModulus
         self.poissonRatio = poissonRatio
@@ -18,13 +27,16 @@ public struct PhysicalMaterial: Codable, Equatable, Sendable {
         self.restitution = restitution
         self.roughness = roughness
         self.porosity = porosity
+        self.rolling = rolling
+        self.spin = spin
     }
 
     public var isValid: Bool {
         (0.01...50_000).contains(density) && (100...2e12).contains(youngModulus) &&
         (-0.99...0.5).contains(poissonRatio) && (0...1).contains(lossFactor) &&
         (0...1).contains(friction) && (0...1).contains(restitution) &&
-        (0...0.1).contains(roughness) && (0...1).contains(porosity)
+        (0...0.1).contains(roughness) && (0...1).contains(porosity) &&
+        (0...1).contains(rolling ?? 0) && (0...1).contains(spin ?? 0)
     }
 
     /// Longitudinal speed in the slender-rod approximation, m/s.
@@ -82,6 +94,8 @@ public struct PhysicalMaterial: Codable, Equatable, Sendable {
 /// Wetness is coverage, not depth. Open pores drain some of the film.
 public struct ContactMaterial: Equatable, Sendable, Encodable {
     public let effectiveModulus, impedance, transmission, lossFactor, friction, restitution, roughness: Double
+    /// The larger of the two materials' own coefficients, where either has one.
+    public let rolling, spin: Double?
 
     public init(_ a: PhysicalMaterial, _ b: PhysicalMaterial, wetness: Double = 0) {
         let ca = (1 - a.poissonRatio * a.poissonRatio) / a.youngModulus
@@ -98,6 +112,8 @@ public struct ContactMaterial: Equatable, Sendable, Encodable {
         restitution = min(a.restitution, b.restitution) * sqrt(1 - film)
         let dryLoss = (ca * a.lossFactor + cb * b.lossFactor) / (ca + cb)
         lossFactor = dryLoss + (1 - dryLoss) * film
+        rolling = [a.rolling, b.rolling].compactMap { $0 }.max()
+        spin = [a.spin, b.spin].compactMap { $0 }.max()
     }
 }
 
@@ -116,7 +132,8 @@ extension Game {
     }
 
     public func physicalMaterialName(of entity: Entity) -> String? {
-        entity.physicalMaterial ?? entity.texture.flatMap { assets.files[$0]?.physicalMaterial }
+        let look = appearance(of: entity)
+        return look.physicalMaterial ?? look.texture.flatMap { assets.files[$0]?.physicalMaterial }
     }
 
     public var footwearMaterial: PhysicalMaterial {
@@ -146,10 +163,13 @@ extension Game {
     /// Resolve derived mass once when dimensions or material properties
     /// change. Every consumer, including joints and buoyancy, sees this mass.
     func resolvingMaterial(on source: Entity, library: [String: PhysicalMaterial],
-                           files: [String: SceneAsset]? = nil) throws -> Entity {
-        let inherited = source.texture.flatMap { (files ?? assets.files)[$0]?.physicalMaterial }
-        guard let key = source.physicalMaterial ?? inherited else {
-            if source.body?.solidFraction != nil { throw SceneError.invalidEntity(source.id) }
+                           files: [String: SceneAsset]? = nil, looks: [String: VisualMaterial]? = nil) throws -> Entity {
+        let look = VisualMaterial.resolve(source, library: looks ?? assets.materials)
+        let inherited = look.texture.flatMap { (files ?? assets.files)[$0]?.physicalMaterial }
+        guard let key = look.physicalMaterial ?? inherited else {
+            if source.body?.solidFraction != nil {
+                throw SceneError.invalidEntity(source.id, reason: "solidFraction needs a physicalMaterial for its density; bind one, or give mass instead")
+            }
             return source
         }
         guard let matter = Self.material(key, library: library) else { throw SceneError.missingAsset(key) }
@@ -160,7 +180,12 @@ extension Game {
             let volume = body.materialVolume(scale: source.scale, wallThickness: source.wallThickness)
             body.mass = Float(matter.density * volume * Double(fraction))
         }
-        guard body.isValid else { throw SceneError.invalidEntity(source.id) }
+        if let reason = body.fault {
+            let derived = body.solidFraction != nil && !(0.001...1e6).contains(body.mass)
+            throw SceneError.invalidEntity(source.id, reason: derived
+                ? "physical material \(key) gives a mass of \(body.mass) kg at this size and solidFraction; it must be 0.001...1e6 kg"
+                : reason)
+        }
         var result = source
         result.body = body
         return result

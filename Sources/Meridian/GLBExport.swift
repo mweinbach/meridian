@@ -5,7 +5,13 @@ public extension Game {
     /// The origin is the selected pivot, with orientation, scale, UV projection,
     /// current skinning, cloth and hair baked into each part. Scene logic, rigs,
     /// lights and audio stay in the editable Meridian project.
-    func exportGLB(entity id: String, descendants: Bool = true, cellSize: Float? = nil) throws -> Data {
+    ///
+    /// A part whose box projection blends (`UVMapping.blend`), or whose bark
+    /// carries a second set of coordinates at its forks, is unwrapped and its
+    /// maps baked as the renderers read them, since glTF can only carry
+    /// coordinates. `bakeBlend: false` writes the charted coordinates and any
+    /// fork attribute instead.
+    func exportGLB(entity id: String, descendants: Bool = true, cellSize: Float? = nil, bakeBlend: Bool = true) throws -> Data {
         guard let root = presentedEntity(id) else { throw ModelingError("No entity named \(id)") }
         var ids = [id]
         if descendants {
@@ -32,6 +38,7 @@ public extension Game {
                 let mesh = Mesh(deforming: volume.mesh, vertices: vertices)
                 parts = [draw(entity, mesh: mesh, material: volume.material, part: 0, eye: root.position)]
             }
+            if bakeBlend { parts = parts.map { BoxBlendBake.baked($0)?.draw ?? $0 } }
             if let cellSize {
                 parts = try parts.map { draw in
                     let mesh = try draw.mesh.transformed(scale: draw.scale, yaw: draw.yaw).clustered(cellSize: cellSize)
@@ -64,6 +71,7 @@ final class GLBWriter {
     private var materials: [Object] = [], images: [Object] = []
     private var imageIndex: [ImageKey: Int] = [:]
     private var bright = false
+    private var scaled: [ObjectIdentifier: (Texture2D, Float)] = [:]
 
     private func view(_ length: Int, target: Int? = nil) -> Int {
         let start = aligned
@@ -98,6 +106,14 @@ final class GLBWriter {
         return ["index": index]
     }
 
+    /// One unit-range copy per map, so instances still share an image.
+    private func normalized(_ map: Texture2D) -> (Texture2D, Float) {
+        if let known = scaled[ObjectIdentifier(map)] { return known }
+        let result = map.unitRange()
+        scaled[ObjectIdentifier(map)] = result
+        return result
+    }
+
     private func material(_ m: Material, name: String) -> Int {
         let c = m.color
         var pbr: Object = ["baseColorFactor": [saturate(c.x), saturate(c.y), saturate(c.z), 1],
@@ -119,8 +135,14 @@ final class GLBWriter {
             if m.corneaRadius > 0 { extras["meridianIrisRadius"] = m.corneaRadius }
             surface["extras"] = extras
         }
-        let strength = max(1, max(m.emission.x, max(m.emission.y, m.emission.z)))
+        var strength = max(1, max(m.emission.x, max(m.emission.y, m.emission.z)))
         let e = m.emission / strength
+        if let map = m.emissionMap, m.emission != .zero {
+            // glTF images hold zero to one. Carry a brighter map's range in the strength.
+            let (stored, peak) = normalized(map)
+            strength *= peak
+            surface["emissiveTexture"] = image(stored, sRGB: true)
+        }
         surface["emissiveFactor"] = [e.x, e.y, e.z]
         if strength > 1 {
             bright = true
@@ -153,8 +175,16 @@ final class GLBWriter {
             let coords = attribute(count: size, components: 2)
             let triangles = view(draw.mesh.indices.count * 4, target: 34963)
             accessors.append(["bufferView": triangles, "componentType": 5125, "type": "SCALAR", "count": draw.mesh.indices.count])
-            parts.append(["attributes": ["POSITION": positions, "NORMAL": normals, "TEXCOORD_0": coords],
-                          "indices": accessors.count - 1, "material": material(draw.material, name: "\(name) \(part + 1)")])
+            let indices = accessors.count - 1
+            var attributes = ["POSITION": positions, "NORMAL": normals, "TEXCOORD_0": coords]
+            if draw.material.forked {
+                // Forked bark's second set, as the vertex keeps it. Other readers take TEXCOORD_0 alone.
+                let fork = view(size * 8, target: 34962)
+                accessors.append(["bufferView": fork, "componentType": 5122, "type": "VEC4", "count": size])
+                attributes["_FORK"] = accessors.count - 1
+            }
+            parts.append(["attributes": attributes, "indices": indices,
+                          "material": material(draw.material, name: "\(name) \(part + 1)")])
         }
         guard !parts.isEmpty else { return }
         nodes.append(["name": name, "mesh": meshes.count])
@@ -195,9 +225,10 @@ final class GLBWriter {
             }
             for (offset, draw, name) in geometry {
                 // The four consecutive views use aligned 32-bit words in
-                // POSITION, NORMAL, TEXCOORD_0, then triangle index order.
-                let size = draw.mesh.vertices.count
-                let start = base + offset, lengthInBytes = 32 * size + 4 * draw.mesh.indices.count
+                // POSITION, NORMAL, TEXCOORD_0, then triangle index order,
+                // and forked bark a fifth.
+                let size = draw.mesh.vertices.count, forked = draw.material.forked
+                let start = base + offset, lengthInBytes = 32 * size + 4 * draw.mesh.indices.count + (forked ? 8 * size : 0)
                 let target = UnsafeMutableRawBufferPointer(rebasing: raw[start..<(start + lengthInBytes)])
                 let words = target.bindMemory(to: UInt32.self)
                 for (i, vertex) in draw.mesh.vertices.enumerated() {
@@ -216,6 +247,15 @@ final class GLBWriter {
                 }
                 for (i, index) in draw.mesh.indices.enumerated() {
                     words[8 * size + i] = index.littleEndian
+                }
+                if forked {
+                    // Then the fork's four shorts after the indices.
+                    let first = 8 * size + draw.mesh.indices.count
+                    for (i, vertex) in draw.mesh.vertices.enumerated() {
+                        let f = SIMD4<UInt32>(truncatingIfNeeded: SIMD4<UInt16>(truncatingIfNeeded: vertex.liquid))
+                        words[first + 2 * i] = (f.x | f.y << 16).littleEndian
+                        words[first + 2 * i + 1] = (f.z | f.w << 16).littleEndian
+                    }
                 }
             }
         }

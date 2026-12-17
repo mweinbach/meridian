@@ -5,6 +5,7 @@ let meridianRaySource = """
 
 #include <metal_raytracing>
 using namespace metal::raytracing;
+\(meridianBoxShader)
 
 struct PathVertex {
     float3 position, normal;
@@ -15,9 +16,14 @@ struct PathObject {
     Object object;
     device const PathVertex *vertices;
     device const uint *indices;
-    texture2d<float> albedo, normals, orm;
+    texture2d<float> albedo, normals, orm, emissive;
     uint triangleCount;
-    float lightLimit;
+    // First density of this draw in the emitter list, negative when it emits
+    // nothing, and how finely each of its triangles is divided.
+    int lightFirst;
+    uint lightDivisions;
+    BoxMap box; // a width of zero: the maps are read at the charted coordinates
+    uint forked; // nonzero: the vertices may carry a second set of coordinates
 };
 struct PathHit {
     float distance;
@@ -89,6 +95,67 @@ float4 pathTexel(texture2d<float> image, float2 uv, float2 footprint) {
     float2 texels = footprint * float2(image.get_width(), image.get_height());
     return image.sample(tiled, uv, level(log2(max(1.0f, max(texels.x, texels.y)))));
 }
+// A forked triangle's two sets of coordinates and the second's share; see
+// `Vertex.Fork`. The difference is kept in 1/256 of a repeat, the weight in 1/32767.
+struct PathSet { float2 uv, du, dv; };
+struct PathFork { PathSet first, second; float weight; };
+float4 pathForkSets(PathVertex x) {
+    float2 difference = float2(x.liquid.xy) / 256.0f, first = x.uv - difference * saturate(float(x.liquid.z) / 32767.0f);
+    return float4(first, first + difference);
+}
+PathFork pathFork(device const PathObject &d, uint triangle, float2 b) {
+    device const uint *i = d.indices + 3 * triangle;
+    PathVertex x = d.vertices[i[0]], y = d.vertices[i[1]], z = d.vertices[i[2]];
+    float4 p = pathForkSets(x), du = pathForkSets(y) - p, dv = pathForkSets(z) - p, uv = p + du * b.x + dv * b.y;
+    float3 w = saturate(float3(x.liquid.z, y.liquid.z, z.liquid.z) / 32767.0f);
+    return {{uv.xy, du.xy, dv.xy}, {uv.zw, du.zw, dv.zw}, saturate(w.x * (1 - b.x - b.y) + w.y * b.x + w.z * b.y)};
+}
+// A set's footprint, as `pathMaterial` finds the charted one's.
+float2 pathSetFootprint(PathTriangle t, PathSet s, float spread) {
+    return float2(length(t.edge2 * s.du.x - t.edge1 * s.dv.x), length(t.edge2 * s.du.y - t.edge1 * s.dv.y)) * spread;
+}
+float4 pathForkTexel(texture2d<float> image, PathTriangle t, PathFork f, float spread) {
+    float4 sum = 0;
+    if (f.weight < 1) sum += (1 - f.weight) * pathTexel(image, f.first.uv, pathSetFootprint(t, f.first, spread));
+    if (f.weight > 0) sum += f.weight * pathTexel(image, f.second.uv, pathSetFootprint(t, f.second, spread));
+    return sum;
+}
+// A normal texel turned on to the surface in one set's frame.
+float3 pathForkLean(PathTriangle t, PathSet s, float3 n, float3 map) {
+    float det = s.du.x * s.dv.y - s.du.y * s.dv.x;
+    if (abs(det) <= 1e-12f) return n;
+    float3 dpdu = (t.edge1 * s.dv.y - t.edge2 * s.du.y) / det;
+    float3 dpdv = (t.edge2 * s.du.x - t.edge1 * s.dv.x) / det;
+    float3 tangent = unit(dpdu - n * dot(n, dpdu));
+    float3 bitangent = cross(n, tangent);
+    return unit(tangent * map.x + bitangent * (sign(dot(bitangent, dpdv)) * map.y) + n * map.z);
+}
+// The point of a triangle as the draw's blended box projection sees it.
+BoxPoint pathBox(device const PathObject &d, PathTriangle t, float2 b) {
+    return boxPoint(d.box, t.start + t.edge1 * b.x + t.edge2 * b.y, t.normal);
+}
+// `face` is the triangle's own normal and `reach` how far the ray's cone
+// spreads along it, so each chart is read as finely as it is crossed.
+float4 pathBoxRead(texture2d<float> image, BoxMap m, BoxPoint b, float3 face, float reach, uint axis) {
+    float side = boxSide(b, axis);
+    float3 n = face * b.axes;
+    float2x3 grow(0);
+    for (uint i = 0; i < 3; ++i) {
+        float3 e = 0;
+        e[i] = 1;
+        float2 step = boxStep(m, e - n * n[i], axis, side);
+        grow[0][i] = step.x;
+        grow[1][i] = step.y;
+    }
+    return pathTexel(image, boxPlace(m, b, axis), float2(length(grow[0]), length(grow[1])) * reach);
+}
+float4 pathBoxTexel(texture2d<float> image, BoxMap m, BoxPoint b, float3 face, float reach) {
+    float4 sum = 0;
+    for (uint axis = 0; axis < 3; ++axis) {
+        if (b.weights[axis] > 0) sum += b.weights[axis] * pathBoxRead(image, m, b, face, reach, axis);
+    }
+    return sum;
+}
 // The ocean uses albedo and ORM as world-space wash and foam charts.
 // Use the same bands and coverage as raster, with a ray cone instead
 // of screen derivatives and actual ray hits instead of a mirror buffer.
@@ -137,9 +204,9 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
     // Estimate texture footprint using the ray cone and the world-space gradients
     // of U and V. This remains well-defined on collapsed texture coordinates.
     float area = length(cross(t.edge1, t.edge2));
+    float spread = coneWidth / max(1e-12f, area * sqrt(max(0.04f, dot(face, v))));
     float2 footprint = float2(length(t.edge2 * t.du.x - t.edge1 * t.dv.x),
-                              length(t.edge2 * t.du.y - t.edge1 * t.dv.y));
-    footprint *= coneWidth / max(1e-12f, area * sqrt(max(0.04f, dot(face, v))));
+                              length(t.edge2 * t.du.y - t.edge1 * t.dv.y)) * spread;
     bool mappedLiquid = d.object.material.x == liquidKind && d.object.chartOrigin.w > 0;
     float2 uv = t.uv, other = uv, flow = uv;
     float blend = 0;
@@ -155,8 +222,25 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
         other -= motion.zw * cycle.y;
         blend = cycle.z;
     }
-    float4 orm = d.object.material.z > 0 ? pathTexel(d.orm, uv, footprint) : float4(1);
-    float3 base = pathTexel(d.albedo, uv, footprint).rgb;
+    bool boxed = d.box.x.w > 0, forked = d.forked != 0 && !boxed;
+    BoxPoint spot;
+    PathFork fork;
+    float reach = 0;
+    float4 orm(1);
+    float3 base;
+    if (forked) {
+        fork = pathFork(d, hit.triangle, hit.bary);
+        if (d.object.material.z > 0) orm = pathForkTexel(d.orm, t, fork, spread);
+        base = pathForkTexel(d.albedo, t, fork, spread).rgb;
+    } else if (boxed) {
+        spot = pathBox(d, t, hit.bary);
+        reach = coneWidth / sqrt(max(0.04f, dot(face, v)));
+        if (d.object.material.z > 0) orm = pathBoxTexel(d.orm, d.box, spot, face, reach);
+        base = pathBoxTexel(d.albedo, d.box, spot, face, reach).rgb;
+    } else {
+        if (d.object.material.z > 0) orm = pathTexel(d.orm, uv, footprint);
+        base = pathTexel(d.albedo, uv, footprint).rgb;
+    }
     if (mappedLiquid) {
         if (d.object.material.z > 0) orm = mix(orm, pathTexel(d.orm,other,footprint), blend);
         base = mix(base, pathTexel(d.albedo,other,footprint).rgb, blend);
@@ -215,7 +299,35 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
             wetness = 0.0f;
         }
     }
-    if (mapped && abs(det) > 1e-12f) {
+    if (mapped && forked) {
+        float3 sum = 0;
+        float span = 0;
+        if (fork.weight < 1) {
+            float3 map = pathTexel(d.normals, fork.first.uv, pathSetFootprint(t, fork.first, spread)).rgb * 2 - 1;
+            sum += (1 - fork.weight) * pathForkLean(t, fork.first, n, map);
+            span += (1 - fork.weight) * length(map);
+        }
+        if (fork.weight > 0) {
+            float3 map = pathTexel(d.normals, fork.second.uv, pathSetFootprint(t, fork.second, spread)).rgb * 2 - 1;
+            sum += fork.weight * pathForkLean(t, fork.second, n, map);
+            span += fork.weight * length(map);
+        }
+        roughness = filteredRoughness(roughness, float3(0, 0, span));
+        float3 perturbed = dot(sum, sum) == 0 ? n : unit(sum);
+        if (dot(perturbed, v) > 0 && dot(perturbed, face) > 0) n = perturbed;
+    } else if (mapped && boxed) {
+        float3 around = n * spot.axes, sum = 0;
+        float span = 0;
+        for (uint axis = 0; axis < 3; ++axis) {
+            if (spot.weights[axis] <= 0) continue;
+            float3 map = pathBoxRead(d.normals, d.box, spot, face, reach, axis).rgb * 2 - 1;
+            sum += spot.weights[axis] * boxLean(d.box, spot, around, axis, map);
+            span += spot.weights[axis] * length(map);
+        }
+        roughness = filteredRoughness(roughness, float3(0, 0, span));
+        float3 perturbed = unit(spot.axes * sum);
+        if (dot(perturbed, v) > 0 && dot(perturbed, face) > 0) n = perturbed;
+    } else if (mapped && abs(det) > 1e-12f) {
         float3 map = pathTexel(d.normals, uv, footprint).rgb;
         if (mappedLiquid) map = mix(map,pathTexel(d.normals,other,footprint).rgb,blend);
         map = map * 2 - 1;
@@ -289,10 +401,12 @@ float pathPDF(Finish s, float3 v, float3 l) {
     }
     return mix(nl / M_PI_F, spec, specularChance(s, v));
 }
-float3 samplePath(Finish s, float3 v, thread uint &state) {
+float3 samplePath(Finish s, float3 v, thread uint &state, thread bool &blurry) {
     float3x3 basis = pathBasis(s.normal);
     float2 disk = pathDisk(state);
     float choice = variate(state), chance = specularChance(s, v);
+    // Diffuse, or glossy and rougher than 0.2: what the clamp calls blurry.
+    blurry = choice >= chance || s.roughness > 0.2f;
     if (choice >= chance) return basis * float3(disk, sqrt(saturate(1 - dot(disk, disk))));
     float alpha = s.roughness * s.roughness;
     if (hasSkinFilm(s) && choice < chance * s.profile.x * s.mask) alpha = skinAlpha(alpha, s.profile);
@@ -317,44 +431,7 @@ float3 pathLight(Finish s, float3 p, float3 face, float3 v, float3 l, float dist
     if (visible) *visible = 1;
     return direct(s, v, l, leaf);
 }
-float emitterPDF(device const PathObject *objects, uint index, float total, float3 areaVector, float3 l, float d2) {
-    float weight = objects[index].lightLimit - (index == 0 ? 0.0f : objects[index - 1].lightLimit);
-    float projected = 0.5f * abs(dot(areaVector, l));
-    return (weight / total) * d2 / max(1e-20f, projected * float(objects[index].triangleCount));
-}
-// Multiple importance sampling: combine explicit mesh lighting and accidental
-// emitter hits on continuation rays, without counting their energy twice.
-float powerWeight(float a, float b) {
-    float r = b / max(a, 1e-20f);
-    return 1 / (1 + r * r);
-}
-float3 sampleEmitter(Finish s, float3 p, float3 face, float3 v, bool leaf, bool continuation,
-                     instance_acceleration_structure world, device const PathObject *objects,
-                     uint count, float total, thread uint &state) {
-    float target = variate(state) * total;
-    uint lo = 0, hi = count - 1;
-    while (lo < hi) {
-        uint mid = (lo + hi) >> 1;
-        if (objects[mid].lightLimit > target) hi = mid;
-        else lo = mid + 1;
-    }
-    device const PathObject &d = objects[lo];
-    uint tri = min(uint(variate(state) * d.triangleCount), d.triangleCount - 1);
-    float u = sqrt(variate(state));
-    float2 bary = float2(u * variate(state), 0);
-    bary.y = u - bary.x;
-    if (!passesCutout(d, tri, bary)) return 0;
-    PathTriangle t = pathTriangle(d, tri, bary);
-    float3 delta = t.start + bary.x * t.edge1 + bary.y * t.edge2 - p;
-    float d2 = dot(delta, delta);
-    if (d2 < 1e-12f) return 0;
-    float3 l = delta * rsqrt(d2);
-    float pdf = emitterPDF(objects, lo, total, cross(t.edge1, t.edge2), l, d2);
-    if (pdf <= 0) return 0;
-    float weight = continuation ? powerWeight(pdf, pathPDF(s, v, l)) : 1.0f;
-    return d.object.emission.rgb * (weight / pdf) * pathLight(s, p, face, v, l, sqrt(d2), leaf, world, objects);
-}
-
+\(meridianRayLightSource)
 constant bool pathGuided [[function_constant(0)]];
 struct SeaMedium { float3 extinction, tint; };
 struct PathFirstHit {
@@ -365,7 +442,10 @@ struct PathFirstHit {
 float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acceleration_structure world,
                  device const PathObject *objects, uint count, thread uint &state,
                  bool firstSample, thread PathFirstHit &guide, texture2d<float> panorama,
-                 texture2d<float> shoreline, constant SeaMedium &seaMedium) {
+                 texture2d<float> shoreline, constant SeaMedium &seaMedium,
+                 constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
+                 constant PathEnvironment &environment, device const float *environmentRows,
+                 device const float *environmentColumns, device const float *environmentDensity, float cap) {
     float3 origin = 0;
     if (f.optics.z > 0) {
         float2 iris = pathDisk(state) * f.optics.z;
@@ -375,7 +455,11 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
     float cosView = dot(direction, f.forward.xyz);
     ray r(origin, direction, f.forward.w / cosView, f.sun.w / cosView);
     float3 result = 0, throughput = 1;
-    float total = objects[count - 1].lightLimit;
+    // With a cap set, `sharp` is what the sample held once its first blurry
+    // bounce had found a surface or the sky. Only what comes later is capped.
+    float3 sharp = 0;
+    bool pending = false, blurred = false;
+    float total = lights.total;
     float cone = 2 * f.up.w * f.viewport.y, width = 0, previousPDF = 0;
     bool submerged = f.effects.x < 0 && f.effects.z > 0;
     bool inSea = submerged && f.sea.x > 1;
@@ -404,7 +488,12 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                 atmosphere(r.direction, f);
             if (f.probeGain.w >= 0) skyColor = bounce == 0 ? skyBackground(r.direction, f, panorama)
                                                           : probeRadiance(r.direction, f, panorama, 0);
+            // Explicit sampling at the previous vertex could have chosen this direction.
+            if (environment.width > 0 && bounce > 0 && previousPDF > 0 && !submerged) {
+                skyColor *= powerWeight(previousPDF, environmentPDF(r.direction, f, environment, environmentDensity));
+            }
             result += throughput * (submerged ? medium : skyColor);
+            if (pending) { sharp = result; blurred = true; }
             break;
         }
         float3 p = r.origin + hit.distance * r.direction, v = -r.direction;
@@ -431,11 +520,26 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             throughput *= transmission;
         }
         float weight = 1;
-        if (previousPDF > 0 && total > 0 && any(d.object.emission.rgb > 0)) {
-            float pdf = emitterPDF(objects, hit.instance, total, areaVector, r.direction, hit.distance * hit.distance);
-            weight = powerWeight(previousPDF, pdf);
+        float3 emitted = d.object.emission.rgb;
+        if (any(emitted > 0)) {
+            // A camera ray filters the map over its footprint; a scattered ray
+            // reads it as explicit sampling does.
+            float2 spread = float2(0);
+            float reach = 0;
+            if (bounce == 0 && previousPDF == 0) {
+                reach = (width + cone * segment) / sqrt(max(0.04f, dot(face, v)));
+                spread = float2(length(t.edge2 * t.du.x - t.edge1 * t.dv.x), length(t.edge2 * t.du.y - t.edge1 * t.dv.y))
+                    * ((width + cone * segment) / max(1e-12f, length(areaVector) * sqrt(max(0.04f, dot(face, v)))));
+            }
+            emitted = pathEmission(d, t, hit.bary, spread, reach);
+            if (previousPDF > 0 && total > 0) {
+                float pdf = emitterPDF(d, densities, total, hit.triangle, hit.bary, areaVector, r.direction,
+                                       hit.distance * hit.distance);
+                weight = powerWeight(previousPDF, pdf);
+            }
         }
-        result += throughput * (weight * d.object.emission.rgb);
+        result += throughput * (weight * emitted);
+        if (pending && d.object.material.x != whitewaterKind) { sharp = result; blurred = true; pending = false; }
         width += cone * segment;
         if (d.object.material.x == whitewaterKind) {
             float3 N = dot(t.normal,v) >= 0 ? t.normal : -t.normal;
@@ -523,8 +627,27 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             float3 incident = f.lights[i].power.rgb * (cone * fade * fade / max(0.01f, d2));
             result += throughput * incident * pathLight(s, p, face, v, unit(delta), sqrt(d2), leaf, world, objects);
         }
+        // The last vertex still looks along one scattered ray for the lights
+        // it sampled, so a direct sample never stands alone on a near-mirror.
+        bool closes = bounce == bounces && !water && !pane && (total > 0 || environment.width > 0);
         if (total > 0 && !water && !pane) {
-            result += throughput * sampleEmitter(s, p, face, v, leaf, bounce < bounces, world, objects, count, total, state);
+            result += throughput * sampleEmitter(s, p, face, v, leaf, bounce < bounces || closes, world, objects, lights,
+                                                 patches, densities, state);
+        }
+        if (environment.width > 0 && !water && !pane && !submerged) {
+            result += throughput * sampleImageLight(s, p, face, v, leaf, bounce < bounces || closes, world, objects, f,
+                                                    panorama, environment, environmentRows, environmentColumns,
+                                                    environmentDensity, state);
+        }
+        if (closes) {
+            bool blurry;
+            float3 g = samplePath(s, v, state, blurry);
+            float pdf = dot(face, g) > 0 && dot(s.normal, g) > 0 ? pathPDF(s, v, g) : 0.0f;
+            if (pdf > 0) {
+                result += throughput * direct(s, v, g, false) * (s.occlusion / pdf)
+                    * gatherLight(p + face * offsetScale(p), g, pdf, submerged, f, world, objects, lights,
+                                  densities, panorama, environment, environmentDensity);
+            }
         }
         if (bounce == bounces && !pane) break;
         float3 l;
@@ -590,10 +713,12 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             }
             previousPDF = 0;
         } else {
-            l = samplePath(s, v, state);
+            bool blurry;
+            l = samplePath(s, v, state, blurry);
             if (dot(face, l) <= 0 || dot(s.normal, l) <= 0) break;
             previousPDF = pathPDF(s, v, l);
             if (previousPDF <= 0) break;
+            if (cap > 0 && !blurred && blurry) pending = true;
             throughput *= direct(s, v, l, false) * (s.occlusion / previousPDF);
             cone = max(cone, 0.08f * s.roughness * s.roughness);
         }
@@ -607,13 +732,19 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         r = ray(p + face * copysign(offsetScale(p), dot(l, face)), unit(l), 0, f.sun.w);
         ++bounce;
     }
+    if (blurred) {
+        float3 late = result - sharp;
+        float level = dot(late, float3(0.2126f, 0.7152f, 0.0722f));
+        if (level > cap) result = sharp + late * (cap / level);
+    }
     return max(float3(0), result);
 }
 
 // Pixel/ordinal seeds, not dispatch order, determine each path. Offline bands
 // and progressive presentation therefore use exactly the same sample sequence.
-float3 pathDirection(uint2 pixel, uint ordinal, constant Frame &f, thread uint &state) {
-    state = pathHash(pixel.x | (pixel.y << 16)) ^ pathHash(ordinal + 1);
+// A sequence seed of zero keeps the still-capture streams unchanged.
+float3 pathDirection(uint2 pixel, uint ordinal, uint seed, constant Frame &f, thread uint &state) {
+    state = pathHash(pixel.x | (pixel.y << 16)) ^ pathHash(ordinal + 1) ^ (seed == 0 ? 0u : pathHash(seed ^ 0x5bd1e995u));
     float2 jitter = float2(0.5f);
     if (ordinal != 0) {
         jitter.x = variate(state);
@@ -627,13 +758,13 @@ void addPaths(texture2d<float, access::read_write> image, uint2 pixel, float4 su
     image.write(sum / float(batch.x + batch.y), pixel);
 }
 kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
-                    texture2d<float> panorama [[texture(3)]],
+                    constant uint &seed [[buffer(6)]], texture2d<float> panorama [[texture(3)]],
                     texture2d<float, access::read_write> image [[texture(0)]], uint2 pixel [[thread_position_in_grid]]) {
     pixel.y += batch.w;
     float3 sum = 0;
     for (uint i = 0; i < batch.y; ++i) {
         uint state;
-        float3 ray = pathDirection(pixel, batch.x + i, f, state);
+        float3 ray = pathDirection(pixel, batch.x + i, seed, f, state);
         sum += skyBackground(ray, f, panorama) + scatteredLight(float3(0), ray, 1e20f, f);
     }
     addPaths(image, pixel, float4(sum, 0), batch);
@@ -641,6 +772,13 @@ kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buf
 kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
                           instance_acceleration_structure world [[buffer(2)]], device const PathObject *objects [[buffer(3)]],
                           constant uint &count [[buffer(4)]], constant SeaMedium &seaMedium [[buffer(5)]],
+                          constant uint &seed [[buffer(6)]], constant PathEmitters &lights [[buffer(7)]],
+                          device const PathPatch *patches [[buffer(8)]], device const float *densities [[buffer(9)]],
+                          constant PathEnvironment &environment [[buffer(10)]],
+                          device const float *environmentRows [[buffer(11)]],
+                          device const float *environmentColumns [[buffer(12)]],
+                          device const float *environmentDensity [[buffer(13)]],
+                          constant float &limit [[buffer(14)]],
                           texture2d<float, access::read_write> image [[texture(0)]],
                           texture2d<uint, access::write> guideGeometry [[texture(1), function_constant(pathGuided)]],
                           texture2d<float, access::write> guideMaterial [[texture(2), function_constant(pathGuided)]],
@@ -651,8 +789,10 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
     PathFirstHit guide = {uint2(0), float4(0)};
     for (uint i = 0; i < batch.y; ++i) {
         uint state;
-        float3 direction = pathDirection(pixel, batch.x + i, f, state);
-        float3 color = tracePath(direction, f, batch.z, world, objects, count, state, batch.x + i == 0, guide, panorama, shoreline, seaMedium);
+        float3 direction = pathDirection(pixel, batch.x + i, seed, f, state);
+        float3 color = tracePath(direction, f, batch.z, world, objects, count, state, batch.x + i == 0, guide, panorama,
+                                 shoreline, seaMedium, lights, patches, densities, environment, environmentRows,
+                                 environmentColumns, environmentDensity, limit);
         float y = pathGuided ? dot(color, float3(0.2126f, 0.7152f, 0.0722f)) : 0;
         sum += float4(color, y * y);
     }

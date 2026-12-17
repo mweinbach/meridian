@@ -68,10 +68,19 @@ extension AgentSession {
         var recipe = Data()
         // A draft may author assets and scene records. Simulation, file
         // publication, nested work operations and host code are kept out.
-        let allowed: Set<String> = ["view", "avatar", "sculpt", "replaceTerrainEdits", "camera", "environment", "environmentPreset", "shape", "asset",
+        let allowed: Set<String> = ["view", "avatar", "sculpt", "replaceTerrainEdits", "camera", "environment", "environmentPreset", "shape", "shapeEdits", "asset",
             "put", "trigger", "cutscene", "animate", "footsteps", "constraint", "clone", "reparent", "remove",
-            "mission", "assert", "importAsset", "writeMesh", "writeGroom", "generateMaterial", "generateHairAtlas", "paintTexture",
-            "bakeORM", "exportModel", "refineModel", "generateMesh", "physics", "physicalMaterial", "bakeBasinBed"]
+            "mission", "assert", "importAsset", "writeMesh", "writeGroom", "generateMaterial", "generateTexture", "generateHairAtlas", "paintTexture",
+            "bakeORM", "exportModel", "refineModel", "generateMesh", "physics", "physicalMaterial", "bakeBasinBed",
+            "sceneLoop", "track", "trackKey", "retimeTrack", "bakeTrack", "convertTrack",
+            "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh",
+            "generateForm", "formNodes", "sweepMesh", "scatter", "generateGrowth",
+            "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",
+            "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers",
+            "bodyJoint", "coupling", "ragdoll",
+            "skeleton", "editSkeleton", "bind", "weights", "editWeights", "shapeKey",
+            "clothBody", "rope", "softBody", "deformablePins",
+            "generateTrack", "generateClip", "generateTravel", "generateEnvironment", "captureEnvironment"]
         for (i, entry) in commands.enumerated() {
             do {
                 let (name, args) = try child.scriptCommand(entry.command, line: entry.line, script: true)
@@ -290,6 +299,9 @@ extension WorkStore {
             if src.lastPathComponent == "color.png", outputs.contains(prefix + "material.json") {
                 result.insert(prefix + "material.json")
             }
+            // A float map from generateTexture keeps the PNG written beside it.
+            let sibling = String(asset.path.dropLast(3)) + "png"
+            if asset.path.hasSuffix(".exr"), outputs.contains(sibling), outputs.contains(prefix + "material.json") { result.insert(sibling) }
         }
         for path in outputs.subtracting(result) {
             let url = try SceneAsset.resolve(path, root: dir)

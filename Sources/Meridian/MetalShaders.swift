@@ -1,6 +1,10 @@
 #if canImport(MetalKit)
 // Compiled once per renderer. SwiftPM clients need neither a shader bundle nor a Metal compiler toolchain.
-let meridianMetalSource = """
+let meridianMetalSource = meridianMetalHead
+    + meridianSurfaceShader(emitters: false) + meridianFinishShader(emitters: false)
+    + meridianSurfaceShader(emitters: true) + meridianFinishShader(emitters: true)
+    + meridianStrandFragment(emitters: false) + meridianStrandFragment(emitters: true) + meridianMetalTail
+let meridianMetalHead = """
 #include <metal_stdlib>
 using namespace metal;
 
@@ -29,6 +33,7 @@ struct Object {
     float4 color, emission, inverseScale; // w = metallic, roughness, has normal map
     float4 material; // kind, alpha cutoff, has ORM map, indirect strength
     float4 chartOrigin, chartDensity, chartSize;
+    float4 lights; // the emitter lights fitted to this draw: bits 0-15, then 16-31
 };
 struct VertexIn {
     float3 position [[attribute(0)]];
@@ -667,6 +672,29 @@ float3 tracedAmbient(float3 ambient, float3 p, float3 n, constant Object &o, tex
     return mix(ambient, light.xyz * (max(1.0f, o.material.w) / light.w), saturate(o.material.w));
 }
 
+// The sky and the ground below it as a lobe of the given roughness gathers
+// them. The sky is brightest right at the horizon and falls fast above it,
+// so a rough lobe that read it along one ray would show a hard line where
+// the reflected ray crosses the horizon. The lobe is averaged instead over
+// five elevations, weighted so that their spread is the lobe's half width,
+// about twice GGX alpha, which leaves a near mirror as sharp as before.
+float3 reflectedSky(float3 r, float roughness, float3 sun, float day) {
+    float spread = 4.0f * roughness * roughness;
+    float across = length(r.xz);
+    float2 heading = across > 1e-5f ? r.xz / across : float2(0, 1);
+    const float offsets[5] = {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f};
+    const float weights[5] = {0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f};
+    float3 sum = float3(0);
+    for (int k = 0; k < 5; k++) {
+        float y = clamp(r.y + offsets[k] * spread, -1.0f, 1.0f);
+        float2 xz = heading * sqrt(max(0.0f, 1 - y * y));
+        float3 d = float3(xz.x, y, xz.y);
+        float horizon = smoothstep(-0.12f - roughness * 0.4f, 0.04f + roughness * 0.4f, y);
+        sum += weights[k] * mix(float3(0.105f, 0.078f, 0.052f), skylight(d, saturate(dot(d, sun)), day), horizon);
+    }
+    return sum;
+}
+
 float3 indirect(Finish s, float3 view, constant Frame &f, constant Object &o,
                 float3 p, float3 geometric, texture2d<float> atlas, texture2d<float> panorama) {
     float3 tissue = hasCornea(s) ? eyeDiffuseNormal(s.normal, s.profile, s.mask) : s.normal;
@@ -677,9 +705,8 @@ float3 indirect(Finish s, float3 view, constant Frame &f, constant Object &o,
     if (f.probeGain.w >= 0) ambient = probeDiffuse(tissue, f);
     if (o.material.w > 0) ambient = tracedAmbient(ambient, p, geometric, o, atlas);
     float3 r = reflect(-view, s.normal);
-    float horizon = smoothstep(-0.12f - s.roughness * 0.4f, 0.04f + s.roughness * 0.4f, r.y);
     float day = smoothstep(0.0f, 0.40f, f.sun.y);
-    float3 env = mix(float3(0.105f, 0.078f, 0.052f), skylight(r, saturate(dot(r, f.sun.xyz)), day), horizon);
+    float3 env = reflectedSky(r, s.roughness, f.sun.xyz, day);
     if (f.probeGain.w >= 0) {
         float lod = f.probeGain.w + 2.0f * log2(max(0.02f, s.roughness)) - 1.4f;
         env = probeRadiance(r, f, panorama, lod);
@@ -835,17 +862,63 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
     return float4(min(color, float3(8)), alpha);
 }
 
-float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
-                      constant Frame &f, constant Object &o, texture2d<float> panorama);
+\(meridianEmitterShader)
+\(meridianStrandShader)
+"""
 
-fragment float4 surface(Surface in [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
+/// What shades a surface, written out twice: `surface`, and `surfaceLit` with
+/// the light of emitting surfaces. A view with no such light draws with the
+/// first, which is the shader as it was before there was any, so a scene
+/// without emitters pays nothing for them. One function with the light
+/// behind a function constant would say the same in fewer lines, but
+/// specialising it stops the pipeline compiler on Apple GPUs.
+///
+/// `boxed` writes them out again for draws whose box projection is blended
+/// (`BoxBlend`), and `forked` for draws that read a second set of
+/// coordinates near forks (`Vertex.Fork`), for the same reason.
+func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = false) -> String {
+    let passed = emitters ? ", e, emitterShadows, emitterTiles" : ""
+    func read(_ map: String, _ uv: String, gathered: String) -> String {
+        boxed ? "maps.\(gathered)" : forked ? "forkTexel(\(map), fork, steps)" : "\(map).sample(tiled, \(uv))"
+    }
+    // A blended draw reads its maps before the colour is known, so it needs
+    // the facing first.
+    let facing = """
+    bool water = o.material.x == waterKind, leaf = o.material.x == foliageKind;
+    float3 v = -unit(in.relative);
+    float3 n = water ? float3(0, 1, 0) : unit(in.normal);
+    if ((leaf || o.material.x == hairKind || o.material.x == fabricKind || o.material.x == glassKind) && dot(n, v) < 0) n = -n;
+
+"""
+    let variant = boxed ? "Boxed" : forked ? "Forked" : ""
+    let leaned = boxed ? "maps.normal" : "forkNormal(normals, fork, steps, n)"
+    return """
+float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
+                      constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
+,
+                      constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
+""" : ""));
+
+fragment float4 \(emitters ? "surfaceLit" : "surface")\(variant)(\(forked ? "ForkSurface fork" : "Surface in") [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
+                        \(emitters ? """
+constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]],
+                        texture2d_array<float> emitterTiles [[texture(13)]],
+""" : "")\(boxed ? "constant BoxMap &box [[buffer(4)]]," : "")
                         texture2d<float> albedo [[texture(0)]], texture2d<float> normals [[texture(1)]],
                         texture2d<float> orm [[texture(2)]], depth2d<float> shadowMap [[texture(3)]],
                         texture2d<float> mirror [[texture(4)]], texture2d<float> atlas [[texture(5)]],
                         texture2d<float> panorama [[texture(6)]], texture2d<float> backdrop [[texture(7)]],
                         texture2d<float> exits [[texture(8)]], depth2d<float> wideShadow [[texture(9)]],
-                        texture2d<float> shoreline [[texture(10)]]) {
-    if (f.effects.y > 0 && in.relative.y + f.effects.x < 0) discard_fragment();
+                        texture2d<float> shoreline [[texture(10)]], texture2d<float> emissive [[texture(11)]]) {
+\(boxed ? """
+    BoxPoint spot = boxPoint(box, in.relative, unit(in.normal));
+    BoxSteps steps = {dfdx(in.relative) * spot.axes, dfdy(in.relative) * spot.axes};
+
+""" : forked ? """
+    Surface in = {fork.clip, fork.relative, fork.normal, fork.uv, fork.liquid};
+    ForkSteps steps = forkSteps(fork);
+
+""" : "")    if (f.effects.y > 0 && in.relative.y + f.effects.x < 0) discard_fragment();
     float2 uv = in.uv;
     if (o.material.x == waterKind) uv += f.diffuse[3].w * float2(0.013f, 0.006f);
     bool mappedLiquid = o.material.x == liquidKind && o.chartOrigin.w > 0;
@@ -855,13 +928,13 @@ fragment float4 surface(Surface in [[stage_in]], constant Frame &f [[buffer(1)]]
         uv -= float2(in.liquid.zw) * cycle.x;
         other -= float2(in.liquid.zw) * cycle.y;
     }
-    float4 texel = o.material.x == waterKind && f.sea.x > 1 ? float4(1) : albedo.sample(tiled, uv);
+\(boxed ? facing + """
+    BoxMaps maps = boxMaps(box, spot, steps, n, o.material.z > 0, o.inverseScale.w > 0,
+                           albedo, normals, orm, emissive);
+
+""" : "")    float4 texel = o.material.x == waterKind && f.sea.x > 1 ? float4(1) : \(read("albedo", "uv", gathered: "albedo"));
     if (texel.a < o.material.y) discard_fragment();
-    bool water = o.material.x == waterKind, leaf = o.material.x == foliageKind;
-    float3 v = -unit(in.relative);
-    float3 n = water ? float3(0, 1, 0) : unit(in.normal);
-    if ((leaf || o.material.x == hairKind || o.material.x == fabricKind || o.material.x == glassKind) && dot(n, v) < 0) n = -n;
-    float4 factors = o.material.z > 0 && !(water && f.sea.x > 1) ? orm.sample(tiled, mappedLiquid ? uv : in.uv) : float4(1);
+\(boxed ? "" : facing)    float4 factors = o.material.z > 0 && !(water && f.sea.x > 1) ? \(read("orm", "mappedLiquid ? uv : in.uv", gathered: "factors")) : float4(1);
     if (mappedLiquid) {
         texel = mix(texel, albedo.sample(tiled, other), cycle.z);
         if (o.material.z > 0) factors = mix(factors, orm.sample(tiled, other), cycle.z);
@@ -875,8 +948,13 @@ fragment float4 surface(Surface in [[stage_in]], constant Frame &f [[buffer(1)]]
     float3 transmitted = 0;
     if (s.kind == glassKind) {
         if (o.inverseScale.w > 0) {
+\(boxed || forked ? """
+            float4 leaned = \(leaned);
+            float3 mapped = leaned.xyz, sample = float3(0, 0, leaned.w);
+""" : """
             float3 sample = normals.sample(tiled, in.uv).rgb * 2 - 1;
             float3 mapped = mappedNormal(in, n, sample);
+""")
             s.normal = dot(mapped, v) > 0 ? mapped : n;
             s.roughness = filteredRoughness(s.roughness, sample);
         }
@@ -897,8 +975,14 @@ fragment float4 surface(Surface in [[stage_in]], constant Frame &f [[buffer(1)]]
         if (o.material.x == terrainKind) {
             ground(s, in, in.relative.y + f.origin.y, albedo, normals, o);
         } else if (o.inverseScale.w > 0) {
+\(boxed || forked ? """
+            float4 leaned = \(leaned);
+            float3 sample = float3(0, 0, leaned.w);
+            s.normal = leaned.xyz;
+""" : """
             float3 sample = normals.sample(tiled, in.uv).rgb * 2 - 1;
             s.normal = mappedNormal(in, n, sample);
+""")
             s.roughness = filteredRoughness(s.roughness, sample);
         }
         if (s.kind == hairKind) {
@@ -961,13 +1045,27 @@ fragment float4 surface(Surface in [[stage_in]], constant Frame &f [[buffer(1)]]
     // For lake glints integrate normal variance in squared GGX slope space.
     alpha = water ? sqrt(alpha * alpha + min(0.009f, 0.12f * variance)) : alpha + min(0.09f, 0.16f * variance);
     s.roughness = sqrt(saturate(alpha));
-    float4 result = finishLighting(in, s, lit, v, leaf, visibility, f, o, panorama);
+    // The emission map scales what the surface gives off; unmapped draws bind
+    // white. Fetched on every fragment: a fetch inside a branch on the
+    // emission colour crashes the pipeline compiler on Apple GPUs.
+    float3 glow = max(float3(0), \(read("emissive", "in.uv", gathered: "glow")).rgb);
+    float4 result = finishLighting(in, s, lit, v, leaf, visibility, f, o, panorama, glow\(passed));
     result.rgb = min(float3(65504), result.rgb + transmitted);
     return result;
 }
 
+"""
+}
+
+/// What both kinds of surface add after their textures are read: the sun, the
+/// local lights, the glow and the air in front of them.
+func meridianFinishShader(emitters: Bool) -> String {
+    """
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
-                      constant Frame &f, constant Object &o, texture2d<float> panorama) {
+                      constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
+,
+                      constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
+""" : "")) {
     float roughness = s.roughness;
     if (hasCornea(s) && f.viewport.w > 0) s.roughness = eyeSunRoughness(roughness, f.viewport.w);
     lit += direct(s, v, f.sun.xyz, leaf) * f.radiance.xyz * visibility;
@@ -985,7 +1083,13 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
         float cone = spotWeight(f.lights[i], l);
         if (cone > 0) lit += direct(s, v, l, leaf) * f.lights[i].power.xyz * (cone * fade * fade / max(0.01f, d2));
     }
-    lit += o.emission.xyz;
+\(emitters ? """
+    // Emitting surfaces light what stands near them. Water, liquid and glass take none.
+    if (e.header.x > 0 && s.kind != waterKind && s.kind != liquidKind && s.kind != glassKind) {
+        lit += emitterLight(s, v, in.relative, unit(in.normal), in.clip.xy, f, o, e, emitterShadows, emitterTiles);
+    }
+""" : "")
+    lit += o.emission.xyz * glow;
     float height = max(0.0f, f.origin.y + 0.5f * in.relative.y);
     float density = max(0.0f, f.radiance.w) * exp(-height * 0.0048f);
     float cameraDistance = length(in.relative);
@@ -1013,7 +1117,10 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
     return float4(min(color, float3(65504)), s.kind == skinKind && s.mask > 0 ? -z : z);
 }
 
-\(meridianStrandShader)
+"""
+}
+
+private let meridianMetalTail = """
 
 // Resample in linear light. A single bilinear read cannot cover a supersampled pixel's footprint.
 float3 resolve(texture2d<float> image, Screen in, float2 ratio) {

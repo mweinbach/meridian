@@ -31,6 +31,9 @@ public struct Camera: Codable, Sendable, Equatable {
     public var position: D3
     public var yaw, pitch, fovY, near, far: Float
     public var lens: CameraLens?
+    /// Turn about the view axis in radians, counter-clockwise as seen by the
+    /// camera. Nil is level; camera entities and imported views set it.
+    public var roll: Float?
 
     public init(position: D3 = .zero, yaw: Float = 0, pitch: Float = 0,
                 fovY: Float = 1.05, near: Float = 0.1, far: Float = 50_000, lens: CameraLens? = nil) {
@@ -45,11 +48,15 @@ public struct Camera: Codable, Sendable, Equatable {
 
     public var isValid: Bool {
         position.inWorld && yaw.isFinite && abs(pitch) <= .pi / 2 && (0.01...3.13).contains(fovY)
-            && near >= 0.0001 && near < far && far <= 1e9 && lens?.isValid != false
+            && near >= 0.0001 && near < far && far <= 1e9 && lens?.isValid != false && (roll ?? 0).isFinite
     }
 
     public var forward: V3 { V3(sinf(yaw) * cosf(pitch), sinf(pitch), -cosf(yaw) * cosf(pitch)) }
-    public var right: V3 { V3(cosf(yaw), 0, sinf(yaw)) }
+    public var right: V3 {
+        let level = V3(cosf(yaw), 0, sinf(yaw))
+        guard let roll, roll != 0 else { return level }
+        return level * cosf(roll) + cross(level, forward) * sinf(roll)
+    }
     public var up: V3 { cross(right, forward) }
 
     /// Direction through a point in normalized top-left-origin window coordinates.
@@ -66,7 +73,8 @@ public struct Vertex: Sendable {
     public var uv: V2
     /// Surface-specific data in the eight spare bytes of a 48-byte vertex.
     /// Liquids store four normalized channels. Fine grooms store the length
-    /// of one UV repeat along the strand in 1/8192 metre units.
+    /// of one UV repeat along the strand in 1/8192 metre units. Forked bark
+    /// stores a second set of coordinates and its weight; see `Fork`.
     @_spi(MeridianShaders) public var liquid = SIMD4<Int16>.zero
 
     @_spi(MeridianShaders) public var strandRepeat: Int16 {
@@ -182,6 +190,12 @@ public struct Material: Sendable {
     /// Linear occlusion, roughness and metalness. Alpha masks scatter or sheen.
     public var orm: Texture2D?
     public var alphaCutoff: Float
+    /// Linear colour whose texels scale `emission`; values above 1 keep their
+    /// range. Without a map the whole surface emits `emission`.
+    public var emissionMap: Texture2D?
+    /// Whether the real-time renderers light the scene from this surface's
+    /// emission. Off, it only glows there. Path tracers always carry its light.
+    public var emissionLight = true
     /// Opt in to a recessed iris under the eye's clear surface. The color
     /// map must use a planar disk centered at (0.5, 0.5), in UV units.
     public var irisRadius: Float?
@@ -194,6 +208,15 @@ public struct Material: Sendable {
     /// Surface retention, material porosity and moving contact-plane slot.
     @_spi(MeridianShaders) public internal(set) var basinResponse = V3(0.87,0.018,0)
 
+    /// How a box mapping that fades between its directions reads the maps.
+    /// Nil where the mesh's coordinates are all there is to it.
+    @_spi(MeridianShaders) public internal(set) var boxBlend: BoxBlend?
+
+    /// Whether the mesh's vertices carry a second set of coordinates in
+    /// their spare bytes, read as well as the first and mixed by weight, as
+    /// the bark of a growth does at its forks. See `Vertex.Fork`.
+    @_spi(MeridianShaders) public internal(set) var forked = false
+
     @_spi(MeridianShaders) public var corneaRadius: Float {
         guard kind == .eye, albedo != nil, let irisRadius, irisRadius > 0, irisRadius <= 0.5 else { return 0 }
         return irisRadius
@@ -203,7 +226,9 @@ public struct Material: Sendable {
 
     public init(color: V3 = V3(repeating: 1), metallic: Float = 0, roughness: Float = 0.7,
                 emission: V3 = .zero, albedo: Texture2D? = nil, normalMap: Texture2D? = nil,
-                kind: SurfaceKind = .standard, orm: Texture2D? = nil, alphaCutoff: Float = 0, irisRadius: Float? = nil) {
+                kind: SurfaceKind = .standard, orm: Texture2D? = nil, alphaCutoff: Float = 0, irisRadius: Float? = nil,
+                emissionMap: Texture2D? = nil) {
+        self.emissionMap = emissionMap
         self.color = color
         self.metallic = metallic
         self.roughness = roughness
@@ -225,7 +250,9 @@ public struct Draw: Sendable {
     public let yaw: Float
     /// Directional diffuse light in scaled object space, shared by both raster views.
     public internal(set) var irradiance: Irradiance?
-    private let cosine, sine: Float
+    /// Cryptomatte hash of the owning entity ID, or 0 for terrain, water and effects.
+    public internal(set) var object: UInt32 = 0
+    let cosine, sine: Float
 
     public init(mesh: Mesh, material: Material, offset: V3, scale: V3 = V3(repeating: 1), yaw: Float = 0) {
         self.mesh = mesh
@@ -271,6 +298,9 @@ public struct RenderScene: Sendable {
     /// Nil uploads the original mip chains with no footprint selection.
     public var textureBudgetMiB: Int?
     public var imageLighting: ImageLighting?
+    /// The most lights the real-time renderers make of emitting surfaces,
+    /// up to `EmitterLights.most`. Zero leaves emitters as a glow.
+    public var emitterBudget = 32
     public var shadowRadius: Float?
     public var effects: SceneEffects?
     public var cloudCover: Float = 0
@@ -353,6 +383,7 @@ public struct RenderScene: Sendable {
         scene.geometryError = geometryError
         scene.textureBudgetMiB = textureBudgetMiB
         scene.imageLighting = imageLighting
+        scene.emitterBudget = emitterBudget
         scene.shadowRadius = shadowRadius
         scene.effects = effects
         scene.cloudCover = cloudCover

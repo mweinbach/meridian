@@ -44,6 +44,80 @@ final class IrradianceTests: XCTestCase {
         XCTAssertGreaterThan(values[0], values[1] + 0.3)
     }
 
+    /// A closed grey room lit by a panel on its back wall. The ceiling and
+    /// the front wall cannot see the panel and are lit only by its light
+    /// bouncing. Carried on past its first bounce around a room whose every
+    /// surface returns 0.6 of what it takes, that light sums to 1 / (1 - 0.6),
+    /// two and a half times its first bounce. Moving the panel away and back
+    /// gives the same light as a cache that never saw it move, and a room
+    /// that lights nothing from emission is not touched to the bit.
+    func testEmitterLightIsCarriedPastItsFirstBounceAndMatchesColdCache() throws {
+        let game = Game(terrain: false)
+        game.environment = environment()
+        let grey = V3(repeating: 0.6)
+        for (name, at, size) in [("floor", D3(0, -0.05, -3), V3(6.2, 0.1, 6.2)), ("ceiling", D3(0, 3.05, -3), V3(6.2, 0.1, 6.2)),
+                                 ("back", D3(0, 1.5, -6.05), V3(6.2, 3, 0.1)), ("front", D3(0, 1.5, 0.05), V3(6.2, 3, 0.1)),
+                                 ("left", D3(-3.05, 1.5, -3), V3(0.1, 3, 6.2)), ("right", D3(3.05, 1.5, -3), V3(0.1, 3, 6.2))] {
+            try game.upsert(Entity(id: name, mesh: "cube", position: eye + at, scale: size, color: grey, roughness: 1))
+        }
+        var lamp = Entity(id: "lamp", mesh: "cube", position: eye + D3(0, 1.2, -5.95), scale: V3(1.6, 0.8, 0.1),
+                          color: .zero, emission: V3(repeating: 12))
+        try game.upsert(lamp)
+        let camera = Camera(position: eye + D3(0, 1.5, -1), fovY: 1)
+        func lit(_ cache: IrradianceCache) throws -> (ceiling: V3, wall: V3) {
+            var draws = game.scene(indirect: false, from: camera, aspect: 1).allDraws
+            cache.illuminate(&draws, camera: camera, environment: game.environment)
+            func relative(_ p: D3) -> V3 {
+                let gap = p - camera.position
+                return V3(Float(gap.x), Float(gap.y), Float(gap.z))
+            }
+            func at(_ name: String, _ p: D3, _ normal: V3) throws -> V3 {
+                let target: V3 = relative(try XCTUnwrap(game.entities[name]).position)
+                var found: Draw?
+                for d in draws {
+                    let gap = d.offset - target
+                    if (gap * gap).sum() < 1e-6 { found = d }
+                }
+                let draw = try XCTUnwrap(found)
+                let field = try XCTUnwrap(draw.irradiance)
+                return field.sample(draw, position: relative(eye + p), normal: normal, ambient: .zero)
+            }
+            return (try at("ceiling", D3(0.4, 3, -2.5), V3(0, -1, 0)), try at("front", D3(-1, 1.6, 0), V3(0, 0, -1)))
+        }
+        let once = IrradianceCache()
+        once.bounces = 0
+        let first = try lit(once), carried = try lit(IrradianceCache())
+        XCTAssertGreaterThan(first.ceiling.x, 0.01)
+        for (a, b) in [(first.ceiling, carried.ceiling), (first.wall, carried.wall)] {
+            XCTAssertEqual(b.x / a.x, 2.5, accuracy: 0.35)
+            print("closed room: \(b.x) carried against \(a.x) at the first bounce")
+        }
+
+        // Moved away and back, the light is the light of a cache that saw neither.
+        let cache = IrradianceCache()
+        let before = try lit(cache)
+        lamp.position = eye + D3(-1.5, 2.2, -5.95)
+        try game.upsert(lamp)
+        let moved = try lit(cache)
+        XCTAssertEqual(moved.ceiling, try lit(IrradianceCache()).ceiling)
+        XCTAssertNotEqual(moved.ceiling, before.ceiling)
+        lamp.position = eye + D3(0, 1.2, -5.95)
+        try game.upsert(lamp)
+        XCTAssertEqual(try lit(cache).ceiling, before.ceiling)
+        XCTAssertEqual(try lit(cache).wall, before.wall)
+
+        // A room lit by no emitter: the carrying changes nothing.
+        game.remove("lamp")
+        game.environment.lights = [PointLight(position: eye + D3(0, 2, -3), intensity: 20, radius: 12)]
+        var plain = game.scene(indirect: false, from: camera, aspect: 1).allDraws, none = plain
+        IrradianceCache().illuminate(&plain, camera: camera, environment: game.environment)
+        once.illuminate(&none, camera: camera, environment: game.environment)
+        for (a, b) in zip(plain, none) {
+            XCTAssertEqual(a.irradiance?.texture.levels[0].pixels, b.irradiance?.texture.levels[0].pixels)
+        }
+        XCTAssertTrue(plain.contains { $0.irradiance != nil })
+    }
+
     private func panel(twoSided: Bool = false) -> Mesh {
         var vertices = [Vertex](), indices = [UInt32]()
         let sides: [Float] = twoSided ? [1, -1] : [1]
@@ -96,7 +170,10 @@ final class IrradianceTests: XCTestCase {
     }
 
     func testOpeningAndReclosingOneSectionChangesOnlyExposedSideOfReceiver() throws {
-        let cache = IrradianceCache(), camera = Camera(position: eye), env = environment()
+        // With no emitter lights the gather carries the source's glow itself.
+        var env = environment()
+        env.emitterBudget = 0
+        let cache = IrradianceCache(), camera = Camera(position: eye)
         let sheet = panel(), wall = panel(twoSided: true)
         let yaw: Float = 0.7
         let receiver = Draw(mesh: wall, material: Material(), offset: V3(0, 0, -2), scale: V3(6, 2, 1), yaw: yaw)
@@ -125,6 +202,8 @@ final class IrradianceTests: XCTestCase {
         let game = Game(terrain: false)
         game.camera = Camera(position: eye, fovY: 0.04)
         game.environment = environment()
+        // With no emitter lights the gather carries the source's glow itself.
+        game.environment.emitterBudget = 0
         game.register(mesh: panel(twoSided: true), as: "plaster")
         try game.upsert(Entity(id: "A", mesh: "plaster", position: eye + D3(0, 0, -2)))
         try game.upsert(Entity(id: "source", position: eye + D3(0, 0, 1), scale: V3(20, 20, 0.1),

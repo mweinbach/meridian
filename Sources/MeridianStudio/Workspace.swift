@@ -89,16 +89,19 @@ struct Workspace: View {
             header
             Divider()
             HStack(spacing: 0) {
-                Outliner(editor: editor).frame(width: 235).disabled(editor.playing)
+                Group {
+                    if editor.posed != nil { BoneOutliner(editor: editor) } else { Outliner(editor: editor) }
+                }.frame(width: 235).disabled(editor.playing)
                 Divider()
                 VStack(spacing: 0) {
                     stageBar
                     Divider()
                     Viewport(editor: editor, renderer: renderer).frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Ink.inset)
-                    if editor.showingDirector, let shot = editor.sequence {
-                        SequenceStrip(editor: editor, shot: shot)
+                    if editor.showingTimeline {
+                        TimelinePanel(editor: editor)
                     }
+                    if editor.shots.showingEdit && !editor.playing { EditPanel(editor: editor) }
                     shortcuts
                 }
                 Divider()
@@ -107,8 +110,16 @@ struct Workspace: View {
                         PhysicsPreviewPanel(editor: editor)
                     } else if editor.showingDirector {
                         DirectorPanel(editor: editor, renderer: renderer)
+                    } else if editor.shots.showingShots && !editor.playing {
+                        ShotPanel(editor: editor)
                     } else if editor.playing, let mission = editor.game.mission {
                         MissionRun(editor: editor, mission: mission)
+                    } else if editor.posed != nil {
+                        PoseInspector(editor: editor)
+                    } else if editor.meshShown != nil {
+                        MeshEditPanel(editor: editor)
+                    } else if editor.weightPainting != nil {
+                        WeightPaintPanel(editor: editor)
                     } else { Inspector(editor: editor).disabled(editor.playing) }
                 }.frame(width: 295)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -124,6 +135,7 @@ struct Workspace: View {
                     Button("Cancel", action: editor.cancelSceneLoad).controlSize(.mini)
                     Divider().frame(height: 13)
                 }
+                InterchangeStatus(studio: editor.materialStudio)
                 if let progress = editor.exportProgress {
                     ProgressView(value: progress).frame(width: 110)
                     Text("Exporting \(progress, format: .percent.precision(.fractionLength(0)))")
@@ -157,9 +169,15 @@ struct Workspace: View {
                 Divider().frame(height: 16).padding(.horizontal, 5)
                 GlyphButton("arrow.uturn.backward", "Undo  ⌘Z", action: editor.undo).disabled(!editor.canUndo)
                 GlyphButton("arrow.uturn.forward", "Redo  ⇧⌘Z", action: editor.redo).disabled(!editor.canRedo)
+                GlyphButton("clock.arrow.circlepath", "Undo history  ⌥⌘Z", active: editor.showingHistory) { editor.showingHistory.toggle() }
+                    .disabled(editor.history.isEmpty)
+                    .popover(isPresented: $editor.showingHistory, arrowEdge: .bottom) { HistoryList(editor: editor) }
                 Divider().frame(height: 16).padding(.horizontal, 5)
                 GlyphButton("film.stack", "Sequences  ⇧⌘K", active: editor.showingDirector, action: editor.toggleDirector)
+                GlyphButton("timeline.selection", "Timeline  ⇧⌘T", active: editor.showingTimeline, action: editor.toggleTimeline)
+                ShotButtons(editor: editor)
             }.disabled(editor.playing)
+            RenderButton(editor: editor, renderer: renderer)
             Divider().frame(height: 22).padding(.horizontal, 7)
             HStack(spacing: 2) {
                 modeButton(.fly, "paperplane", "Fly")
@@ -188,18 +206,24 @@ struct Workspace: View {
         HStack(spacing: 3) {
             if editor.playing {
                 Label("Simulation", systemImage: "waveform.path.ecg").foregroundStyle(Ink.gold).fontWeight(.semibold)
+            } else if editor.posed != nil {
+                PoseBar(editor: editor)
             } else {
                 ForEach(Tool.allCases, id: \.self) { tool in
                     GlyphButton(tool.icon, tool == .sculpt ? "Sculpt terrain  5" : tool.rawValue, active: tool == editor.tool) {
                         editor.activate(tool)
-                    }.disabled((editor.light != nil && (tool == .scale || tool == .rotate)) ||
+                    }.disabled((editor.selectedIDs.isEmpty && editor.light != nil && (tool == .scale || tool == .rotate)) ||
                                (tool == .sculpt && !editor.game.terrainEnabled) ||
                                (tool == .scale && editor.entity?.isFluid == true))
                 }
                 Divider().frame(height: 16).padding(.horizontal, 6)
-                GlyphButton("grid", "Snap · 25 cm / 15° / 10%  (Shift inverts)", active: editor.snap) { editor.snap.toggle() }
+                TransformBar(editor: editor)
+                Divider().frame(height: 16).padding(.horizontal, 6)
+                MeshEditBar(editor: editor)
                 GlyphButton("scope", "Frame selection  F", action: editor.focus).disabled(editor.selection == .world)
                 GlyphButton("rectangle.split.3x3", "Create a breakable wall", action: editor.addWall)
+                GlyphButton("figure.stand", "Pose the selected rig  P", action: editor.enterPoseMode).disabled(!editor.canPose)
+                CameraBar(editor: editor)
             }
             Spacer(minLength: 6)
             Menu {
@@ -224,10 +248,19 @@ struct Workspace: View {
                 hint("Click", "Probe basin"); hint("WASD", "Move"); hint("Drag", "Look"); hint("Esc", "Discard")
             } else if editor.playing && editor.game.playback != nil {
                 if editor.canProbeSequence { hint("Click", "Probe water") }
+                if editor.caches.presenting { hint("Cached", "From the simulation cache") }
                 if editor.game.activeCutscene?.skippable != false && editor.resumeAfterSeek == nil { hint("F", "Skip") }
                 hint("Esc", "Stop")
-            } else if editor.showingDirector && editor.sequence != nil {
-                hint("Drag", "Scrub timeline"); hint("⇧⌘K", "Close sequences")
+            } else if editor.posed?.session != nil {
+                hint("X Y Z", "Axis"); hint("0–9", "Value"); hint("↩", "Confirm"); hint("Esc", "Cancel")
+            } else if editor.posed != nil {
+                hint("G R S", "Pose"); hint("I", "Key"); hint("⌥ G R S", "Clear"); hint("[ ]", "Parent/child"); hint("M", "Mirror")
+                hint("⌘C ⌘V ⇧⌘V", "Copy/paste"); hint("F", "Frame"); hint("P", "Leave")
+            } else if let session = editor.meshShown {
+                MeshEditHints(session: session)
+            } else if editor.showingTimeline && editor.timelineDocument != nil {
+                hint("I", "Key"); hint("K", "Key curves"); hint("M", "Marker"); hint("⌥ Drag", "Pan"); hint("⌘ Scroll", "Zoom")
+                if editor.timeline.autoKey { hint("Auto-key", "On") }
             } else if editor.playing {
                 hint("WASD", "Move"); hint("Drag", "Look"); hint("Space", "Jump")
                 hint("G", "Impact")
@@ -239,7 +272,14 @@ struct Workspace: View {
             } else if editor.tool == .sculpt {
                 hint("Drag", "Sculpt"); hint("[ ]", "Radius"); hint("RMB", "Look"); hint("Esc", "Cancel")
             } else {
-                hint("WASD", "Fly"); hint("RMB", "Look"); hint("⌥ drag", "Orbit"); hint("1–5", "Tools"); hint("F", "Frame"); hint("G", "Impact")
+                if editor.transform != nil {
+                    hint("X Y Z", "Axis"); hint("⇧ X Y Z", "Plane"); hint("0–9", "Value"); hint("↩", "Confirm"); hint("Esc", "Cancel")
+                } else if editor.picked.isEmpty {
+                    hint("WASD", "Fly"); hint("RMB", "Look"); hint("⌥ drag", "Orbit"); hint("Drag", "Box select"); hint("F", "Frame"); hint("G", "Impact")
+                } else {
+                    hint("G R S", "Transform"); hint("⇧ click", "Extend"); hint("⌘A", "All"); hint("H", "Hide")
+                    hint("RMB", "Look"); hint("⌥ drag", "Orbit"); hint("F", "Frame"); hint("⇧G", "Impact")
+                }
             }
         }.lineLimit(1).minimumScaleFactor(0.85).padding(.horizontal, 8).frame(maxWidth: .infinity)
             .frame(height: 33).background(Ink.inset)
@@ -268,12 +308,15 @@ private struct Outliner: View {
                     ForEach(ShapeRecipe.kinds, id: \.self) { kind in
                         Button(kind == "roundedBox" ? "Rounded Box" : kind.capitalized) { editor.create(kind) }
                     }
+                    EditableMeshMenu(editor: editor)
                     Divider()
                     Button("Hanging Cloth") { editor.create("cloth") }
+                    Button("Rope", action: editor.addRope)
                     Button("Liquid Tank", action: editor.addLiquid)
                     Button("Shallow Basin", action: editor.addBasin)
                     Button("Breakable Wall", action: editor.addWall)
                     Button("Point Light", action: editor.addLight)
+                    Button("Camera", action: editor.addCamera)
                     Button("Import OBJ / glTF…") { editor.importPanel() }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.mint)
@@ -288,14 +331,15 @@ private struct Outliner: View {
                 ScrollView {
                     LazyVStack(spacing: 1) {
                         row("Environment", symbol: "sun.max", target: .world, color: Ink.gold)
+                        let order = rows.map { Selection.entity($0.id) } + editor.game.environment.lights.indices.map(Selection.light)
                         ForEach(rows) { node in
                             let wall = editor.game.entities[node.id]?.fracture != nil
                             let symbol = wall ? "rectangle.split.3x3" : node.branch ? "square.stack.3d.up" : "cube"
                             row(node.id, symbol: symbol, target: .entity(node.id),
-                                color: wall ? Ink.gold : node.branch ? Ink.text : Ink.muted, node: node).id(node.id)
+                                color: wall ? Ink.gold : node.branch ? Ink.text : Ink.muted, node: node, order: order).id(node.id)
                         }
                         ForEach(editor.game.environment.lights.indices, id: \.self) { index in
-                            row("Point light \(index + 1)", symbol: "lightbulb", target: .light(index), color: Ink.gold)
+                            row("Point light \(index + 1)", symbol: "lightbulb", target: .light(index), color: Ink.gold, order: order)
                         }
                     }.padding(.horizontal, 7).padding(.bottom, 10)
                 }.onChange(of: editor.selection) { _, value in
@@ -324,33 +368,23 @@ private struct Outliner: View {
         }
     }
 
-    private struct Node: Identifiable {
-        let id: String
-        let depth: Int
-        let branch: Bool
-    }
-    private var rows: [Node] {
-        let objects = editor.game.entities
-        let keys = objects.keys.sorted()
-        if !query.isEmpty {
-            return keys.filter { $0.localizedCaseInsensitiveContains(query) }.map { Node(id: $0, depth: 0, branch: false) }
-        }
-        let children = Dictionary(grouping: keys) { objects[$0]?.parent }
-        var result = [Node]()
-        func visit(_ parent: String?, depth: Int) {
-            for key in children[parent] ?? [] {
-                let branch = children[key] != nil
-                result.append(Node(id: key, depth: depth, branch: branch))
-                if branch && !editor.collapsed.contains(key) { visit(key, depth: depth + 1) }
-            }
-        }
-        visit(nil, depth: 0)
-        return result
+    private typealias Node = OutlineTree.Node
+    private var rows: [Node] { OutlineTree.rows(in: editor.game, collapsed: editor.collapsed, query: query) }
+
+    /// Click selects, Shift-click selects the range from the active row, Command-click toggles.
+    private func pick(_ target: Selection, order: [Selection]) {
+        let flags = NSEvent.modifierFlags
+        if target == .world { editor.choose(.world); return }
+        if flags.contains(.shift) { editor.selectRange(to: target, in: order, extend: flags.contains(.command)) }
+        else { editor.select(target, mode: flags.contains(.command) ? .toggle : .replace) }
     }
 
-    private func row(_ title: String, symbol: String, target: Selection, color: Color, node: Node? = nil) -> some View {
-        let selected = editor.selection == target
+    private func row(_ title: String, symbol: String, target: Selection, color: Color, node: Node? = nil,
+                     order: [Selection] = []) -> some View {
+        let active = editor.selection == target
+        let selected = active || editor.picked.contains(target)
         let hidden = node.flatMap { editor.game.entities[$0.id]?.hidden } == true
+        let locked = node.map { editor.locked.contains($0.id) } == true
         return HStack(spacing: 5) {
             if let node, node.branch {
                 Button {
@@ -362,11 +396,11 @@ private struct Outliner: View {
             } else { Color.clear.frame(width: 11) }
             Button {
                 editor.focusViewport()
-                editor.choose(target)
+                pick(target, order: order)
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: symbol).frame(width: 16).foregroundStyle(selected ? Ink.mint : color)
-                    Text(title).lineLimit(1).fontWeight(selected ? .semibold : .regular)
+                    Text(title).lineLimit(1).fontWeight(active ? .semibold : .regular)
                     Spacer(minLength: 0)
                 }.opacity(hidden ? 0.5 : 1).contentShape(Rectangle())
             }.buttonStyle(.plain).help(title)
@@ -375,8 +409,26 @@ private struct Outliner: View {
                         Button { editor.addObjective(node.id) } label: {
                             Label("Add to Mission", systemImage: "flag.badge.plus")
                         }
+                        Divider()
+                        Button("Select Children") {
+                            if !editor.picked.contains(target) { editor.choose(target) }
+                            editor.selectChildren()
+                        }.disabled(!node.branch)
+                        Button("Select Hierarchy") {
+                            if !editor.picked.contains(target) { editor.choose(target) }
+                            editor.selectHierarchy()
+                        }.disabled(!node.branch)
+                        Button("Group Selection", action: editor.groupSelection).disabled(editor.selectedIDs.isEmpty)
+                        Button("Unparent, Keep Transform", action: editor.unparentSelection)
+                            .disabled(!editor.selectedIDs.contains { editor.game.entities[$0]?.parent != nil })
                     }
                 }
+            if let node {
+                Button { editor.toggleLock(node.id) } label: {
+                    Image(systemName: locked ? "lock.fill" : "lock.open").font(.system(size: 10))
+                        .foregroundStyle(Ink.muted.opacity(locked ? 1 : selected ? 0.48 : 0.0001)).frame(width: 16, height: 24)
+                }.buttonStyle(.plain).help(locked ? "Unlock: allow viewport picks and transforms" : "Lock: ignore in viewport picks and transforms")
+            }
             if node != nil {
                 Button {
                     guard var item = editor.game.entities[title] else { return }
@@ -389,7 +441,8 @@ private struct Outliner: View {
             }
         }.padding(.leading, CGFloat(min(6, node?.depth ?? 0) * 13 + 6)).padding(.trailing, 7).frame(height: 28)
             .foregroundStyle(selected ? Ink.mint : Ink.text)
-            .background(selected ? Ink.mint.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(active ? Ink.mint.opacity(0.18) : selected ? Ink.mint.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .materialDrop(editor, id: node?.id)
     }
 }
 

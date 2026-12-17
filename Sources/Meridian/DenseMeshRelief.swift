@@ -106,15 +106,28 @@ private struct ChartBoundary {
     init(_ points: [Vertex], _ triangles: [UInt32]) {
         // Each neighbor of an interior manifold vertex occurs twice. Usually
         // only a few thousand chart vertices need sorting, even on a dense mesh.
-        var open = [UInt32](repeating: 0, count: points.count)
+        // Plain indices can cancel by chance where a vertex has two open
+        // wedges (134465 ^ 134468 ^ 134481 ^ 134484 is zero), so scrambled
+        // indices are summed alongside and either one marks an open vertex.
+        @inline(__always) func scramble(_ x: UInt32) -> UInt32 {
+            var h = x &* 0x9e37_79b9
+            h ^= h >> 16
+            h &*= 0x85eb_ca6b
+            return h ^ h >> 13
+        }
+        var open = [UInt32](repeating: 0, count: points.count), mixed = open
         for i in stride(from: 0, to: triangles.count, by: 3) {
             let a = triangles[i], b = triangles[i + 1], c = triangles[i + 2]
             open[Int(a)] ^= b ^ c
             open[Int(b)] ^= c ^ a
             open[Int(c)] ^= a ^ b
+            let x = scramble(a), y = scramble(b), z = scramble(c)
+            mixed[Int(a)] ^= y ^ z
+            mixed[Int(b)] ^= z ^ x
+            mixed[Int(c)] ^= x ^ y
         }
         var edges: [UInt32] = []
-        for i in open.indices where open[i] != 0 { edges.append(UInt32(i)) }
+        for i in open.indices where open[i] != 0 || mixed[i] != 0 { edges.append(UInt32(i)) }
         edges.sort { a, b in
             let p = points[Int(a)], q = points[Int(b)]
             for k in 0..<3 where p.position[k] != q.position[k] { return p.position[k] < q.position[k] }

@@ -1,0 +1,194 @@
+import Foundation
+
+/// Every animatable property, addressed by target and dotted path.
+public enum AnimationRegistry {
+    public static func properties(for target: AnimationTarget) -> [AnimatableProperty] {
+        switch target {
+        case .entity: entity.map(\.property)
+        case .light: light.map(\.property)
+        case .environment: environment.map(\.property)
+        case .camera: camera.map(\.property)
+        case .material: material.map(\.property)
+        }
+    }
+
+    public static func property(_ path: String, on target: AnimationTarget) -> AnimatableProperty? {
+        switch target {
+        case .entity: entityAccess(path)?.property
+        case .light: lightPaths[path]?.property
+        case .environment: environmentPaths[path]?.property
+        case .camera: cameraPaths[path]?.property
+        case .material: materialPaths[path]?.property
+        }
+    }
+
+    /// Paths that write the same state. One shot or loop may use only one.
+    static let overlaps: [String: Set<String>] = [
+        "rotation": ["yaw", "pitch", "roll"], "yaw": ["rotation", "aim"], "pitch": ["rotation", "aim"],
+        "roll": ["rotation"], "aim": ["yaw", "pitch"]
+    ]
+    static let transformPaths: Set<String> = ["position", "rotation", "yaw", "pitch", "roll", "scale"]
+
+    private static func scalar<S>(_ path: String, _ range: ClosedRange<Double>, _ summary: String, kind: PropertyKind = .scalar,
+                                  _ get: @escaping @Sendable (S) -> Float?,
+                                  _ set: @escaping @Sendable (inout S, Float) -> Void) -> PropertyAccess<S> {
+        PropertyAccess(AnimatableProperty(path, kind, range, summary), read: { get($0).map { [Double($0)] } },
+                       write: { set(&$0, Float($1[0])) })
+    }
+
+    private static func triple<S>(_ path: String, _ kind: PropertyKind, _ range: ClosedRange<Double>, _ summary: String,
+                                  _ get: @escaping @Sendable (S) -> V3?,
+                                  _ set: @escaping @Sendable (inout S, V3) -> Void) -> PropertyAccess<S> {
+        PropertyAccess(AnimatableProperty(path, kind, range, summary), read: { get($0)?.channels },
+                       write: { set(&$0, V3(channels: $1)) })
+    }
+
+    static let light: [PropertyAccess<PointLight>] = [
+        PropertyAccess(AnimatableProperty("position", .vector, -1e13...1e13, "meters"), read: { $0.position.channels },
+                       write: { $0.position = D3(channels: $1) }),
+        triple("color", .color, 0...65504, "linear RGB", { $0.color }, { $0.color = $1 }),
+        scalar("intensity", 0...1e9, "light intensity", { $0.intensity }, { $0.intensity = $1 }),
+        scalar("radius", 0.001...1e6, "cutoff in meters", { $0.radius }, { $0.radius = $1 }),
+        triple("cone.direction", .vector, -1...1, "spot axis, normalized when applied", { $0.cone?.direction }) {
+            if length($1) > 1e-6 { $0.cone?.direction = $1 }
+        },
+        scalar("cone.inner", 0...(Double.pi / 2), "full intensity half angle in radians", kind: .angle,
+               { $0.cone?.inner }) { light, v in
+            if let outer = light.cone?.outer { light.cone?.inner = max(0, min(v, outer - 0.001)) }
+        },
+        scalar("cone.outer", 0...(Double.pi / 2), "cutoff half angle in radians", kind: .angle,
+               { $0.cone?.outer }) { light, v in
+            if let inner = light.cone?.inner { light.cone?.outer = min(Float.pi / 2, max(v, inner + 0.001)) }
+        },
+        scalar("cone.scattering", 0...8, "beam strength in fog", { $0.cone.map { $0.scattering ?? 0 } }) {
+            $0.cone?.scattering = $1
+        }
+    ]
+
+    static let entity: [PropertyAccess<Entity>] = [
+        PropertyAccess(AnimatableProperty("position", .vector, -1e13...1e13, "local position in meters"),
+                       read: { $0.position.channels }, write: { $0.position = D3(channels: $1) }),
+        PropertyAccess(AnimatableProperty("rotation", .rotation, -1e6...1e6, "yaw, pitch and roll keys in radians, short-arc"),
+                       read: { [Double($0.yaw), Double($0.pitch ?? 0), Double($0.roll ?? 0)] }, write: { e, v in
+                           e.yaw = Float(v[0])
+                           e.pitch = v[1] == 0 ? nil : Float(v[1])
+                           e.roll = v[2] == 0 ? nil : Float(v[2])
+                       }),
+        scalar("yaw", -1e6...1e6, "radians about Y", kind: .angle, { $0.yaw }, { $0.yaw = $1 }),
+        scalar("pitch", -1e6...1e6, "radians", kind: .angle, { $0.pitch ?? 0 }, { $0.pitch = $1 == 0 ? nil : $1 }),
+        scalar("roll", -1e6...1e6, "radians", kind: .angle, { $0.roll ?? 0 }, { $0.roll = $1 == 0 ? nil : $1 }),
+        triple("scale", .vector, 0.000001...1e9, "local scale", { $0.scale }, { $0.scale = $1 }),
+        triple("color", .color, 0...65504, "linear RGB multiplier", { $0.color }, { $0.color = $1 }),
+        triple("emission", .color, 0...65504, "linear RGB radiance", { $0.emission }, { $0.emission = $1 }),
+        scalar("emissionStrength", 0...65504, "multiplier on emitted radiance; 1 leaves it as it is", { $0.emissionStrength ?? 1 }, { $0.emissionStrength = $1 }),
+        scalar("metallic", 0...1, "metalness", { $0.metallic }, { $0.metallic = $1 }),
+        scalar("roughness", 0...1, "roughness", { $0.roughness }, { $0.roughness = $1 }),
+        scalar("alphaCutoff", 0...1, "alpha test threshold", { $0.alphaCutoff ?? 0 }, { $0.alphaCutoff = $1 }),
+        PropertyAccess(AnimatableProperty("hidden", .toggle, 0...1, "1 hides the subtree"),
+                       read: { [$0.hidden == true ? 1 : 0] }, write: { $0.hidden = $1[0] >= 0.5 }),
+        scalar("audio.gain", 0...4, "emitter volume", { $0.audio?.gain }, { $0.audio?.gain = $1 }),
+        scalar("audio.pitch", 0.25...4, "emitter playback rate", { $0.audio?.pitch }, { $0.audio?.pitch = $1 })
+    ] + light.map { $0.lifted("light.", note: " of the attached light", get: { $0.light }, set: { $0.light = $1 }) }
+        + rig.map { $0.lifted("camera.", note: " of the camera component", get: { $0.camera }, set: { $0.camera = $1 }) }
+
+    static let rig: [PropertyAccess<CameraRig>] = [
+        scalar("fovY", 0.01...3.13, "vertical field of view in radians", { $0.focalLength == nil ? $0.verticalFieldOfView : nil }) {
+            $0.fovY = $1
+        },
+        scalar("focalLength", 1...5000, "focal length in mm", { $0.focalLength }) { $0.focalLength = $1 },
+        scalar("sensorHeightMM", 1...70, "vertical gate in mm", { $0.gate }) { $0.sensorHeightMM = $1 },
+        scalar("fStop", 0.7...64, "aperture; sets one if absent", { $0.fStop }) { $0.fStop = $1 },
+        scalar("focusDistance", 0.01...1e9, "focus in meters when there is no focus target", { $0.focusDistance ?? 5 }) {
+            $0.focusDistance = $1
+        }
+    ]
+
+    static let environment: [PropertyAccess<SceneEnvironment>] = [
+        triple("sunDirection", .vector, -1...1, "direction toward the sun, normalized when applied", { $0.sunDirection }) {
+            if length($1) > 1e-6 { $0.sunDirection = normalized($1) }
+        },
+        triple("sunColor", .color, 0...65504, "linear sun radiance", { $0.sunColor }, { $0.sunColor = $1 }),
+        scalar("fogDensity", 0...10, "fog density", { $0.fogDensity }, { $0.fogDensity = $1 }),
+        triple("weather.wind", .vector, -57...57, "air velocity in m/s", { ($0.weather ?? Weather()).wind }) {
+            if length($1) <= 100 { $0.weather = Weather(wind: $1, rain: $0.weather?.rain ?? 0, wetness: $0.weather?.wetness ?? 0) }
+        },
+        scalar("weather.rain", 0...1, "rain rate", { ($0.weather ?? Weather()).rain }) {
+            $0.weather = Weather(wind: $0.weather?.wind ?? .zero, rain: $1, wetness: $0.weather?.wetness ?? 0)
+        },
+        scalar("weather.wetness", 0...1, "surface wetness", { ($0.weather ?? Weather()).wetness }) {
+            $0.weather = Weather(wind: $0.weather?.wind ?? .zero, rain: $0.weather?.rain ?? 0, wetness: $1)
+        },
+        scalar("indirect", 0...4, "raster indirect light gain", { $0.indirect ?? 0 }, { $0.indirect = $1 }),
+        scalar("shadowRadius", 0.1...1000, "sun shadow half width in meters", { $0.shadowRadius ?? 60 }, { $0.shadowRadius = $1 }),
+        scalar("effects.saturation", 0...2, "display saturation", { ($0.effects ?? SceneEffects()).saturation }) {
+            var e = $0.effects ?? SceneEffects(); e.saturation = $1; $0.effects = e
+        },
+        scalar("effects.vignette", 0...1, "corner falloff", { ($0.effects ?? SceneEffects()).vignette }) {
+            var e = $0.effects ?? SceneEffects(); e.vignette = $1; $0.effects = e
+        },
+        scalar("effects.occlusion", 0...2, "contact shading", { ($0.effects ?? SceneEffects()).occlusion }) {
+            var e = $0.effects ?? SceneEffects(); e.occlusion = $1; $0.effects = e
+        },
+        scalar("effects.sunAngle", 0...0.62, "sun angular radius in radians", { ($0.effects ?? SceneEffects()).sunAngle }) {
+            var e = $0.effects ?? SceneEffects(); e.sunAngle = $1; $0.effects = e
+        },
+        scalar("skyLight.intensity", 0...10000, "image light exposure multiplier", { $0.skyLight?.intensity }) {
+            $0.skyLight?.intensity = $1
+        },
+        scalar("skyLight.rotation", -1e6...1e6, "image light yaw in radians", kind: .angle, { $0.skyLight?.rotation }) {
+            $0.skyLight?.rotation = $1
+        },
+        triple("skyLight.tint", .color, 0...16, "image light RGB multiplier", { $0.skyLight?.tint }, { $0.skyLight?.tint = $1 }),
+        scalar("skyLight.background", 0...16, "camera background multiplier", { $0.skyLight?.background }) {
+            $0.skyLight?.background = $1
+        }
+    ]
+
+    static let camera: [PropertyAccess<Camera>] = [
+        PropertyAccess(AnimatableProperty("position", .vector, -1e13...1e13, "world position in meters"),
+                       read: { $0.position.channels }, write: { $0.position = D3(channels: $1) }),
+        scalar("yaw", -1e6...1e6, "radians", kind: .angle, { $0.yaw }, { $0.yaw = $1 }),
+        scalar("pitch", -(Double.pi / 2)...(Double.pi / 2), "radians", kind: .angle, { $0.pitch }, { $0.pitch = $1 }),
+        scalar("fovY", 0.01...3.13, "vertical field of view in radians", { $0.fovY }, { $0.fovY = $1 }),
+        scalar("roll", -1e6...1e6, "radians about the view axis, positive turns the picture clockwise; default 0", kind: .angle,
+               { $0.roll ?? 0 }, { $0.roll = $1 == 0 ? nil : $1 }),
+        PropertyAccess(AnimatableProperty("aim", .vector, -1e13...1e13, "world point to look at, applied after position"),
+                       read: { ($0.position + D3($0.forward) * Double($0.lens?.focusDistance ?? 5)).channels },
+                       write: { $0.aim(at: D3(channels: $1), autofocus: false) }),
+        scalar("lens.fStop", 0.7...64, "aperture; adds a lens if absent", { $0.lens?.fStop }) {
+            if $0.lens == nil { $0.lens = CameraLens(fStop: $1) } else { $0.lens?.fStop = $1 }
+        },
+        scalar("lens.focusDistance", 0.01...1e9, "focus in meters; adds an f/64 lens if absent",
+               { $0.lens.map { $0.focusDistance ?? 5 } }) {
+            if $0.lens == nil { $0.lens = CameraLens(fStop: 64) }
+            $0.lens?.focusDistance = $1
+        },
+        scalar("lens.sensorHeightMM", 1...70, "vertical gate in mm; adds an f/64 lens if absent",
+               { $0.lens.map { $0.sensorHeightMM ?? 24 } }) {
+            if $0.lens == nil { $0.lens = CameraLens(fStop: 64) }
+            $0.lens?.sensorHeightMM = $1
+        },
+        scalar("lens.shadowRadius", 0.1...1000, "near shadow half width in meters",
+               { $0.lens.map { $0.shadowRadius ?? 60 } }) {
+            if $0.lens == nil { $0.lens = CameraLens(fStop: 64) }
+            $0.lens?.shadowRadius = $1
+        }
+    ]
+
+    /// Shared library material fields, addressed as `material:<name>`. Every
+    /// user of the material follows; inline per-entity overrides still apply.
+    static let material: [PropertyAccess<VisualMaterial>] = [
+        triple("color", .color, 0...65504, "linear RGB base color", { $0.color }, { $0.color = $1 }),
+        triple("emission", .color, 0...65504, "linear RGB radiance", { $0.emission }, { $0.emission = $1 }),
+        scalar("emissionStrength", 0...65504, "multiplier on emitted radiance; 1 leaves it as it is", { $0.emissionStrength ?? 1 }, { $0.emissionStrength = $1 }),
+        scalar("metallic", 0...1, "metalness", { $0.metallic }, { $0.metallic = $1 }),
+        scalar("roughness", 0...1, "roughness", { $0.roughness }, { $0.roughness = $1 })
+    ]
+
+    static let entityPaths = index(entity), lightPaths = index(light), materialPaths = index(material)
+    static let environmentPaths = index(environment), cameraPaths = index(camera)
+
+    private static func index<S>(_ table: [PropertyAccess<S>]) -> [String: PropertyAccess<S>] {
+        Dictionary(uniqueKeysWithValues: table.map { ($0.property.path, $0) })
+    }
+}

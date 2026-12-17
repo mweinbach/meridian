@@ -26,6 +26,14 @@ extension Editor {
         environment { $0.geometryError = pixels == 1 ? nil : Float(pixels) }
     }
 
+    func setEmitterBudget(_ count: Double) {
+        guard (0...Double(SceneEnvironment.emitterLimit)).contains(count) else {
+            message = "Choose between 0 and \(SceneEnvironment.emitterLimit) emitter lights. Zero turns them off."
+            return
+        }
+        environment { $0.emitterBudget = Int(count) == SceneEnvironment.emitterLimit ? nil : Int(count) }
+    }
+
     func setTextureBudget(_ value: Double?) {
         guard let value else { environment { $0.textureBudgetMiB = nil }; return }
         guard let count = Int(exactly: value), (1...16_384).contains(count) else {
@@ -158,6 +166,7 @@ struct Inspector: View {
             HStack(spacing: 1) {
                 tab("Inspector", "slider.horizontal.3", mission: false)
                 tab("Mission", "flag", mission: true)
+                MaterialsTab(editor: editor)
                 Spacer()
                 if editor.showingMission, editor.game.mission != nil {
                     Button(action: editor.testMission) {
@@ -165,42 +174,49 @@ struct Inspector: View {
                             .padding(.horizontal, 9).frame(height: 25).foregroundStyle(Ink.mint)
                             .background(Ink.mint.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
                     }.buttonStyle(.plain).help("Test the mission from the beginning. Esc restores your scene.")
-                } else if !editor.showingMission && editor.selection != .world {
+                } else if !editor.showingMission && !editor.showingMaterials && editor.selection != .world {
                     GlyphButton("plus.square.on.square", "Duplicate  ⌘D", action: editor.duplicate)
                     GlyphButton("trash", "Delete object and descendants", action: editor.deleteSelection)
                 }
             }.padding(.horizontal, 9).frame(height: 42)
             if editor.showingMission {
                 MissionPanel(editor: editor)
+            } else if editor.showingMaterials {
+                ScrollView { MaterialLibraryPanel(editor: editor, studio: editor.materialStudio).padding(.bottom, 14) }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if editor.tool == .sculpt { BrushPanel(editor: editor); world }
-                        else if let item = editor.entity { object(item).id(item.id) }
-                        else if let light = editor.light { illumination(light) }
+                        else if editor.selectedIDs.count > 1 { MultiInspector(editor: editor) }
+                        else if let item = editor.entity { object(editor.shown(item)).id(item.id) }
+                        else if let light = editor.shownLight { illumination(light) }
                         else { world }
                     }.padding(.bottom, 14)
-                }.id(editor.tool == .sculpt ? "brush" : (editor.entity.map { "entity:\($0.id)" } ?? "scene"))
+                }.id(editor.tool == .sculpt ? "brush" : editor.selectedIDs.count > 1 ? "multi"
+                     : (editor.entity.map { "entity:\($0.id)" } ?? "scene"))
             }
         }
     }
 
     private func tab(_ label: String, _ symbol: String, mission: Bool) -> some View {
-        let selected = mission == editor.showingMission
+        let selected = mission == editor.showingMission && (mission || !editor.showingMaterials)
         return Button {
+            editor.showingMaterials = false
             if mission { editor.showMission() }
             else { editor.focusViewport(); editor.showingMission = false }
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                Text(label)
+                // Three named tabs and the object buttons do not fit the panel, so only the open tab is named.
+                if selected { Text(label).fixedSize() }
                 if mission, let count = editor.game.mission?.steps.count {
                     Text("\(count)").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.gold)
                 }
             }.font(.system(size: 11, weight: .semibold)).lineLimit(1)
                 .padding(.horizontal, 8).frame(height: 26).foregroundStyle(selected ? Ink.mint : Ink.muted)
                 .background(selected ? Ink.mint.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 5))
-        }.buttonStyle(.plain).help(mission ? "Edit the mission and test objectives" : "Inspect the selection")
+        }.buttonStyle(.plain).help(mission ? "Mission: edit the mission and test objectives" : "Inspector: inspect the selection")
+            .accessibilityLabel(label)
     }
 
     @ViewBuilder private func object(_ item: Entity) -> some View {
@@ -249,6 +265,7 @@ struct Inspector: View {
                 groomSettings(item.hair ?? HairSettings())
             }
         }
+        if let binding = editor.game.bindings[item.mesh] { RigPanel(editor: editor, item: item, binding: binding) }
         if let model = editor.game.model(item.mesh), !model.jointNames.isEmpty {
             if item.parent == nil && item.retarget == nil && !model.animations.isEmpty {
                 PlayerModelPanel(editor: editor, actor: item, model: model)
@@ -258,18 +275,22 @@ struct Inspector: View {
         if let model = editor.game.model(item.mesh), item.garment != nil || !model.jointNames.isEmpty {
             garmentPanel(item, model: model)
         }
-        if let shape = editor.game.shapes[item.mesh], shape.kind == "plane" {
+        if let shape = editor.game.shapes[item.mesh], shape.kind == "plane", item.deformable == nil {
             clothPanel(item, segments: shape.segments)
         }
+        if DeformablePanel.shows(item, in: editor.game) { DeformablePanel(editor: editor, item: item) }
         if let basin = item.basin {
             BasinPanel(editor: editor, id: item.id, settings: basin)
-        } else if item.mesh == "cube", item.fracture == nil {
+        } else if item.mesh == "cube", item.fracture == nil, item.deformable == nil {
             liquidPanel(item)
         }
+        if item.camera != nil { CameraPanel(editor: editor, item: item) }
         GroupPanel("Transform", "move.3d") {
             vector("Position · m", item.position) { axis, value in editor.modify { $0.position[axis] = value } }
+                .keyable(editor, .entity(item.id), "position")
             if item.fracture != nil || item.isFluid {
                 number("Yaw · °", Double(item.yaw) * 180 / .pi) { v in editor.modify { $0.yaw = Float(v * .pi / 180) } }
+                    .keyable(editor, .entity(item.id), "yaw")
             } else {
                 let angles = D3(Double(item.pitch ?? 0), Double(item.yaw), Double(item.roll ?? 0)) * (180 / .pi)
                 vector("Rotation · °", angles) { axis, value in
@@ -277,19 +298,23 @@ struct Inspector: View {
                     editor.modify {
                         if axis == 0 { $0.pitch = angle } else if axis == 1 { $0.yaw = angle } else { $0.roll = angle }
                     }
-                }
+                }.keyable(editor, .entity(item.id), "rotation")
             }
             if !item.isFluid {
                 vector("Scale", D3(item.scale)) { axis, value in editor.modify { $0.scale[axis] = Float(value) } }
+                    .keyable(editor, .entity(item.id), "scale")
             }
         }
         if !item.isFluid {
             PhysicalMaterialPanel(editor: editor, item: item)
-            materialPanel(item)
+            MaterialAssignmentPanel(editor: editor, item: item)
+            if item.visualMaterial == nil { materialPanel(item) }
         } else {
             GroupPanel("Liquid surface", "drop") {
                 tint("Base color", item.liquidColor) { color in editor.modify { $0.color = color } }
+                    .keyable(editor, .entity(item.id), "color")
                 slider("Roughness", item.liquidRoughness) { value in editor.modify { $0.roughness = value } }
+                    .keyable(editor, .entity(item.id), "roughness")
                 materialMaps(item)
                     .help("Albedo tints the liquid. Normal affects refraction. ORM supplies occlusion and roughness.")
             }
@@ -306,16 +331,27 @@ struct Inspector: View {
                 PartMaterials(editor: editor, item: item, model: model)
             }
             tint("Base color", item.color) { color in editor.modify { $0.color = color } }
+                .keyable(editor, .entity(item.id), "color")
             slider("Metallic", item.metallic) { value in editor.modify { $0.metallic = value } }
+                .keyable(editor, .entity(item.id), "metallic")
             slider("Roughness", item.roughness) { value in editor.modify { $0.roughness = value } }
+                .keyable(editor, .entity(item.id), "roughness")
             materialMaps(item)
             if item.texture != nil || editor.game.model(item.mesh) != nil {
                 slider("Cutout", item.alphaCutoff ?? 0) { v in editor.modify { $0.alphaCutoff = v > 0 ? v : nil } }
+                    .keyable(editor, .entity(item.id), "alphaCutoff")
                     .help("Alpha threshold. Zero restores the original material.")
             }
             vector("Emission · linear RGB", D3(item.emission), ["R", "G", "B"]) { axis, value in
                 editor.modify { $0.emission[axis] = Float(value) }
-            }
+            }.keyable(editor, .entity(item.id), "emission")
+            slider("Strength", item.emissionStrength ?? 1, maximum: 32) { v in editor.modify { $0.emissionStrength = v == 1 ? nil : v } }
+                .keyable(editor, .entity(item.id), "emissionStrength")
+                .help("Multiplies the emission colour and map. One leaves them as they are.")
+            Toggle("Emission lights the scene", isOn: Binding(get: { item.lightsFromEmission }, set: { lit in
+                editor.modify { $0.emissionLight = lit == ($0.light == nil) ? nil : lit }
+            })).controlSize(.small)
+                .help("Whether the real-time renderers light other surfaces from this glow. Off by default beside an attached light, which already stands for it. Path tracing always lights.")
         }
     }
 
@@ -325,6 +361,7 @@ struct Inspector: View {
         map("Albedo", item.texture, kind: "texture", source: source?.albedo) { key in editor.modify { $0.texture = key } }
         map("Normal", item.normalMap, kind: "normal", source: source?.normalMap) { key in editor.modify { $0.normalMap = key } }
         map("ORM", item.orm, kind: "orm", source: source?.orm) { key in editor.modify { $0.orm = key } }
+        map("Emission", item.emissionMap, kind: "texture", source: source?.emissionMap) { key in editor.modify { $0.emissionMap = key } }
     }
 
     @ViewBuilder private func attachments(_ item: Entity) -> some View {
@@ -350,15 +387,17 @@ struct Inspector: View {
                 if let shape = editor.game.shapes[item.mesh], shape.kind != "hair" {
                     ShapeFields(editor: editor, key: item.mesh, recipe: shape)
                 }
+                MeshEditEntry(editor: editor, item: item)
             }
         } else if let model = editor.game.model(item.mesh) {
             ModelGeometryPanel(model: model)
         }
-        if item.fracture == nil && item.cloth == nil && !item.isFluid { physics(item) }
+        if item.fracture == nil && item.cloth == nil && item.deformable == nil && !item.isFluid { physics(item) }
         if item.body?.kind == .trigger { TriggerPanel(editor: editor, volume: item.id) }
-        if item.body?.kind == .dynamic || editor.game.joints.values.contains(where: { $0.a == item.id || $0.b == item.id }) {
+        if JointPanel.shows(item, in: editor.game) {
             JointPanel(editor: editor, item: item)
         }
+        RagdollPanel(editor: editor, item: item)
         if item.solid == true || (item.body != nil && item.body?.kind != .trigger) {
             GroupPanel("Footsteps", "shoeprints.fill") {
                 choice("Surface", value: item.surface?.rawValue, options: FootstepSurface.allCases.map(\.rawValue),
@@ -411,10 +450,7 @@ struct Inspector: View {
                 editor.setBodyKind(name.flatMap(Meridian.Body.Kind.init(rawValue:)))
             }.disabled(visualOnly)
             if let body = item.body {
-                let shapes = Meridian.Body.Shape.allCases.map(\.rawValue)
-                choice("Collider", value: (body.shape ?? .box).rawValue, options: shapes, optional: false) { raw in
-                    editor.modify { $0.body?.shape = raw.flatMap(Meridian.Body.Shape.init(rawValue:)) }
-                }
+                ColliderSection(editor: editor, item: item)
                 if body.kind == .dynamic {
                     if body.solidFraction == nil {
                         number("Mass · kg", Double(body.mass)) { v in editor.modify { $0.body?.mass = Float(v) } }
@@ -483,12 +519,16 @@ struct Inspector: View {
     }
 
     @ViewBuilder private func lightFields(_ light: PointLight, local: Bool) -> some View {
+        let key = { (path: String) in editor.lightKey(local: local, path) }
         vector(local ? "Local offset" : "Position · m", light.position) { axis, value in
             editor.modifyLight { $0.position[axis] = value }
-        }
+        }.keyable(editor, key("position")?.target, key("position")?.path ?? "")
         tint("Color", light.color) { color in editor.modifyLight { $0.color = color } }
+            .keyable(editor, key("color")?.target, key("color")?.path ?? "")
         number("Intensity", Double(light.intensity)) { value in editor.modifyLight { $0.intensity = Float(value) } }
+            .keyable(editor, key("intensity")?.target, key("intensity")?.path ?? "")
         number("Radius · m", Double(light.radius)) { value in editor.modifyLight { $0.radius = Float(value) } }
+            .keyable(editor, key("radius")?.target, key("radius")?.path ?? "")
         Toggle("Spotlight", isOn: Binding(get: { light.cone != nil }, set: { enabled in
             editor.modifyLight { $0.cone = enabled ? SpotCone() : nil }
         })).controlSize(.small)
@@ -498,10 +538,10 @@ struct Inspector: View {
             }
             number("Inner · °", Double(cone.inner) * 180 / .pi) { value in
                 editor.modifyLight { $0.cone?.inner = Float(value * .pi / 180) }
-            }
+            }.keyable(editor, key("cone.inner")?.target, key("cone.inner")?.path ?? "")
             number("Outer · °", Double(cone.outer) * 180 / .pi) { value in
                 editor.modifyLight { $0.cone?.outer = Float(value * .pi / 180) }
-            }
+            }.keyable(editor, key("cone.outer")?.target, key("cone.outer")?.path ?? "")
             slider("Fog beam", cone.scattering ?? 0, maximum: 8) { value in
                 editor.modifyLight { $0.cone?.scattering = value == 0 ? nil : value }
             }
@@ -512,7 +552,7 @@ struct Inspector: View {
 
     @ViewBuilder private var world: some View {
         let game = editor.game
-        let env = game.environment
+        let env = editor.shownEnvironment
         EnvironmentPresetPanel(editor: editor)
         WorldPhysicsPanel(editor: editor)
         PhysicalMaterialPanel(editor: editor, item: nil)
@@ -522,15 +562,21 @@ struct Inspector: View {
                 Button("Sculpt terrain  ·  5") { editor.activate(.sculpt) }.controlSize(.small)
             }
             slider("Indirect", env.indirect ?? 0, maximum: 4) { v in editor.environment { $0.indirect = v == 0 ? nil : v } }
+                .keyable(editor, .environment, "indirect")
                 .help("Ray-traced indirect lighting · 0 off, 1 natural, up to 4× bounce intensity")
             Text((env.indirect ?? 0) == 0 ? "Ray-traced GI off" : "Ray-traced global illumination")
                 .font(.system(size: 10)).foregroundStyle(Ink.muted)
             vector("Sun direction", D3(env.sunDirection)) { axis, v in editor.environment { $0.sunDirection[axis] = Float(v) } }
+                .keyable(editor, .environment, "sunDirection")
             vector("Sunlight · linear RGB", D3(env.sunColor), ["R", "G", "B"]) { axis, v in editor.environment { $0.sunColor[axis] = Float(v) } }
+                .keyable(editor, .environment, "sunColor")
             number("Fog density", Double(env.fogDensity)) { v in editor.environment { $0.fogDensity = Float(v) } }
+                .keyable(editor, .environment, "fogDensity")
             number("Sun shadow radius · m", Double(env.shadowRadius ?? 60)) { v in
                 editor.environment { $0.shadowRadius = v == 60 ? nil : Float(v) }
             }
+            number("Emitter lights", Double(env.emitterBudget ?? SceneEnvironment.emitterLimit), update: editor.setEmitterBudget)
+                .help("Most lights the real-time renderers make from emitting surfaces, 0 to 32. Fainter ones merge. Zero turns them off.")
             number("Mesh error · px", Double(env.geometryError ?? 1), update: editor.setGeometryError)
                 .help("Maximum projected displacement for simplified static meshes. Use 0 for full detail or 1 for the default.")
             Toggle("Limit material textures", isOn: Binding(get: { env.textureBudgetMiB != nil }, set: { enabled in
@@ -542,7 +588,7 @@ struct Inspector: View {
             }
             Button("Add point light", action: editor.addLight).controlSize(.small)
         }
-        GroupPanel("Image lighting", "panorama") {
+        GroupPanel("Image lighting", "pano") {
             let skies = game.meridianAssets.keys.filter { game.environmentProbe($0) != nil }.sorted()
             choice("Panorama", value: env.skyLight?.map, options: skies) { key in
                 editor.environment { $0.skyLight = key.map { SkyLight(map: $0) } }
@@ -553,12 +599,15 @@ struct Inspector: View {
                     editor.environment { $0.skyLight?.rotation = Float(v * .pi / 180) }
                 }
                 number("Intensity", Double(sky.intensity)) { v in editor.environment { $0.skyLight?.intensity = Float(v) } }
+                    .keyable(editor, .environment, "skyLight.intensity")
                 number("Background", Double(sky.background)) { v in editor.environment { $0.skyLight?.background = Float(v) } }
+                    .keyable(editor, .environment, "skyLight.background")
                 number("Sky horizon · °", Double(sky.horizon ?? 0) * 180 / .pi) { v in
                     editor.environment { $0.skyLight?.horizon = v == 0 ? nil : Float(v * .pi / 180) }
                 }.help("Lift the bottom of the sky panorama above nearby objects. Lighting keeps the full panorama.")
                 slider("Blur", sky.blur, maximum: 12) { v in editor.environment { $0.skyLight?.blur = v } }
                 vector("Tint", D3(sky.tint), ["R", "G", "B"]) { i, v in editor.environment { $0.skyLight?.tint[i] = Float(v) } }
+                    .keyable(editor, .environment, "skyLight.tint")
             }
         }
         WeatherPanel(editor: editor)
@@ -590,7 +639,7 @@ struct Inspector: View {
             if let texture = value.flatMap(editor.game.texture) ?? source {
                 TextureDimensions(texture: texture)
             }
-            GlyphButton("plus", "Load \(label) map · PNG or PPM") { editor.importPanel(kind: kind) }
+            GlyphButton("plus", "Load \(label) map · PNG, PPM or EXR") { editor.importPanel(kind: kind) }
         }
     }
 
@@ -609,7 +658,7 @@ struct Inspector: View {
 
     func slider(_ title: String, _ value: Float, maximum: Float = 1, update: @escaping (Float) -> Void) -> some View {
         HStack(spacing: 7) {
-            Text(title).frame(width: 66, alignment: .leading).foregroundStyle(Ink.muted)
+            Text(title).lineLimit(1).minimumScaleFactor(0.8).frame(width: 66, alignment: .leading).foregroundStyle(Ink.muted)
             Slider(value: Binding(get: { value }, set: { update($0) }), in: 0...maximum, step: 0.01) { changing in
                 if changing { editor.beginGesture() } else { editor.finishGesture() }
             }.controlSize(.small).accessibilityLabel(title)
@@ -662,9 +711,9 @@ struct LensPanel: View {
 }
 
 @MainActor func choice(_ label: String, value: String?, options: [String], optional: Bool = true,
-                       fallback: String = "None", update: @escaping (String?) -> Void) -> some View {
+                       fallback: String = "None", labelWidth: CGFloat = 60, update: @escaping (String?) -> Void) -> some View {
     HStack(spacing: 6) {
-        Text(label).foregroundStyle(Ink.muted).frame(width: 60, alignment: .leading)
+        Text(label).foregroundStyle(Ink.muted).frame(width: labelWidth, alignment: .leading)
         Menu {
             if optional { Button(fallback) { update(nil) } }
             ForEach(options, id: \.self) { option in Button(option) { update(option) } }
@@ -704,6 +753,12 @@ private struct ShapeFields: View {
 
     var body: some View {
         Text("\(recipe.kind.capitalized) · Edits apply to every instance.").font(.system(size: 10)).foregroundStyle(Ink.muted)
+        if recipe.kind == "mesh" { MeshSourceFields(editor: editor, key: key, recipe: recipe) }
+        else if recipe.base == nil { primitiveFields }
+        if recipe.kind != "hair" { SmoothingField(editor: editor, key: key, recipe: recipe) }
+    }
+
+    @ViewBuilder private var primitiveFields: some View {
         if !["lathe", "extrude"].contains(recipe.kind) && recipe.radii == nil {
             number(recipe.kind == "hair" ? "Root radius · m" : "Radius · m", Double(recipe.radius)) { v in change { $0.radius = Float(v) } }
         }

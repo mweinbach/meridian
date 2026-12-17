@@ -16,7 +16,7 @@ struct Operation: Encodable, Sendable {
         for key in required where args.fields[key] == nil { throw Fault("Missing field: \(key)") }
         for key in args.fields.keys where fields[key] == nil {
             if allowEnvelope && (key == "id" || key == "op") { continue }
-            throw Fault("Unexpected field: \(key)")
+            throw Fault("Unexpected field: \(key). It takes \(fields.keys.sorted().joined(separator: ", "))")
         }
     }
 
@@ -70,7 +70,8 @@ struct Catalog: Encodable {
     static let mapping = Operation("Project and transform texture coordinates. Numeric components must have magnitude ≤ 1e6.", [
         "projection": "original (default) | planar (XZ) | box (per face) | cylindrical (Y axis); planar and box repeat once per meter",
         "scale": "[u,v] nonzero factors, default [1,1]", "offset": "[u,v] translation, default [0,0]",
-        "rotation": "radians around [0.5,0.5], default 0"
+        "rotation": "radians around [0.5,0.5], default 0",
+        "blend": "box only, 0...0.5, default 0: fade each projection into the next where the normal turns from one to the other, instead of a hard line. 0.3 spreads it about 12 degrees either side"
     ])
     static let screen = ["uv": "[u,v] normalized 0...1, top-left origin, default center",
                          "aspect": "positive width/height ratio, default last frame or 16:9"]
@@ -136,7 +137,7 @@ struct Catalog: Encodable {
             "footwear": "named material used at the player sole or null for rubber",
             "reset": "restore defaults before applying the supplied fields"
         ]),
-        "bodyReport": Operation("Read the rigid owner's mass, motion, energy, momentum and water displacement in SI units without advancing the live clock.", required: ["name"], [
+        "bodyReport": Operation("Read the rigid owner's mass, motion, energy, momentum and water displacement in SI units without advancing the live clock. A ball, capsule or cylinder also returns turning [{on, radius, rolling, spin, load, patch}], one entry per collider it touched in the latest tick (empty on is terrain): the rolling and spin coefficients in force for that pair, whether a physicalMaterial set them or they come from the pair's relief, stiffness, loss and friction under load, the newtons the pair bore, which press the two into a patch of half-width patch in metres. rolling is the tangent of the steepest slope the body stands still on. driven is true when a motor drives the mechanism the body is jointed into, whose bodies are kept from being turned through what they meet; it is absent otherwise.", required: ["name"], [
             "name": "dynamic entity or attached collider", "ticks": "preview 0...216000 ticks from now"
         ]),
         "reset": Operation("Start a fresh game, clearing entities, assets and frame metrics.", [
@@ -165,6 +166,7 @@ struct Catalog: Encodable {
             "skyLight": "image-based lighting from an environment asset, or null to restore the procedural sky",
             "shadowRadius": "half width in meters of the high-detail sunlight shadow volume, or null for the landscape default",
             "geometryError": "maximum projected mesh displacement, 0...16 pixels. Zero keeps source detail, null restores one pixel.",
+            "emitterBudget": "most lights the rasterisers make from emitting surfaces, 0...32. Zero turns them off, null restores 32. The rest merge.",
             "textureBudgetMiB": "Metal raster material mip budget 1...16384 MiB. Critical maps can exceed it. Null for full residency.",
             "effects": "contact shading, sun angle and film controls or null for scene defaults",
             "weather": "weather object or null to clear", "cycle": "dayCycle object or null to clear",
@@ -181,6 +183,8 @@ struct Catalog: Encodable {
             "name": "preset name", "action": "store, apply or remove"
         ]),
         "renderMovie": Catalog.movie,
+        "movieReport": Catalog.movieReport,
+        "renderJob": Catalog.renderJob,
         "liquidReport": Operation("Inspect liquid particles, volume, gravity, density, bounds, world center, speed, momentum and energy.", required: ["name"], [
             "name": "liquid entity", "ticks": "preview ticks without mutating the current simulation"
         ]),
@@ -231,7 +235,11 @@ struct Catalog: Encodable {
             "sequence": "optional cutscene for the private simulation"
         ]),
         "shape": Operation("Build a reusable mesh in meters. Use its name as put.mesh. Saved scenes include the recipe.", required: ["name", "kind"], [
-            "name": "mesh key", "kind": ShapeRecipe.kinds.joined(separator: " | "),
+            "name": "mesh key", "kind": (ShapeRecipe.kinds + ["mesh"]).joined(separator: " | "),
+            "edits": "optional " + Catalog.polyEditGuide,
+            "source": "mesh kind only: cube, sphere, an OBJ mesh asset key, a model, or another shape whose polygons the edits start from",
+            "sourcePart": "mesh kind with a model source: the part to start from, a zero-based index or a material name",
+            "smoothing": "auto-smooth angle of an edited shape in radians, 0...π, default 0.5236",
             "radius": "XZ radius, half-width, hair root disk radius or torus centerline radius, default 0.5",
             "height": "Y span (capsule at least diameter), hair rise along +Y or plane Z depth, default 1",
             "thickness": "torus tube radius, tube wall, hair lock diameter or roundedBox bevel, default 0.1",
@@ -240,13 +248,16 @@ struct Catalog: Encodable {
             "radii": "optional radius at every sweep point, otherwise uses radius",
             "profile": "extrude: simple [x,z] polygon, either winding; lathe: [radius,y] bottom to top, auto-capped (up to 1024 points); hair: 1...8 [x,z] Bézier offsets from root in meters, last is tip"
         ]),
+        "shapeEdits": Catalog.shapeEdits,
+        "shapeTopology": Catalog.shapeTopology,
         "exportOBJ": Operation("Write local geometry of a mesh, generated shape or one model part to OBJ.", required: ["name", "path"], [
+            "polygons": "true writes a shape's modeled quads and n-gons with part groups instead of render triangles",
             "reach": "two-bone limb target with named joints and model-space goal",
             "name": "mesh key", "path": "*.obj", "part": "zero-based part index, required for multi-part models",
             "animation": "model clip to pose; incompatible with retarget", "retarget": "retarget object to pose using another skeleton's clip",
             "time": "clip time in seconds >= 0, default current game time; omit both clip inputs for rest pose"
         ]),
-        "asset": Operation("Register an OBJ mesh, glTF/GLB model, PNG/PPM map or WAV clip. Inspect /models for parts, animations and jointNames. Saved scenes reference source files.", required: ["name", "kind", "path"], [
+        "asset": Operation("Register an OBJ mesh, glTF/GLB model, PNG, PPM or OpenEXR map or WAV clip. An OpenEXR map keeps values above one. Inspect /models for parts, animations and jointNames. Saved scenes reference source files.", required: ["name", "kind", "path"], [
             "name": "asset key, excluding cube and sphere", "kind": "mesh | model | groom | environment (2:1 RGBE .hdr) | texture (sRGB) | normal (linear) | orm (linear) | height (linear) | audio (WAV)", "path": "source file",
             "surface": "optional contact material on a color texture. put.surface overrides this per entity.",
             "physicalMaterial": "optional physical material on a color texture. An entity binding takes precedence."
@@ -255,17 +266,22 @@ struct Catalog: Encodable {
             "name": "entity ID", "mesh": "cube | sphere | mesh, shape or model key", "position": "[x,y,z] local to parent",
             "material": "apply a generateMaterial set by name, then apply any explicit map, color or finish overrides",
             "physicalMaterial": "shared material key for contact mechanics and sound. Null clears it. A binding supplies friction and restitution.",
+            "visualMaterial": "material library key or preset, or null. Inline color tints, emission adds and other set appearance fields override it.",
             "wallThickness": "hollow wall gauge in metres or null. Changes inertia, material volume and structural vibration.",
             "vibration": "calculate a structure's vibration from connected triangles. Use {} for the current mesh, or null to restore analytic modes",
             "solidFraction": "occupied volume fraction in (0,1] for density-derived mass, requiring a dynamic body and physicalMaterial. Null or explicit mass selects manual mass.",
             "scale": "[x,y,z] positive", "yaw": "float", "pitch": "float", "roll": "float",
+            "orientation": "[x,y,z,w] rotation quaternion in parent space, normalized on entry, instead of yaw, pitch and roll. It is stored in double precision and the angles then mirror it. Null returns to the angles. Physics writes it for every dynamic body that turns.",
             "velocity": "[x,y,z] units/s", "spin": "radians/s",
             "parent": "parent ID or null; keeps local coordinates (use reparent to preserve world pose)",
             "joint": "joint name on the parent model (see /models/<key>/jointNames), or null to clear. Author local transforms in the parent model's rest space. No colliders on the attached subtree.",
+            "camera": "camera component object making this a viewpoint for shots, or null to remove",
             "hidden": "boolean; hide this subtree", "solid": "boolean; enable collision with full dimensions given by scale",
             "fracture": "fracture object to reset a stationary solid root cube as a wall (no body, pitch or roll), or null to clear",
             "body": "dynamic (no parent) | kinematic | trigger | null to clear; implies collision",
-            "collider": "body shape: box (default) | sphere (diameter is smallest scale component); inspect body.shape",
+            "collider": "body shape: box (default, or sphere when a new body is put on the sphere mesh) | sphere (diameter is smallest scale component) | capsule | cylinder (length along colliderAxis, diameter the smaller of the other two) | hull (convex hull of the entity's mesh) | decomposed (convex parts of a concave mesh, for a dynamic body) | mesh (the mesh's own triangles, kinematic only); inspect body.shape and colliderReport",
+            "colliderAxis": Catalog.colliderFields["colliderAxis"]!, "hullVertices": Catalog.colliderFields["hullVertices"]!,
+            "colliderParts": Catalog.colliderFields["colliderParts"]!, "twoSided": Catalog.colliderFields["twoSided"]!,
             "angularVelocity": "body [x,y,z] in world radians/s, right-handed",
             "mass": "body mass in 0.001...1e6, default 1", "restitution": "body bounce in 0...1, default 0.15",
             "buoyancy": "dynamic body maximum lift relative to its weight, 0...20. At 2 it floats half submerged. Null disables.",
@@ -292,9 +308,12 @@ struct Catalog: Encodable {
             "reverb": "room acoustics volume, independent of visibility or solidity, or null to clear",
             "color": "[r,g,b]", "emission": "[r,g,b]", "metallic": "float in 0...1", "roughness": "float in 0...1",
             "texture": "texture key or null to clear", "normalMap": "normal key or null to clear",
-            "orm": "occlusion (R), roughness (G), metallic (B) map key or null to clear"
+            "orm": "occlusion (R), roughness (G), metallic (B) map key or null to clear",
+            "emissionMap": "color texture key whose texels scale emission, or null to clear; alone it glows at its own values",
+            "emissionStrength": "multiplier on emitted radiance, 0...65504, or null for 1",
+            "emissionLight": "whether the rasterisers light other surfaces from this object's emission. Null lights unless the object has its own light. Path tracing always lights."
         ]),
-        "world": Operation("Read an entity in world coordinates after applying its ancestors.", required: ["name"], ["name": "entity ID"]),
+        "world": Operation("Read an entity in world coordinates after applying its ancestors. Always reports orientation, the world rotation as a quaternion [x,y,z,w].", required: ["name"], ["name": "entity ID"]),
         "presented": Operation("Read the current visual world pose, including cutscene staging.", required: ["name"], ["name": "entity ID"]),
         "cast": Operation("Nearest collider on a segment, including openings in fractured walls. Returns null on a miss.", required: ["from", "to"], [
             "from": "world start", "to": "world end", "excluding": "entity to ignore", "includeTriggers": "default false"
@@ -314,7 +333,7 @@ struct Catalog: Encodable {
         "slide": Operation("Move a kinematic root to a world point. A null destination stops it.", required: ["name", "to"], [
             "name": "object ID", "to": "world position or null", "duration": "duration in ticks, default 60"
         ]),
-        "cutscene": Operation("Set a named, 60 Hz in-engine sequence, or remove it by sending null.", required: ["name", "timeline"], [
+        "cutscene": Operation("Set a named, 60 Hz in-engine sequence, or remove it by sending null. A timeline without tracks keeps the sequence's tracks and pose stacks. Returns the stored sequence.", required: ["name", "timeline"], [
             "name": "unique sequence name", "timeline": "timeline object with duration and camera keys, or null"
         ]),
         "director": Operation("Control the active cutscene. Returns its status or null after playback ends.", required: ["action"], [
@@ -368,7 +387,7 @@ struct Catalog: Encodable {
         "step": Operation("Apply constant input at 60 Hz. Returns tick, camera, viewMode, player, missionStatus, playerTriggers and latest body contacts {a,b,normal,point,impulse,trigger}. Normal points from b to a; empty b means terrain. Point is world-space; impulse is normal magnitude, zero for triggers.", [
             "ticks": "integer 1...3600, default 1", "move": "[right,up,forward] meters/s; positive up jumps in player modes", "look": "[yaw,pitch] radians/s"
         ]),
-        "inspect": Operation("Read seed, terrain, terrainEdits, tick, camera, gameplayCamera, viewMode, player, contacts, joints, brokenJoints, playerTriggers, triggers, slides, sleepingBodyCount, routes, mission, missionStatus, cutscenes, cutsceneStatus, replay, environment, currentEnvironment, lastFootfall, recentFootfalls, footstepSounds, entities by ID, entityCount, lastDamage, assets, meshNames, models, shapes, residentCount and latest frame metrics. Fracture damage is bottom-up row-major, 1 gone, omitted if pristine.", [
+        "inspect": Operation("Read seed, terrain, terrainEdits, tick, camera, gameplayCamera, viewMode, player, contacts, joints, bodyJoints, jointStates, couplings, ragdolls, brokenJoints, playerTriggers, triggers, slides, sleepingBodyCount, routes, mission, missionStatus, cutscenes, cutsceneStatus, replay, environment, currentEnvironment, lastFootfall, recentFootfalls, footstepSounds, entities by ID, entityCount, lastDamage, assets, meshNames, models, shapes, residentCount and latest frame metrics. Fracture damage is bottom-up row-major, 1 gone, omitted if pristine.", [
             "path": "JSON Pointer, e.g. /entities/hero/position/2; omit for full state"
         ]),
         "assert": Operation("Check state using exactly one of: equals, exists, or inclusive min/max bounds. Use bounds for floating-point values.", required: ["path"], [
@@ -389,9 +408,9 @@ struct Catalog: Encodable {
             "move": "simulated movement [right,up,forward] in m/s", "look": "simulated [yaw,pitch] in radians/s",
             "path": "*.wav", "seconds": "duration in \(Catalog.soundDuration), default 1"
         ]),
-        "render": Operation("Render a frame with software or Metal. Adding samples selects path tracing. Preview a sequence and advance ticks on an isolated copy. Returns timing position, renderer, dimensions, visible geometry, HDR luminance and fingerprint.", [
+        "render": Operation("Render a frame with software or Metal. Adding samples selects path tracing. Preview a sequence and advance ticks on an isolated copy. Returns timing position, renderer, dimensions, visible geometry, HDR luminance and fingerprint. A rasterised frame of a scene with emitting surfaces adds emitters: shapes found, lights kept, shapes merged and emitters shadowed.", [
             "viewpoint": "private shot override with position, lookAt, fovY and optional lens",
-            "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing",
+            "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing", "clamp": Catalog.clampNote,
             "sequence": "optional cutscene to start on the copy", "ticks": "advance the preview by 0...216000 ticks",
             "hud": "include gameplay HUD or cinematic subtitles on PNG and inline previews, default false",
             "samples": "path tracing samples per pixel, integer \(RayRenderer.sampleRange); omit for rasterization",
@@ -417,6 +436,21 @@ struct Catalog: Encodable {
         ])
     ].merging(Catalog.projectCommands) { a, _ in a }
         .merging(Catalog.mechanicalCommands) { a, _ in a }
+        .merging(Catalog.materialCommands) { a, _ in a }
+        .merging(Catalog.usdCommands) { a, _ in a }
+        .merging(Catalog.benchmarkCommands) { a, _ in a }
+        .merging(Catalog.cacheCommands) { a, _ in a }
         .merging(Catalog.authoringCommands) { a, _ in a }
         .merging(Catalog.workCommands) { a, _ in a }
+        .merging(Catalog.curveCommands) { a, _ in a }
+        .merging(Catalog.colliderCommands) { a, _ in a }
+        .merging(Catalog.poseCommands) { a, _ in a }
+        .merging(Catalog.shotCommands) { a, _ in a }
+        .merging(Catalog.modifierCommands) { a, _ in a }
+        .merging(Catalog.jointCommands) { a, _ in a }
+        .merging(Catalog.rigCommands) { a, _ in a }
+        .merging(Catalog.deformableCommands) { a, _ in a }
+        .merging(Catalog.generatorCommands) { a, _ in a }
+        .merging(Catalog.environmentCommands) { a, _ in a }
+        .merging(Catalog.formCommands) { a, _ in a }
 }

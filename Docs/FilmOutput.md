@@ -1,0 +1,293 @@
+# Film output
+
+Render frame sequences and finishing-grade movies from a Meridian scene. A shot can be path traced, written as multi-layer OpenEXR with compositing passes, and encoded as ProRes or 10-bit HEVC with HDR colour tags. Every shot can be described as a JSON render job. The `meridian-metal` CLI runs these jobs, and an agent can submit them.
+
+Every command below runs from the repository root after a release build:
+
+```sh
+swift build -c release
+mm="$PWD/.build/release/meridian-metal"
+m="$PWD/.build/release/meridian"
+```
+
+## Path-traced shots
+
+`--raytrace` uses the Metal path tracer, and `--cpu-trace` uses the portable CPU tracer. Both trace `--samples` paths per pixel for each 60 Hz pose (default 16) with `--bounces` indirect bounces (default 3). `--denoise` applies the Metal denoiser to each pose.
+
+Surfaces that emit, from a colour or an emission map, and bright parts of an environment are sampled directly by both path tracers, so a lamp panel or a neon sign lights a shot without help from the sun. Film output is unbiased by default. The one biased option is `clamp` on a job item: the most luminance a path sample may add past its first blurry surface. Direct light, and anything seen directly or in a sharp mirror, is kept whole; bounced light beyond a diffuse or rough surface is limited to that value. It takes out the bright single pixels of caustics, such as a sun reflected by chrome onto a floor, and the light they carry with them. Leave it out unless a shot needs it, and then set it well above the scene's ordinary indirect light, for example 4 to 10 for a scene exposed around 1.
+
+Accumulation restarts on every pose. Each pose is seeded from its simulation tick (`seed = tick + 1`). As a result, noise does not repeat between frames, and re-rendering a frame reproduces it bit for bit.
+
+With a nonzero `--shutter`, each output frame averages the real simulation poses inside the shutter window. No in-between poses are invented. A 180° shutter at 24 fps averages two or three 60 Hz poses per frame.
+
+With `--shutter-samples N`, frames instead open at their exact times (2.5 ticks apart at 24 fps), and each frame integrates N stratified time samples between ticks. Any shutter angle from 0 to 360° then works, and the path tracers split `--samples` across the time samples. `--cache` renders from a baked simulation cache instead of stepping. See [SimulationCache.md](SimulationCache.md).
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 16 \
+  --movie /tmp/storm.mov --codec prores422HQ --transform filmicRec709 \
+  --size 1920x1080 --fps 24 --duration 4 --shutter 180
+```
+
+## Image sequences
+
+`--frames` takes a path with a single run of one to eight `#` characters. The run is replaced by the zero-padded frame number, starting at 1. The extension chooses the format:
+
+| Extension | Contents |
+| --- | --- |
+| `.exr` | Scene-linear Rec.709 RGB as 16-bit half float (32-bit on request), untouched by exposure or tone mapping. Passes go into the same file as extra layers. |
+| `.png` | 8-bit display-referred image using `filmic` (sRGB) or `filmicRec709`. Each pass is also written as its own EXR. |
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 32 \
+  --frames /tmp/storm/beauty.####.exr --passes depth,normal,albedo,emission,motion,object \
+  --size 1920x1080 --fps 24 --duration 2 --shutter 180
+```
+
+Sequences can be resumed. Running the same command again skips every frame that is already complete on disk: an EXR counts when every scanline block decodes, and a PNG counts when it ends in `IEND`. The simulation still runs through the skipped frames, so a resumed frame matches an uninterrupted render. Each file is written to a hidden `.partial` file and then renamed, so an interrupted write never leaves a half-written frame under the final name.
+
+### EXR layout
+
+The files are OpenEXR 2 scanline images with HALF and FLOAT channels and `lineOrder` increasing Y. The default compression is ZIP (16 lines per block). PIZ (32 lines per block), RLE and uncompressed files are also available. A block is stored uncompressed when compressing it would not make it smaller, as OpenEXR does. Nuke, Resolve, Blender and `exrinfo` read these files directly. [Pixel types and compression](#pixel-types-and-compression) covers the choices.
+
+| Channels | Pass | Meaning |
+| --- | --- | --- |
+| `R` `G` `B` | beauty | Scene-linear Rec.709 radiance |
+| `Z` | `depth` | Distance along the camera axis in metres. Background is `1e10`. |
+| `N.X` `N.Y` `N.Z` | `normal` | World-space unit shading normal. Background is 0. |
+| `albedo.R` `.G` `.B` | `albedo` | Base colour after textures |
+| `emission.R` `.G` `.B` | `emission` | Emitted radiance: the emission colour times its map and strength |
+| `motion.u` `motion.v` | `motion` | Screen-space motion in output pixels, defined below |
+| `CryptoObject00.RGBA`, `CryptoObject01.RGBA` | `object` | Cryptomatte object IDs with coverage, four ranks |
+
+The passes come from a CPU primary-visibility trace of the same scene the beauty pass renders, at the output resolution. They therefore match every renderer, including raster.
+
+- **Motion** is the current position minus the previous position, in pixels. `u` points right and `v` points up. It is measured from the previous 60 Hz pose to the current one, not across the shutter, so multiply by the number of ticks in your shutter if your vector blur tool expects whole-frame motion. Items rendered at exact times (`cache`, `subTick`, `shutterSamples` or `frameRange`) measure it over one exact frame interval instead, from the frame before to this frame's opening time. A surface point is followed on its own object, matched by entity and draw, so animated objects carry their own motion. A point on an object that did not exist on the previous tick uses the camera motion alone. Sky pixels move with camera rotation only. `v` points up, the opposite of the image's row order, so negate it for tools that expect y-down vectors.
+- **Cryptomatte** follows the 1.2 specification. Each entity name is hashed with MurmurHash3 (x86, 32-bit, seed 0), and the exponent is clamped so the ID is a normal float. Coverage is supersampled `matteSamples²` times per pixel (default 3, giving 9 samples). The header carries `cryptomatte/3ae39a5/name` = `CryptoObject`, the `hash`, the `conversion` and a JSON `manifest` that maps every entity name to its hex ID. The Cryptomatte gizmo in Nuke, Fusion or Blender lists the entities by name.
+
+### Sampled passes
+
+By default each pass pixel is one ray through the pixel's centre and a pinhole, so passes have hard edges and no depth of field or motion blur, whatever the beauty shows. `--pass-samples N` (job field `passSamples`, 1...256) samples the passes the way the beauty is sampled:
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 16 \
+  --frames /tmp/storm/beauty.####.exr --passes depth,normal,albedo,motion,object --pass-samples 16 \
+  --size 1920x1080 --fps 24 --duration 2 --shutter 180
+```
+
+- **Pixel footprint and lens.** Sample `s` of a pixel takes the CPU path tracer's sub-pixel offset and lens point for that pixel, sample and frame seed. With `cpuPath`, `scale` 1 and `passSamples` equal to `samples`, the pass rays are the beauty's primary rays exactly; a test counts them against a traced image. The Metal path tracer and the raster renderers draw their own samples of the same pixel area and the same thin lens, so the passes match them statistically rather than ray for ray.
+- **Shutter.** Passes are added once for every pose the beauty exposes, with the pose's seed and weight. A stepped frame adds each 60 Hz pose in its shutter window with `N` rays. A `shutterSamples` frame adds each time sample and splits `N` across them, as the path tracers split `samples`.
+- **Filters.** Each pass has the filter its data needs:
+
+| Pass | Filter |
+| --- | --- |
+| `albedo`, `emission` | Average of all samples. A sample that misses everything adds zero, so an edge against the sky is premultiplied by coverage. |
+| `depth`, `normal`, `motion` | The value at the one sample nearest the camera, over all poses. Each is a real surface point, never a blend of two surfaces, and the three agree with one another. A pixel no sample hits keeps the background values. |
+| `object` | Cryptomatte coverage is the weighted share of samples that hit each entity. `matteSamples` does not apply. Up to eight entities are tracked per pixel before ranking. |
+
+- **Motion** is still the motion of one interval: one 60 Hz tick for stepped frames, one frame interval for timed frames. A sample later in the shutter is measured from the same earlier pose and scaled to that interval. It is the difference of the point's pinhole projections, so defocus does not add to it.
+
+Without `passSamples` the passes are unchanged, byte for byte. Sampled passes cost `N` primary rays per pixel and pose: on Stormwatch at 960×540 with six passes and four time samples, 16 pass samples add 1.3 s to a 2.1 s Metal path-traced frame.
+
+### Pixel types and compression
+
+Each channel is stored as 16-bit half float or 32-bit float. With nothing set, the choice follows what the channel holds:
+
+| Channels | Stored as | Why |
+| --- | --- | --- |
+| `R` `G` `B`, `albedo.*`, `emission.*`, `N.*` | half | Colour and unit vectors need about three significant digits, which a half holds (relative error at most 1/2048) up to 65504. |
+| `Z`, `motion.u` `motion.v` | float | The background depth of `1e10` does not fit a half, and a half holds a 40-pixel motion only to 1/32 pixel. |
+| `CryptoObject*` | float, always | A Cryptomatte ID is a bit pattern, not a number. |
+
+`pixelType` in a job, or `--exr-type`, overrides the rule for every channel except Cryptomatte: `float` stores them all as 32-bit float, which reproduces the files earlier versions wrote byte for byte, and `half` stores them all as half. A value is rounded to the nearest half, ties to even. A value past the largest half is stored as ±65504 instead of infinity, so one hot pixel stays a number a compositor can use; under `half`, that is also what happens to the background depth.
+
+`compression` in a job, or `--exr-compression`, takes `none`, `rle`, `zip` (default) or `piz`. All four are lossless. PIZ is OpenEXR's wavelet and Huffman codec, written here in portable Swift, so it is available on platforms without zlib. It does best on grainy half-float colour and worst on float data. Stormwatch's shot `mane` at 960×540, path traced with 16 samples:
+
+| Frame | `none` | `rle` | `zip` | `piz` |
+| --- | --- | --- | --- | --- |
+| Beauty only, default types (half) | 3.12 MB | 3.06 MB | 2.31 MB | 2.27 MB |
+| Beauty only, `pixelType` `float` | 6.23 MB | | 6.05 MB | 6.03 MB |
+| Six passes, default types (12 half and 11 float channels) | 35.3 MB | 16.8 MB | 12.5 MB | 14.0 MB |
+| Six passes, `pixelType` `float` | 47.7 MB | | 21.9 MB | 21.7 MB |
+| Six passes, `pixelType` `half` | | | | 10.5 MB |
+
+Writing the 23-channel frame takes about 0.3 s longer with ZIP or PIZ than uncompressed.
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 32 \
+  --frames /tmp/storm/beauty.####.exr --exr-compression piz --exr-type half \
+  --size 1920x1080 --fps 24 --duration 2
+```
+
+The reader used for resuming and for tests reads everything the writer writes: half and float channels under all four codecs. `EXRHalfPizTests` round-trips files through OpenEXR's own library when its `exrmetrics` tool is installed (checked with OpenEXR 3.5.2): the library decodes Meridian's PIZ, ZIP and RLE files to the exact values written, and Meridian decodes the PIZ and ZIP files the library writes. ffmpeg 9.0.2 decodes the ZIP files and the all-half PIZ files, but fails on PIZ files that hold float depth or motion, including OpenEXR's own writes of the same image; use ZIP, or `pixelType` `half`, for frames that go through ffmpeg.
+
+### PNG with passes
+
+A PNG sequence with passes writes each pass to its own EXR beside the frame, for example `beauty.depth.0001.exr` next to `beauty.0001.png`. The pass name goes before the number so the files sort into separate sequences. For EXR sequences, add `"passFiles": true` to a job item to get the same separate files as well as the multi-layer frame.
+
+## Movies and colour
+
+| `--codec` | Container | Bit depth | Transforms |
+| --- | --- | --- | --- |
+| `h264` (default) | .mp4 or .mov | 8-bit 4:2:0 | `filmic`, `filmicRec709` |
+| `hevc10` | .mp4 or .mov | 10-bit 4:2:0 Main10 | all except `linear` |
+| `prores422HQ` | .mov | 10-bit 4:2:2 | all except `linear` |
+| `prores4444` | .mov | 12-bit 4:4:4 | all except `linear` |
+
+The display transform is chosen explicitly with `--transform`. It is applied after exposure.
+
+| `--transform` | Tags (primaries / transfer / matrix) | Mapping |
+| --- | --- | --- |
+| `filmic` (default) | Rec.709 / sRGB / Rec.709 | ACES-fit filmic curve with the sRGB curve; the same bytes as PNG captures |
+| `filmicRec709` | Rec.709 / BT.709 / Rec.709 | Filmic curve with a pure 2.4 gamma for broadcast-style grading |
+| `pq` | Rec.2020 / SMPTE ST 2084 / Rec.2020 | Scene value 1.0 maps to 203 cd/m² (BT.2408 reference white). Highlights above 600 cd/m² roll off smoothly to a 1,000 cd/m² peak. |
+| `hlg` | Rec.2020 / ARIB STD-B67 / Rec.2020 | Scene value 1.0 maps to an HLG signal of 0.75 (BT.2408), with a soft shoulder before the signal limit |
+| `linear` | none | EXR only: scene-linear data, never display-mapped |
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --raytrace --samples 16 \
+  --movie /tmp/storm-pq.mp4 --codec hevc10 --transform pq --size 1920x1080 --fps 24 --duration 4 --shutter 180
+ffprobe -v error -show_entries stream=codec_name,profile,pix_fmt,color_primaries,color_transfer,color_space /tmp/storm-pq.mp4
+```
+
+`--hud` burns in captions. It is only allowed with SDR transforms. A still from the agent's `render` with `hud` shows captions and objectives without the skip prompt.
+
+### HDR metadata
+
+A `pq` or `hlg` movie can state the display it was graded on and how bright its pictures get. Every field is optional. Without them the file carries only the colour tags above and players assume their own defaults.
+
+| Job field | Flag | Meaning |
+| --- | --- | --- |
+| `masteringPrimaries` | `--mastering GAMUT:BLACK:PEAK` | Gamut of the mastering display: `rec709`, `p3D65` or `rec2020`, each with a D65 white point |
+| `masteringChromaticities` | none | Instead of a named gamut: CIE xy of red, green, blue and white, eight numbers from 0 to 1 |
+| `masteringLuminance` | the same flag | `[black, peak]` of that display in cd/m², with 0 ≤ black < peak ≤ 10000 |
+| `maxCLL`, `maxFALL` | `--light-level MAXCLL:MAXFALL` | Stated content light levels in cd/m², 1...65535, MaxFALL no greater than MaxCLL |
+| `measureLightLevel` | `--light-level measure` | Measure both from the frames instead. The item report states them as `maxCLL` and `maxFALL`, and the one-line summary prints them. |
+
+```sh
+"$mm" --scene Examples/stormwatch.scene.json --movie /tmp/storm-pq.mov --codec prores422HQ --transform pq \
+  --mastering p3D65:0.005:1000 --light-level measure --fps 24 --duration 4
+ffprobe -v error -select_streams v:0 -show_entries stream_side_data /tmp/storm-pq.mov
+```
+
+MaxCLL is the brightest single colour component of any pixel in the movie. MaxFALL is the highest frame average of each pixel's brightest component (CTA-861.3). Both are rounded up. They are measured on the 16-bit codes handed to the encoder, after exposure and the display transform, so they describe the master and not what a lossy codec makes of it: decoding the movie and measuring again gives the same MaxFALL within a few cd/m², while single pixels of a chroma-subsampled decode can land well above MaxCLL. PQ is an absolute signal. HLG is relative, so its levels are those of BT.2100's reference display: a 1,000 cd/m² peak with a system gamma of 1.2. Both transforms roll highlights off to 1,000 cd/m², so a measured MaxCLL never exceeds 1000, and a 1,000 cd/m² mastering peak describes what the transform produces.
+
+Which movies carry what:
+
+| Codec | Container | `pq` | `hlg` | SDR transforms |
+| --- | --- | --- | --- | --- |
+| `h264` | .mp4, .mov | not available | not available | rejected |
+| `hevc10` | .mp4, .mov | mastering display, light levels | mastering display, light levels | rejected |
+| `prores422HQ` | .mov | mastering display, light levels | mastering display, light levels | rejected |
+| `prores4444` | .mov | mastering display, light levels | mastering display, light levels | rejected |
+
+The fields work the same for sequence, shot, edit and timed (`shutterSamples`) movies, with or without a soundtrack. They are rejected for image sequences, for SDR transforms and when `transform` is left to its default. A display needs both its gamut and its luminance, the two light levels come together, and `measureLightLevel` excludes stated levels. They are fields of a `renderJob` item; `renderMovie` does not take them.
+
+The metadata lives in the video track's sample description (the `mdcv` and `clli` entries that AVFoundation, QuickTime Player and ffprobe read), for every codec above. On macOS 27 with Apple silicon the HEVC encoder writes no mastering-display or light-level SEI messages into the bitstream itself, so a tool that extracts the bare HEVC stream loses them. VideoToolbox also marks every HLG HEVC movie as Dolby Vision profile 8.4, with or without these fields. Stated values are given to the encoder (`kVTCompressionPropertyKey_MasteringDisplayColorVolume` and `kVTCompressionPropertyKey_ContentLightLevelInfo`). Measured levels are known only after the last frame, so the finished file's header is rewritten once, without touching the encoded pictures, before the movie appears at its output path.
+
+## Render jobs
+
+A render job is a JSON object holding an ordered list of `items`, at most 256. Each item is a single shot. `output` is the only required field. The job is validated as a whole before anything renders, and an unknown or misspelt field is rejected. Relative paths are resolved from the folder that holds the job file. When an agent submits a job, they are resolved from the project root.
+
+```json
+{
+  "items": [
+    {
+      "name": "storm beauty",
+      "scene": "Examples/stormwatch.scene.json",
+      "output": "renders/storm/beauty.####.exr",
+      "renderer": "metalPath", "samples": 64, "bounces": 4, "denoise": true,
+      "width": 1920, "height": 1080, "fps": 24, "shutter": 180, "ticks": 240,
+      "passes": ["depth", "normal", "motion", "object"], "compression": "zip"
+    },
+    {
+      "name": "storm review",
+      "scene": "Examples/stormwatch.scene.json",
+      "output": "renders/storm/review.mov",
+      "renderer": "metalPath", "samples": 16,
+      "codec": "prores422HQ", "transform": "filmicRec709",
+      "width": 1920, "height": 1080, "fps": 24, "shutter": 180, "ticks": 240, "overwrite": true
+    }
+  ]
+}
+```
+
+```sh
+"$mm" --job storm.job.json   # saved at the repository root
+```
+
+Progress is printed as one JSON line per frame, for example `{"progress":{"item":0,"frame":3,"frames":96,"written":true,"seconds":0.41,...}}`. The last line is `{"report":{"items":[...]}}`, which gives each item's frames written and skipped, the integrated frames, the samples, and seconds per frame. If any item fails, the runner exits with a non-zero status after printing the error.
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `output` | required | Sequence pattern (`.exr`/`.png`) or movie (`.mp4`/`.mov`) |
+| `name` | output | Label used in progress lines |
+| `scene` | live scene (agent) | Scene file, project folder or manifest |
+| `sequence`, `startTick`, `ticks` | full scene | Cutscene to play; ticks to skip before the first frame; clip length in 60 Hz ticks |
+| `width`, `height`, `scale`, `exposure` | 1920, 1080, 1, 0 | Movie sizes must be even. `exposure` does not affect `linear` EXR. |
+| `fps`, `shutter` | 30, 0 | Rates 24, 25, 30 or 60. NTSC rates such as 23.976 are refused: frames sit on the 60 Hz tick clock, so render at 24 and retime in an editor. Without `shutterSamples`, the shutter must cover at least one tick. |
+| `renderer` | `metal` | `metal` (raster), `software`, `metalPath`, `cpuPath` |
+| `samples`, `bounces`, `denoise` | 64, 3, false | Path renderers only; `denoise` is for `metalPath` only |
+| `clamp` | none | Path renderers only. Cap on the bounced light a sample adds past its first blurry surface, above 0. Biased; omit for the true image. |
+| `passes`, `passFiles`, `matteSamples` | none, false, 3 | Sequences only |
+| `passSamples` | pixel centres | Rays per pixel for sampled passes, 1...256; needs `passes`, excludes `matteSamples` |
+| `codec`, `transform` | h264/filmic (movie), linear (EXR), filmic (PNG) | See above |
+| `masteringPrimaries`, `masteringChromaticities`, `masteringLuminance`, `maxCLL`, `maxFALL`, `measureLightLevel` | none | HDR metadata for `pq` and `hlg` movies; see HDR metadata |
+| `compression` | `zip` | EXR `none`, `rle`, `zip` or `piz` |
+| `pixelType` | per channel | `half` or `float` for every EXR channel but Cryptomatte. Omitted: half colour and normals, float depth and motion. |
+| `firstFrame`, `resume`, `overwrite` | 1, true, false | `resume: false` fails if any frame exists, unless `overwrite` is set |
+| `audio`, `hud` | true, false | Movies only. `hud` burns in the captions of sequence and edit movies on whole ticks, so it excludes `shutterSamples`, sub-tick `subTick` and, for sequences, `cache`. |
+| `cache`, `bake` | none, false | Play a baked `.mcache` instead of stepping. `{sequence}` names one cache per sequence, and is required for edits. `bake` bakes or resumes it first. |
+| `subTick` | `nearest` | `nearest`, `blend` or `velocity` between 60 Hz ticks, for sequences, shots and edits. `blend` is the default with `shutterSamples` above 1. |
+| `shutterSamples`, `shutterCurve` | 1, `box` | Stratified time samples per frame (1…64), and `box`, `triangle` or `cosine` weighting. Any shutter from 0 to 360° then works. |
+| `frameRange` | all | `[first, last]` frame numbers, for splitting a sequence or shot across processes |
+
+`software` and `cpuPath` sequences also run in the portable core (`RenderSequence`) on Linux, Windows and Android. Metal renderers and movies need macOS.
+
+## Agent operations
+
+`renderJob` accepts a job inline as `job` or as a project-relative `path`. Every `output` and `scene` must stay inside the project. An item without a `scene` renders a copy of the live session, and the session itself is never advanced. Portable items run in-process. If any item needs Metal or a movie, the whole job runs through `meridian-metal --job` next to the CLI. A value of the wrong type is reported with its path and what was expected, such as `items[0].width: expected a whole number, found a string`.
+
+```sh
+"$m" call renderJob '{"job":{"items":[{"output":"Renders/shot.####.exr","renderer":"cpuPath","samples":8,"width":640,"height":360,"ticks":60,"fps":24,"shutter":180,"passes":["depth","motion","object"]}]}}' --project Examples/Sluice
+```
+
+`renderMovie` takes the same film options as a job item: `renderer` (`metal`, `metalPath`, `cpuPath`), `samples`, `bounces`, `denoise`, `codec` and `transform`. Invalid combinations, such as PQ in H.264, ProRes in .mp4, or `denoise` with `cpuPath`, are rejected before any rendering starts.
+
+```sh
+"$m" call renderMovie '{"path":"Renders/shot.mov","renderer":"metalPath","samples":16,"codec":"prores4444","transform":"hlg","fps":24,"shutter":180,"ticks":120}' --project Examples/Sluice
+```
+
+## Repeatability
+
+A frame is a function of the scene, the sequence, the frame's time and the job's settings. Rendering it again gives the same bytes, with every renderer (`metal`, `software`, `metalPath` with or without `denoise`, `cpuPath`), with and without `shutterSamples`:
+
+| The same frame, rendered… | PNG and EXR frames |
+| --- | --- |
+| again, in the same process or another one | identical bytes |
+| by a debug build and by a release build | identical bytes |
+| after a resume, or alone through `frameRange` or a later `startTick` | identical bytes |
+| by stepping and from a lossless simulation cache | identical bytes |
+| as an edit, stepped or from caches, on whole ticks or with `shutterSamples` | identical bytes |
+
+Three things make this hold. They matter when changing the engine:
+
+- **One rounding in every build.** The core calls sine, cosine and `pow` through `StableMath.swift`. An optimised build otherwise pairs `cosf(x)` and `sinf(x)` into one `sincos` call and rewrites some `pow` calls, each of which can round the last bit differently. That made generated foliage, transforms and simulation state differ between a debug and a release build.
+- **Raster light without history.** The raster renderers' indirect light is refined from one built scene to the next in the game and the editor. An offline frame builds its scene with `Game.frameScene`, which traces that light from the frame's state alone. On Stormwatch at 640×360 a `metal` frame takes 39 ms instead of 15 ms.
+- **A pin changes the view, not the simulation.** Staged cloth, garments and hair are placed at every shot boundary whether or not a shot is pinned, so a shot render, an edit's clip and a cache of the whole sequence hold the same state on every tick.
+
+What is not promised:
+
+- **Movie files.** Two encodes of the same frames differ in container metadata, such as creation times. The decoded pictures are identical; compare them with `ffmpeg -i a.mov -f framemd5 -`.
+- **Another machine.** Bytes are only compared on one machine and one OS version. A different GPU, OS or C math library may round differently.
+- **Lossy caches.** A cache baked with `floatBits` approximates the simulation between key frames, so frames from it differ from stepped frames.
+- **A whole sequence against its shots.** A sequence item renders every tick with the item's own look. A shot item adds the shot's exposure and look, so its pixels differ from the sequence's by that grade and nothing else.
+- **Interactive views.** The game window, the Studio viewport and single stills keep raster light history for speed.
+
+`RenderRepeatTests` renders a small frame three times with each renderer, resumes it and renders it from a cache, and compares the bytes.
+
+## Limits
+
+- Passes come from a CPU primary trace, not from the GPU tracer's own buffers. Without `passSamples` they are not anti-aliased, apart from Cryptomatte coverage, and they do not see depth of field or the shutter. With it they follow the beauty's pixel footprint, lens and shutter, but not refraction, transparency or the underwater clip: a pass sample stops at the first surface. Edits and movies carry no passes.
+- EXR compression is lossless only: DWA, B44 and PXR24 are neither written nor read, and neither are tiled, deep or multi-part files or integer channels. A single `--capture` to `.exr` is always uncompressed 32-bit float RGB.
+- HDR metadata is static. Dynamic metadata (HDR10+, authored Dolby Vision) is not written, and light levels are measured before compression.
+- `frameRange` applies to sequence and shot renders. Animatics and contact sheets hold whole ticks. An edit without `subTick` or `shutterSamples` steps whole ticks and uses caches only to start each clip.

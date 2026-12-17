@@ -107,8 +107,13 @@ extension Assets {
         var shared = Dictionary(vibrations.values.map { ($0.key, $0) }, uniquingKeysWith: { a,_ in a })
         for id in ids {
             guard let item = entities[id], let request = item.vibration else { continue }
-            guard !item.isFluid, let e = item.resolved(in: entities, models: models), (2...MeshModes.maximumOrder).contains(request.order)
-            else { throw SceneError.invalidEntity(id) }
+            guard !item.isFluid else { throw SceneError.invalidEntity(id, reason: "vibration does not apply to a liquid or a basin") }
+            guard let e = item.resolved(in: entities, models: models) else {
+                throw SceneError.invalidEntity(id, reason: item.hierarchyFault(in: entities, models: models))
+            }
+            guard (2...MeshModes.maximumOrder).contains(request.order) else {
+                throw SceneError.invalidEntity(id, reason: "vibration order is \(request.order); use 2...\(MeshModes.maximumOrder)")
+            }
             let useWall = request.shell ?? (e.wallThickness != nil)
             guard !useWall || e.wallThickness != nil else { throw ModelingError("A midsurface needs a wall thickness in metres") }
             let thickness = useWall ? e.wallThickness.map(Double.init) : nil
@@ -134,7 +139,8 @@ extension Assets {
                 error = max(error, Double(level.error * e.visualScale.max()))
             }
             let material: PhysicalMaterial
-            if let key = e.physicalMaterial ?? e.texture.flatMap({ files[$0]?.physicalMaterial }) {
+            let look = appearance(e)
+            if let key = look.physicalMaterial ?? look.texture.flatMap({ files[$0]?.physicalMaterial }) {
                 guard let value = Game.material(key, library: materials) else { throw SceneError.missingAsset(key) }
                 material = value
             } else {
@@ -154,7 +160,8 @@ extension Assets {
         vibrations = prepared
     }
 
-    func defaultSurface(of entity: Entity) -> FootstepSurface {
+    func defaultSurface(of source: Entity) -> FootstepSurface {
+        let entity = appearance(source)
         if let tag = entity.surface ?? entity.texture.flatMap({ files[$0]?.surface }) { return tag }
         let parts = models[entity.mesh]?.parts
         let part = parts?.count == 1 ? parts?.first?.material : nil

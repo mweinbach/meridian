@@ -25,7 +25,9 @@ package struct LiveFrameProfile: Encodable, Sendable {
 
     @MainActor package static func measure(_ game: Game, frames: Int, warmup: Int, settings: RenderSettings,
                                            renderer: AppleRenderer) throws -> Self {
-        guard (1...3600).contains(frames), (0...600).contains(warmup) else { throw SceneError.invalidSnapshot }
+        guard (1...3600).contains(frames), (0...600).contains(warmup) else {
+            throw SceneError.invalidSnapshot(reason: "A frame profile takes 1...3600 frames and 0...600 warmup frames")
+        }
         let targets = try (0..<min(depth, max(frames, warmup))).map { _ in
             try metalTarget(.bgra8Unorm_srgb, width: settings.width, height: settings.height,
                             device: renderer.device, usage: [])

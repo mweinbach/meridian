@@ -33,7 +33,8 @@ public struct Model: Sendable {
     ///
     /// Meridian uses one UV mapping with repeat sampling per material and
     /// reconstructs tangent frames from the surface. Vertex colors are not used.
-    /// Emissive maps contribute their linear mean; BLEND uses a 50% cutout.
+    /// An emissive map on the shared mapping lights texel by texel; one with
+    /// its own mapping contributes its linear mean. BLEND uses a 50% cutout.
     /// MASK materials retain their specified alpha test.
     /// Skins opt in to dual-quaternion blending with
     /// `extras.meridianSkinning = "dualQuaternion"`. The default is linear
@@ -64,7 +65,14 @@ struct GLTFScene: Sendable {
         let primitives: [GLTFPrimitive]
         let skin: Int?
     }
-    let clips: [GLTFClip]
+    var clips: [GLTFClip]
+    /// glTF node names, for morph curves on mesh nodes that are not joints.
+    let nodeNames: [String?]
+    /// Morph target names of each node's mesh, empty where the file names none.
+    let morphNames: [[String]]
+    /// Rotation limits the joints carry themselves; constraints apply them
+    /// to every joint they do not limit explicitly.
+    let jointLimits: [JointLimit]
     private let instances: [Instance]
     private let skins: [Int: GLTFSkin]
     private let dualAtRest: Set<Int>
@@ -126,11 +134,21 @@ struct GLTFScene: Sendable {
         }
         order = active
         parent = parents
+        nodeNames = nodes.map(\.name)
         let base = try nodes.map { node in
             let mesh = try node.mesh.map { try meshes.gltf($0, "mesh") }
             return try GLTFPose(node, mesh: mesh)
         }
         poses = base
+        jointLimits = nodes.compactMap { node in
+            guard let name = node.name, let limit = node.extras?.limit else { return nil }
+            let own = JointLimit(joint: name, min: limit.min, max: limit.max)
+            return own.isValid ? own : nil
+        }
+        morphNames = nodes.indices.map { i in
+            let names = nodes[i].mesh.flatMap { meshes[$0].extras?.targetNames } ?? []
+            return names.count == base[i].weights.count ? names : []
+        }
 
         let materials = GLTFMaterials(source)
         var cache: [Int: [GLTFPrimitive]] = [:]
@@ -236,6 +254,23 @@ struct GLTFScene: Sendable {
         throw GLTFError("Invalid mesh part")
     }
 
+    /// Every skinned vertex at rest in model space with the node of the joint
+    /// that weighs most on it, in part and vertex order.
+    func skinPoints() throws -> [(node: Int, point: V3)] {
+        let world = transforms(poses, trackMotion: false).world
+        var result: [(node: Int, point: V3)] = []
+        for instance in instances {
+            guard let skin = instance.skin.flatMap({ skins[$0] }) else { continue }
+            let palette = skin.palette(world), i = instance.node
+            for primitive in instance.primitives {
+                for (joint, point) in try primitive.skinPoints(transform: world[i], weights: poses[i].weights, palette: palette) {
+                    result.append((skin.joints[joint], point))
+                }
+            }
+        }
+        return result
+    }
+
     func bake(local: [GLTFPose], rest: [Model.Part]) throws -> [Model.Part] {
         let (world, moved) = transforms(local, trackMotion: !rest.isEmpty)
         var palettes: [Int: GLTFPalette] = [:]
@@ -275,5 +310,12 @@ struct GLTFScene: Sendable {
         }
         if !jobs.isEmpty { try GLTFPoseJob.bake(jobs, limit: poseWorkerLimit, into: &result) }
         return result
+    }
+}
+
+extension GLTFScene {
+    /// Each baked part's node, skin and primitive, in bake order, for exporters.
+    var exportParts: [(node: Int, skin: GLTFSkin?, primitive: GLTFPrimitive)] {
+        instances.flatMap { instance in instance.primitives.map { (instance.node, instance.skin.flatMap { skins[$0] }, $0) } }
     }
 }

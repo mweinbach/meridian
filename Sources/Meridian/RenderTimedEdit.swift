@@ -1,0 +1,204 @@
+import Foundation
+
+extension EditTimeline {
+    /// Picture sources at a fractional edit time. A whole tick gives exactly
+    /// `layers(at:)`; between ticks the source times and the dissolve and
+    /// fade weights move continuously.
+    public func layers(time: Double) -> [(clip: Int, tick: Double, weight: Double)] {
+        guard let span = span(at: Int(time.rounded(.down))) else { return [] }
+        let local = time - Double(span.record.lowerBound)
+        var weight = fade(span, at: local + 0.5)
+        var layers = [(clip: Int, tick: Double, weight: Double)]()
+        if let dissolve = span.clip.dissolve, local < Double(dissolve) {
+            let mix = min(1, (local + 0.5) / Double(dissolve))
+            let previous = spans[span.index - 1]
+            layers.append((previous.index, Double(previous.source.upperBound) + local, 1 - mix))
+            weight *= mix
+        }
+        layers.append((span.index, Double(span.source.lowerBound) + local, weight))
+        return layers
+    }
+
+    /// Ticks a clip plays past its out point while the next clip dissolves in.
+    func tail(_ clip: Int) -> Int { clip + 1 < spans.count ? spans[clip + 1].clip.dissolve ?? 0 : 0 }
+}
+
+/// An edit at exact frame times. Every clip is its own time source, a cache
+/// or a fork stepped from its sequence's start, sampled between ticks like a
+/// timed shot. A frame's shutter samples are edit times; each one mixes the
+/// clips on screen at that instant, so a dissolve blends two moving pictures.
+/// The shutter closes early at a hard cut and at a cut inside a clip.
+public final class TimedEdit {
+    public let plan: RenderJobPlan
+    public let timeline: EditTimeline
+    let scene: Game
+    private let caches: [String: SimulationCachePlayer]
+    private let cuts: [RenderTimed.Cuts]
+    /// Ticks each clip can be asked for, from its first source tick.
+    private let reach: [Int]
+    private var sources: [Int: SimulationTimeSource] = [:]
+
+    /// `game` is the scene every clip forks. Sequences whose cache exists, or
+    /// is baked here when the item asks, play from it; the others step.
+    public init(_ plan: RenderJobPlan, game: Game, base: URL) throws {
+        self.plan = plan
+        scene = game
+        let timeline = try RenderEdit.player(plan, game: game).timeline
+        self.timeline = timeline
+        cuts = timeline.spans.map { RenderTimed.Cuts(sequence: game.cutscenes[$0.clip.sequence], pinned: $0.clip.shot) }
+        // A time between a dissolve's last two ticks blends one tick further.
+        reach = timeline.spans.map { span in
+            let tail = timeline.tail(span.index)
+            return min(span.source.count + tail + (tail > 0 ? 1 : 0), span.sequenceDuration - span.source.lowerBound)
+        }
+        var caches = [String: SimulationCachePlayer]()
+        if plan.item.cache != nil {
+            let needed = Dictionary(zip(timeline.spans, reach).map { ($0.clip.sequence, $0.source.lowerBound + $1) }, uniquingKeysWith: max)
+            for (sequence, frames) in needed.sorted(by: { $0.key < $1.key }) {
+                guard let url = plan.cacheURL(base: base, sequence: sequence) else { continue }
+                if plan.item.bake != true && !FileManager.default.fileExists(atPath: url.path) { continue }
+                guard let cache = try RenderTimed.player(plan, scene: game, sequence: sequence, base: base, through: frames) else { continue }
+                // Found before the first frame, not when the clip that runs past the cache comes up.
+                guard cache.frames >= frames else {
+                    throw RenderJobError("\(plan.name): \(url.lastPathComponent) holds \(cache.frames) frames; this edit plays "
+                        + "\(sequence) to frame \(frames). Set bake true or resume the bake to frame \(frames).")
+                }
+                caches[sequence] = cache
+            }
+        }
+        self.caches = caches
+    }
+
+    public var frames: Int { MovieShutter(ticks: timeline.duration, fps: plan.fps, degrees: plan.shutter).frames }
+    /// The cache pattern, when any clip plays from a cache.
+    public var cache: String? { caches.isEmpty ? nil : plan.item.cache }
+
+    /// A player for the soundtrack. Sound is mixed from each clip's live events on the 60 Hz clock, and every
+    /// clip steps from its sequence's start even beside a cache, so its reverb and loops are warm either way.
+    public func soundPlayer() throws -> EditPlayer { try RenderEdit.player(plan, game: scene) }
+
+    /// True when edit ticks `n` and `n + 1` are two sides of a cut: a change
+    /// of clips without a dissolve, or a cut inside a clip that plays through.
+    func cut(after n: Int) -> Bool {
+        guard let a = timeline.span(at: n), let b = timeline.span(at: n + 1) else { return false }
+        if a.index != b.index && b.clip.dissolve == nil { return true }
+        let next = Set(timeline.layers(at: n + 1).map(\.clip))
+        return timeline.layers(at: n).contains { next.contains($0.clip) && cuts[$0.clip].after($0.tick) }
+    }
+
+    /// Edit times of one frame's shutter samples, cut short like a timed sequence's.
+    public func times(frame: Int) -> [Double] {
+        RenderTimed.times(plan, ticks: timeline.duration, frame: frame, cut: cut(after:))
+    }
+
+    private func source(_ clip: Int) throws -> SimulationTimeSource {
+        if let live = sources[clip] { return live }
+        let span = timeline.spans[clip], made: SimulationTimeSource
+        if let cache = caches[span.clip.sequence] {
+            do {
+                made = try CachedTimeSource(cache, offset: span.source.lowerBound, ticks: reach[clip], mode: plan.subTick, shot: span.clip.shot)
+            } catch let error as SimulationCacheError { throw RenderJobError("\(plan.name): \(error.localizedDescription)") }
+        } else {
+            made = SteppedTimeSource(try EditPlayer.prepare(scene, span: span, at: span.source.lowerBound),
+                                     ticks: reach[clip], mode: plan.subTick)
+        }
+        sources[clip] = made
+        return made
+    }
+
+    /// Exposure of the shot a clip shows, in stops.
+    private func stops(_ span: EditTimeline.Span) -> Float {
+        span.clip.shot.flatMap { scene.cutscenes[span.clip.sequence]?.shot(named: $0)?.exposure } ?? 0
+    }
+
+    /// One frame: the shutter's samples averaged in scene-linear light, each
+    /// the weighted mix of its clips. Shot exposure is a display gain, applied
+    /// only when `display` is true (PNG and movies). Frames render in order.
+    public func frame(_ frame: Int, renderer: FrameRenderer, settings: RenderSettings,
+                      display: Bool) throws -> (image: HDRFrame, renders: Int, samples: Int) {
+        let now = Int(plan.sampler.open(frame).rounded(.down))
+        for clip in sources.keys where timeline.spans[clip].record.upperBound + timeline.tail(clip) <= now { sources[clip] = nil }
+        let times = self.times(frame: frame)
+        let split = times.count > 1 ? renderer.traced : nil
+        let spp = max(1, (renderer.samples ?? 1) / times.count)
+        var exposure = MovieExposure(), renders = 0
+        for (i, time) in times.enumerated() {
+            var pixels: [V3]?
+            for layer in timeline.layers(time: time) where layer.weight > 0 {
+                let span = timeline.spans[layer.clip]
+                let game = try source(layer.clip).present(at: layer.tick - Double(span.source.lowerBound))
+                // Two clips can share one cache player, so the pin is set for each.
+                if game.playback?.shot != span.clip.shot { try game.pinShot(span.clip.shot) }
+                let scene = game.frameScene(indirect: renderer.indirect, aspect: settings.renderAspect)
+                let seed = RenderTimed.seed(frame: frame, sample: i, count: times.count, time: layer.tick)
+                let image = try split.map { try $0(scene, settings, seed, spp) } ?? renderer.render(scene, settings, seed)
+                let gain = Float(layer.weight) * (display ? exp2f(stops(span)) : 1)
+                if pixels == nil { pixels = image.pixels.map { $0 * gain } }
+                else { for p in pixels!.indices { pixels![p] += image.pixels[p] * gain } }
+                renders += 1
+            }
+            let black = [V3](repeating: .zero, count: settings.renderWidth * settings.renderHeight)
+            exposure.add(HDRFrame(width: settings.renderWidth, height: settings.renderHeight, pixels: pixels ?? black), weight: 1)
+        }
+        return (exposure.image, renders, times.count)
+    }
+}
+
+extension RenderEdit {
+    /// Clips whose sequence has a cache start from it instead of stepping
+    /// from the sequence's first tick; they step live from there.
+    public static func attachCaches(_ plan: RenderJobPlan, player: EditPlayer, game: Game, base: URL) throws {
+        guard plan.item.cache != nil else { return }
+        let needed = Dictionary(player.timeline.spans.map { ($0.clip.sequence, $0.source.upperBound) }, uniquingKeysWith: max)
+        for (sequence, frames) in needed.sorted(by: { $0.key < $1.key }) {
+            guard let url = plan.cacheURL(base: base, sequence: sequence) else { continue }
+            if plan.item.bake != true && !FileManager.default.fileExists(atPath: url.path) { continue }
+            if let cache = try RenderTimed.player(plan, scene: game, sequence: sequence, base: base, through: frames) {
+                player.caches[sequence] = cache
+            }
+        }
+    }
+
+    /// Render an edit's EXR or PNG frames at exact times. Complete frames are skipped.
+    public static func runTimed(_ plan: RenderJobPlan, game: Game, base: URL, renderer: FrameRenderer,
+                                item: Int = 0, progress: (RenderProgress) -> Void = { _ in }) throws -> RenderItemReport {
+        guard plan.format != .movie else { throw RenderJobError("\(plan.name): movies need meridian-metal") }
+        let clock = ContinuousClock(), began = clock.now
+        let settings = plan.settings, display = plan.format != .exr
+        let edit = try TimedEdit(plan, game: game, base: base), count = edit.frames
+        let files = FileManager.default
+        func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
+        var skip = [Bool](repeating: false, count: count)
+        for frame in 0..<count where files.fileExists(atPath: url(plan.path(frame: frame)).path) && !plan.overwrite {
+            guard plan.resume else { throw RenderJobError("\(url(plan.path(frame: frame)).path) exists; set resume or overwrite") }
+            skip[frame] = FrameFile.isComplete(url(plan.path(frame: frame)))
+        }
+        try files.createDirectory(at: url(plan.path(frame: 0)).deletingLastPathComponent(), withIntermediateDirectories: true)
+        var written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
+        for frame in 0..<count {
+            if skip[frame] {
+                progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: false, seconds: 0))
+                continue
+            }
+            let started = clock.now
+            let made = try edit.frame(frame, renderer: renderer, settings: settings, display: display)
+            renders += made.renders
+            if made.samples > 1 { integrated += 1 }
+            try RenderSequence.write(made.image, passes: nil, frame: frame, plan: plan, url: url)
+            written += 1
+            let seconds = (clock.now - started).seconds
+            renderSeconds += seconds
+            progress(RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true, seconds: seconds))
+        }
+        let sampler = plan.sampler
+        let spp = renderer.traced != nil && sampler.samples > 1 ? renderer.samples.map { max(1, $0 / sampler.samples) * sampler.samples } : renderer.samples
+        var report = RenderItemReport(name: plan.name, output: plan.output, renderer: renderer.name, width: settings.width,
+                                      height: settings.height, fps: plan.fps, ticks: edit.timeline.duration, frames: count,
+                                      written: written, skipped: count - written, renderedPoses: renders, integratedFrames: integrated,
+                                      samples: spp, bounces: renderer.bounces, passes: [],
+                                      secondsPerFrame: written > 0 ? renderSeconds / Double(written) : nil, seconds: (clock.now - began).seconds)
+        report.timeSamples = sampler.samples
+        report.cache = edit.cache
+        return report
+    }
+}

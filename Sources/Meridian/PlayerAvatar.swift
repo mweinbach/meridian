@@ -30,16 +30,37 @@ public struct PlayerAvatar: Codable, Equatable, Sendable {
     }
 
     func validate(_ actor: Entity?, assets: Assets) throws {
-        guard let actor, actor.id == entity, actor.parent == nil, !actor.collides, !actor.moves,
-              actor.retarget == nil, let model = assets.models[actor.mesh],
-              (0.1...20).contains(walkStride), (0.1...20).contains(runStride), yawOffset.isFinite,
-              [idle, walk, run, air].compactMap({ $0 }).allSatisfy({ (model.animationDurations[$0] ?? 0) > 0 }),
-              [leftFoot, rightFoot].compactMap({ $0 }).allSatisfy(model.jointNames.contains) else {
-            throw SceneError.invalidEntity(entity)
+        func fail(_ reason: String) -> SceneError { .invalidEntity(entity, reason: reason) }
+        guard let actor, actor.id == entity else { throw fail("does not exist; put the actor before making it the avatar") }
+        guard actor.parent == nil else {
+            throw fail("has parent \(actor.parent ?? ""). The avatar's controller places it in the world, so it cannot have a parent")
+        }
+        guard !actor.collides else { throw fail("is solid or has a body. The avatar is visual; the player's controller does its collision") }
+        guard !actor.moves else { throw fail("has a velocity or spin. The avatar's controller moves it, so both must be 0") }
+        guard actor.retarget == nil else { throw fail("uses a retarget. The avatar plays its model's own clips; remove retarget") }
+        guard let model = assets.models[actor.mesh] else { throw fail("uses mesh \(actor.mesh), which is not a skinned model") }
+        guard (0.1...20).contains(walkStride) else { throw fail("avatar walkStride is \(walkStride) m; use 0.1...20 m") }
+        guard (0.1...20).contains(runStride) else { throw fail("avatar runStride is \(runStride) m; use 0.1...20 m") }
+        guard yawOffset.isFinite else { throw fail("avatar yawOffset must be a finite angle in radians") }
+        for (field, clip) in [("idle", idle), ("walk", walk), ("run", run), ("air", air)] {
+            guard let clip, (model.animationDurations[clip] ?? 0) <= 0 else { continue }
+            let known = model.animationDurations.filter { $0.value > 0 }.keys.sorted()
+            throw fail("avatar \(field) clip \(clip) is not a clip of \(actor.mesh); "
+                + (known.isEmpty ? "it has none, so make one with generateClip" : "its clips are " + Self.list(known)))
+        }
+        for (field, joint) in [("leftFoot", leftFoot), ("rightFoot", rightFoot)] {
+            guard let joint, !model.jointNames.contains(joint) else { continue }
+            let near = model.jointNames.filter { $0.lowercased().hasSuffix(joint.lowercased()) }
+            throw fail("avatar \(field) \(joint) is not a joint of \(actor.mesh)"
+                + (near.isEmpty ? "; see /models/\(actor.mesh)/jointNames" : "; did you mean " + Self.list(near) + "?"))
         }
         if groundFeet == true && !model.canGroundFeet(left: leftFoot, right: rightFoot) {
-            throw SceneError.invalidEntity(entity)
+            throw fail("avatar groundFeet needs leftFoot and rightFoot, each an ankle below a knee and a thigh of \(actor.mesh)")
         }
+    }
+
+    private static func list(_ names: [String]) -> String {
+        names.count <= 8 ? names.joined(separator: ", ") : names.prefix(8).joined(separator: ", ") + " and \(names.count - 8) more"
     }
 
     func validateHierarchy(_ entities: [String: Entity], assets: Assets) throws {
@@ -47,7 +68,9 @@ public struct PlayerAvatar: Codable, Equatable, Sendable {
         for item in entities.values where item.collides {
             var parent = item.parent
             while let id = parent {
-                guard id != entity else { throw SceneError.invalidEntity(item.id) }
+                guard id != entity else {
+                    throw SceneError.invalidEntity(item.id, reason: "is solid or has a body under the avatar \(entity). The controller does the avatar's collision; make it visual-only or move it out")
+                }
                 parent = entities[id]?.parent
             }
         }
@@ -62,7 +85,9 @@ struct DrivenActor {
 extension Game {
     public func setAvatar(_ value: PlayerAvatar?) throws {
         if let value {
-            guard routes[value.entity] == nil else { throw SceneError.invalidEntity(value.entity) }
+            guard routes[value.entity] == nil else {
+                throw SceneError.invalidEntity(value.entity, reason: "is navigating. Stop it with navigate to null before making it the avatar")
+            }
             try value.validateHierarchy(entities, assets: assets)
         }
         if avatar?.entity != value?.entity { invalidateOcean() }

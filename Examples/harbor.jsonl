@@ -39,7 +39,7 @@
 {"op":"clone","source":"Pilings","name":"L4","offset":[0,0,19.2]}
 {"op":"clone","source":"Pilings","name":"R4","offset":[5.05,0,19.2]}
 {"op":"put","name":"Lantern","mesh":"Cast iron","position":[-2.12,1.605,-86.9],"color":[0.045,0.061,0.071],"metallic":0.64,"roughness":0.28}
-{"op":"put","name":"Lens","mesh":"Glass","parent":"Lantern","position":[0,2.095,0],"emission":[8,3.1,0.42],"color":[0.06,0.04,0.012]}
+{"op":"put","name":"Lens","mesh":"Glass","parent":"Lantern","position":[0,2.095,0],"emission":[8,3.1,0.42],"emissionLight":false,"color":[0.06,0.04,0.012]}
 {"op":"put","name":"Rain cap","mesh":"Shade","parent":"Lantern","position":[0,2.3,0],"color":[0.41,0.23,0.075],"metallic":0.86,"roughness":0.29}
 {"op":"put","name":"Cage","mesh":"Rod","parent":"Lantern","position":[-0.122,2.095,0.122],"color":[0.069,0.044,0.019],"metallic":0.84}
 {"op":"clone","source":"Cage","name":"Bar B","offset":[0.244,0,0]}

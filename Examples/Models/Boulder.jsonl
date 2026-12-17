@@ -1,0 +1,9 @@
+{"op":"reset","terrain":false,"seed":1}
+{"op":"generateMaterial","name":"Granite","pattern":"granite","size":1024,"seed":12,"color":[0.36,0.34,0.31],"roughness":0.86}
+{"op":"generateForm","name":"Boulder","triangleBudget":400000,"seed":5,"form":{"kind":"intersect","children":[{"kind":"displace","noise":"fbm","amplitude":0.02,"frequency":9,"octaves":4,"seed":2,"children":[{"kind":"displace","noise":"ridged","amplitude":0.16,"frequency":1.1,"octaves":5,"seed":1,"children":[{"kind":"union","blend":0.25,"children":[{"kind":"ellipsoid","radii":[0.9,0.55,0.7],"position":[0,0.42,0],"roll":0.15},{"kind":"ellipsoid","radii":[0.55,0.45,0.5],"position":[0.55,0.3,0.25],"yaw":0.6},{"kind":"ellipsoid","radii":[0.45,0.5,0.6],"position":[-0.5,0.33,-0.2],"pitch":0.3}]}]}]},{"kind":"plane","normal":[0,-1,0],"offset":0}]}}
+{"op":"inspectMesh","source":"Boulder"}
+{"op":"put","name":"Rock","mesh":"Boulder","material":"Granite","surface":"stone","uv":{"projection":"box","scale":[0.7,0.7],"blend":0.2}}
+{"op":"put","name":"Floor","position":[0,-0.05,0],"scale":[14,0.1,14],"color":[0.4,0.39,0.37],"roughness":0.95}
+{"op":"environment","sunDirection":[-0.5,0.62,0.6],"sunColor":[4.2,3.8,3.3]}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[2.3,1.25,2.6],"lookAt":[0,0.4,0],"fovY":0.6},"png":"Boulder.png"}
+{"op":"render","width":1280,"height":800,"backend":"metal","samples":96,"denoise":true,"viewpoint":{"position":[-2.6,0.7,1.9],"lookAt":[0,0.42,0],"fovY":0.6},"png":"Boulder-low.png"}

@@ -46,8 +46,9 @@ extension Editor {
         guard material.isValid else { message = "Check the physical material values and their units."; return }
         edit { game in
             do { try game.setPhysicalMaterial(material, named: key) }
-            catch SceneError.invalidEntity(let id) {
-                throw StudioError.message("The new density would put the mass of \(id) outside 0.001–1,000,000 kg.")
+            catch SceneError.invalidEntity(let id, let reason) {
+                throw StudioError.message(reason.map { "“\(id)”: \($0)." }
+                    ?? "The new density would put the mass of \(id) outside 0.001–1,000,000 kg.")
             }
         }
     }
@@ -62,8 +63,9 @@ extension Editor {
         item.body?.solidFraction = fraction
         edit { game in
             do { try game.upsert(item) }
-            catch SceneError.invalidEntity {
-                throw StudioError.message("Choose a solid volume that gives a mass between 0.001 and 1,000,000 kg.")
+            catch SceneError.invalidEntity(let id, let reason) {
+                throw StudioError.message(reason.map { "“\(id)”: \($0)." }
+                    ?? "Choose a solid volume that gives a mass between 0.001 and 1,000,000 kg.")
             }
         }
     }

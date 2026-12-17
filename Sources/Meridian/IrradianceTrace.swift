@@ -127,6 +127,12 @@ struct IrradianceTrace: Sendable {
         var light: V3
         var sunlit = false
         var visibleLights: UInt32 = 0
+        var visibleEmitters: UInt32 = 0
+        /// What the emitter lights alone give the hit, before its colour:
+        /// the part of `local` the cache carries on for later bounces.
+        var glow = V3.zero
+        /// The surface the path ends on, by `IrradianceTrace.ids`, or -1.
+        var hit: Int32 = -1
 
         init(light: V3, delta: V3, sky: V3 = .zero, normal: V3 = .zero, diffuse: V3 = .zero, occlusion: Float = 1) {
             self.light = light
@@ -160,6 +166,15 @@ struct IrradianceTrace: Sendable {
     let changedDirections: UInt32
     let lightsChanged: Bool
     let changedLights: UInt32
+    /// The emitting surfaces the real-time renderers light from directly.
+    /// A path that ends on one takes none of its glow, which the renderer
+    /// adds itself; where a path lands, they light it as they light a pixel.
+    var emitters = [SurfaceLight]()
+    var direct = false
+    var changedEmitters: UInt32 = 0
+    /// A name for each of `draws` that holds from frame to frame, so a
+    /// path kept from an earlier frame still says what it ends on.
+    var ids = [Int32]()
 
     // Only indirect solar visibility is discretized. Stagger the 24 ray
     // directions on a sub-solar-disc grid. Small sun motion advances a few
@@ -211,7 +226,23 @@ struct IrradianceTrace: Sendable {
                 if path.visibleLights & bit == 0 { continue }
                 local += light.radiance * ((cosine / distance) * cone * fade * fade / (Float.pi * max(d2, 0.01)))
             }
-            path.local = local
+            path.visibleEmitters &= ~changedEmitters
+            var glow = V3.zero
+            for (index, light) in emitters.enumerated() {
+                guard let g = EmitterMath.gather(light, at: p, normal: path.normal, reflected: path.normal) else { continue }
+                // One ray, toward the middle of what the point sees of the light.
+                let limit = min(EmitterMath.distance(light, from: hit, along: g.toward) * 0.98 - 0.001, Self.shadowReach)
+                let bit: UInt32 = 1 << index
+                if fresh || changedEmitters & bit != 0 || changes.intersects(hit, delta: g.toward * limit) {
+                    if limit > 0.0005 && world.occluded(origin: hit, direction: g.toward, minimum: 0.0005, maximum: limit) {
+                        path.visibleEmitters &= ~bit
+                    } else { path.visibleEmitters |= bit }
+                }
+                if path.visibleEmitters & bit == 0 { continue }
+                glow += light.color * (g.form * g.fade * g.fade)
+            }
+            path.local = local + glow
+            path.glow = glow
         }
         var incoming = path.skylight + path.local
         if path.sunlit {
@@ -239,19 +270,25 @@ struct IrradianceTrace: Sendable {
             return Path(light: sky(ray), delta: ray * Self.reach, sky: .zero)
         }
         let delta = ray * hit.distance, p = origin + delta, n = hit.normal
-        let m = draws[hit.draw].material
+        let draw = draws[hit.draw], m = draw.material
+        let place = V2(hit.weights.y, hit.weights.z)
+        // Where the surface fades between box projections, so do its maps.
+        let blended = m.boxBlend != nil || m.forked
+            ? MapTriangle(draw.mesh, hit.triangle, scale: draw.scale, box: m.boxBlend, forked: m.forked) : nil
         var base = m.color
         if let map = m.albedo {
-            let texel = map.sample(hit.uv, lod: 1)
+            let texel = blended?.sample(map, at: place, lod: 1) ?? map.sample(hit.uv, lod: 1)
             base *= V3(texel.x, texel.y, texel.z)
         }
         if m.kind == .terrain { base *= TerrainMaterials.biomeTint(height: height + p.y, slope: 1 - n.y) }
-        let orm = m.orm?.sample(hit.uv, lod: 1) ?? V4(repeating: 1)
+        let orm = m.orm.map { blended?.sample($0, at: place, lod: 1) ?? $0.sample(hit.uv, lod: 1) } ?? V4(repeating: 1)
         let diffuse = base * ((1 - saturate(m.metallic * orm.z)) * 0.96)
-        guard diffuse != .zero else { return Path(light: m.emission, delta: delta, sky: .zero) }
+        let emitted = direct && EmitterLights.casts(m) ? V3.zero : m.emitted(draw, triangle: hit.triangle, at: place, lod: 1)
+        guard diffuse != .zero else { return Path(light: emitted, delta: delta, sky: .zero) }
         let bounce = hemisphere(Self.pattern[(i * 7 + 5) % Self.count], normal: n)
-        var path = Path(light: m.emission, delta: delta, sky: bounce * Self.reach,
+        var path = Path(light: emitted, delta: delta, sky: bounce * Self.reach,
                         normal: n, diffuse: diffuse, occlusion: saturate(orm.x))
+        if hit.draw < ids.count { path.hit = ids[hit.draw] }
         updateLighting(&path, sample: i, from: origin, fresh: true)
         return path
     }

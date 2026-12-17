@@ -1,0 +1,68 @@
+import Meridian
+
+extension MCPServer {
+    /// Input shapes for camera entities, shots, edits, camera moves and their render-job fields.
+    func shotParameter(_ name: String, operation: String) -> [String: JSON]? {
+        func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
+            ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
+        }
+        func object(_ action: Operation, _ label: String, nullable: Bool = false) -> [String: JSON] {
+            guard case .object(var shape) = filmSchema(action, name: label) else { return [:] }
+            if nullable { shape["type"] = .array([.string("object"), .string("null")]) }
+            return shape
+        }
+        func strings(_ max: Int) -> [String: JSON] {
+            ["type": .string("array"), "items": .object(["type": .string("string")]), "maxItems": .integer(max), "uniqueItems": .bool(true)]
+        }
+        func vector() -> [String: JSON] {
+            ["type": .string("array"), "items": .object(["type": .string("number")]), "minItems": .integer(3), "maxItems": .integer(3)]
+        }
+        let item = operation == "renderJobItem", move = operation == "cameraMove"
+        switch name {
+        case "camera" where operation == "put": return object(Catalog.cameraRig, "cameraRig", nullable: true)
+        case "shots" where operation == "timeline":
+            return ["type": .string("array"), "items": .object(object(Catalog.shot, "shotEntry")), "maxItems": .integer(1024)]
+        case "shot" where operation == "shot": return object(Catalog.shot, "shotEntry", nullable: true)
+        case "edit" where operation == "edit": return object(Catalog.sceneEdit, "editEntry", nullable: true)
+        case "clips" where operation == "editEntry":
+            return ["type": .string("array"), "items": .object(object(Catalog.editClip, "editClip")), "minItems": .integer(1),
+                    "maxItems": .integer(1024)]
+        case "fps" where operation == "editEntry" || operation == "exportEdit":
+            return ["type": .string("integer"), "enum": .array([24, 25, 30, 60].map(JSON.integer))]
+        case "handles" where operation == "editEntry" || operation == "exportEdit" || item: return number(0, 216_000, integer: true)
+        case _ where (operation == "editClip" || operation == "shotEntry")
+                && ["start", "end", "trimStart", "trimEnd", "dissolve", "fadeIn", "fadeOut"].contains(name):
+            return number(0, 5_184_000, integer: true)
+        case "fovY" where operation == "cameraRig": return number(0.01, 3.13)
+        case "focalLength" where operation == "cameraRig": return number(1, 5000)
+        case "fStop" where operation == "cameraRig": return number(0.7, 64)
+        case "sensorHeightMM" where operation == "cameraRig": return number(1, 70)
+        case "focusDistance" where operation == "cameraRig": return number(0.01, 1e9)
+        case "near" where operation == "cameraRig", "far" where operation == "cameraRig": return number(1e-4, 1e9)
+        case "focusOffset" where operation == "cameraRig", "offset" where move, "direction" where operation == "frameShot": return vector()
+        case "exposure" where operation == "shotEntry": return number(-24, 24)
+        case "transform" where operation == "shotEntry":
+            return ["type": .string("string"), "enum": .array(["filmic", "filmicRec709", "pq", "hlg"].map(JSON.string))]
+        case "shadowRadius" where operation == "shotEntry": return number(0.1, 1000)
+        case "hide" where operation == "shotEntry", "show" where operation == "shotEntry": return strings(256)
+        case "kind" where move: return ["type": .string("string"), "enum": .array(CameraMove.Kind.allCases.map { .string($0.rawValue) })]
+        case "easing" where move: return ["type": .string("string"), "enum": .array([.string("smooth"), .string("linear")])]
+        case "from" where move, "to" where move, "step" where move: return number(0, 216_000, integer: true)
+        case "distance" where move, "height" where move: return number(-1e5, 1e5)
+        case "degrees" where move: return number(-3600, 3600)
+        case "damping" where move: return number(0, 10)
+        case "amplitude" where move: return number(0, 45)
+        case "frequency" where move: return number(0.05, 30)
+        case "seed" where move: return number(0, 9_007_199_254_740_991, integer: true)
+        case "entities" where operation == "frameShot", "subjects" where operation == "shotReport": return strings(1024)
+        case "fill" where operation == "frameShot": return number(0.01, 1)
+        case "aspect" where operation == "frameShot" || operation == "shotReport": return number(0.1, 10)
+        case "apply" where operation == "frameShot", "animatic" where item, "contactSheet" where item: return ["type": .string("boolean")]
+        case "tick" where ["frameShot", "shotReport", "sampleEdit"].contains(operation): return number(0, 5_184_000, integer: true)
+        case "acceptableMM" where operation == "shotReport": return number(1e-4, 10)
+        case "minimum" where operation == "shotReport": return number(0, 1)
+        case "firstFrame" where operation == "exportEdit": return number(0, 9_999_999, integer: true)
+        default: return nil
+        }
+    }
+}

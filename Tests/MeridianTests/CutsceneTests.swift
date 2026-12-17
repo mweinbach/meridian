@@ -137,6 +137,10 @@ final class CutsceneTests: XCTestCase {
         try game.seekCutscene(to: 15)
         hud.layout(game, width: 480, height: 320)
         XCTAssertGreaterThan(hud.strokes.count, skip)
+        // A still shows the caption without a skip prompt it could not answer.
+        let live = hud.strokes.count
+        hud.layout(game, width: 480, height: 320, skip: false)
+        XCTAssertEqual(hud.strokes.count, live - skip)
         try game.seekCutscene(to: 30)
         hud.layout(game, width: 480, height: 320)
         XCTAssertEqual(hud.strokes.count, skip)

@@ -33,10 +33,22 @@ public final class MetalRenderer {
     private let queue: any MTLCommandQueue
     private let post: MetalPost
     private let sky, surface, shadow, rain, strand, volumeExit: any MTLRenderPipelineState
-    private let whitewater: any MTLRenderPipelineState
+    private let whitewater, emitterShadow: any MTLRenderPipelineState
+    /// `surface` and `strand` again, with the light of emitting surfaces.
+    private let surfaceLit, strandLit: any MTLRenderPipelineState
+    /// `surface` and `surfaceLit` for blended box projections, made when a
+    /// frame first draws one.
+    private var boxed: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    /// And for draws that read a second set of coordinates near forks.
+    private var forked: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
     private let reversedDepth, paneDepth, readDepth, foamDepth: any MTLDepthStencilState
-    private let white, shadowMap: any MTLTexture
+    private let white, shadowMap, noTiles: any MTLTexture
     private var distantMap: (any MTLTexture)?
+    /// Depth about the emitters that cast shadows, made when a frame first has one.
+    private var emitterAtlas: (any MTLTexture)?
+    private var emitterTiles: MetalEmitterTiles?
+    /// The emitter lights of the view being encoded.
+    private var lit: MetalEmitters?
     private var meshes = MetalGeometryCache()
     private var textures = MetalTextureCache()
     public var textureResidency: TextureResidency { textures.metrics }
@@ -60,10 +72,15 @@ public final class MetalRenderer {
         whitewater = try Self.pipeline(library, vertex: "geometry", fragment: "whitewaterFragment", depth: true,
                                        layout: MetalMesh.descriptor())
         strand = try Self.pipeline(library, vertex: "strandVertex", fragment: "strandFragment", depth: true)
+        surfaceLit = try Self.pipeline(library, vertex: "geometry", fragment: "surfaceLit", depth: true,
+                                       layout: MetalMesh.descriptor())
+        strandLit = try Self.pipeline(library, vertex: "strandVertex", fragment: "strandFragmentLit", depth: true)
         volumeExit = try Self.pipeline(library, vertex: "geometry", fragment: "liquidExit", format: .r16Float,
                                        layout: MetalMesh.descriptor())
         shadow = try Self.pipeline(library, vertex: "shadowVertex", fragment: "shadowFragment", format: .invalid,
                                    depth: true, layout: MetalMesh.descriptor())
+        emitterShadow = try Self.pipeline(library, vertex: "emitterShadowVertex", fragment: "shadowFragment",
+                                          format: .invalid, depth: true, layout: MetalMesh.descriptor())
         shadowMap = try metalShadowMap(device: device)
         let depth = MTLDepthStencilDescriptor()
         depth.depthCompareFunction = .greaterEqual
@@ -85,6 +102,7 @@ public final class MetalRenderer {
         else { throw MetalFailure("Cannot create precipitation depth test") }
         self.readDepth = readDepth
         white = try metalTexture(Texture2D(width: 1, height: 1, pixels: [V4(repeating: 1)]), device: device)
+        noTiles = try MetalEmitterTiles.none(device: device)
     }
 
     private static func pipeline(_ library: any MTLLibrary, vertex: String, fragment: String,
@@ -96,7 +114,7 @@ public final class MetalRenderer {
         descriptor.fragmentFunction = library.makeFunction(name: fragment)
         descriptor.vertexDescriptor = layout
         descriptor.colorAttachments[0].pixelFormat = format
-        if fragment == "rainStreak" || fragment == "strandFragment" || fragment == "whitewaterFragment" {
+        if fragment == "rainStreak" || fragment.hasPrefix("strandFragment") || fragment == "whitewaterFragment" {
             descriptor.colorAttachments[0].isBlendingEnabled = true
             descriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
             descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
@@ -111,6 +129,28 @@ public final class MetalRenderer {
         return try library.device.makeRenderPipelineState(descriptor: descriptor)
     }
 
+    private func boxedSurface(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? boxed.lit : boxed.plain { return made }
+        let library = try device.makeLibrary(source: meridianBoxedSource, options: nil)
+        func make(_ fragment: String) throws -> any MTLRenderPipelineState {
+            try Self.pipeline(library, vertex: "geometry", fragment: fragment, depth: true, layout: MetalMesh.descriptor())
+        }
+        let made = (plain: try make("surfaceBoxed"), lit: try make("surfaceLitBoxed"))
+        boxed = (made.plain, made.lit)
+        return lit ? made.lit : made.plain
+    }
+
+    private func forkedSurface(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? forked.lit : forked.plain { return made }
+        let library = try device.makeLibrary(source: meridianForkedSource, options: nil)
+        func make(_ fragment: String) throws -> any MTLRenderPipelineState {
+            try Self.pipeline(library, vertex: "geometryForked", fragment: fragment, depth: true, layout: MetalMesh.descriptor())
+        }
+        let made = (plain: try make("surfaceForked"), lit: try make("surfaceLitForked"))
+        forked = (made.plain, made.lit)
+        return lit ? made.lit : made.plain
+    }
+
     private func texture(_ source: Texture2D?) throws -> any MTLTexture {
         guard let source else { return white }
         return try textures.resource(for: source, device: device)
@@ -120,14 +160,18 @@ public final class MetalRenderer {
                       shadowsOnly: Bool, exitsOnly: Bool = false, strandGrade: V4? = nil,
                       paneGuide: (any MTLTexture)? = nil) throws {
         var frame = frame
+        let lights = lit?.set.isEmpty == false
+        let surface = lights ? surfaceLit : surface, strand = lights ? strandLit : strand
         encoder.setRenderPipelineState(exitsOnly ? volumeExit : shadowsOnly ? shadow : surface)
         let opaqueDepth = draws.first?.material.kind == .glass ? paneDepth : reversedDepth
         if !exitsOnly { encoder.setDepthStencilState(opaqueDepth) }
         encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        var layer = MetalLayer.opaque
+        // The opaque surface's variant: 0 plain, 1 a blended box projection, 2 forked.
+        var layer = MetalLayer.opaque, variant = 0
         for draw in draws where !draw.mesh.indices.isEmpty {
             if !shadowsOnly && !exitsOnly && layer != draw.metalLayer {
                 layer = draw.metalLayer
+                variant = 0
                 switch layer {
                 case .opaque: encoder.setRenderPipelineState(surface)
                 case .strand: encoder.setRenderPipelineState(strand)
@@ -138,9 +182,21 @@ public final class MetalRenderer {
                 }
                 encoder.setDepthStencilState(layer == .opaque ? opaqueDepth : layer == .whitewater ? foamDepth : readDepth)
             }
+            let wanted = draw.material.boxBlend != nil ? 1 : draw.material.forked ? 2 : 0
+            if !shadowsOnly && !exitsOnly && layer == .opaque && variant != wanted {
+                variant = wanted
+                encoder.setRenderPipelineState(variant == 1 ? try boxedSurface(lit: lights)
+                                               : variant == 2 ? try forkedSurface(lit: lights) : surface)
+            }
+            let blended = variant == 1
             let mesh = try meshes.resource(for: draw.mesh, device: device)
             let material = draw.material
-            var object = ObjectUniforms(draw, strandGrade: strandGrade, behindGlass: paneGuide != nil)
+            if blended {
+                var box = BoxUniforms(draw)
+                encoder.setFragmentBytes(&box, length: MemoryLayout<BoxUniforms>.stride, index: 4)
+            }
+            var object = ObjectUniforms(draw, strandGrade: strandGrade, behindGlass: paneGuide != nil,
+                                        own: shadowsOnly ? 0 : lit?.set.own(draw) ?? 0)
             encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
             encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
             encoder.setFragmentBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
@@ -149,6 +205,7 @@ public final class MetalRenderer {
             if !shadowsOnly {
                 encoder.setFragmentTexture(try texture(material.normalMap), index: 1)
                 encoder.setFragmentTexture(try texture(material.orm), index: 2)
+                encoder.setFragmentTexture(try texture(material.emissionMap), index: 11)
                 encoder.setFragmentTexture(try texture(draw.irradiance?.texture), index: 5)
             }
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: draw.mesh.indices.count,
@@ -167,6 +224,46 @@ public final class MetalRenderer {
         else { throw MetalFailure("Cannot encode sunlight shadow map") }
         defer { encoder.endEncoding() }
         try draw(casters, frame: frame, into: encoder, shadowsOnly: true)
+    }
+
+    /// Where the mapped lights of the frame are bright. A scene with none allocates nothing.
+    private func holdEmitterTiles(_ main: MetalEmitters, _ mirrored: MetalEmitters?) throws {
+        for emitters in [main, mirrored].compactMap({ $0 }) where emitters.set.tiles.contains(where: { $0 != nil }) {
+            if emitterTiles == nil { emitterTiles = try MetalEmitterTiles(device: device) }
+            try emitterTiles?.hold(emitters)
+        }
+    }
+
+    /// Depth as the light of each shadowed emitter sees the scene, one tile a cube face.
+    private func encodeEmitterShadows(_ emitters: MetalEmitters, into command: any MTLCommandBuffer) throws {
+        guard emitters.castsShadows else { return }
+        if emitterAtlas == nil { emitterAtlas = try MetalEmitters.atlas(device: device) }
+        let pass = MTLRenderPassDescriptor()
+        pass.depthAttachment.texture = emitterAtlas
+        pass.depthAttachment.clearDepth = 0
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .store
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass)
+        else { throw MetalFailure("Cannot encode emitter shadow maps") }
+        defer { encoder.endEncoding() }
+        encoder.setRenderPipelineState(emitterShadow)
+        encoder.setDepthStencilState(reversedDepth)
+        for view in emitters.views {
+            encoder.setViewport(MetalEmitters.viewport(view))
+            encoder.setScissorRect(MetalEmitters.scissor(view))
+            var face = view.face
+            encoder.setVertexBytes(&face, length: MemoryLayout<EmitterFace>.stride, index: 1)
+            for draw in view.casters {
+                let mesh = try meshes.resource(for: draw.mesh, device: device)
+                var object = ObjectUniforms(draw)
+                encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
+                encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                encoder.setFragmentBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                encoder.setFragmentTexture(try texture(draw.material.alphaCutoff > 0 ? draw.material.albedo : nil), index: 0)
+                encoder.drawIndexedPrimitives(type: .triangle, indexCount: draw.mesh.indices.count,
+                                               indexType: .uint32, indexBuffer: mesh.indices, indexBufferOffset: 0)
+            }
+        }
     }
 
     private func encodeView(_ draws: [Draw], frame: FrameUniforms, target: MetalTargets,
@@ -192,6 +289,11 @@ public final class MetalRenderer {
         encoder.setFragmentTexture(exits ?? white, index: 8)
         encoder.setFragmentTexture(distantMap ?? shadowMap, index: 9)
         encoder.setFragmentTexture(try texture(shoreline), index: 10)
+        if var emitters = lit?.uniforms {
+            encoder.setFragmentBytes(&emitters, length: MemoryLayout<EmitterUniforms>.stride, index: 3)
+        }
+        encoder.setFragmentTexture(emitterAtlas ?? shadowMap, index: 12)
+        encoder.setFragmentTexture(emitterTiles?.texture ?? noTiles, index: 13)
         if !overlay {
             encoder.setRenderPipelineState(sky)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -220,6 +322,10 @@ public final class MetalRenderer {
             if distantMap == nil { distantMap = try metalShadowMap(device: device) }
             try encodeShadows(distant, frame: frame.main.wideProjection, target: distantMap!, into: command)
         } else { distantMap = nil }
+        try encodeEmitterShadows(frame.emitters, into: command)
+        try holdEmitterTiles(frame.emitters, frame.reflectedEmitters)
+        lit = frame.reflectedEmitters
+        defer { lit = nil }
         if let reflected = frame.reflection {
             if reflection?.color.width != frame.reflectionWidth || reflection?.color.height != frame.reflectionHeight {
                 reflection = try MetalTargets(width: frame.reflectionWidth, height: frame.reflectionHeight, device: device)
@@ -230,6 +336,7 @@ public final class MetalRenderer {
             reflection = nil
         }
         let target = targets!
+        lit = frame.emitters
         try encodeView(frame.draws, frame: frame.main, target: target, mirror: reflection?.color,
                        panorama: frame.panorama, shoreline: frame.shoreline,
                        saveDepth: frame.keepDepth || frame.hasTransmission, into: command)

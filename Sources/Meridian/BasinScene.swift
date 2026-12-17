@@ -51,13 +51,16 @@ extension Game {
     @discardableResult
     public func adjustBasin(_ id: String, at worldXZ: SIMD2<Double>, radius: Float,
                             volume: Double = 0, velocity: V2 = .zero) throws -> Double {
-        guard let tank = entities[id], let settings = tank.basin, volume.isFinite,
-              radius > 0, radius <= 1e6, (velocity * velocity).sum() <= 10_000 else {
-            throw SceneError.invalidEntity(id)
-        }
+        guard let tank = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist") }
+        guard let settings = tank.basin else { throw SceneError.invalidEntity(id, reason: "has no basin to add water to") }
+        guard volume.isFinite else { throw SceneError.invalidEntity(id, reason: "basin volume change must be a finite number of m³") }
+        guard radius > 0, radius <= 1e6 else { throw SceneError.invalidEntity(id, reason: "basin radius is \(radius) m; use above 0 and at most 1e6 m") }
+        guard (velocity * velocity).sum() <= 10_000 else { throw SceneError.invalidEntity(id, reason: "basin velocity change must be at most 100 m/s") }
         let point = tank.basinPoint(worldXZ)
         let half = settings.size * 0.5
-        guard abs(point.x) <= half.x, abs(point.y) <= half.y else { throw SceneError.invalidEntity(id) }
+        guard abs(point.x) <= half.x, abs(point.y) <= half.y else {
+            throw SceneError.invalidEntity(id, reason: "the point is outside the basin, which spans ±\(half.x) m by ±\(half.y) m around its center")
+        }
         if volume < 0 {
             // An immediate scripted drain can precede the very first tick.
             // Record the submerged part of a carrier without aging it.

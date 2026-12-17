@@ -58,7 +58,9 @@ public struct FrameProfile: Codable, Sendable {
     public static func measure(_ source: Game, frames: Int, warmup: Int = 8, settings: RenderSettings,
                                renderer: String, input: Input = Input(),
                                draw: (RenderScene, RenderSettings) throws -> HDRFrame) throws -> Self {
-        guard (1...3600).contains(frames), (0...600).contains(warmup) else { throw SceneError.invalidSnapshot }
+        guard (1...3600).contains(frames), (0...600).contains(warmup) else {
+            throw SceneError.invalidSnapshot(reason: "A frame profile takes 1...3600 frames and 0...600 warmup frames")
+        }
         let game = try source.fork()
         let aspect = settings.renderAspect
         var sound = GameSound()
@@ -88,7 +90,7 @@ public struct FrameProfile: Codable, Sendable {
             guard n >= warmup else { continue }
             let center = result.pixels[result.width * (result.height / 2) + result.width / 2]
             guard length(center).isFinite else {
-                throw SceneError.invalidSnapshot
+                throw SceneError.invalidSnapshot(reason: "Frame \(n - warmup) rendered a value that is not finite at the center pixel")
             }
             step.append(advanced - start)
             scene.append(prepared - advanced)

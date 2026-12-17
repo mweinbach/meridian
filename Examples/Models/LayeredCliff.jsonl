@@ -1,0 +1,14 @@
+{"op":"reset","terrain":false,"seed":1}
+{"op":"generateForm","name":"Cliff","triangleBudget":600000,"sharpAngle":55,"minimumShell":200,"lower":[-5,-0.5,-2],"upper":[5,5.6,2],"form":{"kind":"displace","noise":"fbm","amplitude":0.03,"frequency":5,"octaves":3,"seed":3,"children":[{"kind":"strata","thickness":0.3,"amplitude":0.16,"angle":0.06,"seed":5,"children":[{"kind":"fracture","count":14,"amplitude":0.6,"seed":2,"blend":0.04,"children":[{"kind":"displace","noise":"fbm","amplitude":0.35,"frequency":0.45,"octaves":3,"seed":7,"children":[{"kind":"box","size":[9,5,2.2],"position":[0,2.3,-0.6]}]}]}]}],"part":"rock","color":[0.42,0.3,0.21],"roughness":0.9}}
+{"op":"generateForm","name":"Apron","triangleBudget":80000,"lower":[-6,-0.5,-1],"upper":[6,1.2,4],"form":{"kind":"displace","noise":"fbm","amplitude":0.08,"frequency":1.2,"octaves":3,"seed":4,"children":[{"kind":"ellipsoid","radii":[5.2,0.9,1.9],"position":[0,-0.15,0.9]}],"part":"scree","color":[0.36,0.29,0.22],"roughness":0.95}}
+{"op":"generateForm","name":"Block A","triangleBudget":6000,"form":{"kind":"displace","noise":"fbm","amplitude":0.01,"frequency":9,"octaves":2,"seed":1,"children":[{"kind":"fracture","count":9,"amplitude":0.12,"seed":3,"blend":0.01,"children":[{"kind":"box","size":[0.5,0.3,0.4]}]}],"part":"stone","color":[0.4,0.3,0.22],"roughness":0.9}}
+{"op":"generateForm","name":"Block B","triangleBudget":6000,"form":{"kind":"displace","noise":"fbm","amplitude":0.01,"frequency":9,"octaves":2,"seed":2,"children":[{"kind":"fracture","count":7,"amplitude":0.1,"seed":8,"blend":0.01,"children":[{"kind":"ellipsoid","radii":[0.3,0.2,0.26]}]}],"part":"stone","color":[0.37,0.29,0.22],"roughness":0.9}}
+{"op":"inspectMesh","source":"Cliff"}
+{"op":"inspectMesh","source":"Block A"}
+{"op":"put","name":"Face","mesh":"Cliff"}
+{"op":"put","name":"Scree","mesh":"Apron"}
+{"op":"scatter","name":"Talus","sources":["Block A","Block B"],"surface":"Scree","count":90,"seed":12,"spacing":0.45,"scale":[0.35,1.3],"tilt":0.9,"align":0.6,"offset":-0.03}
+{"op":"put","name":"Floor","position":[0,-0.05,0],"scale":[40,0.1,40],"color":[0.3,0.27,0.22],"roughness":0.95}
+{"op":"environment","sunDirection":[-0.55,0.5,0.68],"sunColor":[4.4,3.8,3.2]}
+{"op":"render","width":1280,"height":800,"backend":"metal","viewpoint":{"position":[5.5,2.6,9.5],"lookAt":[0,2.0,0],"fovY":0.75},"png":"LayeredCliff.png"}
+{"op":"render","width":1280,"height":800,"backend":"metal","samples":96,"denoise":true,"viewpoint":{"position":[-2.6,1.1,3.6],"lookAt":[-0.6,1.3,0],"fovY":0.7},"png":"LayeredCliff-close.png"}

@@ -50,7 +50,9 @@ extension Game {
     /// beside the destination and publish only if every named resource was copied.
     public static func bundle(scene: URL, to destination: URL, maxTexture: Int? = nil) throws {
         let manager = FileManager.default
-        guard !manager.fileExists(atPath: destination.path) else { throw CocoaError(.fileWriteFileExists) }
+        guard !manager.fileExists(atPath: destination.path) else {
+            throw ModelingError("\(destination.path) already exists. Choose a new folder for the package")
+        }
         let game = Game(terrain: false)
         let root = try game.openScene(at: scene)
         try game.bundle(assetRoot: root, to: destination, maxTexture: maxTexture)
@@ -61,7 +63,9 @@ extension Game {
     /// and limits 2:1 panoramas by height. Omit it to copy assets byte for byte.
     public func bundle(assetRoot root: URL, to destination: URL, maxTexture: Int? = nil) throws {
         let manager = FileManager.default
-        guard !manager.fileExists(atPath: destination.path) else { throw CocoaError(.fileWriteFileExists) }
+        guard !manager.fileExists(atPath: destination.path) else {
+            throw ModelingError("\(destination.path) already exists. Choose a new folder for the package")
+        }
         if let maxTexture, maxTexture <= 0 { throw ModelingError("maxTexture must be a positive pixel count") }
         let stage = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: stage, withIntermediateDirectories: true)
