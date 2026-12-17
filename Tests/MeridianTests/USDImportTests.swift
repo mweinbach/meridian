@@ -106,6 +106,47 @@ final class USDImportTests: XCTestCase {
         XCTAssertEqual(try imported.save(), before)
     }
 
+    /// A shared map stands in for an ORM only where the surface connects its channels.
+    func testUnconnectedChannelsOfASharedMapChangeNothing() throws {
+        for (name, unused) in [("dark", Float(0)), ("white", 1)] {
+            let map = try Texture2D(width: 2, height: 2, pixels: Array(repeating: V4(unused, 0.5, unused, 1), count: 4))
+            try map.png(sRGB: false).write(to: folder.appendingPathComponent(name + ".png"))
+            let url = folder.appendingPathComponent(name + ".usda")
+            try Data("""
+            #usda 1.0
+            def Mesh "Ball" {
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                rel material:binding = </Steel>
+            }
+            def Material "Steel" {
+                token outputs:surface.connect = </Steel/PBR.outputs:surface>
+                def Shader "PBR" {
+                    uniform token info:id = "UsdPreviewSurface"
+                    float inputs:metallic = 1
+                    float inputs:roughness.connect = </Steel/Map.outputs:g>
+                    token outputs:surface
+                }
+                def Shader "Map" {
+                    uniform token info:id = "UsdUVTexture"
+                    asset inputs:file = @./\(name).png@
+                    float outputs:g
+                }
+            }
+            """.utf8).write(to: url)
+            let game = Game(seed: 5, terrain: false)
+            _ = try game.importUSD(from: url, assetRoot: folder, options: USDImportOptions(name: name))
+            let look = try XCTUnwrap(game.entities["Ball"]?.visualMaterial.flatMap(game.visualMaterial(named:)), name)
+            let key = try XCTUnwrap(look.orm, name)
+            let orm = try XCTUnwrap(game.texture(key), name).levels[0][0]
+            XCTAssertEqual(orm.x, 1, accuracy: 0.003, "\(name): nothing occludes")
+            XCTAssertEqual(orm.y * look.roughness, 0.5, accuracy: 0.005, name)
+            XCTAssertEqual(orm.z * look.metallic, 1, accuracy: 0.003, "\(name): still metal")
+            XCTAssertEqual(key.hasSuffix("Steel_orm"), unused == 0, "a map that already fits is kept: \(key)")
+        }
+    }
+
     func testForeignZUpCentimetreStageWithNGonsAndSeparateMaps() throws {
         try Texture2D(width: 2, height: 1, pixels: [V4(0.25, 0.25, 0.25, 1), V4(0.75, 0.75, 0.75, 1)]).png(sRGB: false)
             .write(to: folder.appendingPathComponent("rough.png"))

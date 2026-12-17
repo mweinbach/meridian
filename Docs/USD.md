@@ -96,7 +96,7 @@ Meridian composes child scale per axis, not as a matrix. Each `xformOp:transform
 - **Meshes:** points, `faceVertexCounts` and `faceVertexIndices`, with `orientation`. Normals are `normals` or `primvars:normals`, with vertex, face-varying, uniform or constant interpolation and optional indices. UVs come from `primvars:st` or another `texCoord2f[]` primvar. Polygons of any size go through the engine's OBJ reader and polygon triangulator. Zero-area faces are skipped with a warning. Identical meshes share one asset.
 - **Materials:** each bound `UsdPreviewSurface`, found from the mesh or an ancestor, becomes a library material.
   - Texture `inputs:scale` sets the colour, roughness and metallic factors.
-  - Separate occlusion, roughness and metallic maps are packed into one new ORM PNG.
+  - Separate occlusion, roughness and metallic maps are packed into one new ORM PNG. So is a shared map with a channel the surface does not connect, unless that channel is white, because Meridian reads all three.
   - An emissive map becomes the material's `emissionMap`, and its `inputs:scale` the emission colour.
   - `useSpecularWorkflow` and partial opacity are approximated, with a warning.
   - A material equal to an existing library material or preset reuses it.

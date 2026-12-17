@@ -83,7 +83,10 @@ enum USDImportMaterial {
         let channels = [("inputs:occlusion", "r"), ("inputs:roughness", "g"), ("inputs:metallic", "b")].map { (texture($0.0), $0.1) }
         let mapped = channels.compactMap { $0.0 }
         if let first = mapped.first {
-            if mapped.allSatisfy({ $0.node === first.node }) && channels.allSatisfy({ $0.0 == nil || $0.0!.output == "outputs:" + $0.1 }) {
+            // Meridian reads all three channels, so one the surface leaves out must hold 1 to change nothing.
+            let unused = channels.indices.filter { channels[$0].0 == nil }
+            if mapped.allSatisfy({ $0.node === first.node }) && channels.allSatisfy({ $0.0 == nil || $0.0!.output == "outputs:" + $0.1 })
+                && (unused.isEmpty || holdsOne(first.file, unused, source: source)) {
                 m.orm = textures.key(path: first.file, kind: "orm", source: source, warnings: &warnings)
                 if channels[1].0 != nil { m.roughness = Float(first.scale[1]) }
                 if channels[2].0 != nil { m.metallic = Float(first.scale[2]) }
@@ -119,6 +122,12 @@ enum USDImportMaterial {
             stack += prim.children
         }
         return nil
+    }
+
+    /// Whether these channels of a map are 1 everywhere. An unreadable map passes, and is reported when it is added.
+    private static func holdsOne(_ file: String, _ channels: [Int], source: USDSource) -> Bool {
+        guard let data = source.asset(file), let base = (try? Texture2D(data: data, sRGB: false))?.levels[0] else { return true }
+        return (0..<base.width * base.height).allSatisfy { i in channels.allSatisfy { base[i][$0] > 0.998 } }
     }
 
     /// A new ORM from separate single-channel maps, sampled at the largest size.
