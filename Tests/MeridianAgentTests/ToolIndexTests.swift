@@ -50,11 +50,45 @@ final class ToolIndexTests: XCTestCase {
     }
 
     func testFindToolsReturnsTheSameSchemaAsTheFullList() throws {
-        let full = try Client(.all).tools().first { try $0.at("/name") == .string("put") }
-        let reply = try Client(.compact).call(ToolIndex.find, ["names": .array([.string("put")])])
-        XCTAssertFalse(reply.failed)
-        let found = try JSONDecoder().decode(JSON.self, from: Data(reply.text.utf8))
-        XCTAssertEqual(try found.at("/tools/0/inputSchema"), try XCTUnwrap(full).at("/inputSchema"))
+        let full = try XCTUnwrap(Client(.all).tools().first { try $0.at("/name") == .string("rope") })
+        let found = try lookUp("rope")
+        XCTAssertEqual(try found.at("/tools/0/inputSchema"), try full.at("/inputSchema"))
+        XCTAssertNil(try? found.at("/tools/0/note"))
+        XCTAssertNil(try? found.at("/unknown"))
+    }
+
+    private func lookUp(_ names: String...) throws -> JSON {
+        let reply = try Client(.compact).call(ToolIndex.find, ["names": .array(names.map(JSON.string))])
+        XCTAssertFalse(reply.failed, reply.text)
+        return try JSONDecoder().decode(JSON.self, from: Data(reply.text.utf8))
+    }
+
+    func testFindToolsShortensLongRepliesAndReturnsOneFieldInFull() throws {
+        let put = try XCTUnwrap(Client(.all).tools().first { try $0.at("/name") == .string("put") })
+        let found = try lookUp("generateForm", "put", "rope", "generateTrack", "bodyJoint", "cutscene", "renderJob")
+        // An agent harness cut a 53 KB reply to these names.
+        XCTAssertLessThan(ToolIndex.size(found), 32_000)
+        XCTAssertNil(try? found.at("/tools/2/note"))
+        guard case .string(let note) = try found.at("/tools/1/note") else { return XCTFail("Missing note") }
+        let field = try XCTUnwrap(note.split(separator: " ").last.map(String.init))
+        let one = try lookUp(field)
+        XCTAssertEqual(try one.at("/tools/0/inputSchema"),
+                       try put.at("/inputSchema/properties/" + XCTUnwrap(field.split(separator: ".").last)))
+        XCTAssertNotNil(try lookUp("put.light").at("/tools/0/inputSchema/properties"))
+    }
+
+    func testFindToolsKeepsTheKnownNamesWhenOneIsWrong() throws {
+        let found = try lookUp("rope", "generatClip", "rope.colour")
+        XCTAssertNotNil(try found.at("/tools/0/inputSchema"))
+        guard case .array(let unknown) = try found.at("/unknown"), case .string(let name) = unknown[0],
+              case .string(let field) = unknown[1] else { return XCTFail("Missing names") }
+        XCTAssertTrue(name.contains("generateClip"), name)
+        XCTAssertTrue(field.contains("rope has no field colour. It takes "), field)
+    }
+
+    func testCompactSchemasKeepTheShapeOfListItems() throws {
+        let script = try XCTUnwrap(Client(.compact).tools().first { try $0.at("/name") == .string("writeScript") })
+        XCTAssertEqual(try script.at("/inputSchema/properties/commands/items/type"), .string("object"))
     }
 
     func testRunToolMatchesADirectCallAndExplainsMistakes() throws {

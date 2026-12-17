@@ -75,6 +75,41 @@ final class FilmAgentTests: XCTestCase {
         XCTAssertEqual(try session.movieOptions(options), ["--codec", "h264", "--transform", "filmic"])
     }
 
+    func testMovieReportReadsAFinishedMovieAndShowsItsFrames() async throws {
+        guard #available(macOS 26, *) else { throw XCTSkip("Movie export requires macOS 26") }
+        try send(#"{"op":"createProject","path":"Harbor"}"#)
+        try send(#"{"op":"movieReport","path":"Renders/none.mp4"}"#, ok: false)
+        try send(#"{"op":"save"}"#)
+        let folder = project.appendingPathComponent("Renders")
+        try Data("not a movie".utf8).write(to: folder.appendingPathComponent("bad.mp4"))
+        try send(#"{"op":"movieReport","path":"Renders/bad.mp4"}"#, ok: false)
+
+        try await MovieFixture.write(to: folder.appendingPathComponent("cut.mov"), width: 64, height: 36, frames: 24, fps: 24)
+        var pictures: [Data] = []
+        session.onPicture = { pictures.append($0) }
+        let report = try send(#"{"op":"movieReport","path":"Renders/cut.mov","frames":4,"width":64,"png":"Renders/sheet.png"}"#)
+        XCTAssertEqual(try report.at("/width"), .integer(64))
+        XCTAssertEqual(try report.at("/height"), .integer(36))
+        XCTAssertEqual(try report.at("/frames"), .integer(24))
+        XCTAssertEqual(try report.at("/fps"), .integer(24))
+        XCTAssertEqual(try report.at("/seconds"), .integer(1))
+        XCTAssertEqual(try report.at("/codec"), .string("avc1"))
+        XCTAssertNil(try? report.at("/sound"))
+        guard case .array(let shown) = try report.at("/shown") else { return XCTFail("Missing times") }
+        XCTAssertEqual(shown.count, 4)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("sheet.png")), pictures.first)
+        // Frames go dark to light, so the sheet's last cell is brighter than its first.
+        let sheet = try MovieFixture.pixels(XCTUnwrap(pictures.first))
+        XCTAssertEqual([sheet.width, sheet.height], [128, 72])
+        XCTAssertGreaterThan(sheet.value(96, 54), sheet.value(32, 18) + 80)
+
+        try send(#"{"op":"movieReport","path":"Renders/cut.mov","at":0.5}"#)
+        XCTAssertEqual(pictures.count, 2)
+        for bad in [#""at":1.5"#, #""at":0.5,"frames":2"#, #""frames":25"#, #""width":10"#] {
+            try send(#"{"op":"movieReport","path":"Renders/cut.mov",\#(bad)}"#, ok: false)
+        }
+    }
+
     func testFilmSchemasDescribeEnumsAndRanges() throws {
         let server = MCPServer(session: session)
         _ = try server.execute(Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#.utf8))

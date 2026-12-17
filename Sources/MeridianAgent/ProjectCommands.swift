@@ -56,10 +56,13 @@ extension Catalog {
 
 extension AgentSession {
     func scriptCommand(_ command: JSON, line: Int, script: Bool) throws -> (String, Arguments) {
-        guard case .object(let fields) = command, case .string(let name) = fields["op"],
-              let definition = catalog.operations[name] else { throw Fault("Unknown or missing op at \(line)") }
+        guard case .object(let fields) = command else {
+            throw Fault("Command \(line) must be an object such as {\"op\":\"put\",\"name\":\"Box\"}, not text or a list")
+        }
+        guard case .string(let name) = fields["op"] else { throw Fault("Command \(line) has no op") }
+        guard let definition = catalog.operations[name] else { throw Fault("Unknown op \(name) at \(line)") }
         let controls = ["build", "test", "createProject", "linkProject", "configureProject", "editScene", "writeScript"]
-        let external = ["runScript", "importAsset", "packageScene", "save", "load", "render", "previewAsset", "sound", "exportOBJ", "renderMovie",
+        let external = ["runScript", "importAsset", "packageScene", "save", "load", "render", "previewAsset", "sound", "exportOBJ", "renderMovie", "movieReport",
                         "renderJob", "exportUSD", "importUSD", "generateEnvironment", "captureEnvironment"]
         guard Catalog.workCommands[name] == nil, !controls.contains(name),
               script || (!external.contains(name) && Catalog.authoringCommands[name] == nil) else {

@@ -1,0 +1,22 @@
+name: Release
+# Push a tag such as v2.1.0 to build the package install.sh downloads. The
+# release starts as a draft, so nothing is public until someone publishes it.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+      # The skill recipes render with Metal ray tracing, which hosted runners
+      # may lack. Run script/check-skills.sh on a Mac before tagging.
+      - run: script/package.sh
+        env:
+          MERIDIAN_SKIP_RECIPES: 1
+      - run: test -f "dist/Meridian-${GITHUB_REF_NAME#v}-macos-arm64.tar.gz" || { echo "The tag does not match EngineVersion.current"; exit 1; }
+      - run: gh release create "$GITHUB_REF_NAME" dist/Meridian-*.tar.gz dist/Meridian-*.sha256 --draft --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

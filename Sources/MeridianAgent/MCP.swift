@@ -9,7 +9,7 @@ public final class MCPServer {
     private let encoder = JSONEncoder()
     private var protocolVersion: String?
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-    private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound"]
+    private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound", "movieReport"]
 
     public init(session: AgentSession, listing: ToolListing = .all) {
         self.session = session
@@ -510,10 +510,12 @@ public final class MCPServer {
         case "radius" where operation == "missionStep": shape = number(Mission.radii.lowerBound, Mission.radii.upperBound)
         case "seconds" where operation == "renderMovie": shape = number(1.0 / 60, 3600)
         case "seconds": shape = number(Catalog.soundDuration.lowerBound, Catalog.soundDuration.upperBound)
+        case "width" where operation == "movieReport": shape = number(64, 1920, integer: true)
         case "height", "width":
             if operation == "previewAsset" { shape = number(1, 4096, integer: true) }
             else { shape = ["render", "reviewWork", "renderMovie", "profile"].contains(operation) ? number(1, 16384, integer: true) : number(0.0001, 1e6) }
-        case "frames": shape = number(1, 3600, integer: true)
+        case "frames": shape = number(1, operation == "movieReport" ? 24 : 3600, integer: true)
+        case "at" where operation == "movieReport": shape = number(0, 86400)
         case "warmup": shape = number(0, 600, integer: true)
         case "radius", "thickness", "mass": shape = number(operation == "shape" ? 0.0001 : 0.001, 1e6)
         case "backend": shape = choices(["software", "metal"])
@@ -632,7 +634,7 @@ public final class MCPServer {
         }
         let common = ToolIndex.common.map { name in
             let full = schema(operations[name]!, name: name), short = ToolIndex.shallow(full)
-            return tool(name, short, short == full ? "" : " Nested objects are described by \(ToolIndex.find).")
+            return tool(name, short, short == full ? "" : " \(ToolIndex.find) describes a nested object when you name it, such as \(name).\(ToolIndex.trimmed(full, short)).")
         }
         return .object(["tools": .array(ToolIndex(operations: operations).tools + common)])
     }
@@ -642,13 +644,10 @@ public final class MCPServer {
         for key in args.keys where !["query", "names", "limit"].contains(key) { throw Fault("Unexpected field: \(key)") }
         let index = ToolIndex(operations: operations)
         if let names = args["names"] {
-            guard case .array(let values) = names, (1...8).contains(values.count) else { throw Fault("names must be an array of 1...8 operation names") }
-            return .object(["tools": .array(try values.map { value in
-                guard case .string(let name) = value, let action = index.operations[name] else {
-                    throw Fault("Unknown operation\(describe(value, index))")
-                }
-                return .object(["name": .string(name), "description": .string(action.description), "inputSchema": schema(action, name: name)])
-            })])
+            guard case .array(let values) = names, (1...ToolIndex.mostNames).contains(values.count) else {
+                throw Fault("names must be an array of 1...\(ToolIndex.mostNames) operation names")
+            }
+            return try describe(values, index)
         }
         guard case .string(let query) = args["query"], !query.allSatisfy(\.isWhitespace) else { throw Fault("Pass query or names") }
         var limit = ToolIndex.defaultLimit
@@ -657,6 +656,47 @@ public final class MCPServer {
             limit = Int(n)
         }
         return index.listing(query: query, limit: limit)
+    }
+
+    /// The named operations' schemas. The smallest are given in full until the
+    /// reply is long enough. The rest name the fields to ask for next.
+    private func describe(_ names: [JSON], _ index: ToolIndex) throws -> JSON {
+        var found: [(name: String, description: String, schema: JSON)] = [], unknown: [String] = []
+        for value in names {
+            guard case .string(let name) = value else { throw Fault("names must be operation names") }
+            let parts = name.split(separator: ".", maxSplits: 1).map(String.init)
+            guard let root = parts.first, let action = index.operations[root] else {
+                unknown.append("Unknown operation\(describe(value, index))")
+                continue
+            }
+            let whole = schema(action, name: root)
+            guard parts.count == 2 else { found.append((name, action.description, whole)); continue }
+            guard let field = try? whole.at("/properties/" + parts[1].replacingOccurrences(of: ".", with: "/properties/")) else {
+                unknown.append("\(root) has no field \(parts[1]). It takes \(action.fields.keys.sorted().joined(separator: ", "))")
+                continue
+            }
+            found.append((name, action.fields[parts[1]] ?? "", field))
+        }
+        guard !found.isEmpty else { throw Fault(unknown.joined(separator: " ")) }
+        // Start with every schema shortened, then complete the ones that cost least.
+        let shorts = found.map { ToolIndex.shallow($0.schema) }
+        var left = ToolIndex.replyBytes - shorts.reduce(0) { $0 + ToolIndex.size($1) }, whole = Set<Int>()
+        let extra = found.indices.map { ($0, ToolIndex.size(found[$0].schema) - ToolIndex.size(shorts[$0])) }
+        for (i, size) in extra.sorted(by: { $0.1 < $1.1 }) where size <= left {
+            left -= size
+            whole.insert(i)
+        }
+        var reply: [String: JSON] = ["tools": .array(found.enumerated().map { i, tool in
+            var entry: [String: JSON] = ["name": .string(tool.name), "description": .string(tool.description)]
+            let short = whole.contains(i) ? tool.schema : shorts[i]
+            entry["inputSchema"] = short
+            if short != tool.schema {
+                entry["note"] = .string("Shortened. Name a field for its contents, such as \(tool.name).\(ToolIndex.trimmed(tool.schema, short))")
+            }
+            return .object(entry)
+        })]
+        if !unknown.isEmpty { reply["unknown"] = .array(unknown.map(JSON.string)) }
+        return .object(reply)
     }
 
     private func describe(_ value: JSON, _ index: ToolIndex) -> String {
@@ -758,7 +798,11 @@ public final class MCPServer {
             guard case .bool(let enabled) = supplied else { return try failure(-32602, "includeMedia must be a boolean") }
             includeMedia = enabled
         }
-        if includeMedia && op != "sound" {
+        if includeMedia && op == "movieReport" {
+            session.onPicture = { png in
+                attachment = .object(["type": .string("image"), "mimeType": .string("image/png"), "data": .string(png.base64EncodedString())])
+            }
+        } else if includeMedia && op != "sound" {
             session.onRender = { frame, settings, hud in
                 let factor = min(1.0, 640.0 / Double(max(settings.width, settings.height)))
                 let preview = try RenderSettings(width: max(1, Int((Double(settings.width) * factor).rounded())),
@@ -774,7 +818,7 @@ public final class MCPServer {
                                       "data": .string(wave.base64EncodedString())])
             }
         }
-        defer { session.onRender = nil; session.onSound = nil }
+        defer { session.onRender = nil; session.onSound = nil; session.onPicture = nil }
         let replyData = try session.execute(encoder.encode(args))
         var content: [JSON] = [.object(["type": .string("text"), "text": .string(String(decoding: replyData.response, as: UTF8.self))])]
         if let attachment { content.append(attachment) }

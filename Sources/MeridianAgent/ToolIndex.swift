@@ -19,6 +19,9 @@ struct ToolIndex {
         "assetInfo", "writeScript", "readScript", "runScript", "save", "load",
     ]
     static let defaultLimit = 12
+    static let mostNames = 16
+    /// What one `findTools` reply may hold. Agents cut or refuse longer ones.
+    static let replyBytes = 24_000
 
     /// Operations that only read. Agents can run these without asking.
     static let readOnly: Set<String> = [
@@ -33,7 +36,7 @@ struct ToolIndex {
     /// on disk is replaced without asking for it.
     private static let additive: Set<String> = [
         "put", "remove", "editScene", "environment", "camera", "step", "previewAsset", "createProject", "linkProject", "writeScript",
-        "importAsset",
+        "importAsset", "movieReport",
     ]
 
     static func annotations(_ name: String) -> JSON {
@@ -49,13 +52,13 @@ struct ToolIndex {
             + "or returns the exact fields of the ones you name. \(Self.run) runs any of them."
     }
 
-    /// A common tool's schema with nested objects reduced to their
-    /// descriptions. `findTools` returns them in full.
+    /// A schema with its larger nested objects reduced to their descriptions.
+    /// `findTools` returns them in full.
     static func shallow(_ schema: JSON) -> JSON {
         guard case .object(var root) = schema, case .object(let properties) = root["properties"] else { return schema }
         var trimmed = false
         root["properties"] = .object(properties.mapValues { property in
-            guard case .object(let fields) = property, nested(property) else { return property }
+            guard case .object(let fields) = property, nested(property), size(property) > 300 else { return property }
             trimmed = true
             return .object(fields.filter { $0.key == "type" || $0.key == "description" })
         })
@@ -63,6 +66,14 @@ struct ToolIndex {
         if trimmed { for key in ["if", "then", "allOf"] { root[key] = nil } }
         return .object(root)
     }
+
+    /// The first field a shortened schema left out.
+    static func trimmed(_ full: JSON, _ short: JSON) -> String {
+        guard case .object(let a)? = try? full.at("/properties"), case .object(let b)? = try? short.at("/properties") else { return "" }
+        return a.keys.sorted().first { a[$0] != b[$0] } ?? ""
+    }
+
+    static func size(_ schema: JSON) -> Int { (try? JSONEncoder().encode(schema).count) ?? 0 }
 
     private static func nested(_ schema: JSON) -> Bool {
         guard case .object(let fields) = schema else { return false }
@@ -72,8 +83,8 @@ struct ToolIndex {
 
     var tools: [JSON] {
         let names: JSON = .object(["type": .string("array"), "items": .object(["type": .string("string")]),
-                                   "minItems": .integer(1), "maxItems": .integer(8),
-                                   "description": .string("operation names whose full fields to return")])
+                                   "minItems": .integer(1), "maxItems": .integer(Self.mostNames),
+                                   "description": .string("operations whose exact fields to return, such as rope, or one field of an operation, such as put.light")])
         return [
             .object([
                 "name": .string(Self.find), "annotations": Self.annotations(Self.find),
@@ -124,7 +135,7 @@ struct ToolIndex {
         "extrude": ["edits", "polygon"], "fog": ["environment"], "fps": ["profile"], "hdri": ["hdr", "environment"],
         "hinge": ["axis", "joint", "bodies"], "hole": ["boolean", "difference"], "ik": ["constraints", "reach"],
         "keyframe": ["key", "track"], "light": ["environment", "lights"], "level": ["scene"], "mocap": ["retarget", "clip"],
-        "movie": ["movie", "job"], "ocean": ["environment", "ocean"], "particle": ["liquid"], "plant": ["growth"], "rig": ["skeleton", "bind"],
+        "movie": ["movie", "job"], "ffprobe": ["movie", "report"], "ffmpeg": ["movie", "job"], "ocean": ["environment", "ocean"], "particle": ["liquid"], "plant": ["growth"], "rig": ["skeleton", "bind"],
         "skinning": ["bind", "weights"], "sky": ["environment", "hdr"], "subdivide": ["modifiers", "edits"],
         "subdivision": ["modifiers", "edits"], "sun": ["environment"], "timeline": ["cutscene"], "tree": ["growth", "branching"],
         "video": ["movie"], "weather": ["environment"], "wheel": ["joint"],

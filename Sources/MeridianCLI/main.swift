@@ -78,7 +78,7 @@ private func run() throws -> Int32 {
         report(usage)
         return 2
     }
-    var workspace = FileManager.default.currentDirectoryPath
+    var workspace: String?
     var allowSwiftPM = false
     var project: String?
     var linked = command == "mcp" || !call.request.isEmpty
@@ -105,7 +105,11 @@ private func run() throws -> Int32 {
         default: report("Unknown option: \(option)\n\(usage)"); return 2
         }
     }
-    let directory = URL(fileURLWithPath: workspace, isDirectory: true)
+    if workspace == nil, let path = project, path.hasPrefix("/") {
+        workspace = path
+        project = "."
+    }
+    let directory = URL(fileURLWithPath: workspace ?? FileManager.default.currentDirectoryPath, isDirectory: true)
     let session: AgentSession
     let lazy = command == "work" || command == "mcp" || command == "call"
     if let project {

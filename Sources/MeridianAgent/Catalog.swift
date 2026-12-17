@@ -16,7 +16,7 @@ struct Operation: Encodable, Sendable {
         for key in required where args.fields[key] == nil { throw Fault("Missing field: \(key)") }
         for key in args.fields.keys where fields[key] == nil {
             if allowEnvelope && (key == "id" || key == "op") { continue }
-            throw Fault("Unexpected field: \(key)")
+            throw Fault("Unexpected field: \(key). It takes \(fields.keys.sorted().joined(separator: ", "))")
         }
     }
 
@@ -183,6 +183,7 @@ struct Catalog: Encodable {
             "name": "preset name", "action": "store, apply or remove"
         ]),
         "renderMovie": Catalog.movie,
+        "movieReport": Catalog.movieReport,
         "renderJob": Catalog.renderJob,
         "liquidReport": Operation("Inspect liquid particles, volume, gravity, density, bounds, world center, speed, momentum and energy.", required: ["name"], [
             "name": "liquid entity", "ticks": "preview ticks without mutating the current simulation"

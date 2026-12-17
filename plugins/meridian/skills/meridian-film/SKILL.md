@@ -119,7 +119,14 @@ One job writes every shot as PNG frames with handles, two EXR frames with depth,
 {"op":"renderJob","job":{"items":[{"sequence":"Drop","shot":"*","handles":10,"output":"@renders/{shot}/{shot}.####.png","renderer":"software","width":320,"height":180,"fps":24},{"sequence":"Drop","shot":"close","output":"@renders/exr/close.####.exr","renderer":"cpuPath","samples":4,"width":320,"height":180,"fps":24,"passes":["depth","normal","object"],"frameRange":[1,2]},{"sequence":"Drop","shot":"wide","output":"@renders/blur/wide.####.png","renderer":"software","width":320,"height":180,"fps":24,"shutter":180,"shutterSamples":4,"cache":"Caches/Drop.mcache","frameRange":[10,14]},{"edit":"Cut","output":"@renders/cut.mp4","width":480,"height":270,"fps":24},{"sequence":"Drop","output":"@renders/drop-captions.mp4","width":480,"height":270,"fps":24,"hud":true},{"sequence":"Drop","contactSheet":true,"output":"@renders/sheet.png","width":320,"height":180}]}}
 ```
 
-The reply gives each item's frames written and skipped and seconds per frame. Run the same job again and complete frames are skipped. Pull frames out of a movie to look at them: `ffmpeg -ss 1.6 -i Renders/cut.mp4 -frames:v 1 frame.png`.
+The reply gives each item's frames written and skipped and seconds per frame. Run the same job again and complete frames are skipped. Check the finished movies by decoding them:
+
+```jsonl
+{"op":"movieReport","path":"@renders/cut.mp4","frames":9,"png":"@renders/cut-check.png"}
+{"op":"movieReport","path":"@renders/cut.mp4","at":1.6}
+```
+
+The reply has the size, `fps`, `frames`, `seconds`, codec and the sound's `peak` in dBFS. `sound` is missing when the movie has no audio track.
 
 ### Exchange
 

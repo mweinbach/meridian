@@ -21,7 +21,7 @@ Meridian is a 3D engine you drive with JSON commands. One set of commands models
 
 **With the MCP server.** Common operations are tools, such as `put`, `render` and `save`. The rest are one step away:
 
-1. `findTools` with `{"query":"rope"}` lists matching operations. Pass `{"names":["rope"]}` to get their full fields.
+1. `findTools` with `{"query":"rope"}` lists matching operations. Pass `{"names":["rope","bodyJoint"]}` to get their full fields. A long reply is shortened and says so. Name one field, such as `put.light`, to see all of it.
 2. `runTool` with `{"name":"rope","arguments":{...}}` runs one. Do not put `op` in `arguments`.
 
 Look up an operation before its first use. Unknown fields are rejected, so a guess costs a round trip.
@@ -41,7 +41,7 @@ Prefer a script for anything with more than a few steps. Write it with `writeScr
 
 ## Work in this loop
 
-1. **Look first.** Call `projectOverview`. If no project is linked, use `createProject` or `linkProject`. If `unsavedChanges` is true and the edits are not yours, ask before discarding them.
+1. **Look first.** Call `projectOverview`. If no project is linked, use `createProject` with `{"path":"Demo"}` or `linkProject` with the folder of an existing one. Paths are relative to the workspace folder. If `unsavedChanges` is true and the edits are not yours, ask before discarding them.
 2. **Edit.** `put` creates or patches one entity. `editScene` applies a list of commands and keeps none of them if one fails.
 3. **Simulate if it moves.** `step` advances the live world. `render` with `ticks` advances a private copy instead.
 4. **Look at the picture.** Call `render` and view the image. A successful reply only means the command ran. Check framing, scale, lighting and intersections yourself.
@@ -80,6 +80,7 @@ A live step changes the scene you save. Build and save first, then simulate on a
 - The default `software` backend runs anywhere. Use `"backend":"metal"` for speed and for the real-time look of the player.
 - Add `samples` for path tracing. 32 to 64 with `"backend":"metal","denoise":true` is enough for a look. `bounces` needs `samples`.
 - Pass `viewpoint` with `position` and `lookAt` to try an angle without moving the saved camera. `frameShot` finds a camera for named entities. Give it a `direction`, or it keeps the current one.
+- After `renderMovie` or a `renderJob` that writes a movie, call `movieReport` with its `path`. It returns the length, frame count, codec and sound level of the finished file with a contact sheet, so no other video tool is needed. `"at":1.6` shows one frame.
 - Set `"includeMedia":false` on MCP renders you do not need to see.
 
 ## When something fails
@@ -88,6 +89,7 @@ A live step changes the scene you save. Build and save first, then simulate on a
 | --- | --- |
 | `Unexpected field` | Wrong field name. Look the operation up with `findTools`. |
 | Black or empty frame | Check `visibleDraws` in the reply. Zero means the camera is not facing the scene. |
+| Object should not be seen | Use `"hidden":true` on `put`. It still collides. |
 | Object missing from physics | `put` needs `"solid":true` for a fixed collider or `"body":"dynamic"` for a moving one. |
 | Edit vanished | It was never saved, or it ran in `meridian call` without `--save`. |
 | `sceneChangedOnDisk` is true | Another writer saved the scene. Reload before saving, or pass `overwrite` only if the user agrees. |

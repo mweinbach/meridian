@@ -110,6 +110,8 @@ public final class AgentSession {
     var frame: FrameMetrics?
     var onRender: ((HDRFrame, RenderSettings, Game?) throws -> Void)?
     var onSound: ((Data) -> Void)?
+    /// A finished PNG to show, such as a movie's contact sheet.
+    var onPicture: ((Data) -> Void)?
 
     /// Enable SwiftPM only for a trusted package: manifests, plugins and tests execute code.
     public init(workspace: URL, allowSwiftPM: Bool = false, project: String? = nil, deferScene: Bool = false) throws {
@@ -321,6 +323,7 @@ public final class AgentSession {
         case "oceanSurvey": return try oceanSurvey(a)
         case "previewAsset": return try previewAsset(a, renderer: renderer)
         case "renderMovie": return try renderMovie(a)
+        case "movieReport": return try movieReport(a)
         case "renderJob": return try renderJob(a)
         case "generateMaterial": return try generateMaterial(a)
         case "generateTexture": return try generateTexture(a)

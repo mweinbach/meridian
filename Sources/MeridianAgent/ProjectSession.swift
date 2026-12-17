@@ -41,7 +41,9 @@ extension AgentSession {
 
     func workspaceURL(_ path: String) throws -> URL {
         if path == "." { return workspace }
-        return try SceneAsset.resolve(path, root: workspace)
+        do { return try SceneAsset.resolve(path, root: workspace) } catch is SceneError {
+            throw Fault("\(path) is not a folder inside the workspace \(workspace.path). Give a path relative to it, such as Demo, or . for the workspace itself.")
+        }
     }
 
     func project() throws -> GameProject {

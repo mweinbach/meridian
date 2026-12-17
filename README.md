@@ -2,7 +2,9 @@
 
 Meridian is a Swift game engine with a fixed 60 Hz simulation, a macOS scene editor, native Metal and OpenGL players, an Android NativeActivity, a portable software renderer and CPU and Metal path tracers.
 
-**Start with [Breakwater](Docs/Breakwater.md).** Take the night watch as Mara. Check the log in Slip 04, test the wash pump and cross the causeway to ring the bell. Everything runs in one simulation, from the opening camera move through the player’s last interaction.
+**Make something with an agent.** `./install.sh --build --agents all` installs Meridian Studio and the `meridian` command, then connects Claude Code, Codex and OpenCode. Open one of them in an empty folder and ask for a model, a shot or a level. [Installation](Docs/Installation.md) covers downloads, updates, the bundled skills and removal.
+
+**Or start with [Breakwater](Docs/Breakwater.md).** Take the night watch as Mara. Check the log in Slip 04, test the wash pump and cross the causeway to ring the bell. Everything runs in one simulation, from the opening camera move through the player’s last interaction.
 
 ![The Breakwater pier, bell buoy and skerry](Examples/Breakwater/Review/Ocean-Overview.png)
 
@@ -18,7 +20,7 @@ Install [Git LFS](https://git-lfs.com/) before cloning to fetch the full charact
 - [Run High Water](Docs/CoastalWater.md#see-the-same-event-in-a-game), [inspect the rock from a fixed camera](Examples/Breakwater/Review/Breakers.mp4) or [follow the buoy and pilings](Examples/Breakwater/Review/Waterline.mp4). [Coastal water](Docs/CoastalWater.md) covers placing a wave, choosing materials and sampling the results.
 - [Inspect the scarf and valve grip](Examples/Breakwater/Review/Fabric-and-grip.mp4) at one-fifth speed or [compare skin oil and rain](Docs/Breakwater.md#oil-and-rain-in-the-same-light).
 - [Render the opening and walkthrough](Docs/Breakwater.md#render-from-the-command-line) or [replay the route](Examples/Breakwater/Scripts/Walkthrough.json).
-- [Build a project with the CLI and MCP](Docs/AgentProjects.md). [Coordinate parallel workers](Docs/ParallelAuthoring.md) through a shared assignment board and isolated drafts.
+- [Install Meridian and connect your agents](Docs/Installation.md). [Build a project with the CLI and MCP](Docs/AgentProjects.md). [Coordinate parallel workers](Docs/ParallelAuthoring.md) through a shared assignment board and isolated drafts.
 - [Model with polygons](Docs/PolygonModeling.md), [stack non-destructive modifiers](Docs/Modifiers.md), [cut, repair, unwrap and reduce meshes](Docs/MeshTools.md), [share materials between entities](Docs/Materials.md), [light a scene from emissive surfaces](Docs/Materials.md#emission), [animate any property with curves](Docs/AnimationCurves.md), [build a skeleton, bind a shape and paint weights](Docs/Rigging.md), [pose and key a rig](Docs/PoseAnimation.md), [generate motion from recipes](Docs/GeneratedAnimation.md), [send a character on two, four or six legs along a route with planted feet](Docs/GeneratedTravel.md), [cut shots into an edit](Docs/Shots.md), [render path-traced sequences, passes and HDR movies](Docs/FilmOutput.md), [bake simulation caches and render sub-tick motion blur](Docs/SimulationCache.md) and [exchange scenes as USD](Docs/USD.md).
 - [Edit the character](Examples/Breakwater/Scripts/Character/README.md), [fit a skinned garment](Docs/Garments.md) or [build a liquid simulation](Docs/Liquids.md). [Asset credits](Examples/Breakwater/CREDITS.md) travel with the project.
 
@@ -44,7 +46,7 @@ Use Swift 6.2 or newer. Run from the project root. Studio uses the same saved pr
 ./script/build_and_run.sh --studio
 ```
 
-The first command stages and opens `dist/Breakwater.app` with its models, textures and WAV files. The second opens the project scene in `dist/Meridian Studio.app`. Both are local, ad hoc signed builds. Use `--build` to package without opening a window or `--verify` for a hidden launch and frame capture. The same flags work after `--studio`.
+The first command stages and opens `dist/Breakwater.app` with its models, textures and WAV files. The second opens the project scene in `dist/Meridian Studio.app`, which also holds the `meridian` command and the agent plugin. Both are local, ad hoc signed builds. Use `--build` to package without opening a window or `--verify` for a hidden launch and frame capture. The same flags work after `--studio`.
 
 | Control | Action |
 | --- | --- |
