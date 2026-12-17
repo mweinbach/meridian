@@ -19,7 +19,7 @@ public struct SurfaceTree: Sendable {
     public let triangles: [SIMD3<Int32>]
     /// The polygon each triangle came from, when built from a `PolyMesh`.
     public let faces: [Int32]
-    private let tree: RayBVH
+    let tree: RayBVH
 
     public init(positions: [V3], triangles: [SIMD3<Int32>]) {
         self.init(positions: positions, triangles: triangles, faces: [])

@@ -72,7 +72,7 @@ struct RayPrimitive {
 }
 
 struct RayBVH: Sendable {
-    private struct Node: Sendable {
+    struct Node: Sendable {
         var box: RayBounds
         // Children occupy adjacent slots. A nonzero count denotes a leaf.
         var start: Int
@@ -91,8 +91,8 @@ struct RayBVH: Sendable {
     }
 
     private static let depthLimit = 48
-    private var nodes = [Node]()
-    private let indices: [Int]
+    private(set) var nodes = [Node]()
+    let indices: [Int]
     var bounds: RayBounds? { nodes.first?.box }
 
     init(_ items: inout [RayPrimitive], leafSize: Int) {
