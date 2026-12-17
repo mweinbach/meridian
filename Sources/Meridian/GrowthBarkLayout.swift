@@ -12,6 +12,10 @@ struct GrowthBarkLayout: Sendable {
     let tile: V2
     let blend: Float
     let multiRoot: Bool
+    /// Index of the planar virtual cap covering a flat multi-stem base top, or -1.
+    let cap: Int
+    /// True during `apply` once the planar cap is seen owning at least one triangle.
+    var useCap = false
     /// Repeats round each branch, from the girth at its base.
     let around: [Float]
     /// The branches that grow from each branch.
@@ -37,13 +41,71 @@ struct GrowthBarkLayout: Sendable {
     private let cell: Float
     private let buckets: [SIMD3<Int32>: [UInt32]]
 
-    init(_ branches: [GrowthBranch], floor: Float, junction: Float, tile: V2, blend: Float) {
-        self.branches = branches
+    init(_ input: [GrowthBranch], floor: Float, junction: Float, tile: V2, blend: Float) {
+        let roots = input.indices.filter { input[$0].parent < 0 }
+        let multiRoot = blend > 0 && roots.count > 1
+        self.multiRoot = multiRoot
+        if multiRoot {
+            let origin = roots.reduce(V3.zero) { $0 + input[$1].points[0] } / Float(roots.count)
+            var sum = V3.zero
+            for i in roots {
+                let b = input[i]
+                let e = b.points[min(1, b.points.count - 1)] - b.points[0]
+                let len = length(e)
+                if len > 1e-6 { sum += e / len }
+            }
+            let axis = length(sum) > 1e-4 ? normalized(sum) : V3(0, 1, 0)
+            let meanRadius = roots.reduce(Float(0)) { $0 + max(input[$1].radii[0], floor) } / Float(roots.count)
+            let extra = Float(roots.count - 1)
+            // Match `GrowthWood.field`'s smooth-union swell where the root stems meet.
+            let swell = junction * meanRadius * (extra <= 1 ? 0.25 * extra : 0.25 + 0.5 * (extra - 1) / (extra + 1))
+            let maxOffset = roots.reduce(Float(0)) { max($0, length(input[$1].points[0] - origin)) }
+            let baseRadius = max(meanRadius + swell, maxOffset + meanRadius * 0.5, floor)
+            let minLength = roots.reduce(Float.infinity) { min($0, input[$1].length) }
+            let stub = max(min(meanRadius * 0.05, minLength * 0.05), 1e-4)
+            // Keep the cylindrical virtual trunk compact at the root origin so it ends
+            // at the collar fillet instead of reaching level-1 forks or a flat top plateau.
+            let trunk = GrowthBranch(level: 0, parent: -1, points: [origin, origin + axis * stub], radii: [baseRadius, baseRadius])
+            var meanCos: Float = 0
+            for i in roots {
+                let b = input[i]
+                let e = b.points[min(1, b.points.count - 1)] - b.points[0]
+                let len = length(e)
+                if len > 1e-6 { meanCos += max(-1, min(1, dot(e / len, axis))) }
+            }
+            meanCos /= Float(roots.count)
+            let meanSin = max(0, 1 - meanCos * meanCos).squareRoot()
+            let capOrigin = origin + axis * baseRadius
+            let rootSet = Set(roots)
+            // Keep the planar cap clear of level-1 forks so it covers only the shared top plateau.
+            var capRadius = baseRadius * 0.70 * meanSin
+            for b in input where b.level >= 0 && rootSet.contains(b.parent) {
+                let clearance = length(b.points[0] - capOrigin) - max(b.radii[0], floor)
+                if clearance > 0 { capRadius = min(capRadius, clearance * 0.78) }
+            }
+            capRadius = max(capRadius, floor)
+            let topCap = GrowthBranch(level: 0, parent: -1, points: [capOrigin, capOrigin + axis * stub], radii: [capRadius, capRadius])
+            self.cap = 1
+            // Prepend the virtual trunk at 0 and planar top cap at 1 so every root stem
+            // is a direct child of 0 and remains after both base charts.
+            var shifted = [trunk, topCap]
+            shifted.reserveCapacity(input.count + 2)
+            for var b in input {
+                b.parent = b.parent < 0 ? 0 : b.parent + 2
+                shifted.append(b)
+            }
+            self.branches = shifted
+        } else {
+            self.cap = -1
+            self.branches = input
+        }
+        let branches = self.branches, cap = self.cap
         self.floor = floor
         self.tile = tile
         self.blend = blend
-        self.multiRoot = blend > 0 && branches.reduce(0) { $0 + ($1.parent < 0 ? 1 : 0) } > 1
-        around = branches.map { max(1, (2 * .pi * max($0.radii[0], floor) / tile.x).rounded()) }
+        around = branches.enumerated().map { i, b in
+            i == cap ? 1 : max(1, (2 * .pi * max(b.radii[0], floor) / tile.x).rounded())
+        }
         var low = V3(repeating: .infinity), high = -low
         for b in branches { for p in b.points { low = pointwiseMin(low, p); high = pointwiseMax(high, p) } }
         let cell = max(floor * 4, (high - low).max() / 96, 1e-4)
@@ -86,6 +148,12 @@ struct GrowthBarkLayout: Sendable {
                 }
             }
             touches = GrowthBarkLayout.touching(branches, reach: reach, floor: floor, boxes: boxes)
+            if cap >= 0 {
+                // Only engage the planar cap where it actually owns surface triangles touching a branch
+                // (recorded in `apply`), so a buried cap inside narrow stems leaves them untouched.
+                touches[cap] = []
+                for i in (cap + 1)..<branches.count { touches[i].removeAll { $0 == cap } }
+            }
             for i in branches.indices where branches[i].parent < 0 && touches[i].isEmpty {
                 reach[i] = 0
             }
@@ -127,6 +195,13 @@ struct GrowthBarkLayout: Sendable {
     /// coordinates wrap, 0..<1, and the distance along it from its base.
     func place(_ p: V3, on b: Int) -> (turn: Float, along: Float) {
         let branch = branches[b]
+        if b == cap {
+            let a = branch.points[0], e = branch.points[1] - a
+            let tangent = length(e) > 0 ? normalized(e) : V3(0, 1, 0)
+            let normal = normalized(branch.normals[0] - tangent * dot(branch.normals[0], tangent))
+            let side = cross(tangent, normal), r = p - a
+            return (dot(r, normal) / tile.x, dot(r, side))
+        }
         var best = Float.infinity, segment = 1, t: Float = 0
         for s in 1..<branch.points.count {
             let c = capsule(p, b, s)
@@ -170,11 +245,23 @@ struct GrowthBarkLayout: Sendable {
     /// for renderers that read the bark at both and mix it: the two eased
     /// into one slip in the crotch, where the branch's own coordinates wrap.
     func apply(_ vertices: [Vertex], _ indices: [UInt32], threads: Int) -> (vertices: [Vertex], indices: [UInt32]) {
-        let result = applyMeasured(vertices, indices, threads: threads)
+        let result = applyCounted(vertices, indices, threads: threads)
         return (result.vertices, result.indices)
     }
 
     func applyMeasured(_ vertices: [Vertex], _ indices: [UInt32], threads: Int) -> (vertices: [Vertex], indices: [UInt32], unfoldFallbacks: Int, packFallbacks: Int) {
+        let result = applyCounted(vertices, indices, threads: threads)
+        return (result.vertices, result.indices, result.unfoldFallbacks, result.packFallbacks)
+    }
+
+    func applyReport(_ vertices: [Vertex], _ indices: [UInt32], threads: Int)
+        -> (mesh: (vertices: [Vertex], indices: [UInt32]), fallbacks: Int) {
+        let result = applyCounted(vertices, indices, threads: threads)
+        return ((result.vertices, result.indices), result.fallbacks)
+    }
+
+    private func applyCounted(_ vertices: [Vertex], _ indices: [UInt32], threads: Int)
+        -> (vertices: [Vertex], indices: [UInt32], unfoldFallbacks: Int, packFallbacks: Int, fallbacks: Int) {
         struct Corner: Hashable { var vertex, branch, u, v: UInt32; var fork: SIMD4<Int16> }
         let count = indices.count / 3, portion = 8192, jobs = (count + portion - 1) / portion
         let owners = formParallelMap(jobs, threads: threads) { job -> [Int] in
@@ -187,6 +274,7 @@ struct GrowthBarkLayout: Sendable {
         // several vertices, so they are gathered by position.
         var found = [SIMD4<Int32>](), spot = [UInt32](repeating: 0, count: (reach.contains { $0 > 0 } || multiRoot) ? vertices.count : 0)
         var layout = self
+        if layout.cap >= 0 && owners.contains(layout.cap) { layout.useCap = true }
         if !spot.isEmpty {
             var welded: [SIMD3<UInt32>: UInt32] = [:]
             welded.reserveCapacity(vertices.count)
@@ -247,7 +335,10 @@ struct GrowthBarkLayout: Sendable {
                     hasSibling = true
                 }
             }
-            return met >= 0 ? met : (hasSibling ? parent : -1)
+            if met >= 0 { return met }
+            guard hasSibling else { return -1 }
+            if parent == 0 && active.inCapZone(vertices[Int(v)].position) { return active.cap }
+            return parent
         }
         // How far each corner has eased, and out of whose coordinates.
         let eased = formParallelMap(jobs, threads: threads) { job -> [[(weight: Float, from: Int)]?] in
@@ -255,7 +346,26 @@ struct GrowthBarkLayout: Sendable {
                 active.eases((0..<3).map { vertices[Int(indices[3 * t + $0])].position }, on: owners[t]) { i, branch in meets(indices[3 * t + i], branch) }
             }
         }.flatMap { $0 }
-        let keeps = GrowthBarkLayout.keeping(eased, owners: owners, places: places, indices: indices) { meets(indices[$0], $1) >= 0 }
+        var seededKeeps = Set<UInt64>()
+        if active.multiRoot && !places.isEmpty {
+            // Keep a branch on its own coordinates at any vertex where a follower meets it
+            // directly, so shorter root-stem transitions near the virtual base never slip.
+            for (t, e) in eased.enumerated() where e != nil {
+                let b = owners[t]
+                for i in 0..<3 {
+                    let v = indices[3 * t + i]
+                    guard meets(v, b) < 0 else { continue }
+                    let here = gathered[Int(places[Int(v)])]
+                    for k in 0..<4 where here[k] >= 0 && Int(here[k]) != b {
+                        if meets(v, Int(here[k])) == b {
+                            seededKeeps.insert(UInt64(places[Int(v)]) << 32 | UInt64(b))
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        let keeps = GrowthBarkLayout.keeping(eased, owners: owners, places: places, indices: indices, initial: seededKeeps) { meets(indices[$0], $1) >= 0 }
         func buildCorners(fullSight: Set<Int>) -> [Eased] {
             formParallelMap(jobs, threads: threads) { job -> [Eased] in
                 (job * portion..<min(count, (job + 1) * portion)).map { t in
@@ -273,12 +383,13 @@ struct GrowthBarkLayout: Sendable {
             }.flatMap { $0 }
         }
         var corners = buildCorners(fullSight: [])
-        let retry = GrowthBarkLayout.unfold(&corners, vertices: vertices, tile: tile, places: places, indices: indices)
-            .filter { active.branches[$0].parent >= 0 }
+        var unfoldResult = GrowthBarkLayout.unfoldReport(&corners, vertices: vertices, tile: tile, places: places, indices: indices)
+        let retry = unfoldResult.branches.filter { active.branches[$0].parent >= 0 }
         if !retry.isEmpty {
             corners = buildCorners(fullSight: retry)
-            _ = GrowthBarkLayout.unfold(&corners, vertices: vertices, tile: tile, places: places, indices: indices)
+            unfoldResult = GrowthBarkLayout.unfoldReport(&corners, vertices: vertices, tile: tile, places: places, indices: indices)
         }
+        var fallbacks = unfoldResult.count
         var place: [Corner: UInt32] = [:], out: [Vertex] = [], result: [UInt32] = []
         place.reserveCapacity(vertices.count * 5 / 4)
         out.reserveCapacity(vertices.count * 5 / 4)
@@ -335,6 +446,7 @@ struct GrowthBarkLayout: Sendable {
                         triFork = fs
                     } else {
                         packFallbacks += 1
+                        fallbacks += 1
                     }
                 } else {
                     packFallbacks += 1
@@ -357,6 +469,6 @@ struct GrowthBarkLayout: Sendable {
                 out.append(vertex)
             }
         }
-        return (out, result, unfoldFallbacks, packFallbacks)
+        return (out, result, unfoldFallbacks, packFallbacks, fallbacks)
     }
 }

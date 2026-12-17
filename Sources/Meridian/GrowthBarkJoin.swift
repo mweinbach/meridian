@@ -40,6 +40,17 @@ extension GrowthBarkLayout {
     /// across the jagged trunk-branch seam.
     static let sight: Float = 0.35
 
+    /// True when a point on a multi-stem base lies on the upper plateau rather than
+    /// the cylindrical collar, so sibling root stems ease out of the planar cap instead
+    /// of stretching the virtual trunk's cylindrical coordinates across the flat top.
+    func inCapZone(_ p: V3) -> Bool {
+        guard useCap else { return false }
+        let origin = branches[0].points[0], e = branches[0].points[1] - origin
+        let axis = length(e) > 0 ? normalized(e) : V3(0, 1, 0)
+        let r = max(branches[0].radii[0], floor), rel = p - origin
+        return dot(rel, axis) > r * 0.85 && dot(rel, rel) < r * r * 2.56
+    }
+
     /// How far a point on a branch has come from the coordinates it eases
     /// out of to its own: 0 where the branch meets its parent, a sibling or
     /// a branch it touches, 1 from `reach` metres out, and sooner toward
@@ -67,16 +78,27 @@ extension GrowthBarkLayout {
         }
         if parent >= 0 {
             consider(parent, 1, as: parent)
-            for other in children[parent] where other != b { consider(other, GrowthBarkLayout.siblings, as: parent) }
+            let siblingSource = parent == 0 && inCapZone(p) ? cap : parent
+            for other in children[parent] where other != b { consider(other, GrowthBarkLayout.siblings, as: siblingSource) }
         }
         for other in touches[b] { consider(other, GrowthBarkLayout.siblings, as: other) }
         let x = max(0, min(1, first.margin / reach)), apart = max(0, min(1, (second - first.margin) / span))
         // Near the foot of a branch that eases out of this one, this one keeps
         // its own coordinates, which are what that branch starts from there.
         var lift: Float = 1
-        for other in followers[b] where self.reach[other] > 0 && outside(p, other) < 2 * self.reach[other] {
-            let span = self.reach[other], y = max(0, min(1, (distance(p, to: other) - span) / span))
-            lift = min(lift, y * y * (3 - 2 * y))
+        for other in followers[b] where self.reach[other] > 0 {
+            let span = self.reach[other]
+            if multiRoot && parent == 0 {
+                let box = outside(p, other)
+                guard box == 0 || box - own < span else { continue }
+                let margin = max(0, distance(p, to: other) - own)
+                let limit = min(span, max(0, first.margin) + margin)
+                let y = limit > 0 ? max(0, min(1, margin / limit)) : 0
+                lift = min(lift, y * y * (3 - 2 * y))
+            } else if outside(p, other) < 2 * span {
+                let y = max(0, min(1, (distance(p, to: other) - span) / span))
+                lift = min(lift, y * y * (3 - 2 * y))
+            }
         }
         return (1 - (1 - x * x * (3 - 2 * x)) * apart * apart * (3 - 2 * apart) * lift, first.from)
     }
@@ -158,12 +180,14 @@ extension GrowthBarkLayout {
                  fullSight: Bool = false) -> (own: [V2], under: [V2]?, weight: [Float], from: Int) {
         let spots = p.map { place($0, on: b) }
         var turns = spots.map(\.turn)
-        if child >= 0 { turns = turns.map { anchor[child] + GrowthBarkLayout.half($0 - anchor[child]) } }
-        if turns.max()! - turns.min()! > 0.5 {
-            // The triangle lies across the wrap: count its corners from the furthest round.
-            let last = turns.max()!
-            turns = turns.map { last + GrowthBarkLayout.half($0 - last) }
-            if child < 0 { turns = turns.map { $0 < 0.5 ? $0 + 1 : $0 } }
+        if b != cap {
+            if child >= 0 { turns = turns.map { anchor[child] + GrowthBarkLayout.half($0 - anchor[child]) } }
+            if turns.max()! - turns.min()! > 0.5 {
+                // The triangle lies across the wrap: count its corners from the furthest round.
+                let last = turns.max()!
+                turns = turns.map { last + GrowthBarkLayout.half($0 - last) }
+                if child < 0 { turns = turns.map { $0 < 0.5 ? $0 + 1 : $0 } }
+            }
         }
         let k = around[b] * sense[b], along = sense[b] / tile.y
         let own = (0..<3).map { V2(turns[$0] * k, spots[$0].along * along) + shift[b] }
