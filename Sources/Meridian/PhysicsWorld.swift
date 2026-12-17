@@ -76,8 +76,9 @@ struct PhysicsWorld {
     var thrusts = [D3]()
     /// The two body slots of each contact report, fixtures by their owner.
     var touching = [(Int, Int)]()
-    /// Velocities at the start of the tick, kept while joints exist: a body
-    /// on a joint is at rest only when its velocity has stopped changing.
+    /// Velocities at the start of the tick, kept while joints exist or `downslope`
+    /// is on: a body on a joint is at rest only when its velocity has stopped
+    /// changing, and a free body on a slope must not keep accelerating downhill.
     var started = [RigidMotion]()
     /// Distance joints with nothing awake to act on, by link.
     var linkStill = [Bool]()

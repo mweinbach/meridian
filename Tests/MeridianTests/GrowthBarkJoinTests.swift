@@ -295,4 +295,105 @@ final class GrowthBarkJoinTests: XCTestCase {
         let strain = Self.strain(mesh, tile: V2(0.3, 0.6))
         XCTAssertLessThanOrEqual(strain.strained, 0.053, "conifer single-set strain \(strain.strained)")
     }
+
+    static func exampleRecipe(_ name: String) throws -> GrowthRecipe {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("Examples/Models/\(name).jsonl"), encoding: .utf8)
+        let line = try XCTUnwrap(text.split(separator: "\n").first { $0.contains(#""op":"generateGrowth""#) })
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        object.removeValue(forKey: "op")
+        object.removeValue(forKey: "name")
+        object.removeValue(forKey: "lod")
+        if var bark = object["bark"] as? [String: Any] {
+            bark.removeValue(forKey: "material")
+            object["bark"] = bark
+        }
+        return try JSONDecoder().decode(GrowthRecipe.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    static func buildMeasured(_ recipe: GrowthRecipe, threads: Int = 8) throws -> (mesh: Mesh, tile: V2, unfoldFallbacks: Int, packFallbacks: Int, layout: GrowthBarkLayout, shadedVertices: [Vertex], shadedIndices: [UInt32]) {
+        let junction = recipe.junction ?? 0.6
+        let budget = recipe.triangleBudget ?? 150_000
+        let all = try recipe.skeleton()
+        var detail: Float
+        if let fixed = recipe.detail {
+            detail = fixed
+        } else {
+            detail = (GrowthWood.area(all, floor: 0) * 2.2 / Float(budget)).squareRoot()
+            for _ in 0..<6 {
+                let wood = GrowthRecipe.thinned(all, under: detail * GrowthRecipe.hidden)
+                detail = (GrowthWood.area(wood, floor: detail * 0.8) * 2.2 / Float(budget)).squareRoot()
+            }
+        }
+        var wood = FormSurface(), kept: [GrowthBranch] = []
+        for attempt in 0..<8 {
+            kept = GrowthRecipe.thinned(all, under: detail * GrowthRecipe.hidden)
+            let field = GrowthWood.field(kept, floor: detail * 0.8, junction: junction)
+            (wood, _) = try GrowthWood.surface(field, detail: detail, threads: threads)
+            let triangles = wood.indices.count / 3
+            if triangles <= budget { break }
+            if recipe.detail != nil || attempt == 7 { break }
+            detail *= (Float(triangles) / Float(budget)).squareRoot() * 1.03
+        }
+        let shaded = FormShading.shade(wood, sharpAngle: 60, threads: threads)
+        let tile = recipe.bark?.tile ?? V2(0.3, 0.6)
+        let layout = GrowthBarkLayout(kept, floor: detail * 0.8, junction: junction, tile: tile, blend: recipe.bark?.blend ?? 2.5)
+        let barked = layout.applyMeasured(shaded.vertices, shaded.indices, threads: threads)
+        return (Mesh(vertices: barked.vertices, indices: barked.indices), tile, barked.unfoldFallbacks, barked.packFallbacks, layout, shaded.vertices, shaded.indices)
+    }
+
+    private struct MeasuredPreset: Sendable {
+        let name: String
+        let mesh: Mesh
+        let tile: V2
+        let unfoldFallbacks: Int
+        let packFallbacks: Int
+        var fallbacks: Int { unfoldFallbacks + packFallbacks }
+    }
+
+    private static let measuredPresets: Result<[MeasuredPreset], Error> = Result {
+        let testTree = try JSONDecoder().decode(GrowthRecipe.self, from: Data("{\(tree),\"bark\":{\"tile\":[0.4,0.8]}}".utf8))
+        let specs: [(String, GrowthRecipe)] = [
+            ("test tree", testTree),
+            ("Oak (250k)", try exampleRecipe("Oak")),
+            ("Conifer", try exampleRecipe("Conifer")),
+            ("Coral", try exampleRecipe("Coral")),
+        ]
+        let threads = ProcessInfo.processInfo.activeProcessorCount
+        return try specs.map { name, recipe in
+            let built = try buildMeasured(recipe, threads: threads)
+            return MeasuredPreset(name: name, mesh: built.mesh, tile: built.tile,
+                                  unfoldFallbacks: built.unfoldFallbacks, packFallbacks: built.packFallbacks)
+        }
+    }
+
+    func testMeasurePresets() throws {
+        for preset in try Self.measuredPresets.get() {
+            let s = Self.strain(preset.mesh, tile: preset.tile)
+            let sl = Self.slips(preset.mesh, mixed: true)
+            let m = Self.mirrored(preset.mesh)
+            print(String(format: "preset=%-10@ tris=%6d strain=%.5f flipped=%.5f slip=%.5f (worst=%.5f) mirrored=%d/%d (forked=%d) fallbacks=%d (unfold=%d pack=%d)",
+                         preset.name as NSString, preset.mesh.indices.count / 3, s.strained, s.flipped, sl.length, sl.worst,
+                         m.first, m.second, m.forked, preset.fallbacks, preset.unfoldFallbacks, preset.packFallbacks))
+        }
+    }
+
+    func testOakAndPresetBarkBounds() throws {
+        let bounds: [String: Float] = [
+            "test tree": 0.1848,
+            "Oak (250k)": 0.4790,
+            "Conifer": 0.0475,
+            "Coral": 0.0452,
+        ]
+        for preset in try Self.measuredPresets.get() {
+            let s = Self.strain(preset.mesh, tile: preset.tile)
+            let sl = Self.slips(preset.mesh, mixed: true)
+            let m = Self.mirrored(preset.mesh)
+            let limit = try XCTUnwrap(bounds[preset.name])
+            XCTAssertLessThanOrEqual(s.strained, limit, "\(preset.name) single-set strain \(s.strained) exceeds \(limit)")
+            XCTAssertEqual(m.first, 0, "\(preset.name) has \(m.first) mirrored carried triangles")
+            XCTAssertEqual(sl.length, 0, "\(preset.name) has \(sl.length) m of slip (worst \(sl.worst))")
+            XCTAssertEqual(preset.fallbacks, 0, "\(preset.name) has \(preset.fallbacks) fallbacks (unfold \(preset.unfoldFallbacks), pack \(preset.packFallbacks))")
+        }
+    }
 }

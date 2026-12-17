@@ -114,6 +114,18 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// (`0.04 m/s`) to `steady` (`0.0005 m/s`), and disabled `calming`.
     /// See `Joint.Spring.active`, `IslandSolver.sprung` and `Joint.gives`.
     case slack
+    /// `PhysicsRest.settle` measures a round body's turning speed from its true
+    /// furthest surface speed about the current angular-velocity axis rather
+    /// than its bounding-box half-diagonal (`angular.norm * half.norm`), which
+    /// overstates a sphere by √3 and a 2:1 capsule rolling about its own axis
+    /// by √6 (2.45×).
+    case rolled
+    /// `PhysicsRest.settle` refuses to sleep a free body on a sloped contact
+    /// whose velocity has accelerated consistently downhill over consecutive
+    /// ticks, preventing round (or sliding) bodies from freezing at a shallow
+    /// turnaround apex when the slope exceeds what rolling resistance or
+    /// friction can hold.
+    case downslope
     /// Keeps coupled contacts and rigid joint stops from flipping across zero on
     /// alternate substeps. First, a rigid stop (`JointRow.limit`, including a
     /// swing cone) that is built speculatively (`gap >= 0`) also projects in the
@@ -132,7 +144,7 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
-    var shared = true, meshCorners = true, carried = true, slack = true, paired = true
+    var shared = true, meshCorners = true, carried = true, slack = true, rolled = true, downslope = true, paired = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -152,6 +164,8 @@ struct PhysicsChanges: Equatable {
         meshCorners = !left.contains(.meshCorners)
         carried = !left.contains(.carried)
         slack = !left.contains(.slack)
+        rolled = !left.contains(.rolled)
+        downslope = !left.contains(.downslope)
         paired = !left.contains(.paired)
     }
 }
