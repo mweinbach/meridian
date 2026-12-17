@@ -114,13 +114,23 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// (`0.04 m/s`) to `steady` (`0.0005 m/s`), and disabled `calming`.
     /// See `Joint.Spring.active`, `IslandSolver.sprung` and `Joint.gives`.
     case slack
+    /// On a flat face patch produced by `ContactPatch.general` (`face` has a
+    /// centroid `meanSupport` row across 3+ corners and `a.shape != nil ||
+    /// b.shape != nil`), a hovering row (`depth < 0`, kept inside the clipping
+    /// `margin` so the patch stays coherent) that was already touching at the
+    /// start of the slice and closes below `blowSpeed` gets the speculative
+    /// velocity target `depth / duration` instead of `0`. Without it, hovering
+    /// corners and the centroid row catch a tilting face in mid-air and pry
+    /// the touching corner off its support past `skin`, dropping the
+    /// warm-start manifold on a rocking hull stack.
+    case stacked
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
-    var shared = true, meshCorners = true, carried = true, slack = true
+    var shared = true, meshCorners = true, carried = true, slack = true, stacked = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -140,5 +150,6 @@ struct PhysicsChanges: Equatable {
         meshCorners = !left.contains(.meshCorners)
         carried = !left.contains(.carried)
         slack = !left.contains(.slack)
+        stacked = !left.contains(.stacked)
     }
 }

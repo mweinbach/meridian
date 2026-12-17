@@ -10,7 +10,7 @@ final class PhysicsChangesTests: XCTestCase {
         (.stack, "e36f61f9d8f06b54", "9b7fe24d997c489b"),
         (.bridge, "1efbdd701c663bdf", "8acd199983c68eac"),
         (.pile, "118b2b9824c281f1", "e94fc52cf7f549b2"),
-        (.shapes, "cba83c2e693aa8f", "9b5c483b0d7982db"),
+        (.shapes, "cba83c2e693aa8f", "27ea60f3aaf0b828"),
         (.cart, "112c02fed30a54e7", "2ee93e99dd290552"),
         (.ragdolls, "4161b94bcbd5dc69", "ce3eec5b84835cd5")
     ]
@@ -28,17 +28,20 @@ final class PhysicsChangesTests: XCTestCase {
         }
     }
 
+    /// The corrections made after `slack`.
+    static let afterSlack: Set<PhysicsChange> = [.stacked]
+
     /// The corrections made after `carried`.
-    static let afterCarried: Set<PhysicsChange> = [.slack]
+    static let afterCarried: Set<PhysicsChange> = [.slack, .stacked]
 
     /// The corrections made after `shared` and `meshCorners`.
-    static let afterShared: Set<PhysicsChange> = [.carried, .slack]
+    static let afterShared: Set<PhysicsChange> = [.carried, .slack, .stacked]
 
     /// The corrections made after `wedged`.
-    static let afterWedged: Set<PhysicsChange> = [.shared, .meshCorners, .carried, .slack]
+    static let afterWedged: Set<PhysicsChange> = [.shared, .meshCorners, .carried, .slack, .stacked]
 
     /// The corrections made after `held`.
-    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack]
+    static let afterHeld: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .stacked]
 
     /// Without `held` and those after it, the bytes `rollingLoad` gave
     /// alone; with `rollingLoad` left out, leaving `held` out as well
@@ -84,12 +87,16 @@ final class PhysicsChangesTests: XCTestCase {
         }
     }
 
-    /// Without `slack`, the bytes every scene had with the first sixteen
-    /// corrections (`carried`). None of these benchmarks carries a
-    /// zero-`maxForce` spring, so `slack` leaves all six unchanged.
+    /// Without `slack` and `stacked`, the bytes every scene had with the first
+    /// sixteen corrections (`carried`); without `stacked` alone, the bytes with
+    /// the first seventeen (`slack`).
     func testTheCorrectionsAfterCarriedLeftOutGiveItsBytes() throws {
-        for (scene, _, bytes) in Self.pinned {
+        let carried: [(PhysicsBenchmark, String)] = [(.stack, "9b7fe24d997c489b"), (.bridge, "8acd199983c68eac"),
+                                                     (.pile, "e94fc52cf7f549b2"), (.shapes, "9b5c483b0d7982db"),
+                                                     (.cart, "2ee93e99dd290552"), (.ragdolls, "ce3eec5b84835cd5")]
+        for (scene, bytes) in carried {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterCarried).checksum, bytes, scene.rawValue)
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterSlack).checksum, bytes, scene.rawValue)
         }
     }
 
@@ -132,6 +139,10 @@ final class PhysicsChangesTests: XCTestCase {
         XCTAssertFalse(try moved(.cart, by: .slack), "live springs with nil maxForce stay active")
         XCTAssertFalse(try moved(.sprung, by: .slack), "live springs at zero error stay active")
         XCTAssertFalse(try moved(.ragdolls, by: .slack), "benchmark ragdolls have no drive")
+        XCTAssertTrue(try moved(.shapes, by: .stacked), "hulls and cylinders produce clipped flat face patches")
+        XCTAssertFalse(try moved(.pile, by: .stacked), "box-box patches stay on the zero-gap target")
+        XCTAssertFalse(try moved(.ragdolls, by: .stacked), "box-limbed ragdolls have no general shape")
+        XCTAssertFalse(try moved(.bridge, by: .stacked), "bridge crates and planks are boxes")
     }
 
     func testTheSwitchesNameEveryCorrection() {
@@ -140,7 +151,7 @@ final class PhysicsChangesTests: XCTestCase {
             XCTAssertNotEqual(PhysicsChanges(without: [change]), PhysicsChanges(), change.rawValue)
         }
         XCTAssertEqual(PhysicsChange.allCases.map(\.rawValue), ["drives", "depths", "spin", "squeezed", "stops", "stalls", "parted", "springs", "rollingLoad", "held",
-                                                                    "claimed", "corners", "wedged", "shared", "meshCorners", "carried", "slack"])
+                                                                    "claimed", "corners", "wedged", "shared", "meshCorners", "carried", "slack", "stacked"])
     }
 
     /// A measurement that leaves corrections out goes on leaving them out in
