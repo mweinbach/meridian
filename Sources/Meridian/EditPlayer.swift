@@ -51,6 +51,13 @@ public final class EditPlayer {
         return (layer.clip, game)
     }
 
+    /// The caption of the clip with the most picture weight. Inside a dissolve
+    /// it switches at the midpoint; fully faded clips show none.
+    public var caption: String? {
+        guard let layer = layers.filter({ $0.weight > 0 }).max(by: { $0.weight < $1.weight }) else { return nil }
+        return base.cutscenes[timeline.spans[layer.clip].clip.sequence]?.caption(at: layer.tick)
+    }
+
     /// Exposure of the shot a clip shows, in stops.
     public func exposure(clip: Int) -> Float {
         let span = timeline.spans[clip]

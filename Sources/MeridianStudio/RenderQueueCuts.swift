@@ -25,7 +25,7 @@ extension RenderQueue {
         // Clips start from their sequences' caches when the job names one, as the command line does.
         try RenderEdit.attachCaches(plan, player: player, game: scene, base: base)
         try await AppleEditMovie.export(player, base: scene, to: target, frames: frames(plan, raster: raster), settings: plan.settings,
-                                        fps: plan.fps, shutter: plan.shutter, audio: plan.audio, codec: plan.codec,
+                                        fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
                                         transform: plan.transform, hdr: plan.hdr, animatic: plan.animatic,
                                         progress: movieProgress(plan, progress))
     }

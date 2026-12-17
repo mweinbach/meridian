@@ -18,7 +18,7 @@ extension Game {
 
     public var cutsceneStatus: CutsceneStatus? {
         guard let playback, let shot = activeCutscene else { return nil }
-        let caption = shot.cues?.first { $0.caption != nil && $0.active(at: playback.tick) }?.caption
+        let caption = shot.caption(at: playback.tick)
         return CutsceneStatus(name: playback.name, tick: playback.tick, duration: shot.duration,
                               paused: playback.paused, skippable: shot.skippable ?? true, caption: caption)
     }
@@ -225,5 +225,12 @@ extension Game {
         if let playback, let tracks = activeCutscene?.tracks { tracks.apply(to: &sky, at: Double(playback.tick) + f) }
         if let radius = take?.shadowRadius { sky.shadowRadius = radius }
         return sky
+    }
+}
+
+extension Cutscene {
+    /// The caption on screen at a sequence tick.
+    public func caption(at tick: Int) -> String? {
+        cues?.first { $0.caption != nil && $0.active(at: tick) }?.caption
     }
 }
