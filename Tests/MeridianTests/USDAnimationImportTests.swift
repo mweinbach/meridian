@@ -185,6 +185,119 @@ final class USDAnimationImportTests: XCTestCase {
         for id in ["Always", "Lamp", "Stand_mesh", "Alone"] { XCTAssertNil(track(id), id) }
     }
 
+    private func stage(_ prims: String, start: Int = 0) -> String {
+        "#usda 1.0\n(\n    metersPerUnit = 1\n    startTimeCode = \(start)\n    timeCodesPerSecond = 60\n)\n" + prims
+    }
+
+    private func box(_ name: String, _ ops: String, _ order: String) -> String {
+        """
+        def Xform "\(name)" {
+            \(ops)
+            uniform token[] xformOpOrder = [\(order)]
+            def Mesh "\(name)_mesh" {
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+            }
+        }
+
+        """
+    }
+
+    /// Samples win over a default even when they never change.
+    func testConstantSamplesThatDifferFromTheDefaultPlay() throws {
+        let order = #""xformOp:translate", "xformOp:rotateY", "xformOp:scale""#
+        func ops(_ move: String, _ turn: String, _ size: String) -> String {
+            """
+            double3 xformOp:translate = (0, 0, 0)
+            double3 xformOp:translate.timeSamples = { \(move) }
+            float xformOp:rotateY = 0
+            float xformOp:rotateY.timeSamples = { \(turn) }
+            float3 xformOp:scale = (1, 1, 1)
+            float3 xformOp:scale.timeSamples = { \(size) }
+            """
+        }
+        let url = try write(stage(
+            box("Held", ops("0: (1, 0, 0), 60: (1, 0, 0)", "0: 30, 60: 30", "0: (2, 2, 2), 60: (2, 2, 2)"), order)
+            + box("Once", ops("0: (1, 0, 0)", "0: 30", "0: (2, 2, 2)"), order)
+            + box("Same", ops("0: (0, 0, 0), 60: (0, 0, 0)", "0: 0, 60: 0", "0: (1, 1, 1), 60: (1, 1, 1)"), order)
+            + """
+            def Camera "Eye" {
+                float focalLength = 50
+                float focalLength.timeSamples = { 0: 85, 60: 85 }
+                float verticalAperture = 24
+                float fStop = 0
+                float fStop.timeSamples = { 0: 2.8, 60: 2.8 }
+            }
+
+            """))
+        let (game, _) = try load(url) { $0.cameras = true; $0.sequence = "Show" }
+        XCTAssertEqual(game.entities["Held"]?.position.x, 0, "the rest pose is the default")
+        let tracks = try XCTUnwrap(game.cutscenes["Show"]?.tracks)
+        func sample(_ label: String, _ channel: Int = 0) -> Double? {
+            tracks.first { $0.label == "entity:" + label }?.sample(at: 40).map { $0[channel] }
+        }
+        for id in ["Held", "Once"] {
+            XCTAssertEqual(sample("\(id).position") ?? 0, 1, accuracy: 1e-9, id)
+            XCTAssertEqual(abs(sample("\(id).rotation") ?? 0), .pi / 6, accuracy: 1e-6, id)
+            XCTAssertEqual(sample("\(id).scale", 2) ?? 0, 2, accuracy: 1e-6, id)
+        }
+        XCTAssertFalse(tracks.contains { $0.label.hasPrefix("entity:Same.") })
+        XCTAssertEqual(sample("Eye.camera.focalLength") ?? 0, 85, accuracy: 1e-5)
+        XCTAssertEqual(sample("Eye.camera.fStop") ?? 0, 2.8, accuracy: 1e-5)
+        XCTAssertNil(sample("Eye.camera.sensorHeightMM"))
+    }
+
+    /// Two samples a whole turn apart still turn, all the way and the right way round.
+    func testSparseRotationSamplesKeepTheirTurns() throws {
+        func spin(_ degrees: String) -> String { "float xformOp:rotateY.timeSamples = { 0: 0, 60: \(degrees) }" }
+        let pivot = """
+        double3 xformOp:translate:pivot = (2, 0, 0)
+        double3 xformOp:rotateXYZ.timeSamples = { 0: (0, 0, 0), 60: (0, 0, 360) }
+        """
+        let url = try write(stage(
+            box("Once", spin("360"), #""xformOp:rotateY""#) + box("Most", spin("-270"), #""xformOp:rotateY""#)
+            + box("Half", spin("180"), #""xformOp:rotateY""#) + box("Quarter", spin("90"), #""xformOp:rotateY""#)
+            + box("Orbit", pivot, #""xformOp:translate:pivot", "xformOp:rotateXYZ", "!invert!xformOp:translate:pivot""#)
+            + box("Mad", spin("1e300"), #""xformOp:rotateY""#)))
+        let (game, report) = try load(url) { $0.sequence = "Spin" }
+        let tracks = try XCTUnwrap(game.cutscenes["Spin"]?.tracks)
+        func track(_ label: String) throws -> PropertyTrack { try XCTUnwrap(tracks.first { $0.label == "entity:" + label }, label) }
+        // Meridian's yaw about +Y, compared as a direction so that it may wrap.
+        func gap(_ id: String, _ tick: Double, _ degrees: Double, _ channel: Int = 0) throws -> Double {
+            let angle = try XCTUnwrap(try track("\(id).rotation").sample(at: tick))[channel]
+            return abs(remainder(abs(degrees) * .pi / 180 - angle * sign, 2 * .pi))
+        }
+        let early = try XCTUnwrap(try track("Quarter.rotation").sample(at: 30))[0]
+        let sign = early < 0 ? -1.0 : 1.0
+        for tick in stride(from: 0.0, through: 60, by: 5) {
+            XCTAssertEqual(try gap("Once", tick, 6 * tick), 0, accuracy: 1e-5, "\(tick)")
+            XCTAssertEqual(try gap("Half", tick, 3 * tick), 0, accuracy: 1e-5, "\(tick)")
+            XCTAssertEqual(try gap("Most", tick, 360 - 4.5 * tick), 0, accuracy: 1e-5, "\(tick)")
+        }
+        XCTAssertEqual(try track("Quarter.rotation").channels[0].keys.map(\.tick), [0, 60], "a short turn keeps its samples")
+        XCTAssertEqual(try track("Once.rotation").channels[0].keys.map(\.tick), [0, 15, 30, 45, 60])
+        // A turn about a pivot carries the entity round a circle, not across it.
+        let path = try track("Orbit.position")
+        for tick in stride(from: 0.0, through: 60, by: 1) {
+            let p = try XCTUnwrap(path.sample(at: tick)), a = tick / 30 * .pi
+            XCTAssertEqual(p[0], 2 - 2 * cos(a), accuracy: 0.02, "\(tick)")
+            XCTAssertEqual(p[1], -2 * sin(a), accuracy: 0.02, "\(tick)")
+        }
+        XCTAssertTrue(report.warnings.contains { $0.contains("Mad turns too far") }, "\(report.warnings)")
+    }
+
+    /// A start between two samples opens on the pose between them.
+    func testSamplesBeforeTheStartSetTheOpeningPose() throws {
+        let slide = "double3 xformOp:translate.timeSamples = { 0: (0, 0, 0), 20: (20, 0, 0) }"
+        let url = try write(stage(box("Slide", slide, #""xformOp:translate""#), start: 10))
+        let (game, report) = try load(url) { $0.sequence = "Show" }
+        let track = try XCTUnwrap(game.cutscenes["Show"]?.tracks?.first { $0.label == "entity:Slide.position" })
+        XCTAssertEqual(track.channels[0].keys.map(\.tick), [0, 10])
+        XCTAssertEqual(track.channels[0].keys.map(\.value), [10, 20])
+        XCTAssertTrue(report.warnings.contains { $0.contains("before startTimeCode") }, "\(report.warnings)")
+    }
+
     func testTheStageEndTimeSetsTheLength() throws {
         // The end time code lasts one code: codes 10 through 57 are 48 codes, two seconds at 24.
         let ended = door.replacingOccurrences(of: "startTimeCode = 10", with: "startTimeCode = 10\n    endTimeCode = 57")

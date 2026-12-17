@@ -5,10 +5,12 @@ extension USDImportPlan {
 
     /// Time samples on an entity's transform, visibility and lens become
     /// property tracks of a new sequence, at 60 ticks a second from the
-    /// stage's start time code. Every sample is a linear key.
+    /// stage's start time code. Every sample is a linear key, with more keys
+    /// inside a turn too long for two.
     mutating func animate(game: Game) throws {
         guard let name = options.sequence else { return }
-        var times: [String: [Double]] = [:]
+        let opening = source.layer.metadata["startTimeCode"]?.number
+        var times: [String: [Double]] = [:], early = false
         for e in entities {
             guard let path = frames[e.id], let prim = source.layer.index[path] else { continue }
             var set = Set<Double>()
@@ -24,11 +26,17 @@ extension USDImportPlan {
                 && child.attributes.contains(where: { $0.key.hasPrefix("xformOp:") && !$0.value.samples.isEmpty }) {
                 report.warnings.append("\(child.path): animated mesh transform under \(path) is baked at the start time")
             }
-            guard set.count > 1 else { continue }
+            guard !set.isEmpty else { continue }
             guard set.count <= options.maxSamples else {
                 throw USDError("\(path) has \(set.count) time samples; maxSamples is \(options.maxSamples)")
             }
-            times[e.id] = set.sorted()
+            var list = set.sorted()
+            if let opening, list[0] < opening {
+                // The start falls after the first sample, so the pose there comes from the samples around it.
+                early = true
+                list = [opening] + list.filter { $0 > opening }
+            }
+            times[e.id] = split(list, for: e)
         }
         guard !times.isEmpty else {
             report.warnings.append("No time-sampled transforms, visibility or lenses; sequence \(name) not created")
@@ -36,7 +44,7 @@ extension USDImportPlan {
         }
         let rate = source.layer.metadata["timeCodesPerSecond"]?.number ?? source.layer.metadata["framesPerSecond"]?.number ?? 24
         guard rate.isFinite, (1...1000).contains(rate) else { throw USDError("timeCodesPerSecond must be 1...1000") }
-        let start = source.layer.metadata["startTimeCode"]?.number ?? times.values.compactMap(\.first).min()!
+        let start = opening ?? times.values.compactMap(\.first).min()!
         func tick(_ t: Double) -> Double { (t - start) * 60 / rate }
         // The stage plays through its end time code, which lasts one code like any other.
         let last = times.values.compactMap(\.last).max()!
@@ -53,8 +61,8 @@ extension USDImportPlan {
         guard all.count <= options.maxSamples else {
             throw USDError("The stage has \(all.count) distinct time samples; maxSamples is \(options.maxSamples)")
         }
-        if all.contains(where: { tick($0) < 0 }) { report.warnings.append("Samples before startTimeCode are dropped") }
-        for t in all where tick(t) >= 0 {
+        if early { report.warnings.append("Samples before startTimeCode are dropped") }
+        for t in all {
             for e in needed {
                 guard let prim = frames[e.id].flatMap({ source.layer.index[$0] }), let world = try world(of: prim, at: t),
                       let (position, basis, raw) = world.decomposed() else { continue }
@@ -66,29 +74,33 @@ extension USDImportPlan {
         }
         var tracks: [PropertyTrack] = []
         for e in entities {
-            guard let samples = keys[e.id], samples.count > 1 else { continue }
-            func add(_ path: String, _ values: [[Double]], _ interpolation: CurveInterpolation = .linear) {
+            guard let samples = keys[e.id] else { continue }
+            // Samples that never change still need a track if they differ from the imported entity.
+            func add(_ path: String, rest: [Double]?, _ values: [[Double]]) {
                 // Float noise in a static channel, such as cos 90°, is not motion.
-                guard let first = values.first, values.contains(where: { v in
-                    zip(v, first).contains { abs($0 - $1) > 1e-6 * max(1, abs($1)) }
+                guard let still = rest ?? values.first, rest == nil || values.contains(where: { v in
+                    zip(v, still).contains { abs($0 - $1) > 1e-6 * max(1, abs($1)) }
                 }) else { return }
-                tracks.append(PropertyTrack(target: .entity(e.id), path: path, keys: zip(samples, values).map { ($0.0, $1) }, interpolation: interpolation))
+                tracks.append(PropertyTrack(target: .entity(e.id), path: path, keys: zip(samples, values).map { ($0.0, $1) }, interpolation: .linear))
             }
-            add("position", samples.map { $0.1.position.channels })
-            add("rotation", samples.map { [Double($0.1.yaw), Double($0.1.pitch ?? 0), Double($0.1.roll ?? 0)] })
-            add("scale", samples.map { [Double($0.1.scale.x), Double($0.1.scale.y), Double($0.1.scale.z)] })
-            // Samples that never change still need a track if they differ from the imported scene.
+            func turn(_ e: Entity) -> [Double] { [Double(e.yaw), Double(e.pitch ?? 0), Double(e.roll ?? 0)] }
+            func stretch(_ e: Entity) -> [Double] { [Double(e.scale.x), Double(e.scale.y), Double(e.scale.z)] }
+            add("position", rest: e.position.channels, samples.map { $0.1.position.channels })
+            add("rotation", rest: turn(e), samples.map { turn($0.1) })
+            add("scale", rest: stretch(e), samples.map { stretch($0.1) })
             if samples.contains(where: { $0.1.hidden != (e.hidden == true) }) {
                 tracks.append(PropertyTrack(target: .entity(e.id), path: "hidden",
                                             keys: samples.map { ($0.0, [$0.1.hidden == true ? 1 : 0]) }, interpolation: .constant))
             }
             let rigs = samples.compactMap(\.2)
-            if rigs.count == samples.count, rigs.allSatisfy({ $0.problem == nil }) {
-                add("camera.focalLength", rigs.map { [Double($0.focalLength!)] })
-                add("camera.sensorHeightMM", rigs.map { [Double($0.gate)] })
-                if rigs.allSatisfy({ $0.fStop != nil }) { add("camera.fStop", rigs.map { [Double($0.fStop!)] }) }
-                if e.camera?.focusTarget == nil, rigs.allSatisfy({ $0.focusDistance != nil }) {
-                    add("camera.focusDistance", rigs.map { [Double($0.focusDistance!)] })
+            if let lens = e.camera, rigs.count == samples.count, rigs.allSatisfy({ $0.problem == nil }) {
+                add("camera.focalLength", rest: lens.focalLength.map { [Double($0)] }, rigs.map { [Double($0.focalLength!)] })
+                add("camera.sensorHeightMM", rest: [Double(lens.gate)], rigs.map { [Double($0.gate)] })
+                if rigs.allSatisfy({ $0.fStop != nil }) {
+                    add("camera.fStop", rest: lens.fStop.map { [Double($0)] }, rigs.map { [Double($0.fStop!)] })
+                }
+                if lens.focusTarget == nil, rigs.allSatisfy({ $0.focusDistance != nil }) {
+                    add("camera.focusDistance", rest: lens.focusDistance.map { [Double($0)] }, rigs.map { [Double($0.focusDistance!)] })
                 }
             } else if !rigs.isEmpty {
                 report.warnings.append("\(e.id): lens samples outside Meridian's camera range are not animated")
@@ -106,6 +118,50 @@ extension USDImportPlan {
                                                                     fovY: eye.fovY, lens: eye.lens)], tracks: tracks)
         if let lead = cameraIDs.first { cut.shots = [Shot(name: lead, start: 0, end: duration, camera: lead)] }
         sequence = cut
+    }
+
+    /// Times inside long turns, added to an entity's sample times. Keys turn the
+    /// short way round and move in straight lines, so a turn past 90° needs keys
+    /// along the way, and one that swings the entity about a pivot needs one every 15°.
+    private mutating func split(_ times: [Double], for e: Entity) -> [Double] {
+        var turns: [(op: USDAttribute, swings: Bool)] = [], offset = false
+        // Points pass through the innermost prim first, and through its last op first.
+        for p in prims(of: e) where p.path != folded[e.id] {
+            for raw in (source.value(p, "xformOpOrder")?.items ?? []).compactMap(\.text).reversed() {
+                let name = raw.hasPrefix("!invert!") ? String(raw.dropFirst(8)) : raw
+                guard let op = p.attributes[name] else { continue }
+                if name.hasPrefix("xformOp:rotate"), op.samples.count > 1 { turns.append((op, offset)) }
+                offset = offset || (op.samples.map(\.value) + [op.value].compactMap { $0 }).contains {
+                    (try? USDSource.operation(name, $0, path: p.path))?.t ?? .zero != .zero
+                }
+            }
+        }
+        guard !turns.isEmpty, times.count > 1 else { return times }
+        func angles(_ op: USDAttribute, _ t: Double) -> [Double] {
+            op.interpolated(at: t).map { v in v.number.map { [$0] } ?? v.numbers } ?? []
+        }
+        for arc in [15.0, 90] {
+            let parts = zip(times, times.dropFirst()).map { a, b in
+                let total = turns.reduce(0.0) { sum, turn in
+                    zip(angles(turn.op, a), angles(turn.op, b)).reduce(sum) { $0 + abs($1.1 - $1.0) / (turn.swings ? arc : 90) }
+                }
+                return max(1, (total - 1e-9).rounded(.up))
+            }
+            if parts.allSatisfy({ $0 == 1 }) { return times }
+            guard parts.reduce(0, +) < Double(min(Curve.maximumKeys, options.maxSamples)) else { continue }
+            var list = [times[0]]
+            for (n, b) in zip(parts, times.dropFirst()) {
+                let a = list.last!
+                for k in 1..<max(2, Int(n)) where n > 1 {
+                    let t = a + (b - a) * Double(k) / n
+                    if t > list.last!, t < b { list.append(t) }
+                }
+                list.append(b)
+            }
+            return list
+        }
+        report.warnings.append("\(e.id) turns too far for a track's \(Curve.maximumKeys) keys; it turns the short way between samples")
+        return times
     }
 
     /// World transform at a time code, honouring `!resetXformStack!`.

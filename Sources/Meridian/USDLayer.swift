@@ -40,7 +40,13 @@ struct USDAttribute {
     /// between two samples blend linearly; anything else holds.
     func interpolated(at time: Double) -> USDValue? {
         guard !samples.isEmpty else { return value }
-        guard let next = samples.firstIndex(where: { $0.time > time }) else { return samples.last?.value }
+        // Samples are sorted: find the first one after `time`.
+        var next = 0, high = samples.count
+        while next < high {
+            let middle = (next + high) / 2
+            if samples[middle].time > time { high = middle } else { next = middle + 1 }
+        }
+        guard next < samples.count else { return samples.last?.value }
         guard next > 0 else { return samples[0].value }
         let a = samples[next - 1], b = samples[next]
         let u = (time - a.time) / (b.time - a.time)
