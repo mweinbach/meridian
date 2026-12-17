@@ -104,7 +104,7 @@ final class JointBenchmarkTests: XCTestCase {
         // At two seconds the heap is still falling in and overlaps by millimetres whatever the limbs
         // are, so the capsules are judged a little later, once it lies.
         let capsules = try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true)
-        XCTAssertEqual(capsules.checksum, "259c0ec93fbac02e")
+        XCTAssertEqual(capsules.checksum, "502f002a22763217")
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true, without: [.paired]).checksum, "485ec27a384d008e")
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true, without: [.stacked, .paired]).checksum, "485ec27a384d008e")
         XCTAssertEqual(try PhysicsBenchmark.ragdolls.run(ticks: 160, timed: false, capsuleLimbs: true, without: [.downslope, .stacked, .paired]).checksum, "485ec27a384d008e")

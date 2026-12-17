@@ -5,10 +5,11 @@ import XCTest
 /// 1. Speculative rigid joint stops (`gap >= 0`) project in the position pass
 ///    without pushing when idle, preventing a contact shift from rolling a
 ///    resting limb across its stop on alternate substeps (`JointRow.limit`).
-/// 2. Awake dynamic-dynamic box-box pairs that already hold a kept contact load
-///    keep a persistence skin (`min(0.0001, 0.5 * margin)`) in `BoxTest.overlaps`
-///    so a transient position-pass separation between pinched limbs does not
-///    drop the manifold and its warm-start load.
+/// 2. Awake dynamic-dynamic box-box and non-mesh convex pairs that already hold
+///    a kept contact load keep a persistence skin (`min(0.0001, 0.5 * margin)`)
+///    in `BoxTest.overlaps` and `ContactPatch.general` so a transient
+///    position-pass separation between pinched limbs does not drop the manifold
+///    and its warm-start load.
 final class PairedSettlingTests: XCTestCase {
     private static let dt = Game.timeStep / Double(WorldPhysics().substeps)
 
@@ -107,6 +108,51 @@ final class PairedSettlingTests: XCTestCase {
         XCTAssertFalse(try run(cached: true, staticLower: true), "dynamic-static pair stays separated")
     }
 
+    /// Two dynamic capsules separated by 0.05 mm produce no contact when `paired`
+    /// is false, keep a negative-depth contact when `paired` is true, and separate
+    /// again past `min(0.0001, 0.5 * margin)`.
+    func testCachedCapsulePairKeepsPersistenceSkin() throws {
+        func body(_ id: String, at y: Double) -> RigidBody {
+            var e = Entity(id: id, position: D3(0, y, 0), scale: V3(0.4, 0.8, 0.4),
+                           body: Body(mass: 2, restitution: 0, shape: .capsule))
+            e.roll = .pi / 2
+            let game = Game(terrain: false)
+            return game.rigidBody(e)
+        }
+        let low = body("low", at: 0)
+        let near = body("near", at: 0.40005)
+        let far = body("far", at: 0.4002)
+        var patch = ContactPatch()
+
+        patch.intersect(low, near, paired: false)
+        XCTAssertTrue(patch.hits.isEmpty)
+
+        patch.intersect(low, near, paired: true)
+        XCTAssertFalse(patch.hits.isEmpty)
+        XCTAssertLessThan(patch.hits.map(\.depth).max() ?? 0, 0)
+
+        patch.intersect(low, far, paired: true)
+        XCTAssertTrue(patch.hits.isEmpty)
+    }
+
+    /// With the persistence skin extended to non-mesh convex pairs, the formerly
+    /// slow capsule-limbed ragdoll runs (`k = 653`, previously 2,038 ticks from
+    /// `doll0.shinR <-> doll4.thighL` parting past 0.5 µm every third substep,
+    /// and `k = 0` at 2 substeps, previously 466 ticks) sleep cleanly.
+    func testCapsuleRagdollTailRunsSleepWithPaired() throws {
+        let (cap653, _) = try PhysicsBenchmark.ragdolls.build(capsuleLimbs: true)
+        var p653 = WorldPhysics()
+        p653.gravity = WorldPhysics.standardGravity * (1 + 653 * 1e-6)
+        cap653.physics = p653
+        let rest653 = try XCTUnwrap(restTick(of: cap653, limit: 400), "capsule k=653 should sleep within 400 ticks")
+        XCTAssertLessThan(rest653, 400)
+
+        var p2 = WorldPhysics()
+        p2.substeps = 2
+        let capS2 = try PhysicsBenchmark.ragdolls.run(physics: p2, ticks: 400, timed: false, capsuleLimbs: true)
+        XCTAssertNotNil(capS2.restTick, "capsule k=0 at 2 substeps should sleep within 400 ticks")
+    }
+
     private func ragdolls(k: Int, without: Set<PhysicsChange>) throws -> Game {
         let (game, _) = try PhysicsBenchmark.ragdolls.build()
         var physics = WorldPhysics()
@@ -193,6 +239,15 @@ final class PairedSettlingTests: XCTestCase {
         ]
         for (scene, expected) in pinnedBeforePaired {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.paired]).checksum, expected, "\(scene.rawValue) before paired")
+        }
+        let pinnedCombined: [(PhysicsBenchmark, String)] = [
+            (.shapes, "86b18ec633510c1a"),
+            (.landscape, "788dad339e90e371"),
+            (.scatter, "f758870c037056e6"),
+            (.mound, "bf6c35fe40b45d04")
+        ]
+        for (scene, expected) in pinnedCombined {
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false).checksum, expected, "\(scene.rawValue) all 21")
         }
     }
 }

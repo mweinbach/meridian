@@ -49,8 +49,11 @@ struct PairScale {
 
 extension ContactPatch {
     /// Any pair with a shape other than a box or a sphere. Everything is
-    /// computed relative to A, as for boxes.
-    mutating func general(_ a: RigidBody, _ b: RigidBody) {
+    /// computed relative to A, as for boxes. With `paired`, a cached awake
+    /// dynamic-dynamic non-mesh pair retains up to `min(persistenceSkin, 0.5 * margin)`
+    /// separation skin so a transient position-pass shift does not drop its
+    /// warm-start load.
+    mutating func general(_ a: RigidBody, _ b: RigidBody, paired: Bool = false) {
         let delta = a.position - b.position
         let scale = PairScale(a, b)
         if let surface = b.mesh {
@@ -66,6 +69,7 @@ extension ContactPatch {
             }
         } else {
             let single = a.partCount == 1 && b.partCount == 1
+            let skin = paired ? max(scale.skin, min(Self.persistenceSkin, scale.margin * 0.5)) : scale.skin
             for i in 0..<a.partCount {
                 let one = a.partBounds(i)
                 for j in 0..<b.partCount {
@@ -73,12 +77,12 @@ extension ContactPatch {
                         // Most pieces of two compounds are nowhere near one another.
                         let two = b.partBounds(j)
                         let gap = a.basis.rotate(one.center) - (b.basis.rotate(two.center) - delta)
-                        let reach = one.half.norm + two.half.norm + scale.skin
+                        let reach = one.half.norm + two.half.norm + skin
                         if (gap * gap).sum() > reach * reach { continue }
                     }
                     guard let x = ConvexProxy(a, at: .zero, part: i), var y = ConvexProxy(b, at: -delta, part: j) else { continue }
                     y.tag >>= 8
-                    convex.collide(x, y, scale: scale.size, margin: scale.margin, skin: scale.skin, mean: single, into: &hits)
+                    convex.collide(x, y, scale: scale.size, margin: scale.margin, skin: skin, mean: single, into: &hits)
                 }
             }
             if !single { reduce(scale, mean: false) }

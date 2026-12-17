@@ -10,7 +10,7 @@ final class PhysicsChangesTests: XCTestCase {
         (.stack, "e36f61f9d8f06b54", "9b7fe24d997c489b"),
         (.bridge, "1efbdd701c663bdf", "2e5bc6fae9ed5991"),
         (.pile, "118b2b9824c281f1", "3c194b919e3cde76"),
-        (.shapes, "cba83c2e693aa8f", "a8c9a598783587a5"),
+        (.shapes, "cba83c2e693aa8f", "86b18ec633510c1a"),
         (.cart, "112c02fed30a54e7", "2ee93e99dd290552"),
         (.ragdolls, "4161b94bcbd5dc69", "5fdbcf6cbb92eedc")
     ]

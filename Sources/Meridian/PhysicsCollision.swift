@@ -157,9 +157,9 @@ struct ContactPatch {
     var convex = ConvexContacts()
     var candidates = [Int32]()
     /// Maximum persistence skin (m) retained for an awake dynamic-dynamic
-    /// box-box pair that already holds a kept contact load (`PhysicsChange.paired`).
-    /// Also capped at half `BoxTest.margin` so `faceContacts` keeps the closest
-    /// vertices even on thin boxes.
+    /// box-box or non-mesh convex pair that already holds a kept contact load
+    /// (`PhysicsChange.paired`). Also capped at half the pair's `margin` so
+    /// clipped manifolds keep the closest vertices even on thin shapes.
     static let persistenceSkin = 0.0001
     /// With `claimed`: a contact at a ridge or a peak of a mesh that no
     /// triangle claims is kept. See `TriangleMesh.unclaimed`.
@@ -167,7 +167,7 @@ struct ContactPatch {
 
     mutating func intersect(_ a: RigidBody, _ b: RigidBody, paired: Bool = false) {
         hits.removeAll(keepingCapacity: true)
-        if a.shape != nil || b.shape != nil { return general(a, b) }
+        if a.shape != nil || b.shape != nil { return general(a, b, paired: paired) }
         let delta = a.position - b.position
         if a.radius > 0 && b.radius > 0 {
             let distance = delta.norm

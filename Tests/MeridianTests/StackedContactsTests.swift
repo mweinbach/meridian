@@ -142,26 +142,29 @@ final class StackedContactsTests: XCTestCase {
             }
         }
 
-        // Without `stacked`, the full scene at 1 substep and solo tower at 2 substeps
-        // remain awake past tick 600, and solo at 1 substep drifts ~0.096 m (rest 513).
+        // Without `stacked` (and `paired`, whose non-mesh convex persistence skin
+        // otherwise keeps `crate0–crate1` across its 0.0185 mm parting gap), the
+        // full scene at 1 substep and solo tower at 2 substeps remain awake past
+        // tick 600, and solo at 1 substep drifts ~0.096 m (rest 513).
+        let beforeStacked: Set<PhysicsChange> = [.stacked, .paired]
         let wedgeStart = try XCTUnwrap(soloBase.entities["wedge"]).position
         let soloOff1 = try soloBase.fork()
         soloOff1.physics = WorldPhysics(substeps: 1)
-        soloOff1.physicsWorld.changes = PhysicsChanges(without: [.stacked])
+        soloOff1.physicsWorld.changes = PhysicsChanges(without: beforeStacked)
         XCTAssertEqual(restTick(of: soloOff1, limit: 600), 513)
         let soloDrift1 = (try XCTUnwrap(soloOff1.entities["wedge"]).position - wedgeStart).norm
         XCTAssertGreaterThan(soloDrift1, 0.09)
 
         let fullOff1 = try fullBase.fork()
         fullOff1.physics = WorldPhysics(substeps: 1)
-        fullOff1.physicsWorld.changes = PhysicsChanges(without: [.stacked])
+        fullOff1.physicsWorld.changes = PhysicsChanges(without: beforeStacked)
         XCTAssertNil(restTick(of: fullOff1, limit: 600))
         let fullDrift = (try XCTUnwrap(fullOff1.entities["wedge"]).position - wedgeStart).norm
         XCTAssertGreaterThan(fullDrift, 0.4)
 
         let soloOff2 = try soloBase.fork()
         soloOff2.physics = WorldPhysics(substeps: 2)
-        soloOff2.physicsWorld.changes = PhysicsChanges(without: [.stacked])
+        soloOff2.physicsWorld.changes = PhysicsChanges(without: beforeStacked)
         XCTAssertNil(restTick(of: soloOff2, limit: 600))
         let soloDrift2 = (try XCTUnwrap(soloOff2.entities["wedge"]).position - wedgeStart).norm
         XCTAssertGreaterThan(soloDrift2, 0.15)

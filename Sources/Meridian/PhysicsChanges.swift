@@ -142,11 +142,13 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// position pass with `correction = low ? -gap : gap` and a unilateral shift
     /// bound, leaving non-crossing shifts alone while preventing a contact shift
     /// from rolling a resting limb past its stop. Second, an awake
-    /// dynamic-dynamic box-box pair that already holds a kept contact load in
-    /// `manifolds` keeps a persistence skin of `min(0.0001, 0.5 * margin)` in
-    /// `BoxTest.overlaps` so a transient position-pass separation between pinched
-    /// limbs does not drop the manifold and its warm-start load, leaving cold
-    /// pairs, sleeping pairs, triggers and dynamic-static pairs unchanged.
+    /// dynamic-dynamic box-box or non-mesh convex pair (capsule, cylinder, hull
+    /// or compound) that already holds a kept contact load in `manifolds` keeps
+    /// a persistence skin of `min(0.0001, 0.5 * margin)` in `BoxTest.overlaps`
+    /// and `ContactPatch.general` so a transient position-pass separation
+    /// between pinched limbs does not drop the manifold and its warm-start load,
+    /// leaving cold pairs, sleeping pairs, triggers, meshes and dynamic-static
+    /// pairs unchanged.
     case paired
 }
 

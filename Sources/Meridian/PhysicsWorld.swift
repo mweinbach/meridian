@@ -256,11 +256,15 @@ struct PhysicsWorld {
                     }
                 }
                 for (i, j) in pairs {
-                    let wasPaired = changes.paired && bodies[i].shape == nil && bodies[j].shape == nil
-                        && bodies[i].radius == 0 && bodies[j].radius == 0
-                        && !bodies[i].sleeping && !bodies[j].sleeping
+                    let wasPaired: Bool
+                    if changes.paired && !bodies[i].sleeping && !bodies[j].sleeping
                         && bodies[slot(i)].inverseMass > 0 && bodies[slot(j)].inverseMass > 0
-                        && !manifolds.loads(ManifoldCache.key(i, j)).isEmpty
+                        && ((bodies[i].shape == nil && bodies[j].shape == nil && bodies[i].radius == 0 && bodies[j].radius == 0)
+                            || ((bodies[i].shape != nil || bodies[j].shape != nil) && bodies[i].mesh == nil && bodies[j].mesh == nil)) {
+                        wasPaired = !manifolds.loads(ManifoldCache.key(i, j)).isEmpty
+                    } else {
+                        wasPaired = false
+                    }
                     patch.intersect(bodies[i], bodies[j], paired: wasPaired)
                     guard !patch.hits.isEmpty else { continue }
                     if (bodies[i].sleeping || bodies[j].sleeping) &&

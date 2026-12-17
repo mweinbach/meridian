@@ -173,8 +173,12 @@ final class CornerSpinTests: XCTestCase {
         var surface: TriangleMesh?
         var restTick: Int?
         var deepestBelow = 0.0
-        // Landscape is a chaotic 200-body heap (median ~609 ticks across gravities);
-        // with `paired`, the lone remaining capsule `b054` finishes rolling at tick 952.
+        // Landscape is a chaotic 200-body stone-dish heap whose post-`downslope`
+        // median exceeds 600 ticks (665.5 on 487199f, 618.5 without `paired`,
+        // 629.0 pooled on k=0..479 with all 21 switches). Even without `paired`
+        // (`rolled` + `downslope` + `stacked`), `k = 0` rests at 755 (sphere `b128` rolling downhill into the heap);
+        // with all 21 switches on it rests at 677 (sphere `b176` rolling off
+        // `b076` onto `b001`/`b102`, monotonically losing 132.6 J).
         for tick in 1...1200 {
             game.step()
             if surface == nil { surface = game.physicsWorld.bodies.compactMap(\.mesh).first }
