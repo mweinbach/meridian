@@ -137,8 +137,17 @@ public struct Entity: Codable, Sendable, Equatable {
     }
 }
 
-public enum SceneError: Error, Equatable {
+public enum SceneError: Error, Equatable, CustomStringConvertible {
     case invalidEntity(String), missingAsset(String), invalidAsset(String), invalidSnapshot
+
+    public var description: String {
+        switch self {
+        case .invalidEntity(let id): "Entity \(id) has settings the scene cannot hold"
+        case .missingAsset(let key): "Nothing named \(key) is registered in this scene, or it is another kind of asset"
+        case .invalidAsset(let key): "Asset \(key) is invalid, or its name is reserved"
+        case .invalidSnapshot: "The scene data is invalid"
+        }
+    }
 }
 
 /// Single-writer simulation. Pass immutable RenderScene snapshots to a rendering thread.

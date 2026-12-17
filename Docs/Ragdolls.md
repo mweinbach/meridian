@@ -100,7 +100,7 @@ try game.updateRagdoll("Courier") { ragdoll in
 | `mode` | `animated`, `powered` (default) or `limp`, for bones without their own. |
 | `bones[n].mode` | Per-bone override. The agent operation takes `modes: {joint: mode}`. |
 | `drive` | A joint spring: the drive of a powered bone at full power. Default 5 Hz, critically damped. A frequency is relative to everything the joint moves, the limb beyond it against the rest of the body. `maxForce` is a torque limit in N·m. |
-| `follow` | Default true. While the weight is 1 the actor entity moves under the root bone, so the clip that takes over plays where the body lies. The actor's yaw is not changed. |
+| `follow` | Default true. While the weight is 1 the actor entity moves under the root bone, unless that bone is `animated`, so the clip that takes over plays where the body lies. The actor's yaw is not changed. |
 | `keys` | By clock: `""` is the world clock, any other name a sequence. Each holds an optional `weight` and `power` curve in ticks. A keyed value replaces the stored one; a playing sequence's keys replace the world clock's. |
 
 The root bone has no joint, so nothing drives it. A character that should stay on its feet while its upper body reacts keeps the hips and legs `animated`:

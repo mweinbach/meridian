@@ -59,7 +59,7 @@ public struct Ragdoll: Codable, Equatable, Sendable {
     /// everything the joint moves: the limb beyond it against the rest of
     /// the body. `maxForce` is its torque limit in N·m.
     public var drive: Joint.Spring
-    /// While the weight is 1 the actor entity follows the root bone, so the
+    /// While the weight is 1 the actor entity follows a simulated root bone, so the
     /// clip that takes over plays where the body came to rest.
     public var follow: Bool
     /// Height of the actor's origin above the lowest point of its skin at

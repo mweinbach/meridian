@@ -132,12 +132,12 @@ Emission is radiance: 1 to 3 reads as a screen, 10 to 40 as a lamp face, hundred
 | `size does not apply to a sphere. It takes: radius` | Wrong field for the node. `formNodes` with `kind` lists the right ones. |
 | `A detail of 0.001 m needs about 9460757 triangles, over the budget of 5000` | Give only `triangleBudget`, or a coarser `detail`. |
 | `No trunk fits in the envelope. Move or enlarge it to hold the foot of the trunk` | The envelope must reach down to y = 0. Lower its `center` or raise its height. |
-| A bevel makes the shape vanish or look inside out, with no error | `amount` is over half the shortest edge. `shapeTopology` shows a negative `volume`. |
+| `Bevel 0.6 m is too wide for a side 1.0 m long. Use at most 0.5 m, or select fewer edges` | Neighbouring strips would cross. Narrow the bevel, or cut the long sides only. |
 | An inset panel does not show | Its ring slopes less than the 30° auto-smooth angle. Give `depth` close to `amount`, or lower the shape's `smoothing`. |
 | `The second boolean operand is not a closed, consistently oriented surface (128 unmatched edges). Repair it first.` | Booleans need closed solids. Use a box or cylinder, not a `plane`, as a cutter. |
 | `outputs.height needs a single value but gets a colour. Use a channel node or a scalar node` | Feed scalar outputs (`height`, `roughness`, masks) a scalar node, not a `ramp`. |
 | `node "c" (fractal) input "scale": expected whole numbers 1.0...4096.0, got 6.5` | Texture scales are whole so the tile repeats. |
-| `missingAsset("Nope/color")` on `put` | `material` names a texture set that was never generated. Library looks go in `visualMaterial`. |
+| `No texture set named Nope has a color map` on `put` | `material` names a texture set that was never generated. Library looks go in `visualMaterial`. |
 | `uv: blend needs the box projection` | `blend` works only with `"projection":"box"`. |
 | Emission from a texture is dim | PNG stops at 1. List `"exr":["emission"]` in `generateTexture`, or raise `emissionStrength` on `put`. |
 | Two shadows and a washed-out frame after setting `skyLight` | The default sun, `[5.8,4.4,3]`, is still on beside the sun drawn in the sky image. Set `sunColor` to `[0,0,0]`, or generate the sun with `"inImage":false` and copy the reply's `sunlight`, as the stage recipe does. |

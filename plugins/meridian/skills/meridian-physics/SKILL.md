@@ -165,7 +165,7 @@ A fractured wall must be a solid root cube with no body, pitch or roll. Debris p
 | What you see | Cause and fix |
 | --- | --- |
 | `Physics properties require a body` | `collider`, `mass` and friction need `body`. A static ball is `"body":"kinematic","collider":"sphere"`; `solid` is always a box. |
-| `missingAsset("cylinder")` | Only `cube` and `sphere` are built in. Make the mesh with `shape` first. |
+| `Nothing named cylinder is registered in this scene` | Only `cube` and `sphere` are built in. Make the mesh with `shape` first. |
 | A ball sinks halfway into the floor and slides instead of rolling | `mesh:"sphere"` without `"collider":"sphere"` is a box collider half the drawn size. Add the collider. |
 | `invalidEntity("Kid")` on `put` | A dynamic body with a `parent`, or `mass` 0. Dynamic bodies live at the root; parent solid fixtures to them instead. |
 | `invalidEntity("Thing")` on `impulse` or `navigate` | The entity has no dynamic body (impulse), or has a body (navigate). |

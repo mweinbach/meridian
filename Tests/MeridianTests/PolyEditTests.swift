@@ -80,6 +80,9 @@ final class PolyEditTests: XCTestCase {
         let one = try cube.applying(PolyEdit(kind: "bevel", select: .nearest(.edge, to: V3(0.5, 0.5, 0)), amount: 0.2, count: 3))
         try assertSolid(one, volume: 1 - (0.04 - .pi * 0.01), accuracy: 2e-3)
         XCTAssertEqual(one.faceCount, 6 + 3 + 2, "two flat end caps close the fillet")
+        XCTAssertThrowsError(try cube.applying(PolyEdit(kind: "bevel", select: .all(.edge), amount: 0.6))) {
+            XCTAssertTrue("\($0)".contains("at most 0.5 m"), "\($0)")
+        }
         let corner = try cube.applying(PolyEdit(kind: "bevel", select: .nearest(.vertex, to: V3(1, 1, 1)), amount: 0.3))
         try assertSolid(corner, volume: 1 - 0.027 / 6)
         XCTAssertEqual(corner.faceCount, 7)

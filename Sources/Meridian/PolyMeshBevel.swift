@@ -67,6 +67,15 @@ extension PolyMesh {
             }
             builder.face(vs, cs, part: parts[f])
         }
+        // Both ends of a side slide inward. Past the middle the face turns inside out.
+        for h in 0..<cornerCount where !replace[h].isEmpty && !replace[next(h)].isEmpty {
+            let a = positions[corners[h]], b = positions[target(h)], span = length(b - a)
+            let left = dot(builder.positions[replace[next(h)].first!] - builder.positions[replace[h].last!], normalized(b - a))
+            if left < -1e-4 * span {
+                let limit = width * span / (span - left)
+                throw ModelingError("Bevel \(width) m is too wide for a side \(span) m long. Use at most \(limit) m, or select fewer edges")
+            }
+        }
         // Strips, with profile rows shared by the caps.
         var rows: [Int: [Int]] = [:], made: [EdgeKey: [Int]] = [:]
         for e in 0..<edgeCount where chosen[e] {

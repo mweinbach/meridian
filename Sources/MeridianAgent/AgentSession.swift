@@ -892,6 +892,9 @@ public final class AgentSession {
         let key = try a.string("name")
         var e = game.entities[key] ?? Entity(id: key, position: .zero)
         if let material = try a.optionalString("material") {
+            guard game.texture(material + "/color") != nil else {
+                throw Fault("No texture set named \(material) has a color map. Make one with generateMaterial or generateTexture. A library material goes in visualMaterial")
+            }
             e.texture = material + "/color"
             e.normalMap = material + "/normal"
             e.orm = material + "/orm"

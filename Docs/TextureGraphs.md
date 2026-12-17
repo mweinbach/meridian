@@ -273,6 +273,6 @@ Cost grows with the pixel count. Each filter in a graph holds one float image of
 - `opacity` goes into the colour map's alpha. Materials use it through `alphaCutoff`.
 - A map listed in `exr` is registered from its EXR. Its PNG is still written beside it, for other tools, and is not used. Worker drafts (`stageWork`) carry both files.
 - Height is stored as 0…1 with 0.5 as neutral. To displace geometry, give the map to `generateMesh` or `displace` with the displacement you want.
-- No erosion or flow filter yet. `slope`, `curvature` and `occlusion` cover the weathering cues.
+- `erode` wears a height map down with water and slumping and gives flow and deposition masks. It has its own section, [Eroded terrain](GeneratedModels.md#eroded-terrain).
 - `simplex` noise is a tiling simplex-style noise over a square lattice split into triangles. It is not the reference simplex.
 - The `normal` filter and the derived normal map share one convention: green up, the same slope as `generateMaterial`.

@@ -106,6 +106,16 @@ final class RagdollTests: XCTestCase {
         return game
     }
 
+    func testActorStaysPutWhileItsHipsFollowTheClip() throws {
+        let game = try Self.stage()
+        try game.updateRagdoll("hero") {
+            $0.weight = 1
+            $0.bones[0].mode = .animated
+        }
+        game.step(ticks: 120)
+        XCTAssertEqual(game.entities["hero"]?.position, .zero)
+    }
+
     func testCharacterIsHitFallsAndGetsBackUpIntoItsClip() throws {
         let game = try Self.knockdown()
         let ragdoll = try XCTUnwrap(game.ragdolls["hero"]), hips = ragdoll.bones[0]

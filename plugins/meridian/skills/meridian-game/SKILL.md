@@ -196,4 +196,4 @@ In the player: WASD move, Shift sprint, Space jump, F interact, Backspace back t
 | An emitter is silent | `physics.usesRecordedAudio` is false, the listener is beyond `maxDistance`, or `onlyWhenVisible` is set on a hidden entity. |
 | `Expected a .json file` from `replay` | The input track is JSON, not JSONL. |
 | `Expected a .jsonl path and at least one command` | `writeScript` only writes JSONL; write a replay file with file tools. |
-| `NSCocoaErrorDomain Code=516` from `packageScene` or `bundle` | The destination already exists. Use a new `path` or folder. |
+| `... already exists. Choose a new folder for the package` from `packageScene` or `bundle` | Packages never overwrite. Use a new `path` or folder. |

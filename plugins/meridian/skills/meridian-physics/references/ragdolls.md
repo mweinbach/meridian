@@ -56,10 +56,10 @@ At tick 170 the hips lie under 0.35 m and the actor has followed them about a me
 
 ## Upper body only
 
-Keep the hips and legs on the clip and let the rest react. Set `follow` to false here: with animated hips and `follow` true the actor drifts sideways about 1.5 m/s.
+Keep the hips and legs on the clip and let the rest react. The actor then stays where the clip puts it.
 
 ```jsonl
-{"op":"ragdoll","entity":"Courier","weight":1,"weightKeys":null,"follow":false,"mode":"powered","power":1,"modes":{"mixamorig:Hips":"animated","mixamorig:LeftUpLeg":"animated","mixamorig:LeftLeg":"animated","mixamorig:LeftFoot":"animated","mixamorig:RightUpLeg":"animated","mixamorig:RightLeg":"animated","mixamorig:RightFoot":"animated"}}
+{"op":"ragdoll","entity":"Courier","weight":1,"weightKeys":null,"mode":"powered","power":1,"modes":{"mixamorig:Hips":"animated","mixamorig:LeftUpLeg":"animated","mixamorig:LeftLeg":"animated","mixamorig:LeftFoot":"animated","mixamorig:RightUpLeg":"animated","mixamorig:RightLeg":"animated","mixamorig:RightFoot":"animated"}}
 {"op":"step","ticks":2}
 {"op":"impulse","name":"Courier.mixamorig:Spine1","impulse":[0,0,-30]}
 {"op":"step","ticks":90}
@@ -80,6 +80,5 @@ Keep the hips and legs on the clip and let the rest react. Set `follow` to false
 | The character collapses on the spot | `weight` above 0 with no animated bones. Even `powered` at `power` 1 falls (hips at 0.15 m after 120 ticks). Keep the hips and legs `animated`. |
 | The body pops back to standing in one frame | The weight went from 1 to 0 at once. Key it down over 30 to 60 ticks. |
 | `invalidEntity("Courier.mixamorig:Spine1")` from `impulse` | The weight is 0, so the bone bodies are kinematic. Raise the weight first, or hit them with a dynamic body. |
-| The actor slides away while its upper body reacts | `follow` is true with animated hips. Pass `"follow":false`. |
 
 Full guide: `meridian docs Ragdolls`.

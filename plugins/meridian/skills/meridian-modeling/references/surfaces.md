@@ -102,8 +102,8 @@ Emission maps stop at 1 in a PNG. List `emission` in `exr` and multiply the mask
 | `File already exists. Choose a different path or set overwrite for Textures/T/height.png.` | A changed recipe under the same name needs `"overwrite": true`. |
 | `Expected a material name, a known pattern and an unsigned 32-bit seed` | The `pattern` is not in the list above. |
 | `Unknown base material plastik` | Use a built-in base or a material you have `set`. |
-| `missingAsset("T/color")` | The texture set has no `color` output, so it cannot be a material. Add one. |
-| `missingAsset("Nope")` on `visualMaterial` | `material` `set` it first. |
+| `No texture set named T has a color map` on a set you did generate | Its graph has no `color` output, so it cannot be a material. Add one. |
+| `Nothing named Nope is registered in this scene` on `visualMaterial` | `material` `set` it first. |
 | `Environment recipe: use either a sky or a backdrop, not both` | Pick one. |
 | `Use at least 8 rings to retain every profile edge and end cap` | A `lathe` needs `rings` of at least the profile's edges plus 2. |
 | `scale needs exactly 3 components` | `put.scale` is always `[x,y,z]`, unlike a form node's `scale`. |

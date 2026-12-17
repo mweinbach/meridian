@@ -154,7 +154,8 @@ extension Game {
                     wakeIsland(of: bone.body)
                 }
             }
-            if weight >= 1, ragdoll.follow, let root = entities[ragdoll.bones[0].body], let own = entities[actor] {
+            // A root on the animation is placed by the actor, so it cannot lead it.
+            if weight >= 1, ragdoll.follow, ragdoll.mode(of: ragdoll.bones[0]) != .animated, let root = entities[ragdoll.bones[0].body], let own = entities[actor] {
                 let hips = root.position + root.rotation.rotate(ragdoll.bones[0].offset.position)
                 var floor = Double.infinity
                 for bone in ragdoll.bones {
