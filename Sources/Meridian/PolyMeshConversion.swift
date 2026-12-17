@@ -106,7 +106,7 @@ public extension PolyMesh {
                     sums.append(.zero)
                 }
                 sector[h] = sums.count - 1
-                sums[sums.count - 1] += normals[cornerFaces[h]] * cornerAngle(h)
+                sums[sums.count - 1] += normals[cornerFaces[h]] * normalWeight(h)
             }
         }
         struct Key: Hashable { let sector: Int; let u, v: UInt32 }

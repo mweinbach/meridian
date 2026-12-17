@@ -13,8 +13,10 @@ import Foundation
 /// - `parts`: uint16 per face; omitted when all are zero
 /// - `creases`: uint32 a, uint32 b, float32 crease per creased edge; omitted when none
 /// - `sharp`: uint32 a, uint32 b per sharp edge; omitted when none
+/// - `groups`: saved selections, each a name, an element and packed vertex and face numbers; omitted when none
+/// - `normals`: the face weighting of shading normals; omitted when none
 extension PolyMesh: Codable {
-    enum CodingKeys: String, CodingKey { case positions, faces, corners, uvs, parts, creases, sharp }
+    enum CodingKeys: String, CodingKey { case positions, faces, corners, uvs, parts, creases, sharp, groups, normals }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -33,6 +35,8 @@ extension PolyMesh: Codable {
         }
         if !creased.isEmpty { try c.encode(Self.pack(creased), forKey: .creases) }
         if !hard.isEmpty { try c.encode(Self.pack(hard), forKey: .sharp) }
+        if !groups.isEmpty { try c.encode(groups.map(PolyGroupRecord.init), forKey: .groups) }
+        try c.encodeIfPresent(normalWeighting, forKey: .normals)
     }
 
     /// Rebuilt through the same checks as any edit, so a damaged file cannot load a broken mesh.
@@ -81,6 +85,15 @@ extension PolyMesh: Codable {
         let flagged = (0..<mesh.edgeCount).filter { mesh.creases[$0] != 0 || mesh.sharp[$0] }.count
         guard flagged == builder.flags.count else { throw ModelingError("Base polygons: a crease or sharp edge names two vertices that share no edge") }
         self = mesh
+        groups = try (c.decodeIfPresent([PolyGroupRecord].self, forKey: .groups) ?? []).map {
+            try $0.group(vertexCount: mesh.vertexCount, faceCount: mesh.faceCount)
+        }
+        normalWeighting = try c.decodeIfPresent(PolyNormalWeighting.self, forKey: .normals)
+        if let weighting = normalWeighting {
+            guard PolyEdit.deformerModes["weightedNormals"]!.contains(weighting.mode), (1...100).contains(weighting.weight) else {
+                throw ModelingError("Base polygons: normal weighting needs mode area, angle or areaAngle and a weight of 1...100")
+            }
+        }
     }
 
     static func pack<T: FixedWidthInteger>(_ values: [T]) -> String {
