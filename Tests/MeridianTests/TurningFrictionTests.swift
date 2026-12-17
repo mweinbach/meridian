@@ -175,12 +175,12 @@ final class TurningFrictionTests: XCTestCase {
         XCTAssertEqual(rollers.restTick, 1346)
         XCTAssertEqual(rollers.sleeping, 40)
         XCTAssertEqual(rollers.checksum, "ef739ea9619a518")
-        // Without `rolled` it rests one tick later at the same final bytes.
-        let beforeRolled = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rolled])
+        // Without `rolled` and `held2` it rests one tick later at the same final bytes.
+        let beforeRolled = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rolled, .held2])
         XCTAssertEqual(beforeRolled.restTick, 1347)
         XCTAssertEqual(beforeRolled.checksum, "ef739ea9619a518")
         // Without the load in the patch they roll as they did.
-        let unloaded = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rollingLoad, .rolled])
+        let unloaded = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rollingLoad, .rolled, .held2])
         XCTAssertEqual(unloaded.restTick, 1347)
         XCTAssertEqual(unloaded.checksum, "db2d45f8e6e969f0")
         // Left out, most of them are still going when the run ends.

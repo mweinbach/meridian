@@ -87,6 +87,13 @@ extension PhysicsRest {
     static let calming = 1 - 1.0 / 30
     static let slow = 0.04
 
+    /// Consecutive quiet ticks of strictly downhill velocity change on a
+    /// sloped contact that disqualify a free body from sleeping (0.1 s).
+    /// Long enough to ignore alternating micro-chatter in a hollow, yet short
+    /// enough to catch a body reversing at a shallow turnaround apex even
+    /// right after crossing a mesh crease.
+    static let downhillRun = interval / 4
+
     /// Count another quiet tick for every body under the rest thresholds
     /// and put to sleep each island whose bodies have all been quiet for
     /// the whole interval.
@@ -118,6 +125,9 @@ extension PhysicsRest {
         // Borne by a joint; reaching something fixed; touching or tied to
         // a collider that is being moved.
         var held = supported, anchored = supported, carried = supported
+        // Supported by at least one non-horizontal contact, when `held2` is on.
+        let checksSlope = world.changes.held2
+        var sloped = checksSlope ? supported : []
         // Carried by a spring, a drive or a stop that gives.
         var sprung = supported
         // The pushes on each body, as a vector sum and as a plain sum.
@@ -136,10 +146,12 @@ extension PhysicsRest {
             if c.normal.y > 0.12 {
                 supported[a] = true
                 if !free(b) { anchored[a] = true }
+                if checksSlope, c.normal.x * c.normal.x + c.normal.z * c.normal.z > 1e-8 { sloped[a] = true }
             }
             if c.normal.y < -0.12 {
                 supported[b] = true
                 if !free(a) { anchored[b] = true }
+                if checksSlope, c.normal.x * c.normal.x + c.normal.z * c.normal.z > 1e-8 { sloped[b] = true }
             }
         }
         for slot in push.indices where slot > 0 && !supported[slot] && push[slot].norm < 0.25 * pressed[slot] {
@@ -208,11 +220,26 @@ extension PhysicsRest {
             if (entity.position - sample.origin).norm > min(reach, 0.06 * body.half.min()) {
                 sample = Sample(origin: entity.position, ticks: 0)
             }
+            if checksSlope, !held[slot], sloped[slot], slot < world.started.count {
+                // Compare post-`atRest` entity velocity so a body already
+                // snapped to zero every tick does not accumulate solver noise,
+                // while a single-tick exact-apex zero crossing keeps its streak.
+                let dv = entity.velocity - world.started[slot].linear
+                if dv.y < -1e-9, dv.projected(on: dv) >= 1e-10 {
+                    sample.downhill = min(Self.interval, (sample.downhill ?? 0) + 1)
+                } else {
+                    sample.downhill = nil
+                }
+            } else if sample.downhill != nil {
+                sample.downhill = nil
+            }
             sample.ticks += 1
             if sample.ticks == Self.interval {
                 // A body on a joint that is still changing speed is
-                // swinging, however slowly.
-                candidate[slot] = wakeful || !held[slot] || world.steady(slot, within: Self.steady)
+                // swinging, however slowly; a free body on a slope that keeps
+                // accelerating downhill is reversing or rolling away.
+                let rollingAway = checksSlope && !held[slot] && (sample.downhill ?? 0) >= Self.downhillRun
+                candidate[slot] = !rollingAway && (wakeful || !held[slot] || world.steady(slot, within: Self.steady))
                 any = any || candidate[slot]
                 sample.ticks -= 1
             } else {
@@ -274,6 +301,7 @@ extension PhysicsRest {
             asleep[slot] = true
             any = true
             samples[id]?.ticks = Self.interval
+            samples[id]?.downhill = nil
             entities[id]?.velocity = .zero
             if entities[id]?.body?.angularVelocity != nil { entities[id]?.body?.angularVelocity = .zero }
         }

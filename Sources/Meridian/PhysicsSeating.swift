@@ -74,8 +74,9 @@ extension PhysicsWorld {
     private mutating func rouse() {
         linkStill.removeAll(keepingCapacity: true)
         started.removeAll(keepingCapacity: true)
-        guard !links.isEmpty || !mechanism.isEmpty else { return }
+        guard !links.isEmpty || !mechanism.isEmpty || changes.held2 else { return }
         for body in bodies { started.append(body.motion) }
+        guard !links.isEmpty || !mechanism.isEmpty else { return }
         for link in links {
             let a = bodies[link.i], b = bodies[link.j]
             let freeA = link.i != 0 && a.inverseMass > 0, freeB = link.j != 0 && b.inverseMass > 0

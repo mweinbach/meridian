@@ -120,13 +120,19 @@ public enum PhysicsChange: String, CaseIterable, Codable, Sendable {
     /// overstates a sphere by √3 and a 2:1 capsule rolling about its own axis
     /// by √6 (2.45×).
     case rolled
+    /// `PhysicsRest.settle` refuses to sleep a free body on a sloped contact
+    /// whose velocity has accelerated consistently downhill over consecutive
+    /// ticks, preventing round (or sliding) bodies from freezing at a shallow
+    /// turnaround apex when the slope exceeds what rolling resistance or
+    /// friction can hold.
+    case held2
 }
 
 /// Which corrections are in force. All of them, unless a measurement says otherwise.
 struct PhysicsChanges: Equatable {
     var drives = true, depths = true, spin = true, squeezed = true, stops = true, stalls = true, parted = true
     var springs = true, rollingLoad = true, held = true, claimed = true, corners = true, wedged = true
-    var shared = true, meshCorners = true, carried = true, slack = true, rolled = true
+    var shared = true, meshCorners = true, carried = true, slack = true, rolled = true, held2 = true
 
     init(without left: Set<PhysicsChange> = []) {
         drives = !left.contains(.drives)
@@ -147,5 +153,6 @@ struct PhysicsChanges: Equatable {
         carried = !left.contains(.carried)
         slack = !left.contains(.slack)
         rolled = !left.contains(.rolled)
+        held2 = !left.contains(.held2)
     }
 }

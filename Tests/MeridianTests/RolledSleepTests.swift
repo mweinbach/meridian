@@ -1,10 +1,12 @@
 import XCTest
 @testable import Meridian
 
-/// Regression tests for `PhysicsChange.rolled`: `PhysicsRest.settle` measures a
-/// sphere, capsule or cylinder's turning speed from its exact furthest surface
-/// speed about the current angular-velocity axis instead of its bounding-box
-/// half-diagonal (`angular.norm * half.norm`).
+/// Regression tests for `PhysicsChange.rolled` and `PhysicsChange.held2`:
+/// `rolled` measures a sphere, capsule or cylinder's turning speed in
+/// `PhysicsRest.settle` from its exact furthest surface speed about the
+/// current angular-velocity axis instead of `angular.norm * half.norm`, and
+/// `held2` refuses to sleep a free body on a sloped contact whose post-`atRest`
+/// velocity accelerates strictly downhill over consecutive quiet ticks.
 final class RolledSleepTests: XCTestCase {
     private static func unit(_ v: D3) -> D3 { v / v.norm }
 
@@ -195,28 +197,168 @@ final class RolledSleepTests: XCTestCase {
         XCTAssertFalse(flat.physicsSleeping)
     }
 
-    /// On `landscape` `k = 62`, the lone 2:1 capsule `b070` stays awake past
-    /// tick 2,400 without `rolled` because `half.norm` rejects its turnaround
-    /// (ticks 1,104–1,127) where speed stays below 0.04 m/s, surface turn speed
-    /// below 0.05 m/s, and displacement within 3.6 mm. Enabling `rolled` on a
-    /// fork at tick 1,000 puts it to sleep at tick 1,128.
-    func testLandscapeK62RecoversWhenRolledIsEnabledMidRun() throws {
+    /// Without `held2`, enabling `rolled` mid-run on `landscape` `k = 62` lets
+    /// capsule `b070` sleep at tick 1,128 during a shallow turnaround (ticks
+    /// 1,104–1,127). With `held2` on, `b070` keeps rolling past that apex
+    /// instead of freezing mid-turnaround.
+    func testLandscapeK62DoesNotFreezeAtTurnaroundUnderHeld2() throws {
         let (off, _) = try PhysicsBenchmark.landscape.build()
         var physics = WorldPhysics()
         physics.gravity = WorldPhysics.standardGravity * (1 + 62 * 1e-6)
         off.physics = physics
-        off.physicsWorld.changes = PhysicsChanges(without: [.rolled])
+        off.physicsWorld.changes = PhysicsChanges(without: [.rolled, .held2])
         XCTAssertNil(Self.restTick(of: off, limit: 1000))
-        let on = try off.fork()
-        on.physicsWorld.changes = PhysicsChanges()
-        let recovered = try XCTUnwrap(Self.restTick(of: on, limit: 200))
-        XCTAssertEqual(1000 + recovered, 1128)
+        let rolledOnly = try off.fork()
+        rolledOnly.physicsWorld.changes = PhysicsChanges(without: [.held2])
+        let frozen = try XCTUnwrap(Self.restTick(of: rolledOnly, limit: 200))
+        XCTAssertEqual(1000 + frozen, 1128)
+        let both = try off.fork()
+        both.physicsWorld.changes = PhysicsChanges()
+        XCTAssertNil(Self.restTick(of: both, limit: 200), "held2 should not freeze b070 at its tick-1128 turnaround")
         XCTAssertNil(Self.restTick(of: off, limit: 200))
     }
 
-    /// Leaving `rolled` out reproduces the `dc4aa8d` (`carried` + `slack`)
-    /// checksums bit for bit, and `landscape` and the other 120-tick scenes are
-    /// unchanged while bodies remain awake.
+    private static func stageRamp(shape: Body.Shape, slopeTan: Double, speed: Double, rolling: Double? = nil,
+                                  friction: Float = 0.5, axis: ColliderSettings.Axis? = nil,
+                                  alignToSlope: Bool = false, drop: Double = 0,
+                                  without: Set<PhysicsChange> = []) throws -> (Game, D3) {
+        let slope = atan(slopeTan)
+        let radius = shape == .box ? 0.5 : (axis == .y ? 0.4 : 0.2)
+        let up = D3(sin(slope), cos(slope), 0), down = D3(cos(slope), -sin(slope), 0)
+        let game = Game(terrain: false)
+        game.physicsWorld.changes = PhysicsChanges(without: without)
+        if let rolling {
+            var mat = PhysicalMaterial.preset(.stone)
+            mat.rolling = rolling
+            mat.friction = Double(friction)
+            try game.setPhysicalMaterial(mat, named: "rampMat")
+        }
+        var floor = Entity(id: "floor", position: up * -0.5, scale: V3(400, 1, 400),
+                           body: Body(kind: .kinematic, restitution: 0, friction: friction))
+        floor.rotation = Quaternion(axis: D3(0, 0, 1), angle: -slope)
+        if rolling != nil { floor.physicalMaterial = "rampMat" }
+        try game.upsert(floor)
+        var scale: V3 = shape == .box ? V3(1, 1, 1) : V3(repeating: 0.4)
+        if let axis { scale[axis.index] = 0.8 }
+        let omega: V3 = (shape == .box || alignToSlope) ? .zero : V3(0, 0, Float(-speed / radius))
+        var entity = Entity(id: "body", mesh: shape == .sphere ? "sphere" : "cube",
+                            position: up * (radius + drop), scale: scale, velocity: down * speed,
+                            body: Body(mass: 10, restitution: 0, friction: friction, angularVelocity: omega,
+                                       shape: shape, collider: axis.map { ColliderSettings(axis: $0) }))
+        if alignToSlope { entity.rotation = Quaternion(axis: D3(0, 0, 1), angle: -slope) }
+        try game.upsert(entity)
+        return (game, down)
+    }
+
+    /// Spheres, capsules and cylinders entering or released at the apex of a
+    /// turnaround on tan 0.01, 0.02 and 0.05 stone slopes (plus a shallow
+    /// tan 0.005 stone slope above stone's c_r ≈ 0.0014) keep rolling downhill
+    /// under `held2`, rather than freezing inside the 24-tick sleep window.
+    func testRoundBodiesAtTurnaroundApexOnStoneKeepRolling() throws {
+        let shapes: [(String, Body.Shape, ColliderSettings.Axis?)] = [
+            ("sphere", .sphere, nil),
+            ("capsule", .capsule, .z),
+            ("cylinder", .cylinder, .z)
+        ]
+        for (name, shape, axis) in shapes {
+            for slopeTan in [0.005, 0.01, 0.02, 0.05] {
+                for v0 in [-0.3, -0.05, -0.025, -0.015, 0.0] {
+                    let (game, down) = try Self.stageRamp(shape: shape, slopeTan: slopeTan, speed: v0, axis: axis)
+                    XCTAssertNil(Self.restTick(of: game, limit: 900), "\(name) tan=\(slopeTan) v0=\(v0) froze on stone")
+                    let end = try XCTUnwrap(game.entities["body"])
+                    XCTAssertGreaterThan(end.velocity.projected(on: down), 0.1,
+                                         "\(name) tan=\(slopeTan) v0=\(v0) did not accelerate downhill")
+                }
+            }
+            // Without `held2`, each shape freezes inside the turnaround on tan 0.01 at v0 = -0.015.
+            let (legacy, _) = try Self.stageRamp(shape: shape, slopeTan: 0.01, speed: -0.015, axis: axis, without: [.held2])
+            XCTAssertNotNil(Self.restTick(of: legacy, limit: 120), "\(name) tan=0.01 v0=-0.015 should reproduce pre-held2 freeze")
+        }
+    }
+
+    /// The same round bodies on felt (rolling = 0.05) at tan 0.02 sleep both
+    /// from rest and after rolling uphill into a turnaround, while a box on a
+    /// slope below its friction angle, a capsule aligned along the slope, and an
+    /// upright cylinder also sleep.
+    func testHeldBodiesOnSlopesAndHollowsSleep() throws {
+        let shapes: [(String, Body.Shape, ColliderSettings.Axis?)] = [
+            ("sphere", .sphere, nil),
+            ("capsule", .capsule, .z),
+            ("cylinder", .cylinder, .z)
+        ]
+        for (name, shape, axis) in shapes {
+            for v0 in [0.0, -0.02, -0.3] {
+                let (game, _) = try Self.stageRamp(shape: shape, slopeTan: 0.02, speed: v0, rolling: 0.05, axis: axis)
+                XCTAssertNotNil(Self.restTick(of: game, limit: 240), "\(name) on felt tan=0.02 v0=\(v0) failed to sleep")
+            }
+        }
+        // Box on slopes below friction angle (0.20 and 0.45 with μ = 0.50).
+        for slopeTan in [0.20, 0.45] {
+            let (box, _) = try Self.stageRamp(shape: .box, slopeTan: slopeTan, speed: 0, friction: 0.5, alignToSlope: true)
+            XCTAssertNotNil(Self.restTick(of: box, limit: 120), "box on tan=\(slopeTan) failed to sleep")
+        }
+        // Capsule lying along the slope and cylinder standing upright on tan 0.02 stone.
+        let (along, _) = try Self.stageRamp(shape: .capsule, slopeTan: 0.02, speed: 0, axis: .x, alignToSlope: true)
+        XCTAssertNotNil(Self.restTick(of: along, limit: 120), "capsule aligned along slope failed to sleep")
+        let (upright, _) = try Self.stageRamp(shape: .cylinder, slopeTan: 0.02, speed: 0, axis: .y, alignToSlope: true)
+        XCTAssertNotNil(Self.restTick(of: upright, limit: 120), "upright cylinder on tan=0.02 failed to sleep")
+
+        // Sphere on flat stone ground sleeps.
+        let (flat, _) = try Self.stageRamp(shape: .sphere, slopeTan: 0, speed: 0)
+        XCTAssertNotNil(Self.restTick(of: flat, limit: 60), "sphere on flat ground failed to sleep")
+
+        // Sphere in a shallow ±0.05 stone V-hollow sleeps at the crease.
+        let hollow = Game(terrain: false)
+        let slope = atan(0.05), r = 0.2
+        for sgn in [-1.0, 1.0] {
+            let angle = sgn * slope
+            let up = D3(-sin(angle), cos(angle), 0)
+            var plane = Entity(id: sgn < 0 ? "left" : "right",
+                               position: D3(sgn * 5 * cos(slope), 5 * sin(slope), 0) - up * 0.5,
+                               scale: V3(10, 1, 10), solid: true)
+            plane.rotation = Quaternion(axis: D3(0, 0, 1), angle: angle)
+            try hollow.upsert(plane)
+        }
+        try hollow.upsert(Entity(id: "ball", mesh: "sphere", position: D3(0, r / cos(slope), 0),
+                                 scale: V3(repeating: Float(2 * r)), velocity: D3(0.05, 0, 0),
+                                 body: Body(mass: 10, restitution: 0, shape: .sphere)))
+        XCTAssertNotNil(Self.restTick(of: hollow, limit: 120), "sphere in V-hollow failed to sleep")
+    }
+
+    /// `downhill` streak persists across `fork()` and `save()`/`load()` mid-window,
+    /// clears once asleep, and `held2` rejects a sleeping sample with `downhill` set.
+    func testHeld2PersistsDownhillStreakAndValidatesSavedSample() throws {
+        let (src, _) = try Self.stageRamp(shape: .sphere, slopeTan: 0.01, speed: -0.015)
+        src.step(ticks: 18)
+        let sample = try XCTUnwrap(src.physicsRest.samples["body"])
+        XCTAssertGreaterThanOrEqual(sample.downhill ?? 0, PhysicsRest.downhillRun)
+        let fork = try src.fork()
+        let saved = try src.save()
+        let loaded = Game(terrain: false)
+        try loaded.load(saved)
+        XCTAssertEqual(loaded.physicsRest.samples["body"]?.downhill, sample.downhill)
+        for g in [src, fork, loaded] { g.step(ticks: 24) }
+        XCTAssertFalse(src.physicsSleeping)
+        XCTAssertEqual(try fork.save(), try src.save())
+        XCTAssertEqual(try loaded.save(), try src.save())
+
+        // A sleeping body's sample omits `downhill`, and injecting one fails validation.
+        let (felt, _) = try Self.stageRamp(shape: .sphere, slopeTan: 0.02, speed: 0, rolling: 0.05)
+        XCTAssertNotNil(Self.restTick(of: felt, limit: 60))
+        XCTAssertNil(felt.physicsRest.samples["body"]?.downhill)
+        let feltData = try felt.save()
+        XCTAssertFalse(String(decoding: feltData, as: UTF8.self).contains("\"downhill\""))
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: feltData) as? [String: Any])
+        var rest = try XCTUnwrap(json["physicsRest"] as? [String: Any])
+        var samples = try XCTUnwrap(rest["samples"] as? [String: [String: Any]])
+        samples["body"]?["downhill"] = 1
+        rest["samples"] = samples
+        json["physicsRest"] = rest
+        XCTAssertThrowsError(try loaded.load(JSONSerialization.data(withJSONObject: json)))
+    }
+
+    /// Leaving `held2` out reproduces the `rolled` checksums bit for bit, and
+    /// leaving both `rolled` and `held2` out reproduces `dc4aa8d` bit for bit.
     func testWithoutRolledReproducesPreRolledChecksumsBitForBit() throws {
         let pinned120: [(PhysicsBenchmark, String)] = [
             (.landscape, "2732cb9bec52949c"),
@@ -225,11 +367,15 @@ final class RolledSleepTests: XCTestCase {
             (.loaded, "78fd2fe35d716497")
         ]
         for (scene, bytes) in pinned120 {
-            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.rolled]).checksum, bytes, scene.rawValue)
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.rolled, .held2]).checksum, bytes, scene.rawValue)
+            XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: [.held2]).checksum, bytes, "\(scene.rawValue) no held2")
             XCTAssertEqual(try scene.run(ticks: 120, timed: false).checksum, bytes, "\(scene.rawValue) on")
         }
-        let rollersOff = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rolled])
-        XCTAssertEqual(rollersOff.restTick, 1347)
-        XCTAssertEqual(rollersOff.checksum, "ef739ea9619a518")
+        let rollersBeforeRolled = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.rolled, .held2])
+        XCTAssertEqual(rollersBeforeRolled.restTick, 1347)
+        XCTAssertEqual(rollersBeforeRolled.checksum, "ef739ea9619a518")
+        let rollersBeforeHeld2 = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false, without: [.held2])
+        XCTAssertEqual(rollersBeforeHeld2.restTick, 1346)
+        XCTAssertEqual(rollersBeforeHeld2.checksum, "ef739ea9619a518")
     }
 }

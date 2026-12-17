@@ -7,6 +7,9 @@ struct PhysicsRest: Codable {
     struct Sample: Codable {
         let origin: D3
         var ticks: Int
+        /// Consecutive quiet ticks on which a free body's velocity changed
+        /// strictly downhill; omitted when zero or asleep.
+        var downhill: Int?
     }
     static let interval = 24
     var samples: [String: Sample] = [:]
@@ -41,10 +44,11 @@ struct PhysicsRest: Codable {
         }
         return samples.allSatisfy { id, sample in
             guard let e = entities[id], e.body?.kind == .dynamic,
-                  sample.origin.inWorld, (1...Self.interval).contains(sample.ticks) else { return false }
+                  sample.origin.inWorld, (1...Self.interval).contains(sample.ticks),
+                  sample.downhill.map({ (1...Self.interval).contains($0) }) != false else { return false }
             // A sleeping body rests on something or hangs from a joint.
             return !sleeping(id) || ((supported.contains(id) || attached.contains(id)) && !e.moves
-                                     && (e.body?.angularVelocity ?? .zero) == .zero)
+                                     && (e.body?.angularVelocity ?? .zero) == .zero && sample.downhill == nil)
         }
     }
 
