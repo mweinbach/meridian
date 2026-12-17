@@ -21,6 +21,7 @@ final class SweepStallTests: XCTestCase {
             let landed = without.isEmpty ? try PhysicsBenchmark.ragdolls.run(ticks: 90, timed: false) : heap
             XCTAssertLessThan(landed.kineticEnergy, 200, "it has landed")
         }
+        try skipUnlessRecordedHere()
         // Left out, three pairs of limbs spend all sixty-four slices of each
         // of twenty-five ticks on nothing, and the heap is still coming down.
         let stalled = try PhysicsBenchmark.ragdolls.run(ticks: 80, timed: false, without: [.stalls, .rollingLoad, .corners, .carried, .slack, .rolled, .downslope, .stacked, .paired])

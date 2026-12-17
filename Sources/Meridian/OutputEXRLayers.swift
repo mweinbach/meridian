@@ -119,8 +119,7 @@ public struct ImageLayers: Sendable {
             try handle.write(contentsOf: prefix + chunk)
         }
         try handle.close()
-        if files.fileExists(atPath: url.path) { _ = try files.replaceItemAt(url, withItemAt: destination) }
-        else { try files.moveItem(at: destination, to: url) }
+        try files.install(destination, at: url)
     }
 }
 

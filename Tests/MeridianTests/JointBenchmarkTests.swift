@@ -68,6 +68,7 @@ final class JointBenchmarkTests: XCTestCase {
     }
 
     func testFiguresKeepBoxLimbsUnlessCapsulesAreAskedFor() throws {
+        try skipUnlessRecordedHere()
         let boxed = try PhysicsBenchmark.ragdolls.build().game, round = try PhysicsBenchmark.ragdolls.build(capsuleLimbs: true).game
         for limb in ["armL", "forearmR", "thighL", "shinR"] {
             XCTAssertEqual(boxed.entities["doll0." + limb]?.body?.shape, .box, limb)

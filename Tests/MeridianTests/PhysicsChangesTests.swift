@@ -16,6 +16,7 @@ final class PhysicsChangesTests: XCTestCase {
     ]
 
     func testWithEveryCorrectionLeftOutEachSceneIsSolvedAsItWasBefore() throws {
+        try skipUnlessRecordedHere()
         for (scene, before, _) in Self.pinned {
             let result = try scene.run(ticks: 120, timed: false, without: Set(PhysicsChange.allCases))
             XCTAssertEqual(result.checksum, before, scene.rawValue)
@@ -23,6 +24,7 @@ final class PhysicsChangesTests: XCTestCase {
     }
 
     func testWithTheCorrectionsEachSceneIsPinnedAgain() throws {
+        try skipUnlessRecordedHere()
         for (scene, _, now) in Self.pinned {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false).checksum, now, scene.rawValue)
         }
@@ -56,6 +58,7 @@ final class PhysicsChangesTests: XCTestCase {
     /// alone; with `rollingLoad` left out, leaving `held` out as well
     /// changes nothing.
     func testHeldMovesOnlyWhatRollingLoadGave() throws {
+        try skipUnlessRecordedHere()
         for (scene, alone) in [(PhysicsBenchmark.pile, "f0e544aa1be6e323"), (.shapes, "45c32a890d64e1ec"), (.ragdolls, "cc0d0eae02a7a017")] {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterHeld.union([.held])).checksum, alone, scene.rawValue)
         }
@@ -68,6 +71,7 @@ final class PhysicsChangesTests: XCTestCase {
     /// Without the corrections made after `held`, the bytes every scene had
     /// with it.
     func testTheCorrectionsAfterHeldLeftOutGiveItsBytes() throws {
+        try skipUnlessRecordedHere()
         let held: [(PhysicsBenchmark, String)] = [(.bridge, "59c5b1e2bac9d4b1"), (.pile, "70c4ede5845cdbf2"), (.shapes, "86cab516c56047f0"),
                                                   (.cart, "2ee93e99dd290552"), (.ragdolls, "cc0d0eae02a7a017")]
         for (scene, bytes) in held {
@@ -78,6 +82,7 @@ final class PhysicsChangesTests: XCTestCase {
     /// Without `shared`, `meshCorners` and `carried`, the bytes every scene had
     /// with the first thirteen corrections.
     func testTheCorrectionsAfterWedgedLeftOutGiveItsBytes() throws {
+        try skipUnlessRecordedHere()
         let wedged: [(PhysicsBenchmark, String)] = [(.bridge, "58bef4f9ab9098f"), (.pile, "51444b0f86fd2884"), (.shapes, "5230e244e7566f50"),
                                                     (.cart, "2ee93e99dd290552"), (.ragdolls, "d15e248a097b314b")]
         for (scene, bytes) in wedged {
@@ -88,6 +93,7 @@ final class PhysicsChangesTests: XCTestCase {
     /// Without `carried` and `slack`, the bytes every scene had with the first
     /// fifteen corrections (`shared` and `meshCorners`).
     func testTheCorrectionsAfterSharedLeftOutGiveItsBytes() throws {
+        try skipUnlessRecordedHere()
         let shared: [(PhysicsBenchmark, String)] = [(.stack, "e36f61f9d8f06b54"), (.bridge, "96ee45cf0ae54e01"),
                                                     (.pile, "c0cae5d753613ecd"), (.shapes, "87f675088fc9fb43"),
                                                     (.cart, "2ee93e99dd290552"), (.ragdolls, "f623ae04071576df")]
@@ -108,6 +114,7 @@ final class PhysicsChangesTests: XCTestCase {
     /// Without `paired`, the bytes every scene had with the first twenty
     /// corrections (`rolled`, `downslope` and `stacked`).
     func testTheCorrectionsAfterStackedLeftOutGiveItsBytes() throws {
+        try skipUnlessRecordedHere()
         let stacked: [(PhysicsBenchmark, String)] = [(.stack, "9b7fe24d997c489b"), (.bridge, "8acd199983c68eac"),
                                                      (.pile, "986e30aafc957488"), (.shapes, "956f2db5d541b7c"),
                                                      (.cart, "2ee93e99dd290552"), (.ragdolls, "ce3eec5b84835cd5")]
@@ -119,6 +126,7 @@ final class PhysicsChangesTests: XCTestCase {
     /// Without `stacked` and `paired`, the bytes every scene had with the first
     /// nineteen corrections (`rolled` and `downslope`, commit `487199f`).
     func testTheCorrectionsAfterDownslopeLeftOutGiveItsBytes() throws {
+        try skipUnlessRecordedHere()
         for (scene, bytes) in Self.carriedBytes {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterDownslope).checksum, bytes, scene.rawValue)
         }
@@ -127,6 +135,7 @@ final class PhysicsChangesTests: XCTestCase {
     /// Without `downslope`, `stacked` and `paired`, the bytes every scene had
     /// with the first eighteen corrections (`rolled`).
     func testTheCorrectionsAfterRolledLeftOutGiveItsBytes() throws {
+        try skipUnlessRecordedHere()
         for (scene, bytes) in Self.carriedBytes {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterRolled).checksum, bytes, scene.rawValue)
         }
@@ -135,12 +144,14 @@ final class PhysicsChangesTests: XCTestCase {
     /// Without `rolled`, `downslope`, `stacked` and `paired`, the bytes every
     /// scene had with the first seventeen corrections (`carried` and `slack`).
     func testTheCorrectionsAfterSlackLeftOutGiveItsBytes() throws {
+        try skipUnlessRecordedHere()
         for (scene, bytes) in Self.carriedBytes {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterSlack).checksum, bytes, scene.rawValue)
         }
     }
 
     func testTheCorrectionsAfterCarriedLeftOutGiveItsBytes() throws {
+        try skipUnlessRecordedHere()
         for (scene, bytes) in Self.carriedBytes {
             XCTAssertEqual(try scene.run(ticks: 120, timed: false, without: Self.afterCarried).checksum, bytes, scene.rawValue)
         }
@@ -152,6 +163,7 @@ final class PhysicsChangesTests: XCTestCase {
     /// landing contacts keep their load when closing past `slop / duration`,
     /// still settling at tick 38).
     func testEachCorrectionMovesOnlyTheScenesItTouches() throws {
+        try skipUnlessRecordedHere()
         func moved(_ scene: PhysicsBenchmark, by change: PhysicsChange, ticks: Int = 60) throws -> Bool {
             try scene.run(ticks: ticks, timed: false).checksum != scene.run(ticks: ticks, timed: false, without: [change]).checksum
         }

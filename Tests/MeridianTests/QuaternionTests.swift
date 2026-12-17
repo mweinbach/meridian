@@ -87,7 +87,9 @@ final class QuaternionTests: XCTestCase {
     func testCodingIsAFourComponentArrayAndValidationRejectsNonUnit() throws {
         let q = Quaternion(pitch: 0.31, yaw: 0.6, roll: 0.2)
         let data = try JSONEncoder().encode(q)
-        XCTAssertEqual(try JSONSerialization.jsonObject(with: data) as? [Double], [q.x, q.y, q.z, q.w])
+        let written = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [Double])
+        XCTAssertEqual(written.count, 4)
+        for (found, wanted) in zip(written, [q.x, q.y, q.z, q.w]) { XCTAssertEqual(found, wanted, accuracy: 1e-15) }
         XCTAssertEqual(try JSONDecoder().decode(Quaternion.self, from: data), q)
         XCTAssertThrowsError(try JSONDecoder().decode(Quaternion.self, from: Data("[0,0,1]".utf8)))
         XCTAssertThrowsError(try JSONDecoder().decode(Quaternion.self, from: Data("[0,0,0,1,0]".utf8)))

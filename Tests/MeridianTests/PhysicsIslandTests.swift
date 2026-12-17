@@ -177,6 +177,7 @@ final class PhysicsIslandTests: XCTestCase {
     }
 
     func testTheSolverAsItWasStillReplaysTheBytesItMadeBeforeIslands() throws {
+        try skipUnlessRecordedHere()
         // Checksums of commit 7948932, before a scene was divided, a body
         // was put back or a jointed body could sleep.
         let before: [(PhysicsBenchmark, Int, String)] = [

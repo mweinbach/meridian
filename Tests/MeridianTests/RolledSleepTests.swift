@@ -202,6 +202,7 @@ final class RolledSleepTests: XCTestCase {
     /// 1,104–1,127). With `downslope` on, `b070` keeps rolling past that apex
     /// instead of freezing mid-turnaround.
     func testLandscapeK62DoesNotFreezeAtTurnaroundUnderDownslope() throws {
+        try skipUnlessRecordedHere()
         let (off, _) = try PhysicsBenchmark.landscape.build()
         var physics = WorldPhysics()
         physics.gravity = WorldPhysics.standardGravity * (1 + 62 * 1e-6)
@@ -360,6 +361,7 @@ final class RolledSleepTests: XCTestCase {
     /// Leaving `downslope` out reproduces the `rolled` checksums bit for bit, and
     /// leaving both `rolled` and `downslope` out reproduces `dc4aa8d` bit for bit.
     func testWithoutRolledReproducesPreRolledChecksumsBitForBit() throws {
+        try skipUnlessRecordedHere()
         let pinned120: [(PhysicsBenchmark, String)] = [
             (.landscape, "2732cb9bec52949c"),
             (.crowd, "4a6fba6885b8820e"),

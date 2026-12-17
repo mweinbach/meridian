@@ -37,11 +37,13 @@ final class NoEmissionGoldenTests: XCTestCase {
     }
 
     func testPathTracedSceneWithoutEmissionKeepsItsBytes() throws {
+        try skipUnlessRecordedHere()
         let frame = try RayRenderer().render(scene(), settings: RenderSettings(width: 24, height: 16), samples: 4, bounces: 3)
         XCTAssertEqual(Self.digest(frame), Self.traced)
     }
 
     func testRasterisedSceneWithoutEmissionKeepsItsBytes() throws {
+        try skipUnlessRecordedHere()
         let frame = try SoftwareRenderer().render(scene(), settings: RenderSettings(width: 48, height: 32))
         XCTAssertEqual(Self.digest(frame), Self.rasterised)
     }

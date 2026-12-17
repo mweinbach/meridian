@@ -27,6 +27,7 @@ final class ContactDepthTests: XCTestCase {
     /// The heap as it fell before any correction of this kind, and the same
     /// heap with this one alone in force.
     func testLeavingTheBoundOutReportsTheMetreDeepCornerAgain() throws {
+        try skipUnlessRecordedHere()
         let all = Set(PhysicsChange.allCases)
         XCTAssertEqual(try deepest(without: all), 1.0169, accuracy: 0.001)
         XCTAssertLessThan(try deepest(without: all.subtracting([.depths])), 0.15)

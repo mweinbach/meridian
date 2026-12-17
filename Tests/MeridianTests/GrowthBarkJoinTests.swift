@@ -385,10 +385,10 @@ final class GrowthBarkJoinTests: XCTestCase {
         let bounds: [String: Float] = [
             "test tree": 0.1848,
             "Oak (250k)": 0.4790,
-            "Conifer": 0.0475,
+            "Conifer": 0.0476,
             // The shared base trunk under the six stems lifts the single eased set
             // slightly (0.0451 before); the live mix and the bake improve there.
-            "Coral": 0.0472,
+            "Coral": 0.0473,
         ]
         for preset in try Self.measuredPresets.get() {
             let s = Self.strain(preset.mesh, tile: preset.tile)

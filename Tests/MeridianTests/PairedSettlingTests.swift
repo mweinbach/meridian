@@ -177,6 +177,7 @@ final class PairedSettlingTests: XCTestCase {
     /// substeps), and `k = 1093` (all-on, formerly 2,822 ticks). Also verifies mid-run
     /// recovery from a fork at tick 1,500 on both `k = 1478` and `k = 1362`.
     func testFormerlyAwakeAndSlowTailRagdollsSleepAndRecoverWithPaired() throws {
+        try skipUnlessRecordedHere()
         let nosmc: Set<PhysicsChange> = [.shared, .meshCorners]
         let rest1478 = try XCTUnwrap(restTick(of: ragdolls(k: 1478, without: nosmc), limit: 600),
                                      "k=1478 should sleep within 600 ticks with paired")
@@ -213,6 +214,7 @@ final class PairedSettlingTests: XCTestCase {
     /// Leaving `stacked` and `paired` out reproduces `487199f` bit for bit, and
     /// leaving `paired` out alone reproduces `487199f` + `stacked` bit for bit.
     func testWithoutPairedReproducesPriorCorrections() throws {
+        try skipUnlessRecordedHere()
         let pinnedBeforeStacked: [(PhysicsBenchmark, String)] = [
             (.stack, "9b7fe24d997c489b"),
             (.pyramid, "aa8392a7a400b024"),

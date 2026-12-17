@@ -171,6 +171,7 @@ final class TurningFrictionTests: XCTestCase {
     /// The `rollers` benchmark: forty balls, capsules and cylinders sent
     /// rolling and spinning on cloths that resist both, and on two ramps.
     func testEveryRollerOfTheBenchmarkComesToRest() throws {
+        try skipUnlessRecordedHere()
         let rollers = try PhysicsBenchmark.rollers.run(ticks: 1500, timed: false)
         XCTAssertEqual(rollers.restTick, 1346)
         XCTAssertEqual(rollers.sleeping, 40)

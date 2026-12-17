@@ -60,7 +60,7 @@ final class USDCommandTests: XCTestCase {
         try call(#"{"op":"assert","path":"/visualMaterials/Hull/metallic","equals":1}"#)
         try call(#"{"op":"assert","path":"/visualMaterials/Hull/physicalMaterial","equals":"metal"}"#)
         XCTAssertNotNil(session.game.visualMaterial(named: "Hull")?.orm)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Fresh/models/Hull/Hull.obj").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Fresh/Models/Hull/Hull.obj").path))
         try call(#"{"op":"save"}"#)
         let scene = try XCTUnwrap(session.link?.scene)
         try call(#"{"op":"reset"}"#)

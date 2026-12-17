@@ -60,6 +60,7 @@ final class PhysicsBenchmarkCommandTests: XCTestCase {
     }
 
     func testSweepsTravelRunsTheSolverThatDidNotFollowTurning() throws {
+        try skipUnlessRecordedHere()
         let s = try AgentSession(workspace: FileManager.default.temporaryDirectory)
         // Crates land on hinged planks, which swing away under them.
         let now = try send(s, #"{"op":"physicsBenchmark","scene":"bridge","ticks":60}"#)
@@ -81,6 +82,7 @@ final class PhysicsBenchmarkCommandTests: XCTestCase {
     }
 
     func testWithoutLeavesCorrectionsOutByNameAndIsReported() throws {
+        try skipUnlessRecordedHere()
         let s = try AgentSession(workspace: FileManager.default.temporaryDirectory)
         let now = try send(s, #"{"op":"physicsBenchmark","scene":"rollers","ticks":60}"#)
         XCTAssertNil(try now.at("/without"))

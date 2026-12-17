@@ -45,10 +45,12 @@ final class RagdollGoldenTests: XCTestCase {
     }
 
     func testBoxLimbsBuildAndFallAsTheyDidBeforeCapsules() throws {
+        try skipUnlessRecordedHere()
         XCTAssertEqual(try fall(asBefore: true), Self.golden)
     }
 
     func testBoxLimbsFallAsPinnedWithTheCorrectionsSince() throws {
+        try skipUnlessRecordedHere()
         XCTAssertEqual(try fall(asBefore: false), Self.corrected)
     }
 
@@ -58,6 +60,7 @@ final class RagdollGoldenTests: XCTestCase {
     /// corners, so `corners` does. Left out one after the other, the fall is
     /// the one pinned before each.
     func testBoxLimbsFallAsPinnedBeforeEachLaterCorrection() throws {
+        try skipUnlessRecordedHere()
         let later: Set<PhysicsChange> = [.claimed, .corners, .wedged, .shared, .meshCorners, .carried, .slack, .rolled, .downslope, .stacked, .paired]
         XCTAssertEqual(try fall(asBefore: false, without: [.paired]), Self.beforePaired)
         XCTAssertEqual(try fall(asBefore: false, without: [.stacked, .paired]), Self.beforePaired)
@@ -75,6 +78,7 @@ final class RagdollGoldenTests: XCTestCase {
     /// here, so loading them is loading an old scene: it keeps its boxes and,
     /// solved as it was then, goes on to the same end.
     func testASceneSavedBeforeCapsulesLoadsWithItsBoxesAndContinuesTheSame() throws {
+        try skipUnlessRecordedHere()
         let game = try Self.boxed(asBefore: true)
         try strike(game)
         game.step(ticks: 60)

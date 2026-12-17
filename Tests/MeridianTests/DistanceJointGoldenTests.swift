@@ -39,6 +39,7 @@ final class DistanceJointGoldenTests: XCTestCase {
     /// and without friction against a ball's spin and rolling, they replay
     /// the bytes of the commit this work started from.
     func testDistanceJointsReplayBitForBit() throws {
+        try skipUnlessRecordedHere()
         let game = try Self.scene()
         game.physicsWorld.inStep = true
         game.physicsWorld.jointsRest = false

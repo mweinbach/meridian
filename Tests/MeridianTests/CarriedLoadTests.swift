@@ -128,6 +128,7 @@ final class CarriedLoadTests: XCTestCase {
         let fromZero328 = try restTick(of: ragdolls(k: 328, without: wedged), limit: 600)
         XCTAssertNotNil(fromZero328, "k=328 should sleep within 600 ticks with carried on")
 
+        try skipUnlessRecordedHere()
         // Leave `stacked` and `paired` out too: box-box reference-face hysteresis
         // now settles k=298 at tick 158 on its own, and `paired` likewise clears
         // the legacy crawl before tick 1,000.

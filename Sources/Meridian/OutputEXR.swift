@@ -75,10 +75,6 @@ extension HDRFrame {
             try handle.write(contentsOf: row)
         }
         try handle.close()
-        if fm.fileExists(atPath: url.path) {
-            _ = try fm.replaceItemAt(url, withItemAt: destination)
-        } else {
-            try fm.moveItem(at: destination, to: url)
-        }
+        try fm.install(destination, at: url)
     }
 }
