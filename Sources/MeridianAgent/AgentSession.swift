@@ -1103,7 +1103,13 @@ public final class AgentSession {
         let url = try SceneAsset.resolve(expanded(path), root: root)
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path, isDirectory: &directory),
-              directory.boolValue else { throw Fault("Parent directory must exist: \(path)") }
+              directory.boolValue else {
+            // Without a project, @models is an ordinary folder name.
+            if path.hasPrefix("@"), link == nil, pendingProject == nil {
+                throw Fault("\(path) is in a project folder, and no project is open. Use linkProject, or start meridian with --linked or --project PATH.", code: "noProject")
+            }
+            throw Fault("Parent directory must exist: \(path)")
+        }
         return url
     }
 

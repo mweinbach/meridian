@@ -36,13 +36,7 @@ extension AgentSession {
     }
 
     func expanded(_ path: String) throws -> String {
-        guard let project = link?.project ?? pendingProject?.project else {
-            guard !path.hasPrefix("@") else {
-                throw Fault("\(path) is in a project folder, and no project is open. Use linkProject, or start meridian with --linked or --project PATH.", code: "noProject")
-            }
-            return path
-        }
-        return try project.manifest.expand(path)
+        try (link?.project ?? pendingProject?.project)?.manifest.expand(path) ?? path
     }
 
     func workspaceURL(_ path: String) throws -> URL {
