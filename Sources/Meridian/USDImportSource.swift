@@ -83,6 +83,9 @@ struct USDSource {
         return (node, String(split[1]))
     }
 
+    /// Whether the prim ignores every transform above it.
+    func resets(_ prim: USDPrim) -> Bool { value(prim, "xformOpOrder")?.items.first?.text == "!resetXformStack!" }
+
     /// The prim's local transform from its `xformOpOrder`, as USD row vectors.
     func local(_ prim: USDPrim, at time: Double? = nil) throws -> USDAffine {
         var matrix = USDAffine.identity

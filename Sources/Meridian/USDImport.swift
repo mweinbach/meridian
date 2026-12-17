@@ -115,8 +115,10 @@ struct USDImportPlan {
         guard prim.specifier == "def", prim.metadata["active"]?.number != 0 else { return }
         if ["Material", "Shader", "NodeGraph", "GeomSubset"].contains(prim.type) { return }
         let local = try source.local(prim)
-        let reset = source.value(prim, "xformOpOrder")?.items.first?.text == "!resetXformStack!"
+        let reset = source.resets(prim)
         let world = local.then(reset ? source.stage : parentWorld)
+        // Nor does it follow an entity above it that moves later.
+        let parent = reset ? options.parent.flatMap { placed[$0] == nil ? nil : $0 } : parent
         worlds[prim.path] = world
         switch prim.type {
         case "Mesh":
@@ -126,7 +128,7 @@ struct USDImportPlan {
             let meshes = kept.filter { $0.type == "Mesh" }
             var owner = parent
             // An entity hides everything under it, so a mesh that is hidden on its own stays apart from its siblings.
-            let folds = meshes.count == 1 && prim.type != "Scope"
+            let folds = meshes.count == 1 && prim.type != "Scope" && !source.resets(meshes[0])
                 && (kept.count == 1 || meshes[0].attributes["visibility"]?.everReads("invisible") != true)
             if folds {
                 worlds[meshes[0].path] = try source.local(meshes[0]).then(world)

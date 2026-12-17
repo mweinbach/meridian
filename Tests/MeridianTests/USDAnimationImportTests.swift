@@ -287,6 +287,57 @@ final class USDAnimationImportTests: XCTestCase {
         XCTAssertTrue(report.warnings.contains { $0.contains("Mad turns too far") }, "\(report.warnings)")
     }
 
+    /// A prim that resets its transform stack ignores the transforms above it, at rest and in motion.
+    func testAResetTransformStackIgnoresWhatIsAbove() throws {
+        let mesh = """
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+        """
+        let slide = "double3 xformOp:translate.timeSamples = { 0: (10, 0, 0), 60: (20, 0, 0) }"
+        let url = try write(stage("""
+            def Xform "Cart" {
+                \(slide)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+                def Mesh "Free" {
+                    uniform token[] xformOpOrder = ["!resetXformStack!"]
+            \(mesh)
+                }
+            }
+            def Xform "Wagon" {
+                \(slide)
+                token visibility = "invisible"
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+                def Mesh "Bed" {
+            \(mesh)
+                }
+                def Xform "Flag" {
+                    double3 xformOp:translate = (1, 2, 3)
+                    uniform token[] xformOpOrder = ["!resetXformStack!", "xformOp:translate"]
+                    def Mesh "Cloth" {
+            \(mesh)
+                    }
+                }
+            }
+
+            """))
+        let game = Game(seed: 3, terrain: false)
+        try game.upsert(Entity(id: "Root", position: D3(5, 0, 0)))
+        for parent in [nil, "Root"] {
+            let into = try game.fork()
+            let (imported, _) = try load(url, into: into) { $0.sequence = "Roll"; $0.parent = parent }
+            let free = try XCTUnwrap(imported.entities["Free"]), flag = try XCTUnwrap(imported.entities["Flag"])
+            let offset = parent == nil ? 0.0 : 5
+            XCTAssertNil(imported.entities["Cart"], "its only mesh stands alone")
+            XCTAssertEqual(free.position, D3(-offset, 0, 0))
+            XCTAssertEqual(flag.position, D3(1 - offset, 2, 3))
+            XCTAssertEqual([free.parent, flag.parent], [parent, parent])
+            XCTAssertEqual(flag.hidden, true, "visibility still comes from above")
+            let labels = Set(try XCTUnwrap(imported.cutscenes["Roll"]?.tracks).map(\.label))
+            XCTAssertEqual(labels, ["entity:Wagon.position"])
+        }
+    }
+
     /// A start between two samples opens on the pose between them.
     func testSamplesBeforeTheStartSetTheOpeningPose() throws {
         let slide = "double3 xformOp:translate.timeSamples = { 0: (0, 0, 0), 20: (20, 0, 0) }"

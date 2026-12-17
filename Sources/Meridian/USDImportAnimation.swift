@@ -13,10 +13,11 @@ extension USDImportPlan {
         var times: [String: [Double]] = [:], early = false
         for e in entities {
             guard let path = frames[e.id], let prim = source.layer.index[path] else { continue }
-            var set = Set<Double>()
+            var set = Set<Double>(), moves = true
             for p in prims(of: e) {
                 set.formUnion(p.attributes["visibility"]?.sampleTimes ?? [])
-                if p.path == folded[e.id] { continue }
+                if p.path == folded[e.id] || !moves { continue }
+                moves = !source.resets(p)
                 for (attribute, value) in p.attributes where attribute.hasPrefix("xformOp:") { set.formUnion(value.sampleTimes) }
             }
             if e.camera?.focalLength != nil {
@@ -135,6 +136,7 @@ extension USDImportPlan {
                     (try? USDSource.operation(name, $0, path: p.path))?.t ?? .zero != .zero
                 }
             }
+            if source.resets(p) { break }
         }
         guard !turns.isEmpty, times.count > 1 else { return times }
         func angles(_ op: USDAttribute, _ t: Double) -> [Double] {
@@ -170,8 +172,7 @@ extension USDImportPlan {
         while let p = node { path.append(p); node = p.parent }
         var world = source.stage
         for p in path.reversed() {
-            let reset = source.value(p, "xformOpOrder")?.items.first?.text == "!resetXformStack!"
-            world = try source.local(p, at: time).then(reset ? source.stage : world)
+            world = try source.local(p, at: time).then(source.resets(p) ? source.stage : world)
         }
         return world
     }
