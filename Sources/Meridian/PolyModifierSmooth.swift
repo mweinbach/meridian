@@ -3,9 +3,9 @@ import Foundation
 extension PolyMesh {
     /// Laplacian smoothing of the selected vertices, `count` rounds of moving
     /// each one `amount` of the way to the weighted mean of its neighbours.
-    /// `uniform` weighs every neighbour alike; `cotangent` weighs an edge by
-    /// the cotangents of the angles facing it in the faces' triangles, so the
-    /// surface relaxes toward its own shape rather than toward even edges.
+    /// `uniform` weighs every edge neighbour alike; `cotangent` weighs each
+    /// side of the faces' triangles by the cotangents of the angles facing it,
+    /// so the surface relaxes toward its own shape rather than toward even edges.
     /// `preserve` follows each step with Taubin's inflating step, which keeps
     /// the volume instead of shrinking it. Open boundaries move `along`
     /// themselves (default), stay `fixed`, or move `free`ly like any vertex.
@@ -21,33 +21,43 @@ extension PolyMesh {
         // Neighbours of each vertex with their weights, fixed for every round when uniform.
         var rings = [[(Int, Double)]](repeating: [], count: vertexCount)
         func weights(_ p: [D3]) {
-            var edgeWeight = [Double](repeating: 0, count: edgeCount)
+            // Cotangent weights come from the faces' triangles, diagonals inside polygons included, so a flat patch
+            // stays exactly where it is however uneven its polygons are.
+            var cot = [[(Int, Double)]](repeating: [], count: cotangent ? vertexCount : 0)
             if cotangent {
                 for f in 0..<faceCount {
                     var tri: [Int] = []
                     triangulate(f, normal: faceNormal(f)) { h in
-                        tri.append(h)
+                        tri.append(corners[h])
                         guard tri.count == 3 else { return }
                         for k in 0..<3 {
-                            // The angle at corner k faces the edge between the other two corners.
-                            let a = corners[tri[(k + 1) % 3]], b = corners[tri[(k + 2) % 3]], o = p[corners[tri[k]]]
+                            // The angle at corner k faces the side between the other two corners.
+                            let a = tri[(k + 1) % 3], b = tri[(k + 2) % 3], o = p[tri[k]]
                             let u = p[a] - o, w = p[b] - o
                             let c = D3(u.y * w.z - u.z * w.y, u.z * w.x - u.x * w.z, u.x * w.y - u.y * w.x)
                             let sine = (c * c).sum().squareRoot()
-                            guard sine > 1e-30, let e = edge(between: a, b) else { continue }
-                            edgeWeight[e] += (u * w).sum() / sine / 2
+                            guard sine > 1e-30 else { continue }
+                            let weight = (u * w).sum() / sine / 2
+                            for (from, to) in [(a, b), (b, a)] {
+                                if let i = cot[from].firstIndex(where: { $0.0 == to }) { cot[from][i].1 += weight }
+                                else { cot[from].append((to, weight)) }
+                            }
                         }
                         tri.removeAll(keepingCapacity: true)
                     }
                 }
             }
             for v in 0..<vertexCount where chosen[v] {
+                if cotangent && !(border == "along" && boundary[v]) {
+                    // Obtuse triangles give negative cotangents; a small floor keeps every neighbour pulling.
+                    rings[v] = cot[v].map { ($0.0, max($0.1, 1e-4)) }
+                    continue
+                }
                 var ring: [(Int, Double)] = []
                 for e in vertexEdges(v) {
                     if border == "along" && boundary[v] && !isBoundary(edge: e) { continue }
                     let (a, b) = edgeVertices(e)
-                    // Obtuse triangles give negative cotangents; a small floor keeps every neighbour pulling.
-                    ring.append((a == v ? b : a, cotangent ? max(edgeWeight[e], 1e-4) : 1))
+                    ring.append((a == v ? b : a, 1))
                 }
                 rings[v] = ring
             }
@@ -72,15 +82,5 @@ extension PolyMesh {
             if mu != 0 { step(mu) }
         }
         return try moving(p.map { V3($0) })
-    }
-
-    /// The edge joining two vertices, if any.
-    func edge(between a: Int, _ b: Int) -> Int? {
-        for h in outgoing(a) {
-            if target(h) == b { return edges[h] }
-            let back = prev(h)
-            if corners[back] == b { return edges[back] }
-        }
-        return nil
     }
 }

@@ -66,6 +66,7 @@ extension PolyMesh {
                 else { vs += replace[h]; cs += corner[h] }
             }
             builder.face(vs, cs, part: parts[f])
+            builder.sources[builder.faceCount - 1] = f
         }
         // Both ends of a side slide inward. Past the middle the face turns inside out.
         for h in 0..<cornerCount where !replace[h].isEmpty && !replace[next(h)].isEmpty {
@@ -170,6 +171,7 @@ extension PolyMesh {
                 else { vs += replace[h]; cs += corner[h] }
             }
             builder.face(vs, cs, part: parts[f])
+            builder.sources[builder.faceCount - 1] = f
         }
         for v in 0..<vertexCount where chosen[v] && !isBoundary(vertex: v) {
             var vs: [Int] = [], cs: [V2] = []
