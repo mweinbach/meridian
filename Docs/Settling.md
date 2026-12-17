@@ -1,6 +1,6 @@
 # Driven bodies, friction against turning, and bodies that settle
 
-Seventeen corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
+Eighteen corrections to the rigid-body solver. Each can be left out for a measurement, so that a number from before it can be had again and a number that moved can be laid at the right door. A game always runs with all of them, and none is saved with a scene.
 
 | `without` | What it leaves out |
 | --- | --- |
@@ -21,13 +21,14 @@ Seventeen corrections to the rigid-body solver. Each can be left out for a measu
 | `meshCorners` | `corners` applied against a triangle mesh where the other body meets it with a corner or an edge rather than a face |
 | `carried` | An already-touching sustained slice closing below 0.5 m/s keeps its solved contact load when the velocity solve still leaves closing speed past `slop / Game.timeStep` (`slop / duration` on a flat face patch with a centroid `meanSupport` row), excluding contested islands where `IslandSolver.settle` ran |
 | `slack` | A zero-`maxForce` spring (such as `Ragdoll.slack`) is not treated as an active spring by `IslandSolver.hold` or `PhysicsRest.settle` |
+| `paired` | Speculative rigid joint stops (`gap ≥ 0`) also project in the position pass, and awake dynamic-dynamic box-box pairs with a kept contact load retain a `min(0.1 mm, 0.5 · margin)` persistence skin in `BoxTest.overlaps` |
 
 ```sh
 .build/release/meridian call physicsBenchmark '{"scene":"ragdolls","ticks":600,"without":"spin,stops"}'
 .build/release/meridian call physicsBenchmark '{"ticks":120,"without":"all"}'
 ```
 
-`"without":"all"` gives every checksum the benchmark had before them, `"without":"springs,rollingLoad,held,claimed,corners,wedged,shared,meshCorners,carried,slack"` every one it had with the first seven, `"without":"held,claimed,corners,wedged,shared,meshCorners,carried,slack"` every one `rollingLoad` gave on its own, `"without":"claimed,corners,wedged,shared,meshCorners,carried,slack"` every one it had with `held`, `"without":"shared,meshCorners,carried,slack"` every one it had with `wedged`, `"without":"carried,slack"` every one it had with `shared` and `meshCorners`, and `"without":"slack"` every one it had with `carried`. In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to the bytes before and now, five each to the bytes of `held` and of `wedged`, and six each to the bytes of `shared`/`meshCorners` and of `carried`. A fork and a load keep the switches of the game they came from.
+`"without":"all"` gives every checksum the benchmark had before them, `"without":"springs,rollingLoad,held,claimed,corners,wedged,shared,meshCorners,carried,slack,paired"` every one it had with the first seven, `"without":"held,claimed,corners,wedged,shared,meshCorners,carried,slack,paired"` every one `rollingLoad` gave on its own, `"without":"claimed,corners,wedged,shared,meshCorners,carried,slack,paired"` every one it had with `held`, `"without":"shared,meshCorners,carried,slack,paired"` every one it had with `wedged`, `"without":"carried,slack,paired"` every one it had with `shared` and `meshCorners`, `"without":"slack,paired"` every one it had with `carried`, and `"without":"paired"` every one it had with `slack` (commit `dc4aa8d`). In Swift the same switch is `PhysicsBenchmark.run(without:)`, and `PhysicsChangesTests` holds six scenes to the bytes before and now, five each to the bytes of `held` and of `wedged`, and six each to the bytes of `shared`/`meshCorners` and of `carried`/`slack`. A fork and a load keep the switches of the game they came from.
 
 ## A body a motor drives
 
@@ -346,6 +347,35 @@ In ablation (measured at `716c596`, before the flat-face `carried` floor), fixin
 
 `SlackDriveTests` verifies `Joint.Spring.active` and `Joint.gives(activeOnly:)`, exact equivalence between `Ragdoll.slack` and `drive = nil`, tick-1,500 recovery in 24 ticks plus previously creeping gravities, and bit-identity on `cart` and `sprung`. `RagdollCapsuleTests.testALimpCapsuleFigureLiesOnTheFloorAndFallsAsleep` is restored to assert sleep at 4 substeps with all 17 corrections on (raising the `is down` height bound from `0.45` to `0.50 m` because the top shoulder `RightArm` of the left-side-lying figure rests at `0.450 m` at `k = 0` — `0.461 m` before the flat-face floor, matching `drive = nil` verbatim).
 
+## Coupled stops and pinched pairs
+
+At commit `dc4aa8d` (all seventeen corrections), running box-limbed `ragdolls` over `k = 0..2,879` (2,880 gravities per config) left `0/2,880` awake with all seventeen on (`9` runs `≥ 1,000` ticks, max `2,822` at `k = 1,093`, median `170.0`, mean `189.6`) and `1/2,880` awake with `shared` and `meshCorners` left out (`k = 1,478` in `k = 960–1,919`, `66/88` asleep; `9` runs `≥ 1,000`, median `171.0`, mean `192.7`). Tracing `k = 1,478` and the slowest surviving tails showed two distinct, orthogonal substep-alternating mechanisms:
+
+1. **Unprojected speculative rigid stops.** On `k = 1,362` (`without: [.shared, .meshCorners]`, `2,244` ticks; also `k = 1,267` at `2,341`, `k = 2,699` at `2,739`, and mirror-image `doll6.armL` on `k = 1,861` at `2,335` with all seventeen on), the isolated 11-body `doll4` island stays awake with zero parting contacts. `doll4.armR` (2 kg box resting on floor contacts `f = 8216` and `f = 8193`) alternates every substep between its shoulder twist stop (`slot 3`, limit `±0.80 rad`) and cone stop (`slot 4`, `1.30 rad`), flipping loads `0 ↔ −2.22 N·m` (`slot 3`), `−7.54 ↔ 0 N·m` (`slot 4`), `26.31 ↔ 39.72 N` (`f = 8216`), and `136.89 ↔ 145.68 N` (`f = 8193`, with post-solve normal velocity flipping `−0.00710 ↔ +0.00306 m/s`). On the even substep (`twist = +0.80458 rad`, `gap = −4.58 mrad`), `slot 3` sets `projects = true` (`correction = −0.00422 rad`); because the forward position pass solves contacts before mechanisms, the shoulder turn (`angShift.x = +0.005514 rad`) clears the stop to `twist = +0.79875 rad` (`gap = +1.25 mrad`) while pressing `f = 8193` down (`shN = −0.000011 m` vs `cor = +0.000215 m`, leaving `d = +0.000473 m`). On the odd substep (`gap > 0`), `JointRow.limit` (`JointRows.swift`) built `slot 3` speculatively in velocity (`bias = −0.3012 rad/s`, letting `ωx` whip to `−0.31226 rad/s`) but left `projects = false` in position, so `f = 8193` (`cor = +0.000394 m`) rolled `armR` unchecked by `angShift.x = −0.004335 rad` straight back past `0.80 rad`.
+2. **Zero-skin transient parting between pinched dynamic boxes.** On the awake `k = 1,478` run (`without: [.shared, .meshCorners]`, 22 bodies awake: `doll4` + `doll6`, not `doll4.armR`; also `k = 2,418`, `570`, `344` and all-on `k = 1,093`, `1,148`, `1,557`, `792`), `doll4`'s legs (`thighR` 8 kg, `shinR` 4 kg, `thighL`, `shinL`) pinch `doll6.forearmR` (1.5 kg) onto the floor (`f = 8856`, `8833`). At tick `2,001`, substep `0`, `doll4.thighR <-> doll6.forearmR` (`f = 1048751`, edge-edge, `d = +0.00043 m`) arrives cold, solves to `74.87 N` with a positive residual (`postN = +0.00815 m/s`, so `carried` does not fire and drops the load), `doll4.shinR <-> doll6.forearmR` (`f = 1048749`) solves to `66.50 N` (`postN = −0.00026 m/s`, dropped), and `doll6.forearmR <-> floor` jumps from `11.87 + 21.29 N` to `84.74 + 53.47 N` (`CARRY`). Because the forward position pass solves floor contacts first and `doll4–doll6` contacts last, `thighR–forearmR` shifts past its overlap (`shN = +0.00048 m > d = +0.00043 m`, leaving `0.05 mm` of clearance plus `+0.00815 · dt = 0.034 mm` drift). Because `BoxTest.overlaps` (`PhysicsCollision.swift`) rejected `overlap < 0`, `thighR–forearmR` vanishes on substep `1` (and both `thighR` and `shinR` vanish on substep `3`), `forearmR–floor` unloads (`138.2 → 86.9 → 128.5 → 32.2 N`), and the legs fall back in to repeat the cycle.
+
+Mid-run snapshot ablation across 12 `dc4aa8d` slow/awake runs (ticks after snapshot to sleep; `600+` remains awake; snapshots taken at tick `1,500` for `1478n`, `1,200` for `1362n`, `2418n`, `1093a`, `2699a`, `1267a`, `1861a`, `1148a`, `1,000` for `1557a`, and `800` for `570n`, `344n`, `792a`):
+
+| Variant | `1478n` | `1362n` | `2418n` | `570n` | `344n` | `1093a` | `2699a` | `1267a` | `1861a` | `1148a` | `1557a` | `792a` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dc4aa8d` (base) | 600+ | 600+ | 600+ | 553 | 509 | 600+ | 600+ | 600+ | 600+ | 600+ | 600+ | 408 |
+| 48 vel / 20 pos iters | 600+ | 30 | 24 | 22 | 2 | 34 | 10 | 15 | 35 | 22 | 19 | 22 |
+| Speculative stop proj. only | 600+ | 25 | 600+ | 600+ | 509 | 600+ | 11 | 11 | 29 | 600+ | 600+ | 495 |
+| Box-box 0.1 mm skin only | 20 | 600+ | 24 | 21 | 2 | 6 | 600+ | 600+ | 600+ | 22 | 19 | 22 |
+| Both (`paired`, dyn-dyn cached) | 25 | 25 | 24 | 21 | 2 | 6 | 15 | 11 | 29 | 22 | 19 | 22 |
+
+With `paired`, both halves are fixed directly:
+
+1. **Speculative rigid stop projection (`JointRow.limit`, `JointRows.swift`).** When a rigid stop or swing cone (`MechanismLink.build`, `JointLink.swift`, gated by `MechanismState.projectsStops = changes.paired`) is built speculatively (`gap ≥ 0`), it also sets `projects = true`, `correction = low ? −gap : gap`, and the matching unilateral bound (`shiftLower = 0` or `shiftUpper = 0`), mirroring `PhysicsConstraint.project` for negative-depth contacts. Non-crossing shifts do zero work; a contact shift that would push past the stop is clamped at it, and `MechanismRows.answer` keeps the joint's locks satisfied at once.
+2. **Cached dynamic-dynamic box-box persistence skin (`BoxTest.overlaps`, `PhysicsCollision.swift`; `PhysicsWorld.simulate`, `PhysicsWorld.swift`).** When `changes.paired` is on, an awake dynamic-dynamic box-box pair (`shape == nil`, `radius == 0`, `!sleeping`, `bodies[slot(i)].inverseMass > 0 && bodies[slot(j)].inverseMass > 0`) that already holds a kept contact load (`!manifolds.loads(ManifoldCache.key(i, j)).isEmpty`) keeps `overlap ≥ −min(ContactPatch.persistenceSkin, 0.5 · margin)` where `persistenceSkin = 0.0001 m` (capped at half `BoxTest.margin` so `faceContacts` retains the closest vertices on thin boxes; on every ragdoll limb and bridge plank `0.5 · margin ≥ 0.1 mm`). Cold pairs, sleeping pairs, triggers (which never enter `manifolds`), swept casts (`travel != .zero`), and dynamic-static pairs are untouched. Leaving `paired` out disables both changes and reproduces `dc4aa8d` bit for bit.
+
+Alternatives rejected during testing:
+- *Relaxing `carried` to positive residuals, load averaging (0.5×), or warm-start damping (0.8×) / dropping speculative limit warm starts*: relaxing `carried` left `1478n` and Class-1 runs at `600+` because `thighR–forearmR` physically vanishes on odd substeps; damping or zeroing speculative warm starts left all 12 snapshots at `600+`.
+- *Symmetric Gauss-Seidel / reversed position sweeps*: raw row reversal puts `meanSupport` centroids after face corners and keeps `stack` awake; placing mechanisms before contacts on odd iterations raises `ragdolls` joint drift from `0.30 mm` to `12.3 mm`; patch-preserving reversal left 2 runs `≥ 1,000` in `k = 0..959` (`max = 1,444`) and tripled `piles` velocity iterations (`7.44 → 23.12`).
+- *Cached or unconditional skin on dynamic-static box-box pairs*: giving `min(0.1 mm, 0.5 · margin)` to dynamic-static pairs too slowed `sprung` at 1 substep (`chain0` against its static rail) from `1,088` to `1,217` ticks, past `SpringSweepTests`'s `1,200`-tick bound, whereas restricting the persistence skin to dynamic-dynamic pairs leaves `sprung` at 1 substep (`1,088`, checksum `aca8d11aca6bf719`), `mill` at 1 substep (`31`, `eb678ad8e99d616`), `stack`, `piles`, `cart`, `rollers`, `loaded` and `field` bit-identical.
+
+`PairedSettlingTests` checks speculative rigid stop projection in `JointRow.limit` (no impulse when idle, exact clamping when crossing, velocity-only when disabled), `ContactPatch.intersect`'s `min(0.0001 m, 0.5 · margin)` persistence skin (including the tighter cap on 1 cm thin boxes), `PhysicsWorld.simulate`'s gating (kept only for cached awake dynamic-dynamic box-box pairs across a 0.05 mm gap, never for cold pairs, dynamic-static pairs, or `without: [.paired]`), sleep from tick 0 on `k = 1,478` (`without: [.shared, .meshCorners]`, `146`), `k = 1,362` (`without: [.shared, .meshCorners]`, `146`) and `k = 1,093` (all eighteen, `209`), mid-run recovery in `25` ticks from tick-1,500 forks on both `k = 1,478` and `k = 1,362` while the `without: [.paired]` controls stay awake, and bit-identity against `dc4aa8d` on nine benchmark scenes.
+
 ## Benchmark
 
 Four scenes were added to `physicsBenchmark`:
@@ -354,6 +384,101 @@ Four scenes were added to `physicsBenchmark`:
 - `rollers`: thirty-two balls, capsules and cylinders sent rolling at 1 to 3 m/s or spinning in place on cloths with `rolling` 0.05 and 0.02, and eight balls on two ramps of tangent 0.03 and 0.08 over the 0.05 cloth.
 - `sprung`: thirty-six bodies that springs push at thin things. Eight plates and twelve blades, all a centimetre thick, at two-centimetre walls and posts, four slabs at a floor, and two chains of four sprung links swung onto a rail. The springs run from 5 Hz to 10,000 Hz and from 10³ to 10¹⁵.
 - `loaded`: twenty-eight bodies on a rubber mat with no coefficient set: twelve balls and four drums of stone, wood, metal and rubber rolling at 1 m/s, two rubber balls of one size and 5 and 300 kg, and two boards of 20 and 400 kg, each carried on four rubber balls.
+
+### The last one, against `carried` and `slack`
+
+Release build (`-c release -Xswiftc -enable-testing`), Apple M5 Ultra, 16 December 2026, default solver settings, one thread, all in one binary, before being `"without":"paired"` (commit `dc4aa8d`). Rest ticks over 3,000 ticks; checksums at 120 ticks. `"without":"paired"` matches every `dc4aa8d` checksum below bit for bit (20 of 20). Ten of twenty scenes (`stack`, `chain`, `scatter`, `cart`, `piles`, `field`, `mill`, `rollers`, `sprung` and `loaded`) are unchanged and bit-identical through 3,000 ticks; the other ten are moved by `paired`.
+
+| Scene | Rest tick, `dc4aa8d` → now | Checksum at 120, `dc4aa8d` | Now | Moved by |
+| --- | --- | --- | --- | --- |
+| stack | 38 | `9b7fe24d997c489b` | the same | nothing |
+| pyramid | 29 | `aa8392a7a400b024` | `4949735a61099180` | paired |
+| chain | never | `2e9d3bc1517299c4` | the same | nothing |
+| pile | 584 → 454 | `e94fc52cf7f549b2` | `3c194b919e3cde76` | paired |
+| shapes | 386 → 355 | `9b5c483b0d7982db` | `a8c9a598783587a5` | paired |
+| landscape | 455 → 952 | `2732cb9bec52949c` | `198e4e732b524575` | paired |
+| scatter | 31 | `c75c75eb55985b54` | the same | nothing |
+| bridge | 1016 → 1091 | `8acd199983c68eac` | `2e5bc6fae9ed5991` | paired |
+| ragdolls | 159 → 165 | `ce3eec5b84835cd5` | `5fdbcf6cbb92eedc` | paired |
+| ragdolls, capsule limbs | 153 → 143 | `e69ce72dbb3ddb98` | `d25a2b457aa40c77` | paired |
+| cart | never | `2ee93e99dd290552` | the same | nothing |
+| piles | 28 | `a59047a2b1e5b51c` | the same | nothing |
+| mound | 632 → 798 | `93e9c518ff4bf36` | `fc211d4a18761b68` | paired |
+| field | 963 | `b5abfc41f282a0bb` | the same | nothing |
+| crowd | 96 → 95 | `4a6fba6885b8820e` | `ed43d6625a490671` | paired |
+| crowd, capsule limbs | 92 → 126 | `484c85b5dcba08ed` | `e1b4f5f6727da135` | paired |
+| mill | 29 | `2bd2ca21cfec1e1c` | the same | nothing |
+| rollers | 1347 | `97c29028d893c3c8` | the same | nothing |
+| sprung | 206 | `c3d1fb85ba01feed` | the same | nothing |
+| loaded | 1359 | `78fd2fe35d716497` | the same | nothing |
+
+Across substep counts at `k = 0`, `mill` (1 substep: `31`, `eb678ad8e99d616`) and `sprung` (1 substep: `1,088`, `aca8d11aca6bf719`) remain bit-identical, and `ragdolls` sleeps on every count in `[2, 3, 4, 6, 8]` (box limbs: `333 → 151`, `168 → 162`, `159 → 165`, `181 → 164`, `177 → 170`; capsule limbs: `272 → 466`, `168 → 190`, `153 → 143`, `255 → 238`, `151 → 167`). `"without":"paired"` reproduces every `dc4aa8d` checksum above, and `"without":"all"` still reproduces every checksum from before all eighteen corrections.
+
+**Ragdolls and `Courier`, under many gravities** (`g · (1 + k · 10⁻⁶)`, 3,000 ticks, awake counted as 3,000, default 4 substeps):
+
+| Rest tick | Runs | Median: `dc4aa8d` → now | Mean: `dc4aa8d` → now | p95 | p99 | Max | `≥ 1,000` | Awake |
+| --- | ---: | --- | --- | --- | --- | --- | --- | --- |
+| ragdolls, k 0–59 | 60 | 176.0 → 165.0 | 180.8 → 171.7 | 235 → 223 | 264 → 349 | 264 → 349 | 0 → 0 | 0 → 0 |
+| ragdolls, k 0–239 | 240 | 172.5 → 167.0 | 180.5 → 177.8 | 235 → 235 | 306 → 353 | 558 → 836 | 0 → 0 | 0 → 0 |
+| ragdolls, k 240–479 | 240 | 171.5 → 169.0 | 191.4 → 177.3 | 299 → 227 | 640 → 283 | 860 → 788 | 0 → 0 | 0 → 0 |
+| ragdolls, k 480–959 | 480 | 172.5 → 167.0 | 194.6 → 176.2 | 316 → 229 | 527 → 401 | 1,208 → 528 | 1 → 0 | 0 → 0 |
+| ragdolls, k 0–959 | 960 | 172.0 → 167.0 | 190.3 → 176.9 | 297 → 229 | 536 → 369 | 1,208 → 836 | 1 → 0 | 0 → 0 |
+| ragdolls, k 960–1,919 | 960 | 171.0 → 168.0 | 196.7 → 173.9 | 269 → 225 | 731 → 298 | 2,822 → 442 | 7 → 0 | 0 → 0 |
+| ragdolls, k 1,920–2,879 | 960 | 168.0 → 166.0 | 181.8 → 173.8 | 244 → 222 | 404 → 325 | 2,739 → 927 | 1 → 0 | 0 → 0 |
+| **ragdolls, pooled 0–2,879** | **2,880** | **170.0 → 167.0** | **189.6 → 174.9** | **266 → 225** | **527 → 327** | **2,822 → 927** | **9 → 0** | **0 → 0** |
+| ragdolls (`without: shared,meshCorners`), k 0–239 | 240 | 173.5 → 168.0 | 187.6 → 176.6 | 270 → 228 | 410 → 275 | 724 → 522 | 0 → 0 | 0 → 0 |
+| ragdolls (`without: shared,meshCorners`), k 240–479 | 240 | 174.0 → 169.0 | 204.3 → 178.3 | 372 → 216 | 738 → 320 | 1,309 → 819 | 1 → 0 | 0 → 0 |
+| ragdolls (`without: shared,meshCorners`), k 480–959 | 480 | 172.0 → 168.0 | 201.5 → 177.8 | 336 → 230 | 849 → 384 | 1,353 → 848 | 3 → 0 | 0 → 0 |
+| ragdolls (`without: shared,meshCorners`), k 0–959 | 960 | 173.0 → 168.5 | 198.7 → 177.6 | 334 → 226 | 724 → 334 | 1,353 → 848 | 4 → 0 | 0 → 0 |
+| ragdolls (`without: shared,meshCorners`), k 960–1,919 | 960 | 169.0 → 166.0 | 191.7 → 173.5 | 268 → 224 | 638 → 309 | 3,000 → 543 | 3 → 0 | 1 → 0 |
+| ragdolls (`without: shared,meshCorners`), k 1,920–2,879 | 960 | 169.0 → 166.0 | 187.8 → 173.6 | 263 → 229 | 542 → 324 | 2,442 → 524 | 2 → 0 | 0 → 0 |
+| **ragdolls (`without: shared,meshCorners`), pooled 0–2,879** | **2,880** | **171.0 → 167.0** | **192.7 → 174.9** | **285 → 227** | **638 → 324** | **3,000 → 848** | **9 → 0** | **1 → 0** |
+| ragdolls, capsule limbs, k 0–59 | 60 | 157.0 → 164.0 | 170.6 → 181.1 | 303 → 344 | 356 → 374 | 356 → 374 | 0 → 0 | 0 → 0 |
+| ragdolls, capsule limbs, k 0–239 | 240 | 159.0 → 160.0 | 169.8 → 179.0 | 237 → 282 | 338 → 621 | 479 → 817 | 0 → 0 | 0 → 0 |
+| ragdolls, capsule limbs, k 240–479 | 240 | 162.0 → 163.0 | 177.9 → 176.8 | 254 → 259 | 409 → 363 | 1,149 → 763 | 1 → 0 | 0 → 0 |
+| ragdolls, capsule limbs, k 480–959 | 480 | 159.0 → 159.0 | 172.3 → 176.3 | 255 → 274 | 406 → 433 | 554 → 2,039 | 0 → 1 | 0 → 0 |
+| **ragdolls, capsule limbs, pooled 0–959** | **960** | **159.0 → 160.5** | **173.1 → 177.1** | **253 → 272** | **369 → 440** | **1,149 → 2,039** | **1 → 1** | **0 → 0** |
+| Courier limp fall, k 0–39 (all on) | 40 | 191.5 → 173.0 | 191.1 → 176.25 | 232 → 196 | 267 → 223 | 267 → 223 | 0 → 0 | 0 → 0 |
+| Courier limp fall, k 0–39 (`without: carried`) | 40 | 171.0 → 166.5 | 172.3 → 169.68 | – → 203 | – → 205 | 209 → 205 | 0 → 0 | 0 → 0 |
+
+On box-limbed `ragdolls`, paired bootstrap 95% CIs (4,000 draws) over `k = 0–2,879` show a clear drop in both configs: all eighteen `Δmedian = −3.0` (`[−5.0, −2.0]`), `Δmean = −14.73` (`[−19.40, −10.31]`, 1,301 later, 1,546 earlier, 33 tied; slowest `k = 2,547` at `927`, second `2,760` at `506`, and forking `k = 2,547` at tick 600 without `paired` still takes 275 ticks to `875`); `without: shared,meshCorners` `Δmedian = −4.0` (`[−5.0, −2.0]`), `Δmean = −17.84` (`[−22.46, −13.58]`, 1,246 later, 1,600 earlier, 34 tied; slowest `k = 766` at `848`). On capsule-limbed `ragdolls` (`k = 0–959`), the shift is indistinguishable from zero: `Δmedian = +1.5` (`[−2.0, +4.0]`), `Δmean = +4.00` (`[−1.93, +10.91]`, 497 later, 446 earlier, 17 tied); baseline `k = 274` drops `1,149 → 195`, while `k = 653` rises `144 → 2,039` with zero intermittent contacts (forking `k = 653` at tick 1,500 without `paired` takes `548` more ticks to `2,048`, 9 ticks slower without `paired`, and forking baseline `k = 274` at tick 800 with `paired` still takes `348` more ticks to `1,148`). On `Courier`, `k = 0` drops `196 → 171` (all eighteen) and is `198` with `carried` left out (all 40 sleep, max `223` and `205`).
+
+**The other default sweeps** (`g · (1 + k · 10⁻⁶)`, 3,000 ticks, awake counted as 3,000, all eighteen on):
+
+| Rest tick | Runs | Median: `dc4aa8d` → now | Mean: `dc4aa8d` → now | Max (now) | `≥ 1,000` (now) | Awake |
+| --- | ---: | --- | --- | ---: | ---: | --- |
+| pile, k 0–239 | 240 | 477.0 → 504.0 | 513.4 → 535.6 | 1,245 | 2 | 0 → 0 |
+| pile, k 240–479 | 240 | 499.0 → 492.0 | 537.0 → 513.3 | 1,377 | 2 | 0 → 0 |
+| pile, pooled 0–479 | 480 | 492.0 → 497.5 | 525.2 → 524.5 | 1,377 | 4 | 0 → 0 |
+| shapes, k 0–59 | 60 | 424.5 → 427.0 | 463.8 → 466.7 | 1,137 | 1 | 0 → 0 |
+| shapes, k 0–239 | 240 | 409.0 → 428.5 | 438.4 → 452.5 | 1,137 | 2 | 0 → 0 |
+| shapes, k 240–479 | 240 | 439.5 → 431.0 | 466.0 → 454.8 | 1,223 | 1 | 0 → 0 |
+| shapes, pooled 0–479 | 480 | 422.5 → 429.0 | 452.2 → 453.6 | 1,223 | 3 | 0 → 0 |
+| landscape, k 0–239 | 240 | 622.0 → 611.0 | 743.1 → 707.2 | 2,064 | 31 | 0 → 0 |
+| landscape, k 240–479 | 240 | 599.5 → 557.5 | 674.8 → 680.1 | 2,352 | 33 | 0 → 0 |
+| landscape, pooled 0–479 | 480 | 609.0 → 582.5 | 708.9 → 693.7 | 2,352 | 64 | 0 → 0 |
+| mound, k 0–239 | 240 | 486.0 → 479.0 | 523.5 → 510.0 | 1,601 | 2 | 0 → 0 |
+| field, k 0–59 | 60 | 968.5 → 968.5 | 1067.0 → 1067.0 | 1,552 | 29 | 0 → 0 |
+
+All 1,740 runs in the table above (0 awake; 8,540 new runs across both tables—5,760 box ragdolls, 960 capsule ragdolls, 80 `Courier`, and 1,740 heap/field runs—all 0 awake) match or beat `dc4aa8d` within noise. On `pile`, the `+27.0 / +22.2` shift in `k 0–239` reversed on fresh `k 240–479` (`−7.0 / −23.6`, baseline measured with `"without":"paired"` on the same binary; baseline max dropped `2,323 → 1,377` and runs `≥ 1,000` dropped `10 → 4`), giving pooled 480 `Δmedian = +5.5` (95% CI `[−8.0, +21.5]`), `Δmean = −0.70` (95% CI `[−20.21, +18.24]`, 239 later, 240 earlier, 1 tied). On `shapes`, pooled 480 mean is flat (`452.2 → 453.6`, max `1,258 → 1,223`, runs `> 800` `7 → 6`). `landscape` pooled 480 drops `609.0 → 582.5` median and `708.9 → 693.7` mean (even though `k = 0` moves `455 → 952`, where only capsule `b054` remains rolling past tick 600 at `0.197 m/s`, dropping to `0.023 m/s` at tick 900; `CornerSpinTests` raises its `landscape` tick cap from 600 to 1,200). `mound` 240 drops `486.0 → 479.0` median and `523.5 → 510.0` mean, and `field` 60 is unchanged (`968.5 / 1,067.0`).
+
+**Dedicated per-tick timing** (`"without":"paired"` → all eighteen, 600 ticks, least of five runs taking turns in one `-c release -Xswiftc -enable-testing` binary, single thread, zero self-contention; 1-minute host load average decayed from `126.4` to `36.8` across the run with the last three runs running at 97–100% of one core on 36 cores, so best wall and best `CLOCK_THREAD_CPUTIME_ID` agree within 0.6%):
+
+| Scene, 600 ticks | Wall ms/solved tick | CPU ms/solved tick | Solved ticks | Rest tick | Vel. iters/slice | Rows/slice | Resumed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| stack | 0.345 → 0.336 | 0.344 → 0.335 | 34 | 38 | 22.27 | 42.6 | 0.703 |
+| pyramid | 3.94 → 3.58 | 3.93 → 3.57 | 27 | 29 | 17.16 → 14.03 | 673.5 → 670.2 | 0.823 → 0.876 |
+| piles | 17.56 → 17.19 | 17.51 → 17.15 | 26 | 28 | 7.44 | 4,345.4 | 0.925 |
+| landscape | 12.88 → 7.72 | 12.82 → 7.68 | 424 → 569 | 455 → 952 | 23.70 → 20.82 | 477.6 → 271.7 | 0.866 → 0.829 |
+| mound | 19.04 → 19.68 | 18.98 → 19.60 | 573 | 632 → 798 | 23.83 | 966.0 → 1,007.2 | 0.911 → 0.919 |
+
+On the two bit-identical scenes (`stack` and `piles`), per-tick cost is flat within noise (`−2.7%` and `−2.1%`; `0.336` / `17.19` vs `dc4aa8d`'s `0.314` / `16.4` measured at load `29–30`). `pyramid` runs `9.0%` faster because the persistence skin raises warm-start resumption (`0.823 → 0.876`) and drops velocity iterations (`17.16 → 14.03`). `landscape` drops both per solved tick (`12.88 → 7.72`) and in total 600-tick wall time (`5.46 → 4.39 s`) because the extra solved ticks are the light lone-capsule tail. `mound` rises `3.3%` on `k = 0` alongside a `4.3%` rise in mean rows per slice (`966.0 → 1,007.2`) from its divergent trajectory (`19.71 → 19.54 µs` per row-tick, `−0.9%`).
+
+**What `paired` does to the bundled examples.** The eleven scripts checked for `carried` and `slack` (`smoke`, `foundry`, `stormwatch-shots`, `stormwatch-replay`, `USDRoundTrip` with a fresh workspace, `RiggedArm`, `Deformables`, `ContactPatch`, `LiquidImpact`, `traverse`, and `Animation/RagdollFall` via `serve` with `render` lines omitted) were replayed through the release `meridian` binary against untouched `dc4aa8d` (`meridian-base`). Every script passed with zero errors. Eight of the eleven (`smoke`, `stormwatch-shots`, `USDRoundTrip` including its full workspace, `RiggedArm`, `Deformables`, `ContactPatch`, `LiquidImpact` and `traverse`), plus `foundry.scene.json` (restored after replay) and `.meridian/shots/`, are byte-identical. Only three differ:
+
+- `foundry`: 2 lines (`contacts` only: `65 → 62` at tick 100, `64 → 63` at tick 232); `Coal bin` contacts, `lastFootfall` and `foundry.scene.json` are byte-identical.
+- `stormwatch-replay`: 6 post-break lines (`tick 517..1110`): `contacts` rearrange (`96 → 96` at 517, `71 → 79` at 641, `75 → 75` at 729, `79 → 75` at 752, `67 → 72` at 792, `65 → 71` at 1110); `Coal bin–Hearthstone` and `Coal bin–Counterweight` keep identical contact coordinates (`wetness` `0.906435 → 0.90563154` on both, and `tangentSpeed` `2.3670745e-18 → 2.367076e-18` on `Counterweight`); `lastFootfall` at tick 729 (`stone`) shifts support from `Kiln wall/rubble:5` to `Hearthstone` (`y` `18.5046 → 18.2`, same `x`/`z` `0.228, −3.9637`).
+- `Animation/RagdollFall`: 1 line (final baked clip): `clipKeys` drops `522 → 516` (`position` track `keys` `[2, 13, 20] → [4, 13, 20]`, `maxError < 0.001 m`, `ticks: 150`, `ok: true`).
 
 ### The last two, against `shared` and `meshCorners`
 
@@ -659,7 +784,7 @@ What changed, and why:
 - **The bound gives a driven body no more position correction than its weight's fall.** A weightless driven body is corrected only through its velocity.
 - **A kinematic body still drags what is welded to it through a fixed thing**, as the table of springs says.
 - **A corner's patch is a guess.** `corners` takes a corner as rounded to the least half-width of the thinner body (ignoring a triangle mesh's AABB, which clamps flat sheets to 0.01 m), as a ball of that size flattened by relief alone, because nothing in a box or a hull says how sharp its corners are. A sharp corner on a hard floor has a smaller patch and less friction against spin; the guess is enough to stop a hull or a box turning between two corners for good, which none of 480 heaps without a mesh did. A one-row contact of a box that is in fact an edge seen end-on is taken as a corner too. `shared` evaluates the remaining spin budget from the current iteration's stored `slide` before updating `slide`, and leaves warm start and `begin` unchanged.
-- **Zero-skin box-box parting remains an occasional long tail, though `carried` clears every crawl in 1,920 ragdoll runs (`k = 0–959`).** The self-sustaining cold-start crawl on `ragdolls` `k = 298` at `wedged` (where `doll4` crept ~3.6 mm/s past tick 3,000) is fixed by `carried`: with `carried` on and `shared,meshCorners` off, `k = 298` sleeps at tick 199 from tick 0 (and at tick 1,054 when `carried` is turned on at tick 1,000), `k = 328` sleeps at tick 172 from tick 0 (and at tick 1,095 when turned on at tick 1,000), and `k = 377` sleeps at tick 187; with all seventeen corrections on, `k = 298` sleeps at 156, `k = 328` at 192 and `k = 377` at 176. Across all 1,920 box-limbed runs (`k = 0–959`: 960 with all seventeen on, 960 with `shared,meshCorners` off), 0 are awake at tick 3,000. On an out-of-sample holdout (`k = 960–1,919`), `0/960` stay awake with all seventeen on (`171.0 / 196.7`) and `1/960` stays awake with `shared,meshCorners` off (`169.0 / 191.7`), matching `716c596`'s `0/960` and `1/960` from a pre-existing positive-residual `doll4.armR` warm-start 2-cycle oscillation where `carried` does not fire. The slowest surviving runs (`max = 1,208` and `1,353`) still reflect the zero-skin box-box overlap test (`overlap < 0` in `BoxTest.overlaps`, `PhysicsCollision.swift`), where position projection can transiently clear a cached manifold between pinched limbs—the same mechanism noted above. (An earlier diagnostic adding a 0.1 mm skin was left out to keep this change minimal.)
+- **The persistence skin in `paired` covers cached dynamic-dynamic box-box pairs only, and clears every awake run and `≥ 1,000`-tick tail across 5,760 box-limbed ragdoll runs.** The self-sustaining cold-start crawl on `ragdolls` `k = 298` at `wedged` was cleared by `carried`, and the two remaining substep-alternating cycles at `dc4aa8d` (unprojected speculative rigid stops on isolated `doll4`/`doll6` limbs, and zero-skin transient parting between pinched dynamic boxes on `k = 1,478` and the other slowest tails) are fixed by `paired` (`0/2,880` awake and `max = 927` with all eighteen on; `0/2,880` awake and `max = 848` with `shared,meshCorners` off; `k = 1,478` drops from awake past 3,000 to tick `146`, `k = 1,362` from `2,244` to `146`, `k = 1,093` from `2,822` to `209`, and mid-run forks at tick `1,500` on `1,478` and `1,362` sleep in `25` ticks). Capsule/convex-on-box contacts (`ConvexContacts`), cold pairs, sleeping pairs, swept casts, and dynamic-static box-box pairs intentionally keep their existing zero-skin/margin behaviour (adding the skin to dynamic-static pairs slowed `sprung` at 1 substep from `1,088` to `1,217` ticks, while keeping it dynamic-dynamic leaves `sprung` at 1 substep bit-identical at `1,088`). Capsule-limbed `ragdolls` over `k = 0–959` stays statistically unchanged (`0/960` awake, `1` run `≥ 1,000` either way: `274:1,149 → 653:2,039`, paired bootstrap 95% CI spanning zero for both median and mean).
 - **Active-spring bodies still skip `hold`, while limp ragdoll `Courier` creep is fixed by `slack`.** The `Courier` limp-fall creep (`2/40` awake, median `1,787` at `4db6f02`; `21/40` awake, median `3,000` with `carried` alone at `716c596`) was caused by `Ragdoll.slack` (`maxForce: 0`) still failing the `softness > 0` check in `IslandSolver.sprung` and `drive != nil` in `Joint.gives`, leaving every limp bone without `hold` or `calming` and under the `0.0005 m/s` `steady` threshold. With `slack`, `40/40` `Courier` runs sleep at tick `164–267` (median `191.5`, `k = 0` at `196`, identical to `drive = nil`; `0/40` awake without `carried` as well, median `171.0`, max `209`), and `RagdollCapsuleTests.testALimpCapsuleFigureLiesOnTheFloorAndFallsAsleep` is restored at 4 substeps with all corrections on (`maxY` bound `0.45 → 0.50 m` for the side-lying `RightArm` shoulder at `0.450 m` at `k = 0`). A body with a genuinely *active* spring (`maxForce == nil` or `> 0`) still intentionally skips `hold` (so a damper does not carry gravity) and `calming`, relying on `mechanism.lead` and `PhysicsConstraint.project`.
 - **`wedged` asks for half the weight over the tick.** A body lifted by less, a quarter of its weight by friction while it leans on a sleeping neighbour for the rest, is not borne by it. The body is borne by the lift of the tick as solved, so one whose contacts carry it only every other tick is not.
 - **Round bodies rock in the hollows of the land.** The last body awake in the long landscape runs is a ball, a capsule or a cylinder rolling to and fro in a hollow of the land, over a few centimetres, at up to 0.1 to 0.2 m/s, losing its motion only to rolling resistance and a little at each crease it crosses, or a ball rolling about the dish and back into the heap. One landscape in 240 with all three of these given to every pair ended with a cylinder rocking so at 3,000 ticks. Nothing here changes it.
