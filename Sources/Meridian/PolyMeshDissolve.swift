@@ -26,7 +26,7 @@ extension PolyMesh {
             joined = false
             for e in 0..<edgeCount {
                 let h = edgeCorners[e], t = twins[h]
-                guard t >= 0, !sharp[e], creases[e] == 0 else { continue }
+                guard t >= 0, !sharp[e], !seams[e], creases[e] == 0 else { continue }
                 let f = cornerFaces[h], g = cornerFaces[t]
                 guard group[f] >= 0, group[f] == group[g], sameUV(h, next(t)), sameUV(next(h), t) else { continue }
                 let rf = find(f), rg = find(g)

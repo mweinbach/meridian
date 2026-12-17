@@ -144,9 +144,9 @@ extension PolyMesh {
         var builder = PolyBuilder(self, faces: true)
         let base = vertexCount
         for v in 0..<vertexCount { _ = builder.vertex(positions[v] - vertexNormal(v) * thickness) }
-        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] {
+        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] || seams[e] {
             let (a, b) = edgeVertices(e)
-            builder.setFlag(base + a, base + b, EdgeFlags(crease: creases[e], sharp: sharp[e]))
+            builder.setFlag(base + a, base + b, edgeFlags(e))
         }
         for f in 0..<faceCount { builder.copy(f, of: self, reversed: true) { base + $0 } }
         for h in corners.indices where twins[h] < 0 {

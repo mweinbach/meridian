@@ -163,7 +163,7 @@ extension PolyEdit {
     ]
 
     /// Every kind's `mode` choices, base kinds and modifiers together.
-    public static var editModes: [String: [String]] { modes.merging(modifierModes) { a, _ in a } }
+    public static var editModes: [String: [String]] { modes.merging(modifierModes) { a, _ in a }.merging(uvModes) { a, _ in a } }
 
     /// Checks for modifier kinds, and for modifier fields on the kinds they extend.
     func validateModifier() throws {
@@ -290,5 +290,6 @@ extension PolyEdit {
         try c.encodeIfPresent(fill, forKey: .fill)
         if disabled { try c.encode(true, forKey: .disabled) }
         if !modifier.isEmpty { try modifier.encode(to: encoder) }
+        if !uv.isEmpty { try uv.encode(to: encoder) }
     }
 }

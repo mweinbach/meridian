@@ -23,6 +23,8 @@ public struct PolyMesh: Sendable, Equatable {
     public let creases: [Float]
     /// Hard shading edges. Rendering splits normals here.
     public let sharp: [Bool]
+    /// Texture seams per edge: where `unwrap` and `uvUnwrap` cut by default. Saved only when marked.
+    public let seams: [Bool]
     /// Opposite half-edge, or -1 on an open boundary.
     public let twins: [Int]
     public let cornerFaces: [Int]
@@ -41,7 +43,7 @@ public struct PolyMesh: Sendable, Equatable {
     public var triangleCount: Int { corners.count - 2 * parts.count }
 
     init(positions: [V3], faceStart: [Int], corners: [Int], uvs: [V2], parts: [Int], creases: [Float],
-         sharp: [Bool], twins: [Int], cornerFaces: [Int], edges: [Int], edgeCorners: [Int], vertexCorners: [Int]) {
+         sharp: [Bool], seams: [Bool], twins: [Int], cornerFaces: [Int], edges: [Int], edgeCorners: [Int], vertexCorners: [Int]) {
         self.positions = positions
         self.faceStart = faceStart
         self.corners = corners
@@ -49,6 +51,7 @@ public struct PolyMesh: Sendable, Equatable {
         self.parts = parts
         self.creases = creases
         self.sharp = sharp
+        self.seams = seams
         self.twins = twins
         self.cornerFaces = cornerFaces
         self.edges = edges

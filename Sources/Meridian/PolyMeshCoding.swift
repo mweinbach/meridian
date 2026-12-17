@@ -13,8 +13,9 @@ import Foundation
 /// - `parts`: uint16 per face; omitted when all are zero
 /// - `creases`: uint32 a, uint32 b, float32 crease per creased edge; omitted when none
 /// - `sharp`: uint32 a, uint32 b per sharp edge; omitted when none
+/// - `seams`: uint32 a, uint32 b per texture seam; omitted when none
 extension PolyMesh: Codable {
-    enum CodingKeys: String, CodingKey { case positions, faces, corners, uvs, parts, creases, sharp }
+    enum CodingKeys: String, CodingKey { case positions, faces, corners, uvs, parts, creases, sharp, seams }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -25,14 +26,16 @@ extension PolyMesh: Codable {
             try c.encode(Self.pack(uvs.flatMap { [$0.x.bitPattern, $0.y.bitPattern] }), forKey: .uvs)
         }
         if parts.contains(where: { $0 != 0 }) { try c.encode(Self.pack(parts.map(UInt16.init)), forKey: .parts) }
-        var creased: [UInt32] = [], hard: [UInt32] = []
-        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] {
+        var creased: [UInt32] = [], hard: [UInt32] = [], cut: [UInt32] = []
+        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] || seams[e] {
             let (a, b) = edgeVertices(e)
             if creases[e] != 0 { creased += [UInt32(a), UInt32(b), creases[e].bitPattern] }
             if sharp[e] { hard += [UInt32(a), UInt32(b)] }
+            if seams[e] { cut += [UInt32(a), UInt32(b)] }
         }
         if !creased.isEmpty { try c.encode(Self.pack(creased), forKey: .creases) }
         if !hard.isEmpty { try c.encode(Self.pack(hard), forKey: .sharp) }
+        if !cut.isEmpty { try c.encode(Self.pack(cut), forKey: .seams) }
     }
 
     /// Rebuilt through the same checks as any edit, so a damaged file cannot load a broken mesh.
@@ -49,6 +52,7 @@ extension PolyMesh: Codable {
         let corners = try words(.corners, as: UInt32.self, stride: 1), uv = try words(.uvs, as: UInt32.self, stride: 2)
         let parts = try words(.parts, as: UInt16.self, stride: 1)
         let creased = try words(.creases, as: UInt32.self, stride: 3), hard = try words(.sharp, as: UInt32.self, stride: 2)
+        let cut = try words(.seams, as: UInt32.self, stride: 2)
         guard sizes.reduce(0, { $0 + Int($1) }) == corners.count, uv.isEmpty || uv.count == 2 * corners.count,
               parts.isEmpty || parts.count == sizes.count else {
             throw ModelingError("Base polygons: face sizes, corners, UVs and parts disagree")
@@ -77,9 +81,16 @@ extension PolyMesh: Codable {
             value.sharp = true
             builder.setFlag(Int(hard[i]), Int(hard[i + 1]), value)
         }
+        for i in stride(from: 0, to: cut.count, by: 2) {
+            var value = builder.flag(Int(cut[i]), Int(cut[i + 1]))
+            value.seam = true
+            builder.setFlag(Int(cut[i]), Int(cut[i + 1]), value)
+        }
         let mesh = try builder.build(keepingUnused: true)
-        let flagged = (0..<mesh.edgeCount).filter { mesh.creases[$0] != 0 || mesh.sharp[$0] }.count
-        guard flagged == builder.flags.count else { throw ModelingError("Base polygons: a crease or sharp edge names two vertices that share no edge") }
+        let flagged = (0..<mesh.edgeCount).filter { mesh.creases[$0] != 0 || mesh.sharp[$0] || mesh.seams[$0] }.count
+        guard flagged == builder.flags.count else {
+            throw ModelingError("Base polygons: a crease, sharp edge or seam names two vertices that share no edge")
+        }
         self = mesh
     }
 

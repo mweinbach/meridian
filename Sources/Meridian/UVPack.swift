@@ -1,0 +1,320 @@
+import Foundation
+
+/// One island as the packer sees it: its outline on a grid of cells, grown by the margin.
+struct UVPackShape {
+    /// Cells per row, row-major, top row first.
+    var cells: [Bool]
+    var width = 0, height = 0
+    /// Per column, the first and last filled row; top > bottom marks an empty column.
+    var top: [Int] = [], bottom: [Int] = []
+    /// Per column, the runs of filled rows of the grown outline and of the outline
+    /// before it grew, both in the grown outline's cells.
+    var runs: [[SIMD2<Int>]] = [], coreRuns: [[SIMD2<Int>]] = []
+
+    /// Conservatively rasterize triangles given in cell units, every cell a triangle
+    /// touches, then grow by `margin` cells on every side. Cell (0, 0) of the grown
+    /// outline is the whole cell at `origin(of:)` less the margin.
+    init(triangles: [D2], margin: Int) {
+        let low = Self.origin(of: triangles)
+        var high = low
+        for p in triangles { high = pointwiseMax(high, p) }
+        let w = max(1, Int((high.x - low.x).rounded(.up))), h = max(1, Int((high.y - low.y).rounded(.up)))
+        var raw = [Bool](repeating: false, count: w * h)
+        for t in stride(from: 0, to: triangles.count, by: 3) {
+            let a = triangles[t] - low, b = triangles[t + 1] - low, c = triangles[t + 2] - low
+            let x0 = max(0, Int(min(a.x, b.x, c.x).rounded(.down))), x1 = min(w - 1, Int(max(a.x, b.x, c.x).rounded(.down)))
+            let y0 = max(0, Int(min(a.y, b.y, c.y).rounded(.down))), y1 = min(h - 1, Int(max(a.y, b.y, c.y).rounded(.down)))
+            guard x0 <= x1, y0 <= y1 else { continue }
+            let edges = [(a, b), (b, c), (c, a)]
+            let wind = (b - a).cross(c - a) < 0 ? -1.0 : 1.0
+            for y in y0...y1 {
+                for x in x0...x1 {
+                    // Separating axes: the cell's own two, then each edge's normal.
+                    let corners = [D2(Double(x), Double(y)), D2(Double(x + 1), Double(y)), D2(Double(x), Double(y + 1)),
+                                   D2(Double(x + 1), Double(y + 1))]
+                    var apart = false
+                    for (p, q) in edges {
+                        let d = q - p
+                        if corners.allSatisfy({ wind * d.cross($0 - p) < -1e-9 }) { apart = true; break }
+                    }
+                    if !apart { raw[y * w + x] = true }
+                }
+            }
+        }
+        width = w + 2 * margin
+        height = h + 2 * margin
+        // Grow by the margin: rows, then columns, as a square brush.
+        var wide = [Bool](repeating: false, count: width * h)
+        for y in 0..<h {
+            for x in 0..<w where raw[y * w + x] { for k in 0...(2 * margin) { wide[y * width + x + k] = true } }
+        }
+        cells = [Bool](repeating: false, count: width * height)
+        for y in 0..<h {
+            for x in 0..<width where wide[y * width + x] { for k in 0...(2 * margin) { cells[(y + k) * width + x] = true } }
+        }
+        top = [Int](repeating: height, count: width)
+        bottom = [Int](repeating: -1, count: width)
+        runs = [[SIMD2<Int>]](repeating: [], count: width)
+        coreRuns = runs
+        for x in 0..<width {
+            for y in 0..<height where cells[y * width + x] {
+                top[x] = min(top[x], y)
+                bottom[x] = max(bottom[x], y)
+                if let last = runs[x].last, last.y == y - 1 { runs[x][runs[x].count - 1].y = y } else { runs[x].append(SIMD2(y, y)) }
+            }
+        }
+        for x in 0..<w {
+            for y in 0..<h where raw[y * w + x] {
+                let gx = x + margin, gy = y + margin
+                if let last = coreRuns[gx].last, last.y == gy - 1 { coreRuns[gx][coreRuns[gx].count - 1].y = gy }
+                else { coreRuns[gx].append(SIMD2(gy, gy)) }
+            }
+        }
+    }
+
+    /// The whole cell below and left of every point.
+    static func origin(of points: [D2]) -> D2 {
+        var low = D2(repeating: .infinity)
+        for p in points { low = pointwiseMin(low, p) }
+        return D2(low.x.rounded(.down), low.y.rounded(.down))
+    }
+}
+
+/// Packs islands into tiles of the unit square by their outlines. Each column of the
+/// grid keeps the runs of rows its placed islands fill; an island goes to the first
+/// rows where each of its columns finds room, so it can sit under an overhang or in a
+/// gap that boxes would close. An outer search finds the largest scale that fits.
+struct UVPacker {
+    /// Each island's outline in texture units, sized, once for every way it may turn.
+    var islands: [[[D2]]]
+    var tiles: Int
+    var cells: Int
+    var margin: Int
+    /// Runs of rows taken in each column before packing starts, by locked islands.
+    var blocked: [[SIMD2<Int>]]?
+
+    /// Places for every island at `scale`, or nil when one does not fit: the chosen turn
+    /// and the cell where its grown outline's corner goes.
+    func place(scale: Double) -> [(turn: Int, x: Int, y: Int)]? {
+        let columns = tiles * cells, border = (margin + 1) / 2
+        var taken = blocked ?? [[SIMD2<Int>]](repeating: [], count: columns)
+        let areas = islands.indices.map { area($0) }
+        let order = islands.indices.sorted { a, b in areas[a] != areas[b] ? areas[a] > areas[b] : a < b }
+        let ceiling = cells - border + margin
+        var result = [(turn: Int, x: Int, y: Int)](repeating: (0, 0, 0), count: islands.count)
+        for index in order {
+            var best: (score: SIMD3<Int>, turn: Int, x: Int, y: Int, shape: UVPackShape)?
+            for (turn, outline) in islands[index].enumerated() {
+                let shape = UVPackShape(triangles: outline.map { $0 * scale * Double(cells) }, margin: margin)
+                guard shape.width <= cells - 2 * border + 2 * margin, shape.height <= ceiling - border + margin else { continue }
+                let filled = (0..<shape.width).filter { shape.top[$0] <= shape.bottom[$0] }
+                for tile in 0..<tiles {
+                    let first = tile * cells + border - margin, last = (tile + 1) * cells - border + margin - shape.width
+                    guard first <= last else { continue }
+                    for x in first...last {
+                        guard let y = Self.lowest(shape, filled, x, from: border - margin, below: ceiling, in: taken, columns: columns) else { continue }
+                        let score = SIMD3(y + shape.height, y, x)
+                        if best == nil || Self.before(score, best!.score) { best = (score, turn, x, y, shape) }
+                    }
+                }
+            }
+            guard let chosen = best else { return nil }
+            result[index] = (chosen.turn, chosen.x, chosen.y)
+            let shape = chosen.shape
+            for c in 0..<shape.width where (0..<columns).contains(chosen.x + c) {
+                for run in shape.coreRuns[c] { Self.insert(run &+ chosen.y, into: &taken[chosen.x + c]) }
+            }
+        }
+        return result
+    }
+
+    /// The first row from `from` at which every filled column of the grown outline misses
+    /// the runs already taken, or nil when the outline would pass `below`.
+    static func lowest(_ shape: UVPackShape, _ filled: [Int], _ x: Int, from: Int, below: Int,
+                       in taken: [[SIMD2<Int>]], columns: Int) -> Int? {
+        var y = from, moved = true
+        while moved {
+            moved = false
+            for c in filled {
+                let gx = x + c
+                guard gx >= 0, gx < columns else { continue }
+                for part in shape.runs[c] {
+                    for run in taken[gx] {
+                        if run.y < y + part.x { continue }
+                        if run.x > y + part.y { break }
+                        y = run.y + 1 - part.x
+                        moved = true
+                    }
+                }
+                if y + shape.height > below { return nil }
+            }
+        }
+        return y
+    }
+
+    /// Add a run of rows to a column's sorted runs, merging what touches.
+    static func insert(_ run: SIMD2<Int>, into runs: inout [SIMD2<Int>]) {
+        var merged = run, kept: [SIMD2<Int>] = []
+        kept.reserveCapacity(runs.count + 1)
+        var placed = false
+        for r in runs {
+            if r.y + 1 < merged.x { kept.append(r) }
+            else if r.x > merged.y + 1 {
+                if !placed { kept.append(merged); placed = true }
+                kept.append(r)
+            } else { merged = SIMD2(min(r.x, merged.x), max(r.y, merged.y)) }
+        }
+        if !placed { kept.append(merged) }
+        runs = kept
+    }
+
+    private func area(_ i: Int) -> Double {
+        var sum = 0.0
+        let t = islands[i][0]
+        for k in stride(from: 0, to: t.count, by: 3) { sum += abs((t[k + 1] - t[k]).cross(t[k + 2] - t[k])) }
+        return sum
+    }
+
+    private static func before(_ a: SIMD3<Int>, _ b: SIMD3<Int>) -> Bool {
+        a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z
+    }
+}
+
+extension PolyMesh {
+    /// Pack the islands of the chosen faces into the unit square, or `tiles` squares in a
+    /// row along u. `equal` first scales each island to its true size so all share one
+    /// texel density; `keep` keeps their relative sizes. Islands of `locked` faces stay
+    /// where they are and keep their space. A margin of `margin` texels at `resolution`
+    /// separates islands; half of it lines the tile's border.
+    func packingUV(_ faces: [Bool], _ edit: PolyEdit) throws -> PolyMesh {
+        let resolution = edit.modifier.resolution ?? 1024, margin = edit.modifier.margin ?? 4, tiles = edit.uv.tiles ?? 1
+        let turns = edit.uv.rotate ?? "right"
+        let (island, count) = uvIslands(), tc = triangleCorners(), owner = triangleFaces()
+        let lockedFaces = try edit.uv.locked.map { try uvFaces(select($0)) } ?? [Bool](repeating: false, count: faceCount)
+        var moving = [Bool](repeating: false, count: count), locked = moving
+        for f in 0..<faceCount {
+            if lockedFaces[f] { locked[island[f]] = true } else if faces[f] { moving[island[f]] = true }
+        }
+        for i in 0..<count where locked[i] { moving[i] = false }
+        let packed = (0..<count).filter { moving[$0] }
+        guard !packed.isEmpty else { throw ModelingError("uvPack selects no islands to pack") }
+        var texture = [Double](repeating: 0, count: count), surface = texture
+        for f in 0..<faceCount {
+            texture[island[f]] += abs(uvArea(f))
+            surface[island[f]] += Double(faceArea(f))
+        }
+        // Each island in texture units, sized as the mode says, then every turn it may take:
+        // quarter turns, and for `any` also quarter turns of its smallest bounding rectangle.
+        var factors: [Double] = [], turnsOf: [[D2]] = [], outlines: [[[D2]]] = [], corners: [[D2]] = []
+        var triangles = [[Int]](repeating: [], count: count)
+        for t in 0..<tc.count / 3 { triangles[island[owner[t]]].append(t) }
+        let quarters = [D2(1, 0), D2(0, 1), D2(-1, 0), D2(0, -1)]
+        for i in packed {
+            guard texture[i] > 0 else { throw ModelingError("Island \(i) has no texture area. Unwrap or project it before packing.") }
+            let factor = edit.mode == "keep" ? 1 : (surface[i] / texture[i]).squareRoot()
+            var points: [D2] = []
+            for t in triangles[i] { for k in 0..<3 { points.append(D2(uvs[tc[3 * t + k]]) * factor) } }
+            var options = turns == "none" ? [D2(1, 0)] : quarters
+            if turns == "any" {
+                let up = Self.upright(points)
+                if abs(up.x) < 1 - 1e-9 && abs(up.y) < 1 - 1e-9 { options += quarters.map { Self.spin(up, $0) } }
+            }
+            var shapes: [[D2]] = [], lows: [D2] = []
+            for r in options {
+                let turned = points.map { Self.spin($0, r) }
+                var low = D2(repeating: .infinity)
+                for p in turned { low = pointwiseMin(low, p) }
+                shapes.append(turned.map { $0 - low })
+                lows.append(low)
+            }
+            factors.append(factor)
+            turnsOf.append(options)
+            outlines.append(shapes)
+            corners.append(lows)
+        }
+        let cells = max(64, min(512, resolution / 2)), cellMargin = Int((Double(margin) * Double(cells) / Double(resolution)).rounded(.up))
+        var blocked: [[SIMD2<Int>]]?
+        if locked.contains(true) {
+            var runs = [[SIMD2<Int>]](repeating: [], count: tiles * cells)
+            for t in 0..<tc.count / 3 where locked[island[owner[t]]] {
+                let points = (0..<3).map { D2(uvs[tc[3 * t + $0]]) * Double(cells) }
+                let shape = UVPackShape(triangles: points, margin: 0), low = UVPackShape.origin(of: points)
+                for c in 0..<shape.width where (0..<tiles * cells).contains(Int(low.x) + c) {
+                    for run in shape.coreRuns[c] { UVPacker.insert(run &+ Int(low.y), into: &runs[Int(low.x) + c]) }
+                }
+            }
+            blocked = runs
+        }
+        let packer = UVPacker(islands: outlines, tiles: tiles, cells: cells, margin: cellMargin, blocked: blocked)
+        var total = 0.0, longest = 0.0
+        for outline in outlines {
+            var size = D2.zero
+            for p in outline[0] { size = pointwiseMax(size, p) }
+            longest = max(longest, turns == "none" ? max(size.x, size.y) : min(size.x, size.y))
+            for k in stride(from: 0, to: outline[0].count, by: 3) {
+                total += abs((outline[0][k + 1] - outline[0][k]).cross(outline[0][k + 2] - outline[0][k])) / 2
+            }
+        }
+        guard total > 0 else { throw ModelingError("uvPack: the islands have no area") }
+        var high = min((Double(tiles) / total).squareRoot(), 1 / max(longest, 1e-30)), low = 0.0
+        var placed = packer.place(scale: high)
+        if placed == nil {
+            for _ in 0..<40 {
+                let middle = low == 0 ? high / 2 : (low + high) / 2
+                if let fit = packer.place(scale: middle) { (low, placed) = (middle, fit) } else { high = middle }
+                if low > 0 && high - low < 2e-3 * low { break }
+            }
+        } else { low = high }
+        guard let places = placed, low > 0 else {
+            throw ModelingError("\(packed.count) islands with this margin do not fit \(tiles) tile\(tiles == 1 ? "" : "s"). Use a smaller margin or more tiles.")
+        }
+        var out = uvs
+        for (k, i) in packed.enumerated() {
+            let place = places[k], outline = outlines[k][place.turn], r = turnsOf[k][place.turn]
+            let outlineLow = UVPackShape.origin(of: outline.map { $0 * low * Double(cells) })
+            let origin = D2(Double(place.x + cellMargin), Double(place.y + cellMargin)) - outlineLow
+            for t in triangles[i] {
+                for h in face(owner[t]) {
+                    let p = Self.spin(D2(uvs[h]) * factors[k], r) - corners[k][place.turn]
+                    let q = (p * low * Double(cells) + origin) / Double(cells)
+                    out[h] = V2(Float(q.x), Float(q.y))
+                }
+            }
+        }
+        return try withUVs(out)
+    }
+
+    /// A point turned by the unit complex number `r`.
+    static func spin(_ p: D2, _ r: D2) -> D2 { D2(p.x * r.x - p.y * r.y, p.x * r.y + p.y * r.x) }
+
+    /// The unit direction that turns points so their smallest enclosing rectangle is axis aligned.
+    static func upright(_ points: [D2]) -> D2 {
+        let sorted = points.sorted { $0.x != $1.x ? $0.x < $1.x : $0.y < $1.y }
+        func side(_ a: D2, _ b: D2, _ c: D2) -> Double { (b - a).cross(c - a) }
+        var hull: [D2] = []
+        for pass in 0..<2 {
+            let base = hull.count
+            for p in pass == 0 ? sorted : sorted.reversed() {
+                while hull.count >= base + 2 && side(hull[hull.count - 2], hull[hull.count - 1], p) <= 0 { hull.removeLast() }
+                hull.append(p)
+            }
+            hull.removeLast()
+        }
+        var best = D2(1, 0), least = Double.infinity
+        for i in hull.indices where hull.count > 2 {
+            var d = hull[(i + 1) % hull.count] - hull[i]
+            let size = (d * d).sum().squareRoot()
+            guard size > 0 else { continue }
+            d /= size
+            var low = D2(repeating: .infinity), high = -low
+            for p in hull {
+                let q = D2(p.x * d.x + p.y * d.y, p.y * d.x - p.x * d.y)
+                low = pointwiseMin(low, q)
+                high = pointwiseMax(high, q)
+            }
+            let extent = high - low
+            if extent.x * extent.y < least * (1 - 1e-12) { (least, best) = (extent.x * extent.y, d) }
+        }
+        return best
+    }
+}

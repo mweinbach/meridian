@@ -10,7 +10,8 @@ import Foundation
 /// lowering takes all). Without it each kind returns its natural element.
 public struct PolySelector: Codable, Sendable, Equatable {
     public static let kinds = ["all", "index", "normal", "box", "nearest", "part", "sharp", "coplanar", "boundary",
-                               "loop", "ring", "linked", "grow", "shrink", "union", "intersect", "subtract", "invert"]
+                               "loop", "ring", "linked", "grow", "shrink", "union", "intersect", "subtract", "invert",
+                               "island", "uvBox", "seam"]
 
     public var kind: String
     public var element: PolyElement?
@@ -30,6 +31,8 @@ public struct PolySelector: Codable, Sendable, Equatable {
     public var steps: Int?
     /// Operands of `loop`, `ring`, `linked`, `grow`, `shrink`, `coplanar` and the set operations.
     public var of: [PolySelector]?
+    /// `uvBox`: inclusive texture coordinate bounds on face UV centers, vertex corners or edge UV midpoints.
+    public var uvLow, uvHigh: V2?
 
     public init(kind: String, element: PolyElement? = nil, indices: [Int]? = nil, direction: V3? = nil,
                 angle: Float? = nil, low: V3? = nil, high: V3? = nil, point: V3? = nil, count: Int? = nil,
@@ -57,7 +60,7 @@ public struct PolySelector: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case kind, element, indices, direction, angle, low, high, point, count, part, steps, of
+        case kind, element, indices, direction, angle, low, high, point, count, part, steps, of, uvLow, uvHigh
     }
 
     public init(from decoder: Decoder) throws {
@@ -75,6 +78,8 @@ public struct PolySelector: Codable, Sendable, Equatable {
         part = try c.decodeIfPresent(Int.self, forKey: .part)
         steps = try c.decodeIfPresent(Int.self, forKey: .steps)
         of = try c.decodeIfPresent([PolySelector].self, forKey: .of)
+        uvLow = try c.decodeIfPresent(V2.self, forKey: .uvLow)
+        uvHigh = try c.decodeIfPresent(V2.self, forKey: .uvHigh)
     }
 
     /// Structural checks that need no mesh. Nesting is limited to 16 levels.
@@ -102,6 +107,10 @@ public struct PolySelector: Codable, Sendable, Equatable {
             guard operands == 1 else { throw ModelingError("\(kind) needs one selector in of") }
         case "union", "intersect", "subtract":
             guard operands >= 1 else { throw ModelingError("\(kind) needs selectors in of") }
+        case "island": guard (indices != nil) != (operands == 1) else { throw ModelingError("island needs island indices or one selector in of") }
+        case "uvBox":
+            guard let low = uvLow, let high = uvHigh, low.x.isFinite, low.y.isFinite, high.x.isFinite, high.y.isFinite,
+                  low.x <= high.x, low.y <= high.y else { throw ModelingError("uvBox needs finite uvLow <= uvHigh") }
         default: break
         }
         for operand in of ?? [] { try operand.validate(depth: depth + 1) }
@@ -164,6 +173,7 @@ extension PolyMesh {
             for i in order.prefix(s.count ?? 1) { mask[i] = true }
             return PolySelection(element, mask)
         case "part": return selection(.face) { parts[$0] == s.part! }
+        case "island", "uvBox", "seam": return try resolveUV(s) { try operand() }
         case "sharp":
             if let angle = s.angle { return selection(.edge) { (dihedral($0) ?? 0) > angle } }
             return PolySelection(.edge, sharp)

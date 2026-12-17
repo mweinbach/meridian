@@ -14,7 +14,7 @@ extension PolyMesh {
     /// sharp edges: a triangle tool then sees part borders as smooth.
     func trianglesIgnoringParts() throws -> Mesh {
         try PolyMesh(positions: positions, faceStart: faceStart, corners: corners, uvs: uvs,
-                     parts: [Int](repeating: 0, count: faceCount), creases: creases, sharp: sharp, twins: twins,
+                     parts: [Int](repeating: 0, count: faceCount), creases: creases, sharp: sharp, seams: seams, twins: twins,
                      cornerFaces: cornerFaces, edges: edges, edgeCorners: edgeCorners, vertexCorners: vertexCorners)
             .mesh()
     }
