@@ -33,7 +33,9 @@ extension Game {
         let recipe = request.recipe
         guard request.tolerance.isValid else { throw TrackError("Tolerances must be 0...1") }
         guard request.at >= 0 else { throw TrackError("at must not be negative") }
-        guard let entity = entities[request.entity] else { throw SceneError.invalidEntity(request.entity) }
+        guard let entity = entities[request.entity] else {
+            throw SceneError.invalidEntity(request.entity, reason: "does not exist, so it cannot travel")
+        }
         guard entity.parent == nil else { throw TrackError("\(request.entity) has a parent; travel moves top-level entities") }
         guard let scene = assets.models[entity.mesh]?.scene, scene.rig != nil else { throw TrackError("\(request.entity) has no skinned model") }
         guard var shot = cutscenes[request.sequence] else { throw SceneError.missingAsset(request.sequence) }
@@ -63,7 +65,7 @@ extension Game {
         let spline = recipe.to == nil && recipe.spline != "linear"
         var lookAt = recipe.lookAt.map { D3($0[0], $0[1], $0[2]) }
         if let other = recipe.lookAtEntity {
-            guard let target = entities[other] else { throw SceneError.invalidEntity(other) }
+            guard let target = entities[other] else { throw SceneError.invalidEntity(other, reason: "does not exist, but lookAtEntity names it") }
             lookAt = target.position
         }
         if recipe.facing == .target, lookAt == nil { throw TrackError("facing: target needs lookAt or lookAtEntity") }

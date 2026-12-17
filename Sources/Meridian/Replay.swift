@@ -61,7 +61,7 @@ public struct ReplayState: Codable, Equatable, Sendable {
 
 extension Game {
     public func playReplay(_ track: GameReplay) throws {
-        guard track.isValid else { throw SceneError.invalidSnapshot }
+        guard track.isValid else { throw SceneError.invalidSnapshot(reason: "A replay needs a duration of 1...216000 ticks and keys in increasing tick order before the end, with move and look in range") }
         replay = ReplayState(track: track, tick: 0)
     }
 

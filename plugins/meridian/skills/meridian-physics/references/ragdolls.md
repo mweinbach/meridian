@@ -79,6 +79,5 @@ Keep the hips and legs on the clip and let the rest react. The actor then stays 
 | `modes: no bone on joint Hips; the bones are mixamorig:Hips, ...` | Use the rig's full joint names, as the message lists them. |
 | The character collapses on the spot | `weight` above 0 with no animated bones. Even `powered` at `power` 1 falls (hips at 0.15 m after 120 ticks). Keep the hips and legs `animated`. |
 | The body pops back to standing in one frame | The weight went from 1 to 0 at once. Key it down over 30 to 60 ticks. |
-| `invalidEntity("Courier.mixamorig:Spine1")` from `impulse` | The weight is 0, so the bone bodies are kinematic. Raise the weight first, or hit them with a dynamic body. |
 
 Full guide: `meridian docs Ragdolls`.

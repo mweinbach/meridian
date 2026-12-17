@@ -64,7 +64,7 @@ extension Game {
             entities[$0]?.body?.kind == .dynamic && !boneBodies.contains($0)
         }
         for id in ids {
-            guard let entity = entities[id] else { throw SceneError.invalidEntity(id) }
+            guard let entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot be baked") }
             if entity.deformable != nil { throw RecipeError("\(id) is deformable; record it with bakeCache instead") }
             guard entity.body?.kind == .dynamic else { throw RecipeError("\(id) is not a dynamic body") }
             guard entity.parent == nil else { throw RecipeError("\(id) has a parent; bake top-level bodies") }

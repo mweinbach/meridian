@@ -137,15 +137,39 @@ public struct Entity: Codable, Sendable, Equatable {
     }
 }
 
+/// A rejected change. The optional reason says which setting is wrong and
+/// what would be accepted. Equality ignores it, so a test can compare the
+/// kind of error and the entity without repeating the sentence.
 public enum SceneError: Error, Equatable, CustomStringConvertible {
-    case invalidEntity(String), missingAsset(String), invalidAsset(String), invalidSnapshot
+    case invalidEntity(String, reason: String? = nil), missingAsset(String), invalidAsset(String)
+    case invalidSnapshot(reason: String?)
+
+    public static var invalidSnapshot: SceneError { .invalidSnapshot(reason: nil) }
+
+    /// Why the change was refused, when the throw site said.
+    public var reason: String? {
+        switch self {
+        case .invalidEntity(_, let reason), .invalidSnapshot(let reason): reason
+        case .missingAsset, .invalidAsset: nil
+        }
+    }
 
     public var description: String {
         switch self {
-        case .invalidEntity(let id): "Entity \(id) has settings the scene cannot hold"
+        case .invalidEntity(let id, let reason?): "Entity \(id): \(reason)"
+        case .invalidEntity(let id, nil): "Entity \(id) has settings the scene cannot hold"
         case .missingAsset(let key): "Nothing named \(key) is registered in this scene, or it is another kind of asset"
         case .invalidAsset(let key): "Asset \(key) is invalid, or its name is reserved"
-        case .invalidSnapshot: "The scene data is invalid"
+        case .invalidSnapshot(let reason): reason ?? "The scene data is invalid"
+        }
+    }
+
+    public static func == (a: SceneError, b: SceneError) -> Bool {
+        switch (a, b) {
+        case (.invalidEntity(let x, _), .invalidEntity(let y, _)): x == y
+        case (.missingAsset(let x), .missingAsset(let y)), (.invalidAsset(let x), .invalidAsset(let y)): x == y
+        case (.invalidSnapshot, .invalidSnapshot): true
+        default: false
         }
     }
 }
@@ -362,10 +386,10 @@ public final class Game {
 
     public func modelShape(_ recipe: ShapeRecipe, as key: String) throws {
         for entity in entities.values where entity.mesh == key && entity.cloth?.valid(for: recipe) == false {
-            throw SceneError.invalidEntity(entity.id)
+            throw SceneError.invalidEntity(entity.id, reason: "is cloth made from \(key), which must stay a plane of at most 32 segments without edits or smoothing")
         }
         if recipe.kind != "hair", let entity = entities.values.first(where: { $0.mesh == key && $0.hair != nil }) {
-            throw SceneError.invalidEntity(entity.id)
+            throw SceneError.invalidEntity(entity.id, reason: "is hair made from \(key), which must stay a hair shape")
         }
         var updated = assets
         try updated.build(recipe, as: key)
@@ -685,7 +709,7 @@ public final class Game {
             }
             for entity in entities.values where entity.joint != nil {
                 guard entity.resolved(in: entities, models: replacement.models) != nil else {
-                    throw SceneError.invalidEntity(entity.id)
+                    throw SceneError.invalidEntity(entity.id, reason: entity.hierarchyFault(in: entities, models: replacement.models))
                 }
             }
             for (name, shot) in cutscenes {
@@ -726,10 +750,12 @@ public final class Game {
         try assets.validate(entity)
         try assets.validatePoseReferences(entity, in: entities)
         try validateCamera(entity)
-        if triggers[entity.id] != nil && entity.body?.kind != .trigger { throw SceneError.invalidEntity(entity.id) }
+        if triggers[entity.id] != nil && entity.body?.kind != .trigger {
+            throw SceneError.invalidEntity(entity.id, reason: "has a trigger binding, so its body must stay a trigger; clear the binding first")
+        }
         if !entity.canSlide && triggers.values.contains(where: {
             $0.enter?.slide?.target == entity.id || $0.exit?.slide?.target == entity.id
-        }) { throw SceneError.invalidEntity(entity.id) }
+        }) { throw SceneError.invalidEntity(entity.id, reason: "is the target of a trigger's slide, so it must stay " + Slide.requirement) }
         if let old = entities[entity.id], old.mesh != entity.mesh || old.retarget != entity.retarget {
             for shot in cutscenes.values {
                 if let keys = shot.clips?[entity.id] {
@@ -763,7 +789,7 @@ public final class Game {
     // separate call frames. No simulation cache changes until validation.
     private func validateReplacement(_ entity: Entity, replacing old: Entity?) throws {
         guard entity.resolved(in: entities, models: assets.models) != nil else {
-            throw SceneError.invalidEntity(entity.id)
+            throw SceneError.invalidEntity(entity.id, reason: entity.hierarchyFault(in: entities, models: assets.models))
         }
         if let avatar, entity.id == avatar.entity || entity.collides || old?.parent != entity.parent {
             try avatar.validateHierarchy(entities, assets: assets)
@@ -780,15 +806,15 @@ public final class Game {
             for id in affected {
                 guard let child = entities[id], child.collides else { continue }
                 if !routes.isEmpty && child.hasNavigatingParent(in: entities, routes: routes) {
-                    throw SceneError.invalidEntity(id)
+                    throw SceneError.invalidEntity(id, reason: Self.carriedCollider("an ancestor that is navigating"))
                 }
-                for shot in cutscenes.values {
+                for (name, shot) in cutscenes {
                     if let actors = shot.actors, child.hasStagedAncestor(in: entities, actors: actors) {
-                        throw SceneError.invalidEntity(id)
+                        throw SceneError.invalidEntity(id, reason: Self.carriedCollider("an ancestor staged as an actor in cutscene \(name)"))
                     }
                 }
                 if child.carriedByTracks(cutscenes.values.map(\.tracks) + animations.values.map(\.tracks), in: entities) {
-                    throw SceneError.invalidEntity(id)
+                    throw SceneError.invalidEntity(id, reason: Self.carriedCollider("an ancestor moved by an animation track"))
                 }
             }
         }
@@ -797,9 +823,16 @@ public final class Game {
             || old.mesh != entity.mesh || old.joint != entity.joint {
             // Reparenting the root can overflow a descendant's depth or composed transform.
             if let invalid = subtree(entity.id).dropFirst().first(where: { worldEntity($0) == nil }) {
-                throw SceneError.invalidEntity(invalid)
+                throw SceneError.invalidEntity(invalid, reason: "is under \(entity.id), and after this edit "
+                    + (entities[invalid]?.hierarchyFault(in: entities, models: assets.models) ?? "it cannot be placed"))
             }
         }
+    }
+
+    /// A collider moved by its parent would skip the solver: it would pass
+    /// through bodies instead of pushing them.
+    static func carriedCollider(_ carrier: String) -> String {
+        "is solid or has a body and has \(carrier). Moving it that way would skip collisions; make it visual-only, or unparent it"
     }
 
     private func refreshBindings(_ entity: Entity, replacing old: Entity?) {
@@ -1562,10 +1595,13 @@ public final class Game {
 
     func snapshot(startingWith playback: CutscenePlayback?) throws -> Snapshot {
         if let playback {
-            guard let shot = cutscenes[playback.name], (0..<shot.duration).contains(playback.tick)
-            else { throw SceneError.invalidSnapshot }
+            guard let shot = cutscenes[playback.name], (0..<shot.duration).contains(playback.tick) else {
+                throw SceneError.invalidSnapshot(reason: "Cutscene \(playback.name) does not exist or is shorter than tick \(playback.tick)")
+            }
         }
-        guard camera.isValid, environment.isValid, player?.isValid != false else { throw SceneError.invalidSnapshot }
+        guard camera.isValid, environment.isValid, player?.isValid != false else {
+            throw SceneError.invalidSnapshot(reason: "The camera, environment or player has a setting out of range, so the scene cannot be saved")
+        }
         if let sky = environment.skyLight, assets.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
         return Snapshot(version: 1, seed: seed, terrain: terrain != nil, camera: camera,
                                 entities: orderedIDs.map { entities[$0]! }, tick: tick, remainder: remainder,
@@ -1667,31 +1703,36 @@ public final class Game {
     /// A simulation cache restores decoded state; `sharedShapes` keeps the
     /// built shape library when the snapshot's recipes are the live ones.
     func restore(_ snapshot: Snapshot, root: URL?, overlay: URL? = nil, sharedShapes: Bool = false) throws {
+        func corrupt(_ reason: String) -> SceneError { .invalidSnapshot(reason: "The saved scene is invalid: \(reason)") }
         guard snapshot.version == 1, snapshot.camera.isValid, (0..<Int.max / 2).contains(snapshot.tick),
               snapshot.replay?.isValid != false, snapshot.physics?.isValid != false,
               (snapshot.rainPhase ?? .zero).absolute.max() <= RainField.side * 0.5,
               (0...1).contains(snapshot.surfaceWater ?? 0),
               snapshot.surfaceWater == nil || snapshot.environment?.weatherSystem != nil,
               snapshot.cloudPhase.map({ abs($0.x) <= 1e15 && abs($0.y) <= 1e15 }) != false,
-              (0..<1).contains(snapshot.remainder) else { throw SceneError.invalidSnapshot }
+              (0..<1).contains(snapshot.remainder) else {
+            throw corrupt("its version, camera, tick, replay, physics, rain, surface water, clouds or remainder is out of range")
+        }
         let edits = snapshot.terrainEdits ?? []
         let events = snapshot.fractures ?? []
         let spray = snapshot.oceanSpray ?? []
         if let state=snapshot.oceanVolumeState {
             guard let box=snapshot.environment?.ocean?.volume, box.isValid, state.valid(box,at:snapshot.tick)
-            else { throw SceneError.invalidSnapshot }
+            else { throw corrupt("oceanVolumeState does not match the ocean volume") }
         }
         guard spray.isEmpty || ((snapshot.environment?.ocean?.spray ?? 0) > 0 &&
             spray.count <= HullSplash.capacity && spray.allSatisfy({ $0.valid(at: snapshot.tick) }))
-        else { throw SceneError.invalidSnapshot }
+        else { throw corrupt("oceanSpray needs ocean spray above 0 and at most \(HullSplash.capacity) live splashes") }
         guard (snapshot.terrain || edits.isEmpty), edits.count <= TerrainEdit.maximumCount,
               edits.allSatisfy(\.isValid), events.count <= FractureEvent.capacity,
               events.allSatisfy({ $0.valid(at: snapshot.tick) }),
               zip(events, events.dropFirst()).allSatisfy({ $0.tick <= $1.tick })
-        else { throw SceneError.invalidSnapshot }
+        else { throw corrupt("terrainEdits or fractures are out of range, out of order, or edit a scene without terrain") }
         var library = assets
-        guard snapshot.environment?.isValid != false, snapshot.player?.isValid != false, snapshot.player?.mode != .fly
-        else { throw SceneError.invalidSnapshot }
+        guard snapshot.environment?.isValid != false else { throw corrupt("its environment has a setting out of range") }
+        guard snapshot.player?.isValid != false, snapshot.player?.mode != .fly else {
+            throw corrupt("its player must be valid and in firstPerson or thirdPerson mode")
+        }
         let keepShapes = sharedShapes && root == nil && (snapshot.shapes ?? [:]) == library.shapes
         if !keepShapes { library.clearShapes() }
         if let root {
@@ -1705,14 +1746,14 @@ public final class Game {
                 try library.register(asset, as: key, root: draft ?? root)
             }
         } else if snapshot.meridianAssets != library.files {
-            throw SceneError.invalidSnapshot
+            throw corrupt("its assets differ from the ones loaded, and no asset folder was given to load them from")
         }
         if let sky = snapshot.environment?.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
         if let presets = snapshot.environmentPresets {
-            guard presets.count <= 128 else { throw SceneError.invalidSnapshot }
+            guard presets.count <= 128 else { throw corrupt("it has \(presets.count) environment presets; at most 128") }
             for (name, preset) in presets {
                 guard preset.isValid, name.count <= 160, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                else { throw SceneError.invalidSnapshot }
+                else { throw corrupt("environment preset \(name) is out of range, or its name is blank or over 160 characters") }
                 if let sky = preset.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
             }
         }
@@ -1726,7 +1767,7 @@ public final class Game {
         let materials = snapshot.physicalMaterials ?? [:]
         guard materials.count <= 4096, materials.allSatisfy({ Self.validMaterialName($0.key) && $0.value.isValid }),
               snapshot.footwear.map({ Self.material($0, library: materials) != nil }) != false else {
-            throw SceneError.invalidSnapshot
+            throw corrupt("physical materials need valid names and values, at most 4096, and footwear must name one")
         }
         for asset in library.files.values {
             if let key = asset.physicalMaterial, Self.material(key, library: materials) == nil {
@@ -1734,79 +1775,95 @@ public final class Game {
             }
         }
         library.materials = snapshot.visualMaterials ?? [:]
-        guard library.materials.count <= 4096 else { throw SceneError.invalidSnapshot }
+        guard library.materials.count <= 4096 else { throw corrupt("it has more than 4096 visual materials") }
         for (name, look) in library.materials {
-            guard VisualMaterial.validName(name) else { throw SceneError.invalidSnapshot }
+            guard VisualMaterial.validName(name) else { throw corrupt("visual material name \(name) is blank or reserved") }
             try library.validate(look, named: name, physical: materials)
         }
         var restored: [String: Entity] = [:]
         for saved in snapshot.entities {
             let entity = try resolvingMaterial(on: saved, library: materials, files: library.files, looks: library.materials)
             try library.validate(entity)
-            guard restored.updateValue(entity, forKey: entity.id) == nil else { throw SceneError.invalidEntity(entity.id) }
+            guard restored.updateValue(entity, forKey: entity.id) == nil else {
+                throw SceneError.invalidEntity(entity.id, reason: "appears twice in the saved scene")
+            }
         }
         for entity in restored.values where entity.resolved(in: restored, models: library.models) == nil {
-            throw SceneError.invalidEntity(entity.id)
+            throw SceneError.invalidEntity(entity.id, reason: entity.hierarchyFault(in: restored, models: library.models))
         }
         for id in restored.keys.sorted() { try library.validatePoseReferences(restored[id]!, in: restored) }
         for id in restored.keys.sorted() { try restored[id]!.camera?.validate(on: restored[id]!, in: restored) }
         for (id, work) in snapshot.waterDragWork ?? [:] {
-            guard restored[id]?.body?.displacesWater == true, work.isValid else { throw SceneError.invalidSnapshot }
+            guard restored[id]?.body?.displacesWater == true, work.isValid else {
+                throw corrupt("waterDragWork for \(id) needs a body that displaces water")
+            }
         }
         let grooms = snapshot.groomMotion ?? [:]
         for (id, motion) in grooms {
             guard let entity = restored[id], let count = library.dynamicGuideCount(entity.mesh),
                   count > 0, motion.valid(guideCount: count)
-            else { throw SceneError.invalidSnapshot }
+            else { throw corrupt("groomMotion for \(id) does not match its hair") }
         }
         for (id, motion) in snapshot.clothMotion ?? [:] {
             guard let entity = restored[id], entity.cloth != nil, let recipe = library.shapes[entity.mesh],
-                  motion.valid(for: recipe) else { throw SceneError.invalidSnapshot }
+                  motion.valid(for: recipe) else { throw corrupt("clothMotion for \(id) does not match its cloth") }
         }
         let shots = snapshot.cutscenes ?? [:]
         for (id, motion) in snapshot.garmentMotion ?? [:] {
-            guard let settings = restored[id]?.garment, motion.valid(for: settings) else { throw SceneError.invalidSnapshot }
+            guard let settings = restored[id]?.garment, motion.valid(for: settings) else {
+                throw corrupt("garmentMotion for \(id) does not match its garment")
+            }
         }
         for (id, state) in snapshot.liquidStates ?? [:] {
-            guard let settings = restored[id]?.liquid, state.valid(for: settings) else { throw SceneError.invalidSnapshot }
+            guard let settings = restored[id]?.liquid, state.valid(for: settings) else {
+                throw corrupt("liquidStates for \(id) does not match its liquid")
+            }
         }
         for (id, state) in snapshot.basinStates ?? [:] {
             guard let settings = restored[id]?.basin, state.valid(for: settings),
                   state.hullMarks?.keys.allSatisfy({ restored[$0] != nil }) != false
-            else { throw SceneError.invalidSnapshot }
+            else { throw corrupt("basinStates for \(id) does not match its basin") }
         }
         let routes = snapshot.routes ?? [:]
         if let avatar = snapshot.avatar {
             try avatar.validateHierarchy(restored, assets: library)
-            guard routes[avatar.entity] == nil else { throw SceneError.invalidEntity(avatar.entity) }
+            guard routes[avatar.entity] == nil else {
+                throw SceneError.invalidEntity(avatar.entity, reason: "is both the avatar and navigating; a saved scene can hold only one")
+            }
         }
         for (id, route) in routes { try route.validate(id, in: restored, assets: library) }
         if !routes.isEmpty {
             for child in restored.values where child.collides && child.hasNavigatingParent(in: restored, routes: routes) {
-                throw SceneError.invalidEntity(child.id)
+                throw SceneError.invalidEntity(child.id, reason: Self.carriedCollider("an ancestor that is navigating"))
             }
         }
         for entity in restored.values { try validateCollider(entity, in: restored, assets: library) }
         try Self.validateDeformables(snapshot.deformableStates, in: restored, assets: library)
         let links = snapshot.joints ?? [:]
-        guard links.count <= 4096 else { throw SceneError.invalidSnapshot }
+        guard links.count <= 4096 else { throw corrupt("it has more than 4096 distance joints") }
         for (name, joint) in links { try joint.validate(name, in: restored) }
         let machinery = try Mechanisms(joints: snapshot.bodyJoints ?? [:], couplings: snapshot.couplings ?? [:],
                                        ragdolls: snapshot.ragdolls ?? [:], beside: links, in: restored, assets: library)
         guard snapshot.physicsRest?.valid(in: restored, joints: links, mechanisms: machinery, terrain: snapshot.terrain) != false,
               snapshot.physicsCache?.valid(in: restored, joints: links, mechanisms: machinery,
                                            terrain: snapshot.terrain) != false
-        else { throw SceneError.invalidSnapshot }
+        else { throw corrupt("its saved rest or physics cache does not match its bodies and joints") }
         try library.validateFootsteps(snapshot.footstepSounds ?? [:])
         let sounds = snapshot.soundEvents ?? []
-        guard sounds.count <= 64, Set(sounds.map(\.id)).count == sounds.count else { throw SceneError.invalidSnapshot }
+        guard sounds.count <= 64, Set(sounds.map(\.id)).count == sounds.count else {
+            throw corrupt("soundEvents holds at most 64 sounds with distinct ids")
+        }
         for event in sounds {
             guard let clip = library.sounds[event.emitter.clip], event.point.inWorld, event.emitter.isValid,
-                  !event.emitter.loop, event.playing(at: snapshot.tick, clip: clip) else { throw SceneError.invalidSnapshot }
+                  !event.emitter.loop, event.playing(at: snapshot.tick, clip: clip) else {
+                throw corrupt("sound event \(event.id) is not a one-shot sound still playing")
+            }
         }
-        guard shots.count <= 256 else { throw SceneError.invalidSnapshot }
+        guard shots.count <= 256 else { throw corrupt("it has more than 256 cutscenes") }
         for (name, shot) in shots { try shot.validate(name: name, entities: restored, assets: library) }
-        guard (snapshot.animations?.count ?? 0) <= SceneLoop.maximumCount else { throw SceneError.invalidSnapshot }
+        guard (snapshot.animations?.count ?? 0) <= SceneLoop.maximumCount else {
+            throw corrupt("it has more than \(SceneLoop.maximumCount) animation loops")
+        }
         for (name, loop) in snapshot.animations ?? [:] {
             try loop.validate(name: name, entities: restored, lights: snapshot.environment?.lights.count ?? 0,
                               materials: library.materials)
@@ -1818,7 +1875,7 @@ public final class Game {
         for (id, slide) in snapshot.slides ?? [:] { try slide.validate(id, in: restored) }
         if let current = snapshot.playback {
             guard let shot = shots[current.name], (0..<shot.duration).contains(current.tick)
-            else { throw SceneError.invalidSnapshot }
+            else { throw corrupt("its playback names cutscene \(current.name), which is missing or shorter than tick \(current.tick)") }
         }
         try snapshot.mission?.validate(in: restored, cutscenes: shots)
         try library.prepareVibrations(in: restored, materials: materials, loading: true)

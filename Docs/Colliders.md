@@ -6,7 +6,7 @@ A rigid body collides as a box, a sphere, a capsule, a cylinder, the convex hull
 
 | `collider` | Shape | Body kinds | Options |
 | --- | --- | --- | --- |
-| `box` (default) | The entity's scaled unit cube | any | |
+| `box` (default) | The entity's scaled unit cube. A new body put on the built-in `sphere` mesh defaults to `sphere` instead | any | |
 | `sphere` | Diameter is the smallest scale component | any | |
 | `capsule` | Length along `colliderAxis`, diameter the smaller of the other two; the caps are inside the length | any | `colliderAxis` |
 | `cylinder` | The same dimensions with flat caps and a rim rounded by 1 cm, or a tenth of the smaller of radius and half length if that is less | any | `colliderAxis` |

@@ -172,7 +172,10 @@ extension Game {
     func validateCollider(_ entity: Entity, in entities: [String: Entity], assets: Assets) throws {
         guard entity.body?.shape?.needsMesh == true else { return }
         guard let world = entity.resolved(in: entities, models: assets.models) else { return }
-        do { _ = try colliderShapes.built(for: world, in: assets) } catch { throw SceneError.invalidEntity(entity.id) }
+        do { _ = try colliderShapes.built(for: world, in: assets) } catch {
+            throw SceneError.invalidEntity(entity.id, reason: "its \(entity.body?.shape?.rawValue ?? "") collider cannot be built from mesh \(entity.mesh)"
+                + " (\(error)). Use a closed mesh with volume, or a box, sphere, capsule or cylinder collider")
+        }
     }
 
     /// A mesh was replaced under its name. Colliders built from it are

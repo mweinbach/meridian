@@ -214,7 +214,8 @@ public enum PhysicsBenchmark: String, CaseIterable, Codable, Sendable {
                     together: Bool = false, before: Bool = false, threads: Int = 1,
                     capsuleLimbs: Bool = false, turning: Bool = true,
                     without: Set<PhysicsChange> = []) throws -> Result {
-        guard physics.isValid, Self.ticks.contains(ticks) else { throw SceneError.invalidSnapshot }
+        guard physics.isValid else { throw SceneError.invalidSnapshot(reason: "The benchmark's physics settings are out of range") }
+        guard Self.ticks.contains(ticks) else { throw SceneError.invalidSnapshot(reason: "The benchmark runs \(Self.ticks) ticks; \(ticks) is outside that") }
         let (game, rest) = try build(capsuleLimbs: capsuleLimbs)
         game.physics = physics
         game.physicsWorld.warmStarts = warm

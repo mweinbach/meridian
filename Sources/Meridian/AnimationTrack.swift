@@ -140,7 +140,7 @@ extension Game {
     /// to this transition, so a long session doesn't build an unbounded timeline.
     public func playAnimation(_ clip: String?, on id: String, fadeTicks: Int = 0, speed: Float = 1,
                               offset: Float = 0, loop: Bool = true) throws {
-        guard var actor = entities[id] else { throw SceneError.invalidEntity(id) }
+        guard var actor = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so it cannot play a clip") }
         let cue = AnimationKey(tick: tick, clip: clip, fadeTicks: fadeTicks, speed: speed, offset: offset, loop: loop)
         var keys = [cue]
         if fadeTicks > 0, var last = actor.clips?.last(where: { $0.tick < tick }) {
@@ -154,16 +154,21 @@ extension Game {
 
 extension Assets {
     func validateClips(_ keys: [AnimationKey], on entity: Entity, through end: Int = Int.max / 2) throws {
-        guard let model = models[entity.mesh], (1...4096).contains(keys.count) else { throw SceneError.invalidEntity(entity.id) }
+        func fail(_ reason: String) -> SceneError { .invalidEntity(entity.id, reason: reason) }
+        guard let model = models[entity.mesh] else { throw fail("plays clips, but its mesh \(entity.mesh) is not a skinned model") }
+        guard (1...4096).contains(keys.count) else { throw fail("clips has \(keys.count) keys; use 1...4096") }
         var previousEnd = -1, previousTick = -1
         var checked = Set<String>()
-        for key in keys {
-            let fade = key.fadeTicks ?? 0
-            guard key.tick > previousTick, key.tick >= previousEnd, key.tick <= end,
-                  (0...216000).contains(fade), fade <= end - key.tick,
-                  (-16...16).contains(key.speed ?? 1), abs(key.offset ?? 0) <= 1e6 else {
-                throw SceneError.invalidEntity(entity.id)
+        for (i, key) in keys.enumerated() {
+            let fade = key.fadeTicks ?? 0, label = "clip key \(i) at tick \(key.tick)"
+            guard key.tick > previousTick else { throw fail("\(label) must come after tick \(previousTick); keep keys in increasing tick order") }
+            guard key.tick >= previousEnd else { throw fail("\(label) starts before the previous fade ends at tick \(previousEnd)") }
+            guard key.tick <= end else { throw fail("\(label) is after the end at tick \(end)") }
+            guard (0...216000).contains(fade), fade <= end - key.tick else {
+                throw fail("\(label) fadeTicks is \(fade); use 0...\(min(216000, end - key.tick)) so the fade ends in time")
             }
+            guard (-16...16).contains(key.speed ?? 1) else { throw fail("\(label) speed must be -16...16") }
+            guard abs(key.offset ?? 0) <= 1e6 else { throw fail("\(label) offset must be within ±1e6 s") }
             previousTick = key.tick
             previousEnd = key.tick + fade
             guard let clip = key.clip, checked.insert(clip).inserted else { continue }

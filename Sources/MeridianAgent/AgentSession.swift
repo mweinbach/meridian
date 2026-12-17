@@ -713,12 +713,12 @@ public final class AgentSession {
         }
         do {
             try game.setMission(title: name, steps: steps)
-        } catch SceneError.invalidEntity(let id) {
+        } catch SceneError.invalidEntity(let id, let reason) {
             if game.entities[id] == nil, let i = steps.firstIndex(where: { $0.target == id || $0.reveal == id }) {
                 let key = steps[i].target == id ? "target" : "reveal"
                 throw Fault("steps[\(i)].\(key): no entity named \(id)", code: "notFound")
             }
-            throw Fault("Cannot hide and reveal \(id) in the same step")
+            throw Fault(reason.map { "Mission step for \(id): \($0)" } ?? "Cannot hide and reveal \(id) in the same step")
         }
     }
 
@@ -983,6 +983,9 @@ public final class AgentSession {
             guard let kind = try Body.Kind(rawValue: a.string("body")) else { throw Fault("Unknown body kind") }
             var body = e.body ?? Body()
             body.kind = kind
+            // A new body on the built-in sphere rolls as a ball unless the
+            // caller names a collider. Saved scenes keep their own shape.
+            if e.body == nil, e.mesh == "sphere", a.fields["collider"] == nil { body.shape = .sphere }
             e.body = body
         }
         if var body = e.body {

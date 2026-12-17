@@ -245,8 +245,9 @@ extension Editor {
         guard next.isValid else { message = "Check the material values: colours are nonnegative and factors lie in 0–1."; return }
         edit("Edit \(name) \(field)", coalesce: "material:\(name):\(field)") { game in
             do { try game.setVisualMaterial(next, named: name) }
-            catch SceneError.invalidEntity(let id) {
-                throw StudioError.message("That physical material would put the mass of \(id) outside 0.001–1,000,000 kg.")
+            catch SceneError.invalidEntity(let id, let reason) {
+                throw StudioError.message(reason.map { "“\(id)”: \($0)." }
+                    ?? "That physical material would put the mass of \(id) outside 0.001–1,000,000 kg.")
             }
         }
     }

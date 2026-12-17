@@ -56,8 +56,9 @@ extension AgentSession {
         switch error {
         case .missingAsset(let key): "Unknown material, texture or physical material \(key)"
         case .invalidAsset(let key): "Invalid or reserved material \(key)"
-        case .invalidEntity(let id): "Material is in use or rejected by entity \(id)"
-        case .invalidSnapshot: "Invalid scene"
+        case .invalidEntity(let id, let reason?): "Material rejected by entity \(id): \(reason)"
+        case .invalidEntity(let id, nil): "Material is in use or rejected by entity \(id)"
+        case .invalidSnapshot(let reason): reason ?? "Invalid scene"
         }
     }
 

@@ -136,61 +136,107 @@ struct Assets {
         if let key = source.visualMaterial, VisualMaterial.named(key, library: materials) == nil {
             throw SceneError.missingAsset(key)
         }
-        guard source.color.validRadiance, source.emission.validRadiance,
-              VisualMaterial.validStrength(source.emissionStrength),
-              source.materialOverrides.map(Entity.validOverrides) != false else { throw SceneError.invalidEntity(source.id) }
-        let entity = appearance(source)
-        guard !entity.id.isEmpty, entity.position.inWorld, entity.velocity.inWorld,
-              entity.yaw.isFinite, entity.spin.isFinite, (entity.pitch ?? 0).isFinite, (entity.roll ?? 0).isFinite,
-              entity.orientation?.isValid != false,
-              entity.body?.isValid != false, entity.body?.kind != .dynamic || entity.parent == nil,
-              entity.uv?.isValid != false, entity.fragment?.isValid != false,
-              (0...1).contains(entity.alphaCutoff ?? 0),
-              entity.reverb?.isValid != false,
-              entity.light?.isValid != false,
-              entity.fragment == nil || (entity.mesh == "cube" && entity.fracture == nil),
-              (0...1).contains(entity.metallic), (0...1).contains(entity.roughness),
-              entity.color.validRadiance, entity.emission.validRadiance else { throw SceneError.invalidEntity(entity.id) }
-        for i in 0..<3 where !(0.000001...1e9).contains(entity.scale[i]) { throw SceneError.invalidEntity(entity.id) }
+        func fail(_ id: String, _ reason: String) -> SceneError { .invalidEntity(id, reason: reason) }
+        guard source.color.validRadiance else { throw fail(source.id, "color must be linear RGB with each channel in 0...65504") }
+        guard source.emission.validRadiance else { throw fail(source.id, "emission must be linear RGB with each channel in 0...65504") }
+        guard VisualMaterial.validStrength(source.emissionStrength) else { throw fail(source.id, "emissionStrength must be 0...65504") }
+        guard source.materialOverrides.map(Entity.validOverrides) != false else {
+            throw fail(source.id, "materialOverrides must be a sorted list of distinct material fields, with at least one")
+        }
+        let entity = appearance(source), id = entity.id
+        guard !id.isEmpty else { throw fail(id, "needs a nonempty name") }
+        guard entity.position.inWorld else { throw fail(id, "position must lie within 1e13 m of the origin") }
+        guard entity.velocity.inWorld else { throw fail(id, "velocity must be finite, within 1e13 m/s") }
+        guard entity.yaw.isFinite, entity.spin.isFinite, (entity.pitch ?? 0).isFinite, (entity.roll ?? 0).isFinite else {
+            throw fail(id, "yaw, pitch, roll and spin must be finite numbers")
+        }
+        guard entity.orientation?.isValid != false else { throw fail(id, "orientation must be a unit quaternion") }
+        if let body = entity.body, let reason = body.fault { throw fail(id, reason) }
+        guard entity.body?.kind != .dynamic || entity.parent == nil else {
+            throw fail(id, "is a dynamic body with parent \(entity.parent ?? ""). A dynamic body moves on its own, so it stays at the root; "
+                + "remove the parent. To build one body from parts, parent solid fixtures under the dynamic root")
+        }
+        guard entity.uv?.isValid != false else {
+            throw fail(id, "uv needs a nonzero scale and scale, offset and rotation within ±1e6, with blend in \(UVMapping.blendRange)")
+        }
+        guard entity.fragment?.isValid != false else { throw fail(id, "fragment does not match a brick of its wall") }
+        guard (0...1).contains(entity.alphaCutoff ?? 0) else { throw fail(id, "alphaCutoff must be 0...1") }
+        guard entity.reverb?.isValid != false else {
+            throw fail(id, "reverb needs wet, damping and outdoorGain in 0...1, decay in 0.1...8 s, blend in 0...1000 m and priority in -1000...1000")
+        }
+        guard entity.light?.isValid != false else {
+            throw fail(id, "light needs color in 0...65504, intensity in 0...1e9, radius in 0.001...1e6 m and a valid cone")
+        }
+        guard entity.fragment == nil || (entity.mesh == "cube" && entity.fracture == nil) else {
+            throw fail(id, "a fragment must use the cube mesh and cannot also be a fracture wall")
+        }
+        guard (0...1).contains(entity.metallic) else { throw fail(id, "metallic is \(entity.metallic); use 0...1") }
+        guard (0...1).contains(entity.roughness) else { throw fail(id, "roughness is \(entity.roughness); use 0...1") }
+        guard entity.color.validRadiance, entity.emission.validRadiance else {
+            throw fail(id, "its material gives a color or emission outside 0...65504")
+        }
+        for i in 0..<3 where !(0.000001...1e9).contains(entity.scale[i]) {
+            throw fail(id, "scale \(["x", "y", "z"][i]) is \(entity.scale[i]); each scale component must be 0.000001...1e9")
+        }
         if let thickness = entity.wallThickness {
-            guard thickness > 0, thickness.isFinite, !entity.isFluid,
-                  entity.body?.kind != .dynamic || thickness < entity.scale.min() * 0.5 else {
-                throw SceneError.invalidEntity(entity.id)
+            guard thickness > 0, thickness.isFinite else { throw fail(id, "wallThickness must be above 0 m") }
+            guard !entity.isFluid else { throw fail(id, "wallThickness does not apply to a liquid or a basin") }
+            guard entity.body?.kind != .dynamic || thickness < entity.scale.min() * 0.5 else {
+                throw fail(id, "wallThickness \(thickness) m must be less than half the smallest scale, \(entity.scale.min() * 0.5) m")
             }
         }
         guard meshes[entity.mesh] != nil || models[entity.mesh] != nil else { throw SceneError.missingAsset(entity.mesh) }
         if let emitter = entity.audio {
-            guard emitter.isValid else { throw SceneError.invalidEntity(entity.id) }
+            if let reason = emitter.fault { throw fail(id, reason) }
             guard sounds[emitter.clip] != nil else { throw SceneError.missingAsset(emitter.clip) }
         }
         if let overrides = entity.partShading {
-            guard let model = models[entity.mesh], overrides.keys.allSatisfy(model.parts.indices.contains)
-            else { throw SceneError.invalidEntity(entity.id) }
+            guard let model = models[entity.mesh] else { throw fail(id, "partShading needs a model mesh; \(entity.mesh) has no parts") }
+            if let part = overrides.keys.sorted().first(where: { !model.parts.indices.contains($0) }) {
+                throw fail(id, "partShading names part \(part), but \(entity.mesh) has parts 0...\(model.parts.count - 1)")
+            }
         }
-        if let settings = entity.hair, !settings.isValid || dynamicGuideCount(entity.mesh) == nil {
-            throw SceneError.invalidEntity(entity.id)
+        if let settings = entity.hair {
+            guard settings.isValid else {
+                throw fail(id, "hair needs stiffness and damping in 0...1, gravity and windResponse in 0...4, and at most 16 valid capsules")
+            }
+            guard dynamicGuideCount(entity.mesh) != nil else { throw fail(id, "hair needs a groom or a hair shape as its mesh; \(entity.mesh) is neither") }
         }
-        if let cloth = entity.cloth, entity.collides || !cloth.valid(for: shapes[entity.mesh]) {
-            throw SceneError.invalidEntity(entity.id)
+        if let cloth = entity.cloth {
+            guard !entity.collides else { throw fail(id, "cloth cannot also be solid or have a body") }
+            guard cloth.valid(for: shapes[entity.mesh]) else {
+                throw fail(id, "cloth needs a plane shape of at most 32 segments without edits or smoothing, bend and damping in 0...1, gravity and windResponse in 0...4, and at most 16 capsules")
+            }
         }
         if let garment = entity.garment, !garment.valid(for: models[entity.mesh]) {
-            throw SceneError.invalidEntity(entity.id)
+            throw fail(id, models[entity.mesh] == nil ? "garment needs a model mesh; \(entity.mesh) is not one"
+                : "garment needs distinct parts of its model, pinY above hemY, maxDisplacement within radius and the pinned span, and vertices between hemY and pinY")
         }
         if entity.isFluid {
-            guard entity.liquid == nil || entity.basin == nil, entity.liquid?.isValid != false,
-                  entity.basin?.isValid != false, entity.mesh == "cube", !entity.collides, entity.parent == nil,
-                  entity.scale == V3(repeating: 1), (entity.pitch ?? 0) == 0, (entity.roll ?? 0) == 0,
-                  !entity.moves else { throw SceneError.invalidEntity(entity.id) }
+            let kind = entity.liquid != nil ? "liquid" : "basin"
+            guard entity.liquid == nil || entity.basin == nil else {
+                throw fail(id, "has both liquid and basin. An entity holds one fluid; put the other on a second entity")
+            }
+            if let reason = entity.liquid?.fault ?? entity.basin?.fault { throw fail(id, reason) }
+            guard entity.mesh == "cube" else { throw fail(id, "a \(kind) uses the cube mesh; remove mesh \(entity.mesh)") }
+            guard !entity.collides else { throw fail(id, "a \(kind) cannot also be solid or have a body") }
+            guard entity.parent == nil else { throw fail(id, "a \(kind) cannot have a parent") }
+            guard entity.scale == V3(repeating: 1) else { throw fail(id, "a \(kind) keeps scale [1,1,1]; set its size in the \(kind) settings") }
+            guard (entity.pitch ?? 0) == 0, (entity.roll ?? 0) == 0 else { throw fail(id, "a \(kind) stays level; pitch and roll must be 0") }
+            guard !entity.moves else { throw fail(id, "a \(kind) cannot move; velocity and spin must be 0") }
         }
         if let wall = entity.fracture {
-            guard wall.isValid, entity.mesh == "cube", entity.solid == true, entity.body == nil,
-                  entity.parent == nil, !entity.moves, (entity.pitch ?? 0) == 0, (entity.roll ?? 0) == 0
-            else { throw SceneError.invalidEntity(entity.id) }
+            guard wall.isValid else { throw fail(id, "fracture needs a grid of at most 512 cells, and strength and density in 0.001...1e6") }
+            guard entity.mesh == "cube" else { throw fail(id, "a fracture wall uses the cube mesh") }
+            guard entity.solid == true, entity.body == nil else { throw fail(id, "a fracture wall must be solid and have no body") }
+            guard entity.parent == nil else { throw fail(id, "a fracture wall cannot have a parent") }
+            guard !entity.moves else { throw fail(id, "a fracture wall cannot move; velocity and spin must be 0") }
+            guard (entity.pitch ?? 0) == 0, (entity.roll ?? 0) == 0 else { throw fail(id, "a fracture wall stands upright; pitch and roll must be 0") }
         }
         if let binding = entity.retarget {
-            guard binding.isValid, entity.animation == nil, let model = models[entity.mesh] else {
-                throw SceneError.invalidEntity(entity.id)
-            }
+            guard binding.isValid else { throw fail(id, "retarget needs a source and a clip, weight in 0...1, and bones that map names to distinct names") }
+            guard entity.animation == nil else { throw fail(id, "retarget and animation cannot both be set; play the clip through the retarget") }
+            guard let model = models[entity.mesh] else { throw fail(id, "retarget needs a model mesh; \(entity.mesh) is not one") }
             guard let source = models[binding.source] else { throw SceneError.missingAsset(binding.source) }
             try model.validateRetarget(binding, from: source)
         }

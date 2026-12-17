@@ -150,7 +150,7 @@ Raise sizes and samples only after the low-resolution pass looks right. [Render 
 | You see | Cause and fix |
 | --- | --- |
 | Camera moves vanish; `inspect` `/cutscenes/Drop/tracks` says `No value at /cutscenes/Drop/tracks` | `cutscene` was sent again after `cameraMove`. Define the timeline first, then key moves; use `shot` to change one shot. |
-| `timeline: Missing field: cameras` | Give `timeline.cameras` one key even when every shot names a camera. `cameras: []` fails with `invalidSnapshot`. |
+| `timeline: Missing field: cameras` | Give `timeline.cameras` one key even when every shot names a camera. `cameras: []` fails with `Cutscene T: cameras needs at least one key, the first at tick 0`. |
 | `shot a: Plinth has no camera component` | Shots look through camera entities. `put` the camera with `camera` first. |
 | A frame of floor, or the camera under the set | `frameShot` `direction` points from subject to camera. A negative y puts the camera below the floor. |
 | `Cam2 already focuses on Orb` | A camera with `focusTarget` cannot be pulled. Remove `focusTarget`, or skip the `focusPull`. |

@@ -30,12 +30,23 @@ public struct ColliderSettings: Codable, Sendable, Equatable {
 
     /// Every option belongs to particular shapes. One that the shape would
     /// ignore is rejected, so a typo cannot silently do nothing.
-    public func valid(for shape: Body.Shape?) -> Bool {
+    public func valid(for shape: Body.Shape?) -> Bool { fault(for: shape) == nil }
+
+    /// The first option the shape cannot use, in words, or nil.
+    func fault(for shape: Body.Shape?) -> String? {
         let round = shape == .capsule || shape == .cylinder
         let convex = shape == .hull || shape == .decomposed
-        return (axis == nil || round) && (vertices.map { convex && Self.vertexBudget.contains($0) } ?? true)
-            && (parts.map { shape == .decomposed && Self.partBudget.contains($0) } ?? true)
-            && (twoSided == nil || shape == .mesh)
+        if axis != nil && !round { return "colliderAxis applies only to a capsule or a cylinder collider" }
+        if let vertices {
+            guard convex else { return "hullVertices applies only to a hull or a decomposed collider" }
+            guard Self.vertexBudget.contains(vertices) else { return "hullVertices must be \(Self.vertexBudget)" }
+        }
+        if let parts {
+            guard shape == .decomposed else { return "colliderParts applies only to a decomposed collider" }
+            guard Self.partBudget.contains(parts) else { return "colliderParts must be \(Self.partBudget)" }
+        }
+        if twoSided != nil && shape != .mesh { return "twoSided applies only to a mesh collider" }
+        return nil
     }
 }
 

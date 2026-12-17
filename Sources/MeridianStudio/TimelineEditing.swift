@@ -56,10 +56,11 @@ extension Editor {
             return
         }
         do { try game.setCutscene(doc.storingPoses(), named: sequenceName) }
-        catch SceneError.invalidSnapshot {
-            throw StudioError.message("Keep keys inside the sequence, the first camera key at the start and captions in order.")
-        } catch SceneError.invalidEntity(let id) {
-            throw StudioError.message("Check “\(id)” and its children. Only visual actors without colliders can be staged.")
+        catch SceneError.invalidSnapshot(let reason) {
+            throw StudioError.message(reason ?? "Keep keys inside the sequence, the first camera key at the start and captions in order.")
+        } catch SceneError.invalidEntity(let id, let reason) {
+            throw StudioError.message(reason.map { "“\(id)”: \($0)." }
+                ?? "Check “\(id)” and its children. Only visual actors without colliders can be staged.")
         }
     }
 

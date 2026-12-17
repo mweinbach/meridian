@@ -26,7 +26,7 @@ extension Game {
         if let material {
             try proposed.validate(material, named: key, physical: physicalMaterials)
         } else if let user = visualMaterialUsers(key).first {
-            throw SceneError.invalidEntity(user)
+            throw SceneError.invalidEntity(user, reason: "is bound to material \(key); assign it another material, or none, before removing \(key)")
         }
         let users = try entities.values.filter { $0.visualMaterial == key }.sorted { $0.id < $1.id }.map { entity in
             let updated = try resolvingMaterial(on: entity, library: physicalMaterials, looks: proposed.materials)
@@ -68,7 +68,7 @@ extension Game {
         if let key, visualMaterial(named: key) == nil { throw SceneError.missingAsset(key) }
         var updated = [Entity]()
         for id in ids {
-            guard var entity = entities[id] else { throw SceneError.invalidEntity(id) }
+            guard var entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so no material can be assigned to it") }
             if !keepOverrides { entity = VisualMaterial.capture(entity).neutral }
             entity.visualMaterial = key
             updated.append(entity)
@@ -80,7 +80,7 @@ extension Game {
     /// inherits, into a new library entry and bind the entity to it.
     @discardableResult
     public func extractVisualMaterial(from id: String, as key: String) throws -> VisualMaterial {
-        guard let entity = entities[id] else { throw SceneError.invalidEntity(id) }
+        guard let entity = entities[id] else { throw SceneError.invalidEntity(id, reason: "does not exist, so no material can be extracted from it") }
         guard assets.materials[key] == nil else { throw SceneError.invalidAsset(key) }
         var resolved = appearance(of: entity)
         resolved.physicalMaterial = entity.physicalMaterial

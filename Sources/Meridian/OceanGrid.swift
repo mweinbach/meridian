@@ -17,7 +17,7 @@ struct OceanGridState: Codable, Sendable {
         edited=try c.decodeIfPresent(Bool.self,forKey:.edited) ?? false
         let blob=try c.decode(Data.self,forKey:.cells)
         let stride=MemoryLayout<MOCell>.stride
-        guard blob.count%stride==0,blob.count/stride<=OceanVolume.maximumCells*3 else { throw SceneError.invalidSnapshot }
+        guard blob.count%stride==0,blob.count/stride<=OceanVolume.maximumCells*3 else { throw SceneError.invalidSnapshot(reason: "The saved ocean volume cells have the wrong size") }
         cells=Array(repeating:MOCell(),count:blob.count/stride)
         _=cells.withUnsafeMutableBytes { blob.copyBytes(to:$0) }
     }

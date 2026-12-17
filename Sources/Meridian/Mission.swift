@@ -73,23 +73,35 @@ public struct Mission: Codable, Equatable, Sendable {
         func validText(_ text: String) -> Bool {
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= Self.maximumTitleLength
         }
-        guard validText(title), (1...Self.maximumSteps).contains(steps.count), (0...steps.count).contains(completedCount),
-              (0...Int.max / 2).contains(elapsedTicks), start?.isValid != false, checkpoint?.isValid != false,
+        func fail(_ reason: String) -> SceneError { .invalidSnapshot(reason: "Mission: \(reason)") }
+        guard validText(title) else { throw fail("title must be nonblank and at most \(Self.maximumTitleLength) characters") }
+        guard (1...Self.maximumSteps).contains(steps.count) else { throw fail("needs 1...\(Self.maximumSteps) steps") }
+        guard (0...steps.count).contains(completedCount), (0...Int.max / 2).contains(elapsedTicks),
+              start?.isValid != false, checkpoint?.isValid != false,
               start != nil || (completedCount == 0 && elapsedTicks == 0),
               steps.prefix(completedCount).contains(where: \.checkpoint) == (checkpoint != nil)
-        else { throw SceneError.invalidSnapshot }
+        else { throw fail("saved progress does not match its steps, start and checkpoint") }
         var changed: Set<String> = []
         for (i, step) in steps.enumerated() {
-            guard validText(step.title), Self.radii.contains(step.radius), !(step.hide && step.reveal == step.target),
-                  entities[step.target] != nil else { throw SceneError.invalidEntity(step.target) }
-            if let reveal = step.reveal, entities[reveal] == nil { throw SceneError.invalidEntity(reveal) }
+            func stepFail(_ reason: String) -> SceneError { .invalidEntity(step.target, reason: "mission steps[\(i)] \(reason)") }
+            guard entities[step.target] != nil else {
+                throw SceneError.invalidEntity(step.target, reason: "does not exist, but mission steps[\(i)] names it as its target")
+            }
+            guard validText(step.title) else { throw stepFail("title must be nonblank and at most \(Self.maximumTitleLength) characters") }
+            guard Self.radii.contains(step.radius) else {
+                throw stepFail("radius is \(step.radius) m; use \(Self.radii.lowerBound)...\(Self.radii.upperBound) m")
+            }
+            guard !(step.hide && step.reveal == step.target) else { throw stepFail("cannot hide and reveal its own target") }
+            if let reveal = step.reveal, entities[reveal] == nil {
+                throw SceneError.invalidEntity(reveal, reason: "does not exist, but mission steps[\(i)] reveals it")
+            }
             if let shot = step.cutscene, cutscenes[shot] == nil { throw SceneError.missingAsset(shot) }
             if i < completedCount {
                 if step.hide { changed.insert(step.target) }
                 if let reveal = step.reveal { changed.insert(reveal) }
             }
         }
-        guard changed == Set(originals.keys) else { throw SceneError.invalidSnapshot }
+        guard changed == Set(originals.keys) else { throw fail("saved visibility does not match the completed steps") }
     }
 
     func references(anyOf ids: Set<String>) -> Bool {

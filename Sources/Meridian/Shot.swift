@@ -145,7 +145,9 @@ extension Game {
     /// Hold one shot's camera and look for the rest of playback, including
     /// ticks outside it. Shot renders use this for handles and transitions.
     public func pinShot(_ name: String?) throws {
-        guard let current = playback, let sequence = cutscenes[current.name] else { throw SceneError.invalidSnapshot }
+        guard let current = playback, let sequence = cutscenes[current.name] else {
+            throw SceneError.invalidSnapshot(reason: "No cutscene is playing, so no shot can be pinned")
+        }
         if let name, sequence.shot(named: name) == nil { throw SceneError.missingAsset(name) }
         playback?.shot = name
     }
