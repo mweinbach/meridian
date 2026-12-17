@@ -373,6 +373,28 @@ final class USDAnimationImportTests: XCTestCase {
         }
     }
 
+    /// A sequence played through the stage's tilted view stays tilted.
+    func testARolledViewKeepsItsRollInTheSequence() throws {
+        let slide = "double3 xformOp:translate.timeSamples = { 0: (0, 0, 0), 60: (6, 0, 0) }"
+        let url = try write(stage(box("Slide", slide, #""xformOp:translate""#) + """
+            def Camera "Eye" {
+                double3 xformOp:translate = (0, 1, 8)
+                float xformOp:rotateZ = 30
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+
+            """))
+        let (game, _) = try load(url) { $0.sequence = "Show" }
+        XCTAssertEqual(abs(game.camera.roll ?? 0), .pi / 6, accuracy: 1e-5)
+        let cut = try XCTUnwrap(game.cutscenes["Show"])
+        XCTAssertNil(cut.shots)
+        for tick in [0, 30, 59] {
+            let eye = game.sequenceCamera(cut, at: tick)
+            XCTAssertEqual(eye.roll ?? 0, game.camera.roll ?? 0, accuracy: 1e-5)
+            XCTAssertLessThan(abs(eye.up.y - cosf(.pi / 6)), 1e-5)
+        }
+    }
+
     /// A start between two samples opens on the pose between them.
     func testSamplesBeforeTheStartSetTheOpeningPose() throws {
         let slide = "double3 xformOp:translate.timeSamples = { 0: (0, 0, 0), 20: (20, 0, 0) }"

@@ -49,6 +49,7 @@ extension USDImportPlan {
             eye.lens = CameraLens(fStop: Float(stop), focusDistance: source.number(prim, "focusDistance").map { Float($0 * source.metersPerUnit) })
         }
         eye.fovY = min(3.13, max(0.01, eye.fovY))
+        if let basis = world.decomposed()?.basis { eye.roll = Camera.roll(of: basis, level: eye) }
         guard eye.isValid else { report.warnings.append("\(prim.path): camera outside the supported range skipped"); return }
         camera = eye
     }

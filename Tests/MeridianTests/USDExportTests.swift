@@ -133,4 +133,42 @@ final class USDExportTests: XCTestCase {
         XCTAssertTrue(plain.index["/World/Flag/Geom0"]?.attributes["points"]?.samples.isEmpty ?? false)
         XCTAssertGreaterThan(deforming.index["/World/Flag/Geom0"]?.attributes["points"]?.samples.count ?? 0, 1)
     }
+
+    /// Cloth bodies, ropes and soft bodies move their points without moving their entity.
+    func testDeformingOptionSamplesDeformables() throws {
+        let game = Game(seed: 1, terrain: false)
+        try game.modelShape(ShapeRecipe(kind: "plane", radius: 1, height: 1, segments: 6), as: "sheet")
+        for (id, kind, x) in [("Sheet", Deformable.Kind.cloth, 0.0), ("Jelly", .soft, 4), ("Cable", .rope, 8)] {
+            var e = Entity(id: id, mesh: kind == .cloth ? "sheet" : "cube", position: D3(x, 3, 0))
+            e.deformable = Deformable(kind: kind)
+            if kind == .rope { e.deformable?.rope = DeformableRope(points: [D3(0, 0, 0), D3(1, 0, 0)], segments: 10) }
+            try game.upsert(e)
+        }
+        let stage = try USDParser.parse(Data(try game.exportUSD(USDExportOptions(ticks: 30, stride: 10, deforming: true)).layer.utf8))
+        for id in ["Sheet", "Jelly", "Cable"] {
+            let points = try XCTUnwrap(stage.index["/World/\(id)/Geom0"]?.attributes["points"], id)
+            XCTAssertEqual(points.samples.count, 4, id)
+            let heights = points.samples.map { s in s.value.items.compactMap(\.v3).map(\.y).min() ?? 0 }
+            XCTAssertLessThan(heights.last ?? 0, (heights.first ?? 0) - 0.1, "\(id) falls")
+        }
+    }
+
+    func testARolledViewComesBack() throws {
+        let game = Game(seed: 1, terrain: false)
+        try game.upsert(Entity(id: "Post", position: D3(0, 1, 0)))
+        game.camera = Camera(position: D3(1, 2, 6), yaw: 0.3, pitch: -0.2)
+        for roll in [nil, 0.4, -2.5] as [Float?] {
+            game.camera.roll = roll
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let url = folder.appendingPathComponent("view.usda")
+            try game.exportUSD().write(to: url)
+            let back = Game(seed: 2, terrain: false)
+            _ = try back.importUSD(from: url, assetRoot: folder, options: USDImportOptions(name: "In"))
+            XCTAssertEqual(back.camera.roll ?? 0, roll ?? 0, accuracy: 1e-5)
+            XCTAssertEqual(back.camera.yaw, 0.3, accuracy: 1e-5)
+            if roll == nil { XCTAssertNil(back.camera.roll) }
+        }
+    }
 }

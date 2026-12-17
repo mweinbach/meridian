@@ -115,6 +115,8 @@ extension USDImportPlan {
             throw USDError("The stage animates \(tracks.count) properties; a sequence holds \(PropertyTrack.maximumPerTimeline)")
         }
         let eye = camera ?? game.camera
+        // A camera key has no roll of its own.
+        if let roll = eye.roll { tracks.append(PropertyTrack(target: .camera, path: "roll", keys: [(0, [Double(roll)])], interpolation: .linear)) }
         var cut = Cutscene(duration: duration, cameras: [CameraKey(tick: 0, position: eye.position, yaw: eye.yaw, pitch: eye.pitch,
                                                                     fovY: eye.fovY, lens: eye.lens)], tracks: tracks)
         if let lead = cameraIDs.first { cut.shots = [Shot(name: lead, start: 0, end: duration, camera: lead)] }

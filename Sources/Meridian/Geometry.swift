@@ -32,7 +32,7 @@ public struct Camera: Codable, Sendable, Equatable {
     public var yaw, pitch, fovY, near, far: Float
     public var lens: CameraLens?
     /// Turn about the view axis in radians, counter-clockwise as seen by the
-    /// camera. Nil is level; only camera entities set it.
+    /// camera. Nil is level; camera entities and imported views set it.
     public var roll: Float?
 
     public init(position: D3 = .zero, yaw: Float = 0, pitch: Float = 0,

@@ -151,7 +151,7 @@ struct USDStageWriter {
 
     /// Geometry that changes without a transform change.
     static func deforms(_ e: Entity, in game: Game) -> Bool {
-        e.isFluid || e.cloth != nil || e.garment != nil || e.fracture != nil || e.hair != nil
+        e.isFluid || e.cloth != nil || e.garment != nil || e.deformable != nil || e.fracture != nil || e.hair != nil
             || game.assets.dynamicGuideCount(e.mesh) != nil
             || (game.model(e.mesh).map { !$0.animations.isEmpty || e.retarget != nil } ?? false)
     }
