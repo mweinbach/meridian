@@ -49,7 +49,12 @@ extension SweepRecipe {
                 let t = Double(step) / Double(extra + 1)
                 // A uniform Catmull-Rom curve passes through every spine point.
                 let a = knot(k - 1), b = knot(k), c = knot(k + 1), d = knot(k + 2)
-                let curve = b + (c - a) * (0.5 * t) + (a * 2 - b * 5 + c * 4 - d) * (0.5 * t * t) + (b * 3 - a - c * 3 + d) * (0.5 * t * t * t)
+                let slope: D3 = c - a
+                let bend: D3 = a * 2 - b * 5 + c * 4 - d
+                let twist: D3 = b * 3 - a - c * 3 + d
+                var curve = b + slope * (0.5 * t)
+                curve += bend * (0.5 * t * t)
+                curve += twist * (0.5 * t * t * t)
                 path.points.append(step == 0 ? b : curve)
                 path.scales.append(sizes[k] + (sizes[k + 1] - sizes[k]) * t)
             }

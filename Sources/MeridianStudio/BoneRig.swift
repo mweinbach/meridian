@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -103,3 +104,4 @@ struct BoneRig {
 
     private func cross(_ a: D3, _ b: D3) -> D3 { D3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
 }
+#endif

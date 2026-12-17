@@ -247,7 +247,11 @@ struct MassProperties {
         volume += v
         moment += (a + b + c) * (v / 4)
         let s = a + b + c
-        squares += (a * a + b * b + c * c + s * s) * (v / 20)
+        var square = a * a
+        square += b * b
+        square += c * c
+        square += s * s
+        squares += square * (v / 20)
         let yz = a.y * a.z + b.y * b.z + c.y * c.z + s.y * s.z
         let zx = a.z * a.x + b.z * b.x + c.z * c.x + s.z * s.x
         let xy = a.x * a.y + b.x * b.y + c.x * c.y + s.x * s.y

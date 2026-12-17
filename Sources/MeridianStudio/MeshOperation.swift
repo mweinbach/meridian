@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -201,3 +202,4 @@ extension TransformSession {
         delta = kind == .scale ? .scale(D3(repeating: 1)) : kind == .rotate ? .rotate(axis: D3(0, 1, 0), angle: 0) : .move(.zero)
     }
 }
+#endif

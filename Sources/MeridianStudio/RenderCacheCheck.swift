@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -30,3 +31,4 @@ enum RenderCacheCheck {
         return items.map { each in (try? each.plan()).flatMap { warning($0, base: base, scene: scene) } }
     }
 }
+#endif

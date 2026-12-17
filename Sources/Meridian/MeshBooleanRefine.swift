@@ -51,7 +51,11 @@ extension MeshBooleanArrangement {
             local[p] = Int32(mesh.ids.count)
             try mesh.insert(p)
         }
-        for segment in Set(sides[side].cuts[Int32(t)]?.segments ?? []).sorted(by: { $0.x != $1.x ? $0.x < $1.x : $0.y < $1.y }) {
+        let segments = Set(sides[side].cuts[Int32(t)]?.segments ?? []).sorted { a, b in
+            if a.x != b.x { return a.x < b.x }
+            return a.y < b.y
+        }
+        for segment in segments {
             guard let u = local[segment.x], let v = local[segment.y] else {
                 throw ModelingError("Boolean constraint has an unknown end point")
             }

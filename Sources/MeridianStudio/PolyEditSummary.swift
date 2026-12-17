@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -184,3 +185,4 @@ extension PolyEdit {
     /// Title and values, as an undo step names the edit.
     var label: String { values.isEmpty ? title : "\(title) \(values)" }
 }
+#endif

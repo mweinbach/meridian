@@ -75,6 +75,7 @@ final class FilmAgentTests: XCTestCase {
         XCTAssertEqual(try session.movieOptions(options), ["--codec", "h264", "--transform", "filmic"])
     }
 
+    #if os(macOS)
     func testMovieReportReadsAFinishedMovieAndShowsItsFrames() async throws {
         guard #available(macOS 26, *) else { throw XCTSkip("Movie export requires macOS 26") }
         for line in [#"{"op":"movieReport","path":"@renders/none.mp4"}"#, #"{"op":"save","path":"@scenes/a.scene.json"}"#] {
@@ -112,6 +113,7 @@ final class FilmAgentTests: XCTestCase {
             try send(#"{"op":"movieReport","path":"Renders/cut.mov",\#(bad)}"#, ok: false)
         }
     }
+    #endif
 
     func testFilmSchemasDescribeEnumsAndRanges() throws {
         let server = MCPServer(session: session)

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -95,3 +96,4 @@ enum BoneMath {
         return n > 1e-12 ? v / n : D3(0, 1, 0)
     }
 }
+#endif

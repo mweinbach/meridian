@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -233,3 +234,4 @@ enum Increment {
         return frame(D3(round(local.x, step: step), round(local.y, step: step), round(local.z, step: step)))
     }
 }
+#endif

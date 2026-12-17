@@ -1,4 +1,4 @@
-import CoreGraphics
+#if os(macOS)
 import Foundation
 
 /// Frames at a display rate laid over the 60 Hz tick clock. A frame starts
@@ -146,3 +146,4 @@ enum Picking {
         return candidates.filter { rect.insetBy(dx: -0.5, dy: -0.5).contains($0.1) }.map(\.0)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -41,3 +42,4 @@ struct RenderTiming: Equatable {
         item.frameRange = frameRange
     }
 }
+#endif

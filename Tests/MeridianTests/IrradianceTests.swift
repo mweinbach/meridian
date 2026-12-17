@@ -74,7 +74,10 @@ final class IrradianceTests: XCTestCase {
             func at(_ name: String, _ p: D3, _ normal: V3) throws -> V3 {
                 let target: V3 = relative(try XCTUnwrap(game.entities[name]).position)
                 var found: Draw?
-                for d in draws where simd_distance(d.offset, target) < Float(1e-3) { found = d }
+                for d in draws {
+                    let gap = d.offset - target
+                    if (gap * gap).sum() < 1e-6 { found = d }
+                }
                 let draw = try XCTUnwrap(found)
                 let field = try XCTUnwrap(draw.irradiance)
                 return field.sample(draw, position: relative(eye + p), normal: normal, ambient: .zero)

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// Byte-level view of a saved scene. `Game.save()` writes sorted-key JSON, so two saves of the
@@ -85,3 +86,4 @@ enum SceneBytes {
         return hash
     }
 }
+#endif

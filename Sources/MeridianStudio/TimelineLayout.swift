@@ -1,4 +1,4 @@
-import CoreGraphics
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -147,3 +147,4 @@ enum ChannelInk {
         return c
     }
 }
+#endif

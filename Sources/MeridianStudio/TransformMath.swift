@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -155,3 +156,4 @@ enum Constraint: Equatable {
         }
     }
 }
+#endif

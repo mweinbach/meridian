@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -195,3 +196,4 @@ extension Cutscene {
         return shot
     }
 }
+#endif

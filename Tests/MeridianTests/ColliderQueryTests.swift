@@ -36,7 +36,7 @@ final class ColliderQueryTests: XCTestCase {
         XCTAssertEqual(game.castSegment(from: p, to: end, includeTriggers: true)?.id, "glass")
         let wall = try XCTUnwrap(game.castSegment(from: p, to: end, excluding: "ball"))
         XCTAssertEqual(wall.distance, 6 - 0.25 * sqrt(2.0), accuracy: 0.0001)
-        XCTAssertEqual(wall.normal.z, sqrt(0.5), accuracy: 0.0001)
+        XCTAssertEqual(wall.normal.z, sqrtf(0.5), accuracy: 0.0001)
         XCTAssertEqual(game.castSegment(from: p + D3(0, 0, -3), to: end)?.distance, 0)
         XCTAssertNil(game.castSegment(from: p, to: p))
     }

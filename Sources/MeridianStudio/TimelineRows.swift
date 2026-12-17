@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -175,3 +176,4 @@ enum TimelineRows {
         return rows
     }
 }
+#endif

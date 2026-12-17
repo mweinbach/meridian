@@ -23,7 +23,7 @@ final class ShotTests: XCTestCase {
         XCTAssertFalse(game.scene(indirect: false).allDraws.contains { $0.object == ObjectMatte.id("cam A") }, "cameras are never drawn")
         XCTAssertTrue(game.scene(indirect: false).allDraws.contains { $0.object == ObjectMatte.id("prop") })
         let view = try XCTUnwrap(game.cameraView("cam A"))
-        XCTAssertEqual(view.fovY, 2 * atan(12 / 35), accuracy: 1e-5)
+        XCTAssertEqual(view.fovY, 2 * atanf(12 / 35), accuracy: 1e-5)
         XCTAssertEqual(view.position, D3(0, 1.5, 1))
         XCTAssertEqual(try XCTUnwrap(view.lens?.focusDistance), 6, accuracy: 1e-4, "focus follows the target along the view axis")
 

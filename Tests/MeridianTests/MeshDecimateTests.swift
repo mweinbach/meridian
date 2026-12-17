@@ -39,7 +39,7 @@ final class MeshDecimateTests: XCTestCase {
             XCTAssertGreaterThan(dot(vertex.normal, normalized(vertex.position)), 0.98)
             XCTAssertTrue((0...1).contains(vertex.uv.x) && (0...1).contains(vertex.uv.y))
             // UVs still describe the sphere's own parameterization.
-            XCTAssertEqual(vertex.uv.y, acos(max(-1, min(1, vertex.position.y / length(vertex.position)))) / .pi, accuracy: 0.03)
+            XCTAssertEqual(vertex.uv.y, acosf(max(-1, min(1, vertex.position.y / length(vertex.position)))) / .pi, accuracy: 0.03)
         }
         // No face flipped: every triangle still faces away from the center.
         for t in 0..<result.mesh.indices.count / 3 {

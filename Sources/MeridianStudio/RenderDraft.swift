@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -99,3 +100,4 @@ struct RenderDraft: Equatable {
         return ticks > 0 ? Int((Double(ticks) * Double(fps) / 60).rounded(.up)) : 0
     }
 }
+#endif

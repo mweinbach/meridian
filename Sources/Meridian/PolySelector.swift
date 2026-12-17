@@ -156,10 +156,12 @@ extension PolyMesh {
             }
         case "nearest":
             let element = s.element ?? .vertex, point = s.point!
-            let order = (0..<count(of: element)).map { (length(position(of: element, $0) - point), $0) }
-                .sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
+            let distances: [Float] = (0..<count(of: element)).map { length(position(of: element, $0) - point) }
+            let order = distances.indices.sorted { a, b in
+                distances[a] != distances[b] ? distances[a] < distances[b] : a < b
+            }
             var mask = [Bool](repeating: false, count: count(of: element))
-            for (_, i) in order.prefix(s.count ?? 1) { mask[i] = true }
+            for i in order.prefix(s.count ?? 1) { mask[i] = true }
             return PolySelection(element, mask)
         case "part": return selection(.face) { parts[$0] == s.part! }
         case "sharp":

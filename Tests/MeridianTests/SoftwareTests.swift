@@ -113,7 +113,7 @@ final class SoftwareTests: XCTestCase {
         let center = 16 * 33 + 16
         let sky = try render([], sun: sun, light: light).pixels[center]
         XCTAssertGreaterThan(sky.x, 1)
-        let fogged = try render([surface], sun: sun, light: light, fog: log(2.0 as Float) / 2).pixels[center]
+        let fogged = try render([surface], sun: sun, light: light, fog: logf(2) / 2).pixels[center]
         XCTAssertLessThan(length(fogged - (sky + red) / 2), 0.0001)
     }
 

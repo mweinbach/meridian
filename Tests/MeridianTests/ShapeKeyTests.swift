@@ -28,7 +28,7 @@ final class ShapeKeyTests: XCTestCase {
             moved = max(moved, length(keyed[i].position - rest[i].position))
         }
         XCTAssertGreaterThan(moved, 0.05)
-        XCTAssertGreaterThan(worst, cos(2 * Float.pi / 180), "worst normal is \(acos(min(worst, 1)) * 180 / .pi)° off")
+        XCTAssertGreaterThan(worst, cosf(2 * Float.pi / 180), "worst normal is \(acosf(min(worst, 1)) * 180 / .pi)° off")
     }
 
     func testKeysDisplaceTheCageBeforeSkinning() throws {

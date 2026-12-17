@@ -124,7 +124,7 @@ final class FormThinSweepTests: XCTestCase {
                     print("    \(row.unstitched ? "fell back" : "wrong") at \(row.shift): \(row.outcome.failure ?? "\(row.outcome.shells) shells, euler \(row.outcome.euler)")")
                 }
                 if off.outcome.offSurface > 0.05 { print("    furthest at \(off.shift)") }
-                fflush(stdout)
+                fflush(nil)
                 XCTAssertTrue(open.isEmpty && pieces.isEmpty && lost.isEmpty && !rows.contains(where: \.unstitched), "\(item.name) at \(ratio)")
                 XCTAssertLessThanOrEqual(off.outcome.offSurface, Self.tolerance, "\(item.name) at \(ratio)")
             }

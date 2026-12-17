@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -236,3 +237,4 @@ enum AnyKeys {
         self = .curve(keys)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -179,3 +180,4 @@ struct MeshProjection {
         return (a, b)
     }
 }
+#endif

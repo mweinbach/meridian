@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -91,3 +92,4 @@ extension TimelineState {
         self = fresh
     }
 }
+#endif

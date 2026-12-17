@@ -214,7 +214,11 @@ final class EmitterRenderTests: XCTestCase {
         func columns(_ render: Rasterisers.Render) throws -> [Float] {
             let scene = game.scene(from: camera, aspect: 2)
             let lit = luminance(try render(scene, settings)), dark = luminance(try render(without(scene), settings))
-            return (0..<48).map { x in (0..<24).reduce(Float(0)) { $0 + lit[$1 * 48 + x] - dark[$1 * 48 + x] } }
+            return (0..<48).map { x in
+                var sum: Float = 0
+                for i in stride(from: x, to: 24 * 48, by: 48) { sum = sum + lit[i] - dark[i] }
+                return sum
+            }
         }
         for (name, render) in try Rasterisers.all() {
             lamp.position.x = -2

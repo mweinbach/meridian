@@ -14,7 +14,7 @@ final class FormBlendCreaseTests: XCTestCase {
         let field = FormCombine(.union, [left, right], blend: blend)
         let gap = blend * 0.002
         let a = formGradient(field, V3(-gap, 0.3, 0.05), gap * 0.01), b = formGradient(field, V3(gap, 0.3, 0.05), gap * 0.01)
-        return acos(min(1, dot(a, b))) * 180 / .pi
+        return acosf(min(1, dot(a, b))) * 180 / .pi
     }
 
     func testTwoBlendedShapesMeetWithoutACrease() {
@@ -55,7 +55,7 @@ final class FormBlendCreaseTests: XCTestCase {
                 }
                 let tie = p + across * low, e: Float = 2e-4
                 let a = formGradient(root, tie - across * e, e / 10), b = formGradient(root, tie + across * e, e / 10)
-                worst = max(worst, acos(min(1, dot(a, b))) * 180 / .pi)
+                worst = max(worst, acosf(min(1, dot(a, b))) * 180 / .pi)
                 ties += 1
             } } }
         }

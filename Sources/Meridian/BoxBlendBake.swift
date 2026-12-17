@@ -269,6 +269,12 @@ struct BoxBlendBake {
             @inline(__always) func unpack(_ p: V4) -> V3 {
                 V3(p.x, p.y, p.z) * 2 - V3(repeating: 1)
             }
+            /// What a filtered lookup of the current pixels gives.
+            @inline(__always) func blend(_ st: SIMD4<Int32>, _ wt: V4) -> V3 {
+                var sum = unpack(pixels[Int(st[0])]) * wt[0]
+                for q in 1..<4 { sum += unpack(pixels[Int(st[q])]) * wt[q] }
+                return sum
+            }
             @inline(__always) func target(_ tri: Int, _ bary: V3) -> (m: V3, uv: V2) {
                 let i = tri * 3
                 let a = srcVertices[Int(srcIndices[i])], b = srcVertices[Int(srcIndices[i + 1])], c = srcVertices[Int(srcIndices[i + 2])]
@@ -307,8 +313,7 @@ struct BoxBlendBake {
                 }
                 guard allOwned, straddles else { continue }
                 let wanted = target(tri, center).m
-                let current = unpack(pixels[Int(st[0])]) * wt[0] + unpack(pixels[Int(st[1])]) * wt[1]
-                    + unpack(pixels[Int(st[2])]) * wt[2] + unpack(pixels[Int(st[3])]) * wt[3]
+                let current = blend(st, wt)
                 let curLen = length(current), wantLen = length(wanted)
                 if curLen > 0 && wantLen > 0 && dot(current, wanted) / (curLen * wantLen) >= triggerCosine { continue }
                 active[tri] = true
@@ -366,10 +371,7 @@ struct BoxBlendBake {
             }
             let initial = freeTexels.map { unpack(pixels[$0]) }
             var solved = initial
-            var residual = constraints.map { con in
-                unpack(pixels[Int(con.st[0])]) * con.wt[0] + unpack(pixels[Int(con.st[1])]) * con.wt[1]
-                    + unpack(pixels[Int(con.st[2])]) * con.wt[2] + unpack(pixels[Int(con.st[3])]) * con.wt[3] - con.target
-            }
+            var residual = constraints.map { blend($0.st, $0.wt) - $0.target }
             let interiorDamping: Float = 0.02, marginDamping: Float = 0.001
             let maxShift = 20 * Float.pi / 180
             let minCosine = cosf(maxShift), maxSine = sinf(maxShift)

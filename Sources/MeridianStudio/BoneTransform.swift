@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -174,3 +175,4 @@ enum BoneGizmo {
         return best?.axis
     }
 }
+#endif

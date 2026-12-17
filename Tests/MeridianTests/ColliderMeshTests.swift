@@ -91,8 +91,8 @@ final class ColliderMeshTests: XCTestCase {
         XCTAssertEqual(report.excess ?? 1, 0, accuracy: 1e-9)
         XCTAssertEqual(report.error, 0)
         // Principal moments of a 2 × 1 × 1 block, per kilogram, in some order.
-        XCTAssertEqual([report.gyration.x, report.gyration.y, report.gyration.z].sorted().map { ($0 * 1e9).rounded() / 1e9 },
-                       [2.0 / 12, 5.0 / 12, 5.0 / 12].map { ($0 * 1e9).rounded() / 1e9 })
+        let moments = [report.gyration.x, report.gyration.y, report.gyration.z].sorted()
+        for (found, wanted) in zip(moments, [2.0 / 12, 5.0 / 12, 5.0 / 12]) { XCTAssertEqual(found, wanted, accuracy: 1e-9) }
         let body = game.rigidBody(try XCTUnwrap(game.entities["block"]))
         XCTAssertLessThan((body.position - D3(2, 0.7, 0.5)).norm, 1e-9)
         XCTAssertLessThan((body.entityPosition - D3(0, 0.2, 0)).norm, 1e-12)

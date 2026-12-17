@@ -209,7 +209,7 @@ final class MeshBooleanTests: XCTestCase {
                 if result.operand[t] == 0 {
                     // Sphere normals stay radial and UVs stay the sphere's own.
                     XCTAssertEqual(length(vertex.normal - normalized(vertex.position)), 0, accuracy: 0.02)
-                    let v = acos(vertex.position.y / length(vertex.position)) / .pi
+                    let v = acosf(vertex.position.y / length(vertex.position)) / .pi
                     XCTAssertEqual(vertex.uv.y, v, accuracy: 0.03)
                     round += 1
                 } else {

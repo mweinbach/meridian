@@ -161,9 +161,12 @@ enum FormCube {
     static let plain: [(packed: UInt32, count: Int, joined: Int)] = (0..<256).map { sheets(mask: $0, flips: 0) }
     /// Bit per edge that crosses the surface, for every corner mask.
     static let crossings: [UInt16] = (0..<256).map { mask in
-        (0..<12).reduce(UInt16(0)) { bits, e in
-            (mask >> edgeCorners[e].0 & 1) != (mask >> edgeCorners[e].1 & 1) ? bits | 1 << UInt16(e) : bits
+        var bits: UInt16 = 0
+        for e in 0..<12 {
+            let (a, b) = edgeCorners[e]
+            if (mask >> a) & 1 != (mask >> b) & 1 { bits |= 1 << UInt16(e) }
         }
+        return bits
     }
 }
 

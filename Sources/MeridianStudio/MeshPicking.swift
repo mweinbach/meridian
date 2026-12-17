@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -182,3 +183,4 @@ extension MeshProjection {
         }
     }
 }
+#endif

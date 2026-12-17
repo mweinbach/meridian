@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -81,3 +82,4 @@ extension RenderJobPlan {
         throw RenderJobError("Give the shot a length, or render a sequence")
     }
 }
+#endif

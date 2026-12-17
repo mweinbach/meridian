@@ -1,3 +1,4 @@
+#if os(macOS)
 import AVFoundation
 import ImageIO
 import XCTest
@@ -47,3 +48,4 @@ enum MovieFixture {
         return Picture(width: image.width, height: image.height, bytes: bytes)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Meridian
 
@@ -40,7 +41,6 @@ struct MeshGizmo: Equatable {
     }
 }
 
-#if os(macOS)
 extension Editor {
     /// The handle for the selected elements, in the orientation setting; nil with nothing
     /// selected, during an operation, or with the plain select tool.

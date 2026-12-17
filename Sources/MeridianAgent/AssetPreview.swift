@@ -24,7 +24,7 @@ extension AgentSession {
         let image: HDRFrame, label: String, scene: RenderScene
         if let chart {
             let scale = max(Float(chart.levels[0].width) / Float(width), Float(chart.levels[0].height) / Float(height))
-            let level = max(0, log2(scale))
+            let level = max(0, log2f(scale))
             var rgb: [V3] = []
             rgb.reserveCapacity(width * height)
             for y in 0..<height {

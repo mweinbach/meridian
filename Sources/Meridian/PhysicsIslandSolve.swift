@@ -13,7 +13,7 @@ struct IslandWork {
 /// own bodies, its own rows and its own contact reports. No two islands
 /// write the same entry, so the result is the same whether they are solved
 /// one after another or at once, and in whatever order they finish.
-struct IslandSolver {
+struct IslandSolver: @unchecked Sendable {
     let bodies: UnsafeBufferPointer<RigidBody>
     let velocities, shifts: Motions
     let constraints: UnsafeMutableBufferPointer<PhysicsConstraint>
@@ -266,9 +266,9 @@ extension PhysicsWorld {
                                                 for n in 0..<count { solver.solve(n) }
                                                 return
                                             }
-                                            let queue = IslandQueue(count)
+                                            let queue = IslandQueue(count), shared = solver
                                             DispatchQueue.concurrentPerform(iterations: workers) { _ in
-                                                while let n = queue.take() { solver.solve(n) }
+                                                while let n = queue.take() { shared.solve(n) }
                                             }
                                         }
                                     }

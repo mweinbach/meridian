@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 /// Keyboard grammar of a modal transform, in the Blender tradition:
@@ -40,3 +41,4 @@ extension TransformSession {
         }
     }
 }
+#endif

@@ -281,7 +281,7 @@ final class GrowthBarkJoinTests: XCTestCase {
         XCTAssertEqual(m.first, 0, "multi-stem coral has \(m.first) mirrored carried triangles")
         let slip = Self.slips(mesh, mixed: true)
         XCTAssertEqual(slip.length, 0, "multi-stem coral has \(slip.length) m of slip (worst \(slip.worst))")
-        let base = Self.densityStrain(mesh, tile: V2(0.1, 0.1)) { p, _ in p.y <= 0.18 && hypot(p.x, p.z) <= 0.24 }
+        let base = Self.densityStrain(mesh, tile: V2(0.1, 0.1)) { p, _ in p.y <= 0.18 && hypotf(p.x, p.z) <= 0.24 }
         let rest = Self.densityStrain(mesh, tile: V2(0.1, 0.1)) { p, _ in p.y > 0.22 }
         XCTAssertLessThanOrEqual(base.visible, rest.visible, "base visible strain \(base.visible) exceeds rest \(rest.visible)")
     }
@@ -541,7 +541,7 @@ final class GrowthBarkJoinTests: XCTestCase {
         // Filter out sharp coarse-mesh dihedral creases (> ~18°) so the metric tracks UV turns.
         let smooth: Float = 0.95
         let collar: (V3, V3) -> Bool = { p, _ in p.y >= -0.10 && p.y <= 0.04 }
-        let wall: (V3, V3) -> Bool = { p, n in p.y >= -0.10 && p.y <= 0.065 && hypot(p.x, p.z) <= 0.18 && abs(n.y) < 0.7 }
+        let wall: (V3, V3) -> Bool = { p, n in p.y >= -0.10 && p.y <= 0.065 && hypotf(p.x, p.z) <= 0.18 && abs(n.y) < 0.7 }
         let hardCollar = Self.chevron(hard, minDot: smooth, include: collar)
         let easedCollar = Self.chevron(eased, minDot: smooth, include: collar)
         let hardWall = Self.chevron(hard, minDot: smooth, include: wall)
@@ -555,10 +555,10 @@ final class GrowthBarkJoinTests: XCTestCase {
 
         // Base and inner plateau density strain stay low and near the hard-join / rest baseline
         // (no polar pinch on the plateau and no crotch smear from reparented forks).
-        let baseRegion: (V3, V3) -> Bool = { p, _ in p.y <= 0.18 && hypot(p.x, p.z) <= 0.24 }
+        let baseRegion: (V3, V3) -> Bool = { p, _ in p.y <= 0.18 && hypotf(p.x, p.z) <= 0.24 }
         let baseStrain = Self.densityStrain(eased, tile: tile, include: baseRegion)
         let hardBaseStrain = Self.densityStrain(hard, tile: tile, include: baseRegion)
-        let plateauStrain = Self.densityStrain(eased, tile: tile) { p, _ in p.y >= 0.10 && p.y <= 0.16 && hypot(p.x, p.z) <= 0.10 }
+        let plateauStrain = Self.densityStrain(eased, tile: tile) { p, _ in p.y >= 0.10 && p.y <= 0.16 && hypotf(p.x, p.z) <= 0.10 }
         let restStrain = Self.densityStrain(eased, tile: tile) { p, _ in p.y > 0.22 }
         print("coral strain: base vis=\(baseStrain.visible) (hard \(hardBaseStrain.visible)) uv=\(baseStrain.single) p99/m=\(baseStrain.p99Ratio), plat10 vis=\(plateauStrain.visible) max/m=\(plateauStrain.maxRatio), rest vis=\(restStrain.visible) uv=\(restStrain.single) p99/m=\(restStrain.p99Ratio)")
         XCTAssertLessThan(baseStrain.visible, 0.08, "base visible strain \(baseStrain.visible) is elevated")

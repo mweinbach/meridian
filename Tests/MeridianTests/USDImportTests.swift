@@ -22,7 +22,7 @@ final class USDImportTests: XCTestCase {
         lid.visualMaterial = "steel"
         lid.light = PointLight(position: D3(0, 1, 0), color: V3(1, 0.5, 0.25), intensity: 12, radius: 6, cone: SpotCone(direction: V3(0, -1, 0)))
         try game.upsert(lid)
-        var lamp = Entity(id: "Lamp", position: D3(-3, 0.5, 2), scale: V3(0.5), roll: 0.2)
+        var lamp = Entity(id: "Lamp", position: D3(-3, 0.5, 2), scale: V3(repeating: 0.5), roll: 0.2)
         lamp.emission = V3(4, 2, 1)
         lamp.metallic = 0.3
         try game.upsert(lamp)
