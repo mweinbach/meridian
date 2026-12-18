@@ -329,6 +329,7 @@ public final class AgentSession {
         case "renderJob": return try renderJob(a)
         case "generateMaterial": return try generateMaterial(a)
         case "generateTexture": return try generateTexture(a)
+        case "bakeDetail": return try bakeDetail(a)
         case "generateEnvironment", "captureEnvironment": return try environmentCommand(op, a)
         case "generateMesh": return try generateMesh(a)
         case "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh": return try meshTool(op, a)
@@ -913,13 +914,7 @@ public final class AgentSession {
             guard game.texture(material + "/color") != nil else {
                 throw Fault("No texture set named \(material) has a color map. Make one with generateMaterial or generateTexture. A library material goes in visualMaterial")
             }
-            e.texture = material + "/color"
-            e.normalMap = material + "/normal"
-            e.orm = material + "/orm"
-            e.emissionMap = game.texture(material + "/emission") == nil ? nil : material + "/emission"
-            e.roughness = 1
-            e.metallic = 1
-            e.color = V3(repeating: 1)
+            e.useTextureSet(material, emission: game.texture(material + "/emission") != nil)
         }
         e.mesh = try a.string("mesh", default: e.mesh)
         e.position = try a.vector("position", default: e.position)

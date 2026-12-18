@@ -32,7 +32,7 @@ extension HDRFrame {
 /// Build one PNG in scanline order. Material baking, painting and map export
 /// can discard each band as soon as these bytes have been written.
 final class PNGScanlines {
-    enum Format: Int { case gray16 = 2, rgb = 3, rgba = 4 }
+    enum Format: Int { case gray8 = 1, gray16 = 2, rgb = 3, rgba = 4, rgb16 = 6 }
 
     private let row, height: Int
     private var data = Data([137, 80, 78, 71, 13, 10, 26, 10])
@@ -53,8 +53,8 @@ final class PNGScanlines {
         data.append(contentsOf: "IHDR".utf8)
         word(UInt32(width))
         word(UInt32(height))
-        let type: UInt8 = format == .gray16 ? 0 : (format == .rgba ? 6 : 2)
-        data.append(contentsOf: [format == .gray16 ? 16 : 8, type, 0, 0, 0])
+        let type: UInt8 = format == .gray16 || format == .gray8 ? 0 : (format == .rgba ? 6 : 2)
+        data.append(contentsOf: [format == .gray16 || format == .rgb16 ? 16 : 8, type, 0, 0, 0])
         checksum(from: 12)
         word(0) // IDAT length is known when the last scanline arrives.
         data.append(contentsOf: "IDAT".utf8)
