@@ -26,12 +26,181 @@ struct ShadowCascadeLayout: Equatable, Sendable {
     let far: ShadowCascade?
 }
 
+/// Per-draw cache for `RenderScene.shadowCascades(aspect:cache:)`.
+///
+/// Reuses oriented bounds, light-space extents, clipped frustum bounds, and
+/// deferred near-depth refinements for unchanged immutable draws so steady-state
+/// frames with a few moving draws skip redundant work while returning the exact
+/// same layout bits as a fresh computation. Unused entries are dropped every
+/// call so replaced meshes release immediately.
+final class ShadowCascadeCache {
+    fileprivate struct SunKey: Equatable {
+        let x, y, z: UInt32
+        init(_ v: V3) { x = v.x.bitPattern; y = v.y.bitPattern; z = v.z.bitPattern }
+    }
+
+    fileprivate struct FrustumKey: Equatable {
+        let fx, fy, fz, rx, ry, rz, ux, uy, uz: UInt32
+        let fovY, near, far, aspect: UInt32
+        let sun: SunKey
+
+        init(camera: Camera, aspect: Float, sun: SunKey) {
+            let f = camera.forward, r = camera.right, u = camera.up
+            fx = f.x.bitPattern; fy = f.y.bitPattern; fz = f.z.bitPattern
+            rx = r.x.bitPattern; ry = r.y.bitPattern; rz = r.z.bitPattern
+            ux = u.x.bitPattern; uy = u.y.bitPattern; uz = u.z.bitPattern
+            fovY = camera.fovY.bitPattern; near = camera.near.bitPattern
+            far = camera.far.bitPattern; self.aspect = aspect.bitPattern
+            self.sun = sun
+        }
+    }
+
+    fileprivate struct ViewKey: Equatable {
+        let frustum: FrustumKey
+        let shadowRadius: UInt32?
+        let cx, cy, cz: UInt32?
+        let farRadius: UInt32?
+        let focusDistance: UInt32?
+
+        init(scene: RenderScene, frustum: FrustumKey) {
+            self.frustum = frustum
+            shadowRadius = scene.shadowRadius?.bitPattern
+            cx = scene.shadowCenter?.x.bitPattern
+            cy = scene.shadowCenter?.y.bitPattern
+            cz = scene.shadowCenter?.z.bitPattern
+            farRadius = scene.effects?.farShadowRadius?.bitPattern
+            focusDistance = scene.camera.lens?.focusDistance?.bitPattern
+        }
+    }
+
+    fileprivate struct Entry {
+        var mesh: Mesh
+        var ox, oy, oz, sx, sy, sz, yaw: UInt32
+        var flags: UInt8
+        var obb: DrawOBB
+        var lx0, lx1, ly0, ly1, lz0, lz1: Float
+        var lightGen: UInt64 = 0
+        var fullGen: UInt64 = 0
+        var fullRelation: ViewFrustum.Relation = .outside
+        var fullContributed = false
+        var eyeInside = false
+        var estNear: Float = 0
+        var fMin: Float = 0, fMax: Float = 0
+        var fullBounds = ShadowBounds()
+        var fullClippedZMin: Float = .infinity
+        var fullZMax: Float = -.infinity
+        var refinedGen: UInt64 = 0
+        var refinedValue: Float = .infinity
+        var refinedLimit: Float = -.infinity
+        var nearGen: UInt64 = 0
+        var nearBounds = ShadowBounds()
+        var nearContributed = false
+        var farGen: UInt64 = 0
+        var farBounds = ShadowBounds()
+        var farContributed = false
+
+        static let bitCasts: UInt8 = 1 << 0
+        static let bitReceiver: UInt8 = 1 << 1
+        static let bitTerrain: UInt8 = 1 << 2
+        static let bitSimpleBox: UInt8 = 1 << 3
+        static let bitHasIndices: UInt8 = 1 << 4
+        static let bitHasOBB: UInt8 = 1 << 5
+
+        @inline(__always) var castsShadow: Bool { flags & Self.bitCasts != 0 }
+        @inline(__always) var isReceiver: Bool { flags & Self.bitReceiver != 0 }
+        @inline(__always) var isTerrain: Bool { flags & Self.bitTerrain != 0 }
+        @inline(__always) var simpleBox: Bool { flags & Self.bitSimpleBox != 0 }
+        @inline(__always) var hasIndices: Bool { flags & Self.bitHasIndices != 0 }
+        @inline(__always) var hasOBB: Bool { flags & Self.bitHasOBB != 0 }
+
+        @inline(__always)
+        static func drawFlags(_ draw: Draw) -> UInt8 {
+            let kind = draw.material.kind
+            var f: UInt8 = 0
+            if kind.castsShadow { f |= bitCasts }
+            if kind != .rain && kind != .whitewater { f |= bitReceiver }
+            if kind == .terrain { f |= bitTerrain }
+            if draw.mesh.indexCount <= 36 { f |= bitSimpleBox }
+            if draw.mesh.indexCount > 0 { f |= bitHasIndices }
+            return f
+        }
+
+        @inline(__always)
+        func matches(_ draw: Draw, baseFlags: UInt8) -> Bool {
+            !draw.mesh.isLive
+                && mesh === draw.mesh
+                && (flags & ~Self.bitHasOBB) == baseFlags
+                && ox == draw.offset.x.bitPattern
+                && oy == draw.offset.y.bitPattern
+                && oz == draw.offset.z.bitPattern
+                && sx == draw.scale.x.bitPattern
+                && sy == draw.scale.y.bitPattern
+                && sz == draw.scale.z.bitPattern
+                && yaw == draw.yaw.bitPattern
+        }
+
+        init(_ draw: Draw, baseFlags: UInt8) {
+            mesh = draw.mesh
+            ox = draw.offset.x.bitPattern
+            oy = draw.offset.y.bitPattern
+            oz = draw.offset.z.bitPattern
+            sx = draw.scale.x.bitPattern
+            sy = draw.scale.y.bitPattern
+            sz = draw.scale.z.bitPattern
+            yaw = draw.yaw.bitPattern
+            if baseFlags & Self.bitHasIndices != 0, baseFlags & (Self.bitCasts | Self.bitReceiver) != 0,
+               let computed = DrawOBB(draw) {
+                flags = baseFlags | Self.bitHasOBB
+                obb = computed
+            } else {
+                flags = baseFlags
+                obb = .empty
+            }
+            lx0 = 0; lx1 = 0; ly0 = 0; ly1 = 0; lz0 = 0; lz1 = 0
+        }
+    }
+
+    fileprivate var sunKey: SunKey?
+    fileprivate var frustumKey: FrustumKey?
+    fileprivate var viewKey: ViewKey?
+    fileprivate var sunGen: UInt64 = 0
+    fileprivate var fullGen: UInt64 = 0
+    fileprivate var nearGen: UInt64 = 0
+    fileprivate var farGen: UInt64 = 0
+    fileprivate var nearZNear: UInt32 = 0, nearZFar: UInt32 = 0
+    fileprivate var farZNear: UInt32 = 0, farZFar: UInt32 = 0
+    fileprivate var lastLayout: ShadowCascadeLayout?
+    fileprivate var entries: [Entry] = []
+    fileprivate var pending: [(index: Int, estNear: Float)] = []
+    fileprivate var entriesValidForDraws = false
+
+    func clear() {
+        entries.removeAll(keepingCapacity: false)
+        pending.removeAll(keepingCapacity: false)
+        lastLayout = nil
+        viewKey = nil
+        frustumKey = nil
+        sunKey = nil
+        entriesValidForDraws = false
+    }
+
+    @inline(__always)
+    func obb(at index: Int) -> DrawOBB? {
+        guard entriesValidForDraws, index < entries.count, entries[index].hasOBB else { return nil }
+        return entries[index].obb
+    }
+}
+
 extension RenderScene {
     /// Decide the near and optional far sun shadow cascades for this view.
     /// Explicit `shadowRadius` and `effects.farShadowRadius` values are kept as
     /// authored. When `shadowRadius` is nil, cascades are computed from pure
     /// dimensionless ratios so the same scene produces the same layout at any scale.
     func shadowCascades(aspect: Float) -> ShadowCascadeLayout {
+        shadowCascades(aspect: aspect, cache: nil)
+    }
+
+    func shadowCascades(aspect: Float, cache: ShadowCascadeCache?) -> ShadowCascadeLayout {
         let sun = normalized(sunDirection)
         let x = normalized(cross(abs(sun.y) < 0.99 ? V3(0, 1, 0) : V3(0, 0, 1), sun))
         let y = cross(sun, x)
@@ -44,11 +213,103 @@ extension RenderScene {
         }
 
         if let explicit = shadowRadius, let shadowCenter {
+            cache?.clear()
             let near = ShadowCascade(center: shadowCenter, halfWidth: explicit, halfDepth: max(explicit * 3, 2))
             return ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: explicitFarCascade(nearHalfWidth: explicit))
         }
 
-        let all = fittedCasterBounds(x: x, y: y, z: sun)
+        let state = cache ?? ShadowCascadeCache()
+        let draws = allDraws
+        let count = draws.count
+        let sunKey = ShadowCascadeCache.SunKey(sunDirection)
+        let frustumKey = ShadowCascadeCache.FrustumKey(camera: camera, aspect: safeAspect, sun: sunKey)
+        let viewKey = ShadowCascadeCache.ViewKey(scene: self, frustum: frustumKey)
+        let sameView = state.viewKey == viewKey
+        let sameFrustum = state.frustumKey == frustumKey
+        let sameSun = state.sunKey == sunKey
+
+        if !sameSun {
+            state.sunGen &+= 1
+            if state.sunGen == 0 { state.sunGen = 1 }
+            state.sunKey = sunKey
+        }
+        if !sameFrustum {
+            state.fullGen &+= 1
+            if state.fullGen == 0 { state.fullGen = 1 }
+            state.nearGen &+= 1
+            if state.nearGen == 0 { state.nearGen = 1 }
+            state.farGen &+= 1
+            if state.farGen == 0 { state.farGen = 1 }
+            state.nearZNear = 0; state.nearZFar = 0
+            state.farZNear = 0; state.farZFar = 0
+            state.frustumKey = frustumKey
+        }
+
+        let existingCount = state.entries.count
+        var allMatched = sameView && state.lastLayout != nil && existingCount == count
+        if existingCount < count {
+            state.entries.reserveCapacity(count)
+        }
+
+        let sunGen = state.sunGen
+        for i in 0..<count {
+            let draw = draws[i]
+            let baseFlags = ShadowCascadeCache.Entry.drawFlags(draw)
+            if i < existingCount {
+                if state.entries[i].matches(draw, baseFlags: baseFlags) {
+                    if !sameSun && state.entries[i].hasOBB {
+                        let obb = state.entries[i].obb
+                        let (x0, x1) = obb.range(along: x)
+                        let (y0, y1) = obb.range(along: y)
+                        let (z0, z1) = obb.range(along: sun)
+                        state.entries[i].lx0 = x0; state.entries[i].lx1 = x1
+                        state.entries[i].ly0 = y0; state.entries[i].ly1 = y1
+                        state.entries[i].lz0 = z0; state.entries[i].lz1 = z1
+                        state.entries[i].lightGen = sunGen
+                    }
+                    continue
+                }
+                allMatched = false
+                var entry = ShadowCascadeCache.Entry(draw, baseFlags: baseFlags)
+                if entry.hasOBB {
+                    let (x0, x1) = entry.obb.range(along: x)
+                    let (y0, y1) = entry.obb.range(along: y)
+                    let (z0, z1) = entry.obb.range(along: sun)
+                    entry.lx0 = x0; entry.lx1 = x1
+                    entry.ly0 = y0; entry.ly1 = y1
+                    entry.lz0 = z0; entry.lz1 = z1
+                    entry.lightGen = sunGen
+                }
+                state.entries[i] = entry
+            } else {
+                allMatched = false
+                var entry = ShadowCascadeCache.Entry(draw, baseFlags: baseFlags)
+                if entry.hasOBB {
+                    let (x0, x1) = entry.obb.range(along: x)
+                    let (y0, y1) = entry.obb.range(along: y)
+                    let (z0, z1) = entry.obb.range(along: sun)
+                    entry.lx0 = x0; entry.lx1 = x1
+                    entry.ly0 = y0; entry.ly1 = y1
+                    entry.lz0 = z0; entry.lz1 = z1
+                    entry.lightGen = sunGen
+                }
+                state.entries.append(entry)
+            }
+        }
+        if existingCount > count {
+            // Drop trailing entries immediately so replaced meshes are not retained.
+            state.entries.removeLast(existingCount - count)
+            allMatched = false
+        }
+        state.entriesValidForDraws = true
+        state.viewKey = viewKey
+
+        if allMatched, let cached = state.lastLayout {
+            return cached
+        }
+
+        let layout: ShadowCascadeLayout
+        let all = fittedCasterBounds(entries: state.entries, x: x, y: y, z: sun)
 
         if let explicit = shadowRadius {
             let halfDepth = max(24, explicit * 3)
@@ -61,79 +322,77 @@ extension RenderScene {
                 if outside { center = all.center }
             }
             let near = ShadowCascade(center: center, halfWidth: explicit, halfDepth: halfDepth)
-            return ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: explicitFarCascade(nearHalfWidth: explicit))
-        }
+            layout = ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: explicitFarCascade(nearHalfWidth: explicit))
+        } else if let all {
+            if let shadowCenter {
+                let near = ShadowCascade(center: shadowCenter, halfWidth: all.halfWidth, halfDepth: all.halfDepth)
+                layout = ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: explicitFarCascade(nearHalfWidth: near.halfWidth))
+            } else {
+                let allCascade = ShadowCascade(center: all.center, halfWidth: all.halfWidth, halfDepth: all.halfDepth)
+                layout = withUnsafeTemporaryAllocation(of: V3.self, capacity: 32) { storage in
+                    var poly = PolyScratch(a: storage.baseAddress!, b: storage.baseAddress! + 16, capacity: 16)
+                    let full = fullReceiverBounds(state: state, aspect: safeAspect, x: x, y: y, z: sun, poly: &poly)
+                    guard !full.bounds.isEmpty, full.zMin.isFinite, full.zMax.isFinite, full.zMax > 0 else {
+                        return ShadowCascadeLayout(x: x, y: y, z: sun, near: allCascade, far: explicitFarCascade(nearHalfWidth: all.halfWidth))
+                    }
 
-        guard let all else {
-            let near = ShadowCascade(center: shadowCenter, halfWidth: 60, halfDepth: 180)
-            return ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: explicitFarCascade(nearHalfWidth: near.halfWidth))
-        }
+                    let zMin = max(camera.near, full.zMin)
+                    let zMax = max(zMin, full.zMax)
+                    let visRawHalf = max(full.bounds.maxX - full.bounds.minX, full.bounds.maxY - full.bounds.minY) * 0.5
+                    let visHalfWidth = max(1e-6, visRawHalf * 1.3)
 
-        if let shadowCenter {
-            let near = ShadowCascade(center: shadowCenter, halfWidth: all.halfWidth, halfDepth: all.halfDepth)
-            return ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: explicitFarCascade(nearHalfWidth: near.halfWidth))
-        }
+                    // When the whole bounded scene fits cleanly within the camera's visible
+                    // depth range, anchor a single cascade to the scene bounds so camera
+                    // translation and rotation never change the shadow texel size.
+                    if zMax <= zMin * 16 && all.halfWidth <= visHalfWidth * 2.5 {
+                        return ShadowCascadeLayout(x: x, y: y, z: sun, near: allCascade, far: explicitFarCascade(nearHalfWidth: all.halfWidth))
+                    }
 
-        let allCascade = ShadowCascade(center: all.center, halfWidth: all.halfWidth, halfDepth: all.halfDepth)
-        var poly: [V3] = []
-        var scratch: [V3] = []
-        poly.reserveCapacity(12)
-        scratch.reserveCapacity(12)
+                    let tanY = tanf(camera.fovY * 0.5)
+                    let nearRatio = min(Float(20), max(Float(4), 24 * tanY))
+                    let zSplit = min(zMax, zMin * nearRatio)
 
-        let full = visibleReceiverBounds(aspect: safeAspect, zNear: camera.near, zFar: camera.far,
-                                         x: x, y: y, z: sun, refineInside: true, poly: &poly, scratch: &scratch)
-        guard !full.bounds.isEmpty, full.zMin.isFinite, full.zMax.isFinite, full.zMax > 0 else {
-            return ShadowCascadeLayout(x: x, y: y, z: sun, near: allCascade, far: explicitFarCascade(nearHalfWidth: all.halfWidth))
-        }
+                    let nearBounds: ShadowBounds
+                    if zSplit >= zMax * 0.999 {
+                        nearBounds = full.bounds
+                    } else {
+                        let slice = sliceReceiverBounds(state: state, isFar: false, aspect: safeAspect,
+                                                        zNear: zMin, zFar: zSplit, x: x, y: y, z: sun, poly: &poly)
+                        nearBounds = slice.isEmpty ? full.bounds : slice
+                    }
 
-        let zMin = max(camera.near, full.zMin)
-        let zMax = max(zMin, full.zMax)
-        let visRawHalf = max(full.bounds.maxX - full.bounds.minX, full.bounds.maxY - full.bounds.minY) * 0.5
-        let visHalfWidth = max(1e-6, visRawHalf * 1.3)
+                    guard let near = fitCascade(to: nearBounds, entries: state.entries, x: x, y: y, z: sun, poly: &poly) else {
+                        return ShadowCascadeLayout(x: x, y: y, z: sun, near: allCascade, far: explicitFarCascade(nearHalfWidth: all.halfWidth))
+                    }
 
-        // When the whole bounded scene fits cleanly within the camera's visible
-        // depth range, anchor a single cascade to the scene bounds so camera
-        // translation and rotation never change the shadow texel size.
-        if zMax <= zMin * 16 && all.halfWidth <= visHalfWidth * 2.5 {
-            return ShadowCascadeLayout(x: x, y: y, z: sun, near: allCascade, far: explicitFarCascade(nearHalfWidth: all.halfWidth))
-        }
+                    if explicitFar != nil {
+                        return ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: explicitFarCascade(nearHalfWidth: near.halfWidth))
+                    }
 
-        let tanY = tanf(camera.fovY * 0.5)
-        let nearRatio = min(Float(20), max(Float(4), 24 * tanY))
-        let zSplit = min(zMax, zMin * nearRatio)
+                    var far: ShadowCascade?
+                    if zMax > zSplit * 1.05 {
+                        let zFar = min(zMax, zSplit * 12)
+                        let farSlice = zFar >= zMax * 0.999
+                            ? full.bounds
+                            : sliceReceiverBounds(state: state, isFar: true, aspect: safeAspect,
+                                                  zNear: zMin, zFar: zFar, x: x, y: y, z: sun, poly: &poly)
+                        if !farSlice.isEmpty,
+                           let candidate = fitCascade(to: farSlice, entries: state.entries, x: x, y: y, z: sun, poly: &poly),
+                           candidate.halfWidth > near.halfWidth * 1.15 {
+                            far = candidate
+                        }
+                    }
 
-        let nearBounds: ShadowBounds
-        if zSplit >= zMax * 0.999 {
-            nearBounds = full.bounds
-        } else {
-            let slice = visibleReceiverBounds(aspect: safeAspect, zNear: zMin, zFar: zSplit,
-                                              x: x, y: y, z: sun, refineInside: false, poly: &poly, scratch: &scratch)
-            nearBounds = slice.bounds.isEmpty ? full.bounds : slice.bounds
-        }
-
-        guard let near = fitCascade(to: nearBounds, x: x, y: y, z: sun, poly: &poly, scratch: &scratch) else {
-            return ShadowCascadeLayout(x: x, y: y, z: sun, near: allCascade, far: explicitFarCascade(nearHalfWidth: all.halfWidth))
-        }
-
-        if explicitFar != nil {
-            return ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: explicitFarCascade(nearHalfWidth: near.halfWidth))
-        }
-
-        var far: ShadowCascade?
-        if zMax > zSplit * 1.05 {
-            let zFar = min(zMax, zSplit * 12)
-            let farSlice = zFar >= zMax * 0.999
-                ? full.bounds
-                : visibleReceiverBounds(aspect: safeAspect, zNear: zMin, zFar: zFar,
-                                        x: x, y: y, z: sun, refineInside: false, poly: &poly, scratch: &scratch).bounds
-            if !farSlice.isEmpty,
-               let candidate = fitCascade(to: farSlice, x: x, y: y, z: sun, poly: &poly, scratch: &scratch),
-               candidate.halfWidth > near.halfWidth * 1.15 {
-                far = candidate
+                    return ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: far)
+                }
             }
+        } else {
+            let near = ShadowCascade(center: shadowCenter, halfWidth: 60, halfDepth: 180)
+            layout = ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: explicitFarCascade(nearHalfWidth: near.halfWidth))
         }
 
-        return ShadowCascadeLayout(x: x, y: y, z: sun, near: near, far: far)
+        state.lastLayout = layout
+        return layout
     }
 
     /// Near-cascade layout for a caller-supplied light basis. Preserved for
@@ -143,11 +402,12 @@ extension RenderScene {
         return (layout.near.center, layout.near.halfWidth, layout.near.halfDepth)
     }
 
-    private func fittedCasterBounds(x: V3, y: V3, z: V3) -> (center: V3, halfWidth: Float, halfDepth: Float)? {
+    private func fittedCasterBounds(entries: [ShadowCascadeCache.Entry], x: V3, y: V3, z: V3) -> (center: V3, halfWidth: Float, halfDepth: Float)? {
         var bounds = ShadowBounds()
-        for draw in allDraws where draw.material.kind.castsShadow && draw.mesh.indexCount > 0 {
-            guard let obb = DrawOBB(draw) else { continue }
-            bounds.include(obb: obb, x: x, y: y, z: z)
+        for entry in entries where entry.castsShadow && entry.hasOBB {
+            bounds.minX = min(bounds.minX, entry.lx0); bounds.maxX = max(bounds.maxX, entry.lx1)
+            bounds.minY = min(bounds.minY, entry.ly0); bounds.maxY = max(bounds.maxY, entry.ly1)
+            bounds.minZ = min(bounds.minZ, entry.lz0); bounds.maxZ = max(bounds.maxZ, entry.lz1)
         }
         guard !bounds.isEmpty else { return nil }
         let rawHalf = max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) * 0.5
@@ -161,90 +421,135 @@ extension RenderScene {
         return (center, halfWidth, halfDepth)
     }
 
-    private func visibleReceiverBounds(
-        aspect: Float, zNear: Float, zFar: Float, x: V3, y: V3, z: V3,
-        refineInside: Bool, poly: inout [V3], scratch: inout [V3]
+    private func fullReceiverBounds(
+        state: ShadowCascadeCache, aspect: Float, x: V3, y: V3, z: V3, poly: inout PolyScratch
     ) -> (bounds: ShadowBounds, zMin: Float, zMax: Float) {
+        let zNear = camera.near, zFar = camera.far
         let frustum = ViewFrustum(camera: camera, aspect: aspect, zNear: zNear, zFar: zFar)
         let forward = camera.forward
+        let fullGen = state.fullGen
         var bounds = ShadowBounds()
         var zMin = Float.infinity
         var zMax = -Float.infinity
-        var pending: [(index: Int, estNear: Float)] = []
+        state.pending.removeAll(keepingCapacity: true)
 
-        for (drawIndex, draw) in allDraws.enumerated() where draw.mesh.indexCount > 0
-            && draw.material.kind != .rain && draw.material.kind != .whitewater {
-            guard let obb = DrawOBB(draw) else { continue }
-            let relation = frustum.classify(obb)
+        let count = state.entries.count
+        for i in 0..<count {
+            guard state.entries[i].isReceiver && state.entries[i].hasOBB else { continue }
+            if state.entries[i].fullGen != fullGen {
+                let obb = state.entries[i].obb
+                let relation = frustum.classify(obb)
+                state.entries[i].fullGen = fullGen
+                state.entries[i].fullRelation = relation
+                state.entries[i].refinedGen = 0
+                if relation == .outside {
+                    state.entries[i].fullContributed = false
+                } else if relation == .inside {
+                    let (dMin, dMax) = obb.range(along: forward)
+                    state.entries[i].fMin = dMin
+                    state.entries[i].fMax = dMax
+                    state.entries[i].fullContributed = true
+                } else {
+                    let eyeInside = obb.contains(.zero)
+                    let (rawMin, rawMax) = obb.range(along: forward)
+                    let estNear = max(zNear, rawMin)
+                    // For a thick or wide draw spanning much further than its nearest point
+                    // (such as a 400 m floor slab viewed from a few cm), clip only its
+                    // camera-facing box faces so the buried underside does not stretch the slice.
+                    let frontOnly = !eyeInside && (state.entries[i].isTerrain || obb.half.max() > estNear * 4 || rawMax > estNear * 6)
+                    var localBounds = ShadowBounds()
+                    var localZMin = Float.infinity
+                    var localZMax = -Float.infinity
+                    var contributed = false
+
+                    obb.forEachFace(frontOnly: frontOnly) { quad in
+                        poly.set(quad.0, quad.1, quad.2, quad.3)
+                        frustum.clip(&poly)
+                        guard poly.count > 0 else { return }
+                        contributed = true
+                        for k in 0..<poly.count {
+                            let p = poly.a[k]
+                            localBounds.include(p, x: x, y: y, z: z)
+                            let d = dot(p, forward)
+                            localZMin = min(localZMin, max(zNear, d))
+                            localZMax = max(localZMax, min(zFar, d))
+                        }
+                    }
+
+                    if !frontOnly || eyeInside {
+                        frustum.forEachCorner { corner in
+                            guard obb.contains(corner) else { return }
+                            localBounds.include(corner, x: x, y: y, z: z)
+                            let d = dot(corner, forward)
+                            localZMin = min(localZMin, max(zNear, d))
+                            localZMax = max(localZMax, min(zFar, d))
+                            contributed = true
+                        }
+                    }
+
+                    state.entries[i].eyeInside = eyeInside
+                    state.entries[i].fMin = rawMin
+                    state.entries[i].fMax = rawMax
+                    state.entries[i].estNear = estNear
+                    state.entries[i].fullBounds = localBounds
+                    state.entries[i].fullClippedZMin = localZMin
+                    state.entries[i].fullZMax = localZMax
+                    state.entries[i].fullContributed = contributed
+                }
+            }
+
+            let relation = state.entries[i].fullRelation
             if relation == .outside { continue }
             if relation == .inside {
-                bounds.include(obb: obb, x: x, y: y, z: z)
-                let (dMin, dMax) = obb.range(along: forward)
-                zMin = min(zMin, max(zNear, dMin))
-                zMax = max(zMax, min(zFar, dMax))
+                bounds.minX = min(bounds.minX, state.entries[i].lx0); bounds.maxX = max(bounds.maxX, state.entries[i].lx1)
+                bounds.minY = min(bounds.minY, state.entries[i].ly0); bounds.maxY = max(bounds.maxY, state.entries[i].ly1)
+                bounds.minZ = min(bounds.minZ, state.entries[i].lz0); bounds.maxZ = max(bounds.maxZ, state.entries[i].lz1)
+                zMin = min(zMin, max(zNear, state.entries[i].fMin))
+                zMax = max(zMax, min(zFar, state.entries[i].fMax))
                 continue
             }
 
-            let eyeInside = obb.contains(.zero)
-            let (rawMin, rawMax) = obb.range(along: forward)
-            let estNear = max(zNear, rawMin)
-            // For a thick or wide draw spanning much further than its nearest point
-            // (such as a 400 m floor slab viewed from a few cm), clip only its
-            // camera-facing box faces so the buried underside does not stretch the slice.
-            let frontOnly = !eyeInside && (draw.material.kind == .terrain || obb.half.max() > estNear * 4 || rawMax > estNear * 6)
+            let estNear = state.entries[i].estNear
+            let eyeInside = state.entries[i].eyeInside
+            let simpleBox = state.entries[i].simpleBox && !eyeInside
             // Merged or non-box meshes (such as a 48 m scenery tile wrapping a clearing
             // of trees around the camera) have empty OBB space near the eye; defer their
             // minimum-depth refinement until all simple/contained draws tighten zMin.
-            let simpleBox = draw.mesh.indexCount <= 36 && !eyeInside
-            let refineDraw = refineInside && (eyeInside || (!simpleBox && estNear < zMin))
-            var contributed = false
-
-            obb.forEachFace(frontOnly: frontOnly) { quad in
-                poly.removeAll(keepingCapacity: true)
-                poly.append(quad.0); poly.append(quad.1); poly.append(quad.2); poly.append(quad.3)
-                frustum.clip(&poly, scratch: &scratch)
-                guard !poly.isEmpty else { return }
-                contributed = true
-                for p in poly {
-                    bounds.include(p, x: x, y: y, z: z)
-                    let d = dot(p, forward)
-                    if !refineDraw {
-                        zMin = min(zMin, max(zNear, d))
-                    }
-                    zMax = max(zMax, min(zFar, d))
+            let refineDraw = eyeInside || (!simpleBox && estNear < zMin)
+            if state.entries[i].fullContributed {
+                bounds.include(state.entries[i].fullBounds)
+                if !refineDraw {
+                    zMin = min(zMin, state.entries[i].fullClippedZMin)
                 }
-            }
-
-            if !frontOnly || eyeInside {
-                frustum.forEachCorner { corner in
-                    guard obb.contains(corner) else { return }
-                    bounds.include(corner, x: x, y: y, z: z)
-                    let d = dot(corner, forward)
-                    if !refineDraw {
-                        zMin = min(zMin, max(zNear, d))
-                    }
-                    zMax = max(zMax, min(zFar, d))
-                    contributed = true
+                zMax = max(zMax, state.entries[i].fullZMax)
+                if refineDraw && estNear < zMin {
+                    state.pending.append((i, estNear))
                 }
-            }
-
-            if refineDraw && contributed && estNear < zMin {
-                pending.append((drawIndex, estNear))
             }
         }
 
-        if !pending.isEmpty {
-            pending.sort { a, b in a.estNear != b.estNear ? a.estNear < b.estNear : a.index < b.index }
-            for entry in pending {
-                if entry.estNear >= zMin { break }
-                let draw = allDraws[entry.index]
+        if !state.pending.isEmpty {
+            state.pending.sort { a, b in a.estNear != b.estNear ? a.estNear < b.estNear : a.index < b.index }
+            for item in state.pending {
+                if item.estNear >= zMin { break }
+                let idx = item.index
                 let refined: Float?
-                if draw.mesh.indexCount <= 2048 {
-                    refined = closestTriangleDepth(draw: draw, frustum: frustum, forward: forward,
-                                                   zNear: zNear, zLimit: zMin, poly: &poly, scratch: &scratch)
+                if state.entries[idx].refinedGen == fullGen,
+                   state.entries[idx].refinedValue < zMin || state.entries[idx].refinedLimit >= zMin {
+                    let cached = state.entries[idx].refinedValue
+                    refined = cached < zMin ? cached : nil
                 } else {
-                    refined = closestVertexDepth(draw: draw, frustum: frustum, forward: forward,
-                                                 zNear: zNear, zLimit: zMin)
+                    let draw = allDraws[idx]
+                    if draw.mesh.indexCount <= 2048 {
+                        refined = closestTriangleDepth(draw: draw, frustum: frustum, forward: forward,
+                                                       zNear: zNear, zLimit: zMin, poly: &poly)
+                    } else {
+                        refined = closestVertexDepth(draw: draw, frustum: frustum, forward: forward,
+                                                     zNear: zNear, zLimit: zMin)
+                    }
+                    state.entries[idx].refinedGen = fullGen
+                    state.entries[idx].refinedValue = refined ?? .infinity
+                    state.entries[idx].refinedLimit = zMin
                 }
                 if let refined {
                     zMin = min(zMin, max(zNear, refined))
@@ -256,12 +561,103 @@ extension RenderScene {
         return (bounds, zMin, zMax)
     }
 
+    private func sliceReceiverBounds(
+        state: ShadowCascadeCache, isFar: Bool, aspect: Float, zNear: Float, zFar: Float,
+        x: V3, y: V3, z: V3, poly: inout PolyScratch
+    ) -> ShadowBounds {
+        let nearBits = zNear.bitPattern, farBits = zFar.bitPattern
+        let targetGen: UInt64
+        if isFar {
+            if state.farZNear != nearBits || state.farZFar != farBits {
+                state.farGen &+= 1
+                if state.farGen == 0 { state.farGen = 1 }
+                state.farZNear = nearBits
+                state.farZFar = farBits
+            }
+            targetGen = state.farGen
+        } else {
+            if state.nearZNear != nearBits || state.nearZFar != farBits {
+                state.nearGen &+= 1
+                if state.nearGen == 0 { state.nearGen = 1 }
+                state.nearZNear = nearBits
+                state.nearZFar = farBits
+            }
+            targetGen = state.nearGen
+        }
+
+        let frustum = ViewFrustum(camera: camera, aspect: aspect, zNear: zNear, zFar: zFar)
+        var bounds = ShadowBounds()
+        let count = state.entries.count
+        for i in 0..<count {
+            guard state.entries[i].isReceiver && state.entries[i].hasOBB else { continue }
+            // The slice interval lies inside [camera.near, camera.far], so anything
+            // outside the full frustum is outside the slice as well.
+            if state.entries[i].fullRelation == .outside { continue }
+
+            let cachedGen = isFar ? state.entries[i].farGen : state.entries[i].nearGen
+            if cachedGen != targetGen {
+                let obb = state.entries[i].obb
+                let relation = frustum.classify(obb)
+                var localBounds = ShadowBounds()
+                var contributed = false
+                if relation == .inside {
+                    localBounds.minX = state.entries[i].lx0; localBounds.maxX = state.entries[i].lx1
+                    localBounds.minY = state.entries[i].ly0; localBounds.maxY = state.entries[i].ly1
+                    localBounds.minZ = state.entries[i].lz0; localBounds.maxZ = state.entries[i].lz1
+                    contributed = true
+                } else if relation == .intersecting {
+                    let eyeInside = obb.contains(.zero)
+                    let rawMin = state.entries[i].fMin
+                    let rawMax = state.entries[i].fMax
+                    let estNear = max(zNear, rawMin)
+                    let frontOnly = !eyeInside && (state.entries[i].isTerrain || obb.half.max() > estNear * 4 || rawMax > estNear * 6)
+                    obb.forEachFace(frontOnly: frontOnly) { quad in
+                        poly.set(quad.0, quad.1, quad.2, quad.3)
+                        frustum.clip(&poly)
+                        guard poly.count > 0 else { return }
+                        contributed = true
+                        for k in 0..<poly.count {
+                            localBounds.include(poly.a[k], x: x, y: y, z: z)
+                        }
+                    }
+                    if !frontOnly || eyeInside {
+                        frustum.forEachCorner { corner in
+                            guard obb.contains(corner) else { return }
+                            localBounds.include(corner, x: x, y: y, z: z)
+                            contributed = true
+                        }
+                    }
+                }
+                if isFar {
+                    state.entries[i].farGen = targetGen
+                    state.entries[i].farBounds = localBounds
+                    state.entries[i].farContributed = contributed
+                } else {
+                    state.entries[i].nearGen = targetGen
+                    state.entries[i].nearBounds = localBounds
+                    state.entries[i].nearContributed = contributed
+                }
+            }
+
+            if isFar {
+                if state.entries[i].farContributed { bounds.include(state.entries[i].farBounds) }
+            } else {
+                if state.entries[i].nearContributed { bounds.include(state.entries[i].nearBounds) }
+            }
+        }
+        return bounds
+    }
+
     private func closestTriangleDepth(
         draw: Draw, frustum: ViewFrustum, forward: V3, zNear: Float, zLimit: Float,
-        poly: inout [V3], scratch: inout [V3]
+        poly: inout PolyScratch
     ) -> Float? {
         let vertices = draw.mesh.vertices
         let indices = draw.mesh.indices
+        let n2 = V3(frustum.planes.2.x, frustum.planes.2.y, frustum.planes.2.z)
+        let n3 = V3(frustum.planes.3.x, frustum.planes.3.y, frustum.planes.3.z)
+        let n4 = V3(frustum.planes.4.x, frustum.planes.4.y, frustum.planes.4.z)
+        let n5 = V3(frustum.planes.5.x, frustum.planes.5.y, frustum.planes.5.z)
         var best = zLimit
         for i in stride(from: 0, to: indices.count, by: 3) {
             let a = draw.transform(vertices[Int(indices[i])].position)
@@ -269,11 +665,14 @@ extension RenderScene {
             let c = draw.transform(vertices[Int(indices[i + 2])].position)
             let da = dot(a, forward), db = dot(b, forward), dc = dot(c, forward)
             if min(da, db, dc) >= best || max(da, db, dc) < zNear { continue }
-            poly.removeAll(keepingCapacity: true)
-            poly.append(a); poly.append(b); poly.append(c)
-            frustum.clip(&poly, scratch: &scratch)
-            for p in poly {
-                let d = dot(p, forward)
+            if dot(a, n2) < 0 && dot(b, n2) < 0 && dot(c, n2) < 0 { continue }
+            if dot(a, n3) < 0 && dot(b, n3) < 0 && dot(c, n3) < 0 { continue }
+            if dot(a, n4) < 0 && dot(b, n4) < 0 && dot(c, n4) < 0 { continue }
+            if dot(a, n5) < 0 && dot(b, n5) < 0 && dot(c, n5) < 0 { continue }
+            poly.set(a, b, c)
+            frustum.clip(&poly)
+            for k in 0..<poly.count {
+                let d = dot(poly.a[k], forward)
                 if d < best { best = d }
             }
         }
@@ -297,7 +696,8 @@ extension RenderScene {
     }
 
     private func fitCascade(
-        to bounds: ShadowBounds, x: V3, y: V3, z: V3, poly: inout [V3], scratch: inout [V3]
+        to bounds: ShadowBounds, entries: [ShadowCascadeCache.Entry], x: V3, y: V3, z: V3,
+        poly: inout PolyScratch
     ) -> ShadowCascade? {
         let rawHalf = max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) * 0.5
         // Leave a 30% margin for Metal's 0.82 fade boundary, then round up to a
@@ -305,6 +705,8 @@ extension RenderScene {
         let halfWidth = quantizedHalfWidth(max(1e-6, rawHalf * 1.3))
         let cx = (bounds.minX + bounds.maxX) * 0.5
         let cy = (bounds.minY + bounds.maxY) * 0.5
+        let xLo = cx - halfWidth, xHi = cx + halfWidth
+        let yLo = cy - halfWidth, yHi = cy + halfWidth
 
         let planes = (
             V4(x, halfWidth - cx),
@@ -314,32 +716,27 @@ extension RenderScene {
         )
 
         var casterMaxZ = bounds.maxZ
-        for draw in allDraws where draw.material.kind.castsShadow && draw.mesh.indexCount > 0 {
-            guard let obb = DrawOBB(draw) else { continue }
-            let (oxMin, oxMax) = obb.range(along: x)
-            if oxMax < cx - halfWidth || oxMin > cx + halfWidth { continue }
-            let (oyMin, oyMax) = obb.range(along: y)
-            if oyMax < cy - halfWidth || oyMin > cy + halfWidth { continue }
-            let (_, ozMax) = obb.range(along: z)
-            if ozMax <= casterMaxZ { continue }
+        for entry in entries where entry.castsShadow && entry.hasOBB {
+            if entry.lx1 < xLo || entry.lx0 > xHi { continue }
+            if entry.ly1 < yLo || entry.ly0 > yHi { continue }
+            if entry.lz1 <= casterMaxZ { continue }
 
-            if oxMin >= cx - halfWidth && oxMax <= cx + halfWidth && oyMin >= cy - halfWidth && oyMax <= cy + halfWidth {
-                casterMaxZ = max(casterMaxZ, ozMax)
+            if entry.lx0 >= xLo && entry.lx1 <= xHi && entry.ly0 >= yLo && entry.ly1 <= yHi {
+                casterMaxZ = max(casterMaxZ, entry.lz1)
                 continue
             }
 
             // Clip partially overlapping casters (such as a huge slab under a tiny
             // object) to the cascade XY column so their distant ends do not bloat
             // the depth range and erode depth precision.
-            obb.forEachFace(frontOnly: false) { quad in
-                poly.removeAll(keepingCapacity: true)
-                poly.append(quad.0); poly.append(quad.1); poly.append(quad.2); poly.append(quad.3)
-                clipPolygon(&poly, scratch: &scratch, against: planes.0)
-                if !poly.isEmpty { clipPolygon(&poly, scratch: &scratch, against: planes.1) }
-                if !poly.isEmpty { clipPolygon(&poly, scratch: &scratch, against: planes.2) }
-                if !poly.isEmpty { clipPolygon(&poly, scratch: &scratch, against: planes.3) }
-                for p in poly {
-                    let pz = dot(p, z)
+            entry.obb.forEachFace(frontOnly: false) { quad in
+                poly.set(quad.0, quad.1, quad.2, quad.3)
+                poly.clip(against: planes.0)
+                if poly.count > 0 { poly.clip(against: planes.1) }
+                if poly.count > 0 { poly.clip(against: planes.2) }
+                if poly.count > 0 { poly.clip(against: planes.3) }
+                for k in 0..<poly.count {
+                    let pz = dot(poly.a[k], z)
                     if pz > casterMaxZ { casterMaxZ = pz }
                 }
             }
@@ -375,6 +772,7 @@ private struct ShadowBounds {
 
     var isEmpty: Bool { !(minX <= maxX && minY <= maxY && minZ <= maxZ) }
 
+    @inline(__always)
     mutating func include(_ p: V3, x: V3, y: V3, z: V3) {
         let px = dot(p, x), py = dot(p, y), pz = dot(p, z)
         minX = min(minX, px); maxX = max(maxX, px)
@@ -382,20 +780,26 @@ private struct ShadowBounds {
         minZ = min(minZ, pz); maxZ = max(maxZ, pz)
     }
 
-    mutating func include(obb: DrawOBB, x: V3, y: V3, z: V3) {
-        let (x0, x1) = obb.range(along: x)
-        let (y0, y1) = obb.range(along: y)
-        let (z0, z1) = obb.range(along: z)
-        minX = min(minX, x0); maxX = max(maxX, x1)
-        minY = min(minY, y0); maxY = max(maxY, y1)
-        minZ = min(minZ, z0); maxZ = max(maxZ, z1)
+    @inline(__always)
+    mutating func include(_ other: ShadowBounds) {
+        minX = min(minX, other.minX); maxX = max(maxX, other.maxX)
+        minY = min(minY, other.minY); maxY = max(maxY, other.maxY)
+        minZ = min(minZ, other.minZ); maxZ = max(maxZ, other.maxZ)
     }
 }
 
-private struct DrawOBB {
+struct DrawOBB {
     let center, half: V3
     let axisX, axisZ: V3
     let cosine, sine: Float
+
+    static let empty = DrawOBB(center: .zero, half: .zero, axisX: .zero, axisZ: .zero, cosine: 1, sine: 0)
+
+    private init(center: V3, half: V3, axisX: V3, axisZ: V3, cosine: Float, sine: Float) {
+        self.center = center; self.half = half
+        self.axisX = axisX; self.axisZ = axisZ
+        self.cosine = cosine; self.sine = sine
+    }
 
     init?(_ draw: Draw) {
         let b = draw.mesh.bounds
@@ -504,33 +908,58 @@ private struct ViewFrustum {
             && dot(p, V3(planes.5.x, planes.5.y, planes.5.z)) >= 0
     }
 
-    func clip(_ poly: inout [V3], scratch: inout [V3]) {
-        clipPolygon(&poly, scratch: &scratch, against: planes.0)
-        if !poly.isEmpty { clipPolygon(&poly, scratch: &scratch, against: planes.1) }
-        if !poly.isEmpty { clipPolygon(&poly, scratch: &scratch, against: planes.2) }
-        if !poly.isEmpty { clipPolygon(&poly, scratch: &scratch, against: planes.3) }
-        if !poly.isEmpty { clipPolygon(&poly, scratch: &scratch, against: planes.4) }
-        if !poly.isEmpty { clipPolygon(&poly, scratch: &scratch, against: planes.5) }
+    @inline(__always)
+    func clip(_ poly: inout PolyScratch) {
+        poly.clip(against: planes.0)
+        if poly.count > 0 { poly.clip(against: planes.1) }
+        if poly.count > 0 { poly.clip(against: planes.2) }
+        if poly.count > 0 { poly.clip(against: planes.3) }
+        if poly.count > 0 { poly.clip(against: planes.4) }
+        if poly.count > 0 { poly.clip(against: planes.5) }
     }
 }
 
-private func clipPolygon(_ poly: inout [V3], scratch: inout [V3], against plane: V4) {
-    guard var previous = poly.last else { return }
-    let n = V3(plane.x, plane.y, plane.z)
-    var prevDist = dot(previous, n) + plane.w
-    scratch.removeAll(keepingCapacity: true)
-    for current in poly {
-        let currDist = dot(current, n) + plane.w
-        if (prevDist < 0 && currDist > 0) || (currDist < 0 && prevDist > 0) {
-            let first = abs(prevDist) < abs(currDist) || (abs(prevDist) == abs(currDist) && prevDist < 0)
-            let a = first ? previous : current
-            let b = first ? current : previous
-            let t = first ? prevDist / (prevDist - currDist) : currDist / (currDist - prevDist)
-            scratch.append(mix(a, b, t))
-        }
-        if currDist >= 0 { scratch.append(current) }
-        previous = current
-        prevDist = currDist
+private struct PolyScratch {
+    var a: UnsafeMutablePointer<V3>
+    var b: UnsafeMutablePointer<V3>
+    let capacity: Int
+    var count = 0
+
+    @inline(__always)
+    mutating func set(_ v0: V3, _ v1: V3, _ v2: V3) {
+        a[0] = v0; a[1] = v1; a[2] = v2; count = 3
     }
-    swap(&poly, &scratch)
+
+    @inline(__always)
+    mutating func set(_ v0: V3, _ v1: V3, _ v2: V3, _ v3: V3) {
+        a[0] = v0; a[1] = v1; a[2] = v2; a[3] = v3; count = 4
+    }
+
+    @inline(__always)
+    mutating func clip(against plane: V4) {
+        let nCount = count
+        guard nCount > 0 else { return }
+        let n = V3(plane.x, plane.y, plane.z)
+        var previous = a[nCount - 1]
+        var prevDist = dot(previous, n) + plane.w
+        var out = 0
+        for i in 0..<nCount {
+            let current = a[i]
+            let currDist = dot(current, n) + plane.w
+            if (prevDist < 0 && currDist > 0) || (currDist < 0 && prevDist > 0) {
+                let first = abs(prevDist) < abs(currDist) || (abs(prevDist) == abs(currDist) && prevDist < 0)
+                let p0 = first ? previous : current
+                let p1 = first ? current : previous
+                let t = first ? prevDist / (prevDist - currDist) : currDist / (currDist - prevDist)
+                if out < capacity { b[out] = mix(p0, p1, t); out += 1 }
+            }
+            if currDist >= 0 {
+                if out < capacity { b[out] = current; out += 1 }
+            }
+            previous = current
+            prevDist = currDist
+        }
+        swap(&a, &b)
+        count = out
+    }
 }
