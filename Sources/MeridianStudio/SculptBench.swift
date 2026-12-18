@@ -42,6 +42,10 @@ enum SculptGesture {
     case lasso([V2], erase: Bool)
     /// A drag on a transform handle: which one, where it started, and the transform it makes so far.
     case gizmo(SculptHandle, from: V2, transform: SculptTransform?)
+    /// A drag on the Form tool's handle.
+    case formGizmo(SculptHandle, from: V2, start: SculptFormDraft)
+    /// Dragging a landmark along the surface.
+    case landmark(name: String, original: SculptLandmark, current: SculptLandmark)
 }
 
 /// The transform handles: an arrow for each axis, the ring that turns about the view and the square that sizes.
@@ -77,6 +81,11 @@ enum SculptHandle: Equatable {
     /// Face group numbers and the unmasked middle, kept until the surface changes.
     var keptGroups: (surface: String, numbers: [Int32])?
     var keptCenter: (surface: String, center: V3)?
+    var formGhost: SculptFormGhost?
+    var hoveredLandmark: String?
+    var probe: SculptProbe?
+    var measures: [SculptMeasurePoint] = []
+    var comparison: SculptComparisonOverlay?
 
     init(entity: String, name: String, sculpt: Sculpt, hidden: Set<Int32> = [], mask: Bool = true, groups: Bool = false) throws {
         self.entity = entity
@@ -185,14 +194,7 @@ enum SculptHandle: Equatable {
 
     /// The first face along a ray that is not hidden, in the object's space.
     func hit(from origin: V3, direction: V3, frontOnly: Bool = false) -> Sculpt.Hit? {
-        let surface = shown, d = normalized(direction)
-        var start = origin
-        for _ in 0..<64 {
-            guard let hit = surface.raycast(from: start, direction: d, frontOnly: frontOnly) else { return nil }
-            if hidden.isEmpty || !hidden.contains(surface.group(hit.face)) { return hit }
-            start = hit.position + d * max(1e-5, surface.edgeLength * 1e-3)
-        }
-        return nil
+        shown.raycast(from: origin, direction: direction, frontOnly: frontOnly, hiding: hidden)
     }
 }
 #endif

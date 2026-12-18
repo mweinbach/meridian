@@ -61,6 +61,11 @@ struct SculptBrushSettings: Codable, Equatable {
     var connected = false
     var sameGroup = false
     var holdBorders = false
+    /// Optional per-brush `SculptStroke` overrides; nil uses the engine's default.
+    var depth: Float?
+    var pinch: Float?
+    var volume: Float?
+    var turn: Float?
     var alpha: SculptAlpha?
 
     static func standard(_ brush: SculptBrush) -> SculptBrushSettings {
@@ -78,10 +83,7 @@ struct SculptBrushSettings: Codable, Equatable {
     }
 
     /// The pressure stored with a sample for what the pen reports.
-    func pressure(_ raw: Float) -> Float {
-        let clamped = min(1, max(0, raw))
-        return pressureCurve == 1 ? clamped : powf(clamped, pressureCurve)
-    }
+    func pressure(_ raw: Float) -> Float { BrushSample.curvedPressure(raw, curve: pressureCurve) }
 }
 
 /// What the pointer does in sculpt mode: a brush, a mask drawn as an outline, or the transform handles.
@@ -89,6 +91,7 @@ enum SculptTool: Hashable {
     case brush(SculptBrush)
     case boxMask, lassoMask
     case transform
+    case form, landmark, measure
 
     var brush: SculptBrush? { if case .brush(let brush) = self { brush } else { nil } }
 }
@@ -141,6 +144,9 @@ struct SculptToolEntry: Equatable {
         SculptToolEntry(tool: .boxMask, title: "Box mask", symbol: "rectangle.dashed", key: "b", hint: "Mask what a dragged box covers"),
         SculptToolEntry(tool: .lassoMask, title: "Lasso mask", symbol: "lasso", key: "l", hint: "Mask what a drawn outline covers"),
         SculptToolEntry(tool: .transform, title: "Transform", symbol: "move.3d", key: "r", hint: "Move, turn and size what the mask leaves free"),
+        SculptToolEntry(tool: .form, title: "Form", symbol: "cube.transparent", key: "b", shift: true, hint: "Add, carve or intersect a form or asset"),
+        SculptToolEntry(tool: .landmark, title: "Landmark", symbol: "mappin", key: "p", hint: "Place or drag named points on the surface"),
+        SculptToolEntry(tool: .measure, title: "Measure", symbol: "ruler", key: "i", hint: "Read curvature, thickness, distances and angles"),
     ]
 
     static func entry(_ tool: SculptTool) -> SculptToolEntry { all.first { $0.tool == tool }! }
@@ -154,6 +160,7 @@ struct SculptFilterDraft: Equatable {
     /// `inflate` and `noise`, as a share of the surface's largest side.
     var distance: Float = 0.02
     var size: Float = 0.1
+    var octaves = 3
     var seed: UInt64 = 0
 }
 
@@ -182,14 +189,36 @@ struct SculptTransformDraft: Equatable {
 }
 
 struct SculptRemeshDraft: Equatable {
+    var mode = SculptRemeshMode.voxel
+    var sizing = SculptVoxelSizing.size
     /// Voxel edge in meters. Nil until the mode proposes one from the surface.
     var size: Float?
+    var resolution = 128
+    var faces = 10_000
+    var project: Float = 1
     var smooth = 0
-    var mirror = false
+    var adaptivity: Float = 0
+    var symmetry: String?
+    /// Voxel sharp angle threshold in degrees (0...180), or nil to keep smooth.
+    var sharpAngle: Float?
+    /// Backwards-compatible shorthand for `symmetry == "x"`.
+    var mirror: Bool {
+        get { symmetry == "x" }
+        set { symmetry = newValue ? "x" : (symmetry == "x" ? nil : symmetry) }
+    }
     /// What a remesh at `size` would make, once asked for.
     var plan: VoxelRemeshPlan?
-    /// Quads wanted in a retopologised cage.
+    var quadSizing = SculptQuadSizing.quads
+    /// Quads wanted in a quad remesh or retopologised cage.
     var quads = 2000
+    var edgeLength: Float?
+    var adaptive: Float = 0
+    /// Quad remesh sharp angle threshold in degrees (3...180).
+    var quadSharpAngle: Float = 40
+    /// Subdivision levels after a voxel or quad remesh (0...6).
+    var subdivide = 0
+    /// Subdivision levels when `mode == .subdivide` (1...6).
+    var subdivideLevels = 1
 }
 
 /// A picture to sculpt against, standing in the object's space behind one of its sides.
@@ -269,15 +298,24 @@ struct SculptMode: Equatable {
     var symmetry = BrushSymmetry.none
     var showMask = true
     var showGroups = false
+    var showLandmarks = true
     /// Face groups that are neither drawn nor touched.
     var hidden: Set<Int32> = []
     /// The number the face group brush paints. Nil starts a new group with each stroke.
     var paintGroup: Int32?
     var filter = SculptFilterDraft()
     var transform = SculptTransformDraft()
+    var form = SculptFormDraft()
     var remesh = SculptRemeshDraft()
+    var extract = SculptExtractDraft()
+    var compare = SculptCompareDraft()
+    var landmarkName = ""
+    var checkpointName = ""
     /// Thickness of an extracted shell in meters.
-    var thickness: Float = 0.01
+    var thickness: Float {
+        get { extract.thickness }
+        set { extract.thickness = newValue }
+    }
     var references: [SculptReference] = []
     /// The modeling view to go back to on leaving, when the mode switched a scene view to clay.
     var restoreView: ModelingView?

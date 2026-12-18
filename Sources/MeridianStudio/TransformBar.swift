@@ -105,6 +105,12 @@ struct HistoryList: View {
                     .help(compact ? "Stored as object changes" : "Stored as a scene image")
                 Text(label).lineLimit(1)
                 Spacer(minLength: 0)
+                let marks = editor.history.checkpointLabels(at: index)
+                if !marks.isEmpty {
+                    Text(marks.joined(separator: ", ")).font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.gold)
+                        .padding(.horizontal, 4).padding(.vertical, 1).background(Ink.gold.opacity(0.14), in: RoundedRectangle(cornerRadius: 3))
+                        .lineLimit(1)
+                }
             }.font(.system(size: 11, weight: current ? .semibold : .regular))
                 .foregroundStyle(current ? Ink.mint : applied ? Ink.text : Ink.muted.opacity(0.7))
                 .padding(.horizontal, 8).frame(height: 22)

@@ -5,7 +5,7 @@ import Meridian
 /// Key codes of the keys the sculpt palette names.
 private let paletteCodes: [String: UInt16] = [
     "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25, "0": 29,
-    "g": 5, "k": 40, "n": 45, "t": 17, "r": 15, "m": 46, "b": 11, "l": 37,
+    "g": 5, "k": 40, "n": 45, "t": 17, "r": 15, "m": 46, "b": 11, "l": 37, "p": 35, "i": 34,
 ]
 
 extension SculptToolEntry {
@@ -74,6 +74,8 @@ extension Editor {
             return true
         }
         bench.hover = sculptHit(p, view: view).map { ($0.position, $0.normal) }
+        if sculptMode?.tool == .measure { updateSculptMeasureHover(p, view: view) }
+        else if sculptMode?.tool == .landmark { updateSculptLandmarkHover(p, view: view) }
         invalidate()
         return true
     }
@@ -96,7 +98,14 @@ extension Editor {
         case .lassoMask: bench.gesture = .lasso([p], erase: erase)
         case .transform:
             if let handle = sculptHandle(at: p, view: view) { bench.gesture = .gizmo(handle, from: p, transform: nil) }
-        case .brush(let brush): beginSculptStroke(brush, at: p, view: view, keys: keys, pressure: pressure)
+        case .form:
+            if let handles = sculptFormHandles(view: view), let handle = sculptHandle(at: p, in: handles) {
+                bench.gesture = .formGizmo(handle, from: p, start: mode.form)
+            }
+        case .landmark: beginSculptLandmark(at: p, view: view)
+        case .measure: pickSculptMeasurePoint(at: p, view: view)
+        case .brush(let brush):
+            if !allSculptGroupsHidden { beginSculptStroke(brush, at: p, view: view, keys: keys, pressure: pressure) }
         }
         invalidate()
         return true
@@ -114,6 +123,10 @@ extension Editor {
             let transform = gizmoTransform(handle, from: from, to: p, view: view)
             bench.gesture = .gizmo(handle, from: from, transform: transform)
             previewSculpt(.transform(transform))
+        case .formGizmo(let handle, let from, let start):
+            dragSculptFormGizmo(handle, from: from, to: p, start: start, view: view)
+        case .landmark(let name, let original, _):
+            dragSculptLandmark(to: p, name: name, original: original, view: view)
         case .adjust(let strength, let from, let value): adjustSculptBrush(strength: strength, from: from, value: value, to: p)
         case nil:
             continueSculptStroke(to: p, view: view, pressure: pressure, mode: mode)
@@ -139,6 +152,11 @@ extension Editor {
         case .gizmo(_, _, let transform):
             bench.gesture = nil
             if let transform { endSculptPreview(apply: true, .transform(transform), label: "Transform sculpt") } else { endSculptPreview(apply: false) }
+        case .formGizmo:
+            bench.gesture = nil
+        case .landmark(let name, let original, let current):
+            bench.gesture = nil
+            endSculptLandmark(name: name, original: original, current: current)
         case .adjust: return true
         case nil: endSculptStroke()
         }
@@ -158,9 +176,12 @@ extension Editor {
         let shape = BrushStroke(radius: mode.radius, strength: settings.strength, falloff: settings.falloff, hardness: settings.hardness,
                                 spacing: method == .dots ? 2 : settings.spacing, pressureRadius: settings.pressureRadius,
                                 pressureStrength: settings.pressureStrength, symmetry: mode.symmetry, curve: settings.curve)
-        var stroke = SculptStroke(used, shape, invert: keys.contains(.command) || keys.contains(.eraser), autosmooth: settings.autosmooth,
+        var stroke = SculptStroke(used, shape, invert: keys.contains(.command) || keys.contains(.eraser),
+                                  depth: settings.depth, pinch: settings.pinch, autosmooth: settings.autosmooth,
                                   accumulate: settings.accumulate, frontOnly: settings.frontOnly, connected: settings.connected,
                                   group: used == .group ? mode.paintGroup : nil, alpha: settings.alpha)
+        stroke.volume = settings.volume
+        stroke.turn = settings.turn
         stroke.sameGroup = settings.sameGroup
         stroke.holdBorders = settings.holdBorders
         stroke.groups = sculptVisibleGroups
@@ -282,10 +303,10 @@ extension Editor {
                    .mask(SculptMask(.lasso, combine: erase ? .subtract : .add, outline: outline, lens: lens, frontOnly: true)))
     }
 
-    /// Where the transform handles stand, in pixels, and the object's axes on screen.
-    func sculptHandles(view: ViewRays) -> (center: V2, axes: [V2])? {
-        guard let mode = sculptMode, mode.tool == .transform, let pose = sculptPose else { return nil }
-        let pivot = sculptPivot(mode.transform.pivot), world = sculptWorldPoint(pivot)
+    /// Where a transform gizmo stands at `pivot` (in object space), and the object's axes on screen.
+    func sculptHandles(at pivot: V3, view: ViewRays) -> (center: V2, axes: [V2])? {
+        guard let pose = sculptPose else { return nil }
+        let world = sculptWorldPoint(pivot)
         guard let center = view.project(world) else { return nil }
         let axes = [pose.rotation.x, pose.rotation.y, pose.rotation.z].map { axis -> V2 in
             let tip = view.project(world + axis * 1e-3) ?? center
@@ -295,8 +316,13 @@ extension Editor {
         return (center, axes)
     }
 
-    func sculptHandle(at p: V2, view: ViewRays) -> SculptHandle? {
-        guard let handles = sculptHandles(view: view) else { return nil }
+    /// Where the transform handles stand, in pixels, and the object's axes on screen.
+    func sculptHandles(view: ViewRays) -> (center: V2, axes: [V2])? {
+        guard let mode = sculptMode, mode.tool == .transform else { return nil }
+        return sculptHandles(at: sculptPivot(mode.transform.pivot), view: view)
+    }
+
+    func sculptHandle(at p: V2, in handles: (center: V2, axes: [V2])) -> SculptHandle? {
         let offset = p - handles.center, distance = screenLength(offset)
         if abs(offset.x) <= 9 && abs(offset.y) <= 9 { return .scale }
         for (i, axis) in handles.axes.enumerated() where axis != .zero {
@@ -305,6 +331,11 @@ extension Editor {
         }
         if abs(distance - 96) <= 7 { return .turn }
         return nil
+    }
+
+    func sculptHandle(at p: V2, view: ViewRays) -> SculptHandle? {
+        guard let handles = sculptHandles(view: view) else { return nil }
+        return sculptHandle(at: p, in: handles)
     }
 
     /// The transform a handle drag makes.
@@ -342,9 +373,14 @@ extension Editor {
         case 53:
             if bench.session != nil { cancelSculptStroke() }
             else if bench.gesture != nil {
-                if case .gizmo = bench.gesture { endSculptPreview(apply: false) }
+                switch bench.gesture {
+                case .gizmo: endSculptPreview(apply: false)
+                case .formGizmo(_, _, let start): changeSculptMode(store: false) { $0.form = start }
+                default: break
+                }
                 bench.gesture = nil
-            } else { leaveSculptMode() }
+            } else if mode.tool == .measure, !bench.measures.isEmpty { clearSculptMeasures() }
+            else { leaveSculptMode() }
         case 48: leaveSculptMode()
         case 1, 51, 117: break
         case 3 where plain && !repeating:
@@ -378,7 +414,7 @@ extension Editor {
             if shift { isolateSculptGroup(group) } else { setSculptHidden(mode.hidden.union([group])) }
         default:
             guard plain, let entry = SculptToolEntry.all.first(where: { $0.keyCode == code && $0.shift == shift }) else { return false }
-            changeSculptMode { $0.tool = entry.tool }
+            selectSculptTool(entry.tool)
         }
         invalidate()
         return true

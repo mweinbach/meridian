@@ -409,6 +409,8 @@ enum StudioError: LocalizedError {
 
     /// Keep a step made outside the scene, such as a paint stroke.
     func record(_ step: HistoryRecord) { history.push(step); changed() }
+    /// Update session-only history metadata such as sculpt checkpoints.
+    func updateHistory(_ body: (inout History) -> Void) { body(&history); objectWillChange.send() }
 
     func beginGesture() {
         guard !playing, pending == nil else { return }

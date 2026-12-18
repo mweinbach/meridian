@@ -5,6 +5,71 @@ import Meridian
 /// Reference pictures read once per path.
 @MainActor private var referencePictures: [String: CGImage?] = [:]
 
+/// Draw a stroked path with a dark halo so guides read cleanly on dark and bright clay.
+@MainActor func sculptStrokePath(_ path: NSBezierPath, _ color: NSColor, _ width: CGFloat, dashed: Bool = false) {
+    if dashed { path.setLineDash([5, 4], count: 2, phase: 0) }
+    path.lineWidth = width + 1.6
+    NSColor.black.withAlphaComponent(0.45).setStroke()
+    path.stroke()
+    path.lineWidth = width
+    color.setStroke()
+    path.stroke()
+}
+
+/// Draw crisp shadowed text in the flipped guide layer.
+@MainActor func sculptDrawLabel(_ text: String, at p: CGPoint, color: NSColor = .white, size: CGFloat = 11) {
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.8)
+    shadow.shadowBlurRadius = 2
+    NSAttributedString(string: text, attributes: [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold), .foregroundColor: color, .shadow: shadow,
+    ]).draw(at: p)
+}
+
+/// Size of the pill badge drawn by `sculptDrawBadge`.
+@MainActor func sculptBadgeSize(_ text: String, size: CGFloat = 10.5) -> CGSize {
+    let attributed = NSAttributedString(string: text, attributes: [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold),
+    ])
+    let textSize = attributed.size()
+    return CGSize(width: ceil(textSize.width) + 8, height: ceil(textSize.height) + 4)
+}
+
+/// Draw a dark translucent pill badge behind text for readable viewport callouts.
+@MainActor func sculptDrawBadge(_ text: String, at p: CGPoint, color: NSColor = .white,
+                                background: NSColor = NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 0.86),
+                                size: CGFloat = 10.5) {
+    let attributed = NSAttributedString(string: text, attributes: [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold), .foregroundColor: color,
+    ])
+    let textSize = attributed.size()
+    let rect = CGRect(x: p.x - 4, y: p.y - 2, width: ceil(textSize.width) + 8, height: ceil(textSize.height) + 4)
+    let pill = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+    background.setFill()
+    pill.fill()
+    NSColor.white.withAlphaComponent(0.14).setStroke()
+    pill.lineWidth = 0.8
+    pill.stroke()
+    attributed.draw(at: p)
+}
+
+/// Draw the 3-axis move, turn ring and uniform scale gizmo.
+@MainActor func sculptDrawGizmo(_ handles: (center: V2, axes: [V2])) {
+    func point(_ p: V2) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }
+    let c = point(handles.center)
+    for (i, axis) in handles.axes.enumerated() where axis != .zero {
+        let shaft = NSBezierPath()
+        shaft.move(to: point(handles.center + axis * 14))
+        shaft.line(to: point(handles.center + axis * 78))
+        sculptStrokePath(shaft, NSColor(Ink.axes[i]), 2)
+        let tip = handles.center + axis * 78, r: CGFloat = 4
+        sculptStrokePath(NSBezierPath(ovalIn: CGRect(x: CGFloat(tip.x) - r, y: CGFloat(tip.y) - r, width: 2 * r, height: 2 * r)),
+                         NSColor(Ink.axes[i]), 2)
+    }
+    sculptStrokePath(NSBezierPath(ovalIn: CGRect(x: c.x - 96, y: c.y - 96, width: 192, height: 192)), .white, 1.2)
+    sculptStrokePath(NSBezierPath(rect: CGRect(x: c.x - 7, y: c.y - 7, width: 14, height: 14)), .white, 1.4)
+}
+
 extension Editor {
     /// Put the live sculpt, the brush rings and the symmetry planes on the
     /// game about to be drawn. Edits made outside the viewport, such as an
@@ -33,23 +98,10 @@ extension Editor {
         guard let mode = sculptMode, let bench = sculptBench, let context = NSGraphicsContext.current?.cgContext else { return false }
         func point(_ p: V2) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }
         func stroke(_ path: NSBezierPath, _ color: NSColor, _ width: CGFloat, dashed: Bool = false) {
-            if dashed { path.setLineDash([5, 4], count: 2, phase: 0) }
-            path.lineWidth = width + 1.6
-            NSColor.black.withAlphaComponent(0.45).setStroke()
-            path.stroke()
-            path.lineWidth = width
-            color.setStroke()
-            path.stroke()
-        }
-        func label(_ text: String, at p: CGPoint, color: NSColor = .white) {
-            let shadow = NSShadow()
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.8)
-            shadow.shadowBlurRadius = 2
-            NSAttributedString(string: text, attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold), .foregroundColor: color, .shadow: shadow,
-            ]).draw(at: p)
+            sculptStrokePath(path, color, width, dashed: dashed)
         }
         drawReferences(mode, view: view, context: context)
+        drawSculptComparison(mode, view: view, context: context)
         let erase = NSColor(srgbRed: 1, green: 0.45, blue: 0.4, alpha: 1), tint = NSColor(srgbRed: 0.35, green: 0.91, blue: 0.78, alpha: 1)
         switch bench.gesture {
         case .box(let start, let end, let erasing):
@@ -70,23 +122,14 @@ extension Editor {
                 let r = CGFloat(sculptPixels(mode.radius, at: hover.point, view: view))
                 stroke(NSBezierPath(ovalIn: CGRect(x: CGFloat(from.x) - r, y: CGFloat(from.y) - r, width: 2 * r, height: 2 * r)), tint, 1.4)
             }
-            label(strength ? String(format: "Strength %.2f", value) : String(format: "Radius %.4g m", value),
-                  at: CGPoint(x: CGFloat(from.x) + 12, y: CGFloat(from.y) - 22), color: tint)
+            sculptDrawLabel(strength ? String(format: "Strength %.2f", value) : String(format: "Radius %.4g m", value),
+                            at: CGPoint(x: CGFloat(from.x) + 12, y: CGFloat(from.y) - 22), color: tint)
         default: break
         }
-        if let handles = sculptHandles(view: view) {
-            let c = point(handles.center)
-            for (i, axis) in handles.axes.enumerated() where axis != .zero {
-                let shaft = NSBezierPath()
-                shaft.move(to: point(handles.center + axis * 14))
-                shaft.line(to: point(handles.center + axis * 78))
-                stroke(shaft, NSColor(Ink.axes[i]), 2)
-                let tip = handles.center + axis * 78, r: CGFloat = 4
-                stroke(NSBezierPath(ovalIn: CGRect(x: CGFloat(tip.x) - r, y: CGFloat(tip.y) - r, width: 2 * r, height: 2 * r)), NSColor(Ink.axes[i]), 2)
-            }
-            stroke(NSBezierPath(ovalIn: CGRect(x: c.x - 96, y: c.y - 96, width: 192, height: 192)), .white, 1.2)
-            stroke(NSBezierPath(rect: CGRect(x: c.x - 7, y: c.y - 7, width: 14, height: 14)), .white, 1.4)
-        }
+        if let handles = sculptHandles(view: view) { sculptDrawGizmo(handles) }
+        drawSculptFormGhost(mode, view: view)
+        drawSculptLandmarks(mode, view: view)
+        drawSculptMeasure(mode, view: view)
         if let draft = bench.stroke, let cursor = bench.cursor {
             if draft.method == .stabilized {
                 let path = NSBezierPath()
@@ -110,7 +153,7 @@ extension Editor {
                 symbol.draw(in: CGRect(origin: at, size: symbol.size), from: .zero, operation: .sourceOver, fraction: 0.95,
                             respectFlipped: true, hints: nil)
             }
-            label(entry.title, at: CGPoint(x: at.x + 18, y: at.y - 1))
+            sculptDrawLabel(entry.title, at: CGPoint(x: at.x + 18, y: at.y - 1))
         }
         return true
     }
@@ -138,6 +181,7 @@ extension Editor {
         let box = bench.shown.bounds, center = (box.low + box.high) * 0.5, extent = box.high - box.low
         let toward = -sculptObjectDirection(D3(view.camera.forward))
         for reference in mode.references {
+            if bench.comparison?.side == reference.side { continue }
             guard dot(toward, reference.side.normal) > 0.866, let image = referencePicture(reference.path) else { continue }
             let axes = reference.side.axes
             let height = abs(dot(extent, axes.up)) * reference.scale
