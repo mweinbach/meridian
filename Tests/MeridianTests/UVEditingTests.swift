@@ -430,6 +430,30 @@ final class UVEditingTests: XCTestCase {
             }
         }
     }
+
+    /// Prints the cost of each step on the test models and two larger meshes when `UV_TIMINGS` is set.
+    func testTimings() throws {
+        guard ProcessInfo.processInfo.environment["UV_TIMINGS"] != nil else { return }
+        let big = try UVTestModels.character().applying(edit("subdivide"))
+        let sphere = try ShapeRecipe(kind: "sphere", radius: 1, segments: 128).polygons()
+        for (name, shape) in try UVTestModels.all() + [("character x4", big), ("sphere", sphere)] {
+            func time(_ label: String, _ work: () throws -> PolyMesh) rethrows -> PolyMesh {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let result = try work()
+                print(name, shape.faceCount, "faces", label, Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9, "s")
+                return result
+            }
+            let unwrapped = try time("uvUnwrap") { try shape.applying(edit("uvUnwrap")) }
+            _ = try time("uvRelax 20") { try unwrapped.applying(edit("uvRelax")) }
+            _ = try time("uvPack any") { try unwrapped.applying(edit("uvPack") { $0.uv.rotate = "any" }) }
+            _ = try time("uvProject box") { try shape.applying(edit("uvProject") { $0.mode = "box" }) }
+            _ = try time("uvLayout") { _ = try unwrapped.uvLayout(); return unwrapped }
+            _ = try time("uvPicture 512") { _ = try unwrapped.uvPicture(UVPictureOptions()).png(); return unwrapped }
+            let boxes = try shape.applying(edit("unwrap"))
+            let packed = try boxes.applying(edit("uvPack") { $0.uv.rotate = "any" })
+            print(name, "coverage by boxes", try boxes.uvLayout().coverage, "by outlines", try packed.uvLayout().coverage)
+        }
+    }
 }
 
 private extension PolySelector {
