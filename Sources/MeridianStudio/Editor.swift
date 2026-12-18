@@ -82,6 +82,8 @@ enum StudioError: LocalizedError {
     @Published var snapping = SnapSettings() { didSet { invalidate() } }
     @Published var cursor3D = D3.zero { didSet { invalidate() } }
     @Published var transform: TransformSession? { didSet { invalidate() } }
+    /// How the selected object is shaded while modeling. Kept with the workspace, never in the scene.
+    @Published var modelingView = ModelingView() { didSet { if modelingView != oldValue { modelingViewChanged() } } }
     /// Polygon edit mode for the selected object's shape. Never part of the saved scene.
     @Published var meshEdit: MeshEdit? { didSet { invalidate() } }
     @Published var physicsTools = PhysicsTools() { didSet { invalidate() } }
@@ -223,6 +225,7 @@ enum StudioError: LocalizedError {
         document = url
         documentBytes = url.flatMap { try? Data(contentsOf: $0) }
         self.root = root
+        modelingView = ModelingViewFile.read(in: root) ?? ModelingView()
         sceneName = name
         history.clear()
         transform = nil
@@ -239,6 +242,7 @@ enum StudioError: LocalizedError {
         document = url
         documentBytes = try? Data(contentsOf: url)
         self.root = root
+        modelingViewChanged()
         sceneName = url.deletingPathExtension().lastPathComponent
         savedToken = token
         changed()

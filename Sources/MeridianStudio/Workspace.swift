@@ -220,6 +220,7 @@ struct Workspace: View {
                 TransformBar(editor: editor)
                 Divider().frame(height: 16).padding(.horizontal, 6)
                 MeshEditBar(editor: editor)
+                ModelingViewBar(editor: editor)
                 GlyphButton("scope", "Frame selection  F", action: editor.focus).disabled(editor.selection == .world)
                 GlyphButton("rectangle.split.3x3", "Create a breakable wall", action: editor.addWall)
                 GlyphButton("figure.stand", "Pose the selected rig  P", action: editor.enterPoseMode).disabled(!editor.canPose)

@@ -111,6 +111,9 @@ extension Game {
     /// How a modeling view draws an entity now, if one does.
     public func modelingDisplay(for entity: String) -> ModelingDisplay? { modelingStage.displays[entity] }
 
+    /// The entities a modeling view draws now, in the order of their names.
+    public var modelingDisplayed: [String] { modelingStage.displays.keys.sorted() }
+
     /// Shows every entity as the scene says again.
     public func clearModelingStage() { modelingStage = ModelingStage() }
 
