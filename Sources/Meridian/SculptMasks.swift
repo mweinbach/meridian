@@ -154,6 +154,10 @@ public struct SculptMask: Codable, Sendable, Equatable {
 extension SculptView {
     /// The face on the other side of the edge that leaves corner `k` of face `f`, or -1 at an open border.
     func across(_ f: Int, _ k: Int) -> Int {
+        if let dynamic {
+            let tw = dynamic.twins[f >> 8][f & 255][k]
+            return tw < 0 ? -1 : Int(UInt32(bitPattern: tw) / 3)
+        }
         let c = faces[f], count = c.w < 0 ? 3 : 4, a = Int(c[k]), b = c[(k + 1) % count], r = rings(a)
         for i in r where ring[i] == b {
             // This face lies after `b` in the fan, so the other lies before it.
@@ -166,8 +170,8 @@ extension SculptView {
     /// Mean of the neighbors' masks, the same whichever way round the ring is read.
     @inline(__always) func averageMask(_ v: Int, including own: Bool) -> Float {
         var sum = own ? (Double(vertex(v).w) * 0x1p30).rounded() : 0, count = own ? 1.0 : 0
-        for i in rings(v) {
-            sum += (Double(vertex(Int(ring[i])).w) * 0x1p30).rounded()
+        forEachNeighbor(v) { u, _ in
+            sum += (Double(vertex(Int(u)).w) * 0x1p30).rounded()
             count += 1
         }
         return Float(sum / count * 0x1p-30)
@@ -211,8 +215,8 @@ extension Sculpt {
             for _ in 0..<(mask.count ?? 1) {
                 each { view, v, old in
                     var value = old.w
-                    for i in view.rings(v) {
-                        let other = view.vertex(Int(view.ring[i])).w
+                    view.forEachNeighbor(v) { u, _ in
+                        let other = view.vertex(Int(u)).w
                         value = grows ? max(value, other) : min(value, other)
                     }
                     return value
@@ -221,7 +225,15 @@ extension Sculpt {
         case .select:
             let mesh = try polyMesh()
             let chosen = mesh.converting(try mesh.select(mask.selector!), to: .vertex).mask
-            each { _, v, old in combined(old.w, chosen[v] ? 1 : 0) }
+            if work.isDynamicTopology {
+                let compact = try work.compacted()
+                each { _, _, old in
+                    guard let hit = compact.closest(to: old.xyz) else { return combined(old.w, 0) }
+                    return combined(old.w, chosen[Int(hit.vertices.x)] ? 1 : 0)
+                }
+            } else {
+                each { _, v, old in combined(old.w, chosen[v] ? 1 : 0) }
+            }
         case .gradient:
             let from = D3(mask.from!), span = D3(mask.to!) - from, size = (span * span).sum()
             each { _, _, old in combined(old.w, Float(min(1, max(0, ((D3(old.xyz) - from) * span).sum() / size)))) }
@@ -230,13 +242,13 @@ extension Sculpt {
             // A soft edge a twentieth of a turn of the cosine wide, so the outline is not stepped.
             each { view, v, old in combined(old.w, SculptKernel.ramp((dot(view.normal(v), direction) - limit) / 0.1 + 0.5)) }
         case .cavity:
-            let scale = 4 * (mask.strength ?? 1) / topology.edgeLength
+            let scale = 4 * (mask.strength ?? 1) / max(edgeLength, 1e-9)
             each { view, v, old in combined(old.w, saturate(dot(view.average(v) - old.xyz, view.normal(v)) * scale)) }
         case .group:
             let wanted = Set(mask.groups!), groups = groups
             each { view, v, old in
                 var member = false
-                for i in view.rings(v) where view.spokes[i] >= 0 && wanted.contains(groups[Int(view.spokes[i])]) { member = true }
+                view.forEachNeighbor(v) { _, f in if f >= 0 && wanted.contains(groups[Int(f)]) { member = true } }
                 return combined(old.w, member ? 1 : 0)
             }
         case .lasso:
@@ -261,6 +273,7 @@ extension Sculpt {
     /// shell that far out along the normals, or in for a negative one; with
     /// none it is a single sheet.
     public func extractMask(thickness: Float = 0) throws -> PolyMesh {
+        if dynamic != nil { return try compacted().extractMask(thickness: thickness) }
         guard thickness.isFinite, abs(thickness) <= 1e6 else { throw ModelingError("thickness must be within ±1000000 m") }
         let view = view
         func held(_ f: Int) -> Bool {
@@ -375,16 +388,29 @@ extension Sculpt {
         try edit.validate()
         let before = self
         var work = self
-        let view = view, topology = topology
+        let view = view, topology = topology, dyn = dynamic
+        let slots = faceSlotCount
         switch edit.kind {
         case .parts:
-            _ = work.regroup { f, _ in topology.parts.count > 0 ? Int32(topology.parts[f]) : 0 }
+            if let dyn {
+                _ = work.regroup { f, _ in dyn.parts.count > 0 ? Int32(dyn.parts[f]) : 0 }
+            } else {
+                _ = work.regroup { f, _ in topology.parts.count > 0 ? Int32(topology.parts[f]) : 0 }
+            }
         case .shells:
-            let shells = topology.shells
-            _ = work.regroup { f, _ in shells[Int(view.faces[f].x)] }
+            let shells = dyn?.shells() ?? topology.shells
+            _ = work.regroup { f, _ in
+                if let dv = view.dynamic { return shells[Int(dv.tri(f).x)] }
+                return shells[Int(view.faces[f].x)]
+            }
         case .mask:
             let group = edit.group ?? (faceGroups.max() ?? -1) + 1
             _ = work.regroup { f, old in
+                if let dv = view.dynamic {
+                    let t = dv.tri(f)
+                    let held = view.vertex(Int(t.x)).w >= 0.5 && view.vertex(Int(t.y)).w >= 0.5 && view.vertex(Int(t.z)).w >= 0.5
+                    return held ? group : old
+                }
                 let c = view.faces[f]
                 let held = view.vertex(Int(c.x)).w >= 0.5 && view.vertex(Int(c.y)).w >= 0.5 && view.vertex(Int(c.z)).w >= 0.5
                     && (c.w < 0 || view.vertex(Int(c.w)).w >= 0.5)
@@ -395,12 +421,18 @@ extension Sculpt {
             _ = work.regroup { _, old in from?.contains(old) == false ? old : group }
         case .flood:
             let limit = Float(SculptMath.sincos(Double(edit.angle ?? 0.5)).cos)
-            let normals = formParallelMap(faceCount, threads: SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount) { f -> V3 in
+            let normals = formParallelMap(slots, threads: SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount) { f -> V3 in
+                if let dv = view.dynamic {
+                    let t = dv.tri(f)
+                    guard t.x >= 0 else { return .zero }
+                    let a = view.position(Int(t.x)), b = view.position(Int(t.y)), d = view.position(Int(t.z))
+                    return normalized(cross(b - a, d - a))
+                }
                 let c = view.faces[f], a = view.position(Int(c.x)), b = view.position(Int(c.y)), d = view.position(Int(c.z))
                 return normalized(c.w < 0 ? cross(b - a, d - a) : cross(d - a, view.position(Int(c.w)) - b))
             }
             // Join faces across flat edges, always toward the lower number so the answer does not depend on the order.
-            var root = Array(0..<faceCount)
+            var root = Array(0..<slots)
             func find(_ f: Int) -> Int {
                 var f = f
                 while root[f] != f {
@@ -409,16 +441,17 @@ extension Sculpt {
                 }
                 return f
             }
-            for f in 0..<faceCount {
-                for k in 0..<(view.faces[f].w < 0 ? 3 : 4) {
+            for f in 0..<slots where isFaceAlive(f) {
+                let sides = dyn != nil ? 3 : (view.faces[f].w < 0 ? 3 : 4)
+                for k in 0..<sides {
                     let other = view.across(f, k)
                     guard other > f, dot(normals[f], normals[other]) >= limit else { continue }
                     let a = find(f), b = find(other)
                     if a != b { root[max(a, b)] = min(a, b) }
                 }
             }
-            var number = [Int32](repeating: -1, count: faceCount), next: Int32 = 0
-            for f in 0..<faceCount {
+            var number = [Int32](repeating: -1, count: slots), next: Int32 = 0
+            for f in 0..<slots where isFaceAlive(f) {
                 let r = find(f)
                 if number[r] < 0 {
                     number[r] = next
@@ -430,12 +463,14 @@ extension Sculpt {
             _ = work.regroup { f, _ in numbers[f] }
         case .grow, .shrink:
             let group = edit.group!, grows = edit.kind == .grow
+            let isDyn = dyn != nil
             for _ in 0..<(edit.count ?? 1) {
                 let groups = work.groups, key = work.groups.pages.map { ObjectIdentifier($0) }
                 _ = work.regroup { f, old in
                     guard (old == group) != grows else { return old }
                     var taken: Int32?
-                    for k in 0..<(view.faces[f].w < 0 ? 3 : 4) {
+                    let sides = isDyn ? 3 : (view.faces[f].w < 0 ? 3 : 4)
+                    for k in 0..<sides {
                         let other = view.across(f, k)
                         guard other >= 0 else { continue }
                         let theirs = groups[other]

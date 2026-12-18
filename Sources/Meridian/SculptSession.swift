@@ -11,6 +11,8 @@ public final class SculptSession {
     public private(set) var stroke: SculptStroke
     /// The surface before the stroke.
     public let start: Sculpt
+    /// Non-nil when this stroke automatically switched the sculpt into dynamic topology mode.
+    public private(set) var dynamicEntry: SculptDynamicEntry?
 
     private let brush: SculptBrush
     private let copies: [BrushSymmetry.Copy]
@@ -18,6 +20,17 @@ public final class SculptSession {
     private var sampler: BrushSampler
     private let alpha: SculptStamp?
     private let scratch: SculptScratch
+    private var dynamicScratch: SculptDynamicScratch?
+    /// Dynamic topology settings active for this stroke (nil for fixed-topology strokes or painting brushes).
+    private let activeDetail: SculptDetail?
+    /// Pre-supplied per-dab detail sizes when replaying a `perDab` stroke.
+    private let replayDetailSizes: [Float]
+    /// Number of dabs applied so far, for recording/reading `perDab` sizes.
+    private var dabDetailCount = 0
+    /// Last resolved per-dab detail size, reused by `end()`'s closing dab.
+    private var lastDetailSize: Float?
+    /// Whether this captured brush (`grab`, `elastic`, `thumb`, `twist`) runs incrementally under dynamic topology.
+    private var incrementalCapture: Bool { brush.isCaptured && activeDetail != nil }
     /// Share of a full pass one dab gives, so that closer dabs each do less.
     private let wholeShare: Float
     /// Share of a whole dab that the dab being applied stands for: less than 1 only for the last one of a stroke.
@@ -51,19 +64,29 @@ public final class SculptSession {
     /// `alphas` must hold the texture the stroke names, if it names one.
     public init(_ sculpt: Sculpt, stroke: SculptStroke, alphas: [String: Texture2D] = [:]) throws {
         try stroke.validate()
+        let enabledDetail = (!stroke.brush.isPainting) ? stroke.detail : nil
         self.sculpt = sculpt
         start = sculpt
+        dynamicEntry = nil
         self.stroke = stroke
         self.stroke.stroke.samples = []
+        activeDetail = enabledDetail
+        replayDetailSizes = enabledDetail?.sizing == .perDab ? (enabledDetail?.sizes ?? []) : []
+        if enabledDetail?.sizing == .perDab { self.stroke.detail?.sizes = [] }
         brush = stroke.brush
         copies = stroke.stroke.symmetry.copies
         pivot = stroke.stroke.symmetry.pivot
         sampler = BrushSampler(self.stroke.stroke)
         if let settings = stroke.alpha {
             guard let texture = alphas[settings.texture] else { throw ModelingError("No texture named \(settings.texture) for the brush's alpha") }
-            alpha = SculptStamp(texture, settings, radius: stroke.stroke.radius, edge: sculpt.topology.edgeLength)
+            alpha = SculptStamp(texture, settings, radius: stroke.stroke.radius, edge: sculpt.edgeLength)
         } else { alpha = nil }
-        scratch = SculptScratch(pages: sculpt.pageCount, vertices: sculpt.vertexCount)
+        scratch = SculptScratch(pages: sculpt.pageCount, vertices: sculpt.vertexSlotCount)
+        if enabledDetail != nil {
+            let ds = SculptDynamicScratch()
+            if let d = sculpt.dynamic { ds.ensure(vertices: d.vertexSlotCount, faces: d.faceSlotCount) }
+            dynamicScratch = ds
+        }
         wholeShare = min(1, stroke.stroke.spacing / SculptKernel.width(stroke))
         profile = SculptKernel.profile(stroke, share: wholeShare)
         paintGroup = stroke.invert ? 0 : stroke.group ?? (brush == .group ? (sculpt.faceGroups.max() ?? 0) + 1 : 0)
@@ -79,8 +102,17 @@ public final class SculptSession {
     /// Continue the stroke. Returns what a viewer must bring up to date.
     @discardableResult
     public func add(_ samples: [BrushSample]) throws -> SculptUpdate {
+        try add(samples, detail: nil)
+    }
+
+    /// Continue the stroke, optionally supplying the per-dab detail size in metres (used when `detail.sizing == .perDab`).
+    @discardableResult
+    public func add(_ samples: [BrushSample], detail override: Float?) throws -> SculptUpdate {
         guard stroke.stroke.samples.count + samples.count <= BrushStroke.maximumSamples else {
             throw ModelingError("A stroke takes at most \(BrushStroke.maximumSamples) samples")
+        }
+        if let override, !(1e-6...1e6).contains(override) {
+            throw ModelingError("detail size must be 0.000001...1000000 m")
         }
         for sample in samples {
             guard PolyBuilder.valid(sample.position), (0...1).contains(sample.pressure),
@@ -89,7 +121,7 @@ public final class SculptSession {
             }
         }
         var update = SculptUpdate()
-        if brush.isCaptured {
+        if brush.isCaptured && !incrementalCapture {
             for sample in samples {
                 if let last = stroke.stroke.samples.last {
                     let d = D3(sample.position) - D3(last.position)
@@ -101,9 +133,14 @@ public final class SculptSession {
             return update
         }
         for sample in samples {
+            if incrementalCapture, let last = stroke.stroke.samples.last {
+                let d = D3(sample.position) - D3(last.position)
+                travelled += (d * d).sum().squareRoot()
+            }
             stroke.stroke.samples.append(sample)
             for dab in sampler.add(sample) {
-                apply(dab, &update)
+                let size = resolveDetailSize(radius: dab.radius, override: override)
+                try apply(dab, detailSize: size, &update)
                 lastDab = (dab.position, dab.radius)
             }
         }
@@ -111,7 +148,27 @@ public final class SculptSession {
     }
 
     @discardableResult
-    public func add(_ sample: BrushSample) throws -> SculptUpdate { try add([sample]) }
+    public func add(_ sample: BrushSample) throws -> SculptUpdate { try add([sample], detail: nil) }
+
+    @discardableResult
+    public func add(_ sample: BrushSample, detail override: Float?) throws -> SculptUpdate { try add([sample], detail: override) }
+
+    private func resolveDetailSize(radius: Float, override: Float?) -> Float? {
+        guard let detail = activeDetail else { return nil }
+        if detail.sizing == .perDab {
+            let idx = dabDetailCount
+            dabDetailCount += 1
+            let resolved: Float
+            if let override { resolved = override }
+            else if !replayDetailSizes.isEmpty { resolved = replayDetailSizes[min(idx, replayDetailSizes.count - 1)] }
+            else { resolved = detail.size }
+            lastDetailSize = resolved
+            if self.stroke.detail?.sizes == nil { self.stroke.detail?.sizes = [resolved] }
+            else { self.stroke.detail?.sizes?.append(resolved) }
+            return resolved
+        }
+        return detail.target(radius: radius)
+    }
 
     /// Close the stroke where its last sample is. Dabs are spaced evenly from the first sample, so the path
     /// usually runs on a little past the last of them; this works that last stretch with a dab as much lighter
@@ -122,14 +179,15 @@ public final class SculptSession {
         var update = SculptUpdate()
         guard !ended else { return update }
         ended = true
-        guard !brush.isCaptured, let from = lastDab, let sample = stroke.stroke.samples.last,
+        guard !(brush.isCaptured && !incrementalCapture), let from = lastDab, let sample = stroke.stroke.samples.last,
               sampler.count < BrushStroke.maximumDabs else { return update }
         let stretch = length(sample.position - from.position) / (from.radius * stroke.stroke.spacing)
         guard stretch > 1e-3 else { return update }
         let strength = stroke.stroke.strength * (1 + (sample.pressure - 1) * stroke.stroke.pressureStrength)
         part = min(1, stretch)
-        apply(BrushDab(position: sample.position, normal: sample.normal, radius: from.radius, strength: strength,
-                       travel: sample.position - from.position, index: sampler.count), &update)
+        let size = resolveDetailSize(radius: from.radius, override: lastDetailSize)
+        _ = try? apply(BrushDab(position: sample.position, normal: sample.normal, radius: from.radius, strength: strength,
+                                travel: sample.position - from.position, index: sampler.count), detailSize: size, &update)
         part = 1
         return update
     }
@@ -144,15 +202,39 @@ public final class SculptSession {
 
     /// Whether the brush measures from the surface as it was at the start, so
     /// that a pass over raised ground finds the ground and not the ridge.
+    /// Always false when dynamic topology may change vertex indices during the stroke.
     private var measuresFromStart: Bool {
-        brush == .layer || brush == .drawSharp || (brush.isDisplacing && !(stroke.accumulate ?? brush.accumulates))
+        guard activeDetail == nil else { return false }
+        return brush == .layer || brush == .drawSharp || (brush.isDisplacing && !(stroke.accumulate ?? brush.accumulates))
     }
 
     private var clampsDepth: Bool { brush == .layer || brush == .mask || (brush.isDisplacing && !(stroke.accumulate ?? brush.accumulates)) }
 
-    private func apply(_ dab: BrushDab, _ update: inout SculptUpdate) {
-        guard let frame = frame(for: dab) else { return }
+    private func apply(_ dab: BrushDab, detailSize: Float?, _ update: inout SculptUpdate) throws {
+        guard var frame = frame(for: dab) else { return }
         if brush == .group { paint(frame, &update); return }
+        if brush == .simplify {
+            guard dab.strength > 0, let detailSize else { return }
+            let rounds = max(1, min(8, Int((dab.strength * 4).rounded())))
+            try runRemesh(frame: frame, detailSize: detailSize, includeTravel: false, maxRounds: rounds, update: &update)
+            if stroke.autosmooth > 0 {
+                let reach = gather(sculpt, frame)
+                if !reach.pages.isEmpty {
+                    smooth(reach, frame, amount: 4 * stroke.autosmooth * 5 * share)
+                    settle(reach.pages, &update)
+                }
+            }
+            return
+        }
+        if let detail = activeDetail, let detailSize, dab.strength > 0,
+           detail.timing == .before || detail.timing == .both {
+            try runRemesh(frame: frame, detailSize: detailSize, includeTravel: false, maxRounds: 8, update: &update)
+            // Refresh seed hit if `connected` flood needs valid triangle vertices.
+            if stroke.connected { frame.seed = sculpt.closest(to: frame.center + pivot, within: 2 * frame.radius) }
+        }
+        if incrementalCapture {
+            frame.angle = Double(dab.strength * (stroke.turn ?? 1) * (stroke.invert ? -1 : 1)) * Double(length(dab.travel)) / Double(max(frame.radius, 1e-6))
+        }
         let source = measuresFromStart ? start : sculpt
         let reach = gather(source, frame)
         guard !reach.pages.isEmpty else { return }
@@ -165,6 +247,55 @@ public final class SculptSession {
             if stroke.autosmooth > 0, !brush.isPainting { smooth(reach, frame, amount: 4 * stroke.autosmooth * 5 * share) }
         }
         settle(reach.pages, &update)
+        if let detail = activeDetail, let detailSize, dab.strength > 0,
+           detail.timing == .after || detail.timing == .both {
+            let drags = brush == .snakeHook || incrementalCapture
+            try runRemesh(frame: frame, detailSize: detailSize, includeTravel: drags, maxRounds: 8, update: &update)
+        }
+    }
+
+    private func runRemesh(frame: SculptFrame, detailSize: Float, includeTravel: Bool, maxRounds: Int, update: inout SculptUpdate) throws {
+        guard let detail = activeDetail, let dynScratch = dynamicScratch else { return }
+        if !sculpt.isDynamicTopology {
+            let entry = try sculpt.enableDynamicTopology(symmetry: stroke.stroke.symmetry)
+            dynamicEntry = entry
+            scratch.ensure(pages: sculpt.pageCount, vertices: sculpt.vertexSlotCount)
+            update.topologyChanged = true
+        }
+        var spheres: [(center: V3, radius: Float, normal: V3)] = []
+        let r = frame.radius * brush.reach
+        let move = includeTravel ? frame.travel * frame.strength : .zero
+        for copy in copies {
+            let c0 = copy.point(frame.center + pivot)
+            let n0 = copy.direction(frame.normal)
+            spheres.append((c0, r, n0))
+            if includeTravel, dot(move, move) > 0 {
+                let c1 = copy.point(frame.center + move + pivot)
+                spheres.append((c1, r, n0))
+                spheres.append(((c0 + c1) * 0.5, r + length(c1 - c0) * 0.5, n0))
+            }
+        }
+        let trackAmounts = clampsDepth || copies.count > 1
+        let region = SculptRemeshRegion(
+            spheres: spheres,
+            detailSize: detailSize,
+            collapseSize: detailSize * detail.collapseRatio,
+            mode: detail.mode,
+            symmetry: stroke.stroke.symmetry,
+            openGroups: open,
+            homeGroups: homeGroups,
+            holdBorders: stroke.holdBorders,
+            frontOnly: stroke.frontOnly,
+            maxRounds: maxRounds,
+            recordEvents: trackAmounts,
+            onlyGroup: nil
+        )
+        let events = try SculptDynamicRemesher.remesh(&sculpt, region: region, scratch: dynScratch)
+        scratch.ensure(pages: sculpt.pageCount, vertices: sculpt.vertexSlotCount)
+        if trackAmounts {
+            scratch.applyEvents(events, copyCount: copies.count)
+        }
+        if !events.update.isEmpty { update.join(events.update) }
     }
 
     /// With symmetry, how much of a whole dab each copy's dab counts for. The copies work one surface, and a
@@ -247,18 +378,19 @@ public final class SculptSession {
     /// Where a dab sits, how it faces and what plane lies under it. Symmetry
     /// copies reuse the answer mirrored, which keeps them exact mirror images.
     private func frame(for dab: BrushDab) -> SculptFrame? {
-        let source = measuresFromStart || brush.isCaptured ? start : sculpt
+        let source = measuresFromStart || (brush.isCaptured && !incrementalCapture) ? start : sculpt
         var frame = SculptFrame(center: dab.position - pivot, radius: dab.radius, strength: dab.strength, normal: dab.normal.map(normalized) ?? .zero)
         frame.index = dab.index
         frame.travel = dab.travel
-        if brush == .snakeHook {
+        let followsTip = brush == .snakeHook || incrementalCapture
+        if followsTip {
             // The tip trails the pointer when the brush is weak, so it is followed on its own.
             let from = tip ?? dab.position
             tip = from + dab.travel * dab.strength
             frame.center = from - pivot
         }
         let depth = 1 + (stroke.depth ?? brush.depth)
-        if brush == .snakeHook {
+        if followsTip {
             guard let hit = source.closest(to: frame.center + pivot, within: 2 * frame.radius) else { return nil }
             frame.seed = hit
             frame.normal = hit.normal
@@ -290,7 +422,7 @@ public final class SculptSession {
             let radius = frame.radius * share, pages = source.pages(within: radius, of: center)
             let sums = formParallelMap(pages.count, threads: pages.count > 32 ? ProcessInfo.processInfo.activeProcessorCount : 1) { i -> (D3, D3, Double) in
                 var n = D3.zero, p = D3.zero, total = 0.0
-                for v in view.range(pages[i]) {
+                for v in view.range(pages[i]) where view.isAlive(v) {
                     let d = view.position(v) - center, distance = dot(d, d)
                     guard distance < radius * radius else { continue }
                     let normal = view.normal(v)
@@ -362,9 +494,8 @@ public final class SculptSession {
             }
         }
         while let v = stack.popLast() {
-            for i in view.rings(Int(v)) {
-                let u = view.ring[i]
-                guard marks[Int(u)] != tick, inside(Int(u)) else { continue }
+            view.forEachNeighbor(Int(v)) { u, _ in
+                guard marks[Int(u)] != tick, inside(Int(u)) else { return }
                 marks[Int(u)] = tick
                 stack.append(u)
             }
@@ -414,6 +545,7 @@ public final class SculptSession {
             for v in there.range(p) {
                 let now = here.vertex(v), from = anew ? there.vertex(v) : now
                 target[v & 255] = from
+                guard there.isAlive(v) else { continue }
                 let free = gate_.ignoresMask ? 1 : 1 - from.w
                 guard free > 0, gate_.marks == nil || gate_.marks![v] == gate_.tick, !gate_.holdBorders || !there.isBorder(v),
                       gate_.open == nil || there.belongs(v, among: gate_.open!, groups) else {
@@ -539,10 +671,11 @@ public final class SculptSession {
             let p = pages[slot], list = reach.copies[reach.start[slot]..<reach.start[slot + 1]]
             for v in there.range(p) {
                 weights_[slot * 256 + (v & 255)] = 0
+                guard there.isAlive(v) else { continue }
                 let free = 1 - there.vertex(v).w
                 guard free > 0, gate_.marks == nil || gate_.marks![v] == gate_.tick,
                       gate_.open == nil || there.belongs(v, among: gate_.open!, groups) else { continue }
-                if there.isBorder(v), gate_.holdBorders || there.rings(v).count == 2 { continue }
+                if there.isBorder(v), gate_.holdBorders || there.isBorderCorner(v) { continue }
                 let rest = there.position(v) - pivot
                 var squares = 0.0, cubes = 0.0
                 for c in list {
@@ -602,17 +735,23 @@ public final class SculptSession {
         var change = SculptUpdate()
         change.vertexPages = touched
         if !dirty.isEmpty {
-            let reach = sculpt.topology.reach(of: dirty), here = sculpt.view
+            let reach = sculpt.reachPages(of: dirty), here = sculpt.view
             var box = RayBounds()
-            for p in dirty { box.include(sculpt.boxes[sculpt.leafBase + p]) }
+            if let d = sculpt.dynamic {
+                for p in dirty { box.include(d.vertexPageBox(p, vertices: sculpt.vertices)) }
+            } else {
+                for p in dirty { box.include(sculpt.boxes[sculpt.leafBase + p]) }
+            }
             // Which vertices need a new normal: those that moved and their neighbors.
             @Sendable func stale(_ v: Int) -> Bool {
+                guard here.isAlive(v) else { return false }
                 if moved[4 * (v >> 8) + (v & 255) >> 6] >> UInt64(v & 63) & 1 != 0 { return true }
-                for i in here.rings(v) {
-                    let u = Int(here.ring[i])
-                    if moved[4 * (u >> 8) + (u & 255) >> 6] >> UInt64(u & 63) & 1 != 0 { return true }
+                var hit = false
+                here.forEachNeighbor(v) { u, _ in
+                    let ui = Int(u)
+                    if moved[4 * (ui >> 8) + (ui & 255) >> 6] >> UInt64(ui & 63) & 1 != 0 { hit = true }
                 }
-                return false
+                return hit
             }
             nonisolated(unsafe) let out = scratch.reserveNormals(reach.count)
             let shaded = formParallelMap(reach.count, threads: sculptWorkers(reach.count)) { slot -> Bool in
@@ -630,7 +769,8 @@ public final class SculptSession {
             }
             sculpt.refit(reach)
             for p in dirty {
-                box.include(sculpt.boxes[sculpt.leafBase + p])
+                if let d = sculpt.dynamic { box.include(d.vertexPageBox(p, vertices: sculpt.vertices)) }
+                else { box.include(sculpt.boxes[sculpt.leafBase + p]) }
                 for k in 0..<4 { moved[4 * p + k] = 0 }
             }
             change.vertexPages = (touched + reach.indices.filter { shaded[$0] }.map { reach[$0] }).sorted().uniqued()
@@ -642,26 +782,63 @@ public final class SculptSession {
 
     /// Give every face whose middle lies in the brush the stroke's group.
     private func paint(_ frame: SculptFrame, _ update: inout SculptUpdate) {
-        let reach = gather(sculpt, frame), view = sculpt.view
+        let view = sculpt.view
         var pages: [Int] = []
-        for (slot, p) in reach.pages.enumerated() {
-            for f in view.facesOwned(p) where sculpt.groups[f] != paintGroup {
-                if let open, !(Int(sculpt.groups[f]) < open.count && open[Int(sculpt.groups[f])]) { continue }
-                let c = view.faces[f]
-                var middle = view.position(Int(c.x)) + view.position(Int(c.y)) + view.position(Int(c.z))
-                if c.w >= 0 { middle += view.position(Int(c.w)) }
-                middle /= c.w < 0 ? 3 : 4
-                if let marks = gate.marks, marks[Int(c.x)] != gate.tick { continue }
-                let normal = view.normal(Int(c.x)) + view.normal(Int(c.y)) + view.normal(Int(c.z))
-                let hit = reach.copies[reach.start[slot]..<reach.start[slot + 1]].contains { k in
-                    let d = copies[k].inverse(middle - pivot) - frame.center
-                    return dot(d, d) < frame.radius * frame.radius
-                        && (!stroke.frontOnly || dot(copies[k].inverse(normal), frame.normal) > 0)
-                        && (homeGroups == nil || sculpt.groups[f] == homeGroups![k])
+        if let d = sculpt.dynamic {
+            let r = frame.radius
+            var pairs: [(page: Int, copy: Int)] = []
+            for (c, copy) in copies.enumerated() {
+                for p in d.faceBVH.pages(within: r, of: copy.point(frame.center + pivot)) { pairs.append((p, c)) }
+            }
+            pairs.sort { ($0.page, $0.copy) < ($1.page, $1.copy) }
+            if stroke.connected { flood(sculpt, frame, r) }
+            var i = 0
+            while i < pairs.count {
+                let fp = pairs[i].page
+                var j = i + 1
+                while j < pairs.count && pairs[j].page == fp { j += 1 }
+                for f in d.faces.range(fp) where sculpt.groups[f] != paintGroup {
+                    let t = d.faces[f]
+                    guard t.x >= 0 else { continue }
+                    if let open, !(Int(sculpt.groups[f]) < open.count && open[Int(sculpt.groups[f])]) { continue }
+                    let middle = (view.position(Int(t.x)) + view.position(Int(t.y)) + view.position(Int(t.z))) / 3
+                    if let marks = gate.marks, marks[Int(t.x)] != gate.tick { continue }
+                    let normal = view.normal(Int(t.x)) + view.normal(Int(t.y)) + view.normal(Int(t.z))
+                    let hit = pairs[i..<j].contains { pair in
+                        let k = pair.copy
+                        let dd = copies[k].inverse(middle - pivot) - frame.center
+                        return dot(dd, dd) < r * r
+                            && (!stroke.frontOnly || dot(copies[k].inverse(normal), frame.normal) > 0)
+                            && (homeGroups == nil || sculpt.groups[f] == homeGroups![k])
+                    }
+                    if hit {
+                        sculpt.groups[f] = paintGroup
+                        if pages.last != fp { pages.append(fp) }
+                    }
                 }
-                if hit {
-                    sculpt.groups[f] = paintGroup
-                    if pages.last != f >> 8 { pages.append(f >> 8) }
+                i = j
+            }
+        } else {
+            let reach = gather(sculpt, frame)
+            for (slot, p) in reach.pages.enumerated() {
+                for f in view.facesOwned(p) where sculpt.groups[f] != paintGroup {
+                    if let open, !(Int(sculpt.groups[f]) < open.count && open[Int(sculpt.groups[f])]) { continue }
+                    let c = view.faces[f]
+                    var middle = view.position(Int(c.x)) + view.position(Int(c.y)) + view.position(Int(c.z))
+                    if c.w >= 0 { middle += view.position(Int(c.w)) }
+                    middle /= c.w < 0 ? 3 : 4
+                    if let marks = gate.marks, marks[Int(c.x)] != gate.tick { continue }
+                    let normal = view.normal(Int(c.x)) + view.normal(Int(c.y)) + view.normal(Int(c.z))
+                    let hit = reach.copies[reach.start[slot]..<reach.start[slot + 1]].contains { k in
+                        let d = copies[k].inverse(middle - pivot) - frame.center
+                        return dot(d, d) < frame.radius * frame.radius
+                            && (!stroke.frontOnly || dot(copies[k].inverse(normal), frame.normal) > 0)
+                            && (homeGroups == nil || sculpt.groups[f] == homeGroups![k])
+                    }
+                    if hit {
+                        sculpt.groups[f] = paintGroup
+                        if pages.last != f >> 8 { pages.append(f >> 8) }
+                    }
                 }
             }
         }
@@ -714,7 +891,8 @@ func sculptWorkers(_ pages: Int) -> Int {
 
 /// Memory a stroke reuses from dab to dab.
 final class SculptScratch {
-    let moved: UnsafeMutablePointer<UInt64>
+    private(set) var moved: UnsafeMutablePointer<UInt64>
+    private var movedPages: Int
     private(set) var vertices: UnsafeMutablePointer<V4>!
     private var vertexRoom = 0
     private var normals: UnsafeMutablePointer<V3>?
@@ -727,17 +905,90 @@ final class SculptScratch {
     /// The same for each symmetry copy on its own, by page times the number of copies plus the copy.
     private(set) var copyAmounts: [Int: UnsafeMutablePointer<SIMD2<Float>>] = [:]
     private var markStore: UnsafeMutablePointer<UInt32>?
-    private let vertexCount: Int
+    private var vertexCount: Int
     private(set) var tick: UInt32 = 0
     /// Last direction the stroke went, for stamps that follow it.
     var heading = V3.zero
 
     init(pages: Int, vertices: Int) {
-        moved = .allocate(capacity: 4 * pages)
-        moved.initialize(repeating: 0, count: 4 * pages)
-        touched = [Bool](repeating: false, count: pages)
-        amounts = [UnsafeMutablePointer<SIMD4<Float>>?](repeating: nil, count: pages)
-        vertexCount = vertices
+        let cap = max(1, pages)
+        movedPages = cap
+        moved = .allocate(capacity: 4 * cap)
+        moved.initialize(repeating: 0, count: 4 * cap)
+        touched = [Bool](repeating: false, count: cap)
+        amounts = [UnsafeMutablePointer<SIMD4<Float>>?](repeating: nil, count: cap)
+        vertexCount = max(1, vertices)
+    }
+
+    func ensure(pages: Int, vertices: Int) {
+        if pages > movedPages {
+            let next = max(pages, movedPages * 3 / 2 + 8)
+            let fresh = UnsafeMutablePointer<UInt64>.allocate(capacity: 4 * next)
+            fresh.initialize(from: moved, count: 4 * movedPages)
+            (fresh + 4 * movedPages).initialize(repeating: 0, count: 4 * (next - movedPages))
+            moved.deallocate()
+            moved = fresh
+            movedPages = next
+            touched.append(contentsOf: repeatElement(false, count: next - touched.count))
+            amounts.append(contentsOf: repeatElement(nil, count: next - amounts.count))
+        }
+        if vertices > vertexCount {
+            let next = max(vertices, vertexCount * 3 / 2 + 256)
+            if let old = markStore {
+                let fresh = UnsafeMutablePointer<UInt32>.allocate(capacity: next)
+                fresh.initialize(from: old, count: vertexCount)
+                (fresh + vertexCount).initialize(repeating: 0, count: next - vertexCount)
+                old.deallocate()
+                markStore = fresh
+            }
+            vertexCount = next
+        }
+    }
+
+    /// Interpolate accumulated stroke weights across split and collapsed vertices (and clear reused slots).
+    func applyEvents(_ events: SculptTopologyEvents, copyCount: Int) {
+        func readAmount(_ v: Int) -> SIMD4<Float> { amounts[v >> 8].map { $0[v & 255] } ?? .zero }
+        func writeAmount(_ v: Int, _ val: SIMD4<Float>) {
+            let p = v >> 8
+            if amounts[p] == nil {
+                guard val != .zero else { return }
+                let page = UnsafeMutablePointer<SIMD4<Float>>.allocate(capacity: 256)
+                page.initialize(repeating: .zero, count: 256)
+                amounts[p] = page
+            }
+            amounts[p]![v & 255] = val
+        }
+        func readCopy(_ v: Int, _ c: Int) -> SIMD2<Float> { copyAmounts[(v >> 8) * copyCount + c].map { $0[v & 255] } ?? .zero }
+        func writeCopy(_ v: Int, _ c: Int, _ val: SIMD2<Float>) {
+            let key = (v >> 8) * copyCount + c
+            if copyAmounts[key] == nil {
+                guard val != .zero else { return }
+                let page = UnsafeMutablePointer<SIMD2<Float>>.allocate(capacity: 256)
+                page.initialize(repeating: .zero, count: 256)
+                copyAmounts[key] = page
+            }
+            copyAmounts[key]![v & 255] = val
+        }
+        for op in events.ops {
+            switch op {
+            case .split(let vertex, let a, let b):
+                let m = Int(vertex), ia = Int(a), ib = Int(b)
+                writeAmount(m, (readAmount(ia) + readAmount(ib)) * 0.5)
+                if !copyAmounts.isEmpty {
+                    for c in 0..<copyCount { writeCopy(m, c, (readCopy(ia, c) + readCopy(ib, c)) * 0.5) }
+                }
+            case .collapse(let kept, let dropped, let w):
+                let k = Int(kept), d = Int(dropped)
+                writeAmount(k, readAmount(k) * (1 - w) + readAmount(d) * w)
+                writeAmount(d, .zero)
+                if !copyAmounts.isEmpty {
+                    for c in 0..<copyCount {
+                        writeCopy(k, c, readCopy(k, c) * (1 - w) + readCopy(d, c) * w)
+                        writeCopy(d, c, .zero)
+                    }
+                }
+            }
+        }
     }
 
     deinit {

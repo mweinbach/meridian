@@ -43,9 +43,10 @@ extension Sculpt {
 
     /// The surface as polygons whose part numbers are its face groups.
     private func groupedPolygons() throws -> PolyMesh {
-        let mesh = try polyMesh(), table = groups.table
+        let source = dynamic != nil ? try compacted() : self
+        let mesh = try source.polyMesh(), table = source.groups.table
         return PolyMesh(positions: mesh.positions, faceStart: mesh.faceStart, corners: mesh.corners, uvs: mesh.uvs,
-                        parts: (0..<faceCount).map { Int(table[$0 >> 8][$0 & 255]) }, creases: mesh.creases, sharp: mesh.sharp,
+                        parts: (0..<source.faceCount).map { Int(table[$0 >> 8][$0 & 255]) }, creases: mesh.creases, sharp: mesh.sharp,
                         seams: mesh.seams, twins: mesh.twins, cornerFaces: mesh.cornerFaces, edges: mesh.edges,
                         edgeCorners: mesh.edgeCorners, vertexCorners: mesh.vertexCorners)
     }
@@ -84,7 +85,7 @@ extension Sculpt {
     /// the mean edge. A voxel skin's mean edge is about 0.84 of its voxel, so
     /// this is about 1.19 mean edges, and a sculpt rebuilt again and again does
     /// not grow finer each time.
-    public var steadyVoxelSize: Float { max(topology.edgeLength / 0.84, 1e-6) }
+    public var steadyVoxelSize: Float { max(edgeLength / 0.84, 1e-6) }
 
     func voxelOptions(_ options: VoxelRemeshOptions) -> VoxelRemeshOptions {
         var options = options
@@ -120,7 +121,7 @@ extension Sculpt {
     /// many metres, by smoothing the band that lies within it of both.
     public func combined(with form: [Mesh], _ mode: SculptFormMode, _ options: VoxelRemeshOptions = .init(),
                          group: Int32? = nil, blend: Float = 0) throws -> SculptRebuild {
-        guard (0..<vertexCount).allSatisfy({ !topology.isBorder($0) }) else {
+        guard (0..<vertexSlotCount).allSatisfy({ !isVertexAlive($0) || !isBorder($0) }) else {
             throw ModelingError("A form needs a closed sculpt to join or cut; this one has open borders. Remesh it first, which closes them")
         }
         guard group.map({ $0 >= 0 }) != false else { throw ModelingError("group must be 0 or more") }

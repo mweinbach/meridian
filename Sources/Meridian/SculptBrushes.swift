@@ -48,17 +48,21 @@ extension BrushSymmetry.Copy {
 extension SculptView {
     /// Whether every face around a vertex is in `group`, so that moving it changes no other group.
     func belongs(_ v: Int, to group: Int32, _ groups: SculptPages<Int32>) -> Bool {
-        for i in rings(v) where spokes[i] >= 0 && groups[Int(spokes[i])] != group { return false }
-        return true
+        var ok = true
+        forEachNeighbor(v) { _, f in if f >= 0 && groups[Int(f)] != group { ok = false } }
+        return ok
     }
 
     /// Whether every face around a vertex is in a group that `open` marks true.
     func belongs(_ v: Int, among open: [Bool], _ groups: SculptPages<Int32>) -> Bool {
-        for i in rings(v) where spokes[i] >= 0 {
-            let group = Int(groups[Int(spokes[i])])
-            if group >= open.count || !open[group] { return false }
+        var ok = true
+        forEachNeighbor(v) { _, f in
+            if f >= 0 {
+                let group = Int(groups[Int(f)])
+                if group >= open.count || !open[group] { ok = false }
+            }
         }
-        return true
+        return ok
     }
 }
 
@@ -248,7 +252,7 @@ struct SculptKernel: Sendable {
             return V3(sign * frame.strength * w * pace, 0, 0)
         case .restore:
             return V3(w * rate, 0, 0)
-        case .smooth, .group:
+        case .smooth, .group, .simplify:
             return .zero
         }
     }
