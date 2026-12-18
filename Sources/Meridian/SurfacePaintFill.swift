@@ -7,6 +7,7 @@ struct PaintFillSampler: Sendable {
     private let color, orm, height, emission: Texture2D?
     private let projection: PaintFill.Projection
     private let scale, cosine, sine, sharpness: Float
+    private let blend: Float?
     private let offset: V2
     private let planeU, planeV: V3
     private let resolution: Float
@@ -50,6 +51,7 @@ struct PaintFillSampler: Sendable {
         sine = sinf(angle)
         offset = fill.offset ?? .zero
         sharpness = fill.sharpness ?? 8
+        blend = fill.blend
         let axis = normalized(fill.axis ?? V3(0, 0, 1))
         let reference = abs(axis.y) < 0.99 ? V3(0, 1, 0) : V3(0, 0, -1)
         planeU = normalized(cross(reference, axis))
@@ -92,8 +94,21 @@ struct PaintFillSampler: Sendable {
             v = read(place(V2(dot(p, planeU), -dot(p, planeV))), lod: log2f(max(1, resolution * scale * meters)))
         case .box:
             let p = texel.position, n = texel.normal, lod = log2f(max(1, resolution * scale * meters))
-            var w = V3(powf(abs(n.x), sharpness), powf(abs(n.y), sharpness), powf(abs(n.z), sharpness))
-            w /= max(w.sum(), 1e-12)
+            let w: V3
+            if let blend {
+                let unit = pointwiseMax(n, -n) / max(length(n), 1e-12)
+                let peak = unit.max()
+                if blend <= 0 {
+                    w = unit.x >= peak ? V3(1, 0, 0) : unit.y >= peak ? V3(0, 1, 0) : V3(0, 0, 1)
+                } else {
+                    let lean = pointwiseMax(unit - V3(repeating: peak - blend), .zero)
+                    let sq = lean * lean
+                    w = sq / max(sq.sum(), 1e-12)
+                }
+            } else {
+                let raw = V3(powf(abs(n.x), sharpness), powf(abs(n.y), sharpness), powf(abs(n.z), sharpness))
+                w = raw / max(raw.sum(), 1e-12)
+            }
             v = .zero
             if w.x > 1e-4 { v += read(place(V2(n.x >= 0 ? -p.z : p.z, -p.y)), lod: lod) * w.x }
             if w.y > 1e-4 { v += read(place(V2(p.x, n.y >= 0 ? p.z : -p.z)), lod: lod) * w.y }

@@ -41,7 +41,7 @@ example lists the stack, writes the maps and puts the crate in the scene.
 
 ```jsonl
 {"op":"generateForm","name":"Crate","form":{"kind":"subtract","blend":0.008,"children":[{"kind":"box","size":[1,1,1],"round":0.03},{"kind":"box","size":[0.74,0.74,0.08],"position":[0,0,0.5]},{"kind":"box","size":[0.74,0.74,0.08],"position":[0,0,-0.5]},{"kind":"box","size":[0.08,0.74,0.74],"position":[0.5,0,0]},{"kind":"box","size":[0.08,0.74,0.74],"position":[-0.5,0,0]},{"kind":"box","size":[0.74,0.08,0.74],"position":[0,0.5,0]},{"kind":"box","size":[0.74,0.08,0.74],"position":[0,-0.5,0]}]},"resolution":48,"unwrap":true}
-{"op":"paintSurface","name":"CrateWear","source":"Crate","width":512,"heightScale":0.004,"base":{"color":"#6b4a2b","roughness":0.7},"layers":[{"name":"grain","kind":"fill","fill":{"projection":"box","scale":2,"graph":{"size":256,"seed":5,"nodes":{"lines":{"kind":"rings","count":12,"stretch":10,"distortion":0.5},"wood":{"kind":"ramp","input":"lines","stops":[[0,"#5a3820"],[1,"#a87648"]]}},"outputs":{"color":"wood","height":"lines"}}}},{"name":"dirt","kind":"fill","channels":["color","roughness","occlusion"],"opacity":0.9,"fill":{"values":{"color":"#1e160f","roughness":0.95,"occlusion":0.4}},"mask":{"base":0,"generators":[{"kind":"occlusion","radius":0.25,"rays":32,"combine":"add","levels":[0.08,0.55]},{"kind":"cavity","radius":0.05,"combine":"add","levels":[0,0.4]},{"kind":"noise","scale":7,"seed":4,"levels":[0.2,0.7]}]}},{"name":"wear","kind":"fill","channels":["color","roughness"],"fill":{"values":{"color":"#c4a27a","roughness":0.45}},"mask":{"generators":[{"kind":"curvature","radius":0.035,"levels":[0.25,0.7]},{"kind":"noise","scale":18,"seed":2,"levels":[0.35,0.65]}]}},{"name":"marks","kind":"paint"}]}
+{"op":"paintSurface","name":"CrateWear","source":"Crate","width":512,"heightScale":0.004,"base":{"color":"#96683e","roughness":0.8},"layers":[{"name":"grain","kind":"fill","fill":{"projection":"box","scale":1,"blend":0.25,"graph":{"size":512,"seed":5,"nodes":{"boards":{"kind":"stripes","axis":"v","count":6,"width":0.955,"softness":0.01},"boardId":{"kind":"bricks","count":[1,6],"bond":"stack","output":"id"},"lines":{"kind":"rings","count":34,"center":[0.17,0.31],"stretch":12,"distortion":0.45,"sharpness":0.55},"grain":{"kind":"rotate","input":"lines","angle":90},"wood":{"kind":"ramp","input":"grain","stops":[[0,"#a97a4b"],[0.55,"#916339"],[0.85,"#744a27"],[1,"#523017"]]},"boardTone":{"kind":"variation","input":"wood","id":"boardId","value":0.16,"hue":0.01,"saturation":0.07},"colour":{"kind":"mix","a":"#26170c","b":"boardTone","t":"boards"},"grainDepth":{"kind":"multiply","a":"grain","b":-0.025},"boardHeight":{"kind":"add","a":"grainDepth","b":0.5},"height":{"kind":"mix","a":0.32,"b":"boardHeight","t":"boards"}},"outputs":{"color":"colour","height":"height","roughness":0.8}}}},{"name":"dirt","kind":"fill","channels":["color","roughness","occlusion"],"opacity":0.9,"fill":{"values":{"color":"#1e160f","roughness":0.95,"occlusion":0.4}},"mask":{"base":0,"generators":[{"kind":"occlusion","radius":0.25,"rays":32,"combine":"add","levels":[0.08,0.55]},{"kind":"cavity","radius":0.05,"combine":"add","levels":[0,0.4]},{"kind":"noise","scale":7,"seed":4,"levels":[0.2,0.7]}]}},{"name":"wear","kind":"fill","channels":["color","roughness"],"fill":{"values":{"color":"#c4a27a","roughness":0.45}},"mask":{"generators":[{"kind":"curvature","radius":0.035,"levels":[0.25,0.7]},{"kind":"noise","scale":18,"seed":2,"levels":[0.35,0.65]}]}},{"name":"marks","kind":"paint"}]}
 {"op":"paintStrokes","name":"CrateWear","layer":"marks","strokes":[{"path":{"points":[[0.05,0.2,0.47],[0.3,0.2,0.47]]},"brush":{"radius":0.04,"strength":1,"hardness":0.6,"symmetry":{"mirror":["x"]}},"values":{"color":"#a01c12","roughness":0.5,"height":-0.3}}]}
 {"op":"paintInfo","name":"CrateWear"}
 {"op":"paintStrokes","name":"CrateWear","layer":"wear","mask":true,"strokes":[{"path":{"points":[[-0.3,0.47,-0.3],[0.3,0.47,0.3]]},"brush":{"radius":0.1,"strength":1},"tool":"erase"}]}
@@ -87,7 +87,7 @@ from the pictures the line before it returned, and from nothing else.
 
 ```jsonl
 {"op":"generateForm","name":"Chest","form":{"kind":"box","size":[1,0.7,0.7],"round":0.025},"resolution":40,"unwrap":true}
-{"op":"paintSurface","name":"Weathered","source":"Chest","width":1024,"heightScale":0.004,"base":{"color":"#6b4a2b","roughness":0.75},"layers":[{"name":"grain","kind":"fill","fill":{"projection":"box","scale":2.5,"graph":{"size":256,"seed":3,"nodes":{"lines":{"kind":"rings","count":10,"stretch":12,"distortion":0.4},"wood":{"kind":"ramp","input":"lines","stops":[[0,"#4f321c"],[1,"#9c6c40"]]}},"outputs":{"color":"wood","height":"lines"}}}},{"name":"grime","kind":"fill","channels":["color","roughness","occlusion"],"opacity":0.85,"fill":{"values":{"color":"#1c140d","roughness":0.95,"occlusion":0.45}},"mask":{"base":0,"generators":[{"kind":"occlusion","radius":0.2,"rays":24,"combine":"add","levels":[0.05,0.5]},{"kind":"noise","scale":6,"seed":9,"levels":[0.25,0.75]}]}},{"name":"worn","kind":"fill","channels":["color","roughness"],"fill":{"values":{"color":"#c9a57c","roughness":0.4}},"mask":{"generators":[{"kind":"curvature","radius":0.03,"levels":[0.2,0.6]},{"kind":"noise","scale":16,"seed":4,"levels":[0.3,0.7]}]}},{"name":"marks","kind":"paint"}],"show":{"views":["front","right","top","threeQuarter"],"width":800,"height":800}}
+{"op":"paintSurface","name":"Weathered","source":"Chest","width":1024,"heightScale":0.004,"base":{"color":"#96683e","roughness":0.8},"layers":[{"name":"grain","kind":"fill","fill":{"projection":"box","scale":1.5,"blend":0.25,"graph":{"size":256,"seed":3,"nodes":{"lines":{"kind":"rings","count":26,"center":[0.17,0.31],"stretch":12,"distortion":0.4,"sharpness":0.55},"grain":{"kind":"rotate","input":"lines","angle":90},"wood":{"kind":"ramp","input":"grain","stops":[[0,"#a97a4b"],[0.55,"#916339"],[0.85,"#744a27"],[1,"#523017"]]},"grainDepth":{"kind":"multiply","a":"grain","b":-0.025},"height":{"kind":"add","a":"grainDepth","b":0.5}},"outputs":{"color":"wood","height":"height","roughness":0.8}}}},{"name":"grime","kind":"fill","channels":["color","roughness","occlusion"],"opacity":0.85,"fill":{"values":{"color":"#1c140d","roughness":0.95,"occlusion":0.45}},"mask":{"base":0,"generators":[{"kind":"occlusion","radius":0.2,"rays":24,"combine":"add","levels":[0.05,0.5]},{"kind":"noise","scale":6,"seed":9,"levels":[0.25,0.75]}]}},{"name":"worn","kind":"fill","channels":["color","roughness"],"fill":{"values":{"color":"#c9a57c","roughness":0.4}},"mask":{"generators":[{"kind":"curvature","radius":0.03,"levels":[0.2,0.6]},{"kind":"noise","scale":16,"seed":4,"levels":[0.3,0.7]}]}},{"name":"marks","kind":"paint"}],"show":{"views":["front","right","top","threeQuarter"],"width":800,"height":800}}
 {"op":"generateForm","name":"Head","form":{"kind":"sphere","radius":0.5},"resolution":40,"unwrap":true}
 {"op":"paintSurface","name":"Face","source":"Head","width":1024,"base":{"color":"#d9a27e","roughness":0.6},"layers":[{"name":"features","kind":"paint"}],"show":{"views":["front","threeQuarter"],"width":800,"height":400}}
 {"op":"paintStrokes","name":"Weathered","layer":"marks","sheet":[{"name":"front","rect":[0,0,399,399],"view":{"height":399,"pitch":0,"size":1.4071248,"target":[0,0,0],"width":399,"yaw":0,"zoom":1}},{"name":"right","rect":[401,0,399,399],"view":{"height":399,"pitch":0,"size":1.4071248,"target":[0,0,0],"width":399,"yaw":-1.5707963,"zoom":1}},{"name":"top","rect":[0,401,399,399],"view":{"height":399,"pitch":-1.5707963,"size":1.4071248,"target":[0,0,0],"width":399,"yaw":0,"zoom":1}},{"name":"threeQuarter","rect":[401,401,399,399],"view":{"height":399,"pitch":-0.42,"size":1.4071248,"target":[0,0,0],"width":399,"yaw":-0.7,"zoom":1}}],"strokes":[{"path":{"pixels":[[84,171],[316,171]]},"brush":{"radius":0.012,"strength":1,"hardness":0.7},"values":{"color":"#24170d","roughness":0.95,"height":-0.6}},{"path":{"pixels":[[84,227],[316,227]]},"brush":{"radius":0.012,"strength":1,"hardness":0.7},"values":{"color":"#24170d","roughness":0.95,"height":-0.6}},{"path":{"pixels":[[516,170],[686,170]]},"brush":{"radius":0.012,"strength":1,"hardness":0.7},"values":{"color":"#24170d","roughness":0.95,"height":-0.6}},{"path":{"pixels":[[516,230],[686,230]]},"brush":{"radius":0.012,"strength":1,"hardness":0.7},"values":{"color":"#24170d","roughness":0.95,"height":-0.6}},{"path":{"pixels":[[120,250],[155,232],[190,205]],"curved":true},"brush":{"radius":0.004,"strength":1,"hardness":0.5},"values":{"color":"#d8b48a","roughness":0.45,"height":-0.2}},{"path":{"pixels":[[560,522],[650,538]]},"brush":{"radius":0.006,"strength":1,"hardness":0.5},"values":{"color":"#d8b48a","roughness":0.45,"height":-0.3}}],"show":{"views":["front","threeQuarter"],"width":800,"height":400}}
@@ -226,6 +226,7 @@ past that.
 | `rotation`, `offset` | radians, UV units | |
 | `axis` | nonzero direction | The direction a `plane` projection looks along. Default [0, 0, 1]. |
 | `sharpness` | 1...64 | How quickly `box` projection turns from one side to the next. Default 8. |
+| `blend` | 0...0.5 | `box` only. Width over which adjacent projections fade into one another (matching `UVMapping.blend`). At 0 they switch sharply; when set, replaces `sharpness`. Saved only when set. |
 
 ### Masks
 
@@ -322,7 +323,7 @@ saved to show them.
   group to put it inside. Buttons add a paint layer, a fill layer or a group,
   duplicate, delete, move up and down, and flatten a layer into tiles.
 - **Layer**: name, opacity, blend and channels. **Fill**: values, a
-  registered texture set, projection, scale, rotation and box sharpness.
+  registered texture set, projection, scale, rotation, box blend and box sharpness.
   **Mask**: base, a layer or mask switch for painting, and the generators
   with their radius, scale, part, map, levels, invert and combine.
 - **View**: the material, or one channel shown flat: colour, roughness,
@@ -455,6 +456,11 @@ At most 13.3 MB of pages went to the GPU for one dab. Set
 `MERIDIAN_MEASURE_PAINT=1` to run `SurfacePaintLiveTests.testLiveDabCostAt4096`,
 which fails above an 8 ms engine median or a 2 ms median from engine to GPU.
 
+On the same Apple M5 Ultra in a release build, running the worked-example crate
+at 128 cells with a 2048 by 2048 atlas, a 1024 by 1024 planks graph and box
+`blend` 0.25 takes 4.42 s end to end (3.20 s for `generateForm` and 1.22 s for
+`paintSurface`, the two stroke edits and `flattenPaint`).
+
 ## Limits
 
 - At 4096 by 4096, a canvas with every channel holds about 670 MB. At 8192 it
@@ -463,8 +469,9 @@ which fails above an 8 ms engine median or a 2 ms median from engine to GPU.
   chart, so blur does not cross a seam. Dabs do.
 - Texels more than 16 steps from any chart are filled only when maps are
   written.
-- Box projection blends three sides by the normal. Where the sides meet at
-  low `sharpness`, a fill's pattern doubles up.
+- Box projection mixes three sides by the normal. Set `blend` (0...0.5) to fade
+  across rounded edges without flipping where a normal component crosses zero;
+  at low `sharpness` or wide `blend`, a fill's pattern still overlaps inside the transition band.
 - Where UVs overlap, the pieces share texels, so paint on one shows on the
   others. Unwrap first.
 - A normal near a UV seam reads gutter texels, which copy the nearest chart

@@ -334,11 +334,20 @@ private struct PaintFillFields: View {
             Text("Texture graph · " + graph.outputs.keys.sorted().joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(Ink.muted)
         }
         choice("Projection", value: (fill.projection ?? .uv).rawValue, options: PaintFill.Projection.allCases.map(\.rawValue),
-               optional: false, labelWidth: 66) { picked in change("Fill projection") { $0.projection = picked.flatMap(PaintFill.Projection.init(rawValue:)) } }
+               optional: false, labelWidth: 66) { picked in
+            change("Fill projection") {
+                $0.projection = picked.flatMap(PaintFill.Projection.init(rawValue:))
+                if $0.projection != .box { $0.blend = nil }
+            }
+        }
         paintSlider("Scale", fill.scale ?? 1, 0.01...100) { v in change("Fill scale", coalesce: "scale") { $0.scale = v } }
         paintSlider("Rotation", fill.rotation ?? 0, -3.1416...3.1416) { v in change("Fill rotation", coalesce: "rotation") { $0.rotation = v } }
         if fill.projection == .box {
+            paintSlider("Blend", fill.blend ?? 0, UVMapping.blendRange) { v in
+                change("Fill blend", coalesce: "blend") { $0.blend = v > 0 ? v : nil }
+            }.help(UVMapping.blendHelp)
             paintSlider("Sharpness", fill.sharpness ?? 8, 1...64) { v in change("Fill sharpness", coalesce: "sharpness") { $0.sharpness = v } }
+                .disabled(fill.blend != nil).opacity(fill.blend != nil ? 0.45 : 1)
         }
     }
 

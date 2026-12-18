@@ -153,7 +153,7 @@ public final class Mesh: Sendable {
     public var vertexCount: Int { live?.vertexCount ?? stored.count }
     public var indexCount: Int { topology.indexCount }
     public let radius: Float
-    let bounds: (low: V3, high: V3)
+    public let bounds: (low: V3, high: V3)
 
     private static func extent(of vertices: [Vertex]) -> (Float, (V3, V3)) {
         var r: Float = 0
@@ -391,6 +391,8 @@ public struct RenderScene: Sendable {
     /// up to `EmitterLights.most`. Zero leaves emitters as a glow.
     public var emitterBudget = 32
     public var shadowRadius: Float?
+    /// Optional camera-relative center for the near shadow volume, in meters.
+    public var shadowCenter: V3?
     public var effects: SceneEffects?
     public var cloudCover: Float = 0
     public var flash: Float = 0
@@ -475,6 +477,7 @@ public struct RenderScene: Sendable {
         scene.imageLighting = imageLighting
         scene.emitterBudget = emitterBudget
         scene.shadowRadius = shadowRadius
+        scene.shadowCenter = shadowCenter.map { $0 + displacement }
         scene.effects = effects
         scene.cloudCover = cloudCover
         scene.flash = flash

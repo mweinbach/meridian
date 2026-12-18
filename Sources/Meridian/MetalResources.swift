@@ -308,13 +308,22 @@ private struct ShadowVolume {
     let center: V3
     let halfWidth, halfDepth: Float
 
-    init(camera: Camera, sun: V3, radius: Float?, wide: Bool = false) {
-        halfWidth = radius ?? 60
-        halfDepth = max(24, halfWidth * 3)
+    init(scene: RenderScene, sun: V3, radius: Float? = nil, wide: Bool = false) {
+        let camera = scene.camera
         z = sun
         x = normalized(cross(abs(sun.y) < 0.99 ? V3(0, 1, 0) : V3(0, 0, 1), sun))
         y = cross(z, x)
-        let focus = camera.forward * (wide ? halfWidth * 0.57 : radius.map { camera.lens?.focusDistance ?? $0 * 0.57 } ?? 32)
+        let focus: V3
+        if wide {
+            halfWidth = radius ?? 60
+            halfDepth = max(24, halfWidth * 3)
+            focus = camera.forward * (halfWidth * 0.57)
+        } else {
+            let resolved = scene.nearShadow(defaultRadius: 60, x: x, y: y, z: z)
+            halfWidth = resolved.halfWidth
+            halfDepth = resolved.halfDepth
+            focus = resolved.center ?? camera.forward * (scene.shadowRadius.map { camera.lens?.focusDistance ?? $0 * 0.57 } ?? 32)
+        }
         let world = camera.position + D3(focus)
         let texel = 2 * Double(halfWidth) / Double(shadowResolution)
         func snap(_ axis: V3) -> Float {
@@ -349,7 +358,7 @@ struct FrameUniforms {
     private let shelters: (Shelter, Shelter, Shelter, Shelter)
 
     init(rayScene scene: RenderScene, width: Int, height: Int) {
-        let shadow = ShadowVolume(camera: scene.camera, sun: normalized(scene.sunDirection), radius: scene.shadowRadius)
+        let shadow = ShadowVolume(scene: scene, sun: normalized(scene.sunDirection))
         self.init(scene, aspect: Float(width) / Float(height), width: width, height: height,
                   shadow: shadow, eye: scene.camera.position, hasReflection: scene.waterLevel != nil)
     }
@@ -515,14 +524,14 @@ struct MetalFrame {
         let scale = min(0.5, 1024 / Float(max(width, height)))
         reflectionWidth = max(1, Int((Float(width) * scale).rounded()))
         reflectionHeight = max(1, Int((Float(height) * scale).rounded()))
-        let shadow = ShadowVolume(camera: scene.camera, sun: normalized(scene.sunDirection), radius: scene.shadowRadius)
+        let shadow = ShadowVolume(scene: scene, sun: normalized(scene.sunDirection))
         let receivers = ShadowReceivers(camera: scene.camera, mirror: mirror?.camera, sun: shadow.z, aspect: aspect)
         // Include the receiver normal bias, the full blocker search disk
         // (30 * 11/8 texels), and the linear comparison footprint.
         let nearPad: Float = 0.005 + 46 * (2 * shadow.halfWidth / Float(shadowResolution))
         let wide: ShadowVolume?
         if let distance = scene.effects?.farShadowRadius, distance > shadow.halfWidth, scene.sunColor != .zero {
-            let volume = ShadowVolume(camera: scene.camera, sun: shadow.z, radius: distance, wide: true)
+            let volume = ShadowVolume(scene: scene, sun: shadow.z, radius: distance, wide: true)
             wide = volume
             let minSize = distance / Float(shadowResolution)
             let farPad: Float = 0.005 + 6 * (2 * minSize)

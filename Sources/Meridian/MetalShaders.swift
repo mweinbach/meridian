@@ -143,17 +143,20 @@ float sunlight(float3 p, float3 normal, constant Frame &f, depth2d<float> map, d
     float farLit = edge > 0.82f ? distantSun(p, bias, f, wide) : 1.0f;
     if (edge >= 1) return farLit;
     float2 uv = q.xy * float2(0.5f, -0.5f) + 0.5f;
+    float step = f.viewport.z * length(f.shadowZ.xyz);
+    float2 grad = float2(-dot(normal, unit(f.shadowX.xyz)), dot(normal, unit(f.shadowY.xyz)));
+    grad *= step * nl / max(0.24f * 0.24f, nl * nl);
     if (f.viewport.w > 0) {
-        float step = f.viewport.z * length(f.shadowZ.xyz);
-        float2 grad = float2(-dot(normal, unit(f.shadowX.xyz)), dot(normal, unit(f.shadowY.xyz)));
-        grad *= step * nl / max(0.24f * 0.24f, nl * nl);
         float soft = softShadow(map, uv, q.z, grad, step, f.viewport.w);
         return mix(soft, farLit, smoothstep(0.82f, 1.0f, edge));
     }
-    float2 d = float2(0.72f, 0.32f) / float(map.get_width());
-    float2 e = float2(-d.y, d.x);
-    float lit = map.sample_compare(pcf, uv + d, q.z) + map.sample_compare(pcf, uv - d, q.z)
-              + map.sample_compare(pcf, uv + e, q.z) + map.sample_compare(pcf, uv - e, q.z);
+    float pixel = 1.0f / float(map.get_width());
+    float2 t = float2(0.72f, 0.32f), u = float2(-t.y, t.x);
+    float2 d = t * pixel, e = u * pixel;
+    float lit = map.sample_compare(pcf, uv + d, q.z + max(0.0f, dot(grad, t)))
+              + map.sample_compare(pcf, uv - d, q.z + max(0.0f, dot(grad, -t)))
+              + map.sample_compare(pcf, uv + e, q.z + max(0.0f, dot(grad, u)))
+              + map.sample_compare(pcf, uv - e, q.z + max(0.0f, dot(grad, -u)));
     return mix(0.25f * lit, farLit, smoothstep(0.82f, 1.0f, edge));
 }
 

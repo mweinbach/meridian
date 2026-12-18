@@ -21,6 +21,12 @@ extension AgentSession {
         let offset = -view.target * scale - V3(camera.position)
         var draws = parts.map { Draw(mesh: $0.mesh, material: $0.material, offset: offset, scale: scale) }
         if !look.isScene { for k in draws.indices { draws[k].display = ModelingDisplay(look) } }
+        var low = V3(repeating: .infinity), high = V3(repeating: -.infinity)
+        for draw in draws where draw.mesh.vertexCount > 0 {
+            let b = draw.mesh.bounds
+            low = pointwiseMin(low, draw.offset + b.low * draw.scale)
+            high = pointwiseMax(high, draw.offset + b.high * draw.scale)
+        }
         // The wall is a backdrop, not a lamp: it lights nothing it stands behind.
         var wall = Material(color: .zero, roughness: 1, emission: backdrop)
         wall.emissionLight = false
@@ -32,7 +38,15 @@ extension AgentSession {
         let fill = PointLight(position: D3(1.7, 1.24, -0.77), color: V3(0.61, 0.77, 1), intensity: 12, radius: 6)
         var stage = RenderScene(camera: camera, draws: draws, sunDirection: normalized(V3(-0.5, 0.72, 0.87)),
                                 sunColor: V3(4.2, 3.74, 3.28), fogDensity: 0, lights: [fill])
-        stage.shadowRadius = 2.8
+        let radius = low.x <= high.x ? length((high - low) * 0.5) : 0
+        if radius.isFinite, radius > 0 {
+            // Fit tightly to the framed asset (excluding the backdrop wall) with a
+            // 30% margin so it stays inside the un-faded core of the shadow map.
+            stage.shadowRadius = max(0.05, radius * 1.3)
+            stage.shadowCenter = (low + high) * 0.5
+        } else {
+            stage.shadowRadius = 2.8
+        }
         return stage
     }
 
