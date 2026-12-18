@@ -18,7 +18,22 @@ extension Catalog {
             "symmetry": "x, y or z: keep the positive side of that plane through the object's origin and mirror it, with an edge loop on the plane",
             "guides": "lines the quads should run along, in object space: [{points: [[x,y,z],…], strength: 0...1 (default 1)}], at most 256",
             "density": "per vertex of the source, 0.1...10: how many times finer the quads are there. For a shape, one value per vertex of its polygons",
-            "unwrap": "give the result a texture layout; without it the result has no UVs. Default false"
+            "unwrap": "give the result a texture layout; without it the result has no UVs. Default false",
+            "target": "with as shape: make the source the shape's retopology target, so later polygon edits land on its surface. Default false",
+            "offset": "with target: metres the cage keeps above the source surface, default 0"
+        ]),
+        "retopologyTarget": Operation("Set or clear the surface a shape's polygons are drawn on. While a target is set, every polygon edit that adds or moves vertices lands them on its surface (moves at the nearest point, drawn pixels along the view), the stack's start is laid on it so the cage follows a changed target, and with symmetry the cage stays an exact mirror image with its centre loop welded. A missing shape is made as an empty cage to draw on with drawFace and drawStrip. Returns the cage checks, as retopologyInfo.", required: ["name"], [
+            "name": "shape key; a missing shape is made as an empty polygons shape",
+            "target": "shape, mesh or model asset whose surface the cage lies on, in the shape's object space. Required unless clear",
+            "part": "with a model target: one part, a zero-based index or a material name. Default every part",
+            "offset": "metres the cage keeps above the surface along its normal, ±1000000, default 0",
+            "symmetry": "x, y or z: keep the cage mirrored across that plane through the origin, the centre loop welded",
+            "weld": "with symmetry: vertices this close to the plane go onto it, 0...1000000 metres, default a five-hundredth of the target's size",
+            "clear": "true removes the target; the edits stay and run without it. Apply the stack first (shapeEdits apply) to keep the cage exactly as drawn"
+        ]),
+        "retopologyInfo": Operation("Check a shape's polygon cage: whether it is all quads and which faces are not, its poles (inner vertices where other than four edges meet) with their positions, open edges, and, with a retopology target, the largest and mean distance from the target's surface, the faces whose normal points against it and whether the cage is exactly symmetric.", required: ["name"], [
+            "name": "shape key",
+            "upTo": "edits to apply, default all"
         ])
     ]
 
@@ -31,8 +46,14 @@ extension Catalog {
         func choice(_ values: [String]) -> [String: JSON] { ["type": .string("string"), "enum": .array(values.map(JSON.string))] }
         var shape: [String: JSON]
         switch name {
+        case "part" where operation == "retopologyTarget": shape = ["type": .array([.string("integer"), .string("string")]), "minimum": .integer(0)]
         case "part": shape = ["type": .string("integer"), "minimum": .integer(0)]
-        case "overwrite", "sharp", "unwrap": shape = ["type": .string("boolean")]
+        case "overwrite", "sharp", "unwrap", "clear": shape = ["type": .string("boolean")]
+        case "target" where operation == "retopologizeMesh": shape = ["type": .string("boolean")]
+        case "target": shape = ["type": .string("string"), "pattern": .string(#"\S"#)]
+        case "offset": shape = number(-1e6, 1e6)
+        case "weld": shape = number(0, 1e6)
+        case "upTo": shape = ["type": .string("integer"), "minimum": .integer(0)]
         case "as": shape = choice(["model", "shape"])
         case "symmetry": shape = choice(["x", "y", "z"])
         case "quads": shape = number(Double(QuadRemeshOptions.quadRange.lowerBound), Double(QuadRemeshOptions.quadRange.upperBound), integer: true)
@@ -101,6 +122,9 @@ extension AgentSession {
         options.guides = try a.patch("guides", nil) ?? []
         options.density = try a.patch("density", nil) ?? []
         let unwrap = try a.bool("unwrap", default: false)
+        let targeted = try a.bool("target", default: false)
+        guard kind == "shape" || (!targeted && a.fields["offset"] == nil) else { throw Fault("target and offset go with as shape") }
+        guard targeted || a.fields["offset"] == nil else { throw Fault("offset goes with target") }
 
         // What to rebuild, and the material of each of its parts.
         var materials: [Material] = []
@@ -128,6 +152,11 @@ extension AgentSession {
             var recipe = ShapeRecipe(kind: "polygons")
             recipe.base = mesh
             if unwrap { recipe.edits = [PolyEdit(kind: "unwrap")] }
+            if targeted {
+                guard sourceName != name else { throw Fault("A shape cannot be its own retopology target; choose another name") }
+                recipe.retopology = RetopologyTarget(target: sourceName, part: try a.patch("part", nil), offset: a.fields["offset"] == nil ? nil : try a.float("offset", default: 0),
+                                                     symmetry: options.symmetry)
+            }
             try game.modelShape(recipe, as: name)
             if unwrap { reply.uv = [try game.shapePolygons(name).mesh().unwrapMetrics(resolution: 1024)] }
             return changed(reply)
@@ -150,5 +179,65 @@ extension AgentSession {
         reply.path = target.path
         reply.fileBytes = output.bytes
         return changed(reply)
+    }
+}
+
+/// The reply of `retopologyTarget` and `retopologyInfo`: the shape, its stack and the cage checks.
+private struct CageReply: Encodable {
+    let name: String
+    let edits: Int
+    let applied: Int
+    let symmetry: String?
+    let report: RetopologyReport
+
+    enum CodingKeys: String, CodingKey { case name, edits, applied, symmetry }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(edits, forKey: .edits)
+        try c.encode(applied, forKey: .applied)
+        try c.encodeIfPresent(symmetry, forKey: .symmetry)
+        try report.encode(to: encoder)
+    }
+}
+
+extension AgentSession {
+    func retopologyTarget(_ a: Arguments) throws -> any Encodable {
+        let name = try a.string("name")
+        let target: RetopologyTarget?
+        if try a.bool("clear", default: false) {
+            guard ["target", "part", "offset", "symmetry", "weld"].allSatisfy({ a.fields[$0] == nil }) else {
+                throw Fault("clear takes no other settings")
+            }
+            guard let recipe = game.shapes[name] else { throw Fault("No shape named \(name)", code: "notFound") }
+            guard recipe.retopology != nil else { throw Fault("Shape \(name) has no retopology target") }
+            target = nil
+        } else {
+            target = RetopologyTarget(target: try a.string("target"), part: try a.patch("part", nil),
+                                      offset: a.fields["offset"] == nil ? nil : try a.float("offset", default: 0),
+                                      symmetry: try a.optionalString("symmetry"),
+                                      weld: a.fields["weld"] == nil ? nil : try a.float("weld", default: 0))
+            guard target?.target != name else { throw Fault("A shape cannot be its own retopology target") }
+        }
+        do {
+            try game.setRetopologyTarget(target, of: name)
+            return changed(try cage(name, upTo: nil))
+        } catch let error as ModelingError { throw Fault(error.description) }
+    }
+
+    func retopologyInfo(_ a: Arguments) throws -> any Encodable {
+        let name = try a.string("name")
+        guard game.shapes[name] != nil else { throw Fault("No shape named \(name)", code: "notFound") }
+        let upTo: Int? = a.fields["upTo"] == nil ? nil : try a.integer("upTo", default: 0)
+        do { return try cage(name, upTo: upTo) } catch let error as ModelingError { throw Fault(error.description) }
+    }
+
+    private func cage(_ name: String, upTo: Int?) throws -> CageReply {
+        let recipe = game.shapes[name]!, total = recipe.edits?.count ?? 0
+        guard (0...total).contains(upTo ?? total) else { throw Fault("upTo must be within 0...\(total)") }
+        var report = try game.shapePolygons(name, upTo: upTo).retopologyReport(on: try game.retopologySurface(of: name))
+        report.target = recipe.retopology?.target
+        return CageReply(name: name, edits: total, applied: upTo ?? total, symmetry: recipe.retopology?.symmetry, report: report)
     }
 }

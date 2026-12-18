@@ -249,7 +249,8 @@ struct Catalog: Encodable {
             "profile": "extrude: simple [x,z] polygon, either winding; lathe: [radius,y] bottom to top, auto-capped (up to 1024 points); hair: 1...8 [x,z] Bézier offsets from root in meters, last is tip",
             "curve": "curve kind: {splines, resolution, bevel, fill}; see Docs/Curves.md", "text": "text kind: {string, font | systemFont, size, depth, bevel, ...}; see Docs/Curves.md",
             "loft": "loft kind: {sections, rail, caps, ...} or {patch}; see Docs/Curves.md",
-            "skin": "skin kind: {points: [x,y,z] meters, radii: one per point, links: [a,b] index pairs without loops, names: optional joint names}"
+            "skin": "skin kind: {points: [x,y,z] meters, radii: one per point, links: [a,b] index pairs without loops, names: optional joint names}",
+            "retopology": "polygon kinds: {target, part?, offset?, symmetry?, weld?}, the surface the polygons are drawn on; see retopologyTarget"
         ]),
         "shapeEdits": Catalog.shapeEdits,
         "shapeTopology": Catalog.shapeTopology,

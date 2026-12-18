@@ -336,6 +336,8 @@ public final class AgentSession {
         case "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh": return try meshTool(op, a)
         case "paintSurface", "paintStrokes", "paintInfo", "flattenPaint": return try paintCommand(op, a)
         case "retopologizeMesh": return try retopologizeMesh(a)
+        case "retopologyTarget": return try retopologyTarget(a)
+        case "retopologyInfo": return try retopologyInfo(a)
         case "refineModel": return try refineModel(a)
         case "paintTexture": return try paintTexture(a)
         case "generateHairAtlas": return try generateHairAtlas(a)
@@ -812,6 +814,7 @@ public final class AgentSession {
         recipe.curve = try a.patch("curve", nil)
         recipe.text = try a.patch("text", nil)
         recipe.loft = try a.patch("loft", nil)
+        recipe.retopology = try a.patch("retopology", nil)
         return recipe
     }
 
