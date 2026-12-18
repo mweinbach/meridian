@@ -116,6 +116,11 @@ extension MeshTool {
             edit.select = session.element == .edge ? session.selector : nil
         },
         .edit("limitedDissolve", in: .modifiers, whole: true),
+        // Selected edges become guide lines; selected faces or vertices get finer quads.
+        .edit("quadRemesh", in: .modifiers, whole: true) { edit, session in
+            edit.count = 600
+            if edit.select != nil, session.element != .edge { edit.amount = 2 }
+        },
         .edit("spin", in: .modifiers) { edit, session in
             // A quarter turn about an axis in the faces' plane, just past the selection's side.
             let frame = session.selectionFrame, n = frame.normal
