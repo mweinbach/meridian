@@ -216,6 +216,7 @@ struct SkinLocalSubdiv {
     var v2v: [D3], v2vGen: [Int]
     var v2e: [D3], v2eGen: [Int]
     var v2f: [D3], v2fGen: [Int]
+    private var triBuf: [(D3, Double)] = []
 
     init(topo: SkinTopo) {
         self.topo = topo
@@ -226,6 +227,7 @@ struct SkinLocalSubdiv {
         v2v = [D3](repeating: .zero, count: topo.nV); v2vGen = [Int](repeating: 0, count: topo.nV)
         v2e = [D3](repeating: .zero, count: topo.nE); v2eGen = [Int](repeating: 0, count: topo.nE)
         v2f = [D3](repeating: .zero, count: topo.nF); v2fGen = [Int](repeating: 0, count: topo.nF)
+        triBuf.reserveCapacity(64)
     }
 
     mutating func beginRound() { gen &+= 1; if gen == 0 { gen = 1 } }
@@ -362,6 +364,54 @@ struct SkinLocalSubdiv {
             checkTri(p01, p11, p12); checkTri(p01, p12, p02)
         }
         return (bestPos, bestSq)
+    }
+
+    /// Appends every level-2 sub-triangle closest point on `face` whose distance is within
+    /// `1 + band` of the face's minimum distance, avoiding floating-point tie-breaks when a
+    /// face straddles a symmetry plane of an unmirrored planar graph.
+    @discardableResult
+    mutating func closestFaceHits(
+        to query: D3, face f: Int, positions pos: [D3], band: Double,
+        into out: inout [(position: D3, distanceSq: Double)]
+    ) -> Double {
+        triBuf.removeAll(keepingCapacity: true)
+        var bestSq = Double.infinity
+        @inline(__always) func checkTri(_ a: D3, _ b: D3, _ c: D3) {
+            let (q, dSq) = Self.closestTriSq(query, a, b, c)
+            if dSq < bestSq { bestSq = dSq }
+            triBuf.append((q, dSq))
+        }
+        let s = topo.fStart[f], e = topo.fStart[f + 1]
+        let vf = getV2F(f, pos)
+        let pF1 = getF1(f, pos)
+        for c in s..<e {
+            let cn = c + 1 == e ? s : c + 1
+            let cp = c == s ? e - 1 : c - 1
+            let v = topo.fVerts[c], ec = topo.fEdges[c], ep = topo.fEdges[cp]
+            let p00 = getV2V(v, pos)
+            let p20 = getV2E(ec, pos)
+            let p22 = vf
+            let p02 = getV2E(ep, pos)
+            let p11 = getF2(c, face: f, pos)
+            let pV1 = getV1(v, pos), pEc1 = getE1(ec, pos), pEp1 = getE1(ep, pos)
+            let twc = topo.cTwin[c], twp = topo.cTwin[cp]
+            let fc = topo.eFace0[ec] == f ? topo.eFace1[ec] : topo.eFace0[ec]
+            let fp = topo.eFace0[ep] == f ? topo.eFace1[ep] : topo.eFace0[ep]
+            let f2cTwin = twc >= 0 ? getF2(cornerNext(twc, face: fc), face: fc, pos) : p11
+            let f2pTwin = twp >= 0 ? getF2(twp, face: fp, pos) : p11
+            let p10 = (pV1 + pEc1 + p11 + f2cTwin) * 0.25
+            let p21 = (pEc1 + pF1 + p11 + getF2(cn, face: f, pos)) * 0.25
+            let p12 = (pF1 + pEp1 + p11 + getF2(cp, face: f, pos)) * 0.25
+            let p01 = (pEp1 + pV1 + p11 + f2pTwin) * 0.25
+            checkTri(p00, p10, p11); checkTri(p00, p11, p01)
+            checkTri(p10, p20, p21); checkTri(p10, p21, p11)
+            checkTri(p11, p21, p22); checkTri(p11, p22, p12)
+            checkTri(p01, p11, p12); checkTri(p01, p12, p02)
+        }
+        guard bestSq.isFinite else { return bestSq }
+        let limit = bestSq * (1.0 + band) * (1.0 + band)
+        for hit in triBuf where hit.1 <= limit { out.append((position: hit.0, distanceSq: hit.1)) }
+        return bestSq
     }
 
     mutating func closest(to query: D3, faces: [Int], positions pos: [D3]) -> (position: D3, distance: Double)? {

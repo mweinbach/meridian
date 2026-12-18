@@ -30,7 +30,11 @@ import Foundation
 /// over up to five refinement rounds, warm-started from the prior fit.
 struct SkinMesher {
     struct Mirror {
+        /// 0, 1, or 2 when aligned with a world axis; -1 for a general tilted mirror plane.
         let axis: Int
+        /// Signed unit mirror plane normal, canonicalized rotation-invariantly when pairs swap.
+        let normal: D3
+        /// Plane offset along `+e_axis` (when `axis >= 0`) or along `normal` (when `axis < 0`).
         let center: Double
         let map: [Int]
     }
@@ -126,7 +130,9 @@ struct SkinMesher {
     var neighbours: [[Int]]
     let flat: Set<Int>
     let mirror: Mirror?
+    let graphFrame: Frame
     let reference: D3, fallback: D3
+    let graphThrough: D3, graphThroughFallback: D3
     let size: Double
 
     init(_ graph: SkinGraph) {
@@ -145,7 +151,7 @@ struct SkinMesher {
         if let m = mirror {
             for i in p.indices where m.map[i] >= i {
                 if m.map[i] == i {
-                    p[i][m.axis] = m.center
+                    p[i] = Self.snapToPlane(p[i], m)
                 } else {
                     p[m.map[i]] = Self.reflect(p[i], m)
                     r[m.map[i]] = r[i]
@@ -153,34 +159,40 @@ struct SkinMesher {
                 }
             }
         }
-        reference = mirror?.axis == 1 ? D3(1, 0, 0) : D3(0, 1, 0)
-        fallback = D3(0, 0, 1)
-        var low = p[0], high = p[0], maxR = 0.0
-        for i in p.indices {
-            low = pointwiseMin(low, p[i])
-            high = pointwiseMax(high, p[i])
-            maxR = max(maxR, r[i], r2[i])
+        size = Self.invariantSize(points: p, radii: r, radii2: r2)
+        graphFrame = Self.computeGraphFrame(points: p, radii: r, size: size, mirror: mirror)
+        if mirror != nil {
+            reference = graphFrame.x
+            fallback = graphFrame.y
+        } else {
+            reference = graphFrame.y
+            fallback = graphFrame.z
         }
-        size = max((high - low).max() + 2 * maxR, 1e-6)
-    }
-
-    static func reflect(_ q: D3, _ m: Mirror) -> D3 {
-        var q = q
-        q[m.axis] = 2 * m.center - q[m.axis]
-        return q
+        graphThrough = graphFrame.z
+        graphThroughFallback = graphFrame.y
     }
 
     /// World +Z projected perpendicular to `t`, falling back to +Y when `t` runs within ~18 degrees of Z.
+    /// Used only as a static fallback when `Ring.through` was not populated.
     static func throughAxis(for t: D3) -> D3 {
         let ref = abs(t.z) < 0.95 ? D3(0, 0, 1) : D3(0, 1, 0)
         return unit(ref - t * dot(t, ref))
     }
 
-    /// Distance from point `i` along unit `dir` to its axis-aligned ellipsoid `(r[i], r[i], r2[i])`.
+    /// Graph's intrinsic through axis projected perpendicular to `t`, falling back to `graphThroughFallback`
+    /// when `t` runs within ~18 degrees of `graphThrough`.
+    func throughAxis(for t: D3) -> D3 {
+        let ref = abs(Self.dot(t, graphThrough)) < 0.95 ? graphThrough : graphThroughFallback
+        return Self.unit(ref - t * Self.dot(t, ref))
+    }
+
+    /// Distance from point `i` along unit `dir` to its frame-aligned ellipsoid `(r[i], r[i], r2[i])`.
     func ellipsoidRadius(_ i: Int, along dir: D3) -> Double {
         let ra = r[i], rb = r2[i]
         if abs(ra - rb) <= 1e-12 * max(ra, rb, 1e-12) { return ra }
-        let q = (dir.x * dir.x + dir.y * dir.y) / (ra * ra) + (dir.z * dir.z) / (rb * rb)
+        let dz = Self.dot(dir, graphThrough)
+        let dxy2 = max(0.0, 1.0 - dz * dz)
+        let q = dxy2 / (ra * ra) + (dz * dz) / (rb * rb)
         return q > 0 ? 1.0 / q.squareRoot() : min(ra, rb)
     }
 
@@ -189,59 +201,7 @@ struct SkinMesher {
     }
 
     static func mirror(of graph: SkinGraph) -> Mirror? {
-        let p = graph.points.map(D3.init)
-        let radii = graph.radii.map(Double.init)
-        let radii2 = graph.points.indices.map { Double(graph.secondRadius(at: $0)) }
-        var low = p[0], high = p[0], maxR = 0.0
-        for i in p.indices {
-            low = pointwiseMin(low, p[i])
-            high = pointwiseMax(high, p[i])
-            maxR = max(maxR, radii[i], radii2[i])
-        }
-        let tolerance = 1e-5 * max((high - low).max() + 2 * maxR, 1e-6)
-        let cell = max(4 * tolerance, 1e-9)
-        let invCell = 1.0 / cell
-        @inline(__always) func key(_ q: D3) -> SIMD3<Int> {
-            SIMD3<Int>(Int((q.x * invCell).rounded(.down)), Int((q.y * invCell).rounded(.down)), Int((q.z * invCell).rounded(.down)))
-        }
-        let useGrid = p.count > 64
-        var grid: [SIMD3<Int>: [Int]] = [:]
-        if useGrid {
-            grid.reserveCapacity(p.count)
-            for i in p.indices { grid[key(p[i]), default: []].append(i) }
-        }
-        let links = Set(graph.links.map { EdgeKey($0[0], $0[1]) })
-        for axis in [0, 2, 1] {
-            let center = (low[axis] + high[axis]) / 2
-            var map = [Int](repeating: -1, count: p.count)
-            var ok = true
-            for i in p.indices {
-                var q = p[i]
-                q[axis] = 2 * center - q[axis]
-                var best = -1, nearest = tolerance
-                if useGrid {
-                    let k = key(q)
-                    for dx in -1...1 { for dy in -1...1 { for dz in -1...1 {
-                        guard let bucket = grid[k &+ SIMD3(dx, dy, dz)] else { continue }
-                        for j in bucket where abs(radii[j] - radii[i]) <= tolerance && abs(radii2[j] - radii2[i]) <= tolerance {
-                            let d = q - p[j], distance = (d * d).sum().squareRoot()
-                            if distance < nearest || (distance == nearest && (best < 0 || j < best)) { (best, nearest) = (j, distance) }
-                        }
-                    } } }
-                } else {
-                    for j in p.indices where abs(radii[j] - radii[i]) <= tolerance && abs(radii2[j] - radii2[i]) <= tolerance {
-                        let d = q - p[j], distance = (d * d).sum().squareRoot()
-                        if distance < nearest || (distance == nearest && (best < 0 || j < best)) { (best, nearest) = (j, distance) }
-                    }
-                }
-                guard best >= 0 else { ok = false; break }
-                map[i] = best
-            }
-            guard ok, map.indices.allSatisfy({ map[map[$0]] == $0 }),
-                  graph.links.allSatisfy({ links.contains(EdgeKey(map[$0[0]], map[$0[1]])) }) else { continue }
-            return Mirror(axis: axis, center: center, map: map)
-        }
-        return nil
+        detectMirror(of: graph)
     }
 
     @inline(__always) static func cross(_ a: D3, _ b: D3) -> D3 { D3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
@@ -251,18 +211,21 @@ struct SkinMesher {
         v * cos(angle) + cross(axis, v) * sin(angle) + axis * (dot(axis, v) * (1 - cos(angle)))
     }
 
-    func preferred(_ t: D3) -> D3 {
-        let a = abs(Self.dot(t, reference)) < 0.95 ? reference : fallback
+    func preferred(_ t: D3, reference overrideRef: D3? = nil, fallback overrideFallback: D3? = nil) -> D3 {
+        let ref = overrideRef ?? reference
+        let fb = overrideFallback ?? fallback
+        let a = abs(Self.dot(t, ref)) < 0.95 ? ref : fb
         return Self.unit(a - t * Self.dot(t, a))
     }
 
-    func ringSide(_ t: D3, elliptical: Bool, roll: Double = 0) -> (s: D3, through: D3) {
+    func ringSide(_ t: D3, elliptical: Bool, roll: Double = 0, reference overrideRef: D3? = nil, fallback overrideFallback: D3? = nil) -> (s: D3, through: D3) {
         if elliptical {
-            let th = Self.throughAxis(for: t)
+            let th = throughAxis(for: t)
             let ac = Self.unit(Self.cross(th, t))
             return (roll == 0 ? ac : Self.rotate(ac, about: t, by: roll), th)
         }
-        return (roll == 0 ? preferred(t) : Self.rotate(preferred(t), about: t, by: roll), .zero)
+        let pref = preferred(t, reference: overrideRef, fallback: overrideFallback)
+        return (roll == 0 ? pref : Self.rotate(pref, about: t, by: roll), .zero)
     }
 
     // MARK: Joints
@@ -275,11 +238,45 @@ struct SkinMesher {
         var minFacetRatio: Double = 1.0
         var worstNormal: D3 = .zero
         var extraMargin: Double? = nil
+        /// First index in `extras` belonging to flat-patch grid vertices kept on their initial hull plane.
+        var pinnedExtraStart: Int = Int.max
+        var quality: HubQuality = HubQuality()
     }
 
     func length(_ a: Int, _ b: Int) -> Double { let d = p[b] - p[a]; return (d * d).sum().squareRoot() }
 
-    func jointRing(_ j: Int, _ n: Int, distance: Double, roll: Double) -> Ring {
+    /// Preferred side reference for rings leaving joint `j`. Elliptical joints use `graphThrough`
+    /// and nearly planar wide joints (5+ links with a clear smallest principal axis) use their
+    /// plane normal so rings lie flat with the hub instead of flipping at `|dot(t, ref)| = 0.95`.
+    func jointRingReference(_ j: Int, frame jf: Frame) -> (reference: D3?, fallback: D3?, planar: Bool) {
+        if isElliptical(j) {
+            return (graphThrough, graphThroughFallback, true)
+        }
+        let deg = neighbours[j].count
+        let defaultFb = mirror != nil ? jf.y : nil
+        guard deg >= 5 else { return (nil, defaultFb, false) }
+        let onPlane = mirror.map { $0.map[j] == j } == true
+        let dirs = neighbours[j].map { Self.unit(p[$0] - p[j]) }
+        let ws = [Double](repeating: 1.0, count: deg)
+        let (_, vals, _, trace) = Self.eigenCovariance3D(points: dirs, weights: ws)
+        guard trace > 1e-30, vals.1 - vals.2 > 0.05 else { return (nil, defaultFb, false) }
+        var (_, _, v2) = Self.principalAxes3D(points: dirs, radii: ws, size: 2.0)
+        if onPlane, let m = mirror {
+            guard abs(Self.dot(v2, m.normal)) < 0.05 else { return (nil, jf.y, false) }
+            v2 = Self.unit(Self.snapDirToPlane(v2, m))
+            guard v2 != .zero else { return (nil, jf.y, false) }
+        }
+        var maxAlign = 0.0
+        for d in dirs { maxAlign = max(maxAlign, abs(Self.dot(d, v2))) }
+        if maxAlign < 0.45 {
+            let fb = abs(Self.dot(v2, jf.y)) < 0.9 ? jf.y : jf.x
+            return (v2, fb, true)
+        }
+        return (nil, defaultFb, false)
+    }
+
+    func jointRing(_ j: Int, _ n: Int, distance: Double, roll: Double,
+                   reference overrideRef: D3? = nil, fallback overrideFallback: D3? = nil) -> Ring {
         let t = Self.unit(p[n] - p[j]), len = length(j, n)
         let frac = min(1.0, max(0.0, distance / len))
         let raInterp = r[j] + (r[n] - r[j]) * frac
@@ -287,170 +284,274 @@ struct SkinMesher {
         let ra = min(raInterp, r[n])
         let rb = min(rbInterp, r2[n])
         let ell = abs(ra - rb) > 1e-12 * max(ra, rb, 1e-12)
-        let (s, th) = ringSide(t, elliptical: ell, roll: ell ? 0 : roll)
+        let (s, th) = ringSide(t, elliptical: ell, roll: ell ? 0 : roll, reference: overrideRef, fallback: overrideFallback)
         return Ring(center: p[j] + t * distance, t: t, s: s, radius: ra, radiusB: rb, through: th)
     }
 
-    private func planarOpenAxis(of rings: [Ring], onPlane: Bool) -> Int {
-        var best = -1, minAlign = 0.25
-        for ax in [2, 1, 0] {
-            if onPlane && mirror?.axis == ax { continue }
+    private func planarOpenDirection(of rings: [Ring], frame: Frame, onPlane: Bool) -> D3? {
+        var best: D3? = nil, minAlign = 0.25
+        for (ax, isMirror) in [(frame.z, false), (frame.y, false), (frame.x, true)] {
+            if onPlane && isMirror { continue }
             var ma = 0.0
-            for rg in rings { ma = max(ma, abs(rg.t[ax])) }
+            for rg in rings { ma = max(ma, abs(Self.dot(rg.t, ax))) }
             if ma < minAlign - 1e-4 { minAlign = ma; best = ax }
         }
         return best
     }
 
     func joint(_ j: Int) throws -> Joint {
-        var best: Joint?, placed: [Double: [Ring]] = [:]
-        let rollOptions: [Double] = [0, Double.pi / 4]
-        for roll in rollOptions { placed[roll] = rings(j, roll: roll) ?? [] }
-
-        // 1. Bare hull of the rings alone (fewest faces): accept immediately if it already encloses the joint.
-        var bareBest: Joint?
-        for roll in rollOptions {
-            guard let rings = placed[roll], !rings.isEmpty, let made = hub(j, rings, extras: []) else { continue }
-            if made.triangles == 0 && made.minFacetRatio >= 0.90 { return made }
-            if bareBest == nil || made.triangles < bareBest!.triangles { bareBest = made }
-            if best == nil || made.triangles < best!.triangles { best = made }
+        var best: Joint?, placed0: [Ring]?, placed45: [Ring]?
+        func ringsFor(_ roll: Double) -> [Ring] {
+            if roll == 0 {
+                if let r0 = placed0 { return r0 }
+                let r0 = rings(j, roll: 0) ?? []
+                placed0 = r0
+                return r0
+            }
+            if let r45 = placed45 { return r45 }
+            let r45 = rings(j, roll: roll) ?? []
+            placed45 = r45
+            return r45
         }
+        let rollOptions: [Double] = [0, Double.pi / 4]
+        let ratioTie = 1e-4
+        let checkSlivers = neighbours[j].count >= 4
+        let jf0 = jointFrame(j)
+        let preferRoll0 = neighbours[j].count >= 5 && jointRingReference(j, frame: jf0).planar
+
+        func polish(_ cand: Joint) -> Joint {
+            guard checkSlivers, cand.triangles == 0, !cand.quality.isSliverFree else { return cand }
+            return deSliverHub(j, cand)
+        }
+
+        func isBetterAllQuad(_ cand: Joint, than cur: Joint?) -> Bool {
+            guard let cur else { return true }
+            guard checkSlivers else { return cand.minFacetRatio > cur.minFacetRatio + ratioTie }
+            let cGood = cand.minFacetRatio >= 0.85, oGood = cur.minFacetRatio >= 0.85
+            if cGood && oGood {
+                if cand.quality.score > cur.quality.score + ratioTie { return true }
+                if cur.quality.score > cand.quality.score + ratioTie { return false }
+                if cand.quality.sliverPenalty < cur.quality.sliverPenalty - ratioTie { return true }
+                if cur.quality.sliverPenalty < cand.quality.sliverPenalty - ratioTie { return false }
+                if cand.minFacetRatio > cur.minFacetRatio + ratioTie { return true }
+                if cur.minFacetRatio > cand.minFacetRatio + ratioTie { return false }
+                return cand.extras.count < cur.extras.count
+            }
+            if cGood != oGood {
+                if cGood {
+                    if cur.minFacetRatio >= 0.80 && cur.quality.score >= 0.90 && cand.quality.minAngle < 18.0 * .pi / 180.0 {
+                        return false
+                    }
+                    return true
+                }
+                // Allow a slightly smaller coverage (still >= 0.80) when the higher-coverage option is severely pinched.
+                return cand.minFacetRatio >= 0.80 && cand.quality.score >= 0.90 && cur.quality.minAngle < 18.0 * .pi / 180.0
+            }
+            if cand.minFacetRatio > cur.minFacetRatio + ratioTie { return true }
+            if cur.minFacetRatio > cand.minFacetRatio + ratioTie { return false }
+            return cand.quality.score > cur.quality.score + ratioTie
+        }
+
+        // 1. Bare hull of the rings alone (fewest faces): accept immediately if it encloses the joint cleanly.
+        var bareBest: Joint?
+        var bestFull: Joint?
+        var bestFullPolished = false
+        for roll in rollOptions {
+            let rings = ringsFor(roll)
+            guard !rings.isEmpty, let made = hub(j, rings, extras: []) else { continue }
+            var usable = made
+            if checkSlivers && usable.triangles > 0 && usable.minFacetRatio >= 0.88 {
+                let qf = quadifyRemaining(j, usable)
+                if qf.triangles == 0 { usable = qf }
+            }
+            let bareAccept = (preferRoll0 && roll == 0) ? 0.88 : 0.90
+            if usable.triangles == 0 && usable.minFacetRatio >= bareAccept {
+                let polished = polish(usable)
+                if !checkSlivers || polished.quality.isSliverFree || (preferRoll0 && roll == 0) {
+                    return polished
+                }
+                if isBetterAllQuad(polished, than: bestFull) { bestFull = polished; bestFullPolished = true }
+            } else if checkSlivers && usable.triangles == 0 && usable.minFacetRatio >= 0.85 {
+                let polished = polish(usable)
+                if isBetterAllQuad(polished, than: bestFull) { bestFull = polished; bestFullPolished = true }
+            }
+            if bareBest == nil || usable.triangles < bareBest!.triangles { bareBest = usable }
+            if best == nil || usable.triangles < best!.triangles { best = usable }
+        }
+        if let bf = bestFull, bf.minFacetRatio >= 0.90 && bf.quality.score >= 0.85 { return bf }
 
         // 2. Box of the joint's radius/ellipsoid: corners alone first (fewer faces), then with face poles.
-        let ratioTie = 1e-4
+        //    On wide planar or elliptical hubs (`preferRoll0`), try all `roll = 0` boxes first so flat-aligned
+        //    links (such as fingers or spider legs) are kept whenever they already yield an all-quad hull.
         let boxModes: [(Double, Bool)] = [(0, false), (Double.pi / 4, false), (0, true), (Double.pi / 4, true)]
-        var bestFull: Joint?
-        var bestFullScore = -1.0
-        for (turn, poles) in boxModes {
-            for roll in rollOptions {
-                guard let rings = placed[roll], !rings.isEmpty, let made = box(j, rings, turn: turn, poles: poles) else { continue }
-                if made.triangles == 0 && made.minFacetRatio >= 0.88 { return made }
-                if made.triangles == 0 {
-                    let score = made.minFacetRatio
-                    if score > bestFullScore + ratioTie { bestFull = made; bestFullScore = score }
+        var boxBest: Joint?
+        func tryBox(turn: Double, poles: Bool, roll: Double) -> Joint? {
+            let rings = ringsFor(roll)
+            guard !rings.isEmpty, let made = box(j, rings, turn: turn, poles: poles) else { return nil }
+            if made.triangles == 0 && made.minFacetRatio >= 0.88 && (!checkSlivers || made.quality.isSliverFree) { return made }
+            if made.triangles == 0 {
+                if isBetterAllQuad(made, than: boxBest) { boxBest = made }
+                if isBetterAllQuad(made, than: bestFull) { bestFull = made; bestFullPolished = false }
+            }
+            if best == nil || made.triangles < best!.triangles
+                || (made.triangles == best!.triangles && made.minFacetRatio > best!.minFacetRatio + ratioTie) { best = made }
+            return nil
+        }
+        if preferRoll0 {
+            for (turn, poles) in boxModes {
+                if let done = tryBox(turn: turn, poles: poles, roll: 0) { return done }
+            }
+            if (bestFull?.minFacetRatio ?? 0) < 0.85 {
+                for (turn, poles) in boxModes {
+                    if let done = tryBox(turn: turn, poles: poles, roll: Double.pi / 4) { return done }
                 }
-                if best == nil || made.triangles < best!.triangles
-                    || (made.triangles == best!.triangles && made.minFacetRatio > best!.minFacetRatio + ratioTie) { best = made }
+            }
+        } else {
+            for (turn, poles) in boxModes {
+                if poles && (bestFull?.minFacetRatio ?? 0) >= 0.88 { break }
+                for roll in rollOptions {
+                    if let done = tryBox(turn: turn, poles: poles, roll: roll) { return done }
+                }
             }
         }
-        if let bestFull, bestFull.minFacetRatio >= 0.85 { return bestFull }
+        if let bestFull, bestFull.minFacetRatio >= 0.85 && (!checkSlivers || bestFull.quality.isSliverFree) { return bestFull }
 
         // 2b. Try augmenting the best all-quad box candidate with a single pole (or mirrored pair) toward its
         //     deepest flat/missing face (e.g. chest front/back, spider top).
-        if var curBest = bestFull, curBest.worstNormal != .zero {
+        if var curBest = (boxBest ?? bestFull), curBest.worstNormal != .zero {
             let bf = curBest
             let m = mirror
             let onPlane = m.map { $0.map[j] == j } == true
+            let jf = jf0
             // For a nearly planar round joint whose standard box hull still falls short,
             // try a four-corner dome cap on the open normal, offset toward the side with
             // narrower links (e.g. upper chest toward the neck), so the broad front and
             // back faces stay smooth without a 45-degree ridge or overhanging ring planes.
-            if !isElliptical(j), let rs0 = placed[0], rs0.count >= 4 {
-                let openAxis = planarOpenAxis(of: rs0, onPlane: onPlane)
-                if openAxis >= 0 {
-                    var eOpen = D3.zero; eOpen[openAxis] = 1
-                    var u1Axis = (onPlane && m != nil) ? m!.axis : (openAxis == 2 ? 0 : (openAxis == 1 ? 0 : 1))
-                    if u1Axis == openAxis { u1Axis = (openAxis + 1) % 3 }
-                    let u2Axis = 3 - openAxis - u1Axis
-                    var u1 = D3.zero; u1[u1Axis] = 1
-                    var u2 = D3.zero; u2[u2Axis] = 1
-                    var posWeight = 0.0, negWeight = 0.0
-                    for (k, rg) in rs0.enumerated() {
-                        let c = Self.dot(rg.t, u2), rk = r[neighbours[j][k]]
-                        if c > 0 { posWeight += c * rk } else { negWeight += -c * rk }
-                    }
-                    let sign2 = posWeight <= negWeight + ratioTie * r[j] ? 1.0 : -1.0
-                    let rj = r[j]
-                    var capExt: [D3] = []
-                    var ok = true
-                    for s1 in [-1.0, 1.0] {
-                        for sO in [-1.0, 1.0] {
-                            let raw = u1 * (s1 * 0.75 * rj) + u2 * (sign2 * 0.55 * rj) + eOpen * (sO * rj)
-                            let l = (raw * raw).sum().squareRoot(), u = raw / l
-                            let reach = min(l * 0.90, planeRoom(j, rs0, along: u, margin: 0.86))
-                            if reach < 0.5 * rj { ok = false; break }
-                            capExt.append(p[j] + u * reach)
-                        }
-                    }
-                    if ok, var made = hub(j, rs0, extras: capExt), made.triangles == 0,
-                       made.minFacetRatio > curBest.minFacetRatio + ratioTie {
-                        made.extraMargin = 0.86
-                        curBest = made; bestFull = made
-                        if made.minFacetRatio >= 0.85 { return made }
-                    }
+            let rs0 = ringsFor(0)
+            if !isElliptical(j), rs0.count >= 4,
+               let eOpen = planarOpenDirection(of: rs0, frame: jf, onPlane: onPlane) {
+                let u1: D3
+                if onPlane {
+                    u1 = jf.x
+                } else {
+                    let cand = abs(Self.dot(jf.x, eOpen)) < 0.9 ? jf.x : jf.y
+                    u1 = Self.unit(cand - eOpen * Self.dot(cand, eOpen))
                 }
-            }
-            // Prefer exact world axis if close, else worstNormal; add mirror and opposite if helpful.
-            var candidates: [[D3]] = []
-            var d1 = [bf.worstNormal]
-            if onPlane, let m, abs(bf.worstNormal[m.axis]) > 0.05 { d1.append(Self.mirrored(bf.worstNormal, m)) }
-            candidates.append(d1)
-            candidates.append([bf.worstNormal, -bf.worstNormal])
-            let wn = bf.worstNormal
-            let dom = abs(wn.z) >= abs(wn.x) - ratioTie && abs(wn.z) >= abs(wn.y) - ratioTie
-                ? 2 : (abs(wn.y) >= abs(wn.x) - ratioTie ? 1 : 0)
-            var eDom = D3.zero; eDom[dom] = wn[dom] >= -ratioTie ? 1 : -1
-            if !(onPlane && m?.axis == dom) { candidates.append([eDom]) }
-            candidates.append([eDom, -eDom])
-            // A 4-point square cap centered on `eDom` (and mirror-aligned) rounds an open flat side cleanly with all quads.
-            func squareCap(_ axisVec: D3, spread: Double) -> [D3] {
-                var a1 = D3(1, 0, 0)
-                if let m, onPlane { a1 = .zero; a1[m.axis] = 1 }
-                if abs(Self.dot(a1, axisVec)) > 0.9 { a1 = D3(0, 0, 1) }
-                let u1 = Self.unit(a1 - axisVec * Self.dot(a1, axisVec))
-                let u2 = Self.unit(Self.cross(axisVec, u1))
-                return [
-                    Self.unit(axisVec + u1 * spread + u2 * spread),
-                    Self.unit(axisVec - u1 * spread + u2 * spread),
-                    Self.unit(axisVec - u1 * spread - u2 * spread),
-                    Self.unit(axisVec + u1 * spread - u2 * spread),
-                ]
-            }
-            if !(onPlane && m?.axis == dom) {
-                candidates.append(squareCap(eDom, spread: 0.42))
-            }
-            if abs(wn.z) > 0.35 && dom != 2 {
-                let ez = D3(0, 0, 1)
-                candidates.append([ez, -ez])
-                if bf.minFacetRatio < 0.78 { candidates.append(squareCap(ez, spread: 0.42) + squareCap(-ez, spread: 0.42)) }
-            }
-            for add in candidates {
-                var ext = bf.extras
+                let u2 = Self.unit(Self.cross(eOpen, u1))
+                var posWeight = 0.0, negWeight = 0.0
+                for (k, rg) in rs0.enumerated() {
+                    let c = Self.dot(rg.t, u2), rk = r[neighbours[j][k]]
+                    if c > 0 { posWeight += c * rk } else { negWeight += -c * rk }
+                }
+                let sign2 = posWeight <= negWeight + ratioTie * r[j] ? 1.0 : -1.0
+                let rj = r[j]
+                var capExt: [D3] = []
                 var ok = true
-                for dir in add {
-                    let u = Self.unit(dir)
-                    let re = ellipsoidRadius(j, along: u)
-                    let reach = min(re * (add.count >= 4 ? 1.12 : 1.0), planeRoom(j, bf.rings, along: u, margin: 0.92))
-                    if reach < 0.35 * re { ok = false; break }
-                    let pt = p[j] + u * reach
-                    if ext.contains(where: { (($0 - pt) * ($0 - pt)).sum().squareRoot() < 0.15 * re }) { ok = false; break }
-                    ext.append(pt)
+                for s1 in [-1.0, 1.0] {
+                    for sO in [-1.0, 1.0] {
+                        let raw = u1 * (s1 * 0.75 * rj) + u2 * (sign2 * 0.55 * rj) + eOpen * (sO * rj)
+                        let l = (raw * raw).sum().squareRoot(), u = raw / l
+                        let reach = min(l * 0.90, planeRoom(j, rs0, along: u, margin: 0.86))
+                        if reach < 0.5 * rj { ok = false; break }
+                        capExt.append(p[j] + u * reach)
+                    }
                 }
-                guard ok else { continue }
-                if let made = hub(j, bf.rings, extras: ext), made.triangles == 0, made.minFacetRatio > curBest.minFacetRatio + ratioTie {
-                    curBest = made; bestFull = made
-                    if made.minFacetRatio >= 0.85 { return made }
+                if ok, var made = hub(j, rs0, extras: capExt), made.triangles == 0 {
+                    made.extraMargin = 0.86
+                    if isBetterAllQuad(made, than: curBest) { curBest = made }
+                    if isBetterAllQuad(made, than: bestFull) { bestFull = made; bestFullPolished = false }
+                    if made.minFacetRatio >= 0.85 && (!checkSlivers || made.quality.isSliverFree) { return made }
+                }
+            }
+            if curBest.minFacetRatio < 0.85 {
+                // Prefer exact joint-frame axis if close, else worstNormal; add mirror and opposite if helpful.
+                var candidates: [[D3]] = []
+                if onPlane, let m {
+                    if abs(Self.dot(bf.worstNormal, m.normal)) <= 0.05 {
+                        let wn0 = Self.unit(Self.snapDirToPlane(bf.worstNormal, m))
+                        if wn0 != .zero {
+                            candidates.append([wn0])
+                            candidates.append([wn0, -wn0])
+                        }
+                    } else {
+                        let wn0 = bf.worstNormal
+                        let mw = Self.mirrored(wn0, m)
+                        candidates.append([wn0, mw])
+                        candidates.append([wn0, mw, -wn0, -mw])
+                    }
+                } else {
+                    candidates.append([bf.worstNormal])
+                    candidates.append([bf.worstNormal, -bf.worstNormal])
+                }
+                let wn = bf.worstNormal
+                let c0 = Self.dot(wn, jf.x), c1 = Self.dot(wn, jf.y), c2 = Self.dot(wn, jf.z)
+                let dom = abs(c2) >= abs(c0) - ratioTie && abs(c2) >= abs(c1) - ratioTie
+                    ? 2 : (abs(c1) >= abs(c0) - ratioTie ? 1 : 0)
+                let fAxes = [jf.x, jf.y, jf.z], fDots = [c0, c1, c2]
+                let eDom = fAxes[dom] * (fDots[dom] >= -ratioTie ? 1.0 : -1.0)
+                if !(onPlane && dom == 0) { candidates.append([eDom]) }
+                candidates.append([eDom, -eDom])
+                // A 4-point square cap centered on `eDom` (and mirror-aligned) rounds an open flat side cleanly with all quads.
+                func squareCap(_ axisVec: D3, spread: Double) -> [D3] {
+                    var a1 = jf.x
+                    if abs(Self.dot(a1, axisVec)) > 0.9 { a1 = jf.z }
+                    let u1 = Self.unit(a1 - axisVec * Self.dot(a1, axisVec))
+                    let u2 = Self.unit(Self.cross(axisVec, u1))
+                    return [
+                        Self.unit(axisVec + u1 * spread + u2 * spread),
+                        Self.unit(axisVec - u1 * spread + u2 * spread),
+                        Self.unit(axisVec - u1 * spread - u2 * spread),
+                        Self.unit(axisVec + u1 * spread - u2 * spread),
+                    ]
+                }
+                if !(onPlane && dom == 0) {
+                    candidates.append(squareCap(eDom, spread: 0.42))
+                }
+                if abs(c2) > 0.35 && dom != 2 {
+                    let ez = jf.z
+                    candidates.append([ez, -ez])
+                    if bf.minFacetRatio < 0.78 { candidates.append(squareCap(ez, spread: 0.42) + squareCap(-ez, spread: 0.42)) }
+                }
+                for add in candidates {
+                    var ext = bf.extras
+                    var ok = true
+                    for dir in add {
+                        let u = Self.unit(dir)
+                        let re = ellipsoidRadius(j, along: u)
+                        let reach = min(re * (add.count >= 4 ? 1.12 : 1.0), planeRoom(j, bf.rings, along: u, margin: 0.92))
+                        if reach < 0.35 * re { ok = false; break }
+                        let pt = p[j] + u * reach
+                        if ext.contains(where: { (($0 - pt) * ($0 - pt)).sum().squareRoot() < 0.15 * re }) { ok = false; break }
+                        ext.append(pt)
+                    }
+                    guard ok else { continue }
+                    if let made = hub(j, bf.rings, extras: ext), made.triangles == 0 {
+                        if isBetterAllQuad(made, than: curBest) { curBest = made }
+                        if isBetterAllQuad(made, than: bestFull) { bestFull = made; bestFullPolished = false }
+                        if made.minFacetRatio >= 0.85 && (!checkSlivers || made.quality.isSliverFree) { return made }
+                    }
                 }
             }
         }
-        if let bestFull, bestFull.minFacetRatio >= 0.78 { return bestFull }
-
-        // 3. Subsets of axis poles on the joint's ellipsoid, fewest first.
-        let keep = mirror.map { m in m.map[j] == j ? [1, 2, 0].filter { $0 != m.axis } : [1, 2, 0] } ?? [1, 2, 0]
-        var directions: [D3] = []
-        for axis in keep {
-            var e = D3.zero
-            e[axis] = 1
-            directions += [e, -e]
+        if let bf = bestFull, bf.minFacetRatio >= 0.78 {
+            return bestFullPolished ? bf : polish(bf)
         }
+
+        // 3. Subsets of frame-axis poles on the joint's ellipsoid, fewest first.
+        let jf = jf0
+        let onPlaneJ = mirror.map { $0.map[j] == j } == true
+        let keep: [D3] = onPlaneJ ? [jf.y, jf.z] : [jf.y, jf.z, jf.x]
+        var directions: [D3] = []
+        for e in keep { directions += [e, -e] }
         let masks = (1..<(1 << directions.count)).sorted { ($0.nonzeroBitCount, $0) < ($1.nonzeroBitCount, $1) }
         for mask in masks {
             let extra = directions.indices.filter { mask & (1 << $0) != 0 }.map { directions[$0] }
             for roll in rollOptions {
-                guard let rings = placed[roll], !rings.isEmpty, let made = hub(j, rings, poles: extra) else { continue }
+                let rings = ringsFor(roll)
+                guard !rings.isEmpty, let made = hub(j, rings, poles: extra) else { continue }
                 if made.triangles == 0 {
-                    if made.minFacetRatio >= 0.88 { return made }
-                    if bestFull == nil || made.minFacetRatio > bestFull!.minFacetRatio + ratioTie { bestFull = made }
+                    if made.minFacetRatio >= 0.88 && (!checkSlivers || made.quality.isSliverFree) { return made }
+                    if isBetterAllQuad(made, than: bestFull) { bestFull = made; bestFullPolished = false }
                 }
                 if best == nil || made.triangles < best!.triangles
                     || (made.triangles == best!.triangles && made.minFacetRatio > best!.minFacetRatio + ratioTie) { best = made }
@@ -459,27 +560,29 @@ struct SkinMesher {
         // 3b. When still unpaired on the mirror plane, also try including the mirrored axis pole pair
         //     and (for elliptical joints) a box turned about the mirror axis.
         if bestFull == nil, let m = mirror, m.map[j] == j {
-            var eMir = D3.zero; eMir[m.axis] = 1
+            let eMir = m.normal
             for mask in [0] + masks {
                 var extra = [eMir, -eMir]
                 for i in directions.indices where mask & (1 << i) != 0 { extra.append(directions[i]) }
                 for roll in rollOptions {
-                    guard let rings = placed[roll], !rings.isEmpty, let made = hub(j, rings, poles: extra) else { continue }
+                    let rings = ringsFor(roll)
+                    guard !rings.isEmpty, let made = hub(j, rings, poles: extra) else { continue }
                     if made.triangles == 0 {
-                        if bestFull == nil || made.minFacetRatio > bestFull!.minFacetRatio + ratioTie { bestFull = made }
+                        if bestFull == nil || made.minFacetRatio > bestFull!.minFacetRatio + ratioTie { bestFull = made; bestFullPolished = false }
                     }
                     if best == nil || made.triangles < best!.triangles
                         || (made.triangles == best!.triangles && made.minFacetRatio > best!.minFacetRatio + ratioTie) { best = made }
                 }
             }
-            if bestFull == nil && isElliptical(j) && m.axis != 2 {
-                var mAxis = D3.zero; mAxis[m.axis] = 1
+            if bestFull == nil && isElliptical(j) {
+                let mAxis = m.normal
                 for (turn, poles) in [(Double.pi / 4, false), (Double.pi / 4, true)] {
                     for roll in rollOptions {
-                        guard let rings = placed[roll], !rings.isEmpty,
+                        let rings = ringsFor(roll)
+                        guard !rings.isEmpty,
                               let made = box(j, rings, turn: turn, poles: poles, axisOverride: mAxis) else { continue }
                         if made.triangles == 0 {
-                            if bestFull == nil || made.minFacetRatio > bestFull!.minFacetRatio + ratioTie { bestFull = made }
+                            if bestFull == nil || made.minFacetRatio > bestFull!.minFacetRatio + ratioTie { bestFull = made; bestFullPolished = false }
                         }
                         if best == nil || made.triangles < best!.triangles
                             || (made.triangles == best!.triangles && made.minFacetRatio > best!.minFacetRatio + ratioTie) { best = made }
@@ -487,31 +590,34 @@ struct SkinMesher {
                 }
             }
         }
-        if let bestFull { return bestFull }
+        if let bestFull { return bestFullPolished ? bestFull : polish(bestFull) }
         // If bare hull had 0 triangles, prefer it over a hull with leftover triangles unless bare is severely pinched.
         if let bareBest, bareBest.triangles == 0, bareBest.minFacetRatio >= 0.65 {
-            if let b = best, b.triangles > 0 && bareBest.minFacetRatio < 0.45 && b.minFacetRatio > 0.75 { return quadifyRemaining(j, b) }
-            return bareBest
+            if let b = best, b.triangles > 0 && bareBest.minFacetRatio < 0.45 && b.minFacetRatio > 0.75 { return polish(quadifyRemaining(j, b)) }
+            return polish(bareBest)
         }
         // 4. Last resort: first try relaxed diagonal ladders on the best remaining candidates,
         //    then split interior non-ring edges along dual paths.
         var fallbackBest: Joint?
         for cand in [best, bareBest].compactMap({ $0 }) where cand.triangles > 0 {
             let local = cand.rings.flatMap { $0.corners.map { $0 - p[j] } } + cand.extras.map { $0 - p[j] }
-            let twin = mirror.map { $0.map[j] == j } == true ? Self.pointMirror(local, axis: mirror!.axis) : nil
+            let twin = mirror.flatMap { $0.map[j] == j ? Self.pointMirror(local, mirror: $0) : nil }
             let (mq, mr) = Self.mendedPass(cand.faces.filter { $0.count != 3 }, cand.faces.filter { $0.count == 3 },
                                            local, rings: cand.rings.count, mirror: twin, relaxed: true)
             var relaxed = cand
             relaxed.faces = mq + mr
             relaxed.triangles = mr.count
             if relaxed.triangles < cand.triangles {
+                if relaxed.triangles == 0 && relaxed.rings.count >= 4 {
+                    relaxed.quality = Self.hubQuality(faces: relaxed.faces, local: local)
+                }
                 if fallbackBest == nil || relaxed.triangles < fallbackBest!.triangles
                     || (relaxed.triangles == fallbackBest!.triangles && relaxed.minFacetRatio > fallbackBest!.minFacetRatio + ratioTie) {
                     fallbackBest = relaxed
                 }
             }
         }
-        if let fallbackBest, fallbackBest.triangles == 0 { return fallbackBest }
+        if let fallbackBest, fallbackBest.triangles == 0 { return polish(fallbackBest) }
         if let fallbackBest, best == nil || fallbackBest.triangles < best!.triangles { best = fallbackBest }
 
         var quadified: Joint?
@@ -529,7 +635,7 @@ struct SkinMesher {
             throw ModelingError("skin point \(j): its links leave too close together for their radii; "
                 + "spread them, make their radii smaller or the links longer")
         }
-        return best
+        return polish(best)
     }
 
     func rings(_ j: Int, roll: Double) -> [Ring]? {
@@ -539,22 +645,42 @@ struct SkinMesher {
 
     private func rings(_ j: Int, roll: Double, softGap: Bool) -> [Ring]? {
         let limbs = neighbours[j]
+        let (ringRef, ringFallback, _) = jointRingReference(j, frame: jointFrame(j))
+        let onPlaneMirror = mirror.flatMap { $0.map[j] == j ? $0 : nil }
+        let twinSlot: [Int] = limbs.indices.map { k in
+            guard let m = onPlaneMirror, m.map[limbs[k]] != limbs[k],
+                  let idx = limbs.firstIndex(of: m.map[limbs[k]]) else { return k }
+            return idx
+        }
         var caps = limbs.map { n in length(j, n) * (neighbours[n].count >= 3 ? 0.45 : 0.9) }
         var distance = limbs.indices.map { k -> Double in
             let t = Self.unit(p[limbs[k]] - p[j])
             return min(ellipsoidRadius(j, along: t), caps[k])
         }
         var narrow = [Double](repeating: 1, count: limbs.count)
-        let rolls = limbs.map { n in mirror.map { $0.map[j] == j && $0.map[n] == n } == true ? 0 : roll }
+        let rolls = limbs.map { n in onPlaneMirror.map { $0.map[n] == n } == true ? 0 : roll }
         let eps = 1e-6 * size
         for _ in 0..<200 {
-            let rings = limbs.indices.map { k -> Ring in
-                var ring = jointRing(j, limbs[k], distance: distance[k], roll: rolls[k])
-                ring.radius *= narrow[k]
-                ring.radiusB *= narrow[k]
-                return ring
+            var rings = [Ring]()
+            rings.reserveCapacity(limbs.count)
+            for k in limbs.indices {
+                if let m = onPlaneMirror, twinSlot[k] < k {
+                    let twin = rings[twinSlot[k]]
+                    rings.append(Ring(center: Self.reflect(twin.center, m), t: Self.mirrored(twin.t, m),
+                                      s: Self.mirrored(twin.s, m), radius: twin.radius, radiusB: twin.radiusB,
+                                      through: twin.through != .zero ? Self.mirrored(twin.through, m) : .zero))
+                } else {
+                    var ring = jointRing(j, limbs[k], distance: distance[k], roll: rolls[k], reference: ringRef, fallback: ringFallback)
+                    ring.radius *= narrow[k]
+                    ring.radiusB *= narrow[k]
+                    rings.append(ring)
+                }
             }
             let corners = rings.map(\.corners)
+            var nextCaps = caps
+            var nextDistance = distance
+            var shrinkCount = [Int](repeating: 0, count: limbs.count)
+            var pushed = [Bool](repeating: false, count: limbs.count)
             var changed = false, clear = true
             for k in rings.indices {
                 var above: [Int] = []
@@ -578,22 +704,45 @@ struct SkinMesher {
                 guard !above.isEmpty else { continue }
                 clear = false
                 for i in above where caps[i] > caps[k] + eps && (!softGap || Self.dot(rings[i].t, rings[k].t) > 0.72) {
-                    caps[i] = caps[k]
-                    distance[i] = min(distance[i], caps[i])
-                    changed = true
+                    if caps[k] < nextCaps[i] {
+                        nextCaps[i] = caps[k]
+                        changed = true
+                    }
                 }
                 if distance[k] < caps[k] {
-                    distance[k] = min(distance[k] * 1.08 + 0.01 * r[j], caps[k])
+                    pushed[k] = true
                     changed = true
                 } else {
                     for i in above where narrow[i] > 0.25 {
-                        narrow[i] = max(narrow[i] * 0.95, 0.25)
+                        shrinkCount[i] += 1
                         changed = true
                     }
                 }
             }
             if clear { return rings }
             if !changed { return nil }
+            for k in limbs.indices {
+                if pushed[k] { nextDistance[k] = min(distance[k] * 1.08 + 0.01 * r[j], nextCaps[k]) }
+                else { nextDistance[k] = min(distance[k], nextCaps[k]) }
+                if shrinkCount[k] > 0 {
+                    var nk = narrow[k]
+                    for _ in 0..<shrinkCount[k] { nk = max(nk * 0.95, 0.25) }
+                    narrow[k] = nk
+                }
+            }
+            if onPlaneMirror != nil {
+                for k in limbs.indices where twinSlot[k] < k {
+                    let tk = twinSlot[k]
+                    let c = min(nextCaps[k], nextCaps[tk])
+                    let d = min(c, max(nextDistance[k], nextDistance[tk]))
+                    let nw = min(narrow[k], narrow[tk])
+                    nextCaps[k] = c; nextCaps[tk] = c
+                    nextDistance[k] = d; nextDistance[tk] = d
+                    narrow[k] = nw; narrow[tk] = nw
+                }
+            }
+            caps = nextCaps
+            distance = nextDistance
         }
         return nil
     }
@@ -609,17 +758,24 @@ struct SkinMesher {
     }
 
     func box(_ j: Int, _ rings: [Ring], turn: Double, poles: Bool, axisOverride: D3? = nil) -> Joint? {
-        var axis = axisOverride ?? D3(0, 1, 0)
+        let jf = jointFrame(j)
+        var axis = axisOverride ?? jf.y
         if axisOverride == nil {
-            if isElliptical(j) { axis = D3(0, 0, 1) } else if let m = mirror, m.map[j] == j { axis = .zero; axis[m.axis] = 1 }
+            if isElliptical(j) { axis = jf.z } else if let m = mirror, m.map[j] == j { axis = m.normal }
         }
         let ringCorners = rings.flatMap(\.corners)
         let ra = r[j], rb = r2[j], minR = min(ra, rb)
         var extras: [D3] = []
         var rawPoints: [D3] = []
-        for x in [-1.0, 1.0] { for y in [-1.0, 1.0] { for z in [-1.0, 1.0] { rawPoints.append(D3(x * ra, y * ra, z * rb)) } } }
+        for x in [-1.0, 1.0] {
+            for y in [-1.0, 1.0] {
+                for z in [-1.0, 1.0] {
+                    rawPoints.append(jf.x * (x * ra) + jf.y * (y * ra) + jf.z * (z * rb))
+                }
+            }
+        }
         if poles {
-            rawPoints += [D3(ra, 0, 0), D3(-ra, 0, 0), D3(0, ra, 0), D3(0, -ra, 0), D3(0, 0, rb), D3(0, 0, -rb)]
+            rawPoints += [jf.x * ra, -jf.x * ra, jf.y * ra, -jf.y * ra, jf.z * rb, -jf.z * rb]
         }
         for raw in rawPoints {
             let base = turn == 0 ? raw : Self.rotate(raw, about: axis, by: turn)
@@ -679,7 +835,7 @@ struct SkinMesher {
 
     private func hubFromHull(_ j: Int, _ rings: [Ring], extras: [D3], local: [D3], hull: SkinHull) -> Joint? {
         let corners = 4 * rings.count
-        let twin = mirror.map { $0.map[j] == j } == true ? Self.pointMirror(local, axis: mirror!.axis) : nil
+        let twin = mirror.flatMap { $0.map[j] == j ? Self.pointMirror(local, mirror: $0) : nil }
         var quads: [[Int]] = [], triangles: [[Int]] = []
         var minRatio = Double.infinity, worstNormal = D3.zero, ringFacesFound = 0
         for (fi, facet) in hull.facets.enumerated() {
@@ -695,10 +851,12 @@ struct SkinMesher {
             else { Self.splitFacet(facet, mirror: twin, quads: &quads, triangles: &triangles) }
         }
         guard ringFacesFound == rings.count, (0..<corners).allSatisfy({ hull.corner[$0] }) else { return nil }
-        let (paired, rest) = Self.paired(triangles, local, mirror: twin)
+        let (paired, rest) = Self.paired(triangles, local, rings: rings.count, mirror: twin)
         let (mended, left) = Self.mended(quads + paired, rest, local, rings: rings.count, mirror: twin)
-        return Joint(rings: rings, extras: extras, faces: mended + left, triangles: left.count,
-                     minFacetRatio: minRatio.isFinite ? minRatio : 1.0, worstNormal: worstNormal)
+        let allFaces = mended + left
+        let quality = (left.isEmpty && rings.count >= 4) ? Self.hubQuality(faces: allFaces, local: local) : HubQuality()
+        return Joint(rings: rings, extras: extras, faces: allFaces, triangles: left.count,
+                     minFacetRatio: minRatio.isFinite ? minRatio : 1.0, worstNormal: worstNormal, quality: quality)
     }
 
     /// Splits a convex hull polygon with five or more sides into quads and triangles while
@@ -743,18 +901,26 @@ struct SkinMesher {
     }
 
     static func pointMirror(_ q: [D3], axis: Int) -> [Int]? {
+        var n = D3.zero; n[axis] = 1
+        return pointMirror(q, normal: n)
+    }
+
+    static func pointMirror(_ q: [D3], mirror m: Mirror) -> [Int]? {
+        pointMirror(q, normal: m.normal)
+    }
+
+    static func pointMirror(_ q: [D3], normal: D3) -> [Int]? {
         let scale = q.map { ($0 * $0).sum().squareRoot() }.max() ?? 1, tolerance = 1e-6 * max(scale, 1e-9)
         var map: [Int] = []
         for a in q {
-            var m = a
-            m[axis] = -m[axis]
+            let m = a - normal * (2 * dot(a, normal))
             guard let b = q.indices.first(where: { let d = q[$0] - m; return (d * d).sum().squareRoot() <= tolerance }) else { return nil }
             map.append(b)
         }
         return map.indices.allSatisfy({ map[map[$0]] == $0 }) ? map : nil
     }
 
-    static func paired(_ triangles: [[Int]], _ q: [D3], mirror: [Int]?) -> (quads: [[Int]], rest: [[Int]]) {
+    static func paired(_ triangles: [[Int]], _ q: [D3], rings: Int = 0, mirror: [Int]?) -> (quads: [[Int]], rest: [[Int]]) {
         let n = triangles.count, points = q.count
         guard n > 0 else { return ([], []) }
         var owner: [Int: Int] = [:]
@@ -773,7 +939,9 @@ struct SkinMesher {
         func score(_ face: [Int], _ t: Int, _ u: Int) -> Double {
             let nt = triNormal(triangles[t][0], triangles[t][1], triangles[t][2])
             let nu = triNormal(triangles[u][0], triangles[u][1], triangles[u][2])
-            return sharpest(face, q) * (0.25 + 0.75 * max(0.0, dot(nt, nu)))
+            var s = sharpest(face, q) * (0.25 + 0.75 * max(0.0, dot(nt, nu)))
+            if hasThreeFromSameRing(face, rings: rings) { s *= 0.25 }
+            return s
         }
         var options = [[(Int, Double)]](repeating: [], count: n)
         for t in 0..<n {
@@ -801,12 +969,23 @@ struct SkinMesher {
             guard a != b, a != t, a != u, b != t, b != u, partner[a] < 0, partner[b] < 0 else { return nil }
             return [(t, u), (a, b)]
         }
+        let useRegret = rings >= 4
         func solve() -> Bool {
-            var pick = -1, fewest = Int.max
+            var pick = -1, fewest = Int.max, bestRegret = -1.0
             for t in 0..<n where partner[t] < 0 {
-                var free = 0
-                for opt in options[t] where partner[opt.0] < 0 { free += 1 }
-                if free < fewest { (pick, fewest) = (t, free) }
+                var free = 0, top0 = -1.0, top1 = -1.0
+                for opt in options[t] where partner[opt.0] < 0 {
+                    free += 1
+                    if opt.1 > top0 { top1 = top0; top0 = opt.1 }
+                    else if opt.1 > top1 { top1 = opt.1 }
+                }
+                if free < fewest {
+                    (pick, fewest, bestRegret) = (t, free, free >= 2 ? top0 - top1 : top0)
+                } else if useRegret && free == fewest && free >= 2 {
+                    // Commit decisive pairs (such as flat inter-finger web rectangles) before near-tied fan faces.
+                    let regret = top0 - top1
+                    if regret > bestRegret + 5e-3 { (pick, bestRegret) = (t, regret) }
+                }
                 if free == 0 { break }
             }
             guard pick >= 0 else { return true }
@@ -900,7 +1079,9 @@ struct SkinMesher {
             guard dist > minDist * minDistFactor else { return nil }
             let n3 = unit(cross(c - b, d - b)), n4 = unit(cross(d - b, a - b))
             guard dot(n3, n4) > minDiag2 else { return nil }
-            return s * (0.3 + 0.7 * max(0.0, flatness))
+            var sc = s * (0.3 + 0.7 * max(0.0, flatness))
+            if hasThreeFromSameRing(f, rings: rings) { sc *= 0.3 }
+            return sc
         }
         func ladders(_ a: [Int], minDist: Double) -> [[[Int]]] {
             let n = a.count, m = n / 2
@@ -1033,7 +1214,7 @@ struct SkinMesher {
                 let corners = 4 * rings.count
                 let faces = twin.faces.map { face in face.reversed().map { $0 >= corners ? $0 : 4 * back[$0 / 4] + 3 - $0 % 4 } }
                 made = Joint(rings: rings, extras: twin.extras.map { Self.reflect($0, m) }, faces: faces, triangles: twin.triangles,
-                             extraMargin: twin.extraMargin)
+                             extraMargin: twin.extraMargin, pinnedExtraStart: twin.pinnedExtraStart, quality: twin.quality)
             } else {
                 made = try joint(j)
             }
@@ -1061,7 +1242,7 @@ struct SkinMesher {
                 // ring's flat side sags inside its corner limit distance. Lift the target smoothly
                 // along the planar joint's open normal (weighted toward the wider joint) so the
                 // side profile does not dip without pushing sideways into flanking limbs.
-                var bridgeAxis = -1
+                var bridgeDir: D3? = nil
                 var bridgeScale = 1.0
                 if neighbours[n].count >= 3 && !isElliptical(j) && !isElliptical(n) {
                     let rLo = min(r[j], r[n]), rHi = max(r[j], r[n])
@@ -1069,28 +1250,30 @@ struct SkinMesher {
                     let gap = max(0.0, span - r[j] - r[n])
                     if rRatio > 0.70 && gap < rLo {
                         let onP = mirror.map { $0.map[j] == j } == true
-                        let ax = planarOpenAxis(of: made.rings, onPlane: onP)
-                        if ax >= 0 {
+                        if let ax = planarOpenDirection(of: made.rings, frame: jointFrame(j), onPlane: onP) {
                             let tR = min(1.0, (rRatio - 0.70) / 0.15)
                             let tG = min(1.0, (rLo - gap) / (0.5 * rLo))
                             let share = r[j] / rHi
-                            bridgeAxis = ax
+                            bridgeDir = ax
                             bridgeScale = 1.0 + 0.22 * tR * tG * share
                         }
                     }
                 }
                 var bridgeThrough = ring.through
-                if bridgeAxis >= 0 {
-                    var e = D3.zero; e[bridgeAxis] = 1
+                let targetRA = ring.radius * scaleA
+                let targetRB = ring.radiusB * scaleB * bridgeScale
+                if let e = bridgeDir {
                     bridgeThrough = Self.unit(e - ring.t * Self.dot(e, ring.t))
+                } else if bridgeThrough == .zero && abs(targetRA - targetRB) > 1e-12 * max(targetRA, targetRB, 1e-12) {
+                    bridgeThrough = throughAxis(for: ring.t)
                 }
                 let targetRing = Ring(center: ring.center, t: ring.t, s: ring.s,
-                                      radius: ring.radius * scaleA,
-                                      radiusB: ring.radiusB * scaleB * bridgeScale,
+                                      radius: targetRA,
+                                      radiusB: targetRB,
                                       through: bridgeThrough)
                 for cIdx in ringCorners.indices {
                     var corner = ringCorners[cIdx]
-                    if bridgeAxis >= 0 {
+                    if bridgeDir != nil {
                         let rel = corner - ring.center
                         corner = ring.center + rel + bridgeThrough * (Self.dot(rel, bridgeThrough) * (bridgeScale - 1.0))
                         positions[positions.count - 4 + cIdx] = corner
@@ -1109,11 +1292,15 @@ struct SkinMesher {
                             maxD = min(maxD, max(startDist * 0.95, gap / rise))
                         }
                     }
-                    if let m = mirror, m.map[j] == j, abs(ring.center[m.axis] - m.center) > 1e-6 * size {
-                        let side = ring.center[m.axis] > m.center ? 1.0 : -1.0
-                        if side * dir[m.axis] < -1e-6 {
-                            let gap = abs(ring.center[m.axis] - m.center) - 0.025 * minRJ
-                            maxD = min(maxD, max(startDist * 0.95, gap / (-side * dir[m.axis])))
+                    if let m = mirror, m.map[j] == j {
+                        let off = Self.signedPlaneDistance(ring.center, m)
+                        if abs(off) > 1e-6 * size {
+                            let side = off > 0 ? 1.0 : -1.0
+                            let dn = Self.dot(dir, m.normal)
+                            if side * dn < -1e-6 {
+                                let gap = abs(off) - 0.025 * minRJ
+                                maxD = min(maxD, max(startDist * 0.95, gap / (-side * dn)))
+                            }
                         }
                     }
                     aims.append(Aim(anchor: ring.center, distance: min(baseDist, maxD), slide: true, atLeast: true,
@@ -1122,18 +1309,34 @@ struct SkinMesher {
                 ids += Array(positions.count - 4..<positions.count)
                 jointRings[j * count + n] = (ring, Array(positions.count - 4..<positions.count))
             }
-            for extra in made.extras {
+            for (ei, extra) in made.extras.enumerated() {
                 positions.append(extra)
                 let dir = Self.unit(extra - p[j])
                 let re = ellipsoidRadius(j, along: dir)
                 let startD = ((extra - p[j]) * (extra - p[j])).sum().squareRoot()
                 let ellJ = isElliptical(j)
                 let rm = planeRoom(j, made.rings, along: dir, margin: made.extraMargin ?? (ellJ ? 1.24 : 1.28))
-                let targetFactor = made.extraMargin != nil ? 1.02 : (ellJ ? 0.95 : 1.04)
-                let target = min(targetFactor * re, rm)
-                let maxD = min(max((ellJ ? 2.40 : 2.15) * re, startD * (ellJ ? 1.70 : 1.65)), max(startD, rm))
-                aims.append(Aim(anchor: p[j], distance: target, slide: true, atLeast: false,
-                                minDist: max(0.85 * re, min(startD * 0.8, re * 1.1)), maxDist: maxD, joint: j, isExtra: true))
+                if ei >= made.pinnedExtraStart {
+                    let baseTarget = min((ellJ ? 0.95 : 1.02) * re, rm)
+                    let target: Double
+                    let pinAtLeast: Bool
+                    if ellJ {
+                        target = max(baseTarget, min(startD, rm))
+                        pinAtLeast = startD >= re * 0.92
+                    } else {
+                        target = min(max(baseTarget, min(startD, 1.20 * re)), rm)
+                        pinAtLeast = startD >= re * 0.92 && startD <= 1.20 * re
+                    }
+                    let maxD = max(target, min(max((ellJ ? 2.40 : 2.15) * re, startD * 1.35), rm))
+                    aims.append(Aim(anchor: p[j], distance: target, slide: true, atLeast: pinAtLeast,
+                                    minDist: min(startD * 0.95, re * 0.95), maxDist: maxD, joint: j, isExtra: true))
+                } else {
+                    let targetFactor = made.extraMargin != nil ? 1.02 : (ellJ ? 0.95 : 1.04)
+                    let target = min(targetFactor * re, rm)
+                    let maxD = min(max((ellJ ? 2.40 : 2.15) * re, startD * (ellJ ? 1.70 : 1.65)), max(startD, rm))
+                    aims.append(Aim(anchor: p[j], distance: target, slide: true, atLeast: false,
+                                    minDist: max(0.85 * re, min(startD * 0.8, re * 1.1)), maxDist: maxD, joint: j, isExtra: true))
+                }
                 ids.append(positions.count - 1)
             }
             faces += made.faces.map { $0.map { ids[$0] } }
@@ -1148,7 +1351,7 @@ struct SkinMesher {
                 let offsets: [(Double, Double, Double)] = [(-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1),
                                                            (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]
                 for (x, y, z) in offsets {
-                    let pt = c + D3(x * ha, y * ha, z * hb)
+                    let pt = c + graphFrame.x * (x * ha) + graphFrame.y * (y * ha) + graphFrame.z * (z * hb)
                     let dir = Self.unit(pt - c)
                     positions.append(pt)
                     aims.append(Aim(anchor: c, distance: ellipsoidRadius(start, along: dir)))
@@ -1164,7 +1367,12 @@ struct SkinMesher {
                     run.append(w)
                 }
                 for k in 1..<run.count { done.insert(EdgeKey(run[k - 1], run[k])) }
-                if neighbours[run[0]].count < 3 && neighbours[run.last!].count >= 3 { run.reverse() }
+                if neighbours[run[0]].count < 3 && neighbours[run.last!].count >= 3 {
+                    run.reverse()
+                } else if let m = mirror, (neighbours[run[0]].count >= 3) == (neighbours[run.last!].count >= 3) {
+                    let a = run[0], b = run.last!
+                    if min(b, m.map[b]) < min(a, m.map[a]) { run.reverse() }
+                }
                 try tube(run, jointRings: jointRings, positions: &positions, faces: &faces, aims: &aims,
                          checkRingPoints: &checkRingPoints)
             }
@@ -1221,10 +1429,13 @@ struct SkinMesher {
         var lastRatio = [Double](repeating: 1.0, count: count)
 
         var faceHits: [(D3, Double)] = []
-        faceHits.reserveCapacity(64)
+        faceHits.reserveCapacity(128)
+        var rawHits: [(position: D3, distanceSq: Double)] = []
+        rawHits.reserveCapacity(64)
         var weightedDirs: [(D3, Double)] = []
-        weightedDirs.reserveCapacity(64)
+        weightedDirs.reserveCapacity(128)
         let tieBand = 0.025
+        let subHitBand = 0.03
 
         for round in 0...5 {
             for k in 0..<nV { currentRays[k].distance = baseRays[k].distance * scale[k] }
@@ -1235,17 +1446,22 @@ struct SkinMesher {
             var settled = true
 
             for j in activeJoints where jointDirty[j] {
+                let maxRJ = max(r[j], r2[j])
                 faceHits.removeAll(keepingCapacity: true)
                 var minRatio = Double.infinity
                 for f in jointFaces[j] {
-                    let (pos, dSq) = localSub.closestFace(to: p[j], face: f, positions: fit)
-                    guard dSq.isFinite && dSq > 0 else { continue }
-                    let dist = dSq.squareRoot()
-                    let u = (pos - p[j]) / dist
-                    let re = ellipsoidRadius(j, along: u)
-                    let ratio = dist / re
-                    if ratio < minRatio { minRatio = ratio }
-                    faceHits.append((u, ratio))
+                    rawHits.removeAll(keepingCapacity: true)
+                    let fBestSq = localSub.closestFaceHits(to: p[j], face: f, positions: fit, band: subHitBand, into: &rawHits)
+                    guard fBestSq.isFinite && fBestSq > 0 else { continue }
+                    if fBestSq.squareRoot() / maxRJ > minRatio + tieBand { continue }
+                    for (pos, dSq) in rawHits where dSq.isFinite && dSq > 0 {
+                        let dist = dSq.squareRoot()
+                        let u = (pos - p[j]) / dist
+                        let re = ellipsoidRadius(j, along: u)
+                        let ratio = dist / re
+                        if ratio < minRatio { minRatio = ratio }
+                        faceHits.append((u, ratio))
+                    }
                 }
                 let target = 0.955
                 guard minRatio.isFinite && minRatio < target else { jointDirty[j] = false; continue }
@@ -1272,8 +1488,8 @@ struct SkinMesher {
                         var facing = 0.0
                         for (u, w) in weightedDirs {
                             let a = max(0.0, Self.dot(qd, u))
-                            if a > 0.1 {
-                                let v = w * a * a
+                            if a > 0 {
+                                let v = w * a * a * min(1.0, a / 0.1)
                                 if v > facing { facing = v }
                             }
                         }
@@ -1285,6 +1501,17 @@ struct SkinMesher {
                         let boostT = max(0.0, min(1.0, (0.85 - minRatio) / 0.12))
                         let cap = aims[k].isExtra ? (1.55 + 0.75 * boostT) : (1.35 + 0.50 * boostT)
                         scale[k] = min(scale[k] * (1.0 + boost * facing * weight), cap)
+                        if minRatio < 0.82 && aims[k].isExtra, let builtJ = built[joint] {
+                            let re = ellipsoidRadius(joint, along: d)
+                            let startD = ((positions[k] - p[joint]) * (positions[k] - p[joint])).sum().squareRoot()
+                            let rm = planeRoom(joint, builtJ.rings, along: d, margin: builtJ.extraMargin ?? 1.35)
+                            let targetMax = min(max(3.8 * re, startD * 2.8), max(startD, rm))
+                            let grown = min(currentRays[k].maxDist * (1.0 + boost * facing * 1.5), targetMax)
+                            if grown > currentRays[k].maxDist + 1e-6 * re {
+                                currentRays[k].maxDist = grown
+                                movedAny = true
+                            }
+                        }
                         if scale[k] > prev + 1e-6 { movedAny = true }
                     }
                     if !movedAny { jointDirty[j] = false }
@@ -1297,12 +1524,16 @@ struct SkinMesher {
                 faceHits.removeAll(keepingCapacity: true)
                 var minRatio = Double.infinity
                 for f in fl {
-                    let (pos, dSq) = localSub.closestFace(to: p[rp], face: f, positions: fit)
-                    guard dSq.isFinite && dSq > 0 else { continue }
-                    let dist = dSq.squareRoot()
-                    let ratio = dist / minR
-                    if ratio < minRatio { minRatio = ratio }
-                    faceHits.append(((pos - p[rp]) / dist, ratio))
+                    rawHits.removeAll(keepingCapacity: true)
+                    let fBestSq = localSub.closestFaceHits(to: p[rp], face: f, positions: fit, band: subHitBand, into: &rawHits)
+                    guard fBestSq.isFinite && fBestSq > 0 else { continue }
+                    if fBestSq.squareRoot() / minR > minRatio + tieBand { continue }
+                    for (pos, dSq) in rawHits where dSq.isFinite && dSq > 0 {
+                        let dist = dSq.squareRoot()
+                        let ratio = dist / minR
+                        if ratio < minRatio { minRatio = ratio }
+                        faceHits.append(((pos - p[rp]) / dist, ratio))
+                    }
                 }
                 let isLeaf = neighbours[rp].count == 1
                 let target = isLeaf ? 0.88 : 0.89
@@ -1329,8 +1560,8 @@ struct SkinMesher {
                         var facing = 0.0
                         for (u, w) in weightedDirs {
                             let a = max(0.0, Self.dot(qd, u))
-                            if a > 0.05 {
-                                let v = w * a
+                            if a > 0 {
+                                let v = w * a * min(1.0, a / 0.05)
                                 if v > facing { facing = v }
                             }
                         }
@@ -1356,12 +1587,6 @@ struct SkinMesher {
             builder.face(face, Self.projected(face.map { positions[$0] }, size: size), part: 0)
         }
         return try builder.build()
-    }
-
-    static func mirrored(_ v: D3, _ m: Mirror) -> D3 {
-        var v = v
-        v[m.axis] = -v[m.axis]
-        return v
     }
 
     /// Pending ring before RMF twist is applied; `fanAxis` / `fanMitre` handle acute bends cleanly without crossing the mitre plane.
@@ -1400,7 +1625,22 @@ struct SkinMesher {
             } else if i == 0 || i == last {
                 let t = Self.unit(i == 0 ? p[run[1]] - p[v] : p[v] - p[run[i - 1]])
                 let ell = isElliptical(v)
-                let (s, th) = ringSide(t, elliptical: ell)
+                var runFallback: D3? = nil
+                if i == 0 && first == nil && last >= 2 {
+                    for sIdx in 1..<last {
+                        let d = Self.unit(p[run[sIdx + 1]] - p[run[sIdx]])
+                        if abs(Self.dot(t, d)) < 0.95 { runFallback = d; break }
+                    }
+                }
+                let (s, th): (D3, D3)
+                if let m = mirror, m.map[v] < v {
+                    let tfb = runFallback.map { Self.mirrored($0, m) }
+                    let (ts, tth) = ringSide(Self.mirrored(t, m), elliptical: ell, fallback: tfb)
+                    s = Self.mirrored(ts, m)
+                    th = tth != .zero ? Self.mirrored(tth, m) : .zero
+                } else {
+                    (s, th) = ringSide(t, elliptical: ell, fallback: runFallback)
+                }
                 let isFlat = flat.contains(v)
                 let ring = Ring(center: p[v], t: t, s: s, radius: r[v], radiusB: r2[v], through: th)
                 let nb = i == 0 ? run[1] : run[i - 1]
@@ -1572,11 +1812,15 @@ struct SkinMesher {
                     ring.s = Self.rotate(sides[i], about: ring.t, by: twist * along[i] / max(along[end], 1e-30))
                 } else {
                     // Align elliptical ring corners with its principal (across, through) axes, picking the
-                    // quarter-turn closest to the carried RMF side so the tube does not twist.
-                    let ac = Self.unit(Self.cross(ring.through != .zero ? ring.through : Self.throughAxis(for: ring.t), ring.t))
-                    let delta = atan2(Self.dot(Self.cross(sides[i], ac), ring.t), Self.dot(sides[i], ac))
-                    let q = Self.roundHalfZero(delta / (.pi / 2))
-                    ring.s = Self.rotate(ac, about: ring.t, by: -q * .pi / 2)
+                    // quarter-turn closest to the carried RMF side in a reflection-equivariant way.
+                    let th = ring.through != .zero ? ring.through : throughAxis(for: ring.t)
+                    let ac = Self.unit(Self.cross(th, ring.t))
+                    let da = Self.dot(sides[i], ac), dt = Self.dot(sides[i], th)
+                    if abs(da) >= abs(dt) - 1e-4 {
+                        ring.s = da >= 0 ? ac : -ac
+                    } else {
+                        ring.s = dt >= 0 ? th : -th
+                    }
                 }
                 let baseAim = specs[i].aim!
                 let spec = specs[i]
@@ -1620,6 +1864,9 @@ struct SkinMesher {
                         let rbF = spec.fanRb0 + (spec.fanRb1 - spec.fanRb0) * fracF
                         var localRingF = ring
                         localRingF.center = anchorF; localRingF.radius = raF; localRingF.radiusB = rbF
+                        if localRingF.through == .zero && localRingF.isElliptical {
+                            localRingF.through = throughAxis(for: ring.t)
+                        }
                         var pos = anchorF + o * (raF / max(ring.radius, 1e-12))
                         var a = baseAim
                         if spec.fanOuterScale < 0.99 && proj <= 0 {
@@ -1653,7 +1900,7 @@ struct SkinMesher {
                             // Tip cap on an elliptical free end: ellipsoid `(r, r, r2)` in the ring's `(t, across, through)` frame.
                             let v = i == 0 ? run[0] : run[last]
                             let dTip = Self.unit(corner - a.anchor)
-                            let th = ring.through != .zero ? ring.through : Self.throughAxis(for: ring.t)
+                            let th = ring.through != .zero ? ring.through : throughAxis(for: ring.t)
                             let ac = Self.unit(Self.cross(th, ring.t))
                             let ct = Self.dot(dTip, ring.t) / r[v]
                             let ca = Self.dot(dTip, ac) / r[v]
@@ -1732,7 +1979,7 @@ struct SkinMesher {
         }
         guard twin.indices.allSatisfy({ twin[twin[$0]] == $0 }) else { return }
         for v in positions.indices where twin[v] >= v {
-            if twin[v] == v { positions[v][m.axis] = m.center } else { positions[twin[v]] = reflect(positions[v], m) }
+            if twin[v] == v { positions[v] = snapToPlane(positions[v], m) } else { positions[twin[v]] = reflect(positions[v], m) }
         }
     }
 
