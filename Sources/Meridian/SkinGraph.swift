@@ -131,8 +131,13 @@ public struct SkinGraph: Codable, Sendable, Equatable {
     /// A joint at every point, each the child of its neighbour toward the
     /// middle of its tree. The middle is the point whose farthest point along
     /// the links is nearest; among equals, one on the mirror plane of a
-    /// symmetric graph, then the lowest index. Rotations are identity; a tip
-    /// joint gets a tail as long as its radius, pointing on along its link.
+    /// symmetric graph, then the lowest index. Rotations are identity. A round
+    /// tip joint sits at its point with a tail as long as its radius along its
+    /// link. A flat-end tip joint (in `flatEnds`) is pulled inward along its
+    /// link by 25% of the link length with a tail of 15% (ending 10% inside,
+    /// past the 13/162 Catmull-Clark cap pullback), and a root flat end is
+    /// pulled inward by 10%, so every joint and tail stays strictly inside both
+    /// the cage and the subdivided surface.
     public func skeleton() throws -> Skeleton {
         try validate()
         let n = points.count
@@ -175,12 +180,24 @@ public struct SkinGraph: Codable, Sendable, Equatable {
                 }
             }
         }
+        let flatSet = Set(flatEnds ?? [])
+        var worldPos = points
+        for v in flatSet where neighbours[v].count == 1 {
+            let (nb, linkLen) = neighbours[v][0]
+            let dir = normalized(points[v] - points[nb])
+            let inset: Float = parent[v] >= 0 ? 0.25 : 0.10
+            worldPos[v] = points[v] - dir * (inset * linkLen)
+        }
         let label = names ?? (0..<n).map { "joint\($0)" }
         let joints = order.map { v -> SkeletonJoint in
             let up = parent[v]
             var joint = SkeletonJoint(name: label[v], parent: up >= 0 ? label[up] : nil,
-                                      position: up >= 0 ? points[v] - points[up] : points[v])
-            if up >= 0 && neighbours[v].count == 1 { joint.tail = normalized(points[v] - points[up]) * radii[v] }
+                                      position: up >= 0 ? worldPos[v] - worldPos[up] : worldPos[v])
+            if up >= 0 && neighbours[v].count == 1 {
+                let delta = points[v] - points[up]
+                let dir = normalized(delta)
+                joint.tail = flatSet.contains(v) ? dir * (0.15 * length(delta)) : dir * radii[v]
+            }
             return joint
         }
         return try Skeleton(joints: joints).validated()
