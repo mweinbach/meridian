@@ -69,7 +69,7 @@ extension PolyEdit {
         "sharp": "Mark sharp", "crease": "Crease", "autoSmooth": "Auto smooth", "part": "Assign part",
         "boolean": "Boolean", "decimate": "Decimate", "repair": "Repair", "unwrap": "Unwrap",
         "limitedDissolve": "Limited dissolve", "spin": "Spin", "extrudeAlong": "Extrude along path",
-        "deform": "Deform", "displace": "Displace",
+        "deform": "Deform", "displace": "Displace", "voxelRemesh": "Voxel remesh",
     ]
 
     static let symbols: [String: String] = [
@@ -85,6 +85,7 @@ extension PolyEdit {
         "boolean": "square.on.circle", "decimate": "triangle.inset.filled", "repair": "bandage", "unwrap": "map",
         "limitedDissolve": "square.dashed.inset.filled", "spin": "arrow.triangle.2.circlepath",
         "extrudeAlong": "point.topleft.down.to.point.bottomright.curvepath", "deform": "wave.3.right", "displace": "water.waves",
+        "voxelRemesh": "cube.transparent",
     ]
 
     var title: String {
@@ -174,7 +175,7 @@ extension PolyEdit {
     }
 
     /// Kinds that always act on the whole mesh and never read `select`.
-    static let whole: Set<String> = ["mirror", "array", "solidify", "subdivide", "boolean", "decimate", "repair"]
+    static let whole: Set<String> = ["mirror", "array", "solidify", "subdivide", "boolean", "decimate", "repair", "voxelRemesh"]
 
     /// One line for a stack row: values, then what the edit acts on.
     var detail: String {

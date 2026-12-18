@@ -111,6 +111,7 @@ extension MeshTool {
         MeshTool("boolean", PolyEdit.titles["boolean"]!, in: .modifiers) { $0.addMeshBoolean() },
         .edit("decimate", in: .modifiers, whole: true) { edit, _ in edit.modifier.ratio = 0.5 },
         .edit("repair", in: .modifiers, whole: true),
+        .edit("voxelRemesh", in: .modifiers, whole: true) { edit, _ in edit.modifier.resolution = 32 },
         .edit("unwrap", in: .modifiers, whole: true) { edit, session in
             // Selected edges become seams; a face or vertex selection says nothing about seams.
             edit.select = session.element == .edge ? session.selector : nil
