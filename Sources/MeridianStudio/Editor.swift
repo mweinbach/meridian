@@ -138,6 +138,7 @@ enum StudioError: LocalizedError {
     /// The Bake panel for one low object; see DetailBakeSession.swift.
     @Published var detailBake: DetailBakeSession? { didSet { viewport?.refreshGuides() } }
     var posePreview: PosePreview?
+    var retopologyShown: RetopologyStage?
     /// The document and key selection a timeline drag or keyed transform started from.
     var timelineOrigin: (doc: Cutscene, selection: Set<KeyRef>)?
     var keyClipboard: KeyClipboard?

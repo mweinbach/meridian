@@ -6,7 +6,7 @@ import Meridian
 @MainActor struct MeshTool: Identifiable {
     enum Group: String, CaseIterable {
         case build = "Build", cut = "Cut", join = "Join", remove = "Remove", normals = "Normals"
-        case shading = "Shading", generate = "Generate", modifiers = "Modifiers"
+        case shading = "Shading", generate = "Generate", modifiers = "Modifiers", retopology = "Retopology"
     }
     nonisolated let id: String
     let title: String
@@ -76,7 +76,7 @@ import Meridian
             edit.offset = V3(max(0.01, bounds.high.x - bounds.low.x), 0, 0)
         },
         .edit("solidify", in: .generate, whole: true) { edit, _ in edit.amount = 0.1 },
-    ] + modifiers
+    ] + modifiers + retopology
 
     static func named(_ id: String) -> MeshTool? { all.first { $0.id == id } }
 }
