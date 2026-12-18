@@ -375,6 +375,45 @@ import XCTest
         XCTAssertEqual(recorded.brush.samples[0].position.x, -0.25, accuracy: 1e-4)
         XCTAssertEqual(recorded.brush.samples[1].position.x, 0.0, accuracy: 1e-4)
         XCTAssertEqual(recorded.brush.samples[2].position.x, 0.25, accuracy: 1e-4)
+
+        // Studio's paintThrough produces the exact same bytes as paintStrokes for the same stroke.
+        let studioMaps = open.canvas.maps()
+        try call(#"{"op":"paintSurface","name":"Options agent","source":"Crate","width":256,"height":256,"base":{"color":[0.32,0.2,0.11],"roughness":0.7,"metallic":0},"layers":[{"name":"Paint","kind":"paint"}]}"#)
+        let sent = String(decoding: try JSONEncoder().encode([recorded]), as: UTF8.self)
+        try call(#"{"op":"paintStrokes","name":"Options agent","layer":"Paint","strokes":\#(sent)}"#)
+        _ = try call(#"{"op":"flattenPaint","name":"Options agent"}"#)
+        for map in ["color", "normal", "orm"] {
+            let written = try XCTUnwrap(editor.readPaintFile(try editor.paintFolder("Options agent") + "/" + map + ".png", root: editor.root))
+            XCTAssertEqual(written, studioMaps[map], "paintThrough \(map) differs between Studio and agent")
+        }
+
+        // Also check paintThrough across both faces of a thin fin between Studio and agent.
+        editor.leavePaintMode()
+        try place("Fin", form: #"{"kind":"box","size":[0.02,0.2,0.2]}"#, at: D3(0, 0.5, 0))
+        let finOpen = try makeDocument("Fin studio", size: 256)
+        editor.changePaint {
+            $0.brush.paintThrough = true
+            $0.brush.depth = 0.04
+            $0.brush.dots = false
+            $0.brush.radius = 0.03
+            $0.brush.color = V3(0.9, 0.1, 0.1)
+            $0.brush.strength = 1
+            $0.brush.falloff = .constant
+        }
+        editor.beginPaintStroke(at: PaintHit(point: V3(0.01, 0, 0), normal: V3(1, 0, 0)), pressure: 1)
+        editor.endPaintStroke()
+        let finStroke = try XCTUnwrap(finOpen.canvas.document.layer("Paint")?.strokes?.last)
+        let finStudioMaps = finOpen.canvas.maps()
+        try call(#"{"op":"paintSurface","name":"Fin agent","source":"Fin","width":256,"height":256,"base":{"color":[0.32,0.2,0.11],"roughness":0.7,"metallic":0},"layers":[{"name":"Paint","kind":"paint"}]}"#)
+        let finSent = String(decoding: try JSONEncoder().encode([finStroke]), as: UTF8.self)
+        try call(#"{"op":"paintStrokes","name":"Fin agent","layer":"Paint","strokes":\#(finSent)}"#)
+        _ = try call(#"{"op":"flattenPaint","name":"Fin agent"}"#)
+        for map in ["color", "normal", "orm"] {
+            let written = try XCTUnwrap(editor.readPaintFile(try editor.paintFolder("Fin agent") + "/" + map + ".png", root: editor.root))
+            XCTAssertEqual(written, finStudioMaps[map], "thin-fin paintThrough \(map) differs between Studio and agent")
+        }
+        let back = try XCTUnwrap(finOpen.canvas.shownValues(at: V3(-0.01, 0, 0))?.color)
+        XCTAssertGreaterThan(back.x, 0.8, "thin fin back face painted from Studio")
     }
 
     private func render(width: Int, height: Int, camera: Camera? = nil) throws -> NSBitmapImageRep {

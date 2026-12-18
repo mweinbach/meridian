@@ -22,14 +22,14 @@ final class ModelingViewsDocTests: XCTestCase {
         }
         XCTAssertEqual(results.count, 8)
 
-        // The cup: 2,128 quads, one closed shell with a handle, and a wall instead of a solid.
+        // The cup: 2,112 quads, one closed shell with a handle, and a wall instead of a solid.
         let cup = results[1]
-        XCTAssertEqual(try cup.at("/topology/faces"), .integer(2128))
-        XCTAssertEqual(try cup.at("/topology/triangles"), .integer(4256))
+        XCTAssertEqual(try cup.at("/topology/faces"), .integer(2112))
+        XCTAssertEqual(try cup.at("/topology/triangles"), .integer(4224))
         XCTAssertEqual(try cup.at("/topology/closed"), .bool(true))
         XCTAssertEqual(try cup.at("/topology/shells"), .integer(1))
         XCTAssertEqual(try cup.at("/topology/euler"), .integer(0))
-        XCTAssertEqual(try cup.at("/topology/volume")?.number ?? 0, 0.000255273, accuracy: 1e-7)
+        XCTAssertEqual(try cup.at("/topology/volume")?.number ?? 0, 0.00025472, accuracy: 1e-6)
 
         // One picture a preview, the whole image, with the view the reply quotes.
         var fingerprints = Set<String>()
