@@ -9,7 +9,9 @@ import XCTest
 /// offsets at concave corners. Both digests were taken again when Software
 /// switched to Metal's daytime procedural sky and height-attenuated fog (and
 /// the rasteriser matched Metal's indirect ambient, grazing Fresnel and
-/// height-correlated Smith masking).
+/// height-correlated Smith masking). The rasterised digest was updated again
+/// when Software matched Metal's fixed 2048 near shadow map size instead of
+/// scaling down to 256 at 48 x 32.
 final class NoEmissionGoldenTests: XCTestCase {
     private func quad(_ corners: [V3], normal: V3) -> Mesh {
         let uvs = [V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)]
@@ -54,5 +56,5 @@ final class NoEmissionGoldenTests: XCTestCase {
     }
 
     static let traced: UInt64 = 8876475624623032372
-    static let rasterised: UInt64 = 6845781678475498539
+    static let rasterised: UInt64 = 13833476887795444002
 }
