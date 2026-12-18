@@ -32,16 +32,21 @@ final class SVGImportTests: XCTestCase {
         XCTAssertEqual(result.low.x, -0.9, accuracy: 1e-5)
         XCTAssertEqual(result.high.x, 0.9, accuracy: 1e-5)
         XCTAssertEqual(result.high.y, 0.4, accuracy: 1e-5)
-        let curve = CurveShape(splines: result.splines, resolution: SplineResolution(segments: 16), fill: CurveFill(depth: 0.1))
+        let curve = CurveShape(splines: result.splines, resolution: SplineResolution(segments: 16),
+                               fill: CurveFill(depth: 0.1, parts: result.splineParts))
         let mesh = try curve.polygons()
         XCTAssertTrue(mesh.isClosed)
         XCTAssertGreaterThan(CurveGeometry.volume(mesh), 0)
-        // Ring: π(0.4² - 0.2²); the white circle is painted too, so the square stays whole:
+        // Ring: π(0.4² - 0.2²); the white circle is painted too, so square and circle cover
         // 0.8² less the corner rounding; the bar: 0.1 × 0.05.
         let ring = Double.pi * (0.16 - 0.04), square = 0.64 - (4 - .pi) * 0.01, bar = 0.005
         XCTAssertEqual(CurveGeometry.area(mesh, facing: V3(0, 0, 1)), ring + square + bar, accuracy: 0.004)
-        // Shells: the ring, the square, and the bar, turned upright in the gap between them.
-        XCTAssertEqual(Set(mesh.shells()).count, 3)
+        // Three colours make three parts: the white circle cuts its own place out of the square.
+        // Shells: the ring, the holed square, the circle, and the bar, upright in the gap.
+        XCTAssertEqual(result.parts.map(\.hex), ["#000000", "#123456", "#ffffff"])
+        XCTAssertEqual(Set(mesh.shells()).count, 4)
+        let united = try SVGImport(scale: 0.01, colors: .unite).read(Self.logo)
+        XCTAssertEqual(Set(try CurveShape(splines: united.splines, fill: CurveFill(depth: 0.1)).polygons().shells()).count, 3)
     }
 
     func testFillRulesAndOrientationMakeTheUnion() throws {

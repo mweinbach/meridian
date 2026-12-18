@@ -2,23 +2,44 @@ import Foundation
 
 /// Reads the drawn geometry of an SVG document as splines: paths, rectangles
 /// (with rounded corners), circles, ellipses, lines, polylines and polygons,
-/// through nested groups and their transforms. Filled shapes become closed
-/// splines oriented so that a nonzero fill of them all is the union of what
-/// each shape paints under its own fill rule; when nothing is filled, stroked
-/// shapes become splines whose point radius is half the stroke width, ready
-/// to be swept as tubes. The y axis points up, and colours are not kept.
+/// through nested groups, `use` of `defs` and `symbol` content, nested `svg`
+/// viewports and their transforms, styled by attributes, `<style>` rules and
+/// style attributes in SVG's order of precedence. The y axis points up.
+///
+/// Filled shapes become closed splines. With `colors` `unite` they are oriented
+/// so that a nonzero fill of them all is the union of what each paints under its
+/// own fill rule. With `parts` (the default when fills use more than one colour)
+/// shapes stack in painter's order: each keeps only what later shapes leave
+/// uncovered, and each colour becomes a part, in order of first appearance.
+/// Strokes become `ribbon` areas filled with the rest (respecting width, joins
+/// and caps), or with `tube` (default) are skipped beside fills; when nothing
+/// is filled, tube strokes become splines whose point radius is half the stroke
+/// width, ready to be swept.
 public struct SVGImport: Sendable {
+    public enum Colors: String, Codable, Sendable, CaseIterable { case unite, parts }
+    public enum Strokes: String, Codable, Sendable, CaseIterable { case tube, ribbon }
+
     /// Meters per SVG unit (default 0.001: a pixel becomes a millimeter).
     public var scale: Double?
     /// Fit the larger side of the drawing to this many meters instead.
     public var size: Double?
     /// Move the drawing's center to the origin (default true).
     public var center: Bool?
+    public var colors: Colors?
+    public var strokes: Strokes?
 
-    public init(scale: Double? = nil, size: Double? = nil, center: Bool? = nil) {
+    public init(scale: Double? = nil, size: Double? = nil, center: Bool? = nil, colors: Colors? = nil, strokes: Strokes? = nil) {
         self.scale = scale
         self.size = size
         self.center = center
+        self.colors = colors
+        self.strokes = strokes
+    }
+
+    /// One colour part: its sRGB colour as hex, and in linear light.
+    public struct Part: Sendable, Equatable {
+        public var hex: String
+        public var linear: SIMD3<Double>
     }
 
     public struct Result: Sendable {
@@ -29,6 +50,12 @@ public struct SVGImport: Sendable {
         public var skipped: [String: Int]
         /// Bounds of the result in meters, in the XY plane.
         public var low, high: SIMD2<Double>
+        /// The colours of the filled result: one per part with `parts`, the first colour with `unite`.
+        public var parts: [Part] = []
+        /// The part of each spline, with `parts`.
+        public var splineParts: [Int]?
+        /// What was approximated or ignored, such as gradients and clip paths.
+        public var notes: [String] = []
     }
 
     /// One drawn shape in document units, before scaling.
@@ -36,26 +63,99 @@ public struct SVGImport: Sendable {
         var steps: [OutlineStep]
         var fill: PlanarFill?
         var stroke: Double?
+        var color = SIMD3<Double>(0, 0, 0)
+        var strokeColor = SIMD3<Double>(0, 0, 0)
+        var join = "miter", cap = "butt"
+        var miterLimit = 4.0
+    }
+
+    /// A painted area in document units: loops wound so a nonzero fill of them is what it paints.
+    struct Painted {
+        var loops: [PlanarLoop]
+        var color: SIMD3<Double>
     }
 
     public func read(_ text: String) throws -> Result {
         guard scale.map({ $0 > 0 && $0 <= 1e6 }) != false else { throw ModelingError("SVG scale must be above 0 and at most 1000000 meters per unit") }
         guard size.map({ $0 > 0 && $0 <= 1e6 }) != false else { throw ModelingError("SVG size must be above 0 and at most 1000000 meters") }
         guard scale == nil || size == nil else { throw ModelingError("Give an SVG scale or a size, not both") }
-        var skipped: [String: Int] = [:]
-        let drawn = try SVGReader(text).shapes(skipped: &skipped)
-        let fills = drawn.filter { $0.fill != nil }
-        let filled = !fills.isEmpty
-        var contours: [(steps: [OutlineStep], radius: Double?)] = []
-        if filled {
-            for shape in fills { contours += try Self.oriented(shape).map { ($0, nil) } }
-            for shape in drawn where shape.fill == nil { skipped["stroke-only shape", default: 0] += shape.stroke == nil ? 0 : 1 }
+        var report = SVGReader.Report()
+        let drawn = try SVGReader(text).shapes(report: &report)
+        let ribbons = strokes == .ribbon
+        let filled = drawn.contains { $0.fill != nil || (ribbons && $0.stroke != nil) }
+        // Distinct colours by their 8-bit hex, in order of first appearance.
+        var palette: [String] = [], colours: [SIMD3<Double>] = []
+        func index(_ c: SIMD3<Double>) -> Int {
+            let key = SVGColor.hex(c)
+            if let k = palette.firstIndex(of: key) { return k }
+            palette.append(key)
+            colours.append(c)
+            return palette.count - 1
+        }
+        var docLow = D2(repeating: .infinity), docHigh = D2(repeating: -.infinity)
+        for shape in drawn {
+            for step in shape.steps { for p in Self.points(step) { docLow = pointwiseMin(docLow, p); docHigh = pointwiseMax(docHigh, p) } }
+        }
+        let docExtent = max(docHigh.x - docLow.x, docHigh.y - docLow.y)
+        let tolerance = max(docExtent, 1e-9) * 1e-4
+        for shape in drawn {
+            if shape.fill != nil { _ = index(shape.color) }
+            if ribbons, shape.stroke != nil { _ = index(shape.strokeColor) }
+        }
+        let mode = colors ?? (palette.count > 1 ? .parts : .unite)
+        var contours: [(steps: [OutlineStep], radius: Double?, part: Int)] = []
+        func ribbon(_ shape: SVGImport.Drawn) -> [PlanarLoop] {
+            SVGStrokeOutline(width: shape.stroke!, join: shape.join, cap: shape.cap, miterLimit: shape.miterLimit, tolerance: tolerance)
+                .loops(shape.steps)
+        }
+        if filled && mode == .parts {
+            // Painter's order: each painted area keeps what later ones leave uncovered.
+            var painted: [Painted] = []
+            for shape in drawn {
+                if let rule = shape.fill {
+                    let loops = Self.contours(shape.steps).flatMap { Outlines.loops($0, tolerance: tolerance) { $0 } }
+                    painted.append(Painted(loops: try PlanarLoops.resolve(loops, rule: rule).flatMap { [$0.outer] + $0.holes },
+                                           color: shape.color))
+                }
+                if ribbons, shape.stroke != nil {
+                    painted.append(Painted(loops: try PlanarLoops.resolve(ribbon(shape), rule: .nonzero).flatMap { [$0.outer] + $0.holes },
+                                           color: shape.strokeColor))
+                }
+            }
+            var covered: [PlanarLoop] = [], byPart = [[PlanarLoop]](repeating: [], count: palette.count)
+            for item in painted.reversed() where !item.loops.isEmpty {
+                // Inside the item has winding 1, inside what covers it 2 more: keep winding exactly 1.
+                let visible = try PlanarLoops.resolve(item.loops + covered + covered) { $0 == 1 }
+                byPart[index(item.color)] += visible.flatMap { [$0.outer] + $0.holes }
+                covered = try PlanarLoops.resolve(item.loops + covered, rule: .nonzero).flatMap { [$0.outer] + $0.holes }
+            }
+            for (part, loops) in byPart.enumerated() {
+                for area in try PlanarLoops.resolve(loops, rule: .nonzero) {
+                    for loop in [area.outer] + area.holes {
+                        contours.append(([.move(loop.points[0])] + loop.points.dropFirst().map { .line($0) } + [.close], nil, part))
+                    }
+                }
+            }
+            if !ribbons { report.skipped["stroke-only shape", default: 0] += drawn.filter { $0.fill == nil && $0.stroke != nil }.count }
+        } else if filled {
+            for shape in drawn where shape.fill != nil { contours += try Self.oriented(shape).map { ($0, nil, 0) } }
+            if ribbons {
+                for shape in drawn where shape.stroke != nil {
+                    for area in try PlanarLoops.resolve(ribbon(shape), rule: .nonzero) {
+                        for loop in [area.outer] + area.holes {
+                            contours.append(([.move(loop.points[0])] + loop.points.dropFirst().map { .line($0) } + [.close], nil, 0))
+                        }
+                    }
+                }
+            } else {
+                for shape in drawn where shape.fill == nil { report.skipped["stroke-only shape", default: 0] += shape.stroke == nil ? 0 : 1 }
+            }
         } else {
             for shape in drawn where shape.stroke != nil {
-                contours += Self.contours(shape.steps).map { ($0, shape.stroke! / 2) }
+                contours += Self.contours(shape.steps).map { ($0, shape.stroke! / 2, 0) }
             }
         }
-        skipped = skipped.filter { $0.value > 0 }
+        let skipped = report.skipped.filter { $0.value > 0 }
         guard !contours.isEmpty else { throw ModelingError("The SVG draws no filled or stroked shapes") }
         var low = D2(repeating: .infinity), high = D2(repeating: -.infinity)
         for contour in contours {
@@ -71,7 +171,7 @@ public struct SVGImport: Sendable {
             let q = centered ? p - middle : p
             return D2(q.x * factor, -q.y * factor)
         }
-        var splines: [Spline] = []
+        var splines: [Spline] = [], parts: [Int] = []
         for contour in contours {
             for var spline in Outlines.splines(contour.steps, transform: place) {
                 // Flipping y mirrors the drawing; reverse to keep filled areas on the left.
@@ -80,6 +180,7 @@ public struct SVGImport: Sendable {
                     for k in spline.points.indices { spline.points[k].radius = Float(max(r * factor, 1e-6)) }
                 }
                 splines.append(spline)
+                parts.append(contour.part)
             }
         }
         guard splines.count <= 4096 else { throw ModelingError("The SVG makes \(splines.count) splines; a curve shape holds at most 4096") }
@@ -87,7 +188,17 @@ public struct SVGImport: Sendable {
         var outLow = D2(repeating: .infinity), outHigh = D2(repeating: -.infinity)
         for s in splines { for p in s.points { outLow = pointwiseMin(outLow, D2(Double(p.position.x), Double(p.position.y)))
             outHigh = pointwiseMax(outHigh, D2(Double(p.position.x), Double(p.position.y))) } }
-        return Result(splines: splines, filled: filled, skipped: skipped, low: outLow, high: outHigh)
+        var result = Result(splines: splines, filled: filled, skipped: skipped, low: outLow, high: outHigh)
+        result.notes = report.notes
+        if filled && mode == .parts {
+            // Colours wholly covered by later shapes make no part.
+            let kept = Set(parts).sorted()
+            result.parts = kept.map { Part(hex: SVGColor.hex(colours[$0]), linear: SVGColor.linear(colours[$0])) }
+            result.splineParts = parts.map { kept.firstIndex(of: $0)! }
+        } else if filled, let first = colours.first {
+            result.parts = [Part(hex: SVGColor.hex(first), linear: SVGColor.linear(first))]
+        }
+        return result
     }
 
     static func points(_ step: OutlineStep) -> [D2] {
@@ -185,22 +296,40 @@ public struct SVGImport: Sendable {
     }
 }
 
-/// A small XML reader for the SVG subset that draws geometry.
+/// A small XML reader for the SVG subset that draws geometry: the element tree, `<style>` rules,
+/// `use` of `defs` and `symbol` content, nested `svg` viewports, and fill and stroke paint.
 struct SVGReader {
     struct Element {
         var name: String
         var attributes: [String: String]
         var closing: Bool
         var empty: Bool
+        /// The text inside a `style` element.
+        var text = ""
+    }
+
+    struct Node {
+        var name: String
+        var attributes: [String: String]
+        var children: [Int] = []
+        var text = ""
     }
 
     struct Style {
         var transform = Affine()
         var fill: PlanarFill? = .nonzero
         var fillRule: PlanarFill = .nonzero
+        var fillPaint = "black"
         var stroke = false
+        var strokePaint = "none"
         var strokeWidth = 1.0
+        var join = "miter"
+        var cap = "butt"
+        var miterLimit = 4.0
+        var color = "black"
         var hidden = false
+        /// The size of the nearest viewport, for percentages.
+        var viewport = D2(100, 100)
     }
 
     /// A 2D affine map: x' = a x + c y + e, y' = b x + d y + f.
@@ -222,45 +351,207 @@ struct SVGReader {
     static let drawn: Set<String> = ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]
     static let hiddenContainers: Set<String> = ["defs", "clipPath", "mask", "symbol", "pattern", "marker", "style", "title",
                                                 "desc", "metadata", "linearGradient", "radialGradient", "filter"]
+    /// Properties that may be written as attributes as well as in CSS.
+    static let presentation = ["fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linejoin", "stroke-linecap",
+                               "stroke-miterlimit", "stroke-opacity", "display", "visibility", "color", "opacity", "stop-color"]
 
-    func shapes(skipped: inout [String: Int]) throws -> [SVGImport.Drawn] {
-        var result: [SVGImport.Drawn] = [], stack: [(name: String, style: Style)] = [("", Style())], hiddenDepth = 0
-        var sawRoot = false
+    /// What reading found besides shapes: elements skipped, and notes on what was approximated or ignored.
+    struct Report {
+        var skipped: [String: Int] = [:]
+        var notes: [String] = []
+        mutating func note(_ text: String) { if !notes.contains(text) { notes.append(text) } }
+    }
+
+    /// The element tree; node 0 holds the top-level elements.
+    func tree() throws -> [Node] {
+        var nodes = [Node(name: "", attributes: [:])], stack = [0]
         for element in try elements() {
             if element.closing {
                 if stack.count > 1 { stack.removeLast() }
-                if hiddenDepth > 0 { hiddenDepth -= 1 }
                 continue
             }
             let name = element.name.split(separator: ":").last.map(String.init) ?? element.name
-            if name == "svg" { sawRoot = true }
-            let style = try Self.style(element.attributes, parent: stack.last!.style)
-            let hidden = hiddenDepth > 0 || Self.hiddenContainers.contains(name)
-            if !element.empty {
-                stack.append((name, style))
-                if hidden { hiddenDepth += 1 }
-            }
-            guard !hidden, !style.hidden else { continue }
-            if Self.drawn.contains(name) {
-                let steps = try Self.outline(name, element.attributes).map { step -> OutlineStep in
-                    switch step {
-                    case .move(let p): .move(style.transform.apply(p))
-                    case .line(let p): .line(style.transform.apply(p))
-                    case .quad(let q, let p): .quad(style.transform.apply(q), style.transform.apply(p))
-                    case .cubic(let a, let b, let p): .cubic(style.transform.apply(a), style.transform.apply(b), style.transform.apply(p))
-                    case .close: .close
-                    }
+            nodes.append(Node(name: name, attributes: element.attributes, text: element.text))
+            nodes[stack.last!].children.append(nodes.count - 1)
+            if !element.empty { stack.append(nodes.count - 1) }
+        }
+        return nodes
+    }
+
+    func shapes(report: inout Report) throws -> [SVGImport.Drawn] {
+        let nodes = try tree()
+        guard nodes.contains(where: { $0.name == "svg" }) else { throw ModelingError("The file is not an SVG document: it has no svg element") }
+        var sheet = SVGStyleSheet(), ids: [String: Int] = [:]
+        for (k, node) in nodes.enumerated() {
+            if node.name == "style" { sheet.add(node.text) }
+            if let id = node.attributes["id"], ids[id] == nil { ids[id] = k }
+        }
+        if sheet.unsupported > 0 { report.note("\(sheet.unsupported) CSS selectors use forms other than type, class and id, and were left out") }
+        var walk = Walk(nodes: nodes, ids: ids, sheet: sheet)
+        for child in nodes[0].children { try walk.visit(child, parent: Style(), depth: 0, using: []) }
+        for (name, count) in walk.report.skipped { report.skipped[name, default: 0] += count }
+        for note in walk.report.notes { report.note(note) }
+        return walk.result
+    }
+
+    /// The walk over the tree that gathers drawn shapes.
+    struct Walk {
+        let nodes: [Node]
+        let ids: [String: Int]
+        let sheet: SVGStyleSheet
+        var result: [SVGImport.Drawn] = []
+        var report = Report()
+        var root = true
+
+        mutating func visit(_ n: Int, parent: Style, depth: Int, using: Set<Int>, viewport given: (Double?, Double?) = (nil, nil)) throws {
+            guard depth <= 64 else { throw ModelingError("The SVG nests elements or use references more than 64 deep") }
+            let node = nodes[n], name = node.name
+            if name == "clipPath" || node.attributes["clip-path"] != nil { report.note("Clip paths are ignored: clipped shapes are read whole") }
+            if name == "mask" || node.attributes["mask"] != nil { report.note("Masks are ignored: masked shapes are read whole") }
+            if SVGReader.hiddenContainers.contains(name) { return }
+            var style = try SVGReader.style(properties(node), transform: node.attributes["transform"], parent: parent)
+            guard !style.hidden else { return }
+            switch name {
+            case "svg":
+                if root { root = false; style.viewport = SVGReader.viewportSize(node.attributes) }
+                else { style = try SVGReader.viewport(node.attributes, style: style, width: given.0, height: given.1) }
+                for child in node.children { try visit(child, parent: style, depth: depth + 1, using: using) }
+            case "g", "a", "switch":
+                for child in node.children { try visit(child, parent: style, depth: depth + 1, using: using) }
+            case "use":
+                let reference = node.attributes["href"] ?? node.attributes["xlink:href"] ?? ""
+                guard reference.hasPrefix("#"), let target = ids[String(reference.dropFirst())] else {
+                    report.note("A use element names \(reference.isEmpty ? "nothing" : reference), which is not in the file; it was skipped")
+                    return
                 }
-                guard !steps.isEmpty else { continue }
-                let fill: PlanarFill? = style.fill == nil || name == "line" ? nil : style.fillRule
-                result.append(SVGImport.Drawn(steps: steps, fill: fill,
-                                              stroke: style.stroke ? style.strokeWidth * style.transform.scale : nil))
-            } else if !["svg", "g", "a", "switch"].contains(name) {
-                skipped[name, default: 0] += 1
+                guard !using.contains(target) else {
+                    throw ModelingError("The SVG's use elements refer to one another in a loop through \(reference)")
+                }
+                let x = try SVGReader.length(node.attributes["x"] ?? "0", of: style.viewport.x)
+                let y = try SVGReader.length(node.attributes["y"] ?? "0", of: style.viewport.y)
+                style.transform = style.transform.then(Affine(e: x, f: y))
+                let width = try node.attributes["width"].map { try SVGReader.length($0, of: style.viewport.x) }
+                let height = try node.attributes["height"].map { try SVGReader.length($0, of: style.viewport.y) }
+                let referred = nodes[target]
+                if referred.name == "symbol" {
+                    var inner = try SVGReader.style(properties(referred), transform: referred.attributes["transform"], parent: style)
+                    guard !inner.hidden else { return }
+                    inner = try SVGReader.viewport(referred.attributes.filter { $0.key != "x" && $0.key != "y" }, style: inner,
+                                                   width: width ?? 0, height: height ?? 0, symbol: true)
+                    for child in referred.children { try visit(child, parent: inner, depth: depth + 1, using: using.union([target])) }
+                } else {
+                    try visit(target, parent: style, depth: depth + 1, using: using.union([target]), viewport: (width, height))
+                }
+            default:
+                if SVGReader.drawn.contains(name) { try draw(node, style) }
+                else { report.skipped[name, default: 0] += 1 }
             }
         }
-        guard sawRoot else { throw ModelingError("The file is not an SVG document: it has no svg element") }
-        return result
+
+        /// The element's properties, lowest precedence first: presentation attributes, CSS rules, its style
+        /// attribute, then `!important` rules.
+        func properties(_ node: Node) -> [String: String] {
+            var result: [String: String] = [:]
+            for key in SVGReader.presentation { if let v = node.attributes[key] { result[key] = v } }
+            let classes = (node.attributes["class"] ?? "").split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).map(String.init)
+            let rules = sheet.matching(node.name, id: node.attributes["id"], classes: classes)
+            for (k, v) in rules.normal { result[k] = v }
+            for d in SVGStyleSheet.declarations(node.attributes["style"] ?? "") { result[d.name] = d.value }
+            for (k, v) in rules.important { result[k] = v }
+            return result
+        }
+
+        mutating func draw(_ node: Node, _ style: Style) throws {
+            let t = style.transform
+            let steps = try SVGReader.outline(node.name, node.attributes, viewport: style.viewport).map { step -> OutlineStep in
+                switch step {
+                case .move(let p): .move(t.apply(p))
+                case .line(let p): .line(t.apply(p))
+                case .quad(let q, let p): .quad(t.apply(q), t.apply(p))
+                case .cubic(let a, let b, let p): .cubic(t.apply(a), t.apply(b), t.apply(p))
+                case .close: .close
+                }
+            }
+            guard !steps.isEmpty else { return }
+            let fill: PlanarFill? = style.fill == nil || node.name == "line" ? nil : style.fillRule
+            var drawn = SVGImport.Drawn(steps: steps, fill: fill, stroke: style.stroke ? style.strokeWidth * t.scale : nil)
+            if fill != nil { drawn.color = paint(style.fillPaint, style) }
+            if style.stroke {
+                drawn.strokeColor = paint(style.strokePaint, style)
+                drawn.join = style.join
+                drawn.cap = style.cap
+                drawn.miterLimit = style.miterLimit
+            }
+            result.append(drawn)
+        }
+
+        /// The colour of a paint: a colour, currentColor, or a gradient's first stop.
+        mutating func paint(_ text: String, _ style: Style) -> SIMD3<Double> {
+            let value = text.trimmingCharacters(in: .whitespaces)
+            if value.lowercased() == "currentcolor" { return paint(style.color, style) }
+            if value.hasPrefix("url(") {
+                let inside = value.dropFirst(4).prefix { $0 != ")" }.trimmingCharacters(in: CharacterSet(charactersIn: " '\""))
+                let fallback = value.drop { $0 != ")" }.dropFirst().trimmingCharacters(in: .whitespaces)
+                if inside.hasPrefix("#"), let found = gradientStop(String(inside.dropFirst()), depth: 0) {
+                    report.note("Gradient \(inside) is read as its first stop's colour")
+                    return found
+                }
+                report.note("Paint \(inside) is not a gradient in the file; it is read as \(fallback.isEmpty ? "black" : fallback)")
+                return fallback.isEmpty ? SIMD3(0, 0, 0) : paint(fallback, style)
+            }
+            if let c = SVGColor.parse(value) { return c }
+            report.note("Colour \"\(value)\" is not one this reader knows; it is read as black")
+            return SIMD3(0, 0, 0)
+        }
+
+        /// The first stop colour of a gradient, following its href for stops it does not hold itself.
+        func gradientStop(_ id: String, depth: Int) -> SIMD3<Double>? {
+            guard depth < 16, let k = ids[id], ["linearGradient", "radialGradient"].contains(nodes[k].name) else { return nil }
+            if let stop = nodes[k].children.first(where: { nodes[$0].name == "stop" }) {
+                let properties = self.properties(nodes[stop])
+                return SVGColor.parse(properties["stop-color"] ?? "black") ?? SIMD3(0, 0, 0)
+            }
+            let link = nodes[k].attributes["href"] ?? nodes[k].attributes["xlink:href"] ?? ""
+            return link.hasPrefix("#") ? gradientStop(String(link.dropFirst()), depth: depth + 1) : nil
+        }
+    }
+
+    /// The size of the outermost viewport: its viewBox, else its width and height, else 100 by 100.
+    static func viewportSize(_ a: [String: String]) -> D2 {
+        if let box = a["viewBox"].flatMap({ try? numbers($0) }), box.count == 4, box[2] > 0, box[3] > 0 { return D2(box[2], box[3]) }
+        let w = a["width"].flatMap { try? length($0) } ?? 100, h = a["height"].flatMap { try? length($0) } ?? 100
+        return D2(w > 0 ? w : 100, h > 0 ? h : 100)
+    }
+
+    /// A nested viewport (an inner `svg`, or a `symbol` drawn by `use`): placed at x, y with its width and height,
+    /// its viewBox fitted in by preserveAspectRatio. Width and height given by a `use` take the place of its own.
+    static func viewport(_ a: [String: String], style: Style, width given: Double?, height givenHeight: Double?,
+                         symbol: Bool = false) throws -> Style {
+        var style = style
+        let x = try length(a["x"] ?? "0", of: style.viewport.x), y = try length(a["y"] ?? "0", of: style.viewport.y)
+        let width = try given.flatMap { $0 > 0 ? $0 : nil } ?? (try a["width"].map { try length($0, of: style.viewport.x) }) ?? style.viewport.x
+        let height = try givenHeight.flatMap { $0 > 0 ? $0 : nil }
+            ?? (try a["height"].map { try length($0, of: style.viewport.y) }) ?? style.viewport.y
+        var map = Affine(e: x, f: y)
+        if let box = try a["viewBox"].map(numbers), box.count == 4, box[2] > 0, box[3] > 0, width > 0, height > 0 {
+            var sx = width / box[2], sy = height / box[3]
+            let words = (a["preserveAspectRatio"] ?? "xMidYMid meet").split(separator: " ").map(String.init)
+            var tx = -box[0] * sx, ty = -box[1] * sy
+            if words.first != "none" {
+                let align = words.first ?? "xMidYMid", slice = words.dropFirst().first == "slice"
+                let s = slice ? max(sx, sy) : min(sx, sy)
+                sx = s; sy = s
+                func fraction(_ key: String) -> Double { align.contains(key + "Min") ? 0 : align.contains(key + "Max") ? 1 : 0.5 }
+                tx = -box[0] * s + (width - box[2] * s) * fraction("x")
+                ty = -box[1] * s + (height - box[3] * s) * fraction("y")
+            }
+            map = map.then(Affine(a: sx, d: sy, e: tx, f: ty))
+            style.viewport = D2(box[2], box[3])
+        } else {
+            style.viewport = D2(width, height)
+        }
+        if !symbol || a["viewBox"] != nil || x != 0 || y != 0 { style.transform = style.transform.then(map) }
+        return style
     }
 
     // MARK: Elements
@@ -311,7 +602,19 @@ struct SVGReader {
                 j += 1
             }
             guard !name.isEmpty else { throw ModelingError("The SVG has an element with no name") }
-            result.append(Element(name: name, attributes: attributes, closing: closing, empty: empty))
+            var element = Element(name: name, attributes: attributes, closing: closing, empty: empty)
+            if !closing, !empty, (name.split(separator: ":").last ?? "") == "style" {
+                // The style sheet's text runs to the closing tag; a CDATA section only wraps it.
+                var k = j
+                while k < text.count && !starts("</", at: k) {
+                    if starts("<![CDATA[", at: k) { k += 9; continue }
+                    k += 1
+                }
+                element.text = String(decoding: text[j..<k], as: UTF8.self).replacingOccurrences(of: "<![CDATA[", with: "")
+                    .replacingOccurrences(of: "]]>", with: "")
+                j = k
+            }
+            result.append(element)
             guard result.count <= 1_000_000 else { throw ModelingError("The SVG has more than 1000000 elements") }
             i = j
         }
@@ -329,25 +632,35 @@ struct SVGReader {
 
     // MARK: Style and transforms
 
-    static func style(_ attributes: [String: String], parent: Style) throws -> Style {
+    /// The style of an element from its cascaded properties, inheriting from its parent's.
+    static func style(_ properties: [String: String], transform: String?, parent: Style) throws -> Style {
+        // Inherited values stay as the parent's.
+        let properties = properties.filter { $0.value != "inherit" }
         var style = parent
-        var properties = attributes
-        if let css = attributes["style"] {
-            for item in css.split(separator: ";") {
-                let pair = item.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                if pair.count == 2 { properties[pair[0]] = pair[1] }
-            }
+        if let t = transform { style.transform = parent.transform.then(try self.transform(t)) }
+        if let fill = properties["fill"] {
+            let none = fill == "none" || fill == "transparent"
+            style.fill = none ? nil : style.fillRule
+            if !none { style.fillPaint = fill }
         }
-        if let t = attributes["transform"] { style.transform = parent.transform.then(try transform(t)) }
-        if let fill = properties["fill"] { style.fill = fill == "none" || fill == "transparent" ? nil : style.fillRule }
         if let rule = properties["fill-rule"] {
             style.fillRule = rule == "evenodd" ? .evenOdd : .nonzero
             if style.fill != nil { style.fill = style.fillRule }
         }
         if let opacity = properties["fill-opacity"], Double(opacity) == 0 { style.fill = nil }
-        if let stroke = properties["stroke"] { style.stroke = stroke != "none" && stroke != "transparent" }
-        if let width = properties["stroke-width"], let w = try? length(width) { style.strokeWidth = max(0, w) }
-        if properties["display"] == "none" || properties["visibility"] == "hidden" { style.hidden = true }
+        if let stroke = properties["stroke"] {
+            style.stroke = stroke != "none" && stroke != "transparent"
+            if style.stroke { style.strokePaint = stroke }
+        }
+        if let opacity = properties["stroke-opacity"], Double(opacity) == 0 { style.stroke = false }
+        if let width = properties["stroke-width"], let w = try? length(width, of: style.viewport.x) { style.strokeWidth = max(0, w) }
+        if let join = properties["stroke-linejoin"] { style.join = join }
+        if let cap = properties["stroke-linecap"] { style.cap = cap }
+        if let limit = properties["stroke-miterlimit"].flatMap(Double.init), limit >= 1 { style.miterLimit = limit }
+        if let color = properties["color"] { style.color = color }
+        if properties["display"] == "none" || properties["visibility"] == "hidden" || properties["opacity"].flatMap(Double.init) == 0 {
+            style.hidden = true
+        }
         if properties["visibility"] == "visible" { style.hidden = parent.hidden && properties["display"] == "none" }
         return style
     }
@@ -388,10 +701,12 @@ struct SVGReader {
         return result
     }
 
-    /// A length in user units; px and no unit are the same, physical units use 96 per inch.
-    static func length(_ text: String) throws -> Double {
+    /// A length in user units; px and no unit are the same, physical units use 96 per inch, and a percentage
+    /// is of `whole` when given.
+    static func length(_ text: String, of whole: Double? = nil) throws -> Double {
         let units: [(String, Double)] = [("px", 1), ("pt", 96.0 / 72), ("pc", 16), ("mm", 96 / 25.4), ("cm", 96 / 2.54), ("in", 96)]
         var value = text.trimmingCharacters(in: .whitespaces), factor = 1.0
+        if let whole, value.hasSuffix("%"), let number = Double(value.dropLast()), number.isFinite { return number / 100 * whole }
         for (suffix, f) in units where value.hasSuffix(suffix) { value.removeLast(suffix.count); factor = f; break }
         guard !value.hasSuffix("%"), let number = Double(value), number.isFinite else {
             throw ModelingError("SVG length \"\(text)\" must be a number with an optional px, pt, pc, mm, cm or in unit")
@@ -401,10 +716,12 @@ struct SVGReader {
 
     // MARK: Shapes
 
-    static func outline(_ name: String, _ a: [String: String]) throws -> [OutlineStep] {
+    static func outline(_ name: String, _ a: [String: String], viewport: D2 = D2(100, 100)) throws -> [OutlineStep] {
         func value(_ key: String, _ fallback: Double = 0) throws -> Double {
             guard let text = a[key] else { return fallback }
-            do { return try length(text) } catch { throw ModelingError("<\(name)> \(key): \(error)") }
+            let whole = ["x", "cx", "rx", "width", "x1", "x2"].contains(key) ? viewport.x
+                : ["y", "cy", "ry", "height", "y1", "y2"].contains(key) ? viewport.y : (length2(viewport) / 2).squareRoot()
+            do { return try length(text, of: whole) } catch { throw ModelingError("<\(name)> \(key): \(error)") }
         }
         switch name {
         case "path":

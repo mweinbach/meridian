@@ -74,12 +74,16 @@ public struct CurveFill: Codable, Sendable, Equatable {
     public var depth: Float?
     public var bevel: PlanarBevel?
     public var caps: PlanarCaps?
+    /// The part each spline fills into, one per spline, 0...65535 (default all 0). Each part fills on its own,
+    /// so parts may touch but do not merge.
+    public var parts: [Int]?
 
-    public init(rule: PlanarFill? = nil, depth: Float? = nil, bevel: PlanarBevel? = nil, caps: PlanarCaps? = nil) {
+    public init(rule: PlanarFill? = nil, depth: Float? = nil, bevel: PlanarBevel? = nil, caps: PlanarCaps? = nil, parts: [Int]? = nil) {
         self.rule = rule
         self.depth = depth
         self.bevel = bevel
         self.caps = caps
+        self.parts = parts
     }
 
     func validate() throws {
@@ -117,6 +121,17 @@ public struct CurveShape: Codable, Sendable, Equatable {
             throw ModelingError("A curve shape needs a bevel to carry along its splines or a fill for its closed ones")
         }
         try fill?.validate()
+        if let parts = fill?.parts {
+            guard parts.count == splines.count, parts.allSatisfy({ (0...65535).contains($0) }) else {
+                throw ModelingError("Fill parts needs one part, 0...65535, for each of the \(splines.count) splines")
+            }
+        }
+    }
+
+    /// The splines of each fill part, by part.
+    var fillGroups: [(part: Int, splines: Set<Int>)] {
+        guard let parts = fill?.parts else { return [(0, Set(splines.indices))] }
+        return Set(parts).sorted().map { part in (part, Set(splines.indices.filter { parts[$0] == part })) }
     }
 
     /// The polygons this curve makes.
@@ -131,22 +146,48 @@ public struct CurveShape: Codable, Sendable, Equatable {
             }
         }
         if let fill {
-            let (areas, z) = try fillAreas(rule: fill.rule ?? .nonzero)
-            var low = D2(repeating: .infinity), high = D2(repeating: -.infinity)
-            for area in areas { for p in area.outer.points { low = pointwiseMin(low, p); high = pointwiseMax(high, p) } }
-            let solid = PlanarSolid(depth: Double(fill.depth ?? 0), bevel: fill.bevel, caps: fill.caps ?? .ngons) { p, h in
-                V3(Float(p.x), Float(p.y), Float(z + h))
+            let groups = try fillGroups.compactMap { group -> (Int, [PlanarArea], Double)? in
+                guard splines.indices.contains(where: { group.splines.contains($0) && splines[$0].isClosed }) else { return nil }
+                let (areas, z) = try fillAreas(rule: fill.rule ?? .nonzero, only: group.splines)
+                return (group.part, areas, z)
             }
-            try solid.build(areas, into: &builder, uvScale: 1 / max(high.x - low.x, high.y - low.y, 1e-9))
+            guard !groups.isEmpty else { throw ModelingError("A fill needs at least one closed spline") }
+            var low = D2(repeating: .infinity), high = D2(repeating: -.infinity)
+            for (_, areas, _) in groups {
+                for area in areas { for p in area.outer.points { low = pointwiseMin(low, p); high = pointwiseMax(high, p) } }
+            }
+            guard groups.allSatisfy({ abs($0.2 - groups[0].2) <= 1e-5 * max(1, abs(groups[0].2)) }) else {
+                throw ModelingError("The fill's parts lie at different heights; a fill needs all its splines flat at one height")
+            }
+            for (part, areas, z) in groups {
+                var solid = PlanarSolid(depth: Double(fill.depth ?? 0), bevel: fill.bevel, caps: fill.caps ?? .ngons) { p, h in
+                    V3(Float(p.x), Float(p.y), Float(z + h))
+                }
+                solid.part = part
+                try solid.build(areas, into: &builder, uvScale: 1 / max(high.x - low.x, high.y - low.y, 1e-9))
+            }
         }
         guard builder.faceCount > 0 else { throw ModelingError("The curve makes no faces") }
         return try builder.build()
     }
 
+    /// The narrowest the fill's bevel becomes where the outline is too thin for its full width, or nil when it keeps its width.
+    public func bevelNarrowest() throws -> Double? {
+        guard let fill, fill.bevel != nil else { return nil }
+        try validate()
+        let solid = PlanarSolid(depth: Double(fill.depth ?? 0), bevel: fill.bevel, caps: fill.caps ?? .ngons)
+        var result: Double?
+        for group in fillGroups where group.splines.contains(where: { splines[$0].isClosed }) {
+            let (areas, _) = try fillAreas(rule: fill.rule ?? .nonzero, only: group.splines)
+            if let n = try solid.narrowest(areas) { result = min(result ?? n, n) }
+        }
+        return result
+    }
+
     /// The closed splines as clean areas in their shared XY plane, and that plane's height.
-    func fillAreas(rule: PlanarFill) throws -> ([PlanarArea], Double) {
+    func fillAreas(rule: PlanarFill, only: Set<Int>? = nil) throws -> ([PlanarArea], Double) {
         var loops: [PlanarLoop] = [], z: Double?
-        for (i, spline) in splines.enumerated() where spline.isClosed {
+        for (i, spline) in splines.enumerated() where spline.isClosed && only?.contains(i) != false {
             let samples = spline.samples(layout).dropLast()
             for s in samples {
                 if z == nil { z = s.position.z }
