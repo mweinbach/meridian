@@ -15,6 +15,8 @@ public struct GroomSurface: Sendable {
     public let selections: [String: [Bool]]
     /// Per-triangle corner vertex mask values in 0...1 (three per triangle), or empty.
     public let masks: [Float]
+    /// Precomputed angle-weighted pseudonormals for scalp collision.
+    let collider: GroomCollider
 
     public init(tree: SurfaceTree, uvs: [V2] = [], normals: [V3] = [], groups: [Int32] = [],
                 selections: [String: [Bool]] = [:], masks: [Float] = []) {
@@ -24,6 +26,7 @@ public struct GroomSurface: Sendable {
         self.groups = groups
         self.selections = selections
         self.masks = masks
+        self.collider = GroomCollider(tree)
     }
 
     public init(_ tree: SurfaceTree) {

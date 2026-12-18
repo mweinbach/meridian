@@ -284,14 +284,20 @@ public extension HairGroom {
         let facingDir = options.facing.map(normalized)
         let baseDir = options.direction.map(normalized)
         let copies = options.symmetry.copies
-        let hasMirrorX = options.symmetry.mirror.contains("x")
+        let mirrorAxes = GroomMirror.axes(of: options.symmetry)
+        let singleMirrorAxis: Int? = (copies.count == 2 && mirrorAxes.count == 1) ? mirrorAxes[0] : nil
         let pivot = options.symmetry.pivot
+        let extent = Double((bounds.high - bounds.low).max())
+        guard extent > 0 else {
+            throw ModelingError("Cannot grow a groom on an empty surface")
+        }
 
         let positions = surface.tree.positions
         let triangles = surface.tree.triangles
         var eligible: [(triangle: Int, cdf: Double)] = []
         eligible.reserveCapacity(triangles.count)
         var totalArea: Double = 0
+        var halfArea: Double = 0
 
         for t in 0..<triangles.count {
             if let groupSet {
@@ -325,16 +331,20 @@ public extension HairGroom {
                 if eff <= 0 { continue }
                 weight *= Double(eff)
             }
-            // When mirroring across x, sample the primary triangle side first so pairs stay balanced.
-            if hasMirrorX, copies.count == 2 {
-                let centroidX = (a.x + b.x + c.x) / 3
-                if centroidX < pivot.x - 1e-6 * max(1, (bounds.high - bounds.low).max()) { continue }
+            // When mirroring across a single plane, include every triangle touching the
+            // primary side (including those straddling the plane) and track the exact
+            // clipped half-area so uniform sampling stays unbiased right up to the plane.
+            if let axis = singleMirrorAxis {
+                let half = GroomMirror.clippedHalfArea(a, b, c, axis: axis, plane: pivot[axis])
+                guard half > 0 else { continue }
+                halfArea += half * weight
             }
             totalArea += area * weight
             eligible.append((t, totalArea))
         }
 
-        guard totalArea > 0 else {
+        let sampleArea = singleMirrorAxis != nil ? halfArea : totalArea
+        guard totalArea > 0, sampleArea > 0 else {
             throw ModelingError("The growth region covers no surface area")
         }
 
@@ -343,16 +353,16 @@ public extension HairGroom {
         if let count = options.count {
             target = min(count, maxGuides)
         } else if let density = options.density {
-            let effectiveArea = (hasMirrorX && copies.count == 2) ? totalArea * 2 : totalArea
+            let effectiveArea = singleMirrorAxis != nil ? halfArea * 2 : totalArea
             target = min(maxGuides, max(1, Int((effectiveArea * Double(density)).rounded())))
         } else {
             target = min(256, maxGuides)
         }
 
         let primaryTarget = copies.count > 1 ? max(1, (target + copies.count - 1) / copies.count) : target
-        var minSpacing = 0.78 * (totalArea / Double(max(1, primaryTarget))).squareRoot()
-        let extent = Double(max(1e-6, (bounds.high - bounds.low).max()))
+        var minSpacing = 0.78 * (sampleArea / Double(max(1, primaryTarget))).squareRoot()
         minSpacing = max(minSpacing, extent * 1e-6)
+        let areaRatio = totalArea / sampleArea
         var grid = GroomRootGrid(cellSize: minSpacing)
         var rng = GroomRandom(GroomRandom.mix(options.seed, 0x67726f77))
         var guides: [Guide] = []
@@ -368,12 +378,16 @@ public extension HairGroom {
             return eligible[lo].triangle
         }
 
-        func makeGuide(root: V3, normal: V3, uv: V2, guideLength: Float) -> Guide {
+        func makeGuide(root: V3, normal: V3, uv: V2, guideLength: Float, fixedMask: UInt8) -> Guide {
             var targetDir = baseDir
             if let map = options.directionMap {
                 let sample = map.sample(uv, lod: 0)
                 let decoded = V3(sample.x * 2 - 1, sample.y * 2 - 1, sample.z * 2 - 1)
                 if length(decoded) > 1e-5 { targetDir = normalized(decoded) }
+            }
+            if fixedMask != 0, var td = targetDir {
+                GroomMirror.zeroAxes(&td, mask: fixedMask)
+                targetDir = length(td) > 1e-5 ? normalized(td) : nil
             }
             let count = options.points
             let segLen = guideLength / Float(count - 1)
@@ -389,8 +403,11 @@ public extension HairGroom {
                 if options.gravity > 0 {
                     dir += V3(0, -1, 0) * (options.gravity * t * 0.5)
                 }
+                if fixedMask != 0 { GroomMirror.zeroAxes(&dir, mask: fixedMask) }
                 dir = length(dir) > 1e-6 ? normalized(dir) : (length(normal) > 1e-6 ? normal : V3(0, 1, 0))
-                pts[i] = pts[i - 1] + dir * segLen
+                var next = pts[i - 1] + dir * segLen
+                if fixedMask != 0 { GroomMirror.pinAxes(&next, pivot: pivot, mask: fixedMask) }
+                pts[i] = next
             }
             return Guide(points: pts, width: options.width, pinned: options.pinned, response: options.response, taper: options.taper)
         }
@@ -399,7 +416,7 @@ public extension HairGroom {
         let passes: [(spacingScale: Double, multiplier: Int)] = [(1.0, 16), (0.45, 24)]
         for pass in passes where guides.count < target {
             let spacing = minSpacing * pass.spacingScale
-            let attempts = max(64, primaryTarget * pass.multiplier)
+            let attempts = max(64, Int((Double(primaryTarget * pass.multiplier) * areaRatio).rounded(.up)))
             for _ in 0..<attempts where guides.count < target {
                 let t = pickTriangle(rng.unit())
                 var r1 = rng.unit().squareRoot()
@@ -409,6 +426,7 @@ public extension HairGroom {
                 let tri = triangles[t]
                 let a = positions[Int(tri.x)], b = positions[Int(tri.y)], c = positions[Int(tri.z)]
                 let p = a * w.x + b * w.y + c * w.z
+                if let axis = singleMirrorAxis, p[axis] < pivot[axis] { continue }
                 if let center = options.regionCenter, let radius = options.regionRadius, length(p - center) > radius { continue }
                 if let lo = options.regionLower, let hi = options.regionUpper {
                     if p.x < lo.x || p.x > hi.x || p.y < lo.y || p.y > hi.y || p.z < lo.z || p.z > hi.z { continue }
@@ -423,40 +441,92 @@ public extension HairGroom {
                     let eff = GroomGrowth.readChannel(map.sample(uv, lod: 0), channel: options.densityChannel)
                     if eff <= 0 || rng.unitFloat() > eff { continue }
                 }
-                if spacing > 0, grid.hasNeighbor(within: spacing, of: p) { continue }
                 let geoN = normalized(cross(b - a, c - a))
-                let n = surface.normal(triangle: t, weights: w, fallback: geoN)
+                var plantT = t, plantW = w, plantP = p, plantGeoN = geoN, plantUV = uv
+                let fixedAxes = GroomMirror.snappedAxes(for: p, mirrorAxes: mirrorAxes, pivot: pivot,
+                                                        threshold: spacing * GroomMirror.snapFraction)
+                let fixedMask = GroomMirror.mask(for: fixedAxes)
+                if fixedMask != 0 {
+                    let search = max(Float(spacing) * 0.75, Float(extent) * 1e-4)
+                    guard let snapped = GroomMirror.snapToPlanes(p, axes: fixedAxes, pivot: pivot,
+                                                                 on: surface.tree, searchRadius: search,
+                                                                 referenceNormal: geoN) else { continue }
+                    if let groupSet {
+                        guard snapped.triangle < surface.groups.count, groupSet.contains(surface.groups[snapped.triangle]) else { continue }
+                    }
+                    if let selectionFlags, !selectionFlags[snapped.triangle] { continue }
+                    if let facingDir, dot(snapped.geoNormal, facingDir) < options.facingMin { continue }
+                    if let center = options.regionCenter, let radius = options.regionRadius,
+                       length(snapped.position - center) > radius { continue }
+                    if let lo = options.regionLower, let hi = options.regionUpper {
+                        let sp = snapped.position
+                        if sp.x < lo.x || sp.x > hi.x || sp.y < lo.y || sp.y > hi.y || sp.z < lo.z || sp.z > hi.z { continue }
+                    }
+                    if options.useMask, !surface.masks.isEmpty {
+                        let m = surface.mask(triangle: snapped.triangle, weights: snapped.weights)
+                        if (options.invertMask ? (1 - m) : m) <= 0 { continue }
+                    }
+                    plantT = snapped.triangle
+                    plantW = snapped.weights
+                    plantP = snapped.position
+                    plantGeoN = snapped.geoNormal
+                    plantUV = surface.uv(triangle: plantT, weights: plantW)
+                }
+                if spacing > 0, grid.hasNeighbor(within: spacing, of: plantP) { continue }
+                var n = surface.normal(triangle: plantT, weights: plantW, fallback: plantGeoN)
+                if fixedMask != 0 {
+                    guard let symN = GroomMirror.symmetrizedNormal(n, mask: fixedMask) else { continue }
+                    n = symN
+                }
                 let lenFactor = 1 - options.lengthVariation * rng.unitFloat()
                 let guideLen = max(options.length * lenFactor, Float(options.points) * 2e-7)
-                let primary = makeGuide(root: p, normal: n, uv: uv, guideLength: guideLen)
+                let primary = makeGuide(root: plantP, normal: n, uv: plantUV, guideLength: guideLen, fixedMask: fixedMask)
                 if copies.count > 1 {
-                    if guides.count + copies.count > target { continue }
                     let reach = Float(extent) * 0.25 + options.length
                     var mirrors: [(guide: Guide, root: V3)] = []
                     var ok = true
                     for copy in copies.dropFirst() {
-                        let mp = copy.point(p)
-                        if Double(length(mp - p)) < spacing * 0.5 { ok = false; break }
-                        if spacing > 0, grid.hasNeighbor(within: spacing * 0.5, of: mp) { ok = false; break }
-                        guard let hit = surface.tree.closest(to: mp, within: reach) else { ok = false; break }
-                        if mirrors.contains(where: { Double(length($0.root - hit.position)) < spacing * 0.5 }) { ok = false; break }
-                        let shift = hit.position - mp
+                        let mp = copy.point(plantP)
+                        let selfDist = Double(length(mp - plantP))
+                        if selfDist <= spacing * 1e-4 { continue }
+                        if selfDist < spacing * 0.5 { ok = false; break }
+                        if mirrors.contains(where: { Double(length($0.root - mp)) <= spacing * 1e-4 }) { continue }
+                        if spacing > 0, grid.hasNeighbor(within: spacing, of: mp) { ok = false; break }
+                        let preserved = fixedAxes.filter { GroomMirror.copyPreservesAxis(copy, axis: $0, pivot: pivot) }
+                        let preservedMask = GroomMirror.mask(for: preserved)
+                        let hitPos: V3
+                        if !preserved.isEmpty {
+                            guard let snapped = GroomMirror.snapToPlanes(mp, axes: preserved, pivot: pivot,
+                                                                         on: surface.tree, searchRadius: reach) else {
+                                ok = false; break
+                            }
+                            hitPos = snapped.position
+                        } else if let hit = surface.tree.closest(to: mp, within: reach) {
+                            hitPos = hit.position
+                        } else {
+                            ok = false; break
+                        }
+                        if mirrors.contains(where: { Double(length($0.root - hitPos)) < spacing * 0.5 }) { ok = false; break }
+                        let shift = hitPos - mp
                         var mirrored = primary.points.map { copy.point($0) + shift }
-                        mirrored[0] = hit.position
+                        mirrored[0] = hitPos
+                        if preservedMask != 0 {
+                            for i in 0..<mirrored.count { GroomMirror.pinAxes(&mirrored[i], pivot: pivot, mask: preservedMask) }
+                        }
                         var copyGuide = primary
                         copyGuide.points = mirrored
-                        mirrors.append((copyGuide, hit.position))
+                        mirrors.append((copyGuide, hitPos))
                     }
-                    guard ok else { continue }
+                    guard ok, guides.count + 1 + mirrors.count <= target else { continue }
                     guides.append(primary)
-                    grid.insert(p)
+                    grid.insert(plantP)
                     for m in mirrors {
                         guides.append(m.guide)
                         grid.insert(m.root)
                     }
                 } else {
                     guides.append(primary)
-                    grid.insert(p)
+                    grid.insert(plantP)
                 }
             }
         }
