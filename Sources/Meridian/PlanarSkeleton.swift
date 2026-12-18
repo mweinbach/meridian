@@ -6,7 +6,13 @@ import Foundation
 /// an edge event drops an edge that has shrunk to nothing and joins its
 /// neighbours; a split event cuts the outline where a reflex corner reaches an
 /// edge across a thin part, and the same event joins a hole to its outline when
-/// the two meet; a loop that has closed to a line ends there as a ridge.
+/// the two meet; a loop that has closed to a line or a point ends there.
+///
+/// Events that fall at the same time and place within the shape-relative
+/// tolerance are resolved together as one multi-way event: all converging
+/// vertices land on one roof point, split edges are cut there, and the surviving
+/// incoming and outgoing edges are paired in anticlockwise cyclic order so the
+/// roof meets at a single vertex without order or hash dependence.
 ///
 /// The roof is cut at the given inset levels. Each piece is the part of one
 /// original edge's skeleton face between two levels, so inset and height vary
@@ -61,7 +67,7 @@ struct PlanarSkeleton {
 
     private struct Event: Comparable {
         var time: Double
-        /// 0 edge event of edge a→b; 1 reflex vertex a reaching edge b→c.
+        /// 0 edge event of edge a→b; 1 reflex vertex a reaching edge b→c; 2 ridge collapse along a→b.
         var kind: Int
         var a, b, c: Int
         var order: Int
@@ -70,6 +76,22 @@ struct PlanarSkeleton {
             if l.kind != r.kind { return l.kind < r.kind }
             return l.order < r.order
         }
+    }
+
+    /// One half-edge entering or leaving a simultaneous event point.
+    private struct Ray {
+        /// True when the edge leaves the meeting point (material on its left); false when it arrives.
+        var isOut: Bool
+        /// Anticlockwise angle of the ray pointing away from the meeting point, in [0, 2*pi).
+        var angle: Double
+        /// Supporting line index.
+        var line: Int
+        /// The living mover at the far end of this half-edge (`prev` when incoming, `next` when outgoing).
+        var peer: Int
+        /// The roof face built under this edge.
+        var face: Int
+        /// Cluster mover that owned this half-edge, or -1 when it came from splitting an edge.
+        var owner: Int
     }
 
     /// A binary min-heap of events; ties fall to insertion order, so runs repeat exactly.
@@ -116,10 +138,13 @@ struct PlanarSkeleton {
     private var segments: [[(Int, Int)]] = []
     private var faceInfo: [(loop: Int, edge: Int, slab: Int)] = []
     private var alias: [Int] = []
+    /// True for points created solely to slice the roof at an inset level; kept distinct during welding.
+    private var slabPoint: [Bool] = []
     private var center = D2(0, 0)
+    private var extent = 1.0
     /// Distances below this are taken as zero.
     private var tolerance = 0.0
-    /// Points this close count as meeting.
+    /// Points and event times this close count as meeting simultaneously.
     private var near = 0.0
     private var limit = 0.0
 
@@ -128,13 +153,35 @@ struct PlanarSkeleton {
         var low = D2(repeating: .infinity), high = D2(repeating: -.infinity)
         for loop in area.loops { for p in loop.points { low = pointwiseMin(low, p); high = pointwiseMax(high, p) } }
         let extent = max(high.x - low.x, high.y - low.y, levels.last ?? 0, 1e-12)
-        let tolerance = extent * 1e-11
-        loops = area.loops.compactMap { Self.cleaned($0, tolerance: tolerance) }
-        self.tolerance = tolerance
-        near = extent * 1e-8
+        let cleanTolerance = extent * 1e-11
+        loops = area.loops.compactMap { Self.cleaned($0, tolerance: cleanTolerance) }
+        self.extent = extent
         center = (low + high) / 2
-        limit = (levels.last ?? 0) + tolerance
-        try run(levels: levels)
+        // Default to 1e-11 so exact simultaneous events merge while float-rounded coordinates stay exact in Double.
+        // If input rounding happens to sit right on top of 1e-11, retry at a fixed ordered list of wider/tighter scales.
+        var lastError: Error = ModelingError("The bevel's roof did not close")
+        let factors = [1e-11, 1e-13, 1e-9, 1e-7]
+        for (attempt, factor) in factors.enumerated() {
+            if attempt > 0 { reset() }
+            tolerance = extent * min(factor, 1e-11)
+            near = extent * factor
+            limit = (levels.last ?? 0) + near
+            do {
+                try run(levels: levels)
+                return
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    private mutating func reset() {
+        points.removeAll(); times.removeAll(); faces.removeAll(); creases.removeAll()
+        start.removeAll(); top.removeAll(); narrowest = nil
+        movers.removeAll(); queue = Queue(); order = 0; reflexes.removeAll()
+        lineOrigin.removeAll(); lineDirection.removeAll(); lineNormal.removeAll(); lineOffset.removeAll()
+        lineOwner.removeAll(); segments.removeAll(); faceInfo.removeAll(); alias.removeAll(); slabPoint.removeAll()
     }
 
     /// The loop without repeated points, and without spikes whose two sides fold back onto each other.
@@ -205,26 +252,281 @@ struct PlanarSkeleton {
             scheduleSplit(v, at: 0)
         }
         var handled = 0
+        var now = 0.0
         let budget = 64 * movers.count + 4096
         for (k, level) in levels.enumerated() {
-            while let event = queue.first, event.time <= level + tolerance {
+            let levelCutoff = level + near
+            while let topEvent = queue.first, topEvent.time <= levelCutoff {
                 _ = queue.pop()
-                guard current(event) else { continue }
-                handled += 1
-                guard handled <= budget else { throw ModelingError("The bevel's inset did not settle") }
-                try handle(event, time: min(max(event.time, 0), level))
+                guard current(topEvent) else { continue }
+                let t0 = topEvent.time
+                let cutoff = min(t0 + near, levelCutoff)
+                // Fast path: no other queued event falls within `near` of `topEvent`.
+                while let peek = queue.first, peek.time <= cutoff, !current(peek) { _ = queue.pop() }
+                if queue.first.map({ $0.time > cutoff }) ?? true {
+                    let t = min(max(t0, now), level)
+                    if topEvent.kind == 2 {
+                        handled += 1
+                        guard handled <= budget else { throw ModelingError("The bevel's inset did not settle") }
+                        now = t
+                        edgeEvent(topEvent.a, topEvent.b, t)
+                        continue
+                    }
+                    let p = eventPoint(topEvent)
+                    if topEvent.kind == 0 {
+                        let a = topEvent.a, b = topEvent.b
+                        if movers[a].prev == b {
+                            handled += 1
+                            guard handled <= budget else { throw ModelingError("The bevel's inset did not settle") }
+                            now = t
+                            vanish(a, at: t)
+                            continue
+                        }
+                        let pa = movers[a].prev, nb = movers[b].next
+                        if !nearVertex(pa, to: p, at: t) && !nearVertex(nb, to: p, at: t)
+                            && !edgeCollapsesSoon(pa, a, at: t) && !edgeCollapsesSoon(b, nb, at: t)
+                            && !anyReflexNear(p, at: t, excluding: a, and: b) {
+                            handled += 1
+                            guard handled <= budget else { throw ModelingError("The bevel's inset did not settle") }
+                            now = t
+                            edgeEvent(a, b, t)
+                            continue
+                        }
+                    } else {
+                        let v = topEvent.a, a = topEvent.b, b = topEvent.c
+                        let rA = near * max(1, length2(movers[a].velocity).squareRoot())
+                        let rB = near * max(1, length2(movers[b].velocity).squareRoot())
+                        if length2(position(a, t) - p) > rA * rA && length2(position(b, t) - p) > rB * rB
+                            && !anyOtherVertexOrEdgeNear(p, at: t, excludingVertex: v, excludingEdge: a) {
+                            handled += 1
+                            guard handled <= budget else { throw ModelingError("The bevel's inset did not settle") }
+                            now = t
+                            singleSplit(v, a, b, at: t)
+                            continue
+                        }
+                    }
+                    if try resolveCluster([topEvent], points: [p], at: t) {
+                        handled += 1
+                        guard handled <= budget else { throw ModelingError("The bevel's inset did not settle") }
+                        now = t
+                    }
+                    continue
+                }
+                var batch = [topEvent]
+                while let e = queue.first, e.time <= cutoff {
+                    _ = queue.pop()
+                    if current(e) { batch.append(e) }
+                }
+                var local: [Event] = []
+                for e in batch where e.kind != 2 { local.append(e) }
+                if local.isEmpty {
+                    // Only long ridge collapses remain at this instant: pick the earliest, then leftmost.
+                    let chosen = batch.min { a, b in
+                        if abs(a.time - b.time) > tolerance * 1e-3 { return a.time < b.time }
+                        let pa = eventPoint(a), pb = eventPoint(b)
+                        if abs(pa.x - pb.x) > tolerance { return pa.x < pb.x }
+                        if abs(pa.y - pb.y) > tolerance { return pa.y < pb.y }
+                        return a.order < b.order
+                    }!
+                    for e in batch where e.order != chosen.order { queue.push(e) }
+                    handled += 1
+                    guard handled <= budget else { throw ModelingError("The bevel's inset did not settle") }
+                    let t = min(max(chosen.time, now), level)
+                    now = t
+                    edgeEvent(chosen.a, chosen.b, t)
+                    continue
+                }
+                // Defer long ridge collapses until local simultaneous events finish.
+                for e in batch where e.kind == 2 { queue.push(e) }
+                let eventPoints = local.map { eventPoint($0) }
+                let (chosenIndices, restIndices) = pickCluster(local, points: eventPoints)
+                for i in restIndices { queue.push(local[i]) }
+                let cluster = chosenIndices.map { local[$0] }
+                let clusterPoints = chosenIndices.map { eventPoints[$0] }
+                let tMax = cluster.reduce(t0) { max($0, $1.time) }
+                let t = min(max(tMax, now), level)
+                // Fast path: a single non-ridge edge event with no neighbouring vertex or reflex corner at the meeting point.
+                if cluster.count == 1, cluster[0].kind == 0 {
+                    let a = cluster[0].a, b = cluster[0].b, p = clusterPoints[0]
+                    if movers[a].prev == b {
+                        handled += 1
+                        guard handled <= budget else { throw ModelingError("The bevel's inset did not settle") }
+                        now = t
+                        vanish(a, at: t)
+                        continue
+                    }
+                    let pa = movers[a].prev, nb = movers[b].next
+                    let closeNeighbor = nearVertex(pa, to: p, at: t) || nearVertex(nb, to: p, at: t)
+                        || edgeCollapsesSoon(pa, a, at: t) || edgeCollapsesSoon(b, nb, at: t)
+                    if !closeNeighbor && !anyReflexNear(p, at: t, excluding: a, and: b) {
+                        handled += 1
+                        guard handled <= budget else { throw ModelingError("The bevel's inset did not settle") }
+                        now = t
+                        edgeEvent(a, b, t)
+                        continue
+                    }
+                }
+                if try resolveCluster(cluster, points: clusterPoints, at: t) {
+                    handled += 1
+                    guard handled <= budget else { throw ModelingError("The bevel's inset did not settle") }
+                    now = t
+                }
             }
             let isLast = k == levels.count - 1
+            now = level
             closeFaces(at: level)
             if isLast { collectTop() } else { openFaces(slab: k + 1) }
         }
         try finish()
     }
 
-    private mutating func addPoint(_ p: D2, _ t: Double) -> Int {
+    private func eventPoint(_ e: Event) -> D2 {
+        let t = max(e.time, 0)
+        if e.kind == 1 { return position(e.a, t) }
+        let a = e.a, b = e.b
+        if movers[b].ridge && !movers[a].ridge { return position(a, t) }
+        if movers[a].ridge && !movers[b].ridge { return position(b, t) }
+        // Prefer the slower-moving vertex so very sharp corners do not amplify tiny time rounding.
+        let sa = length2(movers[a].velocity), sb = length2(movers[b].velocity)
+        if sa > 16 * max(sb, 1) { return position(b, t) }
+        if sb > 16 * max(sa, 1) { return position(a, t) }
+        return (position(a, t) + position(b, t)) / 2
+    }
+
+    /// Group simultaneous local events into spatial clusters (within `near`) by an x-sweep, also linking
+    /// collapsing edge events that share a vertex, then pick the earliest cluster (ties by position).
+    private func pickCluster(_ events: [Event], points: [D2]) -> ([Int], [Int]) {
+        let n = events.count
+        if n <= 1 { return (Array(0..<n), []) }
+        let r2 = near * near
+        var parent = Array(0..<n)
+        func find(_ x: Int) -> Int {
+            var r = x
+            while parent[r] != r { r = parent[r] }
+            var k = x
+            while parent[k] != r { let nx = parent[k]; parent[k] = r; k = nx }
+            return r
+        }
+        func unite(_ x: Int, _ y: Int) {
+            let rx = find(x), ry = find(y)
+            if rx != ry { parent[max(rx, ry)] = min(rx, ry) }
+        }
+        let sorted = (0..<n).sorted {
+            if points[$0].x != points[$1].x { return points[$0].x < points[$1].x }
+            if points[$0].y != points[$1].y { return points[$0].y < points[$1].y }
+            return $0 < $1
+        }
+        for pos in 0..<n {
+            let i = sorted[pos], pi = points[i]
+            var next = pos + 1
+            while next < n && points[sorted[next]].x - pi.x <= near {
+                let j = sorted[next]
+                if length2(points[j] - pi) <= r2 { unite(i, j) }
+                next += 1
+            }
+        }
+        var ownerOfVertex: [Int: Int] = [:]
+        for i in 0..<n where events[i].kind == 0 {
+            for v in [events[i].a, events[i].b] {
+                if let first = ownerOfVertex[v] { unite(first, i) } else { ownerOfVertex[v] = i }
+            }
+        }
+        var groups: [Int: [Int]] = [:], roots: [Int] = []
+        for i in 0..<n {
+            let r = find(i)
+            if groups[r] == nil { roots.append(r) }
+            groups[r, default: []].append(i)
+        }
+        roots.sort()
+        var bestRoot = roots[0], bestTime = Double.infinity, bestMean = D2(repeating: .infinity)
+        let timeTie = tolerance * 1e-3
+        for r in roots {
+            let members = groups[r]!
+            var minT = Double.infinity, sum = D2(0, 0)
+            for i in members {
+                if events[i].time < minT { minT = events[i].time }
+                sum += points[i]
+            }
+            let mean = sum / Double(members.count)
+            let betterTime = minT < bestTime - timeTie
+            let sameTime = abs(minT - bestTime) <= timeTie
+            let betterPos = mean.x < bestMean.x - tolerance || (abs(mean.x - bestMean.x) <= tolerance && mean.y < bestMean.y)
+            if betterTime || (sameTime && betterPos) {
+                bestTime = minT
+                bestMean = mean
+                bestRoot = r
+            }
+        }
+        let chosen = groups[bestRoot]!
+        var rest: [Int] = []
+        rest.reserveCapacity(n - chosen.count)
+        for i in 0..<n where find(i) != bestRoot { rest.append(i) }
+        return (chosen, rest)
+    }
+
+    private func nearVertex(_ v: Int, to p: D2, at t: Double) -> Bool {
+        movers[v].alive && length2(position(v, t) - p) <= near * near
+    }
+
+    private func edgeCollapsesSoon(_ v: Int, _ w: Int, at t: Double) -> Bool {
+        guard movers[v].alive, movers[w].alive, movers[v].next == w else { return false }
+        guard !movers[v].ridge && !movers[w].ridge else {
+            return length2(position(w, t) - position(v, t)) <= near * near
+        }
+        let d = lineDirection[movers[v].outLine]
+        let length = ((position(w, t) - position(v, t)) * d).sum()
+        if length <= near { return true }
+        let rate = ((movers[w].velocity - movers[v].velocity) * d).sum()
+        return rate < -1e-12 && length / -rate <= near
+    }
+
+    private func anyOtherVertexOrEdgeNear(_ p: D2, at t: Double, excludingVertex v: Int, excludingEdge ea: Int) -> Bool {
+        let r2 = near * near
+        for u in movers.indices where movers[u].alive {
+            if u != v {
+                let pu = position(u, t)
+                if abs(pu.x - p.x) <= near && abs(pu.y - p.y) <= near && length2(pu - p) <= r2 { return true }
+            }
+            if u != ea && u != v && movers[u].next != v {
+                let line = movers[u].outLine, n = lineNormal[line]
+                if abs((n * p).sum() - lineOffset[line] - t) <= near {
+                    let d = lineDirection[line], pa = position(u, t), pb = position(movers[u].next, t)
+                    let length = ((pb - pa) * d).sum(), along = ((p - pa) * d).sum()
+                    if along > near && along < length - near { return true }
+                }
+            }
+        }
+        return false
+    }
+
+    private mutating func singleSplit(_ v: Int, _ a: Int, _ b: Int, at t: Double) {
+        let id = advance(v, to: t)
+        let before = movers[v].prev, after = movers[v].next
+        narrowed(t)
+        let va = newMover(at: id, time: t, inLine: movers[a].outLine, outLine: movers[v].outLine, outFace: movers[v].outFace, sharpFrom: false)
+        let vb = newMover(at: id, time: t, inLine: movers[v].inLine, outLine: movers[a].outLine, outFace: movers[a].outFace, sharpFrom: false)
+        movers[v].alive = false
+        link(a, va)
+        link(va, after)
+        link(before, vb)
+        link(vb, b)
+        settle([va, vb], at: t)
+    }
+
+    private func anyReflexNear(_ p: D2, at t: Double, excluding a: Int, and b: Int) -> Bool {
+        let r2 = near * near
+        for r in reflexes where movers[r].alive && r != a && r != b {
+            let pr = position(r, t)
+            if abs(pr.x - p.x) <= near && abs(pr.y - p.y) <= near && length2(pr - p) <= r2 { return true }
+        }
+        return false
+    }
+
+    private mutating func addPoint(_ p: D2, _ t: Double, slab: Bool = false) -> Int {
         points.append(p)
         times.append(t)
         alias.append(points.count - 1)
+        slabPoint.append(slab)
         return points.count - 1
     }
 
@@ -249,14 +551,18 @@ struct PlanarSkeleton {
     /// Queue the moment the edge from `v` to its next vertex shrinks to nothing, if it does by the last level.
     private mutating func scheduleEdge(_ v: Int, at now: Double) {
         let w = movers[v].next, d = lineDirection[movers[v].outLine]
-        let length = ((position(w, now) - position(v, now)) * d).sum()
+        let pv = position(v, now), pw = position(w, now)
+        let length = ((pw - pv) * d).sum()
         let rate = ((movers[w].velocity - movers[v].velocity) * d).sum()
-        var time: Double?
+        var time: Double?, kind = 0
         if rate < -1e-12 { time = now + max(length, 0) / -rate }
-        else if length <= tolerance { time = now }
-        if collapsesNow(v, w, at: now) { time = now }
+        else if length <= near { time = now }
+        if collapsesNow(v, w, at: now) {
+            time = now
+            if movers[v].prev != w && length2(pw - pv) > near * near { kind = 2 }
+        }
         guard let time, time <= limit else { return }
-        push(time, 0, v, w, -1)
+        push(time, kind, v, w, -1)
     }
 
     /// A ridge vertex stands where two lines meet head on, so the material along them is gone: the shorter of
@@ -273,21 +579,20 @@ struct PlanarSkeleton {
     /// When reflex vertex `v` reaches the edge from `a` to its next vertex, if it does by the last level.
     private func hit(_ v: Int, _ a: Int, at now: Double) -> Double? {
         let b = movers[a].next
-        guard a != v, b != v, movers[v].alive, movers[a].alive else { return nil }
+        guard a != v, b != v, movers[v].alive, movers[a].alive, movers[b].alive else { return nil }
         let line = movers[a].outLine, normal = lineNormal[line], d = lineDirection[line]
         // A vertex already stands on its own two lines.
         guard line != movers[v].inLine, line != movers[v].outLine else { return nil }
         let p = position(v, now)
         let gap = (normal * p).sum() - lineOffset[line] - now
         let closing = 1 - (normal * movers[v].velocity).sum()
-        guard gap >= -tolerance, closing > 1e-12 else { return nil }
+        // Allow up to `near` of overshoot in time (scaled by closing speed) so fast corners are never missed after a snap.
+        guard closing > 1e-12, gap >= -near * max(closing, 1) else { return nil }
         let time = now + max(gap, 0) / closing
         guard time <= limit else { return nil }
         let h = position(v, time), pa = position(a, time), pb = position(b, time)
         let length = ((pb - pa) * d).sum(), along = ((h - pa) * d).sum()
-        guard length >= -tolerance, along >= -tolerance, along <= length + tolerance else { return nil }
-        // Reaching an end of the edge is meeting that vertex; `vertexEvent` tells a true meeting from two corners
-        // that already move apart.
+        guard length >= -near, along >= -near, along <= length + near else { return nil }
         return time
     }
 
@@ -313,20 +618,18 @@ struct PlanarSkeleton {
     /// A vertex never changes its path, so the same edge collapses or is reached at the same time.
     private func current(_ e: Event) -> Bool {
         guard movers[e.a].alive, movers[e.b].alive else { return false }
-        if e.kind == 0 { return movers[e.a].next == e.b }
+        if e.kind == 0 || e.kind == 2 { return movers[e.a].next == e.b }
         return movers[e.c].alive && movers[e.b].next == e.c && e.b != e.a && e.c != e.a
-    }
-
-    private mutating func handle(_ e: Event, time t: Double) throws {
-        if e.kind == 0 { try edgeEvent(e.a, e.b, t) } else { try splitEvent(e.a, e.b, e.c, t) }
     }
 
     // MARK: Roof faces
 
-    /// The roof point of `v` at time `t`: a new point on its path, or its last one when it started then.
-    private mutating func advance(_ v: Int, to t: Double) -> Int {
-        if t - movers[v].start <= tolerance { return movers[v].point }
-        let p = position(v, t), id = addPoint(p, t)
+    /// The roof point of `v` at time `t`: a new point on its path, or its last one when stationary or unchanged.
+    private mutating func advance(_ v: Int, to t: Double, slab: Bool = false) -> Int {
+        if t - movers[v].start <= tolerance || movers[v].ridge { return movers[v].point }
+        let p = position(v, t)
+        if length2(p - points[movers[v].point]) <= tolerance * tolerance { return movers[v].point }
+        let id = addPoint(p, t, slab: slab)
         trace(v, movers[v].point, id)
         movers[v].point = id
         movers[v].origin = p
@@ -344,8 +647,14 @@ struct PlanarSkeleton {
 
     /// End `v`'s path at point `id`, at time `t`.
     private mutating func land(_ v: Int, on id: Int, at t: Double) {
-        if movers[v].point == id { return }
-        if length2(points[movers[v].point] - points[id]) <= near * near { join(movers[v].point, id) } else { trace(v, movers[v].point, id) }
+        if root(movers[v].point) == root(id) {
+            movers[v].point = id
+            movers[v].origin = points[id]
+            movers[v].start = t
+            return
+        }
+        if length2(points[movers[v].point] - points[id]) <= tolerance * tolerance { join(movers[v].point, id) }
+        else { trace(v, movers[v].point, id) }
         movers[v].point = id
         movers[v].origin = points[id]
         movers[v].start = t
@@ -375,18 +684,18 @@ struct PlanarSkeleton {
     }
 
     private mutating func closeFaces(at level: Double) {
-        for v in movers.indices where movers[v].alive { _ = advance(v, to: level) }
+        for v in movers.indices where movers[v].alive { _ = advance(v, to: level, slab: true) }
         for v in movers.indices where movers[v].alive {
             segments[movers[v].outFace].append((movers[movers[v].next].point, movers[v].point))
         }
     }
 
     private mutating func collectTop() {
-        var seen = Set<Int>()
-        for v in movers.indices where movers[v].alive && !seen.contains(v) {
+        var seen = [Bool](repeating: false, count: movers.count)
+        for v in movers.indices where movers[v].alive && !seen[v] {
             var loop: [Int] = [], k = v
             repeat {
-                seen.insert(k)
+                seen[k] = true
                 loop.append(movers[k].point)
                 k = movers[k].next
             } while k != v && loop.count <= movers.count
@@ -435,10 +744,9 @@ struct PlanarSkeleton {
         narrowed(t)
     }
 
-    private mutating func edgeEvent(_ v: Int, _ w: Int, _ t: Double) throws {
+    private mutating func edgeEvent(_ v: Int, _ w: Int, _ t: Double) {
         let before = movers[v].prev, after = movers[w].next
         if before == w {
-            // Two vertices with two edges between them: a line that ends here.
             vanish(v, at: t)
             return
         }
@@ -448,7 +756,7 @@ struct PlanarSkeleton {
         else if movers[v].ridge && !movers[w].ridge { id = advance(w, to: t) }
         else if t - movers[v].start <= tolerance { id = movers[v].point }
         else if t - movers[w].start <= tolerance { id = movers[w].point }
-        else { id = addPoint((position(v, t) + position(w, t)) / 2, t) }
+        else { id = addPoint(eventPoint(Event(time: t, kind: 0, a: v, b: w, c: -1, order: 0)), t) }
         land(v, on: id, at: t)
         land(w, on: id, at: t)
         let n = newMover(at: id, time: t, inLine: movers[v].inLine, outLine: movers[w].outLine, outFace: movers[w].outFace,
@@ -470,56 +778,253 @@ struct PlanarSkeleton {
         recheck(edges: [before, n], at: t)
     }
 
-    private mutating func splitEvent(_ v: Int, _ a: Int, _ b: Int, _ t: Double) throws {
-        // Reaching the edge at one of its ends is meeting that vertex.
-        let h = position(v, t)
-        for q in [a, b] where length2(position(q, t) - h) <= near * near {
-            if q == movers[v].next { return try edgeEvent(v, q, t) }
-            if q == movers[v].prev { return try edgeEvent(q, v, t) }
-            return vertexEvent(v, q, t)
+    /// Resolve all vertices and split edges meeting in one cluster at time `t` as a single multi-way event.
+    /// Returns true if the wavefront changed, or false when the corners are already separated and moving apart.
+    private mutating func resolveCluster(_ events: [Event], points eventPts: [D2], at t: Double) throws -> Bool {
+        let p: D2
+        if eventPts.count == 1 {
+            p = eventPts[0]
+        } else {
+            let orderedPts = eventPts.sorted { $0.x != $1.x ? $0.x < $1.x : $0.y < $1.y }
+            var sum = D2(0, 0)
+            for q in orderedPts { sum += q }
+            p = sum / Double(orderedPts.count)
         }
-        let id = advance(v, to: t)
-        let before = movers[v].prev, after = movers[v].next
-        narrowed(t)
-        // va continues the reached edge into v's outgoing edge; vb comes in on v's incoming edge and continues the reached edge.
-        let va = newMover(at: id, time: t, inLine: movers[a].outLine, outLine: movers[v].outLine, outFace: movers[v].outFace,
-                          sharpFrom: false)
-        let vb = newMover(at: id, time: t, inLine: movers[v].inLine, outLine: movers[a].outLine, outFace: movers[a].outFace,
-                          sharpFrom: false)
-        movers[v].alive = false
-        link(a, va)
-        link(va, after)
-        link(before, vb)
-        link(vb, b)
-        settle([va, vb], at: t)
+        let r2 = near * near
+        var inCluster = [Bool](repeating: false, count: movers.count)
+        var members: [Int] = [], stack: [Int] = []
+        func addMember(_ v: Int) {
+            guard movers[v].alive, !inCluster[v] else { return }
+            inCluster[v] = true
+            members.append(v)
+            stack.append(v)
+        }
+        var candidateSplits: [Int] = []
+        var splitMark = [Bool](repeating: false, count: movers.count)
+        func addSplit(_ a: Int) {
+            guard movers[a].alive, !splitMark[a] else { return }
+            splitMark[a] = true
+            candidateSplits.append(a)
+        }
+
+        for e in events {
+            if e.kind == 0 {
+                addMember(e.a)
+                addMember(e.b)
+            } else {
+                addMember(e.a)
+                let a = e.b, b = e.c
+                let rA = near * max(1, length2(movers[a].velocity).squareRoot())
+                let rB = near * max(1, length2(movers[b].velocity).squareRoot())
+                let nearA = length2(position(a, t) - p) <= rA * rA
+                let nearB = length2(position(b, t) - p) <= rB * rB
+                if nearA { addMember(a) }
+                if nearB { addMember(b) }
+                if !nearA && !nearB { addSplit(a) }
+            }
+        }
+        for v in movers.indices where movers[v].alive && !inCluster[v] {
+            let pv = position(v, t)
+            if abs(pv.x - p.x) <= near && abs(pv.y - p.y) <= near && length2(pv - p) <= r2 { addMember(v) }
+        }
+        func expandMembers() {
+            while let u = stack.popLast() {
+                let pu = position(u, t)
+                for v in movers.indices where movers[v].alive && !inCluster[v] {
+                    let pv = position(v, t)
+                    if abs(pv.x - pu.x) <= near && abs(pv.y - pu.y) <= near && length2(pv - pu) <= r2 { addMember(v) }
+                }
+                let prev = movers[u].prev, next = movers[u].next
+                if !inCluster[prev] && edgeCollapsesSoon(prev, u, at: t) { addMember(prev) }
+                if !inCluster[next] && edgeCollapsesSoon(u, next, at: t) { addMember(next) }
+                // A non-ridge vertex whose two neighbours are both in the cluster is a 2-edge ear pinned at `p`.
+                if !inCluster[prev] && !movers[prev].ridge && inCluster[movers[prev].prev] { addMember(prev) }
+                if !inCluster[next] && !movers[next].ridge && inCluster[movers[next].next] { addMember(next) }
+            }
+        }
+        expandMembers()
+        // Any outside edge whose offset line passes right through `p` splits there too.
+        for a in movers.indices where movers[a].alive && !inCluster[a] && !splitMark[a] {
+            let b = movers[a].next
+            guard !inCluster[b] else { continue }
+            let line = movers[a].outLine, n = lineNormal[line], d = lineDirection[line]
+            guard abs((n * p).sum() - lineOffset[line] - t) <= near else { continue }
+            let pa = position(a, t), pb = position(b, t)
+            let length = ((pb - pa) * d).sum(), along = ((p - pa) * d).sum()
+            if along > near && along < length - near { addSplit(a) }
+        }
+        // A corner shared between two candidate split edges, or between a split edge and the cluster,
+        // lies on both lines through `p` and therefore collapses into the cluster (unless it is a ridge).
+        var changedSplits = true
+        while changedSplits {
+            changedSplits = false
+            for a in candidateSplits where !inCluster[a] {
+                let b = movers[a].next
+                if inCluster[b] { continue }
+                if (inCluster[movers[a].prev] || splitMark[movers[a].prev]) && !movers[a].ridge { addMember(a); changedSplits = true }
+                if (inCluster[movers[b].next] || splitMark[b]) && !movers[b].ridge { addMember(b); changedSplits = true }
+            }
+            expandMembers()
+        }
+        members.sort()
+        let splits = candidateSplits.filter { !inCluster[$0] && !inCluster[movers[$0].next] }.sorted()
+
+        if members.count == 1 && splits.count == 1 {
+            let v = members[0], a = splits[0]
+            singleSplit(v, a, movers[a].next, at: t)
+            return true
+        }
+
+        // Gather all surviving incoming and outgoing half-edges incident to `p`.
+        var rays: [Ray] = [], collapsedEdges = 0
+        for v in members {
+            let prev = movers[v].prev, next = movers[v].next
+            if inCluster[next] { collapsedEdges += 1 }
+            if !inCluster[prev] {
+                let line = movers[v].inLine
+                rays.append(Ray(isOut: false, angle: angle0To2Pi(-lineDirection[line]), line: line,
+                                peer: prev, face: movers[prev].outFace, owner: v))
+            }
+            if !inCluster[next] {
+                let line = movers[v].outLine
+                rays.append(Ray(isOut: true, angle: angle0To2Pi(lineDirection[line]), line: line,
+                                peer: next, face: movers[v].outFace, owner: v))
+            }
+        }
+        for a in splits {
+            let b = movers[a].next, line = movers[a].outLine, face = movers[a].outFace, d = lineDirection[line]
+            rays.append(Ray(isOut: false, angle: angle0To2Pi(-d), line: line, peer: a, face: face, owner: -1))
+            rays.append(Ray(isOut: true, angle: angle0To2Pi(d), line: line, peer: b, face: face, owner: -1))
+        }
+        let vanishedLoop = collapsedEdges > 0 && hasClosedLoop(members, inCluster)
+
+        // Pair incoming and outgoing rays anticlockwise: each OUT enters material and the next IN leaves it.
+        var pairs: [(inRay: Ray, outRay: Ray)] = []
+        if !rays.isEmpty {
+            guard let ordered = orderRays(rays) else {
+                if collapsedEdges == 0 && splits.isEmpty { return false }
+                throw ModelingError("The bevel's roof did not close")
+            }
+            let count = ordered.count, startIndex = ordered[0].isOut ? 0 : 1
+            pairs.reserveCapacity(count / 2)
+            for i in stride(from: 0, to: count, by: 2) {
+                pairs.append((ordered[(startIndex + i + 1) % count], ordered[(startIndex + i) % count]))
+            }
+        }
+
+        // If nothing collapsed or split and every corner keeps its own edges, the corners are already moving apart.
+        if collapsedEdges == 0 && splits.isEmpty && !vanishedLoop && !pairs.isEmpty {
+            if pairs.allSatisfy({ $0.inRay.owner >= 0 && $0.inRay.owner == $0.outRay.owner }) { return false }
+        }
+
+        let id = clusterPoint(members: members, center: p, at: t)
+        for v in members { land(v, on: id, at: t) }
+        if vanishedLoop || !splits.isEmpty || pairs.count > 1 { narrowed(t) }
+        for v in members { movers[v].alive = false }
+        guard !pairs.isEmpty else { return true }
+
+        var created: [Int] = []
+        created.reserveCapacity(pairs.count)
+        for (inRay, outRay) in pairs {
+            let n = newMover(at: id, time: t, inLine: inRay.line, outLine: outRay.line, outFace: outRay.face, sharpFrom: false)
+            link(inRay.peer, n)
+            link(n, outRay.peer)
+            created.append(n)
+        }
+        settle(created, at: t)
+        return true
     }
 
-    /// Reflex vertex `v` meets vertex `q` head on: the outline pinches there into two corners,
-    /// one joining q's incoming edge to v's outgoing edge and one joining v's incoming edge to q's outgoing edge.
-    private mutating func vertexEvent(_ v: Int, _ q: Int, _ t: Double) {
-        // A true meeting has the two empty wedges side by side: going anticlockwise from v's incoming edge,
-        // v's outgoing edge, then q's incoming edge, then q's outgoing edge. Otherwise the two corners are
-        // already moving apart, and reconnecting them would only undo itself.
-        let rays = [-lineDirection[movers[v].inLine], lineDirection[movers[v].outLine],
-                    -lineDirection[movers[q].inLine], lineDirection[movers[q].outLine]]
-        let turns = rays.dropFirst().map { r -> Double in
-            let a = rays[0], angle = atan2(a.x * r.y - a.y * r.x, (a * r).sum())
-            return angle <= 1e-12 ? angle + 2 * .pi : angle
+    private func hasClosedLoop(_ members: [Int], _ inCluster: [Bool]) -> Bool {
+        var seen = [Bool](repeating: false, count: movers.count)
+        for v in members where !seen[v] && !inCluster[movers[v].prev] {
+            var k = v
+            while inCluster[k] && !seen[k] { seen[k] = true; k = movers[k].next }
         }
-        guard turns[0] <= turns[1] + 1e-9, turns[1] <= turns[2] + 1e-9 else { return }
-        let id = advance(v, to: t)
-        land(q, on: id, at: t)
-        narrowed(t)
-        let vBefore = movers[v].prev, vAfter = movers[v].next, qBefore = movers[q].prev, qAfter = movers[q].next
-        let p1 = newMover(at: id, time: t, inLine: movers[q].inLine, outLine: movers[v].outLine, outFace: movers[v].outFace, sharpFrom: false)
-        let p2 = newMover(at: id, time: t, inLine: movers[v].inLine, outLine: movers[q].outLine, outFace: movers[q].outFace, sharpFrom: false)
-        movers[v].alive = false
-        movers[q].alive = false
-        link(qBefore, p1)
-        link(p1, vAfter)
-        link(vBefore, p2)
-        link(p2, qAfter)
-        settle([p1, p2], at: t)
+        return members.contains { !seen[$0] }
+    }
+
+    private mutating func clusterPoint(members: [Int], center p: D2, at t: Double) -> Int {
+        // If two distinct members share a starting point near `p`, reuse it so landing both cannot
+        // trace the same edge twice between separate pairs of faces.
+        let mergeR = max(near * 100, tolerance * 100)
+        for i in 0..<members.count {
+            let pi = root(movers[members[i]].point)
+            if length2(points[pi] - p) <= mergeR * mergeR {
+                for j in (i + 1)..<members.count where root(movers[members[j]].point) == pi { return pi }
+            }
+        }
+        for v in members where t - movers[v].start <= near || movers[v].ridge {
+            if length2(points[movers[v].point] - p) <= tolerance * tolerance { return movers[v].point }
+        }
+        return addPoint(p, t)
+    }
+
+    private func angle0To2Pi(_ d: D2) -> Double {
+        let a = atan2(d.y, d.x)
+        return a < 0 ? a + 2 * .pi : a
+    }
+
+    /// Order `rays` anticlockwise so `OUT` and `IN` alternate around the meeting point.
+    /// Nearly-parallel rays within `angleTol` are bucketed so rounding on anti-parallel edges cannot flip `OUT` and `IN`.
+    private func orderRays(_ rays: [Ray]) -> [Ray]? {
+        let sorted = rays.sorted { a, b in
+            if a.angle != b.angle { return a.angle < b.angle }
+            if a.isOut != b.isOut { return a.isOut }
+            if a.line != b.line { return a.line < b.line }
+            return a.peer < b.peer
+        }
+        for angleTol in [1e-5, 1e-8, 1e-11, 0.0] {
+            if let result = alternate(sorted, angleTol: angleTol) { return result }
+        }
+        return nil
+    }
+
+    private func alternate(_ sorted: [Ray], angleTol: Double) -> [Ray]? {
+        let n = sorted.count
+        guard n >= 2 && n % 2 == 0 else { return nil }
+        var buckets: [(outs: [Ray], ins: [Ray])] = [], firstAngles: [Double] = []
+        for r in sorted {
+            if let lastAngle = firstAngles.last, r.angle - lastAngle <= angleTol {
+                if r.isOut { buckets[buckets.count - 1].outs.append(r) }
+                else { buckets[buckets.count - 1].ins.append(r) }
+            } else {
+                firstAngles.append(r.angle)
+                buckets.append(r.isOut ? ([r], []) : ([], [r]))
+            }
+        }
+        if buckets.count > 1 && (sorted[0].angle + 2 * .pi) - firstAngles.last! <= angleTol {
+            let last = buckets.removeLast()
+            buckets[0].outs.append(contentsOf: last.outs)
+            buckets[0].ins.append(contentsOf: last.ins)
+        }
+        for i in buckets.indices {
+            buckets[i].outs.sort { $0.line != $1.line ? $0.line < $1.line : $0.peer < $1.peer }
+            buckets[i].ins.sort { $0.line != $1.line ? $0.line < $1.line : $0.peer < $1.peer }
+            if abs(buckets[i].outs.count - buckets[i].ins.count) > 1 { return nil }
+        }
+        // Start just before a bucket entering material (net +1), or in empty space when every bucket is balanced.
+        let bCount = buckets.count
+        let startBucket = buckets.indices.first { buckets[$0].outs.count - buckets[$0].ins.count == 1 } ?? 0
+        var balance = 0
+        var result: [Ray] = []
+        result.reserveCapacity(n)
+        for step in 0..<bCount {
+            let b = buckets[(startBucket + step) % bCount]
+            let diff = b.outs.count - b.ins.count
+            if balance == 0 {
+                guard diff == 0 || diff == 1 else { return nil }
+                for k in 0..<b.ins.count { result.append(b.outs[k]); result.append(b.ins[k]) }
+                if diff == 1 { result.append(b.outs.last!); balance = 1 }
+            } else {
+                guard diff == 0 || diff == -1 else { return nil }
+                for k in 0..<b.outs.count { result.append(b.ins[k]); result.append(b.outs[k]) }
+                if diff == -1 { result.append(b.ins.last!); balance = 0 }
+            }
+        }
+        guard balance == 0, result.count == n else { return nil }
+        for i in 0..<n where result[i].isOut == result[(i + 1) % n].isOut { return nil }
+        return result
     }
 
     /// Schedule what new vertices make happen, or end their loops when only two vertices are left.
@@ -543,22 +1048,94 @@ struct PlanarSkeleton {
     // MARK: Output
 
     private mutating func finish() throws {
-        // Events at one moment and place can each make a point there: weld them, so faces share their corners.
-        let order = points.indices.sorted { points[$0].x != points[$1].x ? points[$0].x < points[$1].x : $0 < $1 }
+        // Weld coincident event points so separate events at the same instant and place share one corner.
+        // Slab-boundary points are excluded so a tiny surviving top loop right before collapse is never pinched.
+        let weld = tolerance
+        let order = points.indices.filter { !slabPoint[$0] }
+            .sorted { points[$0].x != points[$1].x ? points[$0].x < points[$1].x : $0 < $1 }
         for (k, i) in order.enumerated() {
             var j = k + 1
-            while j < order.count && points[order[j]].x - points[i].x <= near {
+            while j < order.count && points[order[j]].x - points[i].x <= weld {
                 let other = order[j]
-                if length2(points[other] - points[i]) <= near * near && abs(times[other] - times[i]) <= near { join(i, other) }
+                if length2(points[other] - points[i]) <= weld * weld && abs(times[other] - times[i]) <= weld { join(i, other) }
                 j += 1
             }
         }
         let map = alias.indices.map { root($0) }
+        let pn = points.count
+        var pieces: [(Int, Int)] = []
+        pieces.reserveCapacity(16)
+        faces.reserveCapacity(segments.count)
         for (f, list) in segments.enumerated() {
-            var outgoing: [Int: [Int]] = [:], pieces: [(Int, Int)] = []
+            pieces.removeAll(keepingCapacity: true)
             for (a, b) in list {
                 let ra = map[a], rb = map[b]
-                guard ra != rb else { continue }
+                if ra != rb { pieces.append((ra, rb)) }
+            }
+            guard pieces.count >= 3 else { continue }
+            let info = faceInfo[f]
+            if pieces.count <= 8 {
+                // Cancel any opposite pair inline without allocating a dictionary.
+                var alive: UInt8 = 0
+                for i in 0..<pieces.count { alive |= UInt8(1) << i }
+                var remaining = pieces.count
+                for i in 0..<pieces.count where (alive & (UInt8(1) << i)) != 0 {
+                    let (a, b) = pieces[i]
+                    for j in (i + 1)..<pieces.count where (alive & (UInt8(1) << j)) != 0 {
+                        if pieces[j].0 == b && pieces[j].1 == a {
+                            alive &= ~(UInt8(1) << i)
+                            alive &= ~(UInt8(1) << j)
+                            remaining -= 2
+                            break
+                        }
+                    }
+                }
+                guard remaining >= 3 else { continue }
+                let pc = pieces.count
+                for s in 0..<pc where (alive & (UInt8(1) << s)) != 0 {
+                    var polygon: [Int] = []
+                    polygon.reserveCapacity(remaining)
+                    var k = s
+                    while (alive & (UInt8(1) << k)) != 0 {
+                        alive &= ~(UInt8(1) << k)
+                        polygon.append(pieces[k].0)
+                        let here = pieces[k].1
+                        var first = -1, multiple = false
+                        for j in 0..<pc where (alive & (UInt8(1) << j)) != 0 && pieces[j].0 == here {
+                            if first < 0 { first = j } else { multiple = true; break }
+                        }
+                        if first < 0 { break }
+                        if !multiple { k = first; continue }
+                        let back = points[pieces[k].0] - points[here], startAngle = atan2(back.y, back.x)
+                        var best = -1, bestSweep = Double.infinity
+                        for j in 0..<pc where (alive & (UInt8(1) << j)) != 0 && pieces[j].0 == here {
+                            let d = points[pieces[j].1] - points[here]
+                            var a = startAngle - atan2(d.y, d.x)
+                            while a <= 0 { a += 2 * .pi }
+                            if a < bestSweep { bestSweep = a; best = j }
+                        }
+                        k = best
+                    }
+                    guard pieces[k].1 == pieces[s].0 || polygon.count < 3 else {
+                        throw ModelingError("The bevel's roof did not close")
+                    }
+                    if polygon.count >= 3 { appendSimpleFaces(polygon, info: info) }
+                }
+                continue
+            }
+            // Cancel opposite directed edges inside larger faces using counts.
+            var counts: [Int: Int] = [:]
+            let raw = pieces
+            pieces.removeAll(keepingCapacity: true)
+            for (ra, rb) in raw { counts[ra * pn + rb, default: 0] += 1 }
+            var outgoing: [Int: [Int]] = [:]
+            for (ra, rb) in raw {
+                let fwd = ra * pn + rb, rev = rb * pn + ra
+                let cFwd = counts[fwd] ?? 0
+                guard cFwd > 0 else { continue }
+                let cRev = counts[rev] ?? 0
+                if cRev > 0 { counts[fwd] = cFwd - 1; counts[rev] = cRev - 1; continue }
+                counts[fwd] = cFwd - 1
                 outgoing[ra, default: []].append(pieces.count)
                 pieces.append((ra, rb))
             }
@@ -572,7 +1149,6 @@ struct PlanarSkeleton {
                     let choices = (outgoing[here] ?? []).filter { !used[$0] }
                     if choices.isEmpty { break }
                     if choices.count == 1 { k = choices[0]; continue }
-                    // Where the face touches itself, keep to the same lobe: the first edge clockwise from the way back.
                     let back = points[pieces[k].0] - points[here], start = atan2(back.y, back.x)
                     k = choices.min { x, y in
                         func sweep(_ c: Int) -> Double {
@@ -587,9 +1163,7 @@ struct PlanarSkeleton {
                 guard pieces[k].1 == pieces[s].0 || polygon.count < 3 else {
                     throw ModelingError("The bevel's roof did not close")
                 }
-                if polygon.count >= 3 {
-                    faces.append(Face(points: polygon, loop: faceInfo[f].loop, edge: faceInfo[f].edge, slab: faceInfo[f].slab))
-                }
+                if polygon.count >= 3 { appendSimpleFaces(polygon, info: info) }
             }
         }
         start = start.map { $0.map { map[$0] } }
@@ -601,5 +1175,154 @@ struct PlanarSkeleton {
         }
         creases = creases.map { (map[$0.0], map[$0.1]) }.filter { $0.0 != $0.1 }
         points = points.map { $0 + center }
+        try validate()
+    }
+
+    private mutating func appendSimpleFaces(_ polygon: [Int], info: (loop: Int, edge: Int, slab: Int)) {
+        let m = polygon.count
+        var repeated = false
+        if m <= 16 {
+            outer: for i in 0..<m {
+                let vi = polygon[i]
+                for j in (i + 1)..<m where polygon[j] == vi { repeated = true; break outer }
+            }
+        } else {
+            var seen: [Int: Int] = [:]
+            seen.reserveCapacity(m)
+            for (i, v) in polygon.enumerated() where seen.updateValue(i, forKey: v) != nil { repeated = true; break }
+        }
+        if !repeated {
+            faces.append(Face(points: polygon, loop: info.loop, edge: info.edge, slab: info.slab))
+            return
+        }
+        for simple in Self.simpleCycles(polygon) {
+            faces.append(Face(points: simple, loop: info.loop, edge: info.edge, slab: info.slab))
+        }
+    }
+
+    private static func simpleCycles(_ cycle: [Int]) -> [[Int]] {
+        var result: [[Int]] = [], pending = [cycle]
+        while let cur = pending.popLast() {
+            guard cur.count >= 3 else { continue }
+            var firstIndex: [Int: Int] = [:], split: (Int, Int)?
+            for (i, v) in cur.enumerated() {
+                if let prev = firstIndex[v] { split = (prev, i); break }
+                firstIndex[v] = i
+            }
+            if let (i, j) = split {
+                pending.append(Array(cur[0..<i] + cur[j...]))
+                pending.append(Array(cur[i..<j]))
+            } else {
+                result.append(cur)
+            }
+        }
+        return result
+    }
+
+    /// Check that the roof is closed, single-sided, unfolded, manifold at every vertex, and has properly nested top loops.
+    private func validate() throws {
+        let n = points.count
+        guard n > 0 else { return }
+        let areaFloor = -extent * extent * 1e-14
+        var directed: [Int: Int] = [:]
+        var edges: [(Int, Int)] = []
+        directed.reserveCapacity(faces.count * 4)
+        edges.reserveCapacity(faces.count * 4)
+        for (fi, face) in faces.enumerated() {
+            let m = face.points.count
+            guard m >= 3 else { throw ModelingError("The bevel's roof did not close") }
+            var doubled = 0.0
+            for k in 0..<m {
+                let a = face.points[k], b = face.points[(k + 1) % m]
+                for j in (k + 1)..<m where face.points[j] == a { throw ModelingError("The bevel's roof did not close") }
+                if directed.updateValue(fi, forKey: a * n + b) != nil { throw ModelingError("The bevel's roof did not close") }
+                edges.append((a, b))
+                let pa = points[a] - center, pb = points[b] - center
+                doubled += pa.x * pb.y - pa.y * pb.x
+            }
+            if doubled < areaFloor { throw ModelingError("The bevel's roof folded over") }
+        }
+        var topShapes: [PlanarLoop] = [], topAreas: [Double] = []
+        for (li, loop) in top.enumerated() {
+            let m = loop.count
+            for k in 0..<m {
+                let a = loop[k], b = loop[(k + 1) % m]
+                for j in (k + 1)..<m where loop[j] == a { throw ModelingError("The bevel's roof did not close") }
+                if directed.updateValue(-10 - li, forKey: a * n + b) != nil { throw ModelingError("The bevel's roof did not close") }
+                edges.append((a, b))
+            }
+            let shape = PlanarLoop(loop.map { points[$0] - center })
+            let area = shape.doubledArea
+            guard area != 0 else { throw ModelingError("The bevel's roof did not close") }
+            topShapes.append(shape)
+            topAreas.append(area)
+        }
+        for (li, loop) in start.enumerated() {
+            let m = loop.count
+            for k in 0..<m {
+                let a = loop[(k + 1) % m], b = loop[k]
+                if directed.updateValue(-10000 - li, forKey: a * n + b) != nil { throw ModelingError("The bevel's roof did not close") }
+                edges.append((a, b))
+            }
+        }
+        for (a, b) in edges where directed[b * n + a] == nil {
+            throw ModelingError("The bevel's roof did not close")
+        }
+        // Every surviving top hole must sit inside a surviving outer top loop; otherwise an inverted loop survived.
+        for i in topShapes.indices where topAreas[i] < 0 {
+            let hole = topShapes[i].points, m = hole.count
+            let k = (0..<m).max { length2(hole[($0 + 1) % m] - hole[$0]) < length2(hole[($1 + 1) % m] - hole[$1]) }!
+            let a = hole[k], b = hole[(k + 1) % m], d = b - a, l = length2(d).squareRoot()
+            let probe = (a + b) / 2 + D2(-d.y, d.x) / max(l, 1e-300) * (extent * 1e-9)
+            let enclosed = topShapes.indices.contains { j in topAreas[j] > -topAreas[i] && topShapes[j].winding(probe) != 0 }
+            if !enclosed { throw ModelingError("The bevel's roof did not close") }
+        }
+        // Every roof vertex must have a single manifold fan of faces (no bowtie vertices).
+        let cornerCount = edges.count
+        var head = [Int](repeating: -1, count: n)
+        var degree = [Int](repeating: 0, count: n)
+        var linkNext = [Int](), entryPrev = [Int](), entryNext = [Int]()
+        linkNext.reserveCapacity(cornerCount); entryPrev.reserveCapacity(cornerCount); entryNext.reserveCapacity(cornerCount)
+        for face in faces {
+            let pts = face.points, m = pts.count
+            for k in 0..<m {
+                let v = pts[k], idx = linkNext.count
+                linkNext.append(head[v]); head[v] = idx; degree[v] += 1
+                entryPrev.append(pts[k == 0 ? m - 1 : k - 1])
+                entryNext.append(pts[k + 1 == m ? 0 : k + 1])
+            }
+        }
+        for loop in top {
+            let m = loop.count
+            for k in 0..<m {
+                let v = loop[k], idx = linkNext.count
+                linkNext.append(head[v]); head[v] = idx; degree[v] += 1
+                entryPrev.append(loop[k == 0 ? m - 1 : k - 1])
+                entryNext.append(loop[k + 1 == m ? 0 : k + 1])
+            }
+        }
+        var seen = [Bool](repeating: false, count: linkNext.count)
+        var stack: [Int] = []
+        stack.reserveCapacity(16)
+        for v in 0..<n where degree[v] > 1 {
+            let first = head[v]
+            seen[first] = true
+            stack.removeAll(keepingCapacity: true)
+            stack.append(first)
+            var visited = 1
+            while let cur = stack.popLast() {
+                let cp = entryPrev[cur], cn = entryNext[cur]
+                var e = head[v]
+                while e >= 0 {
+                    if !seen[e] && (entryPrev[e] == cn || entryNext[e] == cp) {
+                        seen[e] = true
+                        visited += 1
+                        stack.append(e)
+                    }
+                    e = linkNext[e]
+                }
+            }
+            if visited != degree[v] { throw ModelingError("The bevel's roof did not close") }
+        }
     }
 }
