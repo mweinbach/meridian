@@ -468,6 +468,40 @@ extension QuadCage {
         }
     }
 
+    /// Mean edge length across all face sides (each interior edge counted twice).
+    func meanEdgeLength() -> Double {
+        var sum = 0.0, count = 0
+        for q in quads {
+            let n = q.w < 0 ? 3 : 4
+            for k in 0..<n {
+                sum += QuadMath.length(position[Int(q[(k + 1) % n])] - position[Int(q[k])])
+                count += 1
+            }
+        }
+        return count > 0 ? sum / Double(count) : 0
+    }
+
+    /// Number of non-border vertices whose face valence differs from four.
+    func irregularCount() -> Int {
+        var valence = [Int](repeating: 0, count: position.count)
+        var border = [Bool](repeating: false, count: position.count)
+        for (f, q) in quads.enumerated() {
+            let n = q.w < 0 ? 3 : 4
+            let fl = lines[f]
+            for k in 0..<n {
+                let a = Int(q[k]), b = Int(q[(k + 1) % n])
+                valence[a] += 1
+                if (fl & UInt8(1 << (k + 4))) != 0 {
+                    border[a] = true
+                    border[b] = true
+                }
+            }
+        }
+        var count = 0
+        for v in 0..<position.count where !border[v] && valence[v] > 0 && valence[v] != 4 { count += 1 }
+        return count
+    }
+
     /// Worst quad aspect ratio (longer over shorter pair of summed opposite sides).
     func worstAspect() -> Double {
         var worst = 1.0
@@ -501,6 +535,16 @@ extension QuadCage {
             @inline(__always) func pos(_ id: Int32) -> D3 { Int(id) == v ? pt : position[Int(id)] }
             let a = pos(q.x), b = pos(q.y), c = pos(q.z)
             return q.w < 0 ? QuadMath.cross(b - a, c - a) : QuadMath.cross(c - a, pos(q.w) - b)
+        }
+        @inline(__always) func maxCornerCos(_ f: Int, override v: Int? = nil, to pt: D3 = .zero) -> Double {
+            let q = quads[f]
+            guard q.w >= 0 else { return 0 }
+            @inline(__always) func pos(_ id: Int32) -> D3 { Int(id) == v ? pt : position[Int(id)] }
+            let p0 = pos(q.x), p1 = pos(q.y), p2 = pos(q.z), p3 = pos(q.w)
+            @inline(__always) func corner(_ a: D3, _ o: D3, _ b: D3) -> Double {
+                abs(QuadMath.dot(QuadMath.unit(a - o), QuadMath.unit(b - o)))
+            }
+            return max(max(corner(p3, p0, p1), corner(p0, p1, p2)), max(corner(p1, p2, p3), corner(p2, p3, p0)))
         }
         for (f, q) in quads.enumerated() {
             let n = q.w < 0 ? 3 : 4
@@ -560,6 +604,9 @@ extension QuadCage {
                         let oldN = faceNormal(f), newN = faceNormal(f, override: v, to: cand)
                         let ol = QuadMath.length(oldN), nl = QuadMath.length(newN)
                         if ol > 0 && (nl <= 0.1 * ol || QuadMath.dot(oldN, newN) <= 0.5 * ol * nl) { ok = false; break }
+                        // Do not shear clean rectangles into parallelograms to shrink opposite-side ratios.
+                        let oldCos = maxCornerCos(f), newCos = maxCornerCos(f, override: v, to: cand)
+                        if newCos > max(oldCos + 0.02, 0.26) { ok = false; break }
                         worst = max(worst, quadAspect(f, override: v, to: cand))
                     }
                     if ok && worst < bestAspect - 1e-3 {
@@ -621,7 +668,7 @@ extension QuadCage {
     /// or the rounds run out. Faces that snapping pulls right back into a narrow
     /// groove are eased halfway toward their neighbors without re-projecting.
     /// Returns the faces still turned.
-    mutating func unfold(rounds: Int, minMargin: Double = 0, nearest: ([D3]) -> [(point: D3, normal: D3)]) -> Int {
+    mutating func unfold(rounds: Int, nearest: ([D3]) -> [(point: D3, normal: D3)]) -> Int {
         func turned(margin: Double = 0) -> [Int] {
             let source = nearest(quads.map { quad -> D3 in
                 let n = quad.w < 0 ? 3 : 4
@@ -665,9 +712,9 @@ extension QuadCage {
             for (i, item) in list.enumerated() { position[item.0] = placed[i].point }
             bad = turned()
         }
-        let margin = max(1e-3, minMargin * 2)
-        if (!bad.isEmpty || (minMargin > 0 && !turned(margin: minMargin).isEmpty)) && rounds > 0 {
+        if !bad.isEmpty && rounds > 0 {
             // Re-projecting keeps pulling these corners into a groove narrower than a quad; ease them gently off it.
+            let margin = 1e-3
             var stuck = turned(margin: margin), expand = false, stalled = 0, step = 0.5
             for _ in 0..<28 where !stuck.isEmpty {
                 let list = targets(for: stuck, expand: expand)
@@ -695,67 +742,6 @@ extension QuadCage {
                     step = 0.5
                     stalled = 0
                 } else if stalled >= 14 { break }
-            }
-            if !stuck.isEmpty && minMargin > 0 {
-                // If moving all stuck corners together dragged a neighbor across the margin, ease one free vertex
-                // at a time and keep each damped step that strictly raises the worst incident normal alignment.
-                var verts: [Int] = []
-                var seenV = [Bool](repeating: false, count: position.count)
-                for f in stuck {
-                    let q = quads[f], n = q.w < 0 ? 3 : 4
-                    for k in 0..<n {
-                        let v = Int(q[k])
-                        if hold[v] == .free && !seenV[v] { seenV[v] = true; verts.append(v) }
-                    }
-                }
-                var incident = [Int: [Int]]()
-                for v in verts { incident[v] = [] }
-                for (f, q) in quads.enumerated() {
-                    let n = q.w < 0 ? 3 : 4
-                    for k in 0..<n where seenV[Int(q[k])] { incident[Int(q[k])]!.append(f) }
-                }
-                func worstAlign(_ faces: [Int]) -> Double {
-                    let centers = faces.map { f -> D3 in
-                        let q = quads[f], n = q.w < 0 ? 3 : 4
-                        return (0..<n).reduce(D3.zero) { $0 + position[Int(q[$1])] } / Double(n)
-                    }
-                    let hits = nearest(centers)
-                    var best = 1.0
-                    for (i, f) in faces.enumerated() {
-                        let q = quads[f], a = position[Int(q.x)], b = position[Int(q.y)], c = position[Int(q.z)]
-                        let n = q.w < 0 ? QuadMath.cross(b - a, c - a) : QuadMath.cross(c - a, position[Int(q.w)] - b)
-                        let nl = QuadMath.length(n)
-                        best = min(best, nl > 1e-20 ? QuadMath.dot(n, hits[i].normal) / nl : -1)
-                    }
-                    return best
-                }
-                for _ in 0..<12 {
-                    var moved = false
-                    for v in verts {
-                        let fs = incident[v]!
-                        let before = worstAlign(fs)
-                        guard before <= margin else { continue }
-                        var sum = D3.zero, w = 0.0
-                        for f in fs {
-                            let q = quads[f], n = q.w < 0 ? 3 : 4
-                            for k in 0..<n where Int(q[k]) == v {
-                                sum += position[Int(q[(k + 1) % n])] + position[Int(q[(k + n - 1) % n])]
-                                w += 2
-                            }
-                        }
-                        guard w > 0 else { continue }
-                        let goal = sum / w, orig = position[v]
-                        var bestStep = 0.0, bestVal = before
-                        for s in [0.5, 0.25, 0.125, -0.125] {
-                            position[v] = orig + (goal - orig) * s
-                            let val = worstAlign(fs)
-                            if val > bestVal + 1e-4 { bestVal = val; bestStep = s }
-                        }
-                        position[v] = bestStep != 0 ? orig + (goal - orig) * bestStep : orig
-                        if bestStep != 0 { moved = true }
-                    }
-                    if !moved { break }
-                }
             }
             bad = turned()
         }

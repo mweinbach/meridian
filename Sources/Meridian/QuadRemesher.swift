@@ -215,7 +215,32 @@ enum QuadRemesher {
             }
             return rep
         }
-        let repaired = closeAndClean(&cage)
+        var repaired = closeAndClean(&cage)
+        var laidScale = laid.scale
+        // When a structured mesh is left with only a handful of repaired faces after closing, probe nearby
+        // scales on the already-factored solve before falling back to further crease drops or full rebuilds.
+        if structured && repaired > 0 && repaired <= 6 && grid.flipped.count <= 64,
+           let wantedQuads = plan.quads, let solve = laid.solve, let sep = laid.separation {
+            for fresh in [false, true] where repaired > 0 {
+                for factor in [1.01, 0.99, 1.02, 0.98, 1.03, 0.97, 1.04, 0.96, 1.05, 0.95, 1.005, 0.995] {
+                    var local = fresh ? QuadSeparation(solve) : sep
+                    let s = laid.scale * factor
+                    guard let values = try? solve.rounded(scale: s, keeping: &local) else { continue }
+                    let (_, real) = solve.coordinates(values.map(Double.init), scale: s)
+                    guard var candGrid = try? QuadGrid(chart, raw: solve.raw(values), real: real) else { continue }
+                    guard abs(candGrid.quads / Double(wantedQuads) - 1) <= 0.12 else { continue }
+                    if !candGrid.flipped.isEmpty && candGrid.flipped.count <= 128 { _ = candGrid.untangle() }
+                    var cand = candGrid.cage(pinned: pinned)
+                    let candRepaired = closeAndClean(&cand)
+                    if candRepaired < repaired {
+                        cage = cand
+                        repaired = candRepaired
+                        laidScale = s
+                        if repaired == 0 { break }
+                    }
+                }
+            }
+        }
         note("\(repaired) repaired")
         let patched = cage.quads.suffix(min(repaired, cage.quads.count)).map { quad -> D3 in
             let corners = (0..<(quad[3] < 0 ? 3 : 4)).map { cage.position[Int(quad[$0])] }
@@ -223,7 +248,7 @@ enum QuadRemesher {
         }
         let folded = grid.flipped.map { t in (0..<3).reduce(D3.zero) { $0 + work.position[Int(work.corner[3 * t + $1])] } / 3 }
         cage.untangle()
-        let cancelled = cage.cancelIrregularPairs()
+        var cancelled = cage.cancelIrregularPairs()
         note("\(cancelled) irregular pairs cancelled")
         cage.settle(rounds: 4, threads: threads, onto: onSource)
         let turned = cage.unfold(rounds: 8, nearest: nearest)
@@ -236,14 +261,78 @@ enum QuadRemesher {
                 c.evenLines(rounds: 4)
                 if c.unfold(rounds: 4, nearest: nearest) > 0 { c.position = saved }
             }
-            let beforeRelax = c.position
-            c.relaxStretched(above: 2.4, rounds: 8, onto: onSource)
-            if c.position != beforeRelax && c.unfold(rounds: 2, nearest: nearest) > 0 { c.position = beforeRelax }
+            if source.triangleCount >= 4096 {
+                let beforeRelax = c.position
+                c.relaxStretched(above: 2.4, rounds: 8, onto: onSource)
+                if c.position != beforeRelax && c.unfold(rounds: 2, nearest: nearest) > 0 { c.position = beforeRelax }
+            }
         }
         let unclosed = cage.unclosedPlaces(symmetryAxis: plan.closeSymmetry ? plan.symmetryAxis : nil, planeOnly: planeOnly)
+        let totalSrc = source.vertexCount + source.triangleCount
+        let srcStep = max(1, totalSrc / 20_000)
+        func surfaceSamples() -> [V3] {
+            stride(from: 0, to: totalSrc, by: srcStep).map { i in
+                if i < source.vertexCount { return V3(source.position[i]) }
+                let t = i - source.vertexCount
+                let p0 = source.position[Int(source.corner[3 * t])]
+                let p1 = source.position[Int(source.corner[3 * t + 1])]
+                let p2 = source.position[Int(source.corner[3 * t + 2])]
+                return V3((p0 + p1 + p2) / 3)
+            }
+        }
+        struct Fit { let bwd, vMax, minAlign: Double; let irreg: Int; let aspect: Double }
+        func measureFit(_ c: QuadCage, samples: [V3]) -> Fit {
+            let me = max(c.meanEdgeLength(), 1e-20), vBlock = 512
+            let vn = c.position.count, fn = c.quads.count
+            let vMax = formParallelMap((vn + vBlock - 1) / vBlock, threads: threads) { job -> Double in
+                var far = 0.0
+                for i in job * vBlock..<min(vn, (job + 1) * vBlock) {
+                    if let hit = tree.closest(to: V3(c.position[i])) { far = max(far, Double(hit.distance)) }
+                }
+                return far
+            }.reduce(0, max) / me
+            let minAlign = formParallelMap((fn + vBlock - 1) / vBlock, threads: threads) { job -> Double in
+                var lo = 1.0
+                for f in job * vBlock..<min(fn, (job + 1) * vBlock) {
+                    let q = c.quads[f], n = q.w < 0 ? 3 : 4
+                    let center = (0..<n).reduce(D3.zero) { $0 + c.position[Int(q[$1])] } / Double(n)
+                    var nn = D3.zero
+                    for k in 0..<n {
+                        let a = D3(V3(c.position[Int(q[k])])), b = D3(V3(c.position[Int(q[(k + 1) % n])]))
+                        nn += D3((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y))
+                    }
+                    let nl = QuadMath.length(nn)
+                    if nl > 1e-20, let hit = tree.closest(to: V3(center)) {
+                        lo = min(lo, QuadMath.dot(nn / nl, D3(hit.normal)))
+                    }
+                }
+                return lo
+            }.reduce(1, min)
+            var tris: [SIMD3<Int32>] = []
+            tris.reserveCapacity(fn * 2)
+            for q in c.quads {
+                if q.w < 0 {
+                    tris.append(SIMD3(q.x, q.y, q.z))
+                } else {
+                    tris.append(SIMD3(q.x, q.y, q.z))
+                    tris.append(SIMD3(q.x, q.z, q.w))
+                }
+            }
+            let resTree = SurfaceTree(positions: c.position.map { V3($0) }, triangles: tris)
+            let sn = samples.count
+            let bwd = formParallelMap((sn + vBlock - 1) / vBlock, threads: threads) { job -> Double in
+                var far = 0.0
+                for i in job * vBlock..<min(sn, (job + 1) * vBlock) {
+                    if let hit = resTree.closest(to: samples[i]) { far = max(far, Double(hit.distance)) }
+                }
+                return far
+            }.reduce(0, max) / me
+            return Fit(bwd: bwd, vMax: vMax, minAlign: minAlign, irreg: c.irregularCount(), aspect: c.worstAspect())
+        }
         // On structured/CAD inputs, even smooth crease lines before checking for pinched quads so grid-crossing
         // stretch is resolved in place without dropping the crease. If a dense structured mesh still has a
-        // heavily stretched quad (e.g. locked between creases), probe nearby scales on the already-factored solve.
+        // heavily stretched quad (e.g. locked between creases) or bridges a fine feature (>= 0.60 mean edge),
+        // probe nearby scales on the already-factored solve.
         if structured && repaired == 0 && turned == 0 && unclosed.isEmpty {
             polishLines(&cage)
             if source.triangleCount >= 4096, let wantedQuads = plan.quads,
@@ -263,7 +352,7 @@ enum QuadRemesher {
                             var cand = candGrid.cage(pinned: pinned)
                             guard closeAndClean(&cand) == 0 else { continue }
                             cand.untangle()
-                            _ = cand.cancelIrregularPairs()
+                            let candCancelled = cand.cancelIrregularPairs()
                             cand.settle(rounds: 4, threads: threads, onto: onSource)
                             guard cand.unfold(rounds: 8, nearest: nearest) == 0 else { continue }
                             guard cand.unclosedPlaces(symmetryAxis: plan.closeSymmetry ? plan.symmetryAxis : nil, planeOnly: planeOnly).isEmpty else { continue }
@@ -271,8 +360,43 @@ enum QuadRemesher {
                             let cw = cand.worstAspect()
                             if cw < bestWorst - 1e-4 {
                                 cage = cand
+                                cancelled = candCancelled
                                 bestWorst = cw
                                 if bestWorst <= 2.80 { break }
+                            }
+                        }
+                    }
+                }
+                let samples = surfaceSamples()
+                let baseFit = measureFit(cage, samples: samples)
+                if baseFit.bwd >= 0.60 {
+                    var bestFit = baseFit
+                    let aspectCap = max(baseFit.aspect, 2.85)
+                    let irregCap = baseFit.irreg + 4
+                    for fresh in [false, true] where bestFit.bwd >= 0.60 {
+                        for factor in [1.01, 0.99, 1.02, 0.98, 1.03, 0.97, 1.04, 0.96, 1.05, 0.95, 1.06, 0.94, 1.005, 0.995] {
+                            var local = fresh ? QuadSeparation(solve) : sep
+                            let s = laid.scale * factor
+                            guard let values = try? solve.rounded(scale: s, keeping: &local) else { continue }
+                            let (_, real) = solve.coordinates(values.map(Double.init), scale: s)
+                            guard var candGrid = try? QuadGrid(chart, raw: solve.raw(values), real: real) else { continue }
+                            guard abs(candGrid.quads / Double(wantedQuads) - 1) <= 0.12 else { continue }
+                            if !candGrid.flipped.isEmpty && candGrid.flipped.count <= 32 { _ = candGrid.untangle() }
+                            guard candGrid.flipped.count <= 4 else { continue }
+                            var cand = candGrid.cage(pinned: pinned)
+                            guard closeAndClean(&cand) == 0 else { continue }
+                            cand.untangle()
+                            let candCancelled = cand.cancelIrregularPairs()
+                            cand.settle(rounds: 4, threads: threads, onto: onSource)
+                            guard cand.unfold(rounds: 8, nearest: nearest) == 0 else { continue }
+                            guard cand.unclosedPlaces(symmetryAxis: plan.closeSymmetry ? plan.symmetryAxis : nil, planeOnly: planeOnly).isEmpty else { continue }
+                            polishLines(&cand)
+                            let fit = measureFit(cand, samples: samples)
+                            if fit.aspect <= aspectCap && fit.irreg <= irregCap && fit.minAlign >= 0.01 && fit.bwd < bestFit.bwd - 1e-3 {
+                                cage = cand
+                                cancelled = candCancelled
+                                bestFit = fit
+                                if bestFit.bwd <= 0.55 { break }
                             }
                         }
                     }
@@ -307,11 +431,55 @@ enum QuadRemesher {
                 if QuadMath.dot(n, src[f].normal) < 0 { flippedPlaces.append(centers[f]) }
             }
         }
-        // Ease any face still grazing the source tangent plane (within ~0.6 deg of flipping) slightly away from the
-        // groove so Float truncation when assembling or querying an object-space SurfaceTree cannot flip its sign.
-        if !structured && repaired == 0 && turned == 0 && unclosed.isEmpty {
-            let saved = cage.position
-            if cage.unfold(rounds: 1, minMargin: 0.01, nearest: nearest) > 0 { cage.position = saved }
+        // On dense smooth surfaces, if rounding landed on a grid phase that bridges a narrow groove or ridge
+        // (>= 0.90 mean edge), lifts a vertex far off the surface during unfolding (>= 0.20 mean edge), or leaves
+        // a face grazing the tangent plane (< 0.01 cosine, vulnerable to Float truncation), probe nearby scales
+        // on the already-factored solve and keep the cleanest phase that stays tight to the surface.
+        if !structured && source.triangleCount >= 4096 && repaired == 0 && turned == 0 && unclosed.isEmpty && pinched.isEmpty,
+           let wantedQuads = plan.quads, let solve = laid.solve, let sep = laid.separation {
+            let samples = surfaceSamples()
+            let baseFit = measureFit(cage, samples: samples)
+            let aspectCap = max(baseFit.aspect, 5.8)
+            func isTight(_ m: Fit) -> Bool { m.bwd < 0.90 && m.vMax < 0.20 && m.minAlign >= 0.01 && m.aspect <= aspectCap }
+            func rank(_ m: Fit) -> (Int, Int, Double, Int) {
+                if isTight(m) { return (0, m.irreg, max(m.bwd, m.vMax), 0) }
+                return (m.minAlign >= 0.01 ? 1 : 2, 0, max(m.bwd, m.vMax), m.irreg)
+            }
+            if !isTight(baseFit) {
+                var bestFit = baseFit
+                let factors = [1.01, 0.99, 1.02, 0.98, 1.03, 0.97, 1.04, 0.96, 1.005, 0.995, 1.015, 0.985, 1.025, 0.975, 1.05, 0.95, 1.06, 0.94]
+                for fresh in [false, true] where !isTight(bestFit) {
+                    for factor in factors {
+                        var local = fresh ? QuadSeparation(solve) : sep
+                        let s = laidScale * factor
+                        guard let values = try? solve.rounded(scale: s, keeping: &local) else { continue }
+                        let (_, real) = solve.coordinates(values.map(Double.init), scale: s)
+                        guard var candGrid = try? QuadGrid(chart, raw: solve.raw(values), real: real) else { continue }
+                        guard abs(candGrid.quads / Double(wantedQuads) - 1) <= 0.12 else { continue }
+                        if !candGrid.flipped.isEmpty && candGrid.flipped.count <= 32 { _ = candGrid.untangle() }
+                        guard candGrid.flipped.count <= 4 else { continue }
+                        var cand = candGrid.cage(pinned: pinned)
+                        guard closeAndClean(&cand) == 0 else { continue }
+                        cand.untangle()
+                        let candCancelled = cand.cancelIrregularPairs()
+                        cand.settle(rounds: 4, threads: threads, onto: onSource)
+                        guard cand.unfold(rounds: 8, nearest: nearest) == 0 else { continue }
+                        guard cand.unclosedPlaces(symmetryAxis: plan.closeSymmetry ? plan.symmetryAxis : nil, planeOnly: planeOnly).isEmpty else { continue }
+                        if cand.worstAspect() > aspectCap {
+                            let saved = cand.position
+                            cand.relaxStretched(above: 3.5, rounds: 8, onto: onSource)
+                            if cand.position != saved && cand.unfold(rounds: 2, nearest: nearest) > 0 { cand.position = saved }
+                        }
+                        let fit = measureFit(cand, samples: samples)
+                        if rank(fit) < rank(bestFit) {
+                            cage = cand
+                            cancelled = candCancelled
+                            bestFit = fit
+                            if isTight(bestFit) && bestFit.irreg <= baseFit.irreg - 2 && bestFit.bwd <= 0.85 { break }
+                        }
+                    }
+                }
+            }
         }
         let outcome = QuadOutcome(position: cage.position, faces: cage.quads, lines: cage.lines, repaired: repaired,
                                   flipped: turned, repairedPlaces: patched, trouble: patched + folded,
