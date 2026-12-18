@@ -138,8 +138,9 @@ final class PolyDeformerTests: XCTestCase {
         let centerline = laid.positions.map { length(V3($0.x, 0, $0.z)) }
         XCTAssertEqual(centerline.max()!, 2.1, accuracy: 0.01)
         XCTAssertEqual(centerline.min()!, 1.9, accuracy: 0.01)
-        let far = laid.positions.max { atan2($0.z, $0.x) < atan2($1.z, $1.x) }!
-        XCTAssertEqual(atan2(far.z, far.x), 1, accuracy: 0.02, "2 m along a 2 m radius is one radian")
+        func angle(_ p: V3) -> Double { atan2(Double(p.z), Double(p.x)) }
+        let far = laid.positions.max { angle($0) < angle($1) }!
+        XCTAssertEqual(angle(far), 1, accuracy: 0.02, "2 m along a 2 m radius is one radian")
         XCTAssertEqual(laid.volume, bar.volume, accuracy: bar.volume * 0.01)
         let stretched = try bar.applying(edit("curveDeform") { $0.modifier.path = arc; $0.mode = "stretch" })
         XCTAssertEqual(stretched.bounds.low.x, -2.1, accuracy: 0.01, "stretched over the whole half circle")
