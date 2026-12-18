@@ -25,16 +25,24 @@ public struct SkinGraph: Codable, Sendable, Equatable {
     /// pipe ends, instead of wrapped a radius past it. Per point, because one
     /// figure may want a flat neck stub and round fingertips.
     public var flatEnds: [Int]?
+    /// Optional second radius per point, in meters, along the through axis:
+    /// world +Z at a joint or isolated point, and world +Z projected square to
+    /// the tube (falling back to +Y when the tube runs within about 18 degrees
+    /// of Z). A `nil` entry matches `radii[i]` (round). Saved only when at least
+    /// one point differs from `radii`.
+    public var secondRadii: [Float?]?
 
-    public init(points: [V3], radii: [Float], links: [[Int]], names: [String]? = nil, flatEnds: [Int]? = nil) {
+    public init(points: [V3], radii: [Float], links: [[Int]], names: [String]? = nil, flatEnds: [Int]? = nil,
+                secondRadii: [Float?]? = nil) {
         self.points = points
         self.radii = radii
         self.links = links
         self.names = names
         self.flatEnds = flatEnds
+        self.secondRadii = secondRadii
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case points, radii, links, names, flatEnds }
+    enum CodingKeys: String, CodingKey, CaseIterable { case points, radii, links, names, flatEnds, secondRadii }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "skin")
@@ -44,6 +52,17 @@ public struct SkinGraph: Codable, Sendable, Equatable {
         links = try c.decodeIfPresent([[Int]].self, forKey: .links) ?? []
         names = try c.decodeIfPresent([String].self, forKey: .names)
         flatEnds = try c.decodeIfPresent([Int].self, forKey: .flatEnds)
+        secondRadii = try c.decodeIfPresent([Float?].self, forKey: .secondRadii)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(points, forKey: .points)
+        try c.encode(radii, forKey: .radii)
+        try c.encode(links, forKey: .links)
+        try c.encodeIfPresent(names, forKey: .names)
+        try c.encodeIfPresent(flatEnds, forKey: .flatEnds)
+        try c.encodeIfPresent(keepingSecondRadii(secondRadii), forKey: .secondRadii)
     }
 
     /// Check every value; the message names the first problem.
@@ -88,6 +107,16 @@ public struct SkinGraph: Codable, Sendable, Equatable {
             throw ModelingError("skin flat end \(i) must be a point with exactly one link")
         }
         if let flatEnds, Set(flatEnds).count != flatEnds.count { throw ModelingError("skin flat ends must differ") }
+        if let secondRadii {
+            guard secondRadii.count == points.count else {
+                throw ModelingError("skin needs one second radius per point: \(points.count), got \(secondRadii.count)")
+            }
+            for (i, r) in secondRadii.enumerated() {
+                if let r, !(r >= 0.0001 && r <= 1e6) {
+                    throw ModelingError("skin second radius \(i) must be within 0.0001...1000000 meters")
+                }
+            }
+        }
     }
 
     /// The closed quad cage.
@@ -185,6 +214,10 @@ extension SkinGraph {
         next.radii.append(radii[i] * 0.8)
         next.links.append([i, points.count])
         if names != nil { next.names!.append("joint\(points.count)") }
+        if var values = secondRadii {
+            values.append(values[i].map { $0 * 0.8 })
+            next.secondRadii = next.keepingSecondRadii(values)
+        }
         next.flatEnds = next.keepingFlatEnds(flatEnds?.filter { $0 != i })
         try next.validate()
         return next
@@ -204,6 +237,10 @@ extension SkinGraph {
         next.points.remove(at: i)
         next.radii.remove(at: i)
         next.names?.remove(at: i)
+        if var values = next.secondRadii {
+            values.remove(at: i)
+            next.secondRadii = next.keepingSecondRadii(values)
+        }
         next.links = links.map { $0.map(shifted) }
         next.flatEnds = next.keepingFlatEnds(flatEnds?.filter { $0 != i }.map(shifted))
         try next.validate()
@@ -225,6 +262,31 @@ extension SkinGraph {
     func keepingFlatEnds(_ ends: [Int]?) -> [Int]? {
         let kept = (ends ?? []).filter { points.indices.contains($0) && neighbours(of: $0).count == 1 }.sorted()
         return kept.isEmpty ? nil : kept
+    }
+
+    /// The second radius at point `i`, falling back to `radii[i]` when the point is round.
+    public func secondRadius(at i: Int) -> Float { secondRadii?[i] ?? radii[i] }
+
+    /// The graph with point `i`'s second radius set, or cleared back to round when `nil` or equal to `radii[i]`.
+    public func settingSecondRadius(_ i: Int, _ radius: Float?) throws -> SkinGraph {
+        try validate()
+        guard points.indices.contains(i) else { throw ModelingError("skin has no point \(i)") }
+        if let radius, !(radius >= 0.0001 && radius <= 1e6) {
+            throw ModelingError("skin second radius \(i) must be within 0.0001...1000000 meters")
+        }
+        var next = self
+        var values = secondRadii ?? [Float?](repeating: nil, count: points.count)
+        values[i] = radius == radii[i] ? nil : radius
+        next.secondRadii = next.keepingSecondRadii(values)
+        try next.validate()
+        return next
+    }
+
+    /// Clears entries equal to `radii` and returns `nil` when every point is round.
+    func keepingSecondRadii(_ values: [Float?]?) -> [Float?]? {
+        guard var values else { return nil }
+        for i in values.indices where i < radii.count && values[i] == radii[i] { values[i] = nil }
+        return values.allSatisfy({ $0 == nil }) ? nil : values
     }
 }
 

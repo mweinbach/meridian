@@ -66,13 +66,13 @@ final class ModifiersDocTests: XCTestCase {
         XCTAssertEqual(try number(16, "/parts/0/uv/areaDistortion"), 1, accuracy: 1e-4)
         XCTAssertEqual(try number(16, "/parts/0/uv/overlap"), 0)
         // The skin figure.
-        XCTAssertEqual(try r[18].at("/topology/faces"), .integer(150))
-        XCTAssertEqual(try r[18].at("/topology/triangles"), .integer(300), "every face a quad")
-        XCTAssertEqual(try r[18].at("/topology/vertices"), .integer(152))
+        XCTAssertEqual(try r[18].at("/topology/faces"), .integer(142))
+        XCTAssertEqual(try r[18].at("/topology/triangles"), .integer(284), "every face a quad")
+        XCTAssertEqual(try r[18].at("/topology/vertices"), .integer(144))
         XCTAssertEqual(try r[18].at("/topology/euler"), .integer(2))
         XCTAssertEqual(try r[18].at("/topology/closed"), .bool(true))
         XCTAssertEqual(try number(18, "/topology/bounds/0/0"), -(try number(18, "/topology/bounds/1/0")), accuracy: 1e-6)
-        XCTAssertEqual(try r[20].at("/topology/faces"), .integer(2400))
+        XCTAssertEqual(try r[20].at("/topology/faces"), .integer(2272))
         // The head, radius 0.15 at y = 1.85, reaches y = 2.0.
         XCTAssertEqual(try number(20, "/topology/bounds/1/1"), 2.0, accuracy: 0.01)
         XCTAssertEqual(try r[21].at("/joints/0/name"), .string("chest"))

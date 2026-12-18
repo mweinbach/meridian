@@ -92,7 +92,10 @@ public final class MCPServer {
                 "radii": .object(["type": .string("array"), "items": .object(number(0.0001, 1e6))]),
                 "links": .object(["type": .string("array"), "items": .object(["type": .string("array"), "items": .object(["type": .string("integer"), "minimum": .integer(0)]),
                                                                             "minItems": .integer(2), "maxItems": .integer(2)])]),
-                "names": .object(["type": .string("array"), "items": .object(["type": .string("string"), "minLength": .integer(1), "maxLength": .integer(160)])])])]
+                "names": .object(["type": .string("array"), "items": .object(["type": .string("string"), "minLength": .integer(1), "maxLength": .integer(160)])]),
+                "flatEnds": .object(["type": .string("array"), "items": .object(["type": .string("integer"), "minimum": .integer(0)])]),
+                "secondRadii": .object(["type": .string("array"), "items": .object(["type": .array([.string("number"), .string("null")]),
+                                                                                    "minimum": .real(0.0001), "maximum": .real(1e6)])])])]
         case "volume" where operation == "ocean":
             return schema(Catalog.oceanVolume,name:"oceanVolume",nullable:true,description:description)
         case "cells" where operation == "oceanVolume":
