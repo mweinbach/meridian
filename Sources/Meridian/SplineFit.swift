@@ -138,8 +138,10 @@ enum SplineFit {
         u.indices.map { i in
             let t = u[i], r = 1 - t
             let q = evaluate(s, t) - p[i]
-            let d1 = (s.b - s.a) * (3 * r * r) + (s.c - s.b) * (6 * r * t) + (s.d - s.c) * (3 * t * t)
-            let d2 = (s.c - s.b * 2 + s.a) * (6 * r) + (s.d - s.c * 2 + s.b) * (6 * t)
+            let w0: Double = 3 * r * r, w1: Double = 6 * r * t, w2: Double = 3 * t * t
+            let ab: D3 = s.b - s.a, bc: D3 = s.c - s.b, cd: D3 = s.d - s.c
+            let d1: D3 = ab * w0 + bc * w1 + cd * w2
+            let d2: D3 = (bc - ab) * (6 * r) + (cd - bc) * (6 * t)
             let denominator = (d1 * d1).sum() + (q * d2).sum()
             guard denominator != 0 else { return t }
             return min(max(t - (q * d1).sum() / denominator, 0), 1)
