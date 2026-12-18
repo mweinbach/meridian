@@ -489,7 +489,9 @@ public struct GroomSession: Sendable {
             let delta = amount * (effW - prevW)
             let initLen = initialLength[g]
             let targetSeg = max(initialSegLen[g], initLen * 0.01)
-            let minLen = max(initLen * 0.05, 1e-5)
+            // A share of the guide's own length, so a groom at any scale shrinks alike; the floor only keeps
+            // the last segment well above the 1e-7 m that validate() refuses.
+            let minLen = max(initLen * 0.05, 1e-6)
             if delta > 0 {
                 growGuide(g, by: delta, targetSeg: targetSeg)
             } else {
@@ -690,7 +692,9 @@ public struct GroomSession: Sendable {
             }
             guard bestSeg < pts.count - 1 else { continue }
             var cut = Array(pts.prefix(bestSeg + 1))
-            let minLen = max(initialLength[g] * 0.01, 1e-5)
+            // A share of the guide's own length, so a groom at any scale cuts alike; the floor only keeps
+            // the stub well above the 1e-7 m segment that validate() refuses.
+            let minLen = max(initialLength[g] * 0.01, 1e-6)
             let lastDist = length(bestPoint - cut[cut.count - 1])
             if cut.count == 1 {
                 if lastDist >= minLen {
