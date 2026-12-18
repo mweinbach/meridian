@@ -225,7 +225,21 @@ extension PolyMesh {
         }
         guard let axis = surface.axis else { return mesh }
         let lean = changed.reduce(0.0) { $0 + Double(positions[$1][axis]) }
-        return try mesh.symmetrized(on: surface, keepPositive: lean >= 0)
+        let mirrored = try mesh.symmetrized(on: surface, keepPositive: lean >= 0)
+        if PolyEdit.retopologyKinds.contains(edit.kind) {
+            let afterFlips = mirrored.flippedFaceCount(on: surface)
+            if afterFlips > 0 && afterFlips > before.flippedFaceCount(on: surface) {
+                throw ModelingError("\(edit.kind) would fold across the symmetry plane; adjust its position or use a shorter amount")
+            }
+        }
+        return mirrored
+    }
+
+    /// Faces whose normal is zero or turns against `surface` at their centre.
+    func flippedFaceCount(on surface: RetopologySurface) -> Int {
+        var count = 0
+        for f in 0..<faceCount where dot(faceNormal(f), surface.nearest(faceCenter(f)).normal) <= 0 { count += 1 }
+        return count
     }
 
     /// The half on one side of the mirror plane, by face centre, reflected onto the other. Vertices within
@@ -234,7 +248,7 @@ extension PolyMesh {
     func symmetrized(on surface: RetopologySurface, keepPositive: Bool) throws -> PolyMesh {
         guard let axis = surface.axis, faceCount > 0 else { return self }
         let sign: Float = keepPositive ? 1 : -1
-        let kept = (0..<faceCount).filter { faceCenter($0)[axis] * sign >= 0 }
+        let kept = (0..<faceCount).filter { faceCenter($0)[axis] * sign >= -surface.weld * 1e-3 }
         var map = [Int](repeating: -1, count: vertexCount), half: [V3] = []
         for f in kept { for h in face(f) where map[corners[h]] < 0 { map[corners[h]] = 0 } }
         for v in 0..<vertexCount where map[v] == 0 {
