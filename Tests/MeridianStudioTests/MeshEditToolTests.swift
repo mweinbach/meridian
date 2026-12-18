@@ -220,6 +220,12 @@ final class MeshEditToolTests: XCTestCase {
             ("decimate", box, [], .face, nil), ("repair", box, [PolyEdit(kind: "delete", select: top)], .face, nil),
             ("unwrap", box, [], .face, nil), ("limitedDissolve", grid, [], .face, nil), ("spin", box, [], .face, top),
             ("extrudeAlong", box, [], .face, top), ("deform", box, [], .face, nil), ("displace", box, [], .face, nil),
+            ("seam", box, [], .edge, .all(.edge)), ("seamClear", box, [PolyEdit(kind: "seam", select: .all(.edge))], .edge, .all(.edge)),
+            ("seamSharp", box, [], .face, nil), ("uvUnwrap", box, [], .face, nil), ("uvPack", box, [], .face, nil),
+            ("uvRelax", box, [], .face, nil), ("uvProject", box, [], .face, nil), ("uvStraighten", box, [], .face, top),
+            ("uvStitch", box, [PolyEdit(kind: "uvUnwrap")], .edge, .nearest(.edge, to: V3(0.5, 0.5, 0))), ("uvAlign", box, [], .face, top),
+            ("uvWeld", box, [], .face, top), ("uvSplit", box, [], .face, top), ("uvTransform", box, [], .face, nil),
+            ("uvDensity", box, [PolyEdit(kind: "uvUnwrap")], .face, nil),
         ]
         for (id, recipe, first, element, select) in cases {
             var start = recipe
