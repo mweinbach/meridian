@@ -18,7 +18,7 @@ Nothing here is saved with a scene. The repository test `ModelingViewsDocTests` 
 {"op":"previewAsset","name":"cup","width":480,"height":480,"yaw":0.6,"pitch":-0.5,"zoom":0.8,"shading":"normals","flat":true,"png":"cup-facets.png"}
 ```
 
-The shape is a cup with a 5 mm wall and a handle: 2,128 quads in one closed shell with Euler characteristic 0. Each preview is the same camera with a different view. A single picture fits the longest side of the bounds to the image, so this steep look from above pulls back with `zoom` 0.8 to keep the whole cup in it.
+The shape is a cup with a 5 mm wall and a handle: 2,128 quads in one closed shell with Euler characteristic 0. Each preview is the same camera with a different view. A single picture frames the built mesh bounds so all eight corners stay inside the frame at `zoom` 1 with a 5% margin on each side; this steep look from above pulls back further with `zoom` 0.8 for extra room around the cup.
 
 - `clay` with `cavity` 1 is a neutral matte lit by a key, a fill and a rim that turn with the camera. Cavity lightens the rim of the cup and darkens the joins of the handle.
 - `matcap` `redWax` with `wireframe` draws the polygon edges over the wax. The quads of the subdivided cage show without the diagonal of each pair of triangles, and lines behind the surface are hidden.
@@ -29,7 +29,7 @@ Every reply has the usual frame numbers and `pictures`, one entry for each pictu
 
 ```json
 {"name": "view", "rect": [0, 0, 480, 480],
- "view": {"yaw": 0.6, "pitch": -0.5, "target": [0.026749995, 0, 0], "size": 0.13349998, "zoom": 0.8, "width": 480, "height": 480}}
+ "view": {"yaw": 0.6, "pitch": -0.5, "target": [0.026749995, 0, 0], "size": 0.15116245, "zoom": 0.8, "width": 480, "height": 480}}
 ```
 
 `rect` is the left, top, width and height of the picture in pixels and `view` the `InspectionView` it was drawn with. A place in the picture and the view give back a ray in the object's own space, which is how a stroke is aimed at something seen in a picture.
@@ -51,6 +51,10 @@ Seven pictures in 960 × 960 pixels go in three columns of 318 × 318 with 3 pix
 
 | field | values | meaning |
 | --- | --- | --- |
+| `yaw` | radians, default `0.26` | Inspection camera heading. Ignored when `views` is set. |
+| `pitch` | radians, default `-0.065` | Camera tilt: negative pitch looks from above, positive from below. Ignored when `views` is set. |
+| `target` | `[x,y,z]`, default bounds center | Model-space point at the middle of the picture. |
+| `zoom` | 0.25...50, default 1 | Above 1 looks closer by narrowing the lens. |
 | `shading` | `scene` (default), `clay`, `matcap`, `normals`, `uvCheck` | All but `scene` replace the material and the lights. |
 | `matcap` | `clay` (default), `redWax`, `pearl`, `darkMetal`, `chrome`, `zebra` | The look of `shading` `matcap`. Giving it alone chooses that shading. |
 | `cavity` | 0...2, default 0 | Darkens creases and lightens ridges. Works with every shading, `scene` included. |

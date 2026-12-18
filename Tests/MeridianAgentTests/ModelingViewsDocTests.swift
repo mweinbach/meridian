@@ -40,7 +40,7 @@ final class ModelingViewsDocTests: XCTestCase {
             XCTAssertEqual(try picture.at("/rect"), .array([0, 0, 480, 480].map(JSON.integer)))
             XCTAssertEqual(try picture.at("/view/yaw")?.number ?? 0, 0.6, accuracy: 1e-6)
             XCTAssertEqual(try picture.at("/view/pitch")?.number ?? 0, -0.5, accuracy: 1e-6)
-            XCTAssertEqual(try picture.at("/view/size")?.number ?? 0, 0.13349998, accuracy: 1e-6)
+            XCTAssertEqual(try picture.at("/view/size")?.number ?? 0, 0.15116245, accuracy: 1e-6)
             XCTAssertEqual(try picture.at("/view/zoom")?.number ?? 0, 0.8, accuracy: 1e-6)
             XCTAssertEqual(try picture.at("/view/target/0")?.number ?? 0, 0.026749995, accuracy: 1e-6)
             XCTAssertEqual(try pngSize(root.appendingPathComponent(name)), [480, 480])

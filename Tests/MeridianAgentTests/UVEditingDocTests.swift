@@ -22,8 +22,8 @@ final class UVEditingDocTests: XCTestCase {
             XCTAssertTrue(response.ok, String(decoding: response.response, as: UTF8.self))
             results.append(try XCTUnwrap(JSONDecoder().decode(JSON.self, from: response.response).at("/result")))
         }
-        XCTAssertEqual(results.count, 8)
-        XCTAssertEqual(pictures, 3)
+        XCTAssertEqual(results.count, 10)
+        XCTAssertEqual(pictures, 4)
         func number(_ i: Int, _ path: String) throws -> Double { try XCTUnwrap(results[i].at(path)?.number, "\(i) \(path)") }
 
         // The pipe: four sleeves and two caps, unrolled without distortion.
@@ -56,6 +56,14 @@ final class UVEditingDocTests: XCTestCase {
         XCTAssertEqual(try number(7, "/layout/overlap"), 0)
         XCTAssertEqual(try results[7].at("/layout/outside"), .integer(0))
         XCTAssertEqual(try results[7].at("/listed"), .integer(0))
+
+        // The beveled and decimated cross-seam box: 1 island kept through both edits.
+        XCTAssertEqual(try results[9].at("/layout/islands"), .integer(1))
+        XCTAssertEqual(try results[9].at("/layout/faces"), .integer(54))
+        XCTAssertEqual(try results[9].at("/layout/seams"), .integer(11))
+        XCTAssertEqual(try results[9].at("/layout/flipped"), .integer(0))
+        XCTAssertEqual(try number(9, "/layout/stretch"), 1.0114, accuracy: 0.001)
+        XCTAssertEqual(try number(9, "/layout/coverage"), 0.3777, accuracy: 0.002)
     }
 
     func testModelAssetsAskForAShapeFirst() throws {
