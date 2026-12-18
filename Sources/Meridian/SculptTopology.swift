@@ -270,6 +270,10 @@ final class SculptLayout: @unchecked Sendable {
     let extras: [Int32]
     let uvs: [V2]
     let indices: [UInt32]
+    /// A byte a triangle saying which of its sides are edges of its face, as `Mesh.Topology.polygonEdges`.
+    let sides: [UInt8]
+    /// First triangle of each face, and one past the last triangle at the end.
+    let faceTriangles: [Int32]
     /// Extra copies of page `p`'s vertices: `extraStart[p]..<extraStart[p + 1]`, counted from the first extra.
     let extraStart: [Int]
     private let lock = NSLock()
@@ -303,21 +307,27 @@ final class SculptLayout: @unchecked Sendable {
                 }
             }
         }
-        var triangles: [UInt32] = []
+        var triangles: [UInt32] = [], sides: [UInt8] = [], first = [Int32](repeating: 0, count: t.faceCount + 1)
         triangles.reserveCapacity(6 * t.faceCount)
+        sides.reserveCapacity(2 * t.faceCount)
         for f in 0..<t.faceCount {
+            first[f] = Int32(sides.count)
             let c = t.faces[f], plain = index.isEmpty
             let a = plain ? UInt32(c.x) : index[4 * f], b = plain ? UInt32(c.y) : index[4 * f + 1]
             let d = plain ? UInt32(c.z) : index[4 * f + 2]
             triangles.append(a)
             triangles.append(b)
             triangles.append(d)
+            sides.append(c.w >= 0 ? 3 : 7)
             if c.w >= 0 {
                 triangles.append(a)
                 triangles.append(d)
                 triangles.append(plain ? UInt32(c.w) : index[4 * f + 3])
+                sides.append(6)
             }
         }
+        first[t.faceCount] = Int32(sides.count)
+        (self.sides, faceTriangles) = (sides, first)
         var start = [Int](repeating: 0, count: t.pageCount + 1)
         for v in extras { start[Int(v) >> SculptPages<V4>.shift + 1] += 1 }
         for p in 0..<t.pageCount { start[p + 1] += start[p] }
@@ -329,7 +339,7 @@ final class SculptLayout: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if let template { return Mesh(deforming: template, vertices: vertices) }
-        let mesh = Mesh(vertices: vertices, indices: indices)
+        let mesh = Mesh(vertices: vertices, indices: indices, strandColumns: 0, polygonEdges: sides)
         template = mesh
         return mesh
     }

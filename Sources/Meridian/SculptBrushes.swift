@@ -51,6 +51,15 @@ extension SculptView {
         for i in rings(v) where spokes[i] >= 0 && groups[Int(spokes[i])] != group { return false }
         return true
     }
+
+    /// Whether every face around a vertex is in a group that `open` marks true.
+    func belongs(_ v: Int, among open: [Bool], _ groups: SculptPages<Int32>) -> Bool {
+        for i in rings(v) where spokes[i] >= 0 {
+            let group = Int(groups[Int(spokes[i])])
+            if group >= open.count || !open[group] { return false }
+        }
+        return true
+    }
 }
 
 /// What one dab of a brush does to one vertex. Everything is worked out in
@@ -113,7 +122,7 @@ struct SculptKernel: Sendable {
         for i in 0..<steps {
             let d = (Float(i) + 0.5) / Float(steps)
             let hardness = stroke.brush == .clayStrips ? max(stroke.stroke.hardness, 0.3) : stroke.stroke.hardness
-            sum += shaped(stroke.brush, stroke.stroke.falloff.weight(at: d, hardness: hardness))
+            sum += shaped(stroke.brush, stroke.stroke.profile.weight(at: d, hardness: hardness))
         }
         return max(2 * sum / Float(steps), 0.05)
     }
@@ -132,7 +141,7 @@ struct SculptKernel: Sendable {
     @inline(__always) static func snapped(_ x: Double) -> Double { (x * 0x1p40).rounded() * 0x1p-40 }
 
     /// How much of the dab reaches a point, from its place relative to the center.
-    @inline(__always) func weight(_ q: V3, _ falloff: BrushFalloff, _ hardness: Float) -> Float {
+    @inline(__always) func weight(_ q: V3, _ falloff: BrushProfile, _ hardness: Float) -> Float {
         switch brush {
         case .clayStrips:
             // A square tip: a broad flat middle with a short edge across the stroke, softer along it.
@@ -153,7 +162,7 @@ struct SculptKernel: Sendable {
     /// path out to the rim. A dab's weight falls off with distance from the dab; what a line of dabs adds up to
     /// falls off with distance from the line, a little faster.
     static func profile(_ stroke: SculptStroke, share: Float) -> [Float] {
-        let steps = 128, falloff = stroke.stroke.falloff, hardness = stroke.stroke.hardness
+        let steps = 128, falloff = stroke.stroke.profile, hardness = stroke.stroke.hardness
         func chord(_ d: Float) -> Float {
             let half = max(0, 1 - d * d).squareRoot()
             var sum: Float = 0
@@ -173,7 +182,7 @@ struct SculptKernel: Sendable {
     /// The most one pass may give a point: what a long straight pass leaves at its distance from the line the
     /// brush has just travelled. Measured from dabs alone, a vertex between two of them would be allowed less
     /// than one under a dab, and the stroke would leave a ripple as fine as its spacing.
-    @inline(__always) func ceiling(_ q: V3, _ falloff: BrushFalloff, _ hardness: Float, _ profile: [Float]) -> Float {
+    @inline(__always) func ceiling(_ q: V3, _ falloff: BrushProfile, _ hardness: Float, _ profile: [Float]) -> Float {
         let back = dot(frame.travel, frame.travel)
         guard back > 0, brush != .clayStrips, brush != .elastic else { return brush == .layer ? 1 : weight(q, falloff, hardness) }
         let d = q + frame.travel * saturate(-dot(q, frame.travel) / back), d2 = dot(d, d)

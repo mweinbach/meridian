@@ -24,6 +24,8 @@ public struct SculptMask: Codable, Sendable, Equatable {
         case cavity
         /// Every vertex of a face in `groups`.
         case group
+        /// What lies inside `outline` as seen through `lens`, or in the picture `view` describes.
+        case lasso
     }
 
     /// How a computed mask meets the one already there.
@@ -47,10 +49,20 @@ public struct SculptMask: Codable, Sendable, Equatable {
     /// edge below its neighbors, -1 where it stands that far above them. Nil is 1.
     public var strength: Float?
     public var groups: [Int32]?
+    /// `lasso`: the corners of a closed outline in the picture, [0, 0] top left
+    /// to [1, 1] bottom right, 3...4096 of them. A box is four corners.
+    public var outline: [V2]?
+    /// `lasso`: the eye the outline was drawn from. Give this or `view`.
+    public var lens: SculptLens?
+    /// `lasso`: or the preview picture the outline was read from.
+    public var view: InspectionView?
+    /// `lasso`: leave out surface that faces away from the eye. Nil is false.
+    public var frontOnly: Bool?
 
     public init(_ kind: Kind, combine: Combine = .replace, invert: Bool = false, value: Float? = nil, count: Int? = nil,
                 selector: PolySelector? = nil, from: V3? = nil, to: V3? = nil, direction: V3? = nil, angle: Float? = nil,
-                strength: Float? = nil, groups: [Int32]? = nil) {
+                strength: Float? = nil, groups: [Int32]? = nil, outline: [V2]? = nil, lens: SculptLens? = nil,
+                view: InspectionView? = nil, frontOnly: Bool? = nil) {
         self.kind = kind
         self.combine = combine
         self.invert = invert
@@ -63,10 +75,15 @@ public struct SculptMask: Codable, Sendable, Equatable {
         self.angle = angle
         self.strength = strength
         self.groups = groups
+        self.outline = outline
+        self.lens = lens
+        self.view = view
+        self.frontOnly = frontOnly
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case kind, combine, invert, value, count, selector, from, to, direction, angle, strength, groups
+        case outline, lens, view, frontOnly
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,7 +94,9 @@ public struct SculptMask: Codable, Sendable, Equatable {
                   count: try c.decodeIfPresent(Int.self, forKey: .count), selector: try c.decodeIfPresent(PolySelector.self, forKey: .selector),
                   from: try c.decodeIfPresent(V3.self, forKey: .from), to: try c.decodeIfPresent(V3.self, forKey: .to),
                   direction: try c.decodeIfPresent(V3.self, forKey: .direction), angle: try c.decodeIfPresent(Float.self, forKey: .angle),
-                  strength: try c.decodeIfPresent(Float.self, forKey: .strength), groups: try c.decodeIfPresent([Int32].self, forKey: .groups))
+                  strength: try c.decodeIfPresent(Float.self, forKey: .strength), groups: try c.decodeIfPresent([Int32].self, forKey: .groups),
+                  outline: try c.decodeIfPresent([V2].self, forKey: .outline), lens: try c.decodeIfPresent(SculptLens.self, forKey: .lens),
+                  view: try c.decodeIfPresent(InspectionView.self, forKey: .view), frontOnly: try c.decodeIfPresent(Bool.self, forKey: .frontOnly))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -94,6 +113,10 @@ public struct SculptMask: Codable, Sendable, Equatable {
         try c.encodeIfPresent(angle, forKey: .angle)
         try c.encodeIfPresent(strength, forKey: .strength)
         try c.encodeIfPresent(groups, forKey: .groups)
+        try c.encodeIfPresent(outline, forKey: .outline)
+        try c.encodeIfPresent(lens, forKey: .lens)
+        try c.encodeIfPresent(view, forKey: .view)
+        try c.encodeIfPresent(frontOnly, forKey: .frontOnly)
     }
 
     public func validate() throws {
@@ -115,6 +138,14 @@ public struct SculptMask: Codable, Sendable, Equatable {
             guard let direction, PolyBuilder.valid(direction), direction != .zero else { throw ModelingError("A normal mask needs a direction") }
         case .group:
             guard let groups, !groups.isEmpty, groups.allSatisfy({ $0 >= 0 }) else { throw ModelingError("A group mask needs groups, each 0 or more") }
+        case .lasso:
+            guard let outline, (3...4096).contains(outline.count),
+                  outline.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 16 && abs($0.y) <= 16 }) else {
+                throw ModelingError("A lasso mask needs an outline of 3...4096 corners, each within ±16 pictures")
+            }
+            guard (lens == nil) != (view == nil) else { throw ModelingError("A lasso mask needs either the lens or the view its outline was drawn in") }
+            try lens?.validate()
+            try view?.validate()
         default: break
         }
     }
@@ -207,6 +238,17 @@ extension Sculpt {
                 var member = false
                 for i in view.rings(v) where view.spokes[i] >= 0 && wanted.contains(groups[Int(view.spokes[i])]) { member = true }
                 return combined(old.w, member ? 1 : 0)
+            }
+        case .lasso:
+            let frame = (mask.lens ?? SculptLens(mask.view!)).frame, outline = mask.outline!, front = mask.frontOnly == true
+            let low = outline.reduce(outline[0]) { pointwiseMin($0, $1) }
+            let high = outline.reduce(outline[0]) { pointwiseMax($0, $1) }
+            each { view, v, old in
+                guard let at = frame.project(old.xyz), at.x >= low.x, at.x <= high.x, at.y >= low.y, at.y <= high.y,
+                      !front || dot(view.normal(v), frame.eye - old.xyz) > 0, SculptLens.inside(at, outline) else {
+                    return combined(old.w, 0)
+                }
+                return combined(old.w, 1)
             }
         }
         let change = SculptChange(from: before, to: &work)

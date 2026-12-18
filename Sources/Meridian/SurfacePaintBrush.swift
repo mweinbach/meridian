@@ -148,7 +148,7 @@ public final class SurfacePaintStroke {
                 cover[t] = coverage
             }
         }
-        let falloff = stroke.brush.falloff, hardness = stroke.brush.hardness, flow = dab.strength
+        let falloff = stroke.brush.profile, hardness = stroke.brush.hardness, flow = dab.strength
         let center = dab.position, radius = dab.radius, stamp = self.stamp, tool = self.tool, opacity = self.opacity
         let slots = plane.slots, values = self.values, enabled = self.enabled, plane = self.plane
         /// How much the dab reaches one covered texel.
