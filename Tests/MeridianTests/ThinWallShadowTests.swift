@@ -124,7 +124,7 @@ final class ThinWallShadowTests: XCTestCase {
         XCTAssertNil(groundExplicit.center)
     }
 
-    @MainActor func testMugInnerRimAndDeterminismAcrossBackends() throws {
+    @MainActor func testMugInnerRimAndDeterminismAcrossBackends() async throws {
         let scene = try Self.mugScene()
         let settings = try RenderSettings(width: 240, height: 240)
 
@@ -180,7 +180,7 @@ final class ThinWallShadowTests: XCTestCase {
         #endif
     }
 
-    @MainActor func testRingTankAndContactShadow() throws {
+    @MainActor func testRingTankAndContactShadow() async throws {
         let sun = normalized(V3(-0.5, 0.72, 0.87))
         let settings = try RenderSettings(width: 240, height: 240)
 

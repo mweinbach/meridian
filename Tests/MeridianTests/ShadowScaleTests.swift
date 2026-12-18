@@ -82,7 +82,7 @@ final class ShadowScaleTests: XCTestCase {
         try frame.png(settings: settings).write(to: url)
     }
 
-    @MainActor func testSceneMatchesAcrossScalesOnAllRasterBackends() throws {
+    @MainActor func testSceneMatchesAcrossScalesOnAllRasterBackends() async throws {
         let scales: [Float] = [0.01, 1.0 / 64.0, 1.0, 64.0, 100.0, 1000.0]
         let settings = try RenderSettings(width: 200, height: 200)
 
@@ -136,7 +136,7 @@ final class ShadowScaleTests: XCTestCase {
         #endif
     }
 
-    @MainActor func testTinyRingOnHugeSlabGetsSharpShadow() throws {
+    @MainActor func testTinyRingOnHugeSlabGetsSharpShadow() async throws {
         let steep = try Self.ringOnSlabScene(eye: D3(0.01, 0.022, 0.016))
         let steepLayout = steep.shadowCascades(aspect: 1)
         print("RING_STEEP near=\(steepLayout.near.halfWidth) depth=\(steepLayout.near.halfDepth) far=\(String(describing: steepLayout.far?.halfWidth))")

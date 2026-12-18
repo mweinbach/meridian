@@ -536,7 +536,7 @@ final class ModelingViewTests: XCTestCase {
 
     /// Writes the pictures this lane was judged by to the folder named by
     /// `MERIDIAN_VIEW_PICTURES`, from the software renderer and from Metal.
-    @MainActor func testWritePicturesToLookAt() throws {
+    @MainActor func testWritePicturesToLookAt() async throws {
         guard let folder = ProcessInfo.processInfo.environment["MERIDIAN_VIEW_PICTURES"] else {
             throw XCTSkip("Set MERIDIAN_VIEW_PICTURES to a folder to write the pictures")
         }

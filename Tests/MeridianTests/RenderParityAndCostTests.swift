@@ -78,7 +78,7 @@ final class RenderParityAndCostTests: XCTestCase {
 
     // MARK: - Permanent tests
 
-    @MainActor func testSoftwareMatchesMetalSkyAndLighting() throws {
+    @MainActor func testSoftwareMatchesMetalSkyAndLighting() async throws {
         #if canImport(MetalKit)
         let settings = try RenderSettings(width: 200, height: 200)
         let sw = SoftwareRenderer()
@@ -309,7 +309,7 @@ final class RenderParityAndCostTests: XCTestCase {
 
     // MARK: - Diagnostic captures (gated on MERIDIAN_DIAG_OUT)
 
-    @MainActor func testDiagnosticSkyAndExampleParity() throws {
+    @MainActor func testDiagnosticSkyAndExampleParity() async throws {
         guard let dir = ProcessInfo.processInfo.environment["MERIDIAN_DIAG_OUT"] else {
             throw XCTSkip("Set MERIDIAN_DIAG_OUT to run diagnostic capture")
         }
@@ -408,7 +408,7 @@ final class RenderParityAndCostTests: XCTestCase {
         }
     }
 
-    @MainActor func testDiagnosticNorthPointCliff() throws {
+    @MainActor func testDiagnosticNorthPointCliff() async throws {
         guard let dir = ProcessInfo.processInfo.environment["MERIDIAN_DIAG_OUT"] else {
             throw XCTSkip("Set MERIDIAN_DIAG_OUT to run diagnostic capture")
         }

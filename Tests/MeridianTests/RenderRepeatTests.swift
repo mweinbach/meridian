@@ -89,7 +89,7 @@ final class RenderRepeatTests: XCTestCase {
         XCTAssertNotNil(whole.groomMotion["lock"])
     }
 
-    @MainActor func testEveryRendererRepeatsFramesByteForByte() throws {
+    @MainActor func testEveryRendererRepeatsFramesByteForByte() async throws {
         let scene = try costumed()
         let files = FileManager.default
         func render(_ label: String, into run: String, timed: Bool, with renderer: FrameRenderer,
