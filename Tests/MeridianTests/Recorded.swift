@@ -9,3 +9,14 @@ func skipUnlessRecordedHere() throws {
     throw XCTSkip("Recorded on Apple silicon")
     #endif
 }
+
+/// True where the recorded values and speed limits were measured: Apple silicon.
+/// Elsewhere a test still runs its checks of shape and rules, and loosens only
+/// what another math library or a slower machine moves.
+let recordedHere: Bool = {
+    #if canImport(Darwin) && arch(arm64)
+    return true
+    #else
+    return false
+    #endif
+}()

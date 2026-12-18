@@ -13,7 +13,7 @@ final class CurvesDocTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         let session = try AgentSession(workspace: root)
-        var results: [JSON] = [], inBlock = false
+        var results: [JSON] = [], inBlock = false, skippedShapes: [String] = []
         #if os(macOS)
         let installedFonts = true
         #else
@@ -21,7 +21,15 @@ final class CurvesDocTests: XCTestCase {
         #endif
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             if line.hasPrefix("```") { inBlock = line == "```jsonl"; continue }
-            guard inBlock, installedFonts || !line.contains("systemFont") else { continue }
+            guard inBlock else { continue }
+            // Without installed fonts, skip each font line and every later line about the shape it would make.
+            if !installedFonts {
+                if line.contains("systemFont") {
+                    if case .string(let name)? = try JSONDecoder().decode(JSON.self, from: Data(line.utf8)).at("/name") { skippedShapes.append(name) }
+                    continue
+                }
+                if skippedShapes.contains(where: { line.contains("\"name\":\"\($0)\"") }) { continue }
+            }
             let response = try session.execute(Data(line.utf8))
             XCTAssertTrue(response.ok, String(decoding: response.response, as: UTF8.self))
             results.append(try XCTUnwrap(JSONDecoder().decode(JSON.self, from: response.response).at("/result")))
