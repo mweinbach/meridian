@@ -250,6 +250,7 @@ struct Catalog: Encodable {
         ]),
         "shapeEdits": Catalog.shapeEdits,
         "shapeTopology": Catalog.shapeTopology,
+        "uvLayout": Catalog.uvLayout,
         "exportOBJ": Operation("Write local geometry of a mesh, generated shape or one model part to OBJ.", required: ["name", "path"], [
             "polygons": "true writes a shape's modeled quads and n-gons with part groups instead of render triangles",
             "reach": "two-bone limb target with named joints and model-space goal",

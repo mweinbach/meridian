@@ -48,7 +48,13 @@ struct PolyStats: Encodable {
 
 extension AgentSession {
     func editedShape(_ name: String) throws -> ShapeRecipe {
-        guard let recipe = game.shapes[name] else { throw Fault("No shape named \(name)", code: "notFound") }
+        guard let recipe = game.shapes[name] else {
+            if game.model(name) != nil || game.mesh(name) != nil {
+                throw Fault("\(name) is a model or mesh asset, not a shape. Polygon edits and texture layouts work on shapes: make one with "
+                    + "{\"op\":\"shape\",\"name\":\"\(name)Shape\",\"kind\":\"mesh\",\"source\":\"\(name)\"} and use that name", code: "notFound")
+            }
+            throw Fault("No shape named \(name)", code: "notFound")
+        }
         return recipe
     }
 
