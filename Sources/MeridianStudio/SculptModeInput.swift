@@ -57,13 +57,21 @@ extension Editor {
         return t > 0 ? ray.origin + ray.direction * t : nil
     }
 
-    /// How many pixels a length at an object-space point covers.
+    /// How many pixels a unit-object-space length at `point` covers on average across the view plane.
     func sculptPixels(_ length: Float, at point: V3, view: ViewRays) -> Float {
         let world = sculptWorldPoint(point), camera = view.camera
         let depth = dot(V3(world - camera.position), camera.forward)
         guard depth > camera.near else { return 8 }
+        let avgScale: Float
+        if let pose = sculptPose {
+            let r = sculptObjectDirection(D3(camera.right)), u = sculptObjectDirection(D3(camera.up))
+            let rx = V3(pose.rotation(D3(r) * pose.scale)), ux = V3(pose.rotation(D3(u) * pose.scale))
+            avgScale = 0.5 * (sqrtf(dot(rx, rx)) + sqrtf(dot(ux, ux)))
+        } else {
+            avgScale = 1
+        }
         let focal = 0.5 * view.size.y / tanf(camera.fovY * 0.5)
-        return length * Float(sculptPose?.scale.x ?? 1) * focal / depth
+        return length * avgScale * focal / depth
     }
 
     func sculptPointerMoved(_ p: V2, view: ViewRays) -> Bool {
@@ -217,7 +225,7 @@ extension Editor {
         guard let hit = sculptHit(p, view: view) else { return }
         let settings = mode.settings(made.stroke.brush)
         let sample = BrushSample(hit.position, pressure: settings.pressure(pressure ?? 1))
-        let facing = -sculptObjectDirection(D3(view.camera.forward))
+        let facing = sculptObjectNormal(-D3(view.camera.forward))
         let trail = made.trail * sculptPixels(mode.radius, at: hit.position, view: view)
         let perDabMeters: Float? = (made.stroke.detail?.sizing == .perDab)
             ? mode.detail.meters(radius: mode.radius, pixelsPerMeter: sculptPixels(1, at: hit.position, view: view))
@@ -327,9 +335,7 @@ extension Editor {
 
     /// Mask what an outline drawn on the view covers, in pixels; Command or the eraser takes the mask away.
     func maskSculptOutline(_ points: [V2], view: ViewRays, erase: Bool) {
-        let camera = view.camera
-        let lens = SculptLens(eye: sculptObjectPoint(camera.position), forward: sculptObjectDirection(D3(camera.forward)),
-                              up: sculptObjectDirection(D3(camera.up)), fovY: camera.fovY, aspect: view.aspect)
+        let lens = sculptLens(for: view)
         let outline = points.map { $0 / view.size }
         sculptEdit(erase ? "Unmask outline" : "Mask outline",
                    .mask(SculptMask(.lasso, combine: erase ? .subtract : .add, outline: outline, lens: lens, frontOnly: true)))
@@ -382,7 +388,10 @@ extension Editor {
         case .turn:
             let a = from - handles.center, b = p - handles.center
             let angle = atan2f(b.y, b.x) - atan2f(a.y, a.x)
-            return SculptTransform(axis: -sculptObjectDirection(D3(view.camera.forward)), angle: -angle, pivot: pivot, groups: groups)
+            let axis = V3(pose.rotation.transposed(-D3(view.camera.forward)))
+            let scale = V3(pose.scale)
+            return SculptTransform(axis: axis, angle: -angle, pivot: pivot, groups: groups,
+                                   spaceScale: scale == V3(repeating: 1) ? nil : scale)
         case .scale:
             let a = max(4, screenLength(from - handles.center)), b = max(1, screenLength(p - handles.center))
             let factor = max(0.001, min(1000, b / a))

@@ -93,19 +93,23 @@ public struct ModelingView: Codable, Sendable, Equatable {
 
 /// A brush outline lying on the surface: a ring of `radius` metres about
 /// `point`, and a fainter one at `innerRadius` where the brush is at full
-/// strength. Both are in the object's own space, before its scale, and the
-/// radii are metres in the world. `normal` is the surface normal under the
-/// brush; a surface facing away from it, such as the far wall of a thin
-/// part, is not marked.
+/// strength. `point` and `normal` are in the object's own space, before its
+/// scale. When `objectSpace` is false (default), the radii are metres in the
+/// world; when true, they are metres in the object's own space so the ring
+/// matches a brush evaluated there even under non-uniform scale. `normal` is
+/// the surface normal under the brush; a surface facing away from it, such as
+/// the far wall of a thin part, is not marked.
 public struct BrushRing: Sendable, Equatable {
     public var point, normal: V3
     public var radius, innerRadius: Float
+    public var objectSpace: Bool
 
-    public init(point: V3, normal: V3, radius: Float, innerRadius: Float = 0) {
+    public init(point: V3, normal: V3, radius: Float, innerRadius: Float = 0, objectSpace: Bool = false) {
         self.point = point
         self.normal = normal
         self.radius = radius
         self.innerRadius = innerRadius
+        self.objectSpace = objectSpace
     }
 }
 
@@ -134,6 +138,9 @@ public struct ModelingDisplay: Sendable, Equatable {
     public var rings: [BrushRing]
     /// At most `mostPlanes` are drawn.
     public var planes: [SymmetryPlane]
+    /// Rows of the 3x3 matrix mapping a draw's baked-local delta back to the entity's
+    /// unscaled object space when pitch, roll and scale are baked into the mesh vertices.
+    var inverseBasis: (x: V3, y: V3, z: V3)?
 
     public init(_ view: ModelingView = ModelingView(), rings: [BrushRing] = [], planes: [SymmetryPlane] = []) {
         self.view = view
@@ -143,10 +150,10 @@ public struct ModelingDisplay: Sendable, Equatable {
 
     /// Adds a ring under the brush and one for each image the symmetry makes of it.
     public mutating func addRing(at point: V3, normal: V3, radius: Float, innerRadius: Float = 0,
-                                 symmetry: BrushSymmetry = .none) {
+                                 symmetry: BrushSymmetry = .none, objectSpace: Bool = false) {
         for copy in symmetry.copies where rings.count < Self.mostRings {
             rings.append(BrushRing(point: copy.point(point), normal: normalized(copy.direction(normal)),
-                                   radius: radius, innerRadius: innerRadius))
+                                   radius: radius, innerRadius: innerRadius, objectSpace: objectSpace))
         }
     }
 
@@ -175,14 +182,18 @@ public struct ModelingDisplay: Sendable, Equatable {
     func mapped(point: (V3) -> V3, direction: (V3) -> V3, along: (V3) -> V3) -> ModelingDisplay {
         var result = self
         result.rings = rings.map {
-            BrushRing(point: point($0.point), normal: normalized(direction($0.normal)),
-                      radius: $0.radius, innerRadius: $0.innerRadius)
+            BrushRing(point: point($0.point), normal: $0.objectSpace ? normalized($0.normal) : normalized(direction($0.normal)),
+                      radius: $0.radius, innerRadius: $0.innerRadius, objectSpace: $0.objectSpace)
         }
         result.planes = planes.map {
             SymmetryPlane(point: point($0.point), normal: normalized(direction($0.normal)),
                           side: $0.side == .zero ? .zero : normalized(along($0.side)))
         }
         return result
+    }
+
+    public static func == (a: ModelingDisplay, b: ModelingDisplay) -> Bool {
+        a.view == b.view && a.rings == b.rings && a.planes == b.planes
     }
 }
 

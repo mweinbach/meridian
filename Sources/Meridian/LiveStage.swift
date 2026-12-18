@@ -193,8 +193,11 @@ extension Game {
             return V3(x, y * cx - p.z * sx, y * sx + p.z * cx)
         }
         var draw = draw
-        draw.display = display.mapped(point: { rotate($0 * scale) }, direction: { rotate($0 / scale) },
-                                      along: { rotate($0 * scale) })
+        var mapped = display.mapped(point: { rotate($0 * scale) }, direction: { rotate($0 / scale) },
+                                    along: { rotate($0 * scale) })
+        let inv = V3(scale.x == 0 ? 1 : 1 / scale.x, scale.y == 0 ? 1 : 1 / scale.y, scale.z == 0 ? 1 : 1 / scale.z)
+        mapped.inverseBasis = (rotate(V3(inv.x, 0, 0)), rotate(V3(0, inv.y, 0)), rotate(V3(0, 0, inv.z)))
+        draw.display = mapped
         return draw
     }
 

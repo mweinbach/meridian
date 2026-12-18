@@ -576,9 +576,7 @@ extension Editor {
     /// Cut the sculpt with a box or lasso drawn in viewport pixels and close the cut as one undo step.
     func trimSculptOutline(_ points: [V2], view: ViewRays, keep: Bool) {
         guard let mode = sculptMode else { return }
-        let camera = view.camera
-        let lens = SculptLens(eye: sculptObjectPoint(camera.position), forward: sculptObjectDirection(D3(camera.forward)),
-                              up: sculptObjectDirection(D3(camera.up)), fovY: camera.fovY, aspect: view.aspect)
+        let lens = sculptLens(for: view)
         let outline = points.map { $0 / view.size }
         let effectiveMode: SculptTrim.Mode = keep ? (mode.trim.mode == .remove ? .keep : .remove) : mode.trim.mode
         let capDetail: Float? = (mode.trim.refineCap && mode.detail.enabled)
@@ -694,6 +692,25 @@ extension Editor {
     func sculptObjectDirection(_ d: D3) -> V3 {
         guard let pose = sculptPose else { return V3(d) }
         return normalized(V3(pose.rotation.transposed(d) / pose.scale))
+    }
+
+    func sculptObjectNormal(_ d: D3) -> V3 {
+        guard let pose = sculptPose else { return normalized(V3(d)) }
+        return normalized(V3(pose.rotation.transposed(d) * pose.scale))
+    }
+
+    func sculptLens(for view: ViewRays) -> SculptLens {
+        let camera = view.camera
+        guard let pose = sculptPose else {
+            return SculptLens(eye: V3(camera.position), forward: camera.forward, up: camera.up, fovY: camera.fovY, aspect: view.aspect)
+        }
+        let scale = V3(pose.scale)
+        let validScale = (0..<3).allSatisfy({ scale[$0].isFinite && abs(scale[$0]) >= 1e-6 && abs(scale[$0]) <= 1e9 })
+        return SculptLens(eye: sculptObjectPoint(camera.position),
+                          forward: V3(pose.rotation.transposed(D3(camera.forward))),
+                          up: V3(pose.rotation.transposed(D3(camera.up))),
+                          fovY: camera.fovY, aspect: view.aspect,
+                          scale: validScale && scale != V3(repeating: 1) ? scale : nil)
     }
 
     func sculptWorldPoint(_ p: V3) -> D3 {
