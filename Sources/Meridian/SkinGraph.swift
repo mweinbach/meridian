@@ -3,29 +3,38 @@ import Foundation
 /// What a `skin` shape is made from: points, each with a radius, joined by
 /// links into one or more trees. Skinning wraps every run of links in a tube
 /// of square rings, joins the tubes where three or more links meet with the
-/// convex hull of their ends, and closes the free ends, giving a closed cage
-/// of quads made for subdivision. The same graph gives a skeleton.
+/// convex hull of their ends and a box of the joint's radius, and wraps the
+/// free ends, giving a closed cage of quads made for subdivision and fitted
+/// so the subdivided surface lies a radius from every point. The same graph
+/// gives a skeleton.
 public struct SkinGraph: Codable, Sendable, Equatable {
     public static let maximumPoints = 1024
     /// Links meeting at one point.
     public static let maximumBranches = 16
 
     public var points: [V3]
-    /// Half the width of the square ring at each point, in meters.
+    /// How far the subdivided surface lies from each point, in meters: half
+    /// the width of the tube there, the reach of a joint in every direction
+    /// no link leaves in, and how far a free end reaches past its point.
     public var radii: [Float]
     /// Pairs of point indices.
     public var links: [[Int]]
     /// Joint names for the skeleton, one per point; default `joint<index>`.
     public var names: [String]?
+    /// Points of one link whose end is cut flat at the point, as a sleeve or a
+    /// pipe ends, instead of wrapped a radius past it. Per point, because one
+    /// figure may want a flat neck stub and round fingertips.
+    public var flatEnds: [Int]?
 
-    public init(points: [V3], radii: [Float], links: [[Int]], names: [String]? = nil) {
+    public init(points: [V3], radii: [Float], links: [[Int]], names: [String]? = nil, flatEnds: [Int]? = nil) {
         self.points = points
         self.radii = radii
         self.links = links
         self.names = names
+        self.flatEnds = flatEnds
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case points, radii, links, names }
+    enum CodingKeys: String, CodingKey, CaseIterable { case points, radii, links, names, flatEnds }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "skin")
@@ -34,6 +43,7 @@ public struct SkinGraph: Codable, Sendable, Equatable {
         radii = try c.decode([Float].self, forKey: .radii)
         links = try c.decodeIfPresent([[Int]].self, forKey: .links) ?? []
         names = try c.decodeIfPresent([String].self, forKey: .names)
+        flatEnds = try c.decodeIfPresent([Int].self, forKey: .flatEnds)
     }
 
     /// Check every value; the message names the first problem.
@@ -74,6 +84,10 @@ public struct SkinGraph: Codable, Sendable, Equatable {
             }
             guard Set(names).count == names.count else { throw ModelingError("skin names must differ") }
         }
+        for i in flatEnds ?? [] where !points.indices.contains(i) || degree[i] != 1 {
+            throw ModelingError("skin flat end \(i) must be a point with exactly one link")
+        }
+        if let flatEnds, Set(flatEnds).count != flatEnds.count { throw ModelingError("skin flat ends must differ") }
     }
 
     /// The closed quad cage.
@@ -171,6 +185,7 @@ extension SkinGraph {
         next.radii.append(radii[i] * 0.8)
         next.links.append([i, points.count])
         if names != nil { next.names!.append("joint\(points.count)") }
+        next.flatEnds = next.keepingFlatEnds(flatEnds?.filter { $0 != i })
         try next.validate()
         return next
     }
@@ -190,8 +205,26 @@ extension SkinGraph {
         next.radii.remove(at: i)
         next.names?.remove(at: i)
         next.links = links.map { $0.map(shifted) }
+        next.flatEnds = next.keepingFlatEnds(flatEnds?.filter { $0 != i }.map(shifted))
         try next.validate()
         return next
+    }
+
+    /// The graph with point `i`'s end flat or wrapped; only a point with one link has an end.
+    public func settingFlatEnd(_ i: Int, _ isFlat: Bool) throws -> SkinGraph {
+        try validate()
+        guard points.indices.contains(i) else { throw ModelingError("skin has no point \(i)") }
+        guard neighbours(of: i).count == 1 else { throw ModelingError("skin point \(i) has no free end: it has \(neighbours(of: i).count) links") }
+        var next = self
+        next.flatEnds = keepingFlatEnds((flatEnds ?? []).filter { $0 != i } + (isFlat ? [i] : []))
+        try next.validate()
+        return next
+    }
+
+    /// The ends among `ends` that are still ends of this graph, sorted; nil when none is.
+    func keepingFlatEnds(_ ends: [Int]?) -> [Int]? {
+        let kept = (ends ?? []).filter { points.indices.contains($0) && neighbours(of: $0).count == 1 }.sorted()
+        return kept.isEmpty ? nil : kept
     }
 }
 
