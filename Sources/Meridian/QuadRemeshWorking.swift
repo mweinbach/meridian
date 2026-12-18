@@ -95,13 +95,19 @@ struct QuadWorkingMesher {
     }
 
     mutating func refine(_ iterations: Int, onto project: (([D3], [D3]) -> [D3])) {
+        func live() -> Int { (0..<mesh.corner.count / 3).filter { mesh.corner[3 * $0] >= 0 }.count }
         splitAll()
-        for i in 0..<iterations {
+        // Coarse input cut in long strips takes more rounds to even out: go on while a round still changes the count much.
+        var round = 0, changing = true
+        while round < iterations || (changing && round < 4 * iterations) {
+            let before = live()
             split(limit: 4.0 / 3)
             collapse(scale: 1)
             flip()
             relax(project)
-            if i % 2 == 1 { mesh.compact(); classify() }
+            if round % 2 == 1 { mesh.compact(); classify() }
+            changing = abs(live() - before) * 50 > before
+            round += 1
         }
         mesh.compact()
         classify()
@@ -211,7 +217,10 @@ struct QuadWorkingMesher {
                 let old = QuadMath.cross(px - from, py - from), new = QuadMath.cross(px - target, py - target)
                 let was = QuadMath.length(old), now = QuadMath.length(new)
                 let longest = max(QuadMath.length(px - target), QuadMath.length(py - target), QuadMath.length(px - py))
-                if longest > reach || now < 0.04 * longest * longest || QuadMath.dot(old, new) < 0.5 * was * now { fits = false }
+                // A thin triangle may stay thin, as in the long strips of a lathed or drafted surface, but not get thinner.
+                let before = max(QuadMath.length(px - from), QuadMath.length(py - from), QuadMath.length(px - py))
+                let thin = now < 0.04 * longest * longest && now * before * before < was * longest * longest
+                if longest > reach || thin || QuadMath.dot(old, new) < 0.5 * was * now { fits = false }
             }
             if x != b && x != c && x != d && shares(x, b) { fits = false }
             e = Int(mesh.twin[QuadSurface.prev(e)])

@@ -44,6 +44,35 @@ enum QuadRemeshForms {
         return try PolyMesh(positions: positions, faces: faces)
     }
 
+    /// A closed outline in (radius, height) turned about the y axis, in the long thin strips a lathe tool leaves.
+    static func lathe(_ outline: [V2], segments: Int) throws -> PolyMesh {
+        var positions: [V3] = [], rings: [[Int]] = []
+        for point in outline {
+            // A point on the axis is one vertex for every strip.
+            guard point.x > 0 else {
+                rings.append([Int](repeating: positions.count, count: segments))
+                positions.append(V3(0, point.y, 0))
+                continue
+            }
+            rings.append((0..<segments).map { positions.count + $0 })
+            for i in 0..<segments {
+                let angle = 2 * Float.pi * Float(i) / Float(segments)
+                positions.append(V3(point.x * cos(angle), point.y, point.x * sin(angle)))
+            }
+        }
+        var faces: [[Int]] = []
+        for k in outline.indices {
+            let next = (k + 1) % outline.count
+            for i in 0..<segments {
+                let j = (i + 1) % segments
+                var face: [Int] = []
+                for v in [rings[k][i], rings[next][i], rings[next][j], rings[k][j]] where !face.contains(v) { face.append(v) }
+                if face.count >= 3 { faces.append(face) }
+            }
+        }
+        return try PolyMesh(positions: positions, faces: faces)
+    }
+
     /// Several meshes as one, shells apart.
     static func joined(_ meshes: [(PolyMesh, V3)]) throws -> PolyMesh {
         var positions: [V3] = [], faces: [[Int]] = []
@@ -224,6 +253,44 @@ final class QuadRemeshTests: XCTestCase {
         XCTAssertEqual(plate.report.flippedFaces, 0)
         XCTAssertLessThan(plate.report.distance, 0.02)
         XCTAssertEqual(plate.mesh.bounds.high.y - plate.mesh.bounds.low.y, 0.04, accuracy: 1e-4)
+    }
+
+    func testLathedSurfacesInLongThinStripsComeOutEven() throws {
+        // A tube whose inner wall is cut in strips three hundred times longer than wide.
+        let tube = try Forms.lathe([V2(0.1, -1), V2(0.5, -1), V2(0.5, 1), V2(0.1, 1)], segments: 96)
+        XCTAssertTrue(tube.isClosed)
+        let (_, report) = try expectQuality(tube, quads: 600, "lathed tube", irregular: 24)
+        XCTAssertLessThanOrEqual(report.repairedFaces, 4)
+        // A groove half a quad wide is bridged, and no face turns over in it.
+        let grooved = try Forms.lathe([V2(0, -1), V2(0.5, -1), V2(0.5, -0.03), V2(0.3, 0), V2(0.5, 0.03), V2(0.5, 1), V2(0, 1)], segments: 96)
+        let bridged = try grooved.quadRemeshedReporting(QuadRemeshOptions(quads: 600))
+        print("QUAD grooved rod: \(bridged.report.quads) quads, \(bridged.report.irregularVertices) irregular, "
+            + "\(bridged.report.repairedFaces) repaired, \(bridged.report.flippedFaces) flipped")
+        XCTAssertTrue(bridged.mesh.isClosed)
+        XCTAssertEqual(bridged.mesh.eulerCharacteristic, 2)
+        XCTAssertEqual(bridged.report.triangles, 0)
+        XCTAssertEqual(bridged.report.flippedFaces, 0)
+        XCTAssertEqual(Double(bridged.report.quads), 600, accuracy: 60)
+        XCTAssertLessThanOrEqual(bridged.report.irregularVertices, 16)
+    }
+
+    func testFacesTurnedAgainstTheSurfaceAreTurnedBack() {
+        // Four quads on the floor, the middle vertex dragged out past a corner so the quad there faces down.
+        var cage = QuadCage()
+        for z in 0...2 { for x in 0...2 { cage.position.append(D3(Double(x), 0, Double(z))) } }
+        cage.position[4] = D3(2.6, 0, 2.6)
+        cage.hold = [QuadCage.Hold](repeating: .point, count: 9)
+        cage.hold[4] = .free
+        cage.triangle = [Int32](repeating: 0, count: 9)
+        cage.quads = [SIMD4(0, 3, 4, 1), SIMD4(1, 4, 5, 2), SIMD4(3, 6, 7, 4), SIMD4(4, 7, 8, 5)]
+        cage.lines = [0, 0, 0, 0]
+        func floor(_ points: [D3]) -> [(point: D3, normal: D3)] { points.map { (D3($0.x, 0, $0.z), D3(0, 1, 0)) } }
+        var untouched = cage
+        XCTAssertGreaterThan(untouched.unfold(rounds: 0, nearest: floor), 0)
+        XCTAssertEqual(cage.unfold(rounds: 8, nearest: floor), 0)
+        XCTAssertEqual(cage.position[4].x, 1, accuracy: 1e-9)
+        XCTAssertEqual(cage.position[4].z, 1, accuracy: 1e-9)
+        XCTAssertEqual(cage.position[0], D3(0, 0, 0), "held vertices stay")
     }
 
     func testPartBordersAndMarkedEdgesBecomeEdgeLines() throws {

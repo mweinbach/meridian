@@ -161,4 +161,43 @@ extension QuadCage {
             position = project(moved.map(\.0), moved.map(\.1))
         }
     }
+
+    /// Turn back the faces that came to face against the surface, as happens
+    /// in a groove narrower than a quad: their free corners move to the middle
+    /// of their neighbors and back onto the surface, until no face is turned
+    /// or the rounds run out. Returns the faces still turned.
+    mutating func unfold(rounds: Int, nearest: ([D3]) -> [(point: D3, normal: D3)]) -> Int {
+        func turned() -> [Int] {
+            let source = nearest(quads.map { quad -> D3 in
+                let n = quad.w < 0 ? 3 : 4
+                return (0..<n).reduce(D3.zero) { $0 + position[Int(quad[$1])] } / Double(n)
+            })
+            return quads.indices.filter { f in
+                let quad = quads[f], a = position[Int(quad.x)], b = position[Int(quad.y)], c = position[Int(quad.z)]
+                let normal = quad.w < 0 ? QuadMath.cross(b - a, c - a) : QuadMath.cross(c - a, position[Int(quad.w)] - b)
+                return QuadMath.dot(normal, source[f].normal) < 0
+            }
+        }
+        var bad = turned()
+        for _ in 0..<rounds where !bad.isEmpty {
+            var moving = [Bool](repeating: false, count: position.count)
+            for f in bad {
+                for k in 0..<4 where quads[f][k] >= 0 && hold[Int(quads[f][k])] == .free { moving[Int(quads[f][k])] = true }
+            }
+            var sum = [D3](repeating: .zero, count: position.count), weight = [Double](repeating: 0, count: position.count)
+            for quad in quads {
+                let n = quad.w < 0 ? 3 : 4
+                for k in 0..<n where moving[Int(quad[k])] {
+                    sum[Int(quad[k])] += position[Int(quad[(k + 1) % n])] + position[Int(quad[(k + n - 1) % n])]
+                    weight[Int(quad[k])] += 2
+                }
+            }
+            let list = moving.indices.filter { moving[$0] && weight[$0] > 0 }
+            guard !list.isEmpty else { break }
+            let placed = nearest(list.map { sum[$0] / weight[$0] })
+            for (i, v) in list.enumerated() { position[v] = placed[i].point }
+            bad = turned()
+        }
+        return bad.count
+    }
 }

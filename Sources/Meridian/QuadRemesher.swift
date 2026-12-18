@@ -56,6 +56,16 @@ enum QuadRemesher {
             }.flatMap { $0 }
         }
 
+        func nearest(_ points: [D3]) -> [(point: D3, normal: D3)] {
+            let block = 512
+            return formParallelMap((points.count + block - 1) / block, threads: threads) { job -> [(point: D3, normal: D3)] in
+                (job * block..<min(points.count, (job + 1) * block)).map { i in
+                    guard let hit = tree.closest(to: V3(points[i])) else { return (points[i], .zero) }
+                    return (D3(hit.position), D3(hit.normal))
+                }
+            }.flatMap { $0 }
+        }
+
         // A first pass at a fifth of the quad size measures bending free of the input's noise.
         var first = source
         // The surface's own sizes say how many times coarser than elsewhere the quads are at each vertex.
@@ -117,6 +127,8 @@ enum QuadRemesher {
         let repaired = cage.close()
         cage.untangle()
         cage.settle(rounds: 4, threads: threads, onto: onSource)
+        let turned = cage.unfold(rounds: 8, nearest: nearest)
+        note("\(turned) faces against the surface")
         return QuadOutcome(position: cage.position, faces: cage.quads, lines: cage.lines, repaired: repaired)
     }
 
@@ -189,6 +201,9 @@ enum QuadRemesher {
             note("pass \(pass): \(grid!.quads) quads, \(folded.count) folded")
             if best == nil || (folded.count, off ? 1 : 0) < (best!.folds, best!.off ? 1 : 0) { best = (grid!, folded.count, off) }
             if folded.isEmpty && !off { break }
+            // A layout folded all over, as under more crease lines than the quads can follow,
+            // is not one that more weight irons out.
+            if folded.count * 40 > work.triangleCount { break }
             var seeds: [Int] = []
             for t in folded { for i in 0..<3 { seeds.append(Int(work.corner[3 * t + i])) } }
             spread(from: seeds, [2, 1.5, 1.2], into: &stiff)
