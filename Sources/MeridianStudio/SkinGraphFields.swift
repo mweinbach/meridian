@@ -1,0 +1,53 @@
+#if os(macOS)
+import Meridian
+import SwiftUI
+
+/// The points of a skin shape: place and radius of each, a button that grows a
+/// new point from it and one that removes it, and a skeleton made from the graph.
+/// Every change rebuilds the shape through `modelShape`, as the agent's `shape` does.
+struct SkinGraphFields: View {
+    let editor: Editor
+    let key: String
+    let graph: SkinGraph
+
+    private func change(_ next: () throws -> SkinGraph) {
+        editor.edit {
+            guard var recipe = $0.shapes[key] else { return }
+            recipe.skin = try next()
+            try $0.modelShape(recipe, as: key)
+        }
+    }
+
+    var body: some View {
+        ForEach(graph.points.indices, id: \.self) { i in
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(graph.names?[i] ?? "Point \(i)").font(.system(size: 11, weight: .semibold))
+                    Text(graph.neighbours(of: i).map(String.init).joined(separator: ", ")).font(.system(size: 10))
+                        .foregroundStyle(Ink.muted).help("The points this one links to")
+                    Spacer()
+                    GlyphButton("plus", "Grow a new point from this one") { change { try graph.branching(from: i) } }
+                        .disabled(graph.points.count >= SkinGraph.maximumPoints)
+                    GlyphButton("minus", "Remove this point; its neighbours stay joined") { change { try graph.removing(point: i) } }
+                        .disabled(graph.points.count <= 1)
+                }
+                HStack(spacing: 4) {
+                    ForEach(0..<3, id: \.self) { axis in
+                        NumberField(value: Double(graph.points[i][axis]), axis: axis) { v in
+                            change { var next = graph; next.points[i][axis] = Float(v); return next }
+                        }
+                    }
+                }
+                number("Radius · m", Double(graph.radii[i])) { v in
+                    change { var next = graph; next.radii[i] = Float(v); return next }
+                }
+            }
+        }
+        Button("Make skeleton") {
+            editor.edit { try $0.setSkeleton($0.skeleton(ofSkin: key), named: key + " Skeleton") }
+        }
+        .controlSize(.small)
+        .help("A skeleton with one joint per point, named \(key) Skeleton, ready to bind this shape to")
+    }
+}
+#endif

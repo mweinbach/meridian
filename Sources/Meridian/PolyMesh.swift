@@ -33,6 +33,10 @@ public struct PolyMesh: Sendable, Equatable {
     /// The first outgoing half-edge of a vertex fan; on a boundary, the one
     /// whose own edge is open, so rotating from it visits the whole fan.
     public let vertexCorners: [Int]
+    /// Selections saved by name with `selection` stack entries (see `PolyGroup`).
+    public internal(set) var groups: [PolyGroup] = []
+    /// Face weighting of shading normals set by `weightedNormals`; nil weighs by corner angle.
+    public internal(set) var normalWeighting: PolyNormalWeighting?
 
     public var vertexCount: Int { positions.count }
     public var faceCount: Int { parts.count }

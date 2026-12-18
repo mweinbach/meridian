@@ -34,7 +34,7 @@ public struct ModelingError: LocalizedError, CustomStringConvertible, Sendable {
 /// `smoothing` radians as the auto-smooth angle (default 30°).
 public struct ShapeRecipe: Codable, Sendable, Equatable {
     public static let kinds = ["box", "roundedBox", "sphere", "cylinder", "cone", "torus", "plane",
-                               "capsule", "tube", "extrude", "lathe", "sweep", "hair", "curve", "text", "loft"]
+                               "capsule", "tube", "extrude", "lathe", "sweep", "hair", "curve", "text", "loft", "skin"]
 
     public var kind: String
     public var radius, height, thickness: Float
@@ -54,6 +54,8 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     public var curve: CurveShape?
     public var text: TextShape?
     public var loft: LoftShape?
+    /// Kind `skin`: the points, radii and links the cage wraps.
+    public var skin: SkinGraph?
 
     public init(kind: String, radius: Float = 0.5, height: Float = 1, thickness: Float = 0.1,
                 segments: Int = 32, profile: [V2] = [], spine: [V3]? = nil, radii: [Float]? = nil,
@@ -89,12 +91,13 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
         curve = try c.decodeIfPresent(CurveShape.self, forKey: .curve)
         text = try c.decodeIfPresent(TextShape.self, forKey: .text)
         loft = try c.decodeIfPresent(LoftShape.self, forKey: .loft)
+        skin = try c.decodeIfPresent(SkinGraph.self, forKey: .skin)
     }
 
     /// Whether the shape builds through polygons and the stack, rather than as a plain primitive.
     public var isPolygonal: Bool {
         edits != nil || source != nil || sourcePart != nil || smoothing != nil || kind == "mesh" || kind == "polygons"
-            || isGenerated
+            || isGenerated || kind == "skin" || skin != nil
     }
 
     /// Generates outward-facing triangles, unit normals, and top-origin UVs.

@@ -149,6 +149,7 @@ extension PolyMesh {
     /// face pairs that now cancel back to back; split any bowtie that results.
     func remapped(_ map: [Int], positions moved: [V3]) throws -> PolyMesh {
         var builder = PolyBuilder(positions: moved)
+        (builder.groups, builder.weighting) = (mergedGroups(map), normalWeighting)
         for e in 0..<edgeCount where creases[e] != 0 || sharp[e] {
             let (a, b) = edgeVertices(e)
             if map[a] != map[b] { builder.setFlag(map[a], map[b], EdgeFlags(crease: creases[e], sharp: sharp[e])) }

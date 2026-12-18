@@ -222,6 +222,10 @@ final class MeshEditToolTests: XCTestCase {
             ("extrudeAlong", box, [], .face, top), ("deform", box, [], .face, nil), ("displace", box, [], .face, nil),
             ("quadRemesh", box, [], .face, nil),
             ("voxelRemesh", box, [], .face, nil),
+            ("smooth", box, [], .face, nil), ("lattice", box, [], .face, nil), ("curveDeform", box, [], .face, nil),
+            ("cast", box, [PolyEdit(kind: "subdivide")], .face, nil), ("wireframe", box, [], .face, nil), ("weld", box, [PolyEdit(kind: "split", select: top)], .face, nil),
+            ("screw", grid, [], .face, .all(.face)), ("weightedNormals", box, [], .face, nil), ("edgeSplit", box, [], .face, nil),
+            ("mask", box, [], .face, top), ("selection", box, [], .face, top),
         ]
         for (id, recipe, first, element, select) in cases {
             var start = recipe
@@ -254,6 +258,9 @@ final class MeshEditToolTests: XCTestCase {
         // A boolean reads another asset; it is checked with one in the modifier tests.
         XCTAssertNotNil(MeshTool.named("boolean"))
         reached.insert("boolean")
+        // So does a shrinkwrap.
+        XCTAssertNotNil(MeshTool.named("shrinkwrap"))
+        reached.insert("shrinkwrap")
         XCTAssertEqual(reached, Set(PolyEdit.kinds))
         // A tool that needs a selection says so instead of acting on the whole mesh.
         editor.message = nil

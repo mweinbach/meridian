@@ -804,6 +804,7 @@ public final class AgentSession {
                 try point.vector("profile[\(i)]")
             }
         }
+        recipe.skin = try a.patch("skin", nil)
         recipe.edits = try a.patch("edits", nil)
         recipe.source = try a.optionalString("source")
         recipe.sourcePart = try a.patch("sourcePart", nil)

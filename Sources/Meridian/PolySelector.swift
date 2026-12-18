@@ -10,7 +10,7 @@ import Foundation
 /// lowering takes all). Without it each kind returns its natural element.
 public struct PolySelector: Codable, Sendable, Equatable {
     public static let kinds = ["all", "index", "normal", "box", "nearest", "part", "sharp", "coplanar", "boundary",
-                               "loop", "ring", "linked", "grow", "shrink", "union", "intersect", "subtract", "invert"]
+                               "loop", "ring", "linked", "grow", "shrink", "union", "intersect", "subtract", "invert", "named"]
 
     public var kind: String
     public var element: PolyElement?
@@ -30,6 +30,8 @@ public struct PolySelector: Codable, Sendable, Equatable {
     public var steps: Int?
     /// Operands of `loop`, `ring`, `linked`, `grow`, `shrink`, `coplanar` and the set operations.
     public var of: [PolySelector]?
+    /// `named`: a selection saved by a `selection` stack entry (see `PolyGroup`).
+    public var name: String?
 
     public init(kind: String, element: PolyElement? = nil, indices: [Int]? = nil, direction: V3? = nil,
                 angle: Float? = nil, low: V3? = nil, high: V3? = nil, point: V3? = nil, count: Int? = nil,
@@ -57,7 +59,7 @@ public struct PolySelector: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case kind, element, indices, direction, angle, low, high, point, count, part, steps, of
+        case kind, element, indices, direction, angle, low, high, point, count, part, steps, of, name
     }
 
     public init(from decoder: Decoder) throws {
@@ -75,6 +77,7 @@ public struct PolySelector: Codable, Sendable, Equatable {
         part = try c.decodeIfPresent(Int.self, forKey: .part)
         steps = try c.decodeIfPresent(Int.self, forKey: .steps)
         of = try c.decodeIfPresent([PolySelector].self, forKey: .of)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
     }
 
     /// Structural checks that need no mesh. Nesting is limited to 16 levels.
@@ -98,6 +101,7 @@ public struct PolySelector: Codable, Sendable, Equatable {
         }
         case "nearest": guard point != nil else { throw ModelingError("nearest needs a point") }
         case "part": guard part != nil else { throw ModelingError("part needs a part") }
+        case "named": guard let name, !name.isEmpty, name.count <= 160 else { throw ModelingError("named needs the name of a saved selection") }
         case "loop", "ring", "linked", "grow", "shrink", "coplanar", "invert":
             guard operands == 1 else { throw ModelingError("\(kind) needs one selector in of") }
         case "union", "intersect", "subtract":
@@ -168,6 +172,7 @@ extension PolyMesh {
             if let angle = s.angle { return selection(.edge) { (dihedral($0) ?? 0) > angle } }
             return PolySelection(.edge, sharp)
         case "boundary": return selection(.edge) { isBoundary(edge: $0) }
+        case "named": return try recalled(s.name!)
         case "coplanar": return coplanar(converting(try operand(), to: .face), angle: s.angle ?? 0.0175)
         case "loop": return loops(converting(try operand(), to: .edge))
         case "ring": return rings(converting(try operand(), to: .edge))

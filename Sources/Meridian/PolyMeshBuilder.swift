@@ -21,6 +21,10 @@ struct PolyBuilder {
     var faceStart = [0]
     var parts: [Int] = []
     var flags: [EdgeKey: EdgeFlags] = [:]
+    /// Saved selections and normal weighting of the source mesh, and the source face of each face (-1 when new).
+    var groups: [PolyGroup] = []
+    var weighting: PolyNormalWeighting?
+    var sources: [Int] = []
 
     static func valid(_ p: V3) -> Bool { abs(p.x) <= 1e6 && abs(p.y) <= 1e6 && abs(p.z) <= 1e6 }
 
@@ -29,6 +33,8 @@ struct PolyBuilder {
     /// Start from the mesh's vertices and edge attributes, optionally with all its faces.
     init(_ mesh: PolyMesh, faces: Bool = false) {
         positions = mesh.positions
+        groups = mesh.groups
+        weighting = mesh.normalWeighting
         for e in 0..<mesh.edgeCount where mesh.creases[e] != 0 || mesh.sharp[e] {
             let (a, b) = mesh.edgeVertices(e)
             flags[EdgeKey(a, b)] = EdgeFlags(crease: mesh.creases[e], sharp: mesh.sharp[e])
@@ -38,6 +44,7 @@ struct PolyBuilder {
             uvs = mesh.uvs
             faceStart = mesh.faceStart
             parts = mesh.parts
+            sources = Array(0..<mesh.faceCount)
         }
     }
 
@@ -53,6 +60,7 @@ struct PolyBuilder {
         uvs.append(contentsOf: corners)
         faceStart.append(self.corners.count)
         parts.append(part)
+        sources.append(-1)
     }
 
     /// Copy face `f` of a mesh, optionally remapping vertices and reversing it.
@@ -63,6 +71,7 @@ struct PolyBuilder {
             cs.reverse()
         }
         face(vs, cs, part: mesh.parts[f])
+        sources[sources.count - 1] = f
     }
 
     mutating func addChecked(_ vertices: [Int], _ corners: [V2], part: Int) throws {
@@ -112,7 +121,7 @@ struct PolyBuilder {
                 }
             }
         }
-        var corners = self.corners, positions = self.positions, flags = self.flags
+        var corners = self.corners, positions = self.positions, flags = self.flags, vertexMap: [Int]?
         if !keepingUnused {
             var map = [Int](repeating: -1, count: positions.count)
             for v in corners { map[v] = 0 }
@@ -123,6 +132,7 @@ struct PolyBuilder {
                 count += 1
             }
             if count < positions.count {
+                vertexMap = map
                 positions.removeLast(positions.count - count)
                 for h in corners.indices { corners[h] = map[corners[h]] }
                 var moved: [EdgeKey: EdgeFlags] = [:]
@@ -179,8 +189,21 @@ struct PolyBuilder {
             copy.positions = positions
             copy.corners = corners
             copy.flags = flags
+            copy.groups = groups.map { group in
+                var moved = group
+                moved.vertices = [Bool](repeating: false, count: positions.count)
+                for (v, on) in group.vertices.enumerated() where on && v < self.positions.count {
+                    let w = vertexMap.map { $0[v] } ?? v
+                    if w >= 0 { moved.vertices[w] = true }
+                }
+                return moved
+            }
             for (v, members) in splits {
                 let clone = copy.vertex(positions[v])
+                for g in copy.groups.indices where copy.groups[g].vertices[v] {
+                    copy.groups[g].vertices += [Bool](repeating: false, count: clone + 1 - copy.groups[g].vertices.count)
+                    copy.groups[g].vertices[clone] = true
+                }
                 for h in members {
                     copy.corners[h] = clone
                     let a = corners[next(h)], b = corners[prev(h)]
@@ -200,8 +223,11 @@ struct PolyBuilder {
             creases.append(value.crease)
             sharp.append(value.sharp)
         }
-        return PolyMesh(positions: positions, faceStart: faceStart, corners: corners, uvs: uvs, parts: parts,
-                        creases: creases, sharp: sharp, twins: twins, cornerFaces: cornerFaces, edges: edges,
-                        edgeCorners: edgeCorners, vertexCorners: vertexCorners)
+        var mesh = PolyMesh(positions: positions, faceStart: faceStart, corners: corners, uvs: uvs, parts: parts,
+                            creases: creases, sharp: sharp, twins: twins, cornerFaces: cornerFaces, edges: edges,
+                            edgeCorners: edgeCorners, vertexCorners: vertexCorners)
+        mesh.normalWeighting = weighting
+        if !groups.isEmpty { mesh.groups = carried(to: mesh, vertexMap: vertexMap) }
+        return mesh
     }
 }

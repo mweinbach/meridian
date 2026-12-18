@@ -137,6 +137,15 @@ extension PolyMesh {
             builder.setFlag(a, edgeBase + e, value)
             builder.setFlag(edgeBase + e, b, value)
         }
-        return try builder.build(keepingUnused: true)
+        var mesh = try builder.build(keepingUnused: true)
+        // Named selections: a face's children, and new points whose parents are all selected.
+        mesh.groups = groups.map { group in
+            func on(_ v: Int) -> Bool { v < group.vertices.count && group.vertices[v] }
+            let vertices = (0..<vertexCount).map(on) + (0..<edgeCount).map { e in let (a, b) = edgeVertices(e); return on(a) && on(b) }
+                + (0..<faceCount).map { f in face(f).allSatisfy { on(corners[$0]) } }
+            let faces = group.faces.map { mask in (0..<faceCount).flatMap { f in [Bool](repeating: f < mask.count && mask[f], count: face(f).count) } }
+            return PolyGroup(name: group.name, element: group.element, vertices: vertices, faces: faces)
+        }
+        return mesh
     }
 }

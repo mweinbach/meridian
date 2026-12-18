@@ -53,6 +53,7 @@ extension PolyMesh {
             func lifted(_ v: Int) -> Int { copies[r * n + v] ?? v }
             builder.face(face(f).map { lifted(corners[$0]) }, face(f).map { inner($0, builder.positions[lifted(corners[$0])]) },
                          part: parts[f])
+            builder.sources[builder.faceCount - 1] = f
             for h in face(f) {
                 let a = corners[h], b = target(h)
                 builder.inherit(a, b, to: lifted(a), lifted(b))

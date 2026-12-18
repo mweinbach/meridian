@@ -60,6 +60,8 @@ struct MeshEditFields: View {
                     }.frame(width: 80)
                     GlyphButton("dice", "Another seed") { change { set(&$0, Int.random(in: 1...Int(Int32.max))) } }
                 }
+            case .text(let get, let set):
+                MeshNameField(label: field.id, value: get(edit)) { text in change { set(&$0, text) } }
             case .seams(let count):
                 let n = count(edit)
                 HStack(spacing: 6) {
@@ -71,6 +73,24 @@ struct MeshEditFields: View {
                 }
             }
         }
+    }
+}
+
+/// A name typed in place, committed on Return or when the field loses focus.
+struct MeshNameField: View {
+    let label: String
+    let value: String
+    let commit: (String) -> Void
+    @State private var draft = ""
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(label).foregroundStyle(Ink.muted)
+            TextField(label, text: $draft).textFieldStyle(.roundedBorder).controlSize(.small)
+                .onSubmit { if draft != value { commit(draft) } }
+        }
+        .onAppear { draft = value }
+        .onChange(of: value) { _, next in draft = next }
     }
 }
 

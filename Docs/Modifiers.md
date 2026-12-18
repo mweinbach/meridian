@@ -47,6 +47,59 @@ Eleven loop cuts give the 60 cm bar twelve rings to bend through. `deform` bends
 
 Splitting every edge in three and triangulating leaves 60 triangles. `limitedDissolve` merges faces that lie within 5° of each other and drops the points left in the middle of straight borders, giving back the six quads on eight vertices. `unwrap` cuts seams along the four top edges and the four vertical edges, found by an edge selector, and lays out two charts: the lid, and the bottom with the sides folded out like a cross. Both flatten without distortion, and `inspectMesh` reports angle and area distortion of 1 with no overlap.
 
+## A figure from a skin graph
+
+```jsonl
+{"op":"shape","name":"body","kind":"skin","skin":{"points":[[0,0.95,0],[0,1.4,0],[0,1.62,0],[0,1.85,0],[-0.3,1.5,0],[-0.58,1.3,0.02],[-0.82,1.12,0.05],[0.3,1.5,0],[0.58,1.3,0.02],[0.82,1.12,0.05],[-0.14,0.86,0],[-0.15,0.48,0.03],[-0.15,0.08,0],[0.14,0.86,0],[0.15,0.48,0.03],[0.15,0.08,0]],"radii":[0.2,0.24,0.07,0.15,0.08,0.065,0.055,0.08,0.065,0.055,0.11,0.085,0.065,0.11,0.085,0.065],"links":[[0,1],[1,2],[2,3],[1,4],[4,5],[5,6],[1,7],[7,8],[8,9],[0,10],[10,11],[11,12],[0,13],[13,14],[14,15]],"names":["pelvis","chest","neck","head","upperArm.L","forearm.L","hand.L","upperArm.R","forearm.R","hand.R","thigh.L","shin.L","foot.L","thigh.R","shin.R","foot.R"]}}
+{"op":"shapeTopology","name":"body"}
+{"op":"shape","name":"smoothBody","kind":"mesh","source":"body","edits":[{"kind":"subdivide","count":2}]}
+{"op":"shapeTopology","name":"smoothBody"}
+{"op":"skeleton","name":"bodyBones","fromShape":"body"}
+```
+
+A `skin` shape wraps a graph of points, radii and links in a cage of quads. These sixteen points make a pelvis, chest, neck and head on the x = 0 plane, with two arms and two legs. The cage has 82 quads on 84 vertices, closed with Euler characteristic 2, and it is mirrored across x = 0 because the graph is. The `mesh` shape `smoothBody` reads it as a source and subdivides it twice: 1,312 faces. `skeleton` with `fromShape` makes one joint per point, named by `names` and rooted at the chest, the point whose farthest point along the links (a foot) is nearest. Bind it as in [Rigging](Rigging.md).
+
+## A pebble wrapped, smoothed and pinched
+
+```jsonl
+{"op":"shape","name":"ball","kind":"sphere","radius":0.5,"segments":32}
+{"op":"shape","name":"pebble","kind":"box","radius":0.5,"height":1,"edits":[{"kind":"subdivide","count":2},{"kind":"shrinkwrap","operand":"ball"},{"kind":"smooth","mode":"cotangent","count":20,"preserve":true},{"kind":"lattice","grid":[2,2,2],"offsets":[[0,0,0],[0,0,0],[0.2,0,0.2],[-0.2,0,0.2],[0,0,0],[0,0,0],[0.2,0,-0.2],[-0.2,0,-0.2]]}]}
+{"op":"shapeTopology","name":"pebble","upTo":2}
+{"op":"shapeTopology","name":"pebble","upTo":3}
+{"op":"shapeTopology","name":"pebble"}
+```
+
+Two Catmull-Clark levels turn the box into 96 quads. `shrinkwrap` moves every vertex to the nearest point of the 32-segment sphere `ball`, leaving a volume of 0.4848 m³. Twenty rounds of cotangent smoothing with `preserve` relax the grid without shrinking it: 0.4970 m³. The `lattice` is a 2×2×2 box around the pebble whose four top points move 20 cm inward, so the pebble narrows toward its top, is 0.8 m across at its widest, and holds 0.3185 m³.
+
+## A plank laid on a curve, and a fence between posts
+
+```jsonl
+{"op":"shape","name":"plank","kind":"box","radius":0.05,"height":0.04,"edits":[{"kind":"transform","scale":[20,1,1]},{"kind":"loopCut","select":{"kind":"nearest","element":"edge","point":[0,0.02,0.05]},"count":19},{"kind":"curveDeform","path":[[-1,0,0],[-0.5,0.3,0],[0.5,0.3,0],[1,0,0]]}]}
+{"op":"shapeTopology","name":"plank","upTo":2}
+{"op":"shapeTopology","name":"plank"}
+{"op":"shape","name":"post","kind":"box","radius":0.04,"height":0.5}
+{"op":"shape","name":"fence","kind":"box","radius":0.02,"height":0.3,"edits":[{"kind":"array","mode":"fit","length":2,"offset":[0.25,0,0],"startCap":"post","endCap":"post"}]}
+{"op":"shapeTopology","name":"fence"}
+```
+
+Nineteen loop cuts divide a 2 m plank into twenty sections. `curveDeform` lays its x axis along a curve through four points, keeping lengths: the volume stays within 0.2% (0.00800 to 0.00799 m³), and the plank ends 0.86 m along x because the curve is longer than the plank. The fence is an `array` in `fit` mode: as many 25 cm steps as fit in 2 m, eight boards, with a `post` one step before the first and one after the last: ten shells from x = −0.29 to 2.04.
+
+## A wire cage, a spring, an open cup and a split crate
+
+```jsonl
+{"op":"shape","name":"cage","kind":"box","radius":0.5,"height":1,"edits":[{"kind":"subdivide","count":1},{"kind":"wireframe","amount":0.04}]}
+{"op":"shapeTopology","name":"cage"}
+{"op":"shape","name":"spring","kind":"plane","radius":0.02,"height":0.02,"segments":3,"edits":[{"kind":"transform","rotation":[1.5708,0,0],"offset":[0.2,0,0]},{"kind":"screw","sweep":18.8496,"count":72,"amount":0.1}]}
+{"op":"shapeTopology","name":"spring"}
+{"op":"shape","name":"cup","kind":"box","radius":0.5,"height":1,"edits":[{"kind":"selection","name":"lid","select":{"kind":"normal","direction":[0,1,0]}},{"kind":"subdivide","count":1},{"kind":"mask","mode":"remove","select":{"kind":"named","name":"lid"}}]}
+{"op":"shapeTopology","name":"cup"}
+{"op":"shape","name":"crate","kind":"box","radius":0.5,"height":1,"edits":[{"kind":"edgeSplit"},{"kind":"weld"}]}
+{"op":"shapeTopology","name":"crate","upTo":1}
+{"op":"shapeTopology","name":"crate"}
+```
+
+`wireframe` makes a strut of every edge of the once-subdivided box: 288 faces with Euler characteristic −44, one handle for each of the 24 faces less one. `screw` sweeps a 2 cm square three turns about the Y axis, rising 10 cm per turn, into one closed coil 0.32 m tall. The cup saves the top face as `lid`, subdivides (the lid's four children stay in the selection), and removes the lid with `mask`: 20 faces with an open rim of 8 edges. `edgeSplit` cuts the crate along its sharp edges, 24 vertices, and `weld` joins them again: 8.
+
 ## Stack entries
 
 All distances are metres and all angles radians. `select` defaults to the whole mesh.
@@ -63,18 +116,50 @@ All distances are metres and all angles radians. `select` defaults to the whole 
 | `spin` | `normal` axis (default +Y), `pivot`, `sweep` (default 2π), `count` steps (default 12) | sweeps selected faces, or open boundary edges, about an axis. Points on the axis are shared. |
 | `extrudeAlong` | `path` offsets from each region's centroid, `sweep` twist, `amount` end scale | sweeps selected faces along a path, framing each step by rotation-minimising frames. |
 | `deform` | `mode` `bend` / `twist` / `taper`, `axis`, `sweep` or `amount`, `normal`, `pivot` | bends by `sweep` toward `normal` keeping lengths along `axis`, twists by `sweep` about the axis line through `pivot`, or scales across the axis toward `amount`, growing over the selection's extent. |
-| `displace` | `mode` `noise` / `texture`, `amount`, `size`, `seed`, `count` octaves, `texture`, `midlevel`, `select` | moves vertices along their normals by fractal value noise or a texture's mean channel at the vertex UV, less `midlevel`. |
+| `displace` | `mode` `noise` / `cell` / `ridged` / `billow` / `texture`, `amount`, `size`, `seed`, `count` octaves, `texture`, `midlevel`, `normal`, `select` | moves vertices along their normals, or along `normal` when given, by fractal value noise, cellular distance, ridged or billowed noise, or a texture's mean channel at the vertex UV, less `midlevel`. |
+| `shrinkwrap` | `operand`, `operandPart`, `mode` `nearest` (default) / `project` / `surface`, `offset`, `rotation`, `scale`, `normal`, `sides` `both` / `forward` / `backward`, `amount` −10…10 (default 1), `limit`, `gap`, `select` | moves vertices onto a placed shape, mesh or model part: to the nearest point, along a ray (each vertex normal, or `normal`) that may hit either side, or to the nearest point and then out along the target's normal (`surface`). `gap` keeps that distance along the target normal; vertices farther than `limit` stay. |
+| `smooth` | `mode` `uniform` (default) / `cotangent`, `count` rounds 1…1000, `amount` 0…1 (default 0.5), `preserve`, `border` `along` (default) / `fixed` / `free`, `select` | Laplacian smoothing. Cotangent weights come from each face's triangles, polygon diagonals included, so a flat mesh stays flat however uneven its grid. `preserve` adds Taubin's inflating step so the volume holds. Open edges slide along the border, stay, or move freely. |
+| `lattice` | `grid` [x, y, z] of 2…16 points each, `offsets` one per point (x fastest, then y, then z), `low` and `high` box corners (default the selection's bounds), `mode` `bezier` (default) / `linear` / `bspline`, `select` | free-form deformation: each vertex moves by the offsets of the control points, weighted by its place in the box. Points outside the box take the nearest face's weights. |
+| `curveDeform` | `path` 2…4096 points, `axis` laid along it (default x), `mode` `keep` (default) / `stretch`, `radii` per point, `sweep` twist, `pivot`, `select` | lays the selection along a curve through the path points, framed by rotation-minimising frames, keeping lengths along the axis or stretching the selection over the whole path. `radii` scale across the path; `sweep` twists over its length. |
+| `cast` | `mode` `sphere` / `cylinder` / `box`, `amount` −10…10 (default 1), `radius`, `pivot`, `axis`, `select` | blends vertices toward a sphere, a cylinder about `axis` or a box around `pivot`, sized by `radius` or the mean distance. |
+| `wireframe` | `amount` thickness (default 0.02), `side` −1…1 (default 0), `even` (default true) | turns every edge into a strut: each face is inset by half the thickness, its middle dropped, and the frame solidified. |
+| `weld` | `amount` distance (default 0.001), `mode` `all` (default) / `boundary` | merges vertices closer than `amount`; `boundary` only merges points on open edges. |
+| `screw` | `normal` axis (default +Y), `pivot`, `sweep` (default 2π), `count` steps 1…4096 (default 16), `amount` rise per full turn, `select` | `spin` with a rise: sweeps selected faces, or open edges, along a helix. |
+| `weightedNormals` | `mode` `area` (default) / `angle` / `areaAngle`, `amount` weight 1…100 (default 50) | weighs each face's share of a smooth vertex normal by its area raised to `amount / 50`, by its corner angle, or both, so large flat faces stay flat on a bevelled model. Exported meshes and `inspectMesh` use the same normals. |
+| `edgeSplit` | `angle` (default 30°), `mode` `both` (default) / `angle` / `sharp` | cuts the mesh apart along edges bent more than `angle`, sharp edges, or both, so each side shades on its own. |
+| `mask` | `mode` `keep` (default) / `remove`, `select` | keeps or removes the selected faces. |
+| `selection` | `name`, `select` | saves the selection under a name for the `named` selector of later entries. It follows vertices by number and faces where an edit copies them, Catmull-Clark included. Booleans, decimation and repair drop saved selections. |
 
 Existing kinds gain optional fields:
 
 | kind | fields | effect |
 | --- | --- | --- |
 | `mirror` | `clip` | cuts away what crosses to the far side of the plane before reflecting, keeping the side the mesh's centroid lies on; the halves then weld on the plane |
-| `array` | `mode` `linear` / `radial`, `scale` step, `sweep`, `axis`, `pivot` | each copy also scales by `scale`; radial copies turn about `axis` through `pivot` (default Y through the origin), `sweep` in total (default 2π) |
+| `array` | `mode` `linear` / `radial` / `fit` / `path`, `scale` step, `sweep`, `axis`, `pivot`, `length`, `path`, `startCap`, `endCap` | each copy also scales by `scale`; radial copies turn about `axis` through `pivot` (default Y through the origin), `sweep` in total (default 2π). `fit` makes as many whole `offset` steps as fit in `length`; `path` makes as many as fit along `path` (default step: the mesh's width along x) and bends the run along it. `startCap` and `endCap` add a shape, mesh or model one step before the first copy and one after the last. |
+| `deform` | `mode` `stretch` / `shear`, `amount`, `gradient` | `stretch` scales along the axis by `amount` and across it by 1/√`amount`, keeping the volume; `shear` slides each point toward `normal` (default the next axis) by `amount` metres per metre along the axis, from the low end or from `pivot` |
+| `triangulate` | `mode` `clip` (default) / `beauty` / `shortest` / `longest` / `fan` | ear clipping, then flips toward the largest smallest angle (`beauty`), the shortest or longest diagonals, or a fan from each face's first corner |
+| `transform`, `deform`, `displace`, `shrinkwrap`, `smooth`, `lattice`, `curveDeform`, `cast` | `gradient` {`from`, `to`} or {`point`, `radius`}, `curve` `smooth` / `linear` / `sharp` / `root` / `constant`, `invert` | fades the movement: full at `to` and none at `from` along the line between them, or full at `point` and none at `radius`. Points past the ends keep the end value. |
 | `solidify` | `side` −1…1, `even`, `rim` | puts the shell inside (−1, default), centred (0) or outside (1); `even` keeps the thickness from face to face at corners; `"rim":false` leaves open boundaries open |
 | `subdivide` | `count` 1–6 | already a stack entry: Catmull-Clark levels |
 
 `shapeModifiers` returns these fields and modes for any kind, so an editor that lists kinds generically finds the new ones next to the old.
+
+## The skin shape
+
+`{"op":"shape","kind":"skin","skin":{…}}` builds a closed cage of quads from a graph, made to be subdivided and sculpted.
+
+| field | range | meaning |
+| --- | --- | --- |
+| `points` | 1…1024 [x, y, z], within ±1,000,000 m | where the cage passes |
+| `radii` | one per point, 0.0001…1,000,000 m | half the width of the square ring at the point |
+| `links` | [a, b] index pairs | joins; no loops, no point joined to itself or twice to another, at most 16 links at a point |
+| `names` | optional, one per point, 1…160 characters, unique | joint names of the skeleton; default `joint0`, `joint1`, … |
+
+How it works. Every run of links between points with other than two links becomes a tube of square rings, one ring per point, framed by rotation-minimising frames so it does not twist along a bend. Where three or more links meet, a ring is placed on each link and the joint is the convex hull of their corners. Rings slide out along their links until no ring cuts another's plane, and narrow when they cannot slide further. The hull's triangles pair into quads; a triangle left over pairs with another across a strip of quads, which is cut again along new rungs. A tube that ends at a joint meets the joint's ring corner to corner, spreading the turn this needs, at most an eighth of a turn, along its rings. A free end is closed by its last ring, and a point on its own becomes a cube. When the graph is symmetric across a plane through the middle of its bounds (x, then z, then y), points within a thousandth of the size snap onto the mirror, a joint is copied from its mirror twin, and the joints on the plane are built symmetric, so the cage is mirrored too. The UVs are a box projection per face.
+
+`skeleton` with `fromShape` (and `Game.skeleton(ofSkin:)`) makes one joint per point. The root is the middle of each tree: the point whose farthest point along the links is nearest, preferring one on the mirror plane. Joints carry identity rotations; a tip joint has a tail as long as its radius, along its link.
+
+In Studio, **Skin** in the shape menu adds a standing figure. The inspector lists every point with its place and radius, a button that grows a new point from it (placed past it, away from its neighbours, 80% of its radius) and one that removes it (its neighbours stay joined), and **Make skeleton**.
 
 ## What survives a triangle operation
 
@@ -116,6 +201,37 @@ Release build, Apple silicon, `MERIDIAN_MESH_BENCHMARK=1 swift test -c release -
 
 The boolean result has 51,654 polygons on 103,712 triangles.
 
+Deformers and cleanup kinds, one entry on a sphere of 32,768 faces and 32,514 vertices with the cache off
+(`MERIDIAN_MESH_BENCHMARK=1 swift test -c release --filter PolyDeformerBenchmarks`, Apple M5 Ultra). The shrinkwrap
+target is a box subdivided five times, 12,288 triangles.
+
+| entry | time |
+| --- | --- |
+| `shrinkwrap` nearest / project / surface | 0.061 / 0.027 / 0.060 s |
+| `smooth` uniform, 10 rounds | 0.071 s |
+| `smooth` cotangent, 10 rounds, `preserve` | 0.204 s |
+| `lattice` 4×4×4 bezier / bspline | 0.014 / 0.031 s |
+| `curveDeform` along 4 points | 0.001 s |
+| `cast` cylinder with a gradient | 0.001 s |
+| `weld` 1 mm | 0.076 s |
+| `weightedNormals` | under 0.001 s |
+| `edgeSplit` at 10° | 0.019 s |
+| `mask` half the faces | 0.009 s |
+| `triangulate` beauty | 0.057 s |
+| `displace` cell | 0.014 s |
+| `deform` shear | 0.001 s |
+| `wireframe` of a 2,048-face sphere | 0.018 s |
+| `screw` of 256 faces, 256 steps | 0.018 s |
+
+Skin cages, then the same cage subdivided twice:
+
+| graph | cage | subdivided twice |
+| --- | --- | --- |
+| standing figure with fingers, 40 points | 0.001 s, 218 quads | 0.003 s, 3,488 faces |
+| hand, 17 points | under 0.001 s, 86 quads | 0.001 s, 1,376 faces |
+| four-legged animal, 19 points | under 0.001 s, 98 quads | 0.001 s, 1,568 faces |
+| binary tree, 1,024 points | 0.027 s, 8,182 quads | 0.145 s, 130,912 faces |
+
 ## Agent operations
 
 - `shape`, `shapeEdits` and `shapeTopology` take the new kinds and fields in `edits`. `shape` also accepts `sourcePart`.
@@ -123,13 +239,17 @@ The boolean result has 51,654 polygons on 103,712 triangles.
 - `shapeRename` with `name` and `to`, and `shapeRemove` with `name`.
 - `shapeModifiers`, optionally with `kind`, describes kinds, their fields and modes.
 - `unwrapMesh` accepts `seamSelect`, an edge `PolySelector` resolved on one part's welded polygons, alongside `seams`.
+- `shape` takes `kind` `skin` with a `skin` graph; `skeleton` takes `fromShape` to make a skeleton from a skin shape.
+- `shapeModifiers` describes the deforming and cleanup kinds, their fields and modes, and `gradient`.
 
 All of these work inside worker drafts.
 
 ## Swift API
 
-`PolyMesh.applying(_:inputs:)` runs a stack with `PolyModifierInputs` holding operand polygon meshes and textures by name. `ShapeRecipe.polygons(source:inputs:upTo:)` and `build(source:inputs:)` pass them through. `ShapeRecipe.references` and `dependencies` list what a recipe reads. `ShapeDependencies.order(_:)` sorts shapes so operands come first and throws on a cycle. `Game.shapePolygons(_:upTo:)` resolves everything from the scene. `Game.shapeDependants(of:)`, `renameShape(_:to:)` and `removeShape(_:)` manage the graph.
+`PolyMesh.applying(_:inputs:)` runs a stack with `PolyModifierInputs` holding operand polygon meshes and textures by name. `ShapeRecipe.polygons(source:inputs:upTo:)` and `build(source:inputs:)` pass them through. `ShapeRecipe.references` and `dependencies` list what a recipe reads. `ShapeDependencies.order(_:)` sorts shapes so operands come first and throws on a cycle. `Game.shapePolygons(_:upTo:)` resolves everything from the scene. `Game.shapeDependants(of:)`, `renameShape(_:to:)` and `removeShape(_:)` manage the graph. `SkinGraph` holds a skin shape's graph: `polygons()` builds the cage, `skeleton()` the skeleton, and `branching(from:)` and `removing(point:)` edit it as Studio does. `PolyGradient.weight(at:)` gives a gradient's weight at a point. `PolyMesh.groups` lists the named selections a mesh carries.
 
 ## Limits
 
-Spin and extrude-along take 1–1024 steps, and noise takes 1–8 octaves. A full-turn spin must sweep a loose profile: faces still joined to the rest of the mesh, or open edges, would meet themselves. Boolean operands must be closed. Modifier fields are optional, saved only when used, and rejected on load when they do not belong to their kind.
+Spin and extrude-along take 1–1024 steps, and noise takes 1–8 octaves. A full-turn spin must sweep a loose profile: faces still joined to the rest of the mesh, or open edges, would meet themselves. Boolean operands must be closed. Modifier fields are optional, saved only when used, and rejected on load when they do not belong to their kind. A lattice has at most 16×16×16 points; a curve deform, array path or set of offsets at most 4,096 points. A gradient fades only kinds that keep the vertex count. `wireframe` struts at sharp corners can cross when the thickness is large beside the faces. `weightedNormals` changes shading only; it is dropped by entries that rebuild the mesh, so put it last. `cast` moves each point along its line from `pivot`, so a box cast of a latitude-longitude sphere keeps its rings round on the top and bottom faces and cuts the corners where faces straddle a box edge; cast a cube-like mesh, or one subdivided with creased edges, for clean corners.
+
+A skin graph has at most 1,024 points and 16 links at a point, and no loops. Links that leave a point too close together for their radii are refused with the point named: spread them, make the radii smaller or the links longer. Joint hulls are convex, so a joint with many links (a palm with five fingers) gets long faces across it; add a point between to shape it. Joints with many links can be left with a triangle pair that no strip of quads joins; the cage then keeps those triangles. Fingers closer than their widths, or radii much larger than their links, give rings that overlap after subdivision.

@@ -35,7 +35,7 @@ extension Assets {
         var inputs = PolyModifierInputs()
         if let key = recipe.text?.font { inputs.fonts[key] = fonts[key] }
         for reference in recipe.references {
-            let label = "Edit \(reference.edit) (\(reference.kind == .operand ? "boolean" : "displace"))"
+            let label = "Edit \(reference.edit) (\(recipe.edits?[reference.edit].kind ?? "boolean"))"
             switch reference.kind {
             case .texture:
                 guard let map = textures[reference.name] else { throw ModelingError("\(label): no texture named \(reference.name)") }

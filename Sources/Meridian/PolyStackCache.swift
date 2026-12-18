@@ -46,6 +46,14 @@ struct StackDigest: Hashable, Sendable {
         for uv in mesh.uvs { mix(uv) }
         for p in mesh.parts { mix(p) }
         for e in 0..<mesh.edgeCount { mix(mesh.creases[e]); mix(mesh.sharp[e] ? 1 : 0) }
+        for group in mesh.groups {
+            mix(Data(group.name.utf8))
+            mix(PolyElement.allCases.firstIndex(of: group.element)!)
+            for (v, on) in group.vertices.enumerated() where on { mix(v) }
+            mix(-1)
+            for (f, on) in (group.faces ?? []).enumerated() where on { mix(f) }
+        }
+        if let weighting = mesh.normalWeighting { mix(Data(weighting.mode.utf8)); mix(weighting.weight) }
     }
 
     init(_ texture: Texture2D) {
