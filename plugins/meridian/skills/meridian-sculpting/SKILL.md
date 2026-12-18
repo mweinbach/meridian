@@ -15,7 +15,7 @@ A sculpt is a named asset stored in its own `.sculpt` file (written on `save`). 
 2. **Sculpt.** Turn it into a sculpt (`sculptCreate`), keep the skin even (`sculptRemesh`), add or carve solids (`sculptForm`), and shape with `sculptStrokes`, masks, face groups, filters and masked transforms.
 3. **Add detail.** Subdivide with `sculptRemesh`, step up with multiresolution (`multiresCreate` on a clean cage), or refine locally with dynamic topology (`sculptDynamicTopology` and `detail`).
 4. **Retopologize.** Build a light quad cage with `retopologizeMesh` (`as: "shape"`, `symmetry: "x"`, `target: true`) or the `quadRemesh` modifier, then refine loops with `retopologyTarget` and drawing edits if needed.
-5. **Unwrap.** Mark seams (`seam`), flatten and relax (`uvUnwrap`, `uvRelax`), and pack (`uvPack`). Check with `uvLayout` and `previewAsset` (`shading: "uvCheck"`).
+5. **Unwrap.** Mark seams (`seam`), flatten and relax (`uvUnwrap` with `mode: "organic"` for automatic character seams, or `seams`/`charts`, plus `uvRelax`), and pack (`uvPack`). Check with `uvLayout` and `previewAsset` (`shading: "uvCheck"`).
 6. **Bake.** Transfer normals, height, occlusion and curvature from the dense sculpt onto the UV-mapped cage with `bakeDetail` (or `multiresBake` between multires levels).
 7. **Paint.** Build a layered document (`paintSurface`) using the baked normal map and optional baked mask maps, paint strokes in 3D (`paintStrokes`), and write the material set (`flattenPaint`).
 8. **Rig and pose.** Extract a skeleton from the original skin shape (`skeleton` with `fromShape`), bind the quad cage (`bind`), tune weights (`weights`, `editWeights`), and hand off to `meridian-animation` and `meridian-film`.
@@ -63,16 +63,16 @@ Pass `preview` on sculpt operations (or `sculptInfo` without changing the mesh) 
 
 ### 2. Aim strokes from pictures
 
-Every engine brush uses `BrushPath`, which takes object-space `points` or picture `pixels`. Check which pixel coordinate space each operation expects:
+Every picture-aiming operation (`sculptStrokes`, `sculptLandmarks`, `sculptProbe`, `sculptMask` `lasso`, `sculptTrim`, `drawFace`, `drawStrip` and `paintStrokes`) accepts the same explicit coordinate forms, so you never have to convert when reading a contact sheet or a single panel:
 
-| Operation | Pixel coordinates | Reference field |
+| Field | Coordinate space | Reference field |
 | --- | --- | --- |
-| `sculptStrokes`, `sculptLandmarks`, `sculptMask` (`lasso`), `sculptTrim` | Normalized `[u, v]` in `0...1` of one picture (`[0, 0]` top left, `[1, 1]` bottom right). With `grid: true`, line 2 is `0.2`. | `preview: "front"` (or any name from the last preview, or a `view` object). |
-| Manual retopology (`drawFace`, `drawStrip`) | Normalized `[u, v]` in `0...1` of one picture. | `view` object from `previewAsset`'s reply (`pictures[i].view`). |
-| `paintStrokes` with `view` or `preview` | Normalized `[u, v]` in `0...1` of one picture. | `view` object or `preview` settings. |
-| `paintStrokes` with `sheet` | Whole-image `[x, y]` pixels of the contact sheet returned by `previewAsset` or `show`. | `sheet` (the reply's `pictures` array, optionally with `picture: "right"`). |
+| `uv` (or `uv` in a sculpt point object; `boxUV` on `sculptTrim`) | Normalized `[u, v]` in `0...1` of one picture (`[0, 0]` top left, `[1, 1]` bottom right). With `grid: true`, line 2 is `0.2`. | `view`, `preview` (sculpt ops), or `sheet` + `picture` (or `lens` on `lasso`/`sculptTrim`). |
+| `imagePixels` (or `imagePixel` in a sculpt point object; `boxPixels` on `sculptTrim`) | Whole-image `[x, y]` pixels when paired with `sheet` (or a named `preview` picture from a sheet), or `[x, y]` within `view.width × view.height` for a standalone `InspectionView`. | `sheet` (optional `picture`), `view`, or `preview` (sculpt ops also check the last preview sheet). |
+| `pixels` (or `pixel` in a sculpt point object) | Existing form: normalized `[u, v]` with `view` or `preview`; whole-image `[x, y]` when paired with `sheet`. | `view`, `preview`, or `sheet` (optional `picture`). |
+| `outline` / `box` (`sculptMask` `lasso`, `sculptTrim`) | Existing form: normalized `[u, v]` in `0...1`. | `view`, `preview`, `sheet` + `picture`, or `lens`. |
 
-For depth along a cardinal axis without guessing, pass a ray in sculpt commands: `{"from": [0, 0.1, 1], "direction": [0, 0, -1]}`. A plain `[x, y, z]` snaps to the nearest surface point, which can jump onto the wrong side of a thin or curved part.
+`sheet` accepts either the `pictures` array returned by `previewAsset`, `preview` or `show`, or `{"pictures": [...], "picture": "right"}`. For depth along a cardinal axis without guessing, pass a ray in sculpt commands: `{"from": [0, 0.1, 1], "direction": [0, 0, -1]}`. A plain `[x, y, z]` snaps to the nearest surface point, which can jump onto the wrong side of a thin or curved part.
 
 ### 3. Checkpoint before risky steps
 
@@ -139,7 +139,7 @@ A small stylized sprout-idol: skin graph base, sculpted snout and ear nubs, land
 | `bakeDetail` refuses `low` with no UV area, or shows missed texels | Unwrap `low` first. Build `high` and `low` on top of each other in model space (entity transforms are ignored). If `missed` is high, raise `cageLimit` or `cageDistance`. |
 | Baked normals look inverted in green | Do not pass `flipGreen: true` for Meridian; Meridian expects green along `+v` (down the image). |
 | `paintStrokes` `tool: "erase"` leaves a generated mask visible | `erase` removes only painted mask strokes, revealing the underlying generator. Paint with `"tool": "paint", "mask": 0` to hide part of a generated mask. |
-| `paintStrokes` with `sheet` lands in the wrong spot | With `sheet`, `pixels` are whole-image `[x, y]` coordinates. With `view` or `preview` (and in `sculptStrokes`), `pixels` are normalized `[u, v]` in `0...1`. |
+| `paintStrokes` or `sculptStrokes` lands in the wrong spot from a picture | Prefer the explicit `uv` (normalized `0...1`) or `imagePixels` (whole-image `[x, y]`) fields instead of `pixels`. `pixels` means whole-image `[x, y]` with `sheet` and normalized `[u, v]` with `view` or `preview`. |
 | `paintSurface` refuses `source` | UVs must lie in `0...1` without overlap across painted parts. |
 | `shape` `kind: "skin"` refuses a joint | Links leave a point too close together for their radii, or a loop exists. Spread the links, shorten radii, or lengthen edges. |
 | `sculptUndo` says a checkpoint or state is gone | History holds 256 session edits and is not saved. Save important states with `save` or a copied sculpt (`sculptCreate` with `sculpt`). |

@@ -22,13 +22,13 @@ Attach a target with `retopologyTarget` (or `"target": true` on `retopologizeMes
 
 | Stack kind | Fields | Effect |
 | --- | --- | --- |
-| `drawFace` | `points` (3 or 4) or `pixels` with `view`, `limit`, `normal`, `part` | Add one quad or triangle; corners within `limit` snap to open vertices. |
-| `drawStrip` | `points` or `pixels` (2...4,096) with `view`, `amount` (width), `count` or `size`, `limit`, `normal` | Row of quads along a path. Cannot close on itself; use two strips or `extendLoop`. |
+| `drawFace` | `points` (3 or 4), or `uv`/`imagePixels`/`pixels` with `view` or `sheet` (+ optional `picture`), `limit`, `normal`, `part` | Add one quad or triangle; corners within `limit` snap to open vertices. |
+| `drawStrip` | `points`, or `uv`/`imagePixels`/`pixels` (2...4,096) with `view` or `sheet` (+ optional `picture`), `amount` (width), `count` or `size`, `limit`, `normal` | Row of quads along a path. Cannot close on itself; use two strips or `extendLoop`. |
 | `extendLoop` | `select` open edges, `amount` (total metres), `count` (1...64 rows), `limit` | Extrude quad rows outward along the surface; stops short of folds or the mirror plane. |
 | `fillPatch` | `select` an open edge or `point` near a hole, optional `count` (2...5 sides) or `points` | Fill an even-edged border loop with quads only. |
 | `relaxOnSurface` | `select` vertices (default all), `count` (1...1000, default 10), `amount` (0...1, default 0.5) | Even spacing in the tangent plane and re-snap; open borders and sharp/creased loops stay fixed. |
 
-Check a cage with `retopologyInfo`: `allQuads`, `poles`, `poleCounts`, `openEdges`, `vertexDistance`, `distance`, `meanDistance`, `flippedCount` and `symmetric`. On a thin ridge along the symmetry plane, `retopologizeMesh` can occasionally leave a small open hole (non-zero `openEdges`); close it with `fillPatch` or try a nearby `quads` count. Remove the target with `{"op":"retopologyTarget","name":"...","clear":true}` (run `shapeEdits` `action: "apply"` first if pixel-drawn entries remain).
+Check a cage with `retopologyInfo`: `allQuads`, `poles`, `poleCounts`, `openEdges`, `vertexDistance`, `distance`, `meanDistance`, `flippedCount` and `symmetric`. `retopologizeMesh` closes thin-ridge notches along the symmetry plane automatically and reports `closed`, `unclosedEdges`, `unclosedPlaces` and a `warning` whenever any opening remains (close leftovers with `fillPatch` or a strip). Remove the target with `{"op":"retopologyTarget","name":"...","clear":true}` (run `shapeEdits` `action: "apply"` first if picture-drawn entries remain).
 
 ## Retopology recipe
 
@@ -50,7 +50,7 @@ UV edits are stack entries on a shape. To edit a model or mesh asset's UVs, wrap
 | Stack kind | Key fields | Effect |
 | --- | --- | --- |
 | `uvProject` | `mode` (`planar`/`box`/`cylinder`/`sphere`/`quads`), `normal`, `up`, `axis`, `pivot`, `point`, `fit`, `within` | Project coordinates; `quads` walks quad strips without crossing seams or sharp edges. |
-| `uvUnwrap` | `mode` (`seams`/`charts`, defaults to `seams` when any seam is marked), `pins`, `count` (relax 0...1000), `resolution`, `margin` | Conformal unwrap; packs automatically when unwrapping all faces with no pins. |
+| `uvUnwrap` | `mode` (`seams`/`charts`/`organic`, defaults to `seams` when any seam is marked), `pins`, `count` (relax 0...1000), `resolution`, `margin` | Unwrap and keep quads intact (`organic` places few seams along concave and less visible edges while respecting marked seams); packs automatically when unwrapping all faces with no pins. `shapeEdits` returns a `uv` summary (`islands`, `stretch`, `coverage`, `overlap`, `flipped`, `outside`). |
 | `uvRelax` | `pins`, `count` (1...1000, default 20) | Lower symmetric Dirichlet stretch without flipping triangles. |
 | `uvTransform` | `uvOffset`, `uvScale`, `uvRotation`, `uvPivot`, `mode` (`selection`/`islands`), `within` | Move, scale or rotate selected corners or whole islands. |
 | `uvAlign` | `mode` (`u`/`v`/`auto`), `within` | Snap corners onto one line. |
