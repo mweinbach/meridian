@@ -80,12 +80,15 @@ extension Sculpt {
         return (try Sculpt(carried.mesh, masks: masks, groups: groups), formFaces)
     }
 
+    /// The voxel size a rebuild uses when none is asked for: the one that keeps
+    /// the mean edge. A voxel skin's mean edge is about 0.84 of its voxel, so
+    /// this is about 1.19 mean edges, and a sculpt rebuilt again and again does
+    /// not grow finer each time.
+    public var steadyVoxelSize: Float { max(topology.edgeLength / 0.84, 1e-6) }
+
     private func voxelOptions(_ options: VoxelRemeshOptions) -> VoxelRemeshOptions {
         var options = options
-        // With no size asked for, the skin is as fine as the surface was. A voxel skin's mean edge
-        // is about 0.84 of its voxel, so voxels that long keep the mean edge, and a sculpt rebuilt
-        // again and again does not grow finer each time.
-        if options.size == nil, options.resolution == nil, options.faces == nil { options.size = max(topology.edgeLength / 0.84, 1e-6) }
+        if options.size == nil, options.resolution == nil, options.faces == nil { options.size = steadyVoxelSize }
         return options
     }
 

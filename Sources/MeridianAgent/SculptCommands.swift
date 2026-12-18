@@ -602,7 +602,7 @@ extension AgentSession {
         let modeName = try a.string("mode", default: "add")
         guard let mode = SculptFormMode(rawValue: modeName) else { throw Fault("mode must be add, carve or intersect, not \(modeName)") }
         var options = VoxelRemeshOptions(project: 1, smooth: try a.integer("smooth", default: 0), symmetry: try sculptSymmetry(a), threads: sculptThreads)
-        let size = try a.float("size", default: start.statistics().meanEdge)
+        let size = try a.float("size", default: start.steadyVoxelSize)
         guard size > 0 else { throw Fault("size must be above 0 metres") }
         options.size = size
         if a.fields["sharpAngle"] != nil {

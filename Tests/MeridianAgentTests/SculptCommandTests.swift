@@ -266,7 +266,7 @@ final class SculptCommandTests: XCTestCase {
 
     func testFormsJoinCarveAndIntersectKeepingMaskAndGroups() throws {
         try send(#"{"op":"sculptCreate","name":"ball","form":{"kind":"sphere","radius":0.5},"resolution":40}"#)
-        try send(#"{"op":"sculptRemesh","name":"ball","size":0.025}"#)
+        let remeshed = try send(#"{"op":"sculptRemesh","name":"ball","size":0.025}"#)
         try send(#"{"op":"sculptMask","name":"ball","mask":{"kind":"fill"}}"#)
         let r: Float = 0.5, d: Float = 0.5, s: Float = 0.3
         // Two balls meeting: the lens they share, by the usual formula.
@@ -277,6 +277,8 @@ final class SculptCommandTests: XCTestCase {
         XCTAssertEqual(try joined.at("/rebuilt"), .bool(true))
         XCTAssertEqual(try number(joined, "/formGroup"), 1)
         XCTAssertEqual(try vector(joined, "/high").x, 0.8, accuracy: 0.01)
+        // With no size the skin stays as fine as it was.
+        XCTAssertEqual(try number(joined, "/meanEdge") / number(remeshed, "/meanEdge"), 1, accuracy: 0.1)
         try send(#"{"op":"sculptForm","name":"ball",\#(form)}"#)
         var info = try send(#"{"op":"sculptInfo","name":"ball"}"#)
         XCTAssertEqual(try number(info, "/volume"), ball + small - lens, accuracy: 0.01 * ball)
