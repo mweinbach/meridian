@@ -30,6 +30,20 @@ public enum Outlines {
         }.joined()
     }
 
+    /// The steps with every point multiplied by `factor` about the origin.
+    static func scaled(_ steps: [OutlineStep], by factor: Double) -> [OutlineStep] {
+        guard factor != 1 else { return steps }
+        return steps.map {
+            switch $0 {
+            case .move(let a): .move(a * factor)
+            case .line(let a): .line(a * factor)
+            case .quad(let a, let b): .quad(a * factor, b * factor)
+            case .cubic(let a, let b, let c): .cubic(a * factor, b * factor, c * factor)
+            case .close: .close
+            }
+        }
+    }
+
     /// Read SVG path data: every command of SVG 1.1, absolute and relative,
     /// with arcs turned into cubic curves. The y axis is kept as written.
     public static func steps(pathData text: String) throws -> [OutlineStep] {

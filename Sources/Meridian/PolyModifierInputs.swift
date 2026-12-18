@@ -79,7 +79,7 @@ public extension ShapeRecipe {
 
     /// Every asset key the recipe reads: its source and its references.
     var dependencies: [String] {
-        Array(Set((source.map { [$0] } ?? []) + references.map(\.name) + (text?.font.map { [$0] } ?? []))).sorted()
+        Array(Set((source.map { [$0] } ?? []) + references.map(\.name) + (text?.font.map { [$0] } ?? []) + (text?.fallback ?? []))).sorted()
     }
 
     /// A copy whose references to `old` read `name` instead.
@@ -87,6 +87,7 @@ public extension ShapeRecipe {
         var copy = self
         if copy.source == old { copy.source = name }
         if copy.text?.font == old { copy.text?.font = name }
+        if let fallback = copy.text?.fallback { copy.text?.fallback = fallback.map { $0 == old ? name : $0 } }
         copy.edits = edits?.map { edit in
             var edit = edit
             if edit.modifier.operand == old { edit.modifier.operand = name }

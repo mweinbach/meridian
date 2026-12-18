@@ -434,7 +434,7 @@ public final class AgentSession {
         case "shape":
             let recipe = try shapeRecipe(a)
             try game.modelShape(recipe, as: a.string("name"))
-            return changed(recipe)
+            return changed(try noted(recipe, shape: a.string("name")))
         case "shapeEdits": return try shapeEdits(a)
         case "shapeTopology": return try shapeTopology(a)
         case "uvLayout": return try uvLayout(a)

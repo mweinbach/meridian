@@ -21,11 +21,37 @@ extension ShapeRecipe {
         }
     }
 
+    /// How narrow a curve fill's or a text's bevel became where the outline is too thin for its full width;
+    /// nil when it kept its width everywhere, or for other kinds.
+    func bevelNarrowest(_ inputs: PolyModifierInputs) throws -> Double? {
+        switch kind {
+        case "curve": return try curve?.bevelNarrowest()
+        case "text": return try text?.bevelNarrowest(fonts: inputs.fonts)
+        default: return nil
+        }
+    }
+
     /// The recipe a scene stores: a text shape's system font glyphs copied in.
     public func copyingSystemFont() throws -> ShapeRecipe {
         guard let text, text.systemFont != nil else { return self }
         var copy = self
         copy.text = try text.copyingSystemFont()
         return copy
+    }
+}
+
+extension Game {
+    /// How narrow shape `key`'s bevel became where its outline is too thin for the full width, in meters;
+    /// nil when it kept its width everywhere or the shape has no planar bevel.
+    public func shapeBevelNarrowest(_ key: String) throws -> Double? {
+        guard let recipe = assets.shapes[key] else { throw SceneError.missingAsset(key) }
+        return try recipe.bevelNarrowest(assets.shapeInputs(recipe))
+    }
+
+    /// The fonts a text shape's glyphs come from, main font first; nil for other kinds.
+    public func shapeFontsUsed(_ key: String) throws -> [String]? {
+        guard let recipe = assets.shapes[key] else { throw SceneError.missingAsset(key) }
+        guard let text = recipe.text else { return nil }
+        return text.fontsUsed(fonts: try assets.shapeInputs(recipe).fonts)
     }
 }

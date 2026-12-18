@@ -126,6 +126,11 @@ enum PlanarLoops {
     /// Resolve outlines that may overlap, touch or cross into clean areas
     /// under a fill rule. Points where outlines cross become corners.
     static func resolve(_ loops: [PlanarLoop], rule: PlanarFill) throws -> [PlanarArea] {
+        try resolve(loops) { rule.filled($0) }
+    }
+
+    /// Resolve outlines into the areas whose winding number `filled` accepts.
+    static func resolve(_ loops: [PlanarLoop], filled accept: (Int) -> Bool) throws -> [PlanarArea] {
         let usable = loops.filter { $0.points.count >= 3 }
         guard !usable.isEmpty else { return [] }
         var low = D2(repeating: .infinity), high = D2(repeating: -.infinity)
@@ -273,7 +278,7 @@ enum PlanarLoops {
                 } while e != faceFirst[f] && steps <= halfCount
             }
         }
-        func filled(_ f: Int) -> Bool { rule.filled(winding[f] ?? 0) }
+        func filled(_ f: Int) -> Bool { accept(winding[f] ?? 0) }
         var boundary = [Bool](repeating: false, count: halfCount)
         for h in 0..<halfCount where filled(face[h]) && !filled(face[h ^ 1]) { boundary[h] = true }
         // Trace each filled region's edge, turning as sharply right as possible at shared points.
