@@ -89,7 +89,8 @@ public struct SculptMask: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "sculpt mask")
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(try c.decode(Kind.self, forKey: .kind), combine: try c.decodeIfPresent(Combine.self, forKey: .combine) ?? .replace,
+        self.init(try StrictKeys.choice(Kind.self, in: c, forKey: .kind, as: "mask kind"),
+                  combine: try StrictKeys.optionalChoice(Combine.self, in: c, forKey: .combine, as: "mask combine") ?? .replace,
                   invert: try c.decodeIfPresent(Bool.self, forKey: .invert) ?? false, value: try c.decodeIfPresent(Float.self, forKey: .value),
                   count: try c.decodeIfPresent(Int.self, forKey: .count), selector: try c.decodeIfPresent(PolySelector.self, forKey: .selector),
                   from: try c.decodeIfPresent(V3.self, forKey: .from), to: try c.decodeIfPresent(V3.self, forKey: .to),
@@ -355,7 +356,7 @@ public struct SculptGroups: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "sculpt groups")
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(try c.decode(Kind.self, forKey: .kind), group: try c.decodeIfPresent(Int32.self, forKey: .group),
+        self.init(try StrictKeys.choice(Kind.self, in: c, forKey: .kind, as: "group kind"), group: try c.decodeIfPresent(Int32.self, forKey: .group),
                   angle: try c.decodeIfPresent(Float.self, forKey: .angle), count: try c.decodeIfPresent(Int.self, forKey: .count),
                   from: try c.decodeIfPresent([Int32].self, forKey: .from))
     }

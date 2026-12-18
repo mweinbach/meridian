@@ -54,7 +54,7 @@ public struct SculptFilter: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "sculpt filter")
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(try c.decode(Kind.self, forKey: .kind), strength: try c.decodeIfPresent(Float.self, forKey: .strength) ?? 1,
+        self.init(try StrictKeys.choice(Kind.self, in: c, forKey: .kind, as: "filter kind"), strength: try c.decodeIfPresent(Float.self, forKey: .strength) ?? 1,
                   count: try c.decodeIfPresent(Int.self, forKey: .count) ?? 1, groups: try c.decodeIfPresent([Int32].self, forKey: .groups),
                   distance: try c.decodeIfPresent(Float.self, forKey: .distance), size: try c.decodeIfPresent(Float.self, forKey: .size),
                   octaves: try c.decodeIfPresent(Int.self, forKey: .octaves), seed: try c.decodeIfPresent(UInt64.self, forKey: .seed))
