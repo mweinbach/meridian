@@ -48,6 +48,82 @@ final class SculptScriptTests: XCTestCase {
     static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Fixtures")
 
+    private func run(_ fixture: String) throws -> SculptScript {
+        var script = try SculptScript()
+        try script.run(String(contentsOf: Self.fixtures.appendingPathComponent(fixture), encoding: .utf8))
+        return script
+    }
+
+    private func vector(_ value: JSON?, _ pointer: String) throws -> V3 {
+        guard case .array(let items)? = try value?.at(pointer), items.count == 3 else { throw Fault("no vector at \(pointer)") }
+        let numbers = try items.map { try XCTUnwrap($0.number) }
+        return V3(Float(numbers[0]), Float(numbers[1]), Float(numbers[2]))
+    }
+
+    private func number(_ value: JSON?, _ pointer: String) throws -> Float {
+        Float(try XCTUnwrap(try value?.at(pointer)?.number, pointer))
+    }
+
+    /// The head an agent sculpted from a sphere, replayed request by request.
+    func testAgentHeadScript() throws {
+        let script = try run("sculpt-agent-head.jsonl")
+        defer { script.remove() }
+        XCTAssertEqual(script.steps.count, 21)
+        // Every request that asked for a picture got one.
+        XCTAssertEqual(script.steps.filter { $0.image != nil }.count, 9)
+        let info = script.steps.last?.reply
+        XCTAssertEqual(try info?.at("/closed"), .bool(true))
+        XCTAssertEqual(try info?.at("/symmetry/x/symmetric"), .bool(true))
+        XCTAssertLessThan(try number(info, "/symmetry/x/largest"), 0.0002)
+        XCTAssertEqual(Double(try number(info, "/faces")), 130_000, accuracy: 10_000)
+        XCTAssertEqual(try number(info, "/meanEdge"), 0.001, accuracy: 0.0001)
+        // Skull, neck, its cut, eyes, ears, nose and nostrils each in a group of its own.
+        guard case .array(let groups)? = try info?.at("/groups") else { return XCTFail("no groups") }
+        XCTAssertEqual(groups.count, 7)
+        // Proportions: eyes about halfway down from crown to chin and one eye apart, the nose tip
+        // in front of the brow, the mouth below the nose, the ears behind the eyes and level with the nose.
+        let crown = try number(info, "/high/1"), chin = try vector(info, "/landmarks/chin")
+        let eye = try vector(info, "/landmarks/eyeLeft"), nose = try vector(info, "/landmarks/noseTip")
+        let brow = try vector(info, "/landmarks/browMiddle"), mouth = try vector(info, "/landmarks/mouthLeft")
+        let ear = try vector(info, "/landmarks/earLeft")
+        XCTAssertEqual((crown - eye.y) / (crown - chin.y), 0.5, accuracy: 0.05)
+        XCTAssertEqual(2 * eye.x, 0.049, accuracy: 0.005)
+        XCTAssertGreaterThan(nose.z, brow.z + 0.005)
+        XCTAssertLessThan(mouth.y, nose.y - 0.01)
+        XCTAssertLessThan(ear.z, eye.z - 0.07)
+        XCTAssertEqual(ear.y, nose.y, accuracy: 0.03)
+        XCTAssertEqual(try number(info, "/high/0"), -(try number(info, "/low/0")), accuracy: 0.0005)
+    }
+
+    /// The newt an agent blocked out with forms and detailed with strokes.
+    func testAgentCreatureScript() throws {
+        let script = try run("sculpt-agent-creature.jsonl")
+        defer { script.remove() }
+        XCTAssertEqual(script.steps.count, 16)
+        let info = script.steps.last?.reply
+        XCTAssertNotNil(script.steps.last?.image)
+        XCTAssertEqual(try info?.at("/closed"), .bool(true))
+        XCTAssertEqual(try info?.at("/symmetry/x/symmetric"), .bool(true))
+        XCTAssertEqual(Double(try number(info, "/faces")), 66_000, accuracy: 6_000)
+        guard case .array(let groups)? = try info?.at("/groups") else { return XCTFail("no groups") }
+        XCTAssertEqual(groups.count, 5)
+        // Snout to tail tip, the feet on the ground beside the body, the eyes on top of the head.
+        let snout = try vector(info, "/landmarks/snout"), tail = try vector(info, "/landmarks/tailTip")
+        let front = try vector(info, "/landmarks/frontFootLeft"), back = try vector(info, "/landmarks/backFootLeft")
+        let eye = try vector(info, "/landmarks/eyeLeft")
+        XCTAssertEqual(snout.z - tail.z, 0.435, accuracy: 0.01)
+        XCTAssertLessThan(max(front.y, back.y), 0.02)
+        XCTAssertGreaterThan(min(front.x, back.x), 0.1)
+        XCTAssertGreaterThan(eye.y, 0.12)
+        XCTAssertLessThan(try number(info, "/low/1"), 0.001)
+        // One report for each of the ten detail strokes, each of which moved something.
+        guard case .array(let strokes)? = try script.steps.first(where: { $0.request.contains("\"crease\"") })?.reply.at("/strokes") else {
+            return XCTFail("no stroke reports")
+        }
+        XCTAssertEqual(strokes.count, 10)
+        XCTAssertTrue(try strokes.allSatisfy { try XCTUnwrap($0.at("/moved")?.number) > 0 })
+    }
+
     /// A workbench, not a check: with MERIDIAN_SCULPT_SCRIPT set, runs that
     /// file, writes each picture to MERIDIAN_SCULPT_OUT as <line>.png and
     /// prints the replies of lines from MERIDIAN_SCULPT_FROM on.
