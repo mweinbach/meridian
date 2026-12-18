@@ -53,6 +53,43 @@ enum SkinSamples {
                     (V3(x * 1.18, 1.18 - abs(x) * 0.4, 0.02), 0.04)])
         }
         finger([(V3(0.24, 0.32, 0.06), 0.065), (V3(0.42, 0.5, 0.12), 0.055), (V3(0.54, 0.66, 0.16), 0.045)])
+        var second = [Float?](repeating: nil, count: points.count)
+        second[0] = 0.06
+        second[1] = 0.06
+        return SkinGraph(points: points, radii: radii, links: links, secondRadii: second)
+    }
+
+    /// Eight legs leaving one body point, each with a knee, mirrored across x = 0.
+    static func spider() -> SkinGraph {
+        var points: [V3] = [V3(0, 0.30, 0)], radii: [Float] = [0.16], links: [[Int]] = []
+        for deg: Float in [30, 68, 106, 144] {
+            let a = deg * .pi / 180
+            for side: Float in [-1, 1] {
+                let dx = sin(a) * side, dz = cos(a)
+                let knee = points.count
+                points.append(V3(dx * 0.45, 0.50, dz * 0.45))
+                radii.append(0.032)
+                links.append([0, knee])
+                let foot = points.count
+                points.append(V3(dx * 0.75, 0.0, dz * 0.75))
+                radii.append(0.022)
+                links.append([knee, foot])
+            }
+        }
+        return SkinGraph(points: points, radii: radii, links: links)
+    }
+
+    /// A chair-like frame of straight links meeting at right angles in threes (tree, no loops), mirrored across x = 0.
+    static func chair() -> SkinGraph {
+        let points: [V3] = [
+            V3(0, 0.45, -0.22), V3(-0.22, 0.45, -0.22), V3(0.22, 0.45, -0.22), V3(-0.22, 0.0, -0.22), V3(0.22, 0.0, -0.22),
+            V3(-0.22, 0.45, 0.22), V3(0.22, 0.45, 0.22), V3(-0.22, 0.0, 0.22), V3(0.22, 0.0, 0.22),
+            V3(0, 0.90, -0.22), V3(-0.22, 0.90, -0.22), V3(0.22, 0.90, -0.22),
+            V3(-0.22, 0.65, 0.22), V3(0.22, 0.65, 0.22), V3(-0.22, 0.65, -0.10), V3(0.22, 0.65, -0.10),
+        ]
+        let radii = [Float](repeating: 0.03, count: points.count)
+        let links = [[0, 1], [0, 2], [0, 9], [1, 3], [1, 5], [2, 4], [2, 6], [5, 7], [5, 12], [6, 8], [6, 13],
+                     [9, 10], [9, 11], [12, 14], [13, 15]]
         return SkinGraph(points: points, radii: radii, links: links)
     }
 
@@ -142,10 +179,19 @@ final class SkinShapeTests: XCTestCase {
     }
 
     func testSymmetricGraphsGiveMirroredCages() throws {
-        for graph in [SkinGraph.figure, SkinSamples.figure(), SkinSamples.animal(), SkinSamples.figure(fingers: true)] {
+        for graph in [SkinGraph.figure, SkinSamples.figure(), SkinSamples.animal(), SkinSamples.figure(fingers: true),
+                      SkinSamples.spider(), SkinSamples.chair()] {
             XCTAssertEqual(SkinMesher.mirror(of: graph)?.axis, 0)
             assertMirrored(try graph.polygons())
         }
+        // Symmetric secondRadii stays mirrored; asymmetric secondRadii drops symmetry.
+        let sym = SkinGraph(points: [V3(0, 0, 0.2), V3(-1, 1, 0), V3(1, 1, 0)], radii: [0.1, 0.1, 0.1],
+                            links: [[0, 1], [0, 2]], secondRadii: [0.05, 0.05, 0.05])
+        XCTAssertEqual(SkinMesher.mirror(of: sym)?.axis, 0)
+        assertMirrored(try sym.polygons())
+        let asym = SkinGraph(points: [V3(0, 0, 0.2), V3(-1, 1, 0), V3(1, 1, 0)], radii: [0.1, 0.1, 0.1],
+                             links: [[0, 1], [0, 2]], secondRadii: [nil, 0.05, nil])
+        XCTAssertNil(SkinMesher.mirror(of: asym))
         // Nudge one point: the graph is no longer symmetric, and still skins.
         var bent = SkinSamples.figure()
         bent.points[6] += V3(0, 0.05, 0)
@@ -236,5 +282,37 @@ final class SkinGraphEditingTests: XCTestCase {
         XCTAssertEqual(skeleton.joints.count, SkinGraph.figure.points.count)
         // The chest is the middle of the figure: its farthest point, a foot, is nearer than the pelvis's farthest, a hand.
         XCTAssertEqual(skeleton.joints.filter { $0.parent == nil }.map(\.name), ["joint1"])
+    }
+
+    func testSecondRadiiRoundTripAndEdits() throws {
+        let base = SkinGraph(points: [V3(0, 0, 0), V3(0, 1, 0)], radii: [0.2, 0.2], links: [[0, 1]])
+        XCTAssertNil(base.secondRadii)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(base), as: UTF8.self).contains("secondRadii"))
+        let flat = try base.settingSecondRadius(1, 0.06)
+        XCTAssertEqual(flat.secondRadii, [nil, 0.06])
+        XCTAssertEqual(flat.secondRadius(at: 0), 0.2)
+        XCTAssertEqual(flat.secondRadius(at: 1), 0.06)
+        let saved = try JSONEncoder().encode(flat)
+        XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains("secondRadii"))
+        XCTAssertEqual(try JSONDecoder().decode(SkinGraph.self, from: saved), flat)
+        // Setting equal to the first radius or nil returns the graph to round and omits secondRadii.
+        XCTAssertNil(try flat.settingSecondRadius(1, 0.2).secondRadii)
+        XCTAssertNil(try flat.settingSecondRadius(1, nil).secondRadii)
+        let redundant = SkinGraph(points: base.points, radii: base.radii, links: base.links, secondRadii: [0.2, nil])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(redundant), as: UTF8.self).contains("secondRadii"))
+        // Branching scales an explicit second radius by 0.8 and keeps round points nil.
+        let grown = try flat.branching(from: 1)
+        XCTAssertEqual(grown.secondRadii?.count, 3)
+        XCTAssertEqual(grown.secondRadii?[2] ?? 0, 0.048, accuracy: 1e-6)
+        let fromRound = try flat.branching(from: 0)
+        XCTAssertNil(fromRound.secondRadii?[2])
+        // Removing the only oval point drops secondRadii back to nil.
+        XCTAssertNil(try flat.removing(point: 1).secondRadii)
+        // Validation rejects wrong counts and out-of-range values.
+        XCTAssertThrowsError(try base.settingSecondRadius(0, 0)) { XCTAssertTrue("\($0)".contains("second radius 0"), "\($0)") }
+        XCTAssertThrowsError(try base.settingSecondRadius(0, 2e6)) { XCTAssertTrue("\($0)".contains("second radius 0"), "\($0)") }
+        var badCount = base
+        badCount.secondRadii = [0.1]
+        XCTAssertThrowsError(try badCount.polygons()) { XCTAssertTrue("\($0)".contains("one second radius per point"), "\($0)") }
     }
 }

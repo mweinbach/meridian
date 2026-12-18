@@ -82,4 +82,21 @@ final class SkinCommandTests: XCTestCase {
                       String(decoding: skin.response, as: UTF8.self))
         XCTAssertEqual(try send(#"{"op":"shapeTopology","name":"fork"}"#), before)
     }
+
+    func testSecondRadiiTravelThroughTheShapeRequest() throws {
+        try send(#"{"op":"shape","name":"round","kind":"skin","skin":{"points":[[0,0,0],[0,2,0]],"radii":[0.2,0.2],"links":[[0,1]]}}"#)
+        try send(#"{"op":"shape","name":"flat","kind":"skin","skin":{"points":[[0,0,0],[0,2,0]],"radii":[0.2,0.2],"links":[[0,1]],"secondRadii":[0.06,0.06]}}"#)
+        let roundBounds = try send(#"{"op":"shapeTopology","name":"round"}"#).at("/topology/bounds")
+        let flatBounds = try send(#"{"op":"shapeTopology","name":"flat"}"#).at("/topology/bounds")
+        XCTAssertNotEqual(roundBounds, flatBounds)
+        // Null entries keep points round; invalid count/range/oversized values are refused without altering the scene.
+        try send(#"{"op":"shape","name":"mixed","kind":"skin","skin":{"points":[[0,0,0],[0,2,0]],"radii":[0.2,0.2],"links":[[0,1]],"secondRadii":[null,0.06]}}"#)
+        let before = try send(#"{"op":"shapeTopology","name":"flat"}"#)
+        try send(#"{"op":"shape","name":"flat","kind":"skin","skin":{"points":[[0,0,0],[0,2,0]],"radii":[0.2,0.2],"links":[[0,1]],"secondRadii":[0.06]}}"#, succeeds: false)
+        try send(#"{"op":"shape","name":"flat","kind":"skin","skin":{"points":[[0,0,0],[0,2,0]],"radii":[0.2,0.2],"links":[[0,1]],"secondRadii":[0,0.06]}}"#, succeeds: false)
+        let huge = try session.execute(Data(#"{"op":"shape","name":"flat","kind":"skin","skin":{"points":[[0,0,0],[0,2,0]],"radii":[0.2,0.2],"links":[[0,1]],"secondRadii":[0.06,1e40]}}"#.utf8))
+        XCTAssertFalse(huge.ok)
+        XCTAssertTrue(String(decoding: huge.response, as: UTF8.self).contains("skin.secondRadii[1]"), String(decoding: huge.response, as: UTF8.self))
+        XCTAssertEqual(try send(#"{"op":"shapeTopology","name":"flat"}"#), before)
+    }
 }
