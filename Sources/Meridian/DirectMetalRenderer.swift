@@ -53,6 +53,8 @@ public final class DirectMetalRenderer {
     /// Bytes of live meshes copied to the GPU for the last frame recorded:
     /// the pages that changed since its submission slot last drew them.
     public private(set) var liveUploadBytes = 0
+    /// Hardware GPU duration of the last completed submission, in seconds, if reported.
+    public private(set) var lastGPUDuration: Double?
     private var targets, reflected: MetalTargets?
     private var upscale: DirectScale?
 
@@ -575,6 +577,7 @@ public final class DirectMetalRenderer {
         liveUploadBytes = frame.live.lastCopied
         frame.commit(to: queue)
         try frame.wait()
+        lastGPUDuration = frame.lastGPUDuration
         return try output.image()
     }
 
@@ -608,7 +611,12 @@ public final class DirectMetalRenderer {
         }
         frame.commit(to: queue)
         next = (next + 1) % frames.count
-        guard let drawable = destination.drawable else { return { try frame.wait() } }
+        guard let drawable = destination.drawable else {
+            return {
+                try frame.wait()
+                self.lastGPUDuration = frame.lastGPUDuration
+            }
+        }
         queue.signalDrawable(drawable)
         drawable.present()
         return nil

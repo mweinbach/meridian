@@ -65,6 +65,8 @@ public final class MetalRenderer {
     /// Bytes of live meshes copied to the GPU for the last frame encoded:
     /// the pages that changed since its submission slot last drew them.
     public private(set) var liveUploadBytes = 0
+    /// Hardware GPU duration of the last completed submission, in seconds, if reported.
+    public private(set) var lastGPUDuration: Double?
     private var targets, reflection: MetalTargets?
 
     /// Called on the presentation thread with the drawable's presentation timestamp.
@@ -586,6 +588,7 @@ public final class MetalRenderer {
         liveCommitted(command)
         command.waitUntilCompleted()
         if let error = command.error { throw error }
+        lastGPUDuration = gpuDuration(start: command.gpuStartTime, end: command.gpuEndTime)
         return try output.image()
     }
 
@@ -614,6 +617,7 @@ public final class MetalRenderer {
             command.waitUntilCompleted()
             if let error = command.error { throw error }
             guard command.status == .completed else { throw MetalFailure("Metal submission did not complete") }
+            self.lastGPUDuration = gpuDuration(start: command.gpuStartTime, end: command.gpuEndTime)
         }
     }
 }

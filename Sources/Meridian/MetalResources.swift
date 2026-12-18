@@ -7,6 +7,12 @@ struct MetalFailure: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
+@inline(__always)
+func gpuDuration(start: CFTimeInterval, end: CFTimeInterval) -> Double? {
+    guard start > 0, end.isFinite, start.isFinite, end >= start else { return nil }
+    return end - start
+}
+
 // Immutable assets are keyed by identity, not by filename. Keeping the source alive
 // prevents address reuse; dropping unused entries each frame bounds terrain residency.
 struct MetalCache<Asset: AnyObject, Resource> {
