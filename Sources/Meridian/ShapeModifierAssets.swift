@@ -31,6 +31,7 @@ extension Assets {
     /// Operands and textures a recipe reads, resolved from the current assets.
     func shapeInputs(_ recipe: ShapeRecipe) throws -> PolyModifierInputs {
         var inputs = PolyModifierInputs()
+        if let key = recipe.text?.font { inputs.fonts[key] = fonts[key] }
         for reference in recipe.references {
             let label = "Edit \(reference.edit) (\(reference.kind == .operand ? "boolean" : "displace"))"
             switch reference.kind {
@@ -72,6 +73,7 @@ extension Assets {
     /// Build a recipe under `key`, refusing cycles, then rebuild every shape
     /// that reads it, operands before readers.
     mutating func buildModeled(_ recipe: ShapeRecipe, as key: String) throws {
+        let recipe = try recipe.copyingSystemFont()
         var proposed = shapes
         proposed[key] = recipe
         if let cycle = ShapeDependencies.cycle(from: key, in: proposed) { throw ModelingError(ShapeDependencies.describe(cycle)) }
