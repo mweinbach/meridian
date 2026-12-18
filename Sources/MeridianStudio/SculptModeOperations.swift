@@ -17,6 +17,7 @@ enum SculptAction {
     case subdivide(Int)
     case form(SculptFormAction)
     case notes
+    case multires(MultiresAction)
 
     /// Apply to `sculpt` with the engine function an agent's call reaches.
     /// Returns the change to undo, or nil for a remesh, which makes a new surface.
@@ -40,7 +41,7 @@ enum SculptAction {
         case .subdivide(let levels):
             sculpt = try sculpt.subdivided(levels: levels)
             return nil
-        case .form, .notes:
+        case .form, .notes, .multires:
             return nil
         }
     }
@@ -54,6 +55,7 @@ struct SculptStep {
         case change(SculptChange)
         case swap(before: Sculpt, after: Sculpt)
         case notes(before: SculptNotes, after: SculptNotes)
+        case multires(before: MultiresSculpt, after: MultiresSculpt)
     }
     let name: String
     let edit: Edit
@@ -69,6 +71,7 @@ struct SculptStep {
             return 64 + change.update.vertexPages.count * Sculpt.pageSize * 32 + change.update.facePages.count * Sculpt.pageSize * 4
         case .swap(let before, let after): return (before.vertexCount + after.vertexCount) * 48
         case .notes: return 128
+        case .multires(let before, let after): return 128 + after.changedBytes(from: before)
         }
     }
 }
@@ -111,7 +114,7 @@ extension Editor {
 
     /// Make a sculpt from the selected object after `subdivide` levels and
     /// draw the object with it, as one undo step, then sculpt it.
-    func sculptThis(subdivide: Int) {
+    func sculptThis(subdivide: Int, multires: Bool = false) {
         guard !playing, let item = entity, let source = sculptSource else { return }
         let key = name("\(item.id) sculpt", asset: true)
         let file = key.map { "/:\\".contains($0) ? "-" : $0 }.reduce(into: "") { $0.append($1) }
@@ -119,7 +122,11 @@ extension Editor {
         let path = "Sculpts/\(file.isEmpty ? "sculpt" : file).\(Sculpt.fileExtension)"
         let before = history.undo.count
         edit("Sculpt \(item.id)") { game in
-            try game.createSculpt(key, from: source, subdivide: subdivide, path: path)
+            if multires {
+                try game.createMultires(key, from: source, levels: subdivide, path: path)
+            } else {
+                try game.createSculpt(key, from: source, subdivide: subdivide, path: path)
+            }
             var next = item
             next.mesh = key
             try game.upsert(next)
@@ -216,11 +223,33 @@ extension Editor {
     /// Apply one engine edit to a sculpt as one undo step. Returns false when it changed nothing.
     @discardableResult
     func applySculpt(_ name: String, label: String, _ action: SculptAction, alphas: [String: Texture2D] = [:]) throws -> Bool {
+        if case .multires(let multiresAction) = action {
+            return try applyMultiresAction(name, label: label, multiresAction)
+        }
         guard !playing else { throw StudioError.message("Stop the game to edit sculpt \(name)") }
         guard var sculpt = game.sculpt(name) else { throw StudioError.message("No sculpt named \(name)") }
         guard sculptBench?.session == nil || sculptBench?.name != name else { throw StudioError.message("Sculpt \(name) is under a stroke") }
         finishGesture()
         let before = sculpt, notesBefore = game.sculptNotes(name), state = editorState
+        if let beforeMR = game.multires(name) {
+            switch action {
+            case .remesh, .voxelRemesh, .quadRemesh, .subdivide, .form:
+                throw StudioError.message("Sculpt \(name) has subdivision levels, and a remesh, subdivision or form rebuilds its faces. Export a level or use Reproject instead.")
+            default: break
+            }
+            if let change = try action.apply(to: &sculpt, alphas: alphas), change.isEmpty { return false }
+            var afterMR = beforeMR
+            try afterMR.commit(sculpt)
+            try game.setMultires(afterMR, named: name)
+            if case .stroke = action { try game.countSculptStrokes(1, on: name) }
+            let notesAfter = game.sculptNotes(name)
+            let step = SculptStep(name: name, edit: .multires(before: beforeMR, after: afterMR), action: action,
+                                  notesBefore: notesBefore == notesAfter ? nil : notesBefore,
+                                  notesAfter: notesBefore == notesAfter ? nil : notesAfter)
+            record(label, .sculpt(step), before: state)
+            syncSculptBench()
+            return true
+        }
         let edit: SculptStep.Edit
         if let change = try action.apply(to: &sculpt, alphas: alphas) {
             guard !change.isEmpty else { return false }
@@ -256,10 +285,19 @@ extension Editor {
         let change = session.finish()
         guard !change.isEmpty else { return }
         do {
-            try game.setSculpt(session.sculpt, named: name)
+            let edit: SculptStep.Edit
+            if let beforeMR = game.multires(name) {
+                var afterMR = beforeMR
+                try afterMR.commit(session.sculpt)
+                try game.setMultires(afterMR, named: name)
+                edit = .multires(before: beforeMR, after: afterMR)
+            } else {
+                try game.setSculpt(session.sculpt, named: name)
+                edit = .change(change)
+            }
             try game.countSculptStrokes(1, on: name)
             let notesAfter = game.sculptNotes(name)
-            let step = SculptStep(name: name, edit: .change(change), action: .stroke(session.stroke),
+            let step = SculptStep(name: name, edit: edit, action: .stroke(session.stroke),
                                   notesBefore: notesBefore == notesAfter ? nil : notesBefore,
                                   notesAfter: notesBefore == notesAfter ? nil : notesAfter)
             record("Sculpt \(session.stroke.brush.rawValue)", .sculpt(step), before: state)
@@ -270,6 +308,8 @@ extension Editor {
     func travelSculpt(_ step: SculptStep, backwards: Bool) throws {
         guard var sculpt = game.sculpt(step.name) else { throw StudioError.message("Sculpt \(step.name) is no longer in the scene") }
         switch step.edit {
+        case .multires(let before, let after):
+            try game.setMultires(backwards ? before : after, named: step.name)
         case .change(let change):
             if backwards { try sculpt.undo(change) } else { try sculpt.redo(change) }
             try game.setSculpt(sculpt, named: step.name)
@@ -300,7 +340,8 @@ extension Editor {
             folder = into
             let file = try SceneAsset.resolve(asset.path, root: into)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try sculpt.fileData().write(to: file)
+            let data = image.multires[name]?.fileData() ?? sculpt.fileData()
+            try data.write(to: file)
         }
         return folder
     }
@@ -540,7 +581,7 @@ extension Editor {
     }
 
     /// A new object turned, sized and parented like `item`, moved by `offset`.
-    private func placedBeside(_ item: Entity, id: String, mesh: String, offset: D3) -> Entity {
+    func placedBeside(_ item: Entity, id: String, mesh: String, offset: D3) -> Entity {
         var placed = Entity(id: id, mesh: mesh, position: item.position + offset)
         placed.parent = item.parent
         placed.yaw = item.yaw

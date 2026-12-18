@@ -11,6 +11,10 @@ public struct PolyModifierInputs: Sendable {
     public var fonts: [String: FontFile] = [:]
     /// The surface a retopology cage is drawn on, when the shape names one.
     public var retopology: RetopologyContext?
+    /// Multiresolution sculpts that `multires` stack entries read.
+    public var multires: [String: MultiresSculpt] = [:]
+    /// When true, `multires` stack entries evaluate at `renderLevel` instead of `level`.
+    public var forRender = false
 
     public init(operands: [String: PolyMesh] = [:], textures: [String: Texture2D] = [:]) {
         self.operands = operands
@@ -51,7 +55,7 @@ public struct PolyModifierInputs: Sendable {
 
 /// An asset a stack edit reads.
 public struct ShapeReference: Hashable, Sendable {
-    public enum Kind: String, Sendable { case operand, texture }
+    public enum Kind: String, Sendable { case operand, texture, multires }
     public let kind: Kind
     public let name: String
     public let part: ModelPartReference?
@@ -80,6 +84,9 @@ public extension ShapeRecipe {
             if edit.kind == "displace", let name = edit.modifier.texture, seen.insert("t" + name).inserted {
                 result.append(ShapeReference(kind: .texture, name: name, part: nil, edit: i))
             }
+            if edit.kind == "multires", let name = edit.modifier.sculpt, seen.insert("m" + name).inserted {
+                result.append(ShapeReference(kind: .multires, name: name, part: nil, edit: i))
+            }
         }
         return result
     }
@@ -102,6 +109,7 @@ public extension ShapeRecipe {
             if edit.modifier.texture == old { edit.modifier.texture = name }
             if edit.modifier.startCap == old { edit.modifier.startCap = name }
             if edit.modifier.endCap == old { edit.modifier.endCap = name }
+            if edit.modifier.sculpt == old { edit.modifier.sculpt = name }
             return edit
         }
         return copy

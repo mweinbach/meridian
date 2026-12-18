@@ -34,71 +34,18 @@ extension Sculpt {
 
     private func refined() throws -> Sculpt {
         let t = topology, n = vertexCount, m = faceCount
-        // An edge belongs to its lower vertex, numbered in the order that vertex lists its higher neighbors.
-        var firstEdge = [Int32](repeating: 0, count: n + 1)
-        for v in 0..<n {
-            var higher: Int32 = 0
-            for i in t.neighbors(v) where Int(t.ring[i]) > v { higher += 1 }
-            firstEdge[v + 1] = firstEdge[v] + higher
-        }
-        let edges = Int(firstEdge[n]), total = n + edges + m
+        let (starts, edges) = t.catmullClarkEdges()
+        let total = n + edges + m
         guard total <= Self.maximumVertices else {
             throw ModelingError("Subdividing would give \(total) vertices; a sculpt holds at most \(Self.maximumVertices)")
         }
-        let starts = SculptArray(firstEdge)
         @Sendable func edge(_ a: Int32, _ b: Int32) -> Int32 {
-            let low = Int(min(a, b)), high = max(a, b)
-            var e = starts[low]
-            for i in t.neighbors(low) where t.ring[i] > Int32(low) {
-                if t.ring[i] == high { return Int32(n) + e }
-                e += 1
-            }
-            return -1
-        }
-
-        /// New positions and masks for the old vertices, then the edge points, then the face points.
-        func points(_ source: SculptPages<V4>) -> [V4] {
-            typealias D4 = SIMD4<Double>
-            let out = SculptArray<V4>(count: total, .zero)
-            @Sendable func at(_ v: Int32) -> D4 { D4(source[Int(v)]) }
-            @Sendable func middle(_ f: Int32) -> D4 {
-                let c = t.faces[Int(f)]
-                return c.w < 0 ? (at(c.x) + at(c.y) + at(c.z)) / 3 : (at(c.x) + at(c.y) + at(c.z) + at(c.w)) / 4
-            }
-            @Sendable func stored(_ p: D4) -> V4 { V4(Float(p.x), Float(p.y), Float(p.z), saturate(Float(p.w))) }
-            sculptParallel((m + 1023) / 1024, grain: 8) { block in
-                for f in (block * 1024)..<min(m, (block + 1) * 1024) { out.base[n + edges + f] = stored(middle(Int32(f))) }
-            }
-            sculptParallel((n + 1023) / 1024, grain: 8) { block in
-                for v in (block * 1024)..<min(n, (block + 1) * 1024) {
-                    let r = t.neighbors(v), p = at(Int32(v)), open = t.spokes[r.upperBound - 1] < 0
-                    var e = Int(starts[v]), faces = D4.zero, around = D4.zero
-                    for i in r {
-                        let u = t.ring[i], near = t.spokes[i]
-                        // The face on the other side of this edge is the one before it in the fan.
-                        let far = i > r.lowerBound ? t.spokes[i - 1] : (open ? -1 : t.spokes[r.upperBound - 1])
-                        if near >= 0 { faces += middle(near) }
-                        around += at(u)
-                        guard Int(u) > v else { continue }
-                        out.base[n + e] = stored(near >= 0 && far >= 0 ? (p + at(u) + middle(near) + middle(far)) / 4 : (p + at(u)) / 2)
-                        e += 1
-                    }
-                    if open {
-                        // A border is a curve of its own; the lone corner of one face does not move.
-                        out.base[v] = r.count == 2 ? source[v] : stored((at(t.ring[r.lowerBound]) + 6 * p + at(t.ring[r.upperBound - 1])) / 8)
-                    } else {
-                        let k = Double(r.count)
-                        // Face points, edge midpoints twice, and the vertex for the rest.
-                        out.base[v] = stored((faces / k + (p + around / k) + (k - 3) * p) / k)
-                    }
-                }
-            }
-            return out.array
+            Int32(n) + t.catmullClarkEdge(a, b, starts: starts)
         }
 
         var list = SculptParts()
-        list.positions = points(vertices)
-        if storesBase { list.base = points(base) }
+        list.positions = t.catmullClarkPoints(vertices, starts: starts, edges: edges)
+        if storesBase { list.base = t.catmullClarkPoints(base, starts: starts, edges: edges) }
         let textured = t.uvs.count > 0, parted = t.parts.count > 0
         // Each face makes as many quads as it has corners; a quad counts as two triangles.
         let made = 4 * (t.triangleCount - m) + 3 * (2 * m - t.triangleCount)
@@ -122,5 +69,121 @@ extension Sculpt {
             }
         }
         return try Sculpt.build(list).sculpt
+    }
+}
+
+extension SculptTopology {
+    /// Edge offsets per vertex: an edge belongs to its lower vertex, numbered in ring order.
+    func catmullClarkEdges() -> (starts: SculptArray<Int32>, count: Int) {
+        let n = vertexCount
+        var firstEdge = [Int32](repeating: 0, count: n + 1)
+        for v in 0..<n {
+            var higher: Int32 = 0
+            for i in neighbors(v) where Int(ring[i]) > v { higher += 1 }
+            firstEdge[v + 1] = firstEdge[v] + higher
+        }
+        return (SculptArray(firstEdge), Int(firstEdge[n]))
+    }
+
+    /// Index of the undirected edge `(a, b)` in the numbering returned by `catmullClarkEdges()`.
+    @inline(__always)
+    func catmullClarkEdge(_ a: Int32, _ b: Int32, starts: SculptArray<Int32>) -> Int32 {
+        let low = Int(min(a, b)), high = max(a, b)
+        var e = starts[low]
+        for i in neighbors(low) where ring[i] > Int32(low) {
+            if ring[i] == high { return e }
+            e += 1
+        }
+        return -1
+    }
+
+    /// One Catmull-Clark step in canonical order (old vertices, edge points, face points).
+    func catmullClarkPoints(_ source: SculptPages<V4>, starts: SculptArray<Int32>, edges: Int) -> [V4] {
+        let out = SculptArray<V4>(count: vertexCount + edges + faceCount, .zero)
+        let n = vertexCount
+        catmullClarkEvaluate(source, starts: starts, edges: edges, creases: nil,
+                             writeVertex: { out.base[$0] = $1 },
+                             writeEdge: { out.base[n + $0] = $1 },
+                             writeFace: { out.base[n + edges + $0] = $1 })
+        return out.array
+    }
+
+    /// Evaluate one Catmull-Clark step in Double precision and emit each new vertex, edge and face point.
+    /// Optional `creases` holds a 0...1 crease weight per edge, matching `PolyMesh.subdivided`.
+    func catmullClarkEvaluate(_ source: SculptPages<V4>, starts: SculptArray<Int32>, edges: Int,
+                              creases: SculptArray<Float>?,
+                              writeVertex: @Sendable (Int, V4) -> Void,
+                              writeEdge: @Sendable (Int, V4) -> Void,
+                              writeFace: @Sendable (Int, V4) -> Void) {
+        typealias D4 = SIMD4<Double>
+        let n = vertexCount, m = faceCount, t = self
+        let centers = SculptArray<D4>(count: m, .zero)
+        @Sendable @inline(__always) func at(_ v: Int32) -> D4 { D4(source[Int(v)]) }
+        @Sendable @inline(__always) func stored(_ p: D4) -> V4 { V4(Float(p.x), Float(p.y), Float(p.z), saturate(Float(p.w))) }
+        sculptParallel((m + 1023) / 1024, grain: 8) { block in
+            for f in (block * 1024)..<min(m, (block + 1) * 1024) {
+                let c = t.faces[f]
+                let mid = c.w < 0 ? (at(c.x) + at(c.y) + at(c.z)) / 3 : (at(c.x) + at(c.y) + at(c.z) + at(c.w)) / 4
+                centers.base[f] = mid
+                writeFace(f, stored(mid))
+            }
+        }
+        sculptParallel((n + 1023) / 1024, grain: 8) { block in
+            for v in (block * 1024)..<min(n, (block + 1) * 1024) {
+                let r = t.neighbors(v), p = at(Int32(v)), open = t.spokes[r.upperBound - 1] < 0
+                var e = Int(starts[v]), faces = D4.zero, around = D4.zero
+                var creasedCount = 0, sharpSum = 0.0, sharpInf = false
+                var creaseA = D4.zero, creaseB = D4.zero
+                for i in r {
+                    let u = t.ring[i], near = t.spokes[i]
+                    let far = i > r.lowerBound ? t.spokes[i - 1] : (open ? -1 : t.spokes[r.upperBound - 1])
+                    if near >= 0 { faces += centers[Int(near)] }
+                    let pu = at(u)
+                    around += pu
+                    let isBorderEdge = near < 0 || far < 0
+                    var s = 0.0
+                    if isBorderEdge {
+                        s = .infinity
+                    } else if let creases {
+                        let ei = Int(u) > v ? e : Int(t.catmullClarkEdge(Int32(v), u, starts: starts))
+                        let c = creases[ei]
+                        if c > 0 { s = c >= 1 ? .infinity : 10.0 * Double(c) }
+                    }
+                    if creases != nil, s > 0 {
+                        if creasedCount == 0 { creaseA = pu } else if creasedCount == 1 { creaseB = pu }
+                        creasedCount += 1
+                        if s.isInfinite { sharpInf = true } else { sharpSum += s }
+                    }
+                    guard Int(u) > v else { continue }
+                    let mid = (p + pu) / 2
+                    let edgePoint: D4
+                    if isBorderEdge || s >= 1 {
+                        edgePoint = mid
+                    } else {
+                        let smooth = (p + pu + centers[Int(near)] + centers[Int(far)]) / 4
+                        edgePoint = s > 0 ? smooth + (mid - smooth) * s : smooth
+                    }
+                    writeEdge(e, stored(edgePoint))
+                    e += 1
+                }
+                if open, creases == nil {
+                    writeVertex(v, r.count == 2 ? source[v] : stored((at(t.ring[r.lowerBound]) + 6 * p + at(t.ring[r.upperBound - 1])) / 8))
+                } else if creases == nil {
+                    let k = Double(r.count)
+                    writeVertex(v, stored((faces / k + (p + around / k) + (k - 3) * p) / k))
+                } else {
+                    let k = Double(r.count)
+                    let smooth = open ? p : (faces / k + (p + around / k) + (k - 3) * p) / k
+                    if creasedCount < 2 {
+                        writeVertex(v, stored(smooth))
+                    } else {
+                        let faceCountAround = open ? r.count - 1 : r.count
+                        let weight = sharpInf ? 1.0 : min(1.0, sharpSum / Double(creasedCount))
+                        let sharp = (creasedCount == 2 && faceCountAround > 1) ? (creaseA + 6 * p + creaseB) / 8 : p
+                        writeVertex(v, stored(smooth + (sharp - smooth) * weight))
+                    }
+                }
+            }
+        }
     }
 }

@@ -312,7 +312,8 @@ enum StudioError: LocalizedError {
     }
 
     func checkpoint() throws -> Checkpoint {
-        try Checkpoint(data: game.save(), files: game.meridianAssets, root: root, state: editorState, sculpts: game.sculpts)
+        try Checkpoint(data: game.save(), files: game.meridianAssets, root: root, state: editorState,
+                       sculpts: game.sculpts, multires: game.multiresSculpts)
     }
 
     /// Load a full scene image. The free camera is a view, not document state, so it stays.
@@ -320,6 +321,7 @@ enum StudioError: LocalizedError {
         let camera = game.camera
         // Reuse decoded models and textures. Only crossing an import boundary needs disk I/O.
         Game.keep(sculpts: image.sculpts)
+        Game.keep(multires: image.multires)
         if image.files == game.meridianAssets { try game.load(image.data) }
         else {
             let unsaved = try unsavedSculpts(of: image)
@@ -330,7 +332,10 @@ enum StudioError: LocalizedError {
         // A load can find an equal copy of a sculpt, from its file or from another
         // sculpt with the same surface. Keep this image's own copy: its pages are
         // the ones the sculpt undo steps name.
-        for name in image.sculpts.keys.sorted() where game.sculpt(name) != nil {
+        for name in image.multires.keys.sorted() where game.sculpt(name) != nil {
+            try game.setMultires(image.multires[name]!, named: name)
+        }
+        for name in image.sculpts.keys.sorted() where image.multires[name] == nil && game.sculpt(name) != nil {
             try game.setSculpt(image.sculpts[name]!, named: name)
         }
         if keepingCamera && camera.isValid { game.camera = camera }

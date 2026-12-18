@@ -98,6 +98,12 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     /// Retopology drawing: places in a picture, [0, 0] top left to [1, 1] bottom right, with the picture's `view`.
     public var pixels: [V2]?
     public var view: InspectionView?
+    /// `multires`: name of a multires sculpt asset holding the tangent-space displacements.
+    public var sculpt: String?
+    /// `multires`: subdivision level drawn in the viewport (0...8).
+    public var level: Int?
+    /// `multires`: subdivision level drawn for final renders (0...8, default `level`).
+    public var renderLevel: Int?
 
     public init() {}
 
@@ -107,6 +113,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
              offsets, radii, length, startCap, endCap, gradient, name
         case adaptive, sharp, guides, density, project, smooth, adaptivity, shell, transfer
         case points, pixels, view
+        case sculpt, level, renderLevel
     }
 
     static let keys = CodingKeys.allCases.map(\.rawValue)
@@ -122,6 +129,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
         "quadRemesh": [.size, .adaptive, .sharp, .guides, .density, .sides, .transfer],
         "voxelRemesh": [.size, .resolution, .project, .smooth, .adaptivity, .shell, .transfer],
     ].merging(deformerAccepted) { a, b in a.union(b) }.merging(retopologyAccepted) { a, b in a.union(b) }
+        .merging(multiresAccepted) { a, b in a.union(b) }
 
     func present() -> Set<CodingKeys> {
         let flags: [(CodingKeys, Bool)] = [
@@ -138,6 +146,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
             (.offsets, offsets != nil), (.radii, radii != nil), (.length, length != nil), (.startCap, startCap != nil),
             (.endCap, endCap != nil), (.gradient, gradient != nil), (.name, name != nil),
             (.points, points != nil), (.pixels, pixels != nil), (.view, view != nil),
+            (.sculpt, sculpt != nil), (.level, level != nil), (.renderLevel, renderLevel != nil),
         ]
         return Set(flags.filter(\.1).map(\.0))
     }
@@ -188,7 +197,7 @@ extension PolyEdit {
     /// Stack entries added by the modifier lane. They run like any other edit;
     /// `boolean` and texture `displace` read other assets through `PolyModifierInputs`.
     public static let modifierKinds = ["boolean", "decimate", "repair", "unwrap", "limitedDissolve", "spin",
-                                       "extrudeAlong", "deform", "displace", "quadRemesh", "voxelRemesh"] + deformerKinds
+                                       "extrudeAlong", "deform", "displace", "quadRemesh", "voxelRemesh", "multires"] + deformerKinds
         + retopologyKinds
 
     /// One line per field a modifier kind reads, for editors and agents that list kinds generically.
@@ -230,6 +239,7 @@ extension PolyEdit {
                         "shell": "thickness for open sheets in meters, default 1.5 voxels; 0 closes every piece by winding number",
                         "transfer": "carry parts, UVs, sharp edges and creases from the input, default true"],
     ].merging(deformerParameters) { a, b in a.merging(b) { x, _ in x } }.merging(retopologyParameters) { a, _ in a }
+        .merging(multiresParameters) { a, _ in a }
 
     static let modifierModes: [String: [String]] = [
         "boolean": MeshBooleanOperation.allCases.map(\.rawValue), "unwrap": MeshUnwrapOptions.Method.allCases.map(\.rawValue),
@@ -313,6 +323,7 @@ extension PolyEdit {
             guard (mode == "texture") == (e.texture != nil) else { throw ModelingError("displace mode texture needs a texture, and only it") }
         case "quadRemesh": try validateQuadRemesh()
         case "voxelRemesh": try validateVoxelRemesh()
+        case "multires": try validateMultires()
         case "drawFace", "drawStrip", "extendLoop", "fillPatch", "relaxOnSurface": try validateRetopology()
         default: try validateDeformer()
         }
@@ -336,6 +347,7 @@ extension PolyMesh {
         case "displace": return try faded(edit) { try $0.displaced(as_(.vertex), edit, inputs: inputs) }
         case "quadRemesh": return try quadRemeshing(edit, picked)
         case "voxelRemesh": return try voxelRemeshing(edit)
+        case "multires": return try applyingMultires(edit, inputs: inputs)
         case "mirror": return try mirroredClipped(edit)
         case "array": return try arrayedModifier(edit, inputs: inputs)
         case "solidify": return try solidifiedShell(edit)

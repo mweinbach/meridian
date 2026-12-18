@@ -311,6 +311,7 @@ struct SculptMode: Equatable {
     var compare = SculptCompareDraft()
     var landmarkName = ""
     var checkpointName = ""
+    var multires = SculptMultiresDraft()
     /// Thickness of an extracted shell in meters.
     var thickness: Float {
         get { extract.thickness }

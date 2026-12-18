@@ -166,6 +166,9 @@ extension Editor {
         do {
             guard !playing else { throw StudioError.message("Stop the game to edit sculpt \(mode.name)") }
             guard sculptBench?.session == nil else { throw StudioError.message("Sculpt \(mode.name) is under a stroke") }
+            guard game.multires(mode.name) == nil else {
+                throw StudioError.message("Sculpt \(mode.name) has subdivision levels, and a form rebuilds its faces. Export a level or use Reproject instead.")
+            }
             finishGesture()
             let meshes = try sculptFormMeshes(action)
             let before = sculpt, notesBefore = game.sculptNotes(mode.name), state = editorState

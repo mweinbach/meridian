@@ -16,6 +16,7 @@ struct SculptInfoReport: Encodable {
     }
     let name: String
     var path: String?
+    var level, maxLevel: Int?
     let vertices, faces, triangles, edges: Int
     let low, high, size: V3
     let shortestEdge, meanEdge, longestEdge: Float
@@ -109,13 +110,16 @@ extension AgentSession {
         }
         var landmarks: [String: V3] = [:]
         for (key, landmark) in notes.landmarks { landmarks[key] = sculpt.position(of: landmark) }
+        let mr = game.multires(name)
         var report = SculptInfoReport(
-            name: name, path: game.meridianAssets[name]?.path, vertices: facts.vertices, faces: facts.faces, triangles: facts.triangles,
+            name: name, path: game.meridianAssets[name]?.path, level: mr?.activeLevel, maxLevel: mr?.maxLevel,
+            vertices: facts.vertices, faces: facts.faces, triangles: facts.triangles,
             edges: facts.edges, low: facts.low, high: facts.high, size: facts.high - facts.low, shortestEdge: facts.shortestEdge,
             meanEdge: facts.meanEdge, longestEdge: facts.longestEdge, masked: facts.masked, maskCoverage: facts.maskCoverage,
             groups: facts.groups.map { .init(group: $0.group, faces: $0.faces, center: $0.center, low: $0.low, high: $0.high) },
             borderVertices: facts.borderVertices, closed: facts.borderVertices == 0, volume: sculpt.volume, hasSavedForm: facts.hasSavedForm,
-            symmetry: mirrors, pivot: pivot, landmarks: landmarks, strokes: notes.strokes, fileBytes: sculpt.fileByteCount,
+            symmetry: mirrors, pivot: pivot, landmarks: landmarks, strokes: notes.strokes,
+            fileBytes: game.sculptFileByteCount(name) ?? sculpt.fileByteCount,
             undoable: history.position, redoable: history.entries.count - history.position,
             checkpoints: history.checkpoints.isEmpty ? nil : history.checkpoints,
             hiddenGroups: sculptDesk.hidden[name].flatMap { $0.isEmpty ? nil : $0.sorted() })

@@ -54,6 +54,10 @@ struct Assets {
     var shapes: [String: ShapeRecipe] = [:]
     /// Sculpted surfaces by name; each also has a file and a mesh under the same name.
     var sculpts: [String: Sculpt] = [:]
+    /// Multiresolution sculpt hierarchies by name; each active level is also in `sculpts` and `meshes`.
+    var multires: [String: MultiresSculpt] = [:]
+    /// Cached render-level meshes for shapes whose `multires` edit sets a distinct `renderLevel`.
+    var renderMeshes: [String: Mesh] = [:]
     /// Landmarks and stroke counts of sculpts, by sculpt name.
     var sculptNotes: [String: SculptNotes] = [:]
     /// Authored skeletons and the shapes bound to them; each binding owns a model.
@@ -76,6 +80,7 @@ struct Assets {
             meshes[key] = nil
             grooms[key] = nil
             sculpts[key] = nil
+            multires[key] = nil
             models[key] = nil
             textures[key] = nil
             probes[key] = nil
@@ -93,7 +98,10 @@ struct Assets {
     }
 
     mutating func clearShapes() {
-        for key in shapes.keys { meshes[key] = nil }
+        for key in shapes.keys {
+            meshes[key] = nil
+            renderMeshes[key] = nil
+        }
         shapes.removeAll()
         // Bindings are installed again once their shapes are rebuilt.
         rigging.bindings.removeAll()

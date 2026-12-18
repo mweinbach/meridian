@@ -13,16 +13,16 @@ extension AgentSession {
     /// key the scene saves for it does.
     func stageSculpts(in folder: URL, project: URL) throws {
         for name in game.sculpts.keys.sorted() {
-            guard let asset = game.meridianAssets[name], var sculpt = game.sculpt(name) else { continue }
-            let key = sculpt.contentKey()
+            guard let asset = game.meridianAssets[name], let key = game.sculptFileKey(name) else { continue }
             if let handle = try? FileHandle(forReadingFrom: SceneAsset.resolve(asset.path, root: project)) {
                 let header = (try? handle.read(upToCount: Sculpt.fileHeader)) ?? nil
                 try? handle.close()
-                if let header, Sculpt.fileKey(header) == key { continue }
+                if let header, (MultiresSculpt.fileKey(header) ?? Sculpt.fileKey(header)) == key { continue }
             }
+            guard let data = game.sculptFileData(name) else { continue }
             let url = try SceneAsset.resolve(asset.path, root: folder)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try sculpt.encodeFile().write(to: url, options: .atomic)
+            try data.write(to: url, options: .atomic)
         }
     }
 }

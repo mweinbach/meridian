@@ -1,0 +1,102 @@
+#if os(macOS)
+import Meridian
+import XCTest
+@testable import MeridianStudio
+
+final class MultiresStudioTests: XCTestCase {
+    @MainActor private func multiresEditor(levels: Int = 2) throws -> (editor: Editor, view: ViewRays, name: String) {
+        let editor = try Editor(url: nil, audioEnabled: false)
+        try editor.newScene(.blank)
+        editor.game.camera = Camera(position: D3(0, 0, 3), yaw: 0, pitch: 0)
+        editor.create("box")
+        editor.modify { $0.position = .zero }
+        editor.sculptThis(subdivide: levels, multires: true)
+        let mode = try XCTUnwrap(editor.sculptMode)
+        return (editor, ViewRays(camera: editor.game.camera, size: V2(800, 600)), mode.name)
+    }
+
+    @MainActor func testSculptThisMultiresKeysAndUndoSteps() throws {
+        let (editor, view, name) = try multiresEditor(levels: 2)
+        XCTAssertEqual(editor.game.multires(name)?.activeLevel, 2)
+        XCTAssertEqual(editor.game.multires(name)?.maxLevel, 2)
+
+        // Page Down (121) and Shift-D (2 + shift) step down; Page Up (116) and D (2) step up.
+        XCTAssertTrue(editor.sculptKey(code: 121, keys: [], repeating: false, view: view))
+        XCTAssertEqual(editor.game.multires(name)?.activeLevel, 1)
+        XCTAssertTrue(editor.sculptKey(code: 2, keys: [.shift], repeating: false, view: view))
+        XCTAssertEqual(editor.game.multires(name)?.activeLevel, 0)
+        XCTAssertTrue(editor.sculptKey(code: 116, keys: [], repeating: false, view: view))
+        XCTAssertEqual(editor.game.multires(name)?.activeLevel, 1)
+        XCTAssertTrue(editor.sculptKey(code: 2, keys: [], repeating: false, view: view))
+        XCTAssertEqual(editor.game.multires(name)?.activeLevel, 2)
+
+        // Ctrl-D subdivides to level 3 in one SculptStep.
+        let beforeSub = editor.history.undo.count
+        XCTAssertTrue(editor.sculptKey(code: 2, keys: [.control], repeating: false, view: view))
+        XCTAssertEqual(editor.game.multires(name)?.maxLevel, 3)
+        XCTAssertEqual(editor.history.undo.count, beforeSub + 1)
+
+        // Undo brings back maxLevel 2; redo restores 3.
+        editor.undo()
+        XCTAssertEqual(editor.game.multires(name)?.maxLevel, 2)
+        editor.redo()
+        XCTAssertEqual(editor.game.multires(name)?.maxLevel, 3)
+
+        // Live viewport stroke on multires commits to active level and undoes in one step.
+        let stroke = SculptModeTests.PenStroke(tool: .brush(.draw),
+                                               samples: SculptModeTests.arc(from: V2(380, 300), to: V2(420, 300)))
+        let keyBefore = editor.game.multires(name)?.key
+        let undoBefore = editor.history.undo.count
+        SculptModeTests.draw(stroke, in: editor, view: view)
+        XCTAssertEqual(editor.history.undo.count, undoBefore + 1)
+        XCTAssertNotEqual(editor.game.multires(name)?.key, keyBefore)
+        if case .sculpt(let step) = editor.history.undo.last?.change {
+            XCTAssertGreaterThan(step.footprint, 128)
+        } else {
+            XCTFail("expected SculptStep for multires stroke")
+        }
+        editor.undo()
+        XCTAssertEqual(editor.game.multires(name)?.key, keyBefore)
+        editor.redo()
+        XCTAssertNotEqual(editor.game.multires(name)?.key, keyBefore)
+
+        // Apply base, delete lower, delete higher, unsubdivide — each one undo step.
+        let u0 = editor.history.undo.count
+        editor.applyMultiresBase()
+        XCTAssertEqual(editor.history.undo.count, u0 + 1)
+        editor.setMultiresLevel(1)
+        editor.deleteMultiresLower()
+        XCTAssertEqual(editor.game.multires(name)?.maxLevel, 2)
+        editor.deleteMultiresHigher()
+        XCTAssertEqual(editor.game.multires(name)?.maxLevel, 0)
+        editor.unsubdivideMultires()
+        XCTAssertEqual(editor.game.multires(name)?.maxLevel, 1)
+        editor.undo()
+        XCTAssertEqual(editor.game.multires(name)?.maxLevel, 0)
+        editor.undo()
+        XCTAssertEqual(editor.game.multires(name)?.maxLevel, 2)
+    }
+
+    @MainActor func testConvertExportAndCheckpointRestore() throws {
+        let (editor, _) = try SculptModeTests.sculptEditor(levels: 1)
+        let name = try XCTUnwrap(editor.sculptMode?.name)
+        XCTAssertNil(editor.game.multires(name))
+        editor.convertSculptToMultires(levels: 1)
+        XCTAssertNotNil(editor.game.multires(name))
+        XCTAssertEqual(editor.game.multires(name)?.maxLevel, 1)
+
+        // Undo reverts back to plain sculpt via Checkpoint.
+        editor.undo()
+        XCTAssertNil(editor.game.multires(name))
+        editor.redo()
+        XCTAssertNotNil(editor.game.multires(name))
+
+        // Export level creates a sibling object as one undo step.
+        let countBefore = editor.game.entities.count
+        editor.exportMultiresLevel(0)
+        XCTAssertEqual(editor.game.entities.count, countBefore + 1)
+        editor.undo()
+        XCTAssertEqual(editor.game.entities.count, countBefore)
+    }
+}
+#endif
