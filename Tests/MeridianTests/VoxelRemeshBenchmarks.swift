@@ -28,6 +28,12 @@ final class VoxelRemeshBenchmarks: XCTestCase {
             print("BENCH   \(result.mesh.faceCount) quads, voxel \(result.size), cells \(result.cells), filled \(result.filledPoints), held \(result.heldVertices)")
             XCTAssertTrue(result.mesh.isClosed)
         }
+        // Carrying parts and UVs back onto the half million quads.
+        let source = PolyMesh.gathering(try placed.map { try PolyMesh($0, recoverQuads: false) })
+        let target = try PolyMesh.voxelRemeshed(placed, VoxelRemeshOptions(faces: 500_000, threads: threads)).mesh
+        _ = try timed("attribute transfer onto \(target.faceCount) quads from \(source.faceCount) faces") {
+            try target.transferringAttributes(from: source, AttributeTransferOptions(threads: threads))
+        }
         // Stage by stage.
         let soup = try timed("  soup") { try VoxelSoup(placed.map(VoxelSoup.triangles)) }
         let remesher = try timed("  trees") { try VoxelRemesher(soup, VoxelRemeshOptions(faces: 500_000, threads: threads)) }
