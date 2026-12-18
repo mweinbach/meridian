@@ -21,7 +21,7 @@ extension Texture2D.Level {
     var metalBytes: Int {
         switch storage {
         case .linear: count * 8     // RGBA16Float
-        case .rgba8: count * 4
+        case .rgba8, .tiled: count * 4
         case .gray16: count * 2
         }
     }
@@ -260,7 +260,7 @@ struct MetalTextureCache {
         let dense = assets.contains { $0.levels[0].metalBytes > 24 << 20 }
         let limit = min((dense ? 768 : 192) << 20, Int(ProcessInfo.processInfo.physicalMemory / 64))
         let slice = (dense ? 10 : 20) << 20
-        for asset in assets {
+        for asset in assets where !asset.isLive {
             let cached = entries[ObjectIdentifier(asset)]
             if cached?.used == true { continue }
             let bytes = cached?.requested ?? asset.levels.reduce(0) { $0 + $1.metalBytes }

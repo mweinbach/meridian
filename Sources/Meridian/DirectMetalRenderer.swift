@@ -257,7 +257,8 @@ public final class DirectMetalRenderer {
 
     private func texture(_ asset: Texture2D?, frame: DirectFrame) throws -> MTLResourceID {
         guard let asset else { return white.gpuResourceID }
-        let texture = try textures.resource(for: asset, device: device)
+        let texture = try (asset.isLive ? frame.live.texture(for: asset, device: device) : nil)
+            ?? textures.resource(for: asset, device: device)
         frame.use(texture)
         return texture.gpuResourceID
     }

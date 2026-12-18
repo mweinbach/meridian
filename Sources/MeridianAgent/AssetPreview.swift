@@ -15,7 +15,10 @@ extension Catalog {
 }
 
 extension AgentSession {
-    func previewAsset(_ a: Arguments, renderer: AgentRenderer) throws -> FrameMetrics {
+    /// `dressing` puts a material on the geometry as `material` does, on
+    /// every part or on `dressedPart` alone: a paint document shown as it is.
+    func previewAsset(_ a: Arguments, renderer: AgentRenderer, dressing: Material? = nil,
+                      dressedPart: Int? = nil) throws -> FrameMetrics {
         let key = try a.string("name")
         let width = try a.integer("width", default: 640)
         let chart = game.environmentProbe(key)?.panorama ?? game.texture(key)
@@ -52,7 +55,7 @@ extension AgentSession {
         } else {
             var parts: [Model.Part]
             // A set named to dress the geometry: the maps alone decide the look, as `put.material` has it.
-            let dress: Material? = try a.optionalString("material").map { set in
+            let dress: Material? = try dressing ?? a.optionalString("material").map { set in
                 guard let base = game.texture(set + "/color"), let normal = game.texture(set + "/normal"),
                       let orm = game.texture(set + "/orm") else {
                     throw Fault("No material set named \(set): it needs \(set)/color, \(set)/normal and \(set)/orm", code: "notFound")
@@ -83,7 +86,9 @@ extension AgentSession {
                 guard game.model(key) != nil || game.mesh(key) != nil else {
                     throw Fault("material dresses a mesh or model; \(key) is a material set")
                 }
-                parts = parts.map { Model.Part(mesh: $0.mesh, material: dress, materialName: $0.materialName) }
+                parts = parts.enumerated().map { i, part in
+                    dressedPart == nil || dressedPart == i ? Model.Part(mesh: part.mesh, material: dress, materialName: part.materialName) : part
+                }
             }
             var lo = V3(repeating: Float.infinity), hi = -lo
             for part in parts {

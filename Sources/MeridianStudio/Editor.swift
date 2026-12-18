@@ -135,6 +135,9 @@ enum StudioError: LocalizedError {
     @Published var weightPaint: WeightPaint? { didSet { viewport?.refreshGuides() } }
     /// Curve edit mode on a curve, text or loft shape; see CurveEditMode.swift.
     @Published var curveEdit: CurveEditing? { didSet { viewport?.refreshGuides() } }
+    /// Surface painting on one object, and the documents it has open; see PaintMode.swift.
+    @Published var paintMode: PaintMode? { didSet { invalidate() } }
+    let paintBook = PaintBook()
     /// The Bake panel for one low object; see DetailBakeSession.swift.
     @Published var detailBake: DetailBakeSession? { didSet { viewport?.refreshGuides() } }
     var posePreview: PosePreview?
@@ -220,6 +223,8 @@ enum StudioError: LocalizedError {
         poseMode = nil
         weightPaint = nil
         curveEdit = nil
+        paintMode = nil
+        paintBook.clear()
         closeDetailBake()
         posePreview = nil
         if tool == .sculpt { tool = .move }
@@ -361,6 +366,8 @@ enum StudioError: LocalizedError {
                 try restore(image)
                 if backwards { apply(record.before) } else { apply(record.after) }
                 record.change = .scene(current)
+            case .paint(let step):
+                try travelPaint(step, backwards: backwards)
             }
             if backwards { history.pushRedo(record) } else { history.pushUndo(record) }
         } catch {
@@ -382,6 +389,9 @@ enum StudioError: LocalizedError {
             if history.undo.count == before { return }
         }
     }
+
+    /// Keep a step made outside the scene, such as a paint stroke.
+    func record(_ step: HistoryRecord) { history.push(step); changed() }
 
     func beginGesture() {
         guard !playing, pending == nil else { return }

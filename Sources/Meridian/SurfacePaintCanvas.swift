@@ -11,6 +11,9 @@ final class PaintPlane: @unchecked Sendable {
     let slots: [(offset: Int, width: Int)]
     let stride: Int
     private(set) var tiles: [UnsafeMutableBufferPointer<Float>?]
+    /// The owner of each tile's floats. A revision of the canvas holds
+    /// these too, and a tile it shares is copied before it is written.
+    private(set) var owners: [PaintTile?]
 
     init(channels: [PaintChannel], tileCount: Int) {
         self.channels = channels
@@ -23,17 +26,31 @@ final class PaintPlane: @unchecked Sendable {
         self.slots = slots
         stride = offset
         tiles = [UnsafeMutableBufferPointer<Float>?](repeating: nil, count: tileCount)
+        owners = [PaintTile?](repeating: nil, count: tileCount)
     }
 
-    deinit { for tile in tiles { tile?.deallocate() } }
-
-    /// The tile's floats, made empty the first time it is asked for. Call from one thread only.
+    /// The tile's floats to write, made empty the first time it is asked
+    /// for and copied first when a revision shares them. Call from one
+    /// thread only, before writing a tile.
     func ensure(_ tile: Int) -> UnsafeMutableBufferPointer<Float> {
-        if let existing = tiles[tile] { return existing }
-        let buffer = UnsafeMutableBufferPointer<Float>.allocate(capacity: stride * PaintAtlas.tileTexels)
-        buffer.initialize(repeating: 0)
-        tiles[tile] = buffer
-        return buffer
+        if owners[tile] != nil {
+            if !isKnownUniquelyReferenced(&owners[tile]) {
+                let copy = PaintTile(copying: owners[tile]!)
+                owners[tile] = copy
+                tiles[tile] = copy.floats
+            }
+            return tiles[tile]!
+        }
+        let made = PaintTile(count: stride * PaintAtlas.tileTexels)
+        owners[tile] = made
+        tiles[tile] = made.floats
+        return made.floats
+    }
+
+    /// Put back the tiles a revision holds.
+    func restore(_ kept: [PaintTile?]) {
+        owners = kept
+        tiles = kept.map { $0?.floats }
     }
 
     /// A slot's value and coverage at a texel, zero where nothing is painted.
@@ -72,6 +89,23 @@ final class PaintPlane: @unchecked Sendable {
     }
 
     var touchedTiles: Int { tiles.reduce(0) { $0 + ($1 == nil ? 0 : 1) } }
+}
+
+/// The floats of one painted tile.
+final class PaintTile: @unchecked Sendable {
+    let floats: UnsafeMutableBufferPointer<Float>
+
+    init(count: Int) {
+        floats = .allocate(capacity: count)
+        floats.initialize(repeating: 0)
+    }
+
+    init(copying other: PaintTile) {
+        floats = .allocate(capacity: other.floats.count)
+        _ = floats.initialize(from: other.floats)
+    }
+
+    deinit { floats.deallocate() }
 }
 
 /// The finished maps, stored as they are written: sRGB colour and
@@ -191,7 +225,7 @@ public final class SurfacePaintCanvas: @unchecked Sendable {
     private var textureCache: [String: Texture2D] = [:]
     private var edgeCache: PaintEdges?
     var states: [String: PaintLayerState] = [:]
-    private var program: [(step: Int, state: PaintLayerState)] = []
+    var program: [(step: Int, state: PaintLayerState)] = []
     private var baseLanes = PaintLanes.zero
     private var baseNormal: Texture2D?
     let composite: PaintComposite
@@ -379,7 +413,7 @@ public final class SurfacePaintCanvas: @unchecked Sendable {
     }
 
     /// Order the visible layers into steps: 0 lays a layer, 1 opens a group, 2 closes it.
-    private func compile() {
+    func compile() {
         var steps: [(Int, PaintLayerState)] = []
         func walk(_ layers: [PaintLayer]) {
             for layer in layers where layer.visible != false {

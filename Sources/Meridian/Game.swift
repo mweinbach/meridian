@@ -1118,7 +1118,8 @@ public final class Game {
         let tilted = pitch != 0 || roll != 0
         let mesh = stagedMesh(mesh, for: entity, part: part)
         if !tilted && entity.uv == nil {
-            return staged(Draw(mesh: mesh, material: material, offset: relative, scale: scale, yaw: entity.yaw), for: entity)
+            return staged(Draw(mesh: mesh, material: stagedMaterial(material, for: entity, part: part), offset: relative,
+                               scale: scale, yaw: entity.yaw), for: entity)
         }
         let result: Mesh
         if let posed = livePose(mesh, for: entity, part: part, scale: scale, pitch: pitch, roll: roll) {
@@ -1131,7 +1132,7 @@ public final class Game {
             variants[entity.id, default: [:]][part] = variant
             result = variant.result
         }
-        var material = material
+        var material = stagedMaterial(material, for: entity, part: part)
         // A strand mesh keeps its coordinates: they run along the strands.
         material.boxBlend = result.topology.strandColumns > 0 ? nil
             : BoxBlend(entity.uv, material: material, pitch: pitch, roll: roll)

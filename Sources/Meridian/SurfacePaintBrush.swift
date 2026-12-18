@@ -36,7 +36,7 @@ public final class SurfacePaintStroke {
         onMask = mask
         plane = mask ? state.maskPaint! : state.content!
         self.stroke = stroke
-        sampler = BrushSampler(stroke.brush)
+        sampler = BrushSampler(stroke.brush, evenCorners: true)
         tool = stroke.tool ?? .paint
         opacity = stroke.opacity ?? 1
         copies = stroke.brush.symmetry.copies

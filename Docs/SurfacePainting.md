@@ -22,8 +22,9 @@ register as `<name>/color`, `/normal`, `/orm`, `/height` and `/emission`. Like
 any texture set made by `generateTexture`, the set is then a material for `put`.
 
 Agents use four operations: `paintSurface`, `paintStrokes`, `paintInfo` and
-`flattenPaint`. Studio has no paint mode yet; the engine calls it would use are
-the same ones these operations make.
+`flattenPaint`. People use Studio's paint mode, which makes the same engine
+calls and writes the same files, so a person and an agent can take turns on
+one document (see [Studio](#studio)).
 
 ## A worked example
 
@@ -66,6 +67,37 @@ for this feature. Wood boards come from a planks graph. Dirt gathers in the
 recess corners and along the inner panel edges. Every convex edge and rim is
 worn, with no hand painting.
 
+## An agent painting from pictures
+
+The script below was written the way an agent works: each line was decided
+from the pictures the line before it returned, and from nothing else.
+
+1. The crate and the head are made, and each gets a document whose `show`
+   answers with a sheet of views: wood grain, grime and worn edges on the
+   crate, bare skin on the head.
+2. Reading the crate's sheet, the agent draws two plank gaps across the front
+   and the right side, a scratch on the front and a gouge on the lid. Each
+   path is whole-sheet pixels, with the reply's `pictures` given back as
+   `sheet`. On the head it draws an eye and a brow mirrored across x, a
+   mouth, cheeks and a nose.
+3. In the next pictures the cheeks were too faint and the crate's right side
+   carried nothing but the gaps. The agent aims a red cross at the right side through the
+   three-quarter picture and paints the cheeks again, stronger.
+4. Both documents are flattened to maps.
+
+```jsonl
+{"op":"generateForm","name":"Chest","form":{"kind":"box","size":[1,0.7,0.7],"round":0.025},"resolution":40,"unwrap":true}
+{"op":"paintSurface","name":"Weathered","source":"Chest","width":1024,"heightScale":0.004,"base":{"color":"#6b4a2b","roughness":0.75},"layers":[{"name":"grain","kind":"fill","fill":{"projection":"box","scale":2.5,"graph":{"size":256,"seed":3,"nodes":{"lines":{"kind":"rings","count":10,"stretch":12,"distortion":0.4},"wood":{"kind":"ramp","input":"lines","stops":[[0,"#4f321c"],[1,"#9c6c40"]]}},"outputs":{"color":"wood","height":"lines"}}}},{"name":"grime","kind":"fill","channels":["color","roughness","occlusion"],"opacity":0.85,"fill":{"values":{"color":"#1c140d","roughness":0.95,"occlusion":0.45}},"mask":{"base":0,"generators":[{"kind":"occlusion","radius":0.2,"rays":24,"combine":"add","levels":[0.05,0.5]},{"kind":"noise","scale":6,"seed":9,"levels":[0.25,0.75]}]}},{"name":"worn","kind":"fill","channels":["color","roughness"],"fill":{"values":{"color":"#c9a57c","roughness":0.4}},"mask":{"generators":[{"kind":"curvature","radius":0.03,"levels":[0.2,0.6]},{"kind":"noise","scale":16,"seed":4,"levels":[0.3,0.7]}]}},{"name":"marks","kind":"paint"}],"show":{"views":["front","right","top","threeQuarter"],"width":800,"height":800}}
+{"op":"generateForm","name":"Head","form":{"kind":"sphere","radius":0.5},"resolution":40,"unwrap":true}
+{"op":"paintSurface","name":"Face","source":"Head","width":1024,"base":{"color":"#d9a27e","roughness":0.6},"layers":[{"name":"features","kind":"paint"}],"show":{"views":["front","threeQuarter"],"width":800,"height":400}}
+{"op":"paintStrokes","name":"Weathered","layer":"marks","sheet":[{"name":"front","rect":[0,0,399,399],"view":{"height":399,"pitch":0,"size":1.4071248,"target":[0,0,0],"width":399,"yaw":0,"zoom":1}},{"name":"right","rect":[401,0,399,399],"view":{"height":399,"pitch":0,"size":1.4071248,"target":[0,0,0],"width":399,"yaw":-1.5707963,"zoom":1}},{"name":"top","rect":[0,401,399,399],"view":{"height":399,"pitch":-1.5707963,"size":1.4071248,"target":[0,0,0],"width":399,"yaw":0,"zoom":1}},{"name":"threeQuarter","rect":[401,401,399,399],"view":{"height":399,"pitch":-0.42,"size":1.4071248,"target":[0,0,0],"width":399,"yaw":-0.7,"zoom":1}}],"strokes":[{"path":{"pixels":[[84,171],[316,171]]},"brush":{"radius":0.012,"strength":1,"hardness":0.7},"values":{"color":"#24170d","roughness":0.95,"height":-0.6}},{"path":{"pixels":[[84,227],[316,227]]},"brush":{"radius":0.012,"strength":1,"hardness":0.7},"values":{"color":"#24170d","roughness":0.95,"height":-0.6}},{"path":{"pixels":[[516,170],[686,170]]},"brush":{"radius":0.012,"strength":1,"hardness":0.7},"values":{"color":"#24170d","roughness":0.95,"height":-0.6}},{"path":{"pixels":[[516,230],[686,230]]},"brush":{"radius":0.012,"strength":1,"hardness":0.7},"values":{"color":"#24170d","roughness":0.95,"height":-0.6}},{"path":{"pixels":[[120,250],[155,232],[190,205]],"curved":true},"brush":{"radius":0.004,"strength":1,"hardness":0.5},"values":{"color":"#d8b48a","roughness":0.45,"height":-0.2}},{"path":{"pixels":[[560,522],[650,538]]},"brush":{"radius":0.006,"strength":1,"hardness":0.5},"values":{"color":"#d8b48a","roughness":0.45,"height":-0.3}}],"show":{"views":["front","threeQuarter"],"width":800,"height":400}}
+{"op":"paintStrokes","name":"Face","layer":"features","sheet":[{"name":"front","rect":[0,0,399,400],"view":{"height":400,"pitch":0,"size":1.7320508,"target":[0,0,0],"width":399,"yaw":0,"zoom":1}},{"name":"threeQuarter","rect":[400,0,399,400],"view":{"height":400,"pitch":-0.42,"size":1.7320508,"target":[0,0,0],"width":399,"yaw":-0.7,"zoom":1}}],"strokes":[{"path":{"pixels":[[168,180],[176,180]]},"brush":{"radius":0.045,"strength":1,"hardness":0.8,"symmetry":{"mirror":["x"]}},"values":{"color":"#2b1d16","roughness":0.2}},{"path":{"pixels":[[155,160],[170,155],[185,158]],"curved":true},"brush":{"radius":0.015,"strength":1,"hardness":0.6,"symmetry":{"mirror":["x"]}},"values":{"color":"#5a3a26"}},{"path":{"pixels":[[175,235],[200,242],[225,235]],"curved":true},"brush":{"radius":0.018,"strength":1,"hardness":0.6},"values":{"color":"#a8443c","roughness":0.35}},{"path":{"pixels":[[160,215]]},"brush":{"radius":0.07,"strength":0.35,"hardness":0,"symmetry":{"mirror":["x"]}},"values":{"color":"#e07a6a"}},{"path":{"pixels":[[200,205]]},"brush":{"radius":0.02,"strength":0.5,"hardness":0},"values":{"color":"#c07f60"}}],"show":{"views":["front","threeQuarter"],"width":800,"height":400}}
+{"op":"paintStrokes","name":"Weathered","layer":"marks","sheet":[{"name":"front","rect":[0,0,399,400],"view":{"height":400,"pitch":0,"size":1.4071248,"target":[0,0,0],"width":399,"yaw":0,"zoom":1}},{"name":"threeQuarter","rect":[400,0,399,400],"view":{"height":400,"pitch":-0.42,"size":1.4071248,"target":[0,0,0],"width":399,"yaw":-0.7,"zoom":1}}],"strokes":[{"path":{"pixels":[[668,200],[712,250]]},"brush":{"radius":0.012,"strength":0.85,"hardness":0.4},"values":{"color":"#8c2a1c","roughness":0.6}},{"path":{"pixels":[[712,200],[668,250]]},"brush":{"radius":0.012,"strength":0.85,"hardness":0.4},"values":{"color":"#8c2a1c","roughness":0.6}}],"show":{"views":["right"],"width":400,"height":400}}
+{"op":"paintStrokes","name":"Face","layer":"features","sheet":[{"name":"front","rect":[0,0,399,400],"view":{"height":400,"pitch":0,"size":1.7320508,"target":[0,0,0],"width":399,"yaw":0,"zoom":1}},{"name":"threeQuarter","rect":[400,0,399,400],"view":{"height":400,"pitch":-0.42,"size":1.7320508,"target":[0,0,0],"width":399,"yaw":-0.7,"zoom":1}}],"strokes":[{"path":{"pixels":[[160,215]]},"brush":{"radius":0.06,"strength":0.6,"hardness":0,"symmetry":{"mirror":["x"]}},"values":{"color":"#e07a6a"}}],"show":{"views":["front"],"width":400,"height":400}}
+{"op":"flattenPaint","name":"Weathered"}
+{"op":"flattenPaint","name":"Face"}
+```
+
 ## Operations
 
 ### paintSurface
@@ -89,6 +121,7 @@ before anything is painted or written, so a failed call changes nothing.
 | `add`, `group` | layers, group name | Layers to add on top, or on top inside `group`. |
 | `move` | `{layer, index, group}` | Put a layer at an index among the top level or a group's children, 0 at the bottom. |
 | `previewOnly` | bool | Check and report without painting or writing. |
+| `show` | `{views, width, height, shading, channel, ...}` | Answer with a picture of the object wearing the document as it is now (see below). |
 
 ### paintStrokes
 
@@ -97,9 +130,11 @@ before anything is painted or written, so a failed call changes nothing.
 | `name` | document | |
 | `layer` | layer name | A paint layer, or with `mask` any layer. |
 | `mask` | bool | Paint the layer's mask: `paint` sets coverage to the stroke's `mask` value, `erase` clears it. |
-| `strokes` | array | Each is a stroke (below) with a `path`. |
+| `strokes` | array | Each is a stroke (below) with a `path`, or with `brush.samples` as a pen gave them. |
 | `preview` | `{yaw, pitch, zoom, target, width, height}` | The `previewAsset` picture that pixel paths were read from, when a path gives no `view`. Framed on the whole source, as `previewAsset` frames it. |
+| `sheet` | pictures, or `{pictures, picture}` | The `pictures` of a `previewAsset` or `show` reply, for every pixel path that gives neither `view` nor its own `sheet`. Its pixels are then pixels of that whole image. |
 | `previewOnly` | bool | Lay the paths on the surface and report strokes and samples, without painting or writing. |
+| `show` | as for `paintSurface` | Answer with a picture of the result. |
 
 A path is `{points}` in object space, each moved to the nearest point of the
 surface, or `{pixels, view}` read from a picture, each cast through that picture
@@ -107,6 +142,26 @@ onto the surface. `pressure` gives one value per point and `curved` passes
 through the points along a smooth curve. A pixel path that leaves the object
 splits into separate strokes. Samples are laid every quarter of the brush
 radius.
+
+A path can also aim at a sheet of pictures. `{"pixels": [[x, y], ...],
+"sheet": <the reply's pictures>}` takes whole-image pixel coordinates, the
+ones an agent reads off the image it was shown, and finds the picture that
+holds the first pixel; `"picture": "right"` names one instead. Each pixel is
+then cast through that picture's view. A path with its own `view` works as
+before.
+
+A stroke with no `path` gives `brush.samples`, each `{position, normal,
+pressure}` in object space. They are laid exactly as given, with no
+resampling: this is how a stroke copied out of a Studio document paints the
+same bytes again.
+
+`show` takes `previewAsset`'s view fields (`views`, `width`, `height`,
+`shading`, `yaw`, `pitch`, `zoom`, `grid` and the rest) and adds `channel`:
+`color`, `roughness`, `metallic`, `occlusion`, `height`, `emission`,
+`normal`, or `mask:<layer>`, shown flat as its values. The picture comes from
+the canvas in memory, so nothing is flattened or written to show it, and the
+reply carries `pictures` exactly as `previewAsset` returns them, ready to be
+the next call's `sheet`.
 
 ### paintInfo
 
@@ -121,6 +176,7 @@ pixels. Also lists which map files exist. It only reads.
 | `name` | Document. |
 | `layers` | Paint layers, or masked layers, whose strokes become stored pixels in `layers/<name>.tiles`. The maps do not change. |
 | `previewOnly` | Report the files and keys without writing or registering. |
+| `show` | As for `paintSurface`: a picture once the maps are written. |
 
 It writes the maps, the replay cache and the document, then registers the maps.
 A key that another path already owns is refused before anything is written.
@@ -218,6 +274,84 @@ invert, then combine.
 A stamp's picture stays upright: its up follows world up, or -z on surfaces
 facing straight up or down.
 
+## Studio
+
+Select an object that draws a mesh or model and press **B**, or click the
+paintbrush in the stage bar. Paint mode opens the first document in the
+project's texture folder whose `source` is the object's mesh. With none, the
+panel offers to make one: a name, a size (512 to 4096), a part for a model of
+several parts, and base colour, roughness and metallic. If the mesh has no
+texture layout, making the document first unwraps a copy of it, as
+`unwrapMesh` does, registers it as `<mesh>-unwrapped` and points the object
+at it, in one undo step. The document itself is made by the same calls
+`paintSurface` makes and written to the same `@textures/<name>/paint.json`.
+
+While painting, the object wears the document's maps in place of its
+material, in every view the modeling bar offers. Nothing is registered or
+saved to show them.
+
+### Keys
+
+| Key | Does |
+| --- | --- |
+| B | Enter or leave paint mode. Esc also leaves. |
+| Drag | Paint. Every pointer report is one stroke sample, with the pen's pressure; a mouse presses at 1. |
+| Command-click | Set the point the clone tool copies from. |
+| Option-drag | Orbit, as everywhere in the viewport. |
+| `[` and `]` | Radius down and up by a fifth. With Shift, strength down and up by 0.05. |
+| Hold F, move | Change the radius in place, the ring staying where it was. Shift-F changes the strength. Release F or click to keep it, Esc to go back. |
+| I | Take the values the finished maps show under the pointer into the brush. |
+| E | Swap between paint and erase. |
+
+### Panels
+
+- **Document**: pick among the object's documents, make a new one, write
+  the maps (as `flattenPaint` with no layers, then registering them), and draw
+  the object with the registered maps.
+- **Brush**: the tool (paint, erase, blur, smudge, clone), the eyedropper,
+  and one row per channel: colour, roughness, metallic, height, occlusion and
+  emission, each with a switch saying whether strokes lay it down. On a mask
+  the rows give way to the mask value.
+- **Stroke**: radius in metres, strength (flow per dab), opacity (the most one
+  stroke reaches), hardness, spacing, falloff, how far pen pressure reaches
+  into size and flow, an alpha stamp from the project's textures, and
+  symmetry: mirror across x, y and z, and a radial count about an axis.
+- **Layers**: the stack top first, groups indented. The eye hides a layer.
+  A click picks the layer strokes go on; the mask badge picks its mask
+  instead. Drag a row onto another to move it above that one, or onto a
+  group to put it inside. Buttons add a paint layer, a fill layer or a group,
+  duplicate, delete, move up and down, and flatten a layer into tiles.
+- **Layer**: name, opacity, blend and channels. **Fill**: values, a
+  registered texture set, projection, scale, rotation and box sharpness.
+  **Mask**: base, a layer or mask switch for painting, and the generators
+  with their radius, scale, part, map, levels, invert and combine.
+- **View**: the material, or one channel shown flat: colour, roughness,
+  metallic, occlusion, height, emission, normal, or a layer's mask.
+
+The viewport draws the brush as a ring on the surface, as wide as the
+radius, with an inner ring at the hardness. With symmetry, each mirrored or
+radial copy has its own ring, and the planes of symmetry show as lines
+across the surface.
+
+### Undo and files
+
+A stroke is one undo step from pen down to pen up, and so is each layer
+edit; dragging a slider is one step. Undo puts the canvas's tiles back as
+they were instead of replaying strokes. Every step writes `paint.json` at
+once, so switching objects, closing paint mode or quitting loses nothing.
+Saving the scene, and leaving paint mode, also writes `paint.cache`, so the
+document reopens without replaying its strokes. A reopened document carries
+on to the same bytes as one never closed.
+
+### Agents and Studio together
+
+Studio watches the open document's `paint.json` a few times a second. When
+an agent's `paintStrokes` or `paintSurface` changes it, Studio takes the new
+document into the canvas it has open, replaying only the new strokes, and
+keeps the change as one undo step named "Agent paint". The agent reads what
+Studio wrote the same way. A stroke copied out of Studio's document and sent
+back through `paintStrokes` as `brush.samples` paints the same bytes.
+
 ## How it works
 
 **Atlas tiles.** The atlas is split into 64 by 64 texel tiles. Each layer
@@ -265,9 +399,28 @@ strokes match its cached entry starts from the cache and replays only the
 strokes after them. When the mesh changes, no entry matches, and strokes
 replay from their object-space samples on the new surface.
 
-**Agents.** A session keeps one canvas open: the last document painted. It is
-dropped when the document file, the mesh or any texture it read changes, and
-after any failed call, so the next call starts again from the files.
+**Agents.** A session keeps the canvases of the four documents painted last.
+A canvas is dropped when its document file, the mesh or any texture it read
+changes, and after any failed call on it, so the next call starts again from
+the files.
+
+**Live textures.** To show a document while it is painted, its maps are
+`LiveTexture`s: 64 by 64 pages, matching the atlas tiles, each with its own
+version, and a full mip chain. A stroke rewrites the pages of the tiles it
+changed and averages only the mip texels above them; colour is averaged in
+linear light. A snapshot of a live texture is an ordinary `Texture2D` whose
+levels share the pages, so the software renderer reads it like any other.
+The Metal renderers keep a GPU copy per submission slot in flight and, each
+frame, copy just the pages whose version moved since that slot last saw
+them, every mip level included. A document shown in Studio is never
+re-uploaded whole after it opens.
+
+**Undo.** A canvas's tiles are shared, copied the first time a write reaches
+one that something else holds. A `PaintRevision` is the document plus every
+layer's tile list; taking one copies no texels. Putting one back swaps the
+tiles that differ and recomposites only those. Studio keeps a revision at
+each end of every step, and counts against its undo budget only the tiles a
+step alone holds.
 
 ## Measured costs
 
@@ -285,6 +438,23 @@ Measured on Apple silicon in release builds, on a 4096 by 4096 atlas of a
 `SurfacePaintSpeedTests.testSpeedAt4096` measures the dab and the replay, and
 fails above an 8 ms median dab or a 10 s replay.
 
+Live painting, as Studio does it, measured on an Apple M5 Ultra (36 cores,
+256 GB) in a release build: a stroke session on the same sphere, one
+200-texel dab every 50 texels, 80 dabs, all channels but emission. A dab
+there changes a median of 144 tiles, since height reaches the normals of the
+tiles around it.
+
+| What | Median | 95th percentile |
+| --- | --- | --- |
+| Open the live display (four maps and their mips) | 36 ms, once | |
+| Dab in the engine (`SurfacePaintStroke.add`) | 5.03 ms | 5.81 ms |
+| Copy the changed tiles into the live maps and remake their mips | 1.23 ms | 1.53 ms |
+| Copy the changed pages of colour, normal and ORM to Metal | 0.63 ms | 0.98 ms |
+
+At most 13.3 MB of pages went to the GPU for one dab. Set
+`MERIDIAN_MEASURE_PAINT=1` to run `SurfacePaintLiveTests.testLiveDabCostAt4096`,
+which fails above an 8 ms engine median or a 2 ms median from engine to GPU.
+
 ## Limits
 
 - At 4096 by 4096, a canvas with every channel holds about 670 MB. At 8192 it
@@ -299,8 +469,19 @@ fails above an 8 ms median dab or a 10 s replay.
   others. Unwrap first.
 - A normal near a UV seam reads gutter texels, which copy the nearest chart
   texel, so relief that crosses a seam is a little flatter right at the seam.
-- An agent session keeps one canvas. Painting two documents in turn rebuilds
-  the canvas each time, from the cache when it is current.
+- An agent session keeps the canvases of four documents. Painting a fifth in
+  turn rebuilds the oldest, from the cache when it is current.
+- Each Metal submission slot in flight keeps its own GPU copy of every live
+  map. At 4096 by 4096, three slots of four maps with mips hold about 1 GB.
+- A channel shown flat in Studio still passes through the viewport's tone
+  mapping, so a value of 0.5 is close to, not exactly, middle grey. The
+  eyedropper and `paintInfo` give exact values.
+- Studio edits a fill's values, texture set and projection, not its texture
+  graph. A graph written by an agent is kept and shown.
+- Studio notices an agent's edit by reading `paint.json` four times a second,
+  so it appears up to a quarter of a second late.
+- Saving a scene to another folder does not copy the `@textures` folders of
+  its documents.
 - A worker draft can make a new document. It cannot repaint one the project
   already has, since merging never replaces a file that changed.
 - The renderer crashes at some camera positions, such as

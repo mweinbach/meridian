@@ -108,7 +108,7 @@ public final class AgentSession {
     private var renderer = AgentRenderer()
     var lastDamage: DamageReport?
     var frame: FrameMetrics?
-    var paintCanvas: PaintCanvasEntry?
+    var paintCanvases: [PaintCanvasEntry] = []
     var onRender: ((HDRFrame, RenderSettings, Game?) throws -> Void)?
     var onSound: ((Data) -> Void)?
     /// A finished PNG to show, such as a movie's contact sheet.
@@ -334,7 +334,7 @@ public final class AgentSession {
         case "generateEnvironment", "captureEnvironment": return try environmentCommand(op, a)
         case "generateMesh": return try generateMesh(a)
         case "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh": return try meshTool(op, a)
-        case "paintSurface", "paintStrokes", "paintInfo", "flattenPaint": return try paintCommand(op, a)
+        case "paintSurface", "paintStrokes", "paintInfo", "flattenPaint": return try paintCommand(op, a, renderer: renderer)
         case "retopologizeMesh": return try retopologizeMesh(a)
         case "refineModel": return try refineModel(a)
         case "paintTexture": return try paintTexture(a)

@@ -228,8 +228,15 @@ public struct BrushSampler: Sendable {
     /// Distance still to travel before the next dab.
     private var remaining: Float = 0
     public private(set) var count = 0
+    /// Space dabs by straight distance from the last dab rather than by
+    /// distance along the path, so a path that turns back on itself, as at
+    /// the corners of a zigzag, does not pile dabs up there.
+    public let evenCorners: Bool
 
-    public init(_ stroke: BrushStroke) { self.stroke = stroke }
+    public init(_ stroke: BrushStroke, evenCorners: Bool = false) {
+        self.stroke = stroke
+        self.evenCorners = evenCorners
+    }
 
     private func scale(_ pressure: Float, _ reach: Float) -> Float { 1 + (pressure - 1) * reach }
 
@@ -251,6 +258,7 @@ public struct BrushSampler: Sendable {
             return [dab(sample)]
         }
         previous = sample
+        if evenCorners { return chordDabs(from, sample) }
         let span = length(sample.position - from.position)
         var travelled: Float = 0, result: [BrushDab] = []
         while span > 0, travelled + remaining <= span, count < BrushStroke.maximumDabs {
@@ -261,6 +269,26 @@ public struct BrushSampler: Sendable {
                                           pressure: from.pressure + (sample.pressure - from.pressure) * t)))
         }
         remaining -= span - travelled
+        return result
+    }
+
+    /// Dabs where the segment leaves the circle of the spacing around the last dab.
+    private mutating func chordDabs(_ from: BrushSample, _ sample: BrushSample) -> [BrushDab] {
+        let d = sample.position - from.position, a = dot(d, d)
+        var t: Float = 0, result: [BrushDab] = []
+        guard a > 0 else { return result }
+        while count < BrushStroke.maximumDabs, remaining > 0 {
+            let f = from.position - last
+            let b = dot(f, d), c = dot(f, f) - remaining * remaining, disc = b * b - a * c
+            let exit = disc >= 0 ? (-b + disc.squareRoot()) / a : -Float.infinity
+            let next: Float
+            if c > 0, exit < t { next = t } else if exit > t { next = exit } else { break }
+            guard next <= 1 else { break }
+            t = next
+            let normal = from.normal.flatMap { a in sample.normal.map { normalized(mix(a, $0, t)) } }
+            result.append(dab(BrushSample(mix(from.position, sample.position, t), normal: normal,
+                                          pressure: from.pressure + (sample.pressure - from.pressure) * t)))
+        }
         return result
     }
 }
