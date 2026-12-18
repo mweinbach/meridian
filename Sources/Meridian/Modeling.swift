@@ -90,7 +90,7 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     /// Whether the shape builds through polygons and the stack, rather than as a plain primitive.
     public var isPolygonal: Bool {
         edits != nil || source != nil || sourcePart != nil || smoothing != nil || kind == "mesh" || kind == "polygons"
-            || kind == "skin"
+            || kind == "skin" || skin != nil
     }
 
     /// Generates outward-facing triangles, unit normals, and top-origin UVs.

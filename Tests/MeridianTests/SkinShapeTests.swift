@@ -21,13 +21,13 @@ enum SkinSamples {
         for side: Float in [-1, 1] {
             let hand = limb(1, [(V3(0.32 * side, 1.58, 0), 0.09), (V3(0.62 * side, 1.38, 0.02), 0.07), (V3(0.88 * side, 1.18, 0.06), 0.06)])
             if fingers {
-                let wrist = V3(0.88 * side, 1.18, 0.06)
+                let wrist = V3(0.88 * side, 1.18, 0.06), palm = limb(hand, [(wrist + V3(0.07 * side, -0.045, 0), 0.045)])
                 for k in 0..<4 {
                     let spread = Float(k) - 1.5
-                    _ = limb(hand, [(wrist + V3(0.12 * side, -0.08 - 0.008 * abs(spread), 0.05 * spread), 0.02),
-                                    (wrist + V3(0.19 * side, -0.13 - 0.012 * abs(spread), 0.065 * spread), 0.017)])
+                    _ = limb(palm, [(wrist + V3(0.16 * side, -0.1 - 0.006 * abs(spread), 0.04 * spread), 0.015),
+                                    (wrist + V3(0.23 * side, -0.15 - 0.01 * abs(spread), 0.045 * spread), 0.012)])
                 }
-                _ = limb(hand, [(wrist + V3(0.04 * side, -0.04, 0.1), 0.022), (wrist + V3(0.08 * side, -0.07, 0.16), 0.018)])
+                _ = limb(palm, [(wrist + V3(0.08 * side, -0.04, 0.08), 0.017), (wrist + V3(0.11 * side, -0.07, 0.13), 0.014)])
             }
             _ = limb(0, [(V3(0.14 * side, 0.92, 0), 0.12), (V3(0.16 * side, 0.52, 0.04), 0.09), (V3(0.16 * side, 0.1, 0), 0.07),
                          (V3(0.16 * side, 0.05, 0.18), 0.06)])
@@ -199,5 +199,37 @@ final class SkinShapeTests: XCTestCase {
         box.skin = SkinSamples.branch()
         XCTAssertThrowsError(try box.build())
         XCTAssertThrowsError(try JSONDecoder().decode(SkinGraph.self, from: Data(#"{"points":[[0,0,0]],"radii":[1],"width":2}"#.utf8)))
+    }
+}
+
+final class SkinGraphEditingTests: XCTestCase {
+    func testBranchingAndRemovingKeepOneTree() throws {
+        let start = SkinGraph.figure
+        XCTAssertNoThrow(try start.polygons())
+        // A new point grows from the head, straight up since the head's only link comes from below.
+        let grown = try start.branching(from: 3)
+        XCTAssertEqual(grown.points.count, start.points.count + 1)
+        XCTAssertEqual(grown.links.last, [3, start.points.count])
+        XCTAssertEqual(grown.points.last!.x, 0, accuracy: 1e-6)
+        XCTAssertEqual(grown.points.last!.y, start.points[3].y + 3 * start.radii[3], accuracy: 1e-5)
+        XCTAssertEqual(grown.radii.last!, start.radii[3] * 0.8, accuracy: 1e-6)
+        // Removing the chest joins its other neighbours to the first one: the pelvis.
+        let removed = try start.removing(point: 1)
+        XCTAssertEqual(removed.points.count, start.points.count - 1)
+        XCTAssertEqual(removed.links.count, start.links.count - 1, "still one tree")
+        XCTAssertEqual(Set(removed.neighbours(of: 0)), Set([9, 12, 1, 3, 6]))
+        XCTAssertNoThrow(try removed.polygons())
+        XCTAssertThrowsError(try SkinGraph(points: [.zero], radii: [0.1], links: []).removing(point: 0))
+        XCTAssertThrowsError(try start.branching(from: 99))
+    }
+
+    func testFigurePresetIsMirroredQuads() throws {
+        let cage = try SkinGraph.figure.polygons()
+        XCTAssertTrue((0..<cage.faceCount).allSatisfy { cage.face($0).count == 4 })
+        XCTAssertEqual(SkinMesher.mirror(of: SkinGraph.figure)?.axis, 0)
+        let skeleton = try SkinGraph.figure.skeleton()
+        XCTAssertEqual(skeleton.joints.count, SkinGraph.figure.points.count)
+        // The chest is the middle of the figure: its farthest point, a foot, is nearer than the pelvis's farthest, a hand.
+        XCTAssertEqual(skeleton.joints.filter { $0.parent == nil }.map(\.name), ["joint1"])
     }
 }

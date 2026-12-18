@@ -140,3 +140,65 @@ public struct SkinGraph: Codable, Sendable, Equatable {
         return try Skeleton(joints: joints).validated()
     }
 }
+
+extension SkinGraph {
+    /// A small standing figure: pelvis, chest and head on the x = 0 plane, two arms and two legs.
+    public static let figure = SkinGraph(
+        points: [V3(0, 0.95, 0), V3(0, 1.4, 0), V3(0, 1.62, 0), V3(0, 1.85, 0),
+                 V3(-0.3, 1.5, 0), V3(-0.58, 1.3, 0.02), V3(-0.82, 1.12, 0.05), V3(0.3, 1.5, 0), V3(0.58, 1.3, 0.02), V3(0.82, 1.12, 0.05),
+                 V3(-0.14, 0.86, 0), V3(-0.15, 0.48, 0.03), V3(-0.15, 0.08, 0), V3(0.14, 0.86, 0), V3(0.15, 0.48, 0.03), V3(0.15, 0.08, 0)],
+        radii: [0.2, 0.24, 0.07, 0.15, 0.08, 0.065, 0.055, 0.08, 0.065, 0.055, 0.11, 0.085, 0.065, 0.11, 0.085, 0.065],
+        links: [[0, 1], [1, 2], [2, 3], [1, 4], [4, 5], [5, 6], [1, 7], [7, 8], [8, 9], [0, 10], [10, 11], [11, 12],
+                [0, 13], [13, 14], [14, 15]])
+
+    /// The points linked to point `i`, in link order.
+    public func neighbours(of i: Int) -> [Int] {
+        links.compactMap { $0[0] == i ? $0[1] : $0[1] == i ? $0[0] : nil }
+    }
+
+    /// A new point linked to point `i`, a little smaller, placed on past it away
+    /// from its neighbours, or above it when it has none. Its index is the last.
+    public func branching(from i: Int) throws -> SkinGraph {
+        try validate()
+        guard points.indices.contains(i) else { throw ModelingError("skin has no point \(i)") }
+        guard points.count < Self.maximumPoints else { throw ModelingError("skin already has \(Self.maximumPoints) points") }
+        let around = neighbours(of: i)
+        guard around.count < Self.maximumBranches else { throw ModelingError("skin point \(i) already has \(Self.maximumBranches) links") }
+        var away = around.reduce(V3.zero) { $0 + normalized(points[i] - points[$1]) }
+        if length(away) < 1e-4 { away = V3(0, 1, 0) }
+        var next = self
+        next.points.append(points[i] + normalized(away) * max(radii[i] * 3, 1e-3))
+        next.radii.append(radii[i] * 0.8)
+        next.links.append([i, points.count])
+        if names != nil { next.names!.append("joint\(points.count)") }
+        try next.validate()
+        return next
+    }
+
+    /// The graph without point `i`. Its neighbours stay joined: the first one
+    /// takes over its other links. Later points move down one index.
+    public func removing(point i: Int) throws -> SkinGraph {
+        try validate()
+        guard points.indices.contains(i) else { throw ModelingError("skin has no point \(i)") }
+        guard points.count > 1 else { throw ModelingError("skin needs at least one point") }
+        let around = neighbours(of: i)
+        var links = self.links.filter { !$0.contains(i) }
+        if let hub = around.first { links += around.dropFirst().map { [hub, $0] } }
+        func shifted(_ k: Int) -> Int { k > i ? k - 1 : k }
+        var next = self
+        next.points.remove(at: i)
+        next.radii.remove(at: i)
+        next.names?.remove(at: i)
+        next.links = links.map { $0.map(shifted) }
+        try next.validate()
+        return next
+    }
+}
+
+extension Game {
+    /// The skeleton of skin shape `key`'s graph: one joint per point, rooted at the graph's middle.
+    public func skeleton(ofSkin key: String) throws -> Skeleton {
+        guard let skin = shapes[key]?.skin else { throw ModelingError("Shape \(key) is not a skin") }
+        return try skin.skeleton()
+    }
+}

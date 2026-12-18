@@ -246,7 +246,8 @@ struct Catalog: Encodable {
             "segments": "integer 3...512; for hair, lock count (7 fibers each), default 32",
             "spine": "sweep path, 2...1024 [x,y,z] points. Repeat the start to close the loop.",
             "radii": "optional radius at every sweep point, otherwise uses radius",
-            "profile": "extrude: simple [x,z] polygon, either winding; lathe: [radius,y] bottom to top, auto-capped (up to 1024 points); hair: 1...8 [x,z] Bézier offsets from root in meters, last is tip"
+            "profile": "extrude: simple [x,z] polygon, either winding; lathe: [radius,y] bottom to top, auto-capped (up to 1024 points); hair: 1...8 [x,z] Bézier offsets from root in meters, last is tip",
+            "skin": "skin kind: {points: [x,y,z] meters, radii: one per point, links: [a,b] index pairs without loops, names: optional joint names}"
         ]),
         "shapeEdits": Catalog.shapeEdits,
         "shapeTopology": Catalog.shapeTopology,
