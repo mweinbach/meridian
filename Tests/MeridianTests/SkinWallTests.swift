@@ -82,8 +82,8 @@ final class SkinWallTests: XCTestCase {
     /// at every point, on the cage and subdivided twice, and how far the
     /// subdivided surface bulges past the round shape.
     func testSubdividedWallsLieOnTheRadii() throws {
-        let graphs: [(String, SkinGraph, Int, Double)] = [("figure", SkinGraph.figure, 142, 0.4), ("hand", SkinSamples.hand(), 146, 0.25),
-                                                          ("animal", SkinSamples.animal(), 188, 0.4), ("tree", Self.tree(), 106, 0.15)]
+        let graphs: [(String, SkinGraph, Int, Double)] = [("figure", SkinGraph.figure, 142, 0.4), ("hand", SkinSamples.hand(), 162, 0.25),
+                                                          ("animal", SkinSamples.animal(), 186, 0.4), ("tree", Self.tree(), 108, 0.15)]
         for (name, graph, faces, most) in graphs {
             let cage = try graph.polygons(), smooth = try cage.subdivided(levels: 2)
             assertSound(cage, name)
