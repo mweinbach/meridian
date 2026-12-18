@@ -87,10 +87,14 @@ struct TexturePatterns {
         case .rings:
             let count = arg("count").number, c = arg("center").pairValue, stretch = arg("stretch").number
             let distortion = arg("distortion").number, k = 1 + 8 * arg("sharpness").number
+            // Elongate the ring-wobble lattice along v alongside `stretch` while keeping
+            // whole-number periods so the tile still repeats seamlessly.
+            let vy1 = max(1, Int((4 / stretch).rounded())), vy2 = max(1, Int((8 / stretch).rounded()))
+            let fy1 = Float(vy1), fy2 = Float(vy2)
             return each { u, v in
                 var dx = u - c.x, dy = v - c.y
                 dx -= dx.rounded(); dy -= dy.rounded()
-                let wobble = TextureNoise.perlin(u * 4, v * 4, 4, 4, seed) + 0.5 * TextureNoise.perlin(u * 16, v * 8, 16, 8, seed ^ 7)
+                let wobble = TextureNoise.perlin(u * 4, v * fy1, 4, vy1, seed) + 0.5 * TextureNoise.perlin(u * 16, v * fy2, 16, vy2, seed ^ 7)
                 let t = (dx * dx + dy * dy / (stretch * stretch)).squareRoot() * count + distortion * wobble
                 return powf(t - floorf(t), k)
             }
