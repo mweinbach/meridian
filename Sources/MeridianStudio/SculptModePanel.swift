@@ -179,6 +179,8 @@ struct SculptModePanel: View {
             .help("How much the pen's pressure weakens the stroke")
         slider("Pen curve", settings.pressureCurve, 0.25...4, width: 76) { v in changeBrush(mode) { $0.pressureCurve = v } }
             .help("The power the pen's pressure is raised to: below 1 answers a light touch, above 1 needs a firm one")
+        slider("Pen tilt", settings.tiltStrength ?? 1, 0...1, width: 76) { v in changeBrush(mode) { $0.tiltStrength = v == 1 ? nil : v } }
+            .help("How strongly pen tilt leans the brush plane on directional brushes")
         note("Shift smooths with any brush. Command, or the pen's eraser end, inverts. Option drags turn the view.")
     }
 
@@ -208,6 +210,7 @@ struct SculptModePanel: View {
             Picker("Turn", selection: Binding(get: { alpha.rotation }, set: { r in changeBrush(mode) { $0.alpha?.rotation = r } })) {
                 Text("Fixed").tag(SculptAlpha.Rotation.fixed)
                 Text("Along the stroke").tag(SculptAlpha.Rotation.travel)
+                Text("Pen tilt").tag(SculptAlpha.Rotation.tilt)
                 Text("Random").tag(SculptAlpha.Rotation.random)
             }.controlSize(.small)
             slider("Angle · °", alpha.angle * 180 / .pi, -180...180) { v in changeBrush(mode) { $0.alpha?.angle = v * .pi / 180 } }

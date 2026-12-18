@@ -367,17 +367,19 @@ extension BrushPath {
     /// pointer dragged across the picture would carry it.
     public func dragSamples(on surface: some BrushSurface) throws -> [BrushSample] {
         try validate()
-        if let points { return points.enumerated().map { BrushSample($0.element, pressure: pressure?[$0.offset] ?? 1) } }
+        if let points {
+            return points.enumerated().map { BrushSample($0.element, pressure: pressure?[$0.offset] ?? 1, tilt: tilt?[$0.offset], rotation: rotation?[$0.offset]) }
+        }
         let view = view!, pixels = pixels!, forward = view.camera.forward
         let start = view.ray(through: pixels[0])
         guard let first = surface.brushPoint(from: start.origin, direction: start.direction) else {
             throw ModelingError("The path does not start on the surface")
         }
         return pixels.enumerated().map { i, pixel in
-            guard i > 0 else { return BrushSample(first.position, normal: first.normal, pressure: pressure?[0] ?? 1) }
+            guard i > 0 else { return BrushSample(first.position, normal: first.normal, pressure: pressure?[0] ?? 1, tilt: tilt?[0], rotation: rotation?[0]) }
             let ray = view.ray(through: pixel)
             let along = dot(first.position - ray.origin, forward) / dot(ray.direction, forward)
-            return BrushSample(ray.origin + ray.direction * along, normal: first.normal, pressure: pressure?[i] ?? 1)
+            return BrushSample(ray.origin + ray.direction * along, normal: first.normal, pressure: pressure?[i] ?? 1, tilt: tilt?[i], rotation: rotation?[i])
         }
     }
 }

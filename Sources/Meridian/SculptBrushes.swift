@@ -20,6 +20,9 @@ struct SculptFrame: Sendable {
     var angle = 0.0
     /// Axes of an alpha stamp across the brush, seen from outside.
     var right = V3.zero, up = V3.zero
+    /// Pen tilt in `-1...1` (canonical tangent frame) and barrel rotation in radians.
+    var tilt = V2.zero
+    var rotation: Float = 0
 
     init(center: V3, radius: Float, strength: Float, normal: V3) {
         self.center = center
@@ -111,6 +114,9 @@ struct SculptKernel: Sendable {
         if along == .zero {
             let axis: V3 = abs(frame.normal.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0)
             along = normalized(axis - frame.normal * dot(axis, frame.normal))
+        }
+        if frame.rotation != 0 {
+            along = normalized(SculptMath.turn(along, about: frame.normal, by: Double(frame.rotation)))
         }
         tipAlong = along
         tipAcross = cross(frame.normal, along)
@@ -295,12 +301,16 @@ struct SculptStamp: Sendable {
     /// Choose which way the stamp is turned for a dab.
     func aim(_ frame: inout SculptFrame, heading: V3) {
         let n = frame.normal
+        let basis = BrushSample.tangentFrame(normal: n)
+        let tiltDir = frame.tilt == .zero ? .zero : (basis.right * frame.tilt.x + basis.up * frame.tilt.y)
         var up = V3.zero
-        if settings.rotation == .travel { up = heading - n * dot(heading, n) }
-        if dot(up, up) < 1e-12 {
-            let axis: V3 = abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(0, 0, -1)
-            up = axis - n * dot(axis, n)
+        if settings.rotation == .travel {
+            up = heading - n * dot(heading, n)
+            if dot(up, up) < 1e-12, dot(tiltDir, tiltDir) >= 1e-12 { up = tiltDir }
+        } else if settings.rotation == .tilt {
+            up = tiltDir
         }
+        if dot(up, up) < 1e-12 { up = basis.up }
         up = normalized(up)
         var angle = Double(settings.angle)
         if settings.rotation == .random {
@@ -309,6 +319,8 @@ struct SculptStamp: Sendable {
             x = (x ^ (x >> 27)) &* 0x94D0_49BB_1331_11EB
             x ^= x >> 31
             angle += Double(x >> 11) * 0x1p-53 * 2 * .pi
+        } else if frame.rotation != 0 {
+            angle += Double(frame.rotation)
         }
         if angle != 0 { up = normalized(SculptMath.turn(up, about: n, by: angle)) }
         frame.up = up

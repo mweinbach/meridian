@@ -101,18 +101,25 @@ public struct BrushPath: Codable, Sendable, Equatable {
     public var view: InspectionView?
     /// One pressure per point or pixel. Default 1 throughout.
     public var pressure: [Float]?
+    /// Optional pen tilt (`[x, y]` in `-1...1`) per point or pixel.
+    public var tilt: [V2]?
+    /// Optional pen barrel rotation in radians (`±1000`) per point or pixel.
+    public var rotation: [Float]?
     /// Pass through the points in a smooth curve rather than straight lines.
     public var curved: Bool?
 
-    public init(points: [V3]? = nil, pixels: [V2]? = nil, view: InspectionView? = nil, pressure: [Float]? = nil, curved: Bool? = nil) {
+    public init(points: [V3]? = nil, pixels: [V2]? = nil, view: InspectionView? = nil, pressure: [Float]? = nil,
+                tilt: [V2]? = nil, rotation: [Float]? = nil, curved: Bool? = nil) {
         self.points = points
         self.pixels = pixels
         self.view = view
         self.pressure = pressure
+        self.tilt = tilt
+        self.rotation = rotation
         self.curved = curved
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case points, pixels, view, pressure, curved }
+    enum CodingKeys: String, CodingKey, CaseIterable { case points, pixels, view, pressure, tilt, rotation, curved }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "path")
@@ -120,6 +127,8 @@ public struct BrushPath: Codable, Sendable, Equatable {
         self.init(points: try c.decodeIfPresent([V3].self, forKey: .points), pixels: try c.decodeIfPresent([V2].self, forKey: .pixels),
                   view: try c.decodeIfPresent(InspectionView.self, forKey: .view),
                   pressure: try c.decodeIfPresent([Float].self, forKey: .pressure),
+                  tilt: try c.decodeIfPresent([V2].self, forKey: .tilt),
+                  rotation: try c.decodeIfPresent([Float].self, forKey: .rotation),
                   curved: try c.decodeIfPresent(Bool.self, forKey: .curved))
     }
 
@@ -132,6 +141,12 @@ public struct BrushPath: Codable, Sendable, Equatable {
         }
         guard pressure.map({ values in values.count == count && values.allSatisfy { (0...1).contains($0) } }) != false else {
             throw ModelingError("A path takes one pressure of 0...1 per point")
+        }
+        guard tilt.map({ values in values.count == count && values.allSatisfy(BrushSample.isValidTilt) }) != false else {
+            throw ModelingError("A path takes one tilt [x, y] in -1...1 per point")
+        }
+        guard rotation.map({ values in values.count == count && values.allSatisfy(BrushSample.isValidRotation) }) != false else {
+            throw ModelingError("A path takes one rotation within ±1000 radians per point")
         }
         if pixels != nil {
             guard let view else { throw ModelingError("A path of pixels needs the view they were read from") }
@@ -147,26 +162,27 @@ public struct BrushPath: Codable, Sendable, Equatable {
         let marks = points ?? pixels!.map { V3($0.x, $0.y, 0) }
         /// Meters one unit of the path's own coordinates spans, for choosing how finely to cut it.
         let unit = pixels == nil ? 1 : view!.size / view!.zoom * max(1, view!.aspect) * 1.5
-        func place(_ q: V3, _ pressure: Float) -> BrushSample? {
+        func place(_ q: V3, _ pressure: Float, _ tVal: V2?, _ rVal: Float?) -> BrushSample? {
             let hit: (position: V3, normal: V3)?
             if let view {
                 let ray = view.ray(through: V2(q.x, q.y))
                 hit = pixels == nil ? surface.brushPoint(near: q) : surface.brushPoint(from: ray.origin, direction: ray.direction)
             } else { hit = surface.brushPoint(near: q) }
-            return hit.map { BrushSample($0.position, normal: $0.normal, pressure: pressure) }
+            return hit.map { BrushSample($0.position, normal: $0.normal, pressure: pressure, tilt: tVal, rotation: rVal) }
         }
         var runs: [[BrushSample]] = [], run: [BrushSample] = []
-        func add(_ q: V3, _ pressure: Float) {
-            if let sample = place(q, pressure) { run.append(sample) }
+        func add(_ q: V3, _ pressure: Float, _ tVal: V2?, _ rVal: Float?) {
+            if let sample = place(q, pressure, tVal, rVal) { run.append(sample) }
             else if !run.isEmpty {
                 runs.append(run)
                 run = []
             }
         }
-        add(marks[0], pressure?[0] ?? 1)
+        add(marks[0], pressure?[0] ?? 1, tilt?[0], rotation?[0])
         for i in 1..<max(1, marks.count) {
             let a = marks[i - 1], b = marks[i], before = marks[max(0, i - 2)], after = marks[min(marks.count - 1, i + 1)]
             let from = pressure?[i - 1] ?? 1, to = pressure?[i] ?? 1
+            let tFrom = tilt?[i - 1], tTo = tilt?[i], rFrom = rotation?[i - 1], rTo = rotation?[i]
             let pieces = max(1, min(4096, Int((length(b - a) * unit / max(step, 1e-9)).rounded(.up))))
             for k in 1...pieces {
                 let t = Float(k) / Float(pieces)
@@ -177,7 +193,7 @@ public struct BrushPath: Codable, Sendable, Equatable {
                     let p0 = a * (2 * t3 - 3 * t2 + 1), p1 = b * (3 * t2 - 2 * t3)
                     q = p0 + p1 + m0 * (t3 - 2 * t2 + t) + m1 * (t3 - t2)
                 }
-                add(q, from + (to - from) * t)
+                add(q, from + (to - from) * t, BrushSample.lerpTilt(tFrom, tTo, t), BrushSample.lerpRotation(rFrom, rTo, t))
             }
         }
         if !run.isEmpty { runs.append(run) }
