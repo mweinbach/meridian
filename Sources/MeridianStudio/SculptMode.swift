@@ -174,7 +174,7 @@ struct SculptTransformDraft: Equatable {
 
     var pivot = Pivot.unmasked
     var move = V3.zero
-    /// Turn in degrees about each axis, applied x, then y, then z.
+    /// Turn in degrees: pitch about x, yaw about y and roll about z, composed as an object's turn is.
     var turn = V3.zero
     var scale = V3(repeating: 1)
 
@@ -279,6 +279,8 @@ struct SculptMode: Equatable {
     /// Thickness of an extracted shell in meters.
     var thickness: Float = 0.01
     var references: [SculptReference] = []
+    /// The modeling view to go back to on leaving, when the mode switched a scene view to clay.
+    var restoreView: ModelingView?
 
     func settings(_ brush: SculptBrush) -> SculptBrushSettings { brushes[brush] ?? .standard(brush) }
 

@@ -388,10 +388,12 @@ struct Inspector: View {
                     ShapeFields(editor: editor, key: item.mesh, recipe: shape)
                 }
                 MeshEditEntry(editor: editor, item: item)
+                SculptEntry(editor: editor, item: item)
                 Button("Bake detail onto this…", action: editor.openDetailBake).controlSize(.small)
             }
         } else if let model = editor.game.model(item.mesh) {
             ModelGeometryPanel(model: model)
+            SculptEntry(editor: editor, item: item)
             Button("Bake detail onto this…", action: editor.openDetailBake).controlSize(.small)
         }
         if item.fracture == nil && item.cloth == nil && item.deformable == nil && !item.isFluid { physics(item) }

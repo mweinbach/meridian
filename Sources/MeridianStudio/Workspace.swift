@@ -116,6 +116,8 @@ struct Workspace: View {
                         MissionRun(editor: editor, mission: mission)
                     } else if editor.posed != nil {
                         PoseInspector(editor: editor)
+                    } else if editor.sculptMode != nil {
+                        SculptModePanel(editor: editor)
                     } else if editor.meshShown != nil {
                         MeshEditPanel(editor: editor)
                     } else if editor.weightPainting != nil {
@@ -224,6 +226,7 @@ struct Workspace: View {
                 TransformBar(editor: editor)
                 Divider().frame(height: 16).padding(.horizontal, 6)
                 MeshEditBar(editor: editor)
+                SculptModeButton(editor: editor)
                 ModelingViewBar(editor: editor)
                 GlyphButton("scope", "Frame selection  F", action: editor.focus).disabled(editor.selection == .world)
                 GlyphButton("rectangle.split.3x3", "Create a breakable wall", action: editor.addWall)
@@ -261,6 +264,8 @@ struct Workspace: View {
             } else if editor.posed != nil {
                 hint("G R S", "Pose"); hint("I", "Key"); hint("⌥ G R S", "Clear"); hint("[ ]", "Parent/child"); hint("M", "Mirror")
                 hint("⌘C ⌘V ⇧⌘V", "Copy/paste"); hint("F", "Frame"); hint("P", "Leave")
+            } else if editor.sculptMode != nil {
+                SculptModeHints()
             } else if let session = editor.meshShown {
                 MeshEditHints(session: session)
             } else if editor.showingTimeline && editor.timelineDocument != nil {

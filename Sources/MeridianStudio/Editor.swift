@@ -133,6 +133,9 @@ enum StudioError: LocalizedError {
     @Published var poseMode: PoseMode? { didSet { invalidate() } }
     /// Weight painting on a bound object; see WeightPaint.swift.
     @Published var weightPaint: WeightPaint? { didSet { viewport?.refreshGuides() } }
+    /// Sculpt mode on one object and the surface it shows; see SculptMode.swift and SculptBench.swift.
+    @Published var sculptMode: SculptMode? { didSet { viewport?.refreshGuides() } }
+    var sculptBench: SculptBench?
     /// Curve edit mode on a curve, text or loft shape; see CurveEditMode.swift.
     @Published var curveEdit: CurveEditing? { didSet { viewport?.refreshGuides() } }
     /// The Bake panel for one low object; see DetailBakeSession.swift.
@@ -219,6 +222,8 @@ enum StudioError: LocalizedError {
         stage = nil
         poseMode = nil
         weightPaint = nil
+        sculptMode = nil
+        sculptBench = nil
         curveEdit = nil
         closeDetailBake()
         posePreview = nil
@@ -361,6 +366,9 @@ enum StudioError: LocalizedError {
                 try restore(image)
                 if backwards { apply(record.before) } else { apply(record.after) }
                 record.change = .scene(current)
+            case .sculpt(let step):
+                try travelSculpt(step, backwards: backwards)
+                apply(backwards ? record.before : record.after)
             }
             if backwards { history.pushRedo(record) } else { history.pushUndo(record) }
         } catch {
@@ -408,6 +416,13 @@ enum StudioError: LocalizedError {
             try game.apply(EntityDelta.diff(old.entities, game.entities).map { ($0.id, $0.before) })
             apply(old.image.state)
         } else { try restore(old.image) }
+    }
+
+    /// Record a step made in place outside `edit`, such as a sculpt stroke, as one undo step.
+    func record(_ label: String, _ change: HistoryRecord.Change, before: EditorState) {
+        token = UUID()
+        history.push(HistoryRecord(label: label, change: change, before: before, after: editorState, coalesce: nil, time: Date()))
+        changed()
     }
 
     /// Record the difference since `old` as one step. Nothing is recorded for a no-op.

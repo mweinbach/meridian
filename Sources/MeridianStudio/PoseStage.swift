@@ -37,6 +37,7 @@ extension Editor {
     func presentedScene(aspect: Float) -> RenderScene {
         let (source, camera) = presented
         showModelingView(in: source)
+        showSculptMode(in: source)
         return source.scene(from: camera, aspect: aspect)
     }
 

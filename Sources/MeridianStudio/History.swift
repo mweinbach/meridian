@@ -33,6 +33,8 @@ struct HistoryRecord {
         case entities([EntityDelta], residual: UInt64)
         /// The scene to load when this record is applied next.
         case scene(Checkpoint)
+        /// A sculpt edit, undone in place; see SculptModeOperations.swift.
+        case sculpt(SculptStep)
     }
     var label: String
     var change: Change
@@ -44,6 +46,7 @@ struct HistoryRecord {
     var footprint: Int {
         switch change {
         case .scene(let image): return image.data.count
+        case .sculpt(let step): return step.footprint
         case .entities(let deltas, _):
             let encoder = JSONEncoder()
             return deltas.reduce(64) { sum, delta in
