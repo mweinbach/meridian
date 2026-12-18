@@ -2,9 +2,9 @@
 import Meridian
 import SwiftUI
 
-/// The points of a skin shape: place and radius of each, whether a free end is
-/// flat, a button that grows a new point from it and one that removes it, and a
-/// skeleton made from the graph.
+/// The points of a skin shape: place and radii (across and optional through) of
+/// each, whether a free end is flat, a button that grows a new point from it and
+/// one that removes it, and a skeleton made from the graph.
 /// Every change rebuilds the shape through `modelShape`, as the agent's `shape` does.
 struct SkinGraphFields: View {
     let editor: Editor
@@ -39,9 +39,21 @@ struct SkinGraphFields: View {
                         }
                     }
                 }
-                number("Radius · m", Double(graph.radii[i])) { v in
-                    change { var next = graph; next.radii[i] = Float(v); return next }
+                HStack(spacing: 4) {
+                    Text("Radius · m").foregroundStyle(Ink.muted).frame(width: 66, alignment: .leading)
+                    NumberField(value: Double(graph.radii[i]), fieldLabel: "Radius across") { v in
+                        change {
+                            var next = graph
+                            next.radii[i] = Float(v)
+                            if next.secondRadii?[i] == next.radii[i] { next = try next.settingSecondRadius(i, nil) }
+                            return next
+                        }
+                    }
+                    NumberField(value: Double(graph.secondRadius(at: i)), fieldLabel: "Radius through") { v in
+                        change { try graph.settingSecondRadius(i, Float(v)) }
+                    }
                 }
+                .help("First radius (across) and optional second radius (through: world Z, or Y for a tube along Z). Match them for round.")
                 if graph.neighbours(of: i).count == 1 {
                     Toggle("Flat end", isOn: Binding(get: { graph.flatEnds?.contains(i) == true }, set: { on in
                         change { try graph.settingFlatEnd(i, on) }
