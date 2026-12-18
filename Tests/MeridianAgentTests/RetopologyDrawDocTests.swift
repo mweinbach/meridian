@@ -126,11 +126,11 @@ final class RetopologyDrawDocTests: XCTestCase {
         XCTAssertEqual(try after.at("/symmetric"), .bool(true))
         XCTAssertLessThan(try number(after, "vertexDistance"), 1e-4)
         XCTAssertLessThan(try number(after, "distance"), 0.01)
-        // The page's numbers: about 1,160 quads with 44 poles and no opening, then about 36 faces more, the
-        // neck's open loop of 30 edges, and twice as many poles where the new rings meet the old grid.
+        // The page's numbers: about 1,160 quads with 44 poles and no opening, then about 50 faces more
+        // (balanced seam-aligned fill across the mouth), the neck's open loop of 30 edges, and 90 poles.
         XCTAssertEqual(try number(before, "faces"), 1160, accuracy: 60)
         XCTAssertEqual(try number(before, "openEdges"), 0)
-        XCTAssertEqual(try number(after, "faces"), try number(before, "faces") + 36, accuracy: 12)
+        XCTAssertEqual(try number(after, "faces"), try number(before, "faces") + 50, accuracy: 12)
         XCTAssertEqual(try number(after, "openEdges"), 30, accuracy: 4)
         XCTAssertLessThan(try number(before, "distance"), 0.006)
     }

@@ -347,7 +347,7 @@ cp head.obj "$ws/"
 
 The head is 393,216 quads. `retopologizeMesh` turns it into `HeadCage`, 1,160 quads that are closed and symmetric, with 44 poles: 26 vertices where three quads meet and 18 where five do. `"target":true` keeps `Head` as the cage's target. The first `retopologyInfo` reports a largest distance of 3.8 mm from the head.
 
-After the eleven entries the cage has 1,196 faces, all quads, with no flipped faces. It is still exactly symmetric, and every vertex is within 0.0001 mm of the head (`vertexDistance` 3e-8 m). The largest distance of a face centre is 4.4 mm, where flat quads sag under the cheekbones. The neck now ends in an open loop of 30 edges. Each eye is ringed by two rows of quads, the lips by one row that runs along the mouth line, and the neck by three rings. The poles went from 44 to 90. They sit where a new ring meets the old grid: at the corners of each opening, at the mouth corners and beside the nose. The test of this page checks these numbers.
+After the eleven entries the cage has 1,210 faces, all quads, with no flipped faces. It is still exactly symmetric, and every vertex is within 0.0001 mm of the head (`vertexDistance` 3e-8 m). The largest distance of a face centre is 3.8 mm, where flat quads sag under the cheekbones. The neck now ends in an open loop of 30 edges. Each eye is ringed by two rows of quads, the lips by one row that runs along the mouth line, and the neck by three rings. The poles went from 44 to 90. They sit where a new ring meets the old grid: at the corners of each opening, at the mouth corners and beside the nose. The test of this page checks these numbers.
 
 ### The target
 
@@ -404,7 +404,7 @@ Ordinary polygon edits keep working on a cage and keep it on the surface. A move
 | 3 | 6 | a 3-pole in the middle, joined to a point on each side, with a grid at each corner. |
 | 5 | 10 | a 5-pole in the middle, joined to a point on each side, with a grid at each corner. |
 
-The border needs an even number of edges. An odd one cannot be filled with quads alone and is refused with the count. The inner points come from a Coons patch over the border. They are laid on the target, then relaxed on it for 20 rounds.
+The border needs an even number of edges. An odd one cannot be filled with quads alone and is refused with the count. When the border projects cleanly to a plane, the inner vertices are solved there with a harmonic (Tutte) embedding and, on concave or skewed loops, untangled from a unit-disk pullback with a barrier-regularised Newton solver so no quad folds over itself. When the first corner placement would fold or, on a symmetric loop straddling the mirror plane, would leave an open seam or a folded face, `fillPatch` searches other valid placements for the chosen side count (and other side counts when neither `count` nor `points` is given). Explicit `points` stay pinned to the nearest valid pattern for those corners. The untangled vertices are lifted back onto the target and, on convex borders, relaxed for 20 rounds without accepting any step that turns a face over. If no fold-free fill exists with the chosen corners, `fillPatch` refuses and tells you to pick other corners with `points`, draw a strip across the hole first, or change the side count.
 
 ### Checks
 
@@ -443,32 +443,36 @@ The target's polygons are read once into a surface: a bounding volume tree of it
 
 With symmetry, the side the entry worked on is kept. Its vertices within `weld` of the plane go onto it, and the other side is rebuilt as its exact mirror image, joined along the plane. A vertex where the two halves only touch keeps one copy per side, so the mirror never makes a fan that is not a surface. The stack's starting polygons are placed and mirrored the same way before the first entry. This is what makes a cage follow a changed target.
 
-New faces are joined to the cage through a builder that splits vertices where separate fans of faces touch, then welds those copies as soon as joining them gives a valid surface. `extendLoop` walks each run of open edges, steps square to it along the surface by `amount` divided by `count` per row, and joins new vertices that land within `limit` of open vertices. `fillPatch` chooses the pattern, solves the inner points from a Coons patch over the border, lays them on the target and relaxes them. `relaxOnSurface` moves each free vertex toward its neighbours' mean in the tangent plane and lands it on the surface again, round by round.
+New faces are joined to the cage through a builder that splits vertices where separate fans of faces touch, then welds those copies as soon as joining them gives a valid surface. `drawFace` and `drawStrip` check every new face against the surface normal (or view direction) and refuse flipped, degenerate, bowtie or self-overlapping quads. `extendLoop` walks each run of open edges, steps square to it along the surface by `amount` divided by `count` per row, clamps rows that would overshoot the mirror plane, and joins new vertices that land within `limit` of open vertices only when doing so does not fold the quad. If a row would fold or cross itself, another row or an existing open edge, `extendLoop` pulls the colliding vertices back or shrinks the row to stop short before the crossing; if even the first row cannot advance without folding, it refuses and names the offending edges. `fillPatch` chooses a fold-free pattern, solves and untangles its inner vertices in a normalised flat plane (falling back to a checked 3D Coons patch only when the border does not project simply to one plane), lifts them onto the target and checks every face against the surface normal (and the mirror seam when the loop straddles the symmetry plane). `relaxOnSurface` moves each free vertex toward its neighbours' mean in the tangent plane and lands it on the surface again, round by round, halving or skipping any step that would fold or flip a previously valid face.
 
 The checks read the cage and the surface: valence per vertex, distance by nearest point, and face normals against the target's normal at the face centre. Every step runs in a fixed order, so the same stack gives the same cage on every run.
 
 ### Measured costs
 
-Release build on Apple silicon (M5 Ultra, 36 cores), run with `MERIDIAN_RETOPOLOGY_BENCHMARK=1 swift test -c release --filter RetopologyDrawDocTests`. Each time is the median of five runs on the head and its cage from the example above. Other builds loaded the machine during the run, with a load average of 35 to 46.
+Release build on Apple silicon (M5 Ultra, 36 cores), run with `MERIDIAN_RETOPOLOGY_BENCHMARK=1 swift test -c release --filter RetopologyDrawDocTests`. Each time is the median of five runs on the head and its cage from the example above. Other builds loaded the machine during the run.
 
 | Work | Faces | Time |
 | --- | --- | --- |
-| Preparing the target's surface | 393,216 quads | 357 ms |
+| Preparing the target's surface | 393,216 quads | 343 ms |
 | `drawFace`, one quad on an empty cage, mirrored | 0 to 2 | 0.02 ms |
-| `drawStrip` of 16 quads, mirrored | 0 to 32 | 0.13 ms |
-| `extendLoop`, one row from the neck | 1,196 to 1,226 | 1.8 ms |
-| `fillPatch` of the neck | 1,196 to 1,240 | 2.1 ms |
-| `relaxOnSurface`, whole cage, 10 rounds | 1,196 | 22 ms |
-| `transform` of every vertex, each laid on the surface | 1,196 | 2.6 ms |
-| Checks | 1,196 | 5.4 ms |
-| The whole stack of 11 entries, from its start | 1,196 | 20 ms |
+| `drawStrip` of 16 quads, mirrored | 0 to 32 | 0.14 ms |
+| `extendLoop`, one row from the neck | 1,210 to 1,240 | 3.3 ms |
+| `fillPatch` of the neck | 1,210 to 1,266 | 5.1 ms |
+| `relaxOnSurface`, whole cage, 10 rounds | 1,210 | 35 ms |
+| `transform` of every vertex, each laid on the surface | 1,210 | 2.1 ms |
+| Checks | 1,210 | 4.0 ms |
+| The whole stack of 11 entries, from its start | 1,210 | 109 ms |
 
-Each `shapeEdits` and `retopologyInfo` call of the example took 50 to 70 ms through the agent, which includes rebuilding the stack and writing the shape. The surface is prepared once and kept, so drawing costs a few milliseconds per entry. The automatic cage is the slow step: `retopologizeMesh` on the 786,432 triangles of the head took 56 s in this run, and up to 76 s under heavier load.
+Each `shapeEdits` and `retopologyInfo` call of the example took 50 to 150 ms through the agent, which includes rebuilding the stack and writing the shape. The surface is prepared once and kept, so drawing costs a few milliseconds per entry. The automatic cage is the slow step: `retopologizeMesh` on the 786,432 triangles of the head took 56 s in this run, and up to 76 s under heavier load.
 
 ### Limits
 
 - A point is placed at the nearest point of the target. A point given far inside a strongly curved target can land beside where it was meant to go. Give `normal`, or draw by pixels, to cast along a direction instead.
-- With symmetry, rows grown under an overhang, such as the neck just under the jaw, can fold over each other. The mirror then refuses the edit, or the checks report flipped faces. Start the rows lower, or relax them, as the example does for the neck.
+- With symmetry, `extendLoop` stops rows at the mirror plane, and any drawing edit whose result would fold or flip faces when mirrored is refused. A `fillPatch` loop that straddles the mirror plane searches for a seam-aligned pattern so mirroring does not open a gap along the plane, which adds candidate checks compared with an off-plane patch.
+- `fillPatch` can still refuse a deeply concave hole or a choice of explicit `points` when no fold-free quad layout fits those corners, returning a message suggesting other `points`, a strip across the hole first, or a different side count. Strongly non-planar loops that cannot project simply to a single plane fall back to a checked 3D Coons patch and are refused if it folds.
+- `fillPatch` untangling allows a simple concave (dart) quad at a fixed reflex boundary corner, such as a 4-edge arrowhead, where both triangles along its interior diagonal face outward.
+- `extendLoop` stops short when a row would fold or cross itself, another row or an existing open edge, or refuses naming the edges when even a tiny step cannot advance without folding. A row that stops short may end closer than `amount` or add fewer than `count` rows.
+- `drawFace` and `drawStrip` refuse flipped, degenerate, bowtie and self-overlapping quads. Ordinary polygon edits such as `transform` are not fold-checked; `relaxOnSurface` never flips or folds a face that was already valid, and leaves already-flipped faces alone unless the move keeps them valid.
 - `drawStrip` cannot close a loop on itself. Draw the ring in two strips, or grow it with `extendLoop`.
 - A border with an odd number of edges cannot be filled with quads. Add or remove a face on its rim first.
 - A drawn face that only touches the cage at a corner keeps its own copy of that vertex until a shared edge joins them.
