@@ -73,8 +73,12 @@ struct History {
     static let sculptBudget = 1 << 30
     static let coalesceWindow: TimeInterval = 1.5
 
+    /// Active sculpt undo byte budget for this history; defaults to `Self.sculptBudget` (1 GiB).
+    var sculptBudget = Self.sculptBudget
     private(set) var undo = [HistoryRecord]()
     private(set) var redo = [HistoryRecord]()
+    /// Total sculpt undo steps dropped oldest-first since the history was last cleared.
+    private(set) var droppedSculptSteps = 0
     /// Named session checkpoints per sculpt: label -> undo count (0...undo.count + redo.count). Not saved.
     private(set) var checkpoints: [String: [String: Int]] = [:]
 
@@ -84,6 +88,7 @@ struct History {
         undo.removeAll()
         redo.removeAll()
         checkpoints.removeAll()
+        droppedSculptSteps = 0
     }
 
     mutating func setCheckpoint(_ label: String, for sculpt: String) {
@@ -102,7 +107,9 @@ struct History {
     }
 
     /// Merge a continuous adjustment of the same objects into the previous step.
-    mutating func push(_ record: HistoryRecord) {
+    /// Returns the number of oldest sculpt undo steps dropped to stay within budget.
+    @discardableResult
+    mutating func push(_ record: HistoryRecord) -> Int {
         redo.removeAll(keepingCapacity: true)
         checkpoints = checkpoints.compactMapValues { table in
             let kept = table.filter { $0.value <= undo.count }
@@ -121,7 +128,7 @@ struct History {
             last.after = record.after
             last.time = record.time
             undo[undo.count - 1] = last
-            return
+            return 0
         }
         // A continuous scene-level edit, such as dragging a shared material's colour,
         // keeps the oldest image so one undo returns to before the whole adjustment.
@@ -131,7 +138,7 @@ struct History {
             last.after = record.after
             last.time = record.time
             undo[undo.count - 1] = last
-            return
+            return 0
         }
         // A continuous change of one paint layer setting, such as dragging its opacity, keeps the first state.
         if let key = record.coalesce, let last = undo.last, last.coalesce == key,
@@ -144,23 +151,30 @@ struct History {
             merged.after = record.after
             merged.time = record.time
             undo[undo.count - 1] = merged
-            return
+            return 0
         }
         undo.append(record)
-        trim()
+        return trim()
     }
 
-    private mutating func dropOldest(_ count: Int) {
-        guard count > 0 else { return }
+    private mutating func dropOldest(_ count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        let droppedSculpt = undo.prefix(count).reduce(0) { total, record in
+            if case .sculpt = record.change { return total + 1 }
+            return total
+        }
+        droppedSculptSteps += droppedSculpt
         undo.removeFirst(count)
         checkpoints = checkpoints.compactMapValues { table in
             let kept = table.compactMapValues { $0 >= count ? $0 - count : nil }
             return kept.isEmpty ? nil : kept
         }
+        return droppedSculpt
     }
 
-    private mutating func trim() {
-        if undo.count > Self.depth { dropOldest(undo.count - Self.depth) }
+    private mutating func trim() -> Int {
+        var dropped = 0
+        if undo.count > Self.depth { dropped += dropOldest(undo.count - Self.depth) }
         var bytes = 0, sculpt = 0
         for (i, record) in undo.enumerated().reversed() {
             switch record.change {
@@ -169,8 +183,12 @@ struct History {
             case .sculpt(let step): sculpt += step.footprint
             case .entities: continue
             }
-            if bytes > Self.sceneBudget || sculpt > Self.sculptBudget { dropOldest(i + 1); return }
+            if bytes > Self.sceneBudget || sculpt > sculptBudget {
+                dropped += dropOldest(i + 1)
+                return dropped
+            }
         }
+        return dropped
     }
 
     mutating func popUndo() -> HistoryRecord? { undo.popLast() }
@@ -179,6 +197,14 @@ struct History {
     mutating func pushUndo(_ record: HistoryRecord) { undo.append(record) }
 
     var footprint: Int { (undo + redo).reduce(0) { $0 + $1.footprint } }
+
+    /// Estimated bytes held by sculpt undo and redo steps alone.
+    var sculptFootprint: Int {
+        (undo + redo).reduce(0) { total, record in
+            if case .sculpt(let step) = record.change { return total + step.footprint }
+            return total
+        }
+    }
 }
 
 extension EntityDelta {

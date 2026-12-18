@@ -80,6 +80,17 @@ struct HistoryList: View {
                     .font(.system(size: 10)).foregroundStyle(Ink.muted)
             }.padding(.horizontal, 12).frame(height: 32)
             Divider()
+            if let notice = editor.historyNotice {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "clock.badge.exclamationmark").foregroundStyle(Ink.gold).font(.system(size: 11))
+                    Text(notice).font(.system(size: 10.5)).foregroundStyle(Ink.gold).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button { editor.historyNotice = nil } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.muted)
+                    }.buttonStyle(.plain).help("Dismiss notice")
+                }.padding(.horizontal, 10).padding(.vertical, 6).background(Ink.gold.opacity(0.08))
+                Divider()
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {
