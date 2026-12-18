@@ -24,6 +24,8 @@ struct GroomBrush: Equatable {
     var density: Float = 2000
     /// Seed incremented after each `add` stroke so repeated dabs stay deterministic.
     var seed: UInt64 = 1
+    /// Keep moved points of `comb`, `puff`, `smooth`, `clump` and `part` outside the scalp.
+    var collision = true
 
     static let radii: ClosedRange<Float> = 0.0005...5
 
@@ -42,7 +44,8 @@ struct GroomBrush: Equatable {
             amount: tool == .length ? amount : nil,
             density: tool == .add ? density : nil,
             seed: tool == .add ? seed : nil,
-            view: tool == .cut ? view : nil
+            view: tool == .cut ? view : nil,
+            collision: collision ? nil : false
         )
     }
 }
