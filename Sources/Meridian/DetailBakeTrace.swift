@@ -62,7 +62,8 @@ public enum DetailBake {
                                 coverage: Double = 0.7) throws -> Estimate {
         try options.validate()
         let texels = options.width * options.height, computed = options.computed
-        let channels = computed.reduce(0) { $0 + $1.channels } + (computed.contains(.orm) ? 0 : 0)
+        // Every computed map holds one float plane per channel; the packed ORM map is built at the end.
+        let channels = computed.reduce(0) { $0 + $1.channels }
         let planes = texels * channels * 4
         let fill = texels * (1 + 4 + 4)
         let trees = highTriangles * 120 + lowTriangles * 200
@@ -73,9 +74,11 @@ public enum DetailBake {
         if computed.contains(.cavity) { hemisphere += Double(options.rays) * 0.4 }
         if computed.contains(.thickness) { hemisphere += Double(options.rays) * 1.6 }
         let rays = primary + covered * hemisphere
-        // Measured: about 50 ns per ray against a million triangles on all cores, growing with the log of the count.
+        // Measured on an M5 Ultra with 36 cores: 1.4 core-microseconds per ray against a million triangles,
+        // growing with the log of the count; 0.3 s per million triangles to build the trees; 11 ns per texel to fill.
         let depth = max(1, log2(Double(max(highTriangles, 2)))) / 20
-        let seconds = rays * 50e-9 * depth * 24 / Double(max(1, ProcessInfo.processInfo.activeProcessorCount))
+        let cores = Double(max(1, ProcessInfo.processInfo.activeProcessorCount))
+        let seconds = rays * 1.4e-6 * depth / cores + Double(highTriangles + lowTriangles) * 3e-7 + Double(texels) * 1.1e-8
         return Estimate(bytes: planes + fill + trees, rays: Int(rays), seconds: seconds)
     }
 }
@@ -137,14 +140,11 @@ final class DetailBakeTracer: @unchecked Sendable {
     let computed: Set<DetailBakeMap>
     let width, height: Int
     private let triangles: [RasterTriangle?]
-    private let tangents: [(V3, V3)]
     private let bins: [[Int32]]
     private let offsets: [V2]
-    private let hemisphere: [V3]
-    private let curvature: [Float]
     private let identity: [Int32]
     private let identityColors: [V3]
-    let occlusionDistance, cavityDistance, thicknessDistance, curvatureRadius, epsilon: Float
+    private let kernel: DetailBakeKernel
 
     /// Output planes. Height holds metres until `finish`.
     let planes: [DetailBakeMap: TexturePlane]
@@ -177,15 +177,6 @@ final class DetailBakeTracer: @unchecked Sendable {
             guard length(cross(ab, ac)) > 1e-6 * longest else { return nil }
             return RasterTriangle(low.uvs[a] * size, low.uvs[b] * size, low.uvs[c] * size, width: w, height: h)
         }
-        // The renderers' own frame: dP/du and dP/dv of each triangle.
-        tangents = (0..<low.triangles.count).map { t in
-            let (a, b, c) = low.corners(t)
-            let e1 = low.positions[b] - low.positions[a], e2 = low.positions[c] - low.positions[a]
-            let s = low.uvs[b] - low.uvs[a], q = low.uvs[c] - low.uvs[a]
-            let det = s.x * q.y - s.y * q.x
-            guard det != 0 else { return (.zero, .zero) }
-            return ((e1 * q.y - e2 * s.y) / det, (e2 * s.x - e1 * q.x) / det)
-        }
         let bandCount = (height + Self.bandRows - 1) / Self.bandRows
         var bins = [[Int32]](repeating: [], count: bandCount)
         for (t, triangle) in triangles.enumerated() {
@@ -195,18 +186,6 @@ final class DetailBakeTracer: @unchecked Sendable {
         self.bins = bins
         let n = options.samples == 16 ? 4 : (options.samples == 4 ? 2 : 1)
         offsets = (0..<options.samples).map { V2((Float($0 % n) + 0.5) / Float(n), (Float($0 / n) + 0.5) / Float(n)) }
-        let rays = options.rays
-        hemisphere = (0..<rays).map { i in
-            let s = (Float(i) + 0.5) / Float(rays), a = Float(i) * 2.39996323
-            return V3(cosf(a) * sqrtf(s), sinf(a) * sqrtf(s), sqrtf(1 - s))
-        }
-        let diagonal = max(high.diagonal, 1e-6)
-        occlusionDistance = options.occlusionDistance ?? 0.25 * diagonal
-        cavityDistance = options.cavityDistance ?? 0.02 * diagonal
-        thicknessDistance = options.thicknessDistance ?? 0.25 * diagonal
-        curvatureRadius = options.curvatureRadius ?? 0.01 * diagonal
-        epsilon = max(1e-5 * diagonal, 1e-7)
-        curvature = options.computed.contains(.curvature) ? high.curvature() : []
         // One colour per part, or per distinct material name in part order.
         var names: [String: Int32] = [:]
         var identity: [Int32] = []
@@ -225,6 +204,8 @@ final class DetailBakeTracer: @unchecked Sendable {
         var planes: [DetailBakeMap: TexturePlane] = [:]
         for map in options.computed where map != .orm { planes[map] = TexturePlane(width: width, height: height, channels: map.channels) }
         self.planes = planes
+        kernel = DetailBakeKernel(high: high, low: low, groups: groups, cage: cage, options: options, planes: planes,
+                                  identity: identity, colors: identityColors)
         state = .allocate(capacity: width * height)
         state.initialize(repeating: 0)
         bandResults = []
@@ -281,23 +262,6 @@ final class DetailBakeTracer: @unchecked Sendable {
         return self
     }
 
-    private struct Sample {
-        var lowTriangle = 0, highTriangle = 0, occluder = 0
-        var weights = V3.zero, highWeights = V3.zero
-        var point = V3.zero, normal = V3.zero, tangent = V3.zero, bitangent = V3.zero
-        var hit = V3.zero, highNormal = V3.zero, face = V3.zero
-    }
-
-    @inline(__always) private static func spin(_ x: Int, _ y: Int) -> Float {
-        var h = UInt32(truncatingIfNeeded: x) &* 0x9E37_79B1 ^ UInt32(truncatingIfNeeded: y) &* 0x85EB_CA77
-        h ^= h >> 15
-        h &*= 0x2C1B_3C6D
-        h ^= h >> 12
-        h &*= 0x297A_2D39
-        h ^= h >> 15
-        return Float(h >> 8) / 16_777_216
-    }
-
     private func trace(band: Int) -> Band {
         let samples = options.samples, rows = Self.bandRows, top = band * rows, bottom = min(height, top + rows)
         let texels = (bottom - top) * width
@@ -324,7 +288,9 @@ final class DetailBakeTracer: @unchecked Sendable {
         let cells = Self.regionCells
         result.missedCells = [Int32](repeating: 0, count: cells * cells)
         result.overlapCells = result.missedCells
-        var hits: [Sample] = []
+        // One copy per band: the loops below then read it without touching shared reference counts.
+        let kernel = self.kernel
+        var hits: [DetailBakeKernel.Sample] = []
         hits.reserveCapacity(samples)
         for y in top..<bottom {
             for x in 0..<width {
@@ -334,7 +300,7 @@ final class DetailBakeTracer: @unchecked Sendable {
                 for s in 0..<samples where owner[texel * samples + s] >= 0 {
                     covered = true
                     result.rays += 1
-                    if let hit = sample(Int(owner[texel * samples + s]), lambda[texel * samples + s]) { hits.append(hit) }
+                    if let hit = kernel.sample(Int(owner[texel * samples + s]), lambda[texel * samples + s]) { hits.append(hit) }
                 }
                 guard covered else { continue }
                 let cell = (y * cells / height) * cells + x * cells / width
@@ -350,147 +316,10 @@ final class DetailBakeTracer: @unchecked Sendable {
                     continue
                 }
                 state[index] = 1
-                result.rays += write(hits, x: x, y: y, at: index, band: &result)
+                result.rays += kernel.write(hits, x: x, y: y, at: index, band: &result)
             }
         }
         return result
-    }
-
-    /// The ray of one low sample and where it meets the high model.
-    @inline(__always) private func sample(_ t: Int, _ w: V3) -> Sample? {
-        let (a, b, c) = low.corners(t)
-        var s = Sample()
-        s.lowTriangle = t
-        s.weights = w
-        s.point = low.positions[a] * w.x + low.positions[b] * w.y + low.positions[c] * w.z
-        var n = normalized(low.normals[a] * w.x + low.normals[b] * w.y + low.normals[c] * w.z)
-        if n == .zero { n = normalized(cross(low.positions[b] - low.positions[a], low.positions[c] - low.positions[a])) }
-        s.normal = n
-        let part = Int(low.triangleParts[t]), group = groups.ofLowPart[part]
-        s.occluder = groups.occluders[part]
-        let ray = cage.ray(low, t, w, at: s.point, normal: n)
-        let tree = groups.trees[group]
-        guard let hit = tree.raycast(from: ray.origin, direction: ray.direction, within: ray.reach, frontOnly: true)
-            ?? tree.raycast(from: ray.origin, direction: ray.direction, within: ray.reach) else { return nil }
-        s.highTriangle = groups.triangle(group, hit.triangle)
-        s.highWeights = hit.weights
-        s.hit = hit.position
-        s.face = hit.normal
-        s.highNormal = high.normal(s.highTriangle, hit.weights)
-        // The tangent frame every renderer rebuilds: dP/du projected off the normal, and
-        // the bitangent turned to agree with dP/dv, so mirrored charts flip it.
-        let (dpdu, dpdv) = tangents[t]
-        let tangent = normalized(dpdu - n * dot(n, dpdu))
-        if tangent != .zero {
-            let b0 = cross(n, tangent)
-            s.tangent = tangent
-            s.bitangent = dot(b0, dpdv) < 0 ? -b0 : b0
-        }
-        return s
-    }
-
-    private func tangentSpace(_ v: V3, _ s: Sample) -> V3 {
-        guard s.tangent != .zero else { return V3(0, 0, 1) }
-        let m = V3(dot(v, s.tangent), dot(v, s.bitangent), dot(v, s.normal))
-        return options.flipGreen ? V3(m.x, -m.y, m.z) : m
-    }
-
-    /// Write one texel from its hits. Returns the hemisphere rays traced.
-    private func write(_ hits: [Sample], x: Int, y: Int, at i: Int, band: inout Band) -> Int {
-        let share = 1 / Float(hits.count)
-        func put(_ map: DetailBakeMap, _ v: V3) {
-            guard let plane = planes[map] else { return }
-            plane.channels[0][i] = v.x
-            plane.channels[1][i] = v.y
-            plane.channels[2][i] = v.z
-        }
-        func put(_ map: DetailBakeMap, _ v: Float) { planes[map]?.channels[0][i] = v }
-        if computed.contains(.normal) {
-            let m = normalized(hits.reduce(V3.zero) { $0 + tangentSpace($1.highNormal, $1) })
-            put(.normal, (m == .zero ? V3(0, 0, 1) : m) * 0.5 + V3(repeating: 0.5))
-        }
-        if computed.contains(.objectNormal) {
-            put(.objectNormal, normalized(hits.reduce(V3.zero) { $0 + $1.highNormal }) * 0.5 + V3(repeating: 0.5))
-        }
-        if computed.contains(.height) {
-            let h = hits.reduce(Float(0)) { $0 + dot($1.hit - $1.point, $1.normal) } * share
-            band.heightLow = min(band.heightLow, h)
-            band.heightHigh = max(band.heightHigh, h)
-            put(.height, h)
-        }
-        if computed.contains(.position) {
-            let extent = high.high - high.low, p = hits.reduce(V3.zero) { $0 + $1.hit } * share
-            put(.position, V3(extent.x > 0 ? (p.x - high.low.x) / extent.x : 0.5, extent.y > 0 ? (p.y - high.low.y) / extent.y : 0.5,
-                              extent.z > 0 ? (p.z - high.low.z) / extent.z : 0.5))
-        }
-        if computed.contains(.curvature) {
-            let k = hits.reduce(Float(0)) { sum, s in
-                let (a, b, c) = high.corners(s.highTriangle)
-                return sum + curvature[a] * s.highWeights.x + curvature[b] * s.highWeights.y + curvature[c] * s.highWeights.z
-            } * share
-            put(.curvature, saturate(0.5 + 0.5 * k * curvatureRadius))
-        }
-        if computed.contains(.id) {
-            put(.id, identityColors[Int(identity[Int(high.triangleParts[hits[0].highTriangle])])])
-        }
-        if !computed.isDisjoint(with: [.color, .roughness, .metallic, .emission]) {
-            var color = V3.zero, roughness: Float = 0, metallic: Float = 0, emission = V3.zero
-            for s in hits {
-                let material = high.parts[Int(high.triangleParts[s.highTriangle])].material
-                let (a, b, c) = high.corners(s.highTriangle), w = s.highWeights
-                let uv = high.uvs[a] * w.x + high.uvs[b] * w.y + high.uvs[c] * w.z
-                let albedo = material.albedo.map { $0.sample(uv, lod: 0) } ?? V4(repeating: 1)
-                color += material.color * V3(albedo.x, albedo.y, albedo.z)
-                let orm = material.orm.map { $0.sample(uv, lod: 0) } ?? V4(repeating: 1)
-                roughness += material.roughness * orm.y
-                metallic += material.metallic * orm.z
-                let glow = material.emissionMap.map { $0.sample(uv, lod: 0) } ?? V4(repeating: 1)
-                emission += material.emission * V3(glow.x, glow.y, glow.z)
-            }
-            put(.color, color * share)
-            put(.roughness, roughness * share)
-            put(.metallic, metallic * share)
-            put(.emission, emission * share)
-        }
-        let open = computed.contains(.occlusion) || computed.contains(.bentNormal)
-        guard open || computed.contains(.cavity) || computed.contains(.thickness) else { return 0 }
-        // The rays of a texel are shared out among its hits, each turned by
-        // the same per-texel angle so neighbours do not repeat one pattern.
-        let angle = Self.spin(x, y) * 2 * .pi, cosine = cosf(angle), sine = sinf(angle)
-        var blocked = 0, shallow = 0, through: Float = 0, bent = V3.zero, traced = 0
-        for (r, direction) in hemisphere.enumerated() {
-            let s = hits[r % hits.count], n = s.highNormal
-            let u = normalized(cross(abs(n.x) < 0.8 ? V3(1, 0, 0) : V3(0, 1, 0), n)), v = cross(n, u)
-            let local = V3(direction.x * cosine - direction.y * sine, direction.x * sine + direction.y * cosine, direction.z)
-            let d = u * local.x + v * local.y + n * local.z
-            let face = dot(s.face, n) < 0 ? -s.face : s.face
-            let start = s.hit + face * epsilon
-            let tree = groups.trees[s.occluder]
-            if open {
-                traced += 1
-                if tree.blocks(from: start, to: start + d * occlusionDistance, margin: epsilon) { blocked += 1 }
-                else { bent += tangentSpace(d, s) }
-            }
-            if computed.contains(.cavity) {
-                traced += 1
-                if tree.blocks(from: start, to: start + d * cavityDistance, margin: epsilon) { shallow += 1 }
-            }
-            if computed.contains(.thickness) {
-                traced += 1
-                let inside = s.hit - face * epsilon
-                through += min(thicknessDistance, tree.raycast(from: inside, direction: -d, within: thicknessDistance)?.distance
-                               ?? thicknessDistance)
-            }
-        }
-        let count = Float(hemisphere.count)
-        put(.occlusion, 1 - Float(blocked) / count)
-        put(.cavity, 1 - Float(shallow) / count)
-        put(.thickness, through / (count * thicknessDistance))
-        if computed.contains(.bentNormal) {
-            let m = normalized(bent)
-            put(.bentNormal, (m == .zero ? tangentSpace(hits[0].highNormal, hits[0]) : m) * 0.5 + V3(repeating: 0.5))
-        }
-        return traced
     }
 
     /// Fill, encode and report. Returns the requested maps.
