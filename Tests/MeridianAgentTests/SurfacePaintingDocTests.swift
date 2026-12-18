@@ -5,21 +5,47 @@ import Meridian
 
 /// Runs every JSONL block of Docs/SurfacePainting.md and checks what the prose claims.
 final class SurfacePaintingDocTests: XCTestCase {
-    func testWorkedExampleRunsAsDocumented() throws {
+    /// The JSONL blocks of the page, each a list of lines.
+    private static func blocks() throws -> [[String]] {
         let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let text = try String(contentsOf: repository.appendingPathComponent("Docs/SurfacePainting.md"), encoding: .utf8)
+        var blocks: [[String]] = [], inBlock = false
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("```") {
+                inBlock = line == "```jsonl"
+                if inBlock { blocks.append([]) }
+                continue
+            }
+            if inBlock { blocks[blocks.count - 1].append(String(line)) }
+        }
+        return blocks
+    }
+
+    /// Run one block in a fresh workspace. With MERIDIAN_PAINT_PICTURES set,
+    /// every picture a reply shows is saved there as `<prefix>-<n>.png`.
+    private func run(_ lines: [String], pictures prefix: String) throws -> (results: [JSON], session: AgentSession, root: URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: root) }
         let session = try AgentSession(workspace: root)
-        var results: [JSON] = [], inBlock = false
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            if line.hasPrefix("```") { inBlock = line == "```jsonl"; continue }
-            guard inBlock else { continue }
+        if let folder = ProcessInfo.processInfo.environment["MERIDIAN_PAINT_PICTURES"] {
+            var count = 0
+            session.onRender = { frame, settings, _ in
+                count += 1
+                try frame.png(settings: settings).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(prefix)-\(count).png"))
+            }
+        }
+        var results: [JSON] = []
+        for line in lines {
             let response = try session.execute(Data(line.utf8))
-            XCTAssertTrue(response.ok, String(decoding: response.response, as: UTF8.self))
+            XCTAssertTrue(response.ok, String(decoding: response.response.prefix(900), as: UTF8.self))
             results.append(try XCTUnwrap(JSONDecoder().decode(JSON.self, from: response.response).at("/result")))
         }
+        return (results, session, root)
+    }
+
+    func testWorkedExampleRunsAsDocumented() throws {
+        let (results, session, root) = try run(Self.blocks()[0], pictures: "worked")
+        defer { try? FileManager.default.removeItem(at: root) }
         XCTAssertEqual(results.count, 7)
 
         // The crate covers about 54% of the atlas.
@@ -67,5 +93,23 @@ final class SurfacePaintingDocTests: XCTestCase {
         // Linear wood is a warm brown, green near half its red.
         let wood = colour(at: [0, -0.2, 0.46])
         XCTAssertGreaterThan(wood.y, 0.3 * wood.x, "\(wood)")
+    }
+
+    func testAgentPaintsFromPicturesAlone() throws {
+        let (results, _, root) = try run(Self.blocks()[1], pictures: "agent")
+        defer { try? FileManager.default.removeItem(at: root) }
+        XCTAssertEqual(results.count, 10)
+        // Every reply that shows the document hands back pictures to aim the next strokes at.
+        for i in [1, 3, 4, 5, 6, 7] {
+            guard case .array(let pictures) = try results[i].at("/pictures") else { return XCTFail("line \(i + 1) shows no pictures") }
+            XCTAssertFalse(pictures.isEmpty)
+        }
+        // Every stroke aimed at a sheet found the object: none was split or lost off its edge.
+        XCTAssertEqual(try results[4].at("/strokesAdded"), .integer(6))
+        XCTAssertEqual(try results[5].at("/strokesAdded"), .integer(5))
+        XCTAssertEqual(try results[6].at("/strokesAdded"), .integer(2))
+        XCTAssertEqual(try results[7].at("/strokesAdded"), .integer(1))
+        XCTAssertEqual(try results[8].at("/maps/Weathered~1color"), .string("@textures/Weathered/color.png"))
+        XCTAssertEqual(try results[9].at("/maps/Face~1color"), .string("@textures/Face/color.png"))
     }
 }
