@@ -164,7 +164,9 @@ extension Mesh {
         if (scale.x < 0) != ((scale.y < 0) != (scale.z < 0)) {
             var faces = indices
             for i in stride(from: 0, to: faces.count, by: 3) { faces.swapAt(i + 1, i + 2) }
-            result = Mesh(vertices: transformed, indices: faces)
+            // Turning a triangle over trades its first side for its third.
+            let sides = topology.polygonEdges?.map { ($0 & 2) | ($0 & 1) << 2 | ($0 & 4) >> 2 }
+            result = Mesh(vertices: transformed, indices: faces, strandColumns: 0, polygonEdges: sides)
         } else {
             result = Mesh(deforming: self, vertices: transformed)
         }
