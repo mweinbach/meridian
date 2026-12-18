@@ -9,11 +9,11 @@ extension PolyEdit {
 extension PolyMesh {
     /// Quadric decimation of the triangulated surface. Parts ride along in
     /// a spare vertex channel, so part borders are features that never
-    /// collapse across; UV seams and sharp edges are features too. Flat
-    /// same-part regions merge back into polygons afterwards. Creases do not
-    /// survive: the result has new edges. With `quads`, triangle pairs on
-    /// curved regions join as `trisToQuads` would join them by default.
-    /// Off by default, so stacks saved without it rebuild exactly as before.
+    /// collapse across; UV seams, sharp edges, creases and marked seams are
+    /// tracked along collapses and restored on surviving edges. Flat
+    /// same-part regions merge back into polygons afterwards. With `quads`,
+    /// triangle pairs on curved regions join as `trisToQuads` would join them
+    /// by default. Off by default, so stacks saved without it rebuild as before.
     func decimating(_ edit: PolyEdit) throws -> PolyMesh {
         let render = try mesh(), owner = triangleFaces()
         var vertices = render.vertices
@@ -24,26 +24,28 @@ extension PolyMesh {
         let options = MeshDecimateOptions(targetTriangles: target, maximumError: edit.amount,
                                           sharpAngle: edit.angle.map { $0 * 180 / .pi }, lockBoundaries: edit.modifier.lock ?? false)
         let source = Mesh(vertices: vertices, indices: render.indices)
-        var inputSeams: [SIMD2<UInt32>] = []
-        if seams.contains(true) {
+        var inputMarks: [(UInt32, UInt32, EdgeFlags)] = []
+        if sharp.contains(true) || creases.contains(where: { $0 > 0 }) || seams.contains(true) {
             let tc = triangleCorners()
             var renderVertex = [UInt32](repeating: .max, count: vertexCount)
             for k in tc.indices {
                 let v = corners[tc[k]]
                 if renderVertex[v] == .max { renderVertex[v] = render.indices[k] }
             }
-            for e in 0..<edgeCount where seams[e] {
+            for e in 0..<edgeCount {
+                let flags = edgeFlags(e)
+                guard !flags.isPlain else { continue }
                 let (a, b) = edgeVertices(e)
                 if renderVertex[a] != .max && renderVertex[b] != .max {
-                    inputSeams.append(SIMD2(renderVertex[a], renderVertex[b]))
+                    inputMarks.append((renderVertex[a], renderVertex[b], flags))
                 }
             }
         }
-        let (reduced, keptSeams) = inputSeams.isEmpty
-            ? (try source.decimated(options).mesh, [(Int, Int)]())
-            : try source.decimatedWithSeams(options, seams: inputSeams)
+        let (reduced, keptMarks) = inputMarks.isEmpty
+            ? (try source.decimated(options).mesh, [(Int, Int, EdgeFlags)]())
+            : try source.decimatedWithMarks(options, marks: inputMarks)
         let part = (0..<reduced.indices.count / 3).map { Int(UInt16(bitPattern: reduced.vertices[Int(reduced.indices[3 * $0])].liquid.x)) }
-        let welded = try Self.welding(reduced, parts: part, seams: keptSeams).mesh
+        let welded = try Self.welding(reduced, parts: part, marks: keptMarks, sharpFromNormals: false).mesh
         let merged = try welded.dissolvingLimited([Bool](repeating: true, count: welded.faceCount), angle: 1e-3)
         guard edit.modifier.quads == true else { return merged }
         let all = [Bool](repeating: true, count: merged.faceCount)

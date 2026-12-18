@@ -11,6 +11,10 @@ struct EdgeFlags: Equatable {
     /// A texture seam: where unwrapping cuts by default.
     var seam = false
     var isPlain: Bool { crease == 0 && !sharp && !seam }
+
+    func merged(with other: EdgeFlags) -> EdgeFlags {
+        EdgeFlags(crease: max(crease, other.crease), sharp: sharp || other.sharp, seam: seam || other.seam)
+    }
 }
 
 /// Collects polygons for a new `PolyMesh`. Edge attributes are keyed by vertex
@@ -89,6 +93,12 @@ struct PolyBuilder {
 
     mutating func setFlag(_ a: Int, _ b: Int, _ value: EdgeFlags) {
         flags[EdgeKey(a, b)] = value.isPlain ? nil : value
+    }
+
+    mutating func mergeFlag(_ a: Int, _ b: Int, _ value: EdgeFlags) {
+        guard !value.isPlain else { return }
+        let key = EdgeKey(a, b)
+        flags[key] = flags[key].map { $0.merged(with: value) } ?? value
     }
 
     /// Carry an edge's crease and sharpness to a piece of it.
@@ -209,8 +219,8 @@ struct PolyBuilder {
                 for h in members {
                     copy.corners[h] = clone
                     let a = corners[next(h)], b = corners[prev(h)]
-                    copy.inherit(v, a, to: clone, a)
-                    copy.inherit(v, b, to: clone, b)
+                    copy.inherit(v, a, to: clone, copy.corners[next(h)])
+                    copy.inherit(v, b, to: clone, copy.corners[prev(h)])
                 }
             }
             return try copy.build(keepingUnused: true)

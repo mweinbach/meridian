@@ -152,7 +152,7 @@ extension PolyMesh {
         (builder.groups, builder.weighting) = (mergedGroups(map), normalWeighting)
         for e in 0..<edgeCount where creases[e] != 0 || sharp[e] || seams[e] {
             let (a, b) = edgeVertices(e)
-            if map[a] != map[b] { builder.setFlag(map[a], map[b], edgeFlags(e)) }
+            if map[a] != map[b] { builder.mergeFlag(map[a], map[b], edgeFlags(e)) }
         }
         var faces: [(vertices: [Int], uvs: [V2], part: Int)] = []
         var seen: [[Int]: Int] = [:]

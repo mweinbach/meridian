@@ -106,15 +106,18 @@ extension MeshDecimation {
             }
         }
         guard shared == apexes.count else { return nil }
-        // Never collapse a three-seam triangle or pull a seam onto a boundary edge.
-        if !seam.isEmpty && seamDegree[Int(u)] > 0 {
-            for w in apexes where seam.contains(Self.key(u, w)) {
-                if seam.contains(Self.key(v, w)) { return nil }
-                let incident = kept.reduce(0) { total, t in
-                    let o = Int(t) * 3
-                    return total + ((0..<3).contains(where: { point[o + $0] == w }) ? 1 : 0)
+        // Never collapse a marked triangle onto another marked edge, or pull a seam onto a boundary edge.
+        if !marks.isEmpty && markDegree[Int(u)] > 0 {
+            for w in apexes {
+                guard let flag = marks[Self.key(u, w)] else { continue }
+                if marks[Self.key(v, w)] != nil { return nil }
+                if flag.seam {
+                    let incident = kept.reduce(0) { total, t in
+                        let o = Int(t) * 3
+                        return total + ((0..<3).contains(where: { point[o + $0] == w }) ? 1 : 0)
+                    }
+                    if incident <= 1 { return nil }
                 }
-                if incident <= 1 { return nil }
             }
         }
 
@@ -182,15 +185,22 @@ extension MeshDecimation {
                     featureDegree[Int(w)] += 1
                 }
             }
-            if !seam.isEmpty && seamDegree[Int(u)] > 0 {
-                for w in ring where seam.remove(Self.key(u, w)) != nil {
-                    seamDegree[Int(w)] -= 1
-                    if w != v && seam.insert(Self.key(v, w)).inserted {
-                        seamDegree[Int(v)] += 1
-                        seamDegree[Int(w)] += 1
+            if !marks.isEmpty && markDegree[Int(u)] > 0 {
+                for w in ring {
+                    guard let flag = marks.removeValue(forKey: Self.key(u, w)) else { continue }
+                    markDegree[Int(w)] -= 1
+                    if w != v {
+                        let dst = Self.key(v, w)
+                        if let existing = marks[dst] {
+                            marks[dst] = existing.merged(with: flag)
+                        } else {
+                            marks[dst] = flag
+                            markDegree[Int(v)] += 1
+                            markDegree[Int(w)] += 1
+                        }
                     }
                 }
-                seamDegree[Int(u)] = 0
+                markDegree[Int(u)] = 0
             }
         }
         if entry.blend >= 0, let pair = map.first {

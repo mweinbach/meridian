@@ -68,11 +68,14 @@ struct MeshRepairWork {
     var indices: [UInt32]
     /// The input triangle each triangle descends from, or -1 for a hole cap.
     var source: [Int32]
+    /// Optional source-edge tag (`0...2`, or `0xFF` for interior) per half-edge slot, when tracked.
+    var edgeSource: [UInt8]
     var welded = 0, degenerate = 0, duplicates = 0, flipped = 0, holes = 0, added = 0
 
-    init(vertices: [Vertex], indices: [UInt32]) {
+    init(vertices: [Vertex], indices: [UInt32], edgeSource: [UInt8] = []) {
         self.vertices = vertices
         self.indices = indices
+        self.edgeSource = edgeSource
         source = (0..<Int32(indices.count / 3)).map { $0 }
     }
 
@@ -82,13 +85,16 @@ struct MeshRepairWork {
 
     private mutating func remove(_ triangles: Set<Int>) {
         guard !triangles.isEmpty else { return }
-        var kept: [UInt32] = [], origin: [Int32] = []
+        var kept: [UInt32] = [], origin: [Int32] = [], keptEdges: [UInt8] = []
         kept.reserveCapacity(indices.count)
+        if !edgeSource.isEmpty { keptEdges.reserveCapacity(edgeSource.count) }
         for t in 0..<indices.count / 3 where !triangles.contains(t) {
             kept.append(contentsOf: indices[t * 3..<t * 3 + 3])
             origin.append(source[t])
+            if !edgeSource.isEmpty { keptEdges.append(contentsOf: edgeSource[t * 3..<t * 3 + 3]) }
         }
         (indices, source) = (kept, origin)
+        if !edgeSource.isEmpty { edgeSource = keptEdges }
     }
 
     /// Snap each vertex to the first earlier position within the distance.
@@ -151,7 +157,7 @@ struct MeshRepairWork {
                 remove(removed)
                 continue
             }
-            var modified = Set<Int>(), appended: [UInt32] = [], origin: [Int32] = []
+            var modified = Set<Int>(), appended: [UInt32] = [], origin: [Int32] = [], appendedEdges: [UInt8] = []
             for t in 0..<topology.triangleCount where !modified.contains(t) {
                 let p = (0..<3).map { topology.positions[Int(topology.corners[t * 3 + $0])] }
                 guard Self.isFlat(p[0], p[1], p[2]) else { continue }
@@ -182,6 +188,12 @@ struct MeshRepairWork {
                     indices[topology.next(other)] = index
                     appended.append(contentsOf: [index, y, d])
                     origin.append(source[other / 3])
+                    if !edgeSource.isEmpty {
+                        let s0 = other, s1 = topology.next(other)
+                        let e0 = edgeSource[s0], e1 = edgeSource[s1]
+                        edgeSource[s1] = 0xFF
+                        appendedEdges.append(contentsOf: [e0, e1, 0xFF])
+                    }
                     modified.insert(other / 3)
                 }
                 removed.insert(t)
@@ -191,6 +203,7 @@ struct MeshRepairWork {
             degenerate += removed.count
             indices.append(contentsOf: appended)
             source.append(contentsOf: origin)
+            if !edgeSource.isEmpty { edgeSource.append(contentsOf: appendedEdges) }
             remove(removed)
         }
     }
