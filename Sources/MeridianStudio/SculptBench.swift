@@ -156,7 +156,10 @@ enum SculptHandle: Equatable {
         if next.isDynamicTopology && grew {
             try live.resize(vertices: max(live.vertexCount, nextV), triangles: max(live.triangleCount, nextT))
             for p in partLives.keys.sorted() {
-                try partLives[p]?.resize(vertices: max(partLives[p]!.vertexCount, nextV), triangles: max(partLives[p]!.triangleCount, nextT))
+                if var pm = partLives[p] {
+                    try pm.resize(vertices: max(pm.vertexCount, nextV), triangles: max(pm.triangleCount, nextT))
+                    partLives[p] = pm
+                }
             }
         }
         if !update.vertexPages.isEmpty {

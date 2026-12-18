@@ -149,7 +149,7 @@ extension Sculpt {
         let full = mesh()
         let fullVertices = full.vertices
         let fullIndices = full.indices
-        let fullSides = full.topology.polygonEdges
+        let fullSides = full.topology.polygonEdges ?? []
         let triCount = fullIndices.count / 3
         let extras = dynamic == nil ? topology.layout.extras : []
         let baseCount = dynamic == nil ? vertexCount : vertexSlotCount
@@ -350,7 +350,7 @@ extension Game {
               let pieces = (assets.sculptPartMeshes[name] ?? (try? sculpt.partMeshes())) else { return nil }
         let mats = assets.sculptPartMaterials[name] ?? []
         let parts = pieces.map { piece -> Model.Part in
-            let entry = mats.indices.contains(piece.part) ? mats[piece.part] : (Material(), nil)
+            let entry: (material: Material, name: String?) = mats.indices.contains(piece.part) ? mats[piece.part] : (Material(), nil)
             return Model.Part(mesh: piece.mesh, material: entry.material, materialName: entry.name)
         }
         return Model(parts: parts)
@@ -362,7 +362,7 @@ extension Game {
         guard let mats = assets.resolvedPartMaterials(for: name), !mats.isEmpty,
               let pieces = assets.resolvedPartMeshes(for: name) else { return nil }
         return pieces.map { piece in
-            let entry = mats.indices.contains(piece.part) ? mats[piece.part] : (Material(), nil)
+            let entry: (material: Material, name: String?) = mats.indices.contains(piece.part) ? mats[piece.part] : (Material(), nil)
             return Model.Part(mesh: piece.mesh, material: entry.material, materialName: entry.name)
         }
     }

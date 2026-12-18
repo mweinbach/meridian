@@ -78,7 +78,8 @@ public struct BrushSample: Codable, Sendable, Equatable {
 
     static func lerpTilt(_ a: V2?, _ b: V2?, _ t: Float) -> V2? {
         guard a != nil || b != nil else { return nil }
-        return mix(a ?? .zero, b ?? .zero, t)
+        let start = a ?? .zero, end = b ?? .zero
+        return start + (end - start) * t
     }
 
     static func lerpRotation(_ a: Float?, _ b: Float?, _ t: Float) -> Float? {

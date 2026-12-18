@@ -105,7 +105,7 @@ extension AgentSession {
             let carried = materials ?? game.sculptMaterials(name)
             if look.isScene, tints == nil, !carried.isEmpty {
                 parts = try sculpt.partMeshes(hiding: hiding).map { piece in
-                    let entry = carried.indices.contains(piece.part) ? carried[piece.part] : (Material(color: V3(repeating: 0.52)), nil)
+                    let entry: (material: Material, name: String?) = carried.indices.contains(piece.part) ? carried[piece.part] : (Material(color: V3(repeating: 0.52)), nil)
                     return Model.Part(mesh: piece.mesh, material: entry.material, materialName: entry.name)
                 }
             } else {
