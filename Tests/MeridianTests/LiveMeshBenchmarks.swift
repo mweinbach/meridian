@@ -132,5 +132,83 @@ final class LiveMeshBenchmarks: XCTestCase {
             }
         }
     }
+
+    /// What a modeling view adds to a frame of the million-vertex sheet, and what a change of tints costs.
+    @MainActor func testCostOfModelingViews() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MERIDIAN_MESH_BENCHMARK"] == "1", "Set MERIDIAN_MESH_BENCHMARK=1")
+        guard let device = MTLCreateSystemDefaultDevice(), MetalModelingAssets.isSupported(device) else {
+            throw XCTSkip("This GPU draws no modeling views")
+        }
+        let side = 1000
+        let sheet = LiveFixtures.sheet(side) { u, v in 0.02 * sinf(40 * u) * cosf(36 * v) }
+        let sides = (0..<sheet.indices.count / 3).map { UInt8($0 % 2 == 0 ? 3 : 6) }
+        let settings = try RenderSettings(width: 1920, height: 1080)
+        let eye = D3(0, -0.9, 0.9)
+        var marked = ModelingDisplay(ModelingView(shading: .matcap, matcap: .chrome, cavity: 1, wireframe: true))
+        marked.addRing(at: V3(0.1, 0.1, 0), normal: V3(0, 0, 1), radius: 0.08, innerRadius: 0.04, symmetry: BrushSymmetry(mirror: ["x"]))
+        marked.addPlanes(of: BrushSymmetry(mirror: ["x"]))
+        let views: [(String, ModelingDisplay?)] = [
+            ("scene", nil), ("clay", ModelingDisplay(ModelingView(shading: .clay))),
+            ("clay, flat", ModelingDisplay(ModelingView(shading: .clay, flat: true))),
+            ("clay, cavity 1", ModelingDisplay(ModelingView(shading: .clay, cavity: 1))),
+            ("clay, wireframe", ModelingDisplay(ModelingView(shading: .clay, wireframe: true))),
+            ("scene, cavity 1, wireframe", ModelingDisplay(ModelingView(cavity: 1, wireframe: true))),
+            ("chrome, cavity 1, wireframe, two rings, a plane", marked),
+        ]
+        var live = try LiveMesh(vertices: sheet.vertices, indices: sheet.indices, polygonEdges: sides)
+        func scene(_ display: ModelingDisplay?) -> RenderScene {
+            var draw = Draw(mesh: live.mesh, material: Material(color: V3(0.7, 0.62, 0.55), roughness: 0.6), offset: V3(D3.zero - eye))
+            draw.display = display
+            return RenderScene(camera: Camera(position: eye, pitch: 0.75, fovY: 0.8, near: 0.01), draws: [draw], fogDensity: 0)
+        }
+        for backend in [AppleRenderer.Backend.classic, .automatic] {
+            let renderer = try AppleRenderer(backend: backend)
+            let target = try metalTarget(.bgra8Unorm_srgb, width: 1920, height: 1080, device: renderer.device, usage: [])
+            func frame(_ display: ModelingDisplay?, count: Int, change: (() throws -> Void)? = nil) throws -> Double {
+                var whole = [Double]()
+                for _ in 0..<count {
+                    whole.append(try milliseconds {
+                        try change?()
+                        try renderer.submit(scene(display), settings: settings, to: .offscreen(target))?()
+                    })
+                }
+                return median(whole)
+            }
+            var plain = 0.0
+            for (name, display) in views {
+                _ = try frame(display, count: 12)
+                let time = try frame(display, count: 60)
+                if display == nil { plain = time }
+                print(String(format: "BENCH %@, view %@: frame %.3f ms (%+.3f)", renderer.name, name, time, time - plain))
+            }
+            // A mask painted under a brush: the tints of a dab change every frame.
+            let clay = ModelingDisplay(ModelingView(shading: .clay))
+            for count in [10_000, 100_000] {
+                let ranges = dab(count, side: side, centre: (x: 520, y: 380))
+                let total = ranges.reduce(0) { $0 + $1.count }
+                var round = 0
+                let paint = {
+                    round += 1
+                    try live.tint(ranges, with: [VertexTint](repeating: .mask(Float(round % 5) / 4), count: total))
+                }
+                try paint()
+                _ = try frame(clay, count: 8)
+                let still = try frame(clay, count: 40)
+                _ = try frame(clay, count: 6, change: paint)
+                let painted = try frame(clay, count: 60, change: paint)
+                print(String(format: "BENCH %@, clay with tints: frame %.3f ms; tinting a dab of %d vertices every frame %.3f ms (%+.3f), %d KiB copied",
+                             renderer.name, still, total, painted, painted - still, renderer.liveUploadBytes / 1024))
+            }
+            live.clearTints()
+        }
+        let software = SoftwareRenderer()
+        var plain = 0.0
+        for (name, display) in views {
+            var times = [Double]()
+            for _ in 0..<5 { times.append(milliseconds { _ = software.render(scene(display), settings: settings) }) }
+            if display == nil { plain = median(times) }
+            print(String(format: "BENCH software renderer, view %@: frame %.1f ms (%+.1f)", name, median(times), median(times) - plain))
+        }
+    }
     #endif
 }

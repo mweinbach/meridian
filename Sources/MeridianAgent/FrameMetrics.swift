@@ -18,6 +18,8 @@ struct FrameMetrics: Encodable {
     let meanLuminance: Double
     let peakLuminance: Double
     let fingerprint: String
+    /// For a preview of geometry: each picture in the image, the view it was drawn with and where it lies.
+    var pictures: [PreviewPicture]?
 
     init(_ image: HDRFrame, settings: RenderSettings, scene: RenderScene, tick: Int, samples: Int?, bounces: Int?,
          renderer: String, textureResidency: TextureResidency? = nil, emitters: EmitterReport? = nil) throws {
