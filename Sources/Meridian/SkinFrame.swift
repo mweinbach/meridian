@@ -32,6 +32,9 @@ extension SkinMesher {
     /// Orthonormal pair `(b1, b2)` spanning the plane perpendicular to unit `n`.
     /// When `n` lies on a world axis, chooses the standard remaining world axes so
     /// degenerate (single-point or collinear) graphs match world `(X, Y, Z)`.
+    /// For straight chains (all points within `1e-4 * size` of one line), both
+    /// mirrored and unmirrored graphs take `b1` by projecting world `+X`
+    /// perpendicular to `n` when `|n.x| < 0.7`, and world `+Y` otherwise.
     private static func chartBasis(orthogonalTo n: D3, axis: Int) -> (D3, D3) {
         if axis == 0 { return (D3(0, 1, 0), D3(0, 0, 1)) }
         if axis == 1 { return (D3(1, 0, 0), D3(0, 0, 1)) }
@@ -305,10 +308,13 @@ extension SkinMesher {
         return v - m.normal * dot(v, m.normal)
     }
 
-    /// Detects a reflection plane of `graph` (preserving points, `radii`, `secondRadii`, and `links`).
-    /// Checks world axes `[0, 2, 1]` and, when none is the sole plane, the graph's principal axes so
-    /// mirrored graphs rotated in 3D retain their mirror plane. When multiple non-trivial planes exist,
-    /// chooses rotation-invariantly by the lowest-index swapped vertex (and largest offset from the plane).
+    /// Detects a reflection plane of `graph` (preserving points, `radii`, `secondRadii`, `flatEnds`,
+    /// and `links`) within `1e-5` of the graph's bounding-sphere diameter (`invariantSize`).
+    /// Checks world axes `[0, 2, 1]`, raw covariance principal axes, and candidate normals `p[i] - p[j]`
+    /// from compatible vertex pairs so tilted mirror planes stay detected even when two covariance
+    /// eigenvalues are equal or close enough for float-rotation drift to tilt an eigenvector.
+    /// When multiple non-trivial planes exist, chooses rotation-invariantly by the lowest-index
+    /// swapped vertex (and largest offset from the plane).
     static func detectMirror(of graph: SkinGraph) -> Mirror? {
         let p = graph.points.map(D3.init)
         let radii = graph.radii.map(Double.init)
@@ -397,12 +403,85 @@ extension SkinMesher {
                 nonTrivial.append(m)
             }
         }
-        // Check principal axes for tilted mirror planes (skip those already matching a world candidate).
-        let (v0, v1, v2) = principalAxes3D(points: p, radii: radii, size: invSize)
+        // Check raw covariance principal axes for tilted mirror planes (skip those already matching a world candidate).
+        let (wCenter, _, (v0, v1, v2), covTrace) = eigenCovariance3D(points: p, weights: radii)
         for cand in [v0, v1, v2] {
             if nonTrivial.contains(where: { abs(dot($0.normal, cand)) > 1.0 - 1e-6 }) { continue }
-            if let m = checkPlane(axis: -1, rawNormal: cand) {
+            if let m = checkPlane(axis: -1, rawNormal: cand),
+               !nonTrivial.contains(where: { $0.map == m.map }) {
                 nonTrivial.append(m)
+            }
+        }
+        // Check candidate normals from compatible vertex pairs `p[i] - p[j]` (exact mirror normal
+        // direction with no division by covariance eigenvalue gaps, so near-equal or tied eigenvalues
+        // still find every tilted mirror plane).
+        if p.count >= 2 {
+            var deg = [Int](repeating: 0, count: p.count)
+            var nbSingle = [Int](repeating: -1, count: p.count)
+            for link in graph.links {
+                let a = link[0], b = link[1]
+                deg[a] += 1; deg[b] += 1
+                nbSingle[a] = b; nbSingle[b] = a
+            }
+            var centroid = D3.zero
+            for pt in p { centroid += pt }
+            centroid /= Double(p.count)
+            let distC = p.map { pt -> Double in
+                let d = pt - centroid
+                return (d * d).sum().squareRoot()
+            }
+            var c00 = 0.0, c01 = 0.0, c02 = 0.0, c11 = 0.0, c12 = 0.0, c22 = 0.0
+            let hasCov = covTrace > 1e-30
+            if hasCov {
+                let inv = 1.0 / covTrace
+                for i in p.indices {
+                    let d = p[i] - wCenter, wi = radii[i] * inv
+                    c00 += wi * d.x * d.x; c01 += wi * d.x * d.y; c02 += wi * d.x * d.z
+                    c11 += wi * d.y * d.y; c12 += wi * d.y * d.z; c22 += wi * d.z * d.z
+                }
+            }
+            let order = Array(p.indices).sorted { distC[$0] < distC[$1] }
+            let distTol = 4 * tolerance
+            var pairCands: [(Double, D3)] = []
+            for a in order.indices {
+                let i = order[a], di = distC[i], degi = deg[i], fi = flatSet.contains(i)
+                let ri = radii[i], r2i = radii2[i], nbi = nbSingle[i]
+                var b = a + 1
+                while b < order.count && distC[order[b]] - di <= distTol {
+                    let j = order[b]
+                    b += 1
+                    guard deg[j] == degi, flatSet.contains(j) == fi,
+                          abs(radii[j] - ri) <= tolerance, abs(radii2[j] - r2i) <= tolerance else { continue }
+                    if degi == 1 {
+                        let nbj = nbSingle[j]
+                        guard deg[nbj] == deg[nbi], abs(distC[nbj] - distC[nbi]) <= distTol,
+                              abs(radii[nbj] - radii[nbi]) <= tolerance else { continue }
+                    }
+                    let diff = p[i] - p[j]
+                    let len = (diff * diff).sum().squareRoot()
+                    guard len > tolerance else { continue }
+                    let n = diff / len
+                    if hasCov {
+                        let cn = D3(c00 * n.x + c01 * n.y + c02 * n.z,
+                                    c01 * n.x + c11 * n.y + c12 * n.z,
+                                    c02 * n.x + c12 * n.y + c22 * n.z)
+                        let res = cn - n * dot(n, cn)
+                        if (res * res).sum() > 1e-6 { continue }
+                    }
+                    pairCands.append((len, n))
+                }
+            }
+            // Test widest pairs first so the most accurate normal vector runs first.
+            if pairCands.count > 1 { pairCands.sort { $0.0 > $1.0 } }
+            var tested: [D3] = []
+            for (_, cand) in pairCands {
+                if nonTrivial.contains(where: { abs(dot($0.normal, cand)) > 1.0 - 1e-6 }) { continue }
+                if tested.contains(where: { abs(dot($0, cand)) > 1.0 - 1e-12 }) { continue }
+                if let m = checkPlane(axis: -1, rawNormal: cand) {
+                    if !nonTrivial.contains(where: { $0.map == m.map }) { nonTrivial.append(m) }
+                } else {
+                    tested.append(cand)
+                }
             }
         }
         if nonTrivial.isEmpty { return nil }
@@ -419,6 +498,7 @@ extension SkinMesher {
             if ra.0 != rb.0 { return ra.0 < rb.0 }
             if abs(ra.1 - rb.1) > 1e-4 * invSize { return ra.1 > rb.1 }
             if ra.2 != rb.2 { return ra.2 < rb.2 }
+            if a.axis < 0 && b.axis < 0 { return a.map.lexicographicallyPrecedes(b.map) }
             let order = [0: 0, 2: 1, 1: 2]
             return (order[a.axis] ?? 3) < (order[b.axis] ?? 3)
         }
