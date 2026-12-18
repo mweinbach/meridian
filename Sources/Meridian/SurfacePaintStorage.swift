@@ -106,7 +106,9 @@ enum PaintTileFile {
             raw.withUnsafeBytes { bytes in
                 for k in 0..<buffer.count {
                     let o = 4 * k
-                    let bits = UInt32(bytes[o]) | UInt32(bytes[o + 1]) << 8 | UInt32(bytes[o + 2]) << 16 | UInt32(bytes[o + 3]) << 24
+                    let low: UInt32 = UInt32(bytes[o]) | UInt32(bytes[o + 1]) << 8
+                    let high: UInt32 = UInt32(bytes[o + 2]) << 16 | UInt32(bytes[o + 3]) << 24
+                    let bits = low | high
                     let v = Float(bitPattern: bits)
                     buffer[k] = v.isFinite ? v : 0
                 }
