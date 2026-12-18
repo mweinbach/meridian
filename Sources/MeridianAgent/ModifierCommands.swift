@@ -9,7 +9,7 @@ extension Catalog {
                                  required: ["name"], ["name": "shape key"]),
         "shapeDependencies": Operation("What a shape reads (source, boolean operands, displacement textures), and the shapes and entities that would change with it, in build order.",
                                        required: ["name"], ["name": "shape key"]),
-        "shapeModifiers": Operation("List polygon stack kinds with their fields and modes. The modifier kinds (boolean, decimate, repair, unwrap, limitedDissolve, spin, extrudeAlong, deform, displace) and the mirror, array and solidify extensions are described field by field.",
+        "shapeModifiers": Operation("List polygon stack kinds with their fields and modes. The modifier kinds (boolean, decimate, repair, unwrap, limitedDissolve, spin, extrudeAlong, deform, displace, voxelRemesh) and the mirror, array and solidify extensions are described field by field.",
                                     ["kind": "optional edit kind to describe alone"]),
     ]
 }
