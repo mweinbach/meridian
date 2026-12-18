@@ -47,6 +47,7 @@ A sculpt is a named asset stored in its own `.sculpt` file (written on `save`). 
 | Edit and inspect UVs on a shape | `shapeEdits`, `uvLayout` | Stack kinds `seam`, `uvProject`, `uvUnwrap`, `uvRelax`, `uvTransform`, `uvAlign`, `uvStraighten`, `uvStitch`, `uvSplit`, `uvWeld`, `uvPack`, `uvDensity`. |
 | Bake dense detail onto a UV-mapped mesh | `bakeDetail`, `multiresBake` | Always writes `color`, `normal`, `orm`; add `height`, `occlusion`, `curvature`, `cavity`, `thickness`, etc. |
 | Layered 3D surface painting | `paintSurface`, `paintStrokes`, `paintInfo`, `flattenPaint` | 6 channels, masks with baked/procedural generators, 3D strokes across seams, `flattenPaint` registers `<name>/<map>`. |
+| Hair grooming with brushes | `growGroom`, `groomStrokes`, `groomPreview` | Grow guides on a sculpt mask, face group or density map and brush with 9 tools (`comb`, `length`, `cut`, `puff`, `smooth`, `clump`, `part`, `add`, `delete`), reusing picture aiming and symmetry. Pair with `generateHairAtlas`. |
 | Turn a skin shape into a rig and bind | `skeleton`, `bind`, `weights`, `editWeights` | `skeleton` takes `fromShape` on a `skin` shape. See `meridian-animation` for posing. |
 | Inspect any asset from several sides | `previewAsset` | `views` sheet, `shading` (`scene`, `clay`, `matcap`, `normals`, `uvCheck`), `matcap`, `cavity`, `wireframe`, `grid`, `material`. |
 

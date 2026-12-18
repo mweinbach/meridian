@@ -15,6 +15,7 @@ Read the `meridian` skill first for projects, tools and the render loop. This sk
 | Non-destructive deformation, cleanup or branching base | `shape` `edits` or `kind: "skin"` | `shrinkwrap`, `smooth`, `lattice`, `curveDeform`, `cast`, `wireframe`, `weld`, `screw`, `weightedNormals`, `edgeSplit`, `mask`, `selection`, `voxelRemesh`, `quadRemesh`, `multires`, `skin`. |
 | Splines, lofts, NURBS patches, 3D text, SVG logos | `shape` (`curve`, `loft`, `text`), `curveEdit`, `importSVG`, `fontInfo` | Sweeps, flat extruded fills with bevels, variable fonts, text on a path, painter's-order SVG parts. |
 | Organic sculpting, dynamic topology, multires, 3D painting | `meridian-sculpting` | Dedicated skill for sculpting from a `skin` graph or form through retopology, UVs, baking, painting and rigging. |
+| Hair grooming with brushes | `growGroom`, `groomStrokes`, `groomPreview` | Plant guides on a region (`groups`, `selection`, `mask`, `densityMap`, `region`, `facing`) and shape with `comb`, `length`, `cut`, `puff`, `smooth`, `clump`, `part`, `add`, `delete`. Pair with `generateHairAtlas`. See `meridian docs Grooming`. |
 | Smooth or organic solid: mug, bust, bracket, boulder | `generateForm` | Tree of solids, blends and modifiers. Always closed. Detail from `triangleBudget`. |
 | Tree, shrub, conifer, coral, roots | `generateGrowth` | Wood and leaves in two parts, plus `lod` copies. |
 | Pipe, rail, cable, trim, lamp arm | `sweepMesh` | A profile along a spine. `fillet` gives exact bends. |
@@ -156,4 +157,4 @@ Emission is radiance: 1 to 3 reads as a screen, 10 to 40 as a lamp face, hundred
 - [references/surfaces.md](references/surfaces.md): texture graph patterns, displacement from height maps, the material library, emission maps, studio and night skies, and captured environments. Read it when a surface or the light needs work.
 - `meridian-sculpting`: sculpting brushes, multiresolution, dynamic topology, voxel and quad remeshing, manual retopology, UV editing, detail baking and layered surface painting.
 
-Full guides: `meridian docs GeneratedModels`, `PolygonModeling`, `Modifiers`, `Curves`, `MeshTools`, `Remeshing`, `UVEditing`, `Sculpting`, `Multires`, `Baking`, `SurfacePainting`, `ModelingViews`, `Materials`, `TextureGraphs`, `HighResolutionTextures`, `Environments`, `DenseModels` and `GeometryDetail`.
+Full guides: `meridian docs GeneratedModels`, `PolygonModeling`, `Modifiers`, `Curves`, `MeshTools`, `Remeshing`, `UVEditing`, `Sculpting`, `Multires`, `Baking`, `SurfacePainting`, `Grooming`, `ModelingViews`, `Materials`, `TextureGraphs`, `HighResolutionTextures`, `Environments`, `DenseModels` and `GeometryDetail`.

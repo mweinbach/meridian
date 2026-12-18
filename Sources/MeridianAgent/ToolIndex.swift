@@ -37,7 +37,7 @@ struct ToolIndex {
     /// on disk is replaced without asking for it.
     private static let additive: Set<String> = [
         "put", "remove", "editScene", "environment", "camera", "step", "previewAsset", "createProject", "linkProject", "writeScript",
-        "importAsset", "movieReport", "uvLayout",
+        "importAsset", "movieReport", "uvLayout", "groomPreview",
     ]
 
     static func annotations(_ name: String) -> JSON {

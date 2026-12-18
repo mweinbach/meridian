@@ -143,6 +143,9 @@ enum StudioError: LocalizedError {
     /// Surface painting on one object, and the documents it has open; see PaintMode.swift.
     @Published var paintMode: PaintMode? { didSet { invalidate() } }
     let paintBook = PaintBook()
+    /// Hair grooming on one groom entity; see GroomMode.swift.
+    @Published var groomMode: GroomMode? { didSet { invalidate() } }
+    var groomBench: GroomBench?
     /// The Bake panel for one low object; see DetailBakeSession.swift.
     @Published var detailBake: DetailBakeSession? { didSet { viewport?.refreshGuides() } }
     var posePreview: PosePreview?
@@ -233,6 +236,8 @@ enum StudioError: LocalizedError {
         curveEdit = nil
         paintMode = nil
         paintBook.clear()
+        groomMode = nil
+        groomBench = nil
         closeDetailBake()
         posePreview = nil
         if tool == .sculpt { tool = .move }
@@ -390,6 +395,8 @@ enum StudioError: LocalizedError {
                 record.change = .scene(current)
             case .paint(let step):
                 try travelPaint(step, backwards: backwards)
+            case .groom(let step):
+                try travelGroom(step, backwards: backwards)
             case .sculpt(let step):
                 try travelSculpt(step, backwards: backwards)
                 apply(backwards ? record.before : record.after)

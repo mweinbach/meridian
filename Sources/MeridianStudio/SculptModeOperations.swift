@@ -148,6 +148,7 @@ extension Editor {
         weightPaint = nil
         curveEdit = nil
         if paintMode != nil { leavePaintMode() }
+        if groomMode != nil { leaveGroomMode() }
         if tool == .sculpt { tool = .move }
         let size = sculpt.bounds.high - sculpt.bounds.low
         var mode = SculptMode(entity: item.id, name: item.mesh, radius: max(1e-4, size.max() * 0.06))

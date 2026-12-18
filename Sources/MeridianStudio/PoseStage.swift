@@ -40,6 +40,7 @@ extension Editor {
         let source = shown === game ? retopologyStage() ?? shown : shown
         showModelingView(in: source)
         showPaint(in: source)
+        showGroom(in: source)
         showSculptMode(in: source)
         return source.scene(from: camera, aspect: aspect)
     }
