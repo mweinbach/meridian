@@ -127,7 +127,15 @@ extension Editor {
         guard next != session.recipe.retopology else { return }
         let label = next == nil ? "Clear retopology target" : session.recipe.retopology == nil ? "Draw on \(next!.target)" : "Change retopology target"
         message = nil
-        edit(label) { try $0.setRetopologyTarget(next, of: session.key) }
+        if var recipe = game.shapes[session.key], recipe.kind != "hair" {
+            do {
+                try next?.validate()
+                recipe.retopology = next
+                editShape(session.key, to: recipe, label: label)
+            } catch { report(error) }
+        } else {
+            edit(label) { try $0.setRetopologyTarget(next, of: session.key) }
+        }
         if next == nil { session.retopology = nil }
         _ = meshSession
         meshChanged()

@@ -390,6 +390,12 @@ enum StudioError: LocalizedError {
             case .sculpt(let step):
                 try travelSculpt(step, backwards: backwards)
                 apply(backwards ? record.before : record.after)
+            case .shape(let step):
+                guard let current = game.shapes[step.key], current == (backwards ? step.after : step.before) else {
+                    throw StudioError.message("The scene no longer matches “\(record.label)”. Nothing was changed.")
+                }
+                try game.modelShape(backwards ? step.before : step.after, as: step.key)
+                apply(backwards ? record.before : record.after)
             }
             if backwards { history.pushRedo(record) } else { history.pushUndo(record) }
         } catch {
@@ -510,6 +516,100 @@ enum StudioError: LocalizedError {
             finishGesture(cancel: true)
             report(error)
             return nil
+        }
+    }
+
+    /// True when replacing shape `key` affects only that shape's rebuilt geometry and has no
+    /// simulation, binding or vibration state that requires a full scene checkpoint to restore.
+    private func canUndoShapeInPlace(_ key: String) -> Bool {
+        guard game.shapes[key] != nil else { return false }
+        let affected = Set([key] + game.shapeDependants(of: key))
+        if game.bindings.values.contains(where: { affected.contains($0.shape) }) { return false }
+        for entity in game.entities.values {
+            if affected.contains(entity.mesh) {
+                if entity.solid == true || entity.body != nil || entity.deformable != nil { return false }
+                if entity.cloth != nil || entity.hair != nil || entity.garment != nil || entity.vibration != nil { return false }
+            }
+            if let mesh = entity.vibration?.mesh, affected.contains(mesh) { return false }
+            if let source = entity.retarget?.source, affected.contains(source) { return false }
+        }
+        return true
+    }
+
+    private func report(_ error: Error, stripping prefix: String?) {
+        guard let prefix else { report(error); return }
+        let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        if text.hasPrefix(prefix) { message = String(text.dropFirst(prefix.count)) }
+        else { report(error) }
+    }
+
+    /// Replace one shape as one undo step, storing only the before/after recipe when safe so
+    /// unchanged large assets are neither serialised nor hashed. Falls back to `edit` otherwise.
+    @discardableResult func editShape(_ key: String, to recipe: ShapeRecipe, label: String, stripPrefix: String? = nil) -> Bool {
+        guard !playing else { return false }
+        guard let before = game.shapes[key], pending == nil, canUndoShapeInPlace(key) else {
+            let stamp = token
+            edit(label) {
+                do { try $0.modelShape(recipe, as: key) }
+                catch {
+                    if let stripPrefix {
+                        let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+                        if text.hasPrefix(stripPrefix) { throw StudioError.message(String(text.dropFirst(stripPrefix.count))) }
+                    }
+                    throw error
+                }
+            }
+            return token != stamp && game.shapes[key] != nil
+        }
+        guard recipe != before else { return false }
+        let state = editorState
+        do {
+            try game.modelShape(recipe, as: key)
+            let after = game.shapes[key] ?? recipe
+            guard after != before else { return false }
+            record(label, .shape(ShapeStep(key: key, before: before, after: after)), before: state)
+            return true
+        } catch {
+            report(error, stripping: stripPrefix)
+            return false
+        }
+    }
+
+    /// Rewrite the newest undo step when it edited `key`, keeping it a single undo step without
+    /// serialising the whole scene when recorded as a `.shape` step.
+    @discardableResult func amendShape(_ key: String, to recipe: ShapeRecipe, label: String? = nil, stripPrefix: String? = nil) -> Bool {
+        guard !playing, pending == nil, var record = history.popUndo() else { return false }
+        guard record.after.token == token else { history.pushUndo(record); return false }
+        guard case .shape(var step) = record.change, step.key == key, canUndoShapeInPlace(key) else {
+            history.pushUndo(record)
+            return amend(label: label) {
+                do { try $0.modelShape(recipe, as: key) }
+                catch {
+                    if let stripPrefix {
+                        let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+                        if text.hasPrefix(stripPrefix) { throw StudioError.message(String(text.dropFirst(stripPrefix.count))) }
+                    }
+                    throw error
+                }
+            }
+        }
+        do {
+            try game.modelShape(recipe, as: key)
+            let after = game.shapes[key] ?? recipe
+            step.after = after
+            step.footprint = ShapeStep.estimate(key: key, before: step.before, after: after)
+            record.change = .shape(step)
+            token = UUID()
+            record.after = editorState
+            record.label = label ?? record.label
+            record.time = Date()
+            history.push(record)
+            changed()
+            return true
+        } catch {
+            history.pushUndo(record)
+            report(error, stripping: stripPrefix)
+            return false
         }
     }
 

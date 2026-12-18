@@ -154,6 +154,7 @@ public final class Mesh: Sendable {
     public var indexCount: Int { topology.indexCount }
     public let radius: Float
     let bounds: (low: V3, high: V3)
+    let digestBox = DigestBox()
 
     private static func extent(of vertices: [Vertex]) -> (Float, (V3, V3)) {
         var r: Float = 0

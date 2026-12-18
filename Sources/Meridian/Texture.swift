@@ -19,6 +19,7 @@ public enum TextureError: Error, Equatable, Sendable, LocalizedError {
 /// Immutable, linear RGBA mip pyramid. Row zero is at the top; texel centers
 /// are at (x + 0.5, y + 0.5) divided by the level dimensions.
 public final class Texture2D: Sendable {
+    let digestBox = DigestBox()
     public struct Level: Sendable {
         public let width: Int
         public let height: Int
