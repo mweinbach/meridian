@@ -95,7 +95,7 @@ extension SkinMesher {
     /// Replaces near-coplanar sliver patches on an all-quad joint of 4+ links with
     /// Coons-patch (and optional single-ring inset) quad grids, plus optional even-count
     /// splits across long side-ribbon quads that bridge two flat patches.
-    func deSliverHub(_ j: Int, _ joint: Joint) -> Joint {
+    func deSliverHub(_ j: Int, _ joint: Joint, allowPillow: Bool = true) -> Joint {
         guard joint.rings.count >= 4, joint.triangles == 0 else { return joint }
         let corners = 4 * joint.rings.count
         let local = joint.rings.flatMap { $0.corners.map { $0 - p[j] } } + joint.extras.map { $0 - p[j] }
@@ -257,7 +257,9 @@ extension SkinMesher {
                 }
             }
         }
-        guard !patches.isEmpty else { return joint }
+        guard !patches.isEmpty else {
+            return finishHubPolish(j, joint, corners: corners, onPlaneMirror: onPlaneMirror, allowPillow: allowPillow)
+        }
 
         /// Fills a single simple even-length boundary loop `loop` (of length `M >= 6`) with
         /// either a direct Coons quad grid or a 1-ring inset + Coons quad grid.
@@ -524,7 +526,9 @@ extension SkinMesher {
             }
             var winner = direct
 
-            if allowInset && m >= 6 && m <= 16 && (direct == nil || (m <= 14 && direct!.quality.minAngle < 22.0 * .pi / 180.0)) {
+            if allowInset && m >= 6 && m <= 14
+                && (direct == nil || direct!.quality.minAngle < 22.0 * .pi / 180.0
+                    || (direct!.quality.maxAspect > 4.2 && direct!.quality.maxAspect <= 25.0)) {
                 // Build a single inward inset ring around `loop`, smoothed toward the patch center,
                 // then fill the inset loop with the best Coons grid.
                 var center = D3.zero
@@ -537,7 +541,7 @@ extension SkinMesher {
                     meanR += (d * d).sum().squareRoot()
                 }
                 meanR /= Double(m)
-                for frac in [0.28] {
+                for frac in [0.25, 0.35] {
                     var insetPos = [D3]()
                     insetPos.reserveCapacity(m)
                     var ok = true
@@ -876,37 +880,488 @@ extension SkinMesher {
                 }
             }
         }
-        guard let result = chosen else { return joint }
-        let improved = (result.quality.sliverPenalty < initialQ.sliverPenalty - 1e-3
-                        && (result.quality.minAngle >= initialQ.minAngle - 2.0 * .pi / 180.0
-                            || result.quality.sliverPenalty < initialQ.sliverPenalty * 0.6))
-            || (initialQ.sliverPenalty <= 1e-3 && result.quality.score > initialQ.score + 0.01)
-        guard improved else { return joint }
+        var baseOut = joint
+        if let result = chosen {
+            let improved = (result.quality.sliverPenalty < initialQ.sliverPenalty - 1e-3
+                            && (result.quality.minAngle >= initialQ.minAngle - 2.0 * .pi / 180.0
+                                || result.quality.sliverPenalty < initialQ.sliverPenalty * 0.6))
+                || (initialQ.sliverPenalty <= 1e-3 && result.quality.score > initialQ.score + 0.01)
+            if improved {
+                // Compact unused extra vertices (never dropping ring corners 0..<corners) and sort
+                // unpinned extras before pinned extras so `pinnedExtraStart` stays a single split index.
+                var used = [Bool](repeating: false, count: result.pts.count)
+                for i in 0..<corners { used[i] = true }
+                for f in result.faces { for v in f { used[v] = true } }
+                var remap = [Int](repeating: -1, count: result.pts.count)
+                for i in 0..<corners { remap[i] = i }
+                var newExtras: [D3] = []
+                for i in corners..<result.pts.count where used[i] && !result.pinned[i] {
+                    remap[i] = corners + newExtras.count
+                    newExtras.append(p[j] + result.pts[i])
+                }
+                let pinStart = newExtras.count
+                for i in corners..<result.pts.count where used[i] && result.pinned[i] {
+                    remap[i] = corners + newExtras.count
+                    newExtras.append(p[j] + result.pts[i])
+                }
+                let finalFaces = result.faces.map { Self.canonicalCycle($0.map { remap[$0] }) }.sorted(by: Self.lexLess)
+                baseOut.extras = newExtras
+                baseOut.faces = finalFaces
+                baseOut.triangles = 0
+                baseOut.pinnedExtraStart = pinStart
+                baseOut.quality = result.quality
+            }
+        }
+        return finishHubPolish(j, baseOut, corners: corners, onPlaneMirror: onPlaneMirror, allowPillow: allowPillow)
+    }
 
-        // Compact unused extra vertices (never dropping ring corners 0..<corners) and sort
-        // unpinned extras before pinned extras so `pinnedExtraStart` stays a single split index.
-        var used = [Bool](repeating: false, count: result.pts.count)
-        for i in 0..<corners { used[i] = true }
-        for f in result.faces { for v in f { used[v] = true } }
-        var remap = [Int](repeating: -1, count: result.pts.count)
+    /// Applies bounded tangential relaxation of extra vertices and optional 4-quad collar
+    /// pillowing around rings participating in sliver faces when `joint` is still outside target.
+    func finishHubPolish(_ j: Int, _ joint: Joint, corners: Int, onPlaneMirror: Mirror?, allowPillow: Bool = true) -> Joint {
+        var cur = joint
+        if !cur.quality.isSliverFree && !cur.extras.isEmpty && cur.quality.minAngle >= 9.0 * .pi / 180.0 {
+            cur = relaxHubExtras(j, cur, corners: corners, onPlaneMirror: onPlaneMirror)
+        }
+        if allowPillow && !cur.quality.isSliverFree && cur.rings.count <= 8 {
+            cur = pillowSliverRings(j, cur, corners: corners, onPlaneMirror: onPlaneMirror)
+            if !cur.quality.isSliverFree && !cur.extras.isEmpty && cur.quality.minAngle >= 9.0 * .pi / 180.0 {
+                cur = relaxHubExtras(j, cur, corners: corners, onPlaneMirror: onPlaneMirror)
+            }
+        }
+        return cur
+    }
+
+    /// Tangentially relaxes a hub's extra vertices (`corners...`) while keeping their radial
+    /// distance from `p[j]`, ring-plane clearance, and exact mirror symmetry.
+    private func relaxHubExtras(_ j: Int, _ joint: Joint, corners: Int, onPlaneMirror: Mirror?) -> Joint {
+        var local = joint.rings.flatMap { $0.corners.map { $0 - p[j] } } + joint.extras.map { $0 - p[j] }
+        let nV = local.count
+        guard nV > corners else { return joint }
+        let vTwin: [Int]? = onPlaneMirror.flatMap { Self.pointMirror(local, mirror: $0) }
+        if onPlaneMirror != nil && vTwin == nil { return joint }
+        let faces = joint.faces
+        var adj = [[Int]](repeating: [], count: nV)
+        for f in faces {
+            let c = f.count
+            for k in 0..<c {
+                let u = f[k], v = f[(k + 1) % c]
+                if !adj[u].contains(v) { adj[u].append(v) }
+                if !adj[v].contains(u) { adj[v].append(u) }
+            }
+        }
+        var curQ = Self.hubQuality(faces: faces, local: local)
+        var baseNormals = faces.map { f -> D3 in
+            var n = D3.zero
+            for k in f.indices { n += Self.cross(local[f[k]], local[f[(k + 1) % f.count]]) }
+            return Self.unit(n)
+        }
+        let origRadii = local.map { ($0 * $0).sum().squareRoot() }
+        let origDirs = local.map { Self.unit($0) }
+        var changed = false
+        for _ in 0..<10 {
+            if curQ.isSliverFree { break }
+            var next = local
+            for v in corners..<nV {
+                if let vt = vTwin, vt[v] < v { continue }
+                let nbs = adj[v]
+                guard !nbs.isEmpty else { continue }
+                var avg = D3.zero
+                for nb in nbs { avg += local[nb] }
+                avg /= Double(nbs.count)
+                let cur = local[v]
+                let rad = origRadii[v]
+                guard rad > 1e-12 else { continue }
+                let dir = cur / rad
+                let delta = avg - cur
+                let tang = delta - dir * Self.dot(delta, dir)
+                let stepLen = (tang * tang).sum().squareRoot()
+                guard stepLen > 1e-9 * rad else { continue }
+                var candDir = Self.unit(dir + tang * (0.28 / rad))
+                // Bound total angular drift from initial direction so hull shape stays faithful.
+                if Self.dot(candDir, origDirs[v]) < 0.96 {
+                    let perp = Self.unit(candDir - origDirs[v] * Self.dot(candDir, origDirs[v]))
+                    candDir = Self.unit(origDirs[v] * 0.96 + perp * (1.0 - 0.96 * 0.96).squareRoot())
+                }
+                if let m = onPlaneMirror, let vt = vTwin, vt[v] == v {
+                    let snapped = Self.unit(Self.snapDirToPlane(candDir, m))
+                    if snapped != .zero { candDir = snapped }
+                }
+                let room = planeRoom(j, joint.rings, along: candDir, margin: 0.94)
+                guard room >= rad * 0.98 else { continue }
+                next[v] = candDir * min(rad, room)
+            }
+            if let m = onPlaneMirror, let vt = vTwin {
+                for v in corners..<nV where vt[v] < v {
+                    next[v] = Self.mirrored(next[vt[v]], m)
+                }
+            }
+            var valid = true
+            var newNormals = [D3]()
+            newNormals.reserveCapacity(faces.count)
+            for (fi, f) in faces.enumerated() {
+                var n = D3.zero
+                for k in f.indices { n += Self.cross(next[f[k]], next[f[(k + 1) % f.count]]) }
+                let nl = (n * n).sum().squareRoot()
+                guard nl > 1e-14 else { valid = false; break }
+                let un = n / nl
+                if baseNormals[fi] != .zero && Self.dot(un, baseNormals[fi]) < 0.65 { valid = false; break }
+                newNormals.append(un)
+            }
+            guard valid else { break }
+            let nq = Self.hubQuality(faces: faces, local: next)
+            let better = nq.sliverPenalty < curQ.sliverPenalty - 1e-4
+                && nq.minAngle >= curQ.minAngle - 1e-4
+                && nq.maxAspect <= max(curQ.maxAspect, HubQuality.targetAspect) + 1e-3
+            if better {
+                local = next; curQ = nq; baseNormals = newNormals; changed = true
+            } else {
+                break
+            }
+        }
+        guard changed else { return joint }
+        var out = joint
+        out.extras = local[corners...].map { p[j] + $0 }
+        out.quality = curQ
+        return out
+    }
+
+    /// Inserts a 4-quad collar (pillow ring) around a joint ring (and its mirror twin when off-plane)
+    /// whenever doing so cleanly relieves an acute angle or high aspect ratio without modifying any
+    /// ring edge or breaking manifoldness or mirror symmetry.
+    private func pillowSliverRings(_ j: Int, _ joint: Joint, corners: Int, onPlaneMirror: Mirror?) -> Joint {
+        var workPts = joint.rings.flatMap { $0.corners.map { $0 - p[j] } } + joint.extras.map { $0 - p[j] }
+        var workPinned = [Bool](repeating: false, count: workPts.count)
+        for ei in joint.extras.indices where ei >= joint.pinnedExtraStart { workPinned[corners + ei] = true }
+        var workVt: [Int]? = onPlaneMirror.flatMap { Self.pointMirror(workPts, mirror: $0) }
+        if onPlaneMirror != nil && workVt == nil { return joint }
+        var faces = joint.faces.map(Self.canonicalCycle).sorted(by: Self.lexLess)
+        var curQ = Self.hubQuality(faces: faces, local: workPts)
+        let ringCount = joint.rings.count
+        var pillowed = [Bool](repeating: false, count: ringCount)
+        var changedAny = false
+
+        func isRingEdge(_ u: Int, _ v: Int) -> Bool {
+            u < corners && v < corners && u / 4 == v / 4 && (u - v + 4) % 4 != 2
+        }
+        func reflectLocal(_ v: D3) -> D3 { onPlaneMirror.map { Self.mirrored(v, $0) } ?? v }
+        func snapLocal(_ v: D3) -> D3 { onPlaneMirror.map { Self.snapDirToPlane(v, $0) } ?? v }
+
+        let maxPasses = min(4, ringCount)
+        let minHubRingR = joint.rings.map { min($0.radius, $0.radiusB) }.min() ?? r[j]
+        for _ in 0..<maxPasses {
+            if curQ.isSliverFree { break }
+            // Gather rings touching any face outside target (30° or aspect 4.0).
+            var candRings = Set<Int>()
+            for f in faces {
+                let q = Self.hubQuality(faces: [f], local: workPts)
+                if q.isSliverFree { continue }
+                for v in f where v < corners {
+                    let ri = v / 4
+                    if !pillowed[ri] {
+                        let rep = workVt.map { min(ri, $0[4 * ri] / 4) } ?? ri
+                        if !pillowed[rep] { candRings.insert(rep) }
+                    }
+                }
+            }
+            guard !candRings.isEmpty else { break }
+
+            // Build current adjacency and directed edges once per pass.
+            let nV = workPts.count
+            var adj = [[Int]](repeating: [], count: nV)
+            var hasDir = Set<UInt64>()
+            hasDir.reserveCapacity(faces.count * 4)
+            let curNormals = faces.map { f -> D3 in
+                var n = D3.zero
+                for k in f.indices { n += Self.cross(workPts[f[k]], workPts[f[(k + 1) % f.count]]) }
+                return Self.unit(n)
+            }
+            for f in faces {
+                for k in 0..<4 {
+                    let u = f[k], v = f[(k + 1) % 4]
+                    hasDir.insert(Self.edgeCode(u, v, stride: nV))
+                    if !adj[u].contains(v) { adj[u].append(v) }
+                    if !adj[v].contains(u) { adj[v].append(u) }
+                }
+            }
+
+            var bestPts: [D3]?, bestPinned: [Bool]?, bestVt: [Int]?, bestFaces: [[Int]]?
+            var bestQ = curQ
+            var bestGroup: [Int] = []
+
+            for ri in candRings.sorted() {
+                let twinRi = workVt.map { $0[4 * ri] / 4 } ?? ri
+                let group = twinRi == ri ? [ri] : [min(ri, twinRi), max(ri, twinRi)]
+                guard group.allSatisfy({ !pillowed[$0] }) else { continue }
+                for alpha in [0.35, 0.50] {
+                    var pts = workPts
+                    var pinned = workPinned
+                    var vt = workVt
+                    var replace = [Int: Int]()
+                    var newCollar: [[Int]] = []
+                    var ok = true
+
+                    for gIdx in group {
+                        let ring = joint.rings[gIdx]
+                        let rCenter = ring.center - p[j]
+                        let rDist = Self.dot(rCenter, ring.t)
+                        let minRR = min(ring.radius, ring.radiusB)
+                        guard rDist > 0.20 * r[j], minRR <= 1.8 * minHubRingR else { ok = false; break }
+                        var newPos = [D3](repeating: .zero, count: 4)
+                        if gIdx == twinRi && twinRi != ri, let curVt = workVt {
+                            for c in 0..<4 {
+                                let tc = curVt[4 * gIdx + c]
+                                guard let repNew = replace[tc] else { ok = false; break }
+                                newPos[c] = reflectLocal(pts[repNew])
+                            }
+                        } else {
+                            for c in 0..<4 {
+                                let oldId = 4 * gIdx + c
+                                let hubNbs = adj[oldId].filter { $0 >= corners || $0 / 4 != gIdx }
+                                guard !hubNbs.isEmpty else { ok = false; break }
+                                var avg = D3.zero
+                                for nb in hubNbs { avg += workPts[nb] }
+                                avg /= Double(hubNbs.count)
+                                var raw = workPts[oldId] * (1.0 - alpha) + avg * alpha
+                                let ahead = Self.dot(raw - rCenter, ring.t)
+                                if ahead > -0.08 * minRR {
+                                    raw -= ring.t * (ahead + 0.16 * minRR)
+                                }
+                                let len = (raw * raw).sum().squareRoot()
+                                guard len > 1e-12 else { ok = false; break }
+                                let dir = raw / len
+                                let room = planeRoom(j, joint.rings, along: dir, margin: 0.94)
+                                guard room >= len * 0.98 else { ok = false; break }
+                                let finalPos = room < len ? dir * room : raw
+                                let step = finalPos - workPts[oldId]
+                                guard (step * step).sum().squareRoot() > 0.22 * minRR else { ok = false; break }
+                                let minSepSq = (0.16 * minRR) * (0.16 * minRR)
+                                guard workPts.allSatisfy({ let d = $0 - finalPos; return (d * d).sum() > minSepSq }) else { ok = false; break }
+                                newPos[c] = finalPos
+                            }
+                            if ok && twinRi == ri, let curVt = workVt {
+                                for c in 0..<4 {
+                                    let tc = curVt[4 * gIdx + c] % 4
+                                    if tc == c { newPos[c] = snapLocal(newPos[c]) }
+                                    else if tc < c { newPos[c] = reflectLocal(newPos[tc]) }
+                                }
+                            }
+                        }
+                        guard ok else { break }
+                        var newIds = [Int](repeating: -1, count: 4)
+                        for c in 0..<4 {
+                            let id = pts.count
+                            pts.append(newPos[c])
+                            pinned.append(true)
+                            vt?.append(id)
+                            replace[4 * gIdx + c] = id
+                            newIds[c] = id
+                        }
+                        let o0 = 4 * gIdx, o1 = 4 * gIdx + 1
+                        let rev = hasDir.contains(Self.edgeCode(o1, o0, stride: nV))
+                        let fwd = !rev && hasDir.contains(Self.edgeCode(o0, o1, stride: nV))
+                        guard rev || fwd else { ok = false; break }
+                        for c in 0..<4 {
+                            let cn = (c + 1) % 4
+                            let oc = 4 * gIdx + c, ocn = 4 * gIdx + cn
+                            if rev { newCollar.append([ocn, oc, newIds[c], newIds[cn]]) }
+                            else { newCollar.append([oc, ocn, newIds[cn], newIds[c]]) }
+                        }
+                    }
+                    guard ok else { continue }
+                    if vt != nil, let m = onPlaneMirror {
+                        guard let exact = Self.pointMirror(pts, mirror: m) else { continue }
+                        vt = exact
+                    }
+                    var candFaces: [[Int]] = []
+                    candFaces.reserveCapacity(faces.count + newCollar.count)
+                    for (fi, f) in faces.enumerated() {
+                        let nf = f.map { replace[$0] ?? $0 }
+                        if Set(nf).count != 4 { ok = false; break }
+                        var n = D3.zero
+                        for k in 0..<4 { n += Self.cross(pts[nf[k]], pts[nf[(k + 1) % 4]]) }
+                        let nl = (n * n).sum().squareRoot()
+                        guard nl > 1e-14 else { ok = false; break }
+                        if curNormals[fi] != .zero && Self.dot(n / nl, curNormals[fi]) < 0.25 { ok = false; break }
+                        candFaces.append(nf)
+                    }
+                    guard ok else { continue }
+                    for cf in newCollar {
+                        var n = D3.zero
+                        var mid = D3.zero
+                        for k in 0..<4 {
+                            n += Self.cross(pts[cf[k]], pts[cf[(k + 1) % 4]])
+                            mid += pts[cf[k]]
+                        }
+                        let nl = (n * n).sum().squareRoot()
+                        guard nl > 1e-14, Self.dot(n / nl, Self.unit(mid * 0.25)) > -0.15 else { ok = false; break }
+                        candFaces.append(cf)
+                    }
+                    guard ok else { continue }
+                    // Verify manifoldness of the resulting hub.
+                    let st = pts.count + 1
+                    var dirEdges = [UInt64: Int]()
+                    dirEdges.reserveCapacity(candFaces.count * 4)
+                    for f in candFaces {
+                        for e in 0..<4 {
+                            let code = Self.edgeCode(f[e], f[(e + 1) % 4], stride: st)
+                            dirEdges[code, default: 0] += 1
+                            if dirEdges[code]! > 1 { ok = false; break }
+                        }
+                        if !ok { break }
+                    }
+                    guard ok else { continue }
+                    for (code, _) in dirEdges {
+                        let u = Int(code / UInt64(st)), v = Int(code % UInt64(st))
+                        if isRingEdge(u, v) { continue }
+                        if dirEdges[Self.edgeCode(v, u, stride: st)] != 1 { ok = false; break }
+                    }
+                    guard ok else { continue }
+                    let nq = Self.hubQuality(faces: candFaces, local: pts)
+                    let minAngTol = curQ.minAngle < 15.0 * .pi / 180.0 ? 0.0 : 0.5 * .pi / 180.0
+                    let aspectCap = max(curQ.maxAspect, HubQuality.targetAspect) * 1.005
+                    let strictlyBetter = nq.sliverPenalty < curQ.sliverPenalty * 0.90
+                        && nq.minAngle >= curQ.minAngle - minAngTol
+                        && nq.maxAspect <= aspectCap
+                        && (nq.minAngle >= 10.0 * .pi / 180.0 || nq.minAngle >= curQ.minAngle + 2.0 * .pi / 180.0)
+                    if strictlyBetter && (bestPts == nil || nq.sliverPenalty < bestQ.sliverPenalty - 1e-4) {
+                        bestPts = pts; bestPinned = pinned; bestVt = vt; bestFaces = candFaces
+                        bestQ = nq; bestGroup = group
+                        if nq.isSliverFree { break }
+                    }
+                }
+            }
+            guard let np = bestPts, let npin = bestPinned, let nf = bestFaces else { break }
+            workPts = np; workPinned = npin; workVt = bestVt
+            faces = nf.map(Self.canonicalCycle).sorted(by: Self.lexLess)
+            curQ = bestQ
+            for gIdx in bestGroup { pillowed[gIdx] = true }
+            changedAny = true
+        }
+        guard changedAny else { return joint }
+        var remap = [Int](repeating: -1, count: workPts.count)
         for i in 0..<corners { remap[i] = i }
         var newExtras: [D3] = []
-        for i in corners..<result.pts.count where used[i] && !result.pinned[i] {
+        for i in corners..<workPts.count where !workPinned[i] {
             remap[i] = corners + newExtras.count
-            newExtras.append(p[j] + result.pts[i])
+            newExtras.append(p[j] + workPts[i])
         }
         let pinStart = newExtras.count
-        for i in corners..<result.pts.count where used[i] && result.pinned[i] {
+        for i in corners..<workPts.count where workPinned[i] {
             remap[i] = corners + newExtras.count
-            newExtras.append(p[j] + result.pts[i])
+            newExtras.append(p[j] + workPts[i])
         }
-        let finalFaces = result.faces.map { Self.canonicalCycle($0.map { remap[$0] }) }.sorted(by: Self.lexLess)
         var out = joint
         out.extras = newExtras
-        out.faces = finalFaces
-        out.triangles = 0
+        out.faces = faces.map { Self.canonicalCycle($0.map { remap[$0] }) }.sorted(by: Self.lexLess)
         out.pinnedExtraStart = pinStart
-        out.quality = result.quality
+        out.quality = curQ
         return out
+    }
+
+    /// Bounded tangential relaxation of extra vertices on a fitted hub that still falls outside
+    /// 30 degrees or aspect 4.0, keeping radial distances, ring-plane clearance, and symmetry intact.
+    func relaxFittedHub(
+        _ j: Int,
+        built: Joint,
+        hubFaces: [[Int]],
+        extraVerts: [Int],
+        positions: inout [D3]
+    ) {
+        guard !extraVerts.isEmpty else { return }
+        let onPlaneMirror = mirror.flatMap { $0.map[j] == j ? $0 : nil }
+        let localExtras = extraVerts.map { positions[$0] - p[j] }
+        let eTwin: [Int]? = onPlaneMirror.flatMap { Self.pointMirror(localExtras, mirror: $0) }
+        if onPlaneMirror != nil && eTwin == nil { return }
+        var curQ = Self.hubQuality(faces: hubFaces, local: positions)
+        guard !curQ.isSliverFree else { return }
+        let extraIndex = Dictionary(uniqueKeysWithValues: extraVerts.enumerated().map { ($1, $0) })
+        var adj = [[Int]](repeating: [], count: extraVerts.count)
+        for f in hubFaces {
+            let c = f.count
+            for k in 0..<c {
+                let u = f[k]
+                guard let ei = extraIndex[u] else { continue }
+                let vn = f[(k + 1) % c], vp = f[(k + c - 1) % c]
+                if !adj[ei].contains(vn) { adj[ei].append(vn) }
+                if !adj[ei].contains(vp) { adj[ei].append(vp) }
+            }
+        }
+        var baseNormals = hubFaces.map { f -> D3 in
+            var n = D3.zero
+            for k in f.indices { n += Self.cross(positions[f[k]] - p[j], positions[f[(k + 1) % f.count]] - p[j]) }
+            return Self.unit(n)
+        }
+        let origDirs = extraVerts.map { Self.unit(positions[$0] - p[j]) }
+        let origRadii = extraVerts.map { v -> Double in
+            let d = positions[v] - p[j]
+            return (d * d).sum().squareRoot()
+        }
+        for _ in 0..<12 {
+            if curQ.isSliverFree { break }
+            var saved = [D3]()
+            saved.reserveCapacity(extraVerts.count)
+            for v in extraVerts { saved.append(positions[v]) }
+            var nextLocal = extraVerts.map { positions[$0] - p[j] }
+            for (ei, _) in extraVerts.enumerated() {
+                if let et = eTwin, et[ei] < ei { continue }
+                let nbs = adj[ei]
+                guard !nbs.isEmpty else { continue }
+                var avg = D3.zero
+                for nb in nbs { avg += positions[nb] - p[j] }
+                avg /= Double(nbs.count)
+                let cur = nextLocal[ei]
+                let rad = origRadii[ei]
+                guard rad > 1e-12 else { continue }
+                let dir = cur / rad
+                let delta = avg - cur
+                let tang = delta - dir * Self.dot(delta, dir)
+                guard (tang * tang).sum().squareRoot() > 1e-9 * rad else { continue }
+                var candDir = Self.unit(dir + tang * (0.25 / rad))
+                if Self.dot(candDir, origDirs[ei]) < 0.96 {
+                    let perp = Self.unit(candDir - origDirs[ei] * Self.dot(candDir, origDirs[ei]))
+                    candDir = Self.unit(origDirs[ei] * 0.96 + perp * (1.0 - 0.96 * 0.96).squareRoot())
+                }
+                if let m = onPlaneMirror, let et = eTwin, et[ei] == ei {
+                    let snapped = Self.unit(Self.snapDirToPlane(candDir, m))
+                    if snapped != .zero { candDir = snapped }
+                }
+                let roomMargin = built.extraMargin ?? (isElliptical(j) ? 1.24 : 1.28)
+                let room = planeRoom(j, built.rings, along: candDir, margin: roomMargin)
+                guard room >= rad * 0.995 else { continue }
+                nextLocal[ei] = candDir * rad
+            }
+            if let m = onPlaneMirror, let et = eTwin {
+                for ei in extraVerts.indices where et[ei] < ei {
+                    nextLocal[ei] = Self.mirrored(nextLocal[et[ei]], m)
+                }
+            }
+            for (ei, v) in extraVerts.enumerated() { positions[v] = p[j] + nextLocal[ei] }
+            var valid = true
+            var newNormals: [D3] = []
+            newNormals.reserveCapacity(hubFaces.count)
+            for (fi, f) in hubFaces.enumerated() {
+                var n = D3.zero
+                for k in f.indices { n += Self.cross(positions[f[k]] - p[j], positions[f[(k + 1) % f.count]] - p[j]) }
+                let nl = (n * n).sum().squareRoot()
+                guard nl > 1e-14 else { valid = false; break }
+                let un = n / nl
+                if baseNormals[fi] != .zero && Self.dot(un, baseNormals[fi]) < 0.70 { valid = false; break }
+                newNormals.append(un)
+            }
+            if !valid {
+                for (ei, v) in extraVerts.enumerated() { positions[v] = saved[ei] }
+                break
+            }
+            let nq = Self.hubQuality(faces: hubFaces, local: positions)
+            let better = nq.sliverPenalty < curQ.sliverPenalty - 1e-4
+                && nq.minAngle >= curQ.minAngle - 1e-4
+                && nq.maxAspect <= max(curQ.maxAspect, HubQuality.targetAspect) + 1e-3
+            if better {
+                curQ = nq; baseNormals = newNormals
+            } else {
+                for (ei, v) in extraVerts.enumerated() { positions[v] = saved[ei] }
+                break
+            }
+        }
     }
 }
