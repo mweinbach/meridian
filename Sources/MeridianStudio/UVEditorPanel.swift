@@ -47,7 +47,8 @@ struct UVEditorPanel: View {
                 ForEach(editor.game.textureNames.filter { $0 != Editor.uvCheckerKey }, id: \.self) { key in
                     Button(key) { session.uv.texture = key; editor.meshChanged() }
                 }
-            } label: { Text(session.uv.texture ?? "Checker") }.menuStyle(.borderlessButton).fixedSize().help("Drawn under the islands")
+            } label: { Text(session.uv.texture ?? "Checker").font(.system(size: 11)) }
+                .menuStyle(.borderlessButton).controlSize(.small).fixedSize().help("Drawn under the islands")
             GlyphButton("checkerboard.rectangle", "Checker on the model while editing", active: session.uv.checker) {
                 session.uv.checker.toggle()
                 editor.meshChanged()
@@ -76,14 +77,17 @@ struct UVEditorPanel: View {
                  ("scissors", "Seam", "Mark the selected edges as seams", { editor.uvSeams("mark") }),
                  ("eraser", "Clear", "Clear seams on the selected edges", { editor.uvSeams("clear") })])
             HStack(spacing: 5) {
-                Button { editor.uvSetPins() } label: {
-                    Label(session.uv.pins == nil ? "Pin selection" : "Pin selection (pins set)", systemImage: "pin")
-                        .frame(maxWidth: .infinity)
-                }.help("Unwrap and relax hold the selected vertices; with nothing selected, pins clear")
-                Button { editor.uvSeams("islands") } label: { Label("Seams from islands", systemImage: "scissors.badge.ellipsis").frame(maxWidth: .infinity) }
-                    .help("Mark every edge where the layout already splits")
-            }.controlSize(.small)
+                wide("pin", session.uv.pins == nil ? "Pin selection" : "Pin selection (pins set)",
+                     "Unwrap and relax hold the selected vertices; with nothing selected, pins clear", editor.uvSetPins)
+                wide("scissors.badge.ellipsis", "Seams from islands", "Mark every edge where the layout already splits") { editor.uvSeams("islands") }
+            }
         }.padding(10).disabled(busy)
+    }
+
+    private func wide(_ symbol: String, _ title: String, _ hint: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.system(size: 11)).lineLimit(1).frame(maxWidth: .infinity).frame(height: 26)
+        }.buttonStyle(.plain).background(Ink.raised, in: RoundedRectangle(cornerRadius: 5)).help(hint)
     }
 
     private func row(_ items: [(String, String, String, () -> Void)]) -> some View {

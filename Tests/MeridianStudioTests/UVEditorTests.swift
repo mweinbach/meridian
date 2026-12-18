@@ -1,5 +1,6 @@
 #if os(macOS)
 import Meridian
+import SwiftUI
 import XCTest
 @testable import MeridianStudio
 
@@ -167,6 +168,28 @@ final class UVEditorTests: XCTestCase {
         editor.cancelUVDrag()
         mode.uv.checker = false
         XCTAssertTrue(editor.presented.game === editor.game)
+    }
+
+    @MainActor func testPanelDrawsBesideTheViewport() throws {
+        UserDefaults.standard.set(true, forKey: UVEditorPanel.key)
+        let editor = try meshEditor(ShapeRecipe(kind: "cylinder", segments: 12))
+        editor.enterMeshEdit()
+        let mode = try session(editor)
+        editor.uvUnwrap()
+        editor.setMeshElement(.face)
+        editor.uvPick(at: centroid(mode, 3), reach: 0.01, mode: .replace, island: true)
+        XCTAssertFalse(mode.selection.indices.isEmpty)
+        let view = NSHostingView(rootView: UVEditorPanel(editor: editor).frame(height: 640).font(.system(size: 12)))
+        view.frame = NSRect(origin: .zero, size: view.fittingSize)
+        XCTAssertEqual(view.fittingSize.width, 381, accuracy: 1, "the panel and its divider")
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        if let folder = ProcessInfo.processInfo.environment["MERIDIAN_CAPTURE_DIR"] {
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("uv-editor.png"))
+        }
     }
 }
 #endif
