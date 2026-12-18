@@ -31,6 +31,7 @@ struct MeshEditPanel: View {
                         notes(session)
                         MeshLastOperation(editor: editor, session: session)
                         MeshStackList(editor: editor, session: session)
+                        MeshRetopologyPanel(editor: editor, session: session)
                         MeshToolList(editor: editor, session: session)
                         shading(session)
                         MeshTopologyPanel(topology: session.topology)

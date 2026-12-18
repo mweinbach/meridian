@@ -287,3 +287,164 @@ Time goes to three things. Coarsening the source costs about a second per half m
 - `symmetry` keeps the positive side of the plane and discards the other, so the source should be close to symmetric itself.
 - Studio sets `density` through a face or vertex selection and has no density painting. An agent can pass per-vertex values directly.
 - The result carries positions, sharp edges and parts. UVs, vertex colours and skin weights of the source are not transferred.
+
+## Drawing a cage by hand
+
+An automatic cage gets most of a form right. Around the eyes, the mouth and the places a rig bends, an artist redraws its loops by hand. Manual retopology does that with polygon editing on top of another object's surface. A shape names a retopology target. Every vertex an edit creates or moves then lands on the target, and five stack entries draw over it: `drawFace`, `drawStrip`, `extendLoop`, `fillPatch` and `relaxOnSurface`. The agent adds them with `shapeEdits` in object space or by the pixels of a `previewAsset` picture. Studio's edit mode adds the same entries from clicks and drags.
+
+### Redraw the loops of a head
+
+This starts from the automatic cage of the sculpted head in `Tests/Fixtures/sculpt-head.json`, with the head kept as its target. It cuts out the faces over one eye and the mouth, and the neck below the jaw. It grows rings of quads inward from each opening's border, fills what is left with quads, relaxes the new vertices on the surface, and checks the result. Symmetry `x` repeats every edit on the other side, so the other eye is redrawn too.
+
+```jsonl
+{"op":"importAsset","source":"head.obj","kind":"mesh","name":"Head"}
+{"op":"retopologizeMesh","name":"HeadCage","source":"Head","quads":1200,"symmetry":"x","as":"shape","target":true}
+{"op":"retopologyInfo","name":"HeadCage"}
+{"op":"shapeEdits","name":"HeadCage","action":"append","edits":[{"kind":"delete","select":{"kind":"nearest","element":"face","point":[0.035,-0.005,0.09],"count":16}},{"kind":"delete","select":{"kind":"box","element":"face","low":[-0.03,-0.09,0.05],"high":[0.03,-0.068,0.2]}},{"kind":"delete","select":{"kind":"box","element":"face","low":[-1,-1,-1],"high":[1,-0.165,1]}}]}
+{"op":"shapeEdits","name":"HeadCage","action":"append","edits":[{"kind":"extendLoop","select":{"kind":"box","element":"edge","low":[0.005,-0.05,0],"high":[0.08,0.04,0.2]},"amount":0.012,"count":2},{"kind":"extendLoop","select":{"kind":"box","element":"edge","low":[-0.05,-0.105,0.05],"high":[0.05,-0.058,0.2]},"amount":0.005},{"kind":"extendLoop","select":{"kind":"box","element":"edge","low":[-1,-1,-1],"high":[1,-0.15,1]},"amount":0.025,"count":3}]}
+{"op":"shapeEdits","name":"HeadCage","action":"append","edits":[{"kind":"fillPatch","point":[0.035,-0.005,0.09]},{"kind":"fillPatch","point":[0,-0.079,0.11],"count":4}]}
+{"op":"shapeEdits","name":"HeadCage","action":"append","edits":[{"kind":"relaxOnSurface","select":{"kind":"nearest","element":"vertex","point":[0.035,-0.005,0.09],"count":60},"count":20},{"kind":"relaxOnSurface","select":{"kind":"nearest","element":"vertex","point":[0,-0.079,0.1],"count":60},"count":20},{"kind":"relaxOnSurface","select":{"kind":"box","element":"vertex","low":[-1,-1,-1],"high":[1,-0.15,1]},"count":20}]}
+{"op":"retopologyInfo","name":"HeadCage"}
+```
+
+Write the head as `head.obj` with `MERIDIAN_HEAD_OBJ="$PWD/head.obj" swift test -c release --filter RetopologyDrawDocTests`. Then save the script as `Scripts/Cage.jsonl` in a fresh project, copy `head.obj` into it and run it.
+
+```sh
+m="$PWD/.build/release/meridian"
+ws="$(mktemp -d)"
+"$m" project create Clay --workspace "$ws" --folder models=Art/Models
+cp head.obj "$ws/"
+"$m" run @scripts/Cage.jsonl --workspace "$ws" --linked
+```
+
+The head is 393,216 quads. `retopologizeMesh` turns it into `HeadCage`, 1,160 quads that are closed and symmetric, with 44 poles: 26 vertices where three quads meet and 18 where five do. `"target":true` keeps `Head` as the cage's target. The first `retopologyInfo` reports a largest distance of 3.8 mm from the head.
+
+After the eleven entries the cage has 1,196 faces, all quads, with no flipped faces. It is still exactly symmetric, and every vertex is within 0.0001 mm of the head (`vertexDistance` 3e-8 m). The largest distance of a face centre is 4.4 mm, where flat quads sag under the cheekbones. The neck now ends in an open loop of 30 edges. Each eye is ringed by two rows of quads, the lips by one row that runs along the mouth line, and the neck by three rings. The poles went from 44 to 90. They sit where a new ring meets the old grid: at the corners of each opening, at the mouth corners and beside the nose. The test of this page checks these numbers.
+
+### The target
+
+A shape of kind `polygons` or `mesh` can name another asset as its retopology target. While it is set:
+
+- every vertex a polygon edit creates or moves is laid on the target's surface, at the nearest point, raised by `offset` along the target's smooth normal;
+- the stack's starting polygons are laid on it too. When the target changes, for example when a sculpt gets another stroke or a sphere gets a new radius, the cage rebuilds on the new surface;
+- with `symmetry`, after every edit the cage is rebuilt as an exact mirror of the side the edit worked on. Vertices near the plane are put on it and shared by both halves, so the centre loop stays welded.
+
+The target is tracked like a boolean or shrinkwrap operand. Changing it rebuilds the cage, renaming it follows the rename, and deleting it is refused while a cage reads it.
+
+| Field | Range | Meaning |
+| --- | --- | --- |
+| `target` | a shape, mesh or model | the surface, read in the shape's own object space. Not the shape itself. |
+| `part` | index or material name | one part of a model target. Default every part. |
+| `offset` | ±1,000,000 m, default 0 | how far the cage stays above the surface, along its normal. A small positive value keeps the cage visible over the target. |
+| `symmetry` | `x`, `y` or `z` | keep the cage mirrored across that plane through the origin. |
+| `weld` | 0…1,000,000 m, default a five-hundredth of the target's size | vertices this close to the plane, or past it, go onto it. |
+
+The agent sets the target three ways:
+
+- `retopologyTarget` on an existing or new shape. A missing shape is made as an empty cage.
+- The `retopology` object of the `shape` operation.
+- `"target":true` on `retopologizeMesh` with `"as":"shape"`, which keeps the source as the target of the automatic cage.
+
+`{"op":"retopologyTarget","name":"HeadCage","clear":true}` removes the target and keeps every edit. It is refused while an entry still draws by pixels, because pixels need a surface to land on. `shapeEdits` with `"action":"apply"` bakes the stack and keeps the target.
+
+### Drawing kinds
+
+These are stack entries like every other [modifier](Modifiers.md). `shapeEdits` adds them, `shapeModifiers` lists them, and they are applied, reordered or removed the same way. With a target, each places what it makes on the surface. Without one, points stay where they are given.
+
+| Kind | Fields | What it does |
+| --- | --- | --- |
+| `drawFace` | `points` (3 or 4) or `pixels` with `view`; `limit`; `normal`; `part` | one quad or triangle. A corner within `limit` of an open vertex joins it (default a quarter of the mean side). The face winds to agree with the faces it touches, or else to face out of the target. |
+| `drawStrip` | `points` or `pixels` (2…4,096) with `view`; `amount` width; `count` 1…4,096 or `size` quad length; `limit`; `normal` | a row of quads along a line, `amount` wide, laid on the surface. Its ends join open vertices within `limit` (default 0.3 of the smaller quad side), so a strip started on an open edge continues it. |
+| `extendLoop` | `select` open edges; `amount`; `count` 1…64; `limit` | `count` rows of quads grown outward from runs of selected open edges, reaching `amount` metres along the surface in all. Rows leave the border at right angles and keep their width around corners. A whole border loop grows a ring. New vertices within `limit` of other open vertices join them, so a row that reaches another piece closes onto it. |
+| `fillPatch` | `select` an open edge, or `point` near a hole; `count` 2…5 sides, or `points` near the corners to keep | fills a closed border loop with quads only (see below). |
+| `relaxOnSurface` | `select` vertices, default all; `count` 1…1,000 rounds, default 10; `amount` 0…1, default 0.5 | evens the spacing. Each free vertex steps toward the mean of its neighbours within the tangent plane and lands back on the surface. Open borders and vertices of sharp or creased edges stay, so mark a loop sharp to keep it. Vertices on the mirror plane slide along it. Without a target it relaxes along the cage's own normals. |
+
+`pixels` are places in a `previewAsset` picture, `[u, v]` from 0 to 1 from the top left, given with the picture's `view` as `previewAsset` returns it. They are kept as pixels and cast along the view against the target each time the stack runs, so a cage drawn on a picture follows the target too. `points` land on the target at the nearest point, or along `normal` when it is given.
+
+A drawn corner that only touches the cage at a vertex, with no shared edge yet, keeps a copy of that vertex. The copies are welded as soon as the faces around them close, which lets faces be drawn around a ring in any order.
+
+Ordinary polygon edits keep working on a cage and keep it on the surface. A moved vertex goes to the nearest point. `loopCut`, `insertLoop` and `slideLoop` put their new and slid vertices on the surface. Modifiers with their own targets (shrinkwrap, solidify, array, mirror) and whole-mesh rebuilds are not snapped.
+
+### Filling a border
+
+`fillPatch` picks the loop's corners at the vertices where its border turns most. There are `count` corners, or by default one per sharp turn, from 2 to 5. When the loop is too short for that many sides, the default falls back to four. The corners are then moved as little as possible so the side counts close with quads, and the region is filled:
+
+| Sides | Least border edges | Pattern |
+| --- | --- | --- |
+| 4 | 4 | one grid. Opposite sides get equal counts, and no pole is made inside. |
+| 2 | 4 | one grid whose other two corners lie on the two sides, across the loop: rows along a slit, or half its sides for a round opening. No pole inside. |
+| 3 | 6 | a 3-pole in the middle, joined to a point on each side, with a grid at each corner. |
+| 5 | 10 | a 5-pole in the middle, joined to a point on each side, with a grid at each corner. |
+
+The border needs an even number of edges. An odd one cannot be filled with quads alone and is refused with the count. The inner points come from a Coons patch over the border. They are laid on the target, then relaxed on it for 20 rounds.
+
+### Checks
+
+`retopologyInfo` returns the cage's checks, and `upTo` checks it after the first entries only:
+
+| Field | Meaning |
+| --- | --- |
+| `vertices`, `faces`, `quads`, `triangles`, `ngons` | counts of used vertices and of faces. |
+| `allQuads`, `notQuads` | whether every face is a quad, and the first 256 faces that are not. |
+| `poles`, `poleCounts` | inner vertices where other than four edges meet: the first 256 with their `vertex`, `valence` and `position`, and how many there are of each valence. |
+| `openEdges`, `borderPoles` | open edges, and border vertices with more than three edges. |
+| `target`, `offset` | the target and offset. |
+| `vertexDistance` | largest distance of a vertex from the surface raised by `offset`. It is 0 when every vertex lies where it should. |
+| `distance`, `meanDistance` | largest and mean distance of vertices and face centres from the surface. A flat quad sags below a curved surface, so this shows how closely the cage follows the form. |
+| `flipped`, `flippedCount` | faces whose normal points against the target's: the first 256, and how many. |
+| `symmetric` | with symmetry, whether every vertex has its exact mirror image. |
+
+### In Studio
+
+In edit mode, a cage with a target is shown over the target itself. The target is drawn in place in clay, dimmed, and the cage's edges and vertices are drawn on top, never hidden by it. The Retopology panel at the top of the edit tools picks the target, the offset and the mirror plane. It shows the hint for the tool in use and lists the checks.
+
+| Tool | Use |
+| --- | --- |
+| Draw | Click to place points on the target. A click within 12 points of an open vertex lands on it. The fourth click adds the quad, and every two clicks after that add the next quad of the strip from its last edge. Return adds a triangle from three points, Delete takes the last point back, Escape drops the points, and a second Escape leaves the tool. A press within 6 points of an open vertex always places a point. Elsewhere, a press on an open edge acts on the edge: drag it outward to grow a row as far as the pointer reaches, or click it to fill the loop it belongs to. |
+| Strip | Click the points of a line and press Return for a strip along it, a tenth of the line wide or as wide as the last strip. |
+| Extend loop | Grows one row from the selected open edges, as wide as they are long on average. |
+| Fill patch | Fills the loop of the selected open edge. |
+| Relax | Relaxes the selection, or the whole cage. |
+| Relax brush | Drag over vertices to relax them, one entry per stroke. |
+
+Each click that adds a face, each drag and each stroke is one stack entry and one undo step.
+
+### How it works
+
+The target's polygons are read once into a surface: a bounding volume tree of its triangles, smooth vertex normals, and the weld size. The surface is kept with the stack's inputs and rebuilt only when the target changes. Each entry runs as usual on the cage, and then every vertex it created or moved is placed. A point given in object space goes to the nearest point of the surface. A point given by pixels is cast as a ray from the picture's camera through that pixel, and its first hit is used. Either way it is raised by `offset` along the smoothed normal there. `drawStrip` casts the points between its marks along the normal blended between the marks, so they don't drift sideways off a chord that cuts deep under a curved target.
+
+With symmetry, the side the entry worked on is kept. Its vertices within `weld` of the plane go onto it, and the other side is rebuilt as its exact mirror image, joined along the plane. A vertex where the two halves only touch keeps one copy per side, so the mirror never makes a fan that is not a surface. The stack's starting polygons are placed and mirrored the same way before the first entry. This is what makes a cage follow a changed target.
+
+New faces are joined to the cage through a builder that splits vertices where separate fans of faces touch, then welds those copies as soon as joining them gives a valid surface. `extendLoop` walks each run of open edges, steps square to it along the surface by `amount` divided by `count` per row, and joins new vertices that land within `limit` of open vertices. `fillPatch` chooses the pattern, solves the inner points from a Coons patch over the border, lays them on the target and relaxes them. `relaxOnSurface` moves each free vertex toward its neighbours' mean in the tangent plane and lands it on the surface again, round by round.
+
+The checks read the cage and the surface: valence per vertex, distance by nearest point, and face normals against the target's normal at the face centre. Every step runs in a fixed order, so the same stack gives the same cage on every run.
+
+### Measured costs
+
+Release build on Apple silicon (M5 Ultra, 36 cores), run with `MERIDIAN_RETOPOLOGY_BENCHMARK=1 swift test -c release --filter RetopologyDrawDocTests`. Each time is the median of five runs on the head and its cage from the example above. Other builds loaded the machine during the run, with a load average of 35 to 46.
+
+| Work | Faces | Time |
+| --- | --- | --- |
+| Preparing the target's surface | 393,216 quads | 357 ms |
+| `drawFace`, one quad on an empty cage, mirrored | 0 to 2 | 0.02 ms |
+| `drawStrip` of 16 quads, mirrored | 0 to 32 | 0.13 ms |
+| `extendLoop`, one row from the neck | 1,196 to 1,226 | 1.8 ms |
+| `fillPatch` of the neck | 1,196 to 1,240 | 2.1 ms |
+| `relaxOnSurface`, whole cage, 10 rounds | 1,196 | 22 ms |
+| `transform` of every vertex, each laid on the surface | 1,196 | 2.6 ms |
+| Checks | 1,196 | 5.4 ms |
+| The whole stack of 11 entries, from its start | 1,196 | 20 ms |
+
+Each `shapeEdits` and `retopologyInfo` call of the example took 50 to 70 ms through the agent, which includes rebuilding the stack and writing the shape. The surface is prepared once and kept, so drawing costs a few milliseconds per entry. The automatic cage is the slow step: `retopologizeMesh` on the 786,432 triangles of the head took 56 s in this run, and up to 76 s under heavier load.
+
+### Limits
+
+- A point is placed at the nearest point of the target. A point given far inside a strongly curved target can land beside where it was meant to go. Give `normal`, or draw by pixels, to cast along a direction instead.
+- With symmetry, rows grown under an overhang, such as the neck just under the jaw, can fold over each other. The mirror then refuses the edit, or the checks report flipped faces. Start the rows lower, or relax them, as the example does for the neck.
+- `drawStrip` cannot close a loop on itself. Draw the ring in two strips, or grow it with `extendLoop`.
+- A border with an odd number of edges cannot be filled with quads. Add or remove a face on its rim first.
+- A drawn face that only touches the cage at a corner keeps its own copy of that vertex until a shared edge joins them.
+- Drawing by pixels needs a target, and clearing the target is refused while such entries remain.
+- In Studio, a click snaps to open vertices within 12 points, and a press within 6 points of one places a point rather than acting on an edge. Studio has no snapping to edges or the middle of faces.
+- New rings add poles where they meet the old grid. The example's cage has 90 poles against the automatic cage's 44. Hand-drawn faces control where the poles go, not how many there are.
+- `relaxOnSurface` keeps open borders and sharp edges fixed. Any other loop that should stay must be marked sharp first.

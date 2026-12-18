@@ -267,6 +267,8 @@ final class MeshEditToolTests: XCTestCase {
         // So does a shrinkwrap.
         XCTAssertNotNil(MeshTool.named("shrinkwrap"))
         reached.insert("shrinkwrap")
+        // The retopology kinds draw on a target; RetopologyStudioTests runs each of their tools on one.
+        for kind in PolyEdit.retopologyKinds { XCTAssertNotNil(MeshTool.named(kind), kind); reached.insert(kind) }
         XCTAssertEqual(reached, Set(PolyEdit.kinds))
         // A tool that needs a selection says so instead of acting on the whole mesh.
         editor.message = nil

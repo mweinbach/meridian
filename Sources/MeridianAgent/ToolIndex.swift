@@ -31,7 +31,7 @@ struct ToolIndex {
         "ground", "inspectMesh", "jointPosition", "jointReport", "joints", "liquidReport", "oceanHit", "oceanSample", "oceanSurvey",
         "oceanVolumeReport", "oceanVolumeSample", "overlapShape", "physicsIslands", "pick", "ragdollPreset", "sampleEdit", "sampleTrack",
         "shapeDependencies", "shapeTopology", "shotReport", "surfaceHit", "terrainPoint", "vibrationReport", "weatherReport",
-        "paintInfo",
+        "paintInfo", "retopologyInfo",
     ]
     /// Operations that change the open scene or add files. Nothing already
     /// on disk is replaced without asking for it.

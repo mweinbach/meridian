@@ -36,7 +36,8 @@ extension Editor {
     }
 
     func presentedScene(aspect: Float) -> RenderScene {
-        let (source, camera) = presented
+        let (shown, camera) = presented
+        let source = shown === game ? retopologyStage() ?? shown : shown
         showModelingView(in: source)
         showPaint(in: source)
         showSculptMode(in: source)

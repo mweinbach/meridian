@@ -172,7 +172,7 @@ extension PolyEdit {
                         if !name.isEmpty { edit.modifier.name = String(name.prefix(160)) }
                     }))]
         case "triangulate": return [Self.mode("Method", ["clip", "beauty", "shortest", "longest", "fan"])]
-        default: return []
+        default: return retopologyFields
         }
     }
 
@@ -207,7 +207,7 @@ extension PolyEdit {
         case "mask": parts.append(mode ?? "keep")
         case "selection": parts.append("as \(modifier.name ?? "")")
         case "triangulate": if let mode { parts.append(mode) }
-        default: break
+        default: parts += retopologyValues
         }
         if modifier.gradient != nil { parts.append("faded") }
         return parts

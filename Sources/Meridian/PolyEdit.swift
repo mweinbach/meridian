@@ -155,9 +155,15 @@ public struct PolyEdit: Codable, Sendable, Equatable {
 
 extension PolyMesh {
     /// Apply one edit, then validate the result. A disabled edit leaves the mesh as it is.
+    /// Under a retopology target, what the edit creates or moves lands on the target's surface.
     public func applying(_ edit: PolyEdit, inputs: PolyModifierInputs = .init()) throws -> PolyMesh {
         try edit.validate()
         if edit.disabled { return self }
+        guard inputs.retopology == nil else { return try applyingUnsettled(edit, inputs).settled(after: edit, from: self, inputs) }
+        return try applyingUnsettled(edit, inputs)
+    }
+
+    private func applyingUnsettled(_ edit: PolyEdit, _ inputs: PolyModifierInputs) throws -> PolyMesh {
         let all = PolySelection(.face, [Bool](repeating: true, count: faceCount))
         let picked = try edit.select.map(select) ?? all
         if PolyEdit.uvKinds.contains(edit.kind) { return try uvEdited(edit, picked, inputs: inputs) }

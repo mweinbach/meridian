@@ -34,6 +34,8 @@ struct MeshAdjustment {
     var operation: MeshOperation?
     /// The texture layout panel's window, colours, pins and drag.
     var uv = UVEditorState()
+    /// The retopology draw tool, while it is on.
+    var retopology: RetopologyDraw?
     var last: MeshAdjustment?
     /// The edit whose values the stack panel shows.
     var inspected: Int?

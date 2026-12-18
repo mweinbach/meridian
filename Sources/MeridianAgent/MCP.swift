@@ -82,6 +82,7 @@ public final class MCPServer {
             shape = ["type": .string("integer"), "minimum": .integer(0)]
         case "limit" where operation == "shapeTopology": shape = number(0, 4096, integer: true)
         case "polygons" where operation == "exportOBJ": shape["type"] = .string("boolean")
+        case "retopology" where operation == "shape": shape["type"] = .string("object")
         case "smoothing" where operation == "shape": shape = number(0, Double.pi)
         case "skin" where operation == "shape":
             let point: JSON = .object(["type": .string("array"), "items": .object(["type": .string("number")]), "minItems": .integer(3), "maxItems": .integer(3)])

@@ -155,7 +155,7 @@ extension ShapeRecipe {
             done -= 1
         }
         if mesh == nil {
-            mesh = try start()
+            mesh = try start().settledStart(inputs)
             done = 0
             cache.store(mesh!, for: keys[0])
         }
@@ -184,6 +184,8 @@ extension ShapeRecipe {
         var digests: [String: StackDigest] = [:]
         for (key, mesh) in inputs.operands { digests[key] = StackDigest(mesh) }
         for (key, map) in inputs.textures { digests["t:" + key] = StackDigest(map) }
+        // Under a retopology target every step lands on its surface, so its content keys them all.
+        if let target = retopology { base.mix(digests[PolyModifierInputs.key(target.target, target.part)] ?? StackDigest()) }
         switch start {
         case .polygons(let polygons):
             base.mix(0x706F_6C79)

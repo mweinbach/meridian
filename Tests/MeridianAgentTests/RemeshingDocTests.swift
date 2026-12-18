@@ -12,11 +12,11 @@ final class RemeshingDocTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         let session = try AgentSession(workspace: root)
-        // The "Quad retopology" section has a test of its own, `QuadRetopologyDocTests`.
+        // The "Quad retopology" and "Drawing a cage by hand" sections have tests of their own.
         var r: [JSON] = [], inBlock = false, inQuads = false
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             if line.hasPrefix("```") { inBlock = line == "```jsonl"; continue }
-            if !inBlock, line.hasPrefix("## ") { inQuads = line == "## Quad retopology"; continue }
+            if !inBlock, line.hasPrefix("## ") { inQuads = line == "## Quad retopology" || line == "## Drawing a cage by hand"; continue }
             guard inBlock, !inQuads else { continue }
             let response = try session.execute(Data(line.utf8))
             XCTAssertTrue(response.ok, String(decoding: response.response, as: UTF8.self))

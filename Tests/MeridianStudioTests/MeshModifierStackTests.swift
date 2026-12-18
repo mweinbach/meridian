@@ -14,7 +14,7 @@ final class MeshModifierStackTests: XCTestCase {
 
     @MainActor func testEveryModifierToolAppendsAnEditThatValidatesAndChangesTheBox() throws {
         let top = PolySelector.faces(facing: V3(0, 1, 0))
-        for id in PolyEdit.modifierKinds {
+        for id in PolyEdit.modifierKinds where !PolyEdit.retopologyKinds.contains(id) {
             let editor = try modifierEditor()
             if id == "repair" { try editor.game.modelShape(ShapeRecipe(kind: "box", radius: 0.5, height: 1, edits: [PolyEdit(kind: "delete", select: top)]), as: "crate") }
             // Every corner of a cube is as far from its centre as the others; a subdivided one casts.
