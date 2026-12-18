@@ -74,12 +74,29 @@ public enum DetailBake {
         if computed.contains(.cavity) { hemisphere += Double(options.rays) * 0.4 }
         if computed.contains(.thickness) { hemisphere += Double(options.rays) * 1.6 }
         let rays = primary + covered * hemisphere
-        // Measured on an M5 Ultra with 36 cores: 1.4 core-microseconds per ray against a million triangles,
+        // Measured on an M5 Ultra with 36 cores: 1.4 to 2.5 core-microseconds per ray against a million triangles,
         // growing with the log of the count; 0.3 s per million triangles to build the trees; 11 ns per texel to fill.
         let depth = max(1, log2(Double(max(highTriangles, 2)))) / 20
         let cores = Double(max(1, ProcessInfo.processInfo.activeProcessorCount))
-        let seconds = rays * 1.4e-6 * depth / cores + Double(highTriangles + lowTriangles) * 3e-7 + Double(texels) * 1.1e-8
+        let seconds = rays * 2e-6 * depth / cores + Double(highTriangles + lowTriangles) * 3e-7 + Double(texels) * 1.1e-8
         return Estimate(bytes: planes + fill + trees, rays: Int(rays), seconds: seconds)
+    }
+}
+
+extension DetailBake {
+    /// The estimate for these parts, with the coverage read from the low model's UV area.
+    public static func estimate(high: [DetailBakePart], low: [DetailBakePart], options: DetailBakeOptions) throws -> Estimate {
+        var area = 0.0
+        for part in low {
+            let v = part.mesh.vertices, i = part.mesh.indices
+            for t in stride(from: 0, to: i.count - 2, by: 3) {
+                let a = v[Int(i[t])].uv, b = v[Int(i[t + 1])].uv, c = v[Int(i[t + 2])].uv
+                area += abs(Double((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))) / 2
+            }
+        }
+        return try estimate(highTriangles: high.reduce(0) { $0 + $1.mesh.indices.count / 3 },
+                            lowTriangles: low.reduce(0) { $0 + $1.mesh.indices.count / 3 }, options: options,
+                            coverage: min(1, max(area, 0.01)))
     }
 }
 

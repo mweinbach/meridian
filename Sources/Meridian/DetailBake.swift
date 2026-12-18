@@ -157,6 +157,8 @@ public struct DetailBakeReport: Codable, Sendable, Equatable {
 
     public struct Seconds: Codable, Sendable, Equatable {
         public var prepare = 0.0, cage = 0.0, trace = 0.0, fill = 0.0, total = 0.0
+
+        public init() {}
     }
 
     public var width, height, samples: Int
