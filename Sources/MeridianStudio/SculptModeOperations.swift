@@ -11,6 +11,10 @@ enum SculptAction {
     case groups(SculptGroups)
     case transform(SculptTransform)
     case symmetrize(SculptSymmetrize)
+    case enableDynamicTopology(BrushSymmetry)
+    case disableDynamicTopology
+    case detailFlood(SculptDetailFlood)
+    case trim(SculptTrim)
     case remesh(VoxelRemeshOptions)
 
     /// Apply to `sculpt` with the engine function an agent's call reaches.
@@ -23,6 +27,10 @@ enum SculptAction {
         case .groups(let groups): return try sculpt.apply(groups)
         case .transform(let transform): return try sculpt.apply(transform)
         case .symmetrize(let edit): return try sculpt.apply(edit)
+        case .enableDynamicTopology(let symmetry): return try sculpt.enableDynamicTopology(symmetry: symmetry).change
+        case .disableDynamicTopology: return try sculpt.disableDynamicTopology()
+        case .detailFlood(let flood): return try sculpt.apply(flood)
+        case .trim(let trim): return try sculpt.apply(trim)
         case .remesh(let options):
             sculpt = try sculpt.voxelRemeshed(options).sculpt
             return nil
@@ -46,8 +54,7 @@ struct SculptStep {
     /// Bytes held only by this step: the pages it replaced, or a remeshed surface.
     var footprint: Int {
         switch edit {
-        case .change(let change):
-            return 64 + change.update.vertexPages.count * Sculpt.pageSize * 32 + change.update.facePages.count * Sculpt.pageSize * 4
+        case .change(let change): return change.memoryFootprint
         case .swap(let before, let after): return (before.vertexCount + after.vertexCount) * 48
         }
     }
@@ -402,6 +409,80 @@ extension Editor {
     func symmetrizeSculpt(axis: String, keep: SculptSymmetrize.Side) {
         guard let mode = sculptMode else { return }
         sculptEdit("Make symmetric", .symmetrize(SculptSymmetrize(axis: axis, keep: keep, pivot: mode.symmetry.pivot)))
+    }
+
+    // MARK: Dynamic topology and trim
+
+    /// Turn dynamic topology on or off. Turning it on converts quads and drops UVs as one undo step.
+    func setSculptDynamicTopology(_ enabled: Bool) {
+        guard let mode = sculptMode, let sculpt = game.sculpt(mode.name) else { return }
+        if enabled {
+            if !sculpt.isDynamicTopology {
+                guard !playing else { report(StudioError.message("Stop the game to edit sculpt \(mode.name)")); return }
+                guard sculptBench?.session == nil else { report(StudioError.message("Sculpt \(mode.name) is under a stroke")); return }
+                do {
+                    finishGesture()
+                    var next = sculpt
+                    let state = editorState
+                    let entry = try next.enableDynamicTopology(symmetry: mode.symmetry)
+                    try game.setSculpt(next, named: mode.name)
+                    record("Enable dynamic topology",
+                           .sculpt(SculptStep(name: mode.name, edit: .change(entry.change), action: .enableDynamicTopology(mode.symmetry))),
+                           before: state)
+                    syncSculptBench()
+                    var notes: [String] = []
+                    if entry.quadsSplit > 0 { notes.append("split \(entry.quadsSplit.formatted()) quads") }
+                    if entry.uvsDropped { notes.append("dropped UVs") }
+                    let summary = notes.isEmpty ? nil : notes.joined(separator: " · ")
+                    changeSculptMode {
+                        $0.detail.enabled = true
+                        $0.detail.entryNote = summary
+                    }
+                    return
+                } catch {
+                    report(error)
+                    return
+                }
+            }
+            changeSculptMode { $0.detail.enabled = true }
+        } else {
+            changeSculptMode { $0.detail.enabled = false }
+        }
+    }
+
+    /// Compact a dynamic-topology sculpt back to fixed topology as one undo step.
+    func leaveSculptDynamicTopology() {
+        guard sculptMode != nil else { return }
+        sculptEdit("Disable dynamic topology", .disableDynamicTopology)
+        changeSculptMode {
+            $0.detail.enabled = false
+            $0.detail.entryNote = nil
+        }
+    }
+
+    /// Bring the whole sculpt to the panel's current detail size as one undo step.
+    func floodSculptDetail(pixelsPerMeter: Float? = nil) {
+        guard let mode = sculptMode else { return }
+        let size = mode.detail.meters(radius: mode.radius, pixelsPerMeter: pixelsPerMeter)
+        let flood = SculptDetailFlood(size: size, mode: mode.detail.mode, collapseRatio: mode.detail.collapseRatio,
+                                      symmetry: mode.symmetry, groups: sculptVisibleGroups)
+        sculptEdit("Detail flood", .detailFlood(flood))
+    }
+
+    /// Cut the sculpt with a box or lasso drawn in viewport pixels and close the cut as one undo step.
+    func trimSculptOutline(_ points: [V2], view: ViewRays, keep: Bool) {
+        guard let mode = sculptMode else { return }
+        let camera = view.camera
+        let lens = SculptLens(eye: sculptObjectPoint(camera.position), forward: sculptObjectDirection(D3(camera.forward)),
+                              up: sculptObjectDirection(D3(camera.up)), fovY: camera.fovY, aspect: view.aspect)
+        let outline = points.map { $0 / view.size }
+        let effectiveMode: SculptTrim.Mode = keep ? (mode.trim.mode == .remove ? .keep : .remove) : mode.trim.mode
+        let capDetail: Float? = (mode.trim.refineCap && mode.detail.enabled)
+            ? mode.detail.meters(radius: mode.radius, pixelsPerMeter: sculptBench?.hover.map { sculptPixels(1, at: $0.point, view: view) })
+            : nil
+        let trim = SculptTrim(outline: outline, lens: lens, mode: effectiveMode,
+                              orthographic: mode.trim.orthographic, detail: capDetail)
+        sculptEdit(effectiveMode == .remove ? "Trim sculpt" : "Trim keep inside", .trim(trim))
     }
 
     // MARK: Remesh, retopology and extraction

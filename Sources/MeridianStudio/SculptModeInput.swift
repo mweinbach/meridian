@@ -94,6 +94,8 @@ extension Editor {
         switch mode.tool {
         case .boxMask: bench.gesture = .box(start: p, end: p, erase: erase)
         case .lassoMask: bench.gesture = .lasso([p], erase: erase)
+        case .boxTrim: bench.gesture = .trimBox(start: p, end: p, keep: erase)
+        case .lassoTrim: bench.gesture = .trimLasso([p], keep: erase)
         case .transform:
             if let handle = sculptHandle(at: p, view: view) { bench.gesture = .gizmo(handle, from: p, transform: nil) }
         case .brush(let brush): beginSculptStroke(brush, at: p, view: view, keys: keys, pressure: pressure)
@@ -110,6 +112,10 @@ extension Editor {
         case .lasso(var points, let erase):
             if let last = points.last, screenLength(p - last) >= 2 { points.append(p) }
             bench.gesture = .lasso(points, erase: erase)
+        case .trimBox(let start, _, let keep): bench.gesture = .trimBox(start: start, end: p, keep: keep)
+        case .trimLasso(var points, let keep):
+            if let last = points.last, screenLength(p - last) >= 2 { points.append(p) }
+            bench.gesture = .trimLasso(points, keep: keep)
         case .gizmo(let handle, let from, _):
             let transform = gizmoTransform(handle, from: from, to: p, view: view)
             bench.gesture = .gizmo(handle, from: from, transform: transform)
@@ -136,6 +142,15 @@ extension Editor {
         case .lasso(let points, let erase):
             bench.gesture = nil
             if points.count >= 3 { maskSculptOutline(points, view: view, erase: erase) }
+        case .trimBox(let start, let end, let keep):
+            bench.gesture = nil
+            let low = pointwiseMin(start, end), high = pointwiseMax(start, end)
+            if high.x - low.x >= 3, high.y - low.y >= 3 {
+                trimSculptOutline([low, V2(high.x, low.y), high, V2(low.x, high.y)], view: view, keep: keep)
+            }
+        case .trimLasso(let points, let keep):
+            bench.gesture = nil
+            if points.count >= 3 { trimSculptOutline(points, view: view, keep: keep) }
         case .gizmo(_, _, let transform):
             bench.gesture = nil
             if let transform { endSculptPreview(apply: true, .transform(transform), label: "Transform sculpt") } else { endSculptPreview(apply: false) }
@@ -164,6 +179,9 @@ extension Editor {
         stroke.sameGroup = settings.sameGroup
         stroke.holdBorders = settings.holdBorders
         stroke.groups = sculptVisibleGroups
+        if (mode.detail.enabled || used == .simplify) && !used.isPainting {
+            stroke.detail = mode.detail.engine(fallbackMeters: mode.detail.meters(radius: mode.radius, pixelsPerMeter: nil))
+        }
         return (stroke, method, settings.trail)
     }
 
@@ -175,11 +193,16 @@ extension Editor {
         let sample = BrushSample(hit.position, pressure: settings.pressure(pressure ?? 1))
         let facing = -sculptObjectDirection(D3(view.camera.forward))
         let trail = made.trail * sculptPixels(mode.radius, at: hit.position, view: view)
+        let perDabMeters: Float? = (made.stroke.detail?.sizing == .perDab)
+            ? mode.detail.meters(radius: mode.radius, pixelsPerMeter: sculptPixels(1, at: hit.position, view: view))
+            : nil
+        var initialStroke = made.stroke
+        if let perDabMeters { initialStroke.detail?.size = perDabMeters }
         do {
-            let session = try SculptSession(bench.shown, stroke: made.stroke, alphas: sculptAlphas)
-            try bench.refresh(try session.add(sample), in: session.sculpt)
+            let session = try SculptSession(bench.shown, stroke: initialStroke, alphas: sculptAlphas)
+            try bench.refresh(try session.add(sample, detail: perDabMeters), in: session.sculpt)
             bench.session = session
-            bench.stroke = SculptPointerStroke(template: made.stroke, method: made.method, start: p, first: sample,
+            bench.stroke = SculptPointerStroke(template: initialStroke, method: made.method, start: p, first: sample,
                                                plane: (hit.position, facing), tip: p, last: sample, trail: trail)
         } catch { report(error) }
     }
@@ -193,18 +216,22 @@ extension Editor {
             if pulls { return sculptPlanePoint(at, view: view, plane: draft.plane).map { BrushSample($0, pressure: weight) } }
             return sculptHit(at, view: view).map { BrushSample($0.position, pressure: weight) }
         }
+        func detailFor(_ pos: V3) -> Float? {
+            guard draft.template.detail?.sizing == .perDab else { return nil }
+            return mode.detail.meters(radius: mode.radius, pixelsPerMeter: sculptPixels(1, at: pos, view: view))
+        }
         do {
             switch draft.method {
             case .free, .dots:
                 guard let next = sample(p) else { return }
-                try bench.refresh(try session.add(next), in: session.sculpt)
+                try bench.refresh(try session.add(next, detail: detailFor(next.position)), in: session.sculpt)
                 draft.last = next
             case .stabilized:
                 let offset = p - draft.tip, distance = screenLength(offset)
                 guard distance > draft.trail else { return }
                 draft.tip = p - offset / distance * draft.trail
                 guard let next = sample(draft.tip) else { break }
-                try bench.refresh(try session.add(next), in: session.sculpt)
+                try bench.refresh(try session.add(next, detail: detailFor(next.position)), in: session.sculpt)
                 draft.last = next
             case .anchored:
                 guard let edge = sculptPlanePoint(p, view: view, plane: draft.plane) else { return }
