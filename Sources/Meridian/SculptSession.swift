@@ -19,7 +19,15 @@ public final class SculptSession {
     private let alpha: SculptStamp?
     private let scratch: SculptScratch
     /// Share of a full pass one dab gives, so that closer dabs each do less.
-    private let share: Float
+    private let wholeShare: Float
+    /// Share of a whole dab that the dab being applied stands for: less than 1 only for the last one of a stroke.
+    private var part: Float = 1
+    private var share: Float { wholeShare * part }
+    /// Where the last dab went and how wide it was, and whether the stroke has been ended.
+    private var lastDab: (position: V3, radius: Float)?
+    private var ended = false
+    /// What one straight pass leaves beside its path: `SculptKernel.profile`.
+    private let profile: [Float]
     private let paintGroup: Int32
 
     // What brushes that follow the first sample keep.
@@ -47,7 +55,8 @@ public final class SculptSession {
             alpha = SculptStamp(texture, settings, radius: stroke.stroke.radius, edge: sculpt.topology.edgeLength)
         } else { alpha = nil }
         scratch = SculptScratch(pages: sculpt.pageCount, vertices: sculpt.vertexCount)
-        share = min(1, stroke.stroke.spacing / SculptKernel.width(stroke))
+        wholeShare = min(1, stroke.stroke.spacing / SculptKernel.width(stroke))
+        profile = SculptKernel.profile(stroke, share: wholeShare)
         paintGroup = stroke.invert ? 0 : stroke.group ?? (brush == .group ? (sculpt.faceGroups.max() ?? 0) + 1 : 0)
         self.stroke.group = brush == .group && !stroke.invert ? paintGroup : stroke.group
         try add(stroke.stroke.samples)
@@ -79,7 +88,10 @@ public final class SculptSession {
         }
         for sample in samples {
             stroke.stroke.samples.append(sample)
-            for dab in sampler.add(sample) { apply(dab, &update) }
+            for dab in sampler.add(sample) {
+                apply(dab, &update)
+                lastDab = (dab.position, dab.radius)
+            }
         }
         return update
     }
@@ -87,8 +99,32 @@ public final class SculptSession {
     @discardableResult
     public func add(_ sample: BrushSample) throws -> SculptUpdate { try add([sample]) }
 
+    /// Close the stroke where its last sample is. Dabs are spaced evenly from the first sample, so the path
+    /// usually runs on a little past the last of them; this works that last stretch with a dab as much lighter
+    /// as the stretch is shorter than the spacing. A stroke then reaches exactly as far as it was drawn, and
+    /// two mirrored halves that end on the mirror plane meet there. `finish` does it if it was not done.
+    @discardableResult
+    public func end() -> SculptUpdate {
+        var update = SculptUpdate()
+        guard !ended else { return update }
+        ended = true
+        guard !brush.isCaptured, let from = lastDab, let sample = stroke.stroke.samples.last,
+              sampler.count < BrushStroke.maximumDabs else { return update }
+        let stretch = length(sample.position - from.position) / (from.radius * stroke.stroke.spacing)
+        guard stretch > 1e-3 else { return update }
+        let strength = stroke.stroke.strength * (1 + (sample.pressure - 1) * stroke.stroke.pressureStrength)
+        part = min(1, stretch)
+        apply(BrushDab(position: sample.position, normal: sample.normal, radius: from.radius, strength: strength,
+                       travel: sample.position - from.position, index: sampler.count), &update)
+        part = 1
+        return update
+    }
+
     /// The whole stroke as one edit that can be undone.
-    public func finish() -> SculptChange { SculptChange(from: start, to: &sculpt) }
+    public func finish() -> SculptChange {
+        end()
+        return SculptChange(from: start, to: &sculpt)
+    }
 
     // MARK: Dabs
 
@@ -282,13 +318,40 @@ public final class SculptSession {
         let clamps = clampsDepth, falloff = stroke.stroke.falloff, hardness = stroke.stroke.hardness, alpha = alpha
         // `mask` and `restore` answer with a share, which has no direction to mirror.
         let scalar = brush == .mask || brush == .restore
-        if clamps { scratch.prepareAmounts(reach.pages) }
+        // With symmetry a vertex keeps count of what each copy has given it, and the copies work one surface
+        // between them. For brushes whose dabs add up it takes the sum of what they gave, up to what one pass
+        // leaves there, and never less than the copy that gave the most: two halves that meet on a mirror plane
+        // join as one stroke, and a stroke drawn along the plane or across it, which lies on top of its own
+        // image, works the surface once. The other brushes follow the copy that has given the most.
+        let shared = copies.count > 1 && !anew, sums = shared && brush.addsUp, profile = profile
+        if clamps || shared { scratch.prepareAmounts(reach.pages) }
+        if shared { scratch.prepareCopyAmounts(reach.pages, reach.start, reach.copies, of: copies.count) }
+        // Copies whose dabs land closer together than the stroke's spacing while heading the same way are
+        // working the same stretch of path, so each counts for less in the sum: half when two of them land on
+        // the same spot. Copies heading against each other are two halves of one path and count in full.
+        var crowd = [Float](repeating: 1, count: copies.count)
+        if sums {
+            let gap = stroke.stroke.spacing * frame.radius, centers = copies.map { $0.direction(frame.center) }
+            let headings = copies.map { normalized($0.direction(frame.travel)) }
+            for a in copies.indices {
+                var near = 0.0
+                for b in copies.indices where b != a {
+                    let t = min(1, length(centers[a] - centers[b]) / gap)
+                    let together = frame.travel == .zero ? 1 : max(0, dot(headings[a], headings[b]))
+                    near += SculptKernel.snapped(Double((1 - t) / (1 + t) * together))
+                }
+                crowd[a] = Float(1 / (1 + near))
+            }
+        }
+        let crowding = crowd
         nonisolated(unsafe) let amounts = scratch.amounts, out = scratch.reserve(reach.pages.count), base_ = base
+        nonisolated(unsafe) let copyAmounts = scratch.copyAmounts
         nonisolated(unsafe) let gate_ = gate
         let pages = reach.pages
         let changed = formParallelMap(pages.count, threads: sculptWorkers(pages.count)) { slot -> Bool in
             let p = pages[slot], list = reach.copies[reach.start[slot]..<reach.start[slot + 1]]
             let target = out + slot * SculptPages<V4>.size
+            let givens = shared ? list.map { copyAmounts[p * copies.count + $0]! } : []
             var any = false
             for v in there.range(p) {
                 let now = here.vertex(v), from = anew ? there.vertex(v) : now
@@ -301,18 +364,44 @@ public final class SculptSession {
                 let rest = there.position(v) - pivot
                 var sum = SculptSum(snap: there.positionSnap), squares = D3.zero, cubes = D3.zero
                 var single = V3.zero, lone: Float = 0, count = 0
-                for c in list {
+                // What the last copy had given the vertex before this dab, the most any copy has given it after,
+                // and what the copies add to their sum with this dab.
+                var had: Float = 0, lead: Float = 0, added = 0.0
+                var alone = true
+                // For brushes whose dabs add up: what the copies would move the vertex between them, and the
+                // amount that goes with it.
+                var joint = SculptSum(snap: there.positionSnap), planned = 0.0
+                // The most one pass may give the vertex, by the copy that allows the most.
+                var top: Float = 0
+                for (k, c) in list.enumerated() {
                     let copy = copies[c], q = copy.inverse(rest) - frame.center
                     let n = copy.inverse(there.normal(v))
-                    var w = kernel.weight(q, falloff, hardness) * free
-                    guard w > 0 else { continue }
-                    if gate_.frontOnly { w *= SculptKernel.ramp(dot(n, frame.normal) / 0.35) }
+                    let whole = kernel.weight(q, falloff, hardness)
+                    guard whole > 0, free > 0 else { continue }
+                    // What holds the vertex back: its mask, and facing away when only the front is worked.
+                    let share = gate_.frontOnly ? free * SculptKernel.ramp(dot(n, frame.normal) / 0.35) : free
+                    let w = whole * share
                     if let homes = gate_.homeGroups, !there.belongs(v, to: homes[c], groups) { continue }
                     guard w > 0 else { continue }
+                    let most = clamps || sums ? kernel.ceiling(q, falloff, hardness, profile) * share : 0
                     var u = kernel.offset(q, at: copy.inverse(from.xyz - pivot) - frame.center, normal: n, weight: w)
                     if let alpha { u *= alpha.value(q, normal: n, frame, place: q + frame.center) }
                     if !scalar { u = copy.direction(u) }
+                    if shared {
+                        let given = givens[k] + (v & 255)
+                        had = given.pointee.x
+                        given.pointee.y = max(given.pointee.y, most)
+                        given.pointee.x = clamps ? min(had + w * kernel.pace, given.pointee.y) : had + w * kernel.pace
+                        lead = max(lead, given.pointee.x)
+                        added += SculptKernel.snapped(Double(given.pointee.x - had) * Double(crowding[c]))
+                        alone = crowding[c] == 1
+                        if sums {
+                            joint.add(u * crowding[c])
+                            planned += SculptKernel.snapped(Double(w * kernel.pace) * Double(crowding[c]))
+                        }
+                    }
                     count += 1
+                    top = max(top, most)
                     (single, lone) = (u, w)
                     let square = Double(w) * Double(w)
                     sum.add(u * (w * w))
@@ -324,14 +413,33 @@ public final class SculptSession {
                     if anew, from != now { any = true }
                     continue
                 }
-                // Overlapping copies average, each by the square of its weight: where two of them meet on
-                // the mirror plane the surface goes as far as one of them would take it, not twice as far.
+                // Overlapping copies agree on a direction, each counting by the square of its weight. How far the
+                // vertex goes along it is settled below, from what the copies have given it between them.
                 var move = count == 1 ? single : V3(sum.total / squares.x)
                 let weight = count == 1 ? lone : Float(cubes.x / squares.x)
                 var gain: Float = 1
-                if clamps {
+                if shared {
+                    let slot = amounts[p]! + (v & 255), before = slot.pointee.x, step = weight * kernel.pace
+                    slot.pointee.y = max(slot.pointee.y, top)
+                    if !clamps, count == 1, alone, had == before, slot.pointee.z == before {
+                        // A copy that has the vertex to itself works at full weight, as it would with no symmetry.
+                        slot.pointee.x = lead
+                        slot.pointee.z = lead
+                    } else {
+                        slot.pointee.z += Float(added)
+                        let next = sums ? max(before, lead, min(slot.pointee.z, slot.pointee.y)) : max(before, lead)
+                        if sums {
+                            // The copies' moves add up, cut back together to what the vertex may still take.
+                            move = V3(joint.total)
+                            gain = planned > 0 ? Float(Double(next - before) / planned) : 0
+                        } else {
+                            gain = step > 0 ? (next - before) / step : 0
+                        }
+                        slot.pointee.x = next
+                    }
+                } else if clamps {
                     let slot = amounts[p]! + (v & 255)
-                    slot.pointee.y = max(slot.pointee.y, kernel.ceiling(weight))
+                    slot.pointee.y = max(slot.pointee.y, top)
                     let next = min(slot.pointee.x + weight * kernel.pace, slot.pointee.y)
                     let step = weight * kernel.pace
                     gain = step > 0 ? max(0, next - slot.pointee.x) / step : 0
@@ -343,7 +451,7 @@ public final class SculptSession {
                     result.w = saturate(from.w + move.x * gain)
                 case .restore:
                     let home = base_[p][v & 255]
-                    result = V4(mix(from.xyz, home.xyz, move.x), from.w)
+                    result = V4(mix(from.xyz, home.xyz, move.x * gain), from.w)
                 default:
                     move *= gain
                     result = V4(from.xyz + move, from.w)
@@ -554,7 +662,9 @@ final class SculptScratch {
     private var shareRoom = 0
     var touched: [Bool]
     /// Per vertex, what this stroke has given (x) and the most it may give (y); by page, where used.
-    private(set) var amounts: [UnsafeMutablePointer<SIMD2<Float>>?]
+    private(set) var amounts: [UnsafeMutablePointer<SIMD4<Float>>?]
+    /// The same for each symmetry copy on its own, by page times the number of copies plus the copy.
+    private(set) var copyAmounts: [Int: UnsafeMutablePointer<SIMD2<Float>>] = [:]
     private var markStore: UnsafeMutablePointer<UInt32>?
     private let vertexCount: Int
     private(set) var tick: UInt32 = 0
@@ -565,7 +675,7 @@ final class SculptScratch {
         moved = .allocate(capacity: 4 * pages)
         moved.initialize(repeating: 0, count: 4 * pages)
         touched = [Bool](repeating: false, count: pages)
-        amounts = [UnsafeMutablePointer<SIMD2<Float>>?](repeating: nil, count: pages)
+        amounts = [UnsafeMutablePointer<SIMD4<Float>>?](repeating: nil, count: pages)
         vertexCount = vertices
     }
 
@@ -576,6 +686,7 @@ final class SculptScratch {
         shares?.deallocate()
         markStore?.deallocate()
         for page in amounts { page?.deallocate() }
+        for page in copyAmounts.values { page.deallocate() }
     }
 
     func reserve(_ pages: Int) -> UnsafeMutablePointer<V4> {
@@ -607,9 +718,20 @@ final class SculptScratch {
 
     func prepareAmounts(_ pages: [Int]) {
         for p in pages where amounts[p] == nil {
-            let page = UnsafeMutablePointer<SIMD2<Float>>.allocate(capacity: 256)
+            let page = UnsafeMutablePointer<SIMD4<Float>>.allocate(capacity: 256)
             page.initialize(repeating: .zero, count: 256)
             amounts[p] = page
+        }
+    }
+
+    /// Room for every copy that reaches each page: `copies[start[i]..<start[i + 1]]` reach `pages[i]`.
+    func prepareCopyAmounts(_ pages: [Int], _ start: [Int], _ copies: [Int], of count: Int) {
+        for (slot, p) in pages.enumerated() {
+            for c in copies[start[slot]..<start[slot + 1]] where copyAmounts[p * count + c] == nil {
+                let page = UnsafeMutablePointer<SIMD2<Float>>.allocate(capacity: 256)
+                page.initialize(repeating: .zero, count: 256)
+                copyAmounts[p * count + c] = page
+            }
         }
     }
 

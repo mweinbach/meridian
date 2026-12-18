@@ -96,6 +96,14 @@ final class SculptBrushTests: XCTestCase {
         XCTAssertGreaterThan(share(strips, at: 0.15), 0.9)
         XCTAssertLessThan(share(round, at: 0.15), 0.75)
         XCTAssertEqual(share(strips, at: 0.3), 0, accuracy: 1e-6)
+        // Clay goes straight up from flat ground: riding its own ramp does not carry it along the stroke.
+        for built in [strips, round] {
+            for (v, d) in moves(flat, built).enumerated() where abs(flat.position(v).x) < 0.4 {
+                XCTAssertEqual(d.x, 0, accuracy: 1e-4)
+                XCTAssertEqual(d.z, 0, accuracy: 1e-4)
+            }
+        }
+        XCTAssertGreaterThan(round.position(vertex(flat, near: .zero)).y, 0.06)
     }
 
     func testLayerStopsAtOneHeight() throws {
@@ -494,6 +502,56 @@ final class SculptBrushTests: XCTestCase {
         XCTAssertLessThan(bumps(calm), 0.6 * bumps(plain))
         // It still raised the surface.
         XCTAssertGreaterThan(length(calm.position(vertex(rough, near: V3(0, 1, 0)))), 1.1)
+    }
+
+    /// A stroke that does not build up is capped by the path it travelled, not by where its dabs landed, so the ridge
+    /// is as high between two dabs as under one.
+    func testARidgeIsEvenBetweenDabs() throws {
+        let flat = try sheet(128), path = line(V3(-0.6, 0, 0), V3(0.6, 0, 0))
+        let row = (0..<flat.vertexCount).filter { abs(flat.position($0).z) < 1e-4 && abs(flat.position($0).x) < 0.35 }
+        XCTAssertGreaterThan(row.count, 40)
+        for brush in [SculptBrush.draw, .drawSharp, .crease, .inflate, .blob] {
+            for spacing in [Float(0.2), 0.5] {
+                var made = flat
+                try made.apply(stroke(brush, path, radius: 0.1) { $0.stroke.spacing = spacing })
+                let heights = row.map { abs(made.position($0).y) }
+                let low = heights.min()!, high = heights.max()!
+                XCTAssertGreaterThan(low, 0.03, "\(brush) at spacing \(spacing)")
+                // Dabs half a radius apart no longer add up evenly under a narrow tip; the cap keeps that within 1.5%.
+                XCTAssertLessThan(high - low, (spacing > 0.2 ? 0.015 : 0.002) * high, "\(brush) at spacing \(spacing) ripples between \(low) and \(high)")
+            }
+        }
+        // The mask brush paints an even band the same way.
+        var held = flat
+        try held.apply(stroke(.mask, path, radius: 0.1) { $0.stroke.spacing = 0.5 })
+        let band = row.map { held.mask($0) }
+        XCTAssertEqual(band.min()!, band.max()!, accuracy: 0.002)
+        XCTAssertEqual(band.max()!, 1, accuracy: 0.002)
+    }
+
+    /// The copies of a mirrored stroke work one surface: where they overlap, cross or meet on the plane the result
+    /// is what one stroke over the whole path would have made, with no seam.
+    func testMirroredCopiesShareWhatTheyOverlap() throws {
+        let flat = try sheet(128), mirror = BrushSymmetry(mirror: ["x"])
+        let across = line(V3(-0.5, 0, 0.1), V3(0.5, 0, 0.1)), half = line(V3(-0.5, 0, 0.1), V3(0, 0, 0.1), count: 5)
+        let middle = (0..<flat.vertexCount).filter { abs(flat.position($0).x) < 0.3 }
+        for brush in [SculptBrush.draw, .drawSharp, .crease, .inflate, .blob, .layer, .clay] {
+            var plain = flat, crossing = flat, meeting = flat
+            try plain.apply(stroke(brush, across, radius: 0.1))
+            try crossing.apply(stroke(brush, across, radius: 0.1) { $0.stroke.symmetry = mirror })
+            try meeting.apply(stroke(brush, half, radius: 0.1) { $0.stroke.symmetry = mirror })
+            let depth = SculptFixtures.largestMove(flat, plain)
+            XCTAssertGreaterThan(depth, 0.02, "\(brush)")
+            // Crossing the plane and coming back as its own mirror image adds nothing to the plain stroke.
+            // Away from the ends, where the plain stroke stops a part of a dab short of its mirror image.
+            let apart = middle.map { length(crossing.position($0) - plain.position($0)) }.max()!
+            // Two halves that end on the plane join without a notch or a bump.
+            let joined = middle.map { length(meeting.position($0) - plain.position($0)) }.max()!
+            // Clay builds on what it finds under it, and finds its own image there: close, not the same.
+            let near: Float = brush == .clay ? 0.35 : brush == .crease || brush == .blob ? 0.03 : 0.01
+            XCTAssertLessThan(apart, near * depth, "\(brush) crossing the plane")
+            XCTAssertLessThan(joined, max(near, 0.02) * depth, "\(brush) meeting on the plane")
+        }
     }
 
     func testAnAlphaShapesTheStamp() throws {

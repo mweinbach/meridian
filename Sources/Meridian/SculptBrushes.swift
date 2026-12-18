@@ -70,6 +70,10 @@ struct SculptKernel: Sendable {
     private let sign, gather, volume: Float
     /// `clayStrips`: the square tip's axes.
     private let tipAlong, tipAcross: V3
+    /// The way clay goes up: the plane's normal without its lean along the stroke. Clay rides the ramp it is
+    /// building, which tips its plane back, and moved straight off that plane every dab would carry the clay
+    /// a little further along the stroke.
+    private let rise: V3
 
     init(_ stroke: SculptStroke, _ frame: SculptFrame, share: Float) {
         brush = stroke.brush
@@ -97,6 +101,8 @@ struct SculptKernel: Sendable {
         }
         tipAlong = along
         tipAcross = cross(frame.normal, along)
+        let heading = normalized(frame.travel), upright = normalized(frame.normal - heading * dot(frame.normal, heading))
+        rise = upright == .zero ? frame.normal : upright
     }
 
     /// Width of the brush's profile across its middle, in radii: what a
@@ -143,8 +149,38 @@ struct SculptKernel: Sendable {
         }
     }
 
-    /// The most a stroke that does not build up may give a vertex.
-    @inline(__always) func ceiling(_ weight: Float) -> Float { brush == .layer ? 1 : weight }
+    /// What one long straight pass leaves beside its path, against what it leaves on it: 129 values from the
+    /// path out to the rim. A dab's weight falls off with distance from the dab; what a line of dabs adds up to
+    /// falls off with distance from the line, a little faster.
+    static func profile(_ stroke: SculptStroke, share: Float) -> [Float] {
+        let steps = 128, falloff = stroke.stroke.falloff, hardness = stroke.stroke.hardness
+        func chord(_ d: Float) -> Float {
+            let half = max(0, 1 - d * d).squareRoot()
+            var sum: Float = 0
+            for i in 0..<steps {
+                let s = half * (Float(i) + 0.5) / Float(steps)
+                sum += shaped(stroke.brush, falloff.weight(at: (d * d + s * s).squareRoot(), hardness: hardness))
+            }
+            return sum * half / Float(steps)
+        }
+        let middle = chord(0)
+        guard middle > 0 else { return [Float](repeating: 1, count: steps + 1) }
+        // `layer` works four times as fast and stops at 1, which gives it its flat top.
+        let quick: Float = stroke.brush == .layer ? min(1 / share, 4) : 1
+        return (0...steps).map { $0 == 0 ? 1 : min(1, quick * chord(Float($0) / Float(steps)) / middle) }
+    }
+
+    /// The most one pass may give a point: what a long straight pass leaves at its distance from the line the
+    /// brush has just travelled. Measured from dabs alone, a vertex between two of them would be allowed less
+    /// than one under a dab, and the stroke would leave a ripple as fine as its spacing.
+    @inline(__always) func ceiling(_ q: V3, _ falloff: BrushFalloff, _ hardness: Float, _ profile: [Float]) -> Float {
+        let back = dot(frame.travel, frame.travel)
+        guard back > 0, brush != .clayStrips, brush != .elastic else { return brush == .layer ? 1 : weight(q, falloff, hardness) }
+        let d = q + frame.travel * saturate(-dot(q, frame.travel) / back), d2 = dot(d, d)
+        guard d2 < radius * radius else { return 0 }
+        let t = d2.squareRoot() / radius * Float(profile.count - 1), i = min(Int(t), profile.count - 2)
+        return profile[i] + (profile[i + 1] - profile[i]) * (t - Float(i))
+    }
 
     /// The part of `p` that lies across the stroke: its offset from the line
     /// the stroke draws, or from the brush's axis while it has not moved.
@@ -174,7 +210,7 @@ struct SculptKernel: Sendable {
             return frame.normal * (-height * w * pace) - across(p) * (gather * frame.strength * pace * w.squareRoot())
         case .clay, .clayStrips:
             let gap = -above(p)
-            return frame.normal * ((sign > 0 ? max(0, gap) : min(0, gap)) * w * rate)
+            return rise * ((sign > 0 ? max(0, gap) : min(0, gap)) * w * rate)
         case .flatten:
             let h = above(p)
             if sign < 0 { return frame.normal * (min(max(h, -0.25 * radius), 0.25 * radius) * w * rate) }

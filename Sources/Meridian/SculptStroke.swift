@@ -52,6 +52,9 @@ public enum SculptBrush: String, Codable, CaseIterable, Sendable {
     var isDisplacing: Bool { [.draw, .drawSharp, .layer, .inflate, .blob, .crease, .clay, .clayStrips].contains(self) }
     /// Leaves positions alone.
     var isPainting: Bool { self == .mask || self == .group }
+    /// A dab adds a set amount whatever the surface is like, so two dabs do twice what one does. The other
+    /// brushes head for a plane or follow the pointer, and a second dab finds less left to do.
+    var addsUp: Bool { [.draw, .drawSharp, .layer, .inflate, .blob, .crease, .mask].contains(self) }
     /// Brushes that build up by nature add up within a stroke unless told otherwise.
     var accumulates: Bool { self == .clay || self == .clayStrips }
     /// Depth of one pass at full strength, as a share of the radius.

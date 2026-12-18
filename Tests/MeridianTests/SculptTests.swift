@@ -260,6 +260,9 @@ final class SculptTests: XCTestCase {
                 XCTAssertNotNil(session.sculpt.closest(to: sample.position))
             }
             XCTAssertEqual(session.stroke.stroke.samples, stroke.stroke.samples)
+            // Lifting the pointer works the stretch past the last dab.
+            update.join(session.end())
+            XCTAssertTrue(session.end().isEmpty)
             XCTAssertEqual(session.finish().update.vertexPages, change.update.vertexPages, "\(stroke.brush)")
             XCTAssertEqual(Set(update.vertexPages).isSuperset(of: change.update.vertexPages), true, "\(stroke.brush)")
             live = session.sculpt

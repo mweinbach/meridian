@@ -114,28 +114,31 @@ enum SculptFixtures {
 
     /// A picture of a sculpt on the stage `previewAsset` uses, so it shows what an agent would see.
     static func picture(_ sculpt: Sculpt, yaw: Float = 0.26, pitch: Float = -0.065, zoom: Float = 1, target: V3? = nil,
-                        size: Int = 640, color: V3 = V3(repeating: 0.52), raking: Bool = false) throws -> Data {
+                        size: Int = 640, color: V3 = V3(repeating: 0.52), raking: Bool = false, key: V3? = nil,
+                        plain: Bool = false) throws -> Data {
         let (lo, hi) = sculpt.bounds
         var view = InspectionView(framing: lo, hi, yaw: yaw, pitch: pitch, zoom: zoom, width: size, height: size)
         if let target { view.target = target }
         let extent = (hi - lo).max(), scale = V3(repeating: 1 / extent), camera = view.camera
         let offset = -view.target * scale - V3(camera.position)
-        // Faces are drawn in up to six lots so that the mask shows dark and face groups show as tints.
+        // Faces are drawn in up to twelve lots so that the mask shows dark and face groups show as tints, unless `plain`.
         let tints = [V3(1, 1, 1), V3(1, 0.55, 0.45), V3(0.5, 0.8, 1), V3(0.6, 1, 0.55), V3(1, 0.9, 0.4), V3(0.85, 0.6, 1)]
-        var lots: [[Int]: (vertices: [Vertex], indices: [UInt32])] = [:]
+        var lots = [(vertices: [Vertex], indices: [UInt32])](repeating: ([], []), count: 2 * tints.count)
+        let positions = sculpt.positions, masks = sculpt.masks, groups = sculpt.faceGroups
+        let normals = (0..<sculpt.vertexCount).map(sculpt.normal)
         for f in 0..<sculpt.faceCount {
-            let c = sculpt.corners(f), held = c.map(sculpt.mask).reduce(0, +) / Float(c.count) > 0.5
-            let key = [held ? 1 : 0, Int(sculpt.group(f)) % tints.count]
-            var lot = lots[key] ?? ([], [])
-            let first = UInt32(lot.vertices.count)
-            for v in c { lot.vertices.append(Vertex(position: sculpt.position(v), normal: sculpt.normal(v), uv: .zero)) }
-            lot.indices += [first, first + 1, first + 2]
-            if c.count == 4 { lot.indices += [first, first + 2, first + 3] }
-            lots[key] = lot
+            let c = sculpt.topology.faces[f], count = c.w < 0 ? 3 : 4
+            var mask: Float = 0
+            for k in 0..<count { mask += masks[Int(c[k])] }
+            let lot = plain ? 0 : (mask / Float(count) > 0.5 ? tints.count : 0) + Int(groups[f]) % tints.count
+            let first = UInt32(lots[lot].vertices.count)
+            for k in 0..<count { lots[lot].vertices.append(Vertex(position: positions[Int(c[k])], normal: normals[Int(c[k])], uv: .zero)) }
+            lots[lot].indices += [first, first + 1, first + 2]
+            if count == 4 { lots[lot].indices += [first, first + 2, first + 3] }
         }
-        var draws = lots.keys.sorted { $0.lexicographicallyPrecedes($1) }.map { key -> Draw in
-            let tint = color * tints[key[1]] * (key[0] == 1 ? 0.3 : 1)
-            return Draw(mesh: Mesh(vertices: lots[key]!.vertices, indices: lots[key]!.indices), material: Material(color: tint, roughness: 0.55),
+        var draws = lots.indices.filter { !lots[$0].indices.isEmpty }.map { lot -> Draw in
+            let tint = color * tints[lot % tints.count] * (lot >= tints.count ? 0.3 : 1)
+            return Draw(mesh: Mesh(vertices: lots[lot].vertices, indices: lots[lot].indices), material: Material(color: tint, roughness: 0.55),
                         offset: offset, scale: scale)
         }
         var wall = Material(color: .zero, roughness: 1, emission: V3(0.034, 0.043, 0.06))
@@ -143,22 +146,50 @@ enum SculptFixtures {
         draws.append(Draw(mesh: Mesh.cube(), material: wall, offset: camera.forward * 10, scale: V3(25, 25, 0.01), yaw: view.yaw))
         let fill = PointLight(position: D3(1.7, 1.24, -0.77), color: V3(0.61, 0.77, 1), intensity: 12, radius: 6)
         // Light from the side shows relief that the stage's own light, close to the camera, flattens.
-        let sun = raking ? normalized(-camera.right * 0.85 + camera.up * 0.45 - camera.forward * 0.3) : normalized(V3(-0.5, 0.72, 0.87))
+        // `key` places the light by hand: to the camera's right, up, and toward the camera.
+        let aim = key ?? (raking ? V3(-0.85, 0.45, 0.3) : nil)
+        let sun = aim.map { normalized(camera.right * $0.x + camera.up * $0.y - camera.forward * $0.z) } ?? normalized(V3(-0.5, 0.72, 0.87))
         var stage = RenderScene(camera: camera, draws: draws, sunDirection: sun,
-                                sunColor: V3(4.2, 3.74, 3.28), fogDensity: 0, lights: raking ? [] : [fill])
+                                sunColor: V3(4.2, 3.74, 3.28), fogDensity: 0, lights: aim == nil ? [fill] : [])
         stage.shadowRadius = 2.8
         let settings = try RenderSettings(width: size, height: size)
         return SoftwareRenderer().render(stage, settings: settings).png(settings: settings)
     }
 
+    /// The surface itself with no renderer between: seen straight on along `direction`, lit from the upper left
+    /// with no shadows. The left half of the picture shades each triangle flat, which shows every vertex out of
+    /// place; the right half shades with the smooth normals the renderer uses.
+    static func relief(_ sculpt: Sculpt, direction: V3, center: V3, span: Float, size: Int = 400) -> Data {
+        let forward = normalized(direction), side = normalized(cross(forward, V3(0, 1, 0))), up = cross(side, forward)
+        let light = normalized(-side * 0.6 + up * 0.5 - forward * 0.62)
+        let rows = formParallelMap(size, threads: ProcessInfo.processInfo.activeProcessorCount) { y -> [UInt8] in
+            var row = [UInt8](repeating: 40, count: 6 * size)
+            for x in 0..<size {
+                let u = (Float(x) + 0.5) / Float(size) - 0.5, v = 0.5 - (Float(y) + 0.5) / Float(size)
+                let origin = center + (side * u + up * v) * span - forward * 100
+                guard let hit = sculpt.raycast(from: origin, direction: forward, frontOnly: true) else { continue }
+                let a = sculpt.position(Int(hit.vertices.x)), b = sculpt.position(Int(hit.vertices.y)), c = sculpt.position(Int(hit.vertices.z))
+                var flat = normalized(cross(b - a, c - a))
+                if dot(flat, forward) > 0 { flat = -flat }
+                for (k, n) in [flat, hit.normal].enumerated() {
+                    let shade = UInt8(min(255, 30 + 225 * max(0, dot(n, light)).squareRoot()))
+                    for channel in 0..<3 { row[3 * (x + k * size) + channel] = shade }
+                }
+            }
+            return row
+        }
+        return HDRFrame.png(width: 2 * size, height: size, rgb: rows.flatMap { $0 }, compress: true)
+    }
+
     /// Write a picture when a folder was asked for. Returns where it went.
     @discardableResult
     static func show(_ sculpt: Sculpt, _ name: String, yaw: Float = 0.26, pitch: Float = -0.065, zoom: Float = 1, target: V3? = nil,
-                     size: Int = 640, raking: Bool = false) throws -> URL? {
+                     size: Int = 640, raking: Bool = false, key: V3? = nil, plain: Bool = false) throws -> URL? {
         guard let folder = pictures else { return nil }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent(name + ".png")
-        try picture(sculpt, yaw: yaw, pitch: pitch, zoom: zoom, target: target, size: size, raking: raking).write(to: url, options: .atomic)
+        try picture(sculpt, yaw: yaw, pitch: pitch, zoom: zoom, target: target, size: size, raking: raking, key: key, plain: plain)
+            .write(to: url, options: .atomic)
         return url
     }
 }
