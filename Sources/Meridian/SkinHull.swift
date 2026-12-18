@@ -20,22 +20,20 @@ struct SkinHull {
         let n = q.count
         corner = [Bool](repeating: false, count: n)
         guard n >= 4 else { return }
+        var centroid = D3.zero
+        for v in q { centroid += v }
+        centroid /= Double(n)
         var scale = 1e-12
-        for v in q { scale = max(scale, (v * v).sum().squareRoot()) }
+        for v in q { scale = max(scale, ((v - centroid) * (v - centroid)).sum().squareRoot()) }
         let eps = 1e-9 * scale
         let tie = 1e-5 * scale
 
-        // 1. Seed tetrahedron: pick 4 maximally spread non-coplanar vertices deterministically,
-        //    breaking near-ties by vertex index so tiny rounding changes cannot flip the seed.
-        var i0 = 0
-        for i in 1..<n {
-            let dx = q[i].x - q[i0].x
-            if dx < -tie { i0 = i; continue }
-            if abs(dx) <= tie {
-                let dy = q[i].y - q[i0].y
-                if dy < -tie { i0 = i; continue }
-                if abs(dy) <= tie && q[i].z < q[i0].z - tie { i0 = i }
-            }
+        // 1. Seed tetrahedron: pick 4 maximally spread non-coplanar vertices rotation-invariantly,
+        //    breaking near-ties by vertex index so tiny rounding changes or turns cannot flip the seed.
+        var i0 = 0, bestR = -1.0
+        for i in 0..<n {
+            let r = ((q[i] - centroid) * (q[i] - centroid)).sum().squareRoot()
+            if r > bestR + tie { bestR = r; i0 = i }
         }
         var i1 = -1, bestD = -1.0
         for i in 0..<n where i != i0 {
