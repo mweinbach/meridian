@@ -7,7 +7,8 @@ import Foundation
 /// changes stays convex, unfolded, no longer than the size limit and within
 /// the flatness limit of the quad it started from, and when the merged point
 /// stays on the input. Collapses go smallest quad first, in rounds, so the
-/// result is the same on every run.
+/// result is the same on every run. Afterwards the free points slide within
+/// the surface toward the middle of their quads, evening out shapes.
 struct VoxelAdaptive {
     let finish: VoxelFinish
 
@@ -101,6 +102,7 @@ struct VoxelAdaptive {
             }
             if changed == 0 { break }
         }
+        if removed > 0 { relax(&state, free: free, drift: limits.drift, rounds: 8) }
         compact(&skin, state)
         return removed
     }
@@ -166,7 +168,7 @@ struct VoxelAdaptive {
             }
             touched.insert(Int(r2[2]))
         }
-        for (v, count) in valence where !plan.killedVertices.contains(v) && count < 3 { return nil }
+        for (v, count) in valence where !plan.killedVertices.contains(v) && !(3...6).contains(count) { return nil }
         // Every quad that changes shape: those round the moved point and those changed above.
         var check = Set(plan.quads.keys)
         for g in s.around[a] { check.insert(Int(g)) }
@@ -195,20 +197,61 @@ struct VoxelAdaptive {
         }
     }
 
-    /// Convex, unfolded across both diagonals, within the flatness limit and the size limit, with no sliver corners.
+    /// Convex, unfolded across both diagonals, within the flatness limit and the size limit, with corners
+    /// between 30 and 150 degrees and no side more than three times another.
     private func good(_ p: (Int32) -> V3, _ q: SIMD4<Int32>, normal: V3, _ limits: Limits) -> Bool {
         let v = [p(q.x), p(q.y), p(q.z), p(q.w)]
         let n = cross(v[2] - v[0], v[3] - v[1]), size = length(n)
         guard size > 0, dot(n / size, normal) >= limits.flat else { return false }
+        let sides = (0..<4).map { length(v[($0 + 1) % 4] - v[$0]) }
+        guard sides.max()! <= limits.longest, sides.max()! <= 3 * sides.min()! else { return false }
+        return Self.shapely(v, n, sine: 0.5)
+    }
+
+    /// Every corner turns the same way as `n`, with at least this sine.
+    static func shapely(_ v: [V3], _ n: V3, sine: Float) -> Bool {
         var corner = [V3](repeating: .zero, count: 4)
         for i in 0..<4 {
             let e1 = v[(i + 1) % 4] - v[i], e2 = v[(i + 3) % 4] - v[i]
-            guard length(e1) <= limits.longest else { return false }
             corner[i] = cross(e1, e2)
-            // Corners between about 17 and 163 degrees.
-            guard dot(corner[i], n) > 0, length(corner[i]) >= 0.3 * length(e1) * length(e2) else { return false }
+            guard dot(corner[i], n) > 0, length(corner[i]) >= sine * length(e1) * length(e2) else { return false }
         }
         return dot(corner[1], corner[3]) > 0 && dot(corner[0], corner[2]) > 0
+    }
+
+    /// Slide each free point that is not on a feature toward the middle of its quads' centres within its
+    /// tangent plane, then onto the input when that lies within `drift`. A move that would pinch a corner
+    /// under about 15 degrees or fold a quad is skipped. Mirror images follow exactly.
+    private func relax(_ s: inout State, free: [Bool], drift: Float, rounds: Int) {
+        func quad(_ g: Int32) -> [V3] { Self.corners(s.quads[Int(g)]).map { s.positions[Int($0)] } }
+        for _ in 0..<rounds {
+            for v in s.positions.indices where free[v] && !s.gone[v] && !s.feature[v] && !s.around[v].isEmpty {
+                var centre = V3.zero, normal = V3.zero
+                for g in s.around[v] {
+                    let c = quad(g)
+                    centre += (c[0] + c[1] + c[2] + c[3]) * 0.25
+                    normal += VoxelFinish.area(s.positions, s.quads[Int(g)])
+                }
+                guard length(normal) > 0 else { continue }
+                let n = normalized(normal), old = s.positions[v], step = centre / Float(s.around[v].count) - old
+                var target = old + step - n * dot(step, n)
+                if let hit = finish.tree.closest(to: target, within: drift) { target = hit.position }
+                s.positions[v] = target
+                let fine = s.around[v].allSatisfy { g in
+                    let c = quad(g)
+                    return Self.shapely(c, cross(c[2] - c[0], c[3] - c[1]), sine: 0.25)
+                }
+                guard fine else {
+                    s.positions[v] = old
+                    continue
+                }
+                if let axis = finish.axis {
+                    var image = target
+                    image[axis] = -image[axis]
+                    s.positions[Int(s.mirror[v])] = image
+                }
+            }
+        }
     }
 
     /// Drop merged-away vertices and quads, keeping order.
