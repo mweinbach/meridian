@@ -31,7 +31,8 @@ struct MeshBooleanTree {
         var order: [UInt64] = []
         for i in itemLow.indices where include(i) {
             let c = ((itemLow[i] + itemHigh[i]) * 0.5 - lower) * scale
-            let code = spread(UInt64(c.x)) | spread(UInt64(c.y)) << 1 | spread(UInt64(c.z)) << 2
+            let cx = UInt64(min(1023, max(0, Int(c.x)))), cy = UInt64(min(1023, max(0, Int(c.y)))), cz = UInt64(min(1023, max(0, Int(c.z))))
+            let code = spread(cx) | spread(cy) << 1 | spread(cz) << 2
             order.append(code << 32 | UInt64(i))
         }
         order.sort()

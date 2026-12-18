@@ -15,7 +15,9 @@ extension PolyMesh {
             while parent[f] != f { parent[f] = parent[parent[f]]; f = parent[f] }
             return f
         }
-        let extent = max(1e-9, length(bounds.high - bounds.low))
+        let box = bounds, span = D3(box.high) - D3(box.low)
+        let extent2 = max(1e-300, (span * span).sum())
+        let scale2 = max(extent2, (D3(box.low) * D3(box.low)).sum(), (D3(box.high) * D3(box.high)).sum())
         func sameUV(_ a: Int, _ b: Int) -> Bool {
             let d = uvs[a] - uvs[b]
             return max(abs(d.x), abs(d.y)) <= 1e-5 * max(1, abs(uvs[a].x), abs(uvs[a].y))
@@ -49,11 +51,16 @@ extension PolyMesh {
                     if !neighbors[w].contains(v) { neighbors[w].append(v) }
                 }
             }
+            let straight2 = Double(straightness) * Double(straightness), minEdge2 = 1e-14 * extent2
             for v in 0..<vertexCount where removable[v] && neighbors[v].count == 2 {
-                let a = positions[neighbors[v][0]], b = positions[neighbors[v][1]], p = positions[v]
-                let u = p - a, w = b - p
-                let lu = length(u), lw = length(w)
-                guard lu > 1e-7 * extent, lw > 1e-7 * extent, length(cross(u, w)) <= straightness * lu * lw, dot(u, w) > 0,
+                let a = D3(positions[neighbors[v][0]]), b = D3(positions[neighbors[v][1]]), p = D3(positions[v])
+                let u = p - a, w = b - p, ab = b - a
+                let lu2 = (u * u).sum(), lw2 = (w * w).sum()
+                let c = D3(u.y * w.z - u.z * w.y, u.z * w.x - u.x * w.z, u.x * w.y - u.y * w.x)
+                let c2 = (c * c).sum()
+                // Also accept points within Float32 rounding of the segment line so short cut edges agree across scales.
+                let straight = c2 <= straight2 * lu2 * lw2 || c2 <= 1e-12 * scale2 * (ab * ab).sum()
+                guard lu2 > minEdge2, lw2 > minEdge2, straight, (u * w).sum() > 0,
                       builder.flag(neighbors[v][0], v) == builder.flag(v, neighbors[v][1]) else { continue }
                 drop[v] = true
             }
@@ -71,8 +78,9 @@ extension PolyMesh {
                     var j = i, k = i
                     repeat { j = (j + loop.count - 1) % loop.count } while drop[corners[loop[j]]]
                     repeat { k = (k + 1) % loop.count } while drop[corners[loop[k]]]
-                    let a = positions[corners[loop[j]]], b = positions[corners[loop[k]]], p = positions[corners[loop[i]]]
-                    let s = length(p - a) / max(1e-30, length(b - a))
+                    let a = D3(positions[corners[loop[j]]]), b = D3(positions[corners[loop[k]]]), p = D3(positions[corners[loop[i]]])
+                    let pa = p - a, ba = b - a
+                    let s = Float(((pa * pa).sum() / max(1e-300, (ba * ba).sum())).squareRoot())
                     let d = V2.lerp(uvs[loop[j]], uvs[loop[k]], s) - uvs[loop[i]]
                     let e = uvs[loop[k]] - uvs[loop[j]]
                     return max(abs(d.x), abs(d.y)) <= 1e-4 * max(1, abs(e.x), abs(e.y))

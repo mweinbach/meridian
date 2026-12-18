@@ -148,18 +148,24 @@ public struct PolyMesh: Sendable, Equatable {
 
     // MARK: Geometry
 
-    /// Newell normal: robust for concave and slightly nonplanar n-gons.
-    public func faceNormal(_ f: Int) -> V3 { normalized(faceArea(vector: f)) }
+    /// Newell normal: robust for concave, slightly nonplanar and very small or large n-gons.
+    public func faceNormal(_ f: Int) -> V3 {
+        let a = faceAreaDouble(f)
+        let l = (a * a).sum().squareRoot()
+        return l > 0 ? V3(a / l) : .zero
+    }
     public func faceArea(_ f: Int) -> Float { length(faceArea(vector: f)) }
 
-    func faceArea(vector f: Int) -> V3 {
+    func faceArea(vector f: Int) -> V3 { V3(faceAreaDouble(f)) }
+
+    private func faceAreaDouble(_ f: Int) -> D3 {
         var sum = D3.zero
         let range = face(f), origin = D3(positions[corners[range.lowerBound]])
         for h in range {
             let a = D3(positions[corners[h]]) - origin, b = D3(positions[target(h)]) - origin
             sum += D3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
         }
-        return V3(sum * 0.5)
+        return sum * 0.5
     }
 
     public func faceCenter(_ f: Int) -> V3 {

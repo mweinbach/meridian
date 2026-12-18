@@ -347,7 +347,8 @@ struct MeshBooleanTriangulation {
             let la = (a * a).sum(), lb = (b * b).sum(), lc = (c * c).sum()
             let inCircle = la * (b.x * c.y - b.y * c.x) - lb * (a.x * c.y - a.y * c.x) + lc * (a.x * b.y - a.y * b.x)
             let scale = max(la, lb, lc)
-            guard inCircle > 1e-9 * scale * scale, orient(r, s, p) * orient(r, s, q) < 0 else { continue }
+            // Keep a margin above Float32 input rounding (~1e-7) so near-cocircular quads do not flip across scales.
+            guard inCircle > 1e-5 * scale * scale, orient(r, s, p) * orient(r, s, q) < 0 else { continue }
             flip(t, i)
             for edge in [(p, s), (s, q), (q, r), (r, p)] { stack.append(edge) }
         }

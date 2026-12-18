@@ -57,9 +57,11 @@ struct ProjectedCorner {
             }
             var scores = polygon.indices.map(score)
             while polygon.count > 4 {
-                guard let i = scores.indices.max(by: { scores[$0] < scores[$1] }), scores[i] > 0 else {
+                guard let best = scores.max(), best > 0 else {
                     throw ModelingError("Cannot triangulate face")
                 }
+                let cutoff = best * (1 - 1e-5)
+                let i = scores.indices.first { scores[$0] >= cutoff }!
                 let n = polygon.count, prev = (i + n - 1) % n, next = (i + 1) % n
                 let a = polygon[prev], b = polygon[i], c = polygon[next]
                 let blocked = polygon.indices.contains { j in
@@ -88,7 +90,7 @@ struct ProjectedCorner {
             let ac = min(a.quality(b, c), c.quality(d, a))
             let bd = min(b.quality(c, d), d.quality(a, b))
             guard max(ac, bd) > 0 else { throw ModelingError("Degenerate face") }
-            if ac >= bd {
+            if ac > 0 && (bd <= 0 || ac + 1e-5 * max(ac, bd) >= bd) {
                 indices.append(contentsOf: [a.index, b.index, c.index, c.index, d.index, a.index])
             } else {
                 indices.append(contentsOf: [b.index, c.index, d.index, d.index, a.index, b.index])
