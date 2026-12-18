@@ -111,20 +111,22 @@ public final class Mesh: Sendable {
         /// polygon it was cut from: bit 0 the side from its first corner to
         /// its second, bit 1 second to third, bit 2 third to first. Nil
         /// where the polygons are not known, and every side is drawn.
-        let polygonEdges: [UInt8]?
+        /// Gathers the pages of a live mesh.
+        var polygonEdges: [UInt8]? { live.map { $0.resolved.storedEdges } ?? storedEdges }
+        private let storedEdges: [UInt8]?
         fileprivate init(_ indices: [UInt32], strandColumns: Int, polygonEdges: [UInt8]? = nil) {
             precondition(polygonEdges == nil || polygonEdges!.count * 3 == indices.count)
             stored = indices
             live = nil
             self.strandColumns = strandColumns
-            self.polygonEdges = polygonEdges
+            storedEdges = polygonEdges
         }
 
         init(live: LiveFaces) {
             stored = []
             self.live = live
             strandColumns = 0
-            polygonEdges = nil
+            storedEdges = nil
         }
     }
     private let stored: [Vertex]
@@ -498,10 +500,10 @@ public struct RenderScene: Sendable {
         for draw in draws where abs(dot(draw.offset, right)) <= dot(draw.offset, forward) * slope + draw.radius * normalLength {
             if pixels > 0 && draw.mesh.rasterPartition != nil {
                 if let visible = draw.rasterDetail(camera: camera, slopes: V2(slope, halfY), pixelSlope: pixelSlope) {
-                    result.append(visible.windowed(camera: camera, slopes: V2(slope, halfY)))
+                    result.append(visible.windowed(camera: camera, slopes: V2(slope, halfY)).modelingReady)
                 }
             } else {
-                result.append(draw)
+                result.append(draw.modelingReady)
             }
         }
         return result
