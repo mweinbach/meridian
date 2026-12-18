@@ -27,7 +27,7 @@ struct ToolIndex {
     static let readOnly: Set<String> = [
         find, "schema", "projectOverview", "projectFiles", "sceneGraph", "inspect", "world", "presented", "assetInfo", "readScript",
         "workBoard", "animatable", "acousticPath", "acoustics", "basinReport", "basinSample", "bodyReport", "cacheSample", "cacheStatus",
-        "cast", "castRay", "castShape", "clothReport", "colliderReport", "deformableReport", "findPath", "fluidContact", "formNodes",
+        "cast", "castRay", "castShape", "clothReport", "fontInfo", "colliderReport", "deformableReport", "findPath", "fluidContact", "formNodes",
         "ground", "inspectMesh", "jointPosition", "jointReport", "joints", "liquidReport", "oceanHit", "oceanSample", "oceanSurvey",
         "oceanVolumeReport", "oceanVolumeSample", "overlapShape", "physicsIslands", "pick", "ragdollPreset", "sampleEdit", "sampleTrack",
         "shapeDependencies", "shapeTopology", "shotReport", "surfaceHit", "terrainPoint", "vibrationReport", "weatherReport",

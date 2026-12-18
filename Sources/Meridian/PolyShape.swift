@@ -39,6 +39,8 @@ extension ShapeRecipe {
             start = given
         } else if let base {
             start = .polygons(base)
+        } else if let generated = try generatedPolygons(inputs) {
+            start = .polygons(generated)
         } else {
             start = .mesh(try primitive())
         }

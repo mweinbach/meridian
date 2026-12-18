@@ -7,6 +7,8 @@ public struct PolyModifierInputs: Sendable {
     /// Keyed by `PolyModifierInputs.key(operand, part)`.
     public var operands: [String: PolyMesh]
     public var textures: [String: Texture2D]
+    /// Font assets that text shapes read.
+    public var fonts: [String: FontFile] = [:]
 
     public init(operands: [String: PolyMesh] = [:], textures: [String: Texture2D] = [:]) {
         self.operands = operands
@@ -66,13 +68,14 @@ public extension ShapeRecipe {
 
     /// Every asset key the recipe reads: its source and its references.
     var dependencies: [String] {
-        Array(Set((source.map { [$0] } ?? []) + references.map(\.name))).sorted()
+        Array(Set((source.map { [$0] } ?? []) + references.map(\.name) + (text?.font.map { [$0] } ?? []))).sorted()
     }
 
     /// A copy whose references to `old` read `name` instead.
     func renamingReferences(_ old: String, to name: String) -> ShapeRecipe {
         var copy = self
         if copy.source == old { copy.source = name }
+        if copy.text?.font == old { copy.text?.font = name }
         copy.edits = edits?.map { edit in
             var edit = edit
             if edit.modifier.operand == old { edit.modifier.operand = name }

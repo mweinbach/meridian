@@ -131,6 +131,8 @@ enum StudioError: LocalizedError {
     @Published var poseMode: PoseMode? { didSet { invalidate() } }
     /// Weight painting on a bound object; see WeightPaint.swift.
     @Published var weightPaint: WeightPaint? { didSet { viewport?.refreshGuides() } }
+    /// Curve edit mode on a curve, text or loft shape; see CurveEditMode.swift.
+    @Published var curveEdit: CurveEditing? { didSet { viewport?.refreshGuides() } }
     var posePreview: PosePreview?
     /// The document and key selection a timeline drag or keyed transform started from.
     var timelineOrigin: (doc: Cutscene, selection: Set<KeyRef>)?
@@ -213,6 +215,7 @@ enum StudioError: LocalizedError {
         stage = nil
         poseMode = nil
         weightPaint = nil
+        curveEdit = nil
         posePreview = nil
         if tool == .sculpt { tool = .move }
         if next.viewMode != .fly { mode = next.viewMode }
@@ -857,6 +860,7 @@ enum StudioError: LocalizedError {
         case "lathe": recipe.profile = [V2(0.3, -0.6), V2(0.5, -0.15), V2(0.42, 0.25), V2(0.22, 0.5), V2(0.28, 0.6)]
         default: break
         }
+        if let starter = Self.starterRecipe(kind) { recipe = starter }
         let key = name(kind == "roundedBox" ? "Rounded Box" : kind.capitalized, asset: true)
         edit { game in
             try game.modelShape(recipe, as: key)

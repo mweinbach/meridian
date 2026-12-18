@@ -33,6 +33,7 @@ public final class MCPServer {
         if let tool = Catalog.textureGraphParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.generatorParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.formParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.splineParameter(name, description, operation: operation) { return tool }
         var shape: [String: JSON] = [:]
         func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
             ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
@@ -533,7 +534,7 @@ public final class MCPServer {
         case "seed", "part": shape = ["type": .string("integer"), "minimum": .integer(0)]
         case "mode": shape = choices(brush ? TerrainEdit.Mode.allCases.map(\.rawValue) : ["fly", "firstPerson", "thirdPerson"])
         case "kind":
-            let kinds = operation == "shape" ? ShapeRecipe.kinds + ["mesh"] : ["mesh", "model", "groom", "environment", "texture", "normal", "orm", "height", "audio"]
+            let kinds = operation == "shape" ? ShapeRecipe.kinds + ["mesh"] : ["mesh", "model", "groom", "environment", "texture", "normal", "orm", "height", "audio", "font"]
             shape = choices(kinds)
         case "body":
             shape = ["type": .array([.string("string"), .string("null")]),

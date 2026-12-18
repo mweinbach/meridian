@@ -246,7 +246,9 @@ struct Catalog: Encodable {
             "segments": "integer 3...512; for hair, lock count (7 fibers each), default 32",
             "spine": "sweep path, 2...1024 [x,y,z] points. Repeat the start to close the loop.",
             "radii": "optional radius at every sweep point, otherwise uses radius",
-            "profile": "extrude: simple [x,z] polygon, either winding; lathe: [radius,y] bottom to top, auto-capped (up to 1024 points); hair: 1...8 [x,z] Bézier offsets from root in meters, last is tip"
+            "profile": "extrude: simple [x,z] polygon, either winding; lathe: [radius,y] bottom to top, auto-capped (up to 1024 points); hair: 1...8 [x,z] Bézier offsets from root in meters, last is tip",
+            "curve": "curve kind: {splines, resolution, bevel, fill}; see Docs/Curves.md", "text": "text kind: {string, font | systemFont, size, depth, bevel, ...}; see Docs/Curves.md",
+            "loft": "loft kind: {sections, rail, caps, ...} or {patch}; see Docs/Curves.md"
         ]),
         "shapeEdits": Catalog.shapeEdits,
         "shapeTopology": Catalog.shapeTopology,
@@ -258,7 +260,7 @@ struct Catalog: Encodable {
             "time": "clip time in seconds >= 0, default current game time; omit both clip inputs for rest pose"
         ]),
         "asset": Operation("Register an OBJ mesh, glTF/GLB model, PNG, PPM or OpenEXR map or WAV clip. An OpenEXR map keeps values above one. Inspect /models for parts, animations and jointNames. Saved scenes reference source files.", required: ["name", "kind", "path"], [
-            "name": "asset key, excluding cube and sphere", "kind": "mesh | model | groom | environment (2:1 RGBE .hdr) | texture (sRGB) | normal (linear) | orm (linear) | height (linear) | audio (WAV)", "path": "source file",
+            "name": "asset key, excluding cube and sphere", "kind": "mesh | model | groom | environment (2:1 RGBE .hdr) | texture (sRGB) | normal (linear) | orm (linear) | height (linear) | audio (WAV) | font (TrueType or OpenType)", "path": "source file",
             "surface": "optional contact material on a color texture. put.surface overrides this per entity.",
             "physicalMaterial": "optional physical material on a color texture. An entity binding takes precedence."
         ]),
@@ -443,6 +445,7 @@ struct Catalog: Encodable {
         .merging(Catalog.authoringCommands) { a, _ in a }
         .merging(Catalog.workCommands) { a, _ in a }
         .merging(Catalog.curveCommands) { a, _ in a }
+        .merging(Catalog.splineCommands) { a, _ in a }
         .merging(Catalog.colliderCommands) { a, _ in a }
         .merging(Catalog.poseCommands) { a, _ in a }
         .merging(Catalog.shotCommands) { a, _ in a }

@@ -57,6 +57,7 @@ struct Assets {
     var textures: [String: Texture2D] = [:]
     var probes: [String: EnvironmentProbe] = [:]
     var sounds: [String: AudioClip] = [:]
+    var fonts: [String: FontFile] = [:]
     var files: [String: SceneAsset] = [:]
     var vibrations: [String: PreparedVibration] = [:]
     var materials: [String: VisualMaterial] = [:]
@@ -74,6 +75,7 @@ struct Assets {
             textures[key] = nil
             probes[key] = nil
             sounds[key] = nil
+            fonts[key] = nil
         }
         files.removeAll()
     }
@@ -122,6 +124,9 @@ struct Assets {
             guard textures[key] == nil, meshes[key] == nil else { throw SceneError.invalidAsset(key) }
             models[key] = try preparedModel ?? Model(data: Data(contentsOf: url, options: .mappedIfSafe),
                                                     baseURL: url.deletingLastPathComponent())
+        case "font":
+            guard meshes[key] == nil, models[key] == nil, textures[key] == nil else { throw SceneError.invalidAsset(key) }
+            fonts[key] = try FontFile(data: Data(contentsOf: url, options: .mappedIfSafe))
         case "texture", "normal", "orm", "height":
             guard meshes[key] == nil, models[key] == nil else { throw SceneError.invalidAsset(key) }
             textures[key] = try Texture2D(data: Data(contentsOf: url, options: .mappedIfSafe), sRGB: asset.kind == "texture")
