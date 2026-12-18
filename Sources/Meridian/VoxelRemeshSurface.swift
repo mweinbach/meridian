@@ -326,7 +326,10 @@ struct VoxelRemeshField: Sendable {
         let lattice = field.lattice, blocks = cellBlocks(), h = lattice.cell
         var cellTable = [Int32](repeating: -1, count: lattice.blockCount)
         for (i, b) in blocks.enumerated() { cellTable[b] = Int32(i) }
-        let corners = (0..<8).map { V3(Float($0 & 1), Float($0 >> 1 & 1), Float($0 >> 2)) }
+        let corners = (0..<8).map { (c: Int) -> V3 in
+            let x = Float(c & 1), y = Float(c >> 1 & 1), z = Float(c >> 2)
+            return V3(x, y, z)
+        }
         let cubeEdges = FormCube.edgeCorners
         let limit = sharp.map { cosf($0) }
         struct Made: Sendable {
