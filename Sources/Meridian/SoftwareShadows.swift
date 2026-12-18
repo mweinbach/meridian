@@ -132,8 +132,13 @@ private struct ShadowMap {
         // more so the further it turns from the sun. A smooth normal over a
         // faceted caster otherwise shades whole patches where the two part.
         let p = point + normal * (texel * (cosine < 0 ? -1.6 : 1.6) * max(0, 1 - cosine * cosine).squareRoot())
-        let q = project(p)
-        let x = Int(q.x), y = Int(q.y), index = y * size + x
+        let projected = project(p)
+        // The step off the surface can carry a point that `coverage` let in
+        // onto the last row or past it. Keep the four texels read below
+        // inside the map; within the map this changes nothing.
+        let limit = Float(size - 1)
+        let q = V2(max(0, min(limit, projected.x)), max(0, min(limit, projected.y)))
+        let x = min(size - 2, Int(q.x)), y = min(size - 2, Int(q.y)), index = y * size + x
         let fx = q.x - Float(x), fy = q.y - Float(y)
         // Receiver-plane depth at each PCF tap, not just the fragment at
         // the kernel center. This avoids striping on steeply sloped ground.
