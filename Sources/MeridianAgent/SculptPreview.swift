@@ -5,7 +5,7 @@ extension Catalog {
     /// The `preview` object every sculpt operation takes.
     static let sculptPreview = Operation("A picture of the sculpt as the operation leaves it.", [
         "views": "several pictures in one image, each named on it: any of front, back, left, right, top, bottom, threeQuarter, each framed on the whole sculpt. Replaces yaw and pitch.",
-        "yaw": "heading of a single picture, radians, default 0.26", "pitch": "tilt of a single picture, radians, default -0.065",
+        "yaw": "heading of a single picture, radians within ±6.28, default 0.26", "pitch": "tilt of a single picture, radians within ±1.55, default -0.065; above 0 looks up from below, under 0 down from above",
         "target": "point at the middle of every picture: [x,y,z], a landmark name or {pixel, preview}. Default the centre of the bounds",
         "zoom": "0.25...50, default 1, which shows the whole sculpt. Above 1 looks closer at target: with target a landmark and zoom 3, a close-up of it",
         "width": "image pixels, 64...4096, default 768", "height": "default width",
@@ -96,8 +96,11 @@ extension AgentSession {
             let parts = [Model.Part(mesh: mesh, material: Material(color: V3(repeating: 0.52)))]
             let (low, high) = sculpt.bounds
             guard (high - low).max() > 0 else { throw Fault("The sculpt has no visible extent") }
-            var view = InspectionView(framing: low, high, yaw: try p.float("yaw", default: 0.26), pitch: try p.float("pitch", default: -0.065),
-                                      zoom: try p.float("zoom", default: 1), width: width, height: height)
+            let yaw = try p.float("yaw", default: 0.26), pitch = try p.float("pitch", default: -0.065)
+            guard abs(yaw) <= 2 * .pi, abs(pitch) <= 1.55 else {
+                throw Fault("yaw must be within ±6.28 and pitch within ±1.55, both in radians (pitch 0.7 looks up from 40 degrees below, -0.7 down from above)")
+            }
+            var view = InspectionView(framing: low, high, yaw: yaw, pitch: pitch, zoom: try p.float("zoom", default: 1), width: width, height: height)
             if let target = p.fields["target"] {
                 view.target = try sculptPoint(target, on: sculpt, name: name, notes: notes, at: "target")
             }

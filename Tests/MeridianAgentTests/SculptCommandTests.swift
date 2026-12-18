@@ -236,6 +236,11 @@ final class SculptCommandTests: XCTestCase {
         try send(#"{"op":"sculptStrokes","name":"ball","strokes":[{"brush":"draw","invert":true,"stroke":{"radius":0.3,"strength":1},"path":{"points":[[0,0,1]]}}]}"#)
         XCTAssertLessThan(try number(try send(#"{"op":"sculptProbe","name":"ball","points":[[0,0,1]]}"#), "/points/0/curvature"), 0)
         XCTAssertTrue(try message(#"{"op":"sculptProbe","name":"ball","points":[]}"#).contains("1...64"))
+        // A ray answers with the first surface along it, here the far side of the dent.
+        let ray = try send(#"{"op":"sculptProbe","name":"ball","points":[{"from":[0.3,0,3],"direction":[0,0,-1]}]}"#)
+        XCTAssertEqual(try vector(ray, "/points/0/position").x, 0.3, accuracy: 0.001)
+        XCTAssertEqual(try vector(ray, "/points/0/position").z, (1 - 0.09 as Float).squareRoot(), accuracy: 0.02)
+        XCTAssertTrue(try message(#"{"op":"sculptProbe","name":"ball","points":[{"from":[0,5,0],"direction":[0,1,0]}]}"#).contains("meets nothing"))
     }
 
     func testFilterMaskGroupsTransformAndExtract() throws {

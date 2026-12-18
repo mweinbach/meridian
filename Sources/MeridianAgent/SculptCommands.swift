@@ -4,7 +4,7 @@ import Meridian
 extension Catalog {
     private static let sculptLook = "a picture of the result, returned inline: {views, yaw, pitch, target, zoom, width, height, shading, matcap, cavity, wireframe, flat, grid, difference, show, landmarks, exposure, png}. views takes any of front, back, left, right, top, bottom, threeQuarter. difference tints where the surface moved out (orange) and in (blue) since the call began. The reply lists each picture's name, rect and view, and each landmark's place in each picture"
     private static let sculptDry = "do everything, report it and draw the preview, but leave the sculpt as it was"
-    private static let sculptPointForm = "[x,y,z] in the sculpt's own space, a landmark name, or {pixel: [u,v], preview: \"front\"} for what a picture shows there"
+    private static let sculptPointForm = "[x,y,z] in the sculpt's own space, a landmark name, or {pixel: [u,v], preview: \"front\"} for what a picture shows there, or {from: [x,y,z], direction: [x,y,z]} for the first surface along that ray"
 
     static let sculptCommands: [String: Operation] = [
         "sculptCreate": Operation("Make a sculpt: a dense surface shaped with brushes. It starts from a shape, a mesh, a model or one of its parts, a signed distance form or another sculpt, after 0...6 levels of Catmull-Clark subdivision (each about quadruples the faces). The sculpt is a named asset drawn like a mesh (put.mesh, previewAsset) and is written to its .sculpt file when the scene is saved. Replies with vertices, faces, bounds and meanEdge, the mean edge length: a brush needs a radius of several edges to have anything to move.", required: ["name"], [
@@ -273,9 +273,18 @@ extension AgentSession {
                 throw Fault("\(place): sculpt \(name) has no landmark named \(landmark)" + (known.isEmpty ? "" : "; it has \(known)"))
             }
             near = position
+        case .object(let fields) where fields["from"] != nil && Set(fields.keys) == ["from", "direction"]:
+            let from: V3 = try fields["from"]!.vector(place + ".from"), direction: V3 = try fields["direction"]!.vector(place + ".direction")
+            guard [from, direction].allSatisfy({ abs($0.x) <= 1e6 && abs($0.y) <= 1e6 && abs($0.z) <= 1e6 }), direction != .zero else {
+                throw Fault("\(place): from must be finite and within ±1000000 meters, and direction not zero")
+            }
+            guard let hit = sculpt.raycast(from: from, direction: direction) else {
+                throw Fault("\(place): the ray from [\(from.x), \(from.y), \(from.z)] meets nothing of the sculpt")
+            }
+            return hit
         case .object(let fields):
             guard fields["pixel"] != nil, Set(fields.keys).isSubset(of: ["pixel", "preview", "view"]) else {
-                throw Fault("\(place): a point is [x,y,z], a landmark name, or {pixel: [u,v], preview: a picture's name}")
+                throw Fault("\(place): a point is [x,y,z], a landmark name, {pixel: [u,v], preview: a picture's name} or {from: [x,y,z], direction: [x,y,z]}")
             }
             let pixel: V2 = try fields["pixel"]!.vector(place + ".pixel")
             let ray = try sculptView(fields, for: name, sculpt: sculpt, at: place).ray(through: pixel)
@@ -283,7 +292,7 @@ extension AgentSession {
                 throw Fault("\(place): nothing of the sculpt is under [\(pixel.x), \(pixel.y)] in that picture")
             }
             return hit
-        default: throw Fault("\(place): a point is [x,y,z], a landmark name, or {pixel: [u,v], preview: a picture's name}")
+        default: throw Fault("\(place): a point is [x,y,z], a landmark name, {pixel: [u,v], preview: a picture's name} or {from: [x,y,z], direction: [x,y,z]}")
         }
         guard abs(near.x) <= 1e6, abs(near.y) <= 1e6, abs(near.z) <= 1e6, let hit = sculpt.closest(to: near) else { throw Fault("\(place) must be finite and within ±1000000 meters") }
         return hit
