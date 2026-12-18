@@ -34,6 +34,8 @@ struct VoxelRemesher: Sendable {
 
     init(_ soup: VoxelSoup, _ options: VoxelRemeshOptions) throws {
         guard !soup.triangles.isEmpty else { throw ModelingError("There is no surface to remesh") }
+        var soup = soup
+        if !soup.rims.isEmpty { soup.classify(gap: Self.gap(soup, options), threads: options.threads) }
         self.soup = soup
         self.options = options
         tree = SurfaceTree(positions: soup.positions, triangles: soup.triangles)
@@ -48,6 +50,27 @@ struct VoxelRemesher: Sendable {
             skins = skin
             sheets = SurfaceTree(positions: soup.positions, triangles: soup.triangles.indices.filter { soup.sheet[$0] }.map { soup.triangles[$0] })
         }
+    }
+
+    /// Open sides this close together are joined: about one voxel, known
+    /// before any trial. A face target uses the size its first guess takes.
+    static func gap(_ soup: VoxelSoup, _ options: VoxelRemeshOptions) -> Float {
+        if let size = options.size { return size }
+        var low = soup.positions[0], high = low
+        for p in soup.positions {
+            low = pointwiseMin(low, p)
+            high = pointwiseMax(high, p)
+        }
+        if let a = options.symmetryAxis { (low[a], high[a]) = (-max(abs(low[a]), abs(high[a])), max(abs(low[a]), abs(high[a]))) }
+        let longest = max(high.x - low.x, high.y - low.y, high.z - low.z, 1e-6)
+        if let resolution = options.resolution { return longest / Float(resolution) }
+        guard let faces = options.faces else { return longest / Float(VoxelRemeshOptions.defaultResolution) }
+        var area = 0.0
+        for t in soup.triangles {
+            let a = soup.positions[Int(t.x)], b = soup.positions[Int(t.y)], c = soup.positions[Int(t.z)]
+            area += Double(length(cross(b - a, c - a))) * 0.5
+        }
+        return max(Float((1.5 * area / Double(faces)).squareRoot()), longest / Float(VoxelRemeshOptions.maximumResolution - 8))
     }
 
     var bounds: (low: V3, high: V3) {
@@ -166,7 +189,7 @@ struct VoxelRemesher: Sendable {
         let lattice = made.field.lattice
         return VoxelRemeshResult(mesh: mesh, size: cell, cells: [lattice.points.x, lattice.points.y, lattice.points.z].map { Int($0) - 1 },
                                  shell: made.field.shelled > 0 ? made.shell : nil, filledPoints: made.filled, heldVertices: held,
-                                 mergedFaces: merged)
+                                 mergedFaces: merged, joinedPieces: soup.joinedPieces)
     }
 }
 
