@@ -73,7 +73,7 @@ Measured on a unit box with 7 cross seams (and the same box subdivided twice to 
 | `weld` | kept, merging coinciding split edges | 9 -> 7 |
 | `mirror`, `array`, `solidify`, `wireframe` | kept and copied onto added sides or copies | 7 -> 14 |
 | `bevel` | kept; carried along rail `count / 2` and across corner patches | 7 -> 11 (`count` 1), 7 -> 17 (`count` 2, 3) |
-| `decimate` | kept along surviving seam chains | 28 -> 14 (50%), 28 -> 12 (20%) |
+| `decimate` | kept along surviving seam chains | 28 -> 14 (50%), 28 -> 13 (20%) |
 | `boolean` | kept on surviving edges and split onto pieces of cut edges; the cut line becomes sharp | 7 -> 8 (one edge notched by a cylinder) |
 | `quadRemesh`, `voxelRemesh` | rebuild topology; `quadRemesh` carries UVs, parts, sharp edges, creases and seams when `transfer` is true (also in Studio's Quad remesh panel); `voxelRemesh` carries them by default; see `Docs/Remeshing.md` | via `transferAttributes` |
 
@@ -81,7 +81,7 @@ Measured on a unit box with 7 cross seams (and the same box subdivided twice to 
 
 **Decimate rule.** Marked seams, sharp flags and crease weights are all passed to quadric decimation as tracked feature edges, and endpoints (degree 1), junctions (degree 3 or more) and flag or weight transitions are locked so chains simplify only along themselves. Collapses that would merge two marked edges across a triangle or push a seam onto an open boundary are skipped. Surviving marks are transferred back onto the welded polygon mesh (seams on interior edges only, and without recomputing sharp flags from normals so smooth part borders stay smooth) before limited dissolve and optional quad recovery, neither of which crosses a marked edge. Unmarked UV splits and sharp edges are never marked as seams. Measured across three shapes before and after `decimate` (followed by `uvUnwrap`):
 
-- Subdivided cross-seam box (`count` 2, 192 triangles): 28 seams -> 14 at 50% (96 triangles) and 12 at 20% (38 triangles); 1 island throughout.
+- Subdivided cross-seam box (`count` 2, 192 triangles): 28 seams -> 14 at 50% (96 triangles) and 13 at 20% (38 triangles); 1 island throughout.
 - UV sphere (24 segments, 528 triangles) with one meridian seam: 12 seams -> 12 at 50% (264 triangles) and 6 at 20% (104 triangles); 1 island throughout.
 - `Head` form from `Docs/SurfacePainting.md` (15,168 triangles, seams from islands): 714 seams -> 704 at 50% (7,584 triangles) and 621 at 20% (3,032 triangles); 14 islands throughout.
 
