@@ -4,24 +4,33 @@ import Foundation
 /// Both camera passes query the same maps, including off-screen casters.
 struct SoftwareShadows: Sendable {
     let origin: D3
-    private let close, distant: ShadowMap
+    private let close: ShadowMap
+    private let distant: ShadowMap?
 
-    init?(_ scene: RenderScene, resolution: Int) {
+    init?(_ scene: RenderScene, width: Int, height: Int) {
         guard scene.sunColor != .zero, scene.sunDirection != .zero, !scene.allDraws.isEmpty else { return nil }
         origin = scene.camera.position
-        let sun = normalized(scene.sunDirection)
-        let right = normalized(cross(abs(sun.y) < 0.99 ? V3(0, 1, 0) : V3(0, 0, 1), sun))
-        let up = cross(sun, right)
-        let resolved = scene.nearShadow(defaultRadius: 60, x: right, y: up, z: sun)
-        close = ShadowMap(scene, sun, right, up, radius: resolved.halfWidth, center: resolved.center,
+        let aspect = Float(width) / Float(max(1, height))
+        let layout = scene.shadowCascades(aspect: aspect)
+        let resolution = max(width, height)
+        close = ShadowMap(scene, layout.z, layout.x, layout.y, cascade: layout.near,
                           size: min(2048, max(256, resolution * 2)))
-        distant = ShadowMap(scene, sun, right, up, radius: scene.effects?.farShadowRadius ?? 640, center: nil,
-                            size: min(1280, max(192, resolution)))
+        distant = layout.far.map {
+            ShadowMap(scene, layout.z, layout.x, layout.y, cascade: $0,
+                      size: min(1280, max(192, resolution)))
+        }
+    }
+
+    init?(_ scene: RenderScene, resolution: Int) {
+        self.init(scene, width: resolution, height: resolution)
     }
 
     func visibility(_ p: V3, normal: V3) -> Float {
         let blend = close.coverage(p)
         if blend >= 1 { return close.visibility(p, normal) }
+        guard let distant else {
+            return blend == 0 ? 1 : 1 + (close.visibility(p, normal) - 1) * blend
+        }
         let farWeight = distant.coverage(p)
         let far = farWeight > 0 ? 1 + (distant.visibility(p, normal) - 1) * farWeight : 1
         return blend == 0 ? far : far + (close.visibility(p, normal) - far) * blend
@@ -31,24 +40,26 @@ struct SoftwareShadows: Sendable {
 private struct ShadowMap {
     let sun, right, up: V3
     let size: Int
-    let texel: Float
+    let texel, centerZ, halfDepth: Float
     let offset: V2
     let depth: [Float]
     let spread: Float
 
-    init(_ scene: RenderScene, _ sun: V3, _ right: V3, _ up: V3, radius: Float, center: V3?, size: Int) {
+    init(_ scene: RenderScene, _ sun: V3, _ right: V3, _ up: V3, cascade: ShadowCascade, size: Int) {
         self.sun = sun
         self.right = right
         self.up = up
         self.size = size
         spread = tanf(scene.effects?.sunAngle ?? 0)
+        let radius = cascade.halfWidth
         let spacing = 2 * radius / Float(size)
         texel = spacing
         // Keep the grid stationary as the eye translates. Only the fractional
         // residual enters float math, even thousands of km from the origin.
         let eye = scene.camera.position
-        let focus = scene.shadowRadius == radius ? scene.camera.lens?.focusDistance : nil
-        let ahead = center ?? scene.camera.forward * (focus ?? radius * 0.57)
+        let ahead = cascade.focus(camera: scene.camera, explicitRadius: scene.shadowRadius)
+        centerZ = dot(ahead, sun)
+        halfDepth = cascade.halfDepth
         func snapped(_ axis: V3) -> Float {
             let target = Double(dot(ahead, axis)) / Double(spacing)
             let center = (eye * D3(axis)).sum() / Double(spacing) + target
@@ -65,6 +76,11 @@ private struct ShadowMap {
                 let x = dot(source.offset, xAxis) + bias.x, y = dot(source.offset, yAxis) + bias.y
                 if x < -r || y < -r || x > Float(size) + r || y > Float(size) + r { continue }
                 let draw = scene.shadowCaster(source, texel: spacing)
+                if r > Float(size * 2) {
+                    rasterizeLargeShadow(draw, into: pixels, size: size, spacing: Double(spacing),
+                                         bias: bias, right: right, up: up, sun: sun)
+                    continue
+                }
                 points.removeAll(keepingCapacity: true)
                 points.reserveCapacity(draw.mesh.vertexCount)
                 for vertex in draw.mesh.vertices {
@@ -125,7 +141,9 @@ private struct ShadowMap {
     func coverage(_ p: V3) -> Float {
         let q = project(p)
         let edge = min(q.x, q.y, Float(size - 1) - max(q.x, q.y))
-        return saturate((edge - 1) * (12 / Float(size)))
+        let xy = saturate((edge - 1) * (12 / Float(size)))
+        let z = saturate((1 - abs(dot(p, sun) - centerZ) / halfDepth) / 0.18)
+        return min(xy, z)
     }
 
     func visibility(_ point: V3, _ normal: V3) -> Float {
@@ -185,62 +203,72 @@ private struct ShadowMap {
     }
 }
 
-extension RenderScene {
-    /// Fit the near shadow volume to the scene's shadow casters when `shadowRadius`
-    /// is unset and the scene is smaller than `defaultRadius`, and center it on
-    /// bounded scenes that sit outside the default forward offset.
-    func nearShadow(defaultRadius: Float, x: V3, y: V3, z: V3) -> (center: V3?, halfWidth: Float, halfDepth: Float) {
-        if let explicit = shadowRadius, let shadowCenter {
-            return (shadowCenter, explicit, max(explicit * 3, 2))
-        }
-        let fitted = shadowCenter == nil ? fittedShadowBounds(x: x, y: y, z: z) : nil
-        let halfWidth: Float
-        let halfDepth: Float
-        if let explicit = shadowRadius {
-            halfWidth = explicit
-            halfDepth = max(24, explicit * 3)
-        } else if let fitted, fitted.halfWidth < defaultRadius {
-            halfWidth = fitted.halfWidth
-            halfDepth = fitted.halfDepth
-        } else {
-            halfWidth = defaultRadius
-            halfDepth = max(24, defaultRadius * 3)
-        }
-        var center = shadowCenter
-        if center == nil, let fitted, fitted.halfWidth <= halfWidth, camera.lens?.focusDistance == nil {
-            let ahead = camera.forward * (halfWidth * 0.57)
-            let raw = fitted.halfWidth / 1.3
-            let outside = abs(dot(fitted.center - ahead, x)) + raw > halfWidth * 0.85
-                || abs(dot(fitted.center - ahead, y)) + raw > halfWidth * 0.85
-            if shadowRadius == nil || outside { center = fitted.center }
-        }
-        return (center, halfWidth, halfDepth)
+/// Rasterize a caster whose radius spans more than twice the shadow map width
+/// using Double projection and plane interpolation, so huge surfaces (such as
+/// a 400 m slab beneath a 1 cm ring) do not lose depth accuracy across texels.
+private func rasterizeLargeShadow(
+    _ draw: Draw, into pixels: UnsafeMutableBufferPointer<Float>, size: Int,
+    spacing: Double, bias: V2, right: V3, up: V3, sun: V3
+) {
+    let dxAxis = D3(right), dyAxis = D3(up), dSun = D3(sun)
+    let dBiasX = Double(bias.x), dBiasY = Double(bias.y)
+    let dOffset = D3(draw.offset), dScale = D3(draw.scale)
+    let cosY = Double(draw.cosine), sinY = Double(draw.sine)
+    let vertices = draw.mesh.vertices
+    var points: [D3] = []
+    points.reserveCapacity(vertices.count)
+    for vertex in vertices {
+        let s = D3(vertex.position) * dScale
+        let p = D3(s.x * cosY - s.z * sinY, s.y, s.x * sinY + s.z * cosY) + dOffset
+        points.append(D3((p * dxAxis).sum() / spacing + dBiasX,
+                         (p * dyAxis).sum() / spacing + dBiasY,
+                         (p * dSun).sum()))
     }
-
-    private func fittedShadowBounds(x: V3, y: V3, z: V3) -> (center: V3, halfWidth: Float, halfDepth: Float)? {
-        var minX = Float.infinity, maxX = -Float.infinity
-        var minY = Float.infinity, maxY = -Float.infinity
-        var minZ = Float.infinity, maxZ = -Float.infinity
-        for draw in allDraws where draw.material.kind.castsShadow && draw.mesh.indexCount > 0 {
-            let b = draw.mesh.bounds
-            guard b.low.x.isFinite, b.low.y.isFinite, b.low.z.isFinite,
-                  b.high.x.isFinite, b.high.y.isFinite, b.high.z.isFinite else { continue }
-            let c = draw.transform((b.low + b.high) * 0.5)
-            let half = pointwiseMax(draw.scale, -draw.scale) * (b.high - b.low) * 0.5
-            let lx = draw.unrotate(x), rx = dot(half, pointwiseMax(lx, -lx)), mx = dot(c, x)
-            let ly = draw.unrotate(y), ry = dot(half, pointwiseMax(ly, -ly)), my = dot(c, y)
-            let lz = draw.unrotate(z), rz = dot(half, pointwiseMax(lz, -lz)), mz = dot(c, z)
-            minX = min(minX, mx - rx); maxX = max(maxX, mx + rx)
-            minY = min(minY, my - ry); maxY = max(maxY, my + ry)
-            minZ = min(minZ, mz - rz); maxZ = max(maxZ, mz + rz)
+    let indices = draw.mesh.indices
+    let cutout = draw.material.alphaCutoff > 0 ? draw.material.albedo : nil
+    for i in stride(from: 0, to: indices.count, by: 3) {
+        let ia = Int(indices[i]), ib = Int(indices[i + 1]), ic = Int(indices[i + 2])
+        let a = points[ia], b = points[ib], c = points[ic]
+        let left = max(0, min(a.x, b.x, c.x).rounded(.up))
+        let rightEdge = min(Double(size - 1), max(a.x, b.x, c.x).rounded(.down))
+        let top = max(0, min(a.y, b.y, c.y).rounded(.up))
+        let bottom = min(Double(size - 1), max(a.y, b.y, c.y).rounded(.down))
+        guard left <= rightEdge, top <= bottom else { continue }
+        let u = b - a, v = c - a
+        let det = u.x * v.y - u.y * v.x
+        guard abs(det) > 0.000001 else { continue }
+        let dxX = v.y / det, dxY = -u.y / det
+        let dyX = -v.x / det, dyY = u.x / det
+        var uv = V2.zero, du = V2.zero, dv = V2.zero
+        var lod: Float = 0
+        if let texture = cutout {
+            uv = vertices[ia].uv
+            du = vertices[ib].uv - uv
+            dv = vertices[ic].uv - uv
+            let dxf = V2(Float(dxX), Float(dxY)), dyf = V2(Float(dyX), Float(dyY))
+            lod = texture.softwareLOD(du * dxf.x + dv * dxf.y, du * dyf.x + dv * dyf.y)
         }
-        guard minX <= maxX, minY <= maxY, minZ <= maxZ else { return nil }
-        let rawHalf = max(maxX - minX, maxY - minY) * 0.5
-        // Leave a 30% margin so casters stay inside Metal's 0.82 fade boundary.
-        let halfWidth = max(1e-4, rawHalf * 1.3)
-        let halfDepth = max(halfWidth * 3, (maxZ - minZ) * 0.65)
-        guard halfWidth.isFinite, halfDepth.isFinite else { return nil }
-        let center = x * ((minX + maxX) * 0.5) + y * ((minY + maxY) * 0.5) + z * ((minZ + maxZ) * 0.5)
-        return (center, halfWidth, halfDepth)
+        let startX = dxX * (left - a.x), startY = dxY * (left - a.x)
+        for row in Int(top)...Int(bottom) {
+            let fy = Double(row) - a.y
+            var wx = startX + dyX * fy
+            var wy = startY + dyY * fy
+            let base = row * size
+            for col in Int(left)...Int(rightEdge) {
+                if wx >= 0 && wy >= 0 && wx + wy <= 1 {
+                    let z = Float(a.z + u.z * wx + v.z * wy)
+                    if z > pixels[base + col] {
+                        if let texture = cutout {
+                            let sample = texture.sample(uv + du * Float(wx) + dv * Float(wy), lod: lod)
+                            if sample.w >= draw.material.alphaCutoff { pixels[base + col] = z }
+                        } else {
+                            pixels[base + col] = z
+                        }
+                    }
+                }
+                wx += dxX
+                wy += dyY
+            }
+        }
     }
 }
