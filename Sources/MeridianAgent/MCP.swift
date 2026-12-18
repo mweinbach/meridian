@@ -38,6 +38,7 @@ public final class MCPServer {
         if let tool = Catalog.splineParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.bakeParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.modelingPreviewParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.remeshParameter(name, description, operation: operation) { return tool }
         var shape: [String: JSON] = [:]
         func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
             ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]

@@ -32,7 +32,7 @@ final class MeshModifierStackTests: XCTestCase {
             XCTAssertEqual(mode.mesh, try editor.game.shapePolygons("crate"), id)
             XCTAssertEqual(editor.history.undo.last?.label, edit.label, id)
             XCTAssertFalse(edit.values.isEmpty, id)
-            XCTAssertEqual(PolyEdit.whole.contains(id), edit.select == nil && ["boolean", "decimate", "repair"].contains(id), id)
+            XCTAssertEqual(PolyEdit.whole.contains(id), edit.select == nil && ["boolean", "decimate", "repair", "voxelRemesh"].contains(id), id)
         }
     }
 
@@ -43,7 +43,8 @@ final class MeshModifierStackTests: XCTestCase {
         path.modifier.path = [.zero, V3(0, 1, 0)]
         let starts = [cut, PolyEdit(kind: "decimate"), PolyEdit(kind: "repair"), PolyEdit(kind: "unwrap"), PolyEdit(kind: "limitedDissolve"),
                       PolyEdit(kind: "spin"), path, PolyEdit(kind: "deform", axis: "y", mode: "twist"), PolyEdit(kind: "displace", amount: 0.1),
-                      PolyEdit(kind: "mirror", axis: "x"), PolyEdit(kind: "array", count: 2), PolyEdit(kind: "solidify", amount: 0.1)]
+                      PolyEdit(kind: "mirror", axis: "x"), PolyEdit(kind: "array", count: 2), PolyEdit(kind: "solidify", amount: 0.1),
+                      PolyEdit(kind: "voxelRemesh")]
         // Deform and decimate are not valid until a field is set; every other start is.
         for var start in starts {
             if start.kind == "decimate" { start.modifier.ratio = 0.5 }

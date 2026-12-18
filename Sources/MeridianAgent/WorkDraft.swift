@@ -73,7 +73,7 @@ extension AgentSession {
             "mission", "assert", "importAsset", "writeMesh", "writeGroom", "generateMaterial", "generateTexture", "bakeDetail", "generateHairAtlas", "paintTexture",
             "bakeORM", "exportModel", "refineModel", "generateMesh", "physics", "physicalMaterial", "bakeBasinBed",
             "sceneLoop", "track", "trackKey", "retimeTrack", "bakeTrack", "convertTrack",
-            "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh", "retopologizeMesh",
+            "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh", "retopologizeMesh", "remeshMesh", "transferAttributes",
             "paintSurface", "paintStrokes", "paintInfo", "flattenPaint",
             "generateForm", "formNodes", "sweepMesh", "scatter", "generateGrowth", "curveEdit", "importSVG", "fontInfo",
             "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",

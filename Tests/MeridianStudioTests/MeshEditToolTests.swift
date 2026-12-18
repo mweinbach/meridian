@@ -221,6 +221,7 @@ final class MeshEditToolTests: XCTestCase {
             ("unwrap", box, [], .face, nil), ("limitedDissolve", grid, [], .face, nil), ("spin", box, [], .face, top),
             ("extrudeAlong", box, [], .face, top), ("deform", box, [], .face, nil), ("displace", box, [], .face, nil),
             ("quadRemesh", box, [], .face, nil),
+            ("voxelRemesh", box, [], .face, nil),
         ]
         for (id, recipe, first, element, select) in cases {
             var start = recipe

@@ -151,9 +151,38 @@ extension PolyEdit {
             }
             return all
         case "quadRemesh": return quadRemeshFields
+        case "voxelRemesh":
+            let by = Field(id: "Voxels by", control: .choice(["resolution", "size", "quads"], { $0.voxelTarget }, { edit, target in
+                edit.modifier.resolution = target == "resolution" ? edit.modifier.resolution ?? 128 : nil
+                edit.modifier.size = target == "size" ? edit.modifier.size ?? 0.05 : nil
+                edit.count = target == "quads" ? edit.count ?? 5000 : nil
+            }))
+            var all = [by]
+            switch voxelTarget {
+            case "size": all.append(Self.number("Voxel · m", \.modifier.size, default: 0.05, in: 1e-5...1e5))
+            case "quads": all.append(Self.whole("Quads", \.count, 8...PolyMesh.maximumTriangles / 2, default: 5000))
+            default: all.append(Self.whole("Resolution", \.modifier.resolution, 4...VoxelRemeshOptions.maximumResolution, default: 128))
+            }
+            all += [Self.optionalAngle("Sharp edges past · °", \.angle),
+                    Self.number("Project", \.modifier.project, default: 0, in: 0...1),
+                    Self.whole("Smooth rounds", \.modifier.smooth, 0...100, default: 0),
+                    Self.number("Adaptivity", \.modifier.adaptivity, default: 0, in: 0...1),
+                    Field(id: "Mirror", control: .choice(["none"] + Self.axes, { $0.axis ?? "none" }, { $0.axis = $1 == "none" ? nil : $1 })),
+                    Field(id: "Sheet shell", control: .choice(["auto", "set", "none"], { $0.shellChoice }, { edit, next in
+                        edit.modifier.shell = next == "auto" ? nil : next == "none" ? 0 : edit.modifier.shell.flatMap { $0 > 0 ? $0 : nil } ?? 0.01
+                    }))]
+            if shellChoice == "set" { all.append(Self.number("Shell · m", \.modifier.shell, default: 0.01, in: 1e-6...1e5)) }
+            all.append(Self.flag("Keep parts and UVs", \.modifier.transfer, default: true))
+            return all
         default: return []
         }
     }
+
+    /// How a voxel remesh treats open sheets: its own thickness, a set one, or none.
+    var shellChoice: String { modifier.shell == nil ? "auto" : modifier.shell == 0 ? "none" : "set" }
+
+    /// What sets a voxel remesh's voxel: a resolution, a size, or a quad count.
+    var voxelTarget: String { count != nil ? "quads" : modifier.size != nil ? "size" : "resolution" }
 
     /// What limits a decimate: a share of the triangles, a triangle budget, or only the error.
     var decimateTarget: String { count != nil ? "triangles" : modifier.ratio != nil ? "share" : amount != nil ? "error" : "share" }
@@ -220,6 +249,15 @@ extension PolyEdit {
             parts.append(Self.metres(amount ?? 0))
             if mode != "texture", let seed = modifier.seed { parts.append("seed \(seed)") }
         case "quadRemesh": parts += quadRemeshValues
+        case "voxelRemesh":
+            if let size = modifier.size { parts.append("voxel \(Self.metres(size))") }
+            else if let count { parts.append("about \(count) quads") }
+            else { parts.append("\(modifier.resolution ?? VoxelRemeshOptions.defaultResolution) voxels") }
+            if let angle { parts.append("sharp past \(Self.degrees(angle))") }
+            if let axis { parts.append("mirror \(axis.uppercased())") }
+            if let smooth = modifier.smooth, smooth > 0 { parts.append("smooth \(smooth)") }
+            if let project = modifier.project, project > 0 { parts.append(String(format: "project %.2g", project)) }
+            if let adaptivity = modifier.adaptivity, adaptivity > 0 { parts.append(String(format: "adaptive %.2g", adaptivity)) }
         default: break
         }
         return parts
