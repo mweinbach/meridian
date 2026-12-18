@@ -7,10 +7,10 @@ import Foundation
 /// reads only the previous positions, so thread count never shows.
 struct QuadWorkingMesher {
     var mesh: QuadSurface
-    /// Edge length as a share of the wanted quad edge.
-    let ratio: Double
+    /// Edge length as a share of `mesh.size`.
+    var ratio: Double
     /// Vertices that must not move or disappear: ends, crossings and kinks of feature lines.
-    private var pinned: [Bool] = []
+    private(set) var pinned: [Bool] = []
     private var degree: [UInt8] = []
     let threads: Int
 
@@ -27,18 +27,44 @@ struct QuadWorkingMesher {
     private mutating func classify() {
         pinned = [Bool](repeating: false, count: mesh.vertexCount)
         degree = [UInt8](repeating: 0, count: mesh.vertexCount)
+        var beside = [SIMD2<Int32>](repeating: SIMD2(-1, -1), count: mesh.vertexCount)
         for v in 0..<mesh.vertexCount where mesh.outgoing[v] >= 0 {
-            var ends = (D3.zero, D3.zero), count = 0
+            var count = 0
             mesh.forEachNeighbor(v) { n, isFeature in
                 guard isFeature else { return }
-                if count == 0 { ends.0 = mesh.position[n] } else { ends.1 = mesh.position[n] }
+                if count < 2 { beside[v][count] = Int32(n) }
                 count += 1
             }
             degree[v] = UInt8(min(255, count))
-            if count == 2 {
-                let a = QuadMath.unit(mesh.position[v] - ends.0), b = QuadMath.unit(ends.1 - mesh.position[v])
-                pinned[v] = QuadMath.dot(a, b) < Self.kink
-            } else { pinned[v] = count > 0 }
+            pinned[v] = count > 0 && count != 2
+        }
+        // A corner is judged half a quad to either side, so that a jagged line is not all corners,
+        // and only the sharpest vertex of a bend counts.
+        func walk(_ v: Int, _ side: Int, _ visit: (Int) -> Void) -> D3 {
+            var before = v, at = Int(beside[v][side]), length = self.length(v, at)
+            let reach = 0.5 * mesh.size[v]
+            while length < reach, degree[at] == 2 {
+                visit(at)
+                let onward = Int(beside[at].x) == before ? Int(beside[at].y) : Int(beside[at].x)
+                guard onward != v else { break }
+                length += self.length(at, onward)
+                (before, at) = (at, onward)
+            }
+            return mesh.position[at]
+        }
+        var straight = [Double](repeating: 1, count: mesh.vertexCount)
+        for v in 0..<mesh.vertexCount where degree[v] == 2 {
+            let a = QuadMath.unit(mesh.position[v] - walk(v, 0) { _ in }), b = QuadMath.unit(walk(v, 1) { _ in } - mesh.position[v])
+            straight[v] = QuadMath.dot(a, b)
+        }
+        for v in 0..<mesh.vertexCount where degree[v] == 2 && straight[v] < Self.kink {
+            var sharpest = true
+            for side in 0..<2 {
+                _ = walk(v, side) { other in
+                    if straight[other] < straight[v] || (straight[other] == straight[v] && other < v) { sharpest = false }
+                }
+            }
+            pinned[v] = sharpest
         }
     }
 
@@ -48,6 +74,8 @@ struct QuadWorkingMesher {
     /// Coarsen a dense surface to the wanted size, doubling the edge length
     /// each round so triangles stay well shaped on the way.
     mutating func coarsen() {
+        mesh.refreshOutgoing()
+        classify()
         var total = 0.0, count = 0
         for h in mesh.corner.indices where mesh.twin[h] < 0 || h < Int(mesh.twin[h]) {
             let a = Int(mesh.corner[h]), b = mesh.target(h)
@@ -101,8 +129,9 @@ struct QuadWorkingMesher {
         var h = 0
         while h < mesh.corner.count {
             if mesh.corner[h - h % 3] >= 0, mesh.twin[h] < 0 || h < Int(mesh.twin[h]) {
-                let a = Int(mesh.corner[h]), b = mesh.target(h)
-                if length(a, b) > limit * wanted(a, b) { split(h) }
+                let a = Int(mesh.corner[h]), b = mesh.target(h), far = length(a, b)
+                // A triangle with no area has no inside to refine, and halving its edges would never end.
+                if far > limit * wanted(a, b), mesh.area(h / 3) > 1e-9 * far * far { split(h) }
             }
             h += 1
         }
@@ -310,6 +339,8 @@ struct QuadWorkingMesher {
         let pa = mesh.position[Int(a)], pb = mesh.position[Int(b)], pc = mesh.position[Int(c)], pd = mesh.position[Int(d)]
         let old0 = QuadMath.cross(pb - pa, pc - pa), old1 = QuadMath.cross(pa - pb, pd - pb)
         let new0 = QuadMath.cross(pd - pa, pc - pa), new1 = QuadMath.cross(pc - pb, pd - pb)
+        // Across a crease the new edge would cut the corner off, so a crease stays even where nothing marks it.
+        guard QuadMath.dot(old0, old1) > 0.5 * QuadMath.length(old0) * QuadMath.length(old1) else { return false }
         let mean = QuadMath.unit(old0 + old1), s0 = QuadMath.length(new0), s1 = QuadMath.length(new1)
         let span = QuadMath.dot(pc - pd, pc - pd)
         guard s0 > 0.02 * span, s1 > 0.02 * span, QuadMath.dot(new0, mean) > slack * s0, QuadMath.dot(new1, mean) > slack * s1 else { return false }
@@ -351,5 +382,62 @@ struct QuadWorkingMesher {
             }
         }.flatMap { $0 }
         mesh.position = project(moved.map(\.0), moved.map(\.1))
+    }
+}
+
+extension QuadSurface {
+    /// The strongest bending at each vertex, as one over a radius, averaged a little.
+    /// Feature lines count as flat: they are followed exactly anyway.
+    func bending() -> [Double] {
+        var normal = [D3](repeating: .zero, count: vertexCount)
+        for t in 0..<triangleCount where corner[3 * t] >= 0 {
+            let n = doubledNormal(t)
+            for i in 0..<3 { normal[Int(corner[3 * t + i])] += n }
+        }
+        var bend = [Double](repeating: 0, count: vertexCount)
+        for v in 0..<vertexCount where outgoing[v] >= 0 && featureDegree(v) == 0 {
+            let n = QuadMath.unit(normal[v])
+            forEachNeighbor(v) { other, _ in
+                let d = position[other] - position[v], span = QuadMath.dot(d, d)
+                if span > 0 { bend[v] = max(bend[v], -2 * QuadMath.dot(n, d) / span) }
+            }
+        }
+        for _ in 0..<2 {
+            var next = bend
+            for v in 0..<vertexCount where outgoing[v] >= 0 && featureDegree(v) == 0 {
+                var sum = bend[v], count = 1.0
+                forEachNeighbor(v) { other, _ in
+                    sum += bend[other]
+                    count += 1
+                }
+                next[v] = sum / count
+            }
+            bend = next
+        }
+        return bend
+    }
+
+    /// Keep `size` from growing faster than `rate` per unit of distance.
+    mutating func grade(_ rate: Double) {
+        var size = self.size
+        for _ in 0..<12 {
+            var changed = false
+            for pass in 0..<2 {
+                for i in 0..<vertexCount {
+                    let v = pass == 0 ? i : vertexCount - 1 - i
+                    guard outgoing[v] >= 0 else { continue }
+                    var best = size[v]
+                    forEachNeighbor(v) { other, _ in
+                        best = min(best, size[other] + rate * QuadMath.length(position[other] - position[v]))
+                    }
+                    if best < size[v] * 0.9999 {
+                        size[v] = best
+                        changed = true
+                    }
+                }
+            }
+            if !changed { break }
+        }
+        self.size = size
     }
 }

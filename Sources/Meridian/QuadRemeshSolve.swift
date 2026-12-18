@@ -15,7 +15,8 @@ struct QuadSolve {
     private let inverse: [Double]
     private let pull: [Double]
 
-    init(_ chart: QuadChart, threads: Int) {
+    /// `stiff` weighs each triangle: raising it where a layout folded over irons the fold out.
+    init(_ chart: QuadChart, stiff: [Double], threads: Int) {
         self.chart = chart
         let mesh = chart.mesh, frames = chart.frames, n = chart.realCount, raw = chart.unknowns
         var entries = QuadEntries(), right = [Double](repeating: 0, count: n + raw)
@@ -23,9 +24,25 @@ struct QuadSolve {
         for t in 0..<mesh.triangleCount {
             let size = (0..<3).reduce(0) { $0 + mesh.size[Int(mesh.corner[3 * t + $1])] } / 3
             let axes = [frames.direction(t, chart.heading[t]) / size, frames.direction(t, chart.heading[t] + .pi / 2) / size]
+            // Beside a singular vertex the grid fans out wider or narrower than the surface; the
+            // goal there is the surface's own shape opened or closed about that vertex by as much.
+            var bisector = D3.zero, along = 1.0, across = 1.0
+            for h in 3 * t..<3 * t + 3 where chart.opening[Int(mesh.corner[h])] != 1 {
+                let p = mesh.position[Int(mesh.corner[h])]
+                let a = QuadMath.unit(mesh.position[mesh.target(h)] - p), b = QuadMath.unit(mesh.position[Int(mesh.corner[QuadSurface.prev(h)])] - p)
+                let half = QuadField.cornerAngle(mesh, h) / 2, wide = min(half * chart.opening[Int(mesh.corner[h])], 1.4)
+                bisector = QuadMath.unit(a + b)
+                along = cos(wide) / max(cos(half), 1e-9)
+                across = sin(wide) / max(sin(half), 1e-9)
+                break
+            }
+            let sideways = QuadMath.cross(frames.normal[t], bisector)
+            func opened(_ e: D3) -> D3 {
+                bisector == .zero ? e : bisector * (along * QuadMath.dot(e, bisector)) + sideways * (across * QuadMath.dot(e, sideways))
+            }
             for h in 3 * t..<3 * t + 3 {
                 let o = mesh.position[Int(mesh.corner[QuadSurface.prev(h)])], a = mesh.position[Int(mesh.corner[h])], b = mesh.position[mesh.target(h)]
-                let weight = 0.5 * QuadMath.dot(a - o, b - o) / max(2 * frames.area[t], 1e-300)
+                let weight = stiff[t] * 0.5 * QuadMath.dot(a - o, b - o) / max(2 * frames.area[t], 1e-300)
                 for c in 0..<2 {
                     let from = chart.component(h, c), to = chart.component(QuadSurface.next(h), c)
                     terms.removeAll(keepingCapacity: true)
@@ -38,7 +55,7 @@ struct QuadSolve {
                     gather(to, 1)
                     gather(from, -1)
                     for term in (to.shift - from.shift).terms { terms.append((n + Int(term.unknown), Double(term.factor))) }
-                    let goal = QuadMath.dot(b - a, axes[c])
+                    let goal = QuadMath.dot(opened(b - a), axes[c])
                     for (i, x) in terms.enumerated() {
                         right[x.0] += weight * goal * x.1
                         entries.add(x.0, x.0, weight * x.1 * x.1)
@@ -111,7 +128,7 @@ struct QuadSolve {
     /// Settle whole values one at a time, nearest first, letting the rest
     /// adjust after each. `demands` are forms over the free unknowns and the
     /// value each must take; they are settled first, in order.
-    func rounded(scale: Double, demands: [(form: QuadForm, value: Int)] = []) -> [Int] {
+    func rounded(scale: Double, demands: [(form: QuadForm, value: Int)] = []) throws -> [Int] {
         let k = free.count
         var x = relaxed(scale: scale), c = inverse, open = [Bool](repeating: true, count: k), result = [Int](repeating: 0, count: k)
         func settle(_ a: [(Int, Double)], to value: Double) {
@@ -142,6 +159,7 @@ struct QuadSolve {
                 let d = abs(x[i] - x[i].rounded())
                 if d < gap - 1e-12 { (best, gap) = (i, d) }
             }
+            guard best >= 0, abs(x[best]) < 1e9 else { throw ModelingError("The quad layout of this surface did not settle") }
             open[best] = false
             result[best] = Int(x[best].rounded())
             settle([(best, 1)], to: Double(result[best]))

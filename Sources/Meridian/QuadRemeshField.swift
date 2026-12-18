@@ -208,6 +208,29 @@ struct QuadField {
             turn[Int(mesh.twin[h])] = Int8((4 - turn[h]) % 4)
         }
         index = Self.indices(mesh, frames, angle: angle, turn: turn)
+        guard !owner.isEmpty else { return }
+        // With the turns settled the angles obey a linear law. Solving it once more spreads each
+        // singular vertex's turning evenly around that vertex, where the flow above leaves the
+        // center of the turning anywhere within a triangle of it.
+        var entries = QuadEntries(), right = [Double](repeating: 0, count: owner.count / 2), single: [Int32] = []
+        for t in 0..<count where place[t] >= 0 {
+            let i = Int(place[t]) / 2, unit = frames.area[t] / (size[t] * size[t])
+            single.append(Int32(t))
+            var diagonal = unit * (pulls[t].weight + 0.02)
+            if pulls[t].weight > 0 {
+                let wanted = atan2(pulls[t].direction.y, pulls[t].direction.x)
+                right[i] -= unit * pulls[t].weight * remainder(4 * angle[t] - wanted, 2 * .pi) / 4
+            }
+            for h in 3 * t..<3 * t + 3 where mesh.twin[h] >= 0 {
+                let g = Int(mesh.twin[h]) / 3, w = frames.weight(mesh, h)
+                diagonal += w
+                right[i] -= w * remainder(angle[t] + carry[h] - angle[g] - Double(turn[h]) * .pi / 2, 2 * .pi)
+                if place[g] >= 0 && t < g { entries.add(Int(place[g]) / 2, i, -w) }
+            }
+            entries.add(i, i, diagonal)
+        }
+        let change = QuadFactor(owner: single, points: centers, neighbors: (start, column), entries: entries, threads: threads).solve(right)
+        for t in 0..<count where place[t] >= 0 { angle[t] += change[Int(place[t]) / 2] }
     }
 
     /// Quads missing around every vertex, from the turning of the cross across its fan.

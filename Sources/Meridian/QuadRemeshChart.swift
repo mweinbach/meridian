@@ -13,6 +13,9 @@ struct QuadChart {
     var turn: [Int8]
     var isCut: [Bool]
     var isSingular: [Bool]
+    /// How much wider the grid opens around each vertex than the surface does:
+    /// five quarters where five quads meet on flat ground, one at ordinary vertices.
+    var opening: [Double]
     /// Each corner's coordinates are its vertex's own pair, turned and shifted.
     var cornerTurn: [Int8]
     var cornerShift: [QuadShift]
@@ -59,6 +62,13 @@ struct QuadChart {
             var sum = 0
             mesh.forEachOutgoing(v) { sum += Int(field.turn[QuadSurface.prev($0)]) }
             return sum % 4 != 0 || field.index[v] != 0
+        }
+        let singular = isSingular
+        opening = (0..<mesh.vertexCount).map { v in
+            guard singular[v] else { return 1 }
+            var around = 0.0
+            mesh.forEachOutgoing(v) { around += QuadField.cornerAngle(mesh, $0) }
+            return max(0.5, min(2, Double(4 - Int(field.index[v])) * (.pi / 2) / max(around, 1e-9)))
         }
         cornerTurn = [Int8](repeating: 0, count: mesh.corner.count)
         cornerShift = [QuadShift](repeating: QuadShift(), count: mesh.corner.count)
