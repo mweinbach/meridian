@@ -31,6 +31,8 @@ struct HistoryRecord {
         case entities([EntityDelta], residual: UInt64)
         /// The scene to load when this record is applied next.
         case scene(Checkpoint)
+        /// A paint document's change, kept apart from the scene.
+        case paint(PaintStep)
     }
     var label: String
     var change: Change
@@ -42,6 +44,7 @@ struct HistoryRecord {
     var footprint: Int {
         switch change {
         case .scene(let image): return image.data.count
+        case .paint(let step): return step.before.count + step.after.count + step.tileBytes
         case .entities(let deltas, _):
             let encoder = JSONEncoder()
             return deltas.reduce(64) { sum, delta in
@@ -100,6 +103,19 @@ struct History {
             undo[undo.count - 1] = last
             return
         }
+        // A continuous change of one paint layer setting, such as dragging its opacity, keeps the first state.
+        if let key = record.coalesce, let last = undo.last, last.coalesce == key,
+           record.time.timeIntervalSince(last.time) < Self.coalesceWindow,
+           case .paint(let old) = last.change, case .paint(let new) = record.change, old.name == new.name {
+            var merged = last
+            merged.change = .paint(PaintStep(name: new.name, folder: new.folder, root: new.root, before: old.before, after: new.after,
+                                             revisions: old.revisions.flatMap { a in new.revisions.map { (a.before, $0.after) } },
+                                             tileBytes: old.tileBytes + new.tileBytes))
+            merged.after = record.after
+            merged.time = record.time
+            undo[undo.count - 1] = merged
+            return
+        }
         undo.append(record)
         trim()
     }
@@ -108,8 +124,11 @@ struct History {
         if undo.count > Self.depth { undo.removeFirst(undo.count - Self.depth) }
         var bytes = 0
         for (i, record) in undo.enumerated().reversed() {
-            guard case .scene(let image) = record.change else { continue }
-            bytes += image.data.count
+            switch record.change {
+            case .scene(let image): bytes += image.data.count
+            case .paint(let step): bytes += step.tileBytes
+            case .entities: continue
+            }
             if bytes > Self.sceneBudget { undo.removeFirst(i + 1); return }
         }
     }

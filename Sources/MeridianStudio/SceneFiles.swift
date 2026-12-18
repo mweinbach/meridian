@@ -136,6 +136,7 @@ extension Editor {
             }
         }
         try data.write(to: destination, options: .atomic)
+        savePaintCaches()
         didSave(destination, root: folder)
     }
 
