@@ -118,7 +118,10 @@ extension PolyMesh {
                                 indices: patch.triangles.map { UInt32($0) })
             let laid: MeshUnwrapResult
             do {
-                laid = try flatMesh.uvUnwrapped(MeshUnwrapOptions(method: grow ? .charts : .seams, seams: seamPairs, relaxIterations: 0, margin: 0))
+                // Facing charts are chosen per polygon here; the unwrapper then only halves what stays too stretched.
+                if grow { seamPairs += try facingSeams(chart, flatMesh, seamPairs, point: point) }
+                laid = try flatMesh.uvUnwrapped(MeshUnwrapOptions(method: grow ? .charts : .seams, seams: seamPairs, angle: grow ? 180 : 60,
+                                                                  relaxIterations: 0, margin: 0))
             } catch { throw ModelingError("uvUnwrap chart from face \(chart[0]): \(error)") }
             var laidArea = 0.0, trueArea = 0.0, flat = [D2](repeating: .zero, count: patch.triangles.count)
             for t in 0..<patch.triangles.count / 3 {
@@ -185,6 +188,58 @@ extension PolyMesh {
             result = try result.packingUV([Bool](repeating: true, count: result.faceCount), pack)
         }
         return result
+    }
+
+    /// Seams between charts of faces that lean at most 60 degrees from a common facing, decided per polygon:
+    /// each polygon joins the chart most of its area fell in, then the chart of neighbours that hold more of
+    /// its edges than its own does, if it faces within the cone of that chart's mean.
+    /// Borders so follow polygon edges instead of cutting through polygons in steps.
+    func facingSeams(_ chart: [Int], _ flatMesh: Mesh, _ seamPairs: [SIMD2<UInt32>], point: [Int: Int]) throws -> [SIMD2<UInt32>] {
+        var surface = try MeshUnwrapSurface(flatMesh)
+        try surface.cut(seams: seamPairs, vertexCount: flatMesh.vertices.count)
+        let triangleLabel = surface.grow(cone: .pi / 3), limit = 0.5
+        var label = [Int](repeating: 0, count: chart.count), normal = [D3](repeating: .zero, count: chart.count)
+        var local: [Int: Int] = [:], t = 0, labels = 0
+        for (i, f) in chart.enumerated() {
+            local[f] = i
+            var votes: [Int: Double] = [:]
+            for _ in (faceStart[f] - 2 * f)..<(faceStart[f + 1] - 2 * (f + 1)) {
+                votes[Int(triangleLabel[t]), default: 0] += surface.area[t]
+                normal[i] += surface.normal[t] * surface.area[t]
+                t += 1
+            }
+            label[i] = votes.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }!.key
+            labels = max(labels, label[i] + 1)
+        }
+        guard labels > 1 else { return [] }
+        for _ in 0..<8 {
+            var mean = [D3](repeating: .zero, count: labels)
+            for i in chart.indices { mean[label[i]] += normal[i] }
+            for l in mean.indices { let size = (mean[l] * mean[l]).sum().squareRoot(); if size > 0 { mean[l] /= size } }
+            var changed = false
+            for (i, f) in chart.enumerated() {
+                var tally: [Int: Int] = [:]
+                for h in face(f) where twins[h] >= 0 && !seams[edges[h]] {
+                    if let j = local[cornerFaces[twins[h]]] { tally[label[j], default: 0] += 1 }
+                }
+                let own = tally[label[i]] ?? 0
+                guard let best = tally.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }),
+                      best.key != label[i], best.value > own else { continue }
+                let size = (normal[i] * normal[i]).sum().squareRoot()
+                guard size > 0, 1 - (normal[i] * mean[best.key]).sum() / size <= limit else { continue }
+                label[i] = best.key
+                changed = true
+            }
+            if !changed { break }
+        }
+        var cuts: [SIMD2<UInt32>] = []
+        for (i, f) in chart.enumerated() {
+            for h in face(f) where twins[h] > h && !seams[edges[h]] {
+                guard let j = local[cornerFaces[twins[h]]], label[j] != label[i] else { continue }
+                cuts.append(SIMD2(UInt32(point[h]!), UInt32(point[next(h)]!)))
+            }
+        }
+        return cuts
     }
 
     /// Least squares conformal map of a patch with its fixed points held at `start`.

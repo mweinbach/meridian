@@ -74,6 +74,21 @@ final class UVEditingTests: XCTestCase {
         XCTAssertGreaterThan(try cylinder.applying(edit("uvUnwrap")).uvLayout().islands, 3)
     }
 
+    func testFacingChartsFollowPolygonEdges() throws {
+        // Smooth curved quads whose two triangles lean apart: charts are chosen per polygon, so none is cut in two.
+        for (name, shape) in [("mug", try UVTestModels.mug().applying([PolyEdit(kind: "subdivide", count: 1)])),
+                              ("sphere", try ShapeRecipe(kind: "sphere", segments: 24).polygons()),
+                              ("box", cube)] {
+            let laid = try shape.applying(edit("uvUnwrap") { $0.mode = "charts" })
+            let metrics = try laid.uvLayout()
+            XCTAssertEqual(laid.faceCount, shape.faceCount, "\(name): no polygon is cut")
+            XCTAssertEqual(metrics.overlap, 0, name)
+            XCTAssertEqual(metrics.flipped, 0, name)
+            XCTAssertLessThan(metrics.stretch, 1.15, name)
+        }
+        XCTAssertEqual(try cube.applying(edit("uvUnwrap") { $0.mode = "charts" }).uvLayout().islands, 6, "each box side faces its own way")
+    }
+
     func testSelectorsReadTheLayout() throws {
         let layout = try cube.applying(edit("uvUnwrap"))
         let (island, islands) = layout.uvIslands()
