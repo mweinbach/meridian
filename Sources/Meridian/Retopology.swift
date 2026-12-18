@@ -197,9 +197,11 @@ struct PositionKey: Hashable {
 
 extension PolyEdit {
     /// Kinds whose new and moved vertices are not laid on a retopology target: modifiers, which
-    /// have their own targets or rebuild the whole mesh, and generators whose copies are meant to stand off it.
+    /// have their own targets or rebuild the whole mesh, UV edits, which change only texture
+    /// coordinates and seams, and generators whose copies are meant to stand off it.
     static func settlesOnTarget(_ kind: String) -> Bool {
-        (retopologyKinds.contains(kind) || !modifierKinds.contains(kind)) && !["solidify", "array", "mirror"].contains(kind)
+        (retopologyKinds.contains(kind) || (!modifierKinds.contains(kind) && !uvKinds.contains(kind)))
+            && !["solidify", "array", "mirror"].contains(kind)
     }
 }
 
@@ -316,10 +318,11 @@ extension PolyMesh {
             q[axis] = -p[axis]
             twin[i] = builder.vertex(q)
         }
-        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] {
+        for e in 0..<edgeCount {
+            let value = edgeFlags(e)
+            guard !value.isPlain else { continue }
             let (a, b) = edgeVertices(e)
             guard map[a] >= 0, map[b] >= 0 else { continue }
-            let value = EdgeFlags(crease: creases[e], sharp: sharp[e])
             builder.setFlag(map[a], map[b], value)
             builder.setFlag(twin[map[a]], twin[map[b]], value)
         }

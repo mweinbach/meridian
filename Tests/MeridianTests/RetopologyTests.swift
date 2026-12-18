@@ -403,6 +403,28 @@ final class RetopologyTests: XCTestCase {
         }
         XCTAssertThrowsError(try JSONDecoder().decode(RetopologyTarget.self, from: Data(#"{"target":"A","mirror":"x"}"#.utf8)))
     }
+
+    func testUVEditsStayUnmirroredOnSymmetricTargetAndSeamsSurviveSymmetry() throws {
+        let target = try ball(), given = inputs(target, RetopologyTarget(target: "Target", symmetry: "x"))
+        let sphere = try ShapeRecipe(kind: "box", radius: 0.7, height: 1.4, edits: [PolyEdit(kind: "subdivide", count: 1)]).polygons()
+        let unwrapped = try sphere.applying(try edits([
+            #"{"kind":"uvUnwrap","mode":"charts"}"#,
+            #"{"kind":"uvRelax","count":10}"#,
+            #"{"kind":"uvPack","rotate":"any","margin":4}"#,
+        ]), inputs: given)
+        let metrics = try unwrapped.uvLayout(resolution: 512)
+        XCTAssertEqual(metrics.overlap, 0, accuracy: 1e-6, "UV edits must not mirror +X UVs onto -X")
+        XCTAssertEqual(metrics.flipped, 0, "UV edits must not flip one side's UV winding")
+        XCTAssertEqual(metrics.mirrored, 0)
+        XCTAssertGreaterThan(metrics.coverage, 0.5)
+
+        // Seams marked on one side remain intact and mirror when a later geometry edit runs.
+        let seamed = try sphere.applying(try edits([
+            #"{"kind":"seam","select":{"kind":"nearest","element":"edge","point":[0.7,0,0]}}"#,
+            #"{"kind":"relaxOnSurface","count":1}"#,
+        ]), inputs: given)
+        XCTAssertEqual(seamed.seams.filter { $0 }.count, 2, "seam edge and its mirror survive symmetrize")
+    }
 }
 
 private extension ShapeRecipe {
