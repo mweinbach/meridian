@@ -39,11 +39,11 @@ struct QuadSurface {
     @inline(__always) func target(_ h: Int) -> Int { Int(corner[Self.next(h)]) }
 
     /// Link triangles that are already known to form an oriented manifold.
-    init(position: [D3], corner: [Int32], size: [Double] = []) {
+    init(position: [D3], corner: [Int32], size: [Double] = [], twin existingTwin: [Int32]? = nil) {
         self.position = position
         self.corner = corner
         self.size = size.isEmpty ? [Double](repeating: 1, count: position.count) : size
-        twin = Self.twins(corner, vertices: position.count)
+        twin = existingTwin ?? Self.twins(corner, vertices: position.count)
         feature = twin.map { $0 < 0 }
         outgoing = []
         refreshOutgoing()
@@ -136,7 +136,10 @@ struct QuadSurface {
     mutating func compact() {
         var map = [Int32](repeating: -1, count: position.count), slots = [Int32](repeating: -1, count: corner.count)
         var points: [D3] = [], sizes: [Double] = [], corners: [Int32] = [], flags: [Bool] = []
+        points.reserveCapacity(position.count)
+        sizes.reserveCapacity(size.count)
         corners.reserveCapacity(corner.count)
+        flags.reserveCapacity(feature.count)
         for t in 0..<triangleCount where corner[3 * t] >= 0 {
             for i in 0..<3 {
                 let v = Int(corner[3 * t + i])
@@ -197,7 +200,15 @@ extension QuadSurface {
         var open: [Int] = []
         // A sliver has no direction of its own to read a bend from: it takes its neighbor's across its longest side.
         var normal = [D3](repeating: .zero, count: triangleCount), slivers: [Int] = []
-        func longest(_ t: Int) -> Int { (3 * t..<3 * t + 3).max { span($0) < span($1) }! }
+        func longest(_ t: Int) -> Int {
+            let h0 = 3 * t, h1 = h0 + 1, h2 = h0 + 2
+            var best = h0, bestSpan = span(h0)
+            for h in [h1, h2] {
+                let s = span(h)
+                if s > bestSpan + 1e-6 * max(s, bestSpan) { (best, bestSpan) = (h, s) }
+            }
+            return best
+        }
         func span(_ h: Int) -> Double { QuadMath.length(position[target(h)] - position[Int(corner[h])]) }
         for t in 0..<triangleCount {
             let doubled = doubledNormal(t), reach = span(longest(t))
@@ -367,8 +378,10 @@ extension QuadSurface {
             if chains[i].droppable { candidates.append(i) }
         }
         guard !candidates.isEmpty else { return }
+        let invQuantum = 1.0 / max(limit * 1e-6, 1e-15)
+        let bucket = chains.map { Int64(min($0.length * invQuantum, 1e12).rounded()) }
         candidates.sort { a, b in
-            if chains[a].length != chains[b].length { return chains[a].length > chains[b].length }
+            if bucket[a] != bucket[b] { return bucket[a] > bucket[b] }
             return a < b
         }
         var alive = [Bool](repeating: true, count: chains.count)

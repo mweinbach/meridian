@@ -88,7 +88,9 @@ struct QuadRemeshInput {
 
     /// Keep what lies on the positive side of the plane, cutting the triangles that cross it.
     private mutating func clip(_ axis: Int) {
-        for v in position.indices where abs(position[v][axis]) < 1e-9 { position[v][axis] = 0 }
+        // Match `joinShortEdges` and the `onPlane` seam check (1e-6) so rounding or tiny tilt does not
+        // slice a symmetry seam into sub-micron slivers along the mirror plane.
+        for v in position.indices where abs(position[v][axis]) < 1e-6 { position[v][axis] = 0 }
         var cuts: [EdgeKey: Int32] = [:], corners: [Int32] = [], marks: [Bool] = []
         for t in 0..<corner.count / 3 {
             var ring: [(vertex: Int32, mark: Bool)] = []
@@ -122,8 +124,7 @@ struct QuadRemeshInput {
 
     /// Close border loops shorter than `limit` around with a fan about their middle.
     /// Loops on the mirror plane stay open: the other half closes them.
-    private mutating func fillHoles(shorterThan limit: Double, area: Double) -> Int {
-        let twin = QuadSurface.twins(corner, vertices: position.count)
+    private mutating func fillHoles(shorterThan limit: Double, area: Double, twin: [Int32]) -> Int {
         var leaving = [Int32](repeating: -1, count: position.count), tangled = [Bool](repeating: false, count: position.count)
         for h in corner.indices where twin[h] < 0 {
             let v = Int(corner[h])
@@ -164,9 +165,9 @@ struct QuadRemeshInput {
     }
 
     /// Give every fan of triangles around a vertex its own vertex, so that none is a pinch point.
-    private mutating func separateFans() {
-        let twin = QuadSurface.twins(corner, vertices: position.count)
+    private mutating func separateFans(twin: [Int32]) -> Bool {
         var done = [Bool](repeating: false, count: corner.count), taken = [Bool](repeating: false, count: position.count)
+        var split = false
         for seed in corner.indices where !done[seed] {
             let v = Int(corner[seed])
             var fan = [seed], h = seed
@@ -189,9 +190,11 @@ struct QuadRemeshInput {
                 for h in fan { corner[h] = Int32(position.count) }
                 position.append(position[v])
                 size.append(size[v])
+                split = true
             }
             taken[v] = true
         }
+        return split
     }
 
     /// Remesh shell by shell and number the results together.
@@ -210,13 +213,16 @@ struct QuadRemeshInput {
             throw ModelingError("edgeLength \(Float(edge * scale)) asks for about \(Int(area / (edge * edge)) * (axis == nil ? 1 : 2)) quads; "
                 + "at most \(QuadRemesher.maximumQuads) are built")
         }
-        tally.filledHoles = fillHoles(shorterThan: 4 * edge, area: area)
-        separateFans()
+        var twin = QuadSurface.twins(corner, vertices: position.count)
+        tally.filledHoles = fillHoles(shorterThan: 4 * edge, area: area, twin: twin)
+        if tally.filledHoles > 0 { twin = QuadSurface.twins(corner, vertices: position.count) }
+        let didSplit = separateFans(twin: twin)
 
         // Closed shells that are inside out are turned for the work and turned back at the end.
-        var whole = QuadSurface(position: position, corner: corner, size: size)
+        var whole = QuadSurface(position: position, corner: corner, size: size, twin: didSplit ? nil : twin)
         var turned: [Bool] = []
-        for shell in whole.shells() {
+        var shellLists = whole.shells()
+        for shell in shellLists {
             var volume = 0.0, closed = true
             for t in shell {
                 let h = 3 * Int(t)
@@ -231,11 +237,13 @@ struct QuadRemeshInput {
                 marked.swapAt(h, h + 2)
             }
         }
-        if turned.contains(true) { whole = QuadSurface(position: position, corner: corner, size: size) }
+        if turned.contains(true) {
+            whole = QuadSurface(position: position, corner: corner, size: size)
+            shellLists = whole.shells()
+        }
         if request.sharp { whole.markCreases(angle: request.sharpAngle, marked: marked, shortest: 1.5 * edge) }
 
         var built = Built(), singleTree: SurfaceTree?
-        let shellLists = whole.shells()
         for (index, list) in shellLists.enumerated() {
             let shell = whole.extracting(list)
             let own = (0..<shell.triangleCount).reduce(0) { $0 + shell.area($1) }, wanted = own / (edge * edge)
@@ -244,9 +252,12 @@ struct QuadRemeshInput {
                 continue
             }
             tally.shells += 1
-            for v in 0..<shell.vertexCount { keptSamples.append(shell.position[v]) }
+            keptSamples.reserveCapacity(keptSamples.count + shell.vertexCount + shell.triangleCount)
+            keptSamples.append(contentsOf: shell.position)
+            let sp = shell.position, sc = shell.corner
             for t in 0..<shell.triangleCount {
-                keptSamples.append((0..<3).reduce(D3.zero) { $0 + shell.position[Int(shell.corner[3 * t + $1])] } / 3)
+                let p0 = sp[Int(sc[3 * t])], p1 = sp[Int(sc[3 * t + 1])], p2 = sp[Int(sc[3 * t + 2])]
+                keptSamples.append((p0 + p1 + p2) / 3)
             }
             // A piece too small for the edge length still gets the fewest quads that close it.
             let least = axis == nil ? 6 : 3
@@ -290,7 +301,7 @@ struct QuadRemeshInput {
 
     /// One shell, with local crease retries while any face needs a repair, leaves an unclosed side, stays flipped, or
     /// is pinched beside a crease. Each retry clears only the short feature-line stretches near trouble while reusing
-    /// and source tree. If repairs or flips remain after creases were cleared, the working surface is rebuilt once or
+    /// the working mesh and source tree. If repairs or flips remain after creases were cleared, the working surface is rebuilt once or
     /// twice from the source so curvature hidden under the dropped creases is measured. When more than one face in 100
     /// (and more than 8) still needs a repair, a layout without any creases follows, then one with a few more quads.
     /// The fewest repaired, flipped, pinched faces win, then the fewest stretches left out.
@@ -300,17 +311,19 @@ struct QuadRemeshInput {
         throws -> (QuadOutcome, [D3], SurfaceTree?, QuadRemesher.Prepared?) {
         var plain = shell
         let every = plain.droppingLines { _ in true }, creased = !every.isEmpty
-        var best: (outcome: QuadOutcome, dropped: [D3], surface: QuadSurface)?, failure = ""
+        var best: (outcome: QuadOutcome, dropped: [D3], surface: QuadSurface, work: QuadSurface?)?, failure = ""
         var cachedTree: SurfaceTree? = existingTree, cachedPrepared: QuadRemesher.Prepared? = existingPrepared
-        func score(_ outcome: QuadOutcome, _ dropped: [D3]) -> (Int, Int, Int, Int, Int) {
-            (outcome.unclosedPlaces.count, outcome.repaired, outcome.flipped, outcome.pinched.count, dropped.count)
+        func score(_ outcome: QuadOutcome, _ dropped: [D3]) -> (Int, Int, Int, Int, Int, Int) {
+            let unresolved = outcome.unclosedPlaces.count > 0 || outcome.repaired > 0 || outcome.flipped > 0
+            return (outcome.unclosedPlaces.count, outcome.repaired, outcome.flipped,
+                    unresolved ? 0 : outcome.pinched.count, dropped.count, outcome.pinched.count)
         }
         func enough() -> Bool {
             guard let b = best else { return false }
             return b.outcome.unclosedPlaces.isEmpty && b.outcome.repaired == 0 && b.outcome.flipped == 0 && b.outcome.pinched.isEmpty
         }
-        func keep(_ outcome: QuadOutcome, _ dropped: [D3], _ surface: QuadSurface) {
-            if best == nil || score(outcome, dropped) < score(best!.outcome, best!.dropped) { best = (outcome, dropped, surface) }
+        func keep(_ outcome: QuadOutcome, _ dropped: [D3], _ surface: QuadSurface, work: QuadSurface? = nil) {
+            if best == nil || score(outcome, dropped) < score(best!.outcome, best!.dropped) { best = (outcome, dropped, surface, work) }
         }
         func trial(_ surface: QuadSurface, _ plan: QuadPlan, prepared: QuadRemesher.Prepared? = nil) -> QuadOutcome? {
             do {
@@ -325,7 +338,8 @@ struct QuadRemeshInput {
         let smallReach = 1.0, wideReach = 1.5, minPiece = 1.5 * plan.edge
         var surface = shell, workCopy: QuadSurface?
         var dropped: [D3] = [], lastOutcome: QuadOutcome?, prevBad: Int?, stalled = 0, extraReach = 0.0
-        for round in 0..<5 where !enough() {
+        var triedFeatures: [[Bool]] = []
+        for round in 0..<7 where !enough() {
             var prep: QuadRemesher.Prepared?
             if round > 0, let prev = lastOutcome, let prepBase = cachedPrepared {
                 let primary: [D3]
@@ -342,41 +356,92 @@ struct QuadRemeshInput {
                 }
                 let badCount = prev.repaired + prev.unclosedPlaces.count
                 // Trim narrowly around a handful of repairs or a single pinched sliver; start wider when many faces failed.
-                let reach = ((isPinchOnly || badCount < 12 ? smallReach : wideReach) + extraReach) * plan.edge
+                let baseReach = isPinchOnly || badCount < 12 ? smallReach : wideReach
                 var work = workCopy ?? prepBase.work
                 var usedPoints = primary
-                var places = work.droppingStretches(near: primary, within: reach, minimum: minPiece)
-                if places.isEmpty && !isPinchOnly {
-                    let fallback = prev.trouble + prev.unclosedPlaces
-                    if !fallback.isEmpty {
-                        places = work.droppingStretches(near: fallback, within: reach, minimum: minPiece)
-                        usedPoints = fallback
+                var places: [D3] = []
+                var chosenReach = (baseReach + extraReach) * plan.edge
+                while extraReach <= 3.0 {
+                    var candidate = workCopy ?? prepBase.work
+                    chosenReach = (baseReach + extraReach) * plan.edge
+                    var droppedHere = candidate.droppingStretches(near: primary, within: chosenReach, minimum: minPiece)
+                    var pts = primary
+                    if droppedHere.isEmpty && !isPinchOnly {
+                        let fallback = prev.trouble + prev.unclosedPlaces
+                        if !fallback.isEmpty {
+                            droppedHere = candidate.droppingStretches(near: fallback, within: chosenReach, minimum: minPiece)
+                            pts = fallback
+                        }
                     }
+                    if droppedHere.isEmpty { break }
+                    if !triedFeatures.contains(candidate.feature) {
+                        work = candidate
+                        places = droppedHere
+                        usedPoints = pts
+                        break
+                    }
+                    extraReach += 0.5
                 }
                 guard !places.isEmpty else { break }
                 // When many faces remain repaired and almost nothing is left to trim near them, skip straight to
                 // rebuilding the working surface so bending beneath the dropped creases is measured.
                 guard !(places.count <= 2 && badCount >= 12 && !dropped.isEmpty) else { break }
+                triedFeatures.append(work.feature)
                 workCopy = work
-                let pins = QuadWorkingMesher(work, ratio: 0.5, threads: plan.threads).pinned
-                prep = QuadRemesher.Prepared(tree: prepBase.tree, work: work, frames: prepBase.frames, pinned: pins)
-                _ = surface.droppingStretches(near: usedPoints, within: reach, minimum: minPiece)
+                let pins = QuadWorkingMesher(work, ratio: 0.5, threads: plan.threads, structured: prepBase.structured).pinned
+                prep = QuadRemesher.Prepared(tree: prepBase.tree, work: work, frames: prepBase.frames, pinned: pins, structured: prepBase.structured)
+                _ = surface.droppingStretches(near: usedPoints, within: chosenReach, minimum: minPiece)
                 dropped += places
             }
             let prevScore = best.map { score($0.outcome, $0.dropped) }
             guard let outcome = trial(surface, plan, prepared: prep ?? (round == 0 ? cachedPrepared : nil)) else { break }
-            keep(outcome, dropped, surface)
-            let bad = outcome.repaired + outcome.unclosedPlaces.count
+            if round == 0, let wf = cachedPrepared?.work.feature { triedFeatures.append(wf) }
+            keep(outcome, dropped, surface, work: workCopy ?? cachedPrepared?.work)
+            let bad = outcome.repaired + outcome.unclosedPlaces.count + outcome.pinched.count
             if let pr = prevBad, pr > 0, bad * 4 > pr * 3 {
-                extraReach = min(1.5, extraReach + 0.5)
+                extraReach = min(3.0, extraReach + 0.5)
             }
-            prevBad = bad
-            lastOutcome = outcome
             if let prevScore, score(outcome, dropped) >= prevScore {
                 stalled += 1
-                if round >= 2 && stalled >= 2 { break }
+                // Branch back from the best layout when a trim made things worse instead of stacking drops on it.
+                let bestBad = best.map { $0.outcome.repaired + $0.outcome.unclosedPlaces.count + $0.outcome.pinched.count } ?? .max
+                if let b = best, bad > bestBad {
+                    (surface, workCopy, dropped, lastOutcome) = (b.surface, b.work, b.dropped, b.outcome)
+                    prevBad = bestBad
+                } else {
+                    prevBad = bad
+                    lastOutcome = outcome
+                }
+                if round >= 3 && stalled >= 3 { break }
             } else {
                 stalled = 0
+                prevBad = bad
+                lastOutcome = outcome
+            }
+        }
+        // When only a handful of repairs (or a pinched sliver) remain with no flips, try wider local stretch trims
+        // on the best reused working surface before discarding it and rebuilding from the source.
+        if let current = best, let prepBase = cachedPrepared, let baseWork = current.work,
+           ((current.outcome.repaired > 0 && current.outcome.repaired <= 16)
+            || (current.outcome.repaired == 0 && !current.outcome.pinched.isEmpty)),
+           current.outcome.flipped == 0 && current.outcome.unclosedPlaces.isEmpty {
+            for factor in [wideReach + 0.5, wideReach + 1.0, wideReach + 1.5] {
+                var work = baseWork, surf = current.surface
+                let pts = current.outcome.repairedPlaces.isEmpty ? current.outcome.pinched : current.outcome.repairedPlaces + current.outcome.pinched
+                var places = work.droppingStretches(near: pts, within: factor * plan.edge, minimum: minPiece)
+                var used = pts
+                if places.isEmpty {
+                    used = current.outcome.trouble
+                    places = work.droppingStretches(near: used, within: factor * plan.edge, minimum: minPiece)
+                }
+                guard !places.isEmpty, !triedFeatures.contains(work.feature) else { continue }
+                triedFeatures.append(work.feature)
+                let pins = QuadWorkingMesher(work, ratio: 0.5, threads: plan.threads, structured: prepBase.structured).pinned
+                let prep = QuadRemesher.Prepared(tree: prepBase.tree, work: work, frames: prepBase.frames, pinned: pins, structured: prepBase.structured)
+                _ = surf.droppingStretches(near: used, within: factor * plan.edge, minimum: minPiece)
+                guard let outcome = trial(surf, plan, prepared: prep) else { continue }
+                keep(outcome, current.dropped + places, surf, work: work)
+                if outcome.repaired == 0 && outcome.flipped == 0 && outcome.unclosedPlaces.isEmpty { break }
             }
         }
         // Dropping a crease exposes the real bending beneath it (such as a tight eye socket); when the reused working
@@ -421,11 +486,46 @@ struct QuadRemeshInput {
         if creased && !within(100, 8), let outcome = trial(plain, plan) {
             keep(outcome, every, plain)
         }
+        // On smooth/organic meshes, only if normal retries still leave repairs or flips, re-run with fold
+        // untangling and nearby-scale rounding probes enabled (reusing the cached tree and working mesh) so
+        // clean layouts stay unchanged while residual folds recover.
+        if let current = best, !(cachedPrepared?.structured ?? false), !plan.rescue,
+           current.outcome.unclosedPlaces.isEmpty,
+           current.outcome.repaired > 0 || current.outcome.flipped > 0,
+           current.outcome.repaired <= 16 {
+            var rescuePlan = plan
+            rescuePlan.rescue = true
+            if let retried = try? Self.attempt(shell, rescuePlan, number: number, tree: cachedTree, prepared: cachedPrepared) {
+                keep(retried.0, retried.1, shell)
+                cachedTree = retried.2 ?? cachedTree
+                cachedPrepared = retried.3 ?? cachedPrepared
+            }
+        }
+        // When only a few repairs or flips remain after all crease trims (with no open sides), try a small
+        // quad-count nudge within the 15% tolerance to escape an unlucky integer-rounding or dipole trap.
+        if let current = best,
+           current.outcome.unclosedPlaces.isEmpty,
+           current.outcome.repaired > 0 || current.outcome.flipped > 0,
+           current.outcome.repaired <= 8 {
+            for factor in [1.04, 0.96, 1.08, 0.92, 1.02, 0.98, 1.06, 0.94] {
+                var nudged = plan
+                nudged.rescue = true
+                nudged.quads = plan.quads.map { max(3, Int((Double($0) * factor).rounded())) }
+                nudged.edge = plan.edge / factor.squareRoot()
+                if let outcome = trial(current.surface, nudged) {
+                    keep(outcome, current.dropped, current.surface)
+                    if outcome.repaired == 0 && outcome.flipped == 0 && outcome.unclosedPlaces.isEmpty { break }
+                }
+            }
+        }
+        if creased, let current = best, current.outcome.flipped > 0, within(100, 8), let outcome = trial(plain, plan) {
+            keep(outcome, every, plain)
+        }
         if !within(100, 8) {
             var more = plan
             more.quads = plan.quads.map { $0 + max(2, $0 / 8) }
             more.edge = plan.edge / 1.06
-            let from = best ?? (QuadOutcome(), [], shell)
+            let from = best ?? (QuadOutcome(), [], shell, nil)
             if let outcome = trial(from.surface, more) { keep(outcome, from.dropped, from.surface) }
         }
         guard let best else { throw ModelingError("Piece \(number) of the surface could not be laid out in quads: \(failure). Try another quad count") }

@@ -65,6 +65,217 @@ struct QuadGrid {
     var quads: Double {
         (0..<chart.mesh.triangleCount).reduce(0) { $0 + Double(doubledArea($1)) } / (2 * Double(Self.one) * Double(Self.one))
     }
+
+    /// Nudge only free (non-integer) coordinates around folded or flat triangles into the open kernel of their
+    /// one-ring, leaving integer feature-line and cut constraints untouched. Every accepted move is checked in exact
+    /// fixed-point arithmetic and strictly reduces the local folded count or lifts its worst signed area.
+    @discardableResult
+    mutating func untangle(rounds: Int = 8) -> Int {
+        let mesh = chart.mesh, faces = mesh.triangleCount
+        let reach = UInt64(512) << 20
+        var active = Set<Int>()
+        for t in 0..<faces where !wild[t] && doubledArea(t) <= 0 {
+            for k in 0..<3 { active.insert(Int(mesh.corner[3 * t + k])) }
+        }
+        guard !active.isEmpty else { return 0 }
+        // Gather incident half-edges directly from each vertex's fan instead of scanning the whole mesh.
+        var ring: [Int: [Int]] = [:]
+        func ensureRing(_ set: Set<Int>) {
+            for v in set where ring[v] == nil {
+                var list: [Int] = []
+                mesh.forEachOutgoing(v) { list.append($0) }
+                ring[v] = list
+            }
+        }
+        ensureRing(active)
+
+        func localEdge(_ h: Int) -> (SIMD2<Int64>, SIMD2<Int64>) {
+            let t = h / 3, k = h % 3, inv = (4 - Int(chart.cornerTurn[h])) & 3, s = shift[h]
+            let b = corner(3 * t + (k + 1) % 3), c = corner(3 * t + (k + 2) % 3)
+            return (Self.turned(b &- s, inv), Self.turned(c &- s, inv))
+        }
+        func evaluate(_ p: SIMD2<Int64>, _ edges: [(SIMD2<Int64>, SIMD2<Int64>)]) -> (folds: Int, minArea: Int64, ok: Bool) {
+            var folds = 0, minArea = Int64.max
+            for (b, c) in edges {
+                let d0 = p &- b, d1 = c &- p, d2 = b &- c
+                if d0.x.magnitude > reach || d0.y.magnitude > reach || d1.x.magnitude > reach || d1.y.magnitude > reach
+                    || d2.x.magnitude > reach || d2.y.magnitude > reach {
+                    return (edges.count, Int64.min, false)
+                }
+                let a = Self.orient(p, b, c)
+                if a <= 0 { folds += 1 }
+                if a < minArea { minArea = a }
+            }
+            return (folds, minArea, true)
+        }
+        func clipHalfPlane(_ poly: [D2], _ b: D2, _ c: D2) -> [D2] {
+            guard poly.count >= 3 else { return [] }
+            // Keep points p with orient(p, b, c) = (b - p) x (c - p) >= 0.
+            @inline(__always) func side(_ p: D2) -> Double { (b.x - p.x) * (c.y - p.y) - (b.y - p.y) * (c.x - p.x) }
+            var out: [D2] = []
+            out.reserveCapacity(poly.count + 1)
+            var prev = poly[poly.count - 1], dp = side(prev)
+            for cur in poly {
+                let dc = side(cur)
+                if dc >= 0 {
+                    if dp < 0 {
+                        let denom = dp - dc
+                        if denom != 0 { out.append(prev + (cur - prev) * (dp / denom)) }
+                    }
+                    out.append(cur)
+                } else if dp >= 0 {
+                    let denom = dp - dc
+                    if denom != 0 { out.append(prev + (cur - prev) * (dp / denom)) }
+                }
+                prev = cur
+                dp = dc
+            }
+            return out
+        }
+
+        var movedTotal = 0
+        var expanded = false
+        for _ in 0..<rounds {
+            var nextActive = Set<Int>(), moved = 0
+            for v in active.sorted() {
+                let freeX = chart.real[2 * v] >= 0, freeY = chart.real[2 * v + 1] >= 0
+                guard freeX || freeY, let corners = ring[v], !corners.isEmpty else { continue }
+                var edges: [(SIMD2<Int64>, SIMD2<Int64>)] = []
+                edges.reserveCapacity(corners.count)
+                var hasWild = false
+                for h in corners {
+                    if wild[h / 3] { hasWild = true; break }
+                    edges.append(localEdge(h))
+                }
+                guard !hasWild else { continue }
+                let cur = SIMD2(own[2 * v], own[2 * v + 1])
+                let curEval = evaluate(cur, edges)
+                guard curEval.folds > 0 || expanded else { continue }
+
+                var candidates: [SIMD2<Int64>] = []
+                // Relative to `cur` in Double to keep full 53-bit precision even at large grid coordinates.
+                let origin = cur
+                let rel = edges.map { (D2(Double($0.0.x - origin.x), Double($0.0.y - origin.y)),
+                                       D2(Double($0.1.x - origin.x), Double($0.1.y - origin.y))) }
+                if freeX && freeY {
+                    var lo = D2(0, 0), hi = D2(0, 0)
+                    for (b, c) in rel {
+                        lo = pointwiseMin(lo, pointwiseMin(b, c))
+                        hi = pointwiseMax(hi, pointwiseMax(b, c))
+                    }
+                    let pad = max(hi.x - lo.x, hi.y - lo.y, 1) * 0.25
+                    lo -= D2(repeating: pad)
+                    hi += D2(repeating: pad)
+                    var poly = [D2(lo.x, lo.y), D2(hi.x, lo.y), D2(hi.x, hi.y), D2(lo.x, hi.y)]
+                    for (b, c) in rel {
+                        poly = clipHalfPlane(poly, b, c)
+                        if poly.count < 3 { break }
+                    }
+                    if poly.count >= 3 {
+                        var sum = D2(0, 0)
+                        for pt in poly { sum += pt }
+                        let center = sum / Double(poly.count)
+                        // Kernel centroid first (maximizes minimum signed area), plus a damped half-step.
+                        candidates.append(origin &+ SIMD2(Int64(center.x.rounded()), Int64(center.y.rounded())))
+                        candidates.append(origin &+ SIMD2(Int64((center.x * 0.5).rounded()), Int64((center.y * 0.5).rounded())))
+                    }
+                    // Fallback: average of one-ring neighbors and a damped step.
+                    var nsum = D2(0, 0)
+                    for (b, c) in rel { nsum += b + c }
+                    let navg = nsum / Double(2 * rel.count)
+                    candidates.append(origin &+ SIMD2(Int64(navg.x.rounded()), Int64(navg.y.rounded())))
+                    candidates.append(origin &+ SIMD2(Int64((navg.x * 0.5).rounded()), Int64((navg.y * 0.5).rounded())))
+                    // Fallback: step along the sum of inward normals of folded edges.
+                    var push = D2(0, 0), worstLen = 0.0
+                    for (i, (b, c)) in rel.enumerated() where Self.orient(cur, edges[i].0, edges[i].1) <= 0 {
+                        let e = c - b, l = (e.x * e.x + e.y * e.y).squareRoot()
+                        if l > 0 { push += D2(e.y / l, -e.x / l); worstLen = max(worstLen, l) }
+                    }
+                    let pl = (push.x * push.x + push.y * push.y).squareRoot()
+                    if pl > 0 && worstLen > 0 {
+                        let dir = push / pl
+                        for frac in [0.05, 0.2, 0.5] {
+                            let step = dir * (worstLen * frac)
+                            candidates.append(origin &+ SIMD2(Int64(step.x.rounded()), Int64(step.y.rounded())))
+                        }
+                    }
+                } else {
+                    // Sliding along the single free coordinate (the other is fixed to an integer line).
+                    var lo = -Double.infinity, hi = Double.infinity
+                    var nsum = 0.0
+                    for (b, c) in rel {
+                        // orient(p, b, c) = (b.y - c.y) * px + (c.x - b.x) * py + (b.x * c.y - b.y * c.x) >= 0
+                        let coef = freeX ? (b.y - c.y) : (c.x - b.x)
+                        let rhs = -(b.x * c.y - b.y * c.x)
+                        if coef > 0 { lo = max(lo, rhs / coef) }
+                        else if coef < 0 { hi = min(hi, rhs / coef) }
+                        nsum += freeX ? (b.x + c.x) : (b.y + c.y)
+                    }
+                    if lo.isFinite && hi.isFinite && lo < hi {
+                        for frac in [0.5, 0.25, 0.75] {
+                            let d = Int64((lo + (hi - lo) * frac).rounded())
+                            candidates.append(freeX ? SIMD2(origin.x &+ d, origin.y) : SIMD2(origin.x, origin.y &+ d))
+                        }
+                    }
+                    let avg = nsum / Double(2 * rel.count)
+                    for frac in [1.0, 0.5] {
+                        let d = Int64((avg * frac).rounded())
+                        candidates.append(freeX ? SIMD2(origin.x &+ d, origin.y) : SIMD2(origin.x, origin.y &+ d))
+                    }
+                }
+
+                var bestP = cur, bestEval = curEval
+                for cand in candidates where cand != cur {
+                    let ev = evaluate(cand, edges)
+                    guard ev.ok else { continue }
+                    if ev.folds < bestEval.folds || (ev.folds == bestEval.folds && ev.minArea > bestEval.minArea) {
+                        bestP = cand
+                        bestEval = ev
+                    }
+                }
+                if bestP != cur {
+                    own[2 * v] = bestP.x
+                    own[2 * v + 1] = bestP.y
+                    moved += 1
+                    movedTotal += 1
+                    for h in corners {
+                        let t = h / 3
+                        if doubledArea(t) <= 0 {
+                            for k in 0..<3 { nextActive.insert(Int(mesh.corner[3 * t + k])) }
+                        } else if expanded {
+                            let a = Int(mesh.corner[3 * t]), b = Int(mesh.corner[3 * t + 1]), c = Int(mesh.corner[3 * t + 2])
+                            nextActive.insert(a); nextActive.insert(b); nextActive.insert(c)
+                        }
+                    }
+                }
+            }
+            if moved == 0 {
+                if expanded { break }
+                // One ring-expansion pass: move a neighbor of a still-folded vertex to open room for it.
+                var neighbors = Set<Int>()
+                for v in active {
+                    guard let corners = ring[v] else { continue }
+                    for h in corners where !wild[h / 3] && doubledArea(h / 3) <= 0 {
+                        let t = h / 3
+                        for k in 0..<3 {
+                            let u = Int(mesh.corner[3 * t + k])
+                            mesh.forEachNeighbor(u) { nb, _ in neighbors.insert(nb) }
+                        }
+                    }
+                }
+                guard !neighbors.isEmpty else { break }
+                ensureRing(neighbors)
+                active = neighbors
+                expanded = true
+            } else {
+                expanded = false
+                if nextActive.isEmpty { break }
+                ensureRing(nextActive)
+                active = nextActive
+            }
+        }
+        return movedTotal
+    }
 }
 
 /// A quad mesh read off a grid.

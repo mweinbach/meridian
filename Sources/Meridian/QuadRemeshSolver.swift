@@ -202,6 +202,11 @@ struct QuadFactor {
 
     private let count: Int, tail: Int
     private let maxBoundary: Int
+    private let maxLevelBoundary: Int
+    private let threads: Int
+    private let levels: [[Int]]
+    private let levelOffsets: [[Int]]
+    private let levelOwn: [Int]
     /// Elimination place of each unknown.
     private let place: [Int32]
     private var fronts: [Front] = []
@@ -227,49 +232,132 @@ struct QuadFactor {
         tail = symbolic.tail
         place = symbolic.place
         maxBoundary = symbolic.maxBoundary
+        self.threads = max(1, threads)
+        self.levels = symbolic.levels
+        var maxLev = 0
+        var levOffsets: [[Int]] = [], levOwn: [Int] = []
+        levOffsets.reserveCapacity(symbolic.levels.count)
+        levOwn.reserveCapacity(symbolic.levels.count)
+        for level in symbolic.levels {
+            var offsets = [Int](repeating: 0, count: level.count)
+            var sum = 0, own = 0
+            for (j, index) in level.enumerated() {
+                offsets[j] = sum
+                sum += symbolic.fronts[index].boundary.count
+                own += symbolic.fronts[index].own
+            }
+            levOffsets.append(offsets)
+            levOwn.append(own)
+            if sum > maxLev { maxLev = sum }
+        }
+        maxLevelBoundary = maxLev
+        levelOffsets = levOffsets
+        levelOwn = levOwn
         fronts = [Front](repeating: Front(), count: symbolic.fronts.count)
         var updates = [[Double]](repeating: [], count: symbolic.fronts.count)
         let shapes = symbolic.fronts
+        var sharedMatrix: [Double] = []
+        @Sendable func factorFront(_ shape: Symbolic.FrontShape, _ pieces: [[Double]], _ values: [Double],
+                                   _ frontThreads: Int, matrix: inout [Double]) -> (Front, [Double]) {
+            let size = shape.own + shape.boundary.count, needed = size * size
+            if matrix.count < needed {
+                matrix = [Double](repeating: 0, count: needed)
+            } else {
+                matrix.withUnsafeMutableBufferPointer { m in
+                    guard let base = m.baseAddress else { return }
+                    if frontThreads > 1 && size >= 512 {
+                        nonisolated(unsafe) let mp = base
+                        let pairs = (size + 1) / 2
+                        quadParallelFor(pairs, threads: frontThreads) { p in
+                            (mp + p * size + p).update(repeating: 0, count: size - p)
+                            let other = size - 1 - p
+                            if other != p { (mp + other * size + other).update(repeating: 0, count: size - other) }
+                        }
+                    } else {
+                        for j in 0..<size { (base + j * size + j).update(repeating: 0, count: size - j) }
+                    }
+                }
+            }
+            matrix.withUnsafeMutableBufferPointer { m in
+                for idx in shape.entryIndex.indices {
+                    m[Int(shape.entryOffset[idx])] += values[Int(shape.entryIndex[idx])]
+                }
+                for (ci, c) in shape.children.enumerated() {
+                    let map = shape.childMaps[ci], n = map.count
+                    pieces[c].withUnsafeBufferPointer { source in
+                        if frontThreads > 1 && n >= 256 {
+                            nonisolated(unsafe) let mp = m.baseAddress!, sp = source.baseAddress!
+                            let pairs = (n + 1) / 2
+                            quadParallelFor(pairs, threads: frontThreads) { p in
+                                let col0 = map[p] * size, sq0 = p * n
+                                for r in p..<n { mp[col0 + map[r]] += sp[sq0 + r] }
+                                let other = n - 1 - p
+                                if other != p {
+                                    let col1 = map[other] * size, sq1 = other * n
+                                    for r in other..<n { mp[col1 + map[r]] += sp[sq1 + r] }
+                                }
+                            }
+                        } else {
+                            for q in 0..<n {
+                                let column = map[q] * size, sq = q * n
+                                for p in q..<n { m[column + map[p]] += source[sq + p] }
+                            }
+                        }
+                    }
+                }
+            }
+            let update = QuadDense.eliminate(&matrix, size: size, pivots: shape.own, threads: frontThreads)
+            let factor = Array(matrix[0..<size * shape.own])
+            return (Front(first: shape.first, own: shape.own, boundary: shape.boundary, factor: factor), update)
+        }
         for level in symbolic.levels.reversed() {
             let pieces = updates
             // On the top levels a handful of huge fronts exist: keep all threads busy inside each front.
             let maxSize = level.reduce(0) { max($0, shapes[$1].own + shapes[$1].boundary.count) }
             let innerParallel = level.count == 1 || (threads > 1 && level.count <= 4 && maxSize >= 256)
-            let frontThreads = innerParallel ? threads : 1
-            let levelThreads = innerParallel ? 1 : threads
-            let done = formParallelMap(level.count, threads: levelThreads) { job -> (Front, [Double]) in
-                let shape = shapes[level[job]]
-                let size = shape.own + shape.boundary.count
-                var matrix = [Double](repeating: 0, count: size * size)
-                matrix.withUnsafeMutableBufferPointer { m in
-                    for idx in shape.entryIndex.indices {
-                        m[Int(shape.entryOffset[idx])] += values[Int(shape.entryIndex[idx])]
-                    }
-                    for (ci, c) in shape.children.enumerated() {
-                        let map = shape.childMaps[ci], n = map.count
-                        pieces[c].withUnsafeBufferPointer { source in
-                            if frontThreads > 1 && n >= 256 {
-                                nonisolated(unsafe) let mp = m.baseAddress!, sp = source.baseAddress!
-                                quadParallelFor(n, threads: frontThreads) { q in
-                                    let column = map[q] * size, sq = q * n
-                                    for p in q..<n { mp[column + map[p]] += sp[sq + p] }
-                                }
-                            } else {
-                                for q in 0..<n {
-                                    let column = map[q] * size, sq = q * n
-                                    for p in q..<n { m[column + map[p]] += source[sq + p] }
-                                }
+            if innerParallel {
+                for index in level {
+                    let (f, u) = factorFront(shapes[index], pieces, values, threads, matrix: &sharedMatrix)
+                    fronts[index] = f
+                    updates[index] = u
+                }
+            } else {
+                let jobCount = level.count
+                let done = [(Front, [Double])](unsafeUninitializedCapacity: jobCount) { buf, initialized in
+                    nonisolated(unsafe) let dst = buf.baseAddress!
+                    #if canImport(Dispatch)
+                    let workers = max(1, min(threads, jobCount))
+                    if workers > 1 {
+                        DispatchQueue.concurrentPerform(iterations: workers) { worker in
+                            var localMatrix: [Double] = []
+                            // Stride by worker so large and small fronts spread evenly without a shared lock.
+                            var job = worker
+                            while job < jobCount {
+                                let index = level[job]
+                                dst.advanced(by: job).initialize(to: factorFront(shapes[index], pieces, values, 1, matrix: &localMatrix))
+                                job += workers
                             }
                         }
+                    } else {
+                        var localMatrix: [Double] = []
+                        for job in 0..<jobCount {
+                            dst.advanced(by: job).initialize(to: factorFront(shapes[level[job]], pieces, values, 1, matrix: &localMatrix))
+                        }
                     }
+                    #else
+                    var localMatrix: [Double] = []
+                    for job in 0..<jobCount {
+                        dst.advanced(by: job).initialize(to: factorFront(shapes[level[job]], pieces, values, 1, matrix: &localMatrix))
+                    }
+                    #endif
+                    initialized = jobCount
                 }
-                let update = QuadDense.eliminate(&matrix, size: size, pivots: shape.own, threads: frontThreads)
-                let factor = Array(matrix[0..<size * shape.own])
-                return (Front(first: shape.first, own: shape.own, boundary: shape.boundary, factor: factor), update)
+                for (job, index) in level.enumerated() {
+                    fronts[index] = done[job].0
+                    updates[index] = done[job].1
+                }
             }
-            for (job, index) in level.enumerated() {
-                fronts[index] = done[job].0
-                updates[index] = done[job].1
+            for index in level {
                 for c in shapes[index].children { updates[c] = [] }
             }
         }
@@ -318,22 +406,31 @@ struct QuadFactor {
                 low = pointwiseMin(low, points[Int(p)])
                 high = pointwiseMax(high, points[Int(p)])
             }
-            let span = high - low, axis = span.x >= span.y && span.x >= span.z ? 0 : span.y >= span.z ? 1 : 2
+            let span = high - low, maxSpan = max(span.x, span.y, span.z), tol = maxSpan * 1e-5
+            let axis = span.x >= maxSpan - tol ? 0 : span.y >= maxSpan - tol ? 1 : 2
             let keyed = list.map { (points[Int($0)][axis], $0) }.sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
             let half = keyed.count / 2
             stamp += 2
             let left = stamp, right = stamp + 1
-            for (i, item) in keyed.enumerated() { side[Int(item.1)] = i < half ? left : right }
-            func touching(_ range: Range<Int>, _ other: Int32) -> [Int32] {
-                keyed[range].map(\.1).filter { p in
-                    neighbors.column[Int(neighbors.start[Int(p)])..<Int(neighbors.start[Int(p) + 1])].contains { side[Int($0)] == other }
-                }
+            for i in 0..<half { side[Int(keyed[i].1)] = left }
+            for i in half..<keyed.count { side[Int(keyed[i].1)] = right }
+            var a: [Int32] = [], b: [Int32] = []
+            let nStart = neighbors.start, nCol = neighbors.column
+            for i in 0..<half {
+                let p = keyed[i].1, s = Int(nStart[Int(p)]), e = Int(nStart[Int(p) + 1])
+                for q in s..<e where side[Int(nCol[q])] == right { a.append(p); break }
             }
-            let a = touching(0..<half, right), b = touching(half..<keyed.count, left)
+            for i in half..<keyed.count {
+                let p = keyed[i].1, s = Int(nStart[Int(p)]), e = Int(nStart[Int(p) + 1])
+                for q in s..<e where side[Int(nCol[q])] == left { b.append(p); break }
+            }
             let wall = a.count <= b.count ? a : b
             for p in wall { side[Int(p)] = 0 }
-            let first = keyed[0..<half].map(\.1).filter { side[Int($0)] == left }
-            let second = keyed[half...].map(\.1).filter { side[Int($0)] == right }
+            var first: [Int32] = [], second: [Int32] = []
+            first.reserveCapacity(half)
+            second.reserveCapacity(keyed.count - half)
+            for i in 0..<half { let p = keyed[i].1; if side[Int(p)] == left { first.append(p) } }
+            for i in half..<keyed.count { let p = keyed[i].1; if side[Int(p)] == right { second.append(p) } }
             var children: [Int] = []
             if !first.isEmpty { children.append(cut(first, depth: depth + 1)) }
             if !second.isEmpty { children.append(cut(second, depth: depth + 1)) }
@@ -425,16 +522,40 @@ struct QuadFactor {
         guard count + tail > 0 else { return [] }
         var x = [Double](repeating: 0, count: count + tail)
         for i in x.indices { x[Int(place[i])] = right[i] }
-        var local = [Double](repeating: 0, count: max(1, maxBoundary))
+        let useParallel = threads > 1
+        var local = [Double](repeating: 0, count: max(1, useParallel ? max(maxBoundary, maxLevelBoundary) : maxBoundary))
+        let fronts = self.fronts, threads = self.threads
         x.withUnsafeMutableBufferPointer { xBuf in
             local.withUnsafeMutableBufferPointer { loc in
-                let xp = xBuf.baseAddress!, lp = loc.baseAddress!
-                for front in fronts where front.own > 0 {
-                    Self.forwardFront(front, xp, lp)
-                    let bCount = front.boundary.count
-                    if bCount > 0 {
-                        front.boundary.withUnsafeBufferPointer { bnd in
-                            for b in 0..<bCount { xp[Int(bnd[b])] += lp[b] }
+                nonisolated(unsafe) let xp = xBuf.baseAddress!
+                nonisolated(unsafe) let lp = loc.baseAddress!
+                for li in stride(from: levels.count - 1, through: 0, by: -1) {
+                    let level = levels[li]
+                    if useParallel && level.count >= 4 && levelOwn[li] >= 256 {
+                        let offs = levelOffsets[li]
+                        quadParallelFor(level.count, threads: threads) { j in
+                            let front = fronts[level[j]]
+                            if front.own > 0 { Self.forwardFront(front, xp, lp + offs[j]) }
+                        }
+                        // Scatter boundary contributions in deterministic front order.
+                        for (j, idx) in level.enumerated() {
+                            let front = fronts[idx]
+                            guard front.own > 0, !front.boundary.isEmpty else { continue }
+                            let src = lp + offs[j]
+                            front.boundary.withUnsafeBufferPointer { bnd in
+                                for b in 0..<bnd.count { xp[Int(bnd[b])] += src[b] }
+                            }
+                        }
+                        continue
+                    }
+                    for idx in level {
+                        let front = fronts[idx]
+                        guard front.own > 0 else { continue }
+                        Self.forwardFront(front, xp, lp)
+                        if !front.boundary.isEmpty {
+                            front.boundary.withUnsafeBufferPointer { bnd in
+                                for b in 0..<bnd.count { xp[Int(bnd[b])] += lp[b] }
+                            }
                         }
                     }
                 }
@@ -448,12 +569,27 @@ struct QuadFactor {
         guard !carried.isEmpty else { return [] }
         var x = carried
         for i in 0..<tail { x[count + i] = values[i] }
-        var local = [Double](repeating: 0, count: max(1, maxBoundary))
+        let useParallel = threads > 1
+        var local = [Double](repeating: 0, count: max(1, useParallel ? max(maxBoundary, maxLevelBoundary) : maxBoundary))
+        let fronts = self.fronts, threads = self.threads
         x.withUnsafeMutableBufferPointer { xBuf in
             local.withUnsafeMutableBufferPointer { loc in
-                let xp = xBuf.baseAddress!, lp = loc.baseAddress!
-                for front in fronts.reversed() where front.own > 0 {
-                    Self.backwardFront(front, xp, lp)
+                nonisolated(unsafe) let xp = xBuf.baseAddress!
+                nonisolated(unsafe) let lp = loc.baseAddress!
+                for li in levels.indices {
+                    let level = levels[li]
+                    if useParallel && level.count >= 4 && levelOwn[li] >= 256 {
+                        let offs = levelOffsets[li]
+                        quadParallelFor(level.count, threads: threads) { j in
+                            let front = fronts[level[j]]
+                            if front.own > 0 { Self.backwardFront(front, xp, lp + offs[j]) }
+                        }
+                        continue
+                    }
+                    for idx in level.reversed() {
+                        let front = fronts[idx]
+                        if front.own > 0 { Self.backwardFront(front, xp, lp) }
+                    }
                 }
             }
         }
@@ -470,11 +606,10 @@ enum QuadDense {
     /// A pivot lost to rounding leaves a zero column: that unknown is free.
     static func eliminate(_ matrix: inout [Double], size: Int, pivots: Int, threads: Int) -> [Double] {
         let rest = size - pivots
-        var remainder = [Double](repeating: 0, count: rest * rest)
         let scale = (0..<pivots).map { matrix[$0 * size + $0] }
         matrix.withUnsafeMutableBufferPointer { buffer in
             let m = buffer.baseAddress!
-            let block = 48
+            let block = size >= 1024 ? 96 : 48
             var start = 0
             while start < pivots {
                 let end = min(pivots, start + block)
@@ -501,22 +636,107 @@ enum QuadDense {
                 }
                 nonisolated(unsafe) let base = m
                 let remaining = size - end, from = start
-                if threads > 1 && remaining >= 128 {
-                    let width = max(16, min(64, (remaining + threads * 2 - 1) / (threads * 2)))
-                    let jobs = (remaining + width - 1) / width
-                    quadParallelFor(jobs, threads: threads) { job in
-                        for j in (end + job * width)..<min(size, end + (job + 1) * width) { subtract(base, size, j, from, end) }
+                let strips = remaining / 4
+                if threads > 1 && remaining >= 192 {
+                    let tailCols = end + strips * 4
+                    let tasks = (strips + 1) / 2
+                    quadParallelFor(tasks, threads: threads) { t in
+                        subtract4(base, size, end + t * 4, from, end)
+                        let other = strips - 1 - t
+                        if other != t { subtract4(base, size, end + other * 4, from, end) }
                     }
+                    for j in tailCols..<size { subtract(base, size, j, from, end) }
                 } else {
-                    for j in end..<size { subtract(base, size, j, from, end) }
+                    for s in 0..<strips { subtract4(base, size, end + s * 4, from, end) }
+                    for j in (end + strips * 4)..<size { subtract(base, size, j, from, end) }
                 }
                 start = end
             }
         }
-        for j in 0..<rest {
-            for i in j..<rest { remainder[j * rest + i] = matrix[(pivots + j) * size + pivots + i] }
+        guard rest > 0 else { return [] }
+        return [Double](unsafeUninitializedCapacity: rest * rest) { out, initialized in
+            matrix.withUnsafeBufferPointer { src in
+                guard let dst = out.baseAddress, let sp = src.baseAddress else { return }
+                if threads > 1 && rest >= 256 {
+                    nonisolated(unsafe) let d = dst, s = sp
+                    let pairs = (rest + 1) / 2
+                    quadParallelFor(pairs, threads: threads) { p in
+                        let c0 = rest - p
+                        UnsafeMutableRawPointer(d + p * rest + p).copyMemory(from: s + (pivots + p) * size + pivots + p, byteCount: c0 * 8)
+                        let other = rest - 1 - p
+                        if other != p {
+                            let c1 = rest - other
+                            UnsafeMutableRawPointer(d + other * rest + other).copyMemory(from: s + (pivots + other) * size + pivots + other, byteCount: c1 * 8)
+                        }
+                    }
+                } else {
+                    for j in 0..<rest {
+                        UnsafeMutableRawPointer(dst + j * rest + j).copyMemory(from: sp + (pivots + j) * size + pivots + j, byteCount: (rest - j) * 8)
+                    }
+                }
+            }
+            initialized = rest * rest
         }
-        return remainder
+    }
+
+    /// Four adjacent columns `j...j+3` minus columns `from..<to` times their entries in rows `j...j+3`,
+    /// tiling rows by 256 so the four destination columns stay in L1 across all `k` while sharing panel loads.
+    @inline(__always) private static func subtract4(_ m: UnsafeMutablePointer<Double>, _ size: Int, _ j: Int, _ from: Int, _ to: Int) {
+        let mid = j + 3
+        let c0 = m + j * size, c1 = c0 + size, c2 = c1 + size, c3 = c2 + size
+        // Upper 3x3 lower-triangular corner of the 4-column block.
+        for k in from..<to {
+            let a = m + k * size, x0 = a[j], x1 = a[j + 1], x2 = a[j + 2]
+            if x0 != 0 {
+                c0[j] -= x0 * x0
+                c0[j + 1] -= x1 * x0
+                c0[j + 2] -= x2 * x0
+            }
+            if x1 != 0 {
+                c1[j + 1] -= x1 * x1
+                c1[j + 2] -= x2 * x1
+            }
+            if x2 != 0 { c2[j + 2] -= x2 * x2 }
+        }
+        var i0 = mid
+        while i0 < size {
+            let i1 = min(size, i0 + 256)
+            var k = from
+            while k + 3 < to {
+                let a = m + k * size, b = a + size, c = b + size, d = c + size
+                let ax0 = a[j], ax1 = a[j + 1], ax2 = a[j + 2], ax3 = a[j + 3]
+                let bx0 = b[j], bx1 = b[j + 1], bx2 = b[j + 2], bx3 = b[j + 3]
+                let cx0 = c[j], cx1 = c[j + 1], cx2 = c[j + 2], cx3 = c[j + 3]
+                let dx0 = d[j], dx1 = d[j + 1], dx2 = d[j + 2], dx3 = d[j + 3]
+                if ax0 != 0 || ax1 != 0 || ax2 != 0 || ax3 != 0
+                    || bx0 != 0 || bx1 != 0 || bx2 != 0 || bx3 != 0
+                    || cx0 != 0 || cx1 != 0 || cx2 != 0 || cx3 != 0
+                    || dx0 != 0 || dx1 != 0 || dx2 != 0 || dx3 != 0 {
+                    for i in i0..<i1 {
+                        let ai = a[i], bi = b[i], ci = c[i], di = d[i]
+                        c0[i] = c0[i] - ai * ax0 - bi * bx0 - ci * cx0 - di * dx0
+                        c1[i] = c1[i] - ai * ax1 - bi * bx1 - ci * cx1 - di * dx1
+                        c2[i] = c2[i] - ai * ax2 - bi * bx2 - ci * cx2 - di * dx2
+                        c3[i] = c3[i] - ai * ax3 - bi * bx3 - ci * cx3 - di * dx3
+                    }
+                }
+                k += 4
+            }
+            while k < to {
+                let a = m + k * size, x0 = a[j], x1 = a[j + 1], x2 = a[j + 2], x3 = a[j + 3]
+                if x0 != 0 || x1 != 0 || x2 != 0 || x3 != 0 {
+                    for i in i0..<i1 {
+                        let ai = a[i]
+                        c0[i] -= ai * x0
+                        c1[i] -= ai * x1
+                        c2[i] -= ai * x2
+                        c3[i] -= ai * x3
+                    }
+                }
+                k += 1
+            }
+            i0 = i1
+        }
     }
 
     /// Column j minus the product of columns `from..<to` with their entries in row j.

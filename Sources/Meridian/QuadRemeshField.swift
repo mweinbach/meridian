@@ -204,15 +204,66 @@ struct QuadField {
         }
         let ordering = QuadFactor.Ordering(active: active, points: centers, neighbors: (start, column))
         var symbolic2: QuadFactor.Symbolic?
+        var baseEntries: QuadEntries?, baseConstant: [Double] = [], diagIndex: [Int32] = [], diagMass: [Double] = []
         let bias = Self.axes(frames)
+        // On a flat patch bounded by nearly 4-fold-isotropic feature loops (such as a circular annulus or disk),
+        // the 4-RoSy field decays rapidly away from the rim and the world-axis tie-breaker would cancel it into
+        // spurious singularity pairs. Suppress the bias pull on those patches while keeping the diagonal damping.
+        var dropBias = [Bool](repeating: false, count: count)
+        var flatComp = [Int](repeating: -1, count: count)
+        var flatQueue: [Int] = []
+        for seed in 0..<count where place[seed] >= 0 && pulls[seed].weight < 1e-4 && flatComp[seed] < 0 {
+            flatComp[seed] = seed
+            flatQueue.removeAll(keepingCapacity: true)
+            flatQueue.append(seed)
+            let refN = frames.normal[seed], refA = frames.axis[seed], refS = frames.side[seed]
+            var qi = 0, seenFixed = Set<Int>(), sumC = 0.0, sumS = 0.0, sumW = 0.0
+            while qi < flatQueue.count {
+                let t = flatQueue[qi]; qi += 1
+                for h in 3 * t..<3 * t + 3 where !mesh.feature[h] && mesh.twin[h] >= 0 {
+                    let g = Int(mesh.twin[h]) / 3
+                    if place[g] >= 0 && pulls[g].weight < 1e-4 && flatComp[g] < 0 {
+                        flatComp[g] = seed
+                        flatQueue.append(g)
+                    } else if let fv = fixed[g], !seenFixed.contains(g), QuadMath.dot(frames.normal[g], refN) > 0.999 {
+                        seenFixed.insert(g)
+                        let cb = QuadMath.dot(frames.axis[g], refA), sb = QuadMath.dot(frames.axis[g], refS)
+                        let c2 = cb * cb - sb * sb, s2 = 2 * cb * sb
+                        let c4 = c2 * c2 - s2 * s2, s4 = 2 * c2 * s2
+                        let w = frames.area[g]
+                        sumC += w * (fv.x * c4 - fv.y * s4)
+                        sumS += w * (fv.x * s4 + fv.y * c4)
+                        sumW += w
+                    }
+                }
+            }
+            if flatQueue.count >= 8 && sumW > 0 && (sumC * sumC + sumS * sumS).squareRoot() < 0.05 * sumW {
+                for t in flatQueue { dropBias[t] = true }
+            }
+        }
         var field = (0..<count).map { fixed[$0] ?? pulls[$0].direction * min(1, pulls[$0].weight) + bias[$0] * 0.1 }
         func solver(_ reach: Double) -> (QuadFactor, [Double]) {
+            let invReach2 = 1.0 / (reach * reach)
+            if let cached = baseEntries {
+                var vals = cached.value
+                for k in diagIndex.indices {
+                    let p = Int(diagIndex[k]), m = diagMass[k] * invReach2
+                    vals[p] += m
+                    vals[p + 1] += m
+                }
+                return (QuadFactor(symbolic: symbolic2!, values: vals, threads: threads), baseConstant)
+            }
             var entries = QuadEntries(), constant = [Double](repeating: 0, count: owner.count)
+            entries.row.reserveCapacity(owner.count * 4)
+            entries.column.reserveCapacity(owner.count * 4)
+            entries.value.reserveCapacity(owner.count * 4)
+            diagIndex.reserveCapacity(owner.count / 2)
+            diagMass.reserveCapacity(owner.count / 2)
             for t in 0..<count where place[t] >= 0 {
                 let i = Int(place[t]), unit = frames.area[t] / (size[t] * size[t])
                 let faint = 0.02 * unit
-                var diagonal = unit * pulls[t].weight + faint + frames.area[t] / (reach * reach)
-                let pull = pulls[t].direction * (unit * pulls[t].weight) + bias[t] * faint
+                var diagonal = unit * pulls[t].weight + faint
+                let pull = pulls[t].direction * (unit * pulls[t].weight) + (dropBias[t] ? D2.zero : bias[t] * faint)
                 constant[i] += pull.x
                 constant[i + 1] += pull.y
                 for h in 3 * t..<3 * t + 3 where mesh.twin[h] >= 0 {
@@ -230,11 +281,21 @@ struct QuadField {
                         entries.add(j + 1, i + 1, -w * c)
                     }
                 }
+                diagIndex.append(Int32(entries.value.count))
+                diagMass.append(frames.area[t])
                 entries.add(i, i, diagonal)
                 entries.add(i + 1, i + 1, diagonal)
             }
-            if symbolic2 == nil { symbolic2 = QuadFactor.Symbolic(owner: owner, ordering: ordering, entries: entries, threads: threads) }
-            return (QuadFactor(symbolic: symbolic2!, values: entries.value, threads: threads), constant)
+            symbolic2 = QuadFactor.Symbolic(owner: owner, ordering: ordering, entries: entries, threads: threads)
+            baseEntries = entries
+            baseConstant = constant
+            var vals = entries.value
+            for k in diagIndex.indices {
+                let p = Int(diagIndex[k]), m = diagMass[k] * invReach2
+                vals[p] += m
+                vals[p + 1] += m
+            }
+            return (QuadFactor(symbolic: symbolic2!, values: vals, threads: threads), constant)
         }
         func round(_ system: (QuadFactor, [Double]), reach: Double, keepLength: Bool) {
             var right = system.1
@@ -251,8 +312,8 @@ struct QuadField {
             }
             let shared = keepLength ? 1 / largest.squareRoot() : 0
             for t in 0..<count where place[t] >= 0 {
-                let own = (field[t] * field[t]).sum().squareRoot()
-                field[t] = keepLength ? field[t] * min(1 / max(own, 1e-300), shared * 4) : own > 1e-12 ? field[t] / own : field[t]
+                let own = (field[t] * field[t]).sum().squareRoot(), minOwn = 1e-12 * max(largest.squareRoot(), 1e-12)
+                field[t] = keepLength ? field[t] * min(1 / max(own, 1e-300), shared * 4) : own > minOwn ? field[t] / own : field[t]
             }
         }
         if !owner.isEmpty {
