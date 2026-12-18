@@ -46,12 +46,21 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var resolution: Int?
     /// `unwrap`: texels between charts (default 4).
     public var margin: Int?
+    /// `quadRemesh`: 0...1, how much smaller quads get where the surface bends (default 0).
+    public var adaptive: Float?
+    /// `quadRemesh`: keep creases, marked sharp edges and part borders as edge lines (default true).
+    public var sharp: Bool?
+    /// `quadRemesh`: lines in object space the quads run along.
+    public var guides: [QuadRemeshGuide]?
+    /// `quadRemesh`: per vertex of the mesh at this step, how many times finer the quads are there.
+    public var density: [Float]?
 
     public init() {}
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case operand, operandPart, merge, clip, side, even, rim, sweep, path, texture, seed, size, midlevel, ratio, lock,
              orient, seams, stretch, resolution, margin, quads
+        case adaptive, sharp, guides, density
     }
 
     static let keys = CodingKeys.allCases.map(\.rawValue)
@@ -64,6 +73,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
         "solidify": [.side, .even, .rim], "spin": [.sweep], "extrudeAlong": [.path, .sweep],
         "deform": [.sweep], "displace": [.texture, .seed, .size, .midlevel],
         "decimate": [.ratio, .lock, .quads], "repair": [.orient], "unwrap": [.seams, .stretch, .resolution, .margin],
+        "quadRemesh": [.size, .adaptive, .sharp, .guides, .density],
     ]
 
     func present() -> Set<CodingKeys> {
@@ -73,6 +83,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
             (.texture, texture != nil), (.seed, seed != nil), (.size, size != nil), (.midlevel, midlevel != nil),
             (.ratio, ratio != nil), (.lock, lock != nil), (.orient, orient != nil), (.seams, seams != nil),
             (.stretch, stretch != nil), (.resolution, resolution != nil), (.margin, margin != nil), (.quads, quads != nil),
+            (.adaptive, adaptive != nil), (.sharp, sharp != nil), (.guides, guides != nil), (.density, density != nil),
         ]
         return Set(flags.filter(\.1).map(\.0))
     }
@@ -123,7 +134,7 @@ extension PolyEdit {
     /// Stack entries added by the modifier lane. They run like any other edit;
     /// `boolean` and texture `displace` read other assets through `PolyModifierInputs`.
     public static let modifierKinds = ["boolean", "decimate", "repair", "unwrap", "limitedDissolve", "spin",
-                                       "extrudeAlong", "deform", "displace"]
+                                       "extrudeAlong", "deform", "displace", "quadRemesh"]
 
     /// One line per field a modifier kind reads, for editors and agents that list kinds generically.
     public static let modifierParameters: [String: [String: String]] = [
@@ -155,6 +166,7 @@ extension PolyEdit {
         "array": ["mode": "linear | radial", "scale": "scale step per copy", "sweep": "radial: total angle, default 2π",
                   "pivot": "radial center", "axis": "radial axis"],
         "solidify": ["side": "−1 inside … 1 outside", "even": "even thickness", "rim": "close open boundaries, default true"],
+        "quadRemesh": PolyEdit.quadRemeshParameters,
     ]
 
     static let modifierModes: [String: [String]] = [
@@ -210,7 +222,8 @@ extension PolyEdit {
         }
         if let mode, Self.modifierModes[kind]?.contains(mode) != true { throw ModelingError("\(kind) does not support mode \(mode)") }
         let counts: [String: ClosedRange<Int>] = ["decimate": 0...Int(Int32.max), "repair": 0...1_000_000, "unwrap": 0...1000,
-                                                  "spin": 1...1024, "displace": 1...8]
+                                                  "spin": 1...1024, "displace": 1...8,
+                                                  "quadRemesh": QuadRemeshOptions.quadRange]
         if let count, counts[kind]?.contains(count) != true { throw ModelingError("\(kind) count is out of range") }
         switch kind {
         case "boolean":
@@ -231,6 +244,7 @@ extension PolyEdit {
         case "displace":
             guard amount != nil else { throw ModelingError("displace needs an amount") }
             guard (mode == "texture") == (e.texture != nil) else { throw ModelingError("displace mode texture needs a texture, and only it") }
+        case "quadRemesh": try validateQuadRemesh()
         default: break
         }
     }
@@ -251,6 +265,7 @@ extension PolyMesh {
             return try sweeping(faces: as_(.face), edit)
         case "deform": return try deformed(as_(.vertex), edit)
         case "displace": return try displaced(as_(.vertex), edit, inputs: inputs)
+        case "quadRemesh": return try quadRemeshing(edit, picked)
         case "mirror": return try mirroredClipped(edit)
         case "array": return try arrayedStepped(edit)
         default: return try solidifiedShell(edit)
