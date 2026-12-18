@@ -70,7 +70,7 @@ extension PolyEdit {
         "boolean": "Boolean", "decimate": "Decimate", "repair": "Repair", "unwrap": "Unwrap",
         "limitedDissolve": "Limited dissolve", "spin": "Spin", "extrudeAlong": "Extrude along path",
         "deform": "Deform", "displace": "Displace",
-    ]
+    ].merging(deformerTitles) { first, _ in first }
 
     static let symbols: [String: String] = [
         "transform": "arrow.up.and.down.and.arrow.left.and.right", "extrude": "square.stack.3d.up", "inset": "square.inset.filled",
@@ -85,7 +85,7 @@ extension PolyEdit {
         "boolean": "square.on.circle", "decimate": "triangle.inset.filled", "repair": "bandage", "unwrap": "map",
         "limitedDissolve": "square.dashed.inset.filled", "spin": "arrow.triangle.2.circlepath",
         "extrudeAlong": "point.topleft.down.to.point.bottomright.curvepath", "deform": "wave.3.right", "displace": "water.waves",
-    ]
+    ].merging(deformerSymbols) { first, _ in first }
 
     var title: String {
         if kind == "sharp", mode == "clear" { return "Clear sharp" }
@@ -174,7 +174,8 @@ extension PolyEdit {
     }
 
     /// Kinds that always act on the whole mesh and never read `select`.
-    static let whole: Set<String> = ["mirror", "array", "solidify", "subdivide", "boolean", "decimate", "repair"]
+    static let whole: Set<String> = ["mirror", "array", "solidify", "subdivide", "boolean", "decimate", "repair",
+                                     "wireframe", "weld", "weightedNormals", "edgeSplit"]
 
     /// One line for a stack row: values, then what the edit acts on.
     var detail: String {

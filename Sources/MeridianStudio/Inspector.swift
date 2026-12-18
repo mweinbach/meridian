@@ -759,10 +759,10 @@ private struct ShapeFields: View {
     }
 
     @ViewBuilder private var primitiveFields: some View {
-        if !["lathe", "extrude"].contains(recipe.kind) && recipe.radii == nil {
+        if !["lathe", "extrude", "skin"].contains(recipe.kind) && recipe.radii == nil {
             number(recipe.kind == "hair" ? "Root radius · m" : "Radius · m", Double(recipe.radius)) { v in change { $0.radius = Float(v) } }
         }
-        if !["lathe", "torus", "sphere", "sweep"].contains(recipe.kind) {
+        if !["lathe", "torus", "sphere", "sweep", "skin"].contains(recipe.kind) {
             number(recipe.kind == "plane" ? "Depth · m" : "Height · m", Double(recipe.height)) { v in change { $0.height = Float(v) } }
         }
         if ["roundedBox", "torus", "tube", "hair"].contains(recipe.kind) {
@@ -770,7 +770,7 @@ private struct ShapeFields: View {
                 change { $0.thickness = Float(v) }
             }
         }
-        if !["box", "extrude"].contains(recipe.kind) {
+        if !["box", "extrude", "skin"].contains(recipe.kind) {
             number(recipe.kind == "hair" ? "Locks" : "Segments", Double(recipe.segments)) { v in
                 guard let count = Int(exactly: v) else { editor.message = "Segments must be an integer from 3 to 512."; return }
                 change { $0.segments = count }
@@ -779,6 +779,7 @@ private struct ShapeFields: View {
         if recipe.kind == "lathe" || recipe.kind == "extrude" { profile }
         if recipe.kind == "hair" { groom }
         if recipe.kind == "sweep", let path = recipe.spine { sweep(path) }
+        if recipe.kind == "skin", let graph = recipe.skin { SkinGraphFields(editor: editor, key: key, graph: graph) }
     }
 
     private func change(_ action: (inout ShapeRecipe) -> Void) {

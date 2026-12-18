@@ -855,6 +855,7 @@ enum StudioError: LocalizedError {
             recipe.profile = [V2(0.08, 0), V2(-0.25, 0.1)]
         case "extrude": recipe.profile = [V2(-0.6, -0.45), V2(0.6, -0.45), V2(0.45, 0.45), V2(-0.45, 0.45)]
         case "lathe": recipe.profile = [V2(0.3, -0.6), V2(0.5, -0.15), V2(0.42, 0.25), V2(0.22, 0.5), V2(0.28, 0.6)]
+        case "skin": recipe.skin = .figure
         default: break
         }
         let key = name(kind == "roundedBox" ? "Rounded Box" : kind.capitalized, asset: true)
