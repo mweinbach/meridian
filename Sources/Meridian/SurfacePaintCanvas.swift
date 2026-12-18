@@ -248,6 +248,8 @@ public final class SurfacePaintCanvas: @unchecked Sendable {
         return found
     }
 
+    /// The surface strokes are laid on, for resolving a `BrushPath`.
+    public var surfaceTree: SurfaceTree { tree }
     public var width: Int { atlas.width }
     public var height: Int { atlas.height }
     public var tileSize: Int { PaintAtlas.tile }

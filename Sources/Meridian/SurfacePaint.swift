@@ -595,6 +595,14 @@ public struct SurfacePaint: Codable, Sendable, Equatable {
         }
     }
 
+    /// Read one part of a document, such as a layer or a stroke, from JSON.
+    /// Errors name `place` and the field that does not read.
+    public static func read<T: Decodable>(_ type: T.Type, from data: Data, at place: String) throws -> T {
+        do { return try JSONDecoder().decode(T.self, from: data) } catch let error as DecodingError {
+            throw ModelingError("\(place): \(Self.explain(error))")
+        }
+    }
+
     static func explain(_ error: DecodingError) -> String {
         func place(_ context: DecodingError.Context) -> String {
             let path = context.codingPath.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }.joined(separator: ".")

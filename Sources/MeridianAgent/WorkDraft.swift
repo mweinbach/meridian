@@ -74,6 +74,7 @@ extension AgentSession {
             "bakeORM", "exportModel", "refineModel", "generateMesh", "physics", "physicalMaterial", "bakeBasinBed",
             "sceneLoop", "track", "trackKey", "retimeTrack", "bakeTrack", "convertTrack",
             "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh",
+            "paintSurface", "paintStrokes", "paintInfo", "flattenPaint",
             "generateForm", "formNodes", "sweepMesh", "scatter", "generateGrowth",
             "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers",
@@ -299,6 +300,8 @@ extension WorkStore {
             if src.lastPathComponent == "color.png", outputs.contains(prefix + "material.json") {
                 result.insert(prefix + "material.json")
             }
+            // A paint document, its cache and stored layers travel with the maps flattenPaint registered.
+            if outputs.contains(prefix + "paint.json") { result.formUnion(outputs.filter { $0.hasPrefix(prefix + "paint.") || ($0.hasPrefix(prefix + "layers/") && $0.hasSuffix(".tiles")) }) }
             // A float map from generateTexture keeps the PNG written beside it.
             let sibling = String(asset.path.dropLast(3)) + "png"
             if asset.path.hasSuffix(".exr"), outputs.contains(sibling), outputs.contains(prefix + "material.json") { result.insert(sibling) }
