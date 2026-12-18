@@ -24,24 +24,90 @@ extension MeshDecimation {
             // Both interior: one candidate, placed where the summed quadric is least.
             let from = max(a, b), to = min(a, b), sum = quadric[Int(from)] + quadric[Int(to)]
             let p = position[Int(from)], q = position[Int(to)], span = ((q - p) * (q - p)).sum()
+            let mid = (p + q) / 2
             var best = q, blend = -1.0, cost = sum.error(at: q)
-            let options: [(D3, Double)] = [(p, 0), ((p + q) / 2, 0.5)]
-            for (place, t) in options where sum.error(at: place) < cost { (best, blend, cost) = (place, t, sum.error(at: place)) }
+            let pCost = sum.error(at: p)
+            if pCost + Self.costTolerance(cost, weight: sum.weight) < cost { (best, blend, cost) = (p, 0, pCost) }
+            let midCost = sum.error(at: mid)
+            if midCost + Self.costTolerance(cost, weight: sum.weight) < cost { (best, blend, cost) = (mid, 0.5, midCost) }
             // An optimum far outside the edge comes from a nearly flat neighborhood. Ignore it.
-            if let least = sum.minimum, ((least - (p + q) / 2) * (least - (p + q) / 2)).sum() <= span, sum.error(at: least) < cost {
-                (best, cost) = (least, sum.error(at: least))
-                blend = span > 0 ? min(1, max(0, ((least - p) * (q - p)).sum() / span)) : 1
+            if let least = sum.minimum(near: mid), ((least - mid) * (least - mid)).sum() <= span {
+                let leastCost = sum.error(at: least)
+                if leastCost + Self.costTolerance(cost, weight: sum.weight) < cost {
+                    (best, cost) = (least, leastCost)
+                    blend = span > 0 ? min(1, max(0, ((least - p) * (q - p)).sum() / span)) : 1
+                }
             }
-            queue.push(.init(cost: cost, from: from, to: to, stampFrom: stamp[Int(from)], stampTo: stamp[Int(to)], position: best, blend: blend))
+            let cleaned = Self.cleanCost(cost, weight: sum.weight)
+            queue.push(.init(cost: cleaned, from: from, to: to, stampFrom: stamp[Int(from)], stampTo: stamp[Int(to)], position: best, blend: blend))
             return
         }
         let isFeature = feature.contains(Self.key(a, b))
         for (from, to) in [(a, b), (b, a)] where !locked[Int(from)] {
             let degree = featureDegree[Int(from)]
             guard degree == 0 || (degree == 2 && isFeature) else { continue }
-            let cost = (quadric[Int(from)] + quadric[Int(to)]).error(at: position[Int(to)])
+            let sum = quadric[Int(from)] + quadric[Int(to)]
+            let cost = Self.cleanCost(sum.error(at: position[Int(to)]), weight: sum.weight)
             queue.push(.init(cost: cost, from: from, to: to, stampFrom: stamp[Int(from)], stampTo: stamp[Int(to)],
                              position: position[Int(to)], blend: -1))
+        }
+    }
+
+    @inline(__always) private func isLive(_ entry: MeshDecimateQueue.Entry) -> Bool {
+        let from = Int(entry.from), to = Int(entry.to)
+        return !removed[from] && !removed[to] && stamp[from] == entry.stampFrom && stamp[to] == entry.stampTo
+    }
+
+    private mutating func peekLiveQueue() -> MeshDecimateQueue.Entry? {
+        while let top = queue.peek {
+            if isLive(top) { return top }
+            _ = queue.pop()
+        }
+        return nil
+    }
+
+    /// Pop the next live candidate, grouping entries whose costs fall within
+    /// the scale-invariant tie tolerance of the minimum and picking by index.
+    private mutating func popLive() -> MeshDecimateQueue.Entry? {
+        while true {
+            if let top = peekLiveQueue() {
+                if batch.isEmpty {
+                    let first = queue.pop()!
+                    let weight = quadric[Int(first.from)].weight + quadric[Int(first.to)].weight
+                    let step = Self.costTolerance(first.cost, weight: weight)
+                    guard let next = peekLiveQueue(), next.cost <= first.cost + step else { return first }
+                    // Extend across adjacent ties while capped at maxCostTie so symmetric rings stay whole
+                    // without sweeping distinct cost levels into one batch.
+                    let cap = first.cost + Self.maxCostTolerance(first.cost, weight: weight)
+                    batchFloor = first.cost
+                    var ceiling = min(cap, first.cost + step)
+                    batch.push(first)
+                    while let item = peekLiveQueue(), item.cost <= ceiling {
+                        _ = queue.pop()
+                        batch.push(item)
+                        let w = quadric[Int(item.from)].weight + quadric[Int(item.to)].weight
+                        ceiling = min(cap, max(ceiling, item.cost + Self.costTolerance(item.cost, weight: w)))
+                    }
+                    batchCeiling = ceiling
+                } else if top.cost <= batchCeiling {
+                    let weight = quadric[Int(top.from)].weight + quadric[Int(top.to)].weight
+                    if top.cost + Self.costTolerance(top.cost, weight: weight) < batchFloor {
+                        while let item = batch.pop() {
+                            if isLive(item) { queue.push(item) }
+                        }
+                        batchCeiling = -1
+                        continue
+                    }
+                    while let next = peekLiveQueue(), next.cost <= batchCeiling {
+                        batch.push(queue.pop()!)
+                    }
+                }
+            }
+            while let item = batch.pop() {
+                if isLive(item) { return item }
+            }
+            batchCeiling = -1
+            if queue.isEmpty { return nil }
         }
     }
 
@@ -52,15 +118,15 @@ extension MeshDecimation {
         var progress = true
         while triangles > target && progress {
             progress = false
-            while triangles > target, let entry = queue.pop() {
+            while triangles > target, let entry = popLive() {
                 let from = Int(entry.from), to = Int(entry.to)
-                guard !removed[from], !removed[to], stamp[from] == entry.stampFrom, stamp[to] == entry.stampTo else { continue }
                 let weight = quadric[from].weight + quadric[to].weight
                 let error = weight > 0 ? (entry.cost / weight).squareRoot() : 0
-                if let bound, error > bound { continue }
+                let meters = error * scale
+                if let bound, meters > bound { continue }
                 guard let map = wedges(entry) else { continue }
                 apply(entry, map)
-                worst = max(worst, error)
+                worst = max(worst, meters)
                 progress = true
             }
             if triangles > target && progress { seed() }
@@ -124,17 +190,15 @@ extension MeshDecimation {
         let target = entry.position
         func turns(_ t: Int32, moving p: Int32) -> Bool {
             let base = Int(t) * 3
-            var before = [D3](), after = [D3]()
-            for i in 0..<3 {
-                before.append(position[Int(point[base + i])])
-                after.append(point[base + i] == p ? target : before[i])
-            }
-            let old = Self.cross(before[1] - before[0], before[2] - before[0]), new = Self.cross(after[1] - after[0], after[2] - after[0])
+            let i0 = point[base], i1 = point[base + 1], i2 = point[base + 2]
+            let b0 = position[Int(i0)], b1 = position[Int(i1)], b2 = position[Int(i2)]
+            let a0 = i0 == p ? target : b0, a1 = i1 == p ? target : b1, a2 = i2 == p ? target : b2
+            let old = Self.cross(b1 - b0, b2 - b0), new = Self.cross(a1 - a0, a2 - a0)
             let size = (new * new).sum(), was = (old * old).sum()
             // Reject faces that lose their area or turn more than about 78 degrees.
-            let longest = max(((after[1] - after[0]) * (after[1] - after[0])).sum(), ((after[2] - after[0]) * (after[2] - after[0])).sum(),
-                              ((after[2] - after[1]) * (after[2] - after[1])).sum())
-            if size <= 1e-16 * longest * longest { return true }
+            let e0 = a1 - a0, e1 = a2 - a0, e2 = a2 - a1
+            let longest = max((e0 * e0).sum(), (e1 * e1).sum(), (e2 * e2).sum())
+            if size <= 1e-12 * longest * longest { return true }
             return was > 0 && (old * new).sum() < 0.2 * (size * was).squareRoot()
         }
         // A face must keep its winding in the texture as well, or the layout folds over itself.
@@ -146,7 +210,15 @@ extension MeshDecimation {
             let a = D2(vertices[Int(wedge[base + i])].uv), b = D2(vertices[Int(wedge[base + (i + 1) % 3])].uv)
             let c = D2(vertices[Int(wedge[base + (i + 2) % 3])].uv), moved = D2(w == pair.1 ? blended : vertices[Int(w)].uv)
             let was = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
-            return was * ((b.x - moved.x) * (c.y - moved.y) - (b.y - moved.y) * (c.x - moved.x)) < 0
+            let now = (b.x - moved.x) * (c.y - moved.y) - (b.y - moved.y) * (c.x - moved.x)
+            let span = max((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y),
+                           (c.x - a.x) * (c.x - a.x) + (c.y - a.y) * (c.y - a.y),
+                           (c.x - b.x) * (c.x - b.x) + (c.y - b.y) * (c.y - b.y))
+            // Ignore degenerate UV areas within Float32 rounding so a border vertex
+            // landing on a straight UV edge agrees across scales.
+            let eps = 1e-6 * span
+            if abs(was) <= eps { return false }
+            return was > 0 ? now < -eps : now > eps
         }
         for t in around {
             let base = Int(t) * 3
@@ -225,6 +297,7 @@ extension MeshDecimation {
         faces[Int(u)] = []
         sweep(Int(v))
         position[Int(v)] = entry.position
+        if entry.blend >= 0 { moved[Int(v)] = true }
         quadric[Int(v)] = quadric[Int(u)] + quadric[Int(v)]
         removed[Int(u)] = true
         stamp[Int(v)] &+= 1
