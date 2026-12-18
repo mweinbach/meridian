@@ -191,6 +191,31 @@ final class SculptCommandTests: XCTestCase {
         XCTAssertEqual(loaded.sculptNotes("ball"), session.game.sculptNotes("ball"))
     }
 
+    func testMCPListsSculptToolsAndReturnsPicturesInline() throws {
+        let server = MCPServer(session: session)
+        func rpc(_ method: String, _ params: String) throws -> JSON {
+            let request = #"{"jsonrpc":"2.0","id":2,"method":"\#(method)","params":\#(params)}"#
+            return try JSONDecoder().decode(JSON.self, from: XCTUnwrap(server.execute(Data(request.utf8))))
+        }
+        _ = try rpc("initialize", #"{"protocolVersion":"2025-11-25"}"#)
+        guard case .array(let tools) = try rpc("tools/list", "{}").at("/result/tools") else { return XCTFail("Missing tools") }
+        func tool(_ name: String) throws -> JSON { try XCTUnwrap(tools.first { try $0.at("/name") == .string(name) }, name) }
+        for name in Catalog.sculptCommands.keys { XCTAssertNotNil(try? tool(name), name) }
+        XCTAssertEqual(try tool("sculptProbe").at("/annotations/readOnlyHint"), .bool(true))
+        XCTAssertEqual(try tool("sculptStrokes").at("/annotations/readOnlyHint"), .bool(false))
+        XCTAssertEqual(try tool("sculptStrokes").at("/annotations/destructiveHint"), .bool(false))
+        XCTAssertEqual(try tool("sculptStrokes").at("/inputSchema/properties/includeMedia/type"), .string("boolean"))
+        XCTAssertNil(try tool("sculptProbe").at("/inputSchema/properties/includeMedia"))
+        _ = try rpc("tools/call", #"{"name":"sculptCreate","arguments":{"name":"ball","mesh":"sphere","subdivide":1}}"#)
+        // A sculpt picture comes inline at up to 1024 pixels, larger than other operations' 640.
+        let reply = try rpc("tools/call", #"{"name":"sculptInfo","arguments":{"name":"ball","preview":{"views":["front","right"],"width":2048,"height":1024}}}"#)
+        guard case .array(let content) = try reply.at("/result/content") else { return XCTFail("No content") }
+        let image = try XCTUnwrap(content.first { try $0.at("/type") == .string("image") })
+        guard case .string(let base64) = try image.at("/data"), let png = Data(base64Encoded: base64) else { return XCTFail("No picture") }
+        let width = png[16..<20].reduce(0) { $0 << 8 | Int($1) }, height = png[20..<24].reduce(0) { $0 << 8 | Int($1) }
+        XCTAssertEqual([width, height], [1024, 512])
+    }
+
     func testUndoRedoAndCheckpoints() throws {
         try ball()
         let start = try key()
