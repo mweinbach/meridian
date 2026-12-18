@@ -53,6 +53,7 @@ edit with its transitions, and --animatic holds one pose per clip. Both need --m
 --benchmark measures offscreen frames including HDR readback, with JSON timings in milliseconds.
 --benchmark-live measures completed offscreen SDR frames with up to three GPU submissions in flight.
 CPU submission times cover rendering commands. CPU frame times also include simulation, scene and audio.
+GPU times measure command-buffer execution from hardware GPU start to end when reported.
 Elapsed seconds include queue waits and the final GPU drain. No window, display pacing or readback.
 """
 
@@ -396,7 +397,8 @@ private struct Options {
             data = try encoder.encode(report)
         } else {
             let report = try FrameProfile.measure(game, frames: frames, warmup: warmup ?? 8,
-                settings: settings(), renderer: renderer.name + " · " + renderer.device.name) { scene, settings in
+                settings: settings(), renderer: renderer.name + " · " + renderer.device.name,
+                gpuDuration: { renderer.lastGPUDuration }) { scene, settings in
                 try renderer.render(scene, settings: settings)
             }
             data = try encoder.encode(report)

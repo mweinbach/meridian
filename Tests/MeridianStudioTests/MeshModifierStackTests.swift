@@ -14,13 +14,17 @@ final class MeshModifierStackTests: XCTestCase {
 
     @MainActor func testEveryModifierToolAppendsAnEditThatValidatesAndChangesTheBox() throws {
         let top = PolySelector.faces(facing: V3(0, 1, 0))
-        for id in PolyEdit.modifierKinds {
+        // A multires entry needs a sculpt with stored levels, so Sculpt mode adds it, not the mesh tool row.
+        for id in PolyEdit.modifierKinds where !PolyEdit.retopologyKinds.contains(id) && id != "multires" {
             let editor = try modifierEditor()
             if id == "repair" { try editor.game.modelShape(ShapeRecipe(kind: "box", radius: 0.5, height: 1, edits: [PolyEdit(kind: "delete", select: top)]), as: "crate") }
+            // Every corner of a cube is as far from its centre as the others; a subdivided one casts.
+            if id == "cast" { try editor.game.modelShape(ShapeRecipe(kind: "box", radius: 0.5, height: 1, edits: [PolyEdit(kind: "subdivide")]), as: "crate") }
             if id == "limitedDissolve" { try editor.game.modelShape(ShapeRecipe(kind: "plane", radius: 1, height: 2, segments: 4), as: "crate") }
             editor.enterMeshEdit()
             editor.setMeshElement(.face)
-            if ["spin", "extrudeAlong"].contains(id) { XCTAssertTrue(editor.meshSelect(top), id) }
+            if ["spin", "extrudeAlong", "screw", "mask", "selection"].contains(id) { XCTAssertTrue(editor.meshSelect(top), id) }
+            if id == "weld" { try editor.game.modelShape(ShapeRecipe(kind: "box", radius: 0.5, height: 1, edits: [PolyEdit(kind: "split", select: top)]), as: "crate") }
             let mode = try session(editor), before = mode.mesh, count = mode.edits.count
             editor.runMeshTool(id)
             XCTAssertNil(editor.message, "\(id): \(editor.message ?? "")")
@@ -32,7 +36,8 @@ final class MeshModifierStackTests: XCTestCase {
             XCTAssertEqual(mode.mesh, try editor.game.shapePolygons("crate"), id)
             XCTAssertEqual(editor.history.undo.last?.label, edit.label, id)
             XCTAssertFalse(edit.values.isEmpty, id)
-            XCTAssertEqual(PolyEdit.whole.contains(id), edit.select == nil && ["boolean", "decimate", "repair"].contains(id), id)
+            XCTAssertEqual(PolyEdit.whole.contains(id), edit.select == nil
+                           && ["boolean", "decimate", "repair", "voxelRemesh", "wireframe", "weld", "weightedNormals", "edgeSplit"].contains(id), id)
         }
     }
 
@@ -43,7 +48,20 @@ final class MeshModifierStackTests: XCTestCase {
         path.modifier.path = [.zero, V3(0, 1, 0)]
         let starts = [cut, PolyEdit(kind: "decimate"), PolyEdit(kind: "repair"), PolyEdit(kind: "unwrap"), PolyEdit(kind: "limitedDissolve"),
                       PolyEdit(kind: "spin"), path, PolyEdit(kind: "deform", axis: "y", mode: "twist"), PolyEdit(kind: "displace", amount: 0.1),
-                      PolyEdit(kind: "mirror", axis: "x"), PolyEdit(kind: "array", count: 2), PolyEdit(kind: "solidify", amount: 0.1)]
+                      PolyEdit(kind: "mirror", axis: "x"), PolyEdit(kind: "array", count: 2), PolyEdit(kind: "solidify", amount: 0.1),
+                      PolyEdit(kind: "voxelRemesh")]
+            + PolyEdit.deformerKinds.map { kind in
+                var edit = PolyEdit(kind: kind)
+                edit.modifier.operand = kind == "shrinkwrap" ? "cube" : nil
+                edit.modifier.grid = kind == "lattice" ? [2, 2, 2] : nil
+                edit.modifier.offsets = kind == "lattice" ? Array(repeating: .zero, count: 8) : nil
+                edit.modifier.path = kind == "curveDeform" ? [.zero, V3(1, 0, 0)] : nil
+                edit.modifier.name = kind == "selection" ? "lid" : nil
+                edit.mode = kind == "cast" ? "sphere" : nil
+                edit.select = ["mask", "selection", "screw"].contains(kind) ? .all(.face) : nil
+                edit.amount = kind == "screw" ? 0.1 : nil
+                return edit
+            }
         // Deform and decimate are not valid until a field is set; every other start is.
         for var start in starts {
             if start.kind == "decimate" { start.modifier.ratio = 0.5 }

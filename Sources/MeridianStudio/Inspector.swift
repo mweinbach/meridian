@@ -69,6 +69,7 @@ struct Entry: NSViewRepresentable {
     let value: String
     var numeric = true
     var fieldLabel: String?
+    var tooltip: String?
     let submit: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -80,7 +81,9 @@ struct Entry: NSViewRepresentable {
         field.focusRingType = .none
         field.usesSingleLineMode = true
         field.lineBreakMode = .byTruncatingTail
-        field.font = numeric ? .monospacedSystemFont(ofSize: 11, weight: .medium) : .systemFont(ofSize: 13, weight: .medium)
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.font = numeric ? .monospacedDigitSystemFont(ofSize: 11, weight: .medium) : .systemFont(ofSize: 13, weight: .medium)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.delegate = context.coordinator
@@ -91,6 +94,7 @@ struct Entry: NSViewRepresentable {
         context.coordinator.entry = self
         field.isEnabled = context.environment.isEnabled
         field.setAccessibilityLabel(fieldLabel)
+        field.toolTip = tooltip ?? value
         if field.currentEditor() == nil && field.stringValue != value { field.stringValue = value }
     }
 
@@ -120,15 +124,53 @@ struct NumberField: View {
     var labels = ["X", "Y", "Z"]
     var fieldLabel: String?
     let update: (Double) -> Void
+    @State private var hovered = false
+    @State private var fieldWidth: CGFloat = 0
+
+    /// Width in points needed to display `text` without ellipsis inside a `NumberField`.
+    static func preferredWidth(for text: String, hasAxis: Bool = false) -> CGFloat {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let measured = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        return max(44, measured + 20 + (hasAxis ? 14 : 0))
+    }
+
+    /// Adaptive width for a number field beside a slider: expands for longer decimals while leaving room for the slider.
+    static func sliderWidth(for value: Double, min minimum: CGFloat = 62, max maximum: CGFloat = 108) -> CGFloat {
+        min(maximum, Swift.max(minimum, preferredWidth(for: SculptFormat.number(value))))
+    }
 
     var body: some View {
         let name = [fieldLabel, axis.map { labels[$0] }].compactMap { $0 }.joined(separator: " ")
+        let text = SculptFormat.number(value)
+        let full = SculptFormat.fullNumber(value)
+        let tip = text == full ? text : "\(text) (\(full))"
+        let needed = Self.preferredWidth(for: text, hasAxis: axis != nil)
+        let truncated = fieldWidth > 0 && needed > fieldWidth + 1
         HStack(spacing: 4) {
             if let axis { Text(labels[axis]).font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.axes[axis]) }
-            Entry(value: String(format: "%.6g", value), fieldLabel: name.isEmpty ? nil : name) { text in
-                if let parsed = Double(text), parsed.isFinite { update(parsed) } else { NSSound.beep() }
+            Entry(value: text, fieldLabel: name.isEmpty ? nil : name, tooltip: tip) { entered in
+                if let parsed = Double(entered), parsed.isFinite { update(parsed) } else { NSSound.beep() }
             }
-        }.padding(.horizontal, 7).frame(height: 25).well().help(String(value))
+        }.padding(.horizontal, 7).frame(height: 25).well()
+            .background(GeometryReader { geo in
+                Color.clear
+                    .onAppear { fieldWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { _, w in fieldWidth = w }
+            })
+            .onHover { hovered = $0 }
+            .overlay(alignment: .topTrailing) {
+                if hovered && truncated {
+                    Text(full)
+                        .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(Ink.text).fixedSize()
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Ink.raised, in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Ink.border, lineWidth: 1))
+                        .offset(y: -25)
+                        .allowsHitTesting(false)
+                }
+            }
+            .help(tip)
     }
 }
 
@@ -261,7 +303,11 @@ struct Inspector: View {
         }
         if let groom = editor.game.groom(item.mesh) {
             GroupPanel("Hair groom", "wind") {
-                Text("\(groom.guides.count) authored guides")
+                HStack {
+                    Text("\(groom.guides.count) authored guides")
+                    Spacer()
+                    Button("Groom…") { editor.enterGroomMode() }.controlSize(.small)
+                }
                 groomSettings(item.hair ?? HairSettings())
             }
         }
@@ -305,6 +351,7 @@ struct Inspector: View {
                     .keyable(editor, .entity(item.id), "scale")
             }
         }
+        geometryPanel(item)
         if !item.isFluid {
             PhysicalMaterialPanel(editor: editor, item: item)
             MaterialAssignmentPanel(editor: editor, item: item)
@@ -364,6 +411,29 @@ struct Inspector: View {
         map("Emission", item.emissionMap, kind: "texture", source: source?.emissionMap) { key in editor.modify { $0.emissionMap = key } }
     }
 
+    @ViewBuilder private func geometryPanel(_ item: Entity) -> some View {
+        if !item.isFluid, let mesh = editor.game.mesh(item.mesh) {
+            GroupPanel("Geometry", "square.3.layers.3d") {
+                HStack {
+                    Text("\((mesh.indexCount / 3).formatted()) triangles").foregroundStyle(Ink.muted)
+                    Spacer()
+                    Button("Export OBJ…") { editor.exportMesh(item.mesh) }.controlSize(.small)
+                }
+                if let shape = editor.game.shapes[item.mesh], shape.kind != "hair" {
+                    ShapeFields(editor: editor, key: item.mesh, recipe: shape)
+                }
+                MeshEditEntry(editor: editor, item: item)
+                SculptEntry(editor: editor, item: item)
+                Button("Bake detail onto this…", action: editor.openDetailBake).controlSize(.small)
+            }
+        } else if let model = editor.game.model(item.mesh) {
+            ModelGeometryPanel(model: model) {
+                SculptEntry(editor: editor, item: item)
+                Button("Bake detail onto this…", action: editor.openDetailBake).controlSize(.small)
+            }
+        }
+    }
+
     @ViewBuilder private func attachments(_ item: Entity) -> some View {
         GroupPanel("Attached light", "lightbulb", expanded: item.light != nil) {
             Toggle("Follow this object", isOn: Binding(get: { item.light != nil }, set: { enabled in
@@ -377,21 +447,6 @@ struct Inspector: View {
             NavigationPanel(editor: editor, actor: item)
         }
         MappingPanel(editor: editor, mapping: item.uv ?? UVMapping())
-        if !item.isFluid, let mesh = editor.game.mesh(item.mesh) {
-            GroupPanel("Geometry", "square.3.layers.3d") {
-                HStack {
-                    Text("\((mesh.indices.count / 3).formatted()) triangles").foregroundStyle(Ink.muted)
-                    Spacer()
-                    Button("Export OBJ…") { editor.exportMesh(item.mesh) }.controlSize(.small)
-                }
-                if let shape = editor.game.shapes[item.mesh], shape.kind != "hair" {
-                    ShapeFields(editor: editor, key: item.mesh, recipe: shape)
-                }
-                MeshEditEntry(editor: editor, item: item)
-            }
-        } else if let model = editor.game.model(item.mesh) {
-            ModelGeometryPanel(model: model)
-        }
         if item.fracture == nil && item.cloth == nil && item.deformable == nil && !item.isFluid { physics(item) }
         if item.body?.kind == .trigger { TriggerPanel(editor: editor, volume: item.id) }
         if JointPanel.shows(item, in: editor.game) {
@@ -754,15 +809,16 @@ private struct ShapeFields: View {
     var body: some View {
         Text("\(recipe.kind.capitalized) · Edits apply to every instance.").font(.system(size: 10)).foregroundStyle(Ink.muted)
         if recipe.kind == "mesh" { MeshSourceFields(editor: editor, key: key, recipe: recipe) }
+        else if recipe.isGenerated { GeneratedShapeFields(editor: editor, key: key, recipe: recipe) }
         else if recipe.base == nil { primitiveFields }
         if recipe.kind != "hair" { SmoothingField(editor: editor, key: key, recipe: recipe) }
     }
 
     @ViewBuilder private var primitiveFields: some View {
-        if !["lathe", "extrude"].contains(recipe.kind) && recipe.radii == nil {
+        if !["lathe", "extrude", "skin"].contains(recipe.kind) && recipe.radii == nil {
             number(recipe.kind == "hair" ? "Root radius · m" : "Radius · m", Double(recipe.radius)) { v in change { $0.radius = Float(v) } }
         }
-        if !["lathe", "torus", "sphere", "sweep"].contains(recipe.kind) {
+        if !["lathe", "torus", "sphere", "sweep", "skin"].contains(recipe.kind) {
             number(recipe.kind == "plane" ? "Depth · m" : "Height · m", Double(recipe.height)) { v in change { $0.height = Float(v) } }
         }
         if ["roundedBox", "torus", "tube", "hair"].contains(recipe.kind) {
@@ -770,7 +826,7 @@ private struct ShapeFields: View {
                 change { $0.thickness = Float(v) }
             }
         }
-        if !["box", "extrude"].contains(recipe.kind) {
+        if !["box", "extrude", "skin"].contains(recipe.kind) {
             number(recipe.kind == "hair" ? "Locks" : "Segments", Double(recipe.segments)) { v in
                 guard let count = Int(exactly: v) else { editor.message = "Segments must be an integer from 3 to 512."; return }
                 change { $0.segments = count }
@@ -779,6 +835,7 @@ private struct ShapeFields: View {
         if recipe.kind == "lathe" || recipe.kind == "extrude" { profile }
         if recipe.kind == "hair" { groom }
         if recipe.kind == "sweep", let path = recipe.spine { sweep(path) }
+        if recipe.kind == "skin", let graph = recipe.skin { SkinGraphFields(editor: editor, key: key, graph: graph) }
     }
 
     private func change(_ action: (inout ShapeRecipe) -> Void) {

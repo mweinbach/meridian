@@ -67,7 +67,8 @@ struct EnvironmentBackground: Sendable {
         case .physical(let sky): return sky.radiance(d) * gain
         case .engine(let sun, let light):
             let ray = V3(d.x, max(0, d.y), d.z)
-            return SoftwareLighting.clearSky(ray, mu: saturate(dot(ray, sun)), sun: light, disc: 0) * gain
+            return SoftwareLighting.clearSky(ray, mu: saturate(dot(ray, sun)), sun: light,
+                                             day: softwareSmooth(0, 0.40, sun.y), disc: 0) * gain
         case .gradient(let zenith, let horizon, let nadir, let exponent):
             let t = powf(abs(d.y), exponent)
             return (d.y >= 0 ? mix(horizon, zenith, t) : mix(horizon, nadir, t)) * gain

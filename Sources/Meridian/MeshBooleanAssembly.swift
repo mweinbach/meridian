@@ -17,7 +17,7 @@ extension MeshBooleanArrangement {
     func assemble(_ operation: MeshBooleanOperation) throws -> MeshBooleanResult {
         var builder = MeshBuilder(vertices: 0, triangles: 0)
         var lookup: [MeshBooleanVertexKey: UInt32] = [:]
-        var operand: [UInt8] = [], sourceTriangle: [UInt32] = []
+        var operand: [UInt8] = [], sourceTriangle: [UInt32] = [], sourceEdge: [UInt8] = []
         for side in 0..<2 {
             let state = sides[side], mesh = state.mesh, reversed = side == 1 && operation == .difference
             func keeps(_ standing: MeshBooleanStanding) -> Bool {
@@ -66,12 +66,29 @@ extension MeshBooleanArrangement {
                         }
                     }
                 }
-                if reversed { builder.triangle(corner.x, corner.z, corner.y) } else { builder.triangle(corner.x, corner.y, corner.z) }
+                let t0 = state.faceTags[face * 3], t1 = state.faceTags[face * 3 + 1], t2 = state.faceTags[face * 3 + 2]
+                if reversed {
+                    builder.triangle(corner.x, corner.z, corner.y)
+                    sourceEdge.append(contentsOf: [Self.sharedSourceEdge(t0, t2), Self.sharedSourceEdge(t2, t1), Self.sharedSourceEdge(t1, t0)])
+                } else {
+                    builder.triangle(corner.x, corner.y, corner.z)
+                    sourceEdge.append(contentsOf: [Self.sharedSourceEdge(t0, t1), Self.sharedSourceEdge(t1, t2), Self.sharedSourceEdge(t2, t0)])
+                }
                 operand.append(UInt8(side))
                 sourceTriangle.append(UInt32(source))
             }
         }
-        return try seal(builder, operand, sourceTriangle)
+        return try seal(builder, operand, sourceTriangle, sourceEdge)
+    }
+
+    /// Which edge `0...2` of a source triangle contains both tagged corners, or `0xFF` when interior.
+    @inline(__always) private static func sharedSourceEdge(_ ta: UInt8, _ tb: UInt8) -> UInt8 {
+        if ta > 5 || tb > 5 { return 0xFF }
+        for k: UInt8 in 0..<3 {
+            let k1: UInt8 = k == 2 ? 0 : k + 1
+            if (ta == k || ta == k1 || ta == k + 3) && (tb == k || tb == k1 || tb == k + 3) { return k }
+        }
+        return 0xFF
     }
 
     private static func blend(_ vertices: [Vertex], _ weights: [Double], at place: SIMD3<Double>) -> Vertex {
@@ -94,8 +111,9 @@ extension MeshBooleanArrangement {
     /// the triangles that lost their area, splitting the neighbor across a
     /// flattened one, drop the opposite pairs that then cancel, and confirm
     /// the result is closed.
-    private func seal(_ builder: MeshBuilder, _ operand: [UInt8], _ sourceTriangle: [UInt32]) throws -> MeshBooleanResult {
-        var work = MeshRepairWork(vertices: builder.vertices, indices: builder.indices)
+    private func seal(_ builder: MeshBuilder, _ operand: [UInt8], _ sourceTriangle: [UInt32],
+                      _ sourceEdge: [UInt8]) throws -> MeshBooleanResult {
+        var work = MeshRepairWork(vertices: builder.vertices, indices: builder.indices, edgeSource: sourceEdge)
         for _ in 0..<4 {
             let changes = work.degenerate + work.duplicates
             try work.removeDegenerate()
@@ -113,6 +131,7 @@ extension MeshBooleanArrangement {
         statistics.topology = report
         statistics.trianglesFromFirst = operand.reduce(0) { $0 + ($1 == 0 ? 1 : 0) }
         statistics.trianglesFromSecond = operand.count - statistics.trianglesFromFirst
-        return MeshBooleanResult(mesh: mesh, operand: operand, sourceTriangle: sourceTriangle, statistics: statistics)
+        return MeshBooleanResult(mesh: mesh, operand: operand, sourceTriangle: sourceTriangle,
+                                 sourceEdge: work.edgeSource, statistics: statistics)
     }
 }

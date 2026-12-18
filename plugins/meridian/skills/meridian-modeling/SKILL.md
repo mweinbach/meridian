@@ -1,6 +1,6 @@
 ---
 name: meridian-modeling
-description: Make models and surfaces in Meridian. Covers shapes and polygon edits (bevel, inset, extrude), booleans and mesh repair, generateForm recipes, trees with generateGrowth, scatter, sweepMesh pipes and rails, generateMaterial and generateTexture graphs, UVs, the material library, emission and generated HDR skies. Use when the user asks to model, sculpt, texture, shade or light a prop, rock, tree, terrain, lamp or sky in a Meridian project.
+description: Make models and surfaces in Meridian. Covers shapes, polygon edits and non-destructive modifiers (bevel, inset, extrude, shrinkwrap, lattice, smooth, deform, wireframe, screw, skin), curves, lofts, NURBS patches, 3D text and SVG import, booleans, mesh repair, voxel and quad remeshing, UV editing and inspection, generateForm recipes, trees with generateGrowth, scatter, sweepMesh, generateMaterial and generateTexture graphs, detail baking, the material library, emission, modeling views and generated HDR skies. Use when the user asks to model, build curves or text, remesh, unwrap, texture, shade or light a prop, rock, tree, terrain, lamp or sky in a Meridian project. For sculpting characters and layered 3D painting use meridian-sculpting.
 ---
 
 # Meridian modeling
@@ -11,20 +11,27 @@ Read the `meridian` skill first for projects, tools and the render loop. This sk
 
 | Job | Operation | Notes |
 | --- | --- | --- |
-| Hard-surface prop with crisp edges: crate, table, panel | `shape` with `edits` | Polygon stack: `bevel`, `inset`, `extrude`, `loopCut`, `subdivide`. Saved as a recipe, rebuilt on load. |
+| Hard-surface prop with crisp edges: crate, table, panel | `shape` with `edits` | Polygon stack: `bevel`, `inset`, `extrude`, `loopCut`, `subdivide`, plus modifiers (`shapeModifiers`). Saved as a recipe, rebuilt on load. |
+| Non-destructive deformation, cleanup or branching base | `shape` `edits` or `kind: "skin"` | `shrinkwrap`, `smooth`, `lattice`, `curveDeform`, `cast`, `wireframe`, `weld`, `screw`, `weightedNormals`, `edgeSplit`, `mask`, `selection`, `voxelRemesh`, `quadRemesh`, `multires`, `skin`. |
+| Splines, lofts, NURBS patches, 3D text, SVG logos | `shape` (`curve`, `loft`, `text`), `curveEdit`, `importSVG`, `fontInfo` | Sweeps, flat extruded fills with bevels, variable fonts, text on a path, painter's-order SVG parts. |
+| Organic sculpting, dynamic topology, multires, 3D painting | `meridian-sculpting` | Dedicated skill for sculpting from a `skin` graph or form through retopology, UVs, baking, painting and rigging. |
+| Hair grooming with brushes | `growGroom`, `groomStrokes`, `groomPreview` | Plant guides on a region (`groups`, `selection`, `mask`, `densityMap`, `region`, `facing`) and shape with `comb`, `length`, `cut`, `puff`, `smooth`, `clump`, `part`, `add`, `delete`. Pair with `generateHairAtlas`. See `meridian docs Grooming`. |
 | Smooth or organic solid: mug, bust, bracket, boulder | `generateForm` | Tree of solids, blends and modifiers. Always closed. Detail from `triangleBudget`. |
 | Tree, shrub, conifer, coral, roots | `generateGrowth` | Wood and leaves in two parts, plus `lod` copies. |
 | Pipe, rail, cable, trim, lamp arm | `sweepMesh` | A profile along a spine. `fillet` gives exact bends. |
 | Many rocks, plants or props on a surface | `scatter` | `as:"instances"` for movable copies, `as:"mesh"` for one merged model. |
 | Ground, terrain, displaced tile | `generateForm` with a `plane`, or `generateMesh` | Erosion lives in `generateTexture` (`erode` node). |
 | Cut, join, mend, lighten a mesh once | `booleanMesh`, `repairMesh`, `decimateMesh` | Results are new models. Live versions are stack entries on a `shape`. |
-| Texture layout | `uv` on `put`, `unwrap` on `generateForm`, or `unwrapMesh` | Generated forms have no UVs until you add them. |
+| Voxel remesh, attribute transfer, quad retopology | `remeshMesh`, `transferAttributes`, `retopologizeMesh`, `retopologyTarget` | Closed all-quad voxel rebuilds, attribute copying, auto quad cages (`as: "shape"`) and manual drawing on a target. |
+| Texture layout and UV editing | `shapeEdits` (`seam`, `uv*`), `uvLayout`, `unwrapMesh`, `uv` on `put` | Seams, `uvUnwrap`, `uvProject`, `uvRelax`, `uvTransform`, `uvStraighten`, `uvStitch`, `uvPack`, `uvDensity`. Wrap models in a `mesh` shape to edit UVs. |
+| Bake dense normals, height, occlusion onto a light mesh | `bakeDetail` | Writes `color`, `normal`, `orm` and requested maps as a material set. See `meridian-sculpting` for details. |
+| Layered 3D surface painting | `paintSurface`, `paintStrokes`, `paintInfo`, `flattenPaint` | 6-channel stack with procedural/baked masks and 3D strokes across seams. See `meridian-sculpting`. |
 | Ready-made PBR set | `generateMaterial` | Twelve patterns: `granite`, `weatheredTimber`, `paintedSteel`, `concrete` and more. |
 | Your own PBR set | `generateTexture` | Node graph: noise, cells, bricks, scratches, ramps, filters. |
 | One look shared by many entities | `material` with `action:"set"`, then `put.visualMaterial` | Presets: `matte`, `plastic`, `rubber`, `steel`, `gold`, `glass`, `stone`, `wood`, `skin`, `lamp`. |
 | Glow | `put.emission` and `emissionStrength`, or an `emission` output | Lights the scene in every renderer except desktop GL and Android. |
 | Sky, sun, studio lighting | `generateEnvironment`, then `environment.skyLight` | HDR panorama from a recipe of layers. |
-| Look at one asset alone | `previewAsset` | Frames the model, texture or panorama for you. |
+| Look at one asset alone | `previewAsset` | `views` contact sheet, `shading` (`scene`, `clay`, `matcap`, `normals`, `uvCheck`), `cavity`, `wireframe`, `grid`, `material`. |
 
 Look up an operation's fields before first use (`findTools`, or `formNodes` for form nodes). Unknown fields are rejected with the list of fields the node does take.
 
@@ -145,7 +152,9 @@ Emission is radiance: 1 to 3 reads as a screen, 10 to 40 as a lamp face, hundred
 ## Go deeper
 
 - [references/polygons.md](references/polygons.md): polygon edit stacks, selectors, live booleans and modifiers, and the one-shot mesh tools (`booleanMesh`, `repairMesh`, `unwrapMesh`, `decimateMesh`). Read it before modelling a prop by hand or fixing an imported mesh.
+- [references/curves.md](references/curves.md): Bézier, NURBS and poly curve shapes, lofts, NURBS patches, extruded text, variable fonts, `importSVG`, `curveEdit` and `skin` shapes. Read it for profiles, type, logos and branching cages.
 - [references/forms-and-nature.md](references/forms-and-nature.md): `generateForm` modifiers, rock and cliff recipes, eroded terrain, conifers, scatter masks, and turned, fluted and repeated parts. Read it for landscapes and organic shapes.
 - [references/surfaces.md](references/surfaces.md): texture graph patterns, displacement from height maps, the material library, emission maps, studio and night skies, and captured environments. Read it when a surface or the light needs work.
+- `meridian-sculpting`: sculpting brushes, multiresolution, dynamic topology, voxel and quad remeshing, manual retopology, UV editing, detail baking and layered surface painting.
 
-Full guides: `meridian docs GeneratedModels`, `PolygonModeling`, `Modifiers`, `MeshTools`, `Materials`, `TextureGraphs`, `HighResolutionTextures`, `Environments`, `DenseModels` and `GeometryDetail`.
+Full guides: `meridian docs GeneratedModels`, `PolygonModeling`, `Modifiers`, `Curves`, `MeshTools`, `Remeshing`, `UVEditing`, `Sculpting`, `Multires`, `Baking`, `SurfacePainting`, `Grooming`, `ModelingViews`, `Materials`, `TextureGraphs`, `HighResolutionTextures`, `Environments`, `DenseModels` and `GeometryDetail`.

@@ -82,6 +82,8 @@ enum StudioError: LocalizedError {
     @Published var snapping = SnapSettings() { didSet { invalidate() } }
     @Published var cursor3D = D3.zero { didSet { invalidate() } }
     @Published var transform: TransformSession? { didSet { invalidate() } }
+    /// How the selected object is shaded while modeling. Kept with the workspace, never in the scene.
+    @Published var modelingView = ModelingView() { didSet { if modelingView != oldValue { modelingViewChanged() } } }
     /// Polygon edit mode for the selected object's shape. Never part of the saved scene.
     @Published var meshEdit: MeshEdit? { didSet { invalidate() } }
     @Published var physicsTools = PhysicsTools() { didSet { invalidate() } }
@@ -116,6 +118,8 @@ enum StudioError: LocalizedError {
     @Published var missionStep = 0 { didSet { invalidate() } }
     @Published var showingDirector = false
     @Published var showingHistory = false
+    /// Non-nil when older sculpt undo steps were dropped to stay under the sculpt undo budget.
+    @Published var historyNotice: String?
     @Published var showingMaterials = false
     /// Material swatches and USD transfers; see MaterialStudio.swift.
     let materialStudio = MaterialStudio()
@@ -131,7 +135,21 @@ enum StudioError: LocalizedError {
     @Published var poseMode: PoseMode? { didSet { invalidate() } }
     /// Weight painting on a bound object; see WeightPaint.swift.
     @Published var weightPaint: WeightPaint? { didSet { viewport?.refreshGuides() } }
+    /// Sculpt mode on one object and the surface it shows; see SculptMode.swift and SculptBench.swift.
+    @Published var sculptMode: SculptMode? { didSet { viewport?.refreshGuides() } }
+    var sculptBench: SculptBench?
+    /// Curve edit mode on a curve, text or loft shape; see CurveEditMode.swift.
+    @Published var curveEdit: CurveEditing? { didSet { viewport?.refreshGuides() } }
+    /// Surface painting on one object, and the documents it has open; see PaintMode.swift.
+    @Published var paintMode: PaintMode? { didSet { invalidate() } }
+    let paintBook = PaintBook()
+    /// Hair grooming on one groom entity; see GroomMode.swift.
+    @Published var groomMode: GroomMode? { didSet { invalidate() } }
+    var groomBench: GroomBench?
+    /// The Bake panel for one low object; see DetailBakeSession.swift.
+    @Published var detailBake: DetailBakeSession? { didSet { viewport?.refreshGuides() } }
     var posePreview: PosePreview?
+    var retopologyShown: RetopologyStage?
     /// The document and key selection a timeline drag or keyed transform started from.
     var timelineOrigin: (doc: Cutscene, selection: Set<KeyRef>)?
     var keyClipboard: KeyClipboard?
@@ -213,6 +231,14 @@ enum StudioError: LocalizedError {
         stage = nil
         poseMode = nil
         weightPaint = nil
+        sculptMode = nil
+        sculptBench = nil
+        curveEdit = nil
+        paintMode = nil
+        paintBook.clear()
+        groomMode = nil
+        groomBench = nil
+        closeDetailBake()
         posePreview = nil
         if tool == .sculpt { tool = .move }
         if next.viewMode != .fly { mode = next.viewMode }
@@ -223,8 +249,10 @@ enum StudioError: LocalizedError {
         document = url
         documentBytes = url.flatMap { try? Data(contentsOf: $0) }
         self.root = root
+        modelingView = ModelingViewFile.read(in: root) ?? ModelingView()
         sceneName = name
         history.clear()
+        historyNotice = nil
         transform = nil
         meshEdit = nil
         snapIndicator = nil
@@ -239,6 +267,7 @@ enum StudioError: LocalizedError {
         document = url
         documentBytes = try? Data(contentsOf: url)
         self.root = root
+        modelingViewChanged()
         sceneName = url.deletingPathExtension().lastPathComponent
         savedToken = token
         changed()
@@ -291,17 +320,31 @@ enum StudioError: LocalizedError {
     }
 
     func checkpoint() throws -> Checkpoint {
-        try Checkpoint(data: game.save(), files: game.meridianAssets, root: root, state: editorState)
+        try Checkpoint(data: game.save(), files: game.meridianAssets, root: root, state: editorState,
+                       sculpts: game.sculpts, multires: game.multiresSculpts)
     }
 
     /// Load a full scene image. The free camera is a view, not document state, so it stays.
     func restore(_ image: Checkpoint, keepingCamera: Bool = true) throws {
         let camera = game.camera
         // Reuse decoded models and textures. Only crossing an import boundary needs disk I/O.
+        Game.keep(sculpts: image.sculpts)
+        Game.keep(multires: image.multires)
         if image.files == game.meridianAssets { try game.load(image.data) }
         else {
-            try game.load(image.data, assetRoot: image.root)
+            let unsaved = try unsavedSculpts(of: image)
+            defer { if let unsaved { try? FileManager.default.removeItem(at: unsaved) } }
+            try game.load(image.data, assetRoot: image.root, overlay: unsaved)
             root = image.root
+        }
+        // A load can find an equal copy of a sculpt, from its file or from another
+        // sculpt with the same surface. Keep this image's own copy: its pages are
+        // the ones the sculpt undo steps name.
+        for name in image.multires.keys.sorted() where game.sculpt(name) != nil {
+            try game.setMultires(image.multires[name]!, named: name)
+        }
+        for name in image.sculpts.keys.sorted() where image.multires[name] == nil && game.sculpt(name) != nil {
+            try game.setSculpt(image.sculpts[name]!, named: name)
         }
         if keepingCamera && camera.isValid { game.camera = camera }
         apply(image.state)
@@ -350,6 +393,19 @@ enum StudioError: LocalizedError {
                 try restore(image)
                 if backwards { apply(record.before) } else { apply(record.after) }
                 record.change = .scene(current)
+            case .paint(let step):
+                try travelPaint(step, backwards: backwards)
+            case .groom(let step):
+                try travelGroom(step, backwards: backwards)
+            case .sculpt(let step):
+                try travelSculpt(step, backwards: backwards)
+                apply(backwards ? record.before : record.after)
+            case .shape(let step):
+                guard let current = game.shapes[step.key], current == (backwards ? step.after : step.before) else {
+                    throw StudioError.message("The scene no longer matches “\(record.label)”. Nothing was changed.")
+                }
+                try game.modelShape(backwards ? step.before : step.after, as: step.key)
+                apply(backwards ? record.before : record.after)
             }
             if backwards { history.pushRedo(record) } else { history.pushUndo(record) }
         } catch {
@@ -371,6 +427,20 @@ enum StudioError: LocalizedError {
             if history.undo.count == before { return }
         }
     }
+
+    private func pushHistory(_ record: HistoryRecord) {
+        let dropped = history.push(record)
+        guard dropped > 0 else { return }
+        let total = history.droppedSculptSteps
+        let limit = ByteCountFormatter.string(fromByteCount: Int64(history.sculptBudget), countStyle: .memory)
+        let noun = total == 1 ? "sculpt undo step" : "sculpt undo steps"
+        historyNotice = "Dropped \(total) oldest \(noun) to stay under the \(limit) limit"
+    }
+
+    /// Keep a step made outside the scene, such as a paint stroke.
+    func record(_ step: HistoryRecord) { pushHistory(step); changed() }
+    /// Update session-only history metadata such as sculpt checkpoints.
+    func updateHistory(_ body: (inout History) -> Void) { body(&history); objectWillChange.send() }
 
     func beginGesture() {
         guard !playing, pending == nil else { return }
@@ -399,6 +469,13 @@ enum StudioError: LocalizedError {
         } else { try restore(old.image) }
     }
 
+    /// Record a step made in place outside `edit`, such as a sculpt stroke, as one undo step.
+    func record(_ label: String, _ change: HistoryRecord.Change, before: EditorState) {
+        token = UUID()
+        pushHistory(HistoryRecord(label: label, change: change, before: before, after: editorState, coalesce: nil, time: Date()))
+        changed()
+    }
+
     /// Record the difference since `old` as one step. Nothing is recorded for a no-op.
     private func commit(_ old: Baseline, label: String?, coalesce: String? = nil) throws {
         let after = try game.save()
@@ -408,7 +485,7 @@ enum StudioError: LocalizedError {
         if local && deltas.isEmpty && opening == old.image.state.opening { return }
         token = UUID()
         let change: HistoryRecord.Change = local ? .entities(deltas, residual: SceneBytes.residualHash(after)) : .scene(old.image)
-        history.push(HistoryRecord(label: label ?? describe(deltas, local: local), change: change,
+        pushHistory(HistoryRecord(label: label ?? describe(deltas, local: local), change: change,
                                    before: old.image.state, after: editorState, coalesce: coalesce, time: Date()))
         changed()
     }
@@ -461,6 +538,100 @@ enum StudioError: LocalizedError {
         }
     }
 
+    /// True when replacing shape `key` affects only that shape's rebuilt geometry and has no
+    /// simulation, binding or vibration state that requires a full scene checkpoint to restore.
+    private func canUndoShapeInPlace(_ key: String) -> Bool {
+        guard game.shapes[key] != nil else { return false }
+        let affected = Set([key] + game.shapeDependants(of: key))
+        if game.bindings.values.contains(where: { affected.contains($0.shape) }) { return false }
+        for entity in game.entities.values {
+            if affected.contains(entity.mesh) {
+                if entity.solid == true || entity.body != nil || entity.deformable != nil { return false }
+                if entity.cloth != nil || entity.hair != nil || entity.garment != nil || entity.vibration != nil { return false }
+            }
+            if let mesh = entity.vibration?.mesh, affected.contains(mesh) { return false }
+            if let source = entity.retarget?.source, affected.contains(source) { return false }
+        }
+        return true
+    }
+
+    private func report(_ error: Error, stripping prefix: String?) {
+        guard let prefix else { report(error); return }
+        let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        if text.hasPrefix(prefix) { message = String(text.dropFirst(prefix.count)) }
+        else { report(error) }
+    }
+
+    /// Replace one shape as one undo step, storing only the before/after recipe when safe so
+    /// unchanged large assets are neither serialised nor hashed. Falls back to `edit` otherwise.
+    @discardableResult func editShape(_ key: String, to recipe: ShapeRecipe, label: String, stripPrefix: String? = nil) -> Bool {
+        guard !playing else { return false }
+        guard let before = game.shapes[key], pending == nil, canUndoShapeInPlace(key) else {
+            let stamp = token
+            edit(label) {
+                do { try $0.modelShape(recipe, as: key) }
+                catch {
+                    if let stripPrefix {
+                        let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+                        if text.hasPrefix(stripPrefix) { throw StudioError.message(String(text.dropFirst(stripPrefix.count))) }
+                    }
+                    throw error
+                }
+            }
+            return token != stamp && game.shapes[key] != nil
+        }
+        guard recipe != before else { return false }
+        let state = editorState
+        do {
+            try game.modelShape(recipe, as: key)
+            let after = game.shapes[key] ?? recipe
+            guard after != before else { return false }
+            record(label, .shape(ShapeStep(key: key, before: before, after: after)), before: state)
+            return true
+        } catch {
+            report(error, stripping: stripPrefix)
+            return false
+        }
+    }
+
+    /// Rewrite the newest undo step when it edited `key`, keeping it a single undo step without
+    /// serialising the whole scene when recorded as a `.shape` step.
+    @discardableResult func amendShape(_ key: String, to recipe: ShapeRecipe, label: String? = nil, stripPrefix: String? = nil) -> Bool {
+        guard !playing, pending == nil, var record = history.popUndo() else { return false }
+        guard record.after.token == token else { history.pushUndo(record); return false }
+        guard case .shape(var step) = record.change, step.key == key, canUndoShapeInPlace(key) else {
+            history.pushUndo(record)
+            return amend(label: label) {
+                do { try $0.modelShape(recipe, as: key) }
+                catch {
+                    if let stripPrefix {
+                        let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+                        if text.hasPrefix(stripPrefix) { throw StudioError.message(String(text.dropFirst(stripPrefix.count))) }
+                    }
+                    throw error
+                }
+            }
+        }
+        do {
+            try game.modelShape(recipe, as: key)
+            let after = game.shapes[key] ?? recipe
+            step.after = after
+            step.footprint = ShapeStep.estimate(key: key, before: step.before, after: after)
+            record.change = .shape(step)
+            token = UUID()
+            record.after = editorState
+            record.label = label ?? record.label
+            record.time = Date()
+            history.push(record)
+            changed()
+            return true
+        } catch {
+            history.pushUndo(record)
+            report(error, stripping: stripPrefix)
+            return false
+        }
+    }
+
     /// One undo step. Inside a gesture the change joins the gesture's step.
     /// A `coalesce` key merges repeated edits of the same kind made in quick succession.
     func edit(_ label: String? = nil, coalesce: String? = nil, _ action: (Game) throws -> Void) {
@@ -505,7 +676,7 @@ enum StudioError: LocalizedError {
             record.after = editorState
             record.label = label ?? record.label
             record.time = Date()
-            history.push(record)
+            pushHistory(record)
             changed()
             return true
         } catch {
@@ -855,8 +1026,10 @@ enum StudioError: LocalizedError {
             recipe.profile = [V2(0.08, 0), V2(-0.25, 0.1)]
         case "extrude": recipe.profile = [V2(-0.6, -0.45), V2(0.6, -0.45), V2(0.45, 0.45), V2(-0.45, 0.45)]
         case "lathe": recipe.profile = [V2(0.3, -0.6), V2(0.5, -0.15), V2(0.42, 0.25), V2(0.22, 0.5), V2(0.28, 0.6)]
+        case "skin": recipe.skin = .figure
         default: break
         }
+        if let starter = Self.starterRecipe(kind) { recipe = starter }
         let key = name(kind == "roundedBox" ? "Rounded Box" : kind.capitalized, asset: true)
         edit { game in
             try game.modelShape(recipe, as: key)

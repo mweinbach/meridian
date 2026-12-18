@@ -70,7 +70,7 @@ struct MetalEmitters {
             let step = 2 * Self.tangent / Float(Self.tile)
             let near: [Draw] = scene.allDraws.enumerated().compactMap { i, draw in
                 guard i != slot.draw, draw.material.kind.castsShadow, draw.metalLayer != .strand,
-                      !draw.mesh.indices.isEmpty else { return nil }
+                      draw.mesh.indexCount > 0 else { return nil }
                 let gap = length(draw.offset - slot.origin) - draw.radius
                 guard gap < slot.reach else { return nil }
                 return scene.shadowCaster(draw, texel: max(0.25, gap) * step)

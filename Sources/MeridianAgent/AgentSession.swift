@@ -106,8 +106,11 @@ public final class AgentSession {
     private let encoder = JSONEncoder()
     var game = Game()
     private var renderer = AgentRenderer()
+    var sculptDesk = SculptDesk()
+    var groomDesk = GroomDesk()
     var lastDamage: DamageReport?
     var frame: FrameMetrics?
+    var paintCanvases: [PaintCanvasEntry] = []
     var onRender: ((HDRFrame, RenderSettings, Game?) throws -> Void)?
     var onSound: ((Data) -> Void)?
     /// A finished PNG to show, such as a movie's contact sheet.
@@ -170,10 +173,14 @@ public final class AgentSession {
         pendingProject = nil
         frame = nil
         lastDamage = nil
+        groomDesk = GroomDesk()
         renderer = AgentRenderer()
     }
 
     func perform(_ op: String, _ a: Arguments) throws -> any Encodable {
+        if let (place, value) = JSON.object(a.fields).oversized() {
+            throw Fault("\(place) is \(value), beyond the ±\(Float.greatestFiniteMagnitude) a 32-bit float holds")
+        }
         // A worker may feed another session a list of scene commands. Keep
         // that outer call off the much larger stack frame for game values.
         if Catalog.workCommands[op] != nil { return try workOperation(op, a) }
@@ -183,8 +190,11 @@ public final class AgentSession {
         }
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
+        if Catalog.splineCommands[op] != nil { return try splineOperation(op, a) }
         if Catalog.colliderCommands[op] != nil { return try colliderOperation(op, a) }
         if Catalog.formCommands[op] != nil { return try formOperation(op, a) }
+        if Catalog.remeshCommands[op] != nil { return try remeshOperation(op, a) }
+        if Catalog.sculptCommands[op] != nil { return try sculptOperation(op, a, renderer: renderer) }
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
         if Catalog.rigCommands[op] != nil { return try rigOperation(op, a) }
         if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
@@ -327,13 +337,19 @@ public final class AgentSession {
         case "renderJob": return try renderJob(a)
         case "generateMaterial": return try generateMaterial(a)
         case "generateTexture": return try generateTexture(a)
+        case "bakeDetail": return try bakeDetail(a)
         case "generateEnvironment", "captureEnvironment": return try environmentCommand(op, a)
         case "generateMesh": return try generateMesh(a)
         case "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh": return try meshTool(op, a)
+        case "paintSurface", "paintStrokes", "paintInfo", "flattenPaint": return try paintCommand(op, a, renderer: renderer)
+        case "retopologizeMesh": return try retopologizeMesh(a)
+        case "retopologyTarget": return try retopologyTarget(a)
+        case "retopologyInfo": return try retopologyInfo(a)
         case "refineModel": return try refineModel(a)
         case "paintTexture": return try paintTexture(a)
         case "generateHairAtlas": return try generateHairAtlas(a)
         case "writeGroom": return try writeGroom(a)
+        case "growGroom", "groomStrokes", "groomPreview": return try groomCommand(op, a, renderer: renderer)
         case "bakeORM": return try bakeORM(a)
         case "exportModel": return try exportModel(a)
         case "writeMesh": return try writeMesh(a)
@@ -428,9 +444,10 @@ public final class AgentSession {
         case "shape":
             let recipe = try shapeRecipe(a)
             try game.modelShape(recipe, as: a.string("name"))
-            return changed(recipe)
+            return changed(try noted(recipe, shape: a.string("name")))
         case "shapeEdits": return try shapeEdits(a)
         case "shapeTopology": return try shapeTopology(a)
+        case "uvLayout": return try uvLayout(a)
         case "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers": return try modifierCommand(op, a)
         case "exportOBJ":
             let path = try a.string("path")
@@ -798,10 +815,15 @@ public final class AgentSession {
                 try point.vector("profile[\(i)]")
             }
         }
+        recipe.skin = try a.patch("skin", nil)
         recipe.edits = try a.patch("edits", nil)
         recipe.source = try a.optionalString("source")
         recipe.sourcePart = try a.patch("sourcePart", nil)
         if a.fields["smoothing"] != nil { recipe.smoothing = try a.float("smoothing", default: 0) }
+        recipe.curve = try a.patch("curve", nil)
+        recipe.text = try a.patch("text", nil)
+        recipe.loft = try a.patch("loft", nil)
+        recipe.retopology = try a.patch("retopology", nil)
         return recipe
     }
 
@@ -907,13 +929,7 @@ public final class AgentSession {
             guard game.texture(material + "/color") != nil else {
                 throw Fault("No texture set named \(material) has a color map. Make one with generateMaterial or generateTexture. A library material goes in visualMaterial")
             }
-            e.texture = material + "/color"
-            e.normalMap = material + "/normal"
-            e.orm = material + "/orm"
-            e.emissionMap = game.texture(material + "/emission") == nil ? nil : material + "/emission"
-            e.roughness = 1
-            e.metallic = 1
-            e.color = V3(repeating: 1)
+            e.useTextureSet(material, emission: game.texture(material + "/emission") != nil)
         }
         e.mesh = try a.string("mesh", default: e.mesh)
         e.position = try a.vector("position", default: e.position)
@@ -1149,7 +1165,7 @@ public final class AgentSession {
         let ppm = try destination("ppm"), pfm = try destination("pfm"), hdr = try destination("hdr")
         let png = try destination("png"), exr = try destination("exr")
         let camera = try a.viewpoint(default: game.viewCamera)
-        let scene = game.scene(indirect: !trace, from: camera, aspect: settings.renderAspect)
+        let scene = game.scene(indirect: !trace, from: camera, aspect: settings.renderAspect, forRender: true)
         let (image, label) = try renderer.render(scene, settings: settings, backend: a.string("backend", default: "software"),
                                                  samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false),
                                                  clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0))

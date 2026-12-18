@@ -43,7 +43,8 @@ extension Catalog {
 
     static let rigCommands: [String: Operation] = [
         "skeleton": Operation("List skeletons, or get, set, build from a skinned model's joints, or remove (skeleton: null) one.", [
-            "name": "skeleton name; omit to list", "skeleton": "skeletonValue or null", "fromModel": "skinned model asset key to copy joints from"
+            "name": "skeleton name; omit to list", "skeleton": "skeletonValue or null", "fromModel": "skinned model asset key to copy joints from",
+            "fromShape": "skin shape to build joints from: one per graph point, named by the graph's names"
         ]),
         "editSkeleton": Operation("Edit one joint of a skeleton. Bound shapes are rebuilt and keep their weights.",
                                   required: ["skeleton", "action", "joint"], [

@@ -1,16 +1,16 @@
 import Foundation
 
 extension HDRFrame {
-    /// Lossless sRGB PNG. One uncompressed DEFLATE block per row: our maximum
-    /// render width fits a row and its filter byte within the UInt16 block size.
-    public func png(settings: RenderSettings) -> Data {
+    /// Lossless sRGB PNG. Pass `compress: true` to zlib-compress the scanlines when
+    /// `zlib` is available; the default writes uncompressed blocks for speed.
+    public func png(settings: RenderSettings, compress: Bool = false) -> Data {
         let width = settings.width, height = settings.height
         let row = 3 * width
         let rgb = [UInt8](unsafeUninitializedCapacity: row * height) { buffer, initialized in
             encode(settings, into: buffer, components: 3)
             initialized = buffer.count
         }
-        return Self.png(width: width, height: height, rgb: rgb)
+        return Self.png(width: width, height: height, rgb: rgb, compress: compress)
     }
 
     /// Encode packed 8-bit sRGB triples in top-to-bottom row order. Dimensions must
@@ -32,7 +32,7 @@ extension HDRFrame {
 /// Build one PNG in scanline order. Material baking, painting and map export
 /// can discard each band as soon as these bytes have been written.
 final class PNGScanlines {
-    enum Format: Int { case gray16 = 2, rgb = 3, rgba = 4 }
+    enum Format: Int { case gray8 = 1, gray16 = 2, rgb = 3, rgba = 4, rgb16 = 6 }
 
     private let row, height: Int
     private var data = Data([137, 80, 78, 71, 13, 10, 26, 10])
@@ -53,8 +53,8 @@ final class PNGScanlines {
         data.append(contentsOf: "IHDR".utf8)
         word(UInt32(width))
         word(UInt32(height))
-        let type: UInt8 = format == .gray16 ? 0 : (format == .rgba ? 6 : 2)
-        data.append(contentsOf: [format == .gray16 ? 16 : 8, type, 0, 0, 0])
+        let type: UInt8 = format == .gray16 || format == .gray8 ? 0 : (format == .rgba ? 6 : 2)
+        data.append(contentsOf: [format == .gray16 || format == .rgb16 ? 16 : 8, type, 0, 0, 0])
         checksum(from: 12)
         word(0) // IDAT length is known when the last scanline arrives.
         data.append(contentsOf: "IDAT".utf8)

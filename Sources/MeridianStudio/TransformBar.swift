@@ -80,6 +80,17 @@ struct HistoryList: View {
                     .font(.system(size: 10)).foregroundStyle(Ink.muted)
             }.padding(.horizontal, 12).frame(height: 32)
             Divider()
+            if let notice = editor.historyNotice {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "clock.badge.exclamationmark").foregroundStyle(Ink.gold).font(.system(size: 11))
+                    Text(notice).font(.system(size: 10.5)).foregroundStyle(Ink.gold).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button { editor.historyNotice = nil } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.muted)
+                    }.buttonStyle(.plain).help("Dismiss notice")
+                }.padding(.horizontal, 10).padding(.vertical, 6).background(Ink.gold.opacity(0.08))
+                Divider()
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {
@@ -105,6 +116,12 @@ struct HistoryList: View {
                     .help(compact ? "Stored as object changes" : "Stored as a scene image")
                 Text(label).lineLimit(1)
                 Spacer(minLength: 0)
+                let marks = editor.history.checkpointLabels(at: index)
+                if !marks.isEmpty {
+                    Text(marks.joined(separator: ", ")).font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.gold)
+                        .padding(.horizontal, 4).padding(.vertical, 1).background(Ink.gold.opacity(0.14), in: RoundedRectangle(cornerRadius: 3))
+                        .lineLimit(1)
+                }
             }.font(.system(size: 11, weight: current ? .semibold : .regular))
                 .foregroundStyle(current ? Ink.mint : applied ? Ink.text : Ink.muted.opacity(0.7))
                 .padding(.horizontal, 8).frame(height: 22)

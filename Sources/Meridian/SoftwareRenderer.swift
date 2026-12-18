@@ -15,7 +15,7 @@ public final class SoftwareRenderer: Sendable {
         precondition(scene.camera.isValid)
         let width = settings.renderWidth, height = settings.renderHeight
         let aspect = Float(width) / Float(height)
-        let shadows = SoftwareShadows(scene, resolution: max(width, height))
+        let shadows = SoftwareShadows(scene, width: width, height: height)
         var reflection: HDRFrame?
         if let mirrored = scene.reflection() {
             let scale = min(0.5, 1024 / Float(max(width, height)))
@@ -23,20 +23,21 @@ public final class SoftwareRenderer: Sendable {
             let h = max(1, Int((Float(height) * scale).rounded()))
             let mirror = Projection(mirrored, width: w, height: h, aspect: aspect)
             reflection = pass(mirrored, mirror, shadows: shadows, reflection: nil,
-                              emitters: SoftwareEmitters(mirrored, aspect: aspect, rays: nil))
+                              emitters: SoftwareEmitters(mirrored, aspect: aspect, rays: nil), exposure: settings.exposure)
         }
         let view = Projection(scene, width: width, height: height, aspect: aspect)
         return pass(scene, view, shadows: shadows, reflection: reflection,
-                    emitters: SoftwareEmitters(scene, aspect: aspect, rays: rays))
+                    emitters: SoftwareEmitters(scene, aspect: aspect, rays: rays), exposure: settings.exposure)
     }
 
     private func pass(_ scene: RenderScene, _ view: Projection, shadows: SoftwareShadows?,
-                      reflection: HDRFrame?, emitters: SoftwareEmitters?) -> HDRFrame {
+                      reflection: HDRFrame?, emitters: SoftwareEmitters?, exposure: Float) -> HDRFrame {
         let visible = scene.visibleDraws(aspect: view.aspect, height: view.height)
         let foam = Draw.whitewater(in: visible, forward: view.forward)
         let draws = foam.isEmpty ? visible : visible.filter { $0.material.kind != .whitewater } + foam
         let coastal = scene.ocean.map { $0.hasCoastalSurface && scene.camera.position.y > $0.level } ?? false
-        let batch = Batch(view, draws, softContact: !foam.isEmpty && coastal && draws.contains { $0.material.kind == .water })
+        let batch = Batch(view, draws, softContact: !foam.isEmpty && coastal && draws.contains { $0.material.kind == .water },
+                          wet: (scene.weather?.wetness ?? 0) > 0.001)
         let frost = SoftwareFrost(width: view.width, height: view.height, side: tileSide, draws: draws)
         let lighting = SoftwareLighting(scene, extent: view.extent, shadows: shadows, reflection: reflection,
                                         emitters: emitters)
@@ -44,13 +45,29 @@ public final class SoftwareRenderer: Sendable {
         let grade = scene.clipBelowWater ? nil : scene.effects?.cameraParameters(scene.camera, height: view.height)
         nonisolated(unsafe) let depth = (filter || grade != nil) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
         defer { depth?.deallocate() }
+        var views = SoftwareModeling(draws, exposure: exposure, right: view.right, up: view.up, forward: view.forward,
+                                     rowStep: view.rowStep, width: view.width, height: view.height)
+        let guide = views?.needsGuide == true ? UnsafeMutablePointer<V4>.allocate(capacity: view.width * view.height) : nil
+        defer { guide?.deallocate() }
+        guide?.initialize(repeating: .zero, count: view.width * view.height)
+        views?.guide = guide
+        let modeling = views
+        if let modeling, guide != nil {
+            // Cavity compares the facing of neighbouring pixels, so every tile's is laid down first.
+            let guideTile: @Sendable (Int) -> Void = { batch.guide($0, draws: draws, modeling: modeling) }
+            #if canImport(Dispatch)
+            DispatchQueue.concurrentPerform(iterations: batch.bins.count, execute: guideTile)
+            #else
+            for tile in batch.bins.indices { guideTile(tile) }
+            #endif
+        }
         let pixels = [V3](unsafeUninitializedCapacity: view.width * view.height) { buffer, count in
             // concurrentPerform joins before the pointer leaves its lifetime.
             // Each tile initializes a distinct rectangle, including sky pixels.
             nonisolated(unsafe) let output = buffer.baseAddress!
             let renderTile: @Sendable (Int) -> Void = { tile in
                 batch.render(tile, draws: draws, lighting: lighting, output: output,
-                             opticalDepth: depth, frost: frost)
+                             opticalDepth: depth, frost: frost, modeling: modeling)
             }
             #if canImport(Dispatch)
             DispatchQueue.concurrentPerform(iterations: batch.bins.count, execute: renderTile)
@@ -60,11 +77,18 @@ public final class SoftwareRenderer: Sendable {
             frost?.resolve(into: output)
             count = view.width * view.height
         }
-        guard let depth else { return HDRFrame(width: view.width, height: view.height, pixels: pixels) }
-        let depths = UnsafeBufferPointer(start: depth, count: pixels.count)
-        let graded = grade.map { SceneEffects.finish(pixels, depth: depths, width: view.width, height: view.height, params: $0) } ?? pixels
-        let result = filter ? LensFilter.apply(graded, depth: depths, width: view.width, height: view.height,
-                                                optics: scene.camera.opticalParameters(height: view.height)) : graded
+        var result: [V3]
+        if let depth {
+            let depths = UnsafeBufferPointer(start: depth, count: pixels.count)
+            let graded = grade.map { SceneEffects.finish(pixels, depth: depths, width: view.width, height: view.height, params: $0) } ?? pixels
+            result = filter ? LensFilter.apply(graded, depth: depths, width: view.width, height: view.height,
+                                               optics: scene.camera.opticalParameters(height: view.height)) : graded
+        } else {
+            result = pixels
+        }
+        if !scene.clipBelowWater && scene.bloomEnabled {
+            SoftwareBloom.apply(&result, width: view.width, height: view.height)
+        }
         return HDRFrame(width: view.width, height: view.height, pixels: result)
     }
 }
@@ -163,7 +187,7 @@ private struct Batch {
     let softContact: Bool
     var triangles: [Triangle] = []
 
-    init(_ view: Projection, _ draws: [Draw], softContact: Bool) {
+    init(_ view: Projection, _ draws: [Draw], softContact: Bool, wet: Bool = false) {
         self.softContact = softContact
         hasWater = draws.contains { $0.material.kind == .water || $0.material.kind == .liquid }
         hasRain = draws.contains { $0.material.isRainStreak }
@@ -174,7 +198,7 @@ private struct Batch {
         // A dense floor may cover the screen while most of its millions
         // of triangles lie outside the lens. Grow only if more survive.
         let estimate = draws.reduce(0) { count, draw in
-            let faces = draw.mesh.indices.count / 3
+            let faces = draw.mesh.indexCount / 3
             return count + (draw.mesh.rasterPartition == nil ? faces : min(65_536, faces))
         }
         triangles.reserveCapacity(estimate)
@@ -189,12 +213,14 @@ private struct Batch {
             } else { spans.append(RasterSpan(draw.mesh)) }
             let water = draw.material.kind == .water
             let needsBasis = draw.material.kind == .hair || draw.material.corneaRadius > 0 ||
-                (draw.material.normalMap != nil && !water && draw.material.kind != .terrain)
+                (draw.material.normalMap != nil && !water && draw.material.kind != .terrain) ||
+                (wet && (draw.material.kind == .skin || draw.material.kind == .fabric))
+            let source = draw.mesh.vertices
             for span in spans {
                 vertices.removeAll(keepingCapacity: true)
                 vertices.reserveCapacity(span.vertices.count)
                 for j in span.vertices {
-                    let vertex = draw.mesh.vertices[j]
+                    let vertex = source[j]
                     let p = view.project(draw.transform(vertex.position))
                     // Water stores signed bed depth in normal.y, not a unit normal.
                     let normal = water ? vertex.normal : draw.transformNormal(vertex.normal)
@@ -251,8 +277,24 @@ private struct Batch {
         }
     }
 
+    /// Lays down, for one tile, the facing of the nearest surface a cavity view shades.
+    func guide(_ tile: Int, draws: [Draw], modeling: SoftwareModeling) {
+        let left = (tile % view.columns) * tileSide, top = (tile / view.columns) * tileSide
+        for id in bins[tile] {
+            let triangle = triangles[id]
+            guard modeling.usesCavity(triangle.draw), let source = modeling.sources[triangle.draw] else { continue }
+            let facet = source.look.view.flat
+                ? modeling.facet(draws[triangle.draw], source, triangle: triangle.source, toward: view.forward) : nil
+            triangle.fragments(left, top, view) { pixel, depth, weights in
+                let smooth = triangle.normal(weights)
+                modeling.record(x: left + pixel % tileSide, y: top + pixel / tileSide, depth: depth,
+                                normal: facet ?? (triangle.backFace != source.look.mirrored ? -smooth : smooth))
+            }
+        }
+    }
+
     func render(_ tile: Int, draws: [Draw], lighting: SoftwareLighting, output: UnsafeMutablePointer<V3>,
-                opticalDepth: UnsafeMutablePointer<Float>?, frost: SoftwareFrost?) {
+                opticalDepth: UnsafeMutablePointer<Float>?, frost: SoftwareFrost?, modeling: SoftwareModeling? = nil) {
         let left = (tile % view.columns) * tileSide, top = (tile / view.columns) * tileSide
         let right = min(left + tileSide, view.width), bottom = min(top + tileSide, view.height)
         let layer = tileSide * tileSide
@@ -266,9 +308,13 @@ private struct Batch {
         let rainOffset = water ? layer * 2 : layer
         let glassOffset = rainOffset + (rain ? layer : 0)
         let capacity = empty ? 0 : glassOffset + (glass ? layer : 0)
+        let hasLakeQuad = water && lighting.ocean == nil
         withUnsafeTemporaryAllocation(of: Hit.self, capacity: capacity) { hits in
             hits.initialize(repeating: Hit())
             defer { hits.deinitialize() }
+            withUnsafeTemporaryAllocation(of: LakeQuad.self, capacity: hasLakeQuad ? layer : 0) { lakeQuads in
+                if hasLakeQuad { lakeQuads.initialize(repeating: LakeQuad()) }
+                defer { if hasLakeQuad { lakeQuads.deinitialize() } }
             var foam = [V4]()
             for id in bins[tile] {
                 let triangle = triangles[id]
@@ -304,6 +350,38 @@ private struct Batch {
                 let offset = material.kind == .glass ? glassOffset : material.isRainStreak ? rainOffset : liquid ? layer : 0
                 triangle.rasterize(id, left, top, hits, offset, material, view)
             }
+            if hasLakeQuad {
+                // Precompute lake wave normals and reflection UVs across the tile so
+                // 2x2 quads evaluate the same normal variance and 4-tap filter as Metal.
+                let hasReflection = lighting.reflection != nil
+                for y in top..<bottom {
+                    let sy = (1 - (2 * Float(y) + 1) / Float(view.height)) * view.extent.y
+                    let row = view.forward + view.up * sy
+                    for x in left..<right {
+                        let index = (y - top) * tileSide + x - left
+                        let hit = hits[index]
+                        let lake = hits[index + layer]
+                        guard lake.depth > hit.depth else { continue }
+                        let triangle = triangles[lake.index]
+                        let material = draws[triangle.draw].material
+                        guard material.kind == .water else { continue }
+                        let ray = row + view.rayStep * (Float(x) + 0.5 - Float(view.width) * 0.5)
+                        let z = 1 / lake.depth
+                        let position = ray * z
+                        let dpdx = (view.rayStep - ray * (triangle.gradientX.z * z)) * z
+                        let dpdy = (view.up * -view.rowStep - ray * (triangle.gradientY.z * z)) * z
+                        let n = lighting.lakeNormal(p: lighting.originXZ + V2(position.x, position.z),
+                                                    uv: triangle.uv(lake.weights, z),
+                                                    dXZdx: V2(dpdx.x, dpdx.z), dXZdy: V2(dpdy.x, dpdy.z),
+                                                    map: material.normalMap)
+                        let uv = hasReflection
+                            ? lighting.reflectionUV(normalized(ray), normal: n,
+                                                    depth: max(0, triangle.waterNormal(lake.weights, z).y))
+                            : .zero
+                        lakeQuads[index] = LakeQuad(normal: n, uv: uv, valid: true)
+                    }
+                }
+            }
             for y in top..<bottom {
                 let sy = (1 - (2 * Float(y) + 1) / Float(view.height)) * view.extent.y
                 let row = view.forward + view.up * sy
@@ -316,6 +394,8 @@ private struct Batch {
                     let pane = glass ? hits[index + glassOffset] : Hit()
                     var color: V3
                     var skin = false
+                    // A modeling look is not scene light, so the air between adds nothing to it.
+                    var painted = false
                     if water && hits[index + layer].depth > hit.depth {
                         let lake = hits[index + layer]
                         let triangle = triangles[lake.index]
@@ -324,14 +404,14 @@ private struct Batch {
                         let depth = lighting.ocean == nil ? max(0, waterNormal.y) : 16
                         let path = hit.index < 0 ? Float.infinity : max(0, (1 / hit.depth - z) * rayLength)
                         var bed: V3?
-                        let opticallyDeep = lighting.bedAbsorption != nil && draws[triangle.draw].material.kind == .water
-                        if path < (opticallyDeep ? 2.6 : 14) {
+                        let material = draws[triangle.draw].material
+                        let readsBed = material.kind == .liquid || lighting.bedAbsorption != nil
+                        if readsBed, path < (lighting.bedAbsorption != nil ? 2.6 : 14) {
                             let bottom = triangles[hit.index]
                             bed = bottom.shade(hit.weights, 1 / hit.depth, draws[bottom.draw],
                                                lighting, direction, ray, view).light
                         }
                         let surface: V3
-                        let material = draws[triangle.draw].material
                         var submerged: SubmergedGlass?
                         if pane.depth > hit.depth && lake.depth > pane.depth {
                             let window = triangles[pane.index]
@@ -350,14 +430,55 @@ private struct Batch {
                             surface = lighting.liquid(finish, position: ray * z, ray: direction, path: min(path, chord),
                                                       bed: bed, glass: submerged) + material.emission
                         } else {
+                            let dpdx = (view.rayStep - ray * (triangle.gradientX.z * z)) * z
+                            let dpdy = (view.up * -view.rowStep - ray * (triangle.gradientY.z * z)) * z
+                            let dw = lighting.ocean == nil && depth < 1.5 ? triangle.waterDepthWidth(z, depth) : 0
+                            var cachedNormal: V3?
+                            var variance: Float = 0
+                            var rDX = V2.zero, rDY = V2.zero
+                            if hasLakeQuad && lakeQuads[index].valid {
+                                let q = lakeQuads[index]
+                                cachedNormal = q.normal
+                                let nx = index ^ 1
+                                if (x ^ 1) < right && lakeQuads[nx].valid {
+                                    let qx = lakeQuads[nx]
+                                    let dn = qx.normal - q.normal
+                                    variance += dot(dn, dn)
+                                    rDX = (qx.uv - q.uv) * 0.25
+                                }
+                                let ny = index ^ tileSide
+                                if (y ^ 1) < bottom && lakeQuads[ny].valid {
+                                    let qy = lakeQuads[ny]
+                                    let dn = qy.normal - q.normal
+                                    variance += dot(dn, dn)
+                                    rDY = (qy.uv - q.uv) * 0.25
+                                }
+                            }
                             surface = lighting.water(material, uv: triangle.uv(lake.weights, z),
                                                      position: ray * z, ray: direction, depth: depth, path: path,
                                                      bed: bed, normal: waterNormal, pixelWidth: view.rowStep * z,
+                                                     dXZdx: V2(dpdx.x, dpdx.z), dXZdy: V2(dpdy.x, dpdy.z),
+                                                     depthWidth: dw, cachedNormal: cachedNormal,
+                                                     normalVariance: variance, reflectionDX: rDX, reflectionDY: rDY,
                                                      glass: submerged)
                         }
                         color = lighting.fog(surface, direction, rayLength * z)
                     } else if hit.index < 0 {
                         color = lighting.sky(direction)
+                    } else if let modeling, let source = modeling.sources[triangles[hit.index].draw] {
+                        let triangle = triangles[hit.index], draw = draws[triangle.draw]
+                        let distance = 1 / hit.depth
+                        var lit: V3?
+                        if source.look.overScene {
+                            let facet = source.look.view.flat
+                                ? modeling.facet(draw, source, triangle: triangle.source, toward: direction) : nil
+                            let surface = triangle.shade(hit.weights, distance, draw, lighting, direction, ray, view, facet: facet)
+                            skin = surface.skin
+                            lit = lighting.fog(surface.light, direction, rayLength * distance)
+                        } else { painted = true }
+                        color = modeling.shade(source, draw, triangle: triangle.source, position: ray * distance,
+                                               direction: direction, depth: distance, normal: triangle.normal(hit.weights),
+                                               uv: triangle.uv(hit.weights, distance), lit: lit, x: x, y: y)
                     } else {
                         let triangle = triangles[hit.index]
                         let distance = 1 / hit.depth
@@ -369,7 +490,7 @@ private struct Batch {
                     let pixel = y * view.width + x
                     let waterDepth = water ? hits[index + layer].depth : 0
                     let closest = max(waterDepth, hit.depth)
-                    if lighting.scattering.active {
+                    if lighting.scattering.active && !painted {
                         let distance = closest > 0 ? rayLength / closest : Float.infinity
                         color += lighting.scattering.radiance(direction, distance: distance)
                     }
@@ -416,8 +537,15 @@ private struct Batch {
                     output.advanced(by: pixel).initialize(to: color)
                 }
             }
+            }
         }
     }
+}
+
+private struct LakeQuad {
+    var normal: V3 = .zero
+    var uv: V2 = .zero
+    var valid = false
 }
 
 private struct Hit {
@@ -551,11 +679,14 @@ private struct TangentFrame {
     }
 
     func mapped(_ normal: V3, _ encoded: V3) -> V3 {
+        mappedSigned(normal, encoded * 2 - V3(repeating: 1))
+    }
+
+    func mappedSigned(_ normal: V3, _ m: V3) -> V3 {
         let t = normalized(tangent - normal * dot(normal, tangent))
         let b = cross(normal, t)
         let handedness = dot(b, bitangent)
         guard handedness != 0 else { return normal }
-        let m = encoded * 2 - V3(repeating: 1)
         let n = t * m.x + b * (handedness > 0 ? m.y : -m.y) + normal * m.z
         return n == .zero ? normal : normalized(n)
     }
@@ -607,8 +738,22 @@ private extension Triangle {
                         dy: (view.up * -view.rowStep - ray * (gradientY.z * z)) * z)
     }
 
+    /// The smoothed normal. Normalization cancels the common denominator of the weights.
+    func normal(_ weights: V3) -> V3 {
+        normalized(n0 * weights.x + n1 * weights.y + n2 * weights.z)
+    }
+
     func waterNormal(_ weights: V3, _ z: Float) -> V3 {
         (n0 * weights.x + n1 * weights.y + n2 * weights.z) * z
+    }
+
+    func waterDepthWidth(_ z: Float, _ depth: Float) -> Float {
+        let ny = V3(n0.y, n1.y, n2.y)
+        let dWx = V3(Float(bc.dx), Float(ca.dx), Float(ab.dx)) * reciprocal
+        let dWy = V3(Float(bc.dy), Float(ca.dy), Float(ab.dy)) * reciprocal
+        let dx = (dot(dWx, ny) - depth * gradientX.z) * z
+        let dy = (dot(dWy, ny) - depth * gradientY.z) * z
+        return abs(dx) + abs(dy)
     }
 
     func uv(_ weights: V3, _ z: Float) -> SoftwareUV {
@@ -620,13 +765,15 @@ private extension Triangle {
         return SoftwareUV(uv: uv, dx: dx, dy: dy)
     }
 
+    /// `facet` is the plane of the triangle for a modeling view that shades flat.
     func shade(_ weights: V3, _ z: Float, _ draw: Draw, _ lighting: SoftwareLighting,
-               _ direction: V3, _ ray: V3, _ view: Projection) -> (light: V3, skin: Bool) {
+               _ direction: V3, _ ray: V3, _ view: Projection, facet: V3? = nil) -> (light: V3, skin: Bool) {
         let material = draw.material
         // Normalization cancels the common denominator for the normal.
-        var n = normalized(n0 * weights.x + n1 * weights.y + n2 * weights.z)
+        var n = facet ?? normalized(n0 * weights.x + n1 * weights.y + n2 * weights.z)
         let box = taps(draw, n, z, ray, view), fork = forked(draw, z, ray, view)
-        if (material.kind == .foliage || material.kind == .hair || material.kind == .fabric) && dot(n, direction) > 0 { n = -n }
+        let crown = material.kind == .foliage && material.orm == nil && material.roughness >= 0.99
+        if ((material.kind == .foliage && !crown) || material.kind == .hair || material.kind == .fabric) && dot(n, direction) > 0 { n = -n }
         let position = ray * z
         let coords = uv(weights, z)
         let weather = lighting.surfaceWeather(at: position, kind: material.kind)
@@ -652,7 +799,13 @@ private extension Triangle {
             if material.kind == .hair { surface.character.orient(basis.bitangent, normal: surface.normal) }
         }
         surface.applyWeather(weather.wetness)
+        if crown { surface.roughness = 1 }
         surface.applyBasinFilm(lighting, material: material, at: position)
+        surface.applyWaterFilm(lighting, kind: material.kind, wetness: weather.wetness, at: position, uv: coords, dXZ: {
+            let dpdx = (view.rayStep - ray * (gradientX.z * z)) * z
+            let dpdy = (view.up * -view.rowStep - ray * (gradientY.z * z)) * z
+            return (V2(dpdx.x, dpdx.z), V2(dpdy.x, dpdy.z))
+        }, mappedNormal: basis.mappedSigned)
         var emitted: V3?
         if let map = material.emissionMap, material.emission != .zero {
             let texel = box?.rgb(map) ?? fork?.rgb(map) ?? coords.rgb(map)

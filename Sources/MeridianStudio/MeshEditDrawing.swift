@@ -57,6 +57,7 @@ extension MeshEditInput {
             ring(gizmo.center, 5.5, .white, 1.4)
         }
         if let snap = editor.snapIndicator, let p = view.project(snap.point) { ring(p, 6, .systemOrange, 1.6) }
+        drawRetopology(session, view: view)
         switch region {
         case .box(let a, let b):
             let rect = CGRect(x: CGFloat(min(a.x, b.x)), y: CGFloat(min(a.y, b.y)), width: CGFloat(abs(b.x - a.x)), height: CGFloat(abs(b.y - a.y)))

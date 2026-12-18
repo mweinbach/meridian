@@ -25,7 +25,8 @@ public extension Mesh {
         face(right: z, up: y)
         face(right: x, up: -z)
         face(right: x, up: z)
-        return Mesh(vertices: vertices, indices: indices)
+        // Each face is a quad cut from its first corner to its third.
+        return Mesh(vertices: vertices, indices: indices, strandColumns: 0, polygonEdges: (0..<12).map { $0 % 2 == 0 ? 3 : 6 })
     }
 
     /// Unit-radius UV sphere with 3...1024 longitude segments and a seam at -Z.
@@ -70,7 +71,10 @@ public extension Mesh {
             let a = UInt32(column), b = UInt32((rows - 2) * stride + column)
             indices.append(contentsOf: [pole, a, a + 1, b, pole + 1, b + 1])
         }
-        return Mesh(vertices: vertices, indices: indices)
+        // The rings are quads cut from their first corner to their third; the caps are triangles.
+        let quads = 2 * columns * (rows - 2)
+        let sides = (0..<indices.count / 3).map { UInt8($0 >= quads ? 7 : $0 % 2 == 0 ? 3 : 6) }
+        return Mesh(vertices: vertices, indices: indices, strandColumns: 0, polygonEdges: sides)
     }
 
     /// Imports the polygonal geometry of a Wavefront OBJ as a single mesh, preserving winding.

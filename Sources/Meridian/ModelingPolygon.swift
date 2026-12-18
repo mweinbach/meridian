@@ -48,7 +48,7 @@ struct ProjectedCorner {
     /// Clip well-shaped ears first rather than building a fan of slivers.
     /// Check containment lazily: a blocked ear contains a reflex or collinear
     /// vertex, so only removing one of its neighbors can make it eligible.
-    static func triangulate(_ polygon: inout [Self], into indices: inout [UInt32]) throws(ModelingError) {
+    static func triangulate(_ polygon: inout [Self], into indices: inout [UInt32], tieBreak: Double = 0) throws(ModelingError) {
         try validate(polygon)
         if polygon.count > 4 {
             func score(_ i: Int) -> Double {
@@ -57,8 +57,18 @@ struct ProjectedCorner {
             }
             var scores = polygon.indices.map(score)
             while polygon.count > 4 {
-                guard let i = scores.indices.max(by: { scores[$0] < scores[$1] }), scores[i] > 0 else {
-                    throw ModelingError("Cannot triangulate face")
+                let i: Int
+                if tieBreak > 0 {
+                    guard let best = scores.max(), best > 0 else {
+                        throw ModelingError("Cannot triangulate face")
+                    }
+                    let cutoff = best * (1 - tieBreak)
+                    i = scores.indices.first { scores[$0] >= cutoff }!
+                } else {
+                    guard let picked = scores.indices.max(by: { scores[$0] < scores[$1] }), scores[picked] > 0 else {
+                        throw ModelingError("Cannot triangulate face")
+                    }
+                    i = picked
                 }
                 let n = polygon.count, prev = (i + n - 1) % n, next = (i + 1) % n
                 let a = polygon[prev], b = polygon[i], c = polygon[next]
@@ -88,7 +98,8 @@ struct ProjectedCorner {
             let ac = min(a.quality(b, c), c.quality(d, a))
             let bd = min(b.quality(c, d), d.quality(a, b))
             guard max(ac, bd) > 0 else { throw ModelingError("Degenerate face") }
-            if ac >= bd {
+            let preferAC = tieBreak > 0 ? (ac > 0 && (bd <= 0 || ac + tieBreak * max(ac, bd) >= bd)) : (ac >= bd)
+            if preferAC {
                 indices.append(contentsOf: [a.index, b.index, c.index, c.index, d.index, a.index])
             } else {
                 indices.append(contentsOf: [b.index, c.index, d.index, d.index, a.index, b.index])

@@ -96,8 +96,10 @@ struct Workspace: View {
                 VStack(spacing: 0) {
                     stageBar
                     Divider()
-                    Viewport(editor: editor, renderer: renderer).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Ink.inset)
+                    HStack(spacing: 0) {
+                        Viewport(editor: editor, renderer: renderer).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        UVEditorPanel(editor: editor)
+                    }.background(Ink.inset)
                     if editor.showingTimeline {
                         TimelinePanel(editor: editor)
                     }
@@ -116,10 +118,20 @@ struct Workspace: View {
                         MissionRun(editor: editor, mission: mission)
                     } else if editor.posed != nil {
                         PoseInspector(editor: editor)
+                    } else if editor.sculptMode != nil {
+                        SculptModePanel(editor: editor)
                     } else if editor.meshShown != nil {
                         MeshEditPanel(editor: editor)
+                    } else if editor.painting != nil {
+                        PaintModePanel(editor: editor)
+                    } else if editor.grooming != nil {
+                        GroomModePanel(editor: editor)
                     } else if editor.weightPainting != nil {
                         WeightPaintPanel(editor: editor)
+                    } else if editor.curveEditing != nil {
+                        CurveEditPanel(editor: editor)
+                    } else if let session = editor.detailBake {
+                        DetailBakePanel(editor: editor, session: session)
                     } else { Inspector(editor: editor).disabled(editor.playing) }
                 }.frame(width: 295)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -140,6 +152,16 @@ struct Workspace: View {
                     ProgressView(value: progress).frame(width: 110)
                     Text("Exporting \(progress, format: .percent.precision(.fractionLength(0)))")
                     Button("Cancel") { editor.exportTask?.cancel() }.controlSize(.mini)
+                    Divider().frame(height: 13)
+                }
+                if let notice = editor.historyNotice {
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock.badge.exclamationmark").foregroundStyle(Ink.gold)
+                        Text(notice).foregroundStyle(Ink.gold).lineLimit(1).truncationMode(.tail)
+                        Button { editor.historyNotice = nil } label: {
+                            Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.muted)
+                        }.buttonStyle(.plain).help("Dismiss notice")
+                    }
                     Divider().frame(height: 13)
                 }
                 if let usage = editor.textureUsage, usage.entries > 0 {
@@ -220,9 +242,15 @@ struct Workspace: View {
                 TransformBar(editor: editor)
                 Divider().frame(height: 16).padding(.horizontal, 6)
                 MeshEditBar(editor: editor)
+                SculptModeButton(editor: editor)
+                ModelingViewBar(editor: editor)
                 GlyphButton("scope", "Frame selection  F", action: editor.focus).disabled(editor.selection == .world)
                 GlyphButton("rectangle.split.3x3", "Create a breakable wall", action: editor.addWall)
                 GlyphButton("figure.stand", "Pose the selected rig  P", action: editor.enterPoseMode).disabled(!editor.canPose)
+                GlyphButton("paintbrush", "Paint the selected object's surface  B", active: editor.painting != nil,
+                            action: editor.togglePaintMode).disabled(editor.painting == nil && !editor.canPaint)
+                GlyphButton("wind", "Groom the selected hair or character  ⇧G", active: editor.grooming != nil,
+                            action: editor.toggleGroomMode).disabled(editor.grooming == nil && !editor.canGroom)
                 CameraBar(editor: editor)
             }
             Spacer(minLength: 6)
@@ -256,6 +284,8 @@ struct Workspace: View {
             } else if editor.posed != nil {
                 hint("G R S", "Pose"); hint("I", "Key"); hint("⌥ G R S", "Clear"); hint("[ ]", "Parent/child"); hint("M", "Mirror")
                 hint("⌘C ⌘V ⇧⌘V", "Copy/paste"); hint("F", "Frame"); hint("P", "Leave")
+            } else if editor.sculptMode != nil {
+                SculptModeHints()
             } else if let session = editor.meshShown {
                 MeshEditHints(session: session)
             } else if editor.showingTimeline && editor.timelineDocument != nil {

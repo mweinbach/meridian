@@ -213,8 +213,9 @@ final class IrradianceCache {
         var changes = [IrradianceBounds]()
         for i in draws.indices {
             draws[i].irradiance = nil
-            let draw = draws[i], m = draw.material
-            guard m.kind != .water, m.kind != .glass, m.kind != .whitewater, !draw.mesh.indices.isEmpty,
+            // A mesh under the brush lights the scene as its last stroke left it.
+            let draw = draws[i].settled, m = draw.material
+            guard m.kind != .water, m.kind != .glass, m.kind != .whitewater, draw.mesh.indexCount > 0,
                   length(draw.offset - focus) <= draw.radius + reach else { continue }
             let id = ObjectIdentifier(draw.mesh)
             let local = bounds[id] ?? meshes[id] ?? IrradianceBounds(draw.mesh)
@@ -230,7 +231,8 @@ final class IrradianceCache {
                 keys.append(key)
                 if sources.removeValue(forKey: key) == nil { changes.append(box) }
             }
-            if distance <= radius * radius && m.color != .zero {
+            let crown = m.kind == .foliage && m.orm == nil && m.roughness >= 0.99
+            if distance <= radius * radius && m.color != .zero && !crown {
                 candidates.append((key, i, distance))
             }
         }
@@ -255,7 +257,7 @@ final class IrradianceCache {
         }
         // Emitting surfaces within reach light the bounce as they light the frame.
         let budget = environment.emitterBudget ?? EmitterLights.most
-        let emitters = EmitterLights(indices.map { draws[$0] }, budget: budget, shadows: false).lights
+        let emitters = EmitterLights(indices.map { draws[$0].settled }, budget: budget, shadows: false).lights
         let glows = emitters.map { light -> (shape: [Double], light: [Float]) in
             let p = (eye + D3(light.position)) * 1024
             return ([p.x.rounded(), p.y.rounded(), p.z.rounded(), Double(light.center.w)]
@@ -292,7 +294,7 @@ final class IrradianceCache {
         for (key, i, distance) in candidates {
             if remaining <= 0 { break }
             guard scheduled.insert(key).inserted else { continue }
-            let draw = draws[i]
+            let draw = draws[i].settled
             let limit = distance < 100 ? 14 : distance < 400 ? 7 : 3
             let shape = Shape(mesh: ObjectIdentifier(draw.mesh), scale: draw.scale,
                               foliage: draw.material.kind == .foliage, limit: limit)
@@ -314,7 +316,7 @@ final class IrradianceCache {
         guard !jobs.isEmpty else { return }
         if cold || relight || !changes.isEmpty {
             // Preserve the scene's draw order for deterministic coincident hits.
-            let local = indices.map { draws[$0] }
+            let local = indices.map { draws[$0].settled }
             let beginWorld = clock.now
             var lighting = IrradianceTrace(world: rays.world(local), draws: local, height: Float(eye.y),
                                         sun: sun, radiance: radiance, lights: lights.map { LocalLight($0, eye: eye) },

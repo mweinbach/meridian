@@ -5,6 +5,8 @@ extension Assets {
     /// are, a mesh asset, or one part of a model asset. Grooms cannot be sources.
     func shapeStart(_ recipe: ShapeRecipe) throws -> ShapeStart? {
         guard let name = recipe.source else { return nil }
+        // A sculpt hands over its own quads and triangles instead of a welded copy of its mesh.
+        if let sculpt = sculpts[name], recipe.sourcePart == nil { return .polygons(try sculpt.polyMesh()) }
         guard let shape = shapes[name] else { return try shapeSource(recipe).map(ShapeStart.mesh) }
         guard recipe.sourcePart == nil else { throw ModelingError("sourcePart needs a model source; \(name) is a shape") }
         guard shape.kind != "hair" else { throw ModelingError("Shape \(name) is hair and has no polygons to start from") }
@@ -31,15 +33,23 @@ extension Assets {
     /// Operands and textures a recipe reads, resolved from the current assets.
     func shapeInputs(_ recipe: ShapeRecipe) throws -> PolyModifierInputs {
         var inputs = PolyModifierInputs()
+        for key in (recipe.text?.font.map { [$0] } ?? []) + (recipe.text?.fallback ?? []) { inputs.fonts[key] = fonts[key] }
         for reference in recipe.references {
-            let label = "Edit \(reference.edit) (\(reference.kind == .operand ? "boolean" : "displace"))"
+            let label = reference.edit < 0 ? "Retopology target" : "Edit \(reference.edit) (\(recipe.edits?[reference.edit].kind ?? "boolean"))"
             switch reference.kind {
             case .texture:
                 guard let map = textures[reference.name] else { throw ModelingError("\(label): no texture named \(reference.name)") }
                 inputs.textures[reference.name] = map
             case .operand:
                 inputs.operands[PolyModifierInputs.key(reference.name, reference.part)] = try operand(reference, label: label)
+            case .multires:
+                guard let m = multires[reference.name] else { throw ModelingError("\(label): no multires sculpt named \(reference.name)") }
+                inputs.multires[reference.name] = m
             }
+        }
+        if let target = recipe.retopology {
+            try target.validate()
+            inputs.retopology = RetopologyContext(target, target: inputs.operands[PolyModifierInputs.key(target.target, target.part)]!)
         }
         return inputs
     }
@@ -72,11 +82,14 @@ extension Assets {
     /// Build a recipe under `key`, refusing cycles, then rebuild every shape
     /// that reads it, operands before readers.
     mutating func buildModeled(_ recipe: ShapeRecipe, as key: String) throws {
+        let recipe = try recipe.copyingSystemFont()
         var proposed = shapes
         proposed[key] = recipe
         if let cycle = ShapeDependencies.cycle(from: key, in: proposed) { throw ModelingError(ShapeDependencies.describe(cycle)) }
-        meshes[key] = try recipe.build(start: shapeStart(recipe), inputs: shapeInputs(recipe))
+        meshes[key] = try recipe.buildWithMultires(start: shapeStart(recipe), inputs: shapeInputs(recipe))
+        renderMeshes[key] = nil
         shapes[key] = recipe
+        refreshPartMeshes(for: key)
         try rebuildDependants(of: key)
     }
 
@@ -84,8 +97,10 @@ extension Assets {
     mutating func rebuildDependants(of key: String) throws {
         for name in ShapeDependencies.dependants(of: key, in: shapes) {
             let recipe = shapes[name]!
-            do { meshes[name] = try recipe.build(start: shapeStart(recipe), inputs: shapeInputs(recipe)) }
+            do { meshes[name] = try recipe.buildWithMultires(start: shapeStart(recipe), inputs: shapeInputs(recipe)) }
             catch { throw ModelingError("Shape \(name), which reads \(key), no longer builds: \(error)") }
+            renderMeshes[name] = nil
+            refreshPartMeshes(for: name)
         }
         try rebind(shapes: [key] + ShapeDependencies.dependants(of: key, in: shapes))
     }
@@ -134,6 +149,8 @@ extension Game {
         var updated = assets
         updated.shapes[key] = nil
         updated.meshes[key] = nil
+        updated.renderMeshes[key] = nil
+        updated.clearSculptMaterials(for: key)
         assets = updated
     }
 
@@ -184,5 +201,6 @@ extension Game {
         }
         assets.shapes[key] = nil
         assets.meshes[key] = nil
+        assets.renderMeshes[key] = nil
     }
 }

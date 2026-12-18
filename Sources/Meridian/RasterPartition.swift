@@ -41,8 +41,8 @@ struct RasterSpan {
     var indices, vertices: Range<Int>
 
     init(_ mesh: Mesh) {
-        indices = mesh.indices.indices
-        vertices = mesh.vertices.indices
+        indices = 0..<mesh.indexCount
+        vertices = 0..<mesh.vertexCount
     }
 
     init(indices: Range<Int>, vertices: Range<Int>) {
@@ -90,6 +90,12 @@ struct RasterPartition: Sendable {
             blocks.append(block)
         }
         self.init(blocks: blocks)
+    }
+
+    /// Bounds already known for each run of 256 triangles, with the lowest
+    /// and highest vertex it names, as a live mesh keeps them.
+    init(_ pages: [(low: V3, high: V3, first: UInt32, last: UInt32)]) {
+        self.init(blocks: pages.map { Block(low: $0.low, high: $0.high, first: $0.first, last: $0.last) })
     }
 
     private init(blocks: [Block]) {
@@ -144,7 +150,7 @@ struct RasterPartition: Sendable {
         }
         func include(_ block: Block, _ range: Range<Int>) {
             let start = range.lowerBound * Self.blockSize
-            let end = min(range.upperBound * Self.blockSize, mesh.indices.count)
+            let end = min(range.upperBound * Self.blockSize, mesh.indexCount)
             let lo = Int(block.first), hi = Int(block.last) + 1
             if let tail = spans.last, tail.indices.upperBound == start {
                 let combined = min(tail.vertices.lowerBound, lo)..<max(tail.vertices.upperBound, hi)
@@ -163,7 +169,7 @@ struct RasterPartition: Sendable {
         }
         // Unordered scan indices can reference most of the mesh from each
         // block. Never transform more vertices than a single linear sweep.
-        if spans.reduce(0, { $0 + $1.vertices.count }) > mesh.vertices.count {
+        if spans.reduce(0, { $0 + $1.vertices.count }) > mesh.vertexCount {
             spans.removeAll(keepingCapacity: true)
             spans.append(RasterSpan(mesh))
         }

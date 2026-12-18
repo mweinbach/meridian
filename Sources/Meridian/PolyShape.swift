@@ -25,6 +25,7 @@ extension ShapeRecipe {
         guard (kind == "mesh") == (source != nil) else { throw ModelingError("Only a mesh recipe names a source") }
         guard sourcePart == nil || kind == "mesh" else { throw ModelingError("Only a mesh recipe names a source part") }
         guard (kind == "polygons") == (base != nil) else { throw ModelingError("Only a polygons recipe carries base polygons, and it needs them") }
+        guard (kind == "skin") == (skin != nil) else { throw ModelingError("Only a skin recipe carries a skin graph, and it needs one") }
         guard smoothing.map({ (0...Float.pi).contains($0) }) != false else {
             throw ModelingError("Smoothing must be 0...π radians")
         }
@@ -39,25 +40,32 @@ extension ShapeRecipe {
             start = given
         } else if let base {
             start = .polygons(base)
+        } else if let generated = try generatedPolygons(inputs) {
+            start = .polygons(generated)
+        } else if let skin {
+            start = .polygons(try skin.polygons())
         } else {
             start = .mesh(try primitive())
         }
-        return try modeled(start, inputs: inputs, upTo: upTo ?? stack.count)
+        let limit = upTo ?? stack.count
+        if kind == "polygons", let base, limit == 0, retopology == nil { return base }
+        return try modeled(start, inputs: inputs, upTo: limit)
     }
 
     /// Whether export should write the shape as modelled polygons: it has a
     /// stack, applied base polygons, or another shape as its source.
     func hasPolygons(in shapes: [String: ShapeRecipe]) -> Bool {
-        !(edits ?? []).isEmpty || base != nil || source.map { shapes[$0] != nil } == true
+        !(edits ?? []).isEmpty || base != nil || skin != nil || source.map { shapes[$0] != nil } == true
     }
 
     /// The recipe after its first `count` entries are applied: `polygons`, their
-    /// result, becomes the base, those entries go, the rest and the smoothing stay.
+    /// result, becomes the base, those entries go, the rest, the smoothing and the retopology target stay.
     public func applying(_ polygons: PolyMesh, through count: Int) -> ShapeRecipe {
         var next = ShapeRecipe(kind: "polygons", smoothing: smoothing)
         next.base = polygons
         let rest = Array((edits ?? []).dropFirst(count))
         next.edits = rest.isEmpty ? nil : rest
+        next.retopology = retopology
         return next
     }
 }

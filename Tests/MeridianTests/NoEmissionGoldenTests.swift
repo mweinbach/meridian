@@ -4,7 +4,14 @@ import XCTest
 /// Nothing in this scene emits, so emission maps and light sampling must not
 /// move a single bit of it. The digests were taken from the commit before
 /// emission maps existed; the rasterised one was taken again when software
-/// sun shadows started looking up off the surface, as Metal does.
+/// sun shadows started looking up off the surface, and again when the near
+/// shadow volume began fitting bounded scenes and clamping receiver-plane PCF
+/// offsets at concave corners. Both digests were taken again when Software
+/// switched to Metal's daytime procedural sky and height-attenuated fog (and
+/// the rasteriser matched Metal's indirect ambient, grazing Fresnel and
+/// height-correlated Smith masking). The rasterised digest was updated again
+/// when Software matched Metal's fixed 2048 near shadow map size instead of
+/// scaling down to 256 at 48 x 32.
 final class NoEmissionGoldenTests: XCTestCase {
     private func quad(_ corners: [V3], normal: V3) -> Mesh {
         let uvs = [V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)]
@@ -48,6 +55,6 @@ final class NoEmissionGoldenTests: XCTestCase {
         XCTAssertEqual(Self.digest(frame), Self.rasterised)
     }
 
-    static let traced: UInt64 = 6500466876678941183
-    static let rasterised: UInt64 = 11382529512931249619
+    static let traced: UInt64 = 8876475624623032372
+    static let rasterised: UInt64 = 13833476887795444002
 }

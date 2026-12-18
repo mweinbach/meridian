@@ -36,8 +36,10 @@ struct Revolution {
         if join, let previous {
             for i in 0..<UInt32(segments) {
                 let a = previous.base + i, b = base + i
-                if !previous.pole { mesh.triangle(a, a + 1, b) }
-                if !pole { mesh.triangle(a + (previous.pole ? 0 : 1), b + 1, b) }
+                // Between two rings the pair is a quad cut from a + 1 to b.
+                let quad = !previous.pole && !pole
+                if !previous.pole { mesh.triangle(a, a + 1, b, sides: quad ? 5 : 7) }
+                if !pole { mesh.triangle(a + (previous.pole ? 0 : 1), b + 1, b, sides: quad ? 3 : 7) }
             }
         }
         previous = (base, pole)
@@ -68,7 +70,7 @@ struct Revolution {
             let a = base + UInt32(top ? i : j) * (inner > 0 ? 2 : 1)
             let b = base + UInt32(top ? j : i) * (inner > 0 ? 2 : 1)
             if inner > 0 { mesh.quad(a + 1, a, b, b + 1) }
-            else { mesh.triangle(center, a, b) }
+            else { mesh.triangle(center, a, b, sides: 2) }
         }
     }
 

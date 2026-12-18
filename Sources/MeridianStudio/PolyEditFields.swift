@@ -21,6 +21,8 @@ struct PolyEditField: Identifiable {
         case seed((PolyEdit) -> Int, (inout PolyEdit, Int) -> Void)
         /// Unwrap seams: a count, set from the edge selection or cleared.
         case seams((PolyEdit) -> Int)
+        /// A name, committed when typing ends.
+        case text((PolyEdit) -> String, (inout PolyEdit, String) -> Void)
     }
     /// Which assets an asset field offers.
     enum AssetList { case operand, texture }
@@ -69,7 +71,7 @@ extension PolyEdit {
                 all.append(Field(id: "Falloff", control: .choice(["smooth", "linear", "sharp", "root", "constant"],
                                                                   { $0.falloff ?? "smooth" }, { $0.falloff = $1 })))
             }
-            return all
+            return all + gradientFields
         case "extrude":
             return [offset == nil ? Self.number("Distance · m", \.amount) : Self.vector("Offset · m", \.offset),
                     Self.mode("Faces", ["region", "individual"])]
@@ -101,7 +103,13 @@ extension PolyEdit {
                     Self.bounded("Plane point · m", \.point), Self.number("Weld · m", \.amount, default: 1e-4, in: 0...1e6),
                     Self.flag("Clip at the plane", \.modifier.clip, default: false)]
         case "array":
-            return [Self.integer("Copies", 1...256), Self.bounded("Step · m", \.offset),
+            // Fit and path work out the count, and a step there may not be zero.
+            let counted = mode != "fit" && mode != "path"
+            let step = counted ? Self.bounded("Step · m", \.offset) : Field(id: "Step · m", control: .vector({ D3($0.offset ?? .zero) }, {
+                let next = V3(D3(min(1e6, max(-1e6, $1.x)), min(1e6, max(-1e6, $1.y)), min(1e6, max(-1e6, $1.z))))
+                if length(next) > 0 { $0.offset = next }
+            }))
+            return (counted ? [Self.integer("Copies", 1...256)] : []) + [step,
                     Self.bounded("Turn · °", \.rotation, limit: 2 * Self.halfTurn, scale: Self.degrees),
                     Self.number("Weld · m", \.amount, default: 1e-4, in: 0...1e6)] + arrayFields
         case "solidify": return [Self.number("Thickness · m", \.amount, default: 0.1)] + solidifyFields
@@ -111,7 +119,7 @@ extension PolyEdit {
         case "autoSmooth": return [Self.number("Angle · °", \.angle, in: 0...Self.halfTurn, scale: Self.degrees)]
         case "part":
             return [Field(id: "Part", control: .integer(0...65535, { $0.part ?? 0 }, { $0.part = min(65535, max(0, $1)) }))]
-        default: return modifierFields
+        default: return Self.uvKinds.contains(kind) ? uvFields : modifierFields
         }
     }
 }

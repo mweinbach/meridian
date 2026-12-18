@@ -1,5 +1,23 @@
 import Foundation
 
+/// Thread-safe, write-once box holding the cached `StackDigest` of an immutable asset.
+final class DigestBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: StackDigest?
+
+    func get(_ compute: () -> StackDigest) -> StackDigest {
+        lock.lock()
+        if let value { lock.unlock(); return value }
+        lock.unlock()
+        let computed = compute()
+        lock.lock()
+        if let existing = value { lock.unlock(); return existing }
+        value = computed
+        lock.unlock()
+        return computed
+    }
+}
+
 /// A 128-bit content hash. Two independent 64-bit multiply-xorshift lanes;
 /// keys are exact inputs reduced to this, so a stale hit would need a
 /// collision of both lanes at once.
@@ -33,26 +51,47 @@ struct StackDigest: Hashable, Sendable {
     init() {}
 
     init(_ mesh: Mesh) {
-        mix(mesh.vertices.count)
-        for v in mesh.vertices { mix(v.position); mix(v.normal); mix(v.uv) }
-        for i in mesh.indices { mix(UInt64(i)) }
+        self = mesh.digestBox.get {
+            var digest = StackDigest()
+            digest.mix(mesh.vertices.count)
+            for v in mesh.vertices { digest.mix(v.position); digest.mix(v.normal); digest.mix(v.uv) }
+            for i in mesh.indices { digest.mix(UInt64(i)) }
+            return digest
+        }
     }
 
     init(_ mesh: PolyMesh) {
-        mix(mesh.vertexCount)
-        for p in mesh.positions { mix(p) }
-        for s in mesh.faceStart { mix(s) }
-        for c in mesh.corners { mix(c) }
-        for uv in mesh.uvs { mix(uv) }
-        for p in mesh.parts { mix(p) }
-        for e in 0..<mesh.edgeCount { mix(mesh.creases[e]); mix(mesh.sharp[e] ? 1 : 0) }
+        self = mesh.digestBox.get {
+            var digest = StackDigest()
+            digest.mix(mesh.vertexCount)
+            for p in mesh.positions { digest.mix(p) }
+            for s in mesh.faceStart { digest.mix(s) }
+            for c in mesh.corners { digest.mix(c) }
+            for uv in mesh.uvs { digest.mix(uv) }
+            for p in mesh.parts { digest.mix(p) }
+            for e in 0..<mesh.edgeCount { digest.mix(mesh.creases[e]); digest.mix(mesh.sharp[e] ? 1 : 0) }
+            for e in 0..<mesh.edgeCount where mesh.seams[e] { digest.mix(e) }
+            for group in mesh.groups {
+                digest.mix(Data(group.name.utf8))
+                digest.mix(PolyElement.allCases.firstIndex(of: group.element)!)
+                for (v, on) in group.vertices.enumerated() where on { digest.mix(v) }
+                digest.mix(-1)
+                for (f, on) in (group.faces ?? []).enumerated() where on { digest.mix(f) }
+            }
+            if let weighting = mesh.normalWeighting { digest.mix(Data(weighting.mode.utf8)); digest.mix(weighting.weight) }
+            return digest
+        }
     }
 
     init(_ texture: Texture2D) {
-        let level = texture.levels[0]
-        mix(level.width)
-        mix(level.height)
-        for p in level.pixels { mix(V2(p.x, p.y)); mix(V2(p.z, p.w)) }
+        self = texture.digestBox.get {
+            var digest = StackDigest()
+            let level = texture.levels[0]
+            digest.mix(level.width)
+            digest.mix(level.height)
+            for p in level.pixels { digest.mix(V2(p.x, p.y)); digest.mix(V2(p.z, p.w)) }
+            return digest
+        }
     }
 }
 
@@ -134,8 +173,14 @@ extension ShapeRecipe {
                 continue
             }
             key.mix(try encoder.encode(stack[i]))
+            if stack[i].kind == "multires" { key.mix(inputs.forRender ? 1 : 0) }
             for reference in ShapeRecipe(kind: kind, edits: [stack[i]]).references {
-                let name = reference.kind == .operand ? PolyModifierInputs.key(reference.name, reference.part) : "t:" + reference.name
+                let name: String
+                switch reference.kind {
+                case .operand: name = PolyModifierInputs.key(reference.name, reference.part)
+                case .texture: name = "t:" + reference.name
+                case .multires: name = "m:" + reference.name
+                }
                 key.mix(digests[name] ?? StackDigest())
             }
             keys.append(key)
@@ -146,7 +191,7 @@ extension ShapeRecipe {
             done -= 1
         }
         if mesh == nil {
-            mesh = try start()
+            mesh = try start().settledStart(inputs)
             done = 0
             cache.store(mesh!, for: keys[0])
         }
@@ -175,6 +220,13 @@ extension ShapeRecipe {
         var digests: [String: StackDigest] = [:]
         for (key, mesh) in inputs.operands { digests[key] = StackDigest(mesh) }
         for (key, map) in inputs.textures { digests["t:" + key] = StackDigest(map) }
+        for (key, m) in inputs.multires {
+            var d = StackDigest()
+            d.mix(Data(m.key.utf8))
+            digests["m:" + key] = d
+        }
+        // Under a retopology target every step lands on its surface, so its content keys them all.
+        if let target = retopology { base.mix(digests[PolyModifierInputs.key(target.target, target.part)] ?? StackDigest()) }
         switch start {
         case .polygons(let polygons):
             base.mix(0x706F_6C79)

@@ -30,12 +30,18 @@ extension Editor {
     var presented: (game: Game, camera: Camera?) {
         if let preview = posePreviewGame() { return (preview, game.camera) }
         if let shown = shotPresentation() { return shown }
+        if let checker = uvCheckerGame() { return (checker, game.camera) }
         guard let staged = stagedGame() else { return (game, nil) }
         return (staged, timeline.lookThrough ? nil : game.camera)
     }
 
     func presentedScene(aspect: Float) -> RenderScene {
-        let (source, camera) = presented
+        let (shown, camera) = presented
+        let source = shown === game ? retopologyStage() ?? shown : shown
+        showModelingView(in: source)
+        showPaint(in: source)
+        showGroom(in: source)
+        showSculptMode(in: source)
         return source.scene(from: camera, aspect: aspect)
     }
 

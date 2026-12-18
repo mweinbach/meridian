@@ -39,7 +39,8 @@ struct WeightPaintPanel: View {
         HStack(spacing: 7) {
             Text(title).lineLimit(1).frame(width: 66, alignment: .leading).foregroundStyle(Ink.muted)
             Slider(value: Binding(get: { value }, set: update), in: range).controlSize(.small).accessibilityLabel(title)
-            NumberField(value: Double(value), fieldLabel: title) { update(min(max(Float($0), range.lowerBound), range.upperBound)) }.frame(width: 52)
+            NumberField(value: Double(value), fieldLabel: title) { update(min(max(Float($0), range.lowerBound), range.upperBound)) }
+                .frame(width: NumberField.sliderWidth(for: Double(value), min: 56))
         }
     }
 

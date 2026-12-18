@@ -52,11 +52,28 @@ struct Assets {
     }
     var grooms: [String: BoundGroom] = [:]
     var shapes: [String: ShapeRecipe] = [:]
+    /// Sculpted surfaces by name; each also has a file and a mesh under the same name.
+    var sculpts: [String: Sculpt] = [:]
+    /// Multiresolution sculpt hierarchies by name; each active level is also in `sculpts` and `meshes`.
+    var multires: [String: MultiresSculpt] = [:]
+    /// Cached render-level meshes for shapes whose `multires` edit sets a distinct `renderLevel`.
+    var renderMeshes: [String: Mesh] = [:]
+    /// Landmarks and stroke counts of sculpts, by sculpt name.
+    var sculptNotes: [String: SculptNotes] = [:]
+    /// Saved material references carried by sculpts (and shapes exported from them).
+    var sculptMaterials: [String: [SculptPartMaterial]] = [:]
+    /// Live resolved materials per part (preserving embedded textures while in memory).
+    var sculptPartMaterials: [String: [(material: Material, name: String?)]] = [:]
+    /// Cached per-part meshes for multi-part sculpts that carry materials.
+    var sculptPartMeshes: [String: [(part: Int, mesh: Mesh)]] = [:]
+    /// Cached per-part meshes for multi-part shapes that trace to sculpt materials.
+    var shapePartMeshes: [String: [(part: Int, mesh: Mesh)]] = [:]
     /// Authored skeletons and the shapes bound to them; each binding owns a model.
     var rigging = Rigging()
     var textures: [String: Texture2D] = [:]
     var probes: [String: EnvironmentProbe] = [:]
     var sounds: [String: AudioClip] = [:]
+    var fonts: [String: FontFile] = [:]
     var files: [String: SceneAsset] = [:]
     var vibrations: [String: PreparedVibration] = [:]
     var materials: [String: VisualMaterial] = [:]
@@ -70,10 +87,16 @@ struct Assets {
         for key in files.keys {
             meshes[key] = nil
             grooms[key] = nil
+            sculpts[key] = nil
+            multires[key] = nil
+            sculptMaterials[key] = nil
+            sculptPartMaterials[key] = nil
+            sculptPartMeshes[key] = nil
             models[key] = nil
             textures[key] = nil
             probes[key] = nil
             sounds[key] = nil
+            fonts[key] = nil
         }
         files.removeAll()
     }
@@ -86,7 +109,13 @@ struct Assets {
     }
 
     mutating func clearShapes() {
-        for key in shapes.keys { meshes[key] = nil }
+        for key in shapes.keys {
+            meshes[key] = nil
+            renderMeshes[key] = nil
+            shapePartMeshes[key] = nil
+            sculptMaterials[key] = nil
+            sculptPartMaterials[key] = nil
+        }
         shapes.removeAll()
         // Bindings are installed again once their shapes are rebuilt.
         rigging.bindings.removeAll()
@@ -118,10 +147,16 @@ struct Assets {
         case "mesh":
             guard textures[key] == nil, models[key] == nil else { throw SceneError.invalidAsset(key) }
             meshes[key] = try (preparedMesh ?? Mesh(obj: String(contentsOf: url, encoding: .utf8))).preparingDetail()
+        case "sculpt":
+            guard textures[key] == nil, models[key] == nil, grooms[key] == nil else { throw SceneError.invalidAsset(key) }
+            try loadSculpt(url, as: key, path: asset.path)
         case "model":
             guard textures[key] == nil, meshes[key] == nil else { throw SceneError.invalidAsset(key) }
             models[key] = try preparedModel ?? Model(data: Data(contentsOf: url, options: .mappedIfSafe),
                                                     baseURL: url.deletingLastPathComponent())
+        case "font":
+            guard meshes[key] == nil, models[key] == nil, textures[key] == nil else { throw SceneError.invalidAsset(key) }
+            fonts[key] = try FontFile(data: Data(contentsOf: url, options: .mappedIfSafe))
         case "texture", "normal", "orm", "height":
             guard meshes[key] == nil, models[key] == nil else { throw SceneError.invalidAsset(key) }
             textures[key] = try Texture2D(data: Data(contentsOf: url, options: .mappedIfSafe), sRGB: asset.kind == "texture")
@@ -191,9 +226,12 @@ struct Assets {
             guard sounds[emitter.clip] != nil else { throw SceneError.missingAsset(emitter.clip) }
         }
         if let overrides = entity.partShading {
-            guard let model = models[entity.mesh] else { throw fail(id, "partShading needs a model mesh; \(entity.mesh) has no parts") }
-            if let part = overrides.keys.sorted().first(where: { !model.parts.indices.contains($0) }) {
-                throw fail(id, "partShading names part \(part), but \(entity.mesh) has parts 0...\(model.parts.count - 1)")
+            let count: Int
+            if let model = models[entity.mesh] { count = model.parts.count }
+            else if let mats = resolvedPartMaterials(for: entity.mesh), !mats.isEmpty { count = mats.count }
+            else { throw fail(id, "partShading needs a model mesh; \(entity.mesh) has no parts") }
+            if let part = overrides.keys.sorted().first(where: { !(0..<count).contains($0) }) {
+                throw fail(id, "partShading names part \(part), but \(entity.mesh) has parts 0...\(count - 1)")
             }
         }
         if let settings = entity.hair {

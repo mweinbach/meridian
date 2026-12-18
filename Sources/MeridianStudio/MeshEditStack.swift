@@ -39,12 +39,11 @@ extension Editor {
         finishGesture()
         var recipe = session.recipe
         recipe.edits = edits
-        let stamp = token, count = rollback.flatMap { $0 < edits.count ? $0 : nil }
+        let count = rollback.flatMap { $0 < edits.count ? $0 : nil }
         do {
             let full = try game.polygons(of: recipe)
             let mesh = try count.map { try game.polygons(of: recipe, upTo: $0) } ?? full
-            edit(label) { try $0.modelShape(recipe, as: session.key) }
-            guard token != stamp, game.shapes[session.key] == recipe else { return false }
+            guard editShape(session.key, to: recipe, label: label), game.shapes[session.key] == recipe else { return false }
             session.show(mesh, recipe: recipe, rollback: count, token: token)
             session.inspected = inspect.flatMap { edits.indices.contains($0) ? $0 : nil }
             session.last = nil
@@ -103,8 +102,12 @@ extension Editor {
         guard let session = meshSession, session.operation == nil else { return false }
         finishGesture()
         let key = session.key, stamp = token, applied = count ?? session.edits.count
-        edit("Apply \(applied == session.edits.count ? "" : "\(applied) ")\(key) edit\(applied == 1 ? "" : "s")") {
-            try $0.applyShapeEdits(key, upTo: applied)
+        let label = "Apply \(applied == session.edits.count ? "" : "\(applied) ")\(key) edit\(applied == 1 ? "" : "s")"
+        if let recipe = game.shapes[key], recipe.kind != "hair", recipe.isPolygonal,
+           let baked = try? game.shapePolygons(key, upTo: applied) {
+            editShape(key, to: recipe.applying(baked, through: applied), label: label)
+        } else {
+            edit(label) { try $0.applyShapeEdits(key, upTo: applied) }
         }
         guard token != stamp, game.shapes[key]?.kind == "polygons" else { return false }
         session.last = nil

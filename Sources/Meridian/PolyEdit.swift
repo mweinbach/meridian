@@ -7,7 +7,7 @@ public struct PolyEdit: Codable, Sendable, Equatable {
     public static let kinds = ["transform", "extrude", "inset", "bevel", "loopCut", "edgeSlide", "subdivideEdges",
                                "bisect", "knife", "delete", "dissolve", "fill", "gridFill", "bridge", "merge", "split",
                                "rip", "flip", "recalculateNormals", "triangulate", "trisToQuads", "mirror", "array",
-                               "solidify", "subdivide", "sharp", "crease", "autoSmooth", "part"] + modifierKinds
+                               "solidify", "subdivide", "sharp", "crease", "autoSmooth", "part"] + modifierKinds + uvKinds
     public static let maximumStack = 256
     /// Default largest bend, in radians, between two triangles that `trisToQuads` joins.
     static let quadAngle: Float = 0.7
@@ -43,6 +43,8 @@ public struct PolyEdit: Codable, Sendable, Equatable {
     public var disabled = false
     /// Fields of the modifier kinds, saved flat beside the ones above (see `PolyModifierFields`).
     public var modifier = PolyModifierFields()
+    /// Fields of the texture layout kinds, saved flat beside the ones above (see `PolyUVFields`).
+    public var uv = PolyUVFields()
 
     public init(kind: String, select: PolySelector? = nil, amount: Float? = nil, depth: Float? = nil,
                 count: Int? = nil, profile: Float? = nil, offset: V3? = nil, scale: V3? = nil, rotation: V3? = nil,
@@ -75,7 +77,7 @@ public struct PolyEdit: Codable, Sendable, Equatable {
     }
 
     public init(from decoder: Decoder) throws {
-        try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue) + PolyModifierFields.keys, in: "edit")
+        try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue) + PolyModifierFields.keys + PolyUVFields.keys, in: "edit")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(kind: try c.decode(String.self, forKey: .kind))
         select = try c.decodeIfPresent(PolySelector.self, forKey: .select)
@@ -98,18 +100,21 @@ public struct PolyEdit: Codable, Sendable, Equatable {
         fill = try c.decodeIfPresent(Bool.self, forKey: .fill)
         disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
         modifier = try PolyModifierFields(from: decoder)
+        uv = try PolyUVFields(from: decoder)
     }
 
     static let modes: [String: [String]] = [
         "extrude": ["region", "individual"], "inset": ["region", "individual"],
         "bisect": ["split", "above", "below"], "merge": ["distance", "center", "collapse"],
-        "recalculateNormals": ["outside", "inside"], "sharp": ["mark", "clear"], "array": ["linear", "radial"],
+        "recalculateNormals": ["outside", "inside"], "sharp": ["mark", "clear"], "array": ["linear", "radial", "fit", "path"],
+        "triangulate": ["clip", "beauty", "shortest", "longest", "fan"],
     ]
 
     /// Ranges that need no mesh: sizes within ±1000 km, angles within ±2π,
     /// counts bounded per kind so a single step cannot explode the budget.
     public func validate() throws {
         guard Self.kinds.contains(kind) else { throw ModelingError("Unknown edit: \(kind)") }
+        if Self.uvKinds.contains(kind) || !uv.isEmpty { return try validateUV() }
         if Self.modifierKinds.contains(kind) { return try validateModifier() }
         try select?.validate()
         func finite(_ v: V3?, _ limit: Float = 1e6) -> Bool { v.map { max(abs($0.x), abs($0.y), abs($0.z)) <= limit } != false }
@@ -134,7 +139,7 @@ public struct PolyEdit: Codable, Sendable, Equatable {
         case "bisect", "knife":
             guard let n = normal, length(n) > 0 else { throw ModelingError("\(kind) needs a plane normal") }
         case "mirror": guard axis != nil else { throw ModelingError("mirror needs an axis") }
-        case "array": guard count != nil else { throw ModelingError("array needs a count") }
+        case "array": guard count != nil || mode == "fit" || mode == "path" else { throw ModelingError("array needs a count") }
         case "crease": guard let amount, (0...1).contains(amount) else { throw ModelingError("crease amount must be 0...1") }
         case "part": guard part != nil else { throw ModelingError("part edit needs a part") }
         case "autoSmooth": guard angle != nil else { throw ModelingError("autoSmooth needs an angle") }
@@ -150,11 +155,18 @@ public struct PolyEdit: Codable, Sendable, Equatable {
 
 extension PolyMesh {
     /// Apply one edit, then validate the result. A disabled edit leaves the mesh as it is.
+    /// Under a retopology target, what the edit creates or moves lands on the target's surface.
     public func applying(_ edit: PolyEdit, inputs: PolyModifierInputs = .init()) throws -> PolyMesh {
         try edit.validate()
         if edit.disabled { return self }
+        guard inputs.retopology == nil else { return try applyingUnsettled(edit, inputs).settled(after: edit, from: self, inputs) }
+        return try applyingUnsettled(edit, inputs)
+    }
+
+    private func applyingUnsettled(_ edit: PolyEdit, _ inputs: PolyModifierInputs) throws -> PolyMesh {
         let all = PolySelection(.face, [Bool](repeating: true, count: faceCount))
         let picked = try edit.select.map(select) ?? all
+        if PolyEdit.uvKinds.contains(edit.kind) { return try uvEdited(edit, picked, inputs: inputs) }
         if edit.usesModifier { return try modified(edit, picked, inputs: inputs) }
         func as_(_ element: PolyElement) -> [Bool] { converting(picked, to: element).mask }
         switch edit.kind {

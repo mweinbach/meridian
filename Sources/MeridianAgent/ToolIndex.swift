@@ -27,21 +27,22 @@ struct ToolIndex {
     static let readOnly: Set<String> = [
         find, "schema", "projectOverview", "projectFiles", "sceneGraph", "inspect", "world", "presented", "assetInfo", "readScript",
         "workBoard", "animatable", "acousticPath", "acoustics", "basinReport", "basinSample", "bodyReport", "cacheSample", "cacheStatus",
-        "cast", "castRay", "castShape", "clothReport", "colliderReport", "deformableReport", "findPath", "fluidContact", "formNodes",
+        "cast", "castRay", "castShape", "clothReport", "fontInfo", "colliderReport", "deformableReport", "findPath", "fluidContact", "formNodes",
         "ground", "inspectMesh", "jointPosition", "jointReport", "joints", "liquidReport", "oceanHit", "oceanSample", "oceanSurvey",
         "oceanVolumeReport", "oceanVolumeSample", "overlapShape", "physicsIslands", "pick", "ragdollPreset", "sampleEdit", "sampleTrack",
         "shapeDependencies", "shapeTopology", "shotReport", "surfaceHit", "terrainPoint", "vibrationReport", "weatherReport",
+        "paintInfo", "retopologyInfo", "sculptProbe",
     ]
     /// Operations that change the open scene or add files. Nothing already
     /// on disk is replaced without asking for it.
     private static let additive: Set<String> = [
         "put", "remove", "editScene", "environment", "camera", "step", "previewAsset", "createProject", "linkProject", "writeScript",
-        "importAsset", "movieReport",
+        "importAsset", "movieReport", "uvLayout", "groomPreview",
     ]
 
     static func annotations(_ name: String) -> JSON {
         var hints: [String: JSON] = ["openWorldHint": .bool(false), "readOnlyHint": .bool(readOnly.contains(name))]
-        if additive.contains(name) { hints["destructiveHint"] = .bool(false) }
+        if additive.contains(name) || Catalog.sculptCommands[name] != nil { hints["destructiveHint"] = .bool(false) }
         return .object(hints)
     }
 

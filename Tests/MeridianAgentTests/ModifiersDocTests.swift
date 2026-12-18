@@ -30,7 +30,7 @@ final class ModifiersDocTests: XCTestCase {
         }
         let session = try AgentSession(workspace: try workspace())
         let r = try run(lines, in: session)
-        XCTAssertEqual(r.count, 17)
+        XCTAssertEqual(r.count, 46)
         func number(_ i: Int, _ path: String) throws -> Double { try XCTUnwrap(r[i].at(path)?.number, "\(i) \(path)") }
         // The notch, before and after the cutter grows.
         XCTAssertEqual(try r[3].at("/topology/faces"), .integer(9))
@@ -65,12 +65,60 @@ final class ModifiersDocTests: XCTestCase {
         XCTAssertEqual(try number(16, "/parts/0/uv/angleDistortion"), 1, accuracy: 1e-4)
         XCTAssertEqual(try number(16, "/parts/0/uv/areaDistortion"), 1, accuracy: 1e-4)
         XCTAssertEqual(try number(16, "/parts/0/uv/overlap"), 0)
+        // The skin figure.
+        XCTAssertEqual(try r[18].at("/topology/faces"), .integer(142))
+        XCTAssertEqual(try r[18].at("/topology/triangles"), .integer(284), "every face a quad")
+        XCTAssertEqual(try r[18].at("/topology/vertices"), .integer(144))
+        XCTAssertEqual(try r[18].at("/topology/euler"), .integer(2))
+        XCTAssertEqual(try r[18].at("/topology/closed"), .bool(true))
+        XCTAssertEqual(try number(18, "/topology/bounds/0/0"), -(try number(18, "/topology/bounds/1/0")), accuracy: 1e-6)
+        XCTAssertEqual(try r[20].at("/topology/faces"), .integer(2272))
+        // The head, radius 0.15 at y = 1.85, reaches y = 2.0.
+        XCTAssertEqual(try number(20, "/topology/bounds/1/1"), 2.0, accuracy: 0.01)
+        XCTAssertEqual(try r[21].at("/joints/0/name"), .string("chest"))
+        XCTAssertEqual(try r[21].at("/joints/15/name").map { _ in true }, true)
+        XCTAssertNil(try r[21].at("/joints/16/name"), "one joint per point")
+        // The pebble.
+        XCTAssertEqual(try r[24].at("/topology/faces"), .integer(96))
+        XCTAssertEqual(try number(24, "/topology/volume"), 0.4848, accuracy: 5e-4)
+        XCTAssertEqual(try number(25, "/topology/volume"), 0.4970, accuracy: 5e-4)
+        XCTAssertEqual(try number(26, "/topology/volume"), 0.3185, accuracy: 5e-4)
+        XCTAssertEqual(try number(26, "/topology/bounds/1/0") - (try number(26, "/topology/bounds/0/0")), 0.8, accuracy: 2e-3)
+        // The plank and the fence.
+        XCTAssertEqual(try r[29].at("/topology/faces"), .integer(82))
+        XCTAssertEqual(try number(28, "/topology/volume"), 0.008, accuracy: 1e-6)
+        XCTAssertEqual(try number(29, "/topology/volume"), 0.008, accuracy: 2e-5)
+        XCTAssertEqual(try number(29, "/topology/bounds/1/0"), 0.86, accuracy: 0.01)
+        XCTAssertEqual(try r[32].at("/topology/shells"), .integer(10))
+        XCTAssertEqual(try number(32, "/topology/bounds/0/0"), -0.29, accuracy: 1e-5)
+        XCTAssertEqual(try number(32, "/topology/bounds/1/0"), 2.04, accuracy: 1e-5)
+        // The cage, the spring, the cup and the crate.
+        XCTAssertEqual(try r[34].at("/topology/faces"), .integer(288))
+        XCTAssertEqual(try r[34].at("/topology/euler"), .integer(-44))
+        XCTAssertEqual(try r[36].at("/topology/closed"), .bool(true))
+        XCTAssertEqual(try r[36].at("/topology/shells"), .integer(1))
+        XCTAssertEqual(try number(36, "/topology/bounds/1/1") - (try number(36, "/topology/bounds/0/1")), 0.32, accuracy: 1e-4)
+        XCTAssertEqual(try r[38].at("/topology/faces"), .integer(20))
+        XCTAssertEqual(try r[38].at("/topology/boundaryEdges"), .integer(8))
+        XCTAssertEqual(try r[40].at("/topology/vertices"), .integer(24))
+        XCTAssertEqual(try r[41].at("/topology/vertices"), .integer(8))
+        // The marked box cut by a cylinder.
+        XCTAssertEqual(try r[44].at("/topology/closed"), .bool(true))
+        XCTAssertEqual(try r[44].at("/topology/euler"), .integer(2))
+        XCTAssertEqual(try r[44].at("/topology/creasedEdges"), .integer(2))
+        XCTAssertEqual(try r[45].at("/layout/seams"), .integer(8))
+        XCTAssertEqual(try r[45].at("/layout/islands"), .integer(2))
+        XCTAssertEqual(try r[45].at("/layout/flipped"), .integer(0))
+        XCTAssertEqual(try number(45, "/layout/overlap"), 0, accuracy: 1e-5)
+        let notched = try session.game.shapePolygons("notched")
+        XCTAssertEqual(notched.seams.filter { $0 }.count, 8)
+        XCTAssertEqual(notched.creases.filter { abs($0 - 0.8) < 1e-5 }.count, 2)
         // The same scene saved and loaded rebuilds identical meshes.
         let saved = try session.game.save()
         let copy = Game(terrain: false)
         try copy.load(saved)
         XCTAssertEqual(try copy.save(), saved)
-        for key in ["block", "ring", "spoke", "panel"] {
+        for key in ["block", "ring", "spoke", "panel", "body", "smoothBody", "pebble", "plank", "fence", "cage", "spring", "cup", "crate", "notched"] {
             XCTAssertEqual(copy.mesh(key)?.vertices.map(\.position), session.game.mesh(key)?.vertices.map(\.position), key)
             XCTAssertEqual(copy.mesh(key)?.indices, session.game.mesh(key)?.indices, key)
         }

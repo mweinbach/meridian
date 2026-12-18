@@ -20,9 +20,11 @@ struct MeshBooleanTriangulation {
     /// Source edge (0...2) under each outline edge, or -1 inside.
     private(set) var outline: [Int8] = [0, 1, 2]
     private var incident: [Int32] = [0, 0, 0]
-    private var plane: [SIMD2<Double>] = []
+    private(set) var plane: [SIMD2<Double>] = []
     private let origin: SIMD3<Double>, tangent: SIMD3<Double>, bitangent: SIMD3<Double>
     private var last = 0
+    /// Approximate location where a constraint failed, if any.
+    private(set) var failurePoint: V3?
 
     init?(_ points: MeshBooleanPoints, corners: SIMD3<Int32>) {
         guard let (axis, sign) = points.projection(corners.x, corners.y, corners.z) else { return nil }
@@ -96,7 +98,7 @@ struct MeshBooleanTriangulation {
     // MARK: Points
 
     /// Insert a point known to lie in the closed source triangle.
-    mutating func insert(_ id: Int32) throws {
+    mutating func insert(_ id: Int32, keepDelaunay: Bool = false) throws {
         let p = Int32(ids.count)
         ids.append(id)
         plane.append(planar(id))
@@ -133,7 +135,22 @@ struct MeshBooleanTriangulation {
         }
         let zeros = zero.filter { $0 }.count
         guard located, zeros < 2 else { throw ModelingError("Boolean intersection points coincide") }
-        if zeros == 0 { split(t, at: p) } else { split(t, edge: zero[0] ? 0 : zero[1] ? 1 : 2, at: p) }
+        if zeros == 0 {
+            let a = vertex(t, 0), b = vertex(t, 1), c = vertex(t, 2)
+            split(t, at: p)
+            if keepDelaunay { relax(stack: [(a, b), (b, c), (c, a)]) }
+        } else {
+            let ei = zero[0] ? 0 : zero[1] ? 1 : 2
+            let a = vertex(t, ei), b = vertex(t, ei + 1), c = vertex(t, ei + 2)
+            let nb = Int(neighbors[3 * t + ei])
+            let dVert: Int32? = nb >= 0 ? vertex(nb, index(of: b, in: nb) + 2) : nil
+            split(t, edge: ei, at: p)
+            if keepDelaunay {
+                var seed = [(b, c), (c, a)]
+                if let dVert { seed.append(contentsOf: [(a, dVert), (dVert, b)]) }
+                relax(stack: seed)
+            }
+        }
     }
 
     private mutating func split(_ t: Int, at p: Int32) {
@@ -250,6 +267,7 @@ struct MeshBooleanTriangulation {
                 next = end
                 while true {
                     guard !fixed[3 * t + i], neighbors[3 * t + i] >= 0 else {
+                        failurePoint = V3(points.approximate[Int(ids[Int(u)])])
                         throw ModelingError("Boolean operand intersects itself where the two surfaces meet. Repair it first.")
                     }
                     let right = vertex(t, i), left = vertex(t, i + 1)
@@ -316,7 +334,11 @@ struct MeshBooleanTriangulation {
         for t in 0..<triangles.count / 3 {
             for i in 0..<3 where neighbors[3 * t + i] > Int32(t) && !fixed[3 * t + i] { stack.append((vertex(t, i), vertex(t, i + 1))) }
         }
-        var budget = 16 * stack.count + 64
+        relax(stack: stack, budget: 16 * stack.count + 64)
+    }
+
+    private mutating func relax(stack initial: [(Int32, Int32)], budget limit: Int = 256) {
+        var stack = initial, budget = limit
         while let (p, q) = stack.popLast(), budget > 0 {
             budget -= 1
             guard let (t, i) = find(p, q), neighbors[3 * t + i] >= 0, !fixed[3 * t + i] else { continue }
@@ -325,7 +347,8 @@ struct MeshBooleanTriangulation {
             let la = (a * a).sum(), lb = (b * b).sum(), lc = (c * c).sum()
             let inCircle = la * (b.x * c.y - b.y * c.x) - lb * (a.x * c.y - a.y * c.x) + lc * (a.x * b.y - a.y * b.x)
             let scale = max(la, lb, lc)
-            guard inCircle > 1e-9 * scale * scale, orient(r, s, p) * orient(r, s, q) < 0 else { continue }
+            // Keep a margin above Float32 input rounding (~1e-7) so near-cocircular quads do not flip across scales.
+            guard inCircle > 1e-5 * scale * scale, orient(r, s, p) * orient(r, s, q) < 0 else { continue }
             flip(t, i)
             for edge in [(p, s), (s, q), (q, r), (r, p)] { stack.append(edge) }
         }

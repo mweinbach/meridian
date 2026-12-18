@@ -8,7 +8,13 @@ struct EdgeKey: Hashable {
 struct EdgeFlags: Equatable {
     var crease: Float = 0
     var sharp = false
-    var isPlain: Bool { crease == 0 && !sharp }
+    /// A texture seam: where unwrapping cuts by default.
+    var seam = false
+    var isPlain: Bool { crease == 0 && !sharp && !seam }
+
+    func merged(with other: EdgeFlags) -> EdgeFlags {
+        EdgeFlags(crease: max(crease, other.crease), sharp: sharp || other.sharp, seam: seam || other.seam)
+    }
 }
 
 /// Collects polygons for a new `PolyMesh`. Edge attributes are keyed by vertex
@@ -21,6 +27,10 @@ struct PolyBuilder {
     var faceStart = [0]
     var parts: [Int] = []
     var flags: [EdgeKey: EdgeFlags] = [:]
+    /// Saved selections and normal weighting of the source mesh, and the source face of each face (-1 when new).
+    var groups: [PolyGroup] = []
+    var weighting: PolyNormalWeighting?
+    var sources: [Int] = []
 
     static func valid(_ p: V3) -> Bool { abs(p.x) <= 1e6 && abs(p.y) <= 1e6 && abs(p.z) <= 1e6 }
 
@@ -29,15 +39,18 @@ struct PolyBuilder {
     /// Start from the mesh's vertices and edge attributes, optionally with all its faces.
     init(_ mesh: PolyMesh, faces: Bool = false) {
         positions = mesh.positions
-        for e in 0..<mesh.edgeCount where mesh.creases[e] != 0 || mesh.sharp[e] {
+        groups = mesh.groups
+        weighting = mesh.normalWeighting
+        for e in 0..<mesh.edgeCount where mesh.creases[e] != 0 || mesh.sharp[e] || mesh.seams[e] {
             let (a, b) = mesh.edgeVertices(e)
-            flags[EdgeKey(a, b)] = EdgeFlags(crease: mesh.creases[e], sharp: mesh.sharp[e])
+            flags[EdgeKey(a, b)] = mesh.edgeFlags(e)
         }
         if faces {
             corners = mesh.corners
             uvs = mesh.uvs
             faceStart = mesh.faceStart
             parts = mesh.parts
+            sources = Array(0..<mesh.faceCount)
         }
     }
 
@@ -53,6 +66,7 @@ struct PolyBuilder {
         uvs.append(contentsOf: corners)
         faceStart.append(self.corners.count)
         parts.append(part)
+        sources.append(-1)
     }
 
     /// Copy face `f` of a mesh, optionally remapping vertices and reversing it.
@@ -63,6 +77,7 @@ struct PolyBuilder {
             cs.reverse()
         }
         face(vs, cs, part: mesh.parts[f])
+        sources[sources.count - 1] = f
     }
 
     mutating func addChecked(_ vertices: [Int], _ corners: [V2], part: Int) throws {
@@ -78,6 +93,12 @@ struct PolyBuilder {
 
     mutating func setFlag(_ a: Int, _ b: Int, _ value: EdgeFlags) {
         flags[EdgeKey(a, b)] = value.isPlain ? nil : value
+    }
+
+    mutating func mergeFlag(_ a: Int, _ b: Int, _ value: EdgeFlags) {
+        guard !value.isPlain else { return }
+        let key = EdgeKey(a, b)
+        flags[key] = flags[key].map { $0.merged(with: value) } ?? value
     }
 
     /// Carry an edge's crease and sharpness to a piece of it.
@@ -112,7 +133,7 @@ struct PolyBuilder {
                 }
             }
         }
-        var corners = self.corners, positions = self.positions, flags = self.flags
+        var corners = self.corners, positions = self.positions, flags = self.flags, vertexMap: [Int]?
         if !keepingUnused {
             var map = [Int](repeating: -1, count: positions.count)
             for v in corners { map[v] = 0 }
@@ -123,6 +144,7 @@ struct PolyBuilder {
                 count += 1
             }
             if count < positions.count {
+                vertexMap = map
                 positions.removeLast(positions.count - count)
                 for h in corners.indices { corners[h] = map[corners[h]] }
                 var moved: [EdgeKey: EdgeFlags] = [:]
@@ -179,19 +201,32 @@ struct PolyBuilder {
             copy.positions = positions
             copy.corners = corners
             copy.flags = flags
+            copy.groups = groups.map { group in
+                var moved = group
+                moved.vertices = [Bool](repeating: false, count: positions.count)
+                for (v, on) in group.vertices.enumerated() where on && v < self.positions.count {
+                    let w = vertexMap.map { $0[v] } ?? v
+                    if w >= 0 { moved.vertices[w] = true }
+                }
+                return moved
+            }
             for (v, members) in splits {
                 let clone = copy.vertex(positions[v])
+                for g in copy.groups.indices where copy.groups[g].vertices[v] {
+                    copy.groups[g].vertices += [Bool](repeating: false, count: clone + 1 - copy.groups[g].vertices.count)
+                    copy.groups[g].vertices[clone] = true
+                }
                 for h in members {
                     copy.corners[h] = clone
                     let a = corners[next(h)], b = corners[prev(h)]
-                    copy.inherit(v, a, to: clone, a)
-                    copy.inherit(v, b, to: clone, b)
+                    copy.inherit(v, a, to: clone, copy.corners[next(h)])
+                    copy.inherit(v, b, to: clone, copy.corners[prev(h)])
                 }
             }
             return try copy.build(keepingUnused: true)
         }
         var edges = [Int](repeating: -1, count: corners.count), edgeCorners: [Int] = []
-        var creases: [Float] = [], sharp: [Bool] = []
+        var creases: [Float] = [], sharp: [Bool] = [], seams: [Bool] = []
         for h in corners.indices where edges[h] < 0 {
             edges[h] = edgeCorners.count
             if twins[h] >= 0 { edges[twins[h]] = edgeCorners.count }
@@ -199,9 +234,13 @@ struct PolyBuilder {
             let value = flags[EdgeKey(corners[h], corners[next(h)])] ?? EdgeFlags()
             creases.append(value.crease)
             sharp.append(value.sharp)
+            seams.append(value.seam)
         }
-        return PolyMesh(positions: positions, faceStart: faceStart, corners: corners, uvs: uvs, parts: parts,
-                        creases: creases, sharp: sharp, twins: twins, cornerFaces: cornerFaces, edges: edges,
-                        edgeCorners: edgeCorners, vertexCorners: vertexCorners)
+        var mesh = PolyMesh(positions: positions, faceStart: faceStart, corners: corners, uvs: uvs, parts: parts,
+                            creases: creases, sharp: sharp, seams: seams, twins: twins, cornerFaces: cornerFaces, edges: edges,
+                            edgeCorners: edgeCorners, vertexCorners: vertexCorners)
+        mesh.normalWeighting = weighting
+        if !groups.isEmpty { mesh.groups = carried(to: mesh, vertexMap: vertexMap) }
+        return mesh
     }
 }

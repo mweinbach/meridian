@@ -79,6 +79,42 @@ extension Editor {
         applyMeshEdit(edit)
     }
 
+    /// A shrinkwrap onto the built-in sphere when it can be read, else the first other mesh,
+    /// placed over the mesh at its size so the wrap visibly rounds it.
+    func addMeshShrinkwrap() {
+        guard let session = meshSession, session.operation == nil else { return }
+        let choices = meshOperands(for: session.key)
+        guard let operand = choices.contains("sphere") ? "sphere" : choices.first else {
+            message = "A shrinkwrap needs another shape, mesh or model in the scene to wrap onto."
+            return
+        }
+        let own = session.mesh.bounds, other = operandBounds(operand)
+        let extent = { (b: (low: V3, high: V3)) in max(b.high.x - b.low.x, b.high.y - b.low.y, b.high.z - b.low.z) }
+        let ratio = min(1e6, max(1e-3, extent(own) / max(1e-3, extent(other))))
+        runMeshEdit("shrinkwrap", needs: nil) { edit, _ in
+            edit.modifier.operand = operand
+            edit.offset = (own.low + own.high) / 2 - (other.low + other.high) / 2 * ratio
+            if abs(ratio - 1) > 1e-4 { edit.scale = V3(repeating: ratio) }
+        }
+    }
+
+    /// A multires entry that reads the first multires sculpt whose cage has this mesh's topology,
+    /// so the detail sculpted on it rides on the shape. Without one it says how to make one.
+    func addMeshMultires() {
+        guard let session = meshSession, session.operation == nil else { return }
+        let mesh = session.mesh
+        guard let name = game.multiresSculpts.keys.sorted().first(where: { name in
+            let cage = game.multiresSculpts[name]!.cage
+            return cage.vertexCount == mesh.vertexCount && cage.faceStart == mesh.faceStart && cage.corners == mesh.corners
+        }) else {
+            message = "A multires entry needs a multires sculpt made from this mesh; subdivide one in Sculpt mode first."
+            return
+        }
+        var edit = PolyEdit(kind: "multires")
+        edit.modifier.sculpt = name
+        applyMeshEdit(edit)
+    }
+
     private func operandBounds(_ name: String) -> (low: V3, high: V3) {
         let points = (game.mesh(name).map { [$0] } ?? game.model(name)?.parts.map(\.mesh) ?? []).flatMap { $0.vertices.map(\.position) }
         guard let first = points.first else { return (V3(repeating: -0.5), V3(repeating: 0.5)) }
@@ -111,11 +147,17 @@ extension MeshTool {
         MeshTool("boolean", PolyEdit.titles["boolean"]!, in: .modifiers) { $0.addMeshBoolean() },
         .edit("decimate", in: .modifiers, whole: true) { edit, _ in edit.modifier.ratio = 0.5 },
         .edit("repair", in: .modifiers, whole: true),
+        .edit("voxelRemesh", in: .modifiers, whole: true) { edit, _ in edit.modifier.resolution = 32 },
         .edit("unwrap", in: .modifiers, whole: true) { edit, session in
             // Selected edges become seams; a face or vertex selection says nothing about seams.
             edit.select = session.element == .edge ? session.selector : nil
         },
         .edit("limitedDissolve", in: .modifiers, whole: true),
+        // Selected edges become guide lines; selected faces or vertices get finer quads.
+        .edit("quadRemesh", in: .modifiers, whole: true) { edit, session in
+            edit.count = 600
+            if edit.select != nil, session.element != .edge { edit.amount = 2 }
+        },
         .edit("spin", in: .modifiers) { edit, session in
             // A quarter turn about an axis in the faces' plane, just past the selection's side.
             let frame = session.selectionFrame, n = frame.normal
@@ -141,6 +183,43 @@ extension MeshTool {
             edit.amount = 0.1 * size
             edit.modifier.size = 0.5 * size
         },
+        MeshTool("shrinkwrap", PolyEdit.titles["shrinkwrap"]!, symbol: PolyEdit.symbols["shrinkwrap"], in: .modifiers) {
+            $0.addMeshShrinkwrap()
+        },
+        MeshTool("multires", PolyEdit.titles["multires"]!, symbol: PolyEdit.symbols["multires"], in: .modifiers) {
+            $0.addMeshMultires()
+        },
+        .edit("smooth", in: .modifiers, whole: true) { edit, _ in edit.count = 4 },
+        .edit("lattice", in: .modifiers, whole: true) { edit, session in
+            // Pull the top four of eight control points in by a quarter: a taper.
+            let size = session.selectionFrame.size * 0.25
+            edit.modifier.grid = [2, 2, 2]
+            edit.modifier.offsets = (0..<8).map { n in
+                let i = n % 2, j = n / 2 % 2, k = n / 4
+                return j == 0 ? .zero : V3(i == 0 ? size : -size, 0, k == 0 ? size : -size)
+            }
+        },
+        .edit("curveDeform", in: .modifiers, whole: true) { edit, session in
+            let frame = session.selectionFrame, s = frame.size
+            edit.modifier.path = [frame.center - V3(s, 0, 0), frame.center + V3(0, 0.5 * s, 0), frame.center + V3(s, 0, 0)]
+        },
+        .edit("cast", in: .modifiers, whole: true) { edit, _ in edit.mode = "sphere" },
+        .edit("wireframe", in: .modifiers, whole: true) { edit, session in edit.amount = 0.04 * session.selectionFrame.size },
+        .edit("weld", in: .modifiers, whole: true),
+        .edit("screw", in: .modifiers) { edit, session in
+            // One turn about an axis in the faces' plane, just past the selection's side, rising its size.
+            let frame = session.selectionFrame, n = frame.normal
+            let axis = abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0)
+            let side = normalized(cross(axis - n * dot(axis, n), n))
+            edit.normal = normalized(axis - n * dot(axis, n))
+            edit.pivot = frame.center + side * frame.size
+            edit.amount = frame.size * 2
+            edit.count = 24
+        },
+        .edit("weightedNormals", in: .modifiers, whole: true),
+        .edit("edgeSplit", in: .modifiers, whole: true),
+        .edit("mask", in: .modifiers),
+        .edit("selection", in: .modifiers) { edit, session in edit.modifier.name = "Selection \(session.edits.count + 1)" },
     ]
 }
 #endif

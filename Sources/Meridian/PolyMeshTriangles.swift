@@ -12,18 +12,21 @@ extension PolyMesh {
 
     /// The render mesh with every face in part 0, so normals split only at
     /// sharp edges: a triangle tool then sees part borders as smooth.
-    func trianglesIgnoringParts() throws -> Mesh {
+    func trianglesIgnoringParts(scaleInvariant: Bool = false) throws -> Mesh {
         try PolyMesh(positions: positions, faceStart: faceStart, corners: corners, uvs: uvs,
-                     parts: [Int](repeating: 0, count: faceCount), creases: creases, sharp: sharp, twins: twins,
+                     parts: [Int](repeating: 0, count: faceCount), creases: creases, sharp: sharp, seams: seams, twins: twins,
                      cornerFaces: cornerFaces, edges: edges, edgeCorners: edgeCorners, vertexCorners: vertexCorners)
-            .mesh()
+            .renderMesh(scaleInvariant: scaleInvariant)
     }
 
     /// Weld a triangle mesh by exact position into one face per triangle.
-    /// Normals that disagree across an edge mark it sharp, as when a source
-    /// mesh is converted. Returns the source triangle of each face; collapsed
-    /// triangles are dropped and bowties split.
-    static func welding(_ mesh: Mesh, parts: [Int]) throws -> (mesh: PolyMesh, triangle: [Int]) {
+    /// When `sharpFromNormals` is true, normals that disagree across an edge
+    /// mark it sharp, as when a source mesh is converted. Explicit `marks` are
+    /// merged onto their welded edges (seams on interior edges only). Returns
+    /// the source triangle of each face; collapsed triangles are dropped and
+    /// bowties split.
+    static func welding(_ mesh: Mesh, parts: [Int], marks: [(Int, Int, EdgeFlags)] = [],
+                        sharpFromNormals: Bool = true) throws -> (mesh: PolyMesh, triangle: [Int]) {
         let source = mesh.vertices
         var order = Array(source.indices)
         func key(_ i: Int) -> (UInt32, UInt32, UInt32) {
@@ -54,18 +57,31 @@ extension PolyMesh {
             guard v[0] != v[1], v[1] != v[2], v[2] != v[0] else { continue }
             builder.face(v, r.map { source[$0].uv }, part: parts[t])
             kept.append(t)
-            for j in 0..<3 { ends.append((source[r[j]].normal, source[r[(j + 1) % 3]].normal)) }
-        }
-        var seen: [Int: Int] = [:]
-        let n = positions.count
-        seen.reserveCapacity(builder.corners.count)
-        for h in builder.corners.indices {
-            let f = h / 3, a = builder.corners[h], b = builder.corners[f * 3 + (h + 1) % 3]
-            if let g = seen[b * n + a] {
-                let (na, nb) = ends[h], (mb, ma) = ends[g]
-                if dot(na, ma) < 0.9995 || dot(nb, mb) < 0.9995 { builder.setFlag(a, b, EdgeFlags(sharp: true)) }
+            if sharpFromNormals {
+                for j in 0..<3 { ends.append((source[r[j]].normal, source[r[(j + 1) % 3]].normal)) }
             }
-            seen[a * n + b] = h
+        }
+        if sharpFromNormals || !marks.isEmpty {
+            var seen: [Int: Int] = [:]
+            let n = positions.count
+            seen.reserveCapacity(builder.corners.count)
+            for h in builder.corners.indices {
+                let f = h / 3, a = builder.corners[h], b = builder.corners[f * 3 + (h + 1) % 3]
+                if sharpFromNormals, let g = seen[b * n + a] {
+                    let (na, nb) = ends[h], (mb, ma) = ends[g]
+                    if dot(na, ma) < 0.9995 || dot(nb, mb) < 0.9995 { builder.setFlag(a, b, EdgeFlags(sharp: true)) }
+                }
+                seen[a * n + b] = h
+            }
+            for (r0, r1, flags) in marks {
+                let a = weld[r0], b = weld[r1]
+                guard a != b else { continue }
+                let forward = seen[a * n + b] != nil, backward = seen[b * n + a] != nil
+                guard forward || backward else { continue }
+                var value = flags
+                if !(forward && backward) { value.seam = false }
+                builder.mergeFlag(a, b, value)
+            }
         }
         let result = try builder.build(splittingFans: true)
         return (result, kept)
@@ -87,10 +103,25 @@ extension PolyMesh {
 
 extension PolyMesh {
     /// The polygon corner behind each triangle corner, in render order.
-    func triangleCorners() -> [Int] {
+    func triangleCorners(scaleInvariant: Bool = false) -> [Int] {
         var result: [Int] = []
         result.reserveCapacity(3 * triangleCount)
-        for f in 0..<faceCount { triangulate(f, normal: faceNormal(f)) { result.append($0) } }
+        for f in 0..<faceCount {
+            let n = scaleInvariant ? unitFaceNormal(f) : faceNormal(f)
+            triangulate(f, normal: n, scaleInvariant: scaleInvariant) { result.append($0) }
+        }
         return result
+    }
+
+    /// Edge flags of each triangle half-edge in triangulation order; interior
+    /// polygon diagonals take plain flags.
+    func triangleEdgeFlags(scaleInvariant: Bool = false) -> [EdgeFlags] {
+        let tc = triangleCorners(scaleInvariant: scaleInvariant)
+        var flags = [EdgeFlags](repeating: EdgeFlags(), count: tc.count)
+        for k in tc.indices {
+            let h = tc[k], h2 = tc[k % 3 == 2 ? k - 2 : k + 1]
+            if next(h) == h2 { flags[k] = edgeFlags(edges[h]) }
+        }
+        return flags
     }
 }

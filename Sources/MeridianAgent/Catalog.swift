@@ -156,7 +156,7 @@ struct Catalog: Encodable {
         ]),
         "camera": Operation("Patch the fly camera. Returns the complete camera.", [
             "lens": "thin lens object or null for a pinhole",
-            "position": "[x,y,z]", "yaw": "float", "pitch": "float in -pi/2...pi/2",
+            "position": "[x,y,z]", "yaw": "float", "pitch": "float in -pi/2...pi/2; negative pitch looks from above, positive from below",
             "fovY": "float in 0.01...3.13", "near": "float >= 0.0001", "far": "float > near, <= 1e9"
         ]),
         "environment": Operation("Patch sun, fog, ray-traced indirect lighting or world lights. The view uses up to 32 point or spot lights including attached fixtures.", [
@@ -246,10 +246,15 @@ struct Catalog: Encodable {
             "segments": "integer 3...512; for hair, lock count (7 fibers each), default 32",
             "spine": "sweep path, 2...1024 [x,y,z] points. Repeat the start to close the loop.",
             "radii": "optional radius at every sweep point, otherwise uses radius",
-            "profile": "extrude: simple [x,z] polygon, either winding; lathe: [radius,y] bottom to top, auto-capped (up to 1024 points); hair: 1...8 [x,z] Bézier offsets from root in meters, last is tip"
+            "profile": "extrude: simple [x,z] polygon, either winding; lathe: [radius,y] bottom to top, auto-capped (up to 1024 points); hair: 1...8 [x,z] Bézier offsets from root in meters, last is tip",
+            "curve": "curve kind: {splines, resolution, bevel, fill}; see Docs/Curves.md", "text": "text kind: {string, font | systemFont, size, depth, bevel, ...}; see Docs/Curves.md",
+            "loft": "loft kind: {sections, rail, caps, ...} or {patch}; see Docs/Curves.md",
+            "skin": "skin kind: {points: [x,y,z] meters, radii: one per point, links: [a,b] index pairs without loops, names: optional joint names, flatEnds: optional single-link indices cut flat, secondRadii: optional per-point through-axis radii (null matches radii)}",
+            "retopology": "polygon kinds: {target, part?, offset?, symmetry?, weld?}, the surface the polygons are drawn on; see retopologyTarget"
         ]),
         "shapeEdits": Catalog.shapeEdits,
         "shapeTopology": Catalog.shapeTopology,
+        "uvLayout": Catalog.uvLayout,
         "exportOBJ": Operation("Write local geometry of a mesh, generated shape or one model part to OBJ.", required: ["name", "path"], [
             "polygons": "true writes a shape's modeled quads and n-gons with part groups instead of render triangles",
             "reach": "two-bone limb target with named joints and model-space goal",
@@ -258,7 +263,7 @@ struct Catalog: Encodable {
             "time": "clip time in seconds >= 0, default current game time; omit both clip inputs for rest pose"
         ]),
         "asset": Operation("Register an OBJ mesh, glTF/GLB model, PNG, PPM or OpenEXR map or WAV clip. An OpenEXR map keeps values above one. Inspect /models for parts, animations and jointNames. Saved scenes reference source files.", required: ["name", "kind", "path"], [
-            "name": "asset key, excluding cube and sphere", "kind": "mesh | model | groom | environment (2:1 RGBE .hdr) | texture (sRGB) | normal (linear) | orm (linear) | height (linear) | audio (WAV)", "path": "source file",
+            "name": "asset key, excluding cube and sphere", "kind": "mesh | model | groom | environment (2:1 RGBE .hdr) | texture (sRGB) | normal (linear) | orm (linear) | height (linear) | audio (WAV) | font (TrueType or OpenType)", "path": "source file",
             "surface": "optional contact material on a color texture. put.surface overrides this per entity.",
             "physicalMaterial": "optional physical material on a color texture. An entity binding takes precedence."
         ]),
@@ -409,7 +414,7 @@ struct Catalog: Encodable {
             "path": "*.wav", "seconds": "duration in \(Catalog.soundDuration), default 1"
         ]),
         "render": Operation("Render a frame with software or Metal. Adding samples selects path tracing. Preview a sequence and advance ticks on an isolated copy. Returns timing position, renderer, dimensions, visible geometry, HDR luminance and fingerprint. A rasterised frame of a scene with emitting surfaces adds emitters: shapes found, lights kept, shapes merged and emitters shadowed.", [
-            "viewpoint": "private shot override with position, lookAt, fovY and optional lens",
+            "viewpoint": "private shot override with position, lookAt, fovY and optional lens (uses camera pitch when omitted: negative pitch looks from above, positive from below)",
             "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing", "clamp": Catalog.clampNote,
             "sequence": "optional cutscene to start on the copy", "ticks": "advance the preview by 0...216000 ticks",
             "hud": "include gameplay HUD or cinematic subtitles on PNG and inline previews, default false",
@@ -441,8 +446,10 @@ struct Catalog: Encodable {
         .merging(Catalog.benchmarkCommands) { a, _ in a }
         .merging(Catalog.cacheCommands) { a, _ in a }
         .merging(Catalog.authoringCommands) { a, _ in a }
+        .merging(Catalog.paintCommands) { a, _ in a }
         .merging(Catalog.workCommands) { a, _ in a }
         .merging(Catalog.curveCommands) { a, _ in a }
+        .merging(Catalog.splineCommands) { a, _ in a }
         .merging(Catalog.colliderCommands) { a, _ in a }
         .merging(Catalog.poseCommands) { a, _ in a }
         .merging(Catalog.shotCommands) { a, _ in a }
@@ -453,4 +460,8 @@ struct Catalog: Encodable {
         .merging(Catalog.generatorCommands) { a, _ in a }
         .merging(Catalog.environmentCommands) { a, _ in a }
         .merging(Catalog.formCommands) { a, _ in a }
+        .merging(Catalog.bakeCommands) { a, _ in a }
+        .merging(Catalog.remeshCommands) { a, _ in a }
+        .merging(Catalog.sculptCommands) { a, _ in a }
+        .merging(Catalog.groomCommands) { a, _ in a }
 }

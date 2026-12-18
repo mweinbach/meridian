@@ -34,7 +34,7 @@ public struct ModelingError: LocalizedError, CustomStringConvertible, Sendable {
 /// `smoothing` radians as the auto-smooth angle (default 30°).
 public struct ShapeRecipe: Codable, Sendable, Equatable {
     public static let kinds = ["box", "roundedBox", "sphere", "cylinder", "cone", "torus", "plane",
-                               "capsule", "tube", "extrude", "lathe", "sweep", "hair"]
+                               "capsule", "tube", "extrude", "lathe", "sweep", "hair", "curve", "text", "loft", "skin"]
 
     public var kind: String
     public var radius, height, thickness: Float
@@ -50,6 +50,14 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
     public var sourcePart: ModelPartReference?
     /// Kind `polygons`: the starting polygon mesh, with every attribute it carries.
     public var base: PolyMesh?
+    /// Kinds `curve`, `text` and `loft`: what to generate (see Docs/Curves.md).
+    public var curve: CurveShape?
+    public var text: TextShape?
+    public var loft: LoftShape?
+    /// Kind `skin`: the points, radii and links the cage wraps.
+    public var skin: SkinGraph?
+    /// Another asset whose surface the polygons are drawn on (see `RetopologyTarget`).
+    public var retopology: RetopologyTarget?
 
     public init(kind: String, radius: Float = 0.5, height: Float = 1, thickness: Float = 0.1,
                 segments: Int = 32, profile: [V2] = [], spine: [V3]? = nil, radii: [Float]? = nil,
@@ -82,11 +90,17 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
         smoothing = try c.decodeIfPresent(Float.self, forKey: .smoothing)
         sourcePart = try c.decodeIfPresent(ModelPartReference.self, forKey: .sourcePart)
         base = try c.decodeIfPresent(PolyMesh.self, forKey: .base)
+        curve = try c.decodeIfPresent(CurveShape.self, forKey: .curve)
+        text = try c.decodeIfPresent(TextShape.self, forKey: .text)
+        loft = try c.decodeIfPresent(LoftShape.self, forKey: .loft)
+        skin = try c.decodeIfPresent(SkinGraph.self, forKey: .skin)
+        retopology = try c.decodeIfPresent(RetopologyTarget.self, forKey: .retopology)
     }
 
     /// Whether the shape builds through polygons and the stack, rather than as a plain primitive.
     public var isPolygonal: Bool {
         edits != nil || source != nil || sourcePart != nil || smoothing != nil || kind == "mesh" || kind == "polygons"
+            || isGenerated || kind == "skin" || skin != nil || retopology != nil
     }
 
     /// Generates outward-facing triangles, unit normals, and top-origin UVs.
@@ -186,22 +200,30 @@ public struct ShapeRecipe: Codable, Sendable, Equatable {
 struct MeshBuilder {
     var vertices: [Vertex] = []
     var indices: [UInt32] = []
+    /// A byte a triangle: bit k is set where the side leaving corner k is the side of a polygon.
+    private var sides: [UInt8] = []
 
     init(vertices: Int, triangles: Int) {
         self.vertices.reserveCapacity(vertices)
         indices.reserveCapacity(triangles * 3)
     }
 
-    mutating func triangle(_ a: UInt32, _ b: UInt32, _ c: UInt32) {
+    /// `sides` has bit k set where the side leaving corner k is the side of a polygon.
+    mutating func triangle(_ a: UInt32, _ b: UInt32, _ c: UInt32, sides polygon: UInt8 = 7) {
         indices.append(a)
         indices.append(b)
         indices.append(c)
+        sides.append(polygon)
     }
 
     mutating func quad(_ a: UInt32, _ b: UInt32, _ c: UInt32, _ d: UInt32) {
-        triangle(a, b, c)
-        triangle(a, c, d)
+        // The diagonal from a to c is no side of the quad.
+        triangle(a, b, c, sides: 3)
+        triangle(a, c, d, sides: 6)
     }
 
-    func build() -> Mesh { Mesh(vertices: vertices, indices: indices) }
+    func build() -> Mesh {
+        let known = sides.count * 3 == indices.count && sides.contains { $0 != 7 }
+        return Mesh(vertices: vertices, indices: indices, strandColumns: 0, polygonEdges: known ? sides : nil)
+    }
 }

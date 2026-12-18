@@ -18,6 +18,8 @@ struct FrameMetrics: Encodable {
     let meanLuminance: Double
     let peakLuminance: Double
     let fingerprint: String
+    /// For a preview of geometry: each picture in the image, the view it was drawn with and where it lies.
+    var pictures: [PreviewPicture]?
 
     init(_ image: HDRFrame, settings: RenderSettings, scene: RenderScene, tick: Int, samples: Int?, bounces: Int?,
          renderer: String, textureResidency: TextureResidency? = nil, emitters: EmitterReport? = nil) throws {
@@ -34,7 +36,7 @@ struct FrameMetrics: Encodable {
         let draws = scene.visibleDraws(aspect: Float(image.width) / Float(image.height),
                                        height: samples == nil ? image.height : nil)
         visibleDraws = draws.count
-        triangles = draws.reduce(0) { $0 + $1.mesh.indices.count / 3 }
+        triangles = draws.reduce(0) { $0 + $1.mesh.indexCount / 3 }
         center = image.pixels[(image.height / 2) * image.width + image.width / 2]
 
         // Fold IEEE 754 words rather than raw SIMD storage (which has padding) or process-seeded Hasher.

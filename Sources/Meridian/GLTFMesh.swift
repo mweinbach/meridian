@@ -74,6 +74,8 @@ struct GLTFPrimitive: Sendable {
     private let weightedJoints: [UInt16]
     private let largestJoint: UInt16
     private let flat: Bool
+    /// Per triangle, which sides are polygon sides, when the file says.
+    private let polygonEdges: [UInt8]?
 
     init(_ primitive: GLTFDocument.Primitive, morphCount: Int, source: GLTFSource,
          materials: GLTFMaterials) throws {
@@ -133,6 +135,7 @@ struct GLTFPrimitive: Sendable {
         vertices = packed
         let topology = try Self.triangles(primitive, count: count, source: source)
         indices = topology
+        polygonEdges = primitive.extras?.polygonEdges.flatMap { $0.count * 3 == topology.count && $0.allSatisfy { $0 < 8 } ? $0 : nil }
         vertexCount = flat ? topology.count : count
         indexCount = topology.count
         if !flat, attributes["JOINTS_0"] != nil, let controls = primitive.extras?.controlVertices {
@@ -390,7 +393,10 @@ struct GLTFPrimitive: Sendable {
             return Model.Part(mesh: Mesh(deforming: rest, vertices: result), material: material, materialName: materialName)
         }
         let ribbons = material.kind == .hair && material.alphaCutoff == 0 && Mesh.isStrandStrip(result, triangles)
-        let mesh = Mesh(vertices: result, indices: triangles, strandColumns: ribbons ? 2 : 0)
+        // Turned triangles swap their second and third corners, and with them which side is which.
+        let turned = palette == nil && transform.normals.reversed
+        let sides = control == nil ? polygonEdges.map { $0.map { turned ? ($0 & 2) | ($0 & 1) << 2 | ($0 & 4) >> 2 : $0 } } : nil
+        let mesh = Mesh(vertices: result, indices: triangles, strandColumns: ribbons ? 2 : 0, polygonEdges: ribbons ? nil : sides)
         return Model.Part(mesh: mesh, material: material, materialName: materialName)
     }
 }

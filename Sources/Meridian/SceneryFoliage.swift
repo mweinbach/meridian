@@ -35,6 +35,11 @@ enum SceneryFoliage: CaseIterable {
         let texture = try! Texture2D(width: 1024, height: 1024, pixels: atlas.pixels)
         return Material(roughness: 0.81, albedo: texture, kind: .foliage, alphaCutoff: 0.36)
     }()
+
+    /// Matte crown-card material sharing the foliage atlas. Unit roughness without
+    /// an ORM map marks crossed canopy cards so their bent upward normals stay
+    /// unflipped and free of grazing Fresnel glare when viewed nearly edge-on.
+    static let crown = Material(roughness: 1, albedo: material.albedo, kind: .foliage, alphaCutoff: 0.36)
 }
 
 private struct BotanicalPlate {

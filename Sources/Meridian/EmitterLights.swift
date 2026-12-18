@@ -70,9 +70,9 @@ import Foundation
         var found = [(light: SurfaceLight, draw: Int, score: Float, tile: EmitterTile?)]()
         for (index, draw) in all.enumerated() {
             let m = draw.material
-            guard Self.casts(m), !draw.mesh.indices.isEmpty else { continue }
+            guard Self.casts(m), draw.mesh.indexCount > 0 else { continue }
             if found.isEmpty { EmitterFitCache.shared.turn() }
-            for shape in EmitterFitCache.shared.shapes(draw.mesh, scale: draw.scale, map: m.emissionMap, box: m.boxBlend) {
+            for shape in EmitterFitCache.shared.shapes(draw.mesh.settled, scale: draw.scale, map: m.emissionMap, box: m.boxBlend) {
                 let color = m.emission * shape.tint
                 let radiance = V3(max(0, color.x), max(0, color.y), max(0, color.z))
                 let luminance = rayLuminance(radiance)

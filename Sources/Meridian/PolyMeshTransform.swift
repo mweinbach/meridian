@@ -149,9 +149,10 @@ extension PolyMesh {
     /// face pairs that now cancel back to back; split any bowtie that results.
     func remapped(_ map: [Int], positions moved: [V3]) throws -> PolyMesh {
         var builder = PolyBuilder(positions: moved)
-        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] {
+        (builder.groups, builder.weighting) = (mergedGroups(map), normalWeighting)
+        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] || seams[e] {
             let (a, b) = edgeVertices(e)
-            if map[a] != map[b] { builder.setFlag(map[a], map[b], EdgeFlags(crease: creases[e], sharp: sharp[e])) }
+            if map[a] != map[b] { builder.mergeFlag(map[a], map[b], edgeFlags(e)) }
         }
         var faces: [(vertices: [Int], uvs: [V2], part: Int)] = []
         var seen: [[Int]: Int] = [:]
@@ -196,9 +197,9 @@ extension PolyMesh {
                 mirror[v] = builder.vertex(p)
             }
         }
-        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] {
+        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] || seams[e] {
             let (a, b) = edgeVertices(e)
-            builder.setFlag(mirror[a], mirror[b], EdgeFlags(crease: creases[e], sharp: sharp[e]))
+            builder.setFlag(mirror[a], mirror[b], edgeFlags(e))
         }
         for f in 0..<faceCount { builder.copy(f, of: self, reversed: true) { mirror[$0] } }
         return try builder.build(splittingFans: true)
@@ -216,9 +217,9 @@ extension PolyMesh {
             copy = copy.map { pivot + rotate($0 - pivot, by: angles) + offset }
             let base = builder.positions.count
             builder.positions += copy
-            for e in 0..<edgeCount where creases[e] != 0 || sharp[e] {
+            for e in 0..<edgeCount where creases[e] != 0 || sharp[e] || seams[e] {
                 let (a, b) = edgeVertices(e)
-                builder.setFlag(base + a, base + b, EdgeFlags(crease: creases[e], sharp: sharp[e]))
+                builder.setFlag(base + a, base + b, edgeFlags(e))
             }
             for f in 0..<faceCount { builder.copy(f, of: self) { base + $0 } }
         }

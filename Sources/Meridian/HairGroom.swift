@@ -35,15 +35,18 @@ public struct HairGroom: Codable, Equatable, Sendable {
 
     public var origin: V3
     public var guides: [Guide]
+    /// Optional asset key of the surface mesh the guide roots sit on. Omitted when nil.
+    public var surface: String?
 
-    public init(origin: V3 = .zero, guides: [Guide]) {
+    public init(origin: V3 = .zero, guides: [Guide], surface: String? = nil) {
         self.origin = origin
         self.guides = guides
+        self.surface = surface
     }
 
     public func build() throws -> Mesh { try BoundGroom(self).full.mesh }
 
-    func validate() throws {
+    public func validate() throws {
         guard length(origin) <= 1e4, (1...4096).contains(guides.count),
               guides.reduce(0, { $0 + $1.points.count }) <= 131072 else {
             throw ModelingError("Expected 1...4096 hair guides with at most 131072 total control points")

@@ -6,20 +6,23 @@ func softwareSmooth(_ low: Float, _ high: Float, _ value: Float) -> Float {
     return t * t * (3 - 2 * t)
 }
 
-/// Continuous value noise with integer hashing shared by the sky and shore foam.
+/// Integer lattice hash matching Metal's `hashCorner`, returning a value in `[0, 1)`.
+@inline(__always)
+func softwareHash(_ x: UInt32, _ y: UInt32, mask: UInt32 = .max) -> Float {
+    var h = ((x & mask) &* 0x8da6b343) ^ ((y & mask) &* 0xd8163841)
+    h = (h ^ (h >> 16)) &* 0x7feb352d
+    h = (h ^ (h >> 15)) &* 0x846ca68b
+    return Float(h ^ (h >> 16)) * 0x1p-32
+}
+
+/// Continuous value noise with integer hashing shared by the sky, puddles and shore foam.
 func softwareNoise(_ p: V2, mask: UInt32 = .max) -> Float {
-    @inline(__always) func corner(_ x: UInt32, _ y: UInt32) -> Float {
-        var h = ((x & mask) &* 0x8da6b343) ^ ((y & mask) &* 0xd8163841)
-        h = (h ^ (h >> 16)) &* 0x7feb352d
-        h = (h ^ (h >> 15)) &* 0x846ca68b
-        return Float(h ^ (h >> 16)) * 0x1p-32
-    }
     let ix = p.x.rounded(.down), iy = p.y.rounded(.down)
     let x = UInt32(truncatingIfNeeded: Int(ix)), y = UInt32(truncatingIfNeeded: Int(iy))
     let f = p - V2(ix, iy)
     let t = f * f * (V2(repeating: 3) - f * 2)
-    let a = corner(x, y), b = corner(x &+ 1, y)
-    let c = corner(x, y &+ 1), d = corner(x &+ 1, y &+ 1)
+    let a = softwareHash(x, y, mask: mask), b = softwareHash(x &+ 1, y, mask: mask)
+    let c = softwareHash(x, y &+ 1, mask: mask), d = softwareHash(x &+ 1, y &+ 1, mask: mask)
     return (a + (b - a) * t.x) * (1 - t.y) + (c + (d - c) * t.x) * t.y
 }
 
@@ -37,8 +40,11 @@ private func clouds(_ start: V2, octaves: Int) -> Float {
 
 struct SoftwareLighting: Sendable {
     let sun, radiance: V3
+    let day: Float
+    let clipBelowWater: Bool
     let time, waterTime, height: Float
     let wetness, rain: Float
+    let wind: V2
     let skin: V4
     private let shelters: [WeatherShelter]
     let scattering: LightScattering
@@ -86,10 +92,13 @@ struct SoftwareLighting: Sendable {
         shelters = scene.shelters
         scattering = LightScattering(scene)
         rain = scene.weather?.rain ?? 0
+        wind = V2(scene.weather?.wind.x ?? 0, scene.weather?.wind.z ?? 0)
         cloudCover = scene.cloudCover
         flash = scene.flash
         cloudOffset = scene.cloudOffset
         sun = normalized(scene.sunDirection)
+        day = softwareSmooth(0, 0.40, sun.y)
+        clipBelowWater = scene.clipBelowWater
         radiance = scene.sunColor
         density = max(0, scene.fogDensity)
         sunSpread = tanf(scene.effects?.sunAngle ?? 0)
@@ -160,22 +169,32 @@ struct SoftwareLighting: Sendable {
         return (wetness, skin)
     }
 
-    /// The procedural clear sky for a sun of the given colour, which a
-    /// generated environment reuses. `disc` scales the drawn solar disc.
-    static func clearSky(_ ray: V3, mu: Float, sun radiance: V3, disc: Float = 15) -> V3 {
+    /// Procedural horizon-to-zenith sky matching Metal's `skylight`. As the sun
+    /// rises, the copper horizon contracts to a forward-scattering aureole.
+    static func skylight(_ ray: V3, mu: Float, day: Float) -> V3 {
         let mu2 = mu * mu, mu4 = mu2 * mu2, mu8 = mu4 * mu4, mu16 = mu8 * mu8
-        let horizon = mix(V3(0.68, 0.79, 0.92), V3(1.26, 0.85, 0.51), mu4)
-        let air = mix(horizon, V3(0.047, 0.16, 0.39), saturate(ray.y).squareRoot())
-        let disk = softwareSmooth(0.99994, 0.99998, mu)
-        return air + radiance * (0.14 * mu16 * mu16 + disc * disk)
+        let dusk = mix(V3(0.68, 0.79, 0.92), V3(1.26, 0.85, 0.51), mu4)
+        let blue = mix(V3(0.26, 0.49, 0.84), V3(0.94, 0.69, 0.45), mu16)
+        let zenith = mix(V3(0.047, 0.16, 0.39), V3(0.015, 0.085, 0.32), day)
+        let t = saturate(ray.y).squareRoot()
+        return mix(mix(dusk, blue, day), zenith, t + day * 0.55 * t * (1 - t))
     }
 
-    private func atmosphere(_ ray: V3, mu: Float) -> V3 {
-        mix(Self.clearSky(ray, mu: mu, sun: radiance), V3(0.23, 0.28, 0.33), rain * 0.86)
+    /// The procedural clear sky for a sun of the given colour, which a
+    /// generated environment reuses. `disc` scales the drawn solar disc.
+    static func clearSky(_ ray: V3, mu: Float, sun radiance: V3, day: Float = 0, disc: Float = 15) -> V3 {
+        let halo: Float = mu > 0 ? 0.14 * powf(mu, 32 + 60 * day) : 0
+        let disk = disc > 0 ? disc * softwareSmooth(0.99994, 0.99998, mu) : 0
+        return skylight(ray, mu: mu, day: day) + radiance * (halo + disk)
+    }
+
+    private func atmosphere(_ ray: V3, mu: Float, disc: Float = 15) -> V3 {
+        mix(Self.clearSky(ray, mu: mu, sun: radiance, day: day, disc: disc), V3(0.23, 0.28, 0.33), rain * 0.86)
     }
 
     func sky(_ ray: V3) -> V3 {
         if let imageLighting {
+            if clipBelowWater { return imageLighting.skyRadiance(ray, lod: 0) }
             let base = imageLighting.background(ray)
             guard cloudCover > 0, ray.y > -0.07 else { return base }
             let uv = V2(ray.x, ray.z) * (1.8 / (max(0, ray.y) + 0.195)) + cloudOffset
@@ -186,18 +205,22 @@ struct SoftwareLighting: Sendable {
             return mix(base, sky * V3(0.72, 0.84, 1.06) * imageLighting.sky.background, cover)
         }
         let mu = saturate(dot(ray, sun))
-        let clear = atmosphere(ray, mu: mu)
+        // Planar water reflections omit the solar disc; the water BRDF integrates it.
+        let clear = atmosphere(ray, mu: mu, disc: clipBelowWater ? 0 : 15)
         guard ray.y > 0.025 else { return clear }
         let p = V2(ray.x, ray.z) * (2.35 / (ray.y + 0.045)) + cloudOffset
         let f = clouds(p, octaves: 6)
-        let density = f + rain * 0.19 + cloudCover * 0.22
-        guard density > 0.49 else { return clear }
+        let cover = softwareSmooth(0.49 + 0.03 * day, 0.64, f + rain * 0.19 + cloudCover * 0.22) * softwareSmooth(0.025, 0.19, ray.y)
+        guard cover > 0 else { return clear }
         let g = clouds(p + V2(sun.x, sun.z) * 0.19, octaves: 3)
-        let cover = softwareSmooth(0.49, 0.64, density) * softwareSmooth(0.025, 0.19, ray.y)
-        let lit = saturate(0.5 + 3.2 * (f - g) + (0.6 - f))
-        let mu2 = mu * mu, mu4 = mu2 * mu2
-        let glow = radiance * (mu4 * mu4 * (0.10 + 0.25 * lit))
-        let cloud = mix(V3(0.30, 0.40, 0.54), V3(1.42, 1.31, 1.18), lit) + glow
+        let lit = saturate(0.5 + (3.2 + 2 * day) * (f - g) + (1 + 2 * day) * (0.6 - f))
+        let base = mix(V3(0.30, 0.40, 0.54), V3(0.11, 0.17, 0.29), day)
+        let rim = 1 - softwareSmooth(0.54, 0.68, g)
+        let glowA = 0.10 + 0.25 * lit
+        let glowB = 0.018 + rim * (0.12 + 0.32 * lit)
+        let glowFactor = glowA + (glowB - glowA) * day
+        let glow = radiance * ((mu > 0 ? powf(mu, 8 + 12 * day) : 0) * glowFactor)
+        let cloud = mix(base, V3(1.42, 1.31, 1.18), lit) + glow
         return mix(clear, mix(cloud, cloud * V3(0.29, 0.34, 0.42), rain), 0.94 * cover)
     }
 
@@ -222,7 +245,7 @@ struct SoftwareLighting: Sendable {
         let r = n * (2 * dot(n,view)) - view
         let ambient = imageLighting?.irradiance(normalized(n + V3(0,1.35,0)))
             ?? V3(0.32,0.42,0.63) * (0.18 + 0.82*softwareSmooth(0,0.4,sun.y))
-        let env = imageLighting?.skyRadiance(r,lod:2.6) ?? sky(r)
+        let env = imageLighting?.skyRadiance(r,lod:2.6) ?? Self.skylight(r, mu: saturate(dot(r, sun)), day: day)
         var local = V3.zero
         let uv = V2(repeating:0.5) + V2(dot(right,p),-dot(up,p)) * projectionScale / max(0.000001,dot(forward,p))
         var mask = grid.mask(at: uv)
@@ -257,16 +280,56 @@ struct SoftwareLighting: Sendable {
 
     func fog(_ color: V3, _ ray: V3, _ distance: Float) -> V3 {
         guard density > 0 else { return color }
-        let transmission = expf(-density * distance)
-        var air = imageLighting?.skyRadiance(ray, lod: 5) ?? atmosphere(ray, mu: saturate(dot(ray, sun)))
-        if (imageLighting?.sky.horizon ?? 0) > 0, transmission < 0.92 {
-            air = mix(air, sky(ray), softwareSmooth(0.08, 0.86, 1 - transmission))
+        let midHeight = max(0, height + 0.5 * ray.y * distance)
+        let opticalDepth = density * expf(-midHeight * 0.0048) * distance
+        let transmission = expf(-opticalDepth)
+        var air: V3
+        if let imageLighting {
+            air = imageLighting.skyRadiance(ray, lod: 5)
+            if (imageLighting.sky.horizon ?? 0) > 0, transmission < 0.92 {
+                air = mix(air, sky(ray), softwareSmooth(0.08, 0.86, 1 - transmission))
+            }
+        } else {
+            let mu = saturate(dot(ray, sun))
+            let mu2 = mu * mu, mu4 = mu2 * mu2, mu8 = mu4 * mu4, mu16 = mu8 * mu8, mu32 = mu16 * mu16
+            air = Self.skylight(ray, mu: mu, day: day) + radiance * (0.045 * mu32 * mu32)
+            air *= mix(V3(0.47, 0.59, 0.76), V3(repeating: 1), softwareSmooth(0, 1.8, opticalDepth))
         }
         return color * transmission + air * (1 - transmission)
     }
 
+    /// Segment attenuation for the CPU path tracer, matching `MetalRayShaders`.
+    func pathFog(_ ray: V3, distance: Float, startY: Float) -> (inscatter: V3, transmission: Float) {
+        guard density > 0 else { return (.zero, 1) }
+        let midHeight = max(0, height + startY + 0.5 * ray.y * distance)
+        let transmission = expf(-density * distance * expf(-midHeight * 0.0048))
+        var air = imageLighting?.skyRadiance(ray, lod: 5) ?? Self.skylight(ray, mu: saturate(dot(ray, sun)), day: day)
+        if (imageLighting?.sky.horizon ?? 0) > 0, transmission < 0.92 {
+            air = mix(air, sky(ray), softwareSmooth(0.08, 0.86, 1 - transmission))
+        }
+        return (air * (1 - transmission), transmission)
+    }
+
     func visibility(_ position: V3, _ normal: V3) -> Float {
         shadows?.visibility(position + shadowOffset, normal: normal) ?? 1
+    }
+
+    /// Matches Metal's `reflectedSky` five-tap elevation average over the horizon.
+    private static func reflectedSky(_ r: V3, roughness: Float, sun: V3, day: Float) -> V3 {
+        let spread = 4 * roughness * roughness
+        let across = hypotf(r.x, r.z)
+        let heading = across > 1e-5 ? V2(r.x, r.z) / across : V2(0, 1)
+        let taps: [(Float, Float)] = [(-1.0, 0.0625), (-0.5, 0.25), (0.0, 0.375), (0.5, 0.25), (1.0, 0.0625)]
+        let lo = -0.12 - roughness * 0.4, hi = 0.04 + roughness * 0.4
+        var sum = V3.zero
+        for (offset, weight) in taps {
+            let y = max(-1, min(1, r.y + offset * spread))
+            let xz = heading * max(0, 1 - y * y).squareRoot()
+            let d = V3(xz.x, y, xz.y)
+            let horizon = softwareSmooth(lo, hi, y)
+            sum += mix(V3(0.105, 0.078, 0.052), skylight(d, mu: saturate(dot(d, sun)), day: day), horizon) * weight
+        }
+        return sum
     }
 
     /// `emitted` is the radiance the surface gives off at this point: the
@@ -278,16 +341,25 @@ struct SoftwareLighting: Sendable {
         let f0 = mix(V3(repeating: s.character.hasCornea ? 0.021 : 0.04), s.base, s.metallic)
         let diffuse = s.base * (1 - s.metallic)
         let tissue = s.character.diffuseNormal(s.normal)
-        var ambient = mix(V3(0.12, 0.10, 0.085), V3(0.34, 0.43, 0.58), 0.5 + 0.5 * tissue.y)
+        let skyFactor = saturate(0.5 + 0.5 * tissue.y)
+        var ambient = mix(V3(0.103, 0.075, 0.051), V3(0.276, 0.335, 0.54), skyFactor)
+        let bounce = saturate(s.normal.x * sun.x + s.normal.z * sun.z) * (1 - skyFactor)
+        ambient += radiance * (0.023 * bounce * saturate(sun.y))
         if let imageLighting { ambient = imageLighting.irradiance(tissue) }
         if let gi = draw.irradiance {
             ambient = gi.sample(draw, position: position, normal: s.geometric, ambient: ambient)
         }
         let r = s.normal * (2 * dot(s.normal, view)) - view
         let env = imageLighting?.reflection(r, roughness: s.roughness)
-            ?? mix(V3(0.12, 0.11, 0.09), V3(0.53, 0.68, 0.91), saturate(2 * r.y + 0.5))
-        let glossy = (1 - s.roughness) * (1 - s.roughness)
-        var indirect = ambient * diffuse + mix(ambient, env, glossy) * f0
+            ?? Self.reflectedSky(r, roughness: s.roughness, sun: sun, day: day)
+        let filtered = mix(env, ambient, s.roughness * s.roughness)
+        let grazing = 1 - saturate(dot(s.normal, view)), g2 = grazing * grazing
+        let foliage = material.kind == .foliage
+        let crown = foliage && material.orm == nil && material.roughness >= 0.99
+        // Keep zero-reflectance black metals (metallic = 1, base = 0) and matte
+        // canopy crown cards completely free of grazing Fresnel sky bleed.
+        let fresnel = f0 == .zero || crown ? .zero : mix(f0, pointwiseMax(V3(repeating: 1 - s.roughness), f0), g2 * g2 * grazing)
+        var indirect = ambient * diffuse + filtered * fresnel * (1 - 0.56 * s.roughness)
         if s.character.hasCornea {
             let grazing = powf(1 - saturate(dot(s.normal, view)), 5)
             let reflection = 0.021 + max(0, 0.979 - s.roughness) * grazing
@@ -301,7 +373,6 @@ struct SoftwareLighting: Sendable {
                                     nv: dot(s.normal, view), roughness: s.roughness, smooth: smooth)
             indirect = mix(indirect, lit, s.character.mask)
         }
-        let foliage = material.kind == .foliage
         var receiver = position
         if material.kind == .skin {
             let edge = 1 - softwareSmooth(0, 0.44, abs(dot(s.geometric, sun)))
@@ -309,13 +380,14 @@ struct SoftwareLighting: Sendable {
         }
         let visible = foliage || s.character.active || dot(s.normal, sun) > 0 ? visibility(receiver, s.geometric) : 0
         var color = indirect * s.occlusion + (emitted ?? material.emission)
-        color += direct(normal: s.normal, view: view, position: position, diffuse: diffuse, f0: f0,
+        color += direct(normal: s.normal, view: view, position: position, diffuse: diffuse, f0: crown ? .zero : f0,
                         roughness: s.roughness, visible: visible, character: s.character,
                         own: emitters?.set.own(draw), geometric: s.geometric)
         if foliage {
-            // Thin leaves transmit light from the back, especially toward the sun.
+            // Thin leaves transmit light from the back, matching Metal's standardDirect.
             let forward = saturate(dot(-view, sun))
-            let through = saturate(-dot(s.normal, sun)) * (0.35 + 0.65 * forward * forward)
+            let f2 = forward * forward
+            let through = saturate(-dot(s.normal, sun)) * (0.20 + 0.46 * f2 * f2)
             color += diffuse * radiance * (visible * through / Float.pi)
         }
         return color
@@ -325,9 +397,8 @@ struct SoftwareLighting: Sendable {
                 roughness: Float, visible: Float, character: CharacterLighting? = nil,
                 own: UInt32? = nil, geometric: V3? = nil) -> V3 {
         let nv = max(0.001, dot(normal, view))
-        let k = (roughness + 1) * (roughness + 1) * 0.125
         let alpha = roughness * roughness, a2 = alpha * alpha
-        // Cook-Torrance with GGX distribution and Schlick-GGX visibility.
+        // Cook-Torrance with GGX distribution and height-correlated Smith masking.
         func brdf(_ light: V3, spread: Float = 0) -> V3 {
             let nl = dot(normal, light)
             guard nl > 0 else {
@@ -338,10 +409,10 @@ struct SoftwareLighting: Sendable {
             let nh = saturate(dot(normal, h))
             let grazing = 1 - saturate(dot(view, h)), g2 = grazing * grazing
             let one = V3(repeating: 1)
-            let fresnel = f0 + (one - f0) * (g2 * g2 * grazing)
+            let fresnel = f0 == .zero ? .zero : f0 + (one - f0) * (g2 * g2 * grazing)
             let d = 1 + (a2 - 1) * nh * nh
             let distribution = a2 / (Float.pi * d * d)
-            let masking = 0.25 / ((nv * (1 - k) + k) * (nl * (1 - k) + k))
+            let masking = 0.5 / (nl * sqrtf(a2 + (1 - a2) * nv * nv) + nv * sqrtf(a2 + (1 - a2) * nl * nl))
             let specular = fresnel * (distribution * masking)
             let lambert = (one - fresnel) * diffuse / Float.pi
             let standard = (specular + lambert) * nl

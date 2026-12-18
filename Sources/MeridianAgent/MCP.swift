@@ -9,7 +9,9 @@ public final class MCPServer {
     private let encoder = JSONEncoder()
     private var protocolVersion: String?
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-    private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound", "movieReport"]
+    private static let mediaTools: Set<String> = Catalog.sculptMedia.union(["render", "previewAsset", "reviewWork", "sound", "movieReport", "uvLayout",
+                                                                            "paintSurface", "paintStrokes", "flattenPaint",
+                                                                            "growGroom", "groomStrokes", "groomPreview"])
 
     public init(session: AgentSession, listing: ToolListing = .all) {
         self.session = session
@@ -28,11 +30,20 @@ public final class MCPServer {
 
     private func parameter(_ name: String, _ description: String, operation: String) -> JSON {
         if let tool = Catalog.meshToolParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.paintParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.retopologyParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.uvParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.colliderParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.deformableParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.textureGraphParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.generatorParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.formParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.splineParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.bakeParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.modelingPreviewParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.remeshParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.sculptParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.groomParameter(name, description, operation: operation) { return tool }
         var shape: [String: JSON] = [:]
         func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
             ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
@@ -74,7 +85,19 @@ public final class MCPServer {
             shape = ["type": .string("integer"), "minimum": .integer(0)]
         case "limit" where operation == "shapeTopology": shape = number(0, 4096, integer: true)
         case "polygons" where operation == "exportOBJ": shape["type"] = .string("boolean")
+        case "retopology" where operation == "shape": shape["type"] = .string("object")
         case "smoothing" where operation == "shape": shape = number(0, Double.pi)
+        case "skin" where operation == "shape":
+            let point: JSON = .object(["type": .string("array"), "items": .object(["type": .string("number")]), "minItems": .integer(3), "maxItems": .integer(3)])
+            shape = ["type": .string("object"), "required": .array([.string("points"), .string("radii"), .string("links")]), "properties": .object([
+                "points": .object(["type": .string("array"), "minItems": .integer(1), "maxItems": .integer(SkinGraph.maximumPoints), "items": point]),
+                "radii": .object(["type": .string("array"), "items": .object(number(0.0001, 1e6))]),
+                "links": .object(["type": .string("array"), "items": .object(["type": .string("array"), "items": .object(["type": .string("integer"), "minimum": .integer(0)]),
+                                                                            "minItems": .integer(2), "maxItems": .integer(2)])]),
+                "names": .object(["type": .string("array"), "items": .object(["type": .string("string"), "minLength": .integer(1), "maxLength": .integer(160)])]),
+                "flatEnds": .object(["type": .string("array"), "items": .object(["type": .string("integer"), "minimum": .integer(0)])]),
+                "secondRadii": .object(["type": .string("array"), "items": .object(["type": .array([.string("number"), .string("null")]),
+                                                                                    "minimum": .real(0.0001), "maximum": .real(1e6)])])])]
         case "volume" where operation == "ocean":
             return schema(Catalog.oceanVolume,name:"oceanVolume",nullable:true,description:description)
         case "cells" where operation == "oceanVolume":
@@ -533,7 +556,7 @@ public final class MCPServer {
         case "seed", "part": shape = ["type": .string("integer"), "minimum": .integer(0)]
         case "mode": shape = choices(brush ? TerrainEdit.Mode.allCases.map(\.rawValue) : ["fly", "firstPerson", "thirdPerson"])
         case "kind":
-            let kinds = operation == "shape" ? ShapeRecipe.kinds + ["mesh"] : ["mesh", "model", "groom", "environment", "texture", "normal", "orm", "height", "audio"]
+            let kinds = operation == "shape" ? ShapeRecipe.kinds + ["mesh"] : ["mesh", "model", "groom", "environment", "texture", "normal", "orm", "height", "audio", "font"]
             shape = choices(kinds)
         case "body":
             shape = ["type": .array([.string("string"), .string("null")]),
@@ -798,13 +821,13 @@ public final class MCPServer {
             guard case .bool(let enabled) = supplied else { return try failure(-32602, "includeMedia must be a boolean") }
             includeMedia = enabled
         }
-        if includeMedia && op == "movieReport" {
+        if includeMedia && (op == "movieReport" || op == "uvLayout") {
             session.onPicture = { png in
                 attachment = .object(["type": .string("image"), "mimeType": .string("image/png"), "data": .string(png.base64EncodedString())])
             }
         } else if includeMedia && op != "sound" {
             session.onRender = { frame, settings, hud in
-                let factor = min(1.0, 640.0 / Double(max(settings.width, settings.height)))
+                let factor = min(1.0, (Catalog.sculptMedia.contains(op) ? 1024.0 : 640.0) / Double(max(settings.width, settings.height)))
                 let preview = try RenderSettings(width: max(1, Int((Double(settings.width) * factor).rounded())),
                                                  height: max(1, Int((Double(settings.height) * factor).rounded())),
                                                  exposure: settings.exposure)

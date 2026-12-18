@@ -9,7 +9,7 @@ public struct PolyMesh: Sendable, Equatable {
     /// Triangles after n-gon triangulation. Edits and stacks fail rather than exceed it.
     public static let maximumTriangles = 2_097_152
 
-    public private(set) var positions: [V3]
+    public private(set) var positions: [V3] { didSet { digestBox = DigestBox() } }
     /// Corner range of face `f` is `faceStart[f]..<faceStart[f + 1]`.
     public let faceStart: [Int]
     /// Vertex at each corner. Corners wind counterclockwise seen from outside.
@@ -23,6 +23,8 @@ public struct PolyMesh: Sendable, Equatable {
     public let creases: [Float]
     /// Hard shading edges. Rendering splits normals here.
     public let sharp: [Bool]
+    /// Texture seams per edge: where `unwrap` and `uvUnwrap` cut by default. Saved only when marked.
+    public let seams: [Bool]
     /// Opposite half-edge, or -1 on an open boundary.
     public let twins: [Int]
     public let cornerFaces: [Int]
@@ -33,6 +35,22 @@ public struct PolyMesh: Sendable, Equatable {
     /// The first outgoing half-edge of a vertex fan; on a boundary, the one
     /// whose own edge is open, so rotating from it visits the whole fan.
     public let vertexCorners: [Int]
+    /// Selections saved by name with `selection` stack entries (see `PolyGroup`).
+    public internal(set) var groups: [PolyGroup] = [] { didSet { digestBox = DigestBox() } }
+    /// Face weighting of shading normals set by `weightedNormals`; nil weighs by corner angle.
+    public internal(set) var normalWeighting: PolyNormalWeighting? { didSet { digestBox = DigestBox() } }
+    /// Cached content digest shared by unmutated copies; replaced whenever a mutable field changes.
+    var digestBox = DigestBox()
+
+    public static func == (lhs: PolyMesh, rhs: PolyMesh) -> Bool {
+        if lhs.digestBox === rhs.digestBox { return true }
+        return lhs.positions == rhs.positions && lhs.faceStart == rhs.faceStart && lhs.corners == rhs.corners
+            && lhs.uvs == rhs.uvs && lhs.parts == rhs.parts && lhs.creases == rhs.creases
+            && lhs.sharp == rhs.sharp && lhs.seams == rhs.seams && lhs.twins == rhs.twins
+            && lhs.cornerFaces == rhs.cornerFaces && lhs.edges == rhs.edges && lhs.edgeCorners == rhs.edgeCorners
+            && lhs.vertexCorners == rhs.vertexCorners && lhs.groups == rhs.groups
+            && lhs.normalWeighting == rhs.normalWeighting
+    }
 
     public var vertexCount: Int { positions.count }
     public var faceCount: Int { parts.count }
@@ -41,7 +59,7 @@ public struct PolyMesh: Sendable, Equatable {
     public var triangleCount: Int { corners.count - 2 * parts.count }
 
     init(positions: [V3], faceStart: [Int], corners: [Int], uvs: [V2], parts: [Int], creases: [Float],
-         sharp: [Bool], twins: [Int], cornerFaces: [Int], edges: [Int], edgeCorners: [Int], vertexCorners: [Int]) {
+         sharp: [Bool], seams: [Bool], twins: [Int], cornerFaces: [Int], edges: [Int], edgeCorners: [Int], vertexCorners: [Int]) {
         self.positions = positions
         self.faceStart = faceStart
         self.corners = corners
@@ -49,6 +67,7 @@ public struct PolyMesh: Sendable, Equatable {
         self.parts = parts
         self.creases = creases
         self.sharp = sharp
+        self.seams = seams
         self.twins = twins
         self.cornerFaces = cornerFaces
         self.edges = edges
@@ -131,16 +150,28 @@ public struct PolyMesh: Sendable, Equatable {
 
     /// Newell normal: robust for concave and slightly nonplanar n-gons.
     public func faceNormal(_ f: Int) -> V3 { normalized(faceArea(vector: f)) }
+
+    /// Double-precision normalized Newell normal for scale-invariant boolean triangulation.
+    func unitFaceNormal(_ f: Int) -> V3 { V3(faceNormalDouble(f)) }
+
+    /// Double-precision normalized Newell normal, for checks that must not depend on size.
+    func faceNormalDouble(_ f: Int) -> D3 {
+        let a = faceAreaDouble(f)
+        let l = (a * a).sum().squareRoot()
+        return l > 0 ? a / l : .zero
+    }
     public func faceArea(_ f: Int) -> Float { length(faceArea(vector: f)) }
 
-    func faceArea(vector f: Int) -> V3 {
+    func faceArea(vector f: Int) -> V3 { V3(faceAreaDouble(f)) }
+
+    private func faceAreaDouble(_ f: Int) -> D3 {
         var sum = D3.zero
         let range = face(f), origin = D3(positions[corners[range.lowerBound]])
         for h in range {
             let a = D3(positions[corners[h]]) - origin, b = D3(positions[target(h)]) - origin
             sum += D3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
         }
-        return V3(sum * 0.5)
+        return sum * 0.5
     }
 
     public func faceCenter(_ f: Int) -> V3 {
@@ -168,9 +199,10 @@ public struct PolyMesh: Sendable, Equatable {
 
     /// Interior angle of a face at a corner.
     func cornerAngle(_ h: Int) -> Float {
-        let p = positions[corners[h]]
-        let a = positions[target(h)] - p, b = positions[corners[prev(h)]] - p
-        return atan2f(length(cross(a, b)), dot(a, b))
+        let p = D3(positions[corners[h]])
+        let a = D3(positions[target(h)]) - p, b = D3(positions[corners[prev(h)]]) - p
+        let c = D3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+        return Float(atan2((c * c).sum().squareRoot(), (a * b).sum()))
     }
 
     /// Corner-angle weighted, so the result does not depend on how n-gons split.

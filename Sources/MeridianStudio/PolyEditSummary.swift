@@ -69,8 +69,9 @@ extension PolyEdit {
         "sharp": "Mark sharp", "crease": "Crease", "autoSmooth": "Auto smooth", "part": "Assign part",
         "boolean": "Boolean", "decimate": "Decimate", "repair": "Repair", "unwrap": "Unwrap",
         "limitedDissolve": "Limited dissolve", "spin": "Spin", "extrudeAlong": "Extrude along path",
-        "deform": "Deform", "displace": "Displace",
-    ]
+        "deform": "Deform", "displace": "Displace", "quadRemesh": "Quad remesh", "voxelRemesh": "Voxel remesh",
+        "multires": "Multires",
+    ].merging(deformerTitles) { first, _ in first }.merging(uvTitles) { old, _ in old }.merging(retopologyTitles) { first, _ in first }
 
     static let symbols: [String: String] = [
         "transform": "arrow.up.and.down.and.arrow.left.and.right", "extrude": "square.stack.3d.up", "inset": "square.inset.filled",
@@ -85,10 +86,14 @@ extension PolyEdit {
         "boolean": "square.on.circle", "decimate": "triangle.inset.filled", "repair": "bandage", "unwrap": "map",
         "limitedDissolve": "square.dashed.inset.filled", "spin": "arrow.triangle.2.circlepath",
         "extrudeAlong": "point.topleft.down.to.point.bottomright.curvepath", "deform": "wave.3.right", "displace": "water.waves",
-    ]
+        "quadRemesh": "square.grid.3x3.square",
+        "voxelRemesh": "cube.transparent",
+        "multires": "square.3.layers.3d",
+    ].merging(deformerSymbols) { first, _ in first }.merging(uvSymbols) { old, _ in old }.merging(retopologySymbols) { first, _ in first }
 
     var title: String {
         if kind == "sharp", mode == "clear" { return "Clear sharp" }
+        if let uvTitle { return uvTitle }
         if kind == "transform" {
             let moved = offset.map { length($0) > 0 } ?? false, turned = rotation.map { length($0) > 0 } ?? false
             let sized = scale.map { $0 != V3(repeating: 1) } ?? false
@@ -168,13 +173,14 @@ extension PolyEdit {
         case "crease": parts.append(String(format: "%.2g", amount ?? 0))
         case "autoSmooth": parts.append("past \(Self.degrees(angle ?? 0))")
         case "part": parts.append("part \(part ?? 0)")
-        default: parts += modifierValues
+        default: parts += Self.uvKinds.contains(kind) ? uvValues : modifierValues
         }
         return parts.joined(separator: " · ")
     }
 
     /// Kinds that always act on the whole mesh and never read `select`.
-    static let whole: Set<String> = ["mirror", "array", "solidify", "subdivide", "boolean", "decimate", "repair"]
+    static let whole: Set<String> = ["mirror", "array", "solidify", "subdivide", "boolean", "decimate", "repair", "voxelRemesh", "multires",
+                                     "wireframe", "weld", "weightedNormals", "edgeSplit"]
 
     /// One line for a stack row: values, then what the edit acts on.
     var detail: String {

@@ -66,6 +66,7 @@ import Meridian
             editor.enterMeshEdit()
             return true
         }
+        if session.operation == nil, retopologyKey(key) { return true }
         if let op = session.operation {
             if key == 125 || key == 126 { editor.stepMeshOperation(key == 126 ? 1 : -1, fine: shift); return true }
             let text = key == 53 ? "\u{1b}" : key == 36 || key == 76 ? "\r" : key == 51 ? "\u{7f}" : event.charactersIgnoringModifiers ?? ""
@@ -140,6 +141,7 @@ import Meridian
         let flags = event.modifierFlags, control = flags.contains(.control)
         let mode = SelectMode(shift: flags.contains(.shift), command: flags.contains(.command))
         func pressed(_ kind: Kind, hit: Int? = nil) { press = Press(start: p, mode: mode, hit: hit, clicks: event.clickCount, control: control, kind: kind) }
+        if session.operation == nil, !flags.contains(.option), retopologyMouseDown(event, at: p, view: view) { return true }
         if let op = session.operation {
             switch op.tool {
             case .knife, .bisect:
@@ -168,6 +170,7 @@ import Meridian
     }
 
     func mouseDragged(_ event: NSEvent, at p: V2, view: ViewRays) -> Bool {
+        if retopologyMouseDragged(event, at: p, view: view) { return true }
         guard var current = press, let session = editor.meshSession else { return false }
         pointer = p
         let shift = event.modifierFlags.contains(.shift)
@@ -191,6 +194,7 @@ import Meridian
     }
 
     func mouseUp(_ event: NSEvent, at p: V2, view: ViewRays) -> Bool {
+        if retopologyMouseUp(event, at: p, view: view) { return true }
         guard let current = press else { return false }
         press = nil
         guard let session = editor.meshSession else { region = nil; return current.kind != .orbit }
@@ -221,6 +225,7 @@ import Meridian
     func mouseMoved(_ event: NSEvent, at p: V2, view: ViewRays) {
         pointer = p
         guard let session = editor.meshSession else { return }
+        retopologyMouseMoved(at: p)
         if let op = session.operation {
             guard press == nil else { return }
             switch op.tool {
@@ -279,7 +284,7 @@ import Meridian
     func picture(_ session: MeshEdit, view: ViewRays) -> (CGImage, MeshProjection)? {
         guard let (geometry, projection) = projection(session, view: view) else { return nil }
         let look = MeshOverlay.Look(element: session.element, xray: session.xray,
-                                    ghost: session.rollback != nil || session.operation?.live == false)
+                                    ghost: session.rollback != nil || session.operation?.live == false || session.recipe.retopology != nil)
         return views.picture(geometry, projection, session: session, look: look).map { ($0, projection) }
     }
 }

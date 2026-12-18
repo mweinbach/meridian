@@ -21,7 +21,7 @@ extension Texture2D.Level {
     var metalBytes: Int {
         switch storage {
         case .linear: count * 8     // RGBA16Float
-        case .rgba8: count * 4
+        case .rgba8, .tiled: count * 4
         case .gray16: count * 2
         }
     }
@@ -59,7 +59,7 @@ struct TextureDemand {
     mutating func include(_ draws: [Draw], camera: Camera, height: Int) {
         let focal = 0.5 * Float(height) / tanf(camera.fovY * 0.5)
         let forward = camera.forward
-        for draw in draws where !draw.mesh.indices.isEmpty {
+        for draw in draws where draw.mesh.indexCount > 0 {
             pin(draw.irradiance?.texture)
             let m = draw.material
             guard m.albedo != nil || m.normalMap != nil || m.orm != nil || m.emissionMap != nil else { continue }
@@ -246,6 +246,11 @@ struct MetalTextureCache {
         return entry
     }
 
+    mutating func touch(_ asset: Texture2D) {
+        guard !asset.isLive else { return }
+        entries[ObjectIdentifier(asset)]?.used = true
+    }
+
     mutating func resource(for asset: Texture2D, device: any MTLDevice) throws -> any MTLTexture {
         // An early cut finishes the outstanding rows before the first sample.
         try transfer(asset, device: device, limit: .max).upload.texture
@@ -260,7 +265,7 @@ struct MetalTextureCache {
         let dense = assets.contains { $0.levels[0].metalBytes > 24 << 20 }
         let limit = min((dense ? 768 : 192) << 20, Int(ProcessInfo.processInfo.physicalMemory / 64))
         let slice = (dense ? 10 : 20) << 20
-        for asset in assets {
+        for asset in assets where !asset.isLive {
             let cached = entries[ObjectIdentifier(asset)]
             if cached?.used == true { continue }
             let bytes = cached?.requested ?? asset.levels.reduce(0) { $0 + $1.metalBytes }

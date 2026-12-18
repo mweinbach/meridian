@@ -142,7 +142,7 @@ public extension Mesh {
                 output.append(vertex)
             }
         }
-        let mesh = Mesh(vertices: output, indices: order)
+        let mesh = Mesh(vertices: output, indices: order, strandColumns: 0, polygonEdges: topology.polygonEdges)
         var metrics = try mesh.unwrapMetrics(resolution: options.resolution)
         metrics.charts = charts.count
         return MeshUnwrapResult(mesh: mesh, chart: chartOfFace, metrics: metrics)

@@ -53,6 +53,7 @@ extension PolyMesh {
             func lifted(_ v: Int) -> Int { copies[r * n + v] ?? v }
             builder.face(face(f).map { lifted(corners[$0]) }, face(f).map { inner($0, builder.positions[lifted(corners[$0])]) },
                          part: parts[f])
+            builder.sources[builder.faceCount - 1] = f
             for h in face(f) {
                 let a = corners[h], b = target(h)
                 builder.inherit(a, b, to: lifted(a), lifted(b))
@@ -144,9 +145,9 @@ extension PolyMesh {
         var builder = PolyBuilder(self, faces: true)
         let base = vertexCount
         for v in 0..<vertexCount { _ = builder.vertex(positions[v] - vertexNormal(v) * thickness) }
-        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] {
+        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] || seams[e] {
             let (a, b) = edgeVertices(e)
-            builder.setFlag(base + a, base + b, EdgeFlags(crease: creases[e], sharp: sharp[e]))
+            builder.setFlag(base + a, base + b, edgeFlags(e))
         }
         for f in 0..<faceCount { builder.copy(f, of: self, reversed: true) { base + $0 } }
         for h in corners.indices where twins[h] < 0 {

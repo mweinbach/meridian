@@ -48,14 +48,23 @@ extension Editor {
             message = "This shape already has \(PolyEdit.maximumStack) edits. Apply the stack to keep editing."
             return false
         }
-        let base = session.mesh, before = session.selection, index = session.shown, stamp = token
+        let base = session.mesh, before = session.selection, index = session.shown
         do {
             let recipe = meshRecipe(session, placing: edit, at: index), name = label ?? edit.label
-            let result = try base.applying(edit, inputs: game.modifierInputs(of: recipe))
-            self.edit(name) { try $0.modelShape(recipe, as: session.key) }
-            guard token != stamp, game.shapes[session.key] == recipe else { return false }
-            session.show(result, recipe: recipe, rollback: session.rollback.map { $0 + 1 }, token: token,
-                         keep: MeshEdit.settled(before, from: base, to: result, as: session.element))
+            let prefix = "Edit \(index) (\(edit.kind)): "
+            if !session.problems.isEmpty {
+                let result = try base.applying(edit, inputs: game.modifierInputs(of: recipe))
+                guard editShape(session.key, to: recipe, label: name, stripPrefix: prefix),
+                      game.shapes[session.key] == recipe else { return false }
+                session.show(result, recipe: recipe, rollback: session.rollback.map { $0 + 1 }, token: token,
+                             keep: MeshEdit.settled(before, from: base, to: result, as: session.element))
+            } else {
+                guard editShape(session.key, to: recipe, label: name, stripPrefix: prefix),
+                      game.shapes[session.key] == recipe else { return false }
+                let result = try game.shapePolygons(session.key, upTo: index + 1)
+                session.show(result, recipe: recipe, rollback: session.rollback.map { $0 + 1 }, token: token,
+                             keep: MeshEdit.settled(before, from: base, to: result, as: session.element))
+            }
             session.last = MeshAdjustment(label: name, index: index, base: base, before: before, edit: edit, token: token)
             meshChanged()
             return true
@@ -73,8 +82,15 @@ extension Editor {
         guard edit != last.edit else { return true }
         do {
             let recipe = meshRecipe(session, placing: edit, at: last.index, replace: true)
-            let result = try last.base.applying(edit, inputs: game.modifierInputs(of: recipe))
-            guard amend(label: edit.label, { try $0.modelShape(recipe, as: session.key) }) else { return false }
+            let prefix = "Edit \(last.index) (\(edit.kind)): "
+            let result: PolyMesh
+            if !session.problems.isEmpty {
+                result = try last.base.applying(edit, inputs: game.modifierInputs(of: recipe))
+                guard amendShape(session.key, to: recipe, label: edit.label, stripPrefix: prefix) else { return false }
+            } else {
+                guard amendShape(session.key, to: recipe, label: edit.label, stripPrefix: prefix) else { return false }
+                result = try game.shapePolygons(session.key, upTo: last.index + 1)
+            }
             last.edit = edit
             last.label = edit.label
             last.token = token
@@ -106,7 +122,7 @@ extension Editor {
         var recipe = session.recipe
         recipe.smoothing = angle
         if recipe.edits == nil { recipe.edits = [] }
-        edit("Smooth \(session.key)") { try $0.modelShape(recipe, as: session.key) }
+        editShape(session.key, to: recipe, label: "Smooth \(session.key)")
         _ = meshSession
     }
 }

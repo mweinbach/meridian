@@ -91,7 +91,7 @@ struct USDPolygonMesh {
                 let h = fan[(start + k) % fan.count]
                 if k > 0 && hard[p.edges[h]] { flush() }
                 sector.append(h)
-                sum += faces[p.cornerFaces[h]] * p.cornerAngle(h)
+                sum += faces[p.cornerFaces[h]] * p.normalWeight(h)
             }
             flush()
         }

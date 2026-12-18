@@ -26,7 +26,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var texture: String?
     /// `displace` noise seed.
     public var seed: Int?
-    /// `displace` noise feature size in meters (default 1).
+    /// `displace` noise feature size in meters (default 1); `voxelRemesh` voxel edge.
     public var size: Float?
     /// `displace`: the texture value that does not move (default 0.5) or the noise offset (default 0).
     public var midlevel: Float?
@@ -42,16 +42,86 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var seams: [[Int]]?
     /// `unwrap`: split a chart whose texture stretch exceeds this (default 1.15).
     public var stretch: Float?
-    /// `unwrap`: texture width in texels (default 1024).
+    /// `unwrap`: texture width in texels (default 1024); `voxelRemesh`: voxels along the longest side.
     public var resolution: Int?
     /// `unwrap`: texels between charts (default 4).
     public var margin: Int?
+    /// `quadRemesh`: 0...1, how much smaller quads get where the surface bends (default 0).
+    public var adaptive: Float?
+    /// `quadRemesh`: keep creases, marked sharp edges and part borders as edge lines (default true).
+    public var sharp: Bool?
+    /// `quadRemesh`: lines in object space the quads run along.
+    public var guides: [QuadRemeshGuide]?
+    /// `quadRemesh`: per vertex of the mesh at this step, how many times finer the quads are there.
+    public var density: [Float]?
+    /// `voxelRemesh`: pull toward the input, 0...1.
+    public var project: Float?
+    /// `voxelRemesh`: volume-keeping smoothing rounds, 0...100.
+    public var smooth: Int?
+    /// `voxelRemesh`: merge flat areas into larger quads, 0...1.
+    public var adaptivity: Float?
+    /// `voxelRemesh`: thickness for open sheets in meters; 0 closes every piece by winding number, so flat sheets vanish.
+    public var shell: Float?
+    /// `voxelRemesh` / `quadRemesh`: carry parts, UVs, sharp edges, creases and seams over from the input (default true for `voxelRemesh`, false for `quadRemesh`).
+    public var transfer: Bool?
+    /// `shrinkwrap`: vertices farther than this from their target point stay where they are.
+    public var limit: Float?
+    /// `shrinkwrap`: distance kept from the target surface, along its normal (default 0).
+    public var gap: Float?
+    /// `shrinkwrap` mode `project`: `both` ways along the direction (default), only `forward` or only `backward`.
+    public var sides: String?
+    /// `smooth`: open boundaries move `along` themselves (default), stay `fixed`, or move `free`ly.
+    public var border: String?
+    /// `smooth`: follow each shrinking step with an inflating one (Taubin), so the volume holds.
+    public var preserve: Bool?
+    /// `lattice`: control points along x, y and z, 2...16 each.
+    public var grid: [Int]?
+    /// `lattice`: corners of the box the grid spans; default the bounds of the selection.
+    public var low: V3?
+    public var high: V3?
+    /// `lattice`: how far each control point moved, x fastest, then y, then z.
+    public var offsets: [V3]?
+    /// `curveDeform`: scale across the path at each path point.
+    public var radii: [Float]?
+    /// `array` mode `fit`: the length the copies fill.
+    public var length: Float?
+    /// `array`: a shape, mesh or model placed one step before the first copy.
+    public var startCap: String?
+    /// `array`: a shape, mesh or model placed one step after the last copy.
+    public var endCap: String?
+    /// Deforming kinds: fade the effect by position, between two points or around one.
+    public var gradient: PolyGradient?
+    /// `selection`: the name a selection is saved under, for the `named` selector.
+    public var name: String?
+    /// Retopology drawing: object-space points, laid on the target.
+    public var points: [V3]?
+    /// Retopology drawing: places in a picture, [0, 0] top left to [1, 1] bottom right, with the picture's `view`.
+    public var pixels: [V2]?
+    /// Retopology drawing: explicit normalized picture coordinates `[u, v]` in `0...1`.
+    public var uv: [V2]?
+    /// Retopology drawing: explicit image pixel coordinates `[x, y]`.
+    public var imagePixels: [V2]?
+    public var view: InspectionView?
+    /// Retopology drawing: contact-sheet pictures returned by `previewAsset`.
+    public var sheet: [PreviewPicture]?
+    /// Retopology drawing: picture name within `sheet`.
+    public var picture: String?
+    /// `multires`: name of a multires sculpt asset holding the tangent-space displacements.
+    public var sculpt: String?
+    /// `multires`: subdivision level drawn in the viewport (0...8).
+    public var level: Int?
+    /// `multires`: subdivision level drawn for final renders (0...8, default `level`).
+    public var renderLevel: Int?
 
     public init() {}
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case operand, operandPart, merge, clip, side, even, rim, sweep, path, texture, seed, size, midlevel, ratio, lock,
-             orient, seams, stretch, resolution, margin, quads
+             orient, seams, stretch, resolution, margin, quads, limit, gap, sides, border, preserve, grid, low, high,
+             offsets, radii, length, startCap, endCap, gradient, name
+        case adaptive, sharp, guides, density, project, smooth, adaptivity, shell, transfer
+        case points, pixels, uv, imagePixels, view, sheet, picture
+        case sculpt, level, renderLevel
     }
 
     static let keys = CodingKeys.allCases.map(\.rawValue)
@@ -64,7 +134,10 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
         "solidify": [.side, .even, .rim], "spin": [.sweep], "extrudeAlong": [.path, .sweep],
         "deform": [.sweep], "displace": [.texture, .seed, .size, .midlevel],
         "decimate": [.ratio, .lock, .quads], "repair": [.orient], "unwrap": [.seams, .stretch, .resolution, .margin],
-    ]
+        "quadRemesh": [.size, .adaptive, .sharp, .guides, .density, .sides, .transfer],
+        "voxelRemesh": [.size, .resolution, .project, .smooth, .adaptivity, .shell, .transfer],
+    ].merging(deformerAccepted) { a, b in a.union(b) }.merging(retopologyAccepted) { a, b in a.union(b) }
+        .merging(multiresAccepted) { a, b in a.union(b) }
 
     func present() -> Set<CodingKeys> {
         let flags: [(CodingKeys, Bool)] = [
@@ -73,6 +146,16 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
             (.texture, texture != nil), (.seed, seed != nil), (.size, size != nil), (.midlevel, midlevel != nil),
             (.ratio, ratio != nil), (.lock, lock != nil), (.orient, orient != nil), (.seams, seams != nil),
             (.stretch, stretch != nil), (.resolution, resolution != nil), (.margin, margin != nil), (.quads, quads != nil),
+            (.adaptive, adaptive != nil), (.sharp, sharp != nil), (.guides, guides != nil), (.density, density != nil),
+            (.project, project != nil), (.smooth, smooth != nil), (.adaptivity, adaptivity != nil), (.shell, shell != nil),
+            (.transfer, transfer != nil),
+            (.limit, limit != nil), (.gap, gap != nil), (.sides, sides != nil), (.border, border != nil),
+            (.preserve, preserve != nil), (.grid, grid != nil), (.low, low != nil), (.high, high != nil),
+            (.offsets, offsets != nil), (.radii, radii != nil), (.length, length != nil), (.startCap, startCap != nil),
+            (.endCap, endCap != nil), (.gradient, gradient != nil), (.name, name != nil),
+            (.points, points != nil), (.pixels, pixels != nil), (.uv, uv != nil), (.imagePixels, imagePixels != nil),
+            (.view, view != nil), (.sheet, sheet != nil), (.picture, picture != nil),
+            (.sculpt, sculpt != nil), (.level, level != nil), (.renderLevel, renderLevel != nil),
         ]
         return Set(flags.filter(\.1).map(\.0))
     }
@@ -123,7 +206,8 @@ extension PolyEdit {
     /// Stack entries added by the modifier lane. They run like any other edit;
     /// `boolean` and texture `displace` read other assets through `PolyModifierInputs`.
     public static let modifierKinds = ["boolean", "decimate", "repair", "unwrap", "limitedDissolve", "spin",
-                                       "extrudeAlong", "deform", "displace"]
+                                       "extrudeAlong", "deform", "displace", "quadRemesh", "voxelRemesh", "multires"] + deformerKinds
+        + retopologyKinds
 
     /// One line per field a modifier kind reads, for editors and agents that list kinds generically.
     public static let modifierParameters: [String: [String: String]] = [
@@ -155,15 +239,25 @@ extension PolyEdit {
         "array": ["mode": "linear | radial", "scale": "scale step per copy", "sweep": "radial: total angle, default 2π",
                   "pivot": "radial center", "axis": "radial axis"],
         "solidify": ["side": "−1 inside … 1 outside", "even": "even thickness", "rim": "close open boundaries, default true"],
-    ]
+        "quadRemesh": PolyEdit.quadRemeshParameters,
+        "voxelRemesh": ["size": "voxel edge in meters", "resolution": "or voxels along the longest side, default 128",
+                        "count": "or about this many quads", "angle": "keep edges bent more than this crisp; absent gives a smooth skin",
+                        "project": "pull toward the input, 0...1, default 0", "smooth": "smoothing rounds, default 0",
+                        "adaptivity": "merge flat areas into larger quads, 0...1, default 0",
+                        "axis": "x | y | z: mirror exactly across that plane through the origin",
+                        "shell": "thickness for open sheets in meters, default 1.5 voxels; 0 closes every piece by winding number",
+                        "transfer": "carry parts, UVs, sharp edges and creases from the input, default true"],
+    ].merging(deformerParameters) { a, b in a.merging(b) { x, _ in x } }.merging(retopologyParameters) { a, _ in a }
+        .merging(multiresParameters) { a, _ in a }
 
     static let modifierModes: [String: [String]] = [
         "boolean": MeshBooleanOperation.allCases.map(\.rawValue), "unwrap": MeshUnwrapOptions.Method.allCases.map(\.rawValue),
-        "deform": ["bend", "twist", "taper"], "displace": ["noise", "texture"], "array": ["linear", "radial"],
-    ]
+        "deform": ["bend", "twist", "taper", "stretch", "shear"], "displace": ["noise", "texture", "cell", "ridged", "billow"],
+        "array": ["linear", "radial", "fit", "path"],
+    ].merging(deformerModes) { a, _ in a }.merging(retopologyModes) { a, _ in a }
 
     /// Every kind's `mode` choices, base kinds and modifiers together.
-    public static var editModes: [String: [String]] { modes.merging(modifierModes) { a, _ in a } }
+    public static var editModes: [String: [String]] { modes.merging(modifierModes) { a, _ in a }.merging(uvModes) { a, _ in a } }
 
     /// Checks for modifier kinds, and for modifier fields on the kinds they extend.
     func validateModifier() throws {
@@ -181,20 +275,22 @@ extension PolyEdit {
         try range(e.midlevel, -1e6...1e6, "midlevel")
         try range(e.stretch, 1...1000, "stretch")
         if let ratio = e.ratio, !(ratio > 0 && ratio <= 1) { throw ModelingError("decimate ratio must be above 0 and at most 1") }
-        if let r = e.resolution, !(16...16384).contains(r) { throw ModelingError("unwrap resolution must be 16...16384") }
+        if kind == "unwrap", let r = e.resolution, !(16...16384).contains(r) { throw ModelingError("unwrap resolution must be 16...16384") }
         if let m = e.margin, !(0...(e.resolution ?? 1024) / 4).contains(m) { throw ModelingError("unwrap margin must be 0...resolution/4") }
         if let seams = e.seams, !seams.allSatisfy({ $0.count == 2 && $0.allSatisfy { $0 >= 0 } }) {
             throw ModelingError("unwrap seams must be pairs of vertex indices")
         }
         if let path = e.path {
             guard (2...4096).contains(path.count), path.allSatisfy({ max(abs($0.x), abs($0.y), abs($0.z)) <= 1e6 }) else {
-                throw ModelingError("extrudeAlong path needs 2...4096 points within ±1000000 meters")
+                throw ModelingError("\(kind) path needs 2...4096 points within ±1000000 meters")
             }
         }
         if let name = e.operand ?? e.texture, name.trimmingCharacters(in: .whitespaces).isEmpty {
             throw ModelingError("\(kind) needs a non-empty asset name")
         }
         if case .index(let i)? = e.operandPart, i < 0 { throw ModelingError("operandPart must not be negative") }
+        try validateDeformerFields()
+        try validateRetopologyFields()
         guard Self.modifierKinds.contains(kind) else {
             if kind == "array", mode == "radial", count == nil { throw ModelingError("array needs a count") }
             if kind == "array", let s = scale, min(s.x, s.y, s.z) <= 0 { throw ModelingError("array scale step must be positive") }
@@ -210,7 +306,10 @@ extension PolyEdit {
         }
         if let mode, Self.modifierModes[kind]?.contains(mode) != true { throw ModelingError("\(kind) does not support mode \(mode)") }
         let counts: [String: ClosedRange<Int>] = ["decimate": 0...Int(Int32.max), "repair": 0...1_000_000, "unwrap": 0...1000,
-                                                  "spin": 1...1024, "displace": 1...8]
+                                                  "spin": 1...1024, "displace": 1...8,
+                                                  "quadRemesh": QuadRemeshOptions.quadRange,
+                                                  "voxelRemesh": 8...PolyMesh.maximumTriangles / 2]
+            .merging(Self.deformerCounts) { a, _ in a }.merging(Self.retopologyCounts) { a, _ in a }
         if let count, counts[kind]?.contains(count) != true { throw ModelingError("\(kind) count is out of range") }
         switch kind {
         case "boolean":
@@ -226,12 +325,16 @@ extension PolyEdit {
         case "deform":
             guard let mode else { throw ModelingError("deform needs a mode: bend, twist or taper") }
             guard axis != nil else { throw ModelingError("deform needs an axis") }
-            if mode == "taper" { guard amount != nil else { throw ModelingError("taper needs an amount") } }
+            if ["taper", "stretch", "shear"].contains(mode) { guard amount != nil else { throw ModelingError("\(mode) needs an amount") } }
             else { guard e.sweep != nil else { throw ModelingError("\(mode) needs a sweep angle") } }
         case "displace":
             guard amount != nil else { throw ModelingError("displace needs an amount") }
             guard (mode == "texture") == (e.texture != nil) else { throw ModelingError("displace mode texture needs a texture, and only it") }
-        default: break
+        case "quadRemesh": try validateQuadRemesh()
+        case "voxelRemesh": try validateVoxelRemesh()
+        case "multires": try validateMultires()
+        case "drawFace", "drawStrip", "extendLoop", "fillPatch", "relaxOnSurface": try validateRetopology()
+        default: try validateDeformer()
         }
     }
 }
@@ -249,11 +352,15 @@ extension PolyMesh {
         case "spin", "extrudeAlong":
             if picked.element == .edge { return try sweeping(edges: picked.mask, edit) }
             return try sweeping(faces: as_(.face), edit)
-        case "deform": return try deformed(as_(.vertex), edit)
-        case "displace": return try displaced(as_(.vertex), edit, inputs: inputs)
+        case "deform": return try faded(edit) { try $0.deformed(as_(.vertex), edit) }
+        case "displace": return try faded(edit) { try $0.displaced(as_(.vertex), edit, inputs: inputs) }
+        case "quadRemesh": return try quadRemeshing(edit, picked)
+        case "voxelRemesh": return try voxelRemeshing(edit)
+        case "multires": return try applyingMultires(edit, inputs: inputs)
         case "mirror": return try mirroredClipped(edit)
-        case "array": return try arrayedStepped(edit)
-        default: return try solidifiedShell(edit)
+        case "array": return try arrayedModifier(edit, inputs: inputs)
+        case "solidify": return try solidifiedShell(edit)
+        default: return try deforming(edit, picked, inputs: inputs)
         }
     }
 }
@@ -264,6 +371,7 @@ extension PolyEdit {
     /// stacks never take this path, so they rebuild exactly as before.
     var usesModifier: Bool {
         Self.modifierKinds.contains(kind) || !modifier.isEmpty || (kind == "array" && (mode != nil || scale != nil))
+            || (kind == "triangulate" && mode != nil)
     }
 
     /// The shared fields in declaration order, as synthesis would write them, then the modifier fields.
@@ -290,5 +398,6 @@ extension PolyEdit {
         try c.encodeIfPresent(fill, forKey: .fill)
         if disabled { try c.encode(true, forKey: .disabled) }
         if !modifier.isEmpty { try modifier.encode(to: encoder) }
+        if !uv.isEmpty { try uv.encode(to: encoder) }
     }
 }

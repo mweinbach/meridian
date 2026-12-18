@@ -131,10 +131,10 @@ public struct SkinBinding: Codable, Sendable, Equatable {
 }
 
 extension ShapeRecipe {
-    /// Edits that build the cage: the stack without the `subdivide` entries at its end.
+    /// Edits that build the cage: the stack without the `subdivide` or `multires` entries at its end.
     public var cageEditCount: Int {
         var count = edits?.count ?? 0
-        while count > 0, let edit = edits?[count - 1], edit.kind == "subdivide" { count -= 1 }
+        while count > 0, let edit = edits?[count - 1], edit.kind == "subdivide" || edit.kind == "multires" { count -= 1 }
         return count
     }
 }

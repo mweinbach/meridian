@@ -10,7 +10,7 @@ extension PolyMesh {
         let limit = cosf(maximumAngle)
         for e in 0..<edgeCount {
             let h = edgeCorners[e], t = twins[h]
-            guard t >= 0, creases[e] == 0, !sharp[e] else { continue }
+            guard t >= 0, creases[e] == 0, !sharp[e], !seams[e] else { continue }
             let f = cornerFaces[h], g = cornerFaces[t]
             guard faces[f], faces[g], face(f).count == 3, face(g).count == 3, parts[f] == parts[g],
                   uvs[h] == uvs[next(t)], uvs[t] == uvs[next(h)],
@@ -32,6 +32,21 @@ extension PolyMesh {
             candidates.append((score, e))
         }
         candidates.sort { $0.score != $1.score ? $0.score < $1.score : $0.edge < $1.edge }
+        // Group near-equal scores and order by endpoint vertex indices so Float rounding
+        // across scales and opposite cap winding (top vs bottom of a cylinder) pair identically.
+        var start = 0
+        while start < candidates.count {
+            var end = start + 1
+            while end < candidates.count && candidates[end].score - candidates[start].score <= 1e-4 { end += 1 }
+            if end - start > 1 {
+                candidates[start..<end].sort { a, b in
+                    let (a0, a1) = edgeVertices(a.edge), (b0, b1) = edgeVertices(b.edge)
+                    let ka = (min(a0, a1), max(a0, a1)), kb = (min(b0, b1), max(b0, b1))
+                    return ka != kb ? ka < kb : a.edge < b.edge
+                }
+            }
+            start = end
+        }
         var used = [Bool](repeating: false, count: faceCount), chosen: [Int] = []
         for (_, e) in candidates {
             let pair = edgeFaces(e)

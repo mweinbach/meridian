@@ -127,7 +127,7 @@ extension AgentSession {
     }
 
     /// The parts a tool reads: one named part, or all of them.
-    private func parts(_ a: Arguments, source: String = "source", part: String = "part") throws -> [(index: Int, part: Model.Part)] {
+    func parts(_ a: Arguments, source: String = "source", part: String = "part") throws -> [(index: Int, part: Model.Part)] {
         let name = try a.string(source)
         if let model = game.model(name) {
             guard a.fields[part] != nil else { return model.parts.enumerated().map { ($0.offset, $0.element) } }
@@ -135,12 +135,22 @@ extension AgentSession {
             guard model.parts.indices.contains(index) else { throw Fault("\(part) must be in 0..<\(model.parts.count)") }
             return [(index, model.parts[index])]
         }
+        if let carried = game.sculptBackedParts(name) {
+            guard a.fields[part] != nil else { return carried.enumerated().map { ($0.offset, $0.element) } }
+            let index = try a.integer(part, default: 0)
+            guard carried.indices.contains(index) else { throw Fault("\(part) must be in 0..<\(carried.count)") }
+            return [(index, carried[index])]
+        }
         guard let mesh = game.mesh(name) else { throw Fault("No mesh named \(name)", code: "notFound") }
         guard a.fields[part] == nil else { throw Fault("\(part) is only valid for model assets") }
         return [(0, Model.Part(mesh: mesh, material: Material()))]
     }
 
-    private func destination(_ a: Arguments) throws -> (key: String, path: String, overwrite: Bool) {
+    /// The same two for mesh tools kept in other files.
+    func meshToolParts(_ a: Arguments) throws -> [(index: Int, part: Model.Part)] { try parts(a) }
+    func meshToolDestination(_ a: Arguments) throws -> (key: String, path: String, overwrite: Bool) { try destination(a) }
+
+    func destination(_ a: Arguments) throws -> (key: String, path: String, overwrite: Bool) {
         let key = try a.string("name")
         try checkKey(key, kind: "model")
         let path = try expanded(a.string("path", default: "@models/" + key + ".glb"))

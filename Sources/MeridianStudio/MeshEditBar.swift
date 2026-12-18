@@ -24,6 +24,7 @@ struct MeshEditBar: View {
                 session.xray.toggle()
                 editor.meshChanged()
             }
+            UVEditorToggle(editor: editor)
             Menu {
                 Button("All  ⌘A", action: editor.meshSelectAll)
                 Button("None  ⇧⌘A", action: editor.meshSelectNone)

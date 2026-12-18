@@ -11,10 +11,13 @@ final class DirectFrame {
     let command: any MTL4CommandBuffer
     let table: any MTL4ArgumentTable
     let poses = MetalPoseBuffers()
+    /// This slot's copies of live meshes, written only after `wait`.
+    let live = MetalLiveBuffers()
     private let allocator: any MTL4CommandAllocator
     private let residency: any MTLResidencySet
     private let finished = DispatchSemaphore(value: 0)
-    private let failure = OSAllocatedUnfairLock<(any Error)?>(initialState: nil)
+    private let completion = OSAllocatedUnfairLock<(error: (any Error)?, gpuDuration: Double?)>(initialState: (nil, nil))
+    private(set) var lastGPUDuration: Double?
     private var inFlight = false
     private var allocations = [any MTLAllocation]()
     private var uniforms: (any MTLBuffer)?
@@ -27,8 +30,8 @@ final class DirectFrame {
         allocator = try device.makeCommandAllocator(descriptor: MTL4CommandAllocatorDescriptor())
         residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         let descriptor = MTL4ArgumentTableDescriptor()
-        descriptor.maxBufferBindCount = 5
-        descriptor.maxTextureBindCount = 14
+        descriptor.maxBufferBindCount = 8
+        descriptor.maxTextureBindCount = 17
         descriptor.initializeBindings = true
         table = try device.makeArgumentTable(descriptor: descriptor)
     }
@@ -41,7 +44,9 @@ final class DirectFrame {
         residency.commit()
         allocations.removeAll(keepingCapacity: true)
         scaler = nil
-        if let error = failure.withLock({ $0 }) { throw error }
+        let result = completion.withLock { $0 }
+        lastGPUDuration = result.gpuDuration
+        if let error = result.error { throw error }
     }
 
     func use(_ allocation: any MTLAllocation) {
@@ -77,6 +82,8 @@ final class DirectFrame {
         let bytes = Self.stride(FrameUniforms.self) * views + Self.stride(EmitterUniforms.self) * 2
             + Self.stride(EmitterFace.self) * plan.emitters.views.count
             + (Self.stride(ObjectUniforms.self) + (blended ? Self.stride(BoxUniforms.self) : 0)) * count + Self.stride(MetalPost.Uniforms.self) * params
+            // A modeling view draws its surface again, and once more for a cavity guide.
+            + (Self.stride(ObjectUniforms.self) + Self.stride(ModelingUniforms.self)) * plan.modeled.count * 2
         if (uniforms?.length ?? 0) < bytes {
             let device = command.device
             guard bytes <= device.maxBufferLength,
@@ -95,6 +102,7 @@ final class DirectFrame {
         defer {
             command.endCommandBuffer()
             poses.endFrame()
+            live.endFrame()
         }
         command.useResidencySet(residency)
         return try encode()
@@ -104,11 +112,14 @@ final class DirectFrame {
         residency.addAllocations(allocations)
         residency.commit()
         inFlight = true
+        lastGPUDuration = nil
         // Commit feedback belongs to the submission, not the reusable command buffer.
         let options = MTL4CommitOptions()
-        options.addFeedbackHandler { [finished, failure] feedback in
+        options.addFeedbackHandler { [finished, completion] feedback in
             let error = feedback.error
-            failure.withLock { $0 = error }
+            let start = feedback.gpuStartTime, end = feedback.gpuEndTime
+            let duration = start > 0 && end >= start ? end - start : nil
+            completion.withLock { $0 = (error, duration) }
             finished.signal()
         }
         queue.commit([command], options: options)

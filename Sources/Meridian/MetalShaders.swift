@@ -143,17 +143,20 @@ float sunlight(float3 p, float3 normal, constant Frame &f, depth2d<float> map, d
     float farLit = edge > 0.82f ? distantSun(p, bias, f, wide) : 1.0f;
     if (edge >= 1) return farLit;
     float2 uv = q.xy * float2(0.5f, -0.5f) + 0.5f;
+    float step = f.viewport.z * length(f.shadowZ.xyz);
+    float2 grad = float2(-dot(normal, unit(f.shadowX.xyz)), dot(normal, unit(f.shadowY.xyz)));
+    grad *= step * nl / max(0.24f * 0.24f, nl * nl);
     if (f.viewport.w > 0) {
-        float step = f.viewport.z * length(f.shadowZ.xyz);
-        float2 grad = float2(-dot(normal, unit(f.shadowX.xyz)), dot(normal, unit(f.shadowY.xyz)));
-        grad *= step * nl / max(0.24f * 0.24f, nl * nl);
         float soft = softShadow(map, uv, q.z, grad, step, f.viewport.w);
         return mix(soft, farLit, smoothstep(0.82f, 1.0f, edge));
     }
-    float2 d = float2(0.72f, 0.32f) / float(map.get_width());
-    float2 e = float2(-d.y, d.x);
-    float lit = map.sample_compare(pcf, uv + d, q.z) + map.sample_compare(pcf, uv - d, q.z)
-              + map.sample_compare(pcf, uv + e, q.z) + map.sample_compare(pcf, uv - e, q.z);
+    float pixel = 1.0f / float(map.get_width());
+    float2 t = float2(0.72f, 0.32f), u = float2(-t.y, t.x);
+    float2 d = t * pixel, e = u * pixel;
+    float lit = map.sample_compare(pcf, uv + d, q.z + max(0.0f, dot(grad, t)))
+              + map.sample_compare(pcf, uv - d, q.z + max(0.0f, dot(grad, -t)))
+              + map.sample_compare(pcf, uv + e, q.z + max(0.0f, dot(grad, u)))
+              + map.sample_compare(pcf, uv - e, q.z + max(0.0f, dot(grad, -u)));
     return mix(0.25f * lit, farLit, smoothstep(0.82f, 1.0f, edge));
 }
 
@@ -360,7 +363,7 @@ void wetSurface(thread float3 &base, thread float &roughness, float metal, float
     float film = wetness * (0.18f + 0.82f * saturate(up));
     base *= 1 - 0.32f * film * (1 - metal);
     float floorRoughness = kind == fabricKind ? max(0.31f, roughness * 0.72f) : 0.17f;
-    roughness = mix(roughness, min(floorRoughness, roughness), film);
+    if (!(kind == foliageKind && roughness >= 0.99f)) roughness = mix(roughness, min(floorRoughness, roughness), film);
 }
 
 // Fixed in mesh UVs on the actor, world-space on hard horizontal surfaces.
@@ -403,6 +406,9 @@ void waterFilm(thread Finish &s, Surface in, float3 n, constant Frame &f, float 
 
 // Triplanar cliff faces share the ground's horizontal UV phase. Blend bump
 // gradients rather than normal directions to avoid seams at projection changes.
+// Macro, grain and broad bedding are also triplanar with power-of-two periods
+// so no single projection axis grazes a steep cliff into parallel stripes and
+// every layer preserves texture phase across the 256-UV ground origin wrap.
 void ground(thread Finish &s, Surface in, float height, texture2d<float> albedo,
             texture2d<float> normals, constant Object &o) {
     float3 n = s.normal;
@@ -411,14 +417,25 @@ void ground(thread Finish &s, Surface in, float height, texture2d<float> albedo,
     w /= max(1e-6f, w.x + w.y + w.z);
     float2 x = float2(in.uv.y, height * 0.125f), z = float2(in.uv.x, height * 0.125f);
     float3 sides = albedo.sample(tiled, x).rgb * w.x + albedo.sample(tiled, z).rgb * w.z;
-    float3 macro = albedo.sample(tiled, in.uv * 0.125f).rgb / float3(0.42f, 0.40f, 0.36f);
-    float3 grain = albedo.sample(tiled, in.uv * 4).rgb / float3(0.42f, 0.40f, 0.36f);
+    // Periodic 128 m warp (16 cells across the 256-UV wrap) breaks up residual
+    // directional grain on steep faces without creating tile-boundary seams.
+    float2 wx = float2(noise2(x * 0.0625f, 15), noise2(x * 0.0625f + float2(5.0f, 9.0f), 15)) - 0.5f;
+    float2 wz = float2(noise2(z * 0.0625f, 15), noise2(z * 0.0625f + float2(7.0f, 3.0f), 15)) - 0.5f;
+    float2 xMacro = x * 0.125f + wx * 0.14f + float2(0.19f, 0.37f);
+    float2 zMacro = float2(z.x, -z.y) * 0.125f + wz * 0.14f + float2(0.53f, 0.11f);
+    float3 macroRaw = albedo.sample(tiled, in.uv * 0.125f).rgb * w.y
+                    + albedo.sample(tiled, xMacro).rgb * w.x
+                    + albedo.sample(tiled, zMacro).rgb * w.z;
+    float3 neutral = float3(0.42f, 0.40f, 0.36f);
+    float3 macro = macroRaw / neutral;
+    float3 grain = mix(float3(1.0f), albedo.sample(tiled, in.uv * 4).rgb / neutral, w.y);
     float slope = 1 - n.y;
-    // Oblique bedding crosses many terrain tiles. Integer shears and a power-of-two
-    // period preserve texture phase at the 256-UV ground origin wrap.
-    float2 beds = (float2(in.uv.x + 2 * in.uv.y, in.uv.y - 2 * in.uv.x)
-                 + height * float2(-0.125f, 0.5f)) / 128;
-    float3 layers = albedo.sample(tiled, beds, bias(1.0f)).rgb;
+    float2 bedY = float2(in.uv.x + in.uv.y, in.uv.y - in.uv.x) / 128.0f;
+    float2 bedX = x * 0.03125f + wx * 0.22f + float2(0.31f, 0.67f);
+    float2 bedZ = float2(z.x, -z.y) * 0.03125f + wz * 0.22f + float2(0.73f, 0.23f);
+    float3 layers = albedo.sample(tiled, bedY, bias(1.0f)).rgb * w.y
+                  + albedo.sample(tiled, bedX, bias(1.0f)).rgb * w.x
+                  + albedo.sample(tiled, bedZ, bias(1.0f)).rgb * w.z;
     float deposit = saturate(0.5f + (layers.r - 0.42f) * 3.6f + (macro.g - 1) * 0.44f);
     s.base = (s.base * w.y + sides * o.color.xyz) * biomeTint(height, slope, deposit);
     s.base *= clamp(0.15f + macro * 0.40f + grain * 0.20f + 0.6f * layers.g, 0.50f, 1.65f);
@@ -432,9 +449,13 @@ void ground(thread Finish &s, Surface in, float height, texture2d<float> albedo,
         float2 sideZ = normals.sample(tiled, z).xy * 2 - 1;
         float3 bump = float3(top.x, 0, top.y) * w.y + float3(0, sideX.y, sideX.x) * w.x
                     + float3(sideZ, 0) * w.z;
-        float2 strata = normals.sample(tiled, beds, bias(1.0f)).xy * 2 - 1;
-        float3 relief = float3(strata.x - 2 * strata.y, 4 * strata.y - strata.x, 2 * strata.x + strata.y);
-        bump += relief * (0.05f + 0.24f * smoothstep(0.03f, 0.32f, slope));
+        float2 sy = normals.sample(tiled, bedY, bias(1.0f)).xy * 2 - 1;
+        float2 sx = normals.sample(tiled, bedX, bias(1.0f)).xy * 2 - 1;
+        float2 sz = normals.sample(tiled, bedZ, bias(1.0f)).xy * 2 - 1;
+        float3 relief = float3(sy.x - sy.y, 0, sy.x + sy.y) * (0.707f * w.y)
+                      + float3(0, sx.y, sx.x) * w.x
+                      + float3(sz.x, -sz.y, 0) * w.z;
+        bump += relief * (0.08f + 0.35f * smoothstep(0.03f, 0.32f, slope));
         s.normal = unit(n + (bump - n * dot(n, bump)) * mix(0.72f, 1.3f, dry));
     }
 }
@@ -630,6 +651,9 @@ float3 lake(thread Finish &s, Surface in, float3 view, float sunVisibility, cons
 // GGX distribution with height-correlated Smith masking. s.base already has
 // its metallic contribution removed; dielectrics retain only non-reflected light.
 float3 standardDirect(Finish s, float3 v, float3 l, bool leaf) {
+    // Keep matte crossed conifer crown cards upright without altering `facing`
+    // (modifying `n` inside `facing` trips an AGXMetalG17X pipeline compiler crash).
+    if (leaf && s.roughness >= 0.99f && s.normal.y < 0) s.normal = -s.normal;
     float nl = dot(s.normal, l);
     if (nl <= 0) {
         if (!leaf) return float3(0);
@@ -642,7 +666,7 @@ float3 standardDirect(Finish s, float3 v, float3 l, bool leaf) {
     float d = 1 + (a2 - 1) * nh * nh;
     float ggx = a2 / (M_PI_F * d * d);
     float g = nl * sqrt(a2 + (1 - a2) * nv * nv) + nv * sqrt(a2 + (1 - a2) * nl * nl);
-    float3 fresnel = s.f0 + (1 - s.f0) * fifth(1 - saturate(dot(v, h)));
+    float3 fresnel = (leaf && s.roughness >= 0.99f) ? float3(0) : s.f0 + (1 - s.f0) * fifth(1 - saturate(dot(v, h)));
     float3 diffuse = (1 - fresnel) * s.base / M_PI_F;
     return (diffuse + fresnel * (0.5f * ggx / g)) * nl;
 }
@@ -697,6 +721,7 @@ float3 reflectedSky(float3 r, float roughness, float3 sun, float day) {
 
 float3 indirect(Finish s, float3 view, constant Frame &f, constant Object &o,
                 float3 p, float3 geometric, texture2d<float> atlas, texture2d<float> panorama) {
+    if (s.kind == foliageKind && s.roughness >= 0.99f && s.normal.y < 0) s.normal = -s.normal;
     float3 tissue = hasCornea(s) ? eyeDiffuseNormal(s.normal, s.profile, s.mask) : s.normal;
     float sky = saturate(0.5f + 0.5f * tissue.y);
     float3 ambient = mix(float3(0.103f, 0.075f, 0.051f), float3(0.276f, 0.335f, 0.54f), sky);
@@ -713,7 +738,8 @@ float3 indirect(Finish s, float3 view, constant Frame &f, constant Object &o,
     }
     float3 filtered = mix(env, ambient, s.roughness * s.roughness);
     float grazing = fifth(1 - saturate(dot(s.normal, view)));
-    float3 fresnel = mix(s.f0, max(float3(1 - s.roughness), s.f0), grazing);
+    float3 fresnel = (s.kind == foliageKind && s.roughness >= 0.99f) ? float3(0)
+                   : mix(s.f0, max(float3(1 - s.roughness), s.f0), grazing);
     float3 lit = ambient * s.base + filtered * fresnel * (1 - 0.56f * s.roughness);
     if (hasCornea(s)) lit = mix(ambient * s.base, filtered, fresnel);
     if (hasSkinFilm(s)) {
@@ -876,21 +902,26 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
 /// `boxed` writes them out again for draws whose box projection is blended
 /// (`BoxBlend`), and `forked` for draws that read a second set of
 /// coordinates near forks (`Vertex.Fork`), for the same reason.
-func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = false) -> String {
+/// `faceted` shades each triangle by its own plane, turned to the viewer, in place of its smoothed normals.
+func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = false, faceted: Bool = false) -> String {
     let passed = emitters ? ", e, emitterShadows, emitterTiles" : ""
     func read(_ map: String, _ uv: String, gathered: String) -> String {
         boxed ? "maps.\(gathered)" : forked ? "forkTexel(\(map), fork, steps)" : "\(map).sample(tiled, \(uv))"
     }
     // A blended draw reads its maps before the colour is known, so it needs
     // the facing first.
-    let facing = """
+    let facing = (faceted ? """
+    float3 facet = unit(cross(dfdx(in.relative), dfdy(in.relative)));
+    if (dot(facet, in.relative) > 0) facet = -facet;
+
+""" : "") + """
     bool water = o.material.x == waterKind, leaf = o.material.x == foliageKind;
     float3 v = -unit(in.relative);
-    float3 n = water ? float3(0, 1, 0) : unit(in.normal);
+    float3 n = water ? float3(0, 1, 0) : \(faceted ? "facet" : "unit(in.normal)");
     if ((leaf || o.material.x == hairKind || o.material.x == fabricKind || o.material.x == glassKind) && dot(n, v) < 0) n = -n;
 
 """
-    let variant = boxed ? "Boxed" : forked ? "Forked" : ""
+    let variant = boxed ? "Boxed" : forked ? "Forked" : faceted ? "Faceted" : ""
     let leaned = boxed ? "maps.normal" : "forkNormal(normals, fork, steps, n)"
     return """
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,

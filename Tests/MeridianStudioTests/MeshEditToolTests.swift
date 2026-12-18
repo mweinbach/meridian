@@ -220,6 +220,18 @@ final class MeshEditToolTests: XCTestCase {
             ("decimate", box, [], .face, nil), ("repair", box, [PolyEdit(kind: "delete", select: top)], .face, nil),
             ("unwrap", box, [], .face, nil), ("limitedDissolve", grid, [], .face, nil), ("spin", box, [], .face, top),
             ("extrudeAlong", box, [], .face, top), ("deform", box, [], .face, nil), ("displace", box, [], .face, nil),
+            ("quadRemesh", box, [], .face, nil),
+            ("voxelRemesh", box, [], .face, nil),
+            ("smooth", box, [], .face, nil), ("lattice", box, [], .face, nil), ("curveDeform", box, [], .face, nil),
+            ("cast", box, [PolyEdit(kind: "subdivide")], .face, nil), ("wireframe", box, [], .face, nil), ("weld", box, [PolyEdit(kind: "split", select: top)], .face, nil),
+            ("screw", grid, [], .face, .all(.face)), ("weightedNormals", box, [], .face, nil), ("edgeSplit", box, [], .face, nil),
+            ("mask", box, [], .face, top), ("selection", box, [], .face, top),
+            ("seam", box, [], .edge, .all(.edge)), ("seamClear", box, [PolyEdit(kind: "seam", select: .all(.edge))], .edge, .all(.edge)),
+            ("seamSharp", box, [], .face, nil), ("uvUnwrap", box, [], .face, nil), ("uvPack", box, [], .face, nil),
+            ("uvRelax", box, [], .face, nil), ("uvProject", box, [], .face, nil), ("uvStraighten", box, [], .face, top),
+            ("uvStitch", box, [PolyEdit(kind: "uvUnwrap")], .edge, .nearest(.edge, to: V3(0.5, 0.5, 0))), ("uvAlign", box, [], .face, top),
+            ("uvWeld", box, [], .face, top), ("uvSplit", box, [], .face, top), ("uvTransform", box, [], .face, nil),
+            ("uvDensity", box, [PolyEdit(kind: "uvUnwrap")], .face, nil),
         ]
         for (id, recipe, first, element, select) in cases {
             var start = recipe
@@ -252,6 +264,14 @@ final class MeshEditToolTests: XCTestCase {
         // A boolean reads another asset; it is checked with one in the modifier tests.
         XCTAssertNotNil(MeshTool.named("boolean"))
         reached.insert("boolean")
+        // So does a shrinkwrap.
+        XCTAssertNotNil(MeshTool.named("shrinkwrap"))
+        reached.insert("shrinkwrap")
+        // A multires entry reads a multires sculpt of the mesh; MultiresStudioTests adds one.
+        XCTAssertNotNil(MeshTool.named("multires"))
+        reached.insert("multires")
+        // The retopology kinds draw on a target; RetopologyStudioTests runs each of their tools on one.
+        for kind in PolyEdit.retopologyKinds { XCTAssertNotNil(MeshTool.named(kind), kind); reached.insert(kind) }
         XCTAssertEqual(reached, Set(PolyEdit.kinds))
         // A tool that needs a selection says so instead of acting on the whole mesh.
         editor.message = nil

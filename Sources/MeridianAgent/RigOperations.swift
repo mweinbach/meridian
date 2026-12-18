@@ -95,6 +95,11 @@ extension AgentSession {
             try game.setSkeleton(game.skeleton(ofModel: model), named: name)
             return changed(try described(name))
         }
+        if let shape = try a.optionalString("fromShape") {
+            guard a.fields["skeleton"] == nil else { throw Fault("Give skeleton or fromShape, not both") }
+            try game.setSkeleton(game.skeleton(ofSkin: shape), named: name)
+            return changed(try described(name))
+        }
         guard let value = a.fields["skeleton"] else { return try described(name) }
         if value == .null {
             try game.setSkeleton(nil, named: name)

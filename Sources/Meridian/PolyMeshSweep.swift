@@ -36,14 +36,16 @@ extension PolyMesh {
     /// follows `path` with a rotation-minimizing frame, twisting by `sweep`
     /// and scaling toward `amount`. Each takes a region centroid and a point.
     private func sweepSteps(_ edit: PolyEdit) throws -> (steps: [(V3, V3) -> V3], closed: Bool) {
-        if edit.kind == "spin" {
+        if edit.kind == "spin" || edit.kind == "screw" {
             let axis = normalized(edit.normal ?? V3(0, 1, 0)), pivot = edit.pivot ?? .zero
-            let sweep = edit.modifier.sweep ?? 2 * .pi, count = edit.count ?? 12
-            guard sweep != 0 else { throw ModelingError("spin sweep must not be zero") }
-            let closed = abs(abs(sweep) - 2 * .pi) < 1e-5
+            let sweep = edit.modifier.sweep ?? 2 * .pi, count = edit.count ?? (edit.kind == "screw" ? 16 : 12)
+            guard sweep != 0 else { throw ModelingError("\(edit.kind) sweep must not be zero") }
+            // A screw also rises along the axis, `amount` per full turn, so it closes only without rise.
+            let rise = edit.kind == "screw" ? edit.amount ?? 0 : 0
+            let closed = abs(abs(sweep) - 2 * .pi) < 1e-5 && rise == 0
             let steps = (1...count).map { k -> (V3, V3) -> V3 in
-                let angle = sweep * Float(k) / Float(count)
-                return { _, p in pivot + rotate(p - pivot, about: axis, angle: angle) }
+                let angle = sweep * Float(k) / Float(count), lift = axis * (rise * abs(angle) / (2 * .pi))
+                return { _, p in pivot + rotate(p - pivot, about: axis, angle: angle) + lift }
             }
             return (steps, closed)
         }
@@ -93,7 +95,7 @@ extension PolyMesh {
                 walked.append(walked[k] + length(p - last))
                 last = p
                 if closed && k == steps.count - 1 { ids.append(v) }
-                else if length(p - positions[v]) <= 1e-6 * max(1, length(positions[v])) && edit.kind == "spin" { ids.append(v) }
+                else if length(p - positions[v]) <= 1e-6 * max(1, length(positions[v])) && edit.kind != "extrudeAlong" { ids.append(v) }
                 else { ids.append(builder.vertex(p)) }
             }
             ring[r * n + v] = ids
@@ -168,7 +170,7 @@ extension PolyMesh {
             var ids = [v]
             for step in steps {
                 let p = step(center, positions[v])
-                ids.append(edit.kind == "spin" && length(p - positions[v]) <= 1e-6 * max(1, length(positions[v])) ? v : builder.vertex(p))
+                ids.append(edit.kind != "extrudeAlong" && length(p - positions[v]) <= 1e-6 * max(1, length(positions[v])) ? v : builder.vertex(p))
             }
             ring[v] = ids
             return ids

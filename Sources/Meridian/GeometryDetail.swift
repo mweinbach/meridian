@@ -216,7 +216,8 @@ extension Model {
 
 extension Draw {
     func selectedDetail(worldError: Float) -> Draw {
-        guard material.kind == .standard, material.alphaCutoff == 0,
+        // A modeling view shows the surface being worked, never a stand-in.
+        guard material.kind == .standard, material.alphaCutoff == 0, display == nil,
               worldError > 0, worldError.isFinite else { return self }
         let stretch = max(abs(scale.x), abs(scale.y), abs(scale.z))
         guard let level = mesh.detailLevels.last(where: { $0.error * stretch <= worldError }) else { return self }

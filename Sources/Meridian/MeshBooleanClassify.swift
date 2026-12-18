@@ -117,6 +117,7 @@ extension MeshBooleanArrangement {
             else if facing < 0 && above > 0 { total -= 1 }
         }
         guard !touching else {
+            failurePoint = V3(points.approximate[Int(probe)])
             throw ModelingError("Boolean operand intersects itself or overlaps the other in an unresolved way. Repair it first.")
         }
         return total

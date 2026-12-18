@@ -174,7 +174,7 @@ private final class Guides: NSView {
     }
 
     private func describe(_ scene: RenderScene, settings: RenderSettings, fps: Int? = nil) {
-        let count = scene.visibleDraws(aspect:settings.renderAspect, height:settings.renderHeight).reduce(0) { $0 + $1.mesh.indices.count/3 }
+        let count = scene.visibleDraws(aspect:settings.renderAspect, height:settings.renderHeight).reduce(0) { $0 + $1.mesh.indexCount/3 }
         let rate = fps.map { "   ·   \($0) FPS" } ?? ""
         let stats = "\(count.formatted()) tris   ·   \(settings.renderWidth) × \(settings.renderHeight)\(rate)"
         if stats != editor.stats { editor.stats = stats }
@@ -279,7 +279,16 @@ private final class Guides: NSView {
             refreshGuides()
             return
         }
+        if !editor.playing, editor.sculptKey(code: key, keys: editor.sculptKeys(event), repeating: event.isARepeat, view: rays) {
+            refreshGuides()
+            return
+        }
         if meshInput.keyDown(event, view: rays, flying: flying) { refreshGuides(); return }
+        if !flags.contains(.command), editor.curveKey(code: key, text: event.charactersIgnoringModifiers ?? "") { refreshGuides(); return }
+        if !flags.contains(.command), editor.paintKey(code: key, shift: flags.contains(.shift), repeating: event.isARepeat,
+                                                      cursor: cursor ?? size * 0.5, view: rays) { return }
+        if !flags.contains(.command), editor.groomKey(code: key, shift: flags.contains(.shift), repeating: event.isARepeat,
+                                                      cursor: cursor ?? size * 0.5, view: rays) { return }
         if editor.transform != nil, !event.modifierFlags.contains(.command) {
             let text = key == 53 ? "\u{1b}" : key == 36 || key == 76 ? "\r" : key == 51 ? "\u{7f}" : event.charactersIgnoringModifiers ?? ""
             let constraint = editor.transform?.constraint
@@ -335,7 +344,8 @@ private final class Guides: NSView {
             }
         case 5:
             guard !event.isARepeat else { return }
-            if event.modifierFlags.contains(.shift) || editor.playing || !beginModal(.move) { impact() }
+            if event.modifierFlags.contains(.shift) && !editor.playing && (editor.grooming != nil || editor.canGroom) { editor.toggleGroomMode() }
+            else if event.modifierFlags.contains(.shift) || editor.playing || !beginModal(.move) { impact() }
         case 15:
             if !event.isARepeat { _ = beginModal(.rotate) }
         case 1:
@@ -344,6 +354,8 @@ private final class Guides: NSView {
             if !editor.playing && !event.isARepeat { editor.setHidden(!event.modifierFlags.contains(.option)) }
         case 34:
             if !editor.playing && !event.isARepeat { editor.insertKeys() }
+        case 11:
+            if !editor.playing && !event.isARepeat { editor.togglePaintMode() }
         case 0, 2, 12, 13, 14, 49, 123...126: held.insert(key)
         default: super.keyDown(with: event)
         }
@@ -361,7 +373,12 @@ private final class Guides: NSView {
     @objc func copy(_ sender: Any?) { editor.copyPose() }
     @objc func paste(_ sender: Any?) { editor.pastePose() }
 
-    override func keyUp(with event: NSEvent) { held.remove(event.keyCode) }
+    override func keyUp(with event: NSEvent) {
+        if editor.paintKeyUp(code: event.keyCode) { return }
+        if editor.groomKeyUp(code: event.keyCode) { return }
+        held.remove(event.keyCode)
+        if editor.sculptKeyUp(code: event.keyCode) { refreshGuides() }
+    }
 
     private func advance(_ dt: Double) {
         func axis(_ plus: UInt16, _ minus: UInt16) -> Float {
@@ -450,7 +467,11 @@ private final class Guides: NSView {
         let p = pixel(event)
         track(p)
         if editor.posePointerMoved(p, view: rays) { refreshGuides() }
+        if editor.sculptPointerMoved(p, view: rays) { refreshGuides(); return }
         if editor.weightPointerMoved(p) { return }
+        if editor.paintPointerMoved(p, view: rays) { return }
+        if editor.groomPointerMoved(p, view: rays) { return }
+        if editor.curveEditing != nil { return }
         meshInput.mouseMoved(event, at: p, view: rays)
         if let current = modal {
             modal = (current.start, p)
@@ -459,6 +480,9 @@ private final class Guides: NSView {
         }
     }
     override func mouseExited(with event: NSEvent) { track(nil) }
+    override func tabletProximity(with event: NSEvent) {
+        editor.sculptBench?.eraser = event.isEnteringProximity && event.pointingDeviceType == .eraser
+    }
     override func flagsChanged(with event: NSEvent) {
         if editor.tool == .sculpt && !editor.playing { refreshGuides() }
         super.flagsChanged(with: event)
@@ -562,6 +586,7 @@ private final class Guides: NSView {
             return
         }
         if waterAim { ring(size * 0.5, 5, .systemTeal, 1.5) }
+        DetailBakeOverlay.draw(editor, view: ViewRays(camera: editor.game.camera, size: size))
         if editor.pickingDestination { badge("Click a walkable surface  ·  Esc to cancel", tint: .white) }
         if let id = editor.entity?.id, let route = editor.game.routes[id] {
             let path = NSBezierPath()
@@ -658,9 +683,11 @@ private final class Guides: NSView {
             }
         }
         CameraOverlay.draw(editor, size: bounds.size)
+        if editor.drawSculptMode(view: rays, in: bounds) { return }
         if meshInput.draw(view: rays, in: bounds, backing: window?.backingScaleFactor) { return }
         if editor.posed != nil { editor.drawPose(view: rays, badge: badge); return }
         if editor.drawWeights(view: rays, in: bounds) { return }
+        if editor.drawCurves(view: rays) { return }
         drawSelection(ring: ring, stroke: stroke, point: point, badge: badge)
     }
 
@@ -764,7 +791,8 @@ private final class Guides: NSView {
 
     private func start(_ kind: Drag.Kind, at p: V2) {
         let camera = editor.game.camera
-        let pivot = editor.transformPivot ?? editor.worldPosition ?? (camera.position + D3(camera.forward) * 12)
+        let pivot = (kind == .orbit ? editor.sculptOrbitPivot : nil) ?? editor.transformPivot ?? editor.worldPosition
+            ?? (camera.position + D3(camera.forward) * 12)
         drag = Drag(kind: kind, start: p, camera: camera, pivot: pivot)
     }
 
@@ -786,7 +814,14 @@ private final class Guides: NSView {
         let flags = event.modifierFlags
         if editor.posePointerDown(p, view: rays, shift: flags.contains(.shift), command: flags.contains(.command),
                                   option: flags.contains(.option)) { refreshGuides(); return }
+        if editor.sculptPointerDown(p, view: rays, keys: editor.sculptKeys(event), pressure: editor.sculptPressure(event),
+                                    tilt: editor.sculptTilt(event), rotation: editor.sculptRotation(event)) { refreshGuides(); return }
         if editor.weightPointerDown(p, view: rays, shift: flags.contains(.shift), option: flags.contains(.option)) { return }
+        if event.type == .leftMouseDown, editor.paintPointerDown(p, view: rays, pressure: Editor.pressure(event),
+                                                                 command: flags.contains(.command), option: flags.contains(.option)) { return }
+        if event.type == .leftMouseDown, editor.groomPointerDown(p, view: rays, pressure: Editor.pressure(event),
+                                                                 option: flags.contains(.option)) { return }
+        if editor.curvePointerDown(p, view: rays, shift: flags.contains(.shift), option: flags.contains(.option)) { refreshGuides(); return }
         if meshInput.mouseDown(event, at: p, view: rays) { refreshGuides(); return }
         if physicsInput.mouseDown(p, view: rays) { refreshGuides(); return }
         if modal != nil { modal = nil; editor.confirmTransform(); refreshGuides(); return }
@@ -876,7 +911,11 @@ private final class Guides: NSView {
         track(p)
         if editor.posePointerUp(p, view: rays, shift: event.modifierFlags.contains(.shift),
                                 command: event.modifierFlags.contains(.command)) { refreshGuides(); return }
+        if event.type == .leftMouseUp, editor.sculptPointerUp(p, view: rays) { refreshGuides(); return }
         if event.type == .leftMouseUp, editor.weightPointerUp() { return }
+        if event.type == .leftMouseUp, editor.paintPointerUp() { return }
+        if event.type == .leftMouseUp, editor.groomPointerUp() { return }
+        if event.type == .leftMouseUp, editor.curvePointerUp() { refreshGuides(); return }
         if event.type == .leftMouseUp, meshInput.mouseUp(event, at: p, view: rays) { refreshGuides(); return }
         if event.type == .leftMouseUp, physicsInput.mouseUp() { refreshGuides(); return }
         let finished = drag
@@ -921,7 +960,16 @@ private final class Guides: NSView {
     override func mouseDragged(with event: NSEvent) {
         if editor.playing { rightMouseDragged(with: event); return }
         if editor.posePointerDragged(pixel(event), view: rays) { track(pixel(event)); refreshGuides(); return }
+        if event.type == .leftMouseDragged, editor.sculptPointerDragged(pixel(event), view: rays, pressure: editor.sculptPressure(event),
+                                                                        tilt: editor.sculptTilt(event), rotation: editor.sculptRotation(event)) {
+            track(pixel(event))
+            refreshGuides()
+            return
+        }
         if event.type == .leftMouseDragged, editor.weightPointerDragged(pixel(event), view: rays) { return }
+        if event.type == .leftMouseDragged, editor.paintPointerDragged(pixel(event), view: rays, pressure: Editor.pressure(event)) { return }
+        if event.type == .leftMouseDragged, editor.groomPointerDragged(pixel(event), view: rays, pressure: Editor.pressure(event)) { return }
+        if event.type == .leftMouseDragged, editor.curvePointerDragged(pixel(event), view: rays) { refreshGuides(); return }
         if event.type == .leftMouseDragged, meshInput.mouseDragged(event, at: pixel(event), view: rays) { refreshGuides(); return }
         if event.type == .leftMouseDragged, physicsInput.mouseDragged(pixel(event), view: rays) { refreshGuides(); return }
         guard let drag else { return }

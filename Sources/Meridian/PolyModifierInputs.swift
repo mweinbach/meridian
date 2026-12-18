@@ -7,6 +7,14 @@ public struct PolyModifierInputs: Sendable {
     /// Keyed by `PolyModifierInputs.key(operand, part)`.
     public var operands: [String: PolyMesh]
     public var textures: [String: Texture2D]
+    /// Font assets that text shapes read.
+    public var fonts: [String: FontFile] = [:]
+    /// The surface a retopology cage is drawn on, when the shape names one.
+    public var retopology: RetopologyContext?
+    /// Multiresolution sculpts that `multires` stack entries read.
+    public var multires: [String: MultiresSculpt] = [:]
+    /// When true, `multires` stack entries evaluate at `renderLevel` instead of `level`.
+    public var forRender = false
 
     public init(operands: [String: PolyMesh] = [:], textures: [String: Texture2D] = [:]) {
         self.operands = operands
@@ -30,6 +38,14 @@ public struct PolyModifierInputs: Sendable {
         return mesh
     }
 
+    /// A whole asset read by name, such as an array cap.
+    func operand(named name: String) throws -> PolyMesh {
+        guard let mesh = operands[Self.key(name, nil)] else {
+            throw ModelingError("Operand \(name) is not resolved; build the shape through Game, or pass it in PolyModifierInputs")
+        }
+        return mesh
+    }
+
     func texture(_ edit: PolyEdit) throws -> Texture2D {
         let name = edit.modifier.texture ?? ""
         guard let map = textures[name] else { throw ModelingError("Texture \(name) is not resolved") }
@@ -39,7 +55,7 @@ public struct PolyModifierInputs: Sendable {
 
 /// An asset a stack edit reads.
 public struct ShapeReference: Hashable, Sendable {
-    public enum Kind: String, Sendable { case operand, texture }
+    public enum Kind: String, Sendable { case operand, texture, multires }
     public let kind: Kind
     public let name: String
     public let part: ModelPartReference?
@@ -49,16 +65,27 @@ public struct ShapeReference: Hashable, Sendable {
 
 
 public extension ShapeRecipe {
-    /// Boolean operands and displacement textures, in stack order, each once.
+    /// Boolean and shrinkwrap operands, array caps and displacement textures, in stack order, each once.
+    /// A retopology target comes first, with edit -1.
     var references: [ShapeReference] {
         var result: [ShapeReference] = [], seen = Set<String>()
+        if let target = retopology {
+            seen.insert("o" + PolyModifierInputs.key(target.target, target.part))
+            result.append(ShapeReference(kind: .operand, name: target.target, part: target.part, edit: -1))
+        }
         for (i, edit) in (edits ?? []).enumerated() {
-            if edit.kind == "boolean", let name = edit.modifier.operand {
+            if let name = edit.modifier.operand {
                 let key = "o" + PolyModifierInputs.key(name, edit.modifier.operandPart)
                 if seen.insert(key).inserted { result.append(ShapeReference(kind: .operand, name: name, part: edit.modifier.operandPart, edit: i)) }
             }
+            for name in [edit.modifier.startCap, edit.modifier.endCap].compactMap({ $0 }) where seen.insert("o" + name).inserted {
+                result.append(ShapeReference(kind: .operand, name: name, part: nil, edit: i))
+            }
             if edit.kind == "displace", let name = edit.modifier.texture, seen.insert("t" + name).inserted {
                 result.append(ShapeReference(kind: .texture, name: name, part: nil, edit: i))
+            }
+            if edit.kind == "multires", let name = edit.modifier.sculpt, seen.insert("m" + name).inserted {
+                result.append(ShapeReference(kind: .multires, name: name, part: nil, edit: i))
             }
         }
         return result
@@ -66,17 +93,23 @@ public extension ShapeRecipe {
 
     /// Every asset key the recipe reads: its source and its references.
     var dependencies: [String] {
-        Array(Set((source.map { [$0] } ?? []) + references.map(\.name))).sorted()
+        Array(Set((source.map { [$0] } ?? []) + references.map(\.name) + (text?.font.map { [$0] } ?? []) + (text?.fallback ?? []))).sorted()
     }
 
     /// A copy whose references to `old` read `name` instead.
     func renamingReferences(_ old: String, to name: String) -> ShapeRecipe {
         var copy = self
         if copy.source == old { copy.source = name }
+        if copy.text?.font == old { copy.text?.font = name }
+        if let fallback = copy.text?.fallback { copy.text?.fallback = fallback.map { $0 == old ? name : $0 } }
+        if copy.retopology?.target == old { copy.retopology?.target = name }
         copy.edits = edits?.map { edit in
             var edit = edit
             if edit.modifier.operand == old { edit.modifier.operand = name }
             if edit.modifier.texture == old { edit.modifier.texture = name }
+            if edit.modifier.startCap == old { edit.modifier.startCap = name }
+            if edit.modifier.endCap == old { edit.modifier.endCap = name }
+            if edit.modifier.sculpt == old { edit.modifier.sculpt = name }
             return edit
         }
         return copy

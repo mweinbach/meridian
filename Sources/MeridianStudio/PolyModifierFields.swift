@@ -114,15 +114,20 @@ extension PolyEdit {
                     Self.number("End scale", \.amount, default: 1, in: 1e-3...1000)]
         case "deform":
             let how = mode ?? "twist"
-            var all = [Field(id: "Deform", control: .choice(["twist", "bend", "taper"], { $0.mode ?? "twist" }, { edit, next in
+            var all = [Field(id: "Deform", control: .choice(["twist", "bend", "taper", "stretch", "shear"], { $0.mode ?? "twist" }, { edit, next in
                            edit.mode = next
                            if next == "taper" { edit.amount = edit.amount ?? 0.5; edit.modifier.sweep = nil }
+                           else if next == "stretch" || next == "shear" { edit.amount = edit.amount ?? (next == "stretch" ? 1.5 : 0.5); edit.modifier.sweep = nil }
                            else { edit.modifier.sweep = edit.modifier.sweep ?? .pi / 4; edit.amount = nil }
                            if next != "bend" { edit.normal = nil }
                        })),
                        Field(id: "Along", control: .choice(Self.axes, { $0.axis ?? "y" }, { $0.axis = $1 }))]
-            all.append(how == "taper" ? Self.number("End scale", \.amount, default: 0.5, in: 0...1000)
-                                      : Self.sweep("Angle · °", default: .pi / 4))
+            switch how {
+            case "taper": all.append(Self.number("End scale", \.amount, default: 0.5, in: 0...1000))
+            case "stretch": all.append(Self.number("Stretch", \.amount, default: 1.5, in: 1e-3...1000))
+            case "shear": all.append(Self.number("Slope", \.amount, default: 0.5, in: -1000...1000))
+            default: all.append(Self.sweep("Angle · °", default: .pi / 4))
+            }
             if how == "bend" {
                 // The core bends toward the next axis unless told otherwise.
                 var next = V3.zero
@@ -132,7 +137,7 @@ extension PolyEdit {
             // Without a fixed center the deformation runs through the middle of what it moves.
             all.append(Field(id: "Fixed center", control: .toggle({ $0.pivot != nil }, { $0.pivot = $1 ? $0.pivot ?? .zero : nil })))
             if pivot != nil { all.append(Self.bounded("Center · m", \.pivot)) }
-            return all
+            return all + gradientFields
         case "displace":
             var all = [Field(id: "Source", control: .asset(.texture, none: "Noise", { $0.modifier.texture }, { edit, name in
                            edit.modifier.texture = name
@@ -144,23 +149,84 @@ extension PolyEdit {
             if mode == "texture" {
                 all.append(Self.number("Midlevel", \.modifier.midlevel, default: 0.5))
             } else {
-                all += [Self.number("Feature size · m", \.modifier.size, default: 1, in: 1e-6...1e6),
+                all += [Field(id: "Pattern", control: .choice(["noise", "cell", "ridged", "billow"], { $0.mode ?? "noise" }, {
+                            $0.mode = $1 == "noise" ? nil : $1
+                        })),
+                        Self.number("Feature size · m", \.modifier.size, default: 1, in: 1e-6...1e6),
                         Self.whole("Octaves", \.count, 1...8, default: 3),
                         Field(id: "Seed", control: .seed({ $0.modifier.seed ?? 0 }, { $0.modifier.seed = $1 == 0 ? nil : $1 })),
                         Self.number("Offset", \.modifier.midlevel)]
             }
+            all.append(Field(id: "Fixed direction", control: .toggle({ $0.normal != nil }, { $0.normal = $1 ? $0.normal ?? V3(0, 1, 0) : nil })))
+            if normal != nil {
+                all.append(Field(id: "Direction", control: .vector({ D3($0.normal ?? V3(0, 1, 0)) }, { edit, v in
+                    let next = V3(D3(min(1e6, max(-1e6, v.x)), min(1e6, max(-1e6, v.y)), min(1e6, max(-1e6, v.z))))
+                    if length(next) > 0 { edit.normal = next }
+                })))
+            }
+            return all + gradientFields
+        case "quadRemesh": return quadRemeshFields
+        case "multires":
+            // Nil levels follow the sculpt: the viewport shows its active level, renders the viewport level.
+            let levels = (0...MultiresSculpt.maximumLevel).map(String.init)
+            return [Field(id: "Sculpt", control: .text({ $0.modifier.sculpt ?? "" }, { edit, text in
+                        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !name.isEmpty { edit.modifier.sculpt = String(name.prefix(160)) }
+                    })),
+                    Field(id: "Viewport level", control: .choice(["sculpt"] + levels, { $0.modifier.level.map(String.init) ?? "sculpt" }, {
+                        $0.modifier.level = Int($1)
+                    })),
+                    Field(id: "Render level", control: .choice(["viewport"] + levels, { $0.modifier.renderLevel.map(String.init) ?? "viewport" }, {
+                        $0.modifier.renderLevel = Int($1)
+                    }))]
+        case "voxelRemesh":
+            let by = Field(id: "Voxels by", control: .choice(["resolution", "size", "quads"], { $0.voxelTarget }, { edit, target in
+                edit.modifier.resolution = target == "resolution" ? edit.modifier.resolution ?? 128 : nil
+                edit.modifier.size = target == "size" ? edit.modifier.size ?? 0.05 : nil
+                edit.count = target == "quads" ? edit.count ?? 5000 : nil
+            }))
+            var all = [by]
+            switch voxelTarget {
+            case "size": all.append(Self.number("Voxel · m", \.modifier.size, default: 0.05, in: 1e-5...1e5))
+            case "quads": all.append(Self.whole("Quads", \.count, 8...PolyMesh.maximumTriangles / 2, default: 5000))
+            default: all.append(Self.whole("Resolution", \.modifier.resolution, 4...VoxelRemeshOptions.maximumResolution, default: 128))
+            }
+            all += [Self.optionalAngle("Sharp edges past · °", \.angle),
+                    Self.number("Project", \.modifier.project, default: 0, in: 0...1),
+                    Self.whole("Smooth rounds", \.modifier.smooth, 0...100, default: 0),
+                    Self.number("Adaptivity", \.modifier.adaptivity, default: 0, in: 0...1),
+                    Field(id: "Mirror", control: .choice(["none"] + Self.axes, { $0.axis ?? "none" }, { $0.axis = $1 == "none" ? nil : $1 })),
+                    Field(id: "Sheet shell", control: .choice(["auto", "set", "none"], { $0.shellChoice }, { edit, next in
+                        edit.modifier.shell = next == "auto" ? nil : next == "none" ? 0 : edit.modifier.shell.flatMap { $0 > 0 ? $0 : nil } ?? 0.01
+                    }))]
+            if shellChoice == "set" { all.append(Self.number("Shell · m", \.modifier.shell, default: 0.01, in: 1e-6...1e5)) }
+            all.append(Self.flag("Keep parts and UVs", \.modifier.transfer, default: true))
             return all
-        default: return []
+        default: return deformerFields
         }
     }
+
+    /// How a voxel remesh treats open sheets: its own thickness, a set one, or none.
+    var shellChoice: String { modifier.shell == nil ? "auto" : modifier.shell == 0 ? "none" : "set" }
+
+    /// What sets a voxel remesh's voxel: a resolution, a size, or a quad count.
+    var voxelTarget: String { count != nil ? "quads" : modifier.size != nil ? "size" : "resolution" }
 
     /// What limits a decimate: a share of the triangles, a triangle budget, or only the error.
     var decimateTarget: String { count != nil ? "triangles" : modifier.ratio != nil ? "share" : amount != nil ? "error" : "share" }
 
     var arrayFields: [PolyEditField] {
-        var all = [Field(id: "Layout", control: .choice(["linear", "radial"], { $0.mode ?? "linear" }, { edit, next in
+        var all = [Field(id: "Layout", control: .choice(["linear", "radial", "fit", "path"], { $0.mode ?? "linear" }, { edit, next in
                        edit.mode = next == "linear" ? nil : next
                        if next == "radial" { edit.count = edit.count ?? 6 } else { edit.modifier.sweep = nil; edit.axis = nil }
+                       if next == "fit" || next == "path" { edit.count = nil }
+                       if next == "fit" {
+                           edit.modifier.length = edit.modifier.length ?? 2
+                           if edit.offset.map({ length($0) > 0 }) != true { edit.offset = V3(1, 0, 0) }
+                       } else { edit.modifier.length = nil }
+                       if next == "path", edit.offset.map({ length($0) > 0 }) == false { edit.offset = nil }
+                       if next == "path" { edit.modifier.path = edit.modifier.path ?? [.zero, V3(2, 0, 0)] }
+                       else if next != "path" { edit.modifier.path = nil }
                    })),
                    Field(id: "Scale step", control: .vector({ D3($0.scale ?? V3(repeating: 1)) }, { edit, v in
                        func size(_ x: Double) -> Float { Float(min(1e6, max(1e-3, x))) }
@@ -172,6 +238,18 @@ extension PolyEdit {
                     Field(id: "Around", control: .choice(Self.axes, { $0.axis ?? "y" }, { $0.axis = $1 })),
                     Self.bounded("Center · m", \.pivot)]
         }
+        if mode == "fit" {
+            all.append(Field(id: "Fill length · m", control: .number({ Double($0.modifier.length ?? 2) }, { edit, v in
+                if v > 0 { edit.modifier.length = Float(min(1e6, v)) }
+            })))
+        }
+        if mode == "path" {
+            all.append(Field(id: "Path · m", control: .points(2...4096, { $0.modifier.path ?? [] }, { edit, points in
+                edit.modifier.path = points.map { V3(min(1e6, max(-1e6, $0.x)), min(1e6, max(-1e6, $0.y)), min(1e6, max(-1e6, $0.z))) }
+            })))
+        }
+        all += [Field(id: "Start cap", control: .asset(.operand, none: "None", { $0.modifier.startCap }, { $0.modifier.startCap = $1 })),
+                Field(id: "End cap", control: .asset(.operand, none: "None", { $0.modifier.endCap }, { $0.modifier.endCap = $1 }))]
         return all
     }
 
@@ -213,12 +291,28 @@ extension PolyEdit {
         case "deform":
             let along = "along \((axis ?? "y").uppercased())"
             if mode == "taper" { parts.append(String(format: "taper to %.3g", amount ?? 1) + " " + along) }
+            else if mode == "stretch" || mode == "shear" { parts.append(String(format: "%@ %.3g", mode!, amount ?? 1) + " " + along) }
             else { parts.append("\(mode ?? "twist") \(Self.degrees(modifier.sweep ?? 0)) \(along)") }
         case "displace":
-            parts.append(mode == "texture" ? "texture \(modifier.texture ?? "")" : "noise")
+            parts.append(mode == "texture" ? "texture \(modifier.texture ?? "")" : mode ?? "noise")
             parts.append(Self.metres(amount ?? 0))
             if mode != "texture", let seed = modifier.seed { parts.append("seed \(seed)") }
-        default: break
+            if modifier.gradient != nil { parts.append("faded") }
+        case "quadRemesh": parts += quadRemeshValues
+        case "multires":
+            parts.append(modifier.sculpt ?? "no sculpt")
+            parts.append(modifier.level.map { "level \($0)" } ?? "sculpt level")
+            if let render = modifier.renderLevel { parts.append("render \(render)") }
+        case "voxelRemesh":
+            if let size = modifier.size { parts.append("voxel \(Self.metres(size))") }
+            else if let count { parts.append("about \(count) quads") }
+            else { parts.append("\(modifier.resolution ?? VoxelRemeshOptions.defaultResolution) voxels") }
+            if let angle { parts.append("sharp past \(Self.degrees(angle))") }
+            if let axis { parts.append("mirror \(axis.uppercased())") }
+            if let smooth = modifier.smooth, smooth > 0 { parts.append("smooth \(smooth)") }
+            if let project = modifier.project, project > 0 { parts.append(String(format: "project %.2g", project)) }
+            if let adaptivity = modifier.adaptivity, adaptivity > 0 { parts.append(String(format: "adaptive %.2g", adaptivity)) }
+        default: parts += deformerValues
         }
         return parts
     }

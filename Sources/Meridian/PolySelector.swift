@@ -10,7 +10,8 @@ import Foundation
 /// lowering takes all). Without it each kind returns its natural element.
 public struct PolySelector: Codable, Sendable, Equatable {
     public static let kinds = ["all", "index", "normal", "box", "nearest", "part", "sharp", "coplanar", "boundary",
-                               "loop", "ring", "linked", "grow", "shrink", "union", "intersect", "subtract", "invert"]
+                               "loop", "ring", "linked", "grow", "shrink", "union", "intersect", "subtract", "invert", "named",
+                               "island", "uvBox", "seam"]
 
     public var kind: String
     public var element: PolyElement?
@@ -30,6 +31,10 @@ public struct PolySelector: Codable, Sendable, Equatable {
     public var steps: Int?
     /// Operands of `loop`, `ring`, `linked`, `grow`, `shrink`, `coplanar` and the set operations.
     public var of: [PolySelector]?
+    /// `named`: a selection saved by a `selection` stack entry (see `PolyGroup`).
+    public var name: String?
+    /// `uvBox`: inclusive texture coordinate bounds on face UV centers, vertex corners or edge UV midpoints.
+    public var uvLow, uvHigh: V2?
 
     public init(kind: String, element: PolyElement? = nil, indices: [Int]? = nil, direction: V3? = nil,
                 angle: Float? = nil, low: V3? = nil, high: V3? = nil, point: V3? = nil, count: Int? = nil,
@@ -57,14 +62,14 @@ public struct PolySelector: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case kind, element, indices, direction, angle, low, high, point, count, part, steps, of
+        case kind, element, indices, direction, angle, low, high, point, count, part, steps, of, name, uvLow, uvHigh
     }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "selector")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(kind: try c.decode(String.self, forKey: .kind))
-        element = try c.decodeIfPresent(PolyElement.self, forKey: .element)
+        element = try StrictKeys.optionalChoice(PolyElement.self, in: c, forKey: .element, as: "selector element")
         indices = try c.decodeIfPresent([Int].self, forKey: .indices)
         direction = try c.decodeIfPresent(V3.self, forKey: .direction)
         angle = try c.decodeIfPresent(Float.self, forKey: .angle)
@@ -75,12 +80,17 @@ public struct PolySelector: Codable, Sendable, Equatable {
         part = try c.decodeIfPresent(Int.self, forKey: .part)
         steps = try c.decodeIfPresent(Int.self, forKey: .steps)
         of = try c.decodeIfPresent([PolySelector].self, forKey: .of)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        uvLow = try c.decodeIfPresent(V2.self, forKey: .uvLow)
+        uvHigh = try c.decodeIfPresent(V2.self, forKey: .uvHigh)
     }
 
     /// Structural checks that need no mesh. Nesting is limited to 16 levels.
     public func validate(depth: Int = 0) throws {
         guard depth < 16 else { throw ModelingError("Selectors nest at most 16 levels") }
-        guard Self.kinds.contains(kind) else { throw ModelingError("Unknown selector: \(kind)") }
+        guard Self.kinds.contains(kind) else {
+            throw ModelingError("Unknown selector kind \(kind). Use one of: \(Self.kinds.joined(separator: ", "))")
+        }
         func finite(_ v: V3?) -> Bool { v.map { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite } != false }
         guard finite(direction), finite(low), finite(high), finite(point),
               angle.map({ $0.isFinite && (0...Float.pi).contains($0) }) != false,
@@ -98,10 +108,15 @@ public struct PolySelector: Codable, Sendable, Equatable {
         }
         case "nearest": guard point != nil else { throw ModelingError("nearest needs a point") }
         case "part": guard part != nil else { throw ModelingError("part needs a part") }
+        case "named": guard let name, !name.isEmpty, name.count <= 160 else { throw ModelingError("named needs the name of a saved selection") }
         case "loop", "ring", "linked", "grow", "shrink", "coplanar", "invert":
             guard operands == 1 else { throw ModelingError("\(kind) needs one selector in of") }
         case "union", "intersect", "subtract":
             guard operands >= 1 else { throw ModelingError("\(kind) needs selectors in of") }
+        case "island": guard (indices != nil) != (operands == 1) else { throw ModelingError("island needs island indices or one selector in of") }
+        case "uvBox":
+            guard let low = uvLow, let high = uvHigh, low.x.isFinite, low.y.isFinite, high.x.isFinite, high.y.isFinite,
+                  low.x <= high.x, low.y <= high.y else { throw ModelingError("uvBox needs finite uvLow <= uvHigh") }
         default: break
         }
         for operand in of ?? [] { try operand.validate(depth: depth + 1) }
@@ -164,10 +179,12 @@ extension PolyMesh {
             for i in order.prefix(s.count ?? 1) { mask[i] = true }
             return PolySelection(element, mask)
         case "part": return selection(.face) { parts[$0] == s.part! }
+        case "island", "uvBox", "seam": return try resolveUV(s) { try operand() }
         case "sharp":
             if let angle = s.angle { return selection(.edge) { (dihedral($0) ?? 0) > angle } }
             return PolySelection(.edge, sharp)
         case "boundary": return selection(.edge) { isBoundary(edge: $0) }
+        case "named": return try recalled(s.name!)
         case "coplanar": return coplanar(converting(try operand(), to: .face), angle: s.angle ?? 0.0175)
         case "loop": return loops(converting(try operand(), to: .edge))
         case "ring": return rings(converting(try operand(), to: .edge))

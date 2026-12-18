@@ -80,6 +80,29 @@ struct FormQEF {
         }
         return pointwiseMax(low, pointwiseMin(high, V3(x)))
     }
+
+    /// The best point with no box, how many directions the planes fix, and
+    /// when they fix two, the direction left free: the line two faces meet on.
+    func fit() -> (point: V3, rank: Int, free: V3) {
+        guard count > 0 else { return (.zero, 0, .zero) }
+        let mass = centre / count
+        let b = weighted - D3(a[0] * mass.x + a[1] * mass.y + a[2] * mass.z,
+                              a[1] * mass.x + a[3] * mass.y + a[4] * mass.z,
+                              a[2] * mass.x + a[4] * mass.y + a[5] * mass.z)
+        let (values, vectors) = eigen()
+        let floor = max(values.max(), 1e-12) * 0.01
+        var x = mass, rank = 0, free = D3.zero
+        for i in 0..<3 {
+            let axis = D3(vectors[i], vectors[3 + i], vectors[6 + i])
+            if values[i] > floor {
+                x += axis * ((axis * b).sum() / values[i])
+                rank += 1
+            } else {
+                free = axis
+            }
+        }
+        return (V3(x), rank, V3(free))
+    }
 }
 
 extension FormBlockMesher {

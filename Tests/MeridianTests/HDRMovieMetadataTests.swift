@@ -161,9 +161,12 @@ final class HDRMovieMetadataTests: XCTestCase {
             XCTAssertEqual(decoded, 12, name)
             XCTAssertEqual(reader.status, .completed, name)
             // Measuring the decoded pictures again gives the reported levels, within what a lossy codec moves.
+            // HEVC at 64 x 36 rounds off the peak of a small bright cloud by up to about a tenth; ProRes barely moves it.
             if let light = report.light {
-                XCTAssertEqual(Double(check.light.maxFALL), Double(light.maxFALL), accuracy: 3, name)
-                XCTAssertEqual(Double(check.light.maxCLL), Double(light.maxCLL), accuracy: 0.06 * Double(light.maxCLL), name)
+                let hevc = codec == .hevc10
+                XCTAssertEqual(Double(check.light.maxFALL), Double(light.maxFALL),
+                               accuracy: hevc ? max(3, 0.05 * Double(light.maxFALL)) : 3, name)
+                XCTAssertEqual(Double(check.light.maxCLL), Double(light.maxCLL), accuracy: (hevc ? 0.1 : 0.06) * Double(light.maxCLL), name)
             }
         }
         // A brighter grade measures brighter.

@@ -233,8 +233,13 @@ final class SoftwareCoastTests: XCTestCase {
         XCTAssertGreaterThan((mist - means(off)).min(), 0.12)
         let post = sheet(Material(color: .zero, metallic: 1, emission: V3(0.65,0.02,0)),
                          y: -0.45, halfWidth: 0.07)
-        let behind = try render(view(pool: returning, foreground: [post]))
-        let dry = try render(view(foreground: [post]))
+        // Disable Metal-matched composite post-filtering (bloom + linear antialias)
+        // so the ~1.5-pixel foreground post is not blended with the changed water behind it.
+        let raw = SceneEffects(occlusion: 0, vignette: 0, saturation: 1, bloom: false)
+        var behindScene = try view(pool: returning, foreground: [post]); behindScene.effects = raw
+        var dryScene = try view(foreground: [post]); dryScene.effects = raw
+        let behind = try render(behindScene)
+        let dry = try render(dryScene)
         let count = behind.count / 2
         for center in [count / 2, count + count / 2] {
             XCTAssertEqual(behind[center], dry[center])
