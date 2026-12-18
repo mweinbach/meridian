@@ -31,8 +31,8 @@ struct QuadRemeshInput {
     /// Counts gathered while building.
     struct Tally {
         var repairedFaces = 0, shells = 0, droppedShells = 0, filledHoles = 0
-        /// Middles of the repaired faces, and of the feature lines left out, in the remesher's coordinates.
-        var repairedPlaces: [D3] = [], droppedLines: [D3] = []
+        /// Middles of the repaired faces, of the feature lines left out, and of any unclosed sides, in the remesher's coordinates.
+        var repairedPlaces: [D3] = [], droppedLines: [D3] = [], unclosedPlaces: [D3] = []
     }
 
     var position: [D3]
@@ -251,12 +251,23 @@ struct QuadRemeshInput {
             // A piece too small for the edge length still gets the fewest quads that close it.
             let least = axis == nil ? 6 : 3
             let plan = QuadPlan(quads: request.quads == nil && wanted >= Double(least) ? nil : max(least, Int(wanted.rounded())), edge: edge,
-                                adaptive: request.adaptive, guides: request.guides, threads: request.threads)
-            let (outcome, dropped, shellTree) = try Self.attempt(shell, plan, number: index)
+                                adaptive: request.adaptive, guides: request.guides, symmetryAxis: axis, threads: request.threads)
+            let initial = try Self.attempt(shell, plan, number: index)
+            var (outcome, dropped, shellTree) = (initial.0, initial.1, initial.2)
+            if let axis, Self.hasOpenSymmetryEdge(outcome, shell: shell, axis: axis) {
+                var repairPlan = plan
+                repairPlan.closeSymmetry = true
+                if let repaired = try? Self.attempt(shell, repairPlan, number: index, tree: shellTree, prepared: initial.3),
+                   repaired.0.unclosedPlaces.count < Self.openSymmetryEdgeCount(outcome, shell: shell, axis: axis)
+                    || (repaired.0.unclosedPlaces.isEmpty && !outcome.unclosedPlaces.isEmpty) {
+                    (outcome, dropped, shellTree) = (repaired.0, repaired.1, repaired.2)
+                }
+            }
             if shellLists.count == 1 && axis == nil && !reflected && tally.filledHoles == 0 && !turned[index] { singleTree = shellTree }
             tally.repairedFaces += outcome.repaired
             tally.droppedLines += dropped
             tally.repairedPlaces += outcome.repairedPlaces
+            tally.unclosedPlaces += outcome.unclosedPlaces
             let base = built.position.count
             built.position += outcome.position
             built.onPlane += [Bool](repeating: false, count: outcome.position.count)
@@ -283,11 +294,14 @@ struct QuadRemeshInput {
     /// twice from the source so curvature hidden under the dropped creases is measured. When more than one face in 100
     /// (and more than 8) still needs a repair, a layout without any creases follows, then one with a few more quads.
     /// The fewest repaired, flipped, pinched faces win, then the fewest stretches left out.
-    private static func attempt(_ shell: QuadSurface, _ plan: QuadPlan, number: Int) throws -> (QuadOutcome, [D3], SurfaceTree?) {
+    private static func attempt(_ shell: QuadSurface, _ plan: QuadPlan, number: Int,
+                                tree existingTree: SurfaceTree? = nil,
+                                prepared existingPrepared: QuadRemesher.Prepared? = nil)
+        throws -> (QuadOutcome, [D3], SurfaceTree?, QuadRemesher.Prepared?) {
         var plain = shell
         let every = plain.droppingLines { _ in true }, creased = !every.isEmpty
         var best: (outcome: QuadOutcome, dropped: [D3], surface: QuadSurface)?, failure = ""
-        var cachedTree: SurfaceTree?, cachedPrepared: QuadRemesher.Prepared?
+        var cachedTree: SurfaceTree? = existingTree, cachedPrepared: QuadRemesher.Prepared? = existingPrepared
         func score(_ outcome: QuadOutcome, _ dropped: [D3]) -> (Int, Int, Int, Int, Int) {
             (outcome.unclosedPlaces.count, outcome.repaired, outcome.flipped, outcome.pinched.count, dropped.count)
         }
@@ -350,7 +364,7 @@ struct QuadRemeshInput {
                 dropped += places
             }
             let prevScore = best.map { score($0.outcome, $0.dropped) }
-            guard let outcome = trial(surface, plan, prepared: prep) else { break }
+            guard let outcome = trial(surface, plan, prepared: prep ?? (round == 0 ? cachedPrepared : nil)) else { break }
             keep(outcome, dropped, surface)
             let bad = outcome.repaired + outcome.unclosedPlaces.count
             if let pr = prevBad, pr > 0, bad * 4 > pr * 3 {
@@ -415,7 +429,39 @@ struct QuadRemeshInput {
             if let outcome = trial(from.surface, more) { keep(outcome, from.dropped, from.surface) }
         }
         guard let best else { throw ModelingError("Piece \(number) of the surface could not be laid out in quads: \(failure). Try another quad count") }
-        return (best.outcome, best.dropped, cachedTree)
+        return (best.outcome, best.dropped, cachedTree, cachedPrepared)
+    }
+
+    private static func hasOpenSymmetryEdge(_ outcome: QuadOutcome, shell: QuadSurface, axis: Int) -> Bool {
+        openSymmetryEdgeCount(outcome, shell: shell, axis: axis) > 0
+    }
+
+    /// Count unpaired sides on a symmetry half-mesh that would stay open after mirroring:
+    /// non-border unpaired sides, plus (when the clipped shell only has borders on the mirror plane)
+    /// any unpaired side that leaves the plane.
+    private static func openSymmetryEdgeCount(_ outcome: QuadOutcome, shell: QuadSurface, axis: Int) -> Int {
+        let planeOnly = !(0..<shell.corner.count).contains { h in
+            guard shell.twin[h] < 0 else { return false }
+            let a = Int(shell.corner[h]), b = Int(shell.corner[QuadSurface.next(h)])
+            return abs(shell.position[a][axis]) >= 1e-5 || abs(shell.position[b][axis]) >= 1e-5
+        }
+        var used = Set<SIMD2<Int32>>()
+        for quad in outcome.faces {
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n { used.insert(SIMD2(quad[k], quad[(k + 1) % n])) }
+        }
+        var count = 0
+        for (f, quad) in outcome.faces.enumerated() {
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n {
+                let a = quad[k], b = quad[(k + 1) % n]
+                guard !used.contains(SIMD2(b, a)) else { continue }
+                let isBorder = outcome.lines[f] & UInt8(16 << k) != 0
+                let offPlane = planeOnly && (abs(outcome.position[Int(a)][axis]) >= 1e-6 || abs(outcome.position[Int(b)][axis]) >= 1e-6)
+                if !isBorder || offPlane { count += 1 }
+            }
+        }
+        return count
     }
 
     /// Whether no side is used twice the same way and no face touches a vertex twice.

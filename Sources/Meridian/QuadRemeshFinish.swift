@@ -82,9 +82,214 @@ extension QuadCage {
         return added
     }
 
-    /// Midpoints of non-border face sides that still lack an opposite face, for example an opening that broke onto
-    /// a border and could not be closed as a cycle.
-    func unclosedPlaces() -> [D3] {
+    /// On a symmetry half-mesh whose source has no open borders off the mirror plane,
+    /// clear any spurious border flag that partial grid-edge overlap placed on an unpaired
+    /// side reaching off the plane, mark every unpaired on-plane side as a symmetry-plane
+    /// border, and lock its endpoints on the plane so cleanup, settling and unfolding keep
+    /// them welded when mirrored. Paired interior sides are left untouched.
+    mutating func normalizeSymmetryBorders(axis: Int, planeOnly: Bool) {
+        guard planeOnly else { return }
+        func onPlane(_ v: Int32) -> Bool { abs(position[Int(v)][axis]) < 1e-6 }
+        var used = Set<Side>()
+        for quad in quads {
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n { used.insert(Side(a: quad[k], b: quad[(k + 1) % n])) }
+        }
+        for (f, quad) in quads.enumerated() {
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n {
+                let a = quad[k], b = quad[(k + 1) % n]
+                guard !used.contains(Side(a: b, b: a)) else { continue }
+                let bothOnPlane = onPlane(a) && onPlane(b)
+                let bit = UInt8(16 << k)
+                if !bothOnPlane {
+                    if lines[f] & bit != 0 { lines[f] &= ~UInt8(17 << k) }
+                } else {
+                    lines[f] |= UInt8(17 << k)
+                    for v in [Int(a), Int(b)] {
+                        position[v][axis] = 0
+                        if hold[v] == .free { hold[v] = .line }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Lock every on-plane vertex of a border or unpaired side onto the mirror plane so
+    /// later cleanup, settling and unfolding cannot pull a seam vertex off `0`.
+    mutating func lockSymmetryBorders(axis: Int) {
+        func onPlane(_ v: Int32) -> Bool { abs(position[Int(v)][axis]) < 1e-6 }
+        var used = Set<Side>()
+        for quad in quads {
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n { used.insert(Side(a: quad[k], b: quad[(k + 1) % n])) }
+        }
+        for (f, quad) in quads.enumerated() {
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n {
+                let a = quad[k], b = quad[(k + 1) % n]
+                let isBorder = lines[f] & UInt8(16 << k) != 0
+                let isUnpaired = !used.contains(Side(a: b, b: a))
+                guard isBorder || isUnpaired else { continue }
+                for v in [a, b] where onPlane(v) {
+                    let i = Int(v)
+                    position[i][axis] = 0
+                    if hold[i] == .free { hold[i] = .line }
+                }
+            }
+        }
+    }
+
+    /// Close non-border open chains whose endpoints lie on the symmetry plane
+    /// (for example where a broken grid cell dropped out against the mirror seam).
+    /// Returns the number of faces appended.
+    mutating func closeSymmetryNotches(axis: Int, project: (D3) -> D3) -> Int {
+        var used = Set<Side>()
+        for quad in quads {
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n { used.insert(Side(a: quad[k], b: quad[(k + 1) % n])) }
+        }
+        var onward = [[Int32]](repeating: [], count: position.count)
+        var sideOwner: [Side: (face: Int, side: Int)] = [:]
+        var openCount = 0
+        for (f, quad) in quads.enumerated() {
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n where lines[f] & (16 << UInt8(k)) == 0 {
+                let a = quad[k], b = quad[(k + 1) % n]
+                if !used.contains(Side(a: b, b: a)) {
+                    onward[Int(b)].append(a)
+                    sideOwner[Side(a: b, b: a)] = (f, k)
+                    openCount += 1
+                }
+            }
+        }
+        guard openCount > 0 else { return 0 }
+        for v in onward.indices where onward[v].count > 1 { onward[v].sort() }
+
+        func onPlane(_ v: Int32) -> Bool { abs(position[Int(v)][axis]) < 1e-6 }
+        func edgeLength(_ a: Int32, _ b: Int32) -> Double { QuadMath.length(position[Int(a)] - position[Int(b)]) }
+        func makePlaneVertex(between a: Int32, and b: Int32, t: Double = 0.5) -> Int32 {
+            let pa = position[Int(a)], pb = position[Int(b)]
+            let span = QuadMath.length(pb - pa)
+            var raw = pa + (pb - pa) * t
+            raw[axis] = 0
+            let snapped = project(raw)
+            let chosen: D3
+            if span > 1e-12,
+               QuadMath.length(snapped - pa) > 0.1 * span,
+               QuadMath.length(snapped - pb) > 0.1 * span,
+               QuadMath.length(snapped - raw) < span {
+                chosen = snapped
+            } else {
+                chosen = raw
+            }
+            let id = Int32(position.count)
+            position.append(chosen)
+            hold.append(.line)
+            triangle.append(triangle[Int(a)])
+            return id
+        }
+
+        var added = 0
+        func emit(_ face: SIMD4<Int32>, border: Set<Side>) {
+            let n = face.w < 0 ? 3 : 4
+            var mask: UInt8 = 0
+            for k in 0..<n {
+                let s = Side(a: face[k], b: face[(k + 1) % n])
+                used.insert(s)
+                if border.contains(s) { mask |= 17 << UInt8(k) }
+            }
+            quads.append(face)
+            lines.append(mask)
+            added += 1
+        }
+        func fillLoop(_ initial: [Int32], border: Set<Side>) {
+            var loop = initial
+            while loop.count > 4 {
+                var best = -1, cost = Double.infinity
+                for i in loop.indices {
+                    let a = loop[i], d = loop[(i + 3) % loop.count]
+                    guard a != d, !used.contains(Side(a: a, b: d)), !used.contains(Side(a: d, b: a)) else { continue }
+                    let size = edgeLength(a, d)
+                    if size < cost { (best, cost) = (i, size) }
+                }
+                guard best >= 0 else { return }
+                let n = loop.count
+                let a = loop[best], b = loop[(best + 1) % n], c = loop[(best + 2) % n], d = loop[(best + 3) % n]
+                emit(SIMD4(a, b, c, d), border: border)
+                loop = loop.indices.filter { $0 != (best + 1) % n && $0 != (best + 2) % n }.map { loop[$0] }
+            }
+            guard loop.count >= 3, Set(loop).count == loop.count else { return }
+            emit(SIMD4(loop[0], loop[1], loop[2], loop.count == 4 ? loop[3] : -1), border: border)
+        }
+
+        // Start at plane vertices that have an outgoing unpaired non-border side and stop at the first
+        // plane vertex reached, so consecutive or pinched notches touching on the plane are each closed.
+        var cursor = [Int](repeating: 0, count: position.count)
+        let originalCount = position.count
+        for start in 0..<originalCount where onPlane(Int32(start)) && !onward[start].isEmpty {
+            while cursor[start] < onward[start].count {
+                let first = onward[start][cursor[start]]
+                cursor[start] += 1
+                var chain = [Int32(start), first]
+                var visited = Set(chain)
+                var valid = true
+                while !onPlane(chain[chain.count - 1]) {
+                    let at = Int(chain[chain.count - 1])
+                    guard cursor[at] < onward[at].count else { valid = false; break }
+                    let next = onward[at][cursor[at]]
+                    cursor[at] += 1
+                    guard visited.insert(next).inserted else { valid = false; break }
+                    chain.append(next)
+                }
+                let head = chain[0], tail = chain[chain.count - 1]
+                let edges = chain.count - 1
+                guard valid, head != tail, onPlane(tail) else { continue }
+                if edges == 1 {
+                    if let owner = sideOwner[Side(a: head, b: tail)] {
+                        lines[owner.face] |= 17 << UInt8(owner.side)
+                    }
+                    for v in [Int(head), Int(tail)] {
+                        position[v][axis] = 0
+                        if hold[v] == .free { hold[v] = .line }
+                    }
+                    continue
+                }
+                if edges == 2 {
+                    // Place corner 0 at the interior vertex so triangle fanning stays non-degenerate
+                    // even when head, mid and tail are nearly collinear on the symmetry plane.
+                    let mid = makePlaneVertex(between: tail, and: head)
+                    emit(SIMD4(chain[1], tail, mid, head), border: [Side(a: tail, b: mid), Side(a: mid, b: head)])
+                    continue
+                }
+                if edges % 2 == 1 {
+                    if !used.contains(Side(a: tail, b: head)) && !used.contains(Side(a: head, b: tail)) {
+                        fillLoop(chain, border: [Side(a: tail, b: head)])
+                    } else {
+                        let m1 = makePlaneVertex(between: tail, and: head, t: 1.0 / 3.0)
+                        let m2 = makePlaneVertex(between: tail, and: head, t: 2.0 / 3.0)
+                        fillLoop(chain + [m1, m2], border: [Side(a: tail, b: m1), Side(a: m1, b: m2), Side(a: m2, b: head)])
+                    }
+                } else {
+                    let mid = makePlaneVertex(between: tail, and: head)
+                    let border: Set<Side> = [Side(a: tail, b: mid), Side(a: mid, b: head)]
+                    // Connect mid into the interior first so it avoids dropping to valence 2.
+                    if !used.contains(Side(a: chain[2], b: mid)) && !used.contains(Side(a: mid, b: chain[2])) {
+                        emit(SIMD4(chain[0], chain[1], chain[2], mid), border: border)
+                        fillLoop(Array(chain[2...]) + [mid], border: border)
+                    } else {
+                        fillLoop(chain + [mid], border: border)
+                    }
+                }
+            }
+        }
+        return added
+    }
+
+    /// Midpoints of face sides that still lack an opposite face: every non-border unpaired side,
+    /// and (when a symmetry half-mesh has no borders off the mirror plane) any unpaired side that
+    /// leaves the mirror plane or lacks a border flag and so will not weld when mirrored.
+    func unclosedPlaces(symmetryAxis axis: Int? = nil, planeOnly: Bool = false) -> [D3] {
         var used = Set<Side>()
         for quad in quads {
             let n = quad.w < 0 ? 3 : 4
@@ -93,9 +298,17 @@ extension QuadCage {
         var places: [D3] = []
         for (f, quad) in quads.enumerated() {
             let n = quad.w < 0 ? 3 : 4
-            for k in 0..<n where lines[f] & (16 << UInt8(k)) == 0 {
+            for k in 0..<n {
                 let a = quad[k], b = quad[(k + 1) % n]
-                if !used.contains(Side(a: b, b: a)) {
+                guard !used.contains(Side(a: b, b: a)) else { continue }
+                let isBorder = lines[f] & (16 << UInt8(k)) != 0
+                let openOnSymmetry: Bool
+                if let axis, planeOnly {
+                    openOnSymmetry = abs(position[Int(a)][axis]) >= 1e-6 || abs(position[Int(b)][axis]) >= 1e-6
+                } else {
+                    openOnSymmetry = false
+                }
+                if !isBorder || openOnSymmetry {
                     places.append((position[Int(a)] + position[Int(b)]) * 0.5)
                 }
             }

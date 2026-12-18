@@ -131,6 +131,12 @@ public struct QuadRemeshReport: Codable, Sendable, Equatable {
     public var repairedFaces = 0
     /// The middle of each repaired face, in object space, on the side that was built.
     public var repairedPlaces: [SIMD3<Float>] = []
+    /// Non-border edges left without an opposite face (including openings on a closed source).
+    public var unclosedEdges = 0
+    /// Midpoints of unclosed edges, in object space.
+    public var unclosedPlaces: [SIMD3<Float>] = []
+    /// Whether the assembled mesh has no open boundary edges.
+    public var closed = true
     /// Feature lines (creases, part borders) the quads could not follow and so do not run along, each from one
     /// corner or junction to the next; and the middle of each, in object space.
     public var droppedLines = 0
@@ -191,12 +197,34 @@ extension PolyMesh {
         }
         report.repairedPlaces = tally.repairedPlaces.map(objectSpace)
         (report.droppedLines, report.droppedLinePlaces) = (tally.droppedLines.count, tally.droppedLines.map(objectSpace))
+        var unclosed: [SIMD3<Float>] = []
+        for place in tally.unclosedPlaces {
+            let p = objectSpace(place)
+            unclosed.append(p)
+            if let axis, abs(place[axis]) >= 1e-6 {
+                var mirrored = p
+                mirrored[axis] = -mirrored[axis]
+                unclosed.append(mirrored)
+            }
+        }
+        let sourceClosed = isClosed
         let objectTree = Set(parts).count > 1 ? SurfaceTree(self) : nil
         var mesh = try assemble(built, input: input, axis: axis, sourceTree: objectTree)
         if options.transfer {
             let options = AttributeTransferOptions(parts: true, uvs: true, edges: true, threads: min(64, max(1, threads)))
             mesh = try mesh.transferringAttributes(from: self, options).mesh
         }
+        report.closed = mesh.isClosed
+        if sourceClosed, !mesh.isClosed {
+            var boundary: [SIMD3<Float>] = []
+            for e in 0..<mesh.edgeCount where mesh.isBoundary(edge: e) {
+                let (a, b) = mesh.edgeVertices(e)
+                boundary.append((mesh.positions[a] + mesh.positions[b]) * 0.5)
+            }
+            if boundary.count >= unclosed.count { unclosed = boundary }
+        }
+        report.unclosedEdges = unclosed.count
+        report.unclosedPlaces = unclosed
         measure(mesh, built: built, input: input, axis: axis, threads: max(1, threads), sourceTree: objectTree, report: &report)
         return (mesh, report)
     }
