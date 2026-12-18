@@ -41,6 +41,7 @@ struct SoftwareLighting: Sendable {
     let clipBelowWater: Bool
     let time, waterTime, height: Float
     let wetness, rain: Float
+    let wind: V2
     let skin: V4
     private let shelters: [WeatherShelter]
     let scattering: LightScattering
@@ -88,6 +89,7 @@ struct SoftwareLighting: Sendable {
         shelters = scene.shelters
         scattering = LightScattering(scene)
         rain = scene.weather?.rain ?? 0
+        wind = V2(scene.weather?.wind.x ?? 0, scene.weather?.wind.z ?? 0)
         cloudCover = scene.cloudCover
         flash = scene.flash
         cloudOffset = scene.cloudOffset

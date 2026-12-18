@@ -38,6 +38,24 @@ struct SoftwareUV {
         }
         return V3(value.x, value.y, value.z)
     }
+
+    /// Up to four taps along the major axis, matching Metal's max_anisotropy(4) sampler.
+    func aniso4(_ map: Texture2D) -> V3 {
+        let size = V2(Float(map.levels[0].width), Float(map.levels[0].height))
+        let x = dx * size, y = dy * size
+        let a = (x * x).sum(), b = (y * y).sum()
+        let major = max(a, b), minor = min(a, b)
+        if major > max(9, 9 * minor) {
+            let axis = a > b ? dx : dy
+            let lod = 0.5 * log2f(max(1, max(minor, major * 0.0625)))
+            let value = (map.sample(uv - axis * 0.375, lod: lod)
+                + map.sample(uv - axis * 0.125, lod: lod)
+                + map.sample(uv + axis * 0.125, lod: lod)
+                + map.sample(uv + axis * 0.375, lod: lod)) * 0.25
+            return V3(value.x, value.y, value.z)
+        }
+        return detail(map)
+    }
 }
 
 struct SoftwareSurface {
