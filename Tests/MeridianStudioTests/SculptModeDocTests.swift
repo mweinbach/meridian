@@ -13,8 +13,10 @@ final class SculptModeDocTests: XCTestCase {
     @MainActor func testTheStudioExampleRunsAsDocumented() throws {
         let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let text = try String(contentsOf: repository.appendingPathComponent("Docs/Sculpting.md"), encoding: .utf8)
-        var blocks: [[String]] = [], inBlock = false
+        var blocks: [[String]] = [], inBlock = false, inSection = false
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("## ") { inSection = line == "## Studio"; continue }
+            guard inSection else { continue }
             if line.hasPrefix("```") {
                 inBlock = line == "```jsonl"
                 if inBlock { blocks.append([]) }

@@ -12,10 +12,11 @@ final class SculptAgentDocTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         let session = try AgentSession(workspace: root)
-        var r: [JSON] = [], inBlock = false
+        var r: [JSON] = [], inBlock = false, inSection = false
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("## ") { inSection = line == "## Sculpting through the agent"; continue }
             if line.hasPrefix("```") { inBlock = line == "```jsonl"; continue }
-            guard inBlock else { continue }
+            guard inBlock, inSection else { continue }
             let response = try session.execute(Data(line.utf8))
             XCTAssertTrue(response.ok, String(decoding: response.response, as: UTF8.self))
             let result = try XCTUnwrap(JSONDecoder().decode(JSON.self, from: response.response).at("/result"))

@@ -419,7 +419,8 @@ final class SeamsAndFramingTests: XCTestCase {
         try call(#"{"op":"shape","name":"arr","kind":"box","radius":0.05,"height":0.1,"edits":[{"kind":"array","count":20,"offset":[0.1526316,0,0]}]}"#)
         // `screw` caps `sweep` at ±8π (4 turns) in PolyModifier validation.
         try call(#"{"op":"shape","name":"scr","kind":"plane","radius":0.05,"height":0.05,"segments":3,"edits":[{"kind":"transform","rotation":[1.5708,0,0],"offset":[0.2,0,0]},{"kind":"screw","sweep":25.13274,"count":72,"amount":0.2}]}"#)
-        try call(#"{"op":"shape","name":"skn","kind":"skin","skin":\#(skin),"edits":[{"kind":"transform","scale":[1,1.1267,1]}]}"#)
+        // The page's figure, which reaches from the soles to the top of the head: 2 m tall.
+        try call(#"{"op":"shape","name":"skn","kind":"skin","skin":\#(skin)}"#)
         try call(#"{"op":"shape","name":"tiny","kind":"box","radius":0.005,"height":0.01}"#)
         try call(#"{"op":"shape","name":"sol","kind":"plane","radius":0.5,"height":1,"edits":[{"kind":"solidify","amount":2.0,"side":1}]}"#)
 
