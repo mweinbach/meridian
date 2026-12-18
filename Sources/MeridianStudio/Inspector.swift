@@ -380,7 +380,7 @@ struct Inspector: View {
         if !item.isFluid, let mesh = editor.game.mesh(item.mesh) {
             GroupPanel("Geometry", "square.3.layers.3d") {
                 HStack {
-                    Text("\((mesh.indices.count / 3).formatted()) triangles").foregroundStyle(Ink.muted)
+                    Text("\((mesh.indexCount / 3).formatted()) triangles").foregroundStyle(Ink.muted)
                     Spacer()
                     Button("Export OBJ…") { editor.exportMesh(item.mesh) }.controlSize(.small)
                 }

@@ -32,6 +32,11 @@ public final class DirectMetalRenderer {
     private var boxed: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
     /// And for draws that read a second set of coordinates near forks.
     private var forked: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    /// And for a modeling view that keeps the scene's light and asks for facets.
+    private var faceted: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    /// What draws modeling views, made when a frame first has one.
+    private var modeling: (surface: any MTLRenderPipelineState, guide: any MTLRenderPipelineState, assets: MetalModelingAssets)?
+    private var modelingGuide: MetalTargets?
     private let reversedDepth, paneDepth, readDepth, foamDepth: any MTLDepthStencilState
     private let white, shadowMap, noTiles: any MTLTexture
     private var distantMap: (any MTLTexture)?
@@ -45,6 +50,9 @@ public final class DirectMetalRenderer {
     private var meshes = MetalGeometryCache()
     private var textures = MetalTextureCache()
     public var textureResidency: TextureResidency { textures.metrics }
+    /// Bytes of live meshes copied to the GPU for the last frame recorded:
+    /// the pages that changed since its submission slot last drew them.
+    public private(set) var liveUploadBytes = 0
     private var targets, reflected: MetalTargets?
     private var upscale: DirectScale?
 
@@ -135,6 +143,89 @@ public final class DirectMetalRenderer {
         return lit ? made.lit : made.plain
     }
 
+    private func facetedSurface(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? faceted.lit : faceted.plain { return made }
+        let library = try Self.library(compiler, "Meridian facets", meridianFacetedSource)
+        func make(_ fragment: String) throws -> any MTLRenderPipelineState {
+            try Self.pipeline(compiler, library, vertex: "geometry", fragment: fragment, layout: MetalMesh.descriptor())
+        }
+        let made = (plain: try make("surfaceFaceted"), lit: try make("surfaceLitFaceted"))
+        faceted = (made.plain, made.lit)
+        return lit ? made.lit : made.plain
+    }
+
+    private func modelingViews() throws -> (surface: any MTLRenderPipelineState, guide: any MTLRenderPipelineState,
+                                            assets: MetalModelingAssets) {
+        if let modeling { return modeling }
+        let library = try Self.library(compiler, "Meridian modeling views", meridianModelingSource)
+        let made = (surface: try Self.pipeline(compiler, library, vertex: "modelingVertex", fragment: "modeling",
+                                               layout: MetalMesh.descriptor()),
+                    guide: try Self.pipeline(compiler, library, vertex: "modelingVertex", fragment: "modelingGuide",
+                                             layout: MetalMesh.descriptor()),
+                    assets: try MetalModelingAssets(device: device))
+        modeling = made
+        return made
+    }
+
+    /// Draws the modeling views of the main view over the surfaces the
+    /// scene pass laid down: first the facings a cavity view compares, then
+    /// each look, composed with what is under it.
+    private func drawModeling(_ plan: MetalFrame, frame: DirectFrame, uniforms: MTLGPUAddress, settings: RenderSettings,
+                              headroom: Float, beforeScale: Bool, saveDepth: Bool) throws {
+        guard !plan.modeled.isEmpty, MetalModelingAssets.isSupported(device), let targets else { return }
+        let views = try modelingViews(), table = frame.table
+        func submit(_ item: (draw: Draw, look: ModelingLook), to encoder: any MTL4RenderCommandEncoder) throws {
+            let draw = item.draw
+            let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses, live: frame.live)
+            let edges = try mesh.edges ?? meshes.edges(for: draw.mesh, device: device)
+            let tints = item.look.tinted ? mesh.tints : nil
+            for buffer in [mesh.vertices, mesh.indices, tints ?? views.assets.blank, edges ?? views.assets.blank] { frame.use(buffer) }
+            table.setAddress(mesh.vertices.gpuAddress, index: 0)
+            table.setAddress(frame.store(ObjectUniforms(draw)), index: 2)
+            var look = item.look
+            if tints == nil { look.tinted = false }
+            table.setAddress(frame.store(ModelingUniforms(look, edges: edges != nil, exposure: settings.exposure,
+                                                          headroom: headroom, height: settings.renderHeight)), index: 5)
+            table.setAddress((tints ?? views.assets.blank).gpuAddress, index: 6)
+            let looks = try views.assets.texture(ModelingLooks.table(for: look.view), device: device)
+            frame.use(looks)
+            table.setTexture(looks.gpuResourceID, index: 14)
+            Self.submit(draw, mesh, to: encoder) { first in
+                table.setAddress((edges?.gpuAddress).map { $0 + MTLGPUAddress(first) } ?? views.assets.blank.gpuAddress, index: 7)
+            }
+        }
+        var facings = white
+        let hollowed = plan.modeled.filter { $0.look.view.cavity > 0 }
+        if !hollowed.isEmpty {
+            if modelingGuide?.color.width != targets.color.width || modelingGuide?.color.height != targets.color.height {
+                modelingGuide = try MetalTargets(width: targets.color.width, height: targets.color.height, device: device)
+            }
+            let guide = modelingGuide!
+            frame.use(guide.color)
+            let encoder = try renderPass(frame, color: guide.color, depth: guide.depth, label: "Modeling guide",
+                                         after: .all, clear: true)
+            table.setAddress(uniforms, index: 1)
+            encoder.setRenderPipelineState(views.guide)
+            encoder.setDepthStencilState(reversedDepth)
+            for item in hollowed { try submit(item, to: encoder) }
+            encoder.endEncoding()
+            facings = guide.color
+        }
+        let checker = try views.assets.texture(ModelingLooks.checker, device: device)
+        frame.use(checker)
+        frame.use(targets.color)
+        let encoder = try renderPass(frame, color: targets.color, depth: targets.depth, label: "Modeling views",
+                                     after: .fragment, saveDepth: saveDepth, overlay: true)
+        defer { encoder.endEncoding() }
+        table.setAddress(uniforms, index: 1)
+        table.setTexture(checker.gpuResourceID, index: 15)
+        table.setTexture(facings.gpuResourceID, index: 16)
+        encoder.setRenderPipelineState(views.surface)
+        encoder.setDepthStencilState(readDepth)
+        for item in plan.modeled { try submit(item, to: encoder) }
+        if beforeScale { encoder.barrier(afterStages: .fragment, beforeQueueStages: .all) }
+    }
+
     private static func pipeline(_ compiler: any MTL4Compiler, _ library: any MTLLibrary,
                                  vertex: String, fragment: String, format: MTLPixelFormat = .rgba16Float,
                                  layout: MTLVertexDescriptor? = nil) throws -> any MTLRenderPipelineState {
@@ -173,7 +264,8 @@ public final class DirectMetalRenderer {
 
     private func renderPass(_ frame: DirectFrame, color: (any MTLTexture)?, depth: (any MTLTexture)?,
                             label: String, after stages: MTLStages, saveDepth: Bool = false,
-                            overlay: Bool = false, exitsOnly: Bool = false) throws -> any MTL4RenderCommandEncoder {
+                            overlay: Bool = false, exitsOnly: Bool = false,
+                            clear: Bool = false) throws -> any MTL4RenderCommandEncoder {
         let pass = MTL4RenderPassDescriptor()
         if let color {
             pass.colorAttachments[0].texture = color
@@ -181,6 +273,10 @@ public final class DirectMetalRenderer {
             if exitsOnly {
                 pass.colorAttachments[0].loadAction = .clear
                 pass.colorAttachments[0].clearColor = MTLClearColorMake(65504, 0, 0, 0)
+            }
+            if clear {
+                pass.colorAttachments[0].loadAction = .clear
+                pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
             }
             pass.colorAttachments[0].storeAction = .store
         }
@@ -245,7 +341,7 @@ public final class DirectMetalRenderer {
         // A draw snapshots the argument table, so one binding serves the entire pass.
         // The opaque surface's variant: 0 plain, 1 a blended box projection, 2 forked.
         var layer = MetalLayer.opaque, variant = 0
-        for draw in draws where !draw.mesh.indices.isEmpty {
+        for draw in draws where draw.mesh.indexCount > 0 {
             if target != nil && layer != draw.metalLayer {
                 layer = draw.metalLayer
                 variant = 0
@@ -259,15 +355,16 @@ public final class DirectMetalRenderer {
                 }
                 encoder.setDepthStencilState(layer == .opaque ? opaqueDepth : layer == .whitewater ? foamDepth : readDepth)
             }
-            let wanted = draw.material.boxBlend != nil ? 1 : draw.material.forked ? 2 : 0
+            let wanted = draw.material.boxBlend != nil ? 1 : draw.material.forked ? 2 : draw.sceneFaceted ? 3 : 0
             if target != nil && layer == .opaque && variant != wanted {
                 variant = wanted
                 encoder.setRenderPipelineState(variant == 1 ? try boxedSurface(lit: lights)
-                                               : variant == 2 ? try forkedSurface(lit: lights) : surface)
+                                               : variant == 2 ? try forkedSurface(lit: lights)
+                                               : variant == 3 ? try facetedSurface(lit: lights) : surface)
             }
             let blended = variant == 1
             if blended { table.setAddress(frame.store(BoxUniforms(draw)), index: 4) }
-            let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses)
+            let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses, live: frame.live)
             frame.use(mesh.vertices)
             frame.use(mesh.indices)
             table.setAddress(mesh.vertices.gpuAddress, index: 0)
@@ -283,9 +380,7 @@ public final class DirectMetalRenderer {
                 table.setTexture(try texture(material.emissionMap, frame: frame), index: 11)
                 table.setTexture(try texture(draw.irradiance?.texture, frame: frame), index: 5)
             }
-            encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: draw.mesh.indices.count,
-                                          indexType: .uint32, indexBuffer: mesh.indices.gpuAddress,
-                                          indexBufferLength: mesh.indices.length)
+            Self.submit(draw, mesh, to: encoder)
         }
         // MetalFX owns its internal stages. Order the input store before all its work.
         if beforeScale { encoder.barrier(afterStages: .fragment, beforeQueueStages: .all) }
@@ -305,21 +400,32 @@ public final class DirectMetalRenderer {
             encoder.setScissorRect(MetalEmitters.scissor(view))
             table.setAddress(frame.store(view.face), index: 1)
             for draw in view.casters {
-                let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses)
+                let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses, live: frame.live)
                 frame.use(mesh.vertices)
                 frame.use(mesh.indices)
                 table.setAddress(mesh.vertices.gpuAddress, index: 0)
                 table.setAddress(frame.store(ObjectUniforms(draw)), index: 2)
                 let albedo = draw.material.alphaCutoff > 0 ? draw.material.albedo : nil
                 table.setTexture(try texture(albedo, frame: frame), index: 0)
-                encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: draw.mesh.indices.count,
-                                              indexType: .uint32, indexBuffer: mesh.indices.gpuAddress,
-                                              indexBufferLength: mesh.indices.length)
+                Self.submit(draw, mesh, to: encoder)
             }
         }
     }
 
-    private func encode(_ plan: MetalFrame, settings: RenderSettings, metalFX: Bool,
+    /// Draws the whole mesh, or the runs of a live mesh the view can see.
+    /// `each` is told the first triangle of a run before it is drawn.
+    private static func submit(_ draw: Draw, _ mesh: MetalMesh, to encoder: any MTL4RenderCommandEncoder,
+                               each: (Int) -> Void = { _ in }) {
+        for span in draw.spans ?? [0..<draw.mesh.indexCount] {
+            let offset = span.lowerBound * MemoryLayout<UInt32>.stride
+            each(span.lowerBound / 3)
+            encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: span.count, indexType: .uint32,
+                                          indexBuffer: mesh.indices.gpuAddress + MTLGPUAddress(offset),
+                                          indexBufferLength: mesh.indices.length - offset)
+        }
+    }
+
+    private func encode(_ plan: MetalFrame, settings: RenderSettings, metalFX: Bool, headroom: Float = 0,
                         into frame: DirectFrame) throws -> any MTLTexture {
         if metalFX {
             guard settings.scale < 1, settings.renderWidth < settings.width || settings.renderHeight < settings.height else {
@@ -373,9 +479,13 @@ public final class DirectMetalRenderer {
         }
         lit = glow
         let scaleNext = metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty
+        let views = !plan.modeled.isEmpty && MetalModelingAssets.isSupported(device)
         try draw(plan.draws, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
-                 panorama: plan.panorama, shoreline: plan.shoreline, label: "HDR scene", beforeScale: scaleNext && !plan.hasTransmission,
+                 panorama: plan.panorama, shoreline: plan.shoreline, label: "HDR scene",
+                 beforeScale: scaleNext && !plan.hasTransmission && !views,
                  saveDepth: plan.keepDepth || plan.hasTransmission)
+        try drawModeling(plan, frame: frame, uniforms: main, settings: settings, headroom: headroom,
+                         beforeScale: scaleNext && !plan.hasTransmission, saveDepth: plan.keepDepth || plan.hasTransmission)
         if !plan.oceans.isEmpty {
             let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
             let more = !plan.liquids.isEmpty || !plan.whitewater.isEmpty || !plan.panes.isEmpty
@@ -458,6 +568,7 @@ public final class DirectMetalRenderer {
             for band in output.bands { frame.use(band.buffer) }
             try post.capture(color, to: output, draw: { try fullscreen($0, frame: frame) }, copy: frame.copyForReadback)
         }
+        liveUploadBytes = frame.live.lastCopied
         frame.commit(to: queue)
         try frame.wait()
         return try output.image()
@@ -476,7 +587,7 @@ public final class DirectMetalRenderer {
         let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight)
         let enabled = scene.bloomEnabled
         let destination: MetalPresentation.Surface? = try frame.record(plan, outputUniforms: enabled ? 2 : 1) {
-            let color = try encode(plan, settings: settings, metalFX: metalFX, into: frame)
+            let color = try encode(plan, settings: settings, metalFX: metalFX, headroom: headroom, into: frame)
             guard let target = output.acquire() else { return nil }
             if let drawable = target.drawable { frame.command.useResidencySet(drawable.layer.residencySet) }
             try post.present(color, to: target.texture, enabled: enabled,
@@ -485,6 +596,7 @@ public final class DirectMetalRenderer {
             }
             return target
         }
+        liveUploadBytes = frame.live.lastCopied
         guard let destination else { return nil }
         if let drawable = destination.drawable {
             if let onPresented { drawable.addPresentedHandler { onPresented($0.presentedTime) } }

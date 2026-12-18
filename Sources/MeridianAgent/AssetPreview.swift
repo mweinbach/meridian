@@ -9,8 +9,9 @@ extension Catalog {
         "exposure": "exposure offset in stops",
         "animation": "optional model clip name", "time": "clip time in seconds", "backend": "software or metal for geometry",
         "reach": "optional named two-bone reach in model space",
+        "material": "a material set to draw a mesh or model with in place of its own, such as a bake or a flattened paint document: <material>/color, /normal and /orm, and /emission when the set has one",
         "png": "optional output path"
-    ])
+    ].merging(modelingPreviewFields) { first, _ in first })
 }
 
 extension AgentSession {
@@ -24,7 +25,13 @@ extension AgentSession {
         guard (1...4096).contains(height) else { throw Fault("Preview height must be in 1...4096") }
         let settings = try RenderSettings(width: width, height: height, exposure: a.float("exposure", default: 0))
         let image: HDRFrame, label: String, scene: RenderScene
+        let look = try a.modelingView(), sides = try a.sides(), grid = try a.bool("grid", default: false)
+        var pictures: [PreviewPicture]?
         if let chart {
+            guard look.isScene, sides == nil else {
+                throw Fault("shading, matcap, cavity, wireframe, flat and views draw geometry; \(key) is a texture")
+            }
+            guard a.fields["material"] == nil else { throw Fault("material dresses a mesh or model; \(key) is a texture") }
             let scale = max(Float(chart.levels[0].width) / Float(width), Float(chart.levels[0].height) / Float(height))
             let level = max(0, log2f(scale))
             var rgb: [V3] = []
@@ -37,11 +44,23 @@ extension AgentSession {
                     rgb.append(mix(V3(repeating: grey), V3(texel.x, texel.y, texel.z), texel.w))
                 }
             }
-            image = HDRFrame(width: width, height: height, pixels: rgb)
+            let flat = HDRFrame(width: width, height: height, pixels: rgb)
+            let whole = [PreviewSheet.Cell(x: 0, y: 0, width: width, height: height)]
+            image = grid ? PreviewSheet.marked(flat, cells: whole, labels: [nil], grid: true, exposure: settings.exposure) : flat
             label = "Meridian texture"
             scene = RenderScene(camera: Camera(), draws: [])
         } else {
-            let parts: [Model.Part]
+            var parts: [Model.Part]
+            // A set named to dress the geometry: the maps alone decide the look, as `put.material` has it.
+            let dress: Material? = try a.optionalString("material").map { set in
+                guard let base = game.texture(set + "/color"), let normal = game.texture(set + "/normal"),
+                      let orm = game.texture(set + "/orm") else {
+                    throw Fault("No material set named \(set): it needs \(set)/color, \(set)/normal and \(set)/orm", code: "notFound")
+                }
+                let glow = game.texture(set + "/emission")
+                return Material(metallic: 1, roughness: 1, emission: glow == nil ? .zero : V3(repeating: 1), albedo: base,
+                                normalMap: normal, orm: orm, emissionMap: glow)
+            }
             if let model = game.model(key) {
                 if let reach = try a.reach() {
                     parts = try model.parts(animation: a.optionalString("animation"), time: a.float("time", default: 0), reaching: reach)
@@ -60,6 +79,12 @@ extension AgentSession {
                 let material = Material(metallic: 1, roughness: 1, albedo: base, normalMap: normal, orm: orm)
                 parts = [Model.Part(mesh: ball, material: material)]
             } else { throw Fault("No visual asset named \(key)", code: "notFound") }
+            if let dress {
+                guard game.model(key) != nil || game.mesh(key) != nil else {
+                    throw Fault("material dresses a mesh or model; \(key) is a material set")
+                }
+                parts = parts.map { Model.Part(mesh: $0.mesh, material: dress, materialName: $0.materialName) }
+            }
             var lo = V3(repeating: Float.infinity), hi = -lo
             for part in parts {
                 for v in part.mesh.vertices {
@@ -71,31 +96,69 @@ extension AgentSession {
             }
             let size = (hi - lo).max()
             guard size.isFinite, size > 0 else { throw Fault("Asset has no visible extent") }
+            let backdrop = V3(0.034, 0.043, 0.06)
+            func staged(_ view: InspectionView) -> RenderScene {
+                let scale = V3(repeating: 1 / view.size), yaw = view.yaw, camera = view.camera
+                let offset = -view.target * scale - V3(camera.position)
+                var draws = parts.map { Draw(mesh: $0.mesh, material: $0.material, offset: offset, scale: scale) }
+                if !look.isScene { for k in draws.indices { draws[k].display = ModelingDisplay(look) } }
+                // The wall is a backdrop, not a lamp: it lights nothing it stands behind.
+                var wall = Material(color: .zero, roughness: 1, emission: backdrop)
+                wall.emissionLight = false
+                // Seen from well above or below, a standing wall would cut through the object: lay it flat.
+                draws.append(Draw(mesh: Mesh.cube(), material: wall, offset: camera.forward * 10,
+                                  scale: abs(view.pitch) > .pi / 4 ? V3(25, 0.01, 25) : V3(25, 25, 0.01), yaw: yaw))
+                let fill = PointLight(position: D3(1.7, 1.24, -0.77), color: V3(0.61, 0.77, 1), intensity: 12, radius: 6)
+                var stage = RenderScene(camera: camera, draws: draws, sunDirection: normalized(V3(-0.5, 0.72, 0.87)),
+                                        sunColor: V3(4.2, 3.74, 3.28), fogDensity: 0, lights: [fill])
+                stage.shadowRadius = 2.8
+                return stage
+            }
+            let backend = try a.string("backend", default: "software")
             var view = InspectionView(framing: lo, hi, yaw: try a.float("yaw", default: 0.26), pitch: try a.float("pitch", default: -0.065),
                                       zoom: try a.float("zoom", default: 1), width: width, height: height)
             view.target = try a.vector("target", default: view.target)
             try view.validate()
-            let scale = V3(repeating: 1 / size), yaw = view.yaw, camera = view.camera
-            let offset = -view.target * scale - V3(camera.position)
-            var draws = parts.map { Draw(mesh: $0.mesh, material: $0.material, offset: offset, scale: scale) }
-            // The wall is a backdrop, not a lamp: it lights nothing it stands behind.
-            var wall = Material(color: .zero, roughness: 1, emission: V3(0.034, 0.043, 0.06))
-            wall.emissionLight = false
-            draws.append(Draw(mesh: Mesh.cube(), material: wall, offset: camera.forward * 10,
-                              scale: V3(25, 25, 0.01), yaw: yaw))
-            let fill = PointLight(position: D3(1.7, 1.24, -0.77), color: V3(0.61, 0.77, 1), intensity: 12, radius: 6)
-            var stage = RenderScene(camera: camera, draws: draws, sunDirection: normalized(V3(-0.5, 0.72, 0.87)),
-                                    sunColor: V3(4.2, 3.74, 3.28), fogDensity: 0, lights: [fill])
-            stage.shadowRadius = 2.8
-            scene = stage
-            (image, label) = try renderer.render(stage, settings: settings, backend: a.string("backend", default: "software"),
-                                                samples: nil, bounces: 0, denoise: false)
+            if let sides {
+                let cells: [PreviewSheet.Cell]
+                do { cells = try PreviewSheet.cells(sides.count, width: width, height: height) }
+                catch let error as ModelingError { throw Fault(error.description) }
+                var tiles: [HDRFrame] = [], first: RenderScene?, drawn = ""
+                pictures = []
+                for (side, cell) in zip(sides, cells) {
+                    var turned = view
+                    // The longest diagonal fits from every side, and leaves the outline clear of the edges.
+                    turned.size = length(hi - lo)
+                    (turned.yaw, turned.pitch) = side.angles
+                    (turned.width, turned.height) = (cell.width, cell.height)
+                    try turned.validate()
+                    let stage = staged(turned)
+                    let tile = try RenderSettings(width: cell.width, height: cell.height, exposure: settings.exposure)
+                    let (picture, name) = try renderer.render(stage, settings: tile, backend: backend, samples: nil, bounces: 0, denoise: false)
+                    tiles.append(picture)
+                    pictures?.append(PreviewPicture(name: side.rawValue, view: turned, rect: cell.rect))
+                    if first == nil { (first, drawn) = (stage, name) }
+                }
+                let sheet = PreviewSheet.assemble(tiles, in: cells, width: width, height: height, backdrop: backdrop * 0.35)
+                image = PreviewSheet.marked(sheet, cells: cells, labels: sides.map(\.label), grid: grid, exposure: settings.exposure)
+                (scene, label) = (first!, drawn)
+            } else {
+                let stage = staged(view)
+                scene = stage
+                let drawn: HDRFrame
+                (drawn, label) = try renderer.render(stage, settings: settings, backend: backend, samples: nil, bounces: 0, denoise: false)
+                let whole = [PreviewSheet.Cell(x: 0, y: 0, width: width, height: height)]
+                image = grid ? PreviewSheet.marked(drawn, cells: whole, labels: [nil], grid: true, exposure: settings.exposure) : drawn
+                pictures = [PreviewPicture(name: "view", view: view, rect: whole[0].rect)]
+            }
         }
         if let output = try a.optionalString("png") {
             try image.png(settings: settings).write(to: file(output, suffix: ".png"), options: .atomic)
         }
         try onRender?(image, settings, nil)
-        return try FrameMetrics(image, settings: settings, scene: scene, tick: 0, samples: nil, bounces: nil,
-                                renderer: label, textureResidency: chart == nil ? renderer.lastTextureResidency : nil)
+        var metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: 0, samples: nil, bounces: nil,
+                                       renderer: label, textureResidency: chart == nil ? renderer.lastTextureResidency : nil)
+        metrics.pictures = pictures
+        return metrics
     }
 }

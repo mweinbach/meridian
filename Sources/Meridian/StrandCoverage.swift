@@ -43,7 +43,7 @@ extension Draw {
             let vertices = draw.mesh.vertices
             return dot(draw.transform(vertices[vertices.count / 2].position), forward)
         }
-        return draws.filter { $0.strandColumns > 0 && !$0.mesh.indices.isEmpty }.sorted { depth($0) > depth($1) }
+        return draws.filter { $0.strandColumns > 0 && $0.mesh.indexCount > 0 }.sorted { depth($0) > depth($1) }
     }
 }
 

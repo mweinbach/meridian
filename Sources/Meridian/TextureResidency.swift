@@ -59,7 +59,7 @@ struct TextureDemand {
     mutating func include(_ draws: [Draw], camera: Camera, height: Int) {
         let focal = 0.5 * Float(height) / tanf(camera.fovY * 0.5)
         let forward = camera.forward
-        for draw in draws where !draw.mesh.indices.isEmpty {
+        for draw in draws where draw.mesh.indexCount > 0 {
             pin(draw.irradiance?.texture)
             let m = draw.material
             guard m.albedo != nil || m.normalMap != nil || m.orm != nil || m.emissionMap != nil else { continue }

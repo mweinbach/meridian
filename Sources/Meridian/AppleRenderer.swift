@@ -39,6 +39,10 @@ typealias MetalCompletion = () throws -> Void
     private let captureFrame: (RenderScene, RenderSettings) throws -> HDRFrame
     private let readResidency: () -> TextureResidency
     public var textureResidency: TextureResidency { readResidency() }
+    private let readLiveUpload: () -> Int
+    /// Bytes of live meshes copied to the GPU for the last frame: the
+    /// pages that changed since its submission slot last drew them.
+    public var liveUploadBytes: Int { readLiveUpload() }
     private let installHandler: ((@Sendable (CFTimeInterval) -> Void)?) -> Void
     public var onPresented: (@Sendable (CFTimeInterval) -> Void)? {
         didSet { installHandler(onPresented) }
@@ -56,6 +60,7 @@ typealias MetalCompletion = () throws -> Void
             presentFrame = { try direct.submit($0, settings: $1, to: $2, metalFX: metalFX) }
             captureFrame = { try direct.render($0, settings: $1, metalFX: metalFX) }
             readResidency = { direct.textureResidency }
+            readLiveUpload = { direct.liveUploadBytes }
             return
         }
         #endif
@@ -68,6 +73,7 @@ typealias MetalCompletion = () throws -> Void
         presentFrame = { try classic.submit($0, settings: $1, to: $2) }
         captureFrame = { try classic.render($0, settings: $1) }
         readResidency = { classic.textureResidency }
+        readLiveUpload = { classic.liveUploadBytes }
     }
 
     public func present(_ scene: RenderScene, settings: RenderSettings, in view: MTKView, edr: Bool) throws {

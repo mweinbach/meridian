@@ -123,8 +123,26 @@ public extension PolyMesh {
         }
         var indices: [UInt32] = []
         indices.reserveCapacity(triangleCount * 3)
-        for f in 0..<faceCount { triangulate(f, normal: normals[f]) { indices.append(render[$0]) } }
-        return Mesh(vertices: vertices, indices: indices)
+        // Which sides of each triangle are sides of its polygon, so a
+        // wireframe can leave the diagonals out.
+        var sides: [UInt8] = [], diagonals = false, corner = [Int]()
+        sides.reserveCapacity(triangleCount)
+        for f in 0..<faceCount {
+            triangulate(f, normal: normals[f]) { h in
+                indices.append(render[h])
+                corner.append(h)
+                guard corner.count == 3 else { return }
+                var flags: UInt8 = 0
+                for k in 0..<3 {
+                    let a = corner[k], b = corner[(k + 1) % 3]
+                    if next(a) == b || next(b) == a { flags |= 1 << UInt8(k) }
+                }
+                diagonals = diagonals || flags != 7
+                sides.append(flags)
+                corner.removeAll(keepingCapacity: true)
+            }
+        }
+        return Mesh(vertices: vertices, indices: indices, strandColumns: 0, polygonEdges: diagonals ? sides : nil)
     }
 
     /// Wavefront OBJ that keeps n-gons, seams and parts (as `g part<n>` groups).

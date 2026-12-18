@@ -64,7 +64,7 @@ private struct ShadowMap {
                 if x < -r || y < -r || x > Float(size) + r || y > Float(size) + r { continue }
                 let draw = scene.shadowCaster(source, texel: spacing)
                 points.removeAll(keepingCapacity: true)
-                points.reserveCapacity(draw.mesh.vertices.count)
+                points.reserveCapacity(draw.mesh.vertexCount)
                 for vertex in draw.mesh.vertices {
                     let p = draw.transform(vertex.position)
                     points.append(V3(dot(p, xAxis) + bias.x, dot(p, yAxis) + bias.y, dot(p, sun)))

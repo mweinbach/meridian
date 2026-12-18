@@ -61,6 +61,8 @@ final class RayCache {
     private var meshes: [ObjectIdentifier: RayMesh] = [:]
 
     func world(_ draws: [Draw]) -> RayWorld {
+        // Rays read vertices by index all the time: gather a live mesh's pages once.
+        let draws = draws.contains { $0.mesh.isLive } ? draws.map { $0.replacing(mesh: $0.mesh.resolved) } : draws
         var next = [ObjectIdentifier: RayMesh]()
         next.reserveCapacity(min(meshes.count, draws.count))
         var instances = [RayInstance](), boxes = [RayPrimitive]()

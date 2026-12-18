@@ -23,15 +23,15 @@ public final class SoftwareRenderer: Sendable {
             let h = max(1, Int((Float(height) * scale).rounded()))
             let mirror = Projection(mirrored, width: w, height: h, aspect: aspect)
             reflection = pass(mirrored, mirror, shadows: shadows, reflection: nil,
-                              emitters: SoftwareEmitters(mirrored, aspect: aspect, rays: nil))
+                              emitters: SoftwareEmitters(mirrored, aspect: aspect, rays: nil), exposure: settings.exposure)
         }
         let view = Projection(scene, width: width, height: height, aspect: aspect)
         return pass(scene, view, shadows: shadows, reflection: reflection,
-                    emitters: SoftwareEmitters(scene, aspect: aspect, rays: rays))
+                    emitters: SoftwareEmitters(scene, aspect: aspect, rays: rays), exposure: settings.exposure)
     }
 
     private func pass(_ scene: RenderScene, _ view: Projection, shadows: SoftwareShadows?,
-                      reflection: HDRFrame?, emitters: SoftwareEmitters?) -> HDRFrame {
+                      reflection: HDRFrame?, emitters: SoftwareEmitters?, exposure: Float) -> HDRFrame {
         let visible = scene.visibleDraws(aspect: view.aspect, height: view.height)
         let foam = Draw.whitewater(in: visible, forward: view.forward)
         let draws = foam.isEmpty ? visible : visible.filter { $0.material.kind != .whitewater } + foam
@@ -44,13 +44,29 @@ public final class SoftwareRenderer: Sendable {
         let grade = scene.clipBelowWater ? nil : scene.effects?.cameraParameters(scene.camera, height: view.height)
         nonisolated(unsafe) let depth = (filter || grade != nil) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
         defer { depth?.deallocate() }
+        var views = SoftwareModeling(draws, exposure: exposure, right: view.right, up: view.up, forward: view.forward,
+                                     rowStep: view.rowStep, width: view.width, height: view.height)
+        let guide = views?.needsGuide == true ? UnsafeMutablePointer<V4>.allocate(capacity: view.width * view.height) : nil
+        defer { guide?.deallocate() }
+        guide?.initialize(repeating: .zero, count: view.width * view.height)
+        views?.guide = guide
+        let modeling = views
+        if let modeling, guide != nil {
+            // Cavity compares the facing of neighbouring pixels, so every tile's is laid down first.
+            let guideTile: @Sendable (Int) -> Void = { batch.guide($0, draws: draws, modeling: modeling) }
+            #if canImport(Dispatch)
+            DispatchQueue.concurrentPerform(iterations: batch.bins.count, execute: guideTile)
+            #else
+            for tile in batch.bins.indices { guideTile(tile) }
+            #endif
+        }
         let pixels = [V3](unsafeUninitializedCapacity: view.width * view.height) { buffer, count in
             // concurrentPerform joins before the pointer leaves its lifetime.
             // Each tile initializes a distinct rectangle, including sky pixels.
             nonisolated(unsafe) let output = buffer.baseAddress!
             let renderTile: @Sendable (Int) -> Void = { tile in
                 batch.render(tile, draws: draws, lighting: lighting, output: output,
-                             opticalDepth: depth, frost: frost)
+                             opticalDepth: depth, frost: frost, modeling: modeling)
             }
             #if canImport(Dispatch)
             DispatchQueue.concurrentPerform(iterations: batch.bins.count, execute: renderTile)
@@ -174,7 +190,7 @@ private struct Batch {
         // A dense floor may cover the screen while most of its millions
         // of triangles lie outside the lens. Grow only if more survive.
         let estimate = draws.reduce(0) { count, draw in
-            let faces = draw.mesh.indices.count / 3
+            let faces = draw.mesh.indexCount / 3
             return count + (draw.mesh.rasterPartition == nil ? faces : min(65_536, faces))
         }
         triangles.reserveCapacity(estimate)
@@ -190,11 +206,12 @@ private struct Batch {
             let water = draw.material.kind == .water
             let needsBasis = draw.material.kind == .hair || draw.material.corneaRadius > 0 ||
                 (draw.material.normalMap != nil && !water && draw.material.kind != .terrain)
+            let source = draw.mesh.vertices
             for span in spans {
                 vertices.removeAll(keepingCapacity: true)
                 vertices.reserveCapacity(span.vertices.count)
                 for j in span.vertices {
-                    let vertex = draw.mesh.vertices[j]
+                    let vertex = source[j]
                     let p = view.project(draw.transform(vertex.position))
                     // Water stores signed bed depth in normal.y, not a unit normal.
                     let normal = water ? vertex.normal : draw.transformNormal(vertex.normal)
@@ -251,8 +268,24 @@ private struct Batch {
         }
     }
 
+    /// Lays down, for one tile, the facing of the nearest surface a cavity view shades.
+    func guide(_ tile: Int, draws: [Draw], modeling: SoftwareModeling) {
+        let left = (tile % view.columns) * tileSide, top = (tile / view.columns) * tileSide
+        for id in bins[tile] {
+            let triangle = triangles[id]
+            guard modeling.usesCavity(triangle.draw), let source = modeling.sources[triangle.draw] else { continue }
+            let facet = source.look.view.flat
+                ? modeling.facet(draws[triangle.draw], source, triangle: triangle.source, toward: view.forward) : nil
+            triangle.fragments(left, top, view) { pixel, depth, weights in
+                let smooth = triangle.normal(weights)
+                modeling.record(x: left + pixel % tileSide, y: top + pixel / tileSide, depth: depth,
+                                normal: facet ?? (triangle.backFace != source.look.mirrored ? -smooth : smooth))
+            }
+        }
+    }
+
     func render(_ tile: Int, draws: [Draw], lighting: SoftwareLighting, output: UnsafeMutablePointer<V3>,
-                opticalDepth: UnsafeMutablePointer<Float>?, frost: SoftwareFrost?) {
+                opticalDepth: UnsafeMutablePointer<Float>?, frost: SoftwareFrost?, modeling: SoftwareModeling? = nil) {
         let left = (tile % view.columns) * tileSide, top = (tile / view.columns) * tileSide
         let right = min(left + tileSide, view.width), bottom = min(top + tileSide, view.height)
         let layer = tileSide * tileSide
@@ -316,6 +349,8 @@ private struct Batch {
                     let pane = glass ? hits[index + glassOffset] : Hit()
                     var color: V3
                     var skin = false
+                    // A modeling look is not scene light, so the air between adds nothing to it.
+                    var painted = false
                     if water && hits[index + layer].depth > hit.depth {
                         let lake = hits[index + layer]
                         let triangle = triangles[lake.index]
@@ -358,6 +393,20 @@ private struct Batch {
                         color = lighting.fog(surface, direction, rayLength * z)
                     } else if hit.index < 0 {
                         color = lighting.sky(direction)
+                    } else if let modeling, let source = modeling.sources[triangles[hit.index].draw] {
+                        let triangle = triangles[hit.index], draw = draws[triangle.draw]
+                        let distance = 1 / hit.depth
+                        var lit: V3?
+                        if source.look.overScene {
+                            let facet = source.look.view.flat
+                                ? modeling.facet(draw, source, triangle: triangle.source, toward: direction) : nil
+                            let surface = triangle.shade(hit.weights, distance, draw, lighting, direction, ray, view, facet: facet)
+                            skin = surface.skin
+                            lit = lighting.fog(surface.light, direction, rayLength * distance)
+                        } else { painted = true }
+                        color = modeling.shade(source, draw, triangle: triangle.source, position: ray * distance,
+                                               direction: direction, depth: distance, normal: triangle.normal(hit.weights),
+                                               uv: triangle.uv(hit.weights, distance), lit: lit, x: x, y: y)
                     } else {
                         let triangle = triangles[hit.index]
                         let distance = 1 / hit.depth
@@ -369,7 +418,7 @@ private struct Batch {
                     let pixel = y * view.width + x
                     let waterDepth = water ? hits[index + layer].depth : 0
                     let closest = max(waterDepth, hit.depth)
-                    if lighting.scattering.active {
+                    if lighting.scattering.active && !painted {
                         let distance = closest > 0 ? rayLength / closest : Float.infinity
                         color += lighting.scattering.radiance(direction, distance: distance)
                     }
@@ -607,6 +656,11 @@ private extension Triangle {
                         dy: (view.up * -view.rowStep - ray * (gradientY.z * z)) * z)
     }
 
+    /// The smoothed normal. Normalization cancels the common denominator of the weights.
+    func normal(_ weights: V3) -> V3 {
+        normalized(n0 * weights.x + n1 * weights.y + n2 * weights.z)
+    }
+
     func waterNormal(_ weights: V3, _ z: Float) -> V3 {
         (n0 * weights.x + n1 * weights.y + n2 * weights.z) * z
     }
@@ -620,11 +674,12 @@ private extension Triangle {
         return SoftwareUV(uv: uv, dx: dx, dy: dy)
     }
 
+    /// `facet` is the plane of the triangle for a modeling view that shades flat.
     func shade(_ weights: V3, _ z: Float, _ draw: Draw, _ lighting: SoftwareLighting,
-               _ direction: V3, _ ray: V3, _ view: Projection) -> (light: V3, skin: Bool) {
+               _ direction: V3, _ ray: V3, _ view: Projection, facet: V3? = nil) -> (light: V3, skin: Bool) {
         let material = draw.material
         // Normalization cancels the common denominator for the normal.
-        var n = normalized(n0 * weights.x + n1 * weights.y + n2 * weights.z)
+        var n = facet ?? normalized(n0 * weights.x + n1 * weights.y + n2 * weights.z)
         let box = taps(draw, n, z, ray, view), fork = forked(draw, z, ray, view)
         if (material.kind == .foliage || material.kind == .hair || material.kind == .fabric) && dot(n, direction) > 0 { n = -n }
         let position = ray * z

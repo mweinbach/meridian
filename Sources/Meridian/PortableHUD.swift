@@ -297,6 +297,12 @@ public struct PortableHUD: Sendable {
     }
 }
 
+extension PortableHUD {
+    /// The pen path of a character of the single-line lettering: pairs of
+    /// digits on a 6 x 8 grid, with a space where the pen lifts.
+    static func penPath(_ character: Character) -> String { glyphs[character] ?? glyphs["?"]! }
+}
+
 private extension PortableHUD {
     // Single-line lettering on a 6 x 8 grid. Each pair is an x,y coordinate;
     // spaces lift the pen. These strokes scale continuously on both renderers.

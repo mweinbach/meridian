@@ -11,6 +11,8 @@ final class DirectFrame {
     let command: any MTL4CommandBuffer
     let table: any MTL4ArgumentTable
     let poses = MetalPoseBuffers()
+    /// This slot's copies of live meshes, written only after `wait`.
+    let live = MetalLiveBuffers()
     private let allocator: any MTL4CommandAllocator
     private let residency: any MTLResidencySet
     private let finished = DispatchSemaphore(value: 0)
@@ -27,8 +29,8 @@ final class DirectFrame {
         allocator = try device.makeCommandAllocator(descriptor: MTL4CommandAllocatorDescriptor())
         residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         let descriptor = MTL4ArgumentTableDescriptor()
-        descriptor.maxBufferBindCount = 5
-        descriptor.maxTextureBindCount = 14
+        descriptor.maxBufferBindCount = 8
+        descriptor.maxTextureBindCount = 17
         descriptor.initializeBindings = true
         table = try device.makeArgumentTable(descriptor: descriptor)
     }
@@ -77,6 +79,8 @@ final class DirectFrame {
         let bytes = Self.stride(FrameUniforms.self) * views + Self.stride(EmitterUniforms.self) * 2
             + Self.stride(EmitterFace.self) * plan.emitters.views.count
             + (Self.stride(ObjectUniforms.self) + (blended ? Self.stride(BoxUniforms.self) : 0)) * count + Self.stride(MetalPost.Uniforms.self) * params
+            // A modeling view draws its surface again, and once more for a cavity guide.
+            + (Self.stride(ObjectUniforms.self) + Self.stride(ModelingUniforms.self)) * plan.modeled.count * 2
         if (uniforms?.length ?? 0) < bytes {
             let device = command.device
             guard bytes <= device.maxBufferLength,
@@ -95,6 +99,7 @@ final class DirectFrame {
         defer {
             command.endCommandBuffer()
             poses.endFrame()
+            live.endFrame()
         }
         command.useResidencySet(residency)
         return try encode()

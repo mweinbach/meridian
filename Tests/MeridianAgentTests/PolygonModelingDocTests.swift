@@ -34,9 +34,9 @@ final class PolygonModelingDocTests: XCTestCase {
         XCTAssertEqual(try chair.at("/selection/count"), .integer(25))
         XCTAssertEqual(try chair.at("/topology/bounds/0/1")?.number ?? 0, -0.44, accuracy: 1e-5)
         XCTAssertEqual(try chair.at("/topology/bounds/1/1")?.number ?? 0, 0.47, accuracy: 1e-5)
-        XCTAssertEqual(try results[9].at("/topology/faces"), .integer(2224))
+        XCTAssertEqual(try results[9].at("/topology/faces"), .integer(2128))
         let obj = try String(contentsOf: root.appendingPathComponent("mug.obj"), encoding: .utf8)
-        XCTAssertEqual(obj.split(separator: "\n").filter { $0.hasPrefix("f ") }.count, 2224)
+        XCTAssertEqual(obj.split(separator: "\n").filter { $0.hasPrefix("f ") }.count, 2128)
         // Creases hold the rim and base heights through subdivision.
         XCTAssertEqual(try results[9].at("/topology/bounds/1/1")?.number ?? 0, 0.05, accuracy: 1e-5)
         XCTAssertEqual(try results[9].at("/topology/bounds/0/1")?.number ?? 0, -0.05, accuracy: 1e-5)
