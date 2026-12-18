@@ -143,8 +143,14 @@ extension ShapeRecipe {
                 continue
             }
             key.mix(try encoder.encode(stack[i]))
+            if stack[i].kind == "multires" { key.mix(inputs.forRender ? 1 : 0) }
             for reference in ShapeRecipe(kind: kind, edits: [stack[i]]).references {
-                let name = reference.kind == .operand ? PolyModifierInputs.key(reference.name, reference.part) : "t:" + reference.name
+                let name: String
+                switch reference.kind {
+                case .operand: name = PolyModifierInputs.key(reference.name, reference.part)
+                case .texture: name = "t:" + reference.name
+                case .multires: name = "m:" + reference.name
+                }
                 key.mix(digests[name] ?? StackDigest())
             }
             keys.append(key)
@@ -184,6 +190,11 @@ extension ShapeRecipe {
         var digests: [String: StackDigest] = [:]
         for (key, mesh) in inputs.operands { digests[key] = StackDigest(mesh) }
         for (key, map) in inputs.textures { digests["t:" + key] = StackDigest(map) }
+        for (key, m) in inputs.multires {
+            var d = StackDigest()
+            d.mix(Data(m.key.utf8))
+            digests["m:" + key] = d
+        }
         // Under a retopology target every step lands on its surface, so its content keys them all.
         if let target = retopology { base.mix(digests[PolyModifierInputs.key(target.target, target.part)] ?? StackDigest()) }
         switch start {

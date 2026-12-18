@@ -42,6 +42,9 @@ extension Assets {
                 inputs.textures[reference.name] = map
             case .operand:
                 inputs.operands[PolyModifierInputs.key(reference.name, reference.part)] = try operand(reference, label: label)
+            case .multires:
+                guard let m = multires[reference.name] else { throw ModelingError("\(label): no multires sculpt named \(reference.name)") }
+                inputs.multires[reference.name] = m
             }
         }
         if let target = recipe.retopology {
@@ -83,7 +86,8 @@ extension Assets {
         var proposed = shapes
         proposed[key] = recipe
         if let cycle = ShapeDependencies.cycle(from: key, in: proposed) { throw ModelingError(ShapeDependencies.describe(cycle)) }
-        meshes[key] = try recipe.build(start: shapeStart(recipe), inputs: shapeInputs(recipe))
+        meshes[key] = try recipe.buildWithMultires(start: shapeStart(recipe), inputs: shapeInputs(recipe))
+        renderMeshes[key] = nil
         shapes[key] = recipe
         try rebuildDependants(of: key)
     }
@@ -92,8 +96,9 @@ extension Assets {
     mutating func rebuildDependants(of key: String) throws {
         for name in ShapeDependencies.dependants(of: key, in: shapes) {
             let recipe = shapes[name]!
-            do { meshes[name] = try recipe.build(start: shapeStart(recipe), inputs: shapeInputs(recipe)) }
+            do { meshes[name] = try recipe.buildWithMultires(start: shapeStart(recipe), inputs: shapeInputs(recipe)) }
             catch { throw ModelingError("Shape \(name), which reads \(key), no longer builds: \(error)") }
+            renderMeshes[name] = nil
         }
         try rebind(shapes: [key] + ShapeDependencies.dependants(of: key, in: shapes))
     }
@@ -142,6 +147,7 @@ extension Game {
         var updated = assets
         updated.shapes[key] = nil
         updated.meshes[key] = nil
+        updated.renderMeshes[key] = nil
         assets = updated
     }
 
@@ -192,5 +198,6 @@ extension Game {
         }
         assets.shapes[key] = nil
         assets.meshes[key] = nil
+        assets.renderMeshes[key] = nil
     }
 }

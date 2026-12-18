@@ -12,6 +12,9 @@ struct BoundShape {
     /// A render vertex of the built model for each cage vertex, or -1 for a
     /// vertex no face uses.
     let shown: [Int]
+    let multires: BoundMultires?
+    /// When `subdivide` precedes `multires`, a render vertex for each subdivided cage vertex.
+    let multiresShown: [Int]
 }
 
 /// Authored skeletons and shape bindings. `built` is derived, never saved.
@@ -49,9 +52,29 @@ extension Assets {
         }
         try binding.validate(name: key, skeleton: skeleton, cage: cage)
         rigging.bindings[key] = binding
+        var skinTrailing = trailing
+        var boundMultires: BoundMultires?
+        if let lastIndex = trailing.lastIndex(where: { !$0.disabled }), trailing[lastIndex].kind == "multires" {
+            let edit = trailing[lastIndex]
+            try edit.validate()
+            let name = edit.modifier.sculpt ?? ""
+            guard let mr = multires[name] else { throw ModelingError("Binding \(key): no multires sculpt named \(name)") }
+            skinTrailing.removeSubrange(lastIndex...)
+            boundMultires = BoundMultires(sculpt: name, viewportLevel: edit.modifier.level,
+                                          renderLevel: edit.modifier.renderLevel, multiresKey: mr.key)
+        }
+        skinTrailing.removeAll { $0.kind == "multires" && $0.disabled }
+        if skinTrailing.contains(where: { $0.kind == "multires" }) {
+            throw ModelingError("Binding \(key): multires must be the last enabled edit on a bound shape")
+        }
         if let built = rigging.built[key], built.binding == binding, built.skeleton == skeleton, built.cage == cage,
-           built.trailing == trailing, built.smoothing == smoothing, models[key] != nil { return }
-        let surface = try SkinnedSurface(binding, cage: cage, trailing: trailing, smoothing: smoothing, skeleton: skeleton)
+           built.trailing == trailing, built.smoothing == smoothing,
+           built.multires?.sculpt == boundMultires?.sculpt,
+           built.multires?.multiresKey == boundMultires?.multiresKey,
+           built.multires?.viewportLevel == boundMultires?.viewportLevel,
+           built.multires?.renderLevel == boundMultires?.renderLevel,
+           models[key] != nil { return }
+        let surface = try SkinnedSurface(binding, cage: cage, trailing: skinTrailing, smoothing: smoothing, skeleton: skeleton)
         let data = try SkinnedGLB.data(surface, skeleton: skeleton, name: key, skinning: binding.skinning ?? .linear)
         let model = try Model(data: data, baseURL: URL(fileURLWithPath: "/"))
         // A model must fit its authored clips before it is published:
@@ -63,8 +86,14 @@ extension Assets {
         var shown = [Int](repeating: -1, count: cage.vertexCount)
         // Subdivision keeps the cage vertices first, so a surface index below the cage count is that vertex.
         for (r, s) in surface.source.enumerated().reversed() where s < shown.count { shown[s] = r }
+        var multiresShown: [Int] = []
+        if boundMultires != nil, !skinTrailing.isEmpty {
+            multiresShown = [Int](repeating: -1, count: surface.surface.vertexCount)
+            for (r, s) in surface.source.enumerated().reversed() where s >= 0 && s < multiresShown.count { multiresShown[s] = r }
+        }
         rigging.built[key] = BoundShape(binding: binding, skeleton: skeleton, cage: cage, trailing: trailing,
-                                        smoothing: smoothing, data: data, shown: shown)
+                                        smoothing: smoothing, data: data, shown: shown,
+                                        multires: boundMultires, multiresShown: multiresShown)
     }
 
     mutating func unbind(_ key: String) {

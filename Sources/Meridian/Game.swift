@@ -1226,15 +1226,16 @@ public final class Game {
     }
 
     func draws(for entity: Entity, eye: D3? = nil, fovY: Float? = nil,
-               liquidQuality: LiquidSurface.Quality? = nil) -> [Draw] {
+               liquidQuality: LiquidSurface.Quality? = nil, forRender: Bool = false) -> [Draw] {
         var output: [Draw] = []
-        appendDraws(for: entity, eye: eye ?? viewCamera.position, fovY: fovY, liquidQuality: liquidQuality, to: &output)
+        appendDraws(for: entity, eye: eye ?? viewCamera.position, fovY: fovY, liquidQuality: liquidQuality,
+                    forRender: forRender, to: &output)
         return output
     }
 
     private func appendDraws(for source: Entity, eye: D3, fovY: Float?,
                              liquidQuality: LiquidSurface.Quality?, basinFilm: BasinFilmSource? = nil,
-                             to output: inout [Draw]) {
+                             forRender: Bool = false, to output: inout [Draw]) {
         let first = output.count
         defer { ObjectMatte.tag(&output, from: first, entity: source.id) }
         let entity = VisualMaterial.resolve(source, library: materialStage ?? presentedVisualMaterials)
@@ -1273,7 +1274,8 @@ public final class Game {
         }
         if let model = assets.models[entity.mesh] {
             let posed = parts(of: model, for: entity, eye: eye, fovY: fovY)
-            let parts = garmentParts(posed, model: model, entity: entity)
+            let sculpted = applyingBoundMultires(posed, modelKey: entity.mesh, forRender: forRender)
+            let parts = garmentParts(sculpted, model: model, entity: entity)
             for (i, part) in parts.enumerated() {
                 var material = part.material
                 material.color *= entity.color
@@ -1314,7 +1316,7 @@ public final class Game {
             if let drawn = deformableDraw(entity, soft, material: material, eye: eye) { output.append(drawn) }
             return
         }
-        let rest = assets.meshes[entity.mesh]!
+        let rest = shapeMesh(for: entity.mesh, forRender: forRender) ?? assets.meshes[entity.mesh]!
         let mesh: Mesh
         if entity.cloth != nil { mesh = clothMesh(entity, rest: rest) }
         else if isHair { mesh = hairMesh(entity, rest: rest, eye: eye, fovY: fovY ?? viewCamera.fovY) }
@@ -1324,7 +1326,8 @@ public final class Game {
 
     /// Path tracers integrate light transport themselves and can skip the raster irradiance pass.
     public func scene(indirect: Bool = true, from override: Camera? = nil,
-                      liquidQuality: LiquidSurface.Quality? = nil, showAvatar: Bool = false, aspect: Float? = nil) -> RenderScene {
+                      liquidQuality: LiquidSurface.Quality? = nil, showAvatar: Bool = false, aspect: Float? = nil,
+                      forRender: Bool = false) -> RenderScene {
         let camera = override ?? viewCamera
         var environment = currentEnvironment
         let basinFilm = orderedBasins.isEmpty ? nil : BasinFilmSource(self, eye:camera.position)
@@ -1439,7 +1442,7 @@ public final class Game {
             // structure every tick. Direct shadows and path tracing use the posed mesh.
             if illuminate && (entity.isFluid || entity.cloth != nil || entity.garment != nil || entity.deformable != nil || assets.dynamicGuideCount(entity.mesh) != nil) {
                 appendDraws(for: entity, eye: camera.position, fovY: camera.fovY,
-                            liquidQuality: liquidQuality, to: &flexible)
+                            liquidQuality: liquidQuality, forRender: forRender, to: &flexible)
                 continue
             }
             // Keep the avatar's sorted position without waiting mid-traversal
@@ -1449,10 +1452,11 @@ public final class Game {
                 continue
             }
             appendDraws(for: entity, eye: camera.position, fovY: camera.fovY,
-                            liquidQuality: liquidQuality, basinFilm: basinFilm, to: &draws)
+                        liquidQuality: liquidQuality, basinFilm: basinFilm, forRender: forRender, to: &draws)
         }
         if let slot = avatarSlot {
-            let actor = self.draws(for: slot.entity, eye: camera.position, fovY: camera.fovY, liquidQuality: liquidQuality)
+            let actor = self.draws(for: slot.entity, eye: camera.position, fovY: camera.fovY,
+                                   liquidQuality: liquidQuality, forRender: forRender)
             draws.insert(contentsOf: actor, at: slot.index)
         }
         if let water {

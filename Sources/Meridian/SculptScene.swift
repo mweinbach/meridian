@@ -76,7 +76,13 @@ extension Assets {
 
     /// Read a sculpt's file while registering it as an asset.
     mutating func loadSculpt(_ url: URL, as key: String, path: String) throws {
-        do { try install(Sculpt(file: Data(contentsOf: url, options: .mappedIfSafe)), as: key) }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        if MultiresSculpt.isMultiresFile(data) {
+            try loadMultires(data, as: key, path: path)
+            return
+        }
+        multires[key] = nil
+        do { try install(Sculpt(file: data), as: key) }
         catch let error as ModelingError { throw ModelingError("Sculpt \(key) (\(path)): \(error)") }
     }
 
@@ -84,7 +90,7 @@ extension Assets {
     mutating func sculptKeys() -> [String: String]? {
         guard !sculpts.isEmpty else { return nil }
         var keys: [String: String] = [:]
-        for name in sculpts.keys { keys[name] = sculpts[name]!.contentKey() }
+        for name in sculpts.keys { keys[name] = multires[name]?.contentKey() ?? sculpts[name]!.contentKey() }
         return keys
     }
 
@@ -97,13 +103,18 @@ extension Assets {
             throw corrupt("it names sculpt \(Set(keys.keys).subtracting(names).sorted()[0]), which is not among its assets")
         }
         for name in keys.keys.sorted() {
-            guard keys[name]!.utf8.count == 32 else { throw corrupt("sculpt \(name) has a content key that is not 32 hexadecimal digits") }
-            guard sculpts[name]?.contentKey() != keys[name] else { continue }
-            if let state = SculptShelf.shared.find(keys[name]!) {
+            let wanted = keys[name]!
+            guard wanted.utf8.count == 32 else { throw corrupt("sculpt \(name) has a content key that is not 32 hexadecimal digits") }
+            if multires[name]?.contentKey() == wanted || (multires[name] == nil && sculpts[name]?.contentKey() == wanted) { continue }
+            if let state = MultiresShelf.shared.find(wanted) {
+                try install(state, as: name)
+                try rebuildDependants(of: name)
+            } else if let state = SculptShelf.shared.find(wanted) {
+                multires[name] = nil
                 try install(state, as: name)
                 try rebuildDependants(of: name)
             } else if !fromFiles {
-                throw corrupt("sculpt \(name) was in state \(keys[name]!), which is no longer in memory. Load the scene from its folder")
+                throw corrupt("sculpt \(name) was in state \(wanted), which is no longer in memory. Load the scene from its folder")
             }
         }
     }
@@ -174,7 +185,7 @@ extension Game {
     }
 
     /// Why `path` cannot hold a sculpt, or nil.
-    private func sculptPathFault(_ path: String, for name: String) -> String? {
+    func sculptPathFault(_ path: String, for name: String) -> String? {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         guard !path.isEmpty, !path.contains(":"), !path.contains("\\"), !path.utf8.contains(0),
               parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.hasSuffix(" ") && !$0.hasSuffix(".") }) else {
@@ -222,6 +233,17 @@ extension Game {
     /// nothing changes on failure.
     public func setSculpt(_ sculpt: Sculpt, named name: String) throws {
         guard var old = assets.sculpts[name] else { throw ModelingError("No sculpt named \(name)") }
+        if var multi = assets.multires[name] {
+            var next = sculpt
+            guard next.contentKey() != old.contentKey() else {
+                assets.sculpts[name] = next
+                return
+            }
+            if (try? multi.commit(next)) != nil {
+                try setMultires(multi, named: name)
+                return
+            }
+        }
         var next = sculpt
         guard next.contentKey() != old.contentKey() else {
             // The same surface: keep this copy, whose pages the caller's undo steps name.
@@ -229,6 +251,7 @@ extension Game {
             return
         }
         var updated = assets
+        updated.multires[name] = nil
         try updated.install(next, as: name)
         // A rebuilt surface renumbers its vertices: landmarks go to the nearest points of the new one.
         if old.topology !== next.topology, let notes = updated.sculptNotes[name] { updated.sculptNotes[name] = notes.moved(from: old, to: next) }
@@ -270,6 +293,7 @@ extension Game {
         }
         var updated = assets
         updated.sculpts[name] = nil
+        updated.multires[name] = nil
         updated.sculptNotes[name] = nil
         updated.meshes[name] = nil
         updated.files[name] = nil
@@ -282,15 +306,16 @@ extension Game {
     public func writeSculpts(assetRoot: URL) throws -> [String] {
         var written: [String] = []
         for name in assets.sculpts.keys.sorted() {
-            guard let asset = assets.files[name] else { continue }
-            let url = try SceneAsset.resolve(asset.path, root: assetRoot), key = assets.sculpts[name]!.contentKey()
+            guard let asset = assets.files[name], let key = sculptFileKey(name) else { continue }
+            let url = try SceneAsset.resolve(asset.path, root: assetRoot)
             if let handle = try? FileHandle(forReadingFrom: url) {
                 let header = (try? handle.read(upToCount: Sculpt.fileHeader)) ?? nil
                 try? handle.close()
-                if let header, Sculpt.fileKey(header) == key { continue }
+                if let header, Self.anySculptFileKey(header) == key { continue }
             }
+            guard let bytes = sculptFileData(name) else { continue }
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try assets.sculpts[name]!.encodeFile().write(to: url, options: .atomic)
+            try bytes.write(to: url, options: .atomic)
             written.append(asset.path)
         }
         return written
