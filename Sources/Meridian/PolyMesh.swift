@@ -148,8 +148,11 @@ public struct PolyMesh: Sendable, Equatable {
 
     // MARK: Geometry
 
-    /// Newell normal: robust for concave, slightly nonplanar and very small or large n-gons.
-    public func faceNormal(_ f: Int) -> V3 {
+    /// Newell normal: robust for concave and slightly nonplanar n-gons.
+    public func faceNormal(_ f: Int) -> V3 { normalized(faceArea(vector: f)) }
+
+    /// Double-precision normalized Newell normal for scale-invariant boolean triangulation.
+    func unitFaceNormal(_ f: Int) -> V3 {
         let a = faceAreaDouble(f)
         let l = (a * a).sum().squareRoot()
         return l > 0 ? V3(a / l) : .zero
