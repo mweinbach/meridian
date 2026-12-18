@@ -42,8 +42,7 @@ public struct QuadRemeshOptions: Codable, Sendable, Equatable {
     public var guides: [QuadRemeshGuide] = []
     /// Per vertex of the source, 0.1...10: how many times finer than elsewhere the quads are there. Empty for even.
     public var density: [Float] = []
-    /// Carry the source's UVs onto the quads, each face from one source chart (default false: no UVs).
-    /// Parts are carried either way.
+    /// Carry the source's UVs, parts, sharp edges, creases and seams onto the quads (default false: no UVs or transferred edge marks).
     public var transfer = false
 
     public init(quads: Int? = nil, edgeLength: Float? = nil, adaptive: Float = 0, sharp: Bool = true,
@@ -156,7 +155,7 @@ public struct QuadRemeshReport: Codable, Sendable, Equatable {
 
 extension PolyMesh {
     /// Rebuild the surface out of quads that follow its shape: automatic retopology.
-    /// UVs are carried with `transfer`; otherwise unwrap the result when it needs them.
+    /// UVs, parts, sharp edges, creases and seams are carried with `transfer`; otherwise unwrap the result when it needs them.
     public func quadRemeshed(_ options: QuadRemeshOptions, threads: Int = ProcessInfo.processInfo.activeProcessorCount) throws -> PolyMesh {
         try quadRemeshedReporting(options, threads: threads).mesh
     }
@@ -194,7 +193,7 @@ extension PolyMesh {
         (report.droppedLines, report.droppedLinePlaces) = (tally.droppedLines.count, tally.droppedLines.map(objectSpace))
         var mesh = try assemble(built, input: input, axis: axis)
         if options.transfer {
-            let options = AttributeTransferOptions(parts: false, uvs: true, edges: false, threads: min(64, max(1, threads)))
+            let options = AttributeTransferOptions(parts: true, uvs: true, edges: true, threads: min(64, max(1, threads)))
             mesh = try mesh.transferringAttributes(from: self, options).mesh
         }
         measure(mesh, built: built, input: input, axis: axis, threads: max(1, threads), report: &report)

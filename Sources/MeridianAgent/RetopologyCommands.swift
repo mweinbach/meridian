@@ -19,7 +19,7 @@ extension Catalog {
             "symmetrySide": "with symmetry: positive (default) or negative, the side kept; or average, which first moves every point halfway to the mirror image of the other side, for a nearly symmetric sculpt",
             "guides": "lines the quads should run along, in object space: [{points: [[x,y,z],…], strength: 0...1 (default 1)}], at most 256",
             "density": "per vertex of the source, 0.1...10: how many times finer the quads are there. For a shape, one value per vertex of its polygons",
-            "transfer": "carry the source's UVs onto the quads, each face from one source chart. Parts are carried either way. Default false",
+            "transfer": "carry the source's UVs, parts, sharp edges, creases and seams onto the quads, each face from one source chart. Parts are also assigned by nearest face when false. Default false",
             "unwrap": "give the result a texture layout; without it or transfer the result has no UVs. Default false",
             "target": "with as shape: make the source the shape's retopology target, so later polygon edits land on its surface. Default false",
             "offset": "with target: metres the cage keeps above the source surface, default 0"

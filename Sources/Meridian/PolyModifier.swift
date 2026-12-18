@@ -62,7 +62,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var adaptivity: Float?
     /// `voxelRemesh`: thickness for open sheets in meters; 0 closes every piece by winding number, so flat sheets vanish.
     public var shell: Float?
-    /// `voxelRemesh`: carry parts, UVs, sharp edges and creases over from the input (default true).
+    /// `voxelRemesh` / `quadRemesh`: carry parts, UVs, sharp edges, creases and seams over from the input (default true for `voxelRemesh`, false for `quadRemesh`).
     public var transfer: Bool?
     /// `shrinkwrap`: vertices farther than this from their target point stay where they are.
     public var limit: Float?

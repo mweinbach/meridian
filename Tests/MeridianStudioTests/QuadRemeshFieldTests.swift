@@ -85,7 +85,14 @@ final class QuadRemeshFieldTests: XCTestCase {
         XCTAssertNil(edit.count)
         XCTAssertEqual(edit.modifier.size, 0.1)
         XCTAssertEqual(get(edit), "edge length")
-        XCTAssertEqual(edit.fields.map(\.id), ["Size by", "Edge · m", "Adaptive", "Keep sharp edges", "Sharp past · °", "Symmetry", "Carry UVs"])
+        XCTAssertEqual(edit.fields.map(\.id), ["Size by", "Edge · m", "Adaptive", "Keep sharp edges", "Sharp past · °", "Symmetry", "Carry UVs, parts and edges"])
+        guard case .toggle(let getTransfer, let setTransfer)? = edit.fields.last?.control else { return XCTFail("no transfer toggle") }
+        XCTAssertFalse(getTransfer(edit))
+        setTransfer(&edit, true)
+        XCTAssertEqual(edit.modifier.transfer, true)
+        XCTAssertTrue(edit.values.contains("UVs, parts and edges carried"), edit.values)
+        setTransfer(&edit, false)
+        XCTAssertNil(edit.modifier.transfer)
         set(&edit, "quads")
         XCTAssertEqual(edit, PolyEdit(kind: "quadRemesh", count: 600))
         // With a mirror plane the side kept can be chosen; clearing the plane clears the side.
