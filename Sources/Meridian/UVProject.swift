@@ -95,7 +95,8 @@ extension PolyMesh {
                 for h in face(f) { flat[h] = frame.flat(d3(corners[h]) - center) + shift }
             }
         default:
-            let start = edit.point.map { p in chosen.min { length(faceCenter($0) - p) < length(faceCenter($1) - p) }! } ?? chosen[0]
+            let quads = chosen.filter { face($0).count == 4 }
+            let start = edit.point.map { p in quads.min { length(faceCenter($0) - p) < length(faceCenter($1) - p) } ?? chosen[0] } ?? chosen[0]
             for (h, value) in try quadGrid(faces, start: start).enumerated() where value != nil { flat[h] = value }
         }
         var out = uvs
@@ -114,14 +115,17 @@ extension PolyMesh {
     }
 
     /// Lay chosen quads on a grid from `start`, crossing quad to quad through opposite
-    /// sides, never across a seam. Columns take the mean length of their faces' sides
+    /// sides, never across a seam or a sharp edge, so a tube's walk stays off its caps. Columns take the mean length of their faces' sides
     /// along them and rows likewise, so a pipe or strip unrolls at its true size. Pieces
     /// the walk cannot reach start grids of their own, set side by side. Coordinates are
-    /// in meters with y up; corners of faces left out stay nil.
-    func quadGrid(_ faces: [Bool], start: Int) throws -> [D2?] {
-        for f in 0..<faceCount where faces[f] && face(f).count != 4 {
-            throw ModelingError("Laying out quads needs four-sided faces; face \(f) has \(face(f).count) corners")
+    /// in meters with y up; corners of faces left out, and of chosen faces that are not
+    /// quads, stay nil. `start` falls back to the first chosen quad when it is not one.
+    func quadGrid(_ chosen: [Bool], start: Int) throws -> [D2?] {
+        let faces = chosen.indices.map { chosen[$0] && face($0).count == 4 }
+        guard let first = faces.firstIndex(of: true) else {
+            throw ModelingError("Laying out quads needs four-sided faces, and none of the chosen faces has four corners")
         }
+        let start = faces[start] ? start : first
         struct Cell: Hashable { let i, j: Int }
         func advance(_ h: Int, _ steps: Int) -> Int { (0..<steps).reduce(h) { h, _ in next(h) } }
         let steps = [(0, -1), (1, 0), (0, 1), (-1, 0)]
@@ -139,7 +143,7 @@ extension PolyMesh {
                 members.append(f)
                 for k in 0..<4 {
                     let h = advance(bottom[f], k), t = twins[h]
-                    guard t >= 0, !seams[edges[h]] else { continue }
+                    guard t >= 0, !seams[edges[h]], !sharp[edges[h]] else { continue }
                     let g = cornerFaces[t], place = Cell(i: cell[f].i + steps[k].0, j: cell[f].j + steps[k].1)
                     guard faces[g], bottom[g] < 0, taken[place] == nil else { continue }
                     bottom[g] = advance(t, (4 - (k + 2) % 4) % 4)
@@ -183,9 +187,11 @@ extension PolyMesh {
         struct Key: Hashable { let vertex: Int; let u, v: UInt32 }
         func key(_ h: Int) -> Key { Key(vertex: corners[h], u: (uvs[h].x + 0).bitPattern, v: (uvs[h].y + 0).bitPattern) }
         if picked.element == .face {
-            let faces = picked.mask.enumerated().map { $1 && within?[$0] != false }
-            guard let start = faces.firstIndex(of: true) else { throw ModelingError("uvStraighten selects no faces") }
-            let grid = try quadGrid(faces, start: start)
+            let chosen = picked.mask.enumerated().map { $1 && within?[$0] != false }
+            guard let start = chosen.firstIndex(of: true) else { throw ModelingError("uvStraighten selects no faces") }
+            let grid = try quadGrid(chosen, start: start)
+            // Faces that are not quads keep their coordinates.
+            let faces = chosen.indices.map { chosen[$0] && face($0).count == 4 }
             var old: [D2] = [], fresh: [D2] = [], area = 0.0, surface = 0.0, sign = 0.0, gridSign = 0.0
             for f in 0..<faceCount where faces[f] {
                 area += abs(uvArea(f))

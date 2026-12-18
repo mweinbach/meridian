@@ -95,6 +95,8 @@ struct UVPacker {
     var blocked: [[SIMD2<Int>]]?
     /// Try only the first four turns of each island: its quarter turns.
     var quartersOnly = false
+    /// Place islands in order of bounding box area instead of area.
+    var byBox = false
 
     /// Places for every island at `scale`, or nil when one does not fit: the chosen turn
     /// and the cell where its grown outline's corner goes.
@@ -199,11 +201,18 @@ struct UVPacker {
         runs = kept
     }
 
+    /// The size islands are placed by, largest first: their area, or with `byBox` their
+    /// first turn's bounding box, so a ring goes before the islands that fit inside it.
     private func area(_ i: Int) -> Double {
-        var sum = 0.0
         let t = islands[i][0]
-        for k in stride(from: 0, to: t.count, by: 3) { sum += abs((t[k + 1] - t[k]).cross(t[k + 2] - t[k])) }
-        return sum
+        guard byBox else {
+            var sum = 0.0
+            for k in stride(from: 0, to: t.count, by: 3) { sum += abs((t[k + 1] - t[k]).cross(t[k + 2] - t[k])) }
+            return sum
+        }
+        var low = D2(repeating: .infinity), high = -low
+        for p in t { low = pointwiseMin(low, p); high = pointwiseMax(high, p) }
+        return t.isEmpty ? 0 : (high.x - low.x) * (high.y - low.y)
     }
 
     private static func before(_ a: SIMD3<Int>, _ b: SIMD3<Int>) -> Bool {
@@ -267,7 +276,7 @@ extension PolyMesh {
             corners.append(lows)
         }
         let cells = max(64, min(512, resolution))
-        func packer(_ cells: Int, quarters: Bool) -> UVPacker {
+        func packer(_ cells: Int, quarters: Bool, byBox: Bool) -> UVPacker {
             let cellMargin = Int((Double(margin) * Double(cells) / Double(resolution)).rounded(.up))
             var blocked: [[SIMD2<Int>]]?
             if locked.contains(true) {
@@ -281,7 +290,9 @@ extension PolyMesh {
                 }
                 blocked = runs
             }
-            return UVPacker(islands: outlines, tiles: tiles, cells: cells, margin: cellMargin, blocked: blocked, quartersOnly: quarters)
+            var packer = UVPacker(islands: outlines, tiles: tiles, cells: cells, margin: cellMargin, blocked: blocked, quartersOnly: quarters)
+            packer.byBox = byBox
+            return packer
         }
         var total = 0.0, longest = 0.0
         for outline in outlines {
@@ -295,11 +306,12 @@ extension PolyMesh {
         guard total > 0 else { throw ModelingError("uvPack: the islands have no area") }
         // Coarse to fine: a full search on a coarse grid, then a few steps on each finer one.
         let bound = min((Double(tiles) / total).squareRoot(), 1 / max(longest, 1e-30))
-        var grid = max(64, cells / 4), onlyQuarters = false
+        // Each way of turning and ordering islands is searched on the coarse grid; the best goes on.
+        var grid = max(64, cells / 4), chosen = (quarters: false, byBox: false)
         var best: (scale: Double, places: [(turn: Int, x: Int, y: Int)])?
-        for option in turns == "any" ? [true, false] : [false] {
+        for option in (turns == "any" ? [true, false] : [false]).flatMap({ q in [(quarters: q, byBox: false), (quarters: q, byBox: true)] }) {
             var low = 0.0, high = bound, found: [(turn: Int, x: Int, y: Int)]?
-            let coarse = packer(grid, quarters: option)
+            let coarse = packer(grid, quarters: option.quarters, byBox: option.byBox)
             if let fit = coarse.place(scale: high) { (low, found) = (high, fit) } else {
                 for _ in 0..<40 {
                     let middle = low == 0 ? high / 2 : (low + high) / 2
@@ -307,11 +319,11 @@ extension PolyMesh {
                     if low > 0 && high - low < 1e-2 * low { break }
                 }
             }
-            if let found, low > (best?.scale ?? 0) { (best, onlyQuarters) = ((low, found), option) }
+            if let found, low > (best?.scale ?? 0) { (best, chosen) = ((low, found), option) }
         }
         while grid < cells, let known = best {
             grid = min(cells, grid * 2)
-            let fine = packer(grid, quarters: onlyQuarters)
+            let fine = packer(grid, quarters: chosen.quarters, byBox: chosen.byBox)
             var low = 0.0, high = min(bound, known.scale * (grid == cells ? 1.05 : 1.08)), found: [(turn: Int, x: Int, y: Int)]?
             if let fit = fine.place(scale: known.scale) { (low, found) = (known.scale, fit) } else { high = known.scale }
             var floor = low > 0 ? low : known.scale * 0.8

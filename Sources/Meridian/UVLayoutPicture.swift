@@ -187,9 +187,14 @@ extension PolyMesh {
                 let d = middle - centers[i] / weights[i], distance = (d * d).sum()
                 if distance < nearest[i].distance { nearest[i] = (distance, middle) }
             }
-            for i in 0..<count where weights[i] > 0 {
-                let p = V2(nearest[i].point)
-                let at = (p - low) / perPixel
+            // Largest islands first; a number that would cover one already drawn is left out.
+            var drawn: [SIMD4<Float>] = []
+            for i in (0..<count).sorted(by: { weights[$0] != weights[$1] ? weights[$0] > weights[$1] : $0 < $1 }) where weights[i] > 0 {
+                let at = (V2(nearest[i].point) - low) / perPixel
+                let half = V2(Float(String(i).count * 6), 7) + 2
+                let box = SIMD4(at.x - half.x, at.y - half.y, at.x + half.x, at.y + half.y)
+                guard !drawn.contains(where: { $0.x < box.z && box.x < $0.z && $0.y < box.w && box.y < $0.w }) else { continue }
+                drawn.append(box)
                 canvas.label(&picture, String(i), at: at)
             }
         }

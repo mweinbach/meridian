@@ -139,6 +139,20 @@ final class UVEditingTests: XCTestCase {
             for h in skewed.face(f) { XCTAssertEqual(part.uvs[h], skewed.uvs[h]) }
         }
         XCTAssertThrowsError(try cube.applying(PolyEdit(kind: "triangulate")).applying(edit("uvProject") { $0.mode = "quads" }))
+
+        // A capped tube: the walk stays off the caps at the sharp rims and unrolls the side
+        // at its true 6 by 0.5 meters; faces that are not quads keep their coordinates.
+        let spine = (0...3).map { V3(Float($0) * 2, 0, 0) }
+        let tube = try ShapeRecipe(kind: "sweep", radius: 0.08, segments: 16, spine: spine).polygons()
+        let unrolled = try tube.applying(edit("uvProject") { $0.mode = "quads"; $0.uv.fit = false })
+        let side = try unrolled.uvLayout().perIsland.max { $0.faces < $1.faces }!
+        XCTAssertEqual(side.faces, 48)
+        XCTAssertEqual(side.high.x - side.low.x, 0.499, accuracy: 1e-3)
+        XCTAssertEqual(side.high.y - side.low.y, 6, accuracy: 1e-4)
+        XCTAssertEqual(side.stretch, 1, accuracy: 0.05)
+        for f in 0..<tube.faceCount where tube.face(f).count != 4 {
+            for h in tube.face(f) { XCTAssertEqual(unrolled.uvs[h], tube.uvs[h]) }
+        }
     }
 
     // MARK: Unwrap and relax
@@ -268,7 +282,10 @@ final class UVEditingTests: XCTestCase {
         }
         let a = points.min { $0.x < $1.x }!, b = points.max { $0.x < $1.x }!
         for p in points { XCTAssertEqual((b - a).cross(p - a), 0, accuracy: 1e-5) }
-        XCTAssertThrowsError(try ShapeRecipe(kind: "sphere", segments: 12).polygons().applying(edit("uvStraighten") { $0.select = .all(.face) }))
+        // A sphere's pole triangles are passed over; with no quad at all there is nothing to lay out.
+        let sphere = try ShapeRecipe(kind: "sphere", segments: 12).polygons().applying(edit("uvUnwrap"))
+        XCTAssertNoThrow(try sphere.applying(edit("uvStraighten") { $0.select = .all(.face) }))
+        XCTAssertThrowsError(try cube.applying(PolyEdit(kind: "triangulate")).applying(edit("uvStraighten") { $0.select = .all(.face) }))
     }
 
     func testDensitySetsTexelsPerMeter() throws {
