@@ -85,10 +85,69 @@ extension PolyMesh {
         let borderStraddles = symAxis.map { ax in
             border3D.contains { $0[ax] < -symWeld } && border3D.contains { $0[ax] > symWeld }
         } ?? false
-        func symmetryCheck(_ settled: [V3], _ localFaces: [[Int]], _ firstNew: Int) -> (ok: Bool, seamAligned: Bool) {
+        let borderSign: [Int8] = symAxis.map { ax in
+            border3D.map { $0[ax] > symWeld ? 1 : ($0[ax] < -symWeld ? -1 : 0) }
+        } ?? [Int8](repeating: 0, count: count)
+        let zeroVerts = borderStraddles ? (0..<count).filter { borderSign[$0] == 0 } : []
+
+        func isSymFriendly(_ localFaces: [[Int]]) -> Bool {
+            guard borderStraddles else { return true }
+            for f in localFaces {
+                var pos = false, neg = false
+                for v in f where v < count {
+                    let s = borderSign[v]
+                    if s > 0 { pos = true } else if s < 0 { neg = true }
+                }
+                if pos && neg { return false }
+            }
+            return true
+        }
+
+        func isExactSeamPattern(_ pat: PatchPattern) -> Bool {
+            guard borderStraddles, zeroVerts.count == 2 else { return false }
+            let z0 = zeroVerts[0], z1 = zeroVerts[1]
+            if pat.corners.count == 4 {
+                for k in 0..<2 {
+                    let opp = k + 2
+                    if pat.sides[k].isMultiple(of: 2) {
+                        let m0 = (pat.corners[k] + pat.sides[k] / 2) % count
+                        let m1 = (pat.corners[opp] + pat.sides[opp] / 2) % count
+                        if (m0 == z0 && m1 == z1) || (m0 == z1 && m1 == z0) { return true }
+                    }
+                    if pat.sides[0] == pat.sides[1] {
+                        let c0 = pat.corners[k], c1 = pat.corners[opp]
+                        if (c0 == z0 && c1 == z1) || (c0 == z1 && c1 == z0) { return true }
+                    }
+                }
+            } else if pat.corners.count == 2 {
+                let c0 = pat.corners[0], c1 = pat.corners[1]
+                if (c0 == z0 && c1 == z1) || (c0 == z1 && c1 == z0) { return true }
+            }
+            return false
+        }
+
+        func isSeamAligned2D(_ uv: [D2], _ localFaces: [[Int]], plane: RetopologyPatchPlane) -> Bool {
+            guard borderStraddles, let ax = symAxis else { return true }
+            var signs = borderSign
+            signs.reserveCapacity(uv.count)
+            for i in count..<uv.count {
+                let c = plane.lift(uv[i], border3D: border3D)[ax]
+                signs.append(c > symWeld ? 1 : (c < -symWeld ? -1 : 0))
+            }
+            for f in localFaces {
+                var pos = false, neg = false
+                for v in f {
+                    let s = signs[v]
+                    if s > 0 { pos = true } else if s < 0 { neg = true }
+                }
+                if pos && neg { return false }
+            }
+            return true
+        }
+
+        func symmetryCheck(_ interior3D: [V3], _ localFaces: [[Int]]) -> (ok: Bool, seamAligned: Bool) {
             guard borderStraddles, let surface, let ax = symAxis else { return (true, true) }
-            let m = border.count
-            let localPts = border3D + settled[firstNew...]
+            let localPts = border3D + interior3D
             let seamAligned = localFaces.allSatisfy { f in
                 var pos = false, neg = false
                 for v in f {
@@ -100,69 +159,250 @@ extension PolyMesh {
             var pb = PolyBuilder(positions: localPts)
             for f in localFaces { pb.face(f, [V2](repeating: .zero, count: 4), part: 0) }
             guard let patchMesh = try? pb.build(keepingUnused: true, splittingFans: true) else { return (false, false) }
-            let lean = (firstNew..<settled.count).reduce(0.0) { $0 + Double(settled[$1][ax]) }
+            let lean = interior3D.reduce(0.0) { $0 + Double($1[ax]) }
             guard let mirrored = try? patchMesh.symmetrized(on: surface, keepPositive: lean >= 0),
                   mirrored.flippedFaceCount(on: surface) == 0 else { return (false, false) }
             let open = (0..<mirrored.edgeCount).filter(mirrored.isBoundary(edge:)).count
-            // A clean mirror closes the patch across the plane, leaving only the `m` outer border edges open.
-            return (open <= m, seamAligned)
+            // A clean mirror closes the patch across the plane, leaving only the `count` outer border edges open.
+            return (open <= count, seamAligned)
         }
-        let maxAttempts = borderStraddles ? 256 : 64
+
         if let plane = RetopologyPatchPlane(border3D, surface: surface) {
-            let m = border.count
-            var borderSlot: [Int: Int] = [:]
-            borderSlot.reserveCapacity(m)
-            for (i, v) in border.enumerated() { borderSlot[v] = i }
+            let m = count
+            let explicitPoints = edit.modifier.points != nil
+            var topologies: [PatchTopology] = []
+            topologies.reserveCapacity(96)
+            var seen = Set<UInt64>()
+            func appendUnique(_ topo: PatchTopology) {
+                guard !topo.faces.isEmpty, !topo.hasBadBoundaryQuad(in: plane.border) else { return }
+                let key = topo.signature ^ (UInt64(topo.vertexCount) &* 0x9e37_79b9_7f4a_7c15) ^ (UInt64(topo.faces.count) &* 0x517c_c1b7_2722_0a95)
+                if seen.insert(key).inserted { topologies.append(topo) }
+            }
+
+            // Include extra uneven-side step-downs and concave splits first when not pinned to explicit points
+            // so their seeded 2D layouts win deduplication over unseeded copies of the same topology.
+            if !explicitPoints {
+                for topo in extraPatchTopologies(plane: plane, requestedSides: edit.count, isSymFriendly: isSymFriendly) {
+                    appendUnique(topo)
+                }
+            }
+
+            let primaryCap = borderStraddles ? 256 : 36
+            let fallbackCap = borderStraddles ? 96 : 36
+            var primaryAdded = 0, fallbackAdded = 0
+            for cand in candidates {
+                let exactSeam = isExactSeamPattern(cand.pattern)
+                if cand.primary {
+                    if !exactSeam && primaryAdded >= primaryCap { continue }
+                    primaryAdded += 1
+                } else {
+                    if !exactSeam && fallbackAdded >= fallbackCap { continue }
+                    fallbackAdded += 1
+                }
+                let prio = exactSeam ? -2 : (cand.primary ? 1 : 2)
+                var topo = localPatternTopology(borderCount: m, pattern: cand.pattern, borderUV: plane.border,
+                                                cost: cand.cost, primary: cand.primary, seamFriendly: true, priority: prio)
+                if borderStraddles {
+                    let friendly = exactSeam || isSymFriendly(topo.faces)
+                    topo = PatchTopology(borderCount: topo.borderCount, vertexCount: topo.vertexCount, faces: topo.faces,
+                                         seedUV: topo.seedUV, cost: topo.cost, primary: topo.primary,
+                                         seamFriendly: friendly, priority: friendly ? prio : prio + 3)
+                }
+                appendUnique(topo)
+            }
+
+            let indexed = topologies.enumerated().sorted { a, b in
+                let ta = a.element, tb = b.element
+                if ta.seamFriendly != tb.seamFriendly { return ta.seamFriendly }
+                if ta.priority != tb.priority { return ta.priority < tb.priority }
+                let fa = ta.maxBoundaryFan <= PatchQuality.targetMaxBoundaryFan
+                let fb = tb.maxBoundaryFan <= PatchQuality.targetMaxBoundaryFan
+                if fa != fb { return fa }
+                if ta.primary != tb.primary { return ta.primary }
+                if ta.cost != tb.cost { return ta.cost < tb.cost }
+                if ta.innerPoles != tb.innerPoles { return ta.innerPoles < tb.innerPoles }
+                return a.offset < b.offset
+            }.map(\.element)
+
+            struct Solved2D {
+                let topo: PatchTopology
+                let sol: PatchSolution2D
+                let quality: PatchQuality
+                let seamAligned: Bool
+                let refined: Bool
+                let order: Int
+            }
+            var solved: [Solved2D] = []
+            var seamFound = 0
+            var exactSeamFound = 0
+            let max2D = borderStraddles ? 48 : (m >= 24 ? 36 : 64)
+            var attempts = 0
+            var best2D: Solved2D?
+            func makeSolved(_ topo: PatchTopology, _ sol: PatchSolution2D, refined: Bool, order: Int) -> Solved2D {
+                let seam = isSeamAligned2D(sol.uv, topo.faces, plane: plane)
+                let q = evaluatePatchQuality2D(uv: sol.uv, borderCount: m, faces: topo.faces,
+                                               maxBoundaryFan: topo.maxBoundaryFan, innerPoles: topo.innerPoles,
+                                               poleDefect: topo.poleDefect, cornerCost: topo.cost)
+                return Solved2D(topo: topo, sol: sol, quality: q, seamAligned: seam, refined: refined, order: order)
+            }
+            func updateBest(_ item: Solved2D) {
+                if let cur = best2D {
+                    if item.seamAligned != cur.seamAligned {
+                        if item.seamAligned { best2D = item }
+                    } else if item.quality.isBetter(than: cur.quality) {
+                        best2D = item
+                    }
+                } else {
+                    best2D = item
+                }
+            }
+
+            // Stage 1: fast screening across candidate topologies (Tutte / short untangle, no heavy polish).
+            for topo in indexed {
+                if attempts >= max2D { break }
+                if borderStraddles && exactSeamFound >= 4 && topo.priority > -2 && attempts >= 16 { break }
+                if borderStraddles && seamFound >= 4 && !topo.seamFriendly { break }
+                if borderStraddles && seamFound >= 3 && topo.priority >= 2, let b = best2D, b.seamAligned, b.quality.meetsTarget { break }
+                if let b = best2D, b.seamAligned, b.quality.meetsTarget,
+                   b.quality.innerPoles == 0, b.quality.minAngle >= 60.0, b.quality.maxEdgeRatio <= 1.8 {
+                    break
+                }
+                if edit.count == 4, let b = best2D, b.seamAligned, b.quality.meetsTarget,
+                   b.quality.innerPoles == 0, b.topo.cost == 0, b.quality.minAngle >= 45.0, b.quality.maxEdgeRatio <= 2.5 {
+                    break
+                }
+                attempts += 1
+                guard let sol = solvePatch2D(plane: plane, totalVerts: topo.vertexCount, localFaces: topo.faces,
+                                             seedUV: topo.seedUV, refineQuality: false) else { continue }
+                let item = makeSolved(topo, sol, refined: false, order: solved.count)
+                solved.append(item)
+                if item.seamAligned {
+                    seamFound += 1
+                    if topo.priority == -2 { exactSeamFound += 1 }
+                }
+                updateBest(item)
+            }
+
+            // If fast screening found no valid embedding on a deeply concave border, run full untangling on the first 16.
+            if solved.isEmpty {
+                for topo in indexed.prefix(16) {
+                    guard let sol = solvePatch2D(plane: plane, totalVerts: topo.vertexCount, localFaces: topo.faces,
+                                                 seedUV: topo.seedUV, refineQuality: true) else { continue }
+                    let item = makeSolved(topo, sol, refined: true, order: solved.count)
+                    solved.append(item)
+                    updateBest(item)
+                    if item.seamAligned && item.quality.meetsTarget { break }
+                }
+            }
+
+            func sortSolved() {
+                solved.sort { a, b in
+                    if a.seamAligned != b.seamAligned { return a.seamAligned }
+                    if a.quality.isBetter(than: b.quality) { return true }
+                    if b.quality.isBetter(than: a.quality) { return false }
+                    return a.order < b.order
+                }
+            }
+            sortSolved()
+
+            // Stage 2: run conformal + minimax polish only on the top-ranked candidates.
+            let polishLimit = (borderStraddles || m >= 18) ? 4 : (plane.isConvex ? 6 : 8)
+            var polished = 0
+            for i in solved.indices {
+                if polished >= polishLimit { break }
+                let item = solved[i]
+                if item.refined { continue }
+                if let b = best2D, b.seamAligned, !item.seamAligned { break }
+                if item.quality.meetsTarget && item.quality.minAngle >= 55.0 && item.quality.maxEdgeRatio <= 2.2 { continue }
+                polished += 1
+                if let sol = solvePatch2D(plane: plane, totalVerts: item.topo.vertexCount, localFaces: item.topo.faces,
+                                          seedUV: item.topo.seedUV ?? item.sol.uv, refineQuality: true) {
+                    let next = makeSolved(item.topo, sol, refined: true, order: item.order)
+                    solved[i] = next
+                    updateBest(next)
+                }
+            }
+
+            // Also try full untangling on up to 2 priority-0 concave splits that only failed fast screening
+            // when no candidate has met the target yet.
+            if !plane.isConvex, best2D?.quality.meetsTarget != true {
+                var extraRefined = 0
+                let solvedSigs = Set(solved.map { $0.topo.signature ^ (UInt64($0.topo.faces.count) &* 0x517c_c1b7_2722_0a95) })
+                for topo in indexed where topo.priority <= 0 && topo.maxBoundaryFan <= PatchQuality.targetMaxBoundaryFan {
+                    if extraRefined >= 2 { break }
+                    let key = topo.signature ^ (UInt64(topo.faces.count) &* 0x517c_c1b7_2722_0a95)
+                    if solvedSigs.contains(key) { continue }
+                    extraRefined += 1
+                    if let sol = solvePatch2D(plane: plane, totalVerts: topo.vertexCount, localFaces: topo.faces,
+                                              seedUV: topo.seedUV, refineQuality: true) {
+                        let item = makeSolved(topo, sol, refined: true, order: solved.count)
+                        solved.append(item)
+                        updateBest(item)
+                    }
+                }
+            }
+
+            // When every border corner is blunt enough to split without dropping below 30 deg, the loop is not
+            // an extreme thin slot, and adjacent border edges differ sharply, try pillowing the top candidate(s).
+            if !explicitPoints, edit.count == nil, best2D?.quality.meetsTarget != true, !solved.isEmpty {
+                let (minCornerDeg, maxAdjRatio, bboxAspect) = borderExtremes(plane.border)
+                if minCornerDeg >= 60.0 && maxAdjRatio > 3.8 && bboxAspect <= 5.0 {
+                    sortSolved()
+                    let bases = Array(solved.prefix(m >= 18 ? 1 : 2))
+                    for top in bases {
+                        let pillowed = pillowedTopology(top.topo, borderUV: plane.border, priority: 3)
+                        if let sol = solvePatch2D(plane: plane, totalVerts: pillowed.vertexCount, localFaces: pillowed.faces,
+                                                  seedUV: nil, refineQuality: true) {
+                            let item = makeSolved(pillowed, sol, refined: true, order: solved.count)
+                            solved.append(item)
+                            updateBest(item)
+                        }
+                    }
+                }
+            }
+
+            sortSolved()
+
             struct Accepted {
-                let positions: [V3]; let faces: [[Int]]; let convex: Bool
-                let minSin: Double; let cost: Int; let primary: Bool; let seamAligned: Bool
+                let interior3D: [V3]
+                let localFaces: [[Int]]
+                let quality: PatchQuality
+                let seamAligned: Bool
             }
             var best: Accepted?
-            var primaryAttempts = 0, fallbackAttempts = 0
-            for cand in candidates {
-                if let b = best, b.primary, !cand.primary { break }
-                if let b = best, b.convex, b.minSin >= 0.02, b.seamAligned, cand.cost > b.cost { break }
-                var builder = PolyBuilder(self, faces: true)
-                let firstNew = builder.positions.count
-                let faces = patchFaces(border, cand.pattern, &builder)
-                let totalVerts = m + (builder.positions.count - firstNew)
-                let localFaces = faces.map { face in face.map { v in v >= firstNew ? m + (v - firstNew) : borderSlot[v]! } }
-                // Skip patterns that already have a folded or degenerate boundary-only quad.
-                var boundaryBad = false
-                for q in localFaces where q[0] < m && q[1] < m && q[2] < m && q[3] < m {
-                    let a = plane.border[q[0]], b = plane.border[q[1]], c = plane.border[q[2]], d = plane.border[q[3]]
-                    let ac = retopoCross2(a, b, c) > 1e-12 && retopoCross2(a, c, d) > 1e-12
-                    let bd = retopoCross2(b, c, d) > 1e-12 && retopoCross2(b, d, a) > 1e-12
-                    if !ac && !bd { boundaryBad = true; break }
-                }
-                if boundaryBad { continue }
-                if cand.primary { primaryAttempts += 1; if primaryAttempts > maxAttempts { continue } }
-                else { fallbackAttempts += 1; if fallbackAttempts > maxAttempts { break } }
-                guard let sol = solvePatch2D(plane: plane, totalVerts: totalVerts, localFaces: localFaces) else { continue }
-                guard let settled = liftAndSettlePatch(positions: builder.positions, border: border, border3D: border3D,
-                                                       firstNew: firstNew, faces: faces, plane: plane, solution: sol, surface: surface) else {
+            var liftedCount = 0
+            for item in solved.prefix(16) {
+                if let b = best, b.seamAligned, !item.seamAligned { break }
+                guard let interior3D = liftAndSettlePatch(border3D: border3D, localFaces: item.topo.faces,
+                                                          plane: plane, solution: item.sol, surface: surface) else {
                     continue
                 }
-                let sym = symmetryCheck(settled, localFaces, firstNew)
+                let sym = symmetryCheck(interior3D, item.topo.faces)
                 guard sym.ok else { continue }
-                let accepted = Accepted(positions: settled, faces: faces, convex: sol.strictlyConvex, minSin: sol.minSin,
-                                        cost: cand.cost, primary: cand.primary, seamAligned: sym.seamAligned)
+                liftedCount += 1
+                let q3D = evaluatePatchQuality3D(faces: item.topo.faces, positions: border3D + interior3D,
+                                                 isBorder: { $0 < m }, surface: surface, cornerCost: item.topo.cost)
+                let accepted = Accepted(interior3D: interior3D, localFaces: item.topo.faces,
+                                        quality: q3D, seamAligned: sym.seamAligned)
                 if let b = best {
-                    let betterSeam = accepted.seamAligned && !b.seamAligned && accepted.convex
-                    let sameSeam = accepted.seamAligned == b.seamAligned
-                    let betterConvex = sameSeam && accepted.convex && !b.convex && accepted.cost <= b.cost + 4 && accepted.minSin >= 0.005
-                    let escapesSliver = sameSeam && accepted.convex == b.convex && b.minSin < 0.02 && accepted.minSin > b.minSin * 2 && accepted.cost <= b.cost + 4
-                    let cheaperTie = sameSeam && accepted.convex == b.convex && accepted.cost < b.cost && (accepted.minSin >= 0.02 || b.minSin < 0.02)
-                    if betterSeam || betterConvex || escapesSliver || cheaperTie { best = accepted }
+                    if accepted.seamAligned != b.seamAligned {
+                        if accepted.seamAligned { best = accepted }
+                    } else if accepted.quality.isBetter(than: b.quality) {
+                        best = accepted
+                    }
                 } else {
                     best = accepted
                 }
-                if let b = best, b.primary, b.convex, b.minSin >= 0.02, b.seamAligned { break }
+                if let b = best, b.seamAligned, (b.quality.meetsTarget || liftedCount >= (borderStraddles ? 1 : 3)) { break }
             }
             if let best {
                 var builder = PolyBuilder(self, faces: true)
-                builder.positions = best.positions
-                for face in best.faces { builder.face(face, [V2](repeating: .zero, count: 4), part: part) }
+                let firstNew = builder.positions.count
+                builder.positions.append(contentsOf: best.interior3D)
+                for localFace in best.localFaces {
+                    let face = localFace.map { $0 < m ? border[$0] : firstNew + ($0 - m) }
+                    builder.face(face, [V2](repeating: .zero, count: 4), part: part)
+                }
                 return try built(builder, edit.kind)
             }
         } else {
