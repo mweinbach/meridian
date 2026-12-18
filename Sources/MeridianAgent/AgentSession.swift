@@ -1162,7 +1162,7 @@ public final class AgentSession {
         let ppm = try destination("ppm"), pfm = try destination("pfm"), hdr = try destination("hdr")
         let png = try destination("png"), exr = try destination("exr")
         let camera = try a.viewpoint(default: game.viewCamera)
-        let scene = game.scene(indirect: !trace, from: camera, aspect: settings.renderAspect)
+        let scene = game.scene(indirect: !trace, from: camera, aspect: settings.renderAspect, forRender: true)
         let (image, label) = try renderer.render(scene, settings: settings, backend: a.string("backend", default: "software"),
                                                  samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false),
                                                  clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0))
