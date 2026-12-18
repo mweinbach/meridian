@@ -115,6 +115,13 @@ final class MetalPoseBuffers {
 struct MetalGeometryCache {
     private var meshes = MetalCache<Mesh, MetalMesh>()
     private var faces = MetalCache<Mesh.Topology, any MTLBuffer>()
+    private var sides = MetalCache<Mesh.Topology, any MTLBuffer>()
+
+    /// A byte a triangle naming its polygon sides, for a plain mesh that knows them.
+    mutating func edges(for mesh: Mesh, device: any MTLDevice) throws -> (any MTLBuffer)? {
+        guard !mesh.isLive, let known = mesh.topology.polygonEdges, !known.isEmpty else { return nil }
+        return try sides.resource(for: mesh.topology) { _ in try MetalMesh.upload(known, device: device) }
+    }
 
     /// `live` holds the copies of live meshes for the submission being
     /// recorded. Without it a live mesh is uploaded whole, as any other.
@@ -136,6 +143,7 @@ struct MetalGeometryCache {
     mutating func endFrame() {
         meshes.endFrame()
         faces.endFrame()
+        sides.endFrame()
     }
 }
 
@@ -451,7 +459,9 @@ struct MetalFrame {
     let draws, reflectedDraws, casters, overlays, oceans, liquids, closedLiquids, whitewater, panes: [Draw]
     let foamOrder: WhitewaterOrder
     var hasTransmission: Bool { !oceans.isEmpty || !liquids.isEmpty || !whitewater.isEmpty || !panes.isEmpty }
-    var keepDepth: Bool { !overlays.isEmpty || grade != nil }
+    var keepDepth: Bool { !overlays.isEmpty || grade != nil || !modeled.isEmpty }
+    /// The draws of the main view a modeling view changes, each with its look.
+    let modeled: [(draw: Draw, look: ModelingLook)]
     let distantCasters: [Draw]?
     let residentTextures: [Texture2D]
     let upcomingTextures: [Texture2D]
@@ -482,13 +492,16 @@ struct MetalFrame {
         let windows = visible.filter { $0.material.kind == .glass }
         panes = windows
         foamOrder = WhitewaterOrder(sheets: foam, panes: windows, camera: scene.camera)
+        // A modeling view is drawn over the opaque surfaces, so rain falls after it.
         let delayRain = scene.camera.lens != nil || !seas.isEmpty || !waterVolumes.isEmpty || !windows.isEmpty || !strands.isEmpty || !foam.isEmpty
+            || visible.contains { $0.display != nil }
         overlays = delayRain ? strands + visible.filter { $0.material.isRainStreak } : []
         draws = overlays.isEmpty && seas.isEmpty && waterVolumes.isEmpty && windows.isEmpty && foam.isEmpty ? visible :
             visible.filter {
                 $0.metalLayer == .opaque && $0.material.kind != .liquid && $0.material.kind != .glass
                     && !(readsBed && $0.material.kind == .water)
             }
+        modeled = Self.modeled(draws)
         residentTextures = scene.residentTextures
         upcomingTextures = scene.upcomingTextures(aspect: aspect)
         panorama = scene.imageLighting?.probe.panorama

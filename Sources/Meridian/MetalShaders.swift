@@ -876,21 +876,26 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
 /// `boxed` writes them out again for draws whose box projection is blended
 /// (`BoxBlend`), and `forked` for draws that read a second set of
 /// coordinates near forks (`Vertex.Fork`), for the same reason.
-func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = false) -> String {
+/// `faceted` shades each triangle by its own plane, turned to the viewer, in place of its smoothed normals.
+func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = false, faceted: Bool = false) -> String {
     let passed = emitters ? ", e, emitterShadows, emitterTiles" : ""
     func read(_ map: String, _ uv: String, gathered: String) -> String {
         boxed ? "maps.\(gathered)" : forked ? "forkTexel(\(map), fork, steps)" : "\(map).sample(tiled, \(uv))"
     }
     // A blended draw reads its maps before the colour is known, so it needs
     // the facing first.
-    let facing = """
+    let facing = (faceted ? """
+    float3 facet = unit(cross(dfdx(in.relative), dfdy(in.relative)));
+    if (dot(facet, in.relative) > 0) facet = -facet;
+
+""" : "") + """
     bool water = o.material.x == waterKind, leaf = o.material.x == foliageKind;
     float3 v = -unit(in.relative);
-    float3 n = water ? float3(0, 1, 0) : unit(in.normal);
+    float3 n = water ? float3(0, 1, 0) : \(faceted ? "facet" : "unit(in.normal)");
     if ((leaf || o.material.x == hairKind || o.material.x == fabricKind || o.material.x == glassKind) && dot(n, v) < 0) n = -n;
 
 """
-    let variant = boxed ? "Boxed" : forked ? "Forked" : ""
+    let variant = boxed ? "Boxed" : forked ? "Forked" : faceted ? "Faceted" : ""
     let leaned = boxed ? "maps.normal" : "forkNormal(normals, fork, steps, n)"
     return """
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
