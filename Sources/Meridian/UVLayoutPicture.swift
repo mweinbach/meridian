@@ -177,13 +177,15 @@ extension PolyMesh {
             var centers = [D2](repeating: .zero, count: count), weights = [Double](repeating: 0, count: count)
             for t in shapes.indices where shown[owners[t]] {
                 let i = island[owners[t]], w = abs(shapes[t].image) + 1e-12
-                centers[i] += D2(uvs[tc[t * 3]] + uvs[tc[t * 3 + 1]] + uvs[tc[t * 3 + 2]]) / 3 * w
+                let sum: V2 = uvs[tc[t * 3]] + uvs[tc[t * 3 + 1]] + uvs[tc[t * 3 + 2]]
+                centers[i] += D2(sum) / 3 * w
                 weights[i] += w
             }
             // The middle of a ring lies in its hole: take the triangle middle nearest it instead.
             var nearest = [(distance: Double, point: D2)](repeating: (.infinity, .zero), count: count)
             for t in shapes.indices where shown[owners[t]] {
-                let i = island[owners[t]], middle = D2(uvs[tc[t * 3]] + uvs[tc[t * 3 + 1]] + uvs[tc[t * 3 + 2]]) / 3
+                let sum: V2 = uvs[tc[t * 3]] + uvs[tc[t * 3 + 1]] + uvs[tc[t * 3 + 2]]
+                let i = island[owners[t]], middle = D2(sum) / 3
                 let d = middle - centers[i] / weights[i], distance = (d * d).sum()
                 if distance < nearest[i].distance { nearest[i] = (distance, middle) }
             }

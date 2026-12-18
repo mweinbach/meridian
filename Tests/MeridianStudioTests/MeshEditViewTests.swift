@@ -117,7 +117,7 @@ final class MeshEditViewTests: XCTestCase {
     }
 
     func testEveryEditKindDescribesItsValuesAndFieldsStayInRange() throws {
-        let fieldless: Set<String> = ["delete", "dissolve", "fill", "split", "rip", "flip", "triangulate"]
+        let fieldless: Set<String> = ["delete", "dissolve", "fill", "split", "rip", "flip", "triangulate", "uvStraighten"]
         for kind in PolyEdit.kinds {
             let fields = PolyEdit(kind: kind).fields
             XCTAssertNotNil(PolyEdit.titles[kind], kind)
