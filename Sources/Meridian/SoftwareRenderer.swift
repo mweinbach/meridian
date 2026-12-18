@@ -681,7 +681,8 @@ private extension Triangle {
         // Normalization cancels the common denominator for the normal.
         var n = facet ?? normalized(n0 * weights.x + n1 * weights.y + n2 * weights.z)
         let box = taps(draw, n, z, ray, view), fork = forked(draw, z, ray, view)
-        if (material.kind == .foliage || material.kind == .hair || material.kind == .fabric) && dot(n, direction) > 0 { n = -n }
+        let crown = material.kind == .foliage && material.orm == nil && material.roughness >= 0.99
+        if ((material.kind == .foliage && !crown) || material.kind == .hair || material.kind == .fabric) && dot(n, direction) > 0 { n = -n }
         let position = ray * z
         let coords = uv(weights, z)
         let weather = lighting.surfaceWeather(at: position, kind: material.kind)
@@ -707,6 +708,7 @@ private extension Triangle {
             if material.kind == .hair { surface.character.orient(basis.bitangent, normal: surface.normal) }
         }
         surface.applyWeather(weather.wetness)
+        if crown { surface.roughness = 1 }
         surface.applyBasinFilm(lighting, material: material, at: position)
         var emitted: V3?
         if let map = material.emissionMap, material.emission != .zero {

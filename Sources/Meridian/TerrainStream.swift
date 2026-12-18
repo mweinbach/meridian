@@ -262,6 +262,7 @@ public final class TerrainStream {
             let original = draws[i]
             guard let proxy = proxies.first(where: {
                 $0.material.kind == original.material.kind && $0.material.albedo === original.material.albedo
+                    && $0.material.roughness == original.material.roughness
             }) else { continue }
             originals.append((i, original))
             draws[i] = Draw(mesh: proxy.mesh, material: proxy.material, offset: original.offset)

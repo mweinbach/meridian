@@ -15,7 +15,7 @@ extension TerrainField {
     }
 
     func islandFringe(around origin: D3, lod: Int, to granite: inout SceneryMesh,
-                      leaves: inout SceneryMesh, bark: inout SceneryMesh) {
+                      leaves: inout SceneryMesh, crowns: inout SceneryMesh, bark: inout SceneryMesh) {
         let center = D3(45, 0, -170)
         // Each radial fracture belongs to exactly one 48 m tile, even when
         // the stones, trees and beach it carries straddle a streaming seam.
@@ -75,7 +75,7 @@ extension TerrainField {
                 guard base.y + Float(origin.y) > 0.6 else { continue }
                 if tree {
                     leaves.conifer(base: base, height: size, angle: strike + Float(j), fir: mass > 0.52,
-                                   lod: lod, seed: seed &+ UInt32(j) &* 8371, bark: &bark)
+                                   lod: lod, seed: seed &+ UInt32(j) &* 8371, bark: &bark, crowns: &crowns)
                 } else {
                     leaves.tuft(.shrub, base: base, size: size, angle: strike + Float(j), blades: lod < 2 ? 3 : 2)
                 }

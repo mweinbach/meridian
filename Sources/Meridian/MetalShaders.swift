@@ -363,7 +363,7 @@ void wetSurface(thread float3 &base, thread float &roughness, float metal, float
     float film = wetness * (0.18f + 0.82f * saturate(up));
     base *= 1 - 0.32f * film * (1 - metal);
     float floorRoughness = kind == fabricKind ? max(0.31f, roughness * 0.72f) : 0.17f;
-    roughness = mix(roughness, min(floorRoughness, roughness), film);
+    if (!(kind == foliageKind && roughness >= 0.99f)) roughness = mix(roughness, min(floorRoughness, roughness), film);
 }
 
 // Fixed in mesh UVs on the actor, world-space on hard horizontal surfaces.
@@ -651,6 +651,9 @@ float3 lake(thread Finish &s, Surface in, float3 view, float sunVisibility, cons
 // GGX distribution with height-correlated Smith masking. s.base already has
 // its metallic contribution removed; dielectrics retain only non-reflected light.
 float3 standardDirect(Finish s, float3 v, float3 l, bool leaf) {
+    // Keep matte crossed conifer crown cards upright without altering `facing`
+    // (modifying `n` inside `facing` trips an AGXMetalG17X pipeline compiler crash).
+    if (leaf && s.roughness >= 0.99f && s.normal.y < 0) s.normal = -s.normal;
     float nl = dot(s.normal, l);
     if (nl <= 0) {
         if (!leaf) return float3(0);
@@ -663,7 +666,7 @@ float3 standardDirect(Finish s, float3 v, float3 l, bool leaf) {
     float d = 1 + (a2 - 1) * nh * nh;
     float ggx = a2 / (M_PI_F * d * d);
     float g = nl * sqrt(a2 + (1 - a2) * nv * nv) + nv * sqrt(a2 + (1 - a2) * nl * nl);
-    float3 fresnel = s.f0 + (1 - s.f0) * fifth(1 - saturate(dot(v, h)));
+    float3 fresnel = (leaf && s.roughness >= 0.99f) ? float3(0) : s.f0 + (1 - s.f0) * fifth(1 - saturate(dot(v, h)));
     float3 diffuse = (1 - fresnel) * s.base / M_PI_F;
     return (diffuse + fresnel * (0.5f * ggx / g)) * nl;
 }
@@ -718,6 +721,7 @@ float3 reflectedSky(float3 r, float roughness, float3 sun, float day) {
 
 float3 indirect(Finish s, float3 view, constant Frame &f, constant Object &o,
                 float3 p, float3 geometric, texture2d<float> atlas, texture2d<float> panorama) {
+    if (s.kind == foliageKind && s.roughness >= 0.99f && s.normal.y < 0) s.normal = -s.normal;
     float3 tissue = hasCornea(s) ? eyeDiffuseNormal(s.normal, s.profile, s.mask) : s.normal;
     float sky = saturate(0.5f + 0.5f * tissue.y);
     float3 ambient = mix(float3(0.103f, 0.075f, 0.051f), float3(0.276f, 0.335f, 0.54f), sky);
@@ -734,7 +738,8 @@ float3 indirect(Finish s, float3 view, constant Frame &f, constant Object &o,
     }
     float3 filtered = mix(env, ambient, s.roughness * s.roughness);
     float grazing = fifth(1 - saturate(dot(s.normal, view)));
-    float3 fresnel = mix(s.f0, max(float3(1 - s.roughness), s.f0), grazing);
+    float3 fresnel = (s.kind == foliageKind && s.roughness >= 0.99f) ? float3(0)
+                   : mix(s.f0, max(float3(1 - s.roughness), s.f0), grazing);
     float3 lit = ambient * s.base + filtered * fresnel * (1 - 0.56f * s.roughness);
     if (hasCornea(s)) lit = mix(ambient * s.base, filtered, fresnel);
     if (hasSkinFilm(s)) {

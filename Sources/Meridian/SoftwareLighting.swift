@@ -349,9 +349,11 @@ struct SoftwareLighting: Sendable {
             ?? Self.reflectedSky(r, roughness: s.roughness, sun: sun, day: day)
         let filtered = mix(env, ambient, s.roughness * s.roughness)
         let grazing = 1 - saturate(dot(s.normal, view)), g2 = grazing * grazing
-        // Keep zero-reflectance black metals (metallic = 1, base = 0) completely dark so
-        // pure-emissive surfaces return their exact emission without grazing sky bleed.
-        let fresnel = f0 == .zero ? .zero : mix(f0, pointwiseMax(V3(repeating: 1 - s.roughness), f0), g2 * g2 * grazing)
+        let foliage = material.kind == .foliage
+        let crown = foliage && material.orm == nil && material.roughness >= 0.99
+        // Keep zero-reflectance black metals (metallic = 1, base = 0) and matte
+        // canopy crown cards completely free of grazing Fresnel sky bleed.
+        let fresnel = f0 == .zero || crown ? .zero : mix(f0, pointwiseMax(V3(repeating: 1 - s.roughness), f0), g2 * g2 * grazing)
         var indirect = ambient * diffuse + filtered * fresnel * (1 - 0.56 * s.roughness)
         if s.character.hasCornea {
             let grazing = powf(1 - saturate(dot(s.normal, view)), 5)
@@ -366,7 +368,6 @@ struct SoftwareLighting: Sendable {
                                     nv: dot(s.normal, view), roughness: s.roughness, smooth: smooth)
             indirect = mix(indirect, lit, s.character.mask)
         }
-        let foliage = material.kind == .foliage
         var receiver = position
         if material.kind == .skin {
             let edge = 1 - softwareSmooth(0, 0.44, abs(dot(s.geometric, sun)))
@@ -374,13 +375,14 @@ struct SoftwareLighting: Sendable {
         }
         let visible = foliage || s.character.active || dot(s.normal, sun) > 0 ? visibility(receiver, s.geometric) : 0
         var color = indirect * s.occlusion + (emitted ?? material.emission)
-        color += direct(normal: s.normal, view: view, position: position, diffuse: diffuse, f0: f0,
+        color += direct(normal: s.normal, view: view, position: position, diffuse: diffuse, f0: crown ? .zero : f0,
                         roughness: s.roughness, visible: visible, character: s.character,
                         own: emitters?.set.own(draw), geometric: s.geometric)
         if foliage {
-            // Thin leaves transmit light from the back, especially toward the sun.
+            // Thin leaves transmit light from the back, matching Metal's standardDirect.
             let forward = saturate(dot(-view, sun))
-            let through = saturate(-dot(s.normal, sun)) * (0.35 + 0.65 * forward * forward)
+            let f2 = forward * forward
+            let through = saturate(-dot(s.normal, sun)) * (0.20 + 0.46 * f2 * f2)
             color += diffuse * radiance * (visible * through / Float.pi)
         }
         return color
@@ -402,7 +404,7 @@ struct SoftwareLighting: Sendable {
             let nh = saturate(dot(normal, h))
             let grazing = 1 - saturate(dot(view, h)), g2 = grazing * grazing
             let one = V3(repeating: 1)
-            let fresnel = f0 + (one - f0) * (g2 * g2 * grazing)
+            let fresnel = f0 == .zero ? .zero : f0 + (one - f0) * (g2 * g2 * grazing)
             let d = 1 + (a2 - 1) * nh * nh
             let distribution = a2 / (Float.pi * d * d)
             let masking = 0.5 / (nl * sqrtf(a2 + (1 - a2) * nv * nv) + nv * sqrtf(a2 + (1 - a2) * nl * nl))

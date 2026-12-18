@@ -6,12 +6,12 @@ extension SceneryMesh {
     // A ribbon can bend and twist between its endpoints. Normals describe the
     // volume of the foliage, not the flat plane carrying the needle texture.
     private mutating func spray(_ plant: SceneryFoliage, _ a: V3, _ b: V3, _ widthA: V3, _ widthB: V3,
-                                _ normal: V3, root: Float = 1, tip: Float = 0) {
+                                _ normal: V3, root: Float = 1, tip: Float = 0, spread: Float = 0.67) {
         let (origin, extent) = plant.cell
         let scale: Float = 1 / 1024
         let left = origin.x * scale, right = (origin.x + extent.x) * scale
         let top = (origin.y + tip * extent.y) * scale, bottom = (origin.y + root * extent.y) * scale
-        let side = normalized(widthA) * 0.67
+        let side = normalized(widthA) * spread
         let l = normalized(normal - side), r = normalized(normal + side)
         let i = UInt32(vertices.count)
         vertices.append(Vertex(position: a - widthA, normal: l, uv: V2(left, bottom)))
@@ -34,7 +34,7 @@ extension SceneryMesh {
     }
 
     mutating func conifer(base: V3, height: Float, angle: Float, fir: Bool, lod: Int,
-                          seed: UInt32, bark: inout SceneryMesh) {
+                          seed: UInt32, bark: inout SceneryMesh, crowns: inout SceneryMesh) {
         var rng = SceneryRandom(seed)
         let east = V3(cosf(angle), 0, sinf(angle))
         let axis = (up + east * (rng.signed() * 0.057)) * height
@@ -43,14 +43,14 @@ extension SceneryMesh {
         let detail = height < 9 ? lod + 1 : lod
         // Keep the same crossed silhouettes and common leader at every level.
         // In the near field they model the dense heart behind individual sprays.
+        // Both crossed cards share one upward cone normal along the trunk so a
+        // card seen nearly edge-on never jumps across a crease or flips downward.
         let distant = detail >= 2
         let width = radius * (distant ? 1.21 : 0.65)
         let foot = base - up * (distant ? min(4.7, height * 0.18) : 0)
         for i in 0..<2 {
             let span = i == 0 ? east : cross(east, up)
-            let facing = cross(span, up)
-            let normal = up * 0.7 + facing
-            spray(card, foot, base + axis, span * width, span * (width * 0.94), normal)
+            crowns.spray(card, foot, base + axis, span * width, span * (width * 0.94), up, spread: 0.25)
         }
         if distant { return }
 
