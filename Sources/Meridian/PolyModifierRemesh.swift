@@ -65,10 +65,11 @@ extension PolyMesh {
     }
 
     /// The faces of one part as their own mesh, with the vertices they use.
+    /// Where the part only touches itself at a vertex, that vertex is split.
     public func faces(inPart part: Int) throws -> PolyMesh {
         var builder = PolyBuilder(self)
         for f in 0..<faceCount where parts[f] == part { builder.copy(f, of: self) }
-        return try builder.build()
+        return try builder.build(splittingFans: true)
     }
 }
 

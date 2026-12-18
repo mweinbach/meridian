@@ -97,5 +97,17 @@ final class VoxelRemeshModifierTests: XCTestCase {
         XCTAssertEqual(try both.faces(inPart: 2).faceCount, ball.faceCount)
         XCTAssertEqual(try both.faces(inPart: 1).volume, box.volume, accuracy: 1e-6)
         XCTAssertEqual(both.memoryBytes, box.memoryBytes + ball.memoryBytes)
+        // Two corners of a part meeting at one vertex come apart there.
+        var builder = PolyBuilder(positions: [V3(0, 0, 0), V3(1, 0, 0), V3(1, 1, 0), V3(0, 1, 0), V3(-1, 0, 0), V3(-1, 1, 0),
+                                              V3(-1, -1, 0), V3(0, -1, 0), V3(1, -1, 0)])
+        let uv = [V2](repeating: .zero, count: 4)
+        builder.face([0, 1, 2, 3], uv, part: 1)
+        builder.face([4, 0, 3, 5], uv, part: 2)
+        builder.face([6, 7, 0, 4], uv, part: 1)
+        builder.face([7, 8, 1, 0], uv, part: 2)
+        let pinwheel = try builder.build()
+        let corners = try pinwheel.faces(inPart: 1)
+        XCTAssertEqual(corners.faceCount, 2)
+        XCTAssertEqual(corners.vertexCount, 8)
     }
 }
