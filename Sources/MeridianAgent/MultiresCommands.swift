@@ -471,7 +471,10 @@ extension AgentSession {
         try options.validate()
         var exr: Set<DetailBakeMap> = []
         for entry in try a.fields["exr"] == nil ? [] : a.strings("exr") {
-            guard let map = DetailBakeMap(rawValue: entry) else { throw Fault("Unknown map \(entry) in exr") }
+            guard let map = DetailBakeMap(rawValue: entry) else {
+                let allowed = DetailBakeMap.allCases.map(\.rawValue).joined(separator: ", ")
+                throw Fault("Unknown exr map \(entry). Use one of: \(allowed)")
+            }
             exr.insert(map)
         }
         let files = DetailBakeFiles(bits: try a.integer("bits", default: 8), exr: exr)
@@ -506,7 +509,7 @@ extension AgentSession {
         let mr = try multiresNamed(name)
         let level = try a.integer("level", default: mr.activeLevel)
         let kind = try a.string("kind", default: "mesh")
-        guard kind == "mesh" || kind == "shape" else { throw Fault("kind must be mesh or shape, not \(kind)") }
+        guard kind == "mesh" || kind == "shape" else { throw Fault("Unknown kind \(kind). Use one of: mesh, shape") }
         let overwrite = try a.bool("overwrite", default: false)
         let previewOnly = try a.bool("previewOnly", default: false)
         let vCount = try mr.vertexCount(at: level), fCount = try mr.faceCount(at: level), tCount = try mr.triangleCount(at: level)

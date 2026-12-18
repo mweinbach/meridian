@@ -35,7 +35,7 @@ public struct SculptSymmetrize: Codable, Sendable, Equatable {
     }
 
     public func validate() throws {
-        guard ["x", "y", "z"].contains(axis) else { throw ModelingError("symmetrize axis must be x, y or z") }
+        guard ["x", "y", "z"].contains(axis) else { throw ModelingError("Unknown symmetrize axis \(axis). Use one of: x, y, z") }
         guard PolyBuilder.valid(pivot) else { throw ModelingError("symmetrize pivot must be within ±1000000 m") }
     }
 }

@@ -39,7 +39,7 @@ extension Arguments {
         guard fields[key] != nil else { return nil }
         let name = try string(key)
         guard let value = T(rawValue: name) else {
-            throw Fault("\(key) must be one of \(T.allCases.map(\.rawValue).joined(separator: ", ")), not \(name)")
+            throw Fault("Unknown \(key) \(name): \(key) must be one of \(T.allCases.map(\.rawValue).joined(separator: ", ")), not \(name)")
         }
         return value
     }
@@ -62,8 +62,11 @@ extension Arguments {
         guard fields["views"] != nil else { return nil }
         let all = InspectionSide.allCases.map(\.rawValue).joined(separator: ", ")
         let sides = try array("views").map { item -> InspectionSide in
-            guard case .string(let name) = item, let side = InspectionSide(rawValue: name) else {
+            guard case .string(let name) = item else {
                 throw Fault("views takes any of \(all)")
+            }
+            guard let side = InspectionSide(rawValue: name) else {
+                throw Fault("Unknown view \(name): views takes any of \(all)")
             }
             return side
         }

@@ -55,7 +55,7 @@ public struct SculptTrim: Codable, Sendable, Equatable {
         self.init(outline: try c.decode([V2].self, forKey: .outline),
                   lens: try c.decodeIfPresent(SculptLens.self, forKey: .lens),
                   view: try c.decodeIfPresent(InspectionView.self, forKey: .view),
-                  mode: try c.decodeIfPresent(Mode.self, forKey: .mode) ?? .remove,
+                  mode: try StrictKeys.optionalChoice(Mode.self, in: c, forKey: .mode, as: "trim mode") ?? .remove,
                   orthographic: try c.decodeIfPresent(Bool.self, forKey: .orthographic) ?? false,
                   detail: try c.decodeIfPresent(Float.self, forKey: .detail),
                   group: try c.decodeIfPresent(Int32.self, forKey: .group))

@@ -72,8 +72,8 @@ public struct ModelingView: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "modeling view")
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(shading: try c.decodeIfPresent(ModelingShading.self, forKey: .shading) ?? .scene,
-                  matcap: try c.decodeIfPresent(Matcap.self, forKey: .matcap) ?? .clay,
+        self.init(shading: try StrictKeys.optionalChoice(ModelingShading.self, in: c, forKey: .shading, as: "shading") ?? .scene,
+                  matcap: try StrictKeys.optionalChoice(Matcap.self, in: c, forKey: .matcap, as: "matcap") ?? .clay,
                   cavity: try c.decodeIfPresent(Float.self, forKey: .cavity) ?? 0,
                   wireframe: try c.decodeIfPresent(Bool.self, forKey: .wireframe) ?? false,
                   flat: try c.decodeIfPresent(Bool.self, forKey: .flat) ?? false)

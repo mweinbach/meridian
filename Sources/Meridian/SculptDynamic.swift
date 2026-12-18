@@ -57,13 +57,13 @@ public struct SculptDetail: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "detail")
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let sizing = try c.decodeIfPresent(Sizing.self, forKey: .sizing) ?? .constant
+        let sizing = try StrictKeys.optionalChoice(Sizing.self, in: c, forKey: .sizing, as: "detail sizing") ?? .constant
         let defaultSize: Float = sizing == .relative ? 0.2 : 0.01
         self.init(sizing: sizing,
                   size: try c.decodeIfPresent(Float.self, forKey: .size) ?? defaultSize,
                   sizes: try c.decodeIfPresent([Float].self, forKey: .sizes),
-                  mode: try c.decodeIfPresent(Mode.self, forKey: .mode) ?? .both,
-                  timing: try c.decodeIfPresent(Timing.self, forKey: .timing) ?? .both,
+                  mode: try StrictKeys.optionalChoice(Mode.self, in: c, forKey: .mode, as: "detail mode") ?? .both,
+                  timing: try StrictKeys.optionalChoice(Timing.self, in: c, forKey: .timing, as: "detail timing") ?? .both,
                   collapseRatio: try c.decodeIfPresent(Float.self, forKey: .collapseRatio) ?? 0.4)
     }
 
@@ -153,7 +153,7 @@ public struct SculptDetailFlood: Codable, Sendable, Equatable {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "detail flood")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(size: try c.decode(Float.self, forKey: .size),
-                  mode: try c.decodeIfPresent(SculptDetail.Mode.self, forKey: .mode) ?? .both,
+                  mode: try StrictKeys.optionalChoice(SculptDetail.Mode.self, in: c, forKey: .mode, as: "detail flood mode") ?? .both,
                   collapseRatio: try c.decodeIfPresent(Float.self, forKey: .collapseRatio) ?? 0.4,
                   passes: try c.decodeIfPresent(Int.self, forKey: .passes) ?? 4,
                   symmetry: try c.decodeIfPresent(BrushSymmetry.self, forKey: .symmetry) ?? .none,

@@ -371,13 +371,20 @@ extension BrushPath {
             return points.enumerated().map { BrushSample($0.element, pressure: pressure?[$0.offset] ?? 1, tilt: tilt?[$0.offset], rotation: rotation?[$0.offset]) }
         }
         let view = view!, pixels = pixels!, forward = view.camera.forward
-        let start = view.ray(through: pixels[0])
-        guard let first = surface.brushPoint(from: start.origin, direction: start.direction) else {
+        var firstHit: (index: Int, position: V3, normal: V3)?
+        for (i, pixel) in pixels.enumerated() {
+            let start = view.ray(through: pixel)
+            if let hit = surface.brushPoint(from: start.origin, direction: start.direction) {
+                firstHit = (i, hit.position, hit.normal)
+                break
+            }
+        }
+        guard let first = firstHit else {
             throw ModelingError("The path does not start on the surface")
         }
-        return pixels.enumerated().map { i, pixel in
-            guard i > 0 else { return BrushSample(first.position, normal: first.normal, pressure: pressure?[0] ?? 1, tilt: tilt?[0], rotation: rotation?[0]) }
-            let ray = view.ray(through: pixel)
+        return (first.index..<pixels.count).map { i in
+            guard i > first.index else { return BrushSample(first.position, normal: first.normal, pressure: pressure?[i] ?? 1, tilt: tilt?[i], rotation: rotation?[i]) }
+            let ray = view.ray(through: pixels[i])
             let along = dot(first.position - ray.origin, forward) / dot(ray.direction, forward)
             return BrushSample(ray.origin + ray.direction * along, normal: first.normal, pressure: pressure?[i] ?? 1, tilt: tilt?[i], rotation: rotation?[i])
         }

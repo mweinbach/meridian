@@ -192,6 +192,7 @@ struct SculptStrokeReport: Encodable {
     var verticesDelta, facesDelta: Int?
     var quadsSplit: Int?
     var uvsDropped: Bool?
+    var misses: [SculptMissReport]?
     var hint: String?
 }
 
@@ -223,6 +224,7 @@ struct SculptReport: Encodable {
     var formGroup: Int32?
     var source: String?
     var landmarks: [String: V3]?
+    var missed: [SculptMissReport]?
     var undone, redone: Int?
     /// Edits this session can undo and redo, and the count of edits at each checkpoint.
     var undoable, redoable: Int?
@@ -234,6 +236,28 @@ struct SculptReport: Encodable {
         (undoable, redoable) = (history.position, history.entries.count - history.position)
         checkpoints = history.checkpoints.isEmpty ? nil : history.checkpoints
     }
+}
+
+/// A `BrushSurface` wrapper around a `Sculpt` that skips hidden face groups when casting rays.
+private struct VisibleBrushSurface: BrushSurface {
+    let sculpt: Sculpt
+    let hiding: Set<Int32>
+
+    func brushPoint(from origin: V3, direction: V3) -> (position: V3, normal: V3)? {
+        sculpt.raycast(from: origin, direction: direction, frontOnly: true, hiding: hiding).map { ($0.position, $0.normal) }
+    }
+    func brushPoint(near p: V3) -> (position: V3, normal: V3)? {
+        sculpt.closest(to: p).map { ($0.position, $0.normal) }
+    }
+}
+
+/// One missed ray or pixel entry reported alongside hits in multi-ray sculpt operations.
+struct SculptMissReport: Encodable {
+    var index: Int?
+    var name: String?
+    let reason: String
+    var nearest: V3?
+    var distance: Float?
 }
 
 extension AgentSession {
@@ -295,8 +319,26 @@ extension AgentSession {
         return view
     }
 
-    /// The surface point a JSON point stands for: the nearest to [x,y,z], a landmark, or what a pixel of a picture shows.
-    func sculptHit(_ value: JSON, on sculpt: Sculpt, name: String, notes: SculptNotes, at place: String) throws -> Sculpt.Hit {
+    /// Describe a missed ray or pixel with reason and nearest surface point while keeping expected error phrases.
+    func sculptMissFault(for value: JSON, at place: String, reason: SculptRayMiss, nearest: V3?, distance: Float?) -> Fault {
+        var detail = "reason: \(reason.rawValue)"
+        if let nearest {
+            detail += ", nearest: [\(SculptFormat.number(Double(nearest.x))), \(SculptFormat.number(Double(nearest.y))), \(SculptFormat.number(Double(nearest.z)))]"
+        }
+        if let distance {
+            detail += ", distance: \(SculptFormat.number(Double(distance))) m"
+        }
+        if case .object(let fields) = value, let fromVal = fields["from"], let from: V3 = try? fromVal.vector(place + ".from") {
+            return Fault("\(place): the ray from [\(from.x), \(from.y), \(from.z)] meets nothing of the sculpt (\(detail))")
+        }
+        if case .object(let fields) = value, let pixVal = fields["pixel"], let pixel: V2 = try? pixVal.vector(place + ".pixel") {
+            return Fault("\(place): nothing of the sculpt is under [\(pixel.x), \(pixel.y)] in that picture (\(detail))")
+        }
+        return Fault("\(place): meets nothing of the sculpt (\(detail))")
+    }
+
+    /// Resolve a JSON point to a hit or a classified ray miss. Malformed input still throws `Fault`.
+    func sculptRayHit(_ value: JSON, on sculpt: Sculpt, name: String, notes: SculptNotes, at place: String) throws -> SculptRayResult {
         let near: V3
         switch value {
         case .array: near = try value.vector(place)
@@ -311,26 +353,27 @@ extension AgentSession {
             guard [from, direction].allSatisfy({ abs($0.x) <= 1e6 && abs($0.y) <= 1e6 && abs($0.z) <= 1e6 }), direction != .zero else {
                 throw Fault("\(place): from must be finite and within ±1000000 meters, and direction not zero")
             }
-            let hidden = sculptDesk.hidden[name] ?? []
-            guard let hit = sculpt.raycast(from: from, direction: direction, hiding: hidden) else {
-                throw Fault("\(place): the ray from [\(from.x), \(from.y), \(from.z)] meets nothing of the sculpt")
-            }
-            return hit
+            return sculpt.castRay(from: from, direction: direction, hiding: sculptDesk.hidden[name] ?? [])
         case .object(let fields):
             guard fields["pixel"] != nil, Set(fields.keys).isSubset(of: ["pixel", "preview", "view"]) else {
                 throw Fault("\(place): a point is [x,y,z], a landmark name, {pixel: [u,v], preview: a picture's name} or {from: [x,y,z], direction: [x,y,z]}")
             }
             let pixel: V2 = try fields["pixel"]!.vector(place + ".pixel")
             let ray = try sculptView(fields, for: name, sculpt: sculpt, at: place).ray(through: pixel)
-            let hidden = sculptDesk.hidden[name] ?? []
-            guard let hit = sculpt.raycast(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: hidden) else {
-                throw Fault("\(place): nothing of the sculpt is under [\(pixel.x), \(pixel.y)] in that picture")
-            }
-            return hit
+            return sculpt.castRay(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: sculptDesk.hidden[name] ?? [])
         default: throw Fault("\(place): a point is [x,y,z], a landmark name, {pixel: [u,v], preview: a picture's name} or {from: [x,y,z], direction: [x,y,z]}")
         }
         guard abs(near.x) <= 1e6, abs(near.y) <= 1e6, abs(near.z) <= 1e6, let hit = sculpt.closest(to: near) else { throw Fault("\(place) must be finite and within ±1000000 meters") }
-        return hit
+        return .hit(hit)
+    }
+
+    /// The surface point a JSON point stands for: the nearest to [x,y,z], a landmark, or what a pixel of a picture shows.
+    func sculptHit(_ value: JSON, on sculpt: Sculpt, name: String, notes: SculptNotes, at place: String) throws -> Sculpt.Hit {
+        switch try sculptRayHit(value, on: sculpt, name: name, notes: notes, at: place) {
+        case .hit(let hit): return hit
+        case .miss(let reason, let nearest, let distance):
+            throw sculptMissFault(for: value, at: place, reason: reason, nearest: nearest, distance: distance)
+        }
     }
 
     /// A point in space: [x,y,z] as given, or the surface point of a landmark or a pixel.
@@ -352,14 +395,40 @@ extension AgentSession {
         return fields
     }
 
-    private func sculptPath(_ value: JSON, for name: String, sculpt: Sculpt, notes: SculptNotes, at place: String) throws -> BrushPath {
+    private func sculptPath(_ value: JSON, for name: String, sculpt: Sculpt, notes: SculptNotes, at place: String) throws -> (path: BrushPath, misses: [SculptMissReport]) {
         guard case .object(var fields) = value else { throw Fault("\(place) must be an object") }
+        var misses: [SculptMissReport] = []
         if case .array(let points)? = fields["points"] {
-            fields["points"] = .array(try points.enumerated().map { i, point in
-                if case .array = point { return point }
-                let p = try sculptPoint(point, on: sculpt, name: name, notes: notes, at: "\(place).points[\(i)]")
-                return .array([p.x, p.y, p.z].map { .real(Double($0)) })
-            })
+            var kept: [JSON] = [], keptIndices: [Int] = []
+            var firstFault: Fault?
+            for (i, point) in points.enumerated() {
+                if case .array = point {
+                    kept.append(point)
+                    keptIndices.append(i)
+                    continue
+                }
+                let entryPlace = "\(place).points[\(i)]"
+                switch try sculptRayHit(point, on: sculpt, name: name, notes: notes, at: entryPlace) {
+                case .hit(let hit):
+                    let p = hit.position
+                    kept.append(.array([p.x, p.y, p.z].map { .real(Double($0)) }))
+                    keptIndices.append(i)
+                case .miss(let reason, let nearest, let distance):
+                    misses.append(SculptMissReport(index: i, reason: reason.rawValue, nearest: nearest, distance: distance))
+                    if firstFault == nil { firstFault = sculptMissFault(for: point, at: entryPlace, reason: reason, nearest: nearest, distance: distance) }
+                }
+            }
+            if !points.isEmpty && kept.isEmpty, let firstFault { throw firstFault }
+            if !misses.isEmpty {
+                fields["points"] = .array(kept)
+                for key in ["pressure", "tilt", "rotation"] {
+                    if case .array(let arr)? = fields[key], arr.count == points.count {
+                        fields[key] = .array(keptIndices.map { arr[$0] })
+                    }
+                }
+            } else {
+                fields["points"] = .array(kept)
+            }
         }
         var view: InspectionView?
         if fields["pixels"] != nil {
@@ -371,7 +440,16 @@ extension AgentSession {
         var path = try decodeSculpt(BrushPath.self, .object(fields), at: place)
         path.view = view
         do { try path.validate() } catch let error as ModelingError { throw Fault("\(place): \(error.description)") }
-        return path
+        if let pixels = path.pixels, let view {
+            let hidden = sculptDesk.hidden[name] ?? []
+            for (i, pixel) in pixels.enumerated() {
+                let ray = view.ray(through: pixel)
+                if case .miss(let reason, let nearest, let distance) = sculpt.castRay(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: hidden) {
+                    misses.append(SculptMissReport(index: i, reason: reason.rawValue, nearest: nearest, distance: distance))
+                }
+            }
+        }
+        return (path, misses)
     }
 
     // MARK: Reports
@@ -493,7 +571,7 @@ extension AgentSession {
 
     /// One requested stroke as the strokes the engine takes: one per run of its path on the surface.
     private func sculptPieces(_ value: JSON, at place: String, shared: JSON?, sharedDetail: JSON?, name: String, sculpt: Sculpt,
-                              notes: SculptNotes) throws -> [SculptStroke] {
+                              notes: SculptNotes) throws -> (pieces: [SculptStroke], misses: [SculptMissReport]) {
         guard case .object(var fields) = value else { throw Fault("\(place) must be an object") }
         let pathValue = fields.removeValue(forKey: "path"), move = fields.removeValue(forKey: "move"), pull = fields.removeValue(forKey: "pull")
         let pressureCurve = fields.removeValue(forKey: "pressureCurve")
@@ -507,9 +585,10 @@ extension AgentSession {
         }
         let fraction = geometry.removeValue(forKey: "pictureRadius")
         var path: BrushPath?
+        var pathMisses: [SculptMissReport] = []
         if let pathValue {
             guard geometry["samples"] == nil else { throw Fault("\(place): give path or stroke.samples, one of them") }
-            path = try sculptPath(pathValue, for: name, sculpt: sculpt, notes: notes, at: "\(place).path")
+            (path, pathMisses) = try sculptPath(pathValue, for: name, sculpt: sculpt, notes: notes, at: "\(place).path")
         } else if geometry["samples"] == nil {
             throw Fault("\(place): give a path: {points: [[x,y,z],...]} or {pixels: [[u,v],...], preview: a picture's name}")
         }
@@ -524,9 +603,10 @@ extension AgentSession {
             }
             // The size of the picture at the depth where the path first meets the surface.
             let camera = view.camera
+            let hidden = sculptDesk.hidden[name] ?? []
             let depth = pixels.lazy.compactMap { pixel -> Float? in
                 let ray = view.ray(through: pixel)
-                return sculpt.raycast(from: ray.origin, direction: ray.direction, frontOnly: true).map { dot($0.position - ray.origin, camera.forward) }
+                return sculpt.raycast(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: hidden).map { dot($0.position - ray.origin, camera.forward) }
             }.first
             guard let depth else { throw Fault("\(place): the path does not meet the surface") }
             radius = Float(share) * 2 * tanf(camera.fovY * 0.5) * depth
@@ -540,8 +620,9 @@ extension AgentSession {
         do {
             try stroke.validate()
             if let path {
+                let surface = VisibleBrushSurface(sculpt: sculpt, hiding: sculptDesk.hidden[name] ?? [])
                 if stroke.brush.followsPointer {
-                    var samples = try path.dragSamples(on: sculpt)
+                    var samples = try path.dragSamples(on: surface)
                     if move != nil || pull != nil {
                         guard samples.count == 1, (move == nil) != (pull == nil) else {
                             throw Fault("\(place): move or pull, one of them, carries a path of one point")
@@ -560,7 +641,7 @@ extension AgentSession {
                     pieces = [stroke]
                 } else {
                     guard move == nil, pull == nil else { throw Fault("\(place): move and pull are for the brushes that drag: grab, elastic, snakeHook, thumb and twist") }
-                    pieces = try path.samples(on: sculpt, step: stroke.stroke.radius * 0.25).map { run in
+                    pieces = try path.samples(on: surface, step: stroke.stroke.radius * 0.25).map { run in
                         var piece = stroke
                         piece.stroke.samples = run
                         return piece
@@ -575,7 +656,7 @@ extension AgentSession {
         } catch let error as ModelingError {
             throw Fault("\(place) (\(stroke.brush.rawValue)): \(error.description)")
         }
-        return pieces
+        return (pieces, pathMisses)
     }
 
     private func sculptStrokes(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
@@ -588,8 +669,8 @@ extension AgentSession {
         var edge = start.statistics().meanEdge
         for (i, request) in requests.enumerated() {
             let place = "strokes[\(i)]"
-            var pieces = try sculptPieces(request, at: place, shared: a.fields["symmetry"], sharedDetail: a.fields["detail"],
-                                          name: name, sculpt: sculpt, notes: notes)
+            var (pieces, pathMisses) = try sculptPieces(request, at: place, shared: a.fields["symmetry"], sharedDetail: a.fields["detail"],
+                                                        name: name, sculpt: sculpt, notes: notes)
             if target.multiresBefore != nil, pieces.contains(where: { $0.detail != nil || $0.brush == .simplify }) {
                 throw Fault("\(place): sculpt \(name) has subdivision levels, and dynamic topology (detail or the simplify brush) rebuilds its faces. Export a level with multiresExport first")
             }
@@ -643,6 +724,7 @@ extension AgentSession {
                                             uvsDropped: entryUVs ? true : nil)
                 edge = sculpt.statistics().meanEdge
             }
+            if !pathMisses.isEmpty { report.misses = pathMisses }
             reports.append(report)
             laid += 1
         }
@@ -658,7 +740,7 @@ extension AgentSession {
         let name = try a.string("name"), target = try prepareSculptTarget(name, a), start = target.start, notes = game.sculptNotes(name)
         let key = ["sculptFilter": "filter", "sculptMask": "mask", "sculptGroups": "groups", "sculptTransform": "transform"][op]!
         guard case .object(let fields)? = a.fields[key] else { throw Fault("\(key) must be an object") }
-        var sculpt = start
+        var sculpt = start, missed: [SculptMissReport] = []
         let visibility = sculptVisibleGroups(for: name, on: start)
         do {
             switch op {
@@ -670,7 +752,9 @@ extension AgentSession {
                 }
                 try sculpt.apply(filter)
             case "sculptMask":
-                try sculpt.apply(resolveSculptMask(fields, on: start, name: name, notes: notes, at: key))
+                let resolved = try resolveSculptMask(fields, on: start, name: name, notes: notes, at: key)
+                missed = resolved.missed
+                try sculpt.apply(resolved.mask)
             default:
                 let placed = try sculptPoints(in: fields, ["pivot"], on: start, name: name, notes: notes, at: key)
                 var transform = try decodeSculpt(SculptTransform.self, .object(placed), at: key)
@@ -683,7 +767,9 @@ extension AgentSession {
         } catch let error as ModelingError {
             throw Fault("\(key): \(error.description)")
         }
-        return try settleSculptTarget(name, target: target, to: sculpt, label: op, a, renderer: renderer)
+        var report = try settleSculptTarget(name, target: target, to: sculpt, label: op, a, renderer: renderer)
+        if !missed.isEmpty { report.missed = missed }
+        return report
     }
 
     // MARK: New skins
@@ -691,7 +777,7 @@ extension AgentSession {
     private func sculptSymmetry(_ a: Arguments) throws -> String? {
         guard a.fields["symmetry"] != nil else { return nil }
         let axis = try a.string("symmetry")
-        guard ["x", "y", "z"].contains(axis) else { throw Fault("symmetry must be x, y or z") }
+        guard ["x", "y", "z"].contains(axis) else { throw Fault("Unknown symmetry \(axis). Use one of: x, y, z") }
         return axis
     }
 
@@ -703,7 +789,10 @@ extension AgentSession {
             throw Fault("Sculpt \(name) is multiresolution; sculptForm rebuilds topology. Export a level with multiresExport or reproject onto a new cage with multiresReproject")
         }
         let modeName = try a.string("mode", default: "add")
-        guard let mode = SculptFormMode(rawValue: modeName) else { throw Fault("mode must be add, carve or intersect, not \(modeName)") }
+        guard let mode = SculptFormMode(rawValue: modeName) else {
+            let allowed = SculptFormMode.allCases.map(\.rawValue).joined(separator: ", ")
+            throw Fault("Unknown mode \(modeName). Use one of: \(allowed)")
+        }
         var options = VoxelRemeshOptions(project: 1, smooth: try a.integer("smooth", default: 0), symmetry: try sculptSymmetry(a), threads: sculptThreads)
         let size = try a.float("size", default: start.steadyVoxelSize)
         guard size > 0 else { throw Fault("size must be above 0 metres") }

@@ -125,7 +125,8 @@ extension AgentSession {
         let size = try a.float("size", default: 0)
         let modeName = try a.string("mode", default: "both")
         guard let mode = SculptDetail.Mode(rawValue: modeName) else {
-            throw Fault("mode must be refine, coarsen or both, not \(modeName)")
+            let allowed = SculptDetail.Mode.allCases.map(\.rawValue).joined(separator: ", ")
+            throw Fault("Unknown mode \(modeName). Use one of: \(allowed)")
         }
         let collapseRatio = try a.float("collapseRatio", default: 0.4)
         let passes = try a.integer("passes", default: 4)
@@ -184,7 +185,8 @@ extension AgentSession {
         }
         let modeName = try a.string("mode", default: "remove")
         guard let mode = SculptTrim.Mode(rawValue: modeName) else {
-            throw Fault("mode must be remove or keep, not \(modeName)")
+            let allowed = SculptTrim.Mode.allCases.map(\.rawValue).joined(separator: ", ")
+            throw Fault("Unknown mode \(modeName). Use one of: \(allowed)")
         }
         let orthographic = try a.bool("orthographic", default: false)
         let detail: Float? = a.fields["detail"] != nil ? try a.float("detail", default: 0) : nil

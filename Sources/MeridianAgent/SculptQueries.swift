@@ -49,13 +49,17 @@ struct SculptInfoReport: Encodable {
 struct SculptProbeReport: Encodable {
     struct Point: Encodable {
         let index: Int
-        let position, normal: V3
-        let face: Int
-        let group: Int32
-        let mask, curvature: Float
+        let hit: Bool
+        var position, normal: V3?
+        var face: Int?
+        var group: Int32?
+        var mask, curvature: Float?
         var thickness: Float?
         /// How far the surface point is from a point given in space.
         var offset: Float?
+        var miss: String?
+        var nearest: V3?
+        var distance: Float?
     }
     struct Pair: Encodable {
         let from, to: Int
@@ -135,24 +139,33 @@ extension AgentSession {
         let name = try a.string("name"), sculpt = try sculptNamed(name), notes = game.sculptNotes(name)
         let asked = try a.array("points")
         guard (1...64).contains(asked.count) else { throw Fault("points takes 1...64 points") }
-        var probes: [SculptProbe] = [], points: [SculptProbeReport.Point] = []
+        var probes: [SculptProbe] = [], hitIndices: [Int] = [], points: [SculptProbeReport.Point] = []
+        var firstFault: Fault?
         for (i, value) in asked.enumerated() {
             let place = "points[\(i)]"
-            let hit = try sculptHit(value, on: sculpt, name: name, notes: notes, at: place)
-            let probe = sculpt.probe(hit)
-            var point = SculptProbeReport.Point(index: i, position: probe.position, normal: probe.normal, face: probe.face, group: probe.group,
-                                                mask: probe.mask, curvature: probe.curvature, thickness: probe.thickness)
-            if case .array = value { point.offset = hit.distance }
-            probes.append(probe)
-            points.append(point)
+            switch try sculptRayHit(value, on: sculpt, name: name, notes: notes, at: place) {
+            case .hit(let hit):
+                let probe = sculpt.probe(hit)
+                var point = SculptProbeReport.Point(index: i, hit: true, position: probe.position, normal: probe.normal,
+                                                    face: probe.face, group: probe.group, mask: probe.mask,
+                                                    curvature: probe.curvature, thickness: probe.thickness)
+                if case .array = value { point.offset = hit.distance }
+                probes.append(probe)
+                hitIndices.append(i)
+                points.append(point)
+            case .miss(let reason, let nearest, let distance):
+                points.append(SculptProbeReport.Point(index: i, hit: false, miss: reason.rawValue, nearest: nearest, distance: distance))
+                if firstFault == nil { firstFault = sculptMissFault(for: value, at: place, reason: reason, nearest: nearest, distance: distance) }
+            }
         }
+        if probes.isEmpty, let firstFault { throw firstFault }
         let measured = Sculpt.measureProbes(probes)
         var report = SculptProbeReport(name: name, points: points)
         if !measured.pairs.isEmpty {
-            report.pairs = measured.pairs.map { .init(from: $0.from, to: $0.to, distance: $0.distance, normalAngle: $0.normalAngle) }
+            report.pairs = measured.pairs.map { .init(from: hitIndices[$0.from], to: hitIndices[$0.to], distance: $0.distance, normalAngle: $0.normalAngle) }
         }
         if !measured.corners.isEmpty {
-            report.corners = measured.corners.map { .init(at: $0.at, angle: $0.angle) }
+            report.corners = measured.corners.map { .init(at: hitIndices[$0.at], angle: $0.angle) }
         }
         return report
     }
@@ -161,23 +174,38 @@ extension AgentSession {
         let name = try a.string("name"), sculpt = try sculptNamed(name), before = game.sculptNotes(name)
         let history = try sculptHistory(name)
         var notes = before
+        var removedAny = false
         if a.fields["remove"] != nil {
             for (i, item) in try a.array("remove").enumerated() {
                 guard case .string(let landmark) = item else { throw Fault("remove[\(i)] must be a landmark's name") }
                 guard notes.landmarks.removeValue(forKey: landmark) != nil else { throw Fault("Sculpt \(name) has no landmark named \(landmark)") }
+                removedAny = true
             }
         }
+        var missed: [SculptMissReport] = []
         if let set = a.fields["set"] {
             guard case .object(let entries) = set else { throw Fault("set must be an object of landmark name to point") }
+            var placedCount = 0
+            var firstFault: Fault?
             // Each new landmark is placed on the sculpt with the landmarks it already had, so one may be given by another.
             for landmark in entries.keys.sorted() {
                 try Sculpt.validateLandmarkName(landmark)
-                let hit = try sculptHit(entries[landmark]!, on: sculpt, name: name, notes: before, at: "set.\(landmark)")
-                notes.landmarks[landmark] = SculptLandmark(vertices: hit.vertices, weights: hit.weights)
+                let place = "set.\(landmark)"
+                let value = entries[landmark]!
+                switch try sculptRayHit(value, on: sculpt, name: name, notes: before, at: place) {
+                case .hit(let hit):
+                    notes.landmarks[landmark] = SculptLandmark(vertices: hit.vertices, weights: hit.weights)
+                    placedCount += 1
+                case .miss(let reason, let nearest, let distance):
+                    missed.append(SculptMissReport(name: landmark, reason: reason.rawValue, nearest: nearest, distance: distance))
+                    if firstFault == nil { firstFault = sculptMissFault(for: value, at: place, reason: reason, nearest: nearest, distance: distance) }
+                }
             }
+            if !entries.isEmpty && placedCount == 0 && !removedAny, let firstFault { throw firstFault }
         }
         do { try notes.validate(on: sculpt) } catch let error as ModelingError { throw Fault(error.description) }
         var report = try sculptReport(name, sculpt, since: nil, notes: notes, a, renderer: renderer)
+        if !missed.isEmpty { report.missed = missed }
         var places: [String: V3] = [:]
         for (key, landmark) in notes.landmarks { places[key] = sculpt.position(of: landmark) }
         report.landmarks = places

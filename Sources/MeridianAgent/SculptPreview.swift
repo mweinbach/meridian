@@ -81,7 +81,7 @@ extension AgentSession {
             if lookFields["cavity"] == nil { lookFields["cavity"] = .real(0.5) }
             let look = try Arguments(fields: lookFields).modelingView(), sides = try p.sides(), grid = try p.bool("grid", default: false)
             let show = try p.string("show", default: "none"), tinted = try p.bool("difference", default: false)
-            guard ["none", "mask", "groups"].contains(show) else { throw Fault("show must be mask or groups") }
+            guard ["none", "mask", "groups"].contains(show) else { throw Fault("Unknown show \(show). Use one of: mask, groups, none") }
             guard !tinted || show == "none" else { throw Fault("Choose difference or show, one of them") }
             guard !look.isScene || (!tinted && show == "none") else {
                 throw Fault("difference and show are drawn by the modeling shadings: use clay, matcap or normals, not scene")
@@ -130,6 +130,9 @@ extension AgentSession {
             view.size = sculpt.viewSize(from: angles, target: (low + high) * 0.5, width: cells[0].width, height: cells[0].height)
             try view.validate()
             let backdrop = V3(0.034, 0.043, 0.06), backend = try p.string("backend", default: "software")
+            guard backend == "software" || backend == "metal" else {
+                throw Fault("Unknown backend \(backend). Use one of: software, metal")
+            }
             var pictures: [PreviewPicture] = [], image: HDRFrame
             if let sides {
                 var tiles: [HDRFrame] = []
