@@ -35,7 +35,7 @@ extension Assets {
         var inputs = PolyModifierInputs()
         if let key = recipe.text?.font { inputs.fonts[key] = fonts[key] }
         for reference in recipe.references {
-            let label = "Edit \(reference.edit) (\(recipe.edits?[reference.edit].kind ?? "boolean"))"
+            let label = reference.edit < 0 ? "Retopology target" : "Edit \(reference.edit) (\(recipe.edits?[reference.edit].kind ?? "boolean"))"
             switch reference.kind {
             case .texture:
                 guard let map = textures[reference.name] else { throw ModelingError("\(label): no texture named \(reference.name)") }
@@ -43,6 +43,10 @@ extension Assets {
             case .operand:
                 inputs.operands[PolyModifierInputs.key(reference.name, reference.part)] = try operand(reference, label: label)
             }
+        }
+        if let target = recipe.retopology {
+            try target.validate()
+            inputs.retopology = RetopologyContext(target, target: inputs.operands[PolyModifierInputs.key(target.target, target.part)]!)
         }
         return inputs
     }

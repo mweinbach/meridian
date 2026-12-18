@@ -283,7 +283,7 @@ extension PolyMesh {
             return try deleting(PolySelection(.face, gone))
         case "selection": return try storing(picked, as: edit.modifier.name!)
         case "triangulate": return try triangulated(as_(.face), mode: edit.mode ?? "clip")
-        default: throw ModelingError("Unknown edit: \(edit.kind)")
+        default: return try retopologyEdit(edit, picked, inputs: inputs)
         }
     }
 

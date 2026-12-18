@@ -57,12 +57,13 @@ extension ShapeRecipe {
     }
 
     /// The recipe after its first `count` entries are applied: `polygons`, their
-    /// result, becomes the base, those entries go, the rest and the smoothing stay.
+    /// result, becomes the base, those entries go, the rest, the smoothing and the retopology target stay.
     public func applying(_ polygons: PolyMesh, through count: Int) -> ShapeRecipe {
         var next = ShapeRecipe(kind: "polygons", smoothing: smoothing)
         next.base = polygons
         let rest = Array((edits ?? []).dropFirst(count))
         next.edits = rest.isEmpty ? nil : rest
+        next.retopology = retopology
         return next
     }
 }

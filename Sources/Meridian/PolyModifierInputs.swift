@@ -9,6 +9,8 @@ public struct PolyModifierInputs: Sendable {
     public var textures: [String: Texture2D]
     /// Font assets that text shapes read.
     public var fonts: [String: FontFile] = [:]
+    /// The surface a retopology cage is drawn on, when the shape names one.
+    public var retopology: RetopologyContext?
 
     public init(operands: [String: PolyMesh] = [:], textures: [String: Texture2D] = [:]) {
         self.operands = operands
@@ -60,8 +62,13 @@ public struct ShapeReference: Hashable, Sendable {
 
 public extension ShapeRecipe {
     /// Boolean and shrinkwrap operands, array caps and displacement textures, in stack order, each once.
+    /// A retopology target comes first, with edit -1.
     var references: [ShapeReference] {
         var result: [ShapeReference] = [], seen = Set<String>()
+        if let target = retopology {
+            seen.insert("o" + PolyModifierInputs.key(target.target, target.part))
+            result.append(ShapeReference(kind: .operand, name: target.target, part: target.part, edit: -1))
+        }
         for (i, edit) in (edits ?? []).enumerated() {
             if let name = edit.modifier.operand {
                 let key = "o" + PolyModifierInputs.key(name, edit.modifier.operandPart)
@@ -87,6 +94,7 @@ public extension ShapeRecipe {
         var copy = self
         if copy.source == old { copy.source = name }
         if copy.text?.font == old { copy.text?.font = name }
+        if copy.retopology?.target == old { copy.retopology?.target = name }
         copy.edits = edits?.map { edit in
             var edit = edit
             if edit.modifier.operand == old { edit.modifier.operand = name }
