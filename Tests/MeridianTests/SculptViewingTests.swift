@@ -514,4 +514,39 @@ final class SculptViewingTests: XCTestCase {
         options.resolution = 1
         XCTAssertThrowsError(try ball.voxelRemeshed(options))
     }
+
+    // MARK: Retopology and size
+
+    func testRetopologyLaysACageOverTheSculpt() throws {
+        var ball = try Sculpt(SculptFixtures.ball(32))
+        try ball.apply(SculptStroke(.draw, BrushStroke(samples: [BrushSample(V3(0, 1, 0))], radius: 0.5, strength: 1)))
+        let (cage, report) = try ball.retopologized(QuadRemeshOptions(quads: 300))
+        XCTAssertEqual(Double(report.quads), 300, accuracy: 60)
+        XCTAssertTrue(cage.isClosed)
+        XCTAssertLessThan(report.distance, 0.06)
+        // A sculpt over the polygon limit goes through a voxel skin first and lands on the same form.
+        let skinned = try ball.retopologized(QuadRemeshOptions(quads: 300), threads: 4, polygonLimit: 100)
+        XCTAssertTrue(skinned.mesh.isClosed)
+        XCTAssertEqual(Double(skinned.report.quads), 300, accuracy: 60)
+        let (low, high) = skinned.mesh.bounds, (sourceLow, sourceHigh) = ball.bounds
+        XCTAssertLessThan(max(length(low - sourceLow), length(high - sourceHigh)), 0.05)
+        XCTAssertEqual(try ball.retopologized(QuadRemeshOptions(quads: 300)).mesh.positions, cage.positions)
+        XCTAssertThrowsError(try ball.retopologized(QuadRemeshOptions(quads: 2)))
+    }
+
+    func testSizeIsWhatCreatingTheSculptMakes() throws {
+        let game = Game(terrain: false)
+        var sheet = try SculptFixtures.ball(6)
+        sheet = try sheet.applying(PolyEdit(kind: "delete", select: PolySelector(kind: "normal", element: .face, direction: V3(0, 1, 0))))
+        for (name, mesh) in [("ball", try SculptFixtures.ball(6)), ("open", sheet)] {
+            for levels in 0...2 {
+                let size = try game.sculptSize(from: .polygons(mesh), subdivide: levels)
+                let made = try game.createSculpt("\(name)\(levels)", from: .polygons(mesh), subdivide: levels, path: "\(name)\(levels).sculpt")
+                XCTAssertEqual(size.vertices, made.vertexCount, "\(name) at \(levels) levels")
+                XCTAssertEqual(size.faces, made.faceCount, "\(name) at \(levels) levels")
+            }
+        }
+        XCTAssertThrowsError(try game.sculptSize(from: .polygons(sheet), subdivide: 7))
+        XCTAssertThrowsError(try game.sculptSize(from: .shape("nothing")))
+    }
 }
