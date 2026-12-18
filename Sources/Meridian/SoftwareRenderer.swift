@@ -36,7 +36,8 @@ public final class SoftwareRenderer: Sendable {
         let foam = Draw.whitewater(in: visible, forward: view.forward)
         let draws = foam.isEmpty ? visible : visible.filter { $0.material.kind != .whitewater } + foam
         let coastal = scene.ocean.map { $0.hasCoastalSurface && scene.camera.position.y > $0.level } ?? false
-        let batch = Batch(view, draws, softContact: !foam.isEmpty && coastal && draws.contains { $0.material.kind == .water })
+        let batch = Batch(view, draws, softContact: !foam.isEmpty && coastal && draws.contains { $0.material.kind == .water },
+                          wet: (scene.weather?.wetness ?? 0) > 0.001)
         let frost = SoftwareFrost(width: view.width, height: view.height, side: tileSide, draws: draws)
         let lighting = SoftwareLighting(scene, extent: view.extent, shadows: shadows, reflection: reflection,
                                         emitters: emitters)
@@ -186,7 +187,7 @@ private struct Batch {
     let softContact: Bool
     var triangles: [Triangle] = []
 
-    init(_ view: Projection, _ draws: [Draw], softContact: Bool) {
+    init(_ view: Projection, _ draws: [Draw], softContact: Bool, wet: Bool = false) {
         self.softContact = softContact
         hasWater = draws.contains { $0.material.kind == .water || $0.material.kind == .liquid }
         hasRain = draws.contains { $0.material.isRainStreak }
@@ -212,7 +213,8 @@ private struct Batch {
             } else { spans.append(RasterSpan(draw.mesh)) }
             let water = draw.material.kind == .water
             let needsBasis = draw.material.kind == .hair || draw.material.corneaRadius > 0 ||
-                (draw.material.normalMap != nil && !water && draw.material.kind != .terrain)
+                (draw.material.normalMap != nil && !water && draw.material.kind != .terrain) ||
+                (wet && (draw.material.kind == .skin || draw.material.kind == .fabric))
             let source = draw.mesh.vertices
             for span in spans {
                 vertices.removeAll(keepingCapacity: true)
@@ -677,11 +679,14 @@ private struct TangentFrame {
     }
 
     func mapped(_ normal: V3, _ encoded: V3) -> V3 {
+        mappedSigned(normal, encoded * 2 - V3(repeating: 1))
+    }
+
+    func mappedSigned(_ normal: V3, _ m: V3) -> V3 {
         let t = normalized(tangent - normal * dot(normal, tangent))
         let b = cross(normal, t)
         let handedness = dot(b, bitangent)
         guard handedness != 0 else { return normal }
-        let m = encoded * 2 - V3(repeating: 1)
         let n = t * m.x + b * (handedness > 0 ? m.y : -m.y) + normal * m.z
         return n == .zero ? normal : normalized(n)
     }
@@ -796,6 +801,11 @@ private extension Triangle {
         surface.applyWeather(weather.wetness)
         if crown { surface.roughness = 1 }
         surface.applyBasinFilm(lighting, material: material, at: position)
+        surface.applyWaterFilm(lighting, kind: material.kind, wetness: weather.wetness, at: position, uv: coords, dXZ: {
+            let dpdx = (view.rayStep - ray * (gradientX.z * z)) * z
+            let dpdy = (view.up * -view.rowStep - ray * (gradientY.z * z)) * z
+            return (V2(dpdx.x, dpdx.z), V2(dpdy.x, dpdy.z))
+        }, mappedNormal: basis.mappedSigned)
         var emitted: V3?
         if let map = material.emissionMap, material.emission != .zero {
             let texel = box?.rgb(map) ?? fork?.rgb(map) ?? coords.rgb(map)
