@@ -84,14 +84,30 @@ public struct SculptLens: Codable, Sendable, Equatable {
 
 extension Sculpt {
     /// Mean edge length of the surface when it was built, in meters.
-    public var edgeLength: Float { topology.edgeLength }
+    public var edgeLength: Float { dynamic?.edgeLength ?? topology.edgeLength }
 
     /// What a viewer that shows `other` must bring up to date to show this
     /// state: the pages the two do not share. Nil when they are different
     /// surfaces, with other vertices or faces, which a viewer takes whole.
     /// `bounds` is left out.
     public func update(since other: Sculpt) -> SculptUpdate? {
-        guard topology === other.topology else { return nil }
+        if let d = dynamic, let od = other.dynamic, d.identity === od.identity {
+            var update = SculptUpdate()
+            let positions = vertices.replaced(since: other.vertices)
+            let sh = normals.replaced(since: other.normals)
+            let corners = d.vertexCorner.replaced(since: od.vertexCorner)
+            update.vertexPages = (positions + sh + corners).filter { $0 < pageCount }.sorted().uniqued()
+            let fDiff = d.faces.replaced(since: od.faces)
+            let tDiff = d.twins.replaced(since: od.twins)
+            update.trianglePages = (fDiff + tDiff).filter { $0 < d.facePageCount }.sorted().uniqued()
+            update.facePages = groups.replaced(since: other.groups).filter { $0 < groups.pages.count }.sorted().uniqued()
+            update.topologyChanged = d.topologyVersion != od.topologyVersion
+                || !fDiff.isEmpty || !corners.isEmpty
+                || vertexSlotCount != other.vertexSlotCount || faceSlotCount != other.faceSlotCount
+            update.moved = update.topologyChanged || !positions.isEmpty
+            return update
+        }
+        guard dynamic == nil, other.dynamic == nil, topology === other.topology else { return nil }
         var update = SculptUpdate()
         let positions = vertices.replaced(since: other.vertices)
         update.vertexPages = (positions + normals.replaced(since: other.normals)).sorted().uniqued()
@@ -104,7 +120,20 @@ extension Sculpt {
     /// range, for a viewer that tints them. A vertex shows the highest
     /// group among the faces around it.
     public func meshPaint(_ range: Range<Int>) -> (masks: [Float], groups: [Int32]) {
-        let layout = topology.layout, view = view, n = vertexCount, groups = groups
+        let view = view, groups = groups
+        if dynamic != nil {
+            var masks = [Float](repeating: 0, count: range.count), shown = [Int32](repeating: 0, count: range.count)
+            for i in 0..<range.count {
+                let v = range.lowerBound + i
+                guard view.isAlive(v) else { continue }
+                masks[i] = view.vertex(v).w
+                var group: Int32 = 0
+                view.forEachNeighbor(v) { _, f in if f >= 0 { group = max(group, groups[Int(f)]) } }
+                shown[i] = group
+            }
+            return (masks, shown)
+        }
+        let layout = topology.layout, n = vertexCount
         var masks = [Float](repeating: 0, count: range.count), shown = [Int32](repeating: 0, count: range.count)
         masks.withUnsafeMutableBufferPointer { maskBuffer in
             shown.withUnsafeMutableBufferPointer { groupBuffer in
@@ -129,6 +158,25 @@ extension Sculpt {
     /// face whose group is in `hiding` names one vertex three times, which
     /// draws nothing.
     public func meshTriangles(_ range: Range<Int>, hiding: Set<Int32> = []) -> (indices: [UInt32], polygonEdges: [UInt8]) {
+        if let d = dynamic {
+            var indices = [UInt32](repeating: 0, count: 3 * range.count)
+            let sides = [UInt8](repeating: 7, count: range.count)
+            guard !range.isEmpty else { return (indices, sides) }
+            let ft = d.faces.table
+            for i in 0..<range.count {
+                let f = range.lowerBound + i
+                let t = ft[f >> 8][f & 255]
+                guard t.x >= 0 else { continue }
+                let at = 3 * i
+                if !hiding.isEmpty, hiding.contains(groups[f]) {
+                    let a = UInt32(t.x)
+                    indices[at] = a; indices[at + 1] = a; indices[at + 2] = a
+                } else {
+                    indices[at] = UInt32(t.x); indices[at + 1] = UInt32(t.y); indices[at + 2] = UInt32(t.z)
+                }
+            }
+            return (indices, sides)
+        }
         let layout = topology.layout
         var indices = Array(layout.indices[(3 * range.lowerBound)..<(3 * range.upperBound)])
         let sides = Array(layout.sides[range])
@@ -149,6 +197,7 @@ extension Sculpt {
 
     /// The face a triangle of `mesh()` was cut from.
     public func meshFace(ofTriangle triangle: Int) -> Int {
+        if dynamic != nil { return triangle }
         let starts = topology.layout.faceTriangles
         var low = 0, high = faceCount
         while high - low > 1 {
@@ -163,6 +212,21 @@ extension SculptUpdate {
     /// Runs of the vertices of `Sculpt.mesh()` whose mask or shown face group
     /// may differ: the changed vertices, and the corners of the faces whose group changed.
     public func paintRanges(in sculpt: Sculpt) -> [Range<Int>] {
+        if let d = sculpt.dynamic {
+            guard !facePages.isEmpty || !trianglePages.isEmpty else { return meshRanges(in: sculpt) }
+            var pages = Set(vertexPages)
+            let touched = (facePages + trianglePages).sorted().uniqued()
+            for p in touched where p < d.facePageCount {
+                for f in d.faces.range(p) {
+                    let t = d.faces[f]
+                    guard t.x >= 0 else { continue }
+                    pages.insert(Int(t.x) >> 8); pages.insert(Int(t.y) >> 8); pages.insert(Int(t.z) >> 8)
+                }
+            }
+            var all = SculptUpdate()
+            all.vertexPages = pages.filter { $0 < sculpt.pageCount }.sorted()
+            return all.meshRanges(in: sculpt)
+        }
         guard !facePages.isEmpty else { return meshRanges(in: sculpt) }
         var pages = Set(vertexPages)
         let faces = sculpt.topology.faces, shift = SculptPages<V4>.shift
@@ -177,8 +241,21 @@ extension SculptUpdate {
         return all.meshRanges(in: sculpt)
     }
 
-    /// Runs of the triangles of `Sculpt.mesh()` cut from faces whose group changed.
+    /// Runs of the triangles of `Sculpt.mesh()` cut from faces whose group or connectivity changed.
     public func triangleRanges(in sculpt: Sculpt) -> [Range<Int>] {
+        if let d = sculpt.dynamic {
+            let pages = (trianglePages + facePages).sorted().uniqued()
+            let limit = d.faceSlotCount
+            var result: [Range<Int>] = []
+            for p in pages {
+                let lo = p << 8, hi = min(limit, (p + 1) << 8)
+                guard lo < hi else { continue }
+                let run = lo..<hi
+                if let last = result.last, last.upperBound == run.lowerBound { result[result.count - 1] = last.lowerBound..<run.upperBound }
+                else { result.append(run) }
+            }
+            return result
+        }
         let starts = sculpt.topology.layout.faceTriangles
         var result: [Range<Int>] = []
         for p in facePages {

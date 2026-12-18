@@ -164,6 +164,7 @@ extension Sculpt {
     /// The surface as editable polygons, vertices and faces in the sculpt's
     /// own order. Masks and groups do not carry over.
     public func polyMesh() throws -> PolyMesh {
+        if dynamic != nil { return try compacted().polyMesh() }
         guard triangleCount <= PolyMesh.maximumTriangles else {
             throw ModelingError("The sculpt has \(triangleCount) triangles; polygon edits take at most \(PolyMesh.maximumTriangles). Decimate it first")
         }
@@ -215,12 +216,46 @@ extension Sculpt {
     /// vertex `v` of the sculpt; copies for texture seams and part borders
     /// follow after `vertexCount`. Every mesh of one sculpt shares its triangles.
     public func mesh() -> Mesh {
+        if let d = dynamic {
+            let n = d.vertexSlotCount, m = d.faceSlotCount
+            let verts = meshVertices(0..<n)
+            var indices = [UInt32](repeating: 0, count: 3 * m)
+            let ft = d.faces.table
+            indices.withUnsafeMutableBufferPointer { buf in
+                nonisolated(unsafe) let out = buf.baseAddress!
+                for p in 0..<d.facePageCount {
+                    let r = d.faces.range(p), page = ft[p]
+                    for i in 0..<r.count {
+                        let t = page[i], at = 3 * (r.lowerBound + i)
+                        if t.x >= 0 {
+                            out[at] = UInt32(t.x); out[at + 1] = UInt32(t.y); out[at + 2] = UInt32(t.z)
+                        }
+                    }
+                }
+            }
+            return Mesh(vertices: verts, indices: indices, strandColumns: 0, polygonEdges: [UInt8](repeating: 7, count: m))
+        }
         let layout = topology.layout
         return layout.mesh(meshVertices(0..<(vertexCount + layout.extras.count)))
     }
 
     /// Vertices of `mesh()` in one range, as `SculptUpdate.meshRanges` lists them.
     public func meshVertices(_ range: Range<Int>) -> [Vertex] {
+        if dynamic != nil {
+            let view = view
+            return [Vertex](unsafeUninitializedCapacity: range.count) { buffer, done in
+                nonisolated(unsafe) let out = buffer.baseAddress!
+                sculptParallel((range.count + 4095) / 4096, grain: 4) { block in
+                    for i in (block * 4096)..<min(range.count, (block + 1) * 4096) {
+                        let v = range.lowerBound + i
+                        let p = view.position(v)
+                        let n = view.isAlive(v) ? view.normal(v) : V3(0, 1, 0)
+                        (out + i).initialize(to: Vertex(position: p, normal: n, uv: .zero))
+                    }
+                }
+                done = range.count
+            }
+        }
         let layout = topology.layout, view = view, n = vertexCount
         return [Vertex](unsafeUninitializedCapacity: range.count) { buffer, done in
             nonisolated(unsafe) let out = buffer.baseAddress

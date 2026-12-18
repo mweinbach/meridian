@@ -14,6 +14,8 @@ public struct Sculpt: Sendable {
     public static let pageSize = SculptPages<V4>.size
 
     let topology: SculptTopology
+    /// Present while dynamic topology mode is active; then `topology` is `SculptTopology.empty`.
+    var dynamic: SculptDynamic?
     /// Position, and the mask in `w`: 0 moves freely, 1 is held.
     var vertices: SculptPages<V4>
     /// Smooth unit normals, always current.
@@ -27,14 +29,37 @@ public struct Sculpt: Sendable {
     var base: SculptPages<V4>
     var digests = SculptDigests()
 
-    public var vertexCount: Int { topology.vertexCount }
-    public var faceCount: Int { topology.faceCount }
-    public var pageCount: Int { topology.pageCount }
-    public var triangleCount: Int { topology.triangleCount }
-    public var hasUVs: Bool { topology.uvs.count > 0 }
+    public var isDynamicTopology: Bool { dynamic != nil }
+    public var vertexCount: Int { dynamic?.liveVertexCount ?? topology.vertexCount }
+    public var faceCount: Int { dynamic?.liveFaceCount ?? topology.faceCount }
+    /// Total vertex slot count (equals `vertexCount` when dynamic topology is off or compact).
+    public var vertexSlotCount: Int { vertices.count }
+    /// Total face slot count (equals `faceCount` when dynamic topology is off or compact).
+    public var faceSlotCount: Int { dynamic?.faceSlotCount ?? topology.faceCount }
+    public var pageCount: Int { vertices.pages.count }
+    public var triangleCount: Int { dynamic?.liveFaceCount ?? topology.triangleCount }
+    public var hasUVs: Bool { dynamic == nil && topology.uvs.count > 0 }
+    public func isVertexAlive(_ v: Int) -> Bool { dynamic.map { $0.isVertexAlive(v) } ?? (v >= 0 && v < topology.vertexCount) }
+    public func isFaceAlive(_ f: Int) -> Bool { dynamic.map { $0.isFaceAlive(f) } ?? (f >= 0 && f < topology.faceCount) }
+
+    /// True when both sculpts belong to the same vertex/face slot storage (either the same static topology
+    /// or the same dynamic-topology lineage, so `SculptChange` and `SculptUpdate` can diff page by page).
+    public func sharesDynamicLineage(with other: Sculpt) -> Bool {
+        if let a = dynamic, let b = other.dynamic { return a.identity === b.identity }
+        return dynamic == nil && other.dynamic == nil && topology === other.topology
+    }
+
+    /// True when both sculpts have identical connectivity and vertex/face slot assignments (only positions/masks/groups may differ).
+    func sharesTopology(with other: Sculpt) -> Bool {
+        if let a = dynamic, let b = other.dynamic {
+            return a.identity === b.identity && a.topologyVersion == b.topologyVersion
+        }
+        return dynamic == nil && other.dynamic == nil && topology === other.topology
+    }
 
     init(topology: SculptTopology, vertices: SculptPages<V4>, groups: SculptPages<Int32>, base: SculptPages<V4>? = nil) {
         self.topology = topology
+        self.dynamic = nil
         self.vertices = vertices
         self.groups = groups
         self.base = base ?? vertices
@@ -48,31 +73,94 @@ public struct Sculpt: Sendable {
         refit(pages)
     }
 
+    init(dynamic: SculptDynamic, vertices: SculptPages<V4>, groups: SculptPages<Int32>, base: SculptPages<V4>? = nil) {
+        self.topology = .empty
+        self.dynamic = dynamic
+        self.vertices = vertices
+        self.groups = groups
+        self.base = base ?? vertices
+        self.normals = SculptPages(count: vertices.count, repeating: V3(0, 1, 0))
+        self.leafBase = 1
+        self.boxes = SculptPages(count: 0, repeating: RayBounds())
+        updateNormals(Array(0..<vertices.pages.count))
+    }
+
     // MARK: Reading
 
-    public func position(_ v: Int) -> V3 { vertices[v].xyz }
-    public func mask(_ v: Int) -> Float { vertices[v].w }
-    public func normal(_ v: Int) -> V3 { normals[v] }
-    public func group(_ f: Int) -> Int32 { groups[f] }
-    public func part(_ f: Int) -> Int { topology.parts.count > 0 ? Int(topology.parts[f]) : 0 }
-    public var positions: [V3] { vertices.elements().map(\.xyz) }
-    public var masks: [Float] { vertices.elements().map(\.w) }
-    public var faceGroups: [Int32] { groups.elements() }
-    /// Corners of a face, counterclockwise from outside: three or four vertices.
+    public func position(_ v: Int) -> V3 { isVertexAlive(v) ? vertices[v].xyz : .zero }
+    public func mask(_ v: Int) -> Float { isVertexAlive(v) ? vertices[v].w : 0 }
+    public func normal(_ v: Int) -> V3 { isVertexAlive(v) ? normals[v] : V3(0, 1, 0) }
+    public func group(_ f: Int) -> Int32 { isFaceAlive(f) ? groups[f] : 0 }
+    public func part(_ f: Int) -> Int {
+        if let d = dynamic { return d.isFaceAlive(f) && d.parts.count > 0 ? Int(d.parts[f]) : 0 }
+        return topology.parts.count > 0 ? Int(topology.parts[f]) : 0
+    }
+    public var positions: [V3] {
+        guard let d = dynamic, !d.isCompact else { return vertices.elements().map(\.xyz) }
+        var out: [V3] = []
+        out.reserveCapacity(d.liveVertexCount)
+        for v in 0..<d.vertexSlotCount where d.vertexCorner[v] >= 0 { out.append(vertices[v].xyz) }
+        return out
+    }
+    public var masks: [Float] {
+        guard let d = dynamic, !d.isCompact else { return vertices.elements().map(\.w) }
+        var out: [Float] = []
+        out.reserveCapacity(d.liveVertexCount)
+        for v in 0..<d.vertexSlotCount where d.vertexCorner[v] >= 0 { out.append(vertices[v].w) }
+        return out
+    }
+    public var faceGroups: [Int32] {
+        guard let d = dynamic, !d.isCompact else { return groups.elements() }
+        var out: [Int32] = []
+        out.reserveCapacity(d.liveFaceCount)
+        for f in 0..<d.faceSlotCount where d.faces[f].x >= 0 { out.append(groups[f]) }
+        return out
+    }
+    /// Corners of a face, counterclockwise from outside: three or four vertices (empty for a dead dynamic slot).
     public func corners(_ f: Int) -> [Int] {
+        if let d = dynamic {
+            guard d.isFaceAlive(f) else { return [] }
+            let t = d.faces[f]
+            return [Int(t.x), Int(t.y), Int(t.z)]
+        }
         let c = topology.faces[f]
         return c.w < 0 ? [Int(c.x), Int(c.y), Int(c.z)] : [Int(c.x), Int(c.y), Int(c.z), Int(c.w)]
     }
     /// Vertices joined to `v` by an edge, counterclockwise.
-    public func neighbors(_ v: Int) -> [Int] { topology.neighbors(v).map { Int(topology.ring[$0]) } }
+    public func neighbors(_ v: Int) -> [Int] {
+        if let d = dynamic { return d.neighbors(v) }
+        return topology.neighbors(v).map { Int(topology.ring[$0]) }
+    }
     /// Faces around `v`, counterclockwise.
-    public func faces(around v: Int) -> [Int] { topology.neighbors(v).compactMap { topology.spokes[$0] < 0 ? nil : Int(topology.spokes[$0]) } }
-    public func isBorder(_ v: Int) -> Bool { topology.isBorder(v) }
+    public func faces(around v: Int) -> [Int] {
+        if let d = dynamic { return d.facesAround(v) }
+        return topology.neighbors(v).compactMap { topology.spokes[$0] < 0 ? nil : Int(topology.spokes[$0]) }
+    }
+    public func isBorder(_ v: Int) -> Bool {
+        if let d = dynamic { return d.isBorder(v) }
+        return topology.isBorder(v)
+    }
 
-    public var bounds: (low: V3, high: V3) { (boxes[1].low, boxes[1].high) }
+    public var bounds: (low: V3, high: V3) {
+        if let d = dynamic { return d.faceBVH.rootBounds }
+        return (boxes[1].low, boxes[1].high)
+    }
 
     /// Signed volume of the closed shells; open ones add their cone to the origin.
     public var volume: Double {
+        if let d = dynamic {
+            let faces = d.faces, verts = vertices
+            return formParallelMap(d.facePageCount, threads: ProcessInfo.processInfo.activeProcessorCount) { p in
+                var sum = 0.0
+                for f in faces.range(p) {
+                    let t = faces[f]
+                    guard t.x >= 0 else { continue }
+                    let a = D3(verts[Int(t.x)].xyz), b = D3(verts[Int(t.y)].xyz), c = D3(verts[Int(t.z)].xyz)
+                    sum += a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)
+                }
+                return sum / 6
+            }.reduce(0, +)
+        }
         let view = view
         return formParallelMap(pageCount, threads: ProcessInfo.processInfo.activeProcessorCount) { p in
             var sum = 0.0
@@ -86,6 +174,21 @@ public struct Sculpt: Sendable {
         }.reduce(0, +)
     }
 
+    /// Map live-only index to slot index when dynamic topology has dead slots.
+    func liveVertexMap() -> [Int32] {
+        var map = [Int32](repeating: -1, count: vertexSlotCount)
+        var cursor: Int32 = 0
+        for v in 0..<vertexSlotCount where isVertexAlive(v) { map[v] = cursor; cursor += 1 }
+        return map
+    }
+
+    func liveFaceMap() -> [Int32] {
+        var map = [Int32](repeating: -1, count: faceSlotCount)
+        var cursor: Int32 = 0
+        for f in 0..<faceSlotCount where isFaceAlive(f) { map[f] = cursor; cursor += 1 }
+        return map
+    }
+
     // MARK: Plain edits
 
     /// Replace every position. The topology, masks and groups stay.
@@ -94,6 +197,10 @@ public struct Sculpt: Sendable {
         guard positions.count == vertexCount, positions.allSatisfy(PolyBuilder.valid) else {
             throw ModelingError("Expected \(vertexCount) finite positions within ±1000000 meters")
         }
+        if let d = dynamic, !d.isCompact {
+            let map = liveVertexMap()
+            return rewrite { v, old in let i = Int(map[v]); return i >= 0 ? V4(positions[i], old.w) : old }
+        }
         return rewrite { v, old in V4(positions[v], old.w) }
     }
 
@@ -101,6 +208,10 @@ public struct Sculpt: Sendable {
     @discardableResult
     public mutating func setMasks(_ masks: [Float]) throws -> SculptChange {
         guard masks.count == vertexCount, masks.allSatisfy(\.isFinite) else { throw ModelingError("Expected \(vertexCount) finite mask values") }
+        if let d = dynamic, !d.isCompact {
+            let map = liveVertexMap()
+            return rewrite { v, old in let i = Int(map[v]); return i >= 0 ? V4(old.xyz, saturate(masks[i])) : old }
+        }
         return rewrite { v, old in V4(old.xyz, saturate(masks[v])) }
     }
 
@@ -108,6 +219,10 @@ public struct Sculpt: Sendable {
     @discardableResult
     public mutating func setGroups(_ groups: [Int32]) throws -> SculptChange {
         guard groups.count == faceCount else { throw ModelingError("Expected \(faceCount) face groups") }
+        if let d = dynamic, !d.isCompact {
+            let map = liveFaceMap()
+            return regroup { f, old in let i = Int(map[f]); return i >= 0 ? groups[i] : old }
+        }
         return regroup { f, _ in groups[f] }
     }
 
@@ -124,10 +239,12 @@ public struct Sculpt: Sendable {
     mutating func rewrite(_ value: @Sendable (Int, V4) -> V4) -> SculptChange {
         let before = self
         let old = vertices
+        let dyn = dynamic.map(SculptDynamicView.init)
         let changed = formParallelMap(pageCount, threads: SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount) { p -> SculptPages<V4>.Page? in
             let page = SculptPages<V4>.Page(copying: old.pages[p])
             var same = true
             for v in old.range(p) {
+                if let dyn, !dyn.isAlive(v) { continue }
                 let next = value(v, page.base[v & 255])
                 if next != page.base[v & 255] { same = false }
                 page.base[v & 255] = next
@@ -142,7 +259,7 @@ public struct Sculpt: Sendable {
             vertices.replace(p, with: page)
         }
         if !moved.isEmpty {
-            let pages = topology.reach(of: moved)
+            let pages = reachPages(of: moved)
             updateNormals(pages)
             refit(pages)
         }
@@ -151,10 +268,12 @@ public struct Sculpt: Sendable {
 
     mutating func regroup(_ value: @Sendable (Int, Int32) -> Int32) -> SculptChange {
         let before = self, old = groups
+        let dyn = dynamic.map(SculptDynamicView.init)
         let changed = formParallelMap(old.pages.count, threads: SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount) { p -> SculptPages<Int32>.Page? in
             let page = SculptPages<Int32>.Page(copying: old.pages[p])
             var same = true
             for f in old.range(p) {
+                if let dyn, dyn.tri(f).x < 0 { continue }
                 let next = value(f, page.base[f & 255])
                 if next != page.base[f & 255] { same = false }
                 page.base[f & 255] = next
@@ -165,20 +284,82 @@ public struct Sculpt: Sendable {
         return SculptChange(from: before, to: &self)
     }
 
+    /// `pages`, and every vertex page sharing a face or edge with them; ascending.
+    func reachPages(of pages: [Int]) -> [Int] {
+        guard let d = dynamic else { return topology.reach(of: pages) }
+        let count = d.vertexPageCount
+        guard count > 0 else { return [] }
+        var seen = [UInt8](repeating: 0, count: count)
+        var out: [Int] = []
+        seen.withUnsafeMutableBufferPointer { buf in
+            let pBase = buf.baseAddress!
+            let cTable = d.vertexCorner.table, fTable = d.faces.table, twTable = d.twins.table
+            for p in pages {
+                if pBase[p] == 0 { pBase[p] = 1; out.append(p) }
+            }
+            for p in pages {
+                let r = d.vertexCorner.range(p)
+                let cs = cTable[p]
+                for i in 0..<r.count {
+                    let start = cs[i]
+                    guard start >= 0 else { continue }
+                    var h = start
+                    while true {
+                        let f = Int(UInt32(bitPattern: h) / 3), k = Int(UInt32(bitPattern: h) % 3)
+                        let t = fTable[f >> 8][f & 255]
+                        let up = Int(t[k == 2 ? 0 : k + 1]) >> 8
+                        if pBase[up] == 0 { pBase[up] = 1; out.append(up) }
+                        let prevK = k == 0 ? 2 : k - 1
+                        let n = twTable[f >> 8][f & 255][prevK]
+                        if n < 0 {
+                            let lp = Int(t[prevK]) >> 8
+                            if pBase[lp] == 0 { pBase[lp] = 1; out.append(lp) }
+                            break
+                        }
+                        if n == start { break }
+                        h = n
+                    }
+                }
+            }
+        }
+        out.sort()
+        return out
+    }
+
     /// Recompute the normals of whole pages.
     mutating func updateNormals(_ pages: [Int]) {
+        guard !pages.isEmpty else { return }
         normals.own(pages)
         let view = view, table = normals.table
         nonisolated(unsafe) let out = table
         sculptParallel(pages.count, grain: 4) { i in
             let p = pages[i]
-            for v in view.range(p) { out[p][v & 255] = view.smoothNormal(v) }
+            for v in view.range(p) where view.isAlive(v) { out[p][v & 255] = view.smoothNormal(v) }
         }
     }
 
     /// Bring the boxes of whole pages, and of every node above them, up to date.
     mutating func refit(_ pages: [Int]) {
         guard !pages.isEmpty else { return }
+        if var d = dynamic {
+            dynamic = nil
+            let verts = vertices
+            let facePages = d.incidentFacePages(of: pages)
+            let (vBoxes, fBoxes): ([RayBounds], [RayBounds]) = {
+                let snap = d
+                let vb = pages.count > 32
+                    ? formParallelMap(pages.count, threads: sculptWorkers(pages.count)) { snap.vertexPageBox(pages[$0], vertices: verts) }
+                    : pages.map { snap.vertexPageBox($0, vertices: verts) }
+                let fb = facePages.count > 32
+                    ? formParallelMap(facePages.count, threads: sculptWorkers(facePages.count)) { snap.facePageBox(facePages[$0], vertices: verts) }
+                    : facePages.map { snap.facePageBox($0, vertices: verts) }
+                return (vb, fb)
+            }()
+            for i in pages.indices { d.vertexBVH.set(page: pages[i], box: vBoxes[i]) }
+            for i in facePages.indices { d.faceBVH.set(page: facePages[i], box: fBoxes[i]) }
+            dynamic = d
+            return
+        }
         boxes.own(pages.map { (leafBase + $0) >> SculptPages<RayBounds>.shift }.uniqued())
         let view = view, leaf = leafBase
         nonisolated(unsafe) let out = boxes.table
@@ -225,6 +406,7 @@ struct SculptView: @unchecked Sendable {
     let vertices: SculptPages<V4>
     let normals: SculptPages<V3>
     let topology: SculptTopology
+    let dynamic: SculptDynamicView?
     private let v: UnsafeMutablePointer<UnsafeMutablePointer<V4>>
     private let n: UnsafeMutablePointer<UnsafeMutablePointer<V3>>
     private let tables: SculptTables
@@ -237,6 +419,7 @@ struct SculptView: @unchecked Sendable {
         vertices = s.vertices
         normals = s.normals
         topology = s.topology
+        dynamic = s.dynamic.map(SculptDynamicView.init)
         tables = SculptTables(s.vertices.table, s.normals.table)
         (v, n) = (tables.vertices, tables.normals)
         faces = s.topology.faces.base
@@ -244,17 +427,45 @@ struct SculptView: @unchecked Sendable {
         ring = s.topology.ring.base
         spokes = s.topology.spokes.base
         pageFaces = s.topology.pageFaces.base
-        (positionSnap, areaSnap) = (s.topology.positionSnap, s.topology.areaSnap)
-        count = s.vertexCount
+        if let d = s.dynamic {
+            (positionSnap, areaSnap) = (d.positionSnap, d.areaSnap)
+            count = d.vertexSlotCount
+        } else {
+            (positionSnap, areaSnap) = (s.topology.positionSnap, s.topology.areaSnap)
+            count = s.topology.vertexCount
+        }
     }
 
     @inline(__always) func vertex(_ i: Int) -> V4 { v[i >> 8][i & 255] }
     @inline(__always) func position(_ i: Int) -> V3 { v[i >> 8][i & 255].xyz }
     @inline(__always) func normal(_ i: Int) -> V3 { n[i >> 8][i & 255] }
+    @inline(__always) func isAlive(_ i: Int) -> Bool { dynamic.map { $0.isAlive(i) } ?? true }
     @inline(__always) func range(_ p: Int) -> Range<Int> { (p << 8)..<min(count, (p + 1) << 8) }
     @inline(__always) func facesOwned(_ p: Int) -> Range<Int> { Int(pageFaces[p])..<Int(pageFaces[p + 1]) }
     @inline(__always) func rings(_ i: Int) -> Range<Int> { Int(ringStart[i])..<Int(ringStart[i + 1]) }
-    @inline(__always) func isBorder(_ i: Int) -> Bool { spokes[Int(ringStart[i + 1]) - 1] < 0 }
+    @inline(__always) func isBorder(_ i: Int) -> Bool {
+        if let dynamic { return dynamic.isBorder(i) }
+        return spokes[Int(ringStart[i + 1]) - 1] < 0
+    }
+    @inline(__always) func isBorderCorner(_ i: Int) -> Bool {
+        guard isBorder(i) else { return false }
+        if let dynamic {
+            let start = dynamic.corner(i)
+            guard start >= 0 else { return true }
+            let f = Int(UInt32(bitPattern: start) / 3), k = Int(UInt32(bitPattern: start) % 3)
+            return dynamic.twins[f >> 8][f & 255][k == 0 ? 2 : k - 1] < 0
+        }
+        return rings(i).count == 2
+    }
+
+    /// Visit outgoing `(neighbor, face)` pairs counterclockwise; border's final entry has `face == -1`.
+    @inline(__always) func forEachNeighbor(_ i: Int, _ body: (Int32, Int32) -> Void) {
+        if let dynamic {
+            dynamic.forEachNeighbor(i, body)
+            return
+        }
+        for k in rings(i) { body(ring[k], spokes[k]) }
+    }
 
     @inline(__always) func triangles(_ f: Int, _ body: (Int, Int, Int) -> Void) {
         let c = faces[f]
@@ -264,6 +475,25 @@ struct SculptView: @unchecked Sendable {
 
     /// Corner areas of the fan, summed without depending on where it starts.
     @inline(__always) func smoothNormal(_ i: Int) -> V3 {
+        if let dynamic {
+            let start = dynamic.corner(i)
+            guard start >= 0 else { return n[i >> 8][i & 255] }
+            let p = position(i)
+            var sum = SculptSum(snap: areaSnap), h = start
+            while true {
+                let f = Int(UInt32(bitPattern: h) / 3), k = Int(UInt32(bitPattern: h) % 3)
+                let t = dynamic.tri(f)
+                let a = position(Int(t[k == 2 ? 0 : k + 1])) - p
+                let b = position(Int(t[k == 0 ? 2 : k - 1])) - p
+                sum.add(cross(a, b))
+                let nxt = dynamic.twins[f >> 8][f & 255][k == 0 ? 2 : k - 1]
+                if nxt < 0 || nxt == start { break }
+                h = nxt
+            }
+            let total = sum.total, size = (total * total).sum()
+            guard size > 0 else { return n[i >> 8][i & 255] }
+            return V3(total / size.squareRoot())
+        }
         let p = position(i), r = rings(i), open = spokes[r.upperBound - 1] < 0
         var sum = SculptSum(snap: areaSnap)
         var a = position(Int(ring[open ? r.lowerBound : r.upperBound - 1])) - p
@@ -298,6 +528,38 @@ struct SculptView: @unchecked Sendable {
     /// neighbors only, so smoothing never pulls an opening inward, and a
     /// corner of a border, which has no others, answers with itself.
     @inline(__always) func average(_ i: Int) -> V3 {
+        if let dynamic {
+            let start = dynamic.corner(i)
+            guard start >= 0 else { return position(i) }
+            var sum = SculptSum(snap: positionSnap)
+            if dynamic.twin(start) < 0 {
+                let firstN = dynamic.tri(Int(UInt32(bitPattern: start) / 3))[(Int(UInt32(bitPattern: start) % 3) + 1) % 3]
+                var h = start, faces = 0, lastN: Int32 = firstN
+                while true {
+                    faces += 1
+                    let f = Int(UInt32(bitPattern: h) / 3), k = Int(UInt32(bitPattern: h) % 3)
+                    let prevK = k == 0 ? 2 : k - 1
+                    let nxt = dynamic.twins[f >> 8][f & 255][prevK]
+                    if nxt < 0 { lastN = dynamic.tri(f)[prevK]; break }
+                    if nxt == start { break }
+                    h = nxt
+                }
+                if faces == 1 { return position(i) }
+                sum.add(position(Int(firstN)))
+                sum.add(position(Int(lastN)))
+                return V3(sum.total * 0.5)
+            }
+            var h = start, count = 0
+            while true {
+                let f = Int(UInt32(bitPattern: h) / 3), k = Int(UInt32(bitPattern: h) % 3)
+                sum.add(position(Int(dynamic.tri(f)[k == 2 ? 0 : k + 1])))
+                count += 1
+                let nxt = dynamic.twins[f >> 8][f & 255][k == 0 ? 2 : k - 1]
+                if nxt < 0 || nxt == start { break }
+                h = nxt
+            }
+            return count > 0 ? V3(sum.total / Double(count)) : position(i)
+        }
         let r = rings(i)
         var sum = SculptSum(snap: positionSnap)
         if spokes[r.upperBound - 1] < 0 {

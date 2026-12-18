@@ -39,6 +39,30 @@ final class SculptTopology: @unchecked Sendable {
     private var cachedLayout: SculptLayout?
     private var cachedShells: [Int32]?
 
+    /// Shared empty topology stored on a `Sculpt` while dynamic topology owns its connectivity.
+    static let empty = SculptTopology(empty: ())
+
+    private init(empty: Void) {
+        vertexCount = 0
+        faceCount = 0
+        triangleCount = 0
+        faces = SculptArray([])
+        parts = SculptArray([])
+        uvs = SculptArray([])
+        ringStart = SculptArray([0])
+        ring = SculptArray([])
+        spokes = SculptArray([])
+        pageFaces = SculptArray([0])
+        foreignStart = SculptArray([0])
+        foreign = SculptArray([])
+        adjacentStart = SculptArray([0])
+        adjacent = SculptArray([])
+        positionSnap = SculptSum.snap(unit: 0x1p-42)
+        areaSnap = SculptSum.snap(unit: 0x1p-40)
+        edgeLength = 0
+        digest = StackDigest()
+    }
+
     /// Takes vertices already in page order and faces already sorted by lowest vertex.
     init(positions: SculptPages<V4>, faces list: [SIMD4<Int32>], parts: [UInt16], uvs: [V2]) throws {
         let n = positions.count, m = list.count

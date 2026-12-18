@@ -24,7 +24,7 @@ struct SculptPages<Element: BitwiseCopyable & Sendable>: @unchecked Sendable {
         deinit { base.deallocate() }
     }
 
-    let count: Int
+    private(set) var count: Int
     private(set) var pages: [Page]
     /// The address of every page, so hot loops read elements without touching a reference count.
     private(set) var table: [UnsafeMutablePointer<Element>]
@@ -71,8 +71,71 @@ struct SculptPages<Element: BitwiseCopyable & Sendable>: @unchecked Sendable {
         table[p] = page.base
     }
 
-    /// Pages whose storage is not the same object in both stores.
-    func replaced(since other: SculptPages) -> [Int] { pages.indices.filter { pages[$0] !== other.pages[$0] } }
+    /// Append one element directly into the trailing page when space remains, otherwise allocate a new page.
+    /// When `count & 255 != 0`, the caller must have already called `own(count >> Self.shift)`.
+    @inline(__always) mutating func appendOwned(_ value: Element, padding: Element) -> Int {
+        let index = count
+        let slot = index & 255
+        if slot != 0 {
+            table[index >> Self.shift][slot] = value
+            count = index + 1
+            return index
+        }
+        let page = Page(padding)
+        page.base[0] = value
+        pages.append(page)
+        table.append(page.base)
+        count = index + 1
+        return index
+    }
+
+    /// Grow or shrink to `newCount` elements, initializing any newly exposed slots to `value`.
+    mutating func resize(to newCount: Int, repeating value: Element) {
+        guard newCount != count else { return }
+        let wanted = Self.pageCount(newCount)
+        if newCount < count {
+            if pages.count > wanted {
+                pages.removeLast(pages.count - wanted)
+                table.removeLast(table.count - wanted)
+            }
+            if wanted > 0 {
+                let tail = newCount & 255
+                if tail > 0 {
+                    own(wanted - 1)
+                    let base = table[wanted - 1]
+                    for i in tail..<Self.size { base[i] = value }
+                }
+            }
+        } else {
+            let oldLast = pages.count - 1
+            if oldLast >= 0 {
+                let tail = count & 255
+                if tail > 0 {
+                    let end = oldLast == wanted - 1 ? ((newCount - 1) & 255) + 1 : Self.size
+                    if end > tail {
+                        own(oldLast)
+                        let base = table[oldLast]
+                        for i in tail..<end { base[i] = value }
+                    }
+                }
+            }
+            while pages.count < wanted {
+                let page = Page(value)
+                pages.append(page)
+                table.append(page.base)
+            }
+        }
+        count = newCount
+    }
+
+    /// Pages whose storage is not the same object in both stores (including pages added since `other`).
+    func replaced(since other: SculptPages) -> [Int] {
+        var result: [Int] = []
+        let shared = min(pages.count, other.pages.count)
+        for p in 0..<shared where pages[p] !== other.pages[p] { result.append(p) }
+        if pages.count > shared { result.append(contentsOf: shared..<pages.count) }
+        return result
+    }
 
     func elements() -> [Element] {
         [Element](unsafeUninitializedCapacity: count) { buffer, done in

@@ -40,6 +40,12 @@ extension Sculpt {
 
     /// The same, remembering the content key it computed.
     public mutating func encodeFile() -> Data {
+        if dynamic != nil {
+            var plain = (try? compacted()) ?? Sculpt(topology: .empty, vertices: SculptPages(count: 0, repeating: .zero), groups: SculptPages(count: 0, repeating: 0))
+            let data = plain.encodeFile()
+            digests.fileKey = plain.contentKey()
+            return data
+        }
         let n = vertexCount, m = faceCount, t = topology
         let digest = digests.all(self), kept = storesBase
         let flags: UInt32 = (t.parts.count > 0 ? 1 : 0) | (t.uvs.count > 0 ? 2 : 0) | (kept ? 4 : 0)
@@ -82,6 +88,16 @@ extension Sculpt {
             if kept { pages(base, at: at) }
         }
         return data
+    }
+
+    /// Content key matching the header `encodeFile()` writes (for dynamic sculpts, the compacted v1 file key).
+    mutating func savedFileKey() -> String {
+        guard dynamic != nil else { return contentKey() }
+        if let kept = digests.fileKey { return kept }
+        guard var plain = try? compacted() else { return contentKey() }
+        let key = plain.contentKey()
+        digests.fileKey = key
+        return key
     }
 
     /// The content key a file names in its header, or nil when the bytes are not a sculpt file.
