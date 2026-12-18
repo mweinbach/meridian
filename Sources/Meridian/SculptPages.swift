@@ -35,6 +35,14 @@ struct SculptPages<Element: BitwiseCopyable & Sendable>: @unchecked Sendable {
         table = pages.map(\.base)
     }
 
+    /// Filled with one shared page until an entry is written, for sparse layers.
+    init(count: Int, shared page: Page) {
+        self.count = count
+        let total = Self.pageCount(count)
+        pages = [Page](repeating: page, count: total)
+        table = [UnsafeMutablePointer<Element>](repeating: page.base, count: total)
+    }
+
     /// Filled in parallel from the index of each element. Slots past `count` keep `padding`.
     init(count: Int, padding: Element, _ value: @Sendable (Int) -> Element) {
         self.init(count: count, repeating: padding)

@@ -99,6 +99,9 @@ extension Sculpt {
     public init(file data: Data) throws {
         func damaged(_ reason: String) -> ModelingError { ModelingError("The sculpt file is damaged: \(reason)") }
         guard data.count >= Self.fileHeader, data.prefix(8).elementsEqual(Self.fileMagic) else {
+            if data.count >= 8, data.prefix(8).elementsEqual(MultiresSculpt.fileMagic) {
+                throw ModelingError("This is a multiresolution sculpt file; load it with MultiresSculpt(file:)")
+            }
             throw ModelingError("This is not a sculpt file: it does not begin with MRDNSCLP")
         }
         let (version, flags, n64, m64) = data.withUnsafeBytes { raw in
