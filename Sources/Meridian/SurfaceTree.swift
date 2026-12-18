@@ -67,12 +67,12 @@ public struct SurfaceTree: Sendable {
     public var bounds: (low: V3, high: V3)? { tree.bounds.map { ($0.low, $0.high) } }
 
     @inline(__always)
-    private func corners(_ t: Int) -> (V3, V3, V3) {
+    func corners(_ t: Int) -> (V3, V3, V3) {
         let i = triangles[t]
         return (positions[Int(i.x)], positions[Int(i.y)], positions[Int(i.z)])
     }
 
-    private func hit(_ t: Int, _ w: V3, _ distance: Float) -> Hit {
+    func hit(_ t: Int, _ w: V3, _ distance: Float) -> Hit {
         let (a, b, c) = corners(t)
         return Hit(triangle: t, weights: w, position: a * w.x + b * w.y + c * w.z,
                    normal: normalized(cross(b - a, c - a)), distance: distance)
