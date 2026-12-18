@@ -32,13 +32,19 @@ extension PolyMesh {
             candidates.append((score, e))
         }
         candidates.sort { $0.score != $1.score ? $0.score < $1.score : $0.edge < $1.edge }
-        // Group near-equal scores so Float rounding at different scales cannot change
-        // how symmetric faces (such as cylinder caps) pair into quads.
+        // Group near-equal scores and order by endpoint vertex indices so Float rounding
+        // across scales and opposite cap winding (top vs bottom of a cylinder) pair identically.
         var start = 0
         while start < candidates.count {
             var end = start + 1
             while end < candidates.count && candidates[end].score - candidates[start].score <= 1e-4 { end += 1 }
-            if end - start > 1 { candidates[start..<end].sort { $0.edge < $1.edge } }
+            if end - start > 1 {
+                candidates[start..<end].sort { a, b in
+                    let (a0, a1) = edgeVertices(a.edge), (b0, b1) = edgeVertices(b.edge)
+                    let ka = (min(a0, a1), max(a0, a1)), kb = (min(b0, b1), max(b0, b1))
+                    return ka != kb ? ka < kb : a.edge < b.edge
+                }
+            }
             start = end
         }
         var used = [Bool](repeating: false, count: faceCount), chosen: [Int] = []
