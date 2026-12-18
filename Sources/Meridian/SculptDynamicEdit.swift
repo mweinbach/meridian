@@ -97,7 +97,7 @@ struct SculptRemeshRegion {
     var frontOnly: Bool
     var maxRounds: Int
     /// Maximum edge-flip passes run after splits and collapses.
-    var flipPasses: Int = 1
+    var flipPasses: Int = 2
     /// Whether to track per-vertex split/collapse events (only needed when accumulating depth).
     var recordEvents: Bool
     /// When set, only edges touching a face whose group is in this set are modified (used by trim cap refinement).
@@ -461,11 +461,11 @@ struct SculptDynamicRemesher {
         let ci = min(copyIndex, activeVPage.count - 1)
         if hasDeadVerts {
             let reused = takeFrom(preferredPage)
-            if reused >= 0 { return reused }
+            if reused >= 0 { unlinkPartner(reused); return reused }
             let active = ci >= 0 ? activeVPage[ci] : -1
             if active >= 0, active < d.vertexPageCount, active != preferredPage {
                 let fromActive = takeFrom(active)
-                if fromActive >= 0 { return fromActive }
+                if fromActive >= 0 { unlinkPartner(fromActive); return fromActive }
             }
         }
         let oldCount = d.vertexSlotCount
@@ -609,7 +609,22 @@ struct SculptDynamicRemesher {
     @inline(__always) private func partnerOf(_ v: Int32, mask: Int) -> Int32 {
         if mask == 0 { return v }
         guard let row = localSlot[v] else { return -1 }
-        return partners[row * copies.count + mask]
+        let u = partners[row * copies.count + mask]
+        guard u >= 0, corner(u) >= 0 else { return -1 }
+        return u
+    }
+
+    private mutating func unlinkPartner(_ v: Int32) {
+        guard useMirrorOrbits, let row = localSlot.removeValue(forKey: v) else { return }
+        let k = copies.count
+        for mask in 1..<k {
+            let u = partners[row * k + mask]
+            if u >= 0, u != v, let ur = localSlot[u], partners[ur * k + mask] == v {
+                partners[ur * k + mask] = -1
+            }
+            partners[row * k + mask] = -1
+        }
+        partners[row * k] = -1
     }
 
     private mutating func ensurePartnerRow(_ v: Int32) -> Int {
@@ -950,6 +965,28 @@ struct SculptDynamicRemesher {
 
     // MARK: Core topological primitives
 
+    /// Curvature-preserving cubic-Hermite midpoint for splitting `h` (`u -> v`), falling back to the
+    /// linear midpoint on open borders, attribute seams, masked edges, flat cap refinement, or sharp creases.
+    @inline(__always) private func splitMidpoint(_ h: Int32, _ u: Int32, _ v: Int32, vu: V4, vv: V4) -> V3 {
+        let linear = (vu.xyz + vv.xyz) * 0.5
+        guard region.onlyGroup == nil else { return linear }
+        let tw = twin(h)
+        guard tw >= 0 else { return linear }
+        let f0 = SculptDynamic.faceOf(h), f1 = SculptDynamic.faceOf(tw)
+        guard group(f0) == group(f1), part(f0) == part(f1) else { return linear }
+        let nu = normals.table[Int(u) >> 8][Int(u) & 255]
+        let nv = normals.table[Int(v) >> 8][Int(v) & 255]
+        guard dot(nu, nv) > 0.35 else { return linear }
+        let d = vv.xyz - vu.xyz
+        let d2 = dot(d, d)
+        guard d2 > 0 else { return linear }
+        let free = 1 - max(vu.w, vv.w)
+        guard free > 0 else { return linear }
+        let raw = (nv * dot(d, nv) - nu * dot(d, nu)) * (0.125 * free)
+        let r2 = dot(raw, raw), maxR2 = d2 * 0.0225
+        return linear + (r2 > maxR2 ? raw * (maxR2 / r2).squareRoot() : raw)
+    }
+
     private mutating func splitHalfEdge(_ h0: Int32, copy copyIndex: Int, newPos: V4, newBase: V4) throws -> Int32 {
         let t0 = SculptDynamic.faceOf(h0)
         let h0n = SculptDynamic.next(h0), h0p = SculptDynamic.prev(h0)
@@ -958,7 +995,11 @@ struct SculptDynamicRemesher {
         let h1 = twin(h0)
         let g0 = group(t0), p0 = part(t0)
 
+        let na = normals.table[Int(a) >> 8][Int(a) & 255]
+        let nb = normals.table[Int(b) >> 8][Int(b) & 255]
+        let nm = normalized(na + nb)
         let m = try allocVertex(near: Int(a) >> 8, copy: copyIndex, value: newPos, baseValue: newBase)
+        normals.table[Int(m) >> 8][Int(m) & 255] = nm == .zero ? na : nm
         let t2 = try allocFace(near: t0 >> 8, copy: copyIndex, group: g0, part: p0)
         let e0_0 = Int32(3 * t0), e0_1 = e0_0 + 1, e0_2 = e0_0 + 2
         let e2_0 = Int32(3 * t2), e2_1 = e2_0 + 1, e2_2 = e2_0 + 2
@@ -1113,13 +1154,13 @@ struct SculptDynamicRemesher {
                     let oldA2 = (nOld * nOld).sum()
                     if oldA2 > areaEps {
                         let d = (nOld * nNew).sum()
-                        // Refuse turning a face normal more than ~60 degrees.
-                        if d <= 0 || d * d < 0.25 * oldA2 * newA2 { return false }
+                        // Refuse turning a face normal more than ~45 degrees.
+                        if d <= 0 || d * d < 0.5 * oldA2 * newA2 { return false }
                     }
-                    // Reject introducing a near-degenerate sliver if the old triangle was healthy.
+                    // Reject introducing a sliver if it degrades a healthier triangle.
                     let oldS2 = minSin2(pos(v), pos(u), pos(w))
                     let newS2 = minSin2(candidatePos, pos(u), pos(w))
-                    if oldS2 > 0.01 && newS2 < 0.002 { return false }
+                    if newS2 < 0.08 && newS2 < oldS2 * 0.8 { return false }
                 }
                 let n = twinTri(f)[k == 0 ? 2 : k - 1]
                 if n < 0 || n == start { return true }
@@ -1207,8 +1248,14 @@ struct SculptDynamicRemesher {
         d.vertexLive.table[bp >> 8][bp & 255] -= 1
         d.liveVertexCount -= 1
 
+        let na = normals.table[Int(a) >> 8][Int(a) & 255]
+        let nb = normals.table[Int(b) >> 8][Int(b) & 255]
         setVert(a, newPos)
         setBase(a, newBase)
+        if !recording {
+            let nm = normalized(na * (1 - weight) + nb * weight)
+            if nm != .zero { normals.table[Int(a) >> 8][Int(a) & 255] = nm }
+        }
 
         let aHint: Int32
         if twCA >= 0 { aHint = twCA }
@@ -1256,10 +1303,22 @@ struct SculptDynamicRemesher {
         let pa = pos(a), pb = pos(b), pc = pos(c), pd = pos(dVert)
         let oldQF = min(minSin2F(pa, pb, pc), minSin2F(pb, pa, pd))
         let newQF = min(minSin2F(pc, pd, pb), minSin2F(pd, pc, pa))
-        guard newQF > oldQF * 1.11 + 1e-6 else { return false }
+        let maybeQuality = newQF > oldQF * 1.11 + 1e-6
+        var maybeRidge = false
+        if !maybeQuality && region.onlyGroup == nil && oldQF >= 0.115 && newQF >= 0.115 {
+            let fn0 = cross(pb - pa, pc - pa), fn1 = cross(pa - pb, pd - pb)
+            let fa0 = dot(fn0, fn0), fa1 = dot(fn1, fn1)
+            if fa0 > 0 && fa1 > 0 {
+                let fd = dot(fn0, fn1)
+                maybeRidge = fd > 0 && fd * fd < 0.985 * fa0 * fa1
+            }
+        }
+        guard maybeQuality || maybeRidge else { return false }
         let oldQ = min(minSin2(pa, pb, pc), minSin2(pb, pa, pd))
         let newQ = min(minSin2(pc, pd, pb), minSin2(pd, pc, pa))
-        guard newQ > oldQ * 1.12 + 1e-5 else { return false }
+        let isQualityFlip = maybeQuality && newQ > oldQ * 1.12 + 1e-5
+        let isRidgeCandidate = !isQualityFlip && region.onlyGroup == nil && oldQ >= 0.12 && newQ >= 0.12
+        guard isQualityFlip || isRidgeCandidate else { return false }
         if region.mode == .refine || region.mode == .both {
             let newLen2 = edgeLengthSq(c, dVert)
             if newLen2 > detailSq && newLen2 > edgeLengthSq(a, b) { return false }
@@ -1268,10 +1327,13 @@ struct SculptDynamicRemesher {
         let n0 = crossD(db - da, dc - da), n1 = crossD(da - db, dd - db)
         let a0 = (n0 * n0).sum(), a1 = (n1 * n1).sum()
         // Never flip across a sharp crease (dihedral > ~60 deg).
+        var curved = false
         if a0 > areaEps, a1 > areaEps {
             let dotOld = (n0 * n1).sum()
             if dotOld <= 0 || dotOld * dotOld < 0.25 * a0 * a1 { return false }
+            curved = dotOld * dotOld < 0.98 * a0 * a1
         }
+        if isRidgeCandidate && !curved { return false }
         let m0 = crossD(dd - dc, db - dc), m1 = crossD(dc - dd, da - dd)
         let b0 = (m0 * m0).sum(), b1 = (m1 * m1).sum()
         guard b0 > areaEps, b1 > areaEps else { return false }
@@ -1279,6 +1341,24 @@ struct SculptDynamicRemesher {
         if dotNew <= 0 || dotNew * dotNew < 0.25 * b0 * b1 { return false }
         let avg = n0 + n1
         guard (m0 * avg).sum() > 0, (m1 * avg).sum() > 0 else { return false }
+        var fitGain = 0.0
+        if curved && region.onlyGroup == nil && (isRidgeCandidate || oldQ >= 0.12) {
+            let nt = normals.table
+            let vna = D3(nt[Int(a) >> 8][Int(a) & 255])
+            let vnb = D3(nt[Int(b) >> 8][Int(b) & 255])
+            let vnc = D3(nt[Int(c) >> 8][Int(c) & 255])
+            let vnd = D3(nt[Int(dVert) >> 8][Int(dVert) & 255])
+            let un0 = n0 / a0.squareRoot(), un1 = n1 / a1.squareRoot()
+            let um0 = m0 / b0.squareRoot(), um1 = m1 / b1.squareRoot()
+            let oldFit = (un0 * (vna + vnb + vnc)).sum() + (un1 * (vnb + vna + vnd)).sum()
+            let newFit = (um0 * (vnc + vnd + vnb)).sum() + (um1 * (vnd + vnc + vna)).sum()
+            fitGain = newFit - oldFit
+            if isRidgeCandidate {
+                guard fitGain > 0.15 else { return false }
+            } else if fitGain < -0.15 {
+                return false
+            }
+        }
         // Never create a duplicate edge.
         guard findEdge(c, dVert) < 0 else { return false }
         // Keep interior valence >= 3 after flip (so >= 4 before), border >= 2 faces (>= 3 before).
@@ -1297,7 +1377,7 @@ struct SculptDynamicRemesher {
             }
         }
         guard hasSpareValence(a), hasSpareValence(b) else { return false }
-        improvement = newQ - oldQ
+        improvement = isQualityFlip ? (newQ - oldQ) : fitGain * 0.1
         return true
     }
 
@@ -1581,8 +1661,9 @@ struct SculptDynamicRemesher {
                         guard g >= 0 else { continue }
                         if g < h, fPtr[SculptDynamic.faceOf(g)] == setTag { continue }
                         let a = t[k], b = t[k == 2 ? 0 : k + 1]
-                        let mid = (vTable[Int(a) >> 8][Int(a) & 255].xyz + vTable[Int(b) >> 8][Int(b) & 255].xyz) * 0.5
-                        guard insideBrush(mid) else { continue }
+                        let pa = vTable[Int(a) >> 8][Int(a) & 255].xyz
+                        let pb = vTable[Int(b) >> 8][Int(b) & 255].xyz
+                        guard insideBrush((pa + pb) * 0.5) || insideBrush(pa) || insideBrush(pb) else { continue }
                         var imp = 0.0
                         guard canFlip(h, improvement: &imp) else { continue }
                         candidates.append(Candidate(u: a, v: b, h: h, metric: Float(imp)))
@@ -1655,7 +1736,7 @@ struct SculptDynamicRemesher {
             let h = resolveEdge(u, v, hint: hint)
             guard h >= 0 else { return 0 }
             let vu = vert(u), vv = vert(v)
-            let midPos = (vu.xyz + vv.xyz) * 0.5
+            let midPos = splitMidpoint(h, u, v, vu: vu, vv: vv)
             let len2 = edgeLengthSq(u, v)
             guard len2 > detailSq, splitAllowed(h, midPos: midPos, len2: len2) else { return 0 }
             let midMask = saturate((vu.w + vv.w) * 0.5)
@@ -1728,7 +1809,9 @@ struct SculptDynamicRemesher {
                 if (pu == rep.u && pv == rep.v) || (pu == rep.v && pv == rep.u) { planeMask |= m }
             }
         }
-        let midPos = snapPlane((vu.xyz + vv.xyz) * 0.5, planeMask: planeMask)
+        let repH = findEdge(rep.u, rep.v)
+        guard repH >= 0 else { return 0 }
+        let midPos = snapPlane(splitMidpoint(repH, rep.u, rep.v, vu: vu, vv: vv), planeMask: planeMask)
         let len2 = edgeLengthSq(rep.u, rep.v)
         for item in orbit {
             let h = findEdge(item.u, item.v)
@@ -1896,17 +1979,22 @@ struct SculptDynamicRemesher {
                 guard canCollapse(h, to: p) else { return 0 }
                 halfEdges.append(h)
             }
-            var kept: [(v: Int32, mask: Int)] = []
+            var kept: [(v: Int32, mask: Int, moved: Bool)] = []
+            var dropped: [Int32] = []
+            dropped.reserveCapacity(orbit.count)
             for (i, item) in orbit.enumerated() {
                 let h = halfEdges[i]
                 let p = item.mask == 0 ? newPos : reflect(newPos, mask: item.mask)
                 let bp = item.mask == 0 ? newBase.xyz : reflect(newBase.xyz, mask: item.mask)
                 let keepA = origin(h) == item.u ? (1 - tWeight) : tWeight
-                let a = origin(h)
+                let a = origin(h), b = target(h), moved = pos(a) != p
                 collapseHalfEdge(h, newPos: V4(p, newMask), newBase: V4(bp, newBase.w), weight: 1 - keepA)
-                kept.append((a, item.mask))
+                kept.append((a, item.mask, moved))
+                dropped.append(b)
             }
+            for b in dropped { unlinkPartner(b) }
             if symmetric {
+                for item in kept { unlinkPartner(item.v) }
                 let k = copies.count
                 var maskToV = [Int32](repeating: -1, count: k)
                 for item in kept {
@@ -1916,6 +2004,8 @@ struct SculptDynamicRemesher {
                     let row = ensurePartnerRow(item.v)
                     for rel in 0..<k { partners[row * k + rel] = maskToV[item.mask ^ rel] }
                 }
+            } else {
+                for item in kept where item.moved { unlinkPartner(item.v) }
             }
             return kept.count
         }
@@ -1925,6 +2015,8 @@ struct SculptDynamicRemesher {
         let eventMark = events.ops.count
         let hadTopo = anyTopologyChange
         recording = true
+        var sharedDropped: [Int32] = []
+        sharedDropped.reserveCapacity(orbit.count)
         for item in orbit {
             let shared = tWeight == 0 ? item.u : item.v
             let outer = tWeight == 0 ? item.v : item.u
@@ -1944,9 +2036,11 @@ struct SculptDynamicRemesher {
             }
             let bp = item.mask == 0 ? newBase.xyz : reflect(newBase.xyz, mask: item.mask)
             collapseHalfEdge(h, newPos: V4(p, newMask), newBase: V4(bp, newBase.w), weight: 0)
+            sharedDropped.append(outer)
         }
         recording = false
         undoLog.removeLast(undoLog.count - mark)
+        for v in sharedDropped { unlinkPartner(v) }
         let sharedRep = tWeight == 0 ? rep.u : rep.v
         let sharedStart = corner(sharedRep)
         if sharedStart >= 0 {
@@ -2015,7 +2109,7 @@ struct SculptDynamicRemesher {
         let openGroups = region.openGroups, homeGroups = region.homeGroups, onlyGroup = region.onlyGroup
         let spheres = region.spheres, posSnap = d.positionSnap, areaSnap = d.areaSnap, areaEps = self.areaEps
         let mirrorCheck = useMirrorOrbits
-        let alpha: Float = 0.2
+        let alpha: Float = 0.35
         @Sendable func relaxOne(_ v: Int32) -> (v: Int32, p: V3)? {
             let vv = verts[Int(v)]
             guard vv.w < 1 else { return nil }
@@ -2030,7 +2124,8 @@ struct SculptDynamicRemesher {
             guard inside else { return nil }
             var sum = SculptSum(snap: posSnap), count = 0
             var nSum = SculptSum(snap: areaSnap)
-            var h = start, prevN = D3.zero
+            var h = start, prevN = D3.zero, firstN = D3.zero
+            var minCos2 = 1.0
             var firstG: Int32 = 0, firstP: UInt16 = 0
             while true {
                 let f = Int(UInt32(bitPattern: h) / 3), k = Int(UInt32(bitPattern: h) % 3)
@@ -2060,7 +2155,12 @@ struct SculptDynamicRemesher {
                     let prev2 = (prevN * prevN).sum()
                     if prev2 > areaEps {
                         let dp = (prevN * fnd).sum()
-                        if dp <= 0 || dp * dp < 0.49 * prev2 * fn2 { return nil }
+                        if dp <= 0 { return nil }
+                        let c2 = (dp * dp) / (prev2 * fn2)
+                        if c2 < 0.49 { return nil }
+                        if c2 < minCos2 { minCos2 = c2 }
+                    } else {
+                        firstN = fnd
                     }
                     prevN = fnd
                 }
@@ -2069,6 +2169,14 @@ struct SculptDynamicRemesher {
                 if n == start { break }
                 h = n
             }
+            let first2 = (firstN * firstN).sum(), last2 = (prevN * prevN).sum()
+            if count > 1, first2 > areaEps, last2 > areaEps {
+                let dp = (prevN * firstN).sum()
+                if dp <= 0 { return nil }
+                let c2 = (dp * dp) / (last2 * first2)
+                if c2 < 0.49 { return nil }
+                if c2 < minCos2 { minCos2 = c2 }
+            }
             guard count > 0 else { return nil }
             let nt = nSum.total, n2 = (nt * nt).sum()
             guard n2 > 0 else { return nil }
@@ -2076,7 +2184,8 @@ struct SculptDynamicRemesher {
             let avg = V3(sum.total / Double(count))
             let pull = avg - p
             let tangent = pull - normal * dot(pull, normal)
-            let next = p + tangent * alpha
+            let step = (minCos2 < 0.92 ? alpha * Float((minCos2 - 0.49) / 0.43) : alpha) * (1 - vv.w)
+            let next = p + tangent * step
             guard next != p else { return nil }
             let pn = D3(next), pd = D3(p)
             @inline(__always) func x3(_ a: D3, _ b: D3) -> D3 {
@@ -2119,22 +2228,38 @@ struct SculptDynamicRemesher {
         }
         if mirrorCheck {
             let k = copies.count
+            let moveTag = nextTick(), doneTag = nextTick()
+            for m in moves { vertPtr[Int(m.v)] = moveTag }
+            let symTol = max(1e-5, min(region.detailSize, max(d.edgeLength, 1e-4)) * 1e-2)
+            let symTol2 = symTol * symTol
             for m in moves {
-                guard mirrorPlaneMask(m.v) == 0 else { continue }
+                guard vertPtr[Int(m.v)] == moveTag, mirrorPlaneMask(m.v) == 0 else { continue }
                 let pm = pos(m.v)
-                var canonical = true
+                var canonical = true, valid = true, paired = 0
                 for mask in 1..<k {
                     let u = partnerOf(m.v, mask: mask)
-                    if u >= 0, u != m.v, beforeKey(D3(pm), D3(pos(u))) { canonical = false; break }
-                }
-                guard canonical else { continue }
-                let old = vert(m.v)
-                setVert(m.v, V4(m.p, old.w))
-                for mask in 1..<k {
-                    let u = partnerOf(m.v, mask: mask)
-                    if u >= 0, u != m.v {
-                        setVert(u, V4(reflect(m.p, mask: mask), vert(u).w))
+                    if u < 0 { continue }
+                    paired += 1
+                    guard u != m.v, partnerOf(u, mask: mask) == m.v, vertPtr[Int(u)] == moveTag else {
+                        valid = false; break
                     }
+                    let pu = pos(u), diff = reflect(pm, mask: mask) - pu
+                    guard dot(diff, diff) <= symTol2 else { valid = false; break }
+                    if beforeKey(D3(pm), D3(pu)) { canonical = false; break }
+                }
+                guard valid, canonical else { continue }
+                if paired == 0 {
+                    setVert(m.v, V4(m.p, vert(m.v).w))
+                    vertPtr[Int(m.v)] = doneTag
+                    continue
+                }
+                guard paired == k - 1 else { continue }
+                setVert(m.v, V4(m.p, vert(m.v).w))
+                vertPtr[Int(m.v)] = doneTag
+                for mask in 1..<k {
+                    let u = partnerOf(m.v, mask: mask)
+                    setVert(u, V4(reflect(m.p, mask: mask), vert(u).w))
+                    vertPtr[Int(u)] = doneTag
                 }
             }
         } else {

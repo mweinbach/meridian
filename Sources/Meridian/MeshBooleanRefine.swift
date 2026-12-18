@@ -41,6 +41,7 @@ extension MeshBooleanArrangement {
     private func triangulate(_ side: Int, _ t: Int) throws {
         let topology = sides[side].topology, c = corners(side, t)
         guard var mesh = MeshBooleanTriangulation(points, corners: c) else {
+            failurePoint = V3(points.approximate[Int(c.x)])
             throw ModelingError("Boolean operand has a zero-area triangle")
         }
         var inserted = Set(sides[side].cuts[Int32(t)]?.points ?? [])
@@ -59,7 +60,12 @@ extension MeshBooleanArrangement {
             guard let u = local[segment.x], let v = local[segment.y] else {
                 throw ModelingError("Boolean constraint has an unknown end point")
             }
-            try mesh.constrain(u, v)
+            do {
+                try mesh.constrain(u, v)
+            } catch {
+                failurePoint = mesh.failurePoint ?? V3(points.approximate[Int(segment.x)])
+                throw error
+            }
         }
         mesh.relax()
 

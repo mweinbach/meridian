@@ -51,8 +51,10 @@ final class MeshBooleanArrangement {
     /// Sub-edges on the intersection, as low and high point ids.
     var barriers = Set<UInt64>()
     var statistics = MeshBooleanStatistics()
+    /// Approximate location where a failure (such as a self-intersection) was detected, if known.
+    var failurePoint: V3?
 
-    init(_ a: Mesh, _ b: Mesh) throws {
+    init(_ a: Mesh, _ b: Mesh, allowDegenerateFirst: Bool = false) throws {
         let first = try MeshRepairTopology(a), second = try MeshRepairTopology(b)
         guard first.positions.count + second.positions.count < Int(Int32.max) / 4 else {
             throw ModelingError("Boolean operands are too large")
@@ -60,7 +62,7 @@ final class MeshBooleanArrangement {
         points = MeshBooleanPoints(first.positions + second.positions)
         sides = [MeshBooleanSide(mesh: a, topology: first, base: 0),
                  MeshBooleanSide(mesh: b, topology: second, base: Int32(first.positions.count))]
-        for side in 0..<2 { try validate(side) }
+        for side in 0..<2 { try validate(side, allowDegenerate: side == 0 && allowDegenerateFirst) }
     }
 
     /// Canonical point ids of a source triangle.
@@ -74,7 +76,7 @@ final class MeshBooleanArrangement {
     /// Booleans are defined on solids: every edge crossed equally often in
     /// both directions, no triangle without area and a positive volume. Triangles that repeat a
     /// position cancel out of the boundary and are ignored.
-    private func validate(_ side: Int) throws {
+    private func validate(_ side: Int, allowDegenerate: Bool = false) throws {
         let name = side == 0 ? "first" : "second", topology = sides[side].topology
         guard topology.triangleCount > 0 else { throw ModelingError("The \(name) boolean operand has no triangles") }
         var open = 0
@@ -86,7 +88,8 @@ final class MeshBooleanArrangement {
         var volume = 0.0
         for t in 0..<topology.triangleCount where !topology.isDegenerate(t) {
             let c = corners(side, t)
-            guard points.projection(c.x, c.y, c.z) != nil else {
+            if !allowDegenerate, points.projection(c.x, c.y, c.z) == nil {
+                failurePoint = topology.positions[Int(topology.corners[t * 3])]
                 throw ModelingError("The \(name) boolean operand has a zero-area triangle (\(t)). Repair it first.")
             }
             let p = topology.positions[Int(topology.corners[t * 3])], q = topology.positions[Int(topology.corners[t * 3 + 1])]

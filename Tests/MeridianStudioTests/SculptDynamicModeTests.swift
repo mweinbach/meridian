@@ -81,7 +81,17 @@ final class SculptDynamicModeTests: XCTestCase {
         XCTAssertNil(editor.message)
         XCTAssertEqual(editor.history.undo.count, baseUndo + 5)
         let afterTrim = try XCTUnwrap(editor.game.sculpt(name))
+        let afterTrimKey = afterTrim.key
         XCTAssertLessThan(afterTrim.volume, afterFlood.volume)
+        XCTAssertTrue(afterTrim.sharesDynamicLineage(with: afterFlood))
+
+        // 5b. Undo and redo the trim directly yield exact keys.
+        editor.undo()
+        XCTAssertNil(editor.message)
+        XCTAssertEqual(editor.game.sculpt(name)?.key, afterFlood.key)
+        editor.redo()
+        XCTAssertNil(editor.message)
+        XCTAssertEqual(editor.game.sculpt(name)?.key, afterTrimKey)
 
         // 6. Undo all 5 steps back to the original quad sculpt.
         for _ in 0..<5 {
