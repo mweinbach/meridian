@@ -183,6 +183,7 @@ public final class AgentSession {
         }
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
+        if Catalog.splineCommands[op] != nil { return try splineOperation(op, a) }
         if Catalog.colliderCommands[op] != nil { return try colliderOperation(op, a) }
         if Catalog.formCommands[op] != nil { return try formOperation(op, a) }
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
@@ -802,6 +803,9 @@ public final class AgentSession {
         recipe.source = try a.optionalString("source")
         recipe.sourcePart = try a.patch("sourcePart", nil)
         if a.fields["smoothing"] != nil { recipe.smoothing = try a.float("smoothing", default: 0) }
+        recipe.curve = try a.patch("curve", nil)
+        recipe.text = try a.patch("text", nil)
+        recipe.loft = try a.patch("loft", nil)
         return recipe
     }
 

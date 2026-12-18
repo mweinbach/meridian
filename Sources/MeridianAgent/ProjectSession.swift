@@ -154,7 +154,7 @@ extension AgentSession {
             let kind = try a.string("kind"), name = try a.string("name")
             let folder: String
             switch kind {
-            case "model", "mesh", "groom": folder = "models"
+            case "model", "mesh", "groom", "font": folder = "models"
             case "texture", "normal", "orm", "height": folder = "textures"
             case "audio": folder = "audio"
             case "environment": folder = "environments"
