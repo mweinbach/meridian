@@ -6,20 +6,23 @@ func softwareSmooth(_ low: Float, _ high: Float, _ value: Float) -> Float {
     return t * t * (3 - 2 * t)
 }
 
-/// Continuous value noise with integer hashing shared by the sky and shore foam.
+/// Integer lattice hash matching Metal's `hashCorner`, returning a value in `[0, 1)`.
+@inline(__always)
+func softwareHash(_ x: UInt32, _ y: UInt32, mask: UInt32 = .max) -> Float {
+    var h = ((x & mask) &* 0x8da6b343) ^ ((y & mask) &* 0xd8163841)
+    h = (h ^ (h >> 16)) &* 0x7feb352d
+    h = (h ^ (h >> 15)) &* 0x846ca68b
+    return Float(h ^ (h >> 16)) * 0x1p-32
+}
+
+/// Continuous value noise with integer hashing shared by the sky, puddles and shore foam.
 func softwareNoise(_ p: V2, mask: UInt32 = .max) -> Float {
-    @inline(__always) func corner(_ x: UInt32, _ y: UInt32) -> Float {
-        var h = ((x & mask) &* 0x8da6b343) ^ ((y & mask) &* 0xd8163841)
-        h = (h ^ (h >> 16)) &* 0x7feb352d
-        h = (h ^ (h >> 15)) &* 0x846ca68b
-        return Float(h ^ (h >> 16)) * 0x1p-32
-    }
     let ix = p.x.rounded(.down), iy = p.y.rounded(.down)
     let x = UInt32(truncatingIfNeeded: Int(ix)), y = UInt32(truncatingIfNeeded: Int(iy))
     let f = p - V2(ix, iy)
     let t = f * f * (V2(repeating: 3) - f * 2)
-    let a = corner(x, y), b = corner(x &+ 1, y)
-    let c = corner(x, y &+ 1), d = corner(x &+ 1, y &+ 1)
+    let a = softwareHash(x, y, mask: mask), b = softwareHash(x &+ 1, y, mask: mask)
+    let c = softwareHash(x, y &+ 1, mask: mask), d = softwareHash(x &+ 1, y &+ 1, mask: mask)
     return (a + (b - a) * t.x) * (1 - t.y) + (c + (d - c) * t.x) * t.y
 }
 
