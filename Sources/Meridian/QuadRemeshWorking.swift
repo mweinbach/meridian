@@ -12,12 +12,14 @@ struct QuadWorkingMesher {
     /// Vertices that must not move or disappear: ends, crossings and kinks of feature lines.
     private(set) var pinned: [Bool] = []
     private var degree: [UInt8] = []
+    private(set) var preserveSmoothFeatures = false
     let threads: Int
 
-    init(_ mesh: QuadSurface, ratio: Double, threads: Int) {
+    init(_ mesh: QuadSurface, ratio: Double, threads: Int, structured: Bool? = nil) {
         self.mesh = mesh
         self.ratio = ratio
         self.threads = threads
+        self.preserveSmoothFeatures = structured ?? (ratio <= 0.25 ? stableCollapseFactor(scale: 1).1 : false)
         classify()
     }
 
@@ -27,6 +29,11 @@ struct QuadWorkingMesher {
     private mutating func classify() {
         pinned = [Bool](repeating: false, count: mesh.vertexCount)
         degree = [UInt8](repeating: 0, count: mesh.vertexCount)
+        var onBorder = [Bool](repeating: false, count: mesh.vertexCount)
+        for h in mesh.corner.indices where mesh.corner[h - h % 3] >= 0 && mesh.twin[h] < 0 {
+            onBorder[Int(mesh.corner[h])] = true
+            onBorder[mesh.target(h)] = true
+        }
         var beside = [SIMD2<Int32>](repeating: SIMD2(-1, -1), count: mesh.vertexCount)
         for v in 0..<mesh.vertexCount where mesh.outgoing[v] >= 0 {
             var count = 0
@@ -38,8 +45,9 @@ struct QuadWorkingMesher {
             degree[v] = UInt8(min(255, count))
             pinned[v] = count > 0 && count != 2
         }
-        // A corner is judged half a quad to either side, so that a jagged line is not all corners,
-        // and only the sharpest vertex of a bend counts.
+        // Open-border chains and smooth organic meshes keep discrete vertex walking with a relative tie-break;
+        // interior creases on structured/CAD meshes interpolate at exact arc length so rounding never flips a step
+        // across `reach`, and suppress spurious pins along uniformly curved loops such as narrow circular bores.
         func walk(_ v: Int, _ side: Int, _ visit: (Int) -> Void) -> D3 {
             var before = v, at = Int(beside[v][side]), length = self.length(v, at)
             let reach = 0.5 * mesh.size[v]
@@ -52,19 +60,69 @@ struct QuadWorkingMesher {
             }
             return mesh.position[at]
         }
+        func sample(_ v: Int, _ side: Int) -> (point: D3, stop: Int, hitJunction: Bool, visited: [Int]) {
+            var before = v, at = Int(beside[v][side]), walked = 0.0
+            let reach = 0.5 * mesh.size[v]
+            var visited: [Int] = []
+            while true {
+                let step = self.length(before, at)
+                if step > 0 && walked + step >= reach {
+                    let t = (reach - walked) / step
+                    let pt = mesh.position[before] + (mesh.position[at] - mesh.position[before]) * t
+                    return (pt, at, degree[at] != 2, visited)
+                }
+                walked += step
+                if degree[at] != 2 { return (mesh.position[at], at, true, visited) }
+                visited.append(at)
+                let onward = Int(beside[at].x) == before ? Int(beside[at].y) : Int(beside[at].x)
+                if onward == v { return (mesh.position[at], at, false, visited) }
+                (before, at) = (at, onward)
+            }
+        }
         var straight = [Double](repeating: 1, count: mesh.vertexCount)
+        var walks0: [(stop: Int, hitJunction: Bool, visited: [Int])] = Array(repeating: (-1, false, []), count: mesh.vertexCount)
+        var walks1 = walks0
         for v in 0..<mesh.vertexCount where degree[v] == 2 {
-            let a = QuadMath.unit(mesh.position[v] - walk(v, 0) { _ in }), b = QuadMath.unit(walk(v, 1) { _ in } - mesh.position[v])
-            straight[v] = QuadMath.dot(a, b)
+            if !preserveSmoothFeatures || onBorder[v] {
+                let a = QuadMath.unit(mesh.position[v] - walk(v, 0) { _ in }), b = QuadMath.unit(walk(v, 1) { _ in } - mesh.position[v])
+                straight[v] = QuadMath.dot(a, b)
+            } else {
+                let s0 = sample(v, 0), s1 = sample(v, 1)
+                let a = QuadMath.unit(mesh.position[v] - s0.point), b = QuadMath.unit(s1.point - mesh.position[v])
+                straight[v] = QuadMath.dot(a, b)
+                walks0[v] = (s0.stop, s0.hitJunction, s0.visited)
+                walks1[v] = (s1.stop, s1.hitJunction, s1.visited)
+            }
         }
         for v in 0..<mesh.vertexCount where degree[v] == 2 && straight[v] < Self.kink {
-            var sharpest = true
-            for side in 0..<2 {
-                _ = walk(v, side) { other in
-                    if straight[other] < straight[v] || (straight[other] == straight[v] && other < v) { sharpest = false }
+            if !preserveSmoothFeatures || onBorder[v] {
+                var sharpest = true
+                for side in 0..<2 {
+                    _ = walk(v, side) { other in
+                        if straight[other] < straight[v] - 1e-6 || (abs(straight[other] - straight[v]) <= 1e-6 && other < v) { sharpest = false }
+                    }
                 }
+                pinned[v] = sharpest
+            } else {
+                var sharpest = true, straightest = straight[v], nearJunction = false
+                for w in [walks0[v], walks1[v]] {
+                    for other in w.visited {
+                        if straight[other] < straight[v] - 1e-6 || (abs(straight[other] - straight[v]) <= 1e-6 && other < v) { sharpest = false }
+                        straightest = max(straightest, straight[other])
+                    }
+                    if w.hitJunction {
+                        nearJunction = true
+                    } else if w.stop >= 0, degree[w.stop] == 2 {
+                        straightest = max(straightest, straight[w.stop])
+                    }
+                }
+                // A uniformly curved loop (such as a narrow bore) bends evenly past `kink` at every vertex;
+                // only pin a real corner where the bend is notably sharper than its neighbors or turns sharply at one vertex.
+                let p0 = mesh.position[Int(beside[v].x)], pv = mesh.position[v], p1 = mesh.position[Int(beside[v].y)]
+                let localTurn = QuadMath.dot(QuadMath.unit(pv - p0), QuadMath.unit(p1 - pv))
+                let bend = 1 - straight[v], baseBend = 1 - straightest
+                pinned[v] = sharpest && (nearJunction || localTurn < 0.25 || bend > 2.0 * baseBend + 0.05)
             }
-            pinned[v] = sharpest
         }
     }
 
@@ -89,9 +147,76 @@ struct QuadWorkingMesher {
             flip()
             scale *= 1.8
         }
-        collapse(scale: 1)
+        let factor: Double
+        if ratio <= 0.25 {
+            let (chosen, structured) = stableCollapseFactor(scale: 1)
+            factor = chosen
+            preserveSmoothFeatures = structured
+        } else {
+            factor = 0.8
+        }
+        collapse(scale: 1, factor: factor)
         mesh.compact()
         classify()
+    }
+
+    /// Pick the collapse cutoff near 0.8. When a narrow 0.002-wide band inside `[0.78, 0.86)` holds over 5%
+    /// of all edges (a sharp uniform-grid diagonal spike from dual contouring), shift to the closest empty
+    /// gap of width at least 0.005 in `[0.70, 1.02]`, or otherwise the quietest 0.01-wide valley just above
+    /// the spike in `[0.86, 0.92]`. Sparse or smooth continuous meshes stay at 0.8. Returns `(factor, isStructured)`.
+    private func stableCollapseFactor(scale: Double) -> (Double, Bool) {
+        let lo = 0.70, hi = 1.02, binCount = 320 // width 0.001
+        let invWidth = Double(binCount) / (hi - lo)
+        var bins = [Int](repeating: 0, count: binCount)
+        var liveEdges = 0
+        for h in mesh.corner.indices where mesh.corner[h - h % 3] >= 0 && (mesh.twin[h] < 0 || h < Int(mesh.twin[h])) {
+            let a = Int(mesh.corner[h]), b = mesh.target(h), want = scale * wanted(a, b)
+            guard want > 0 else { continue }
+            liveEdges += 1
+            let r = length(a, b) / want
+            if r >= lo && r < hi {
+                bins[min(binCount - 1, Int((r - lo) * invWidth))] += 1
+            }
+        }
+        guard liveEdges >= 4096 else { return (0.8, true) }
+        // Check whether any 0.002-wide (2-bin) band in [0.78, 0.86) holds more than 5% of live edges.
+        // A dual-contouring diagonal spike exceeds 13%; broad smooth sculpt distributions stay well under 3%.
+        var maxSpike = 0
+        for i in 80..<159 {
+            let pair = bins[i] + bins[i + 1]
+            if pair > maxSpike { maxSpike = pair }
+        }
+        guard maxSpike * 20 > liveEdges else { return (0.8, false) }
+        // Prefer the closest truly empty run of at least 5 bins (width >= 0.005, >200x 3-ULP jitter).
+        var bestMid = -1.0, bestDist = Double.infinity
+        var runStart = -1
+        for i in 0...binCount {
+            if i < binCount && bins[i] == 0 {
+                if runStart < 0 { runStart = i }
+            } else if runStart >= 0 {
+                let len = i - runStart
+                if len >= 5 {
+                    let mid = lo + (Double(runStart) + 0.5 * Double(len)) / invWidth
+                    let dist = abs(mid - 0.8)
+                    if dist < bestDist - 1e-12 {
+                        bestDist = dist
+                        bestMid = mid
+                    }
+                }
+                runStart = -1
+            }
+        }
+        if bestMid > 0 { return (bestMid, true) }
+        // Otherwise pick the quietest 0.01-wide (10-bin) valley just above the spike in [0.86, 0.92).
+        let vLo = 160, vHi = 220, win10 = 10
+        var sum = 0
+        for i in vLo..<(vLo + win10) { sum += bins[i] }
+        var minSum = sum, minIdx = vLo
+        for i in (vLo + win10)..<vHi {
+            sum += bins[i] - bins[i - win10]
+            if sum < minSum { minSum = sum; minIdx = i - win10 + 1 }
+        }
+        return (lo + (Double(minIdx) + 0.5 * Double(win10)) / invWidth, true)
     }
 
     mutating func refine(_ iterations: Int, onto project: (([D3], [D3]) -> [D3])) {
@@ -182,10 +307,10 @@ struct QuadWorkingMesher {
 
     // MARK: Collapsing
 
-    private mutating func collapse(scale: Double) {
+    private mutating func collapse(scale: Double, factor: Double = 0.8) {
         for h in mesh.corner.indices where mesh.corner[h - h % 3] >= 0 {
             let a = Int(mesh.corner[h]), b = mesh.target(h), want = scale * wanted(a, b)
-            guard length(a, b) < 0.8 * want else { continue }
+            guard length(a, b) < factor * want else { continue }
             if !collapse(h, reach: want * 4 / 3), mesh.twin[h] >= 0 {
                 _ = collapse(Int(mesh.twin[h]), reach: want * 4 / 3)
             }
@@ -196,6 +321,22 @@ struct QuadWorkingMesher {
     private mutating func collapse(_ h: Int, reach: Double) -> Bool {
         let a = Int(mesh.corner[h]), b = mesh.target(h), g = Int(mesh.twin[h])
         guard !pinned[a], degree[a] == 0 || (degree[a] == 2 && mesh.feature[h]) else { return false }
+        // Do not collapse a smooth degree-2 feature edge into a sharp kink (e.g. a narrow circular bore),
+        // which would trip the 60-degree feature-line averaging stop and introduce spurious singularities.
+        if preserveSmoothFeatures && mesh.feature[h] && degree[a] == 2 && degree[b] == 2 {
+            var prevA = -1, nextB = -1
+            mesh.forEachNeighbor(a) { n, f in if f && n != b { prevA = n } }
+            mesh.forEachNeighbor(b) { n, f in if f && n != a { nextB = n } }
+            if prevA >= 0 && nextB >= 0 && prevA != nextB {
+                let pp = mesh.position[prevA], pa = mesh.position[a], pb = mesh.position[b], pn = mesh.position[nextB]
+                let u0 = QuadMath.unit(pa - pp), u1 = QuadMath.unit(pb - pa), u2 = QuadMath.unit(pn - pb)
+                let oldA = QuadMath.dot(u0, u1), oldB = QuadMath.dot(u1, u2)
+                if oldA > 0.75 && oldB > 0.75 {
+                    let after = QuadMath.dot(QuadMath.unit(pb - pp), u2)
+                    if after < 0.75 { return false }
+                }
+            }
+        }
         let n = QuadSurface.next(h), p = QuadSurface.prev(h), c = Int(mesh.corner[p])
         var d = -1, gn = -1, gp = -1
         if g >= 0 {
@@ -219,8 +360,10 @@ struct QuadWorkingMesher {
                 let longest = max(QuadMath.length(px - target), QuadMath.length(py - target), QuadMath.length(px - py))
                 // A thin triangle may stay thin, as in the long strips of a lathed or drafted surface, but not get thinner.
                 let before = max(QuadMath.length(px - from), QuadMath.length(py - from), QuadMath.length(px - py))
-                let thin = now < 0.04 * longest * longest && now * before * before < was * longest * longest
-                if longest > reach || thin || QuadMath.dot(old, new) < 0.5 * was * now { fits = false }
+                let wasDegenerate = was <= 1e-12 * before * before, nowDegenerate = now <= 1e-12 * longest * longest
+                let thin = !wasDegenerate && (nowDegenerate || (now < 0.04 * longest * longest && now * before * before < was * longest * longest * (1 - 1e-9)))
+                let turned = !wasDegenerate && !nowDegenerate && QuadMath.dot(old, new) < 0.5 * was * now
+                if longest > reach || thin || turned { fits = false }
             }
             if x != b && x != c && x != d && shares(x, b) { fits = false }
             e = Int(mesh.twin[QuadSurface.prev(e)])
@@ -348,10 +491,10 @@ struct QuadWorkingMesher {
         let pa = mesh.position[Int(a)], pb = mesh.position[Int(b)], pc = mesh.position[Int(c)], pd = mesh.position[Int(d)]
         let old0 = QuadMath.cross(pb - pa, pc - pa), old1 = QuadMath.cross(pa - pb, pd - pb)
         let new0 = QuadMath.cross(pd - pa, pc - pa), new1 = QuadMath.cross(pc - pb, pd - pb)
+        let span = QuadMath.dot(pc - pd, pc - pd), l0 = QuadMath.length(old0), l1 = QuadMath.length(old1)
         // Across a crease the new edge would cut the corner off, so a crease stays even where nothing marks it.
-        guard QuadMath.dot(old0, old1) > 0.5 * QuadMath.length(old0) * QuadMath.length(old1) else { return false }
+        guard l0 > 1e-12 * span, l1 > 1e-12 * span, QuadMath.dot(old0, old1) > 0.5 * l0 * l1 else { return false }
         let mean = QuadMath.unit(old0 + old1), s0 = QuadMath.length(new0), s1 = QuadMath.length(new1)
-        let span = QuadMath.dot(pc - pd, pc - pd)
         guard s0 > 0.02 * span, s1 > 0.02 * span, QuadMath.dot(new0, mean) > slack * s0, QuadMath.dot(new1, mean) > slack * s1 else { return false }
         // h: a→d, hn: d→c, hp: c→a. g: b→c, gn: c→d, gp: d→b.
         let bc = mesh.twin[hn], fbc = mesh.feature[hn], ad = mesh.twin[gn], fad = mesh.feature[gn]

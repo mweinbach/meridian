@@ -82,10 +82,10 @@ struct QuadSeparation {
     mutating func tighten(_ values: [Int], relaxed: [Double]) -> Bool {
         var added = false
         for (i, group) in groups.enumerated() where tried[i] < group.count && !group.contains(where: { $0.value(values) != 0 }) {
-            // The widest gap of the unrounded layout first, then the others.
+            // The widest gap of the unrounded layout first, quantized for a stable strict weak ordering.
+            let buckets = group.map { Int64(min(abs($0.value(relaxed)), 1e12) * 1e6 + 0.5) }
             let order = group.indices.sorted { a, b in
-                let x = abs(group[a].value(relaxed)), y = abs(group[b].value(relaxed))
-                return x != y ? x > y : a < b
+                buckets[a] != buckets[b] ? buckets[a] > buckets[b] : a < b
             }
             let form = group[order[tried[i]]]
             tried[i] += 1
@@ -93,7 +93,7 @@ struct QuadSeparation {
                 added = true
                 continue
             }
-            demands.append((form, form.value(relaxed) < 0 ? -1 : 1))
+            demands.append((form, form.value(relaxed) < -1e-6 ? -1 : 1))
             added = true
         }
         return added
