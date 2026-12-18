@@ -36,7 +36,7 @@ extension PolyEdit {
                 $0.modifier.sides = $1 == "positive" ? nil : $1
             })))
         }
-        all.append(Self.flag("Carry UVs", \.modifier.transfer, default: false))
+        all.append(Self.flag("Carry UVs, parts and edges", \.modifier.transfer, default: false))
         if quadRemeshRegion {
             all.append(Field(id: "Finer in selection ×", control: .number({ Double($0.amount ?? 2) }, { $0.amount = Float(min(10, max(0.1, $1))) })))
         }
@@ -48,7 +48,7 @@ extension PolyEdit {
         if let adaptive = modifier.adaptive { parts.append(String(format: "adaptive %.2g", adaptive)) }
         if modifier.sharp == false { parts.append("no sharp lines") }
         if let axis { parts.append("mirror \(axis.uppercased())" + (modifier.sides.map { " " + $0 } ?? "")) }
-        if modifier.transfer == true { parts.append("UVs carried") }
+        if modifier.transfer == true { parts.append("UVs, parts and edges carried") }
         if let guides = modifier.guides, !guides.isEmpty { parts.append("\(guides.count) guide\(guides.count == 1 ? "" : "s")") }
         if quadRemeshRegion { parts.append(String(format: "%.3g× finer", amount ?? 2)) }
         return parts

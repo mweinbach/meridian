@@ -108,7 +108,7 @@ If a posed multires viewport draw exceeds `MultiresSculpt.skinnedGeometryLimit` 
 
 ## Reprojection and unsubdivision
 
-- `reproject(from:)` builds a `SurfaceTree` over the target (`Sculpt`, `PolyMesh`, or `Mesh` with welded smooth normals) and projects levels progressively from coarse to fine. Each vertex shoots a first-hit bidirectional ray along and opposite its smooth normal to avoid tunneling through opposing thin walls, falling back to a normal-angle-gated closest-point query (`normalAngle`, default 80 degrees). Missed vertices take the mean of projected neighbors, isolated spikes are clamped, and six passes halve displacements on any face that would invert.
+- `reproject(from:)` builds a `SurfaceTree` over the target (`Sculpt`, `PolyMesh`, or `Mesh` with welded smooth normals) and projects levels progressively from coarse to fine. Each vertex shoots a first-hit bidirectional ray along and opposite its smooth normal to avoid tunneling through opposing thin walls, falling back to a normal-angle-gated closest-point query (`normalAngle`, default 80 degrees). When the projected level is finer than the hit source face (edge-length ratio below 1.0, ramped linearly to full weight at 0.65), `reproject` evaluates the smooth surface instead of snapping onto flat triangulated facets, preventing diagonal faceting across stretched non-planar quads: regular interior quads of `Sculpt` and smooth `PolyMesh` targets use the C2 Catmull-Clark uniform bicubic B-spline limit patch, irregular or boundary quads use a quadratic-reproducing Phong patch (`alpha = 0.5`) over Catmull-Clark limit corners, and triangles, n-gons and raw `Mesh` targets use a triangle Phong patch (`alpha = 0.5`). Faces touching `sharp` or creased edges on a `PolyMesh`, triangles with split normals on a `Mesh`, and hits at or above source edge length stay on the flat hit point. Missed vertices take the mean of projected neighbors, isolated spikes are clamped, and six passes halve displacements on any face that would invert.
 - `unsubdivide(levels:)` requires a manifold all-quad mesh with Catmull-Clark connectivity. Each step runs a bipartite 2-coloring into `{vertex, face}` vs `{edge}` vertices (interior valence 4, boundary valence 3), then 2-colors `{vertex, face}` across quad diagonals. When both partitions are valid, it picks the one minimizing `sum |deg(face) - 4|` (so a subdivided cube returns to 6 quads), breaking ties by face-center residual and then lowest vertex index. Full creases (`>= 1`), UVs, and parts are preserved, and coarse vertex positions are fitted by 12 damped Jacobi steps. Non-quad or non-subdivided meshes are refused with `ModelingError`.
 
 ## Studio
@@ -187,8 +187,18 @@ Measured in a release build (`MERIDIAN_MULTIRES_BENCHMARKS=1 swift test -c relea
 
 | Source and target | Target vertices | Mean error | Max error | Missed | Clamped |
 | --- | --- | --- | --- | --- | --- |
-| `sculpt-head.json` (393,218 verts) onto 1,200-quad retopo cage, L5 | 1,274,882 | 6.90e-9 m | 6.16e-8 m | 0 | 0 |
-| 5-fingered `SkinGraph` hand onto same cage, L3 | - | 2.11e-8 m | 4.51e-5 m | 0 | - |
+| `sculpt-head.json` (393,218 verts) onto 1,200-quad retopo cage, L5 | 1,274,882 | 4.06e-6 m | 1.96e-4 m | 0 | 0 |
+| 5-fingered `SkinGraph` hand onto same cage, L3 | - | 4.33e-5 m | 3.06e-4 m | 0 | - |
+
+Mean and max errors above are measured against the source's flat triangulated faces; with smooth limit evaluation enabled on oversampled hits, `sculpt-head.json` L5 completes in 0.242 s (Apple M5 Ultra, release) and removes the faceted hatching previously baked from the stretched neck quads (up to 4.66 mm edges and 47.5 degree diagonal bends on the source vs 0.43 mm edges on L5). High-frequency normal roughness (`||n_v - normalize(mean(n_u))||`) across the neck crease (`-0.20 < y < -0.10`, verified by `EdgeMarksAndGrainTests`):
+
+| Target and region | Before (mean / p95 / max) | After (mean / p95 / max) |
+| --- | --- | --- |
+| Plain dense `head` source, neck (reference) | 0.00341 / 0.02057 / 0.09819 | unchanged |
+| `Sculpt` target, neck band | 0.00561 / 0.02403 / 0.20309 | 0.00042 / 0.00174 / 0.01980 |
+| `Sculpt` target, tight crease patch (`r = 0.03 m`) | 0.01921 / 0.07333 / - | 0.00082 / 0.00283 / - |
+| `PolyMesh` target, neck band | - | 0.00042 / 0.00174 / - |
+| Raw `Mesh` target, neck band | - | 0.00148 / 0.00849 / - |
 
 ### Skinned per-frame evaluation (2-joint bent arm tube)
 

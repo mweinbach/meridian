@@ -34,6 +34,8 @@ public struct MeshBooleanResult: Sendable {
     public let operand: [UInt8]
     /// The source triangle of each result triangle within its operand.
     public let sourceTriangle: [UInt32]
+    /// For each result half-edge `3 * t + j`, the source triangle edge (`0...2`) it lies on, or `0xFF` when interior.
+    let sourceEdge: [UInt8]
     public let statistics: MeshBooleanStatistics
 
     /// The result split by operand, in operand order, skipping empty parts.

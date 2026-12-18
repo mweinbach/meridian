@@ -57,55 +57,145 @@ public struct MultiresReprojectReport: Sendable, Equatable, Encodable {
 }
 
 /// Prepared dense triangle surface for reprojection, backed by `SurfaceTree`.
+/// When the target mesh is coarser than the multires level being projected, hits
+/// evaluate the smooth Catmull-Clark bicubic limit patch on regular quads (or
+/// quadratic-reproducing Phong patches on irregular faces, triangles and raw meshes)
+/// instead of snapping onto flat triangulated facets.
 struct MultiresReprojectTarget: Sendable {
     let tree: SurfaceTree
     let vertexNormals: [V3]
     let triangleNormals: [V3]
     let diagonal: Float
+    let sculpt: Sculpt?
+    let polyMesh: PolyMesh?
+    /// Source face index for each triangle of `tree` (empty for raw `Mesh` targets).
+    let triFace: [Int32]
+    /// True when the owning source face is a quad.
+    let triIsQuad: [Bool]
+    /// Longest edge of the owning source face (or triangle for raw `Mesh` targets).
+    let triMaxEdge: [Float]
+    /// Catmull-Clark limit positions for smooth `Sculpt` / `PolyMesh` vertices (empty for `Mesh`).
+    let limitPositions: [V3]
+    /// True when a triangle belongs to a face touching a sharp/creased edge or split normal.
+    let triSharp: [Bool]
 
     init(sculpt: Sculpt) {
         let n = sculpt.vertexCount, m = sculpt.faceCount, top = sculpt.topology
         let positions = sculpt.positions
         var triangles: [SIMD3<Int32>] = []
+        var triFace: [Int32] = [], triIsQuad: [Bool] = [], triMaxEdge: [Float] = []
         triangles.reserveCapacity(sculpt.triangleCount)
+        triFace.reserveCapacity(sculpt.triangleCount)
+        triIsQuad.reserveCapacity(sculpt.triangleCount)
+        triMaxEdge.reserveCapacity(sculpt.triangleCount)
         for f in 0..<m {
             let c = top.faces[f]
-            triangles.append(SIMD3(c.x, c.y, c.z))
-            if c.w >= 0 { triangles.append(SIMD3(c.x, c.z, c.w)) }
+            let a = positions[Int(c.x)], b = positions[Int(c.y)], d = positions[Int(c.z)]
+            if c.w >= 0 {
+                let e = positions[Int(c.w)]
+                let longest = max(length(b - a), max(length(d - b), max(length(e - d), length(a - e))))
+                triangles.append(SIMD3(c.x, c.y, c.z))
+                triangles.append(SIMD3(c.x, c.z, c.w))
+                triFace.append(Int32(f)); triFace.append(Int32(f))
+                triIsQuad.append(true); triIsQuad.append(true)
+                triMaxEdge.append(longest); triMaxEdge.append(longest)
+            } else {
+                let longest = max(length(b - a), max(length(d - b), length(a - d)))
+                triangles.append(SIMD3(c.x, c.y, c.z))
+                triFace.append(Int32(f))
+                triIsQuad.append(false)
+                triMaxEdge.append(longest)
+            }
         }
         let tree = SurfaceTree(positions: positions, triangles: triangles)
         let vNorms = (0..<n).map { sculpt.normal($0) }
-        self.init(tree: tree, vertexNormals: vNorms)
+        let limits = Self.sculptLimitPositions(sculpt, positions: positions)
+        self.init(tree: tree, vertexNormals: vNorms, sculpt: sculpt, polyMesh: nil,
+                  triFace: triFace, triIsQuad: triIsQuad, triMaxEdge: triMaxEdge,
+                  limitPositions: limits, triSharp: [])
     }
 
     init(polyMesh: PolyMesh) {
         let tree = SurfaceTree(polyMesh)
         let vNorms = (0..<polyMesh.vertexCount).map { polyMesh.vertexNormal($0) }
-        self.init(tree: tree, vertexNormals: vNorms)
+        var vertexHard = [Bool](repeating: false, count: polyMesh.vertexCount)
+        for e in 0..<polyMesh.edgeCount where polyMesh.sharp[e] || polyMesh.creases[e] > 0 {
+            let (a, b) = polyMesh.edgeVertices(e)
+            vertexHard[a] = true
+            vertexHard[b] = true
+        }
+        let faceCount = polyMesh.faceCount
+        var faceEdge = [Float](repeating: 0, count: faceCount)
+        var faceQuad = [Bool](repeating: false, count: faceCount)
+        var faceHard = [Bool](repeating: false, count: faceCount)
+        for f in 0..<faceCount {
+            let r = polyMesh.face(f)
+            faceQuad[f] = r.count == 4
+            var longest: Float = 0, hard = false
+            for h in r {
+                let v = polyMesh.corners[h], w = polyMesh.target(h)
+                longest = max(longest, length(polyMesh.positions[w] - polyMesh.positions[v]))
+                if vertexHard[v] { hard = true }
+            }
+            faceEdge[f] = longest
+            faceHard[f] = hard
+        }
+        let triFace = tree.faces
+        let triIsQuad = triFace.map { faceQuad[Int($0)] }
+        let triMaxEdge = triFace.map { faceEdge[Int($0)] }
+        let triSharp = triFace.map { faceHard[Int($0)] }
+        let limits = Self.polyLimitPositions(polyMesh, vertexHard: vertexHard)
+        self.init(tree: tree, vertexNormals: vNorms, sculpt: nil, polyMesh: polyMesh,
+                  triFace: triFace, triIsQuad: triIsQuad, triMaxEdge: triMaxEdge,
+                  limitPositions: limits, triSharp: triSharp)
     }
 
     init(mesh: Mesh) {
         let welded = mesh.welded(), index = mesh.indices
-        var triangles: [SIMD3<Int32>] = []
+        var triangles: [SIMD3<Int32>] = [], triMaxEdge: [Float] = []
         triangles.reserveCapacity(index.count / 3)
-        var sums = [V3](repeating: .zero, count: welded.positions.count)
+        triMaxEdge.reserveCapacity(index.count / 3)
+        let nVerts = welded.positions.count
+        var sums = [V3](repeating: .zero, count: nVerts)
+        var firstNormal = [V3?](repeating: nil, count: nVerts)
+        var vertexHard = [Bool](repeating: false, count: nVerts)
+        for i in mesh.vertices.indices {
+            let w = Int(welded.vertices[i]), vn = mesh.vertices[i].normal
+            if let existing = firstNormal[w] {
+                if dot(existing, vn) < 0.9995 { vertexHard[w] = true }
+            } else {
+                firstNormal[w] = vn
+            }
+        }
         for t in stride(from: 0, to: index.count, by: 3) {
             let a = welded.vertices[Int(index[t])], b = welded.vertices[Int(index[t + 1])], c = welded.vertices[Int(index[t + 2])]
             guard a != b, b != c, c != a else { continue }
             triangles.append(SIMD3(a, b, c))
-            let n = cross(welded.positions[Int(b)] - welded.positions[Int(a)],
-                          welded.positions[Int(c)] - welded.positions[Int(a)])
+            let pa = welded.positions[Int(a)], pb = welded.positions[Int(b)], pc = welded.positions[Int(c)]
+            triMaxEdge.append(max(length(pb - pa), max(length(pc - pb), length(pa - pc))))
+            let n = cross(pb - pa, pc - pa)
             sums[Int(a)] += n
             sums[Int(b)] += n
             sums[Int(c)] += n
         }
+        let triSharp = triangles.map { vertexHard[Int($0.x)] || vertexHard[Int($0.y)] || vertexHard[Int($0.z)] }
         let tree = SurfaceTree(positions: welded.positions, triangles: triangles)
-        self.init(tree: tree, vertexNormals: sums.map(normalized))
+        self.init(tree: tree, vertexNormals: sums.map(normalized), sculpt: nil, polyMesh: nil,
+                  triFace: [], triIsQuad: [], triMaxEdge: triMaxEdge, limitPositions: [], triSharp: triSharp)
     }
 
-    private init(tree: SurfaceTree, vertexNormals: [V3]) {
+    private init(tree: SurfaceTree, vertexNormals: [V3], sculpt: Sculpt?, polyMesh: PolyMesh?,
+                 triFace: [Int32], triIsQuad: [Bool], triMaxEdge: [Float],
+                 limitPositions: [V3], triSharp: [Bool]) {
         self.tree = tree
         self.vertexNormals = vertexNormals
+        self.sculpt = sculpt
+        self.polyMesh = polyMesh
+        self.triFace = triFace
+        self.triIsQuad = triIsQuad
+        self.triMaxEdge = triMaxEdge
+        self.limitPositions = limitPositions
+        self.triSharp = triSharp
         self.triangleNormals = tree.triangles.indices.map { t in
             let (a, b, c) = tree.corners(t)
             return normalized(cross(b - a, c - a))
@@ -160,6 +250,231 @@ struct MultiresReprojectTarget: Sendable {
         case (nil, let c?): return c
         case (nil, nil): return nil
         }
+    }
+
+    /// Smooth target point for `hit` when the projected mesh is finer than the hit source face.
+    /// Avoids baking flat triangle facets (especially across stretched non-planar quads) into a
+    /// denser multires level, while keeping coarse/same-density hits and sharp edges unchanged.
+    func surfacePoint(for hit: SurfaceTree.Hit, targetEdgeLength: Float) -> V3 {
+        let ti = hit.triangle
+        guard triSharp.isEmpty || !triSharp[ti] else { return hit.position }
+        let srcEdge = triMaxEdge[ti]
+        guard srcEdge > 0, targetEdgeLength > 0 else { return hit.position }
+        let ratio = targetEdgeLength / srcEdge
+        guard ratio < 1.0 else { return hit.position }
+        let weight = min(1.0, max(0.0, (1.0 - ratio) / 0.35))
+        let pos = tree.positions, t = tree.triangles[ti]
+        let smooth: V3
+        if !triFace.isEmpty, triIsQuad[ti] {
+            let f = Int(triFace[ti])
+            let quad: SIMD4<Int32>
+            let grid: SIMD16<Int32>?
+            if let sculpt {
+                quad = sculpt.topology.faces[f]
+                grid = Self.sculptCCGrid(sculpt.topology, face: f)
+            } else if let polyMesh {
+                let r = polyMesh.face(f)
+                quad = SIMD4(Int32(polyMesh.corners[r.lowerBound]), Int32(polyMesh.corners[r.lowerBound + 1]),
+                             Int32(polyMesh.corners[r.lowerBound + 2]), Int32(polyMesh.corners[r.lowerBound + 3]))
+                grid = Self.polyCCGrid(polyMesh, face: f)
+            } else {
+                quad = .zero; grid = nil
+            }
+            let (u, v) = Self.quadUV(quad, hitTriangle: t, weights: hit.weights, point: hit.position, positions: pos)
+            if let grid {
+                let bu = Self.bspline(Double(u)), bv = Self.bspline(Double(v))
+                var out = D3.zero
+                for j in 0..<4 {
+                    for i in 0..<4 { out += D3(pos[Int(grid[j * 4 + i])]) * (bu[i] * bv[j]) }
+                }
+                smooth = V3(out)
+            } else {
+                // Irregular or boundary quad: evaluate Phong patch over Catmull-Clark limit corners
+                // so corners meet adjacent bicubic limit patches without a step.
+                smooth = Self.quadPhong(quad, u, v, positions: limitPositions, normals: vertexNormals)
+            }
+        } else {
+            let pts = limitPositions.isEmpty ? pos : limitPositions
+            smooth = Self.trianglePhong(t, hit.weights, positions: pts, normals: vertexNormals)
+        }
+        return hit.position + (smooth - hit.position) * weight
+    }
+
+    @inline(__always) private static func bspline(_ t: Double) -> SIMD4<Double> {
+        let s = 1 - t
+        return SIMD4(s * s * s, 3 * t * t * t - 6 * t * t + 4, -3 * t * t * t + 3 * t * t + 3 * t + 1, t * t * t) / 6.0
+    }
+
+    /// Quadratic-reproducing Phong patch (`alpha = 0.5`): reproduces every quadratic surface
+    /// exactly and cancels O(h^2) cubic normal jumps across shared edges.
+    @inline(__always) private static func trianglePhong(_ t: SIMD3<Int32>, _ w: V3, positions: [V3], normals: [V3]) -> V3 {
+        let p0 = positions[Int(t.x)], p1 = positions[Int(t.y)], p2 = positions[Int(t.z)]
+        let n0 = normals[Int(t.x)], n1 = normals[Int(t.y)], n2 = normals[Int(t.z)]
+        let q = p0 * w.x + p1 * w.y + p2 * w.z
+        let o = n0 * dot(q - p0, n0) * w.x + n1 * dot(q - p1, n1) * w.y + n2 * dot(q - p2, n2) * w.z
+        return q - o * 0.5
+    }
+
+    @inline(__always) private static func quadPhong(_ c: SIMD4<Int32>, _ u: Float, _ v: Float, positions: [V3], normals: [V3]) -> V3 {
+        let p0 = positions[Int(c.x)], p1 = positions[Int(c.y)], p2 = positions[Int(c.z)], p3 = positions[Int(c.w)]
+        let n0 = normals[Int(c.x)], n1 = normals[Int(c.y)], n2 = normals[Int(c.z)], n3 = normals[Int(c.w)]
+        let w0 = (1 - u) * (1 - v), w1 = u * (1 - v), w2 = u * v, w3 = (1 - u) * v
+        let q = p0 * w0 + p1 * w1 + p2 * w2 + p3 * w3
+        let o = n0 * dot(q - p0, n0) * w0 + n1 * dot(q - p1, n1) * w1
+              + n2 * dot(q - p2, n2) * w2 + n3 * dot(q - p3, n3) * w3
+        return q - o * 0.5
+    }
+
+    /// Bilinear `(u, v)` coordinates of `point` on quad `c`, seeded from the hit triangle's barycentrics.
+    private static func quadUV(_ c: SIMD4<Int32>, hitTriangle t: SIMD3<Int32>, weights w: V3,
+                               point q: V3, positions: [V3]) -> (Float, Float) {
+        @inline(__always) func cornerUV(_ id: Int32) -> (Float, Float) {
+            if id == c.x { return (0, 0) }
+            if id == c.y { return (1, 0) }
+            if id == c.z { return (1, 1) }
+            return (0, 1)
+        }
+        let a = cornerUV(t.x), b = cornerUV(t.y), d = cornerUV(t.z)
+        var u = a.0 * w.x + b.0 * w.y + d.0 * w.z
+        var v = a.1 * w.x + b.1 * w.y + d.1 * w.z
+        let p0 = positions[Int(c.x)], p1 = positions[Int(c.y)], p2 = positions[Int(c.z)], p3 = positions[Int(c.w)]
+        for _ in 0..<4 {
+            let s = p0 * ((1 - u) * (1 - v)) + p1 * (u * (1 - v)) + p2 * (u * v) + p3 * ((1 - u) * v)
+            let du = (p1 - p0) * (1 - v) + (p2 - p3) * v
+            let dv = (p3 - p0) * (1 - u) + (p2 - p1) * u
+            let r = q - s
+            let g00 = dot(du, du), g01 = dot(du, dv), g11 = dot(dv, dv), det = g00 * g11 - g01 * g01
+            guard det > 1e-12 * g00 * g11, det.isFinite else { break }
+            let ru = dot(r, du), rv = dot(r, dv)
+            u = min(1, max(0, u + (g11 * ru - g01 * rv) / det))
+            v = min(1, max(0, v + (g00 * rv - g01 * ru) / det))
+        }
+        return (u, v)
+    }
+
+    private static func sculptLimitPositions(_ sculpt: Sculpt, positions: [V3]) -> [V3] {
+        let top = sculpt.topology, n = sculpt.vertexCount
+        var out = positions
+        for v in 0..<n {
+            let r = top.neighbors(v)
+            guard r.count >= 2 else { continue }
+            let open = top.spokes[r.upperBound - 1] < 0
+            let p = D3(positions[v])
+            if open {
+                if r.count >= 3 {
+                    let a = D3(positions[Int(top.ring[r.lowerBound])]), b = D3(positions[Int(top.ring[r.upperBound - 1])])
+                    out[v] = V3((a + 4 * p + b) / 6.0)
+                }
+                continue
+            }
+            var eSum = D3.zero, fSum = D3.zero
+            for i in r {
+                eSum += D3(positions[Int(top.ring[i])])
+                let fc = top.faces[Int(top.spokes[i])]
+                var mid = D3(positions[Int(fc.x)]) + D3(positions[Int(fc.y)]) + D3(positions[Int(fc.z)])
+                mid = fc.w >= 0 ? (mid + D3(positions[Int(fc.w)])) * 0.25 : mid / 3.0
+                fSum += mid
+            }
+            let k = Double(r.count)
+            out[v] = V3((k * (k - 1) * p + 2 * eSum + 4 * fSum) / (k * (k + 5)))
+        }
+        return out
+    }
+
+    private static func polyLimitPositions(_ mesh: PolyMesh, vertexHard: [Bool]) -> [V3] {
+        let n = mesh.vertexCount
+        var out = mesh.positions
+        for v in 0..<n where !vertexHard[v] && mesh.vertexCorners[v] >= 0 {
+            let fan = mesh.outgoing(v)
+            guard !fan.isEmpty else { continue }
+            let p = D3(mesh.positions[v])
+            if mesh.isBoundary(vertex: v) {
+                if fan.count >= 2 {
+                    let a = D3(mesh.positions[mesh.target(fan[0])])
+                    let b = D3(mesh.positions[mesh.corners[mesh.prev(fan[fan.count - 1])]])
+                    out[v] = V3((a + 4 * p + b) / 6.0)
+                }
+                continue
+            }
+            var eSum = D3.zero, fSum = D3.zero
+            for h in fan {
+                eSum += D3(mesh.positions[mesh.target(h)])
+                let r = mesh.face(mesh.cornerFaces[h])
+                var mid = D3.zero
+                for ch in r { mid += D3(mesh.positions[mesh.corners[ch]]) }
+                fSum += mid / Double(r.count)
+            }
+            let k = Double(fan.count)
+            out[v] = V3((k * (k - 1) * p + 2 * eSum + 4 * fSum) / (k * (k + 5)))
+        }
+        return out
+    }
+
+    /// 4x4 Catmull-Clark control grid around a regular interior quad of `SculptTopology`, or nil.
+    private static func sculptCCGrid(_ top: SculptTopology, face f: Int) -> SIMD16<Int32>? {
+        let c = top.faces[f]
+        guard c.w >= 0 else { return nil }
+        for k in 0..<4 {
+            let r = top.neighbors(Int(c[k]))
+            if r.count != 4 || top.spokes[r.upperBound - 1] < 0 { return nil }
+        }
+        func across(_ a: Int32, _ b: Int32, not f0: Int) -> Int? {
+            for i in top.neighbors(Int(a)) {
+                let fi = Int(top.spokes[i])
+                if fi >= 0 && fi != f0 {
+                    let fc = top.faces[fi]
+                    if fc.x == b || fc.y == b || fc.z == b || fc.w == b { return fi }
+                }
+            }
+            return nil
+        }
+        func opposite(_ fi: Int, _ a: Int32, _ b: Int32) -> (Int32, Int32)? {
+            let fc = top.faces[fi]
+            guard fc.w >= 0 else { return nil }
+            let ia = fc.x == a ? 0 : fc.y == a ? 1 : fc.z == a ? 2 : fc.w == a ? 3 : -1
+            let ib = fc.x == b ? 0 : fc.y == b ? 1 : fc.z == b ? 2 : fc.w == b ? 3 : -1
+            guard ia >= 0 && ib >= 0 else { return nil }
+            if (ia + 1) & 3 == ib { return (fc[(ia + 3) & 3], fc[(ia + 2) & 3]) }
+            if (ib + 1) & 3 == ia { return (fc[(ia + 1) & 3], fc[(ia + 2) & 3]) }
+            return nil
+        }
+        let (v0, v1, v2, v3) = (c.x, c.y, c.z, c.w)
+        guard let fBot = across(v0, v1, not: f), let (b0, b1) = opposite(fBot, v0, v1),
+              let fTop = across(v3, v2, not: f), let (t0, t1) = opposite(fTop, v3, v2),
+              let fLeft = across(v0, v3, not: f), let (l0, l1) = opposite(fLeft, v0, v3),
+              let fRight = across(v1, v2, not: f), let (r0, r1) = opposite(fRight, v1, v2),
+              let fBL = across(v0, b0, not: fBot), let (_, bl) = opposite(fBL, v0, b0),
+              let fBR = across(v1, b1, not: fBot), let (_, br) = opposite(fBR, v1, b1),
+              let fTL = across(v3, t0, not: fTop), let (_, tl) = opposite(fTL, v3, t0),
+              let fTR = across(v2, t1, not: fTop), let (_, tr) = opposite(fTR, v2, t1)
+        else { return nil }
+        return SIMD16(bl, b0, b1, br, l0, v0, v1, r0, l1, v3, v2, r1, tl, t0, t1, tr)
+    }
+
+    /// 4x4 Catmull-Clark control grid around a regular interior quad of `PolyMesh`, or nil.
+    private static func polyCCGrid(_ mesh: PolyMesh, face f: Int) -> SIMD16<Int32>? {
+        let r = mesh.face(f)
+        guard r.count == 4 else { return nil }
+        let h0 = r.lowerBound, h1 = h0 + 1, h2 = h0 + 2, h3 = h0 + 3
+        let v0 = mesh.corners[h0], v1 = mesh.corners[h1], v2 = mesh.corners[h2], v3 = mesh.corners[h3]
+        for v in [v0, v1, v2, v3] where mesh.isBoundary(vertex: v) || mesh.outgoing(v).count != 4 { return nil }
+        func quadTwin(_ h: Int) -> Int? {
+            let t = mesh.twins[h]
+            guard t >= 0, mesh.face(mesh.cornerFaces[t]).count == 4 else { return nil }
+            return t
+        }
+        guard let t0 = quadTwin(h0), let t1 = quadTwin(h1), let t2 = quadTwin(h2), let t3 = quadTwin(h3),
+              let tBL = quadTwin(mesh.next(t0)), let tBR = quadTwin(mesh.next(t1)),
+              let tTR = quadTwin(mesh.next(t2)), let tTL = quadTwin(mesh.next(t3))
+        else { return nil }
+        let b0 = mesh.corners[mesh.next(mesh.next(t0))], b1 = mesh.corners[mesh.prev(t0)]
+        let r0 = mesh.corners[mesh.next(mesh.next(t1))], r1 = mesh.corners[mesh.prev(t1)]
+        let top1 = mesh.corners[mesh.next(mesh.next(t2))], top0 = mesh.corners[mesh.prev(t2)]
+        let l1 = mesh.corners[mesh.next(mesh.next(t3))], l0 = mesh.corners[mesh.prev(t3)]
+        let bl = mesh.corners[mesh.prev(tBL)], br = mesh.corners[mesh.prev(tBR)]
+        let tr = mesh.corners[mesh.prev(tTR)], tl = mesh.corners[mesh.prev(tTL)]
+        return SIMD16(Int32(bl), Int32(b0), Int32(b1), Int32(br), Int32(l0), Int32(v0), Int32(v1), Int32(r0),
+                      Int32(l1), Int32(v3), Int32(v2), Int32(r1), Int32(tl), Int32(top0), Int32(top1), Int32(tr))
     }
 }
 
@@ -271,7 +586,8 @@ extension MultiresSculpt {
                     let e = edgeLens[v]
                     let reach = isCoarse ? globalReach : min(globalReach, max(e * 4.0, globalReach * 0.15))
                     guard let hit = target.match(point: p, normal: nv, reach: reach, minDot: minDot) else { continue }
-                    deltas.base[v] = (hit.position - p) * blend
+                    let goal = target.surfacePoint(for: hit, targetEdgeLength: e)
+                    deltas.base[v] = (goal - p) * blend
                     matched.base[v] = 1
                 }
             }

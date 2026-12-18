@@ -30,7 +30,7 @@ final class ModifiersDocTests: XCTestCase {
         }
         let session = try AgentSession(workspace: try workspace())
         let r = try run(lines, in: session)
-        XCTAssertEqual(r.count, 42)
+        XCTAssertEqual(r.count, 46)
         func number(_ i: Int, _ path: String) throws -> Double { try XCTUnwrap(r[i].at(path)?.number, "\(i) \(path)") }
         // The notch, before and after the cutter grows.
         XCTAssertEqual(try r[3].at("/topology/faces"), .integer(9))
@@ -102,12 +102,23 @@ final class ModifiersDocTests: XCTestCase {
         XCTAssertEqual(try r[38].at("/topology/boundaryEdges"), .integer(8))
         XCTAssertEqual(try r[40].at("/topology/vertices"), .integer(24))
         XCTAssertEqual(try r[41].at("/topology/vertices"), .integer(8))
+        // The marked box cut by a cylinder.
+        XCTAssertEqual(try r[44].at("/topology/closed"), .bool(true))
+        XCTAssertEqual(try r[44].at("/topology/euler"), .integer(2))
+        XCTAssertEqual(try r[44].at("/topology/creasedEdges"), .integer(2))
+        XCTAssertEqual(try r[45].at("/layout/seams"), .integer(8))
+        XCTAssertEqual(try r[45].at("/layout/islands"), .integer(2))
+        XCTAssertEqual(try r[45].at("/layout/flipped"), .integer(0))
+        XCTAssertEqual(try number(45, "/layout/overlap"), 0, accuracy: 1e-5)
+        let notched = try session.game.shapePolygons("notched")
+        XCTAssertEqual(notched.seams.filter { $0 }.count, 8)
+        XCTAssertEqual(notched.creases.filter { abs($0 - 0.8) < 1e-5 }.count, 2)
         // The same scene saved and loaded rebuilds identical meshes.
         let saved = try session.game.save()
         let copy = Game(terrain: false)
         try copy.load(saved)
         XCTAssertEqual(try copy.save(), saved)
-        for key in ["block", "ring", "spoke", "panel", "body", "smoothBody", "pebble", "plank", "fence", "cage", "spring", "cup", "crate"] {
+        for key in ["block", "ring", "spoke", "panel", "body", "smoothBody", "pebble", "plank", "fence", "cage", "spring", "cup", "crate", "notched"] {
             XCTAssertEqual(copy.mesh(key)?.vertices.map(\.position), session.game.mesh(key)?.vertices.map(\.position), key)
             XCTAssertEqual(copy.mesh(key)?.indices, session.game.mesh(key)?.indices, key)
         }

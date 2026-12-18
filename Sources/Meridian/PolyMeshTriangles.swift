@@ -20,10 +20,13 @@ extension PolyMesh {
     }
 
     /// Weld a triangle mesh by exact position into one face per triangle.
-    /// Normals that disagree across an edge mark it sharp, as when a source
-    /// mesh is converted. Returns the source triangle of each face; collapsed
-    /// triangles are dropped and bowties split.
-    static func welding(_ mesh: Mesh, parts: [Int], seams: [(Int, Int)] = []) throws -> (mesh: PolyMesh, triangle: [Int]) {
+    /// When `sharpFromNormals` is true, normals that disagree across an edge
+    /// mark it sharp, as when a source mesh is converted. Explicit `marks` are
+    /// merged onto their welded edges (seams on interior edges only). Returns
+    /// the source triangle of each face; collapsed triangles are dropped and
+    /// bowties split.
+    static func welding(_ mesh: Mesh, parts: [Int], marks: [(Int, Int, EdgeFlags)] = [],
+                        sharpFromNormals: Bool = true) throws -> (mesh: PolyMesh, triangle: [Int]) {
         let source = mesh.vertices
         var order = Array(source.indices)
         func key(_ i: Int) -> (UInt32, UInt32, UInt32) {
@@ -54,25 +57,31 @@ extension PolyMesh {
             guard v[0] != v[1], v[1] != v[2], v[2] != v[0] else { continue }
             builder.face(v, r.map { source[$0].uv }, part: parts[t])
             kept.append(t)
-            for j in 0..<3 { ends.append((source[r[j]].normal, source[r[(j + 1) % 3]].normal)) }
-        }
-        var seen: [Int: Int] = [:]
-        let n = positions.count
-        seen.reserveCapacity(builder.corners.count)
-        for h in builder.corners.indices {
-            let f = h / 3, a = builder.corners[h], b = builder.corners[f * 3 + (h + 1) % 3]
-            if let g = seen[b * n + a] {
-                let (na, nb) = ends[h], (mb, ma) = ends[g]
-                if dot(na, ma) < 0.9995 || dot(nb, mb) < 0.9995 { builder.setFlag(a, b, EdgeFlags(sharp: true)) }
+            if sharpFromNormals {
+                for j in 0..<3 { ends.append((source[r[j]].normal, source[r[(j + 1) % 3]].normal)) }
             }
-            seen[a * n + b] = h
         }
-        for (r0, r1) in seams {
-            let a = weld[r0], b = weld[r1]
-            guard a != b, seen[a * n + b] != nil, seen[b * n + a] != nil else { continue }
-            var value = builder.flag(a, b)
-            value.seam = true
-            builder.setFlag(a, b, value)
+        if sharpFromNormals || !marks.isEmpty {
+            var seen: [Int: Int] = [:]
+            let n = positions.count
+            seen.reserveCapacity(builder.corners.count)
+            for h in builder.corners.indices {
+                let f = h / 3, a = builder.corners[h], b = builder.corners[f * 3 + (h + 1) % 3]
+                if sharpFromNormals, let g = seen[b * n + a] {
+                    let (na, nb) = ends[h], (mb, ma) = ends[g]
+                    if dot(na, ma) < 0.9995 || dot(nb, mb) < 0.9995 { builder.setFlag(a, b, EdgeFlags(sharp: true)) }
+                }
+                seen[a * n + b] = h
+            }
+            for (r0, r1, flags) in marks {
+                let a = weld[r0], b = weld[r1]
+                guard a != b else { continue }
+                let forward = seen[a * n + b] != nil, backward = seen[b * n + a] != nil
+                guard forward || backward else { continue }
+                var value = flags
+                if !(forward && backward) { value.seam = false }
+                builder.mergeFlag(a, b, value)
+            }
         }
         let result = try builder.build(splittingFans: true)
         return (result, kept)
@@ -99,5 +108,17 @@ extension PolyMesh {
         result.reserveCapacity(3 * triangleCount)
         for f in 0..<faceCount { triangulate(f, normal: faceNormal(f)) { result.append($0) } }
         return result
+    }
+
+    /// Edge flags of each triangle half-edge in triangulation order; interior
+    /// polygon diagonals take plain flags.
+    func triangleEdgeFlags() -> [EdgeFlags] {
+        let tc = triangleCorners()
+        var flags = [EdgeFlags](repeating: EdgeFlags(), count: tc.count)
+        for k in tc.indices {
+            let h = tc[k], h2 = tc[k % 3 == 2 ? k - 2 : k + 1]
+            if next(h) == h2 { flags[k] = edgeFlags(edges[h]) }
+        }
+        return flags
     }
 }

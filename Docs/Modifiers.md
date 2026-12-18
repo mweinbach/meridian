@@ -100,6 +100,17 @@ Nineteen loop cuts divide a 2 m plank into twenty sections. `curveDeform` lays i
 
 `wireframe` makes a strut of every edge of the once-subdivided box: 288 faces with Euler characteristic −44, one handle for each of the 24 faces less one. `screw` sweeps a 2 cm square three turns about the Y axis, rising 10 cm per turn, into one closed coil 0.32 m tall. The cup saves the top face as `lid`, subdivides (the lid's four children stay in the selection), and removes the lid with `mask`: 20 faces with an open rim of 8 edges. `edgeSplit` cuts the crate along its sharp edges, 24 vertices, and `weld` joins them again: 8.
 
+## A marked box cut by a cylinder
+
+```jsonl
+{"op":"shape","name":"pin","kind":"cylinder","radius":0.2,"height":2,"segments":24}
+{"op":"shape","name":"notched","kind":"box","radius":0.5,"height":1,"edits":[{"kind":"seam","select":{"kind":"union","of":[{"kind":"nearest","element":"edge","point":[0,-0.5,-0.5]},{"kind":"nearest","element":"edge","point":[-0.5,-0.5,0]},{"kind":"nearest","element":"edge","point":[0.5,-0.5,0]},{"kind":"nearest","element":"edge","point":[-0.5,0.5,0]},{"kind":"nearest","element":"edge","point":[0.5,0.5,0]},{"kind":"nearest","element":"edge","point":[-0.5,0,-0.5]},{"kind":"nearest","element":"edge","point":[0.5,0,-0.5]}]}},{"kind":"crease","amount":0.8,"select":{"kind":"nearest","element":"edge","point":[0.5,0.5,0]}},{"kind":"sharp","mode":"clear","select":{"kind":"nearest","element":"edge","point":[0,-0.5,0.5]}},{"kind":"boolean","mode":"difference","operand":"pin","offset":[0.5,0.8,0]},{"kind":"uvUnwrap"}]}
+{"op":"shapeTopology","name":"notched"}
+{"op":"uvLayout","name":"notched","islands":0}
+```
+
+The cylinder cuts a notch through the middle of the box's right-top edge, splitting that creased seam into two pieces while leaving the other six cross seams untouched and the front-bottom edge smooth. The result stays one closed shell (Euler characteristic 2) with 2 creased edges and 8 marked seams, and the cut line along the cylinder is sharp. `uvUnwrap` cuts along those 8 seams and packs 2 non-overlapping islands with 0 flipped triangles.
+
 ## Stack entries
 
 All distances are metres and all angles radians. `select` defaults to the whole mesh.
@@ -112,7 +123,7 @@ All distances are metres and all angles radians. `select` defaults to the whole 
 | `repair` | `amount` weld distance, `count` largest hole in edges (default 4096), `orient` (default true) | welds, fills holes and winds shells outward. As the first entry of a `mesh` shape it mends the source triangles before they are welded into polygons, so a scan with flipped or doubled faces still loads. |
 | `unwrap` | `mode` `charts` (default) / `angle` / `seams`, `select` seam edges, `seams` vertex pairs, `angle`, `stretch`, `count` relaxation rounds, `resolution`, `margin` | replaces the UVs with a packed conformal layout. Seams come from an edge selection, explicit vertex pairs, or both. |
 | `limitedDissolve` | `angle` (default 5°), `select` | merges neighbouring faces of one part that bend less than `angle` from the region's first face, across edges that are not sharp, creased or UV seams, then removes straight-border points. |
-| `quadRemesh` | `count` quads or `size` edge length, `adaptive`, `sharp`, `angle`, `axis` symmetry, `guides`, `density`, `select`, `amount` | rebuilds the surface as a cage of quads whose loops follow its shape; see [Quad retopology](Remeshing.md#quad-retopology). Selected edges become guides, and selected faces or vertices get quads `amount` times finer. |
+| `quadRemesh` | `count` quads or `size` edge length, `adaptive`, `sharp`, `angle`, `axis` symmetry, `guides`, `density`, `transfer`, `select`, `amount` | rebuilds the surface as a cage of quads whose loops follow its shape; see [Quad retopology](Remeshing.md#quad-retopology). Selected edges become guides, selected faces or vertices get quads `amount` times finer, and `transfer` carries UVs, parts, sharp edges, creases and marked seams over. |
 | `spin` | `normal` axis (default +Y), `pivot`, `sweep` (default 2π), `count` steps (default 12) | sweeps selected faces, or open boundary edges, about an axis. Points on the axis are shared. |
 | `extrudeAlong` | `path` offsets from each region's centroid, `sweep` twist, `amount` end scale | sweeps selected faces along a path, framing each step by rotation-minimising frames. |
 | `deform` | `mode` `bend` / `twist` / `taper`, `axis`, `sweep` or `amount`, `normal`, `pivot` | bends by `sweep` toward `normal` keeping lengths along `axis`, twists by `sweep` about the axis line through `pivot`, or scales across the axis toward `amount`, growing over the selection's extent. |
@@ -192,9 +203,9 @@ Booleans, decimation and repair work on triangles. The stack converts back to po
 
 - **Polygons.** A boolean remembers which original face each triangle came from and merges triangles of one face back together, across edges whose UVs agree, once the cut's own straight-border points are folded away. A cube cut by a cube gives back clean n-gons, not a triangle fan. `"merge":false` keeps the triangles. Decimation re-merges coplanar triangles; with `quads` it also pairs curved triangles into quads. Halving a Catmull-Clark sphere (24 segments, one level) leaves 0.3% of its faces quads by default and 57.7% with `quads`; a quad grid bent across both axes goes from 0.7% to 74.5%. The flag is off by default, so saved stacks rebuild exactly as before. Repair welds by position and recovers quads the same way `PolyMesh(Mesh)` does.
 - **Parts.** Each face keeps its part. Faces from a boolean operand take the edit's `part`, or the operand's own when `part` is absent. Decimation keeps part borders.
-- **Sharp edges.** These are recomputed from the result's normals: the boolean cut, and any edge bent more than about 1.8°, is sharp.
-- **UVs.** Both boolean sides keep their UVs. Decimation and repair keep UV seams. Unwrap replaces UVs, and a face whose corners land in two charts is split into its triangles.
-- **Lost.** Creases on faces a boolean, decimation or repair rebuilt, and, without `quads`, quads that a decimation turned into triangles off the flat regions. Crease after the boolean instead.
+- **Edge marks (sharp, creases and seams).** Booleans, decimation and repair keep sharp flags, crease weights and marked texture seams (`PolyMesh.seams`) on every surviving edge. A boolean carries each source triangle's edge tags through assembly and splits marks onto every piece of a cut edge from either operand; the cut line between the two operands becomes sharp, while interior diagonals (with `"merge":false`) and bridge edges created when merging faces around holes take no mark. Decimation tracks all marked edges as feature chains, locks their endpoints, junctions and weight or flag transitions, avoids pulling seams onto open borders, and restores marks onto the surviving edges (merging colliding marks with logical OR for flags and max for crease weight). Repair preserves all edge marks across welding, hole filling and shell orientation, merging flags when two differently marked edges weld together. Sharp flags are no longer recomputed from normals after a boolean or decimation, so explicitly cleared or coplanar sharp edges keep their authored state and smooth part borders stay smooth; no saved stack or fixture depended on angle-based recomputation. When angle-based sharpness is wanted, add a `sharp` edit with an angle selector or an `edgeSplit` edit.
+- **UVs.** Both boolean sides keep their UVs. Decimation and repair keep UV seams. Unwrap replaces UVs and cuts along kept marked seams when any are present; a face whose corners land in two charts is split into its triangles.
+- **Lost.** Saved selections (`selection`), normal weighting (`weightedNormals`), and, without `quads`, quads that a decimation turned into triangles off the flat regions.
 
 ## Dependencies
 
@@ -224,7 +235,7 @@ Release build, Apple silicon, `MERIDIAN_MESH_BENCHMARK=1 swift test -c release -
 | `PolyMesh(Mesh)` of a 261,120-triangle sphere, with quad recovery | 0.33 s |
 | `PolyMesh.mesh()` of the resulting 131,072 quads | 0.060 s |
 
-The boolean result has 51,654 polygons on 103,712 triangles.
+The boolean result has 51,654 polygons on 103,712 triangles. Carrying edge marks adds no measurable overhead: in `MERIDIAN_EDGE_BENCH=1 swift test -c release --filter EdgeMarksAndGrainTests/testMeasureBenchmarks` (Apple M5 Ultra, cache off), a boolean difference of two 65,024-triangle spheres took 0.305 s plain and 0.304 s with an equatorial seam and crease, and decimating a 16,128-triangle marked sphere to 50% took 0.031 s.
 
 Deformers and cleanup kinds, one entry on a sphere of 32,768 faces and 32,514 vertices with the cache off
 (`MERIDIAN_MESH_BENCHMARK=1 swift test -c release --filter PolyDeformerBenchmarks`, Apple M5 Ultra). The shrinkwrap

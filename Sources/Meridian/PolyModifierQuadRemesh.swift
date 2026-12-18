@@ -12,7 +12,7 @@ extension PolyEdit {
         "angle": "radians, 0.05...π: an edge bent more than this is a crease, default 40°",
         "axis": "x | y | z: keep one side of that plane and mirror it",
         "sides": "with axis: positive (default) or negative, the side kept; or average, which evens out a nearly symmetric sculpt first",
-        "transfer": "carry the input's UVs onto the quads, default false",
+        "transfer": "carry the input's UVs, parts, sharp edges, creases and seams onto the quads, default false",
         "guides": "lines the quads run along: [{points: [[x,y,z],…], strength: 0...1}]",
         "density": "per vertex, 0.1...10: how many times finer the quads are there",
         "select": "edges to follow as guide lines, or faces or vertices where quads are finer",

@@ -218,7 +218,7 @@ The sculpt is one closed shell of 107,940 triangles. `IdolCage` comes back as 1,
 | `sharpAngle` | 0.05…π radians, default 40° | an edge bent more than this is a crease. |
 | `symmetry` | `x`, `y` or `z` | rebuild one side of that plane through the object's origin and mirror it. Coordinates across the plane are exact negations and one edge loop lies on the plane. |
 | `symmetrySide` | `positive` (default), `negative` or `average`; only with `symmetry` | the side kept. `average` first moves every source point halfway to the mirror image of the surface across the plane, so both sides count. |
-| `transfer` | default false | carry the source's UVs onto the result, through the same function as `transferAttributes`. A corner past a chart's border carries on in that chart. |
+| `transfer` | default false | carry the source's UVs, parts, sharp edges, creases and marked seams onto the result, through the same function as `transferAttributes`. A corner past a chart's border carries on in that chart. |
 | `guides` | at most 256 | polylines on or near the surface, each with 2…4,096 `points` in object space and a `strength` 0…1 (default 1). Quads near a guide turn to run along it. |
 | `density` | 0.1…10 per vertex | how many times finer the quads are at each source vertex. Empty, or one value per vertex. |
 
@@ -313,7 +313,7 @@ Profiling the 821,986-triangle gear before these changes (12.73 s total across t
 - A surface that cannot be laid out at the wanted count is refused with a message naming the piece. A different count usually works.
 - `symmetry` with `positive` or `negative` discards the other side, so the source should be close to symmetric itself. `average` keeps both but splits a difference between them: a part that is only on one side comes out at half strength on both.
 - Studio sets `density` through a face or vertex selection and has no density painting. An agent can pass per-vertex values directly.
-- The result carries positions, sharp edges and parts, and with `transfer` the UVs. Vertex colours and skin weights of the source are not transferred: a `PolyMesh` holds neither.
+- The result carries positions, sharp edges and parts, and with `transfer` (also in Studio's Quad remesh modifier panel) it transfers UVs, parts, sharp edges, creases and marked seams through `transferAttributes`. Vertex colours and skin weights of the source are not transferred: a `PolyMesh` holds neither.
 - `unwrap` cuts its seams by the unwrapper's usual rules, not along quad loops.
 
 ## Drawing a cage by hand
