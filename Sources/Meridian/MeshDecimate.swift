@@ -43,6 +43,27 @@ public extension Mesh {
     /// their UVs and normals; everything else keeps surviving vertices as
     /// they were.
     func decimated(_ options: MeshDecimateOptions) throws -> MeshDecimateResult {
+        try validateDecimate(options)
+        var state = try MeshDecimation(self, options)
+        state.run(target: options.targetTriangles ?? 0, bound: options.maximumError.map(Double.init))
+        let mesh = state.mesh()
+        return MeshDecimateResult(mesh: mesh, trianglesBefore: indices.count / 3, trianglesAfter: mesh.indices.count / 3,
+                                  verticesBefore: vertices.count, verticesAfter: mesh.vertices.count, collapses: state.collapses,
+                                  error: Float(state.worst), reachedTarget: mesh.indices.count / 3 <= (options.targetTriangles ?? 0))
+    }
+}
+
+extension Mesh {
+    /// Decimate while keeping marked seam chains as feature lines, returning the
+    /// reduced mesh and surviving seam edges as pairs of reduced vertex indices.
+    func decimatedWithSeams(_ options: MeshDecimateOptions, seams: [SIMD2<UInt32>]) throws -> (mesh: Mesh, seams: [(Int, Int)]) {
+        try validateDecimate(options)
+        var state = try MeshDecimation(self, options, seams: seams)
+        state.run(target: options.targetTriangles ?? 0, bound: options.maximumError.map(Double.init))
+        return state.meshAndSeams()
+    }
+
+    private func validateDecimate(_ options: MeshDecimateOptions) throws {
         guard options.targetTriangles != nil || options.maximumError != nil else {
             throw ModelingError("Give decimation a target triangle count or an error bound")
         }
@@ -60,12 +81,6 @@ public extension Mesh {
                 throw ModelingError("Mesh has non-finite normals or texture coordinates")
             }
         }
-        var state = try MeshDecimation(self, options)
-        state.run(target: options.targetTriangles ?? 0, bound: options.maximumError.map(Double.init))
-        let mesh = state.mesh()
-        return MeshDecimateResult(mesh: mesh, trianglesBefore: indices.count / 3, trianglesAfter: mesh.indices.count / 3,
-                                  verticesBefore: vertices.count, verticesAfter: mesh.vertices.count, collapses: state.collapses,
-                                  error: Float(state.worst), reachedTarget: mesh.indices.count / 3 <= (options.targetTriangles ?? 0))
     }
 }
 
@@ -87,6 +102,9 @@ struct MeshDecimation {
     /// Feature edges by endpoint pair, and how many meet at each point.
     var feature = Set<UInt64>()
     var featureDegree: [Int32]
+    /// Marked texture seam edges tracked along collapses (subset of `feature`).
+    var seam = Set<UInt64>()
+    var seamDegree: [Int32]
     var locked: [Bool]
     var queue = MeshDecimateQueue()
     var triangles = 0, collapses = 0
@@ -96,7 +114,7 @@ struct MeshDecimation {
         UInt64(UInt32(min(a, b))) << 32 | UInt64(UInt32(max(a, b)))
     }
 
-    init(_ mesh: Mesh, _ options: MeshDecimateOptions) throws {
+    init(_ mesh: Mesh, _ options: MeshDecimateOptions, seams inputSeams: [SIMD2<UInt32>] = []) throws {
         let topology = try MeshRepairTopology(mesh)
         vertices = mesh.vertices
         // Vertices equal in every attribute are one wedge, however the mesh indexed them.
@@ -133,6 +151,7 @@ struct MeshDecimation {
         removed = [Bool](repeating: false, count: count)
         stamp = [UInt32](repeating: 0, count: count)
         featureDegree = [Int32](repeating: 0, count: count)
+        seamDegree = [Int32](repeating: 0, count: inputSeams.isEmpty ? 0 : count)
         locked = [Bool](repeating: false, count: count)
 
         var normals = [D3](repeating: .zero, count: alive.count)
@@ -145,6 +164,14 @@ struct MeshDecimation {
             normals[t] = n / doubled
             let plane = MeshDecimateQuadric(normal: normals[t], point: a, weight: doubled / 2)
             for i in 0..<3 { quadric[Int(point[t * 3 + i])] = quadric[Int(point[t * 3 + i])] + plane }
+        }
+        var requested = Set<UInt64>()
+        if !inputSeams.isEmpty {
+            requested.reserveCapacity(inputSeams.count)
+            for pair in inputSeams {
+                let a = Int32(topology.pointOfVertex[Int(pair.x)]), b = Int32(topology.pointOfVertex[Int(pair.y)])
+                if a != b { requested.insert(Self.key(a, b)) }
+            }
         }
         let sharp = options.sharpAngle.map { cos(Double($0) * .pi / 180) }
         for edge in 0..<topology.edgeCount {
@@ -161,10 +188,18 @@ struct MeshDecimation {
                 if let sharp, (normals[first / 3] * normals[second / 3]).sum() < sharp { isFeature = true }
                 if !isFeature && splitA != splitB { locked[Int(splitA ? a : b)] = true }
             }
+            let edgeKey = Self.key(a, b)
+            let isSeam = requested.contains(edgeKey)
+            if isSeam { isFeature = true }
             guard isFeature else { continue }
-            feature.insert(Self.key(a, b))
+            feature.insert(edgeKey)
             featureDegree[Int(a)] += 1
             featureDegree[Int(b)] += 1
+            if isSeam {
+                seam.insert(edgeKey)
+                seamDegree[Int(a)] += 1
+                seamDegree[Int(b)] += 1
+            }
             if row.count > 2 || (row.count == 1 && options.lockBoundaries) {
                 locked[Int(a)] = true
                 locked[Int(b)] = true
@@ -178,6 +213,10 @@ struct MeshDecimation {
                 quadric[Int(a)] = quadric[Int(a)] + plane
                 quadric[Int(b)] = quadric[Int(b)] + plane
             }
+        }
+        // Keep seam endpoints and junctions anchored so chains only simplify along themselves.
+        if !seam.isEmpty {
+            for p in 0..<count where seamDegree[p] != 0 && seamDegree[p] != 2 { locked[p] = true }
         }
         seed()
     }
@@ -204,5 +243,33 @@ struct MeshDecimation {
             }
         }
         return Mesh(vertices: kept, indices: indices)
+    }
+
+    /// The surviving mesh together with surviving marked seam edges in sorted point order.
+    func meshAndSeams() -> (mesh: Mesh, seams: [(Int, Int)]) {
+        var remap = [UInt32](repeating: .max, count: vertices.count), used = [Bool](repeating: false, count: vertices.count)
+        for t in alive.indices where alive[t] { for i in 0..<3 { used[Int(wedge[t * 3 + i])] = true } }
+        var kept: [Vertex] = [], indices: [UInt32] = []
+        for i in vertices.indices where used[i] {
+            remap[i] = UInt32(kept.count)
+            kept.append(vertices[i])
+        }
+        var vertexOfPoint = [Int](repeating: -1, count: position.count)
+        indices.reserveCapacity(triangles * 3)
+        for t in alive.indices where alive[t] {
+            for i in 0..<3 {
+                let p = Int(point[t * 3 + i]), index = remap[Int(wedge[t * 3 + i])]
+                kept[Int(index)].position = V3(position[p] + center)
+                if vertexOfPoint[p] < 0 { vertexOfPoint[p] = Int(index) }
+                indices.append(index)
+            }
+        }
+        var pairs: [(Int, Int)] = []
+        pairs.reserveCapacity(seam.count)
+        for key in seam.sorted() {
+            let a = vertexOfPoint[Int(key >> 32)], b = vertexOfPoint[Int(UInt32(truncatingIfNeeded: key))]
+            if a >= 0, b >= 0, a != b { pairs.append((a, b)) }
+        }
+        return (Mesh(vertices: kept, indices: indices), pairs)
     }
 }

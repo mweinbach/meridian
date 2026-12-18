@@ -23,9 +23,27 @@ extension PolyMesh {
         let target: Int? = edit.modifier.ratio.map { Int((Double(triangleCount) * Double($0)).rounded(.down)) } ?? edit.count
         let options = MeshDecimateOptions(targetTriangles: target, maximumError: edit.amount,
                                           sharpAngle: edit.angle.map { $0 * 180 / .pi }, lockBoundaries: edit.modifier.lock ?? false)
-        let reduced = try Mesh(vertices: vertices, indices: render.indices).decimated(options).mesh
+        let source = Mesh(vertices: vertices, indices: render.indices)
+        var inputSeams: [SIMD2<UInt32>] = []
+        if seams.contains(true) {
+            let tc = triangleCorners()
+            var renderVertex = [UInt32](repeating: .max, count: vertexCount)
+            for k in tc.indices {
+                let v = corners[tc[k]]
+                if renderVertex[v] == .max { renderVertex[v] = render.indices[k] }
+            }
+            for e in 0..<edgeCount where seams[e] {
+                let (a, b) = edgeVertices(e)
+                if renderVertex[a] != .max && renderVertex[b] != .max {
+                    inputSeams.append(SIMD2(renderVertex[a], renderVertex[b]))
+                }
+            }
+        }
+        let (reduced, keptSeams) = inputSeams.isEmpty
+            ? (try source.decimated(options).mesh, [(Int, Int)]())
+            : try source.decimatedWithSeams(options, seams: inputSeams)
         let part = (0..<reduced.indices.count / 3).map { Int(UInt16(bitPattern: reduced.vertices[Int(reduced.indices[3 * $0])].liquid.x)) }
-        let welded = try Self.welding(reduced, parts: part).mesh
+        let welded = try Self.welding(reduced, parts: part, seams: keptSeams).mesh
         let merged = try welded.dissolvingLimited([Bool](repeating: true, count: welded.faceCount), angle: 1e-3)
         guard edit.modifier.quads == true else { return merged }
         let all = [Bool](repeating: true, count: merged.faceCount)

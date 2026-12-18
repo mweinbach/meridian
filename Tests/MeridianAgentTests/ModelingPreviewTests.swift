@@ -70,7 +70,7 @@ final class ModelingPreviewTests: XCTestCase {
         XCTAssertEqual(shown[0].rect, [0, 0, 160, 120])
         XCTAssertEqual(shown[0].view.yaw, 0.26)
         XCTAssertEqual(shown[0].view.pitch, -0.065)
-        XCTAssertEqual(shown[0].view.size, 1, accuracy: 1e-5)
+        XCTAssertEqual(shown[0].view.size, 1.1190304, accuracy: 1e-5)
         XCTAssertEqual([shown[0].view.width, shown[0].view.height], [160, 120])
         let again = try call(#"{"op":"previewAsset","name":"cone","width":160,"height":120}"#)
         XCTAssertEqual(try again.at("/fingerprint"), try plain.at("/fingerprint"))

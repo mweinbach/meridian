@@ -24,6 +24,16 @@ extension PolyMesh {
         func unit(_ h: Int, toward w: Int) -> V3 { normalized(positions[w] - positions[corners[h]]) }
         func sine(_ h: Int) -> Float { max(0.05, sinf(cornerAngle(h))) }
         var builder = PolyBuilder(self)
+        func markSeam(_ a: Int, _ b: Int) {
+            var value = builder.flag(a, b)
+            value.seam = true
+            builder.setFlag(a, b, value)
+        }
+        func markSharp(_ a: Int, _ b: Int) {
+            var value = builder.flag(a, b)
+            value.sharp = true
+            builder.setFlag(a, b, value)
+        }
         var slid = [Int: Int](), replace = [[Int]](repeating: [], count: cornerCount)
         var corner = [[V2]](repeating: [], count: cornerCount)
         let touched = (0..<vertexCount).map { v in vertexEdges(v).contains { chosen[$0] } }
@@ -41,7 +51,6 @@ extension PolyMesh {
                 let d = min(ds.reduce(0, +) / Float(ds.count), 0.45 * edgeLength(e))
                 let p = builder.vertex(positions[v] + normalized(positions[other] - positions[v]) * d)
                 slid[endpoint(e, v)] = p
-                builder.inherit(v, other, to: p, other)
             }
             for h in outgoing(v) {
                 let out = edges[h], into = edges[prev(h)], f = cornerFaces[h]
@@ -58,6 +67,12 @@ extension PolyMesh {
                 }
                 corner[h] = replace[h].map { $0 == v ? uvs[h] : uv(in: f, at: builder.positions[$0]) }
             }
+        }
+        // Preserve attributes on unbeveled edges shortened at one or both ends.
+        for e in 0..<edgeCount where !chosen[e] {
+            let (a, b) = edgeVertices(e)
+            let na = slid[endpoint(e, a)] ?? a, nb = slid[endpoint(e, b)] ?? b
+            if na != a || nb != b { builder.inherit(a, b, to: na, nb) }
         }
         for f in 0..<faceCount {
             var vs: [Int] = [], cs: [V2] = []
@@ -102,13 +117,16 @@ extension PolyMesh {
                              [V2.lerp(uvLeft.1, uvRight.1, s0), V2.lerp(uvLeft.0, uvRight.0, s0),
                               V2.lerp(uvLeft.0, uvRight.0, s1), V2.lerp(uvLeft.1, uvRight.1, s1)], part: parts[cornerFaces[h]])
             }
+            let split = segments / 2
             if sharp[e] && segments == 1 {
-                builder.setFlag(ra[0], rb[0], EdgeFlags(sharp: true))
-                builder.setFlag(ra[1], rb[1], EdgeFlags(sharp: true))
+                markSharp(ra[0], rb[0])
+                markSharp(ra[1], rb[1])
             }
+            if seams[e] { markSeam(ra[split], rb[split]) }
         }
         // Caps: walk each interior fan, reversing every face's new corners and
         // threading the strip rows between them.
+        var capLoops: [Int: (vs: [Int], pole: Int?)] = [:]
         for v in 0..<vertexCount where touched[v] && !isBoundary(vertex: v) {
             let fan = outgoing(v)
             var loop: [Int] = [], cs: [V2] = []
@@ -134,7 +152,14 @@ extension PolyMesh {
                 else if vs[1] == vs.last { vs.removeFirst(); uv.removeFirst() }
                 else { vs.removeLast(); uv.removeLast() }
             }
-            if vs.count >= 3 { cap(&builder, vs, uv, around: positions[v], profile: profile, part: parts[cornerFaces[fan[0]]]) }
+            if vs.count >= 3 {
+                let pole = cap(&builder, vs, uv, around: positions[v], profile: profile, part: parts[cornerFaces[fan[0]]])
+                capLoops[v] = (vs, pole)
+            }
+        }
+        if seams.contains(true) {
+            carryBevelSeams(&builder, touched: touched, chosen: chosen, replace: replace, rows: rows,
+                            segments: segments, split: segments / 2, capLoops: capLoops)
         }
         return try builder.build(splittingFans: true)
     }
@@ -152,7 +177,6 @@ extension PolyMesh {
                 let (a, b) = edgeVertices(e), other = a == v ? b : a
                 let p = builder.vertex(positions[v] + normalized(positions[other] - positions[v]) * min(width, 0.45 * edgeLength(e)))
                 on[e * 2 + (a == v ? 0 : 1)] = p
-                builder.inherit(v, other, to: p, other)
             }
             for h in outgoing(v) {
                 let into = edges[prev(h)], out = edges[h]
@@ -164,6 +188,11 @@ extension PolyMesh {
                 corner[h] = replace[h].map { uv(in: cornerFaces[h], at: builder.positions[$0]) }
             }
         }
+        for e in 0..<edgeCount {
+            let (a, b) = edgeVertices(e)
+            let na = on[e * 2] ?? a, nb = on[e * 2 + 1] ?? b
+            if na != a || nb != b { builder.inherit(a, b, to: na, nb) }
+        }
         for f in 0..<faceCount {
             var vs: [Int] = [], cs: [V2] = []
             for h in face(f) {
@@ -173,6 +202,7 @@ extension PolyMesh {
             builder.face(vs, cs, part: parts[f])
             builder.sources[builder.faceCount - 1] = f
         }
+        var capLoops: [Int: (vs: [Int], pole: Int?)] = [:]
         for v in 0..<vertexCount where chosen[v] && !isBoundary(vertex: v) {
             var vs: [Int] = [], cs: [V2] = []
             for h in outgoing(v) {
@@ -182,15 +212,105 @@ extension PolyMesh {
                 }
             }
             if vs.first == vs.last { vs.removeLast(); cs.removeLast() }
-            cap(&builder, vs, cs, around: positions[v], profile: profile, part: parts[cornerFaces[vertexCorners[v]]])
+            let pole = cap(&builder, vs, cs, around: positions[v], profile: profile, part: parts[cornerFaces[vertexCorners[v]]])
+            capLoops[v] = (vs, pole)
+        }
+        if seams.contains(true) {
+            carryBevelSeams(&builder, touched: chosen, chosen: [Bool](repeating: false, count: edgeCount),
+                            replace: replace, rows: [:], segments: segments, split: segments / 2, capLoops: capLoops)
         }
         return try builder.build(splittingFans: true)
     }
 
+    /// Connect seam chains across each beveled corner by partitioning the
+    /// vertex's face fan into local sectors separated by input seams, assigning
+    /// each strip sub-quad and cap face a sector, and marking every shared edge
+    /// whose two sides belong to different sectors.
+    private func carryBevelSeams(_ builder: inout PolyBuilder, touched: [Bool], chosen: [Bool], replace: [[Int]],
+                                 rows: [Int: [Int]], segments: Int, split: Int,
+                                 capLoops: [Int: (vs: [Int], pole: Int?)]) {
+        func markSeam(_ a: Int, _ b: Int) {
+            var value = builder.flag(a, b)
+            value.seam = true
+            builder.setFlag(a, b, value)
+        }
+        for v in 0..<vertexCount where touched[v] {
+            let fan = outgoing(v)
+            guard !fan.isEmpty else { continue }
+            let boundary = isBoundary(vertex: v)
+            var sectorOfFace: [Int: Int] = [:], sectorCount = 1
+            if boundary {
+                guard fan.dropFirst().contains(where: { seams[edges[$0]] }) else { continue }
+                var s = 0
+                for (i, h) in fan.enumerated() {
+                    if i > 0 && seams[edges[h]] { s += 1 }
+                    sectorOfFace[cornerFaces[h]] = s
+                }
+                sectorCount = s + 1
+            } else {
+                guard fan.filter({ seams[edges[$0]] }).count >= 2 else { continue }
+                let start = fan.indices.first { seams[edges[fan[$0]]] }!
+                var s = 0
+                for k in 0..<fan.count {
+                    let h = fan[(start + k) % fan.count]
+                    if k > 0 && seams[edges[h]] { s += 1 }
+                    sectorOfFace[cornerFaces[h]] = s
+                }
+                sectorCount = s + 1
+            }
+            var sides: [EdgeKey: [Int]] = [:], order: [EdgeKey] = []
+            func attach(_ u: Int, _ w: Int, _ sector: Int) {
+                guard u != w else { return }
+                let key = EdgeKey(u, w)
+                if sides[key] == nil { order.append(key) }
+                sides[key, default: []].append(sector)
+            }
+            for h in fan {
+                let rep = replace[h], s = sectorOfFace[cornerFaces[h]]!
+                guard rep.count >= 2 else { continue }
+                for k in 0..<(rep.count - 1) { attach(rep[k], rep[k + 1], s) }
+            }
+            for e in vertexEdges(v) where chosen[e] {
+                let slot = 2 * e + (edgeVertices(e).0 == v ? 0 : 1)
+                guard let row = rows[slot] else { continue }
+                let eh = edgeCorners[e], et = twins[eh]
+                let leftSec = sectorOfFace[cornerFaces[eh]]!, rightSec = sectorOfFace[cornerFaces[et]]!
+                let cut = seams[e]
+                for j in 0..<segments { attach(row[j], row[j + 1], (!cut || j < split) ? leftSec : rightSec) }
+            }
+            if let (vs, pole) = capLoops[v], vs.count >= 3 {
+                let n = vs.count
+                if let pole {
+                    for k in 0..<n {
+                        let a = vs[k], b = vs[(k + 1) % n]
+                        guard let s = sides[EdgeKey(a, b)]?.first else { continue }
+                        attach(a, b, s)
+                        attach(pole, a, s)
+                        attach(pole, b, s)
+                    }
+                } else {
+                    var counts = [Int](repeating: 0, count: sectorCount)
+                    for k in 0..<n {
+                        if let s = sides[EdgeKey(vs[k], vs[(k + 1) % n])]?.first { counts[s] += 1 }
+                    }
+                    let owner = counts.indices.max { counts[$0] < counts[$1] || (counts[$0] == counts[$1] && $0 > $1) } ?? 0
+                    for k in 0..<n { attach(vs[k], vs[(k + 1) % n], owner) }
+                }
+            }
+            for key in order {
+                if let list = sides[key], list.count >= 2, list.contains(where: { $0 != list[0] }) {
+                    markSeam(key.a, key.b)
+                }
+            }
+        }
+    }
+
     /// One polygon when the hole is flat and convex in its own plane; otherwise
     /// a fan of triangles around a pole lifted from the hole's centroid toward
-    /// the old corner as far as the profile bulges at its midpoint.
-    private func cap(_ builder: inout PolyBuilder, _ vs: [Int], _ cs: [V2], around v: V3, profile: Float, part: Int) {
+    /// the old corner as far as the profile bulges at its midpoint. Returns the
+    /// pole vertex index when fanned, or nil for a single polygon.
+    @discardableResult
+    private func cap(_ builder: inout PolyBuilder, _ vs: [Int], _ cs: [V2], around v: V3, profile: Float, part: Int) -> Int? {
         let ps = vs.map { builder.positions[$0] }, n = ps.count
         let centroid = ps.reduce(V3.zero, +) / Float(n)
         var normal = V3.zero
@@ -201,10 +321,14 @@ extension PolyMesh {
         let convex = (0..<n).allSatisfy { i in
             dot(cross(ps[i] - ps[(i + n - 1) % n], ps[(i + 1) % n] - ps[i]), normal) >= -1e-7 * extent * extent
         }
-        guard n > 3, !(flat && convex) else { return builder.face(vs, cs, part: part) }
+        guard n > 3, !(flat && convex) else {
+            builder.face(vs, cs, part: part)
+            return nil
+        }
         let mid = bevelProfile(V3(1, 0, 0), V3(0, 1, 0), corner: .zero, step: 1, of: 2, profile: profile)
         let pole = builder.vertex(centroid + (v - centroid) * max(0, 1 - mid.x - mid.y))
         let uv = cs.reduce(V2.zero, +) / Float(n)
         for i in 0..<n { builder.face([pole, vs[i], vs[(i + 1) % n]], [uv, cs[i], cs[(i + 1) % n]], part: part) }
+        return pole
     }
 }

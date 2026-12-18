@@ -23,7 +23,7 @@ extension PolyMesh {
     /// Normals that disagree across an edge mark it sharp, as when a source
     /// mesh is converted. Returns the source triangle of each face; collapsed
     /// triangles are dropped and bowties split.
-    static func welding(_ mesh: Mesh, parts: [Int]) throws -> (mesh: PolyMesh, triangle: [Int]) {
+    static func welding(_ mesh: Mesh, parts: [Int], seams: [(Int, Int)] = []) throws -> (mesh: PolyMesh, triangle: [Int]) {
         let source = mesh.vertices
         var order = Array(source.indices)
         func key(_ i: Int) -> (UInt32, UInt32, UInt32) {
@@ -66,6 +66,13 @@ extension PolyMesh {
                 if dot(na, ma) < 0.9995 || dot(nb, mb) < 0.9995 { builder.setFlag(a, b, EdgeFlags(sharp: true)) }
             }
             seen[a * n + b] = h
+        }
+        for (r0, r1) in seams {
+            let a = weld[r0], b = weld[r1]
+            guard a != b, seen[a * n + b] != nil, seen[b * n + a] != nil else { continue }
+            var value = builder.flag(a, b)
+            value.seam = true
+            builder.setFlag(a, b, value)
         }
         let result = try builder.build(splittingFans: true)
         return (result, kept)

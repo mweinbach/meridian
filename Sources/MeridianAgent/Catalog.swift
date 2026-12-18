@@ -156,7 +156,7 @@ struct Catalog: Encodable {
         ]),
         "camera": Operation("Patch the fly camera. Returns the complete camera.", [
             "lens": "thin lens object or null for a pinhole",
-            "position": "[x,y,z]", "yaw": "float", "pitch": "float in -pi/2...pi/2",
+            "position": "[x,y,z]", "yaw": "float", "pitch": "float in -pi/2...pi/2; negative pitch looks from above, positive from below",
             "fovY": "float in 0.01...3.13", "near": "float >= 0.0001", "far": "float > near, <= 1e9"
         ]),
         "environment": Operation("Patch sun, fog, ray-traced indirect lighting or world lights. The view uses up to 32 point or spot lights including attached fixtures.", [
@@ -413,7 +413,7 @@ struct Catalog: Encodable {
             "path": "*.wav", "seconds": "duration in \(Catalog.soundDuration), default 1"
         ]),
         "render": Operation("Render a frame with software or Metal. Adding samples selects path tracing. Preview a sequence and advance ticks on an isolated copy. Returns timing position, renderer, dimensions, visible geometry, HDR luminance and fingerprint. A rasterised frame of a scene with emitting surfaces adds emitters: shapes found, lights kept, shapes merged and emitters shadowed.", [
-            "viewpoint": "private shot override with position, lookAt, fovY and optional lens",
+            "viewpoint": "private shot override with position, lookAt, fovY and optional lens (uses camera pitch when omitted: negative pitch looks from above, positive from below)",
             "backend": "software (portable default) or metal (Apple GPU)", "denoise": "denoise Metal path tracing", "clamp": Catalog.clampNote,
             "sequence": "optional cutscene to start on the copy", "ticks": "advance the preview by 0...216000 ticks",
             "hud": "include gameplay HUD or cinematic subtitles on PNG and inline previews, default false",

@@ -45,6 +45,8 @@ A seam is a saved edge attribute, like `sharp` and `crease`. The edge list is wr
 
 - Edits that keep an edge, or cut it in pieces, keep its seam on every piece.
 - Subdivision keeps it on both halves of a split edge.
+- Bevel keeps untouched seams, keeps seams shortened at one or both ends, carries beveled seams along one deterministic rail of each strip, and connects them across corner patches.
+- Decimate tracks marked seam chains along edge collapses and writes the surviving chains back onto the rebuilt mesh without marking unmarked edges.
 - Dissolve and face joins never merge faces across a seam.
 
 `unwrap` (the modifier) and `uvUnwrap` cut at marked seams by default when any are marked. With none marked they grow charts by facing.
@@ -55,6 +57,44 @@ A seam is a saved edge attribute, like `sharp` and `crease`. The edge list is wr
 | `clear` | clear them |
 | `islands` | mark those where the texture coordinates already break, so a layout from a file or a projection becomes seams |
 | `sharp` | mark those flagged sharp |
+
+### What keeps seams
+
+Measured on a unit box with 7 cross seams (and the same box subdivided twice to 28 seams for deformers and decimation):
+
+| Stack kind | Effect on seams | Measured (before -> after) |
+|---|---|---|
+| `transform`, `flip`, `repair`, `triangulate`, `trisToQuads` | kept on the same edges | 7 -> 7 |
+| `smooth`, `cast`, `deform`, `displace`, `lattice`, `limitedDissolve` | kept on the same edges | 28 -> 28 |
+| `subdivide`, `subdivideEdges` | kept on every split piece | 7 -> 14 |
+| `loopCut` | kept on every cut piece | 7 -> 9 |
+| `extrude`, `inset` | kept on original and offset edges | 7 -> 9 |
+| `split` | kept on both sides of the split | 7 -> 9 |
+| `weld` | kept, merging coinciding split edges | 9 -> 7 |
+| `mirror`, `array`, `solidify`, `wireframe` | kept and copied onto added sides or copies | 7 -> 14 |
+| `bevel` | kept; carried along rail `count / 2` and across corner patches | 7 -> 11 (`count` 1), 7 -> 17 (`count` 2, 3) |
+| `decimate` | kept along surviving seam chains | 28 -> 14 (50%), 28 -> 12 (20%) |
+| `boolean` | dropped (rebuilds through the triangle boolean) | 7 -> 0 |
+| `quadRemesh`, `voxelRemesh` | rebuild topology; see `Docs/Remeshing.md` | not carried by this lane |
+
+**Bevel rule.** An edge left alone keeps its seam; an unbeveled edge shortened at one or both ends keeps its seam (and crease and sharpness) on the surviving piece. A beveled seam edge becomes a strip of `count` quads between the edge's lower-numbered half-edge side (rail 0) and its twin's side (rail `count`). The seam runs along rail `count / 2` (rail 0 for `count` 1, the center rail for even counts, and the middle rail nearer rail 0 for odd counts), so the choice is always the same for the same input. Around each touched corner with two or more incident seams (or at least one interior seam on a boundary vertex), the vertex fan is divided into local sectors separated by the input seams. Strip quads before `count / 2` join rail 0's sector and the rest join rail `count`'s sector. On a fanned cap, each cap triangle takes its outer edge's sector and spokes between different sectors become seams. On a single-polygon cap, the cap takes the sector holding the most of its boundary edges (ties to the lowest sector) and boundary edges bordering other sectors become seams. Shared strip rows and two-edge openings mark any edge whose two sides have different sectors.
+
+**Decimate rule.** Marked seams are passed to quadric decimation as feature edges, and seam endpoints (degree 1) and junctions (degree 3 or more) are locked so chains simplify only along themselves. Collapses that would shrink a three-seam triangle or push a seam onto an open boundary are skipped. Surviving seam chains are transferred back onto interior edges of the welded polygon mesh before limited dissolve and optional quad recovery, neither of which crosses a seam. Unmarked UV splits and sharp edges are never marked as seams. Measured across three shapes before and after `decimate` (followed by `uvUnwrap`):
+
+- Subdivided cross-seam box (`count` 2, 192 triangles): 28 seams -> 14 at 50% (96 triangles) and 12 at 20% (38 triangles); 1 island throughout.
+- UV sphere (24 segments, 528 triangles) with one meridian seam: 12 seams -> 12 at 50% (264 triangles) and 6 at 20% (104 triangles); 1 island throughout.
+- `Head` form from `Docs/SurfacePainting.md` (15,168 triangles, seams from islands): 714 seams -> 704 at 50% (7,584 triangles) and 621 at 20% (3,032 triangles); 14 islands throughout.
+
+**Stitch rule (refuse).** `uvStitch` refuses any stitch that would leave a closed shell without a cut or collapse a stitched island to zero texture area, leaving the stack unchanged. Before moving coordinates, it merges corner-UV equivalence classes across every already-continuous edge and every chosen edge; if a closed shell `s` touched by the edit has zero remaining UV seam edges (including a box with 11 of 12 edges chosen, because stitching two edges at each degree-3 corner unifies all three corners of that vertex), it fails with `uvStitch cannot close shell <s>: a closed shell must keep one seam chain`. After computing coordinates, if any stitched island that started with nonzero unsigned UV area ends with signed area at most `1e-4` of its unsigned area (such as welding the lone side seam of an open cylinder laid out as a rectangle), it fails and leaves the stack unchanged.
+
+### Bevel and decimate a seamed box
+
+```jsonl
+{"op":"shape","name":"beveledCross","kind":"box","radius":0.5,"height":1,"edits":[{"kind":"seam","select":{"kind":"union","of":[{"kind":"nearest","element":"edge","point":[0,-0.5,-0.5]},{"kind":"nearest","element":"edge","point":[-0.5,-0.5,0]},{"kind":"nearest","element":"edge","point":[0.5,-0.5,0]},{"kind":"nearest","element":"edge","point":[-0.5,0.5,0]},{"kind":"nearest","element":"edge","point":[0.5,0.5,0]},{"kind":"nearest","element":"edge","point":[-0.5,0,-0.5]},{"kind":"nearest","element":"edge","point":[0.5,0,-0.5]}]}},{"kind":"bevel","amount":0.08,"count":2},{"kind":"decimate","ratio":0.5},{"kind":"uvUnwrap"}]}
+{"op":"uvLayout","name":"beveledCross","islands":0}
+```
+
+Beveling with `count` 2 turns the 7 cross seams into 17 seam edges (7 center rails plus corner cap spokes), and decimating to 50% simplifies the mesh to 54 faces and 11 seam edges. `uvUnwrap` keeps the single cross island (1 island, 0 flipped triangles, stretch 1.011, coverage 0.378).
 
 ## Selectors
 
@@ -80,7 +120,7 @@ Every kind takes the shared `select` (default every face) and refuses fields it 
 | `uvTransform` | `uvOffset` [u,v]; `uvScale` [u,v], no component within 1e-6 of 0, negative mirrors; `uvRotation` radians, \|r\| ≤ 8π; `uvPivot` (the selection's UV bounds center); `mode` selection / islands (selection); `within` | moves the chosen corners. In `islands` mode each island scales and turns about its own center. One of offset, scale or rotation is required. |
 | `uvAlign` | `mode` u / v / auto (auto); `within` | puts the chosen corners on one vertical (`u`) or horizontal (`v`) line through their mean. `auto` takes the way they spread less. |
 | `uvStraighten` | `within` | chosen quads become a rectangle grid in place, at their density, turned to sit closest to where they were. Other chosen faces are passed over, though corners they share with the quads move with them. Chosen edges in an open chain become a straight line between the chain's ends, spaced by true edge lengths. |
-| `uvStitch` | `mode` island / average (island) | closes seams along the chosen edges. `island` moves the smaller island rigidly onto the larger, mirrored when they wind oppositely, then joins the corners exactly. `average` moves both sides to their midpoints. |
+| `uvStitch` | `mode` island / average (island) | closes seams along the chosen edges. `island` moves the smaller island rigidly onto the larger, mirrored when they wind oppositely, then joins the corners exactly. `average` moves both sides to their midpoints. Refuses without changing the stack if a closed shell would lose every UV seam chain or if a stitched island would collapse to zero net texture area. |
 | `uvSplit` | `uvOffset` (beside the island) | separates the chosen faces from their island. Only their corners move. |
 | `uvWeld` | `mode` vertices / point (vertices); `within` | `vertices` joins each chosen vertex's corners at their mean. `point` joins every chosen corner at one point. |
 | `uvPack` | `mode` equal / keep (equal); `rotate` none / right / any (right); `locked`; `tiles` 1...100 (1); `resolution` 16...16384 (1024); `margin` 0...resolution/4 (4) | packs the chosen faces' islands into the unit square, or `tiles` squares in a row along u. `equal` gives every island one texel density. `keep` keeps their relative sizes. Locked islands stay where they are and keep their space. |
@@ -178,7 +218,7 @@ Release build on an Apple M5 Ultra (36 cores), measured by `UVEditingTests.testT
 | character subdivided | 2848 | 0.58 | 0.038 | 0.98 | 0.0003 | 0.017 | 0.011 |
 | sphere | 8192 | 1.19 | 0.43 | 1.59 | 0.0008 | 0.021 | 0.015 |
 
-Packing time grows with the number of islands and the grid size more than with faces. Projection, transforms, align, weld and stitch are linear in the corners and take well under a millisecond at these sizes.
+Packing time grows with the number of islands and the grid size more than with faces. Projection, transforms, align, weld and stitch are linear in the corners and take well under a millisecond at these sizes. Carrying seams through `bevel` (`count` 2, all edges) on a 384-face box subdivided three times (56 seams) takes 0.005 s; carrying 714 seams through `decimate` (`ratio` 0.5) on the 15,168-triangle `Head` form takes 0.035 s on the same Apple M5 Ultra.
 
 ## Limits
 
@@ -187,6 +227,8 @@ Packing time grows with the number of islands and the grid size more than with f
 - `uvRelax` keeps every triangle's winding, but it does not stop an island's outline from crossing itself or another island. Check `overlap` in `uvLayout`.
 - `uvDensity` scales islands in place. Growing them can make them overlap or leave the square. Run `uvPack` with `mode: keep` afterwards.
 - Seams are marked on edges, so a seam between two faces that share no edge cannot be marked.
+- `uvStitch` refuses zero-area collapses (including a box with 11 of 12 edges chosen and an open cylinder whose lone wrap-around seam is welded flat), while a partial stitch that keeps positive net area (such as 10 of 12 edges on a box) can still flip individual faces.
+- `decimate` keeps marked seam chains intact, though `uvUnwrap` may still halve a heavily decimated chart whose conformal map folds (observed on a 24-segment UV sphere with all 58 polar-spoke seams marked at 20% triangles, whereas a single meridian seam stays 1 island).
 
 ## Swift API
 

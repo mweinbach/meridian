@@ -106,6 +106,17 @@ extension MeshDecimation {
             }
         }
         guard shared == apexes.count else { return nil }
+        // Never collapse a three-seam triangle or pull a seam onto a boundary edge.
+        if !seam.isEmpty && seamDegree[Int(u)] > 0 {
+            for w in apexes where seam.contains(Self.key(u, w)) {
+                if seam.contains(Self.key(v, w)) { return nil }
+                let incident = kept.reduce(0) { total, t in
+                    let o = Int(t) * 3
+                    return total + ((0..<3).contains(where: { point[o + $0] == w }) ? 1 : 0)
+                }
+                if incident <= 1 { return nil }
+            }
+        }
 
         let target = entry.position
         func turns(_ t: Int32, moving p: Int32) -> Bool {
@@ -170,6 +181,16 @@ extension MeshDecimation {
                     featureDegree[Int(v)] += 1
                     featureDegree[Int(w)] += 1
                 }
+            }
+            if !seam.isEmpty && seamDegree[Int(u)] > 0 {
+                for w in ring where seam.remove(Self.key(u, w)) != nil {
+                    seamDegree[Int(w)] -= 1
+                    if w != v && seam.insert(Self.key(v, w)).inserted {
+                        seamDegree[Int(v)] += 1
+                        seamDegree[Int(w)] += 1
+                    }
+                }
+                seamDegree[Int(u)] = 0
             }
         }
         if entry.blend >= 0, let pair = map.first {
