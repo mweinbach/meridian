@@ -120,17 +120,17 @@ public struct BrushPath: Codable, Sendable, Equatable {
     /// The path laid on a surface, with a sample at least every `step`
     /// meters or so. A path of pixels that leaves the object splits there:
     /// each returned run is one unbroken stroke. Throws when all of it misses.
-    public func samples(on surface: SurfaceTree, step: Float) throws -> [[BrushSample]] {
+    public func samples(on surface: some BrushSurface, step: Float) throws -> [[BrushSample]] {
         try validate()
         let marks = points ?? pixels!.map { V3($0.x, $0.y, 0) }
         /// Meters one unit of the path's own coordinates spans, for choosing how finely to cut it.
         let unit = pixels == nil ? 1 : view!.size / view!.zoom * max(1, view!.aspect) * 1.5
         func place(_ q: V3, _ pressure: Float) -> BrushSample? {
-            let hit: SurfaceTree.Hit?
+            let hit: (position: V3, normal: V3)?
             if let view {
                 let ray = view.ray(through: V2(q.x, q.y))
-                hit = pixels == nil ? surface.closest(to: q) : surface.raycast(from: ray.origin, direction: ray.direction, frontOnly: true)
-            } else { hit = surface.closest(to: q) }
+                hit = pixels == nil ? surface.brushPoint(near: q) : surface.brushPoint(from: ray.origin, direction: ray.direction)
+            } else { hit = surface.brushPoint(near: q) }
             return hit.map { BrushSample($0.position, normal: $0.normal, pressure: pressure) }
         }
         var runs: [[BrushSample]] = [], run: [BrushSample] = []

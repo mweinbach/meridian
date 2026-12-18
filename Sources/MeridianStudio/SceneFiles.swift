@@ -129,12 +129,13 @@ extension Editor {
         let folder = project?.root ?? (projectPrefix(for: destination) == nil ? destination.deletingLastPathComponent() : root)
         let data = try game.save(startingWith: opening)
         if folder.standardizedFileURL != root.standardizedFileURL {
-            for asset in game.meridianAssets.values {
+            for asset in game.meridianAssets.values where asset.kind != "sculpt" {
                 let source = try SceneAsset.resolve(asset.path, root: root)
                 let target = try SceneAsset.resolve(asset.path, root: folder)
                 try SceneAsset.copy(from: source, to: target)
             }
         }
+        try game.writeSculpts(assetRoot: folder)
         try data.write(to: destination, options: .atomic)
         didSave(destination, root: folder)
     }

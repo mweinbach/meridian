@@ -52,6 +52,8 @@ struct Assets {
     }
     var grooms: [String: BoundGroom] = [:]
     var shapes: [String: ShapeRecipe] = [:]
+    /// Sculpted surfaces by name; each also has a file and a mesh under the same name.
+    var sculpts: [String: Sculpt] = [:]
     /// Authored skeletons and the shapes bound to them; each binding owns a model.
     var rigging = Rigging()
     var textures: [String: Texture2D] = [:]
@@ -71,6 +73,7 @@ struct Assets {
         for key in files.keys {
             meshes[key] = nil
             grooms[key] = nil
+            sculpts[key] = nil
             models[key] = nil
             textures[key] = nil
             probes[key] = nil
@@ -120,6 +123,9 @@ struct Assets {
         case "mesh":
             guard textures[key] == nil, models[key] == nil else { throw SceneError.invalidAsset(key) }
             meshes[key] = try (preparedMesh ?? Mesh(obj: String(contentsOf: url, encoding: .utf8))).preparingDetail()
+        case "sculpt":
+            guard textures[key] == nil, models[key] == nil, grooms[key] == nil else { throw SceneError.invalidAsset(key) }
+            try loadSculpt(url, as: key, path: asset.path)
         case "model":
             guard textures[key] == nil, meshes[key] == nil else { throw SceneError.invalidAsset(key) }
             models[key] = try preparedModel ?? Model(data: Data(contentsOf: url, options: .mappedIfSafe),

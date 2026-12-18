@@ -83,6 +83,7 @@ extension AgentSession {
             throw Fault("The scene changed on disk. Reload, save to another path, or request overwrite.", code: "sceneConflict")
         }
         let bytes = try game.save()
+        try game.writeSculpts(assetRoot: root)
         try bytes.write(to: url, options: .atomic)
         if let link { self.link = try ProjectLink(link.project, scene: path, disk: bytes, game: game) }
         return ["path": path]

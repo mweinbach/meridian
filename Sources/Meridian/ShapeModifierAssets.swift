@@ -5,6 +5,8 @@ extension Assets {
     /// are, a mesh asset, or one part of a model asset. Grooms cannot be sources.
     func shapeStart(_ recipe: ShapeRecipe) throws -> ShapeStart? {
         guard let name = recipe.source else { return nil }
+        // A sculpt hands over its own quads and triangles instead of a welded copy of its mesh.
+        if let sculpt = sculpts[name], recipe.sourcePart == nil { return .polygons(try sculpt.polyMesh()) }
         guard let shape = shapes[name] else { return try shapeSource(recipe).map(ShapeStart.mesh) }
         guard recipe.sourcePart == nil else { throw ModelingError("sourcePart needs a model source; \(name) is a shape") }
         guard shape.kind != "hair" else { throw ModelingError("Shape \(name) is hair and has no polygons to start from") }
