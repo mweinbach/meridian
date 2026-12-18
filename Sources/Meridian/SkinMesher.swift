@@ -319,9 +319,16 @@ struct SkinMesher {
         let jf0 = jointFrame(j)
         let preferRoll0 = neighbours[j].count >= 5 && jointRingReference(j, frame: jf0).planar
 
-        func polish(_ cand: Joint) -> Joint {
+        let onPlaneMirrorJ = mirror.flatMap { $0.map[j] == j ? $0 : nil }
+        func polish(_ cand: Joint, allowPillow: Bool = false) -> Joint {
             guard checkSlivers, cand.triangles == 0, !cand.quality.isSliverFree else { return cand }
-            return deSliverHub(j, cand)
+            return deSliverHub(j, cand, allowPillow: allowPillow)
+        }
+        func finalize(_ cand: Joint, polished: Bool, pillowed: Bool) -> Joint {
+            guard checkSlivers, cand.triangles == 0, !cand.quality.isSliverFree else { return cand }
+            if !polished { return deSliverHub(j, cand, allowPillow: true) }
+            if !pillowed { return finishHubPolish(j, cand, corners: 4 * cand.rings.count, onPlaneMirror: onPlaneMirrorJ, allowPillow: true) }
+            return cand
         }
 
         func isBetterAllQuad(_ cand: Joint, than cur: Joint?) -> Bool {
@@ -329,6 +336,13 @@ struct SkinMesher {
             guard checkSlivers else { return cand.minFacetRatio > cur.minFacetRatio + ratioTie }
             let cGood = cand.minFacetRatio >= 0.85, oGood = cur.minFacetRatio >= 0.85
             if cGood && oGood {
+                let cAsp = cand.quality.maxAspect, oAsp = cur.quality.maxAspect
+                if (cAsp > 40.0 || oAsp > 40.0)
+                    && cand.quality.minAngle >= 1.5 * .pi / 180.0
+                    && cur.quality.minAngle >= 1.5 * .pi / 180.0 {
+                    if cAsp < oAsp * 0.5 { return true }
+                    if oAsp < cAsp * 0.5 { return false }
+                }
                 if cand.quality.score > cur.quality.score + ratioTie { return true }
                 if cur.quality.score > cand.quality.score + ratioTie { return false }
                 if cand.quality.sliverPenalty < cur.quality.sliverPenalty - ratioTie { return true }
@@ -338,14 +352,13 @@ struct SkinMesher {
                 return cand.extras.count < cur.extras.count
             }
             if cGood != oGood {
-                if cGood {
-                    if cur.minFacetRatio >= 0.80 && cur.quality.score >= 0.90 && cand.quality.minAngle < 18.0 * .pi / 180.0 {
-                        return false
-                    }
-                    return true
-                }
-                // Allow a slightly smaller coverage (still >= 0.80) when the higher-coverage option is severely pinched.
-                return cand.minFacetRatio >= 0.80 && cand.quality.score >= 0.90 && cur.quality.minAngle < 18.0 * .pi / 180.0
+                let (hi, lo) = cGood ? (cand, cur) : (cur, cand)
+                let preferLo = lo.minFacetRatio >= 0.78 && !hi.quality.isSliverFree
+                    && (lo.quality.isSliverFree
+                        || (lo.quality.score >= 0.90 && hi.quality.minAngle < 18.0 * .pi / 180.0)
+                        || (lo.quality.sliverPenalty < hi.quality.sliverPenalty * 0.5
+                            && lo.quality.minAngle > hi.quality.minAngle + 5.0 * .pi / 180.0))
+                return cGood ? !preferLo : preferLo
             }
             if cand.minFacetRatio > cur.minFacetRatio + ratioTie { return true }
             if cur.minFacetRatio > cand.minFacetRatio + ratioTie { return false }
@@ -356,6 +369,7 @@ struct SkinMesher {
         var bareBest: Joint?
         var bestFull: Joint?
         var bestFullPolished = false
+        var bestFullPillowed = false
         for roll in rollOptions {
             let rings = ringsFor(roll)
             guard !rings.isEmpty, let made = hub(j, rings, extras: []) else { continue }
@@ -366,35 +380,56 @@ struct SkinMesher {
             }
             let bareAccept = (preferRoll0 && roll == 0) ? 0.88 : 0.90
             if usable.triangles == 0 && usable.minFacetRatio >= bareAccept {
-                let polished = polish(usable)
+                let polished = polish(usable, allowPillow: false)
                 if !checkSlivers || polished.quality.isSliverFree || (preferRoll0 && roll == 0) {
-                    return polished
+                    return finalize(polished, polished: true, pillowed: false)
                 }
-                if isBetterAllQuad(polished, than: bestFull) { bestFull = polished; bestFullPolished = true }
+                if isBetterAllQuad(polished, than: bestFull) { bestFull = polished; bestFullPolished = true; bestFullPillowed = false }
             } else if checkSlivers && usable.triangles == 0 && usable.minFacetRatio >= 0.85 {
-                let polished = polish(usable)
-                if isBetterAllQuad(polished, than: bestFull) { bestFull = polished; bestFullPolished = true }
+                let polished = polish(usable, allowPillow: false)
+                if isBetterAllQuad(polished, than: bestFull) { bestFull = polished; bestFullPolished = true; bestFullPillowed = false }
             }
             if bareBest == nil || usable.triangles < bareBest!.triangles { bareBest = usable }
             if best == nil || usable.triangles < best!.triangles { best = usable }
         }
-        if let bf = bestFull, bf.minFacetRatio >= 0.90 && bf.quality.score >= 0.85 { return bf }
+        if let bf = bestFull, bf.minFacetRatio >= 0.90 && (!checkSlivers || bf.quality.isSliverFree) { return bf }
 
         // 2. Box of the joint's radius/ellipsoid: corners alone first (fewer faces), then with face poles.
         //    On wide planar or elliptical hubs (`preferRoll0`), try all `roll = 0` boxes first so flat-aligned
         //    links (such as fingers or spider legs) are kept whenever they already yield an all-quad hull.
         let boxModes: [(Double, Bool)] = [(0, false), (Double.pi / 4, false), (0, true), (Double.pi / 4, true)]
         var boxBest: Joint?
-        func tryBox(turn: Double, poles: Bool, roll: Double) -> Joint? {
+        func tryBox(turn: Double, poles: Bool, roll: Double, minCornerGap: Double = 0.0, allowQuadify: Bool = false) -> Joint? {
             let rings = ringsFor(roll)
-            guard !rings.isEmpty, let made = box(j, rings, turn: turn, poles: poles) else { return nil }
+            guard !rings.isEmpty, var made = box(j, rings, turn: turn, poles: poles, minCornerGap: minCornerGap) else { return nil }
+            let rawMade = made
+            if allowQuadify && minCornerGap == 0 && rawMade.triangles == 0 { return nil }
+            let maxTris = (turn == 0 && minCornerGap > 0 && made.rings.count == 4) ? 6 : 4
+            if allowQuadify && checkSlivers && made.triangles > 0 && made.triangles <= maxTris && made.minFacetRatio >= 0.80 {
+                let qf = quadifyRemaining(j, made)
+                if qf.triangles == 0 { made = qf }
+            }
             if made.triangles == 0 && made.minFacetRatio >= 0.88 && (!checkSlivers || made.quality.isSliverFree) { return made }
             if made.triangles == 0 {
-                if isBetterAllQuad(made, than: boxBest) { boxBest = made }
-                if isBetterAllQuad(made, than: bestFull) { bestFull = made; bestFullPolished = false }
+                if rawMade.triangles == 0 && isBetterAllQuad(rawMade, than: boxBest) { boxBest = rawMade }
+                var eval = made
+                var wasPolished = false
+                var wasPillowed = false
+                if checkSlivers && made.rings.count == 4 && !made.quality.isSliverFree
+                    && made.minFacetRatio >= 0.80 && made.faces.count <= 48
+                    && (bestFull == nil || !bestFull!.quality.isSliverFree) {
+                    let doPillow = made.minFacetRatio >= 0.80 && made.extras.count <= 10
+                    eval = polish(made, allowPillow: doPillow)
+                    wasPolished = true
+                    wasPillowed = doPillow
+                }
+                if isBetterAllQuad(eval, than: bestFull) {
+                    bestFull = eval; bestFullPolished = wasPolished; bestFullPillowed = wasPillowed
+                }
+                if eval.minFacetRatio >= 0.84 && eval.quality.isSliverFree { return eval }
             }
-            if best == nil || made.triangles < best!.triangles
-                || (made.triangles == best!.triangles && made.minFacetRatio > best!.minFacetRatio + ratioTie) { best = made }
+            if best == nil || rawMade.triangles < best!.triangles
+                || (rawMade.triangles == best!.triangles && rawMade.minFacetRatio > best!.minFacetRatio + ratioTie) { best = rawMade }
             return nil
         }
         if preferRoll0 {
@@ -414,6 +449,16 @@ struct SkinMesher {
                 }
             }
         }
+        if checkSlivers && neighbours[j].count == 4 && (bestFull == nil || !bestFull!.quality.isSliverFree) {
+            // Skip redundant corners on an axis-aligned box (turn 0, roll 0) that sit within 0.55 of a
+            // ring's radius (e.g. a wide spine ring), without introducing a 45-degree ridge on the spine.
+            if let done = tryBox(turn: 0.0, poles: false, roll: 0.0, minCornerGap: 0.55, allowQuadify: true) { return done }
+            if bestFull == nil || !bestFull!.quality.isSliverFree {
+                for turn in [0.0, Double.pi / 4] {
+                    if let done = tryBox(turn: turn, poles: false, roll: 0.0, allowQuadify: true) { return done }
+                }
+            }
+        }
         if let bestFull, bestFull.minFacetRatio >= 0.85 && (!checkSlivers || bestFull.quality.isSliverFree) { return bestFull }
 
         // 2b. Try augmenting the best all-quad box candidate with a single pole (or mirrored pair) toward its
@@ -428,7 +473,7 @@ struct SkinMesher {
             // narrower links (e.g. upper chest toward the neck), so the broad front and
             // back faces stay smooth without a 45-degree ridge or overhanging ring planes.
             let rs0 = ringsFor(0)
-            if !isElliptical(j), rs0.count >= 4,
+            if !isElliptical(j), rs0.count >= 4, rs0.count <= 5,
                let eOpen = planarOpenDirection(of: rs0, frame: jf, onPlane: onPlane) {
                 let u1: D3
                 if onPlane {
@@ -445,25 +490,32 @@ struct SkinMesher {
                 }
                 let sign2 = posWeight <= negWeight + ratioTie * r[j] ? 1.0 : -1.0
                 let rj = r[j]
-                var capExt: [D3] = []
-                var ok = true
-                for s1 in [-1.0, 1.0] {
-                    for sO in [-1.0, 1.0] {
-                        let raw = u1 * (s1 * 0.75 * rj) + u2 * (sign2 * 0.55 * rj) + eOpen * (sO * rj)
-                        let l = (raw * raw).sum().squareRoot(), u = raw / l
-                        let reach = min(l * 0.90, planeRoom(j, rs0, along: u, margin: 0.86))
-                        if reach < 0.5 * rj { ok = false; break }
-                        capExt.append(p[j] + u * reach)
+                for (u2Off, rMul) in [(0.55, 0.90), (0.30, 0.96), (0.0, 1.02)] {
+                    var capExt: [D3] = []
+                    var ok = true
+                    for s1 in [-1.0, 1.0] {
+                        for sO in [-1.0, 1.0] {
+                            let raw = u1 * (s1 * 0.75 * rj) + u2 * (sign2 * u2Off * rj) + eOpen * (sO * rj)
+                            let l = (raw * raw).sum().squareRoot(), u = raw / l
+                            let reach = min(l * rMul, planeRoom(j, rs0, along: u, margin: 0.86))
+                            if reach < 0.5 * rj { ok = false; break }
+                            capExt.append(p[j] + u * reach)
+                        }
+                    }
+                    if ok, var made = hub(j, rs0, extras: capExt), made.triangles == 0 {
+                        made.extraMargin = 0.86
+                        let eval = (checkSlivers && !made.quality.isSliverFree && made.minFacetRatio >= 0.80)
+                            ? polish(made, allowPillow: false) : made
+                        if isBetterAllQuad(eval, than: curBest) { curBest = eval }
+                        if isBetterAllQuad(eval, than: bestFull) { bestFull = eval; bestFullPolished = true; bestFullPillowed = false }
+                        if eval.minFacetRatio >= 0.80 && (!checkSlivers || eval.quality.isSliverFree) { return eval }
                     }
                 }
-                if ok, var made = hub(j, rs0, extras: capExt), made.triangles == 0 {
-                    made.extraMargin = 0.86
-                    if isBetterAllQuad(made, than: curBest) { curBest = made }
-                    if isBetterAllQuad(made, than: bestFull) { bestFull = made; bestFullPolished = false }
-                    if made.minFacetRatio >= 0.85 && (!checkSlivers || made.quality.isSliverFree) { return made }
-                }
             }
-            if curBest.minFacetRatio < 0.85 {
+            let needWideCap = checkSlivers && bf.rings.count >= 6 && bf.rings.count <= 8
+                && (bestFull == nil || (!bestFull!.quality.isSliverFree
+                                        && (bestFull!.minFacetRatio < 0.85 || bestFull!.quality.minAngle < 20.0 * .pi / 180.0)))
+            if curBest.minFacetRatio < 0.85 || needWideCap {
                 // Prefer exact joint-frame axis if close, else worstNormal; add mirror and opposite if helpful.
                 var candidates: [[D3]] = []
                 if onPlane, let m {
@@ -506,6 +558,10 @@ struct SkinMesher {
                 }
                 if !(onPlane && dom == 0) {
                     candidates.append(squareCap(eDom, spread: 0.42))
+                    if needWideCap {
+                        candidates.append(squareCap(eDom, spread: 0.62))
+                        candidates.append(squareCap(eDom, spread: 0.56) + squareCap(-eDom, spread: 0.56))
+                    }
                 }
                 if abs(c2) > 0.35 && dom != 2 {
                     let ez = jf.z
@@ -526,15 +582,42 @@ struct SkinMesher {
                     }
                     guard ok else { continue }
                     if let made = hub(j, bf.rings, extras: ext), made.triangles == 0 {
-                        if isBetterAllQuad(made, than: curBest) { curBest = made }
-                        if isBetterAllQuad(made, than: bestFull) { bestFull = made; bestFullPolished = false }
-                        if made.minFacetRatio >= 0.85 && (!checkSlivers || made.quality.isSliverFree) { return made }
+                        let eval = (checkSlivers && !made.quality.isSliverFree && made.faces.count <= 48) ? polish(made, allowPillow: false) : made
+                        if isBetterAllQuad(eval, than: curBest) { curBest = eval }
+                        if isBetterAllQuad(eval, than: bestFull) { bestFull = eval; bestFullPolished = true; bestFullPillowed = false }
+                        if eval.minFacetRatio >= 0.85 && (!checkSlivers || eval.quality.isSliverFree) { return eval }
+                    }
+                }
+                if needWideCap && !rs0.isEmpty && (bestFull == nil || !bestFull!.quality.isSliverFree) {
+                    var capAxes: [D3] = []
+                    for candAx in ([eDom, jf.y, jf.z]) {
+                        if onPlane && abs(Self.dot(candAx, mirror!.normal)) > 0.05 { continue }
+                        if capAxes.contains(where: { abs(Self.dot($0, candAx)) > 0.999 }) { continue }
+                        capAxes.append(candAx)
+                    }
+                    for ax in capAxes {
+                        for spread in [0.48] {
+                            let dirs = squareCap(ax, spread: spread) + squareCap(-ax, spread: spread)
+                            var ext: [D3] = []
+                            var ok = true
+                            for dir in dirs {
+                                let u = Self.unit(dir)
+                                let re = ellipsoidRadius(j, along: u)
+                                let reach = min(re * 1.15, planeRoom(j, rs0, along: u, margin: 0.92))
+                                if reach < 0.35 * re { ok = false; break }
+                                ext.append(p[j] + u * reach)
+                            }
+                            guard ok, let made = hub(j, rs0, extras: ext), made.triangles == 0 else { continue }
+                            let eval = !made.quality.isSliverFree ? polish(made, allowPillow: false) : made
+                            if isBetterAllQuad(eval, than: bestFull) { bestFull = eval; bestFullPolished = true; bestFullPillowed = false }
+                            if eval.minFacetRatio >= 0.80 && eval.quality.isSliverFree { return eval }
+                        }
                     }
                 }
             }
         }
         if let bf = bestFull, bf.minFacetRatio >= 0.78 {
-            return bestFullPolished ? bf : polish(bf)
+            return finalize(bf, polished: bestFullPolished, pillowed: bestFullPillowed)
         }
 
         // 3. Subsets of frame-axis poles on the joint's ellipsoid, fewest first.
@@ -551,7 +634,7 @@ struct SkinMesher {
                 guard !rings.isEmpty, let made = hub(j, rings, poles: extra) else { continue }
                 if made.triangles == 0 {
                     if made.minFacetRatio >= 0.88 && (!checkSlivers || made.quality.isSliverFree) { return made }
-                    if isBetterAllQuad(made, than: bestFull) { bestFull = made; bestFullPolished = false }
+                    if isBetterAllQuad(made, than: bestFull) { bestFull = made; bestFullPolished = false; bestFullPillowed = false }
                 }
                 if best == nil || made.triangles < best!.triangles
                     || (made.triangles == best!.triangles && made.minFacetRatio > best!.minFacetRatio + ratioTie) { best = made }
@@ -568,7 +651,7 @@ struct SkinMesher {
                     let rings = ringsFor(roll)
                     guard !rings.isEmpty, let made = hub(j, rings, poles: extra) else { continue }
                     if made.triangles == 0 {
-                        if bestFull == nil || made.minFacetRatio > bestFull!.minFacetRatio + ratioTie { bestFull = made; bestFullPolished = false }
+                        if bestFull == nil || made.minFacetRatio > bestFull!.minFacetRatio + ratioTie { bestFull = made; bestFullPolished = false; bestFullPillowed = false }
                     }
                     if best == nil || made.triangles < best!.triangles
                         || (made.triangles == best!.triangles && made.minFacetRatio > best!.minFacetRatio + ratioTie) { best = made }
@@ -582,7 +665,7 @@ struct SkinMesher {
                         guard !rings.isEmpty,
                               let made = box(j, rings, turn: turn, poles: poles, axisOverride: mAxis) else { continue }
                         if made.triangles == 0 {
-                            if bestFull == nil || made.minFacetRatio > bestFull!.minFacetRatio + ratioTie { bestFull = made; bestFullPolished = false }
+                            if bestFull == nil || made.minFacetRatio > bestFull!.minFacetRatio + ratioTie { bestFull = made; bestFullPolished = false; bestFullPillowed = false }
                         }
                         if best == nil || made.triangles < best!.triangles
                             || (made.triangles == best!.triangles && made.minFacetRatio > best!.minFacetRatio + ratioTie) { best = made }
@@ -590,11 +673,11 @@ struct SkinMesher {
                 }
             }
         }
-        if let bestFull { return bestFullPolished ? bestFull : polish(bestFull) }
+        if let bestFull { return finalize(bestFull, polished: bestFullPolished, pillowed: bestFullPillowed) }
         // If bare hull had 0 triangles, prefer it over a hull with leftover triangles unless bare is severely pinched.
         if let bareBest, bareBest.triangles == 0, bareBest.minFacetRatio >= 0.65 {
-            if let b = best, b.triangles > 0 && bareBest.minFacetRatio < 0.45 && b.minFacetRatio > 0.75 { return polish(quadifyRemaining(j, b)) }
-            return polish(bareBest)
+            if let b = best, b.triangles > 0 && bareBest.minFacetRatio < 0.45 && b.minFacetRatio > 0.75 { return polish(quadifyRemaining(j, b), allowPillow: true) }
+            return polish(bareBest, allowPillow: true)
         }
         // 4. Last resort: first try relaxed diagonal ladders on the best remaining candidates,
         //    then split interior non-ring edges along dual paths.
@@ -757,7 +840,7 @@ struct SkinMesher {
         return room
     }
 
-    func box(_ j: Int, _ rings: [Ring], turn: Double, poles: Bool, axisOverride: D3? = nil) -> Joint? {
+    func box(_ j: Int, _ rings: [Ring], turn: Double, poles: Bool, axisOverride: D3? = nil, minCornerGap: Double = 0.0) -> Joint? {
         let jf = jointFrame(j)
         var axis = axisOverride ?? jf.y
         if axisOverride == nil {
@@ -785,7 +868,16 @@ struct SkinMesher {
             let reach = min(baseLen, planeRoom(j, rings, along: direction, margin: 0.92))
             guard reach >= 0.25 * ellipsoidRadius(j, along: direction) else { continue }
             let point = p[j] + direction * reach
-            guard ringCorners.allSatisfy({ let d = $0 - point; return (d * d).sum().squareRoot() > 0.1 * minR }) else { continue }
+            if minCornerGap > 0 {
+                let clear = rings.allSatisfy { rg in
+                    let gap = max(0.1 * minR, minCornerGap * min(rg.radius, rg.radiusB))
+                    let gapSq = gap * gap
+                    return rg.corners.allSatisfy { let d = $0 - point; return (d * d).sum() > gapSq }
+                }
+                guard clear else { continue }
+            } else {
+                guard ringCorners.allSatisfy({ let d = $0 - point; return (d * d).sum().squareRoot() > 0.1 * minR }) else { continue }
+            }
             extras.append(point)
         }
         let corners = 4 * rings.count
@@ -940,7 +1032,7 @@ struct SkinMesher {
             let nt = triNormal(triangles[t][0], triangles[t][1], triangles[t][2])
             let nu = triNormal(triangles[u][0], triangles[u][1], triangles[u][2])
             var s = sharpest(face, q) * (0.25 + 0.75 * max(0.0, dot(nt, nu)))
-            if hasThreeFromSameRing(face, rings: rings) { s *= 0.25 }
+            if hasThreeFromSameRing(face, rings: rings) { s *= (rings == 4 ? 0.05 : 0.25) }
             return s
         }
         var options = [[(Int, Double)]](repeating: [], count: n)
@@ -1000,7 +1092,22 @@ struct SkinMesher {
             }
             return false
         }
-        if !solve() {
+        var canMatchAll = (n % 2 == 0)
+        if canMatchAll {
+            var visited = [Bool](repeating: false, count: n)
+            var stack: [Int] = []
+            for s in 0..<n where !visited[s] {
+                visited[s] = true
+                stack.append(s)
+                var cnt = 0
+                while let cur = stack.popLast() {
+                    cnt += 1
+                    for (nb, _) in options[cur] where !visited[nb] { visited[nb] = true; stack.append(nb) }
+                }
+                if cnt % 2 != 0 { canMatchAll = false; break }
+            }
+        }
+        if !canMatchAll || !solve() {
             partner = [Int](repeating: -1, count: n)
             for t in 0..<n where partner[t] < 0 {
                 for (u, _) in options[t] where partner[u] < 0 {
@@ -1199,6 +1306,8 @@ struct SkinMesher {
         var positions: [D3] = [], faces: [[Int]] = [], aims: [Aim] = []
         var jointRings: [Int: (ring: Ring, ids: [Int])] = [:]
         var built: [Int: Joint] = [:]
+        var jointHubFaceRange: [Int: Range<Int>] = [:]
+        var jointExtraVerts = [[Int]](repeating: [], count: count)
         for j in 0..<count where neighbours[j].count >= 3 {
             var made: Joint
             if let m = mirror, m.map[j] < j, let twin = built[m.map[j]] {
@@ -1320,14 +1429,18 @@ struct SkinMesher {
                     let baseTarget = min((ellJ ? 0.95 : 1.02) * re, rm)
                     let target: Double
                     let pinAtLeast: Bool
-                    if ellJ {
+                    let maxD: Double
+                    if ellJ || startD <= 1.25 * re {
                         target = max(baseTarget, min(startD, rm))
                         pinAtLeast = startD >= re * 0.92
+                        maxD = max(target, min(max((ellJ ? 2.40 : 2.15) * re, startD * 1.35), rm))
                     } else {
-                        target = min(max(baseTarget, min(startD, 1.20 * re)), rm)
-                        pinAtLeast = startD >= re * 0.92 && startD <= 1.20 * re
+                        // Beyond 1.25 * re on a round hub (e.g. a palm or collar behind tight finger
+                        // rings), hold near `startD` without overshooting outward past adjacent thin links.
+                        target = min(startD * 0.92, rm)
+                        pinAtLeast = false
+                        maxD = min(startD * 1.01, rm)
                     }
-                    let maxD = max(target, min(max((ellJ ? 2.40 : 2.15) * re, startD * 1.35), rm))
                     aims.append(Aim(anchor: p[j], distance: target, slide: true, atLeast: pinAtLeast,
                                     minDist: min(startD * 0.95, re * 0.95), maxDist: maxD, joint: j, isExtra: true))
                 } else {
@@ -1338,8 +1451,11 @@ struct SkinMesher {
                                     minDist: max(0.85 * re, min(startD * 0.8, re * 1.1)), maxDist: maxD, joint: j, isExtra: true))
                 }
                 ids.append(positions.count - 1)
+                jointExtraVerts[j].append(positions.count - 1)
             }
+            let faceStart = faces.count
             faces += made.faces.map { $0.map { ids[$0] } }
+            jointHubFaceRange[j] = faceStart..<faces.count
         }
 
         // Runs of links from joints and free ends to the next joint or free end.
@@ -1577,6 +1693,16 @@ struct SkinMesher {
             if settled { break }
         }
         positions = fit
+        for j in 0..<count where neighbours[j].count >= 3 && (mirror.map { $0.map[j] >= j } ?? true) {
+            guard let builtJ = built[j], !jointExtraVerts[j].isEmpty, let fRange = jointHubFaceRange[j] else { continue }
+            relaxFittedHub(j, built: builtJ, hubFaces: Array(faces[fRange]), extraVerts: jointExtraVerts[j], positions: &positions)
+            if let m = mirror, m.map[j] != j {
+                let mj = m.map[j]
+                for (a, b) in zip(jointExtraVerts[j], jointExtraVerts[mj]) {
+                    positions[b] = Self.reflect(positions[a], m)
+                }
+            }
+        }
         if let m = mirror { Self.snap(&positions, m, size: size) }
         return try Self.mesh(positions, faces, size: size)
     }
