@@ -194,7 +194,7 @@ extension Editor {
             sculptStrokePath(arrow, color, 2)
             sculptStrokePath(NSBezierPath(ovalIn: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)), color, 1.5)
             let sign = gap.outward ? "+" : "-"
-            let text = String(format: "%d · %@%.3g m", index + 1, sign, gap.distance)
+            let text = "\(index + 1) · \(sign)\(SculptFormat.length(gap.distance))"
             let badge = sculptBadgeSize(text)
             let preferLeft = delta.x < -4
             var at = CGPoint(x: preferLeft ? q.x - badge.width - 2 : q.x + 8, y: q.y - badge.height * 0.5)
@@ -247,7 +247,7 @@ struct SculptCompareSection: View {
                         sculptNote("Sculpt changed since this comparison; click Compare to refresh.")
                     }
                     ForEach(Array(overlay.comparison.gaps.prefix(8).enumerated()), id: \.offset) { i, gap in
-                        Text(String(format: "%d. %@ %.4g m (%d px)", i + 1, gap.outward ? "out" : "in", gap.distance, gap.area))
+                        Text("\(i + 1). \(gap.outward ? "out" : "in") \(SculptFormat.length(gap.distance)) (\(gap.area) px)")
                             .font(.system(size: 10)).monospacedDigit().foregroundStyle(gap.outward ? Ink.mint : Ink.axes[0])
                     }
                 }.padding(.top, 2)

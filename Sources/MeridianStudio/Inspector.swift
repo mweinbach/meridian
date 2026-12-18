@@ -69,6 +69,7 @@ struct Entry: NSViewRepresentable {
     let value: String
     var numeric = true
     var fieldLabel: String?
+    var tooltip: String?
     let submit: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -80,7 +81,9 @@ struct Entry: NSViewRepresentable {
         field.focusRingType = .none
         field.usesSingleLineMode = true
         field.lineBreakMode = .byTruncatingTail
-        field.font = numeric ? .monospacedSystemFont(ofSize: 11, weight: .medium) : .systemFont(ofSize: 13, weight: .medium)
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.font = numeric ? .monospacedDigitSystemFont(ofSize: 11, weight: .medium) : .systemFont(ofSize: 13, weight: .medium)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.delegate = context.coordinator
@@ -91,6 +94,7 @@ struct Entry: NSViewRepresentable {
         context.coordinator.entry = self
         field.isEnabled = context.environment.isEnabled
         field.setAccessibilityLabel(fieldLabel)
+        field.toolTip = tooltip ?? value
         if field.currentEditor() == nil && field.stringValue != value { field.stringValue = value }
     }
 
@@ -120,15 +124,53 @@ struct NumberField: View {
     var labels = ["X", "Y", "Z"]
     var fieldLabel: String?
     let update: (Double) -> Void
+    @State private var hovered = false
+    @State private var fieldWidth: CGFloat = 0
+
+    /// Width in points needed to display `text` without ellipsis inside a `NumberField`.
+    static func preferredWidth(for text: String, hasAxis: Bool = false) -> CGFloat {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let measured = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        return max(44, measured + 20 + (hasAxis ? 14 : 0))
+    }
+
+    /// Adaptive width for a number field beside a slider: expands for longer decimals while leaving room for the slider.
+    static func sliderWidth(for value: Double, min minimum: CGFloat = 62, max maximum: CGFloat = 108) -> CGFloat {
+        min(maximum, Swift.max(minimum, preferredWidth(for: SculptFormat.number(value))))
+    }
 
     var body: some View {
         let name = [fieldLabel, axis.map { labels[$0] }].compactMap { $0 }.joined(separator: " ")
+        let text = SculptFormat.number(value)
+        let full = SculptFormat.fullNumber(value)
+        let tip = text == full ? text : "\(text) (\(full))"
+        let needed = Self.preferredWidth(for: text, hasAxis: axis != nil)
+        let truncated = fieldWidth > 0 && needed > fieldWidth + 1
         HStack(spacing: 4) {
             if let axis { Text(labels[axis]).font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.axes[axis]) }
-            Entry(value: String(format: "%.6g", value), fieldLabel: name.isEmpty ? nil : name) { text in
-                if let parsed = Double(text), parsed.isFinite { update(parsed) } else { NSSound.beep() }
+            Entry(value: text, fieldLabel: name.isEmpty ? nil : name, tooltip: tip) { entered in
+                if let parsed = Double(entered), parsed.isFinite { update(parsed) } else { NSSound.beep() }
             }
-        }.padding(.horizontal, 7).frame(height: 25).well().help(String(value))
+        }.padding(.horizontal, 7).frame(height: 25).well()
+            .background(GeometryReader { geo in
+                Color.clear
+                    .onAppear { fieldWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { _, w in fieldWidth = w }
+            })
+            .onHover { hovered = $0 }
+            .overlay(alignment: .topTrailing) {
+                if hovered && truncated {
+                    Text(full)
+                        .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(Ink.text).fixedSize()
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Ink.raised, in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Ink.border, lineWidth: 1))
+                        .offset(y: -25)
+                        .allowsHitTesting(false)
+                }
+            }
+            .help(tip)
     }
 }
 
@@ -305,6 +347,7 @@ struct Inspector: View {
                     .keyable(editor, .entity(item.id), "scale")
             }
         }
+        geometryPanel(item)
         if !item.isFluid {
             PhysicalMaterialPanel(editor: editor, item: item)
             MaterialAssignmentPanel(editor: editor, item: item)
@@ -364,19 +407,7 @@ struct Inspector: View {
         map("Emission", item.emissionMap, kind: "texture", source: source?.emissionMap) { key in editor.modify { $0.emissionMap = key } }
     }
 
-    @ViewBuilder private func attachments(_ item: Entity) -> some View {
-        GroupPanel("Attached light", "lightbulb", expanded: item.light != nil) {
-            Toggle("Follow this object", isOn: Binding(get: { item.light != nil }, set: { enabled in
-                editor.modify { $0.light = enabled ? PointLight(position: .zero) : nil }
-            })).controlSize(.small)
-            if let light = item.light { lightFields(light, local: true) }
-        }
-        audioPanel(item)
-        roomPanel(item)
-        if !item.isFluid, item.parent == nil, item.body == nil, item.solid != true, item.velocity == .zero, item.spin == 0 {
-            NavigationPanel(editor: editor, actor: item)
-        }
-        MappingPanel(editor: editor, mapping: item.uv ?? UVMapping())
+    @ViewBuilder private func geometryPanel(_ item: Entity) -> some View {
         if !item.isFluid, let mesh = editor.game.mesh(item.mesh) {
             GroupPanel("Geometry", "square.3.layers.3d") {
                 HStack {
@@ -392,10 +423,26 @@ struct Inspector: View {
                 Button("Bake detail onto this…", action: editor.openDetailBake).controlSize(.small)
             }
         } else if let model = editor.game.model(item.mesh) {
-            ModelGeometryPanel(model: model)
-            SculptEntry(editor: editor, item: item)
-            Button("Bake detail onto this…", action: editor.openDetailBake).controlSize(.small)
+            ModelGeometryPanel(model: model) {
+                SculptEntry(editor: editor, item: item)
+                Button("Bake detail onto this…", action: editor.openDetailBake).controlSize(.small)
+            }
         }
+    }
+
+    @ViewBuilder private func attachments(_ item: Entity) -> some View {
+        GroupPanel("Attached light", "lightbulb", expanded: item.light != nil) {
+            Toggle("Follow this object", isOn: Binding(get: { item.light != nil }, set: { enabled in
+                editor.modify { $0.light = enabled ? PointLight(position: .zero) : nil }
+            })).controlSize(.small)
+            if let light = item.light { lightFields(light, local: true) }
+        }
+        audioPanel(item)
+        roomPanel(item)
+        if !item.isFluid, item.parent == nil, item.body == nil, item.solid != true, item.velocity == .zero, item.spin == 0 {
+            NavigationPanel(editor: editor, actor: item)
+        }
+        MappingPanel(editor: editor, mapping: item.uv ?? UVMapping())
         if item.fracture == nil && item.cloth == nil && item.deformable == nil && !item.isFluid { physics(item) }
         if item.body?.kind == .trigger { TriggerPanel(editor: editor, volume: item.id) }
         if JointPanel.shows(item, in: editor.game) {

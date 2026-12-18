@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
         Slider(value: Binding(get: { value }, set: update), in: range, onEditingChanged: { editing?($0) })
             .controlSize(.small).accessibilityLabel(title)
         NumberField(value: Double(value), fieldLabel: title) { update(min(max(Float($0), range.lowerBound), range.upperBound)) }
-            .frame(width: 62)
+            .frame(width: NumberField.sliderWidth(for: Double(value)))
     }
 }
 

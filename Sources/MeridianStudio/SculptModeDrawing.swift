@@ -155,7 +155,7 @@ extension Editor {
                     stroke(NSBezierPath(ovalIn: CGRect(x: CGFloat(from.x) - r, y: CGFloat(from.y) - r, width: 2 * r, height: 2 * r)), tint, 1.4, dashed: false)
                 }
             }
-            sculptDrawLabel(strength ? String(format: "Strength %.2f", value) : String(format: "Radius %.4g m", value),
+            sculptDrawLabel(strength ? "Strength \(SculptFormat.number(Double(value)))" : "Radius \(SculptFormat.length(value))",
                             at: CGPoint(x: CGFloat(from.x) + 12, y: CGFloat(from.y) - 22), color: tint)
         default: break
         }

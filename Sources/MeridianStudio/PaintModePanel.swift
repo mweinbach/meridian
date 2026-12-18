@@ -46,7 +46,7 @@ struct PaintModePanel: View {
         Slider(value: Binding(get: { min(max(value, range.lowerBound), range.upperBound) }, set: update), in: range)
             .controlSize(.small).accessibilityLabel(title)
         NumberField(value: Double(value), fieldLabel: title) { update(min(max(Float($0), range.lowerBound), range.upperBound)) }
-            .frame(width: 52)
+            .frame(width: NumberField.sliderWidth(for: Double(value), min: 56))
     }
 }
 
