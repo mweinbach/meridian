@@ -49,6 +49,9 @@ public final class MetalRenderer {
     private let reversedDepth, paneDepth, readDepth, foamDepth: any MTLDepthStencilState
     private let white, shadowMap, noTiles: any MTLTexture
     private var distantMap: (any MTLTexture)?
+    private var distantStaticMap: (any MTLTexture)?
+    private let shadowCache = ShadowCascadeCache()
+    private var distantCache = DistantShadowCache()
     /// Depth about the emitters that cast shadows, made when a frame first has one.
     private var emitterAtlas: (any MTLTexture)?
     private var emitterTiles: MetalEmitterTiles?
@@ -65,6 +68,8 @@ public final class MetalRenderer {
     /// Bytes of live meshes copied to the GPU for the last frame encoded:
     /// the pages that changed since its submission slot last drew them.
     public private(set) var liveUploadBytes = 0
+    /// Hardware GPU duration of the last completed submission, in seconds, if reported.
+    public private(set) var lastGPUDuration: Double?
     private var targets, reflection: MetalTargets?
 
     /// Called on the presentation thread with the drawable's presentation timestamp.
@@ -319,6 +324,8 @@ public final class MetalRenderer {
         encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         // The opaque surface's variant: 0 plain, 1 a blended box projection, 2 forked.
         var layer = MetalLayer.opaque, variant = 0
+        var shadowHasCustomAlbedo = false
+        if shadowsOnly { encoder.setFragmentTexture(white, index: 0) }
         for draw in draws where draw.mesh.indexCount > 0 {
             if !shadowsOnly && !exitsOnly && layer != draw.metalLayer {
                 layer = draw.metalLayer
@@ -352,9 +359,16 @@ public final class MetalRenderer {
             encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
             encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
             encoder.setFragmentBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
-            let albedo = shadowsOnly && material.alphaCutoff <= 0 ? nil : material.albedo
-            encoder.setFragmentTexture(try texture(albedo), index: 0)
-            if !shadowsOnly {
+            if shadowsOnly {
+                if material.alphaCutoff > 0, let albedo = material.albedo {
+                    encoder.setFragmentTexture(try texture(albedo), index: 0)
+                    shadowHasCustomAlbedo = true
+                } else if shadowHasCustomAlbedo {
+                    encoder.setFragmentTexture(white, index: 0)
+                    shadowHasCustomAlbedo = false
+                }
+            } else {
+                encoder.setFragmentTexture(try texture(material.albedo), index: 0)
                 encoder.setFragmentTexture(try texture(material.normalMap), index: 1)
                 encoder.setFragmentTexture(try texture(material.orm), index: 2)
                 encoder.setFragmentTexture(try texture(material.emissionMap), index: 11)
@@ -365,11 +379,11 @@ public final class MetalRenderer {
     }
 
     private func encodeShadows(_ casters: [Draw], frame: FrameUniforms, target: any MTLTexture,
-                               into command: any MTLCommandBuffer) throws {
+                               loadExisting: Bool = false, into command: any MTLCommandBuffer) throws {
         let pass = MTLRenderPassDescriptor()
         pass.depthAttachment.texture = target
         pass.depthAttachment.clearDepth = 0
-        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.loadAction = loadExisting ? .load : .clear
         pass.depthAttachment.storeAction = .store
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass)
         else { throw MetalFailure("Cannot encode sunlight shadow map") }
@@ -454,10 +468,19 @@ public final class MetalRenderer {
         try draw(draws, frame: frame, into: encoder, shadowsOnly: false, strandGrade: strandGrade, paneGuide: paneGuide)
     }
 
+    private func copyShadowMap(from source: any MTLTexture, to destination: any MTLTexture,
+                               into command: any MTLCommandBuffer) throws {
+        guard let blit = command.makeBlitCommandEncoder()
+        else { throw MetalFailure("Cannot encode distant shadow copy") }
+        blit.label = "Distant shadow copy"
+        blit.copy(from: source, to: destination)
+        blit.endEncoding()
+    }
+
     private func encode(_ scene: RenderScene, settings: RenderSettings, headroom: Float = 0,
                         into command: any MTLCommandBuffer) throws -> any MTLTexture {
         let width = settings.renderWidth, height = settings.renderHeight
-        let frame = MetalFrame(scene, width: width, height: height)
+        let frame = MetalFrame(scene, width: width, height: height, shadowCache: shadowCache)
         textures.beginFrame(frame.textureDemand)
         defer {
             meshes.endFrame()
@@ -472,12 +495,43 @@ public final class MetalRenderer {
             targets = try MetalTargets(width: width, height: height, device: device)
         }
         try encodeShadows(frame.casters, frame: frame.main, target: shadowMap, into: command)
-        if let distant = frame.distantCasters {
+        if let distant = frame.distantCasters, let volumeKey = frame.distantVolumeKey {
             if distantMap?.width != frame.distantResolution {
                 distantMap = try metalShadowMap(device: device, size: frame.distantResolution)
+                distantStaticMap = nil
+                distantCache.reset()
             }
-            try encodeShadows(distant, frame: frame.main.wideProjection, target: distantMap!, into: command)
-        } else { distantMap = nil }
+            let target = distantMap!
+            switch distantCache.plan(volume: volumeKey, casters: distant) {
+            case .rebuildAll(let list):
+                distantStaticMap = nil
+                try encodeShadows(list, frame: frame.main.wideProjection, target: target, into: command)
+            case .reuseAll:
+                distantCache.touchStatic(meshes: &meshes, textures: &textures)
+            case .rebuildStatic(let staticCasters, let dynamicCasters):
+                if distantStaticMap?.width != frame.distantResolution {
+                    distantStaticMap = try metalShadowMap(device: device, size: frame.distantResolution)
+                }
+                let staticMap = distantStaticMap!
+                let wideFrame = frame.main.wideProjection
+                try encodeShadows(staticCasters, frame: wideFrame, target: staticMap, into: command)
+                try copyShadowMap(from: staticMap, to: target, into: command)
+                if !dynamicCasters.isEmpty {
+                    try encodeShadows(dynamicCasters, frame: wideFrame, target: target, loadExisting: true, into: command)
+                }
+            case .reuseStatic(let dynamicCasters):
+                distantCache.touchStatic(meshes: &meshes, textures: &textures)
+                try copyShadowMap(from: distantStaticMap!, to: target, into: command)
+                if !dynamicCasters.isEmpty {
+                    try encodeShadows(dynamicCasters, frame: frame.main.wideProjection, target: target,
+                                      loadExisting: true, into: command)
+                }
+            }
+        } else {
+            distantMap = nil
+            distantStaticMap = nil
+            distantCache.reset()
+        }
         try encodeEmitterShadows(frame.emitters, into: command)
         try holdEmitterTiles(frame.emitters, frame.reflectedEmitters)
         lit = frame.reflectedEmitters
@@ -571,7 +625,11 @@ public final class MetalRenderer {
     /// Synchronous linear HDR readback at internal resolution, before exposure and display mapping.
     public func render(_ scene: RenderScene, settings: RenderSettings) throws -> HDRFrame {
         guard let command = queue.makeCommandBuffer() else { throw MetalFailure("Cannot create Metal command buffer") }
-        defer { liveUsed = false }
+        var committed = false
+        defer {
+            liveUsed = false
+            if !committed { distantCache.reset() }
+        }
         let image = try encode(scene, settings: settings, into: command)
         let output = try post.captureTarget(device: device, width: image.width, height: image.height,
                                             filtered: scene.bloomEnabled)
@@ -583,9 +641,11 @@ public final class MetalRenderer {
             blit.endEncoding()
         }
         command.commit()
+        committed = true
         liveCommitted(command)
         command.waitUntilCompleted()
         if let error = command.error { throw error }
+        lastGPUDuration = gpuDuration(start: command.gpuStartTime, end: command.gpuEndTime)
         return try output.image()
     }
 
@@ -598,7 +658,11 @@ public final class MetalRenderer {
         let headroom = try output.headroom(device: device)
         guard let command = queue.makeCommandBuffer() else { throw MetalFailure("Cannot create Metal command buffer") }
         // A frame that is not committed, for want of a drawable, leaves its slot free.
-        defer { liveUsed = false }
+        var committed = false
+        defer {
+            liveUsed = false
+            if !committed { distantCache.reset() }
+        }
         let image = try encode(scene, settings: settings, headroom: headroom, into: command)
         guard let destination = output.acquire() else { return nil }
         try post.present(image, to: destination.texture, enabled: scene.bloomEnabled,
@@ -608,12 +672,14 @@ public final class MetalRenderer {
             command.present(drawable)
         }
         command.commit()
+        committed = true
         liveCommitted(command)
         guard destination.drawable == nil else { return nil }
         return {
             command.waitUntilCompleted()
             if let error = command.error { throw error }
             guard command.status == .completed else { throw MetalFailure("Metal submission did not complete") }
+            self.lastGPUDuration = gpuDuration(start: command.gpuStartTime, end: command.gpuEndTime)
         }
     }
 }

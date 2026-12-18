@@ -13,6 +13,7 @@ package struct LiveFrameProfile: Encodable, Sendable {
     let elapsedSeconds, completedFramesPerSecond: Double
     let cpuSubmissionP50MS, cpuSubmissionP95MS: Double
     let cpuFrameP50MS, cpuFrameP95MS, cpuFrameP99MS: Double
+    let gpuFrameMeanMS, gpuFrameP50MS, gpuFrameP95MS, gpuFrameP99MS: Double?
     struct SlowFrame: Encodable, Sendable {
         let tick: Int
         let cpuFrameMS, submissionMS: Double
@@ -34,7 +35,8 @@ package struct LiveFrameProfile: Encodable, Sendable {
         }
         return try run(game, frames: frames, warmup: warmup, settings: settings,
                        renderer: renderer.name + " · " + renderer.device.name,
-                       residency: { renderer.textureResidency }) { scene, slot in
+                       residency: { renderer.textureResidency },
+                       gpuDuration: { renderer.lastGPUDuration }) { scene, slot in
             guard let finish = try renderer.submit(scene, settings: settings, to: .offscreen(targets[slot]))
             else { throw MetalFailure("Missing offscreen Metal submission") }
             return finish
@@ -45,6 +47,7 @@ package struct LiveFrameProfile: Encodable, Sendable {
     // measure owns a Metal renderer and its nonescaping callbacks.
     static func run(_ game: Game, frames: Int, warmup: Int, settings: RenderSettings, renderer: String,
                     residency: () -> TextureResidency = { TextureResidency() },
+                    gpuDuration: () -> Double? = { nil },
                     now: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
                     submit: (RenderScene, Int) throws -> MetalCompletion) throws -> Self {
         var sound = GameSound()
@@ -52,15 +55,18 @@ package struct LiveFrameProfile: Encodable, Sendable {
         var samples = [Float](repeating: 0, count: 800 * 2)
         var pending = [MetalCompletion]()
         var cpu = [UInt64](), submission = [UInt64]()
+        var gpuSeconds = [Double]()
         var slowest = [SlowFrame]()
         cpu.reserveCapacity(frames)
         submission.reserveCapacity(frames)
+        gpuSeconds.reserveCapacity(frames)
         var maxPending = 0
         func batch(_ count: Int, timed: Bool) throws -> Int {
             var completed = 0
             func retire() throws {
                 let finish = pending.removeFirst()
                 try finish()
+                if timed, let seconds = gpuDuration() { gpuSeconds.append(seconds) }
                 completed += 1
             }
             // Keep waiting for every other committed frame if an encode or
@@ -103,6 +109,7 @@ package struct LiveFrameProfile: Encodable, Sendable {
         let completed = try batch(frames, timed: true)
         let elapsed = Double(now() - start) / 1e9
         let encoding = FrameTimes(submission), work = FrameTimes(cpu)
+        let gpu = gpuSeconds.isEmpty ? nil : FrameTimes(seconds: gpuSeconds)
         return Self(renderer: renderer, frames: frames, warmup: warmed,
                     completedFrames: completed, maxPendingFrames: maxPending,
                     width: settings.renderWidth, height: settings.renderHeight,
@@ -110,6 +117,8 @@ package struct LiveFrameProfile: Encodable, Sendable {
                     elapsedSeconds: elapsed, completedFramesPerSecond: Double(completed) / elapsed,
                     cpuSubmissionP50MS: encoding.median, cpuSubmissionP95MS: encoding.p95,
                     cpuFrameP50MS: work.median, cpuFrameP95MS: work.p95, cpuFrameP99MS: work.p99,
+                    gpuFrameMeanMS: gpu?.mean, gpuFrameP50MS: gpu?.median,
+                    gpuFrameP95MS: gpu?.p95, gpuFrameP99MS: gpu?.p99,
                     slowest: slowest)
     }
 }

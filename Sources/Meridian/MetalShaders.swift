@@ -406,6 +406,9 @@ void waterFilm(thread Finish &s, Surface in, float3 n, constant Frame &f, float 
 
 // Triplanar cliff faces share the ground's horizontal UV phase. Blend bump
 // gradients rather than normal directions to avoid seams at projection changes.
+// Macro, grain and broad bedding are also triplanar with power-of-two periods
+// so no single projection axis grazes a steep cliff into parallel stripes and
+// every layer preserves texture phase across the 256-UV ground origin wrap.
 void ground(thread Finish &s, Surface in, float height, texture2d<float> albedo,
             texture2d<float> normals, constant Object &o) {
     float3 n = s.normal;
@@ -414,14 +417,25 @@ void ground(thread Finish &s, Surface in, float height, texture2d<float> albedo,
     w /= max(1e-6f, w.x + w.y + w.z);
     float2 x = float2(in.uv.y, height * 0.125f), z = float2(in.uv.x, height * 0.125f);
     float3 sides = albedo.sample(tiled, x).rgb * w.x + albedo.sample(tiled, z).rgb * w.z;
-    float3 macro = albedo.sample(tiled, in.uv * 0.125f).rgb / float3(0.42f, 0.40f, 0.36f);
-    float3 grain = albedo.sample(tiled, in.uv * 4).rgb / float3(0.42f, 0.40f, 0.36f);
+    // Periodic 128 m warp (16 cells across the 256-UV wrap) breaks up residual
+    // directional grain on steep faces without creating tile-boundary seams.
+    float2 wx = float2(noise2(x * 0.0625f, 15), noise2(x * 0.0625f + float2(5.0f, 9.0f), 15)) - 0.5f;
+    float2 wz = float2(noise2(z * 0.0625f, 15), noise2(z * 0.0625f + float2(7.0f, 3.0f), 15)) - 0.5f;
+    float2 xMacro = x * 0.125f + wx * 0.14f + float2(0.19f, 0.37f);
+    float2 zMacro = float2(z.x, -z.y) * 0.125f + wz * 0.14f + float2(0.53f, 0.11f);
+    float3 macroRaw = albedo.sample(tiled, in.uv * 0.125f).rgb * w.y
+                    + albedo.sample(tiled, xMacro).rgb * w.x
+                    + albedo.sample(tiled, zMacro).rgb * w.z;
+    float3 neutral = float3(0.42f, 0.40f, 0.36f);
+    float3 macro = macroRaw / neutral;
+    float3 grain = mix(float3(1.0f), albedo.sample(tiled, in.uv * 4).rgb / neutral, w.y);
     float slope = 1 - n.y;
-    // Oblique bedding crosses many terrain tiles. Integer shears and a power-of-two
-    // period preserve texture phase at the 256-UV ground origin wrap.
-    float2 beds = (float2(in.uv.x + 2 * in.uv.y, in.uv.y - 2 * in.uv.x)
-                 + height * float2(-0.125f, 0.5f)) / 128;
-    float3 layers = albedo.sample(tiled, beds, bias(1.0f)).rgb;
+    float2 bedY = float2(in.uv.x + in.uv.y, in.uv.y - in.uv.x) / 128.0f;
+    float2 bedX = x * 0.03125f + wx * 0.22f + float2(0.31f, 0.67f);
+    float2 bedZ = float2(z.x, -z.y) * 0.03125f + wz * 0.22f + float2(0.73f, 0.23f);
+    float3 layers = albedo.sample(tiled, bedY, bias(1.0f)).rgb * w.y
+                  + albedo.sample(tiled, bedX, bias(1.0f)).rgb * w.x
+                  + albedo.sample(tiled, bedZ, bias(1.0f)).rgb * w.z;
     float deposit = saturate(0.5f + (layers.r - 0.42f) * 3.6f + (macro.g - 1) * 0.44f);
     s.base = (s.base * w.y + sides * o.color.xyz) * biomeTint(height, slope, deposit);
     s.base *= clamp(0.15f + macro * 0.40f + grain * 0.20f + 0.6f * layers.g, 0.50f, 1.65f);
@@ -435,9 +449,13 @@ void ground(thread Finish &s, Surface in, float height, texture2d<float> albedo,
         float2 sideZ = normals.sample(tiled, z).xy * 2 - 1;
         float3 bump = float3(top.x, 0, top.y) * w.y + float3(0, sideX.y, sideX.x) * w.x
                     + float3(sideZ, 0) * w.z;
-        float2 strata = normals.sample(tiled, beds, bias(1.0f)).xy * 2 - 1;
-        float3 relief = float3(strata.x - 2 * strata.y, 4 * strata.y - strata.x, 2 * strata.x + strata.y);
-        bump += relief * (0.05f + 0.24f * smoothstep(0.03f, 0.32f, slope));
+        float2 sy = normals.sample(tiled, bedY, bias(1.0f)).xy * 2 - 1;
+        float2 sx = normals.sample(tiled, bedX, bias(1.0f)).xy * 2 - 1;
+        float2 sz = normals.sample(tiled, bedZ, bias(1.0f)).xy * 2 - 1;
+        float3 relief = float3(sy.x - sy.y, 0, sy.x + sy.y) * (0.707f * w.y)
+                      + float3(0, sx.y, sx.x) * w.x
+                      + float3(sz.x, -sz.y, 0) * w.z;
+        bump += relief * (0.08f + 0.35f * smoothstep(0.03f, 0.32f, slope));
         s.normal = unit(n + (bump - n * dot(n, bump)) * mix(0.72f, 1.3f, dry));
     }
 }

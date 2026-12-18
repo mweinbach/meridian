@@ -40,6 +40,9 @@ public final class DirectMetalRenderer {
     private let reversedDepth, paneDepth, readDepth, foamDepth: any MTLDepthStencilState
     private let white, shadowMap, noTiles: any MTLTexture
     private var distantMap: (any MTLTexture)?
+    private var distantStaticMap: (any MTLTexture)?
+    private let shadowCache = ShadowCascadeCache()
+    private var distantCache = DistantShadowCache()
     /// Depth about the emitters that cast shadows, made when a frame first has one.
     private var emitterAtlas: (any MTLTexture)?
     private var emitterTiles: MetalEmitterTiles?
@@ -53,6 +56,8 @@ public final class DirectMetalRenderer {
     /// Bytes of live meshes copied to the GPU for the last frame recorded:
     /// the pages that changed since its submission slot last drew them.
     public private(set) var liveUploadBytes = 0
+    /// Hardware GPU duration of the last completed submission, in seconds, if reported.
+    public private(set) var lastGPUDuration: Double?
     private var targets, reflected: MetalTargets?
     private var upscale: DirectScale?
 
@@ -343,6 +348,8 @@ public final class DirectMetalRenderer {
         // A draw snapshots the argument table, so one binding serves the entire pass.
         // The opaque surface's variant: 0 plain, 1 a blended box projection, 2 forked.
         var layer = MetalLayer.opaque, variant = 0
+        var shadowHasCustomAlbedo = false
+        if target == nil && !exitOnly { table.setTexture(white.gpuResourceID, index: 0) }
         for draw in draws where draw.mesh.indexCount > 0 {
             if target != nil && layer != draw.metalLayer {
                 layer = draw.metalLayer
@@ -374,8 +381,18 @@ public final class DirectMetalRenderer {
             table.setAddress(frame.store(ObjectUniforms(draw, strandGrade: strandGrade, behindGlass: paneGuide != nil,
                                                         own: own)), index: 2)
             let material = draw.material
-            let albedo = target == nil && material.alphaCutoff <= 0 ? nil : material.albedo
-            table.setTexture(try texture(albedo, frame: frame), index: 0)
+            if target == nil && !exitOnly {
+                if material.alphaCutoff > 0, let albedo = material.albedo {
+                    table.setTexture(try texture(albedo, frame: frame), index: 0)
+                    shadowHasCustomAlbedo = true
+                } else if shadowHasCustomAlbedo {
+                    table.setTexture(white.gpuResourceID, index: 0)
+                    shadowHasCustomAlbedo = false
+                }
+            } else {
+                let albedo = target == nil && material.alphaCutoff <= 0 ? nil : material.albedo
+                table.setTexture(try texture(albedo, frame: frame), index: 0)
+            }
             if target != nil {
                 table.setTexture(try texture(material.normalMap, frame: frame), index: 1)
                 table.setTexture(try texture(material.orm, frame: frame), index: 2)
@@ -427,6 +444,19 @@ public final class DirectMetalRenderer {
         }
     }
 
+    private func copyShadowMap(from source: any MTLTexture, to destination: any MTLTexture,
+                               frame: DirectFrame) throws {
+        frame.use(source)
+        frame.use(destination)
+        guard let encoder = frame.command.makeComputeCommandEncoder()
+        else { throw MetalFailure("Cannot encode Metal 4 distant shadow copy") }
+        encoder.label = "Distant shadow copy"
+        encoder.barrier(afterQueueStages: .all, beforeStages: .blit)
+        encoder.copy(sourceTexture: source, destinationTexture: destination)
+        encoder.barrier(afterStages: .blit, beforeQueueStages: .all)
+        encoder.endEncoding()
+    }
+
     private func encode(_ plan: MetalFrame, settings: RenderSettings, metalFX: Bool, headroom: Float = 0,
                         into frame: DirectFrame) throws -> any MTLTexture {
         if metalFX {
@@ -454,13 +484,47 @@ public final class DirectMetalRenderer {
         }
         let main = frame.store(plan.main)
         try draw(plan.casters, frame: frame, uniforms: main, target: nil, label: "Sun shadows")
-        if let distant = plan.distantCasters {
+        if let distant = plan.distantCasters, let volumeKey = plan.distantVolumeKey {
             if distantMap?.width != plan.distantResolution {
                 distantMap = try metalShadowMap(device: device, size: plan.distantResolution)
+                distantStaticMap = nil
+                distantCache.reset()
             }
-            try draw(distant, frame: frame, uniforms: frame.store(plan.main.wideProjection), target: nil,
-                     label: "Distant sun shadows", shadowTarget: distantMap)
-        } else { distantMap = nil }
+            let target = distantMap!
+            switch distantCache.plan(volume: volumeKey, casters: distant) {
+            case .rebuildAll(let list):
+                distantStaticMap = nil
+                try draw(list, frame: frame, uniforms: frame.store(plan.main.wideProjection), target: nil,
+                         label: "Distant sun shadows", shadowTarget: target)
+            case .reuseAll:
+                frame.use(target)
+                distantCache.touchStatic(meshes: &meshes, textures: &textures)
+            case .rebuildStatic(let staticCasters, let dynamicCasters):
+                if distantStaticMap?.width != plan.distantResolution {
+                    distantStaticMap = try metalShadowMap(device: device, size: plan.distantResolution)
+                }
+                let staticMap = distantStaticMap!
+                let wideUniforms = frame.store(plan.main.wideProjection)
+                try draw(staticCasters, frame: frame, uniforms: wideUniforms, target: nil,
+                         label: "Distant static shadows", shadowTarget: staticMap)
+                try copyShadowMap(from: staticMap, to: target, frame: frame)
+                if !dynamicCasters.isEmpty {
+                    try draw(dynamicCasters, frame: frame, uniforms: wideUniforms, target: nil,
+                             label: "Distant dynamic shadows", overlay: true, shadowTarget: target)
+                }
+            case .reuseStatic(let dynamicCasters):
+                distantCache.touchStatic(meshes: &meshes, textures: &textures)
+                try copyShadowMap(from: distantStaticMap!, to: target, frame: frame)
+                if !dynamicCasters.isEmpty {
+                    try draw(dynamicCasters, frame: frame, uniforms: frame.store(plan.main.wideProjection), target: nil,
+                             label: "Distant dynamic shadows", overlay: true, shadowTarget: target)
+                }
+            }
+        } else {
+            distantMap = nil
+            distantStaticMap = nil
+            distantCache.reset()
+        }
         try encodeEmitterShadows(plan.emitters, frame: frame)
         if let atlas = emitterAtlas { frame.use(atlas) }
         for emitters in [plan.emitters, plan.reflectedEmitters].compactMap({ $0 })
@@ -563,10 +627,12 @@ public final class DirectMetalRenderer {
     /// Synchronous linear HDR readback, at internal resolution unless upscaled by MetalFX.
     public func render(_ scene: RenderScene, settings: RenderSettings, metalFX: Bool = false) throws -> HDRFrame {
         let frame = frames[next]
-        let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight)
+        let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight, shadowCache: shadowCache)
         let output = try post.captureTarget(device: device, width: metalFX ? settings.width : settings.renderWidth,
                                             height: metalFX ? settings.height : settings.renderHeight,
                                             filtered: scene.bloomEnabled)
+        var committed = false
+        defer { if !committed { distantCache.reset() } }
         try frame.record(plan, outputUniforms: output.filtered ? 1 + output.bands.count : 0) {
             let color = try encode(plan, settings: settings, metalFX: metalFX, into: frame)
             for band in output.bands { frame.use(band.buffer) }
@@ -574,7 +640,9 @@ public final class DirectMetalRenderer {
         }
         liveUploadBytes = frame.live.lastCopied
         frame.commit(to: queue)
+        committed = true
         try frame.wait()
+        lastGPUDuration = frame.lastGPUDuration
         return try output.image()
     }
 
@@ -588,8 +656,10 @@ public final class DirectMetalRenderer {
                            metalFX: Bool) throws -> MetalCompletion? {
         let headroom = try output.headroom(device: device)
         let frame = frames[next]
-        let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight)
+        let plan = MetalFrame(scene, width: settings.renderWidth, height: settings.renderHeight, shadowCache: shadowCache)
         let enabled = scene.bloomEnabled
+        var committed = false
+        defer { if !committed { distantCache.reset() } }
         let destination: MetalPresentation.Surface? = try frame.record(plan, outputUniforms: enabled ? 2 : 1) {
             let color = try encode(plan, settings: settings, metalFX: metalFX, headroom: headroom, into: frame)
             guard let target = output.acquire() else { return nil }
@@ -607,8 +677,14 @@ public final class DirectMetalRenderer {
             queue.waitForDrawable(drawable)
         }
         frame.commit(to: queue)
+        committed = true
         next = (next + 1) % frames.count
-        guard let drawable = destination.drawable else { return { try frame.wait() } }
+        guard let drawable = destination.drawable else {
+            return {
+                try frame.wait()
+                self.lastGPUDuration = frame.lastGPUDuration
+            }
+        }
         queue.signalDrawable(drawable)
         drawable.present()
         return nil

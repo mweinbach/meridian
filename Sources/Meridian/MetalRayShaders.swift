@@ -269,10 +269,17 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
         float3 w = n * n;
         w *= w;
         w /= max(1e-6f, w.x + w.y + w.z);
-        float3 sides = pathTexel(d.albedo, float2(t.uv.y, h * 0.125f), footprint).rgb * w.x
-                     + pathTexel(d.albedo, float2(t.uv.x, h * 0.125f), footprint).rgb * w.z;
-        float2 beds = (float2(t.uv.x + 2 * t.uv.y, t.uv.y - 2 * t.uv.x) + h * float2(-0.125f, 0.5f)) / 128;
-        float3 layers = pathTexel(d.albedo, beds, footprint / 32).rgb;
+        float2 x = float2(t.uv.y, h * 0.125f), z = float2(t.uv.x, h * 0.125f);
+        float3 sides = pathTexel(d.albedo, x, footprint).rgb * w.x
+                     + pathTexel(d.albedo, z, footprint).rgb * w.z;
+        float2 wx = float2(noise2(x * 0.0625f, 15), noise2(x * 0.0625f + float2(5.0f, 9.0f), 15)) - 0.5f;
+        float2 wz = float2(noise2(z * 0.0625f, 15), noise2(z * 0.0625f + float2(7.0f, 3.0f), 15)) - 0.5f;
+        float2 bedY = float2(t.uv.x + t.uv.y, t.uv.y - t.uv.x) / 128.0f;
+        float2 bedX = x * 0.03125f + wx * 0.22f + float2(0.31f, 0.67f);
+        float2 bedZ = float2(z.x, -z.y) * 0.03125f + wz * 0.22f + float2(0.73f, 0.23f);
+        float3 layers = pathTexel(d.albedo, bedY, footprint / 64).rgb * w.y
+                      + pathTexel(d.albedo, bedX, footprint / 32).rgb * w.x
+                      + pathTexel(d.albedo, bedZ, footprint / 32).rgb * w.z;
         float deposit = saturate(0.5f + (layers.r - 0.42f) * 3.6f);
         base = (base * w.y + sides * d.object.color.rgb) * biomeTint(h, 1 - n.y, deposit);
         roughness *= mix(0.36f, 1.0f, smoothstep(0.08f, 1.5f, h));

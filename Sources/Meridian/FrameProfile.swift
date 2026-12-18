@@ -32,6 +32,10 @@ public struct FrameTimes: Codable, Sendable, Equatable {
         p99 = percentile(0.99)
         maximum = percentile(1)
     }
+
+    init(seconds: [Double]) {
+        self.init(seconds.map { UInt64(max(0, ($0 * 1e9).rounded())) })
+    }
 }
 
 public struct FrameProfile: Codable, Sendable {
@@ -44,6 +48,8 @@ public struct FrameProfile: Codable, Sendable {
     public let renderer: String
     public let frames, warmup, width, height, outputWidth, outputHeight: Int
     public let simulation, scene, audio, render, total: FrameTimes
+    /// Hardware GPU-only command-buffer execution time in milliseconds, when reported.
+    public let gpu: FrameTimes?
     public let overBudget, maxDraws, maxTriangles, maxContacts, maxVoices, maxFootstepVoices: Int
     /// Absent in older profile captures. maxVoices counts file-backed sources.
     public let maxImpactVoices, maxFluidVoices: Int?
@@ -57,6 +63,7 @@ public struct FrameProfile: Codable, Sendable {
     /// The caller's game clock, callback, camera and mission remain unchanged.
     public static func measure(_ source: Game, frames: Int, warmup: Int = 8, settings: RenderSettings,
                                renderer: String, input: Input = Input(),
+                               gpuDuration: () -> Double? = { nil },
                                draw: (RenderScene, RenderSettings) throws -> HDRFrame) throws -> Self {
         guard (1...3600).contains(frames), (0...600).contains(warmup) else {
             throw SceneError.invalidSnapshot(reason: "A frame profile takes 1...3600 frames and 0...600 warmup frames")
@@ -66,6 +73,7 @@ public struct FrameProfile: Codable, Sendable {
         var sound = GameSound()
         sound.update(game)
         var step: [UInt64] = [], scene: [UInt64] = [], audio: [UInt64] = [], render: [UInt64] = [], total: [UInt64] = []
+        var gpuSeconds: [Double] = []
         var maxDraws = 0, maxTriangles = 0, maxContacts = 0, maxVoices = 0, maxFootstepVoices = 0
         var maxImpacts = 0, maxFlows = 0
         var peak: Float = 0
@@ -97,6 +105,7 @@ public struct FrameProfile: Codable, Sendable {
             audio.append(mixed - prepared)
             render.append(end - mixed)
             total.append(end - start)
+            if let seconds = gpuDuration() { gpuSeconds.append(seconds) }
             let changed = (game.terrain?.sectorLoads ?? 0) > priorLoads
             if changed { loads += 1 }
             if (game.terrain?.prefetchedLoads ?? 0) > priorPrefetch { prefetched += 1 }
@@ -126,6 +135,7 @@ public struct FrameProfile: Codable, Sendable {
                     outputWidth: settings.width, outputHeight: settings.height,
                     simulation: FrameTimes(step), scene: FrameTimes(scene), audio: FrameTimes(audio),
                     render: FrameTimes(render), total: FrameTimes(total),
+                    gpu: gpuSeconds.isEmpty ? nil : FrameTimes(seconds: gpuSeconds),
                     overBudget: total.filter { Double($0) / 1e6 > budget }.count,
                     maxDraws: maxDraws, maxTriangles: maxTriangles, maxContacts: maxContacts,
                     maxVoices: maxVoices, maxFootstepVoices: maxFootstepVoices,

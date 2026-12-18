@@ -7,6 +7,12 @@ struct MetalFailure: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
+@inline(__always)
+func gpuDuration(start: CFTimeInterval, end: CFTimeInterval) -> Double? {
+    guard start > 0, end.isFinite, start.isFinite, end >= start else { return nil }
+    return end - start
+}
+
 // Immutable assets are keyed by identity, not by filename. Keeping the source alive
 // prevents address reuse; dropping unused entries each frame bounds terrain residency.
 struct MetalCache<Asset: AnyObject, Resource> {
@@ -25,6 +31,10 @@ struct MetalCache<Asset: AnyObject, Resource> {
 
     func contains(_ asset: Asset) -> Bool {
         entries[ObjectIdentifier(asset)] != nil
+    }
+
+    mutating func touch(_ asset: Asset) {
+        entries[ObjectIdentifier(asset)]?.visible = true
     }
 
     mutating func resource(for asset: Asset, make: (Asset) throws -> Resource) rethrows -> Resource {
@@ -121,6 +131,12 @@ struct MetalGeometryCache {
     mutating func edges(for mesh: Mesh, device: any MTLDevice) throws -> (any MTLBuffer)? {
         guard !mesh.isLive, let known = mesh.topology.polygonEdges, !known.isEmpty else { return nil }
         return try sides.resource(for: mesh.topology) { _ in try MetalMesh.upload(known, device: device) }
+    }
+
+    mutating func touch(_ mesh: Mesh) {
+        guard !mesh.isLive else { return }
+        meshes.touch(mesh)
+        faces.touch(mesh.topology)
     }
 
     /// `live` holds the copies of live meshes for the submission being
@@ -285,19 +301,36 @@ private struct ShadowReceivers {
         reflected = mirror.map(planes)
     }
 
-    func includes(_ draw: Draw, padding: Float) -> Bool {
+    func includes(_ draw: Draw, padding: Float, obb: DrawOBB? = nil) -> Bool {
+        minSlack(draw, obb: obb) >= -(padding + 0.00002 * draw.radius)
+    }
+
+    @inline(__always)
+    func minSlack(_ draw: Draw, obb: DrawOBB? = nil) -> Float {
         // A long merged deck or rail may have its pivot far from the
         // visible geometry. Use the support of its oriented mesh bounds.
-        let bounds = draw.mesh.bounds
-        let center = draw.transform((bounds.low+bounds.high)*0.5)
-        let half = pointwiseMax(draw.scale,-draw.scale) * (bounds.high-bounds.low)*0.5
-        let margin = padding + 0.00002*draw.radius
-        func inside(_ plane: V4) -> Bool {
-            let n = V3(plane.x,plane.y,plane.z), local = draw.unrotate(n)
-            let radius = dot(half,pointwiseMax(local,-local))
-            return dot(center,n) + plane.w >= -(radius+margin)
+        let center: V3, half: V3
+        if let obb {
+            center = obb.center
+            half = obb.half
+        } else {
+            let bounds = draw.mesh.bounds
+            center = draw.transform((bounds.low + bounds.high) * 0.5)
+            half = pointwiseMax(draw.scale, -draw.scale) * (bounds.high - bounds.low) * 0.5
         }
-        return main.allSatisfy(inside) || reflected?.allSatisfy(inside) == true
+        func slack(_ planes: [V4]) -> Float {
+            var best = Float.infinity
+            for plane in planes {
+                let n = V3(plane.x, plane.y, plane.z), local = draw.unrotate(n)
+                let radius = dot(half, pointwiseMax(local, -local))
+                let s = dot(center, n) + plane.w + radius
+                if s < best { best = s }
+            }
+            return best
+        }
+        let mainSlack = slack(main)
+        if let reflected { return max(mainSlack, slack(reflected)) }
+        return mainSlack
     }
 }
 
@@ -422,6 +455,211 @@ struct FrameUniforms {
         result.shadowX = farX; result.shadowY = farY; result.shadowZ = farZ
         return result
     }
+
+    func farVolumeKey(resolution: Int) -> DistantShadowCache.VolumeKey {
+        DistantShadowCache.VolumeKey(farX: farX, farY: farY, farZ: farZ, resolution: resolution)
+    }
+}
+
+/// Tracks the distant shadow cascade's static and dynamic casters so stationary
+/// or mostly-stationary frames skip re-rendering unchanged distant casters.
+///
+/// Frame 1 renders every caster into the distant shadow map and records their keys.
+/// When the projection and resolution match on the next frame, draws unchanged
+/// from the previous frame are kept as a static base (rendered once into a private
+/// copy and blitted before the remaining dynamic casters). Dropped or replaced
+/// meshes and textures are released immediately on the frame they leave.
+struct DistantShadowCache {
+    struct VolumeKey: Equatable {
+        let x, y, z: SIMD4<UInt32>
+        let resolution: Int
+
+        init(farX: V4, farY: V4, farZ: V4, resolution: Int) {
+            x = SIMD4(farX.x.bitPattern, farX.y.bitPattern, farX.z.bitPattern, farX.w.bitPattern)
+            y = SIMD4(farY.x.bitPattern, farY.y.bitPattern, farY.z.bitPattern, farY.w.bitPattern)
+            z = SIMD4(farZ.x.bitPattern, farZ.y.bitPattern, farZ.z.bitPattern, farZ.w.bitPattern)
+            self.resolution = resolution
+        }
+    }
+
+    struct CasterKey: Hashable {
+        let mesh: Mesh
+        let albedo: Texture2D?
+        let ox, oy, oz, sx, sy, sz, yaw, cutoff: UInt32
+
+        init(_ draw: Draw) {
+            mesh = draw.mesh
+            albedo = draw.material.alphaCutoff > 0 ? draw.material.albedo : nil
+            ox = draw.offset.x.bitPattern; oy = draw.offset.y.bitPattern; oz = draw.offset.z.bitPattern
+            sx = draw.scale.x.bitPattern; sy = draw.scale.y.bitPattern; sz = draw.scale.z.bitPattern
+            yaw = draw.yaw.bitPattern
+            cutoff = draw.material.alphaCutoff.bitPattern
+        }
+
+        @inline(__always)
+        static func isEligible(_ draw: Draw) -> Bool {
+            !draw.mesh.isLive && draw.spans == nil
+                && !(draw.material.alphaCutoff > 0 && draw.material.albedo?.isLive == true)
+        }
+
+        @inline(__always)
+        func matches(_ draw: Draw) -> Bool {
+            mesh === draw.mesh
+                && cutoff == draw.material.alphaCutoff.bitPattern
+                && ox == draw.offset.x.bitPattern
+                && oy == draw.offset.y.bitPattern
+                && oz == draw.offset.z.bitPattern
+                && sx == draw.scale.x.bitPattern
+                && sy == draw.scale.y.bitPattern
+                && sz == draw.scale.z.bitPattern
+                && yaw == draw.yaw.bitPattern
+                && (draw.material.alphaCutoff <= 0 || albedo === draw.material.albedo)
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.mesh === rhs.mesh && lhs.albedo === rhs.albedo
+                && lhs.ox == rhs.ox && lhs.oy == rhs.oy && lhs.oz == rhs.oz
+                && lhs.sx == rhs.sx && lhs.sy == rhs.sy && lhs.sz == rhs.sz
+                && lhs.yaw == rhs.yaw && lhs.cutoff == rhs.cutoff
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(ObjectIdentifier(mesh))
+            if let albedo { hasher.combine(ObjectIdentifier(albedo)) }
+            hasher.combine(ox); hasher.combine(oy); hasher.combine(oz)
+            hasher.combine(sx); hasher.combine(sy); hasher.combine(sz)
+            hasher.combine(yaw); hasher.combine(cutoff)
+        }
+    }
+
+    enum Plan {
+        case rebuildAll([Draw])
+        case reuseAll
+        case rebuildStatic(staticCasters: [Draw], dynamicCasters: [Draw])
+        case reuseStatic(dynamicCasters: [Draw])
+    }
+
+    private var volume: VolumeKey?
+    private var lastKeys: [CasterKey] = []
+    private var lastAllEligible = false
+    private var staticKeys: [CasterKey] = []
+    private var hasStatic = false
+    private var lastHadDynamic = true
+
+    mutating func reset() {
+        volume = nil
+        lastKeys.removeAll(keepingCapacity: false)
+        lastAllEligible = false
+        staticKeys.removeAll(keepingCapacity: false)
+        hasStatic = false
+        lastHadDynamic = true
+    }
+
+    mutating func touchStatic(meshes: inout MetalGeometryCache, textures: inout MetalTextureCache) {
+        let keys = hasStatic ? staticKeys : lastKeys
+        for key in keys {
+            meshes.touch(key.mesh)
+            if let albedo = key.albedo { textures.touch(albedo) }
+        }
+    }
+
+    mutating func plan(volume: VolumeKey, casters: [Draw]) -> Plan {
+        if self.volume != volume {
+            self.volume = volume
+            staticKeys.removeAll(keepingCapacity: false)
+            hasStatic = false
+            lastHadDynamic = true
+            captureLast(casters)
+            return .rebuildAll(casters)
+        }
+
+        if hasStatic {
+            var si = 0
+            let sn = staticKeys.count
+            var dynamic = [Draw]()
+            for draw in casters {
+                if si < sn && CasterKey.isEligible(draw) && staticKeys[si].matches(draw) {
+                    si += 1
+                } else {
+                    dynamic.append(draw)
+                }
+            }
+            if si == sn {
+                if dynamic.isEmpty && !lastHadDynamic {
+                    return .reuseAll
+                }
+                lastHadDynamic = !dynamic.isEmpty
+                return .reuseStatic(dynamicCasters: dynamic)
+            }
+            // A formerly static caster moved or vanished; rebuild against current list.
+            staticKeys.removeAll(keepingCapacity: false)
+            hasStatic = false
+        }
+
+        // Check whether every caster is unchanged from the previous frame.
+        if lastAllEligible && lastKeys.count == casters.count {
+            var allSame = true
+            for i in 0..<casters.count {
+                let draw = casters[i]
+                if !CasterKey.isEligible(draw) || !lastKeys[i].matches(draw) {
+                    allSame = false
+                    break
+                }
+            }
+            if allSame {
+                return .reuseAll
+            }
+        }
+
+        // Partition into unchanged (static) and changed (dynamic) casters.
+        if !lastKeys.isEmpty && !casters.isEmpty {
+            var counts = [CasterKey: Int](minimumCapacity: lastKeys.count)
+            for key in lastKeys { counts[key, default: 0] += 1 }
+            var staticDraws = [Draw]()
+            var dynamicDraws = [Draw]()
+            var newStaticKeys = [CasterKey]()
+            staticDraws.reserveCapacity(casters.count)
+            newStaticKeys.reserveCapacity(casters.count)
+            for draw in casters {
+                if CasterKey.isEligible(draw) {
+                    let key = CasterKey(draw)
+                    if let remaining = counts[key], remaining > 0 {
+                        counts[key] = remaining - 1
+                        staticDraws.append(draw)
+                        newStaticKeys.append(key)
+                        continue
+                    }
+                }
+                dynamicDraws.append(draw)
+            }
+            if !staticDraws.isEmpty && staticDraws.count * 2 >= casters.count {
+                staticKeys = newStaticKeys
+                hasStatic = true
+                lastHadDynamic = !dynamicDraws.isEmpty
+                lastKeys.removeAll(keepingCapacity: false)
+                lastAllEligible = false
+                return .rebuildStatic(staticCasters: staticDraws, dynamicCasters: dynamicDraws)
+            }
+        }
+
+        captureLast(casters)
+        lastHadDynamic = true
+        return .rebuildAll(casters)
+    }
+
+    private mutating func captureLast(_ casters: [Draw]) {
+        lastKeys.removeAll(keepingCapacity: true)
+        lastKeys.reserveCapacity(casters.count)
+        var allEligible = true
+        for draw in casters {
+            if CasterKey.isEligible(draw) {
+                lastKeys.append(CasterKey(draw))
+            } else {
+                allEligible = false
+            }
+        }
+        lastAllEligible = allEligible
+    }
 }
 
 struct ObjectUniforms {
@@ -433,8 +671,8 @@ struct ObjectUniforms {
     init(_ draw: Draw, strandGrade: V4? = nil, behindGlass: Bool = false, own: UInt32 = 0) {
         let m = draw.material
         lights = V4(Float(own & 0xffff), Float(own >> 16), 0, 0)
-        offset = V4(draw.offset, cosf(draw.yaw))
-        scale = V4(draw.scale, sinf(draw.yaw))
+        offset = V4(draw.offset, draw.cosine)
+        scale = V4(draw.scale, draw.sine)
         color = V4(m.color, m.metallic)
         emission = V4(m.emission, m.roughness)
         inverseScale = V4(V3(repeating: 1) / draw.scale, m.normalMap == nil ? 0 : 1)
@@ -469,6 +707,7 @@ struct MetalFrame {
     let modeled: [(draw: Draw, look: ModelingLook)]
     let distantCasters: [Draw]?
     let distantResolution: Int
+    let distantVolumeKey: DistantShadowCache.VolumeKey?
     let residentTextures: [Texture2D]
     let upcomingTextures: [Texture2D]
     let textureDemand: TextureDemand?
@@ -478,7 +717,7 @@ struct MetalFrame {
     let emitters: MetalEmitters
     let reflectedEmitters: MetalEmitters?
 
-    init(_ scene: RenderScene, width: Int, height: Int) {
+    init(_ scene: RenderScene, width: Int, height: Int, shadowCache: ShadowCascadeCache? = nil) {
         precondition(scene.camera.isValid)
         let aspect = Float(width) / Float(height)
         let visible = scene.visibleDraws(aspect: aspect, height: height)
@@ -518,48 +757,63 @@ struct MetalFrame {
         let scale = min(0.5, 1024 / Float(max(width, height)))
         reflectionWidth = max(1, Int((Float(width) * scale).rounded()))
         reflectionHeight = max(1, Int((Float(height) * scale).rounded()))
-        let layout = scene.shadowCascades(aspect: aspect)
+        let layout = scene.shadowCascades(aspect: aspect, cache: shadowCache)
         let shadow = ShadowVolume(scene: scene, cascade: layout.near, x: layout.x, y: layout.y, z: layout.z)
         let receivers = ShadowReceivers(camera: scene.camera, mirror: mirror?.camera, sun: shadow.z, aspect: aspect)
         // Include the receiver normal bias, the full blocker search disk
         // (30 * 11/8 texels), and the linear comparison footprint.
-        let nearPad: Float = 0.005 + 46 * (2 * shadow.halfWidth / Float(shadowResolution))
-        let wide: ShadowVolume?
+        let nearTexel = 2 * shadow.halfWidth / Float(shadowResolution)
+        let nearPad: Float = 0.005 + 46 * nearTexel
+        let farCandidate: (volume: ShadowVolume, texel: Float, minSize: Float, pad: Float, resolution: Int, isExplicit: Bool)?
         if let farCascade = layout.far, scene.sunColor != .zero {
             let isExplicit = scene.effects?.farShadowRadius != nil
             let resolution = isExplicit ? shadowResolution : autoFarShadowResolution
             let volume = ShadowVolume(scene: scene, cascade: farCascade, x: layout.x, y: layout.y, z: layout.z,
                                       resolution: resolution)
             let texel = 2 * volume.halfWidth / Float(resolution)
-            let minSize = (isExplicit ? 0.5 : 1.0) * texel
-            let farPad: Float = 0.005 + 6 * texel
-            let list: [Draw] = scene.allDraws.compactMap {
-                guard $0.material.kind.castsShadow && $0.metalLayer != .strand &&
-                    $0.mesh.indexCount > 0 && $0.radius >= minSize && volume.includes($0)
-                    && receivers.includes($0, padding: farPad) else { return nil }
-                return scene.shadowCaster($0, texel: texel)
+            farCandidate = (volume, texel, (isExplicit ? 0.5 : 1.0) * texel, 0.005 + 6 * texel, resolution, isExplicit)
+        } else {
+            farCandidate = nil
+        }
+        var nearList = [Draw]()
+        var farList = [Draw]()
+        if scene.sunColor != .zero {
+            let allDraws = scene.allDraws
+            for i in 0..<allDraws.count {
+                let draw = allDraws[i]
+                guard draw.material.kind.castsShadow && draw.metalLayer != .strand && draw.mesh.indexCount > 0 else { continue }
+                let inNearVol = shadow.includes(draw)
+                let inFarVol: Bool
+                if let fc = farCandidate {
+                    inFarVol = draw.radius >= fc.minSize && fc.volume.includes(draw)
+                } else {
+                    inFarVol = false
+                }
+                guard inNearVol || inFarVol else { continue }
+                let slack = receivers.minSlack(draw, obb: shadowCache?.obb(at: i))
+                let eps = 0.00002 * draw.radius
+                if inNearVol && slack >= -(nearPad + eps) {
+                    nearList.append(scene.shadowCaster(draw, texel: nearTexel))
+                }
+                if inFarVol, let fc = farCandidate, slack >= -(fc.pad + eps) {
+                    farList.append(scene.shadowCaster(draw, texel: fc.texel))
+                }
             }
-            if !list.isEmpty || isExplicit {
-                wide = volume
-                distantCasters = list
-                distantResolution = resolution
-            } else {
-                wide = nil
-                distantCasters = nil
-                distantResolution = 0
-            }
+        }
+        casters = nearList
+        let wide: ShadowVolume?
+        if let fc = farCandidate, !farList.isEmpty || fc.isExplicit {
+            wide = fc.volume
+            distantCasters = farList
+            distantResolution = fc.resolution
         } else {
             wide = nil
             distantCasters = nil
             distantResolution = 0
         }
-        casters = scene.sunColor == .zero ? [] : scene.allDraws.compactMap {
-            guard $0.material.kind.castsShadow && $0.metalLayer != .strand && $0.mesh.indexCount > 0 && shadow.includes($0)
-                && receivers.includes($0, padding: nearPad) else { return nil }
-            return scene.shadowCaster($0, texel: 2 * shadow.halfWidth / Float(shadowResolution))
-        }
         main = FrameUniforms(scene, aspect: aspect, width: width, height: height,
                              shadow: shadow, wide: wide, eye: scene.camera.position, hasReflection: mirror != nil)
+        distantVolumeKey = wide != nil ? main.farVolumeKey(resolution: distantResolution) : nil
         emitters = MetalEmitters(scene, aspect: aspect, shadows: true)
         reflectedEmitters = mirror.map { MetalEmitters($0, aspect: aspect, shadows: false) }
         if let mirror {

@@ -6,7 +6,10 @@ import XCTest
 /// emission maps existed; the rasterised one was taken again when software
 /// sun shadows started looking up off the surface, and again when the near
 /// shadow volume began fitting bounded scenes and clamping receiver-plane PCF
-/// offsets at concave corners.
+/// offsets at concave corners. Both digests were taken again when Software
+/// switched to Metal's daytime procedural sky and height-attenuated fog (and
+/// the rasteriser matched Metal's indirect ambient, grazing Fresnel and
+/// height-correlated Smith masking).
 final class NoEmissionGoldenTests: XCTestCase {
     private func quad(_ corners: [V3], normal: V3) -> Mesh {
         let uvs = [V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)]
@@ -50,6 +53,6 @@ final class NoEmissionGoldenTests: XCTestCase {
         XCTAssertEqual(Self.digest(frame), Self.rasterised)
     }
 
-    static let traced: UInt64 = 6500466876678941183
-    static let rasterised: UInt64 = 7220204242307342373
+    static let traced: UInt64 = 8876475624623032372
+    static let rasterised: UInt64 = 6845781678475498539
 }

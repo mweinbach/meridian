@@ -18,6 +18,19 @@ enum TerrainMaterials {
         return tint * (0.43 + 0.57 * smooth(0.12, 1.2, h))
     }
 
+    /// Matches Metal's `biomeTint(height, slope, deposit)` for terrain parity.
+    static func biomeTint(height h: Float, slope: Float, deposit: Float) -> V3 {
+        let meadow = mix(V3(0.16, 0.33, 0.073), V3(0.54, 0.47, 0.12), deposit)
+        var g = mix(meadow, V3(0.073, 0.21, 0.087), smooth(12, 60, h))
+        g = mix(V3(1.05, 0.83, 0.56), g, smooth(1.8, 6, h))
+        let rock = mix(V3(0.24, 0.30, 0.41), V3(0.74, 0.61, 0.48), deposit)
+        let crag = smooth(0.06, 0.25, slope + 0.10 * (deposit - 0.5))
+        g = mix(g, rock, max(crag, smooth(65, 132, h)))
+        let snow = smooth(150, 178, h - 180 * slope + 64 * (0.5 - deposit))
+        g = mix(g, V3(1.99, 2.19, 2.50), snow)
+        return g * (0.35 + 0.65 * smooth(0.12, 1.2, h))
+    }
+
     // Both maps are powers of two. Relief is expressed in texel widths,
     // making the derivative and the tangent-space convention (+U,+V,out)
     // independent of world scale. Differentiate *across* the repeating seam.
