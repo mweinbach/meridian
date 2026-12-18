@@ -26,6 +26,13 @@ public final class SculptSession {
     /// Where the last dab went and how wide it was, and whether the stroke has been ended.
     private var lastDab: (position: V3, radius: Float)?
     private var ended = false
+    /// Where the stroke's own dabs have landed, relative to the pivot, with a grid to find them by and the
+    /// box around them. Kept only for strokes with symmetry whose dabs add up.
+    private var trail: [V3] = []
+    private var trailCells: [SIMD3<Int32>: [Int32]] = [:]
+    private var trailBox: (low: V3, high: V3)?
+    /// How much of a whole dab each copy's part of the dab being applied counts for.
+    private var counts: [Float] = []
     /// What one straight pass leaves beside its path: `SculptKernel.profile`.
     private let profile: [Float]
     private let paintGroup: Int32
@@ -145,10 +152,70 @@ public final class SculptSession {
         if brush == .smooth {
             smooth(reach, frame, amount: 8 * dab.strength * 5 * share)
         } else {
+            if copies.count > 1, brush.addsUp { counts = shares(of: frame) }
             displace(reach, frame, from: source)
+            if copies.count > 1, brush.addsUp { remember(frame.center) }
             if stroke.autosmooth > 0, !brush.isPainting { smooth(reach, frame, amount: 4 * stroke.autosmooth * 5 * share) }
         }
         settle(reach.pages, &update)
+    }
+
+    /// With symmetry, how much of a whole dab each copy's dab counts for. The copies work one surface, and a
+    /// stretch of path counts once however many of them pass over it: a copy whose dab lands where another
+    /// copy has already been counts for nothing there, and copies that land on one spot together share the
+    /// dab between them. So a stroke along a mirror plane or across it, which lies on top of its own image,
+    /// works the surface once, and two halves that end on the plane join as one stroke.
+    private func shares(of frame: SculptFrame) -> [Float] {
+        let gap = stroke.stroke.spacing * frame.radius, centers = copies.map { $0.direction(frame.center) }
+        // How far the other copies' earlier dabs count as the same place: as far as this dab is from the last.
+        var near = gap
+        if part == 1, let last = trail.last {
+            let step = length(frame.center - last)
+            if step > 1e-3 * gap { near = step }
+        }
+        return copies.indices.map { a in
+            var together = 0.0, covered: Float = 0
+            for b in copies.indices where b != a {
+                let t = min(1, length(centers[a] - centers[b]) / gap)
+                together += SculptKernel.snapped(Double((1 - t) / (1 + t)))
+                covered = max(covered, visited(copies[b].inverse(centers[a]), within: near))
+            }
+            return Float(1 / (1 + together)) * (1 - covered)
+        }
+    }
+
+    /// 1 where an earlier dab of the stroke landed within half of `reach` of `p`, falling to 0 at `reach`.
+    private func visited(_ p: V3, within reach: Float) -> Float {
+        guard let box = trailBox, p.x >= box.low.x - reach, p.y >= box.low.y - reach, p.z >= box.low.z - reach,
+              p.x <= box.high.x + reach, p.y <= box.high.y + reach, p.z <= box.high.z + reach else { return 0 }
+        let size = trailCell, span = Int32(min(3, (reach / size).rounded(.up)))
+        let home = SIMD3<Int32>(Int32((p.x / size).rounded(.down)), Int32((p.y / size).rounded(.down)), Int32((p.z / size).rounded(.down)))
+        var closest = Float.infinity
+        for x in -span...span {
+            for y in -span...span {
+                for z in -span...span {
+                    guard let cell = trailCells[home &+ SIMD3<Int32>(x, y, z)] else { continue }
+                    for i in cell { closest = min(closest, length(trail[Int(i)] - p)) }
+                }
+            }
+        }
+        return saturate(2 - 2 * closest / reach)
+    }
+
+    /// Edge of the grid over the trail: the widest the stroke's dabs are spaced.
+    private var trailCell: Float { stroke.stroke.spacing * stroke.stroke.radius }
+
+    private func remember(_ center: V3) {
+        let size = trailCell
+        let cell = SIMD3<Int32>(Int32((center.x / size).rounded(.down)), Int32((center.y / size).rounded(.down)), Int32((center.z / size).rounded(.down)))
+        trailCells[cell, default: []].append(Int32(trail.count))
+        trail.append(center)
+        if let box = trailBox {
+            trailBox = (V3(min(box.low.x, center.x), min(box.low.y, center.y), min(box.low.z, center.z)),
+                        V3(max(box.high.x, center.x), max(box.high.y, center.y), max(box.high.z, center.z)))
+        } else {
+            trailBox = (center, center)
+        }
     }
 
     /// Recompute a captured brush from the start surface and the last sample.
@@ -318,32 +385,14 @@ public final class SculptSession {
         let clamps = clampsDepth, falloff = stroke.stroke.falloff, hardness = stroke.stroke.hardness, alpha = alpha
         // `mask` and `restore` answer with a share, which has no direction to mirror.
         let scalar = brush == .mask || brush == .restore
-        // With symmetry a vertex keeps count of what each copy has given it, and the copies work one surface
-        // between them. For brushes whose dabs add up it takes the sum of what they gave, up to what one pass
-        // leaves there, and never less than the copy that gave the most: two halves that meet on a mirror plane
-        // join as one stroke, and a stroke drawn along the plane or across it, which lies on top of its own
-        // image, works the surface once. The other brushes follow the copy that has given the most.
+        // With symmetry a vertex keeps count of what each copy has given it. For brushes whose dabs add up it
+        // takes the sum of what the copies gave, each counted by `shares(of:)`, up to what one pass leaves there
+        // and never less than the copy that gave the most. The other brushes follow the copy that has given
+        // the most.
         let shared = copies.count > 1 && !anew, sums = shared && brush.addsUp, profile = profile
         if clamps || shared { scratch.prepareAmounts(reach.pages) }
         if shared { scratch.prepareCopyAmounts(reach.pages, reach.start, reach.copies, of: copies.count) }
-        // Copies whose dabs land closer together than the stroke's spacing while heading the same way are
-        // working the same stretch of path, so each counts for less in the sum: half when two of them land on
-        // the same spot. Copies heading against each other are two halves of one path and count in full.
-        var crowd = [Float](repeating: 1, count: copies.count)
-        if sums {
-            let gap = stroke.stroke.spacing * frame.radius, centers = copies.map { $0.direction(frame.center) }
-            let headings = copies.map { normalized($0.direction(frame.travel)) }
-            for a in copies.indices {
-                var near = 0.0
-                for b in copies.indices where b != a {
-                    let t = min(1, length(centers[a] - centers[b]) / gap)
-                    let together = frame.travel == .zero ? 1 : max(0, dot(headings[a], headings[b]))
-                    near += SculptKernel.snapped(Double((1 - t) / (1 + t) * together))
-                }
-                crowd[a] = Float(1 / (1 + near))
-            }
-        }
-        let crowding = crowd
+        let crowding = sums ? counts : [Float](repeating: 1, count: copies.count)
         nonisolated(unsafe) let amounts = scratch.amounts, out = scratch.reserve(reach.pages.count), base_ = base
         nonisolated(unsafe) let copyAmounts = scratch.copyAmounts
         nonisolated(unsafe) let gate_ = gate
@@ -428,10 +477,10 @@ public final class SculptSession {
                     } else {
                         slot.pointee.z += Float(added)
                         let next = sums ? max(before, lead, min(slot.pointee.z, slot.pointee.y)) : max(before, lead)
-                        if sums {
+                        if sums, planned > 1e-12 {
                             // The copies' moves add up, cut back together to what the vertex may still take.
                             move = V3(joint.total)
-                            gain = planned > 0 ? Float(Double(next - before) / planned) : 0
+                            gain = Float(Double(next - before) / planned)
                         } else {
                             gain = step > 0 ? (next - before) / step : 0
                         }

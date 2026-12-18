@@ -552,6 +552,21 @@ final class SculptBrushTests: XCTestCase {
             XCTAssertLessThan(apart, near * depth, "\(brush) crossing the plane")
             XCTAssertLessThan(joined, max(near, 0.02) * depth, "\(brush) meeting on the plane")
         }
+        // A stroke shorter than the brush is wide lies almost wholly on its own image, and so does a single dab on
+        // the plane. Neither is worked twice.
+        let short = line(V3(-0.03, 0, 0.1), V3(0.03, 0, 0.1), count: 3), dot = [BrushSample(V3(0, 0, 0.1), normal: up)]
+        for brush in [SculptBrush.draw, .inflate, .crease] {
+            for (path, what) in [(short, "short"), (dot, "dab")] {
+                var plain = flat, doubled = flat
+                try plain.apply(stroke(brush, path, radius: 0.1))
+                try doubled.apply(stroke(brush, path, radius: 0.1) { $0.stroke.symmetry = mirror })
+                let depth = SculptFixtures.largestMove(flat, plain)
+                XCTAssertGreaterThan(depth, 0.005, "\(brush) \(what)")
+                // A crease also gathers the surface toward its line, which a first dab does toward a point.
+                let near: Float = brush == .crease ? 0.12 : 0.06
+                XCTAssertLessThan(SculptFixtures.largestMove(plain, doubled), near * depth, "\(brush) \(what) across the plane")
+            }
+        }
     }
 
     func testAnAlphaShapesTheStamp() throws {
