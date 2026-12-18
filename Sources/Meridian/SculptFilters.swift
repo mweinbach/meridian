@@ -203,18 +203,23 @@ public struct SculptTransform: Codable, Sendable, Equatable {
     public var pivot: V3
     /// Work only the vertices whose faces are all in these groups. Nil works every group.
     public var groups: [Int32]?
+    /// Optional per-axis scale of the entity's displayed frame. When set, the turn
+    /// is performed in the scaled frame and mapped back so non-uniformly scaled
+    /// objects turn rigidly around the viewer's axis instead of shearing.
+    public var spaceScale: V3?
 
     public init(move: V3 = .zero, axis: V3 = V3(0, 1, 0), angle: Float = 0, scale: V3 = V3(repeating: 1), pivot: V3 = .zero,
-                groups: [Int32]? = nil) {
+                groups: [Int32]? = nil, spaceScale: V3? = nil) {
         self.move = move
         self.axis = axis
         self.angle = angle
         self.scale = scale
         self.pivot = pivot
         self.groups = groups
+        self.spaceScale = spaceScale == V3(repeating: 1) ? nil : spaceScale
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case move, axis, angle, scale, pivot, groups }
+    enum CodingKeys: String, CodingKey, CaseIterable { case move, axis, angle, scale, pivot, groups, spaceScale }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "sculpt transform")
@@ -222,7 +227,19 @@ public struct SculptTransform: Codable, Sendable, Equatable {
         self.init(move: try c.decodeIfPresent(V3.self, forKey: .move) ?? .zero, axis: try c.decodeIfPresent(V3.self, forKey: .axis) ?? V3(0, 1, 0),
                   angle: try c.decodeIfPresent(Float.self, forKey: .angle) ?? 0, scale: try c.decodeIfPresent(V3.self, forKey: .scale) ?? V3(repeating: 1),
                   pivot: try c.decodeIfPresent(V3.self, forKey: .pivot) ?? .zero,
-                  groups: try c.decodeIfPresent([Int32].self, forKey: .groups))
+                  groups: try c.decodeIfPresent([Int32].self, forKey: .groups),
+                  spaceScale: try c.decodeIfPresent(V3.self, forKey: .spaceScale))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(move, forKey: .move)
+        try c.encode(axis, forKey: .axis)
+        try c.encode(angle, forKey: .angle)
+        try c.encode(scale, forKey: .scale)
+        try c.encode(pivot, forKey: .pivot)
+        try c.encodeIfPresent(groups, forKey: .groups)
+        if let spaceScale, spaceScale != V3(repeating: 1) { try c.encode(spaceScale, forKey: .spaceScale) }
     }
 
     public func validate() throws {
@@ -233,6 +250,11 @@ public struct SculptTransform: Codable, Sendable, Equatable {
         guard PolyBuilder.valid(axis), axis != .zero else { throw ModelingError("transform axis must be a direction, not zero") }
         guard abs(angle) <= 100 else { throw ModelingError("transform angle must be within ±100 radians") }
         guard (0..<3).allSatisfy({ (0.001...1000).contains(scale[$0]) }) else { throw ModelingError("transform scale must be 0.001...1000 on each axis") }
+        if let spaceScale {
+            guard (0..<3).allSatisfy({ spaceScale[$0].isFinite && abs(spaceScale[$0]) >= 1e-6 && abs(spaceScale[$0]) <= 1e9 }) else {
+                throw ModelingError("transform spaceScale must be finite with magnitude 1e-6...1e9 on each axis")
+            }
+        }
     }
 }
 
@@ -247,7 +269,13 @@ extension Sculpt {
                 let old = vertices[v], w = 1 - old.w
                 guard view.isAlive(v), w > 0, members?[v] != false else { return old }
                 var q = (old.xyz - t.pivot) * (V3(repeating: 1) + (t.scale - 1) * w)
-                if t.angle != 0 { q = SculptMath.turn(q, about: axis, by: Double(t.angle) * Double(w)) }
+                if t.angle != 0 {
+                    if let s = t.spaceScale {
+                        q = SculptMath.turn(q * s, about: axis, by: Double(t.angle) * Double(w)) / s
+                    } else {
+                        q = SculptMath.turn(q, about: axis, by: Double(t.angle) * Double(w))
+                    }
+                }
                 return V4(t.pivot + q + t.move * w, old.w)
             }
         }

@@ -31,8 +31,14 @@ struct ModelGeometrySummary {
     }
 }
 
-struct ModelGeometryPanel: View {
+struct ModelGeometryPanel<Footer: View>: View {
     let model: Model
+    let footer: Footer
+
+    init(model: Model, @ViewBuilder footer: () -> Footer) {
+        self.model = model
+        self.footer = footer()
+    }
 
     var body: some View {
         let summary = ModelGeometrySummary(model)
@@ -49,8 +55,13 @@ struct ModelGeometryPanel: View {
                 LabeledContent("Coarsest triangles", value: summary.coarsestTriangles.formatted())
                     .help("Total with every part at its coarsest available level. The renderer selects detail by projected size.")
             }
+            footer
         }.monospacedDigit()
     }
+}
+
+extension ModelGeometryPanel where Footer == EmptyView {
+    init(model: Model) { self.init(model: model) { EmptyView() } }
 }
 
 struct WallPanel: View {

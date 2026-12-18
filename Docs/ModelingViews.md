@@ -75,7 +75,7 @@ The six matcaps are made in code, so there are no image files to ship:
 | `chrome` | a mirror in a studio of soft boxes over a horizon |
 | `zebra` | even black and white bands; a band that kinks or changes width marks a bump or a break in curvature |
 
-A value outside these is refused and nothing is drawn: `cavity must be 0...2, not 3.0`, `shading must be one of scene, clay, matcap, normals, uvCheck, not chalk`, `views chooses where each picture looks from; leave out yaw and pitch`. A sheet needs at least 48 pixels each way for every picture. A texture or a panorama takes `grid` and refuses the fields that draw geometry.
+A value outside these is refused and nothing is drawn: `cavity must be 0...2, not 3.0`, `Unknown shading chalk: shading must be one of scene, clay, matcap, normals, uvCheck, not chalk`, `views chooses where each picture looks from; leave out yaw and pitch`. A sheet needs at least 48 pixels each way for every picture. A texture or a panorama takes `grid` and refuses the fields that draw geometry.
 
 With none of these fields `previewAsset` returns the image it returned before they existed, bit for bit, on the software renderer and on Metal. `"backend":"metal"` draws the same views on the GPU.
 

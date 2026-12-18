@@ -166,15 +166,40 @@ extension AgentSession {
 
     /// Resolve landmark/pixel points and `preview`/`view` names on a `SculptMask` request.
     func resolveSculptMask(_ fields: [String: JSON], on sculpt: Sculpt, name: String, notes: SculptNotes,
-                           at place: String) throws -> SculptMask {
-        var placed = try sculptPoints(in: fields, ["from", "to"], on: sculpt, name: name, notes: notes, at: place)
+                           at place: String) throws -> (mask: SculptMask, missed: [SculptMissReport]) {
+        var placed = fields
+        var missed: [SculptMissReport] = []
+        var firstFault: Fault?
+        var endpointCount = 0, hitCount = 0
+        for key in ["from", "to"] {
+            guard let value = placed[key] else { continue }
+            endpointCount += 1
+            if case .array = value { hitCount += 1; continue }
+            let entryPlace = "\(place).\(key)"
+            switch try sculptRayHit(value, on: sculpt, name: name, notes: notes, at: entryPlace) {
+            case .hit(let hit):
+                let p = hit.position
+                placed[key] = .array([p.x, p.y, p.z].map { .real(Double($0)) })
+                hitCount += 1
+            case .miss(let reason, let nearest, let distance):
+                let fault = sculptMissFault(for: value, at: entryPlace, reason: reason, nearest: nearest, distance: distance)
+                if let nearest {
+                    placed[key] = .array([nearest.x, nearest.y, nearest.z].map { .real(Double($0)) })
+                    missed.append(SculptMissReport(name: key, reason: reason.rawValue, nearest: nearest, distance: distance))
+                    if firstFault == nil { firstFault = fault }
+                } else {
+                    throw fault
+                }
+            }
+        }
+        if endpointCount > 0 && hitCount == 0, let firstFault { throw firstFault }
         let kind = placed["kind"]
         if kind == .string("lasso"), (placed["preview"] != nil || (placed["view"].map { if case .string = $0 { true } else { false } } ?? false)) {
             let view = try sculptView(placed, for: name, sculpt: sculpt, at: place)
             (placed["preview"], placed["view"]) = (nil, nil)
             var mask = try decodeSculpt(SculptMask.self, .object(placed), at: place)
             mask.view = view
-            return mask
+            return (mask, missed)
         }
         if kind == .string("normal"), placed["preview"] != nil || placed["view"] != nil {
             guard placed["direction"] == nil else {
@@ -185,7 +210,7 @@ extension AgentSession {
             let toward = -view.camera.forward
             placed["direction"] = .array([toward.x, toward.y, toward.z].map { .real(Double($0)) })
         }
-        return try decodeSculpt(SculptMask.self, .object(placed), at: place)
+        return (try decodeSculpt(SculptMask.self, .object(placed), at: place), missed)
     }
 
     /// Visible groups for `name` under its session-only hidden set.

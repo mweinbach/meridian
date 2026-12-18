@@ -295,7 +295,8 @@ extension AgentSession {
 
     private func multiresReport(_ name: String, _ mr: MultiresSculpt, since start: Sculpt?, notes: SculptNotes,
                                 _ a: Arguments, renderer: AgentRenderer, reproject: MultiresReprojectReport? = nil,
-                                path: String? = nil, source: String? = nil) throws -> MultiresReport {
+                                path: String? = nil, source: String? = nil,
+                                materials: [(material: Material, name: String?)]? = nil) throws -> MultiresReport {
         let active = try mr.sculpt()
         let facts = active.statistics()
         var report = MultiresReport(
@@ -306,7 +307,8 @@ extension AgentSession {
             levels: mr.levelInfos(), fileBytes: mr.fileByteCount, reproject: reproject,
             undoable: nil, redoable: nil, checkpoints: nil, preview: nil)
         if let preview = a.fields["preview"] {
-            report.preview = try sculptPreview(preview, name: name, sculpt: active, before: start, notes: notes, renderer: renderer)
+            report.preview = try sculptPreview(preview, name: name, sculpt: active, before: start, notes: notes, renderer: renderer,
+                                               materials: materials)
         }
         return report
     }
@@ -411,8 +413,10 @@ extension AgentSession {
         }
         let trial = try a.bool("previewOnly", default: false) ? game.fork() : game
         try trial.createMultires(name, multires: built, path: path)
+        trial.attachSculptMaterials(from: source, to: name)
         var report = try multiresReport(name, built, since: nil, notes: trial.sculptNotes(name), a, renderer: renderer,
-                                        reproject: reproject, path: path, source: given[0])
+                                        reproject: reproject, path: path, source: given[0],
+                                        materials: trial.sculptMaterials(name))
         if trial !== game {
             report.previewOnly = true
             sculptDesk.pictures[name] = nil
@@ -467,7 +471,10 @@ extension AgentSession {
         try options.validate()
         var exr: Set<DetailBakeMap> = []
         for entry in try a.fields["exr"] == nil ? [] : a.strings("exr") {
-            guard let map = DetailBakeMap(rawValue: entry) else { throw Fault("Unknown map \(entry) in exr") }
+            guard let map = DetailBakeMap(rawValue: entry) else {
+                let allowed = DetailBakeMap.allCases.map(\.rawValue).joined(separator: ", ")
+                throw Fault("Unknown exr map \(entry). Use one of: \(allowed)")
+            }
             exr.insert(map)
         }
         let files = DetailBakeFiles(bits: try a.integer("bits", default: 8), exr: exr)
@@ -502,7 +509,7 @@ extension AgentSession {
         let mr = try multiresNamed(name)
         let level = try a.integer("level", default: mr.activeLevel)
         let kind = try a.string("kind", default: "mesh")
-        guard kind == "mesh" || kind == "shape" else { throw Fault("kind must be mesh or shape, not \(kind)") }
+        guard kind == "mesh" || kind == "shape" else { throw Fault("Unknown kind \(kind). Use one of: mesh, shape") }
         let overwrite = try a.bool("overwrite", default: false)
         let previewOnly = try a.bool("previewOnly", default: false)
         let vCount = try mr.vertexCount(at: level), fCount = try mr.faceCount(at: level), tCount = try mr.triangleCount(at: level)
@@ -522,6 +529,7 @@ extension AgentSession {
             var recipe = ShapeRecipe(kind: "polygons")
             recipe.base = poly
             try game.modelShape(recipe, as: asName)
+            game.copySculptMaterials(from: name, to: asName)
             return changed(reply)
         }
         try checkKey(asName, kind: "mesh")

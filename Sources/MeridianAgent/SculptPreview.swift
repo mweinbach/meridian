@@ -70,7 +70,8 @@ extension AgentSession {
     /// Render `sculpt` as `preview` asks and report the pictures. `before` is
     /// the state the operation started from, for `difference`.
     func sculptPreview(_ value: JSON, name: String, sculpt: Sculpt, before: Sculpt?, notes: SculptNotes,
-                       renderer: AgentRenderer) throws -> SculptPreviewReport {
+                       renderer: AgentRenderer,
+                       materials: [(material: Material, name: String?)]? = nil) throws -> SculptPreviewReport {
         try Catalog.sculptPreview.decode(value, at: "preview") { p in
             let width = try p.integer("width", default: 768), height = try p.integer("height", default: width)
             guard (64...4096).contains(width), (64...4096).contains(height) else { throw Fault("width and height must be 64...4096 pixels") }
@@ -80,7 +81,7 @@ extension AgentSession {
             if lookFields["cavity"] == nil { lookFields["cavity"] = .real(0.5) }
             let look = try Arguments(fields: lookFields).modelingView(), sides = try p.sides(), grid = try p.bool("grid", default: false)
             let show = try p.string("show", default: "none"), tinted = try p.bool("difference", default: false)
-            guard ["none", "mask", "groups"].contains(show) else { throw Fault("show must be mask or groups") }
+            guard ["none", "mask", "groups"].contains(show) else { throw Fault("Unknown show \(show). Use one of: mask, groups, none") }
             guard !tinted || show == "none" else { throw Fault("Choose difference or show, one of them") }
             guard !look.isScene || (!tinted && show == "none") else {
                 throw Fault("difference and show are drawn by the modeling shadings: use clay, matcap or normals, not scene")
@@ -100,8 +101,17 @@ extension AgentSession {
                     return Int32(clamping: v)
                 })
             }
-            let mesh = try sculpt.mesh(tints: tints, hiding: hiding)
-            let parts = [Model.Part(mesh: mesh, material: Material(color: V3(repeating: 0.52)))]
+            let parts: [Model.Part]
+            let carried = materials ?? game.sculptMaterials(name)
+            if look.isScene, tints == nil, !carried.isEmpty {
+                parts = try sculpt.partMeshes(hiding: hiding).map { piece in
+                    let entry: (material: Material, name: String?) = carried.indices.contains(piece.part) ? carried[piece.part] : (Material(color: V3(repeating: 0.52)), nil)
+                    return Model.Part(mesh: piece.mesh, material: entry.material, materialName: entry.name)
+                }
+            } else {
+                let mesh = try sculpt.mesh(tints: tints, hiding: hiding)
+                parts = [Model.Part(mesh: mesh, material: Material(color: V3(repeating: 0.52)))]
+            }
             let (low, high) = sculpt.bounds
             guard (high - low).max() > 0 else { throw Fault("The sculpt has no visible extent") }
             let yaw = try p.float("yaw", default: 0.26), pitch = try p.float("pitch", default: -0.065)
@@ -120,6 +130,9 @@ extension AgentSession {
             view.size = sculpt.viewSize(from: angles, target: (low + high) * 0.5, width: cells[0].width, height: cells[0].height)
             try view.validate()
             let backdrop = V3(0.034, 0.043, 0.06), backend = try p.string("backend", default: "software")
+            guard backend == "software" || backend == "metal" else {
+                throw Fault("Unknown backend \(backend). Use one of: software, metal")
+            }
             var pictures: [PreviewPicture] = [], image: HDRFrame
             if let sides {
                 var tiles: [HDRFrame] = []
@@ -162,7 +175,7 @@ extension AgentSession {
             }
             if let difference { report.difference = .init(outward: difference.outward, inward: difference.inward, full: difference.full) }
             if let output = try p.optionalString("png") {
-                try image.png(settings: settings).write(to: file(output, suffix: ".png"), options: .atomic)
+                try image.png(settings: settings, compress: true).write(to: file(output, suffix: ".png"), options: .atomic)
                 report.png = output
             }
             try onRender?(image, settings, nil)

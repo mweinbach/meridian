@@ -19,10 +19,12 @@ struct ModelingUniforms: BitwiseCopyable {
 
     /// Shading, cavity strength, flags.
     var mode: V4
-    /// What exposure multiplies light by, the display's headroom, and the width of a line in pixels.
+    /// What exposure multiplies light by, the display's headroom, the width of a line in pixels, and the object-space ring bitmask.
     var tone: V4
     /// Rings, planes, and the two distances in pixels at which cavity compares facings.
     var counts: V4
+    /// Rows of the 3x3 matrix mapping a camera-relative offset back to unscaled object space.
+    var ringBasisX, ringBasisY, ringBasisZ: V4
     /// Centre and radius, then normal and inner radius.
     var ringCenter, ringNormal: Eight
     /// `planeSide.w` is 1 where only the half on that side is drawn.
@@ -38,10 +40,15 @@ struct ModelingUniforms: BitwiseCopyable {
         // Metal calls the faces the engine winds as fronts the back, and a mirrored scale turns them over once more.
         if look.mirrored { flags |= Self.turned }
         let shading = Float(ModelingShading.allCases.firstIndex(of: look.view.shading)!)
+        var ringMask: UInt32 = 0
+        for (i, ring) in look.rings.enumerated() where ring.objectSpace { ringMask |= 1 << UInt32(i) }
         mode = V4(shading, look.view.cavity, Float(flags), 0)
-        tone = V4(exp2f(exposure), headroom, ModelingLook.lineWidth(height: height), 0)
+        tone = V4(exp2f(exposure), headroom, ModelingLook.lineWidth(height: height), Float(ringMask))
         let radii = ModelingLook.cavityRadii(height: height)
         counts = V4(Float(look.rings.count), Float(look.planes.count), Float(radii.0), Float(radii.1))
+        ringBasisX = V4(look.ringBasisX, 0)
+        ringBasisY = V4(look.ringBasisY, 0)
+        ringBasisZ = V4(look.ringBasisZ, 0)
         ringCenter = Eight(look.rings.map { V4($0.center, $0.radius) })
         ringNormal = Eight(look.rings.map { V4($0.normal, $0.inner) })
         planePoint = Eight(look.planes.map { V4($0.point, 0) })
@@ -97,8 +104,9 @@ let meridianModelingSource = meridianMetalHead + """
 
 struct Modeling {
     float4 mode;   // shading, cavity strength, flags
-    float4 tone;   // exposure gain, display headroom, line width in pixels
+    float4 tone;   // exposure gain, display headroom, line width in pixels, object-space ring bitmask
     float4 counts; // rings, planes, the two cavity distances in pixels
+    float4 ringBasisX, ringBasisY, ringBasisZ; // rows mapping camera-relative offset to unscaled object space
     float4 ringCenter[8], ringNormal[8]; // w = radius, inner radius
     float4 planePoint[8], planeNormal[8], planeSide[8], planeColor[8]; // planeSide.w = 1 where one mean is drawn
 };
@@ -278,15 +286,36 @@ fragment float4 modeling(ModelingSurface in [[stage_in]], bool front [[front_fac
     }
 
     float pixel = depth * rowStep;
+    uint ringMask = uint(m.tone.w);
+    float3 rb0 = m.ringBasisX.xyz, rb1 = m.ringBasisY.xyz, rb2 = m.ringBasisZ.xyz;
+    float rbDet = dot(rb0, cross(rb1, rb2));
     float3 brush = float3(1.0f, 0.94f, 0.80f);
     for (int i = 0; i < int(m.counts.x); ++i) {
-        if (dot(soft, m.ringNormal[i].xyz) <= -0.25f) continue;
-        float d = length(p - m.ringCenter[i].xyz), radius = m.ringCenter[i].w, inner = m.ringNormal[i].w;
+        bool inObject = (ringMask & (1u << uint(i))) != 0u;
+        float3 ringN = soft;
+        if (inObject) {
+            float3 nObj = float3(dot(cross(rb1, rb2), soft), dot(cross(rb2, rb0), soft), dot(cross(rb0, rb1), soft));
+            if (rbDet < 0) nObj = -nObj;
+            ringN = unit(nObj);
+        }
+        if (dot(ringN, m.ringNormal[i].xyz) <= -0.25f) continue;
+        float3 delta = p - m.ringCenter[i].xyz;
+        float d, invGrad = 1.0f;
+        if (inObject) {
+            float3 u = float3(dot(rb0, delta), dot(rb1, delta), dot(rb2, delta));
+            d = length(u);
+            float3 uHat = d > 1e-12f ? u / d : float3(1.0f, 0.0f, 0.0f);
+            float3 grad = rb0 * uHat.x + rb1 * uHat.y + rb2 * uHat.z;
+            invGrad = 1.0f / max(length(grad), 1e-12f);
+        } else {
+            d = length(delta);
+        }
+        float radius = m.ringCenter[i].w, inner = m.ringNormal[i].w;
         if (d < radius) color = mix(color, brush, 0.06f);
-        float off = abs(d - radius);
+        float off = abs(d - radius) * invGrad;
         color *= 1 - 0.45f * (1 - smoothstep(0.75f * 2.2f * pixel, 1.75f * 2.2f * pixel, off));
         color = mix(color, brush, 1 - smoothstep(0.75f * pixel, 1.75f * pixel, off));
-        if (inner > 0) color = mix(color, brush, 0.5f * (1 - smoothstep(0.75f * pixel, 1.75f * pixel, abs(d - inner))));
+        if (inner > 0) color = mix(color, brush, 0.5f * (1 - smoothstep(0.75f * pixel, 1.75f * pixel, abs(d - inner) * invGrad)));
     }
     for (int i = 0; i < int(m.counts.y); ++i) {
         float3 q = p - m.planePoint[i].xyz;

@@ -356,7 +356,7 @@ final class SculptCommandTests: XCTestCase {
         info = try send(#"{"op":"sculptInfo","name":"ball"}"#)
         XCTAssertEqual(try vector(info, "/high").x, 0.8, accuracy: 0.01)
         XCTAssertEqual(try vector(info, "/low").x, -0.5, accuracy: 0.01)
-        XCTAssertTrue(try message(#"{"op":"sculptForm","name":"ball","mode":"melt",\#(form)}"#).contains("add, carve or intersect"))
+        XCTAssertTrue(try message(#"{"op":"sculptForm","name":"ball","mode":"melt",\#(form)}"#).contains("add, carve, intersect"))
     }
 
     func testRemeshAndSubdivideKeepMaskAndGroups() throws {

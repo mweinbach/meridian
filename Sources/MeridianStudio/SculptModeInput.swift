@@ -35,6 +35,36 @@ extension Editor {
         return event.pressure
     }
 
+    /// The pen's tilt in `-1...1` (screen right and up), or nil for a mouse or a trackpad.
+    func sculptTilt(_ event: NSEvent) -> V2? {
+        guard event.type == .leftMouseDown || event.type == .leftMouseDragged, event.subtype == .tabletPoint else { return nil }
+        let t = V2(Float(event.tilt.x), Float(event.tilt.y))
+        return t == .zero ? nil : t
+    }
+
+    /// The pen's barrel rotation in radians (counterclockwise), or nil for a mouse or a trackpad.
+    func sculptRotation(_ event: NSEvent) -> Float? {
+        guard event.type == .leftMouseDown || event.type == .leftMouseDragged, event.subtype == .tabletPoint else { return nil }
+        let r = -event.rotation * .pi / 180
+        return r == 0 || !r.isFinite ? nil : r
+    }
+
+    /// Project screen-space tablet tilt and barrel rotation into the canonical
+    /// object-space tangent frame so recorded strokes replay identically without a camera.
+    func sculptPenPose(_ screenTilt: V2?, rotation screenRotation: Float?, normal: V3, view: ViewRays) -> (tilt: V2?, rotation: Float?) {
+        guard screenTilt != nil || screenRotation != nil else { return (nil, nil) }
+        let tilt: V2? = screenTilt.map { raw in
+            let clamped = V2(max(-1, min(1, raw.x)), max(-1, min(1, raw.y)))
+            let camR = sculptPose.map { V3($0.rotation.transposed(D3(view.camera.right))) } ?? view.camera.right
+            let camU = sculptPose.map { V3($0.rotation.transposed(D3(view.camera.up))) } ?? view.camera.up
+            let v = camR * clamped.x + camU * clamped.y
+            let basis = BrushSample.tangentFrame(normal: normal)
+            return V2(max(-1, min(1, dot(v, basis.right))), max(-1, min(1, dot(v, basis.up))))
+        }
+        let rot = screenRotation.flatMap { $0.isFinite ? max(-1000, min(1000, $0)) : nil }
+        return (tilt, rot)
+    }
+
     // MARK: Pointer
 
     /// The pointer's ray in the sculpted object's space.
@@ -57,13 +87,21 @@ extension Editor {
         return t > 0 ? ray.origin + ray.direction * t : nil
     }
 
-    /// How many pixels a length at an object-space point covers.
+    /// How many pixels a unit-object-space length at `point` covers on average across the view plane.
     func sculptPixels(_ length: Float, at point: V3, view: ViewRays) -> Float {
         let world = sculptWorldPoint(point), camera = view.camera
         let depth = dot(V3(world - camera.position), camera.forward)
         guard depth > camera.near else { return 8 }
+        let avgScale: Float
+        if let pose = sculptPose {
+            let r = sculptObjectDirection(D3(camera.right)), u = sculptObjectDirection(D3(camera.up))
+            let rx = V3(pose.rotation(D3(r) * pose.scale)), ux = V3(pose.rotation(D3(u) * pose.scale))
+            avgScale = 0.5 * (sqrtf(dot(rx, rx)) + sqrtf(dot(ux, ux)))
+        } else {
+            avgScale = 1
+        }
         let focal = 0.5 * view.size.y / tanf(camera.fovY * 0.5)
-        return length * Float(sculptPose?.scale.x ?? 1) * focal / depth
+        return length * avgScale * focal / depth
     }
 
     func sculptPointerMoved(_ p: V2, view: ViewRays) -> Bool {
@@ -80,7 +118,8 @@ extension Editor {
         return true
     }
 
-    func sculptPointerDown(_ p: V2, view: ViewRays, keys: SculptKeys, pressure: Float? = nil) -> Bool {
+    func sculptPointerDown(_ p: V2, view: ViewRays, keys: SculptKeys, pressure: Float? = nil,
+                           tilt: V2? = nil, rotation: Float? = nil) -> Bool {
         guard let mode = sculptMode, let bench = sculptBench, !playing, !keys.contains(.option) else { return false }
         bench.cursor = p
         if case .adjust = bench.gesture { bench.gesture = nil; saveSculptModeFile(); return true }
@@ -107,13 +146,14 @@ extension Editor {
         case .landmark: beginSculptLandmark(at: p, view: view)
         case .measure: pickSculptMeasurePoint(at: p, view: view)
         case .brush(let brush):
-            if !allSculptGroupsHidden { beginSculptStroke(brush, at: p, view: view, keys: keys, pressure: pressure) }
+            if !allSculptGroupsHidden { beginSculptStroke(brush, at: p, view: view, keys: keys, pressure: pressure, tilt: tilt, rotation: rotation) }
         }
         invalidate()
         return true
     }
 
-    func sculptPointerDragged(_ p: V2, view: ViewRays, pressure: Float? = nil) -> Bool {
+    func sculptPointerDragged(_ p: V2, view: ViewRays, pressure: Float? = nil,
+                              tilt: V2? = nil, rotation: Float? = nil) -> Bool {
         guard let mode = sculptMode, let bench = sculptBench else { return false }
         bench.cursor = p
         switch bench.gesture {
@@ -135,7 +175,7 @@ extension Editor {
             dragSculptLandmark(to: p, name: name, original: original, view: view)
         case .adjust(let strength, let from, let value): adjustSculptBrush(strength: strength, from: from, value: value, to: p)
         case nil:
-            continueSculptStroke(to: p, view: view, pressure: pressure, mode: mode)
+            continueSculptStroke(to: p, view: view, pressure: pressure, tilt: tilt, rotation: rotation, mode: mode)
             if bench.session != nil { bench.hover = sculptHit(p, view: view).map { ($0.position, $0.normal) } }
         }
         invalidate()
@@ -199,6 +239,7 @@ extension Editor {
         stroke.turn = settings.turn
         stroke.sameGroup = settings.sameGroup
         stroke.holdBorders = settings.holdBorders
+        stroke.tiltStrength = settings.tiltStrength
         stroke.groups = sculptVisibleGroups
         // A sculpt with subdivision levels keeps its faces: no detail, and the simplify brush is refused when pressed.
         if (mode.detail.enabled || used == .simplify) && !used.isPainting && game.multires(mode.name) == nil {
@@ -207,7 +248,8 @@ extension Editor {
         return (stroke, method, settings.trail)
     }
 
-    private func beginSculptStroke(_ brush: SculptBrush, at p: V2, view: ViewRays, keys: SculptKeys, pressure: Float?) {
+    private func beginSculptStroke(_ brush: SculptBrush, at p: V2, view: ViewRays, keys: SculptKeys,
+                                   pressure: Float?, tilt: V2?, rotation: Float?) {
         guard let mode = sculptMode, let bench = sculptBench, let made = sculptStroke(brush, keys: keys) else { return }
         if made.stroke.brush == .simplify, game.multires(mode.name) != nil {
             report(StudioError.message("Sculpt \(mode.name) has subdivision levels, and the simplify brush rebuilds its faces. Export a level first."))
@@ -216,8 +258,9 @@ extension Editor {
         endSculptPreview(apply: false)
         guard let hit = sculptHit(p, view: view) else { return }
         let settings = mode.settings(made.stroke.brush)
-        let sample = BrushSample(hit.position, pressure: settings.pressure(pressure ?? 1))
-        let facing = -sculptObjectDirection(D3(view.camera.forward))
+        let pen = sculptPenPose(tilt, rotation: rotation, normal: hit.normal, view: view)
+        let sample = BrushSample(hit.position, pressure: settings.pressure(pressure ?? 1), tilt: pen.tilt, rotation: pen.rotation)
+        let facing = sculptObjectNormal(-D3(view.camera.forward))
         let trail = made.trail * sculptPixels(mode.radius, at: hit.position, view: view)
         let perDabMeters: Float? = (made.stroke.detail?.sizing == .perDab)
             ? mode.detail.meters(radius: mode.radius, pixelsPerMeter: sculptPixels(1, at: hit.position, view: view))
@@ -234,13 +277,21 @@ extension Editor {
     }
 
     /// One pointer position of a stroke, by the stroke's method.
-    private func continueSculptStroke(to p: V2, view: ViewRays, pressure: Float?, mode: SculptMode) {
+    private func continueSculptStroke(to p: V2, view: ViewRays, pressure: Float?, tilt: V2?, rotation: Float?, mode: SculptMode) {
         guard let bench = sculptBench, var draft = bench.stroke, let session = bench.session else { return }
         let settings = mode.settings(draft.template.brush), weight = settings.pressure(pressure ?? 1)
         let brush = draft.template.brush, pulls = brush.isCaptured || brush == .snakeHook
         func sample(_ at: V2) -> BrushSample? {
-            if pulls { return sculptPlanePoint(at, view: view, plane: draft.plane).map { BrushSample($0, pressure: weight) } }
-            return sculptHit(at, view: view).map { BrushSample($0.position, pressure: weight) }
+            if pulls {
+                return sculptPlanePoint(at, view: view, plane: draft.plane).map {
+                    let pen = sculptPenPose(tilt, rotation: rotation, normal: draft.plane.normal, view: view)
+                    return BrushSample($0, pressure: weight, tilt: pen.tilt, rotation: pen.rotation)
+                }
+            }
+            return sculptHit(at, view: view).map {
+                let pen = sculptPenPose(tilt, rotation: rotation, normal: $0.normal, view: view)
+                return BrushSample($0.position, pressure: weight, tilt: pen.tilt, rotation: pen.rotation)
+            }
         }
         func detailFor(_ pos: V3) -> Float? {
             guard draft.template.detail?.sizing == .perDab else { return nil }
@@ -266,7 +317,8 @@ extension Editor {
                 stroke.stroke.samples = [draft.first]
                 try restartSculptStroke(stroke, from: session)
             case .line:
-                guard let end = sample(p) ?? sculptPlanePoint(p, view: view, plane: draft.plane).map({ BrushSample($0, pressure: weight) })
+                let pen = sculptPenPose(tilt, rotation: rotation, normal: draft.plane.normal, view: view)
+                guard let end = sample(p) ?? sculptPlanePoint(p, view: view, plane: draft.plane).map({ BrushSample($0, pressure: weight, tilt: pen.tilt, rotation: pen.rotation) })
                 else { return }
                 var stroke = draft.template
                 stroke.stroke.samples = [draft.first, end]
@@ -327,9 +379,7 @@ extension Editor {
 
     /// Mask what an outline drawn on the view covers, in pixels; Command or the eraser takes the mask away.
     func maskSculptOutline(_ points: [V2], view: ViewRays, erase: Bool) {
-        let camera = view.camera
-        let lens = SculptLens(eye: sculptObjectPoint(camera.position), forward: sculptObjectDirection(D3(camera.forward)),
-                              up: sculptObjectDirection(D3(camera.up)), fovY: camera.fovY, aspect: view.aspect)
+        let lens = sculptLens(for: view)
         let outline = points.map { $0 / view.size }
         sculptEdit(erase ? "Unmask outline" : "Mask outline",
                    .mask(SculptMask(.lasso, combine: erase ? .subtract : .add, outline: outline, lens: lens, frontOnly: true)))
@@ -382,7 +432,10 @@ extension Editor {
         case .turn:
             let a = from - handles.center, b = p - handles.center
             let angle = atan2f(b.y, b.x) - atan2f(a.y, a.x)
-            return SculptTransform(axis: -sculptObjectDirection(D3(view.camera.forward)), angle: -angle, pivot: pivot, groups: groups)
+            let axis = V3(pose.rotation.transposed(-D3(view.camera.forward)))
+            let scale = V3(pose.scale)
+            return SculptTransform(axis: axis, angle: -angle, pivot: pivot, groups: groups,
+                                   spaceScale: scale == V3(repeating: 1) ? nil : scale)
         case .scale:
             let a = max(4, screenLength(from - handles.center)), b = max(1, screenLength(p - handles.center))
             let factor = max(0.001, min(1000, b / a))

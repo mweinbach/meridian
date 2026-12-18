@@ -59,6 +59,8 @@ public enum SculptBrush: String, Codable, CaseIterable, Sendable {
     var addsUp: Bool { [.draw, .drawSharp, .layer, .inflate, .blob, .crease, .mask].contains(self) }
     /// Brushes that build up by nature add up within a stroke unless told otherwise.
     public var accumulates: Bool { self == .clay || self == .clayStrips }
+    /// Brushes whose working plane or displacement direction follows pen tilt.
+    var usesTilt: Bool { [.draw, .drawSharp, .clay, .clayStrips, .flatten, .fill, .scrape, .crease].contains(self) }
     /// Depth of one pass at full strength, as a share of the radius.
     var depth: Float {
         switch self {
@@ -73,9 +75,10 @@ public enum SculptBrush: String, Codable, CaseIterable, Sendable {
 /// A texture that shapes a brush: white works fully, black not at all.
 public struct SculptAlpha: Codable, Sendable, Equatable {
     /// How a stamp is turned about the direction it faces. `travel` points
-    /// the top of the picture along the stroke; a stroke's first dab has no
-    /// direction yet and is stamped as `fixed`.
-    public enum Rotation: String, Codable, Sendable, CaseIterable { case travel, fixed, random }
+    /// the top of the picture along the stroke (falling back to pen tilt or
+    /// `fixed` on the first dab). `tilt` points the top of the picture along
+    /// pen tilt.
+    public enum Rotation: String, Codable, Sendable, CaseIterable { case travel, fixed, random, tilt }
 
     /// Name the caller resolves to a `Texture2D`.
     public var texture: String
@@ -169,6 +172,8 @@ public struct SculptStroke: Codable, Sendable, Equatable {
     /// This is how a viewer that hides groups keeps a stroke off them.
     public var groups: [Int32]?
     public var alpha: SculptAlpha?
+    /// How strongly pen tilt leans the brush plane on directional brushes, 0...1. Nil is 1.
+    public var tiltStrength: Float?
     /// Dynamic topology settings for this stroke. Nil leaves topology fixed.
     public var detail: SculptDetail?
 
@@ -191,7 +196,7 @@ public struct SculptStroke: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case brush, stroke, invert, depth, pinch, volume, turn, group, autosmooth, accumulate
-        case frontOnly, connected, sameGroup, holdBorders, groups, alpha, detail
+        case frontOnly, connected, sameGroup, holdBorders, groups, alpha, tiltStrength, detail
     }
 
     public init(from decoder: Decoder) throws {
@@ -212,6 +217,7 @@ public struct SculptStroke: Codable, Sendable, Equatable {
         holdBorders = try c.decodeIfPresent(Bool.self, forKey: .holdBorders) ?? false
         groups = try c.decodeIfPresent([Int32].self, forKey: .groups)
         alpha = try c.decodeIfPresent(SculptAlpha.self, forKey: .alpha)
+        tiltStrength = try c.decodeIfPresent(Float.self, forKey: .tiltStrength)
         detail = try c.decodeIfPresent(SculptDetail.self, forKey: .detail)
     }
 
@@ -231,6 +237,7 @@ public struct SculptStroke: Codable, Sendable, Equatable {
         where value { try c.encode(true, forKey: key) }
         try c.encodeIfPresent(groups, forKey: .groups)
         try c.encodeIfPresent(alpha, forKey: .alpha)
+        try c.encodeIfPresent(tiltStrength, forKey: .tiltStrength)
         try c.encodeIfPresent(detail, forKey: .detail)
     }
 
@@ -245,6 +252,7 @@ public struct SculptStroke: Codable, Sendable, Equatable {
         guard groups.map({ !$0.isEmpty && $0.allSatisfy { (0...1_048_575).contains($0) } }) != false else {
             throw ModelingError("groups must name at least one group, each 0...1048575")
         }
+        guard tiltStrength.map({ (0...1).contains($0) }) != false else { throw ModelingError("tiltStrength must be 0...1") }
         try alpha?.validate()
         try detail?.validate()
     }

@@ -152,6 +152,16 @@ struct Workspace: View {
                     Button("Cancel") { editor.exportTask?.cancel() }.controlSize(.mini)
                     Divider().frame(height: 13)
                 }
+                if let notice = editor.historyNotice {
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock.badge.exclamationmark").foregroundStyle(Ink.gold)
+                        Text(notice).foregroundStyle(Ink.gold).lineLimit(1).truncationMode(.tail)
+                        Button { editor.historyNotice = nil } label: {
+                            Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.muted)
+                        }.buttonStyle(.plain).help("Dismiss notice")
+                    }
+                    Divider().frame(height: 13)
+                }
                 if let usage = editor.textureUsage, usage.entries > 0 {
                     TextureUsageLabel(usage: usage)
                 }

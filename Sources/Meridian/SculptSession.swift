@@ -116,8 +116,10 @@ public final class SculptSession {
         }
         for sample in samples {
             guard PolyBuilder.valid(sample.position), (0...1).contains(sample.pressure),
-                  sample.normal.map({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) != false else {
-                throw ModelingError("A stroke sample needs a finite position and normal, and a pressure of 0...1")
+                  sample.normal.map({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) != false,
+                  sample.tilt.map(BrushSample.isValidTilt) != false,
+                  sample.rotation.map(BrushSample.isValidRotation) != false else {
+                throw ModelingError("A stroke sample needs a finite position and normal, pressure 0...1, tilt in -1...1 and rotation within ±1000")
             }
         }
         var update = SculptUpdate()
@@ -187,7 +189,8 @@ public final class SculptSession {
         part = min(1, stretch)
         let size = resolveDetailSize(radius: from.radius, override: lastDetailSize)
         _ = try? apply(BrushDab(position: sample.position, normal: sample.normal, radius: from.radius, strength: strength,
-                                travel: sample.position - from.position, index: sampler.count), detailSize: size, &update)
+                                travel: sample.position - from.position, index: sampler.count,
+                                tilt: sample.tilt, rotation: sample.rotation), detailSize: size, &update)
         part = 1
         return update
     }
@@ -360,7 +363,7 @@ public final class SculptSession {
     private func follow(_ update: inout SculptUpdate) {
         let samples = stroke.stroke.samples, first = samples[0], last = samples[samples.count - 1]
         if origin == nil {
-            let dab = BrushDab(position: first.position, normal: first.normal, radius: stroke.stroke.radius, strength: stroke.stroke.strength, travel: .zero, index: 0)
+            let dab = BrushDab(position: first.position, normal: first.normal, radius: stroke.stroke.radius, strength: stroke.stroke.strength, travel: .zero, index: 0, tilt: first.tilt, rotation: first.rotation)
             guard let frame = frame(for: dab) else { return }
             origin = frame
             captured = gather(start, frame).pages
@@ -402,6 +405,21 @@ public final class SculptSession {
         }
         frame.plane = frame.center
         sample(source, &frame)
+        frame.tilt = dab.tilt ?? .zero
+        frame.rotation = dab.rotation ?? 0
+        if brush.usesTilt, frame.tilt != .zero {
+            let strength = stroke.tiltStrength ?? 1
+            let mag2 = Double(frame.tilt.x) * Double(frame.tilt.x) + Double(frame.tilt.y) * Double(frame.tilt.y)
+            if strength > 0, mag2 > 0 {
+                let lean = min(1.0, mag2.squareRoot()) * Double(strength) * (.pi / 3.0)
+                let sc = SculptMath.sincos(lean)
+                let basis = BrushSample.tangentFrame(normal: frame.normal)
+                let dir = normalized(basis.right * frame.tilt.x + basis.up * frame.tilt.y)
+                if dir != .zero {
+                    frame.normal = normalized(frame.normal * Float(sc.cos) + dir * Float(sc.sin))
+                }
+            }
+        }
         let along = frame.travel - frame.normal * dot(frame.travel, frame.normal)
         frame.along = normalized(along)
         if frame.along != .zero { scratch.heading = frame.along }

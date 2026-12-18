@@ -12,13 +12,18 @@ public struct SculptLens: Codable, Sendable, Equatable {
     public var fovY: Float
     /// Width of the picture over its height, 0.01...100.
     public var aspect: Float
+    /// The entity's per-axis scale when it is not uniform, so `forward` and `up`
+    /// stay orthogonal in the entity's rotated frame while `(point - eye) * scale`
+    /// matches world-space perspective. Omitted when nil or `(1, 1, 1)`.
+    public var scale: V3?
 
-    public init(eye: V3, forward: V3, up: V3 = V3(0, 1, 0), fovY: Float, aspect: Float) {
+    public init(eye: V3, forward: V3, up: V3 = V3(0, 1, 0), fovY: Float, aspect: Float, scale: V3? = nil) {
         self.eye = eye
         self.forward = forward
         self.up = up
         self.fovY = fovY
         self.aspect = aspect
+        self.scale = scale == V3(repeating: 1) ? nil : scale
     }
 
     /// The lens of a preview picture.
@@ -27,14 +32,25 @@ public struct SculptLens: Codable, Sendable, Equatable {
         self.init(eye: view.eye, forward: camera.forward, up: camera.up, fovY: camera.fovY, aspect: view.aspect)
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case eye, forward, up, fovY, aspect }
+    enum CodingKeys: String, CodingKey, CaseIterable { case eye, forward, up, fovY, aspect, scale }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "lens")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(eye: try c.decode(V3.self, forKey: .eye), forward: try c.decode(V3.self, forKey: .forward),
                   up: try c.decodeIfPresent(V3.self, forKey: .up) ?? V3(0, 1, 0), fovY: try c.decode(Float.self, forKey: .fovY),
-                  aspect: try c.decode(Float.self, forKey: .aspect))
+                  aspect: try c.decode(Float.self, forKey: .aspect),
+                  scale: try c.decodeIfPresent(V3.self, forKey: .scale))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(eye, forKey: .eye)
+        try c.encode(forward, forKey: .forward)
+        try c.encode(up, forKey: .up)
+        try c.encode(fovY, forKey: .fovY)
+        try c.encode(aspect, forKey: .aspect)
+        if let scale, scale != V3(repeating: 1) { try c.encode(scale, forKey: .scale) }
     }
 
     public func validate() throws {
@@ -47,25 +63,43 @@ public struct SculptLens: Codable, Sendable, Equatable {
         }
         guard (0.01...3.13).contains(fovY) else { throw ModelingError("lens fovY must be 0.01...3.13 radians") }
         guard (0.01...100).contains(aspect) else { throw ModelingError("lens aspect must be 0.01...100") }
+        if let scale {
+            guard (0..<3).allSatisfy({ scale[$0].isFinite && abs(scale[$0]) >= 1e-6 && abs(scale[$0]) <= 1e9 }) else {
+                throw ModelingError("lens scale must be finite with magnitude 1e-6...1e9 on each axis")
+            }
+        }
     }
 
     /// The lens with its directions worked out once, for projecting many points.
     struct Frame: Sendable {
-        let eye, right, up, forward: V3
+        let eye, right, up, forward, scale: V3
         let extent, aspect: Float
+
+        /// Signed distance of an object-space point along `forward` in the scaled frame.
+        @inline(__always) func depth(_ point: V3) -> Float {
+            dot((point - eye) * scale, forward)
+        }
 
         /// Where a point appears: [0, 0] is the top left of the picture and [1, 1] the bottom right. Nil behind the eye.
         @inline(__always) func project(_ point: V3) -> V2? {
-            let offset = point - eye, depth = dot(offset, forward)
+            let offset = (point - eye) * scale, depth = dot(offset, forward)
             guard depth > 0 else { return nil }
             let reach = extent * depth
             return V2(0.5 + dot(offset, right) / (2 * reach * aspect), 0.5 - dot(offset, up) / (2 * reach))
+        }
+
+        /// The object-space point at a centered picture coordinate (`[-0.5, 0.5]`, `y` up) and scaled depth.
+        @inline(__always) func unproject(centered: V2, depth: Float, scaleDepth: Float) -> V3 {
+            let reach = extent * scaleDepth
+            let offset = forward * depth + right * (centered.x * 2 * reach * aspect) + up * (centered.y * 2 * reach)
+            return eye + offset / scale
         }
     }
 
     var frame: Frame {
         let ahead = normalized(forward), right = normalized(cross(ahead, up))
-        return Frame(eye: eye, right: right, up: cross(right, ahead), forward: ahead, extent: tanf(fovY * 0.5), aspect: aspect)
+        return Frame(eye: eye, right: right, up: cross(right, ahead), forward: ahead,
+                     scale: scale ?? V3(repeating: 1), extent: tanf(fovY * 0.5), aspect: aspect)
     }
 
     /// Where an object-space point appears in the picture, [0, 0] top left to [1, 1] bottom right. Nil behind the eye.

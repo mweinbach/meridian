@@ -432,7 +432,7 @@ final class SculptViewingTests: XCTestCase {
         let was = try XCTUnwrap(before.raycast(from: center + V3(0.2, -3, 0.3), direction: V3(0, 1, 0)))
         XCTAssertEqual(over, try XCTUnwrap(before.raycast(from: center + V3(0.2, 3, 0.3), direction: V3(0, -1, 0))))
         XCTAssertGreaterThan(was.position.y - under.position.y, 0.02)
-        XCTAssertThrowsError(try ball.apply(SculptSymmetrize(axis: "w"))) { XCTAssertEqual("\($0)", "symmetrize axis must be x, y or z") }
+        XCTAssertThrowsError(try ball.apply(SculptSymmetrize(axis: "w"))) { XCTAssertEqual("\($0)", "Unknown symmetrize axis w. Use one of: x, y, z") }
         XCTAssertThrowsError(try ball.apply(SculptSymmetrize(pivot: V3(.infinity, 0, 0))))
         let edit = SculptSymmetrize(axis: "y", keep: .negative, pivot: V3(0, 1, 0))
         XCTAssertEqual(try JSONDecoder().decode(SculptSymmetrize.self, from: Data(try encoded(edit).utf8)), edit)

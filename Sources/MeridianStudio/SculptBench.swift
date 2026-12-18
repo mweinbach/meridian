@@ -64,6 +64,10 @@ enum SculptHandle: Equatable {
     /// The surface the live mesh shows: the scene's, or a stroke's or a preview's while one runs.
     private(set) var shown: Sculpt
     private(set) var live: LiveMesh
+    /// Per-part live meshes when a sculpt carries multiple materials (each shares
+    /// `live`'s vertex numbering with other parts' triangles collapsed).
+    private(set) var partLives: [Int: LiveMesh] = [:]
+    let splitParts: Bool
     /// Face groups that are neither drawn nor touched.
     private(set) var hidden: Set<Int32>
     private(set) var tints: (mask: Bool, groups: Bool)
@@ -89,15 +93,34 @@ enum SculptHandle: Equatable {
     var measures: [SculptMeasurePoint] = []
     var comparison: SculptComparisonOverlay?
 
-    init(entity: String, name: String, sculpt: Sculpt, hidden: Set<Int32> = [], mask: Bool = true, groups: Bool = false) throws {
+    init(entity: String, name: String, sculpt: Sculpt, hidden: Set<Int32> = [], mask: Bool = true, groups: Bool = false,
+         splitParts: Bool = false) throws {
         self.entity = entity
         self.name = name
+        self.splitParts = splitParts
         shown = sculpt
         live = try LiveMesh(sculpt.mesh())
         self.hidden = []
         tints = (false, false)
+        try rebuildPartLives()
         try setTints(mask: mask, groups: groups)
         try hide(hidden)
+    }
+
+    private func rebuildPartLives() throws {
+        guard splitParts else { partLives = [:]; return }
+        let parts = shown.partIndices
+        guard parts.count > 1 else { partLives = [:]; return }
+        let base = shown.mesh()
+        var next: [Int: LiveMesh] = [:]
+        for p in parts {
+            var mesh = try LiveMesh(base)
+            let all = 0..<mesh.triangleCount
+            let tris = shown.meshTriangles(all, hiding: hidden, onlyPart: p)
+            try mesh.updateTriangles([all], with: tris.indices, polygonEdges: tris.polygonEdges)
+            next[p] = mesh
+        }
+        partLives = next
     }
 
     /// Bring the live mesh to `next`: only the pages that differ when it has
@@ -112,9 +135,10 @@ enum SculptHandle: Equatable {
         shown = next
         let paint = tints
         tints = (false, false)
-        try setTints(mask: paint.mask, groups: paint.groups)
         let hiding = hidden
         hidden = []
+        try rebuildPartLives()
+        try setTints(mask: paint.mask, groups: paint.groups)
         try hide(hiding)
     }
 
@@ -131,6 +155,12 @@ enum SculptHandle: Equatable {
         let shrunk = nextV < live.vertexCount || nextT < live.triangleCount
         if next.isDynamicTopology && grew {
             try live.resize(vertices: max(live.vertexCount, nextV), triangles: max(live.triangleCount, nextT))
+            for p in partLives.keys.sorted() {
+                if var pm = partLives[p] {
+                    try pm.resize(vertices: max(pm.vertexCount, nextV), triangles: max(pm.triangleCount, nextT))
+                    partLives[p] = pm
+                }
+            }
         }
         if !update.vertexPages.isEmpty {
             let ranges = update.meshRanges(in: next)
@@ -138,10 +168,13 @@ enum SculptHandle: Equatable {
             vertices.reserveCapacity(ranges.reduce(0) { $0 + $1.count })
             for range in ranges { vertices += next.meshVertices(range) }
             try live.update(ranges, with: vertices)
+            for p in partLives.keys.sorted() { try partLives[p]?.update(ranges, with: vertices) }
         }
         if tints.mask || tints.groups {
             let ranges = update.paintRanges(in: next)
-            try live.tint(ranges, with: paint(ranges))
+            let colors = paint(ranges)
+            try live.tint(ranges, with: colors)
+            for p in partLives.keys.sorted() { try partLives[p]?.tint(ranges, with: colors) }
         }
         let needsTriangles = (update.topologyChanged && !update.trianglePages.isEmpty)
             || (!hidden.isEmpty && (!update.facePages.isEmpty || !update.trianglePages.isEmpty))
@@ -154,9 +187,19 @@ enum SculptHandle: Equatable {
                 edges += part.polygonEdges
             }
             try live.updateTriangles(ranges, with: indices, polygonEdges: edges)
+            for p in partLives.keys.sorted() {
+                var pIndices: [UInt32] = [], pEdges: [UInt8] = []
+                for range in ranges {
+                    let part = next.meshTriangles(range, hiding: hidden, onlyPart: p)
+                    pIndices += part.indices
+                    pEdges += part.polygonEdges
+                }
+                try partLives[p]?.updateTriangles(ranges, with: pIndices, polygonEdges: pEdges)
+            }
         }
         if next.isDynamicTopology && shrunk {
             try live.resize(vertices: nextV, triangles: nextT)
+            for p in partLives.keys.sorted() { try partLives[p]?.resize(vertices: nextV, triangles: nextT) }
         }
     }
 
@@ -164,9 +207,15 @@ enum SculptHandle: Equatable {
     func setTints(mask: Bool, groups: Bool) throws {
         guard tints != (mask, groups) else { return }
         tints = (mask, groups)
-        guard mask || groups else { live.clearTints(); return }
+        guard mask || groups else {
+            live.clearTints()
+            for p in partLives.keys.sorted() { partLives[p]?.clearTints() }
+            return
+        }
         let all = 0..<live.vertexCount
-        try live.tint([all], with: paint([all]))
+        let colors = paint([all])
+        try live.tint([all], with: colors)
+        for p in partLives.keys.sorted() { try partLives[p]?.tint([all], with: colors) }
     }
 
     /// Hide exactly the faces of `groups`.
@@ -176,10 +225,17 @@ enum SculptHandle: Equatable {
         let all = 0..<live.triangleCount
         let triangles = shown.meshTriangles(all, hiding: groups)
         try live.updateTriangles([all], with: triangles.indices, polygonEdges: triangles.polygonEdges)
+        for p in partLives.keys.sorted() {
+            let pTris = shown.meshTriangles(all, hiding: groups, onlyPart: p)
+            try partLives[p]?.updateTriangles([all], with: pTris.indices, polygonEdges: pTris.polygonEdges)
+        }
     }
 
     /// A stroke has ended: slow work catches up with the surface.
-    func settle() { live.settle() }
+    func settle() {
+        live.settle()
+        for p in partLives.keys.sorted() { partLives[p]?.settle() }
+    }
 
     /// The tint of each vertex of `ranges`: its face group's colour, darkened where it is masked.
     private func paint(_ ranges: [Range<Int>]) -> [VertexTint] {

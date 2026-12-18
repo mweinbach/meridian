@@ -54,6 +54,8 @@ struct SculptBrushSettings: Codable, Equatable {
     /// The power the pen's pressure is raised to before it is stored with a
     /// sample: below 1 answers a light touch sooner, above 1 needs a firmer one.
     var pressureCurve: Float = 1
+    /// How strongly pen tilt leans directional brushes, 0...1. Nil is 1.
+    var tiltStrength: Float?
     var autosmooth: Float = 0
     /// Nil follows the brush: clay builds up, the others hold one depth a stroke.
     var accumulate: Bool?

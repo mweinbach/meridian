@@ -32,7 +32,7 @@ struct SculptScript {
             let request = raw.trimmingCharacters(in: .whitespaces)
             guard !request.isEmpty, !request.hasPrefix("#") else { continue }
             var image: Data?
-            session.onRender = { frame, settings, _ in image = frame.png(settings: settings) }
+            session.onRender = { frame, settings, _ in image = frame.png(settings: settings, compress: true) }
             let started = Date()
             let response = try session.execute(Data(request.utf8))
             let seconds = Date().timeIntervalSince(started)

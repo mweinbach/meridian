@@ -77,15 +77,18 @@ extension Editor {
     func showSculptMode(in shown: Game) {
         syncSculptBench()
         guard let mode = sculptMode, let bench = sculptBench else { return }
-        shown.present(bench.live.mesh, for: mode.entity)
+        if bench.partLives.isEmpty {
+            shown.present([0: bench.live.mesh], for: mode.entity)
+        } else {
+            shown.present(bench.partLives.mapValues(\.mesh), for: mode.entity)
+        }
         var display = shown.modelingDisplay(for: mode.entity) ?? ModelingDisplay()
         display.view = playing ? ModelingView() : modelingView
         display.rings = []
         display.planes = []
         if !playing {
-            let scale = abs(Float(sculptPose?.scale.x ?? 1))
             if mode.tool.brush != nil, bench.gesture == nil, let hover = bench.hover {
-                display.addRing(at: hover.point, normal: hover.normal, radius: mode.radius * scale, symmetry: mode.symmetry)
+                display.addRing(at: hover.point, normal: hover.normal, radius: mode.radius, symmetry: mode.symmetry, objectSpace: true)
             }
             display.addPlanes(of: mode.symmetry)
         }
@@ -133,10 +136,26 @@ extension Editor {
         case .adjust(let strength, let from, _):
             let value = strength ? mode.current.strength : mode.radius
             if !strength, let hover = bench.hover {
-                let r = CGFloat(sculptPixels(mode.radius, at: hover.point, view: view))
-                stroke(NSBezierPath(ovalIn: CGRect(x: CGFloat(from.x) - r, y: CGFloat(from.y) - r, width: 2 * r, height: 2 * r)), tint, 1.4)
+                let n = normalized(hover.normal)
+                let ref = abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(0, 0, -1)
+                let up = normalized(ref - n * dot(ref, n)), right = cross(up, n)
+                let steps = 64, path = NSBezierPath()
+                var started = false
+                for i in 0...steps {
+                    let a = Float(i) * (2 * .pi / Float(steps))
+                    let pObj = hover.point + (right * cosf(a) + up * sinf(a)) * mode.radius
+                    guard let projected = view.project(sculptWorldPoint(pObj)) else { started = false; continue }
+                    if !started { path.move(to: point(projected)); started = true } else { path.line(to: point(projected)) }
+                }
+                if started { path.close() }
+                if !path.isEmpty {
+                    stroke(path, tint, 1.4, dashed: false)
+                } else {
+                    let r = CGFloat(sculptPixels(mode.radius, at: hover.point, view: view))
+                    stroke(NSBezierPath(ovalIn: CGRect(x: CGFloat(from.x) - r, y: CGFloat(from.y) - r, width: 2 * r, height: 2 * r)), tint, 1.4, dashed: false)
+                }
             }
-            sculptDrawLabel(strength ? String(format: "Strength %.2f", value) : String(format: "Radius %.4g m", value),
+            sculptDrawLabel(strength ? "Strength \(SculptFormat.number(Double(value)))" : "Radius \(SculptFormat.length(value))",
                             at: CGPoint(x: CGFloat(from.x) + 12, y: CGFloat(from.y) - 22), color: tint)
         default: break
         }
@@ -175,16 +194,21 @@ extension Editor {
         return true
     }
 
-    /// A few voxels of the remesh's size, standing at the surface point under the pointer and facing the eye.
+    /// A few voxels of the remesh's size, laid out in object space at the surface point under the pointer.
     private func drawCells(_ mode: SculptMode, at point: V3, view: ViewRays, stroke: (NSBezierPath, NSColor, CGFloat, Bool) -> Void) {
-        let size = Double((mode.remesh.size ?? proposedVoxelSize) * Float(sculptPose?.scale.x ?? 1))
-        let center = sculptWorldPoint(point), right = D3(view.camera.right) * size, up = D3(view.camera.up) * size
+        let size = mode.remesh.size ?? proposedVoxelSize
+        let n = sculptObjectNormal(-D3(view.camera.forward))
+        let ref = sculptObjectDirection(D3(view.camera.right))
+        let across = ref - n * dot(ref, n)
+        let right = dot(across, across) > 1e-8 ? normalized(across) : normalized(cross(abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(0, 0, -1), n))
+        let up = cross(n, right)
         let path = NSBezierPath(), cells = 4
         for i in 0...cells {
-            let t = Double(i) - Double(cells) / 2
-            let pairs = [(center + right * t - up * 2, center + right * t + up * 2), (center + up * t - right * 2, center + up * t + right * 2)]
+            let t = Float(i) - Float(cells) / 2
+            let pairs = [(point + right * (t * size) - up * (2 * size), point + right * (t * size) + up * (2 * size)),
+                         (point + up * (t * size) - right * (2 * size), point + up * (t * size) + right * (2 * size))]
             for (a, b) in pairs {
-                guard let p = view.project(a), let q = view.project(b) else { continue }
+                guard let p = view.project(sculptWorldPoint(a)), let q = view.project(sculptWorldPoint(b)) else { continue }
                 path.move(to: CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)))
                 path.line(to: CGPoint(x: CGFloat(q.x), y: CGFloat(q.y)))
             }
@@ -192,19 +216,22 @@ extension Editor {
         stroke(path, NSColor(srgbRed: 1, green: 0.74, blue: 0.36, alpha: 1), 1, false)
     }
 
-    /// A small equilateral-triangle patch of the dynamic topology detail size at the cursor's depth.
+    /// A small equilateral-triangle patch of the dynamic topology detail size in object space at the cursor.
     private func drawDetailPreview(_ mode: SculptMode, at point: V3, view: ViewRays, stroke: (NSBezierPath, NSColor, CGFloat, Bool) -> Void) {
         let ppm = sculptPixels(1, at: point, view: view)
-        let detailMeters = mode.detail.meters(radius: mode.radius, pixelsPerMeter: ppm)
-        let size = Double(detailMeters * Float(sculptPose?.scale.x ?? 1))
+        let size = mode.detail.meters(radius: mode.radius, pixelsPerMeter: ppm)
         let h = size * 0.8660254
-        let center = sculptWorldPoint(point), right = D3(view.camera.right), up = D3(view.camera.up)
+        let n = sculptObjectNormal(-D3(view.camera.forward))
+        let ref = sculptObjectDirection(D3(view.camera.right))
+        let across = ref - n * dot(ref, n)
+        let right = dot(across, across) > 1e-8 ? normalized(across) : normalized(cross(abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(0, 0, -1), n))
+        let up = cross(n, right)
         let path = NSBezierPath()
-        func proj(_ x: Double, _ y: Double) -> CGPoint? {
-            view.project(center + right * x + up * y).map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
+        func proj(_ x: Float, _ y: Float) -> CGPoint? {
+            view.project(sculptWorldPoint(point + right * x + up * y)).map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
         }
         // Two-row hexagonal cluster of equilateral triangles centered at the cursor.
-        let rings: [[(Double, Double)]] = [
+        let rings: [[(Float, Float)]] = [
             [(-size, 0), (-size * 0.5, h), (0, 0)],
             [(-size * 0.5, h), (size * 0.5, h), (0, 0)],
             [(size * 0.5, h), (size, 0), (0, 0)],

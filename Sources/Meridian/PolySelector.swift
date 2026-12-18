@@ -69,7 +69,7 @@ public struct PolySelector: Codable, Sendable, Equatable {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "selector")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(kind: try c.decode(String.self, forKey: .kind))
-        element = try c.decodeIfPresent(PolyElement.self, forKey: .element)
+        element = try StrictKeys.optionalChoice(PolyElement.self, in: c, forKey: .element, as: "selector element")
         indices = try c.decodeIfPresent([Int].self, forKey: .indices)
         direction = try c.decodeIfPresent(V3.self, forKey: .direction)
         angle = try c.decodeIfPresent(Float.self, forKey: .angle)
@@ -88,7 +88,9 @@ public struct PolySelector: Codable, Sendable, Equatable {
     /// Structural checks that need no mesh. Nesting is limited to 16 levels.
     public func validate(depth: Int = 0) throws {
         guard depth < 16 else { throw ModelingError("Selectors nest at most 16 levels") }
-        guard Self.kinds.contains(kind) else { throw ModelingError("Unknown selector: \(kind)") }
+        guard Self.kinds.contains(kind) else {
+            throw ModelingError("Unknown selector kind \(kind). Use one of: \(Self.kinds.joined(separator: ", "))")
+        }
         func finite(_ v: V3?) -> Bool { v.map { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite } != false }
         guard finite(direction), finite(low), finite(high), finite(point),
               angle.map({ $0.isFinite && (0...Float.pi).contains($0) }) != false,

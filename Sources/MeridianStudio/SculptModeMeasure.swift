@@ -69,7 +69,7 @@ extension Editor {
                 lines.line(to: CGPoint(x: CGFloat(b.x), y: CGFloat(b.y)))
                 let mid = (a + b) * 0.5
                 let dist = length(probes[i].position - probes[i - 1].position)
-                sculptDrawBadge(String(format: "%.4g m", dist), at: CGPoint(x: CGFloat(mid.x) + 4, y: CGFloat(mid.y) - 9), color: mint)
+                sculptDrawBadge(SculptFormat.length(dist), at: CGPoint(x: CGFloat(mid.x) + 4, y: CGFloat(mid.y) - 9), color: mint)
             }
             sculptStrokePath(lines, mint, 1.8)
         }
@@ -80,16 +80,16 @@ extension Editor {
             sculptStrokePath(NSBezierPath(ovalIn: CGRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)), mint, 1.8)
             var caption = "\(i + 1)"
             if let corner = measured.corners.first(where: { $0.at == i }) {
-                caption += String(format: " · %.1f°", corner.angle)
+                caption += " · \(SculptFormat.angle(corner.angle))"
             }
             sculptDrawBadge(caption, at: CGPoint(x: c.x + 8, y: c.y - 10), color: .white)
         }
         // Hover readout pill near the pointer.
         if let probe = bench.probe, let cursor = bench.cursor {
-            let thickness = probe.thickness.map { String(format: "%.4g m", $0) } ?? "open"
+            let thickness = probe.thickness.map(SculptFormat.length) ?? "open"
             let lines = [
-                String(format: "curv %+.2f /m · thick %@", probe.curvature, thickness),
-                String(format: "group %d · mask %.0f%%", probe.group, probe.mask * 100),
+                "curv \(SculptFormat.curvature(probe.curvature, places: 2)) · thick \(thickness)",
+                "group \(probe.group) · mask \(SculptFormat.percent(probe.mask))",
             ]
             sculptDrawBadge(lines.joined(separator: "\n"), at: CGPoint(x: CGFloat(cursor.x) + 14, y: CGFloat(cursor.y) - 44), color: gold, size: 10.5)
         }
@@ -110,9 +110,9 @@ struct SculptMeasureSection: View {
         if let probe = editor.sculptBench?.probe {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Under pointer").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Ink.gold)
-                Text(String(format: "pos (%.4g, %.4g, %.4g)", probe.position.x, probe.position.y, probe.position.z))
-                Text(String(format: "curv %+.3f /m · thick %@", probe.curvature, probe.thickness.map { String(format: "%.4g m", $0) } ?? "open"))
-                Text(String(format: "group %d · mask %.0f%%", probe.group, probe.mask * 100))
+                Text("pos \(SculptFormat.position(probe.position))")
+                Text("curv \(SculptFormat.curvature(probe.curvature, places: 3)) · thick \(probe.thickness.map(SculptFormat.length) ?? "open")")
+                Text("group \(probe.group) · mask \(SculptFormat.percent(probe.mask))")
             }.font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.text).padding(6).frame(maxWidth: .infinity, alignment: .leading).well()
         }
         if !probes.isEmpty {
@@ -123,7 +123,7 @@ struct SculptMeasureSection: View {
             }
             ForEach(Array(probes.enumerated()), id: \.offset) { i, probe in
                 HStack(spacing: 4) {
-                    Text(String(format: "%d. (%.3g, %.3g, %.3g)", i + 1, probe.position.x, probe.position.y, probe.position.z))
+                    Text("\(i + 1). \(SculptFormat.position(probe.position))")
                         .font(.system(size: 10.5)).monospacedDigit()
                     Spacer(minLength: 0)
                     GlyphButton("xmark", "Remove point") { editor.removeSculptMeasurePoint(at: i) }
@@ -132,13 +132,13 @@ struct SculptMeasureSection: View {
             if !measured.pairs.isEmpty {
                 Divider().padding(.vertical, 2)
                 ForEach(Array(measured.pairs.enumerated()), id: \.offset) { _, pair in
-                    Text(String(format: "%d→%d  %.4g m · Δn %.1f°", pair.from + 1, pair.to + 1, pair.distance, pair.normalAngle))
+                    Text("\(pair.from + 1)→\(pair.to + 1)  \(SculptFormat.length(pair.distance)) · Δn \(SculptFormat.angle(pair.normalAngle))")
                         .font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.mint)
                 }
             }
             if !measured.corners.isEmpty {
                 ForEach(Array(measured.corners.enumerated()), id: \.offset) { _, corner in
-                    Text(String(format: "∠ at %d  %.1f°", corner.at + 1, corner.angle))
+                    Text("∠ at \(corner.at + 1)  \(SculptFormat.angle(corner.angle))")
                         .font(.system(size: 10.5)).monospacedDigit().foregroundStyle(Ink.gold)
                 }
             }

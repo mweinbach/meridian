@@ -14,6 +14,7 @@ extension Assets {
         multires[key] = kept
         sculpts[key] = active
         meshes[key] = active.mesh()
+        if sculptPartMaterials[key] != nil { refreshPartMeshes(for: key) }
     }
 
     mutating func loadMultires(_ data: Data, as key: String, path: String) throws {
@@ -72,7 +73,9 @@ extension Game {
             let cage = try sculptSourcePolygons(source)
             built = try MultiresSculpt(cage: cage, levels: levels)
         }
-        return try createMultires(name, multires: built, path: path)
+        let result = try createMultires(name, multires: built, path: path)
+        attachSculptMaterials(from: source, to: name)
+        return result
     }
 
     /// Register an already-constructed `MultiresSculpt` in the scene's sculpt library under `name`.

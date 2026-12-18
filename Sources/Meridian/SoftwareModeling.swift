@@ -156,14 +156,36 @@ struct SoftwareModeling: @unchecked Sendable {
         if !source.look.rings.isEmpty || !source.look.planes.isEmpty {
             let pixel = depth * rowStep
             func band(_ d: Float, _ wide: Float) -> Float { 1 - softwareSmooth(0.75 * wide * pixel, 1.75 * wide * pixel, d) }
+            let rb0 = source.look.ringBasisX, rb1 = source.look.ringBasisY, rb2 = source.look.ringBasisZ
+            let rbDet = dot(rb0, cross(rb1, rb2))
             for i in 0..<source.look.rings.count {
                 let ring = source.look.rings[i]
-                guard dot(smooth, ring.normal) > -0.25 else { continue }
-                let d = length(p - ring.center)
+                let ringN: V3
+                if ring.objectSpace {
+                    let nObj = V3(dot(cross(rb1, rb2), smooth), dot(cross(rb2, rb0), smooth), dot(cross(rb0, rb1), smooth))
+                    ringN = normalized(rbDet < 0 ? -nObj : nObj)
+                } else {
+                    ringN = smooth
+                }
+                guard dot(ringN, ring.normal) > -0.25 else { continue }
+                let delta = p - ring.center
+                let d: Float
+                let invGrad: Float
+                if ring.objectSpace {
+                    let u = V3(dot(rb0, delta), dot(rb1, delta), dot(rb2, delta))
+                    d = length(u)
+                    let uHat = d > 1e-12 ? u / d : V3(1, 0, 0)
+                    let grad = rb0 * uHat.x + rb1 * uHat.y + rb2 * uHat.z
+                    invGrad = 1 / max(length(grad), 1e-12)
+                } else {
+                    d = length(delta)
+                    invGrad = 1
+                }
                 if d < ring.radius { color = mix(color, ModelingLook.brush, 0.06) }
-                color *= 1 - 0.45 * band(abs(d - ring.radius), 2.2)
-                color = mix(color, ModelingLook.brush, band(abs(d - ring.radius), 1))
-                if ring.inner > 0 { color = mix(color, ModelingLook.brush, 0.5 * band(abs(d - ring.inner), 1)) }
+                let off = abs(d - ring.radius) * invGrad
+                color *= 1 - 0.45 * band(off, 2.2)
+                color = mix(color, ModelingLook.brush, band(off, 1))
+                if ring.inner > 0 { color = mix(color, ModelingLook.brush, 0.5 * band(abs(d - ring.inner) * invGrad, 1)) }
             }
             for i in 0..<source.look.planes.count {
                 let plane = source.look.planes[i]

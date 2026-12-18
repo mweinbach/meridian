@@ -55,7 +55,7 @@ public struct SculptTrim: Codable, Sendable, Equatable {
         self.init(outline: try c.decode([V2].self, forKey: .outline),
                   lens: try c.decodeIfPresent(SculptLens.self, forKey: .lens),
                   view: try c.decodeIfPresent(InspectionView.self, forKey: .view),
-                  mode: try c.decodeIfPresent(Mode.self, forKey: .mode) ?? .remove,
+                  mode: try StrictKeys.optionalChoice(Mode.self, in: c, forKey: .mode, as: "trim mode") ?? .remove,
                   orthographic: try c.decodeIfPresent(Bool.self, forKey: .orthographic) ?? false,
                   detail: try c.decodeIfPresent(Float.self, forKey: .detail),
                   group: try c.decodeIfPresent(Int32.self, forKey: .group))
@@ -139,7 +139,7 @@ extension Sculpt {
             for sy in 0..<2 {
                 for sz in 0..<2 {
                     let c = V3(sx == 0 ? box.low.x : box.high.x, sy == 0 ? box.low.y : box.high.y, sz == 0 ? box.low.z : box.high.z)
-                    let z = dot(c - frame.eye, frame.forward)
+                    let z = frame.depth(c)
                     minZ = min(minZ, z)
                     maxZ = max(maxZ, z)
                 }
@@ -157,15 +157,12 @@ extension Sculpt {
             if trim.mode == .keep { throw ModelingError("The trim would remove the entire sculpt") }
             return SculptChange(emptyFor: self)
         }
-        let centerZ = max(span * 1e-3, dot((box.low + box.high) * 0.5 - frame.eye, frame.forward))
+        let centerZ = max(span * 1e-3, frame.depth((box.low + box.high) * 0.5))
         let k = polygon.count
         var cutterVerts: [Vertex] = []
         cutterVerts.reserveCapacity(2 * k)
         func point(for corner: ProjectedCorner, depth: Float) -> V3 {
-            let scaleDepth = trim.orthographic ? centerZ : depth
-            let reach = frame.extent * scaleDepth
-            let offset = frame.right * (Float(corner.x) * 2 * reach * frame.aspect) + frame.up * (Float(corner.y) * 2 * reach)
-            return frame.eye + frame.forward * depth + offset
+            frame.unproject(centered: V2(Float(corner.x), Float(corner.y)), depth: depth, scaleDepth: trim.orthographic ? centerZ : depth)
         }
         for c in polygon { cutterVerts.append(Vertex(position: point(for: c, depth: zNear), normal: -frame.forward, uv: .zero)) }
         for c in polygon { cutterVerts.append(Vertex(position: point(for: c, depth: zFar), normal: frame.forward, uv: .zero)) }

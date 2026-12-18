@@ -107,6 +107,8 @@ extension AgentSession {
                     guard model.animations.contains(clip), time >= 0 else { throw Fault("Choose a model clip and nonnegative time") }
                     parts = model.parts(animation: clip, time: time)
                 } else { parts = model.parts }
+            } else if let carried = game.sculptBackedParts(key) {
+                parts = carried
             } else if let mesh = game.mesh(key) {
                 let kind: SurfaceKind = game.groom(key) == nil && game.shapes[key]?.kind != "hair" ? .standard : .hair
                 let pigment = kind == .hair ? V3(0.058, 0.022, 0.009) : V3(repeating: 0.52)

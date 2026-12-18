@@ -147,7 +147,7 @@ struct BrushPanel: View {
             }), in: low...high).controlSize(.small).accessibilityLabel(label)
             NumberField(value: binding.wrappedValue) { value in
                 binding.wrappedValue = min(bounds.upperBound, max(bounds.lowerBound, value))
-            }.frame(width: 64)
+            }.frame(width: NumberField.sliderWidth(for: binding.wrappedValue, min: 64))
         }
     }
 }

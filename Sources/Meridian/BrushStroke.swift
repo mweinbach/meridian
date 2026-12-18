@@ -45,20 +45,61 @@ public struct BrushSample: Codable, Sendable, Equatable {
     public var normal: V3?
     /// Pen pressure 0...1.
     public var pressure: Float
+    /// Pen tilt in `-1...1` along each axis of the canonical surface tangent
+    /// frame (`BrushSample.tangentFrame(normal:)`). Nil when absent or unused.
+    public var tilt: V2?
+    /// Pen barrel rotation in radians (`±1000`), counterclockwise seen against
+    /// the surface normal. Nil when absent or unused.
+    public var rotation: Float?
 
-    public init(_ position: V3, normal: V3? = nil, pressure: Float = 1) {
+    public init(_ position: V3, normal: V3? = nil, pressure: Float = 1, tilt: V2? = nil, rotation: Float? = nil) {
         self.position = position
         self.normal = normal
         self.pressure = pressure
+        self.tilt = tilt
+        self.rotation = rotation
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case position, normal, pressure }
+    /// Canonical tangent axes on a surface facing `normal`, matching alpha stamps.
+    public static func tangentFrame(normal: V3) -> (right: V3, up: V3) {
+        let n = normalized(normal)
+        let axis: V3 = abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(0, 0, -1)
+        let up = normalized(axis - n * dot(axis, n))
+        return (cross(up, n), up)
+    }
+
+    static func isValidTilt(_ t: V2) -> Bool {
+        t.x.isFinite && t.y.isFinite && (-1...1).contains(t.x) && (-1...1).contains(t.y)
+    }
+
+    static func isValidRotation(_ r: Float) -> Bool {
+        r.isFinite && abs(r) <= 1000
+    }
+
+    static func lerpTilt(_ a: V2?, _ b: V2?, _ t: Float) -> V2? {
+        guard a != nil || b != nil else { return nil }
+        let start = a ?? .zero, end = b ?? .zero
+        return start + (end - start) * t
+    }
+
+    static func lerpRotation(_ a: Float?, _ b: Float?, _ t: Float) -> Float? {
+        guard a != nil || b != nil else { return nil }
+        let start = Double(a ?? 0), end = Double(b ?? 0), twoPi = 2.0 * Double.pi
+        var delta = (end - start).truncatingRemainder(dividingBy: twoPi)
+        if delta > .pi { delta -= twoPi }
+        if delta < -.pi { delta += twoPi }
+        return Float(start + delta * Double(t))
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case position, normal, pressure, tilt, rotation }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "brush sample")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(try c.decode(V3.self, forKey: .position), normal: try c.decodeIfPresent(V3.self, forKey: .normal),
-                  pressure: try c.decodeIfPresent(Float.self, forKey: .pressure) ?? 1)
+                  pressure: try c.decodeIfPresent(Float.self, forKey: .pressure) ?? 1,
+                  tilt: try c.decodeIfPresent(V2.self, forKey: .tilt),
+                  rotation: try c.decodeIfPresent(Float.self, forKey: .rotation))
     }
 }
 
@@ -103,11 +144,17 @@ public struct BrushSymmetry: Codable, Sendable, Equatable {
 
     public func validate() throws {
         let axes = ["x", "y", "z"]
-        guard mirror.allSatisfy(axes.contains), Set(mirror).count == mirror.count else {
+        if let bad = mirror.first(where: { !axes.contains($0) }) {
+            throw ModelingError("Unknown symmetry mirror axis \(bad). Use one of: x, y, z")
+        }
+        guard Set(mirror).count == mirror.count else {
             throw ModelingError("symmetry mirror takes x, y and z, each at most once")
         }
-        guard (1...64).contains(radial), axes.contains(axis) else {
-            throw ModelingError("symmetry radial must be 1...64 about axis x, y or z")
+        guard axes.contains(axis) else {
+            throw ModelingError("Unknown symmetry axis \(axis). Use one of: x, y, z")
+        }
+        guard (1...64).contains(radial) else {
+            throw ModelingError("symmetry radial must be 1...64")
         }
         guard PolyBuilder.valid(pivot) else { throw ModelingError("symmetry pivot is out of range") }
     }
@@ -214,8 +261,10 @@ public struct BrushStroke: Codable, Sendable, Equatable {
         guard samples.count <= Self.maximumSamples else { throw ModelingError("A stroke takes at most \(Self.maximumSamples) samples") }
         for (i, sample) in samples.enumerated() {
             guard PolyBuilder.valid(sample.position), (0...1).contains(sample.pressure),
-                  sample.normal.map({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) != false else {
-                throw ModelingError("Stroke sample \(i) needs a finite position and normal, and a pressure of 0...1")
+                  sample.normal.map({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) != false,
+                  sample.tilt.map(BrushSample.isValidTilt) != false,
+                  sample.rotation.map(BrushSample.isValidRotation) != false else {
+                throw ModelingError("Stroke sample \(i) needs a finite position and normal, pressure 0...1, tilt in -1...1 and rotation within ±1000")
             }
         }
         try symmetry.validate()
@@ -241,11 +290,13 @@ public struct BrushDab: Sendable, Equatable {
     public var travel: V3
     /// Counts from 0 over the whole stroke.
     public var index: Int
+    public var tilt: V2? = nil
+    public var rotation: Float? = nil
 
     /// The same dab placed by one copy of a symmetry.
     public func placed(_ copy: BrushSymmetry.Copy) -> BrushDab {
         BrushDab(position: copy.point(position), normal: normal.map(copy.direction), radius: radius, strength: strength,
-                 travel: copy.direction(travel), index: index)
+                 travel: copy.direction(travel), index: index, tilt: tilt, rotation: rotation)
     }
 }
 
@@ -275,7 +326,8 @@ public struct BrushSampler: Sendable {
         let radius = max(stroke.radius * scale(sample.pressure, stroke.pressureRadius), stroke.radius * 0.01)
         let result = BrushDab(position: sample.position, normal: sample.normal, radius: radius,
                               strength: stroke.strength * scale(sample.pressure, stroke.pressureStrength),
-                              travel: count == 0 ? .zero : sample.position - last, index: count)
+                              travel: count == 0 ? .zero : sample.position - last, index: count,
+                              tilt: sample.tilt, rotation: sample.rotation)
         last = sample.position
         remaining = radius * stroke.spacing
         count += 1
@@ -297,7 +349,9 @@ public struct BrushSampler: Sendable {
             let t = travelled / span
             let normal = from.normal.flatMap { a in sample.normal.map { normalized(mix(a, $0, t)) } }
             result.append(dab(BrushSample(mix(from.position, sample.position, t), normal: normal,
-                                          pressure: from.pressure + (sample.pressure - from.pressure) * t)))
+                                          pressure: from.pressure + (sample.pressure - from.pressure) * t,
+                                          tilt: BrushSample.lerpTilt(from.tilt, sample.tilt, t),
+                                          rotation: BrushSample.lerpRotation(from.rotation, sample.rotation, t))))
         }
         remaining -= span - travelled
         return result
@@ -318,7 +372,9 @@ public struct BrushSampler: Sendable {
             t = next
             let normal = from.normal.flatMap { a in sample.normal.map { normalized(mix(a, $0, t)) } }
             result.append(dab(BrushSample(mix(from.position, sample.position, t), normal: normal,
-                                          pressure: from.pressure + (sample.pressure - from.pressure) * t)))
+                                          pressure: from.pressure + (sample.pressure - from.pressure) * t,
+                                          tilt: BrushSample.lerpTilt(from.tilt, sample.tilt, t),
+                                          rotation: BrushSample.lerpRotation(from.rotation, sample.rotation, t))))
         }
         return result
     }

@@ -809,7 +809,8 @@ private final class Guides: NSView {
         let flags = event.modifierFlags
         if editor.posePointerDown(p, view: rays, shift: flags.contains(.shift), command: flags.contains(.command),
                                   option: flags.contains(.option)) { refreshGuides(); return }
-        if editor.sculptPointerDown(p, view: rays, keys: editor.sculptKeys(event), pressure: editor.sculptPressure(event)) { refreshGuides(); return }
+        if editor.sculptPointerDown(p, view: rays, keys: editor.sculptKeys(event), pressure: editor.sculptPressure(event),
+                                    tilt: editor.sculptTilt(event), rotation: editor.sculptRotation(event)) { refreshGuides(); return }
         if editor.weightPointerDown(p, view: rays, shift: flags.contains(.shift), option: flags.contains(.option)) { return }
         if event.type == .leftMouseDown, editor.paintPointerDown(p, view: rays, pressure: Editor.pressure(event),
                                                                  command: flags.contains(.command), option: flags.contains(.option)) { return }
@@ -951,7 +952,8 @@ private final class Guides: NSView {
     override func mouseDragged(with event: NSEvent) {
         if editor.playing { rightMouseDragged(with: event); return }
         if editor.posePointerDragged(pixel(event), view: rays) { track(pixel(event)); refreshGuides(); return }
-        if event.type == .leftMouseDragged, editor.sculptPointerDragged(pixel(event), view: rays, pressure: editor.sculptPressure(event)) {
+        if event.type == .leftMouseDragged, editor.sculptPointerDragged(pixel(event), view: rays, pressure: editor.sculptPressure(event),
+                                                                        tilt: editor.sculptTilt(event), rotation: editor.sculptRotation(event)) {
             track(pixel(event))
             refreshGuides()
             return

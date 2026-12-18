@@ -60,6 +60,14 @@ struct Assets {
     var renderMeshes: [String: Mesh] = [:]
     /// Landmarks and stroke counts of sculpts, by sculpt name.
     var sculptNotes: [String: SculptNotes] = [:]
+    /// Saved material references carried by sculpts (and shapes exported from them).
+    var sculptMaterials: [String: [SculptPartMaterial]] = [:]
+    /// Live resolved materials per part (preserving embedded textures while in memory).
+    var sculptPartMaterials: [String: [(material: Material, name: String?)]] = [:]
+    /// Cached per-part meshes for multi-part sculpts that carry materials.
+    var sculptPartMeshes: [String: [(part: Int, mesh: Mesh)]] = [:]
+    /// Cached per-part meshes for multi-part shapes that trace to sculpt materials.
+    var shapePartMeshes: [String: [(part: Int, mesh: Mesh)]] = [:]
     /// Authored skeletons and the shapes bound to them; each binding owns a model.
     var rigging = Rigging()
     var textures: [String: Texture2D] = [:]
@@ -81,6 +89,9 @@ struct Assets {
             grooms[key] = nil
             sculpts[key] = nil
             multires[key] = nil
+            sculptMaterials[key] = nil
+            sculptPartMaterials[key] = nil
+            sculptPartMeshes[key] = nil
             models[key] = nil
             textures[key] = nil
             probes[key] = nil
@@ -101,6 +112,9 @@ struct Assets {
         for key in shapes.keys {
             meshes[key] = nil
             renderMeshes[key] = nil
+            shapePartMeshes[key] = nil
+            sculptMaterials[key] = nil
+            sculptPartMaterials[key] = nil
         }
         shapes.removeAll()
         // Bindings are installed again once their shapes are rebuilt.
@@ -212,9 +226,12 @@ struct Assets {
             guard sounds[emitter.clip] != nil else { throw SceneError.missingAsset(emitter.clip) }
         }
         if let overrides = entity.partShading {
-            guard let model = models[entity.mesh] else { throw fail(id, "partShading needs a model mesh; \(entity.mesh) has no parts") }
-            if let part = overrides.keys.sorted().first(where: { !model.parts.indices.contains($0) }) {
-                throw fail(id, "partShading names part \(part), but \(entity.mesh) has parts 0...\(model.parts.count - 1)")
+            let count: Int
+            if let model = models[entity.mesh] { count = model.parts.count }
+            else if let mats = resolvedPartMaterials(for: entity.mesh), !mats.isEmpty { count = mats.count }
+            else { throw fail(id, "partShading needs a model mesh; \(entity.mesh) has no parts") }
+            if let part = overrides.keys.sorted().first(where: { !(0..<count).contains($0) }) {
+                throw fail(id, "partShading names part \(part), but \(entity.mesh) has parts 0...\(count - 1)")
             }
         }
         if let settings = entity.hair {

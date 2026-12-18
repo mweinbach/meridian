@@ -7,6 +7,10 @@ struct ModelingLook: Sendable {
     struct Ring: Sendable {
         var center, normal: V3
         var radius, inner: Float
+        /// When true, `radius` and `inner` are measured after mapping the camera-relative
+        /// offset through `ringBasis` into the entity's unscaled object space, and `normal`
+        /// is already an object-space unit normal.
+        var objectSpace: Bool
     }
 
     struct Plane: Sendable {
@@ -18,6 +22,8 @@ struct ModelingLook: Sendable {
 
     let view: ModelingView
     let rings: [Ring]
+    /// Rows of the matrix mapping a camera-relative offset back to the entity's unscaled object space.
+    let ringBasisX, ringBasisY, ringBasisZ: V3
     let planes: [Plane]
     /// Whether the mesh carries a tint for its vertices.
     var tinted: Bool
@@ -37,9 +43,21 @@ struct ModelingLook: Sendable {
         view = display.view
         self.tinted = tinted
         mirrored = draw.scale.x * draw.scale.y * draw.scale.z < 0
+        if let basis = display.inverseBasis {
+            ringBasisX = draw.rotate(basis.x)
+            ringBasisY = draw.rotate(basis.y)
+            ringBasisZ = draw.rotate(basis.z)
+        } else {
+            let inv = V3(draw.scale.x == 0 ? 1 : 1 / draw.scale.x, draw.scale.y == 0 ? 1 : 1 / draw.scale.y,
+                         draw.scale.z == 0 ? 1 : 1 / draw.scale.z)
+            ringBasisX = draw.rotate(V3(inv.x, 0, 0))
+            ringBasisY = draw.rotate(V3(0, inv.y, 0))
+            ringBasisZ = draw.rotate(V3(0, 0, inv.z))
+        }
         rings = display.rings.prefix(ModelingDisplay.mostRings).map {
-            Ring(center: draw.transform($0.point), normal: draw.transformNormal($0.normal),
-                 radius: max(0, $0.radius), inner: max(0, $0.innerRadius))
+            Ring(center: draw.transform($0.point),
+                 normal: $0.objectSpace ? normalized($0.normal) : draw.transformNormal($0.normal),
+                 radius: max(0, $0.radius), inner: max(0, $0.innerRadius), objectSpace: $0.objectSpace)
         }
         planes = display.planes.prefix(ModelingDisplay.mostPlanes).map { plane in
             let n = normalized(plane.normal), share = n * n

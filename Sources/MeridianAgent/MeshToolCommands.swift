@@ -135,6 +135,12 @@ extension AgentSession {
             guard model.parts.indices.contains(index) else { throw Fault("\(part) must be in 0..<\(model.parts.count)") }
             return [(index, model.parts[index])]
         }
+        if let carried = game.sculptBackedParts(name) {
+            guard a.fields[part] != nil else { return carried.enumerated().map { ($0.offset, $0.element) } }
+            let index = try a.integer(part, default: 0)
+            guard carried.indices.contains(index) else { throw Fault("\(part) must be in 0..<\(carried.count)") }
+            return [(index, carried[index])]
+        }
         guard let mesh = game.mesh(name) else { throw Fault("No mesh named \(name)", code: "notFound") }
         guard a.fields[part] == nil else { throw Fault("\(part) is only valid for model assets") }
         return [(0, Model.Part(mesh: mesh, material: Material()))]

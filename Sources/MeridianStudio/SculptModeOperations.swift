@@ -152,7 +152,8 @@ extension Editor {
         let size = sculpt.bounds.high - sculpt.bounds.low
         var mode = SculptMode(entity: item.id, name: item.mesh, radius: max(1e-4, size.max() * 0.06))
         if let file = SculptModeFile.read(in: root) { mode.take(file) }
-        do { sculptBench = try SculptBench(entity: item.id, name: item.mesh, sculpt: sculpt, mask: mode.showMask, groups: mode.showGroups) } catch {
+        let splitParts = !game.sculptMaterials(item.mesh).isEmpty
+        do { sculptBench = try SculptBench(entity: item.id, name: item.mesh, sculpt: sculpt, mask: mode.showMask, groups: mode.showGroups, splitParts: splitParts) } catch {
             report(error)
             return
         }
@@ -172,7 +173,7 @@ extension Editor {
         endSculptPreview(apply: false)
         saveSculptModeFile()
         for shown in [game, stage?.game].compactMap({ $0 }) {
-            shown.present(nil, for: mode.entity)
+            shown.present([:], for: mode.entity)
             if var display = shown.modelingDisplay(for: mode.entity) {
                 display.rings = []
                 display.planes = []
@@ -576,9 +577,7 @@ extension Editor {
     /// Cut the sculpt with a box or lasso drawn in viewport pixels and close the cut as one undo step.
     func trimSculptOutline(_ points: [V2], view: ViewRays, keep: Bool) {
         guard let mode = sculptMode else { return }
-        let camera = view.camera
-        let lens = SculptLens(eye: sculptObjectPoint(camera.position), forward: sculptObjectDirection(D3(camera.forward)),
-                              up: sculptObjectDirection(D3(camera.up)), fovY: camera.fovY, aspect: view.aspect)
+        let lens = sculptLens(for: view)
         let outline = points.map { $0 / view.size }
         let effectiveMode: SculptTrim.Mode = keep ? (mode.trim.mode == .remove ? .keep : .remove) : mode.trim.mode
         let capDetail: Float? = (mode.trim.refineCap && mode.detail.enabled)
@@ -642,6 +641,7 @@ extension Editor {
                 var recipe = ShapeRecipe(kind: "polygons")
                 recipe.base = result.mesh
                 try game.modelShape(recipe, as: key)
+                game.copySculptMaterials(from: mode.name, to: key)
                 try game.upsert(placedBeside(item, id: name(key), mesh: key, offset: D3(width * 1.2, 0, 0)))
             }
         } catch { report(error) }
@@ -662,6 +662,7 @@ extension Editor {
             guard shell.faceCount > 0 else { throw StudioError.message("Nothing is masked a half or more, so there is nothing to extract") }
             edit("Extract mask") { game in
                 try game.createSculpt(key, from: .polygons(shell), subdivide: draft.subdivide, path: path)
+                game.copySculptMaterials(from: mode.name, to: key)
                 try game.upsert(placedBeside(item, id: name(key), mesh: key, offset: .zero))
             }
         } catch { report(error) }
@@ -694,6 +695,25 @@ extension Editor {
     func sculptObjectDirection(_ d: D3) -> V3 {
         guard let pose = sculptPose else { return V3(d) }
         return normalized(V3(pose.rotation.transposed(d) / pose.scale))
+    }
+
+    func sculptObjectNormal(_ d: D3) -> V3 {
+        guard let pose = sculptPose else { return normalized(V3(d)) }
+        return normalized(V3(pose.rotation.transposed(d) * pose.scale))
+    }
+
+    func sculptLens(for view: ViewRays) -> SculptLens {
+        let camera = view.camera
+        guard let pose = sculptPose else {
+            return SculptLens(eye: V3(camera.position), forward: camera.forward, up: camera.up, fovY: camera.fovY, aspect: view.aspect)
+        }
+        let scale = V3(pose.scale)
+        let validScale = (0..<3).allSatisfy({ scale[$0].isFinite && abs(scale[$0]) >= 1e-6 && abs(scale[$0]) <= 1e9 })
+        return SculptLens(eye: sculptObjectPoint(camera.position),
+                          forward: V3(pose.rotation.transposed(D3(camera.forward))),
+                          up: V3(pose.rotation.transposed(D3(camera.up))),
+                          fovY: camera.fovY, aspect: view.aspect,
+                          scale: validScale && scale != V3(repeating: 1) ? scale : nil)
     }
 
     func sculptWorldPoint(_ p: V3) -> D3 {

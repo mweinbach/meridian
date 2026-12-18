@@ -89,6 +89,7 @@ extension Assets {
         meshes[key] = try recipe.buildWithMultires(start: shapeStart(recipe), inputs: shapeInputs(recipe))
         renderMeshes[key] = nil
         shapes[key] = recipe
+        refreshPartMeshes(for: key)
         try rebuildDependants(of: key)
     }
 
@@ -99,6 +100,7 @@ extension Assets {
             do { meshes[name] = try recipe.buildWithMultires(start: shapeStart(recipe), inputs: shapeInputs(recipe)) }
             catch { throw ModelingError("Shape \(name), which reads \(key), no longer builds: \(error)") }
             renderMeshes[name] = nil
+            refreshPartMeshes(for: name)
         }
         try rebind(shapes: [key] + ShapeDependencies.dependants(of: key, in: shapes))
     }
@@ -148,6 +150,7 @@ extension Game {
         updated.shapes[key] = nil
         updated.meshes[key] = nil
         updated.renderMeshes[key] = nil
+        updated.clearSculptMaterials(for: key)
         assets = updated
     }
 

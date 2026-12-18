@@ -129,6 +129,25 @@ extension Game {
         if modelingStage.looks[entity]?.isEmpty == true { modelingStage.looks[entity] = nil }
     }
 
+    /// Shows the given live meshes for one entity, keeping existing `LivePose`
+    /// caches for parts still present and clearing any part omitted.
+    public func present(_ meshes: [Int: Mesh], for entity: String) {
+        if var existing = modelingStage.meshes[entity] {
+            for part in existing.keys where meshes[part] == nil {
+                existing[part] = nil
+                modelingStage.poses[entity]?[part] = nil
+            }
+            for (part, mesh) in meshes {
+                existing[part] = mesh
+                if mesh.live == nil { modelingStage.poses[entity]?[part] = nil }
+            }
+            modelingStage.meshes[entity] = existing.isEmpty ? nil : existing
+        } else if !meshes.isEmpty {
+            modelingStage.meshes[entity] = meshes
+        }
+        if modelingStage.poses[entity]?.isEmpty == true { modelingStage.poses[entity] = nil }
+    }
+
     /// Shows every part of an entity with its own material again.
     public func removeLooks(from entity: String) { modelingStage.looks[entity] = nil }
 
@@ -193,8 +212,11 @@ extension Game {
             return V3(x, y * cx - p.z * sx, y * sx + p.z * cx)
         }
         var draw = draw
-        draw.display = display.mapped(point: { rotate($0 * scale) }, direction: { rotate($0 / scale) },
-                                      along: { rotate($0 * scale) })
+        var mapped = display.mapped(point: { rotate($0 * scale) }, direction: { rotate($0 / scale) },
+                                    along: { rotate($0 * scale) })
+        let inv = V3(scale.x == 0 ? 1 : 1 / scale.x, scale.y == 0 ? 1 : 1 / scale.y, scale.z == 0 ? 1 : 1 / scale.z)
+        mapped.inverseBasis = (rotate(V3(inv.x, 0, 0)), rotate(V3(0, inv.y, 0)), rotate(V3(0, 0, inv.z)))
+        draw.display = mapped
         return draw
     }
 

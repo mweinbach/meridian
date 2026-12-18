@@ -118,6 +118,8 @@ enum StudioError: LocalizedError {
     @Published var missionStep = 0 { didSet { invalidate() } }
     @Published var showingDirector = false
     @Published var showingHistory = false
+    /// Non-nil when older sculpt undo steps were dropped to stay under the sculpt undo budget.
+    @Published var historyNotice: String?
     @Published var showingMaterials = false
     /// Material swatches and USD transfers; see MaterialStudio.swift.
     let materialStudio = MaterialStudio()
@@ -245,6 +247,7 @@ enum StudioError: LocalizedError {
         modelingView = ModelingViewFile.read(in: root) ?? ModelingView()
         sceneName = name
         history.clear()
+        historyNotice = nil
         transform = nil
         meshEdit = nil
         snapIndicator = nil
@@ -412,8 +415,17 @@ enum StudioError: LocalizedError {
         }
     }
 
+    private func pushHistory(_ record: HistoryRecord) {
+        let dropped = history.push(record)
+        guard dropped > 0 else { return }
+        let total = history.droppedSculptSteps
+        let limit = ByteCountFormatter.string(fromByteCount: Int64(history.sculptBudget), countStyle: .memory)
+        let noun = total == 1 ? "sculpt undo step" : "sculpt undo steps"
+        historyNotice = "Dropped \(total) oldest \(noun) to stay under the \(limit) limit"
+    }
+
     /// Keep a step made outside the scene, such as a paint stroke.
-    func record(_ step: HistoryRecord) { history.push(step); changed() }
+    func record(_ step: HistoryRecord) { pushHistory(step); changed() }
     /// Update session-only history metadata such as sculpt checkpoints.
     func updateHistory(_ body: (inout History) -> Void) { body(&history); objectWillChange.send() }
 
@@ -447,7 +459,7 @@ enum StudioError: LocalizedError {
     /// Record a step made in place outside `edit`, such as a sculpt stroke, as one undo step.
     func record(_ label: String, _ change: HistoryRecord.Change, before: EditorState) {
         token = UUID()
-        history.push(HistoryRecord(label: label, change: change, before: before, after: editorState, coalesce: nil, time: Date()))
+        pushHistory(HistoryRecord(label: label, change: change, before: before, after: editorState, coalesce: nil, time: Date()))
         changed()
     }
 
@@ -460,7 +472,7 @@ enum StudioError: LocalizedError {
         if local && deltas.isEmpty && opening == old.image.state.opening { return }
         token = UUID()
         let change: HistoryRecord.Change = local ? .entities(deltas, residual: SceneBytes.residualHash(after)) : .scene(old.image)
-        history.push(HistoryRecord(label: label ?? describe(deltas, local: local), change: change,
+        pushHistory(HistoryRecord(label: label ?? describe(deltas, local: local), change: change,
                                    before: old.image.state, after: editorState, coalesce: coalesce, time: Date()))
         changed()
     }
@@ -557,7 +569,7 @@ enum StudioError: LocalizedError {
             record.after = editorState
             record.label = label ?? record.label
             record.time = Date()
-            history.push(record)
+            pushHistory(record)
             changed()
             return true
         } catch {
