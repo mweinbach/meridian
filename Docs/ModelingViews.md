@@ -181,4 +181,3 @@ These rows add to a plain scene frame of 1.1 to 1.3 ms. On Metal 4.1 the same vi
 - Two walls closer together than about a hundred-thousandth of their distance from the camera can show the far one through the near one in a modeling view.
 - At most 8 rings and 8 planes a draw, and 16 pictures a sheet.
 - In Studio the view applies to the one selected object, and the camera's post effects, such as bloom and grading, still apply to it.
-- The software renderer's sky is paler than Metal's, in every view.
