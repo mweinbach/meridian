@@ -189,7 +189,7 @@ enum SculptFixtures {
                                 sunColor: V3(4.2, 3.74, 3.28), fogDensity: 0, lights: aim == nil ? [fill] : [])
         stage.shadowRadius = 2.8
         let settings = try RenderSettings(width: size, height: size)
-        return SoftwareRenderer().render(stage, settings: settings).png(settings: settings)
+        return SoftwareRenderer().render(stage, settings: settings).png(settings: settings, compress: true)
     }
 
     /// The surface itself with no renderer between: seen straight on along `direction`, lit from the upper left

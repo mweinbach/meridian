@@ -267,7 +267,7 @@ extension AgentSession {
                       point: gap.point, move: gap.move)
             }, picture: shown)
         if let output = try a.optionalString("png") {
-            try image.png(settings: settings).write(to: file(output, suffix: ".png"), options: .atomic)
+            try image.png(settings: settings, compress: true).write(to: file(output, suffix: ".png"), options: .atomic)
             report.png = output
         }
         try onRender?(image, settings, nil)

@@ -1,16 +1,16 @@
 import Foundation
 
 extension HDRFrame {
-    /// Lossless sRGB PNG. One uncompressed DEFLATE block per row: our maximum
-    /// render width fits a row and its filter byte within the UInt16 block size.
-    public func png(settings: RenderSettings) -> Data {
+    /// Lossless sRGB PNG. Pass `compress: true` to zlib-compress the scanlines when
+    /// `zlib` is available; the default writes uncompressed blocks for speed.
+    public func png(settings: RenderSettings, compress: Bool = false) -> Data {
         let width = settings.width, height = settings.height
         let row = 3 * width
         let rgb = [UInt8](unsafeUninitializedCapacity: row * height) { buffer, initialized in
             encode(settings, into: buffer, components: 3)
             initialized = buffer.count
         }
-        return Self.png(width: width, height: height, rgb: rgb)
+        return Self.png(width: width, height: height, rgb: rgb, compress: compress)
     }
 
     /// Encode packed 8-bit sRGB triples in top-to-bottom row order. Dimensions must

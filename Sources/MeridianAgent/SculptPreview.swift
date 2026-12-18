@@ -175,7 +175,7 @@ extension AgentSession {
             }
             if let difference { report.difference = .init(outward: difference.outward, inward: difference.inward, full: difference.full) }
             if let output = try p.optionalString("png") {
-                try image.png(settings: settings).write(to: file(output, suffix: ".png"), options: .atomic)
+                try image.png(settings: settings, compress: true).write(to: file(output, suffix: ".png"), options: .atomic)
                 report.png = output
             }
             try onRender?(image, settings, nil)
