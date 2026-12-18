@@ -52,7 +52,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var smooth: Int?
     /// `voxelRemesh`: merge flat areas into larger quads, 0...1.
     public var adaptivity: Float?
-    /// `voxelRemesh`: thickness for open sheets in meters; 0 lets them vanish.
+    /// `voxelRemesh`: thickness for open sheets in meters; 0 closes every piece by winding number, so flat sheets vanish.
     public var shell: Float?
     /// `voxelRemesh`: carry parts, UVs, sharp edges and creases over from the input (default true).
     public var transfer: Bool?
@@ -173,7 +173,7 @@ extension PolyEdit {
                         "project": "pull toward the input, 0...1, default 0", "smooth": "smoothing rounds, default 0",
                         "adaptivity": "merge flat areas into larger quads, 0...1, default 0",
                         "axis": "x | y | z: mirror exactly across that plane through the origin",
-                        "shell": "thickness for open sheets in meters, default 1.5 voxels, 0 lets them vanish",
+                        "shell": "thickness for open sheets in meters, default 1.5 voxels; 0 closes every piece by winding number",
                         "transfer": "carry parts, UVs, sharp edges and creases from the input, default true"],
     ]
 

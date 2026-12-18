@@ -14,7 +14,7 @@ extension Catalog {
             "smooth": "rounds of volume-keeping smoothing, 0...100, default 0",
             "adaptivity": "merge quads in flat areas into larger quads, 0...1, default 0",
             "symmetry": "x, y or z: mirror exactly across that plane through the origin, keeping the positive side",
-            "shell": "thickness in metres given to open sheets, default 1.5 voxels; 0 lets sheets vanish",
+            "shell": "thickness in metres given to open sheets, pieces whose holes cover a fifth of their area or more; default 1.5 voxels; 0 closes every piece by winding number instead, so flat sheets vanish",
             "transfer": "carry parts, UVs, sharp edges and creases from the input, default true. False writes one part",
             "threads": "worker threads 1...64, default every core. The result is the same for any count",
             "previewOnly": "report the voxel size, lattice and predicted quads, vertices and bytes without building or writing",
