@@ -265,4 +265,42 @@ final class QuadRemeshRobustTests: XCTestCase {
         XCTAssertGreaterThan(moved, 0)
         XCTAssertTrue(grid.flipped.isEmpty, "untangle should move the free vertex back into its kernel")
     }
+
+    func testRelaxStretchedDoesNotShearRectangles() {
+        // One free ring of 4 vertices around a 3:1 aspect rectangular cylinder between two pinned rings.
+        // Without the corner-angle guard, shifting a middle vertex along the ring lengthens the vertical
+        // sides and lowers the opposite-side ratio by shearing the rectangles into parallelograms.
+        var cage = QuadCage()
+        let sides = 4, r = 3.0 / (2.0 * Double.pi / Double(sides))
+        for (row, y) in [0.0, 1.0, 2.0].enumerated() {
+            for i in 0..<sides {
+                let a = 2.0 * Double.pi * Double(i) / Double(sides)
+                cage.position.append(D3(r * cos(a), y, r * sin(a)))
+                cage.hold.append(row == 1 ? .free : .point)
+                cage.triangle.append(0)
+            }
+        }
+        for row in 0..<2 {
+            for i in 0..<sides {
+                let j = (i + 1) % sides
+                let a = Int32(row * sides + i), b = Int32(row * sides + j)
+                let c = Int32((row + 1) * sides + j), d = Int32((row + 1) * sides + i)
+                cage.quads.append(SIMD4(a, b, c, d))
+                cage.lines.append(row == 0 ? 0x11 : 0x44)
+            }
+        }
+        cage.relaxStretched(above: 2.4, rounds: 8) { pts, _ in
+            pts.map { p in
+                let rad = hypot(p.x, p.z)
+                return rad > 0 ? D3(p.x * r / rad, p.y, p.z * r / rad) : p
+            }
+        }
+        for q in cage.quads {
+            let p = [cage.position[Int(q.x)], cage.position[Int(q.y)], cage.position[Int(q.z)], cage.position[Int(q.w)]]
+            for k in 0..<4 {
+                let cosAngle = abs(QuadMath.dot(QuadMath.unit(p[(k + 1) & 3] - p[k]), QuadMath.unit(p[(k + 3) & 3] - p[k])))
+                XCTAssertLessThanOrEqual(cosAngle, 0.27, "clean rectangles must not be sheared into parallelograms")
+            }
+        }
+    }
 }
