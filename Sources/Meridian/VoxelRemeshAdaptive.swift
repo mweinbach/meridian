@@ -266,6 +266,7 @@ struct VoxelAdaptive {
         skin.fitted = keep.map { skin.fitted[$0] }
         skin.centres = keep.map { skin.centres[$0] }
         skin.feature = keep.map { s.feature[$0] }
+        if !skin.planes.isEmpty { (skin.planes, skin.lines) = (keep.map { skin.planes[$0] }, keep.map { skin.lines[$0] }) }
         skin.cells = keep.map { skin.cells[$0] }
         if !skin.mirror.isEmpty { skin.mirror = keep.map { map[Int(s.mirror[$0])] } }
         var quads: [SIMD4<Int32>] = [], axes: [UInt8] = []
