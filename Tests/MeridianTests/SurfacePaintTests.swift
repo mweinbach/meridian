@@ -492,8 +492,8 @@ final class SurfacePaintSpeedTests: XCTestCase {
         print(String(format: "SurfacePaint 4096: open %.2f s, dab median %.2f ms, 95th %.2f ms, worst %.2f ms, first %.2f ms, %d tiles per dab at most, 1000 strokes replay %.2f s, 5 maps %.2f s, %d MB resident",
                      open, median * 1000, late * 1000, worst * 1000, times[0] * 1000, tiles.dropFirst().max()!, replay, write, replayed.residentBytes / 1_000_000))
         XCTAssertEqual(maps.count, 5)
-        // The dab target was set on Apple silicon; a CI runner only reports it.
-        if recordedHere { XCTAssertLessThan(median, 0.008) }
+        // The dab target was set on Apple silicon outside CI; a CI runner only reports it.
+        if timedHere { XCTAssertLessThan(median, 0.008) }
         XCTAssertLessThan(replay, 10)
     }
 }

@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 
 /// Call before checking a value recorded from one run: a checksum, or where a
@@ -10,7 +11,7 @@ func skipUnlessRecordedHere() throws {
     #endif
 }
 
-/// True where the recorded values and speed limits were measured: Apple silicon.
+/// True where the recorded values were measured: Apple silicon.
 /// Elsewhere a test still runs its checks of shape and rules, and loosens only
 /// what another math library or a slower machine moves.
 let recordedHere: Bool = {
@@ -20,3 +21,8 @@ let recordedHere: Bool = {
     return false
     #endif
 }()
+
+/// True where the speed limits were measured: Apple silicon outside a CI
+/// runner. A shared runner's virtual machine runs several times slower and
+/// varies from run to run, so there a test only reports its times.
+let timedHere: Bool = recordedHere && ProcessInfo.processInfo.environment["CI"] == nil
