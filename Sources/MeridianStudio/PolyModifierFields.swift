@@ -166,6 +166,19 @@ extension PolyEdit {
             }
             return all + gradientFields
         case "quadRemesh": return quadRemeshFields
+        case "multires":
+            // Nil levels follow the sculpt: the viewport shows its active level, renders the viewport level.
+            let levels = (0...MultiresSculpt.maximumLevel).map(String.init)
+            return [Field(id: "Sculpt", control: .text({ $0.modifier.sculpt ?? "" }, { edit, text in
+                        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !name.isEmpty { edit.modifier.sculpt = String(name.prefix(160)) }
+                    })),
+                    Field(id: "Viewport level", control: .choice(["sculpt"] + levels, { $0.modifier.level.map(String.init) ?? "sculpt" }, {
+                        $0.modifier.level = Int($1)
+                    })),
+                    Field(id: "Render level", control: .choice(["viewport"] + levels, { $0.modifier.renderLevel.map(String.init) ?? "viewport" }, {
+                        $0.modifier.renderLevel = Int($1)
+                    }))]
         case "voxelRemesh":
             let by = Field(id: "Voxels by", control: .choice(["resolution", "size", "quads"], { $0.voxelTarget }, { edit, target in
                 edit.modifier.resolution = target == "resolution" ? edit.modifier.resolution ?? 128 : nil
@@ -286,6 +299,10 @@ extension PolyEdit {
             if mode != "texture", let seed = modifier.seed { parts.append("seed \(seed)") }
             if modifier.gradient != nil { parts.append("faded") }
         case "quadRemesh": parts += quadRemeshValues
+        case "multires":
+            parts.append(modifier.sculpt ?? "no sculpt")
+            parts.append(modifier.level.map { "level \($0)" } ?? "sculpt level")
+            if let render = modifier.renderLevel { parts.append("render \(render)") }
         case "voxelRemesh":
             if let size = modifier.size { parts.append("voxel \(Self.metres(size))") }
             else if let count { parts.append("about \(count) quads") }

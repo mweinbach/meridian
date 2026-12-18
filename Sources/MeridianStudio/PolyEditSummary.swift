@@ -70,6 +70,7 @@ extension PolyEdit {
         "boolean": "Boolean", "decimate": "Decimate", "repair": "Repair", "unwrap": "Unwrap",
         "limitedDissolve": "Limited dissolve", "spin": "Spin", "extrudeAlong": "Extrude along path",
         "deform": "Deform", "displace": "Displace", "quadRemesh": "Quad remesh", "voxelRemesh": "Voxel remesh",
+        "multires": "Multires",
     ].merging(deformerTitles) { first, _ in first }.merging(uvTitles) { old, _ in old }.merging(retopologyTitles) { first, _ in first }
 
     static let symbols: [String: String] = [
@@ -87,6 +88,7 @@ extension PolyEdit {
         "extrudeAlong": "point.topleft.down.to.point.bottomright.curvepath", "deform": "wave.3.right", "displace": "water.waves",
         "quadRemesh": "square.grid.3x3.square",
         "voxelRemesh": "cube.transparent",
+        "multires": "square.3.layers.3d",
     ].merging(deformerSymbols) { first, _ in first }.merging(uvSymbols) { old, _ in old }.merging(retopologySymbols) { first, _ in first }
 
     var title: String {
@@ -177,7 +179,7 @@ extension PolyEdit {
     }
 
     /// Kinds that always act on the whole mesh and never read `select`.
-    static let whole: Set<String> = ["mirror", "array", "solidify", "subdivide", "boolean", "decimate", "repair", "voxelRemesh",
+    static let whole: Set<String> = ["mirror", "array", "solidify", "subdivide", "boolean", "decimate", "repair", "voxelRemesh", "multires",
                                      "wireframe", "weld", "weightedNormals", "edgeSplit"]
 
     /// One line for a stack row: values, then what the edit acts on.

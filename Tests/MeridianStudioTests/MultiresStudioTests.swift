@@ -15,6 +15,33 @@ final class MultiresStudioTests: XCTestCase {
         return (editor, ViewRays(camera: editor.game.camera, size: V2(800, 600)), mode.name)
     }
 
+    /// The mesh tool row adds a multires entry that reads a multires sculpt made from the shape,
+    /// so its detail rides on the shape's stack; with no such sculpt it says how to make one.
+    @MainActor func testMeshToolAddsAMultiresEntryForAMatchingSculpt() throws {
+        let editor = try meshEditor()
+        editor.enterMeshEdit()
+        editor.message = nil
+        editor.runMeshTool("multires")
+        XCTAssertNotNil(editor.message)
+        XCTAssertTrue(try session(editor).edits.isEmpty)
+        editor.leaveMeshEdit()
+
+        _ = try editor.game.createMultires("crate detail", from: .shape("crate"), levels: 1,
+                                           path: "Sculpts/crate-detail.\(Sculpt.fileExtension)")
+        editor.enterMeshEdit()
+        editor.message = nil
+        let faces = try session(editor).mesh.faceCount
+        editor.runMeshTool("multires")
+        XCTAssertNil(editor.message)
+        let edits = try session(editor).edits
+        XCTAssertEqual(edits.map(\.kind), ["multires"])
+        XCTAssertEqual(edits.first?.modifier.sculpt, "crate detail")
+        XCTAssertEqual(try session(editor).mesh.faceCount, faces * 4)
+        XCTAssertEqual(editor.history.undo.last?.label, edits.first?.label)
+        XCTAssertEqual(edits.first?.detail, "crate detail · sculpt level")
+        XCTAssertEqual(edits.first?.fields.map(\.id), ["Sculpt", "Viewport level", "Render level"])
+    }
+
     @MainActor func testSculptThisMultiresKeysAndUndoSteps() throws {
         let (editor, view, name) = try multiresEditor(levels: 2)
         XCTAssertEqual(editor.game.multires(name)?.activeLevel, 2)

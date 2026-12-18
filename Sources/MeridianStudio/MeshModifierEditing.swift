@@ -98,6 +98,23 @@ extension Editor {
         }
     }
 
+    /// A multires entry that reads the first multires sculpt whose cage has this mesh's topology,
+    /// so the detail sculpted on it rides on the shape. Without one it says how to make one.
+    func addMeshMultires() {
+        guard let session = meshSession, session.operation == nil else { return }
+        let mesh = session.mesh
+        guard let name = game.multiresSculpts.keys.sorted().first(where: { name in
+            let cage = game.multiresSculpts[name]!.cage
+            return cage.vertexCount == mesh.vertexCount && cage.faceStart == mesh.faceStart && cage.corners == mesh.corners
+        }) else {
+            message = "A multires entry needs a multires sculpt made from this mesh; subdivide one in Sculpt mode first."
+            return
+        }
+        var edit = PolyEdit(kind: "multires")
+        edit.modifier.sculpt = name
+        applyMeshEdit(edit)
+    }
+
     private func operandBounds(_ name: String) -> (low: V3, high: V3) {
         let points = (game.mesh(name).map { [$0] } ?? game.model(name)?.parts.map(\.mesh) ?? []).flatMap { $0.vertices.map(\.position) }
         guard let first = points.first else { return (V3(repeating: -0.5), V3(repeating: 0.5)) }
@@ -168,6 +185,9 @@ extension MeshTool {
         },
         MeshTool("shrinkwrap", PolyEdit.titles["shrinkwrap"]!, symbol: PolyEdit.symbols["shrinkwrap"], in: .modifiers) {
             $0.addMeshShrinkwrap()
+        },
+        MeshTool("multires", PolyEdit.titles["multires"]!, symbol: PolyEdit.symbols["multires"], in: .modifiers) {
+            $0.addMeshMultires()
         },
         .edit("smooth", in: .modifiers, whole: true) { edit, _ in edit.count = 4 },
         .edit("lattice", in: .modifiers, whole: true) { edit, session in

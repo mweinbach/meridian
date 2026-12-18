@@ -267,6 +267,9 @@ final class MeshEditToolTests: XCTestCase {
         // So does a shrinkwrap.
         XCTAssertNotNil(MeshTool.named("shrinkwrap"))
         reached.insert("shrinkwrap")
+        // A multires entry reads a multires sculpt of the mesh; MultiresStudioTests adds one.
+        XCTAssertNotNil(MeshTool.named("multires"))
+        reached.insert("multires")
         // The retopology kinds draw on a target; RetopologyStudioTests runs each of their tools on one.
         for kind in PolyEdit.retopologyKinds { XCTAssertNotNil(MeshTool.named(kind), kind); reached.insert(kind) }
         XCTAssertEqual(reached, Set(PolyEdit.kinds))
