@@ -276,6 +276,7 @@ struct SculptMode: Equatable {
     var filter = SculptFilterDraft()
     var transform = SculptTransformDraft()
     var remesh = SculptRemeshDraft()
+    var multires = SculptMultiresDraft()
     /// Thickness of an extracted shell in meters.
     var thickness: Float = 0.01
     var references: [SculptReference] = []

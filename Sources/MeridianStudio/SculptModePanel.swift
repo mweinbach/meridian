@@ -18,7 +18,8 @@ struct SculptModePanel: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(mode?.entity ?? "").font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     if let sculpt = mode.flatMap({ editor.game.sculpt($0.name) }) {
-                        Text("\(sculpt.vertexCount.formatted()) vertices · \(sculpt.faceCount.formatted()) faces")
+                        let prefix = mode.flatMap({ editor.game.multires($0.name) }).map { "Level \($0.activeLevel)/\($0.maxLevel) · " } ?? ""
+                        Text("\(prefix)\(sculpt.vertexCount.formatted()) vertices · \(sculpt.faceCount.formatted()) faces")
                             .font(.system(size: 10)).foregroundStyle(Ink.muted)
                     }
                 }
@@ -42,6 +43,9 @@ struct SculptModePanel: View {
                         GroupPanel("Face groups", "square.grid.2x2") { groups(mode) }
                         GroupPanel("Filter", "slider.horizontal.3", expanded: false) { filter(mode) }
                         GroupPanel("Transform", "move.3d", expanded: mode.tool == .transform) { transform(mode) }
+                        GroupPanel("Multiresolution", "square.3.layers.3d", expanded: editor.game.multires(mode.name) != nil) {
+                            SculptMultiresPanel(editor: editor, mode: mode)
+                        }
                         GroupPanel("Remesh", "square.grid.3x3.square", expanded: false) { remesh(mode) }
                         GroupPanel("Reference pictures", "photo.on.rectangle", expanded: !mode.references.isEmpty) { references(mode) }
                     }.padding(.bottom, 14)
@@ -441,13 +445,20 @@ struct SculptThisForm: View {
     let source: SculptSource
     var done: () -> Void = {}
     @State private var levels: Int?
+    @State private var multires = false
 
     var body: some View {
-        let chosen = levels ?? editor.proposedSubdivision(source), size = try? editor.game.sculptSize(from: source, subdivide: chosen)
+        let cap = multires ? MultiresSculpt.maximumLevel : 6
+        let chosen = min(cap, levels ?? editor.proposedSubdivision(source))
+        let size = multires
+            ? (try? MultiresSculpt.predictedSize(of: editor.game.sculptSourcePolygons(source), levels: chosen))
+            : (try? editor.game.sculptSize(from: source, subdivide: chosen))
         VStack(alignment: .leading, spacing: 8) {
             Text("Sculpt this").font(.system(size: 12, weight: .semibold))
-            Stepper("Subdivide \(chosen) \(chosen == 1 ? "time" : "times")", value: Binding(get: { chosen }, set: { levels = $0 }), in: 0...6)
+            Stepper("Subdivide \(chosen) \(chosen == 1 ? "time" : "times")", value: Binding(get: { chosen }, set: { levels = $0 }), in: 0...cap)
                 .controlSize(.small)
+            Toggle("Keep subdivision levels", isOn: $multires).toggleStyle(.checkbox).controlSize(.small)
+                .help("Store each subdivision level so you can step between coarse and fine detail")
             if let size {
                 Text("\(size.vertices.formatted()) vertices · \(size.faces.formatted()) faces")
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(size.vertices > 4_000_000 ? Ink.gold : Ink.muted)
@@ -457,7 +468,7 @@ struct SculptThisForm: View {
             HStack {
                 Spacer()
                 Button("Sculpt") {
-                    editor.sculptThis(subdivide: chosen)
+                    editor.sculptThis(subdivide: chosen, multires: multires)
                     done()
                 }.keyboardShortcut(.defaultAction).controlSize(.small)
             }

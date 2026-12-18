@@ -376,6 +376,10 @@ extension Editor {
             guard let cursor = bench.cursor, let hit = sculptHit(cursor, view: view) else { return true }
             let group = bench.shown.group(hit.face)
             if shift { isolateSculptGroup(group) } else { setSculptHidden(mode.hidden.union([group])) }
+        case 116 where plain && game.multires(mode.name) != nil: stepMultiresLevel(1)
+        case 121 where plain && game.multires(mode.name) != nil: stepMultiresLevel(-1)
+        case 2 where control && !repeating && game.multires(mode.name) != nil: subdivideMultires()
+        case 2 where plain && game.multires(mode.name) != nil: stepMultiresLevel(shift ? -1 : 1)
         default:
             guard plain, let entry = SculptToolEntry.all.first(where: { $0.keyCode == code && $0.shift == shift }) else { return false }
             changeSculptMode { $0.tool = entry.tool }
