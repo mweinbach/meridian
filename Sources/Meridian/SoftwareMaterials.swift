@@ -45,7 +45,8 @@ struct SoftwareSurface {
     let geometric: V3
     var roughness: Float
     var seaFoam: Float = 0
-    let metallic, occlusion: Float
+    let metallic: Float
+    var occlusion: Float
     var character: CharacterLighting
 
     init(_ material: Material, _ n: V3, _ uv: SoftwareUV, skin: V4 = .zero, factors: V4? = nil) {
@@ -64,46 +65,98 @@ struct SoftwareSurface {
         }
     }
 
-    /// The tile UVs have an integer 256-repeat wrap. The large-scale sample
-    /// and both vertical projections share that phase across every seam.
+    /// The tile UVs have an integer 256-repeat wrap. The large-scale sample,
+    /// broad bedding and both vertical projections share that phase across every
+    /// seam and stay triplanar so steep cliffs never stretch into stripes.
     mutating func terrain(_ material: Material, _ uv: SoftwareUV, height: Float, heightGradient: V2) {
         let n = geometric
+        let n2 = n * n
+        let n4 = n2 * n2
+        let w = n4 / max(1e-6, n4.x + n4.y + n4.z)
         let slope = 1 - n.y
-        let cliff = softwareSmooth(0.20, 0.58, slope)
-        let lateral = n.x * n.x + n.z * n.z
-        let wx = lateral > 0 ? cliff * n.x * n.x / lateral : 0
-        let wz = cliff - wx
-        let xPlane = SoftwareUV(uv: V2(uv.uv.y, height / 8), dx: V2(uv.dx.y, heightGradient.x),
-                                dy: V2(uv.dy.y, heightGradient.y))
-        let zPlane = SoftwareUV(uv: V2(uv.uv.x, height / 8), dx: V2(uv.dx.x, heightGradient.x),
-                                dy: V2(uv.dy.x, heightGradient.y))
-        base *= TerrainMaterials.biomeTint(height: height, slope: slope)
+        let x = V2(uv.uv.y, height * 0.125)
+        let z = V2(uv.uv.x, height * 0.125)
+        let xPlane = SoftwareUV(uv: x, dx: V2(uv.dx.y, heightGradient.x), dy: V2(uv.dy.y, heightGradient.y))
+        let zPlane = SoftwareUV(uv: z, dx: V2(uv.dx.x, heightGradient.x), dy: V2(uv.dy.x, heightGradient.y))
+        let wx = w.x > 0
+            ? V2(softwareNoise(x * 0.0625, mask: 15), softwareNoise(x * 0.0625 + V2(5, 9), mask: 15)) - V2(repeating: 0.5)
+            : .zero
+        let wz = w.z > 0
+            ? V2(softwareNoise(z * 0.0625, mask: 15), softwareNoise(z * 0.0625 + V2(7, 3), mask: 15)) - V2(repeating: 0.5)
+            : .zero
+        let bedY = SoftwareUV(
+            uv: V2(uv.uv.x + uv.uv.y, uv.uv.y - uv.uv.x) / 128,
+            dx: V2(uv.dx.x + uv.dx.y, uv.dx.y - uv.dx.x) / 64,
+            dy: V2(uv.dy.x + uv.dy.y, uv.dy.y - uv.dy.x) / 64
+        )
+        let bedX = SoftwareUV(uv: x * 0.03125 + wx * 0.22 + V2(0.31, 0.67), dx: xPlane.dx * 0.0625, dy: xPlane.dy * 0.0625)
+        let bedZ = SoftwareUV(
+            uv: V2(z.x, -z.y) * 0.03125 + wz * 0.22 + V2(0.73, 0.23),
+            dx: V2(zPlane.dx.x, -zPlane.dx.y) * 0.0625,
+            dy: V2(zPlane.dy.x, -zPlane.dy.y) * 0.0625
+        )
+        let dry = softwareSmooth(0.08, 1.5, height)
         if let map = material.albedo {
-            var detail = cliff < 1 ? uv.detail(map) * (1 - cliff) : V3.zero
-            if wx > 0 { detail += xPlane.detail(map) * wx }
-            if wz > 0 { detail += zPlane.detail(map) * wz }
-            let wide = SoftwareUV(uv: uv.uv * 0.125 + V2(0.37, 0.61), dx: uv.dx * 0.125, dy: uv.dy * 0.125)
-            let macro = wide.rgb(map)
-            let brightness = dot(macro, V3(0.25, 0.6, 0.15))
-            base *= detail * (0.62 + 0.94 * brightness)
+            let topColor = w.y > 0 ? uv.detail(map) * w.y : V3.zero
+            var sides = V3.zero
+            if w.x > 0 { sides += xPlane.detail(map) * w.x }
+            if w.z > 0 { sides += zPlane.detail(map) * w.z }
+            var macroRaw = V3.zero
+            if w.y > 0 {
+                macroRaw += SoftwareUV(uv: uv.uv * 0.125, dx: uv.dx * 0.125, dy: uv.dy * 0.125).rgb(map) * w.y
+            }
+            if w.x > 0 {
+                macroRaw += SoftwareUV(uv: x * 0.125 + wx * 0.14 + V2(0.19, 0.37),
+                                       dx: xPlane.dx * 0.125, dy: xPlane.dy * 0.125).rgb(map) * w.x
+            }
+            if w.z > 0 {
+                macroRaw += SoftwareUV(uv: V2(z.x, -z.y) * 0.125 + wz * 0.14 + V2(0.53, 0.11),
+                                       dx: V2(zPlane.dx.x, -zPlane.dx.y) * 0.125,
+                                       dy: V2(zPlane.dy.x, -zPlane.dy.y) * 0.125).rgb(map) * w.z
+            }
+            let neutral = V3(0.42, 0.40, 0.36)
+            let macro = macroRaw / neutral
+            let grainRaw = w.y > 0 ? SoftwareUV(uv: uv.uv * 4, dx: uv.dx * 4, dy: uv.dy * 4).rgb(map) / neutral : V3(repeating: 1)
+            let grain = mix(V3(repeating: 1), grainRaw, w.y)
+            var layers = V3.zero
+            if w.y > 0 { layers += bedY.rgb(map) * w.y }
+            if w.x > 0 { layers += bedX.rgb(map) * w.x }
+            if w.z > 0 { layers += bedZ.rgb(map) * w.z }
+            let deposit = saturate(0.5 + (layers.x - 0.42) * 3.6 + (macro.y - 1) * 0.44)
+            base *= (topColor + sides) * TerrainMaterials.biomeTint(height: height, slope: slope, deposit: deposit)
+            let mod = pointwiseMin(V3(repeating: 1.65), pointwiseMax(V3(repeating: 0.50),
+                V3(repeating: 0.15) + macro * 0.40 + grain * 0.20 + V3(repeating: 0.6 * layers.y)))
+            base *= mod
+            occlusion *= 0.68 + 0.32 * softwareSmooth(0.22, 0.44, layers.y)
+            roughness *= (0.36 + 0.64 * dry) * min(1.1, max(0.7, 0.8 + 0.2 * grain.y))
+        } else {
+            base *= TerrainMaterials.biomeTint(height: height, slope: slope, deposit: 1)
+            roughness *= 0.36 + 0.64 * dry
         }
         if let map = material.normalMap {
-            // Blend surface gradients rather than normals so a neutral normal
-            // map leaves the geometric normal unchanged, even on a cliff.
-            var gradient = V3.zero
-            if cliff < 1 {
+            var bump = V3.zero
+            var relief = V3.zero
+            if w.y > 0 {
                 let m = uv.detail(map) * 2 - V3(repeating: 1)
-                gradient += V3(m.x, 0, m.y) * (1 - cliff)
+                let fine = SoftwareUV(uv: uv.uv * 4, dx: uv.dx * 4, dy: uv.dy * 4).detail(map) * 2 - V3(repeating: 1)
+                bump += V3(m.x + fine.x * 0.45, 0, m.y + fine.y * 0.45) * w.y
+                let sy = bedY.rgb(map) * 2 - V3(repeating: 1)
+                relief += V3(sy.x - sy.y, 0, sy.x + sy.y) * (0.707 * w.y)
             }
-            if wx > 0 {
+            if w.x > 0 {
                 let m = xPlane.detail(map) * 2 - V3(repeating: 1)
-                gradient += V3(0, m.y, m.x) * wx
+                bump += V3(0, m.y, m.x) * w.x
+                let sx = bedX.rgb(map) * 2 - V3(repeating: 1)
+                relief += V3(0, sx.y, sx.x) * w.x
             }
-            if wz > 0 {
+            if w.z > 0 {
                 let m = zPlane.detail(map) * 2 - V3(repeating: 1)
-                gradient += V3(m.x, m.y, 0) * wz
+                bump += V3(m.x, m.y, 0) * w.z
+                let sz = bedZ.rgb(map) * 2 - V3(repeating: 1)
+                relief += V3(sz.x, -sz.y, 0) * w.z
             }
-            normal = normalized(n + gradient - n * dot(gradient, n))
+            bump += relief * (0.08 + 0.35 * softwareSmooth(0.03, 0.32, slope))
+            normal = normalized(n + (bump - n * dot(n, bump)) * (0.72 + 0.58 * dry))
         }
     }
 }
