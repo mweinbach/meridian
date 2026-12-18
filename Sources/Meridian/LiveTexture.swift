@@ -196,10 +196,15 @@ public final class LiveTexture: @unchecked Sendable {
                         let a = texel(xa, ya), b = texel(xb, ya), c = texel(xa, yb), d = texel(xb, yb)
                         var out: SIMD4<UInt8>
                         if sRGB {
+                            // Short typed steps: Swift 6.3 cannot type-check these as one expression in time.
                             @inline(__always) func mean(_ k: Int) -> UInt8 {
-                                LiveTexture.encode(0.25 * (decode[Int(a[k])] + decode[Int(b[k])] + decode[Int(c[k])] + decode[Int(d[k])]))
+                                // Summed in the same order as before, so the bytes do not change.
+                                let ab: Float = decode[Int(a[k])] + decode[Int(b[k])]
+                                let abc: Float = ab + decode[Int(c[k])]
+                                return LiveTexture.encode(0.25 * (abc + decode[Int(d[k])]))
                             }
-                            out = SIMD4(mean(0), mean(1), mean(2), UInt8((Int(a.w) + Int(b.w) + Int(c.w) + Int(d.w) + 2) / 4))
+                            let alpha: Int = Int(a.w) + Int(b.w) + Int(c.w) + Int(d.w) + 2
+                            out = SIMD4<UInt8>(mean(0), mean(1), mean(2), UInt8(alpha / 4))
                         } else {
                             let sum = SIMD4<UInt16>(truncatingIfNeeded: a) &+ SIMD4<UInt16>(truncatingIfNeeded: b)
                                 &+ SIMD4<UInt16>(truncatingIfNeeded: c) &+ SIMD4<UInt16>(truncatingIfNeeded: d) &+ 2
