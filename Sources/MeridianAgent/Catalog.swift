@@ -443,6 +443,7 @@ struct Catalog: Encodable {
         .merging(Catalog.benchmarkCommands) { a, _ in a }
         .merging(Catalog.cacheCommands) { a, _ in a }
         .merging(Catalog.authoringCommands) { a, _ in a }
+        .merging(Catalog.paintCommands) { a, _ in a }
         .merging(Catalog.workCommands) { a, _ in a }
         .merging(Catalog.curveCommands) { a, _ in a }
         .merging(Catalog.splineCommands) { a, _ in a }

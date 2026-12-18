@@ -28,6 +28,7 @@ public final class MCPServer {
 
     private func parameter(_ name: String, _ description: String, operation: String) -> JSON {
         if let tool = Catalog.meshToolParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.paintParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.colliderParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.deformableParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.textureGraphParameter(name, description, operation: operation) { return tool }
