@@ -35,6 +35,8 @@ struct HistoryRecord {
         case scene(Checkpoint)
         /// A paint document's change, kept apart from the scene.
         case paint(PaintStep)
+        /// A sculpt edit, undone in place; see SculptModeOperations.swift.
+        case sculpt(SculptStep)
     }
     var label: String
     var change: Change
@@ -47,6 +49,7 @@ struct HistoryRecord {
         switch change {
         case .scene(let image): return image.data.count
         case .paint(let step): return step.before.count + step.after.count + step.tileBytes
+        case .sculpt(let step): return step.footprint
         case .entities(let deltas, _):
             let encoder = JSONEncoder()
             return deltas.reduce(64) { sum, delta in
@@ -65,6 +68,8 @@ struct HistoryRecord {
 struct History {
     static let depth = 2_000
     static let sceneBudget = 192 << 20
+    /// Bytes of sculpt pages that undo steps alone hold, as `SculptStep.footprint` estimates them.
+    static let sculptBudget = 1 << 30
     static let coalesceWindow: TimeInterval = 1.5
 
     private(set) var undo = [HistoryRecord]()
@@ -124,14 +129,15 @@ struct History {
 
     private mutating func trim() {
         if undo.count > Self.depth { undo.removeFirst(undo.count - Self.depth) }
-        var bytes = 0
+        var bytes = 0, sculpt = 0
         for (i, record) in undo.enumerated().reversed() {
             switch record.change {
             case .scene(let image): bytes += image.data.count
             case .paint(let step): bytes += step.tileBytes
+            case .sculpt(let step): sculpt += step.footprint
             case .entities: continue
             }
-            if bytes > Self.sceneBudget { undo.removeFirst(i + 1); return }
+            if bytes > Self.sceneBudget || sculpt > Self.sculptBudget { undo.removeFirst(i + 1); return }
         }
     }
 

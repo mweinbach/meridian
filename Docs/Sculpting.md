@@ -2,7 +2,7 @@
 
 A sculpt is a dense surface that is shaped with brushes instead of edits: millions of vertices, each with a position and a mask, and a group number on every face. It is made from a shape, a mesh, a part of a model or another sculpt, optionally subdivided on the way, and it is saved with the scene as a named asset in a binary file of its own. An entity draws it by name like any mesh, and a shape can start from it.
 
-This page describes the engine: the surface, the 22 brushes, filters, masks, face groups, storage and what it all costs. Everything here is one set of functions in `Sources/Meridian`. Studio's brush tools and the agent's operations call these same functions and are described where they are added.
+This page describes the engine: the surface, the 22 brushes, filters, masks, face groups, storage and what it all costs. Everything here is one set of functions in `Sources/Meridian`. Studio's sculpt mode, described under [Studio](#studio), and the agent's operations call these same functions.
 
 ## A worked example
 
@@ -342,6 +342,119 @@ A dab is one stamp of the brush. The time is for one dab of a stroke, with every
 | `Game.load` of a scene with the sculpt after one stroke | 6.1 ms |
 
 Results do not depend on the number of threads: `SculptTests` applies the same strokes on one thread and on all of them and compares the bytes.
+
+## Studio
+
+Sculpt mode in Studio puts a pen on the functions above. Every stroke a person draws is recorded as the `SculptStroke` an agent would send, run through a `SculptSession` while the pen moves, and stored in the undo history as that value and the `SculptChange` it made. Replayed with `Sculpt.apply`, the stored strokes give the same file bytes as the surface on screen; `SculptModeTests` checks this for eleven recorded strokes that use every stroke method, the pen's pressure, the eraser end, Shift, Command and mirroring. Filters, masks, face groups, the transform, symmetrize and remesh are stored the same way, as the engine value the panel built.
+
+`Editor.applySculptStroke(_:to:)` takes a finished `SculptStroke` from outside, as an agent connection would hand it in. It applies it with the same engine call, shows it in the viewport and records it as one undo step.
+
+### Entering and leaving
+
+Select an object and press ⇧Tab, or use the hand button in the stage bar. On a sculpt this enters the mode. On a shape, mesh or model it offers **Sculpt this**: a subdivision count with the number of vertices and faces it would make (`Game.sculptSize`), proposed as the fewest levels that give 60,000 vertices without passing 2,000,000. Making the sculpt and switching the object to draw it are one undo step; the sculpt is stored at `Sculpts/<object> sculpt.sculpt` and written when the scene is saved. Entering turns a scene view to clay, and leaving turns it back. Done, Tab, Escape or ⇧Tab leave the mode, and the sculpt stays in the scene.
+
+### Keys
+
+| key | what it does |
+| --- | --- |
+| drag | the brush in hand; Shift smooths with any brush; Command or the pen's eraser end inverts |
+| Option drag | orbit about where the last stroke ended |
+| 1 to 0, ⇧1 to ⇧3 | draw, draw sharp, clay, clay strips, layer, inflate, blob, crease, smooth, flatten; fill, scrape, pinch |
+| G, ⇧G, K, N, T, ⇧T, ⇧R | grab, elastic, snake hook, nudge, thumb, twist, restore |
+| M, ⇧M | mask brush, face group brush |
+| B, L, R | box mask, lasso mask, transform |
+| F, ⇧F | hold and move the pointer to set the radius or the strength; let go to keep it |
+| [ and ] | radius smaller and larger by 15%; with Shift, strength by 0.05 |
+| X, Y, Z | mirror on that axis, on or off |
+| Option M, Control I | clear the mask, invert it |
+| Control B, Control Shift B | blur, sharpen the mask |
+| Control =, Control - | grow, shrink the mask |
+| Control click, Control Shift click | mask the face group under the pointer; show only that group |
+| H, Shift H, Option H | hide the group under the pointer, show only it, show every group |
+| . | turn the view to the point under the pointer |
+| Escape | cancel the stroke or drag under way; otherwise leave |
+
+### Panels
+
+The panel replaces the inspector while the mode is on. From the top:
+
+- **Palette.** Every brush and tool with its symbol and key. The current one is also drawn beside the pointer with the brush ring, and with its mirror images when symmetry is on.
+- **Shading.** Clay, matcaps, scene, wireframe and cavity, as in `Docs/ModelingViews.md`.
+- **Brush.** Radius in meters, strength, falloff presets and a curve of nine points to draw your own, hardness, and how much the pen's pressure changes the radius and the strength through a power curve kept for each brush.
+- **Stroke.** Method: free, dots (dabs a brush width or more apart), anchored (one dab sized by the drag), line (a straight stroke from press to release) or steady (the brush trails the pointer by a set distance). Spacing, autosmooth, and the options accumulate, front faces only, connected only, own face group only and hold borders.
+- **Alpha.** A texture of the project as the brush tip, with its rotation mode and tiling.
+- **Symmetry.** Mirror axes, a radial count about an axis, the pivot, and Make symmetric, which copies one half over the other.
+- **Mask.** Clear, invert, blur, sharpen, grow, shrink, mask by cavity, by the direction the view faces or by the paint group, and Extract, which makes the masked part a new object with a shell of the thickness set.
+- **Face groups.** The group the brush paints, making groups from parts, separate shells, creases or the mask, and a list with hide, mask and show-only for each group. Groups can be shown as overlay colours; hidden groups are neither drawn nor touched by any brush, filter or transform.
+- **Filter.** Kind and strength. Dragging the strength shows the filter on the surface without storing it; letting go applies it as one step.
+- **Transform.** Move, turn and scale the unmasked part about the center, the middle of what is unmasked, the origin or the last stroke. The transform tool draws handles for the same thing in the viewport, previewed while dragged.
+- **Remesh.** A voxel size, proposed as a 150th of the sculpt's largest side, a preview of the cells it would make with a grid of cells drawn over the surface, and Remesh, which keeps the mask and face groups. Retopologise makes a quad cage of the wanted count as a new object beside the sculpt.
+- **Reference pictures.** A picture pinned in front of, beside or above the object, with opacity and scale. It shows when the view looks along its side within 30 degrees.
+
+Brush settings, symmetry and reference pictures are workspace preferences, kept in `.meridian/sculpt-mode.json` and never in the scene.
+
+### What each action stores
+
+| action | stored value | undo |
+| --- | --- | --- |
+| a stroke | `SculptStroke` with every sample, pressure, symmetry, options and the visible groups | the stroke's `SculptChange` |
+| box or lasso mask | `SculptMask(.lasso)` with the outline in 0...1 and the view's `SculptLens` | change |
+| mask keys and menu | `SculptMask` of that kind | change |
+| face groups | `SculptGroups` | change |
+| filter | `SculptFilter` | change |
+| transform | `SculptTransform` with its pivot and groups | change |
+| Make symmetric | `SculptSymmetrize` | change |
+| voxel remesh | `VoxelRemeshOptions` | the surfaces before and after |
+| Sculpt this, Retopologise, Extract | a scene edit | a scene checkpoint |
+
+A change holds only the pages the edit touched, so undoing a stroke costs what the stroke touched however large the sculpt is. A remesh makes a new surface that shares nothing with the old one, so its step keeps both.
+
+### A worked example
+
+An agent and a person share the work. The agent makes a rounded block and saves the scene:
+
+```jsonl
+{"op":"shape","name":"bust","kind":"box","radius":0.1,"height":0.2,"edits":[{"kind":"subdivide","count":2}]}
+{"op":"put","name":"Bust","mesh":"bust","position":[0,0.1,0]}
+{"op":"shapeTopology","name":"bust"}
+{"op":"save","path":"bust.scene.json"}
+```
+
+The shape has 96 faces. In Studio a person opens `bust.scene.json`, selects Bust and presses ⇧Tab. Sculpt this proposes 5 levels, 98,306 vertices; the object now draws the sculpt `Bust sculpt`. They draw with clay, mirrored in X, leave the mode and save, which writes `Sculpts/Bust sculpt.sculpt`. The agent then loads the scene, finds the sculpt as drawn and lays a cage of about 400 quads over it, mirrored in X:
+
+```jsonl
+{"op":"load","path":"bust.scene.json","details":false}
+{"op":"retopologizeMesh","name":"bust cage","source":"Bust sculpt","as":"shape","quads":400,"symmetry":"x"}
+{"op":"put","name":"Bust cage","mesh":"bust cage","position":[0.3,0.1,0]}
+```
+
+`SculptModeDocTests` runs both blocks with the Studio steps between them through the editor's own functions, and checks that the sculpt the agent loads has the content key of the file Studio wrote.
+
+### Measured in Studio
+
+Apple M5 Ultra, release build, a ball of 2,018,402 vertices made from a cube of 126,150 quads subdivided twice, drawn at 1440×900 in clay. `SculptModeBenchmarks` drives the editor's own pointer functions with 180 recorded pen samples, a figure of eight with the pressure rising and falling, and renders a Metal frame after every one, waiting for the GPU. Set `MERIDIAN_SCULPT_MODE_BENCHMARKS=1` to run it. Other builds were running on the machine; the figures are from the two quietest of seven runs, which agreed with each other to within 5 ms on entering and 0.5 ms on everything else. Under heavy load every figure was up to three times higher.
+
+| what | time |
+| --- | --- |
+| enter the mode | 79 ms, then 68 ms for the first frame |
+| a still frame | 1.4 ms |
+| a frame during a `clay` stroke with 22,009 vertices under the brush, from the event to the finished frame | median 1.56 ms, 95th percentile 5.7 ms, worst 6.4 ms |
+| the event alone: samples into the session, dabs, live mesh brought up to date | median 0.04 ms, worst 3.6 ms |
+| the press, to its first frame | 5.2 ms |
+| lifting the pen: the change record, the scene's copy, one undo step | 25 ms |
+| undo of that stroke, which moved 151,152 vertices | median 15 ms, worst 27 ms |
+| undo through to the next frame drawn | 19.5 ms |
+
+A dab lands every two or three events at this brush spacing, so the median is an event without one and the 95th percentile is one with a dab. Every frame finished within one frame of a 120 Hz display, 8.3 ms, so what the pen does shows on the next frame.
+
+Undo is dominated by the scene's copy of the sculpt: `setSculpt` takes 11 ms, 10.5 of them building the whole drawable mesh the scene registers under the sculpt's name. Putting back the stroke's pages takes 0.5 ms and the viewport's partial update 3.4 ms.
+
+### Limits in Studio
+
+- The brush ring, the lasso's lens and the transform handles assume the object is scaled the same on every axis.
+- Sculpt this from a model takes its surface and part numbers, not its materials.
+- Sculpt steps share one budget of 1 GiB of pages in the undo history, counted from the pages each step replaced; past it the oldest steps are dropped.
+- The pen's tilt is not read.
 
 ## Limits
 

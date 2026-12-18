@@ -47,16 +47,16 @@ public enum SculptBrush: String, Codable, CaseIterable, Sendable {
     case restore
 
     /// Works on what the first sample covered, and follows the last sample.
-    var isCaptured: Bool { [.grab, .elastic, .thumb, .twist].contains(self) }
+    public var isCaptured: Bool { [.grab, .elastic, .thumb, .twist].contains(self) }
     /// Adds height, so one stroke can be held to one depth.
     var isDisplacing: Bool { [.draw, .drawSharp, .layer, .inflate, .blob, .crease, .clay, .clayStrips].contains(self) }
     /// Leaves positions alone.
-    var isPainting: Bool { self == .mask || self == .group }
+    public var isPainting: Bool { self == .mask || self == .group }
     /// A dab adds a set amount whatever the surface is like, so two dabs do twice what one does. The other
     /// brushes head for a plane or follow the pointer, and a second dab finds less left to do.
     var addsUp: Bool { [.draw, .drawSharp, .layer, .inflate, .blob, .crease, .mask].contains(self) }
     /// Brushes that build up by nature add up within a stroke unless told otherwise.
-    var accumulates: Bool { self == .clay || self == .clayStrips }
+    public var accumulates: Bool { self == .clay || self == .clayStrips }
     /// Depth of one pass at full strength, as a share of the radius.
     var depth: Float {
         switch self {
@@ -162,6 +162,10 @@ public struct SculptStroke: Codable, Sendable, Equatable {
     public var sameGroup = false
     /// Keep open borders where they are.
     public var holdBorders = false
+    /// Change only the vertices whose faces are all in these groups; the
+    /// `group` brush repaints only faces in them. Nil works every group.
+    /// This is how a viewer that hides groups keeps a stroke off them.
+    public var groups: [Int32]?
     public var alpha: SculptAlpha?
 
     public init(_ brush: SculptBrush, _ stroke: BrushStroke, invert: Bool = false, depth: Float? = nil, pinch: Float? = nil,
@@ -182,7 +186,7 @@ public struct SculptStroke: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case brush, stroke, invert, depth, pinch, volume, turn, group, autosmooth, accumulate
-        case frontOnly, connected, sameGroup, holdBorders, alpha
+        case frontOnly, connected, sameGroup, holdBorders, groups, alpha
     }
 
     public init(from decoder: Decoder) throws {
@@ -201,6 +205,7 @@ public struct SculptStroke: Codable, Sendable, Equatable {
         connected = try c.decodeIfPresent(Bool.self, forKey: .connected) ?? false
         sameGroup = try c.decodeIfPresent(Bool.self, forKey: .sameGroup) ?? false
         holdBorders = try c.decodeIfPresent(Bool.self, forKey: .holdBorders) ?? false
+        groups = try c.decodeIfPresent([Int32].self, forKey: .groups)
         alpha = try c.decodeIfPresent(SculptAlpha.self, forKey: .alpha)
     }
 
@@ -218,6 +223,7 @@ public struct SculptStroke: Codable, Sendable, Equatable {
         try c.encodeIfPresent(accumulate, forKey: .accumulate)
         for (value, key) in [(invert, CodingKeys.invert), (frontOnly, .frontOnly), (connected, .connected), (sameGroup, .sameGroup), (holdBorders, .holdBorders)]
         where value { try c.encode(true, forKey: key) }
+        try c.encodeIfPresent(groups, forKey: .groups)
         try c.encodeIfPresent(alpha, forKey: .alpha)
     }
 
@@ -229,6 +235,9 @@ public struct SculptStroke: Codable, Sendable, Equatable {
         guard turn.map({ abs($0) <= 6.3 }) != false else { throw ModelingError("turn must be within ±6.3 radians per radius") }
         guard (0...1).contains(autosmooth) else { throw ModelingError("autosmooth must be 0...1") }
         guard group.map({ $0 >= 0 }) != false else { throw ModelingError("group must be 0 or more") }
+        guard groups.map({ !$0.isEmpty && $0.allSatisfy { (0...1_048_575).contains($0) } }) != false else {
+            throw ModelingError("groups must name at least one group, each 0...1048575")
+        }
         try alpha?.validate()
     }
 }

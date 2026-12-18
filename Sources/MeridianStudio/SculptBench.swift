@@ -1,0 +1,198 @@
+#if os(macOS)
+import Foundation
+import Meridian
+
+/// Which keys and pen end go with a pointer event in sculpt mode.
+struct SculptKeys: OptionSet {
+    let rawValue: Int
+    static let shift = SculptKeys(rawValue: 1)
+    static let command = SculptKeys(rawValue: 2)
+    static let option = SculptKeys(rawValue: 4)
+    static let control = SculptKeys(rawValue: 8)
+    /// The pen is turned round: its eraser end is on the tablet.
+    static let eraser = SculptKeys(rawValue: 16)
+}
+
+/// A stroke being drawn with the pointer. `session` holds the stroke the
+/// engine has taken so far; the rest is how pointer positions become samples.
+struct SculptPointerStroke {
+    /// The stroke with no samples: brush, settings and symmetry as the press found them.
+    let template: SculptStroke
+    let method: SculptStrokeMethod
+    /// Where the button went down, in pixels.
+    let start: V2
+    /// The first sample, on the surface under the press.
+    let first: BrushSample
+    /// A plane facing the eye through the first sample, in the object's space,
+    /// for brushes that pull the surface off itself.
+    let plane: (point: V3, normal: V3)
+    /// Where the steady method's brush is, in pixels.
+    var tip: V2
+    /// The newest sample taken, for the line method's end and the brush ring.
+    var last: BrushSample
+    /// Pixels the steady brush trails by.
+    let trail: Float
+}
+
+/// What the pointer is doing in sculpt mode besides a stroke.
+enum SculptGesture {
+    /// F held: the radius or the strength follows the pointer from where it was.
+    case adjust(strength: Bool, from: V2, value: Float)
+    case box(start: V2, end: V2, erase: Bool)
+    case lasso([V2], erase: Bool)
+    /// A drag on a transform handle: which one, where it started, and the transform it makes so far.
+    case gizmo(SculptHandle, from: V2, transform: SculptTransform?)
+}
+
+/// The transform handles: an arrow for each axis, the ring that turns about the view and the square that sizes.
+enum SculptHandle: Equatable {
+    case move(Int), turn, scale
+}
+
+/// What sculpt mode draws and works on between frames: the surface on show,
+/// the live mesh made from it, the stroke under way and the pointer. It is
+/// kept off the published state so that a dab does not redraw the panels.
+@MainActor final class SculptBench {
+    let entity: String
+    let name: String
+    /// The surface the live mesh shows: the scene's, or a stroke's or a preview's while one runs.
+    private(set) var shown: Sculpt
+    private(set) var live: LiveMesh
+    /// Face groups that are neither drawn nor touched.
+    private(set) var hidden: Set<Int32>
+    private(set) var tints: (mask: Bool, groups: Bool)
+
+    var session: SculptSession?
+    var stroke: SculptPointerStroke?
+    var gesture: SculptGesture?
+    /// The surface a filter or transform preview started from, while one shows.
+    var preview: Sculpt?
+    /// The pointer in pixels and the surface point under it, in the object's space.
+    var cursor: V2?
+    var hover: (point: V3, normal: V3)?
+    /// Where the last stroke ended, in the object's space: the orbit turns about it.
+    var lastPoint: V3?
+    /// The pen's eraser end is toward the tablet.
+    var eraser = false
+    /// Face group numbers and the unmasked middle, kept until the surface changes.
+    var keptGroups: (surface: String, numbers: [Int32])?
+    var keptCenter: (surface: String, center: V3)?
+
+    init(entity: String, name: String, sculpt: Sculpt, hidden: Set<Int32> = [], mask: Bool = true, groups: Bool = false) throws {
+        self.entity = entity
+        self.name = name
+        shown = sculpt
+        live = try LiveMesh(sculpt.mesh())
+        self.hidden = []
+        tints = (false, false)
+        try setTints(mask: mask, groups: groups)
+        try hide(hidden)
+    }
+
+    /// Bring the live mesh to `next`: only the pages that differ when it has
+    /// the same vertices and faces as the surface on show, else all of it.
+    func show(_ next: Sculpt) throws {
+        if let update = next.update(since: shown) {
+            guard !update.isEmpty else { shown = next; return }
+            try refresh(update, in: next)
+            return
+        }
+        live = try LiveMesh(next.mesh())
+        shown = next
+        let paint = tints
+        tints = (false, false)
+        try setTints(mask: paint.mask, groups: paint.groups)
+        let hiding = hidden
+        hidden = []
+        try hide(hiding)
+    }
+
+    /// Bring the live mesh up to date with what one engine call changed.
+    func refresh(_ update: SculptUpdate, in next: Sculpt) throws {
+        shown = next
+        if !update.vertexPages.isEmpty {
+            let ranges = update.meshRanges(in: next)
+            var vertices: [Vertex] = []
+            vertices.reserveCapacity(ranges.reduce(0) { $0 + $1.count })
+            for range in ranges { vertices += next.meshVertices(range) }
+            try live.update(ranges, with: vertices)
+        }
+        if tints.mask || tints.groups {
+            let ranges = update.paintRanges(in: next)
+            try live.tint(ranges, with: paint(ranges))
+        }
+        if !hidden.isEmpty, !update.facePages.isEmpty {
+            let ranges = update.triangleRanges(in: next)
+            var indices: [UInt32] = [], edges: [UInt8] = []
+            for range in ranges {
+                let part = next.meshTriangles(range, hiding: hidden)
+                indices += part.indices
+                edges += part.polygonEdges
+            }
+            try live.updateTriangles(ranges, with: indices, polygonEdges: edges)
+        }
+    }
+
+    /// Show or stop showing the mask and the face groups as colour over the surface.
+    func setTints(mask: Bool, groups: Bool) throws {
+        guard tints != (mask, groups) else { return }
+        tints = (mask, groups)
+        guard mask || groups else { live.clearTints(); return }
+        let all = 0..<live.vertexCount
+        try live.tint([all], with: paint([all]))
+    }
+
+    /// Hide exactly the faces of `groups`.
+    func hide(_ groups: Set<Int32>) throws {
+        guard groups != hidden else { return }
+        hidden = groups
+        let all = 0..<live.triangleCount
+        let triangles = shown.meshTriangles(all, hiding: groups)
+        try live.updateTriangles([all], with: triangles.indices, polygonEdges: triangles.polygonEdges)
+    }
+
+    /// A stroke has ended: slow work catches up with the surface.
+    func settle() { live.settle() }
+
+    /// The tint of each vertex of `ranges`: its face group's colour, darkened where it is masked.
+    private func paint(_ ranges: [Range<Int>]) -> [VertexTint] {
+        var result: [VertexTint] = []
+        result.reserveCapacity(ranges.reduce(0) { $0 + $1.count })
+        let showMask = tints.mask, showGroups = tints.groups
+        for range in ranges {
+            let paint = shown.meshPaint(range)
+            for i in 0..<range.count {
+                let mask = showMask ? paint.masks[i] : 0, group = showGroups ? paint.groups[i] : 0
+                result.append(Self.tint(mask: mask, group: group))
+            }
+        }
+        return result
+    }
+
+    /// A group's colour under a mask's shade, as one tint: the mask darkens
+    /// what the group colour leaves of the surface and the colour itself.
+    static func tint(mask: Float, group: Int32) -> VertexTint {
+        let shade = VertexTint.mask(mask)
+        guard group > 0 else { return shade }
+        let colour = VertexTint.group(Int(group))
+        let s = Float(colour.strength) / 255, m = Float(shade.strength) / 255
+        let strength = s + (1 - s) * m
+        guard strength > 0 else { return .none }
+        let keep = s * (1 - m) / strength
+        let rgb = V3(Float(colour.red), Float(colour.green), Float(colour.blue)) / 255 * keep
+        return VertexTint(color: rgb, strength: strength)
+    }
+
+    /// The first face along a ray that is not hidden, in the object's space.
+    func hit(from origin: V3, direction: V3, frontOnly: Bool = false) -> Sculpt.Hit? {
+        let surface = shown, d = normalized(direction)
+        var start = origin
+        for _ in 0..<64 {
+            guard let hit = surface.raycast(from: start, direction: d, frontOnly: frontOnly) else { return nil }
+            if hidden.isEmpty || !hidden.contains(surface.group(hit.face)) { return hit }
+            start = hit.position + d * max(1e-5, surface.edgeLength * 1e-3)
+        }
+        return nil
+    }
+}
+#endif

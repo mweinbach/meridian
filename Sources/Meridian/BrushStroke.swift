@@ -21,6 +21,23 @@ public enum BrushFalloff: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// How one brush fades, complete: a named falloff with a hardness, or a curve drawn for it.
+public struct BrushProfile: Sendable {
+    let falloff: BrushFalloff
+    /// Empty for a named falloff.
+    let curve: [Float]
+
+    /// Weight at a distance given as a share of the radius: 0 from the rim
+    /// outward. A drawn curve is read with straight lines between its values
+    /// and does not use `hardness`.
+    @inline(__always) public func weight(at distance: Float, hardness: Float = 0) -> Float {
+        guard !curve.isEmpty else { return falloff.weight(at: distance, hardness: hardness) }
+        guard distance < 1 else { return 0 }
+        let x = max(0, distance) * Float(curve.count - 1), i = min(Int(x), curve.count - 2)
+        return curve[i] + (curve[i + 1] - curve[i]) * (x - Float(i))
+    }
+}
+
 /// One point of a stroke, in the object's own rest space.
 public struct BrushSample: Codable, Sendable, Equatable {
     public var position: V3
@@ -142,10 +159,16 @@ public struct BrushStroke: Codable, Sendable, Equatable {
     /// How far pressure reaches into the radius and the strength: 0 ignores it, 1 scales fully.
     public var pressureRadius, pressureStrength: Float
     public var symmetry: BrushSymmetry
+    /// A drawn falloff in place of `falloff` and `hardness`: the weight at
+    /// even steps from the center (first) to the rim (last), 2...65 values
+    /// of 0...1, read with straight lines between them.
+    public var curve: [Float]?
+
+    public static let curveValues = 2...65
 
     public init(samples: [BrushSample] = [], radius: Float, strength: Float = 0.5, falloff: BrushFalloff = .smooth,
                 hardness: Float = 0, spacing: Float = 0.2, pressureRadius: Float = 0, pressureStrength: Float = 1,
-                symmetry: BrushSymmetry = .none) {
+                symmetry: BrushSymmetry = .none, curve: [Float]? = nil) {
         self.samples = samples
         self.radius = radius
         self.strength = strength
@@ -155,10 +178,14 @@ public struct BrushStroke: Codable, Sendable, Equatable {
         self.pressureRadius = pressureRadius
         self.pressureStrength = pressureStrength
         self.symmetry = symmetry
+        self.curve = curve
     }
 
+    /// How the brush fades: the drawn curve if there is one, else the named falloff.
+    public var profile: BrushProfile { BrushProfile(falloff: falloff, curve: curve ?? []) }
+
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case samples, radius, strength, falloff, hardness, spacing, pressureRadius, pressureStrength, symmetry
+        case samples, radius, strength, falloff, hardness, spacing, pressureRadius, pressureStrength, symmetry, curve
     }
 
     public init(from decoder: Decoder) throws {
@@ -172,7 +199,8 @@ public struct BrushStroke: Codable, Sendable, Equatable {
                   spacing: try c.decodeIfPresent(Float.self, forKey: .spacing) ?? 0.2,
                   pressureRadius: try c.decodeIfPresent(Float.self, forKey: .pressureRadius) ?? 0,
                   pressureStrength: try c.decodeIfPresent(Float.self, forKey: .pressureStrength) ?? 1,
-                  symmetry: try c.decodeIfPresent(BrushSymmetry.self, forKey: .symmetry) ?? .none)
+                  symmetry: try c.decodeIfPresent(BrushSymmetry.self, forKey: .symmetry) ?? .none,
+                  curve: try c.decodeIfPresent([Float].self, forKey: .curve))
     }
 
     public func validate() throws {
@@ -191,6 +219,9 @@ public struct BrushStroke: Codable, Sendable, Equatable {
             }
         }
         try symmetry.validate()
+        guard curve.map({ Self.curveValues.contains($0.count) && $0.allSatisfy { (0...1).contains($0) } }) != false else {
+            throw ModelingError("brush curve takes 2...65 weights of 0...1, from the center to the rim")
+        }
     }
 
     /// Every dab of the finished stroke, before symmetry.

@@ -133,6 +133,9 @@ enum StudioError: LocalizedError {
     @Published var poseMode: PoseMode? { didSet { invalidate() } }
     /// Weight painting on a bound object; see WeightPaint.swift.
     @Published var weightPaint: WeightPaint? { didSet { viewport?.refreshGuides() } }
+    /// Sculpt mode on one object and the surface it shows; see SculptMode.swift and SculptBench.swift.
+    @Published var sculptMode: SculptMode? { didSet { viewport?.refreshGuides() } }
+    var sculptBench: SculptBench?
     /// Curve edit mode on a curve, text or loft shape; see CurveEditMode.swift.
     @Published var curveEdit: CurveEditing? { didSet { viewport?.refreshGuides() } }
     /// Surface painting on one object, and the documents it has open; see PaintMode.swift.
@@ -222,6 +225,8 @@ enum StudioError: LocalizedError {
         stage = nil
         poseMode = nil
         weightPaint = nil
+        sculptMode = nil
+        sculptBench = nil
         curveEdit = nil
         paintMode = nil
         paintBook.clear()
@@ -316,8 +321,16 @@ enum StudioError: LocalizedError {
         Game.keep(sculpts: image.sculpts)
         if image.files == game.meridianAssets { try game.load(image.data) }
         else {
-            try game.load(image.data, assetRoot: image.root)
+            let unsaved = try unsavedSculpts(of: image)
+            defer { if let unsaved { try? FileManager.default.removeItem(at: unsaved) } }
+            try game.load(image.data, assetRoot: image.root, overlay: unsaved)
             root = image.root
+        }
+        // A load can find an equal copy of a sculpt, from its file or from another
+        // sculpt with the same surface. Keep this image's own copy: its pages are
+        // the ones the sculpt undo steps name.
+        for name in image.sculpts.keys.sorted() where game.sculpt(name) != nil {
+            try game.setSculpt(image.sculpts[name]!, named: name)
         }
         if keepingCamera && camera.isValid { game.camera = camera }
         apply(image.state)
@@ -368,6 +381,9 @@ enum StudioError: LocalizedError {
                 record.change = .scene(current)
             case .paint(let step):
                 try travelPaint(step, backwards: backwards)
+            case .sculpt(let step):
+                try travelSculpt(step, backwards: backwards)
+                apply(backwards ? record.before : record.after)
             }
             if backwards { history.pushRedo(record) } else { history.pushUndo(record) }
         } catch {
@@ -418,6 +434,13 @@ enum StudioError: LocalizedError {
             try game.apply(EntityDelta.diff(old.entities, game.entities).map { ($0.id, $0.before) })
             apply(old.image.state)
         } else { try restore(old.image) }
+    }
+
+    /// Record a step made in place outside `edit`, such as a sculpt stroke, as one undo step.
+    func record(_ label: String, _ change: HistoryRecord.Change, before: EditorState) {
+        token = UUID()
+        history.push(HistoryRecord(label: label, change: change, before: before, after: editorState, coalesce: nil, time: Date()))
+        changed()
     }
 
     /// Record the difference since `old` as one step. Nothing is recorded for a no-op.

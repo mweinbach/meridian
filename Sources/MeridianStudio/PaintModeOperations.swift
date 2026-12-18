@@ -33,6 +33,7 @@ extension Editor {
         if poseMode != nil { exitPoseMode() }
         if weightPaint != nil { leaveWeightPaint() }
         if curveEdit != nil { leaveCurveEdit() }
+        if sculptMode != nil { leaveSculptMode() }
         if tool == .sculpt { tool = .move }
         var mode = PaintMode(entity: item.id)
         mode.documents = paintDocuments(for: item.mesh)

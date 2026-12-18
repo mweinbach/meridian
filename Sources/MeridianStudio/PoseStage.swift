@@ -39,6 +39,7 @@ extension Editor {
         let (source, camera) = presented
         showModelingView(in: source)
         showPaint(in: source)
+        showSculptMode(in: source)
         return source.scene(from: camera, aspect: aspect)
     }
 
