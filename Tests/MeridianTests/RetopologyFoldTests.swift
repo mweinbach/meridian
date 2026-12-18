@@ -504,7 +504,14 @@ final class RetopologyFoldTests: XCTestCase {
             PatchQuality(minAngle: 20.2, meanMinAngle: 40, maxAngle: 170, maxEdgeRatio: 3.5, meanEdgeRatio: 2.0, maxBoundaryFan: 2, innerPoles: 1, poleDefect: 1, quadCount: 8, freeConvex: true, cornerCost: 0),
             PatchQuality(minAngle: 20.4, meanMinAngle: 40, maxAngle: 170, maxEdgeRatio: 3.5, meanEdgeRatio: 2.0, maxBoundaryFan: 2, innerPoles: 2, poleDefect: 2, quadCount: 8, freeConvex: true, cornerCost: 2),
             PatchQuality(minAngle: 50, meanMinAngle: 70, maxAngle: 120, maxEdgeRatio: 1.5, meanEdgeRatio: 1.2, maxBoundaryFan: 3, innerPoles: 0, poleDefect: 0, quadCount: 6, freeConvex: true, cornerCost: 0),
+            PatchQuality(minAngle: 0.5, meanMinAngle: 45, maxAngle: 277, maxEdgeRatio: 14.0, meanEdgeRatio: 4.0, maxBoundaryFan: 2, innerPoles: 1, poleDefect: 1, quadCount: 16, freeConvex: true, cornerCost: 0),
+            PatchQuality(minAngle: 28.0, meanMinAngle: 54, maxAngle: 150, maxEdgeRatio: 21.0, meanEdgeRatio: 4.0, maxBoundaryFan: 3, innerPoles: 3, poleDefect: 3, quadCount: 22, freeConvex: true, cornerCost: 0, reflexFanOnly: true),
+            PatchQuality(minAngle: 12.0, meanMinAngle: 40, maxAngle: 160, maxEdgeRatio: 10.0, meanEdgeRatio: 3.0, maxBoundaryFan: 3, innerPoles: 2, poleDefect: 2, quadCount: 18, freeConvex: true, cornerCost: 0, reflexFanOnly: true),
         ]
+        XCTAssertTrue(samples[7].isBetter(than: samples[6]), "reflex-only fan 3 (>= 15 deg) beats pinched fan <= 2 (< 10 deg)")
+        XCTAssertTrue(samples[2].isBetter(than: samples[7]), "fan <= 2 (>= 10 deg) still beats reflex-only fan 3")
+        XCTAssertTrue(samples[6].isBetter(than: samples[5]), "non-reflex fan 3 never beats fan <= 2")
+        XCTAssertTrue(samples[6].isBetter(than: samples[8]), "reflex-only fan 3 under 15 deg never beats fan <= 2")
         for a in samples {
             XCTAssertFalse(a.isBetter(than: a), "irreflexivity")
             for b in samples where a.isBetter(than: b) {

@@ -29,8 +29,45 @@ struct PatchQuality: Sendable {
     let quadCount: Int
     /// True when every quad corner involving at least one interior vertex is strictly convex.
     let freeConvex: Bool
+    /// Interior border angle above which a reflex corner may accept a 3-quad fan when no fan-<=2 fill reaches 10°.
+    static let reflexFanAngleRad = 210.0 * Double.pi / 180.0
+    /// Minimum corner angle below which a `fan <= 2` fill yields to a reflex-only `fan == 3` fill of at least 15°.
+    static let pinchedFanFallbackAngle = 10.0
+    static let reflexFanMinAngle = 15.0
+
+    /// True when every boundary vertex receiving more than 2 new quads receives exactly 3 and sits at a
+    /// reflex border corner exceeding 210°.
+    let reflexFanOnly: Bool
     /// Existing corner-mismatch cost, used only after quality and poles tie.
     let cornerCost: Int
+
+    init(
+        minAngle: Double,
+        meanMinAngle: Double,
+        maxAngle: Double,
+        maxEdgeRatio: Double,
+        meanEdgeRatio: Double,
+        maxBoundaryFan: Int,
+        innerPoles: Int,
+        poleDefect: Int,
+        quadCount: Int,
+        freeConvex: Bool,
+        cornerCost: Int,
+        reflexFanOnly: Bool = false
+    ) {
+        self.minAngle = minAngle
+        self.meanMinAngle = meanMinAngle
+        self.maxAngle = maxAngle
+        self.maxEdgeRatio = maxEdgeRatio
+        self.meanEdgeRatio = meanEdgeRatio
+        self.maxBoundaryFan = maxBoundaryFan
+        self.innerPoles = innerPoles
+        self.poleDefect = poleDefect
+        self.quadCount = quadCount
+        self.freeConvex = freeConvex
+        self.cornerCost = cornerCost
+        self.reflexFanOnly = reflexFanOnly
+    }
 
     /// True when every new quad meets the angle, aspect-ratio, convexity and boundary-fan targets.
     var meetsTarget: Bool {
@@ -60,14 +97,26 @@ struct PatchQuality: Sendable {
         return 1.5 * angleGap + ratioGap + flatGap + convexGap
     }
 
-    /// Compare two valid candidates: fan limit first, then target satisfaction and quality score
-    /// (quantised into coarse bands so trivial noise does not buy extra poles), then poles, then corner cost.
+    /// Discrete ranking tier (lower is better), keeping strict weak ordering while allowing a fan of 3
+    /// strictly at reflex corners exceeding 210° when every `fan <= 2` layout has a corner under 10°
+    /// and the reflex split reaches at least 15° with convex free corners.
+    var tier: Int {
+        if maxBoundaryFan <= Self.targetMaxBoundaryFan {
+            if meetsTarget { return 0 }
+            return minAngle >= Self.pinchedFanFallbackAngle ? 1 : 3
+        }
+        if maxBoundaryFan == 3 && reflexFanOnly && freeConvex
+            && minAngle >= Self.reflexFanMinAngle && maxAngle <= Self.flatCornerLimit {
+            return 2
+        }
+        return 4 + (maxBoundaryFan - Self.targetMaxBoundaryFan)
+    }
+
+    /// Compare two valid candidates: quality tier first (fan limit and target satisfaction, with the
+    /// reflex-only fan-3 fallback for severely pinched concave loops), then deficit/score (quantised into
+    /// coarse bands so trivial noise does not buy extra poles), then poles, then corner cost.
     func isBetter(than other: PatchQuality) -> Bool {
-        let fanA = maxBoundaryFan <= Self.targetMaxBoundaryFan
-        let fanB = other.maxBoundaryFan <= Self.targetMaxBoundaryFan
-        if fanA != fanB { return fanA }
-        if !fanA && maxBoundaryFan != other.maxBoundaryFan { return maxBoundaryFan < other.maxBoundaryFan }
-        if meetsTarget != other.meetsTarget { return meetsTarget }
+        if tier != other.tier { return tier < other.tier }
         if !meetsTarget {
             let da = Int((deficit * 1000.0).rounded()), db = Int((other.deficit * 1000.0).rounded())
             if da != db { return da < db }
@@ -101,7 +150,8 @@ func evaluatePatchQuality2D(
     maxBoundaryFan: Int,
     innerPoles: Int,
     poleDefect: Int,
-    cornerCost: Int
+    cornerCost: Int,
+    reflexFanOnly: Bool = false
 ) -> PatchQuality {
     var minAngle = 180.0, sumMinAngle = 0.0, maxAngle = 0.0
     var maxRatio = 1.0, sumRatio = 0.0
@@ -142,7 +192,7 @@ func evaluatePatchQuality2D(
         minAngle: minAngle, meanMinAngle: sumMinAngle / n, maxAngle: maxAngle,
         maxEdgeRatio: maxRatio, meanEdgeRatio: sumRatio / n,
         maxBoundaryFan: maxBoundaryFan, innerPoles: innerPoles, poleDefect: poleDefect,
-        quadCount: faces.count, freeConvex: freeConvex, cornerCost: cornerCost
+        quadCount: faces.count, freeConvex: freeConvex, cornerCost: cornerCost, reflexFanOnly: reflexFanOnly
     )
 }
 
@@ -153,7 +203,8 @@ func evaluatePatchQuality3D(
     positions: [V3],
     isBorder: (Int) -> Bool,
     surface: RetopologySurface?,
-    cornerCost: Int = 0
+    cornerCost: Int = 0,
+    reflexFanOnly: Bool = false
 ) -> PatchQuality {
     var fan: [Int: Int] = [:]
     var innerValence: [Int: Int] = [:]
@@ -215,7 +266,7 @@ func evaluatePatchQuality3D(
         minAngle: quadCount > 0 ? minAngle : 0, meanMinAngle: sumMinAngle / n, maxAngle: maxAngle,
         maxEdgeRatio: maxRatio, meanEdgeRatio: sumRatio / n,
         maxBoundaryFan: maxFan, innerPoles: innerPoles, poleDefect: poleDefect,
-        quadCount: quadCount, freeConvex: freeConvex, cornerCost: cornerCost
+        quadCount: quadCount, freeConvex: freeConvex, cornerCost: cornerCost, reflexFanOnly: reflexFanOnly
     )
 }
 
@@ -229,6 +280,8 @@ struct PatchTopology: Sendable {
     let cost: Int
     let primary: Bool
     let maxBoundaryFan: Int
+    /// True when every boundary vertex with fan > 2 has fan == 3 and an interior border angle exceeding 210°.
+    let reflexFanOnly: Bool
     let innerPoles: Int
     let poleDefect: Int
     let seamFriendly: Bool
@@ -242,7 +295,8 @@ struct PatchTopology: Sendable {
         cost: Int,
         primary: Bool,
         seamFriendly: Bool = true,
-        priority: Int = 0
+        priority: Int = 0,
+        borderAngles: [Double]? = nil
     ) {
         self.borderCount = borderCount
         self.vertexCount = vertexCount
@@ -257,13 +311,23 @@ struct PatchTopology: Sendable {
             counts[f[0]] += 1; counts[f[1]] += 1; counts[f[2]] += 1; counts[f[3]] += 1
         }
         var maxFan = 0
-        for v in 0..<borderCount where counts[v] > maxFan { maxFan = counts[v] }
+        var reflexOnly = true
+        for v in 0..<borderCount {
+            let c = counts[v]
+            if c > maxFan { maxFan = c }
+            if c > PatchQuality.targetMaxBoundaryFan {
+                if c != 3 || (borderAngles.map { $0[v] <= PatchQuality.reflexFanAngleRad } ?? true) {
+                    reflexOnly = false
+                }
+            }
+        }
         var poles = 0, defect = 0
         for v in borderCount..<vertexCount {
             let d = abs(counts[v] - 4)
             if d > 0 { poles += 1; defect += d }
         }
         self.maxBoundaryFan = maxFan
+        self.reflexFanOnly = maxFan > PatchQuality.targetMaxBoundaryFan && reflexOnly
         self.innerPoles = poles
         self.poleDefect = defect
     }
@@ -1174,7 +1238,7 @@ private func hubSplitTopologies(
                     if sectorOk, !b.faces.isEmpty {
                         out.append(PatchTopology(borderCount: m, vertexCount: b.positions.count, faces: b.faces,
                                                  seedUV: b.positions, cost: 0, primary: true,
-                                                 seamFriendly: isSymFriendly(b.faces), priority: priority))
+                                                 seamFriendly: isSymFriendly(b.faces), priority: priority, borderAngles: angles))
                     }
                 }
             }
@@ -1209,7 +1273,7 @@ func extraPatchTopologies(
         for v in quadPatch4Variants(sides: sides, baseUV: borderUV, limit: limit) {
             out.append(PatchTopology(borderCount: m, vertexCount: v.positions.count, faces: v.faces,
                                      seedUV: nil, cost: cost, primary: primary,
-                                     seamFriendly: isSymFriendly(v.faces), priority: priority))
+                                     seamFriendly: isSymFriendly(v.faces), priority: priority, borderAngles: angles))
         }
     }
 
@@ -1286,7 +1350,7 @@ func extraPatchTopologies(
         for sp in splits {
             out.append(PatchTopology(borderCount: m, vertexCount: sp.positions.count, faces: sp.faces,
                                      seedUV: sp.positions, cost: 0, primary: true,
-                                     seamFriendly: isSymFriendly(sp.faces), priority: 0))
+                                     seamFriendly: isSymFriendly(sp.faces), priority: 0, borderAngles: angles))
         }
     }
 
