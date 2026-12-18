@@ -75,17 +75,6 @@ private func retopoQuadSimple2D(_ a: D2, _ b: D2, _ c: D2, _ d: D2, minSin: Doub
     return (ok(a, b, c) && ok(a, c, d)) || (ok(b, c, d) && ok(b, d, a))
 }
 
-/// Minimum normalised corner sine across all four corners of a 2D quad.
-@inline(__always)
-private func retopoQuadMinCornerSin(_ a: D2, _ b: D2, _ c: D2, _ d: D2) -> Double {
-    func s(_ p: D2, _ q: D2, _ r: D2) -> Double {
-        let u = q - p, v = r - p
-        let lu = (u * u).sum().squareRoot(), lv = (v * v).sum().squareRoot()
-        return lu > 0 && lv > 0 ? (u.x * v.y - u.y * v.x) / (lu * lv) : -1
-    }
-    return min(min(s(a, b, d), s(b, c, a)), min(s(c, d, b), s(d, a, c)))
-}
-
 /// Minimum normalised triangle sine of the better diagonal of a 2D quad.
 @inline(__always)
 private func retopoQuadDiagonalSin(_ a: D2, _ b: D2, _ c: D2, _ d: D2) -> Double {
@@ -317,11 +306,21 @@ struct PatchSolution2D {
     let strictlyConvex: Bool
     /// Smallest normalised triangle sine across every quad's valid diagonal.
     let minSin: Double
+    /// Smallest interior corner angle across all quads (degrees).
+    let minAngle: Double
+    /// Largest edge-length ratio within any single quad.
+    let maxEdgeRatio: Double
 }
 
-/// Solve a fold-free 2D embedding for a quad patch whose vertices `0..<borderCount` are fixed on `plane.border`.
+/// Solve a fold-free, well-shaped 2D embedding for a quad patch whose vertices `0..<borderCount` are fixed on `plane.border`.
 /// `localFaces` indexes into `0..<totalVerts`. Returns nil when no valid embedding is found.
-func solvePatch2D(plane: RetopologyPatchPlane, totalVerts: Int, localFaces: [[Int]]) -> PatchSolution2D? {
+func solvePatch2D(
+    plane: RetopologyPatchPlane,
+    totalVerts: Int,
+    localFaces: [[Int]],
+    seedUV: [D2]? = nil,
+    refineQuality: Bool = true
+) -> PatchSolution2D? {
     let m = plane.border.count
     let interior = totalVerts - m
     let minSin = 1e-6
@@ -332,10 +331,41 @@ func solvePatch2D(plane: RetopologyPatchPlane, totalVerts: Int, localFaces: [[In
             return nil
         }
     }
+    func evaluate(_ uv: [D2]) -> PatchSolution2D? {
+        var worst = Double.infinity, convex = true
+        var minAngle = 180.0, maxRatio = 1.0
+        let radToDeg = 180.0 / Double.pi
+        for q in localFaces {
+            let a = uv[q[0]], b = uv[q[1]], c = uv[q[2]], d = uv[q[3]]
+            if !retopoQuadSimple2D(a, b, c, d, minSin: minSin) { return nil }
+            worst = min(worst, retopoQuadDiagonalSin(a, b, c, d))
+            var qMinL = Double.infinity, qMaxL = 0.0
+            for k in 0..<4 {
+                let i0 = q[k], i1 = q[(k + 1) & 3], i2 = q[(k + 3) & 3]
+                let e1 = uv[i1] - uv[i0], e2 = uv[i2] - uv[i0]
+                let l1 = (e1 * e1).sum().squareRoot(), l2 = (e2 * e2).sum().squareRoot()
+                if l1 < qMinL { qMinL = l1 }
+                if l1 > qMaxL { qMaxL = l1 }
+                if l1 > 0 && l2 > 0 {
+                    let cr = e1.x * e2.y - e1.y * e2.x
+                    let dt = e1.x * e2.x + e1.y * e2.y
+                    var ang = atan2(cr, dt) * radToDeg
+                    if ang < 0 { ang += 360.0 }
+                    if ang < minAngle { minAngle = ang }
+                    if convex && (i0 >= m || i1 >= m || i2 >= m) && cr <= -1e-6 * l1 * l2 { convex = false }
+                } else {
+                    minAngle = 0
+                    if i0 >= m || i1 >= m || i2 >= m { convex = false }
+                }
+            }
+            let ratio = qMinL > 0 ? qMaxL / qMinL : Double.infinity
+            if ratio > maxRatio { maxRatio = ratio }
+        }
+        return PatchSolution2D(uv: uv, strictlyConvex: convex, minSin: worst, minAngle: minAngle, maxEdgeRatio: maxRatio)
+    }
+
     if interior == 0 {
-        let worst = localFaces.map { q in retopoQuadDiagonalSin(plane.border[q[0]], plane.border[q[1]], plane.border[q[2]], plane.border[q[3]]) }.min() ?? 1
-        let convex = localFaces.allSatisfy { q in retopoQuadMinCornerSin(plane.border[q[0]], plane.border[q[1]], plane.border[q[2]], plane.border[q[3]]) > -1e-6 }
-        return PatchSolution2D(uv: plane.border, strictlyConvex: convex, minSin: worst)
+        return evaluate(plane.border)
     }
 
     // Sorted adjacency lists for deterministic uniform Laplacian (Tutte) solves.
@@ -354,7 +384,7 @@ func solvePatch2D(plane: RetopologyPatchPlane, totalVerts: Int, localFaces: [[In
         var uv = boundary + [D2](repeating: mean, count: interior)
         let n = Double(interior + 4).squareRoot()
         let omega = min(1.88, 2.0 / (1.0 + sin(Double.pi / max(3.0, n))))
-        let limit = min(2000, max(400, interior * 8))
+        let limit = min(800, max(160, interior * 4))
         for _ in 0..<limit {
             var maxMove = 0.0
             for v in m..<totalVerts {
@@ -367,36 +397,16 @@ func solvePatch2D(plane: RetopologyPatchPlane, totalVerts: Int, localFaces: [[In
                 uv[v] += delta
                 maxMove = max(maxMove, (delta * delta).sum())
             }
-            if maxMove < 1e-20 { break }
+            if maxMove < 1e-16 { break }
         }
         return uv
     }
 
-    func evaluate(_ uv: [D2]) -> PatchSolution2D? {
-        var worst = Double.infinity, convex = true
-        for q in localFaces {
-            let a = uv[q[0]], b = uv[q[1]], c = uv[q[2]], d = uv[q[3]]
-            if !retopoQuadSimple2D(a, b, c, d, minSin: minSin) { return nil }
-            worst = min(worst, retopoQuadDiagonalSin(a, b, c, d))
-            if convex {
-                // Only penalise reflex corners that contain at least one free vertex.
-                for k in 0..<4 {
-                    let i0 = q[k], i1 = q[(k + 1) & 3], i2 = q[(k + 3) & 3]
-                    if i0 >= m || i1 >= m || i2 >= m {
-                        let e1 = uv[i1] - uv[i0], e2 = uv[i2] - uv[i0]
-                        let l1 = (e1 * e1).sum().squareRoot(), l2 = (e2 * e2).sum().squareRoot()
-                        if l1 > 0 && l2 > 0 && (e1.x * e2.y - e1.y * e2.x) <= -1e-6 * l1 * l2 { convex = false; break }
-                    }
-                }
-            }
-        }
-        return PatchSolution2D(uv: uv, strictlyConvex: convex, minSin: worst)
-    }
-
     // 1. Direct Tutte embedding: guaranteed fold-free on convex borders, and often already valid on mild concavities.
     let tutte = solveTutte(boundary: plane.border)
-    if let sol = evaluate(tutte), plane.isConvex || (sol.strictlyConvex && sol.minSin > 1e-3) {
-        return sol
+    let tutteSol = evaluate(tutte)
+    if let sol = tutteSol, sol.strictlyConvex {
+        if !refineQuality || (sol.minAngle >= 55.0 && sol.maxEdgeRatio <= 2.2) { return sol }
     }
 
     // Build corner triangles that contain at least one free vertex for Garanzha-Kaporin untangling.
@@ -417,7 +427,7 @@ func solvePatch2D(plane: RetopologyPatchPlane, totalVerts: Int, localFaces: [[In
     }
     let s0 = 1.0 / Double(max(1, localFaces.count))
 
-    func untangle(from start: [D2], theta: Double, sweeps: Int) -> [D2] {
+    func untangle(from start: [D2], theta: Double, sweeps: Int, weights: [Double]? = nil) -> [D2] {
         var uv = start
         var eps = 1e-2
         var allPositive = false
@@ -451,6 +461,7 @@ func solvePatch2D(plane: RetopologyPatchPlane, totalVerts: Int, localFaces: [[In
                 var energy = 0.0, gx = 0.0, gy = 0.0, h00 = 0.0, h01 = 0.0, h11 = 0.0
                 for item in list {
                     let c = corners[item.corner]
+                    let wt = weights?[item.corner] ?? 1.0
                     let u = uv[c.p1] - uv[c.p0], w = uv[c.p2] - uv[c.p0]
                     let f = ((u * u).sum() + (w * w).sum()) / s0
                     let s = (u.x * w.y - u.y * w.x) / s0
@@ -459,11 +470,11 @@ func solvePatch2D(plane: RetopologyPatchPlane, totalVerts: Int, localFaces: [[In
                     let rMinusS = s <= 0 ? (r - s) : (4 * eps * eps) / (r + s)
                     let num = (1 - theta) * f + theta * (1 + s * s)
                     let e = num / chi
-                    let ef = (1 - theta) / chi
-                    let es = (2 * theta * s) / chi - e / r
+                    let ef = ((1 - theta) / chi) * wt
+                    let es = ((2 * theta * s) / chi - e / r) * wt
                     let efs = -ef / r
-                    let ess = 2 * theta * rMinusS / (r * chi) - es / r + e * s / (r * r * r)
-                    energy += e
+                    let ess = (2 * theta * rMinusS / (r * chi) - ((2 * theta * s) / chi - e / r) / r + e * s / (r * r * r)) * wt
+                    energy += e * wt
                     let gf: D2, gs: D2, cf: Double
                     switch item.role {
                     case 0: gf = -2 * (u + w) / s0; gs = D2(u.y - w.y, w.x - u.x) / s0; cf = 4 / s0
@@ -494,7 +505,7 @@ func solvePatch2D(plane: RetopologyPatchPlane, totalVerts: Int, localFaces: [[In
                     for item in list {
                         let (ce, cs) = cornerEnergy(corners[item.corner], at: uv, vOverride: v, vp: cand)
                         if (barrier && cs <= 0) || !ce.isFinite { ok = false; break }
-                        nextE += ce
+                        nextE += ce * (weights?[item.corner] ?? 1.0)
                     }
                     if ok && nextE < energy {
                         let moved = cand - uv[v]
@@ -511,14 +522,107 @@ func solvePatch2D(plane: RetopologyPatchPlane, totalVerts: Int, localFaces: [[In
         return uv
     }
 
-    var best: PatchSolution2D? = evaluate(tutte)
+    var best: PatchSolution2D? = tutteSol
     func consider(_ uv: [D2]) {
         guard let sol = evaluate(uv) else { return }
         guard let cur = best else { best = sol; return }
         if sol.strictlyConvex != cur.strictlyConvex {
             if sol.strictlyConvex { best = sol }
+            return
+        }
+        let sOk = sol.minAngle >= 30.0 && sol.maxEdgeRatio <= 4.0
+        let cOk = cur.minAngle >= 30.0 && cur.maxEdgeRatio <= 4.0
+        if sOk != cOk {
+            if sOk { best = sol }
+            return
+        }
+        if abs(sol.minAngle - cur.minAngle) > 0.25 {
+            if sol.minAngle > cur.minAngle { best = sol }
+        } else if abs(sol.maxEdgeRatio - cur.maxEdgeRatio) > 0.05 {
+            if sol.maxEdgeRatio < cur.maxEdgeRatio { best = sol }
         } else if sol.minSin > cur.minSin {
             best = sol
+        }
+    }
+
+    func cornerWeights(for uv: [D2]) -> [Double] {
+        var weights = [Double](repeating: 1.0, count: corners.count)
+        let radToDeg = 180.0 / Double.pi
+        for (idx, c) in corners.enumerated() {
+            let u = uv[c.p1] - uv[c.p0], w = uv[c.p2] - uv[c.p0]
+            let lu = (u * u).sum().squareRoot(), lw = (w * w).sum().squareRoot()
+            var wt = 1.0
+            if lu > 0 && lw > 0 {
+                let cr = u.x * w.y - u.y * w.x
+                let dt = u.x * w.x + u.y * w.y
+                var ang = atan2(cr, dt) * radToDeg
+                if ang < 0 { ang += 360.0 }
+                if ang < 38.0 {
+                    let t = (38.0 - ang) / 38.0
+                    wt += 6.0 * t * t
+                } else if ang > 148.0 {
+                    let t = min(1.0, (ang - 148.0) / 32.0)
+                    wt += 4.0 * t * t
+                }
+                let ratio = max(lu, lw) / min(lu, lw)
+                if ratio > 3.4 {
+                    wt *= min(4.0, 1.0 + (ratio - 3.4) * 0.6)
+                }
+            }
+            weights[idx] = min(16.0, wt)
+        }
+        return weights
+    }
+
+    func minimaxPolish() {
+        guard refineQuality, let cur = best, cur.minAngle < 35.0 || cur.maxEdgeRatio > 3.8 else { return }
+        let rounds = interior <= 40 ? 2 : 1
+        let sweeps = interior <= 40 ? 50 : 35
+        for _ in 0..<rounds {
+            guard let b = best, b.minAngle < 34.0 || b.maxEdgeRatio > 3.9 else { break }
+            let w = cornerWeights(for: b.uv)
+            let beforeMin = b.minAngle, beforeRatio = b.maxEdgeRatio
+            consider(untangle(from: b.uv, theta: 0.0, sweeps: sweeps, weights: w))
+            if let after = best, after.minAngle <= beforeMin + 0.1 && after.maxEdgeRatio >= beforeRatio - 0.01 { break }
+        }
+    }
+
+    if let sol = tutteSol, sol.strictlyConvex {
+        // Tutte is already strictly convex (even on mildly concave borders); one fast polish suffices.
+        consider(untangle(from: tutte, theta: 0.01, sweeps: 36))
+        minimaxPolish()
+        return best
+    }
+
+    if let seedUV, seedUV.count == totalVerts {
+        consider(seedUV)
+        consider(untangle(from: seedUV, theta: 0.01, sweeps: refineQuality ? 90 : 20))
+        if !refineQuality {
+            if best != nil { return best }
+        } else if let b = best, b.strictlyConvex && b.minAngle >= 34.0 && b.maxEdgeRatio <= 3.5 {
+            minimaxPolish()
+            return best
+        }
+    }
+
+    if !refineQuality {
+        // Fast screening pass for concave topologies where Tutte folded: one short pullback or Tutte untangle.
+        if let sol = tutteSol { return sol }
+        let diskUV = solveTutte(boundary: plane.disk)
+        let pullback = plane.border + (m..<totalVerts).map { plane.mapFromDisk(diskUV[$0]) }
+        consider(pullback)
+        if best != nil { return best }
+        consider(untangle(from: pullback, theta: 0.05, sweeps: 20))
+        if best != nil { return best }
+        consider(untangle(from: tutte, theta: 0.05, sweeps: 20))
+        return best
+    }
+
+    if tutteSol != nil {
+        consider(untangle(from: tutte, theta: 0.01, sweeps: 60))
+        if let b = best, b.strictlyConvex {
+            minimaxPolish()
+            return best
         }
     }
 
@@ -526,36 +630,45 @@ func solvePatch2D(plane: RetopologyPatchPlane, totalVerts: Int, localFaces: [[In
     let diskUV = solveTutte(boundary: plane.disk)
     let pullback = plane.border + (m..<totalVerts).map { plane.mapFromDisk(diskUV[$0]) }
     consider(pullback)
-    let fromPullback = untangle(from: pullback, theta: 0.05, sweeps: 180)
+    let fromPullback = untangle(from: pullback, theta: 0.02, sweeps: 100)
     consider(fromPullback)
-    if let b = best, b.strictlyConvex && b.minSin > 1e-3 { return b }
+    if let b = best, b.strictlyConvex {
+        minimaxPolish()
+        return best
+    }
 
     // 3. Also try untangling directly from the Tutte embedding, and with zero area bias for narrow corners.
-    let fromTutte = untangle(from: tutte, theta: 0.05, sweeps: 180)
-    consider(fromTutte)
-    if let b = best, b.strictlyConvex && b.minSin > 1e-3 { return b }
-
-    consider(untangle(from: pullback, theta: 0.0, sweeps: 220))
-    if best == nil {
-        consider(untangle(from: fromTutte, theta: 0.25, sweeps: 220))
+    if tutteSol == nil {
+        let fromTutte = untangle(from: tutte, theta: 0.02, sweeps: 100)
+        consider(fromTutte)
+        if let b = best, b.strictlyConvex {
+            minimaxPolish()
+            return best
+        }
+        consider(untangle(from: pullback, theta: 0.0, sweeps: 120))
+        if best == nil {
+            consider(untangle(from: fromTutte, theta: 0.25, sweeps: 140))
+        }
+    } else {
+        consider(untangle(from: pullback, theta: 0.0, sweeps: 100))
     }
+    minimaxPolish()
     return best
 }
 
-/// Lift a 2D patch solution onto `surface` and relax its interior vertices without turning any face over.
-/// Returns the updated positions if every face in `faces` is valid and non-flipped, else nil.
+/// Lift a local 2D patch solution onto `surface` and relax its interior vertices without turning any face over
+/// or degrading its 2D-optimised angles and edge ratios. Returns the `totalVerts - border3D.count` interior 3D
+/// positions when every face is valid and non-flipped, else nil.
 func liftAndSettlePatch(
-    positions base: [V3],
-    border: [Int],
     border3D: [V3],
-    firstNew: Int,
-    faces: [[Int]],
+    localFaces: [[Int]],
     plane: RetopologyPatchPlane,
     solution: PatchSolution2D,
-    surface: RetopologySurface?
+    surface: RetopologySurface?,
+    skipRelax: Bool = false
 ) -> [V3]? {
-    let m = border.count, total = base.count
-    let interior = total - firstNew
+    let m = border3D.count, total = solution.uv.count
+    let interior = total - m
     let normalF = V3(plane.normal)
     let radius = border3D.map { length($0 - V3(plane.origin)) }.max() ?? 1
 
@@ -571,12 +684,11 @@ func liftAndSettlePatch(
     }
 
     var rings = [Set<Int>](repeating: [], count: interior)
-    var incident = [[Int]](repeating: [], count: interior)
-    for (fi, face) in faces.enumerated() {
+    for face in localFaces {
         for k in 0..<4 {
             let a = face[k], b = face[(k + 1) & 3]
-            if a >= firstNew { rings[a - firstNew].insert(b); incident[a - firstNew].append(fi) }
-            if b >= firstNew { rings[b - firstNew].insert(a) }
+            if a >= m { rings[a - m].insert(b) }
+            if b >= m { rings[b - m].insert(a) }
         }
     }
     let order = rings.map { $0.sorted() }
@@ -588,36 +700,56 @@ func liftAndSettlePatch(
     }
 
     func allValid(_ p: [V3]) -> Bool {
-        for face in faces {
+        for face in localFaces {
             if retopoFaceFolded(face, p, up: faceUp(face, p), minSin: 1e-6, minCos: 1e-3) { return false }
         }
         return true
     }
 
-    func incidentValid(_ v: Int, _ p: [V3]) -> Bool {
-        for fi in incident[v - firstNew] {
-            if retopoFaceFolded(faces[fi], p, up: faceUp(faces[fi], p), minSin: 1e-6, minCos: 1e-3) { return false }
+    func evaluateLifted(_ p: [V3]) -> (minA: Double, maxR: Double)? {
+        var minA = 180.0, maxR = 1.0
+        let radToDeg = 180.0 / Double.pi
+        for face in localFaces {
+            let up = faceUp(face, p)
+            if retopoFaceFolded(face, p, up: up, minSin: 1e-6, minCos: 1e-3) { return nil }
+            let c = (D3(p[face[0]]) + D3(p[face[1]]) + D3(p[face[2]]) + D3(p[face[3]])) * 0.25
+            let (u, w) = retopoBasis(up)
+            var q = [D2](repeating: .zero, count: 4)
+            for k in 0..<4 { let d = D3(p[face[k]]) - c; q[k] = D2((d * u).sum(), (d * w).sum()) }
+            var lo = Double.infinity, hi = 0.0
+            for k in 0..<4 {
+                let e1 = q[(k + 1) & 3] - q[k], e2 = q[(k + 3) & 3] - q[k]
+                let l1 = (e1 * e1).sum().squareRoot(), l2 = (e2 * e2).sum().squareRoot()
+                lo = min(lo, l1); hi = max(hi, l1)
+                if l1 > 0 && l2 > 0 {
+                    var a = atan2(e1.x * e2.y - e1.y * e2.x, e1.x * e2.x + e1.y * e2.y) * radToDeg
+                    if a < 0 { a += 360.0 }
+                    if a < minA { minA = a }
+                } else { minA = 0 }
+            }
+            maxR = max(maxR, lo > 0 ? hi / lo : Double.infinity)
         }
-        return true
+        return (minA, maxR)
     }
 
     func attempt(alongPlane: Bool) -> [V3]? {
-        var p = base
+        var p = border3D
+        p.reserveCapacity(total)
         for i in 0..<interior {
             let lifted = plane.lift(solution.uv[m + i], border3D: border3D)
-            p[firstNew + i] = projectPoint(lifted, alongPlane: alongPlane)
+            p.append(projectPoint(lifted, alongPlane: alongPlane))
         }
         // If curved projection flipped a face, pull flipped faces' free vertices gently toward their neighbours.
         if !allValid(p), interior > 0 {
             for _ in 0..<40 {
                 var badVerts = [Bool](repeating: false, count: interior), anyBad = false
-                for face in faces where retopoFaceFolded(face, p, up: faceUp(face, p), minSin: 1e-6, minCos: 1e-3) {
+                for face in localFaces where retopoFaceFolded(face, p, up: faceUp(face, p), minSin: 1e-6, minCos: 1e-3) {
                     anyBad = true
-                    for v in face where v >= firstNew { badVerts[v - firstNew] = true }
+                    for v in face where v >= m { badVerts[v - m] = true }
                 }
                 if !anyBad { break }
                 for i in 0..<interior where badVerts[i] && !order[i].isEmpty {
-                    let v = firstNew + i
+                    let v = m + i
                     let mean = order[i].reduce(V3.zero) { $0 + p[$1] } / Float(order[i].count)
                     var step = (mean - p[v]) * 0.5
                     if let surface {
@@ -628,46 +760,32 @@ func liftAndSettlePatch(
                 }
             }
         }
-        guard allValid(p) else { return nil }
-        guard interior > 0 else { return p }
-        // On a concave border, the 2D barrier solver already placed vertices cleanly away from reflex
-        // corners; raw Laplacian pulling would crowd quads back against them into thin slivers.
-        guard plane.isConvex else { return p }
-        // Even out spacing on the surface; never accept a move that turns a face over.
-        for _ in 0..<20 {
+        guard var curQ = evaluateLifted(p) else { return nil }
+        guard interior > 0 else { return [] }
+        // Only run surface Laplacian smoothing on convex curved patches when it does not degrade quality.
+        guard plane.isConvex, let surface, !skipRelax else { return Array(p[m...]) }
+        var vUp = (0..<interior).map { surface.nearest(p[m + $0]).normal }
+        for _ in 0..<12 {
             var next = p
+            var nextUp = vUp
             for i in 0..<interior where !order[i].isEmpty {
-                let v = firstNew + i
+                let v = m + i
                 let mean = order[i].reduce(V3.zero) { $0 + p[$1] } / Float(order[i].count)
                 var step = (mean - p[v]) * 0.5
-                if let surface {
-                    let up = surface.nearest(p[v]).normal
-                    step -= up * dot(step, up)
-                    next[v] = surface.nearest(p[v] + step).position
-                } else { next[v] = p[v] + step }
+                step -= vUp[i] * dot(step, vUp[i])
+                let hit = surface.nearest(p[v] + step)
+                next[v] = hit.position
+                nextUp[i] = hit.normal
             }
-            if allValid(next) { p = next; continue }
-            var moved = false
-            for i in 0..<interior where !order[i].isEmpty {
-                let v = firstNew + i, start = p[v]
-                let mean = order[i].reduce(V3.zero) { $0 + p[$1] } / Float(order[i].count)
-                var raw = mean - start
-                if let surface {
-                    let up = surface.nearest(start).normal
-                    raw -= up * dot(raw, up)
-                }
-                var alpha: Float = 0.5
-                for _ in 0..<6 {
-                    let q = surface?.nearest(start + raw * alpha).position ?? (start + raw * alpha)
-                    p[v] = q
-                    if incidentValid(v, p) { moved = true; break }
-                    alpha *= 0.5
-                }
-                if !incidentValid(v, p) { p[v] = start }
+            if let nextQ = evaluateLifted(next), nextQ.minA >= curQ.minA - 0.5 && nextQ.maxR <= curQ.maxR * 1.02 {
+                p = next
+                vUp = nextUp
+                curQ = nextQ
+                continue
             }
-            if !moved { break }
+            break
         }
-        return allValid(p) ? p : nil
+        return Array(p[m...])
     }
 
     if let p = attempt(alongPlane: true) { return p }

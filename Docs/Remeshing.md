@@ -399,12 +399,16 @@ Ordinary polygon edits keep working on a cage and keep it on the surface. A move
 
 | Sides | Least border edges | Pattern |
 | --- | --- | --- |
-| 4 | 4 | one grid. Opposite sides get equal counts, and no pole is made inside. |
+| 4 | 4 | one grid when opposite sides have equal counts, with no pole inside. When opposite sides differ, a 4-sided patch steps counts down through interior 3- and 5-poles (nested caps and 3-grid corners) instead of placing a corner on a straight side. |
 | 2 | 4 | one grid whose other two corners lie on the two sides, across the loop: rows along a slit, or half its sides for a round opening. No pole inside. |
 | 3 | 6 | a 3-pole in the middle, joined to a point on each side, with a grid at each corner. |
 | 5 | 10 | a 5-pole in the middle, joined to a point on each side, with a grid at each corner. |
 
-The border needs an even number of edges. An odd one cannot be filled with quads alone and is refused with the count. When the border projects cleanly to a plane, the inner vertices are solved there with a harmonic (Tutte) embedding and, on concave or skewed loops, untangled from a unit-disk pullback with a barrier-regularised Newton solver so no quad folds over itself. When the first corner placement would fold or, on a symmetric loop straddling the mirror plane, would leave an open seam or a folded face, `fillPatch` searches other valid placements for the chosen side count (and other side counts when neither `count` nor `points` is given). Explicit `points` stay pinned to the nearest valid pattern for those corners. The untangled vertices are lifted back onto the target and, on convex borders, relaxed for 20 rounds without accepting any step that turns a face over. If no fold-free fill exists with the chosen corners, `fillPatch` refuses and tells you to pick other corners with `points`, draw a strip across the hole first, or change the side count.
+The border needs an even number of edges. An odd one cannot be filled with quads alone and is refused with the count. When the border projects cleanly to a plane, `fillPatch` gathers candidate layouts: the standard 2- to 5-sided patterns, 4-sided step-down layouts when opposite sides differ, and (when neither `count` nor `points` is given) concave-corner decompositions that split at reflex corners along an interior diagonal or through a central hub with matching spoke counts so no boundary vertex receives more than two new quads.
+
+Candidates are evaluated in two stages in the normalised 2D plane before lifting onto the target. Stage 1 screens topologies with a harmonic (Tutte) embedding and, when a concave border folds, a short unit-disk pullback or seeded untangle. Stage 2 refines the top candidates with a barrier-regularised conformal Garanzha-Kaporin solver plus up to two reweighted rounds that emphasize corners under 38° and adjacent edges past 3.4:1. When no candidate reaches the target (corners at least 30°, edge-length ratio at most 4:1, no collinear 180° corner and at most two new quads per boundary vertex), every corner is at least 60°, the loop is not thinner than 5:1, and adjacent boundary edges exceed 3.8:1, `fillPatch` also tries pillowing the best candidate with one inset ring.
+
+Every valid candidate is ranked deterministically by the tangent-plane quality metric first (keeping boundary fan at most 2, then meeting the 30° and 4:1 targets, then a quantised 0...1 score combining worst and mean corner angle and edge-length ratio), then by fewest interior poles, then by smallest pole valence defect, and finally by corner-mismatch cost. When a loop straddles the symmetry plane, patterns aligned with the two plane crossings are prioritised and checked for seam alignment in 2D before lifting to 3D. Only the top-ranked candidate (or the first few if curved projection or the mirror check rejects one) is lifted onto the target, with up to 12 rounds of quality-guarded surface relaxation on convex borders that stop before any face flips or degrades. Explicit `points` stay pinned to the nearest valid standard pattern for those corners. If no fold-free fill exists with the chosen corners, `fillPatch` refuses and tells you to pick other corners with `points`, draw a strip across the hole first, or change the side count.
 
 ### Checks
 
@@ -453,23 +457,29 @@ Release build on Apple silicon (M5 Ultra, 36 cores), run with `MERIDIAN_RETOPOLO
 
 | Work | Faces | Time |
 | --- | --- | --- |
-| Preparing the target's surface | 393,216 quads | 343 ms |
+| Preparing the target's surface | 393,216 quads | 339 ms |
 | `drawFace`, one quad on an empty cage, mirrored | 0 to 2 | 0.02 ms |
-| `drawStrip` of 16 quads, mirrored | 0 to 32 | 0.14 ms |
-| `extendLoop`, one row from the neck | 1,210 to 1,240 | 3.3 ms |
-| `fillPatch` of the neck | 1,210 to 1,266 | 5.1 ms |
-| `relaxOnSurface`, whole cage, 10 rounds | 1,210 | 35 ms |
-| `transform` of every vertex, each laid on the surface | 1,210 | 2.1 ms |
-| Checks | 1,210 | 4.0 ms |
-| The whole stack of 11 entries, from its start | 1,210 | 109 ms |
+| `drawStrip` of 16 quads, mirrored | 0 to 32 | 0.18 ms |
+| `extendLoop`, one row from the neck | 1,210 to 1,240 | 2.1 ms |
+| `fillPatch` of the neck | 1,210 to 1,264 | 12.4 ms |
+| `relaxOnSurface`, whole cage, 10 rounds | 1,210 | 24.8 ms |
+| `transform` of every vertex, each laid on the surface | 1,210 | 2.3 ms |
+| Checks | 1,210 | 4.1 ms |
+| The whole stack of 11 entries, from its start | 1,210 | 34.2 ms |
 
-Each `shapeEdits` and `retopologyInfo` call of the example took 50 to 150 ms through the agent, which includes rebuilding the stack and writing the shape. The surface is prepared once and kept, so drawing costs a few milliseconds per entry. The automatic cage is the slow step: `retopologizeMesh` on the 786,432 triangles of the head took 56 s in this run, and up to 76 s under heavier load.
+Measured in Studio (`MERIDIAN_STUDIO_BENCHMARK=1 swift test -c release --filter RetopologyStudioTests`) on the same 393,216-quad head target and 11-entry cage, a single fresh `applyMeshEdit` click takes 175.0 ms for `extendLoop` (1.6 ms in the engine step itself), 180.8 ms for the mouth `fillPatch`, and 183.1 ms for the neck `fillPatch` (median of five runs). Roughly 173 ms of each click is the editor's undo snapshot and `modelShape` hashing the 393,216-quad target polygon asset for the stack cache; the incremental retopology edit adds 2 to 10 ms.
+
+Each `shapeEdits` and `retopologyInfo` call of the example took 50 to 70 ms through the agent, which includes rebuilding the stack and writing the shape. The surface is prepared once and kept, so drawing costs a few milliseconds per entry. The automatic cage is the slow step: `retopologizeMesh` on the 786,432 triangles of the head took 35 s in this run.
 
 ### Limits
 
 - A point is placed at the nearest point of the target. A point given far inside a strongly curved target can land beside where it was meant to go. Give `normal`, or draw by pixels, to cast along a direction instead.
 - With symmetry, `extendLoop` stops rows at the mirror plane, and any drawing edit whose result would fold or flip faces when mirrored is refused. A `fillPatch` loop that straddles the mirror plane searches for a seam-aligned pattern so mirroring does not open a gap along the plane, which adds candidate checks compared with an off-plane patch.
+- `fillPatch` targets at least 30° corners, at most 4:1 edge-length ratios, and at most two new quads per boundary vertex, but borders with extreme adjacent edge-length ratios at sharp corners (such as a 32.5° arrow tip where a 2.24 m edge meets a 0.29 m edge), 15:1 narrow slots with few edges along the long side, or three-sided loops whose longest side equals the sum of the other two cannot satisfy both bounds simultaneously; they still fill fold-free with the best available candidate.
 - `fillPatch` can still refuse a deeply concave hole or a choice of explicit `points` when no fold-free quad layout fits those corners, returning a message suggesting other `points`, a strip across the hole first, or a different side count. Strongly non-planar loops that cannot project simply to a single plane fall back to a checked 3D Coons patch and are refused if it folds.
+- `fillPatch` with `count: 4` remains pole-free when opposite sides have equal counts, and adds interior pole-pair step-downs when opposite sides differ (such as 7, 2, 1, 2).
+- On a strongly concave hole with a large adjacent boundary ratio on a 90° corner (such as an L-hole with sides 1, 4, 4, 3, 2, 4, an 8:1 jump), pillowing brings the edge ratio under 4:1 at the cost of a corner near 23° and extra quads.
+- `relaxOnSurface` skips vertex updates smaller than 0.00003 of the target's size and reuses a face's cached surface normal while its centre moves by at most 0.0005 of the target's size; symmetry post-checks still compare exact face normals for every changed face.
 - `fillPatch` untangling allows a simple concave (dart) quad at a fixed reflex boundary corner, such as a 4-edge arrowhead, where both triangles along its interior diagonal face outward.
 - `extendLoop` stops short when a row would fold or cross itself, another row or an existing open edge, or refuses naming the edges when even a tiny step cannot advance without folding. A row that stops short may end closer than `amount` or add fewer than `count` rows.
 - `drawFace` and `drawStrip` refuse flipped, degenerate, bowtie and self-overlapping quads. Ordinary polygon edits such as `transform` are not fold-checked; `relaxOnSurface` never flips or folds a face that was already valid, and leaves already-flipped faces alone unless the move keeps them valid.

@@ -227,12 +227,64 @@ extension PolyMesh {
         let lean = changed.reduce(0.0) { $0 + Double(positions[$1][axis]) }
         let mirrored = try mesh.symmetrized(on: surface, keepPositive: lean >= 0)
         if PolyEdit.retopologyKinds.contains(edit.kind) {
-            let afterFlips = mirrored.flippedFaceCount(on: surface)
-            if afterFlips > 0 && afterFlips > before.flippedFaceCount(on: surface) {
+            if mirrored.addedFlippedFace(over: before, on: surface) {
                 throw ModelingError("\(edit.kind) would fold across the symmetry plane; adjust its position or use a shorter amount")
             }
         }
         return mirrored
+    }
+
+    /// True when `self` has strictly more faces turning against `surface` than `before`, skipping faces
+    /// whose exact vertex bit-patterns and cyclic winding are unchanged between the two meshes.
+    func addedFlippedFace(over before: PolyMesh, on surface: RetopologySurface) -> Bool {
+        func signature(_ mesh: PolyMesh, _ f: Int) -> StackDigest {
+            let range = mesh.face(f), start = range.lowerBound, n = range.count
+            var best = 0
+            func keyAt(_ offset: Int) -> (UInt32, UInt32, UInt32) {
+                let p = mesh.positions[mesh.corners[start + offset]]
+                return (p.x.bitPattern, p.y.bitPattern, p.z.bitPattern)
+            }
+            var bestKey = keyAt(0)
+            for i in 1..<n {
+                let k = keyAt(i)
+                if k < bestKey { best = i; bestKey = k }
+            }
+            var digest = StackDigest()
+            digest.mix(n)
+            for i in 0..<n {
+                let k = keyAt((best + i) % n)
+                digest.mix(UInt64(k.0) | (UInt64(k.1) << 32))
+                digest.mix(UInt64(k.2))
+            }
+            return digest
+        }
+        var oldCounts: [StackDigest: Int] = [:]
+        oldCounts.reserveCapacity(before.faceCount)
+        for f in 0..<before.faceCount { oldCounts[signature(before, f), default: 0] += 1 }
+        var newFlips = 0
+        for f in 0..<faceCount {
+            let sig = signature(self, f)
+            if let c = oldCounts[sig], c > 0 {
+                if c == 1 { oldCounts.removeValue(forKey: sig) } else { oldCounts[sig] = c - 1 }
+                continue
+            }
+            if dot(faceNormal(f), surface.nearest(faceCenter(f)).normal) <= 0 { newFlips += 1 }
+        }
+        if newFlips == 0 { return false }
+        var oldFlips = 0
+        if !oldCounts.isEmpty {
+            for f in 0..<before.faceCount {
+                let sig = signature(before, f)
+                if let c = oldCounts[sig], c > 0 {
+                    if c == 1 { oldCounts.removeValue(forKey: sig) } else { oldCounts[sig] = c - 1 }
+                    if dot(before.faceNormal(f), surface.nearest(before.faceCenter(f)).normal) <= 0 {
+                        oldFlips += 1
+                        if oldFlips >= newFlips { return false }
+                    }
+                }
+            }
+        }
+        return newFlips > oldFlips
     }
 
     /// Faces whose normal is zero or turns against `surface` at their centre.

@@ -106,8 +106,41 @@ final class RetopologyDrawDocTests: XCTestCase {
         }
         print("benchmark: checks of \(cage.faceCount) faces: \(String(format: "%.3f", 1000 * median { _ = cage.retopologyReport(on: surface) })) ms")
         let recipe = try XCTUnwrap(session.game.shapes["HeadCage"])
-        let rebuild = try median { _ = try recipe.base!.settledStart(inputs).applying(recipe.edits ?? [], inputs: inputs) }
-        print("benchmark: the whole stack of \(recipe.edits?.count ?? 0) entries from its start: \(String(format: "%.3f", rebuild * 1000)) ms")
+        let stack = recipe.edits ?? []
+        let startMesh = try recipe.base!.settledStart(inputs)
+        var stepMesh = startMesh
+        for (i, entry) in stack.enumerated() {
+            let before = stepMesh
+            var after = before
+            let dt = try median { after = try before.applying(entry, inputs: inputs) }
+            print(String(format: "benchmark: step %2d (%@) %d -> %d faces: %.3f ms", i, entry.kind, before.faceCount, after.faceCount, dt * 1000))
+            if entry.kind == "fillPatch" {
+                let loops = before.boundaryLoops()
+                let pt = entry.point ?? .zero
+                let loop = loops.min { a, b in
+                    a.map { length(before.positions[before.corners[$0]] - pt) }.min()! < b.map { length(before.positions[before.corners[$0]] - pt) }.min()!
+                } ?? []
+                let raw = try before.fillingPatch(nil, entry, surface: surface)
+                let oldKeys = Set(before.positions.map(PositionKey.init))
+                let rawNew = (before.faceCount..<raw.faceCount).map { f in Array(raw.face(f).map { raw.corners[$0] }) }
+                let rq = evaluatePatchQuality3D(faces: rawNew, positions: raw.positions,
+                                                isBorder: { oldKeys.contains(PositionKey(raw.positions[$0])) }, surface: surface)
+                let oldCenters = (0..<before.faceCount).map { before.faceCenter($0) }
+                let mirroredNew = (0..<after.faceCount).compactMap { f -> [Int]? in
+                    let c = after.faceCenter(f)
+                    if oldCenters.contains(where: { length($0 - c) < 1e-4 }) { return nil }
+                    return Array(after.face(f).map { after.corners[$0] })
+                }
+                let mq = evaluatePatchQuality3D(faces: mirroredNew, positions: after.positions,
+                                                isBorder: { oldKeys.contains(PositionKey(after.positions[$0])) }, surface: surface)
+                print(String(format: "head-fill[%d] (loop=%d): raw q=%d minA=%.2f meanA=%.2f maxA=%.1f maxR=%.2f meanR=%.2f fan=%d poles=%d | mirrored q=%d minA=%.2f meanA=%.2f maxR=%.2f meanR=%.2f",
+                             i, loop.count, rq.quadCount, rq.minAngle, rq.meanMinAngle, rq.maxAngle, rq.maxEdgeRatio, rq.meanEdgeRatio, rq.maxBoundaryFan, rq.innerPoles,
+                             mq.quadCount, mq.minAngle, mq.meanMinAngle, mq.maxEdgeRatio, mq.meanEdgeRatio))
+            }
+            stepMesh = after
+        }
+        let rebuild = try median { _ = try recipe.base!.settledStart(inputs).applying(stack, inputs: inputs) }
+        print("benchmark: the whole stack of \(stack.count) entries from its start: \(String(format: "%.3f", rebuild * 1000)) ms")
     }
 
     /// The numbers the page states about the example.

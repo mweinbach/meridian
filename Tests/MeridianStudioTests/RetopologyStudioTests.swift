@@ -214,5 +214,106 @@ final class RetopologyStudioTests: XCTestCase {
         XCTAssertEqual(try session(editor).edits.count, count)
         XCTAssertNil(editor.retopologyStage())
     }
+
+    @MainActor func testHeadCageStudioClickBenchmark() throws {
+        guard ProcessInfo.processInfo.environment["MERIDIAN_STUDIO_BENCHMARK"] != nil else { return }
+        struct Head: Decodable {
+            struct Base: Decodable { var positions: [V3]; var faces: [[Int]]; var subdivide: Int }
+            var base: Base
+            var strokes: [SculptStroke]
+        }
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixture = try JSONDecoder().decode(Head.self, from: Data(contentsOf: repo.appendingPathComponent("Tests/Fixtures/sculpt-head.json")))
+        var sculpt = try Sculpt(PolyMesh(positions: fixture.base.positions, faces: fixture.base.faces), subdivide: fixture.base.subdivide)
+        _ = try sculpt.apply(fixture.strokes)
+        let head = try sculpt.polyMesh()
+        var opts = QuadRemeshOptions(quads: 1200)
+        opts.symmetry = "x"
+        let baseCage = try head.quadRemeshed(opts)
+        let stackJSON = [
+            #"{"kind":"delete","select":{"kind":"nearest","element":"face","point":[0.035,-0.005,0.09],"count":16}}"#,
+            #"{"kind":"delete","select":{"kind":"box","element":"face","low":[-0.03,-0.09,0.05],"high":[0.03,-0.068,0.2]}}"#,
+            #"{"kind":"delete","select":{"kind":"box","element":"face","low":[-1,-1,-1],"high":[1,-0.165,1]}}"#,
+            #"{"kind":"extendLoop","select":{"kind":"box","element":"edge","low":[0.005,-0.05,0],"high":[0.08,0.04,0.2]},"amount":0.012,"count":2}"#,
+            #"{"kind":"extendLoop","select":{"kind":"box","element":"edge","low":[-0.05,-0.105,0.05],"high":[0.05,-0.058,0.2]},"amount":0.005}"#,
+            #"{"kind":"extendLoop","select":{"kind":"box","element":"edge","low":[-1,-1,-1],"high":[1,-0.15,1]},"amount":0.025,"count":3}"#,
+            #"{"kind":"fillPatch","point":[0.035,-0.005,0.09]}"#,
+            #"{"kind":"fillPatch","point":[0,-0.079,0.11],"count":4}"#,
+            #"{"kind":"relaxOnSurface","select":{"kind":"nearest","element":"vertex","point":[0.035,-0.005,0.09],"count":60},"count":20}"#,
+            #"{"kind":"relaxOnSurface","select":{"kind":"nearest","element":"vertex","point":[0,-0.079,0.1],"count":60},"count":20}"#,
+            #"{"kind":"relaxOnSurface","select":{"kind":"box","element":"vertex","low":[-1,-1,-1],"high":[1,-0.15,1]},"count":20}"#,
+        ]
+        let edits = try stackJSON.map { try JSONDecoder().decode(PolyEdit.self, from: Data($0.utf8)) }
+        let editor = try Editor(url: nil, audioEnabled: false)
+        try editor.newScene(.blank)
+        var headRecipe = ShapeRecipe(kind: "polygons")
+        headRecipe.base = head
+        try editor.game.modelShape(headRecipe, as: "Head")
+        var cageRecipe = ShapeRecipe(kind: "polygons")
+        cageRecipe.base = baseCage
+        cageRecipe.retopology = RetopologyTarget(target: "Head", symmetry: "x")
+        cageRecipe.edits = edits
+        try editor.game.modelShape(cageRecipe, as: "HeadCage")
+        try editor.game.upsert(Entity(id: "HeadCage", mesh: "HeadCage", position: D3(0, 0, -1)))
+        editor.choose(.entity("HeadCage"))
+        editor.enterMeshEdit()
+        func median(_ runs: Int = 5, _ work: () throws -> Void) rethrows -> Double {
+            var times: [Double] = []
+            for _ in 0..<runs {
+                let t0 = Date()
+                try work()
+                times.append(Date().timeIntervalSince(t0))
+            }
+            return times.sorted()[runs / 2]
+        }
+        let extend = try JSONDecoder().decode(PolyEdit.self, from: Data(#"{"kind":"extendLoop","select":{"kind":"boundary"},"amount":0.008}"#.utf8))
+        let fill = try JSONDecoder().decode(PolyEdit.self, from: Data(#"{"kind":"fillPatch","point":[0,-0.2,0]}"#.utf8))
+        // Prime surface cache with one throwaway run, then measure a Studio click (applyMeshEdit) plus undo.
+        XCTAssertTrue(editor.applyMeshEdit(extend))
+        editor.undo()
+        let tExtend = median {
+            XCTAssertTrue(editor.applyMeshEdit(extend))
+            editor.undo()
+        }
+        // Also measure the raw engine step alone (without Editor undo/modelShape digest overhead).
+        let currentMesh = try session(editor).mesh
+        let currentRecipe = try session(editor).recipe
+        let inputs = try editor.game.modifierInputs(of: currentRecipe)
+        let rawExtend = try median { _ = try currentMesh.applying(extend, inputs: inputs) }
+        // Use distinct amounts so each click misses the final stack-cache entry (like a fresh user click).
+        var extendTimes: [Double] = []
+        for k in 1...5 {
+            var e = extend; e.amount = 0.008 + Float(k) * 0.0001
+            let t0 = Date()
+            XCTAssertTrue(editor.applyMeshEdit(e))
+            extendTimes.append(Date().timeIntervalSince(t0))
+            editor.undo()
+        }
+        var fillTimes: [Double] = []
+        for k in 1...5 {
+            var e = fill; e.point = V3(0, -0.2 - Float(k) * 0.0001, 0)
+            let t0 = Date()
+            XCTAssertTrue(editor.applyMeshEdit(e))
+            fillTimes.append(Date().timeIntervalSince(t0))
+            editor.undo()
+        }
+        // Also measure inserting the mouth fill into the 11-entry head stack (step 7, on top of steps 0...6).
+        editor.leaveMeshEdit()
+        let beforeMouth = Array(edits.prefix(7))
+        var mouthRecipe = cageRecipe; mouthRecipe.edits = beforeMouth
+        try editor.game.modelShape(mouthRecipe, as: "HeadCage")
+        editor.choose(.entity("HeadCage"))
+        editor.enterMeshEdit()
+        var mouthTimes: [Double] = []
+        for k in 1...5 {
+            var e = edits[7]; e.point = V3(0, -0.079 - Float(k) * 0.0001, 0.11)
+            let t0 = Date()
+            XCTAssertTrue(editor.applyMeshEdit(e))
+            mouthTimes.append(Date().timeIntervalSince(t0))
+            editor.undo()
+        }
+        print(String(format: "studio-bench: raw extendLoop=%.2f ms | cached extendLoop+undo=%.2f ms | fresh extendLoop click=%.2f ms | fresh neck fillPatch click=%.2f ms | fresh mouth fillPatch click=%.2f ms",
+                     rawExtend * 1000, tExtend * 1000, extendTimes.sorted()[2] * 1000, fillTimes.sorted()[2] * 1000, mouthTimes.sorted()[2] * 1000))
+    }
 }
 #endif
