@@ -328,6 +328,55 @@ import XCTest
         ProcessInfo.processInfo.environment["MERIDIAN_PAINT_PICTURES"].map { URL(fileURLWithPath: $0) }
     }
 
+    func testPaintThroughAndDotsBrushOptions() throws {
+        try crate()
+        let open = try makeDocument("Options paint", size: 256)
+        // Default brush omits optional fields so saved strokes stay byte-identical.
+        let defaultStroke = try XCTUnwrap(editor.painting?.brush.stroke(clone: nil, mask: false))
+        XCTAssertNil(defaultStroke.paintThrough)
+        XCTAssertNil(defaultStroke.depth)
+        XCTAssertNil(defaultStroke.dots)
+
+        // Enabling paintThrough and depth sets both; depth 0 stays nil (auto 2 * radius).
+        editor.changePaint {
+            $0.brush.paintThrough = true
+            $0.brush.depth = 0
+        }
+        let autoDepth = try XCTUnwrap(editor.painting?.brush.stroke(clone: nil, mask: false))
+        XCTAssertEqual(autoDepth.paintThrough, true)
+        XCTAssertNil(autoDepth.depth)
+
+        editor.changePaint {
+            $0.brush.depth = 0.04
+            $0.brush.dots = true
+            $0.brush.radius = 0.0625
+            $0.brush.spacing = 4 // exact 0.25 m between dots
+            $0.brush.color = V3(1, 0, 0)
+            $0.brush.strength = 1
+            $0.brush.falloff = .constant
+        }
+        let configured = try XCTUnwrap(editor.painting?.brush.stroke(clone: nil, mask: false))
+        XCTAssertEqual(configured.paintThrough, true)
+        XCTAssertEqual(configured.depth, 0.04)
+        XCTAssertEqual(configured.dots, true)
+
+        // Dragging along a 0.5625 m line with radius 0.0625, spacing 4 (step 0.25 m) records only 3 spaced dots.
+        let n = V3(0, 0, 1)
+        editor.beginPaintStroke(at: PaintHit(point: V3(-0.25, 0, 0.5), normal: n), pressure: 1)
+        for i in 1...18 {
+            editor.continuePaintStroke(at: PaintHit(point: V3(-0.25 + Float(i) * 0.03125, 0, 0.5), normal: n), pressure: 1)
+        }
+        editor.endPaintStroke()
+        let recorded = try XCTUnwrap(open.canvas.document.layer("Paint")?.strokes?.last)
+        XCTAssertEqual(recorded.dots, true)
+        XCTAssertEqual(recorded.paintThrough, true)
+        XCTAssertEqual(recorded.depth, 0.04)
+        XCTAssertEqual(recorded.brush.samples.count, 3)
+        XCTAssertEqual(recorded.brush.samples[0].position.x, -0.25, accuracy: 1e-4)
+        XCTAssertEqual(recorded.brush.samples[1].position.x, 0.0, accuracy: 1e-4)
+        XCTAssertEqual(recorded.brush.samples[2].position.x, 0.25, accuracy: 1e-4)
+    }
+
     private func render(width: Int, height: Int, camera: Camera? = nil) throws -> NSBitmapImageRep {
         let saved = editor.game.camera
         if let camera { editor.game.camera = camera }
