@@ -78,8 +78,12 @@ public extension PolyMesh {
     /// boundaries, sharp edges and, if given, edges bent more than
     /// `smoothingAngle` radians. Normals are corner-angle weighted per smooth fan.
     public func mesh(smoothingAngle: Float? = nil) throws -> Mesh {
+        try renderMesh(smoothingAngle: smoothingAngle, scaleInvariant: false)
+    }
+
+    internal func renderMesh(smoothingAngle: Float? = nil, scaleInvariant: Bool = false) throws -> Mesh {
         guard corners.count <= Int(UInt32.max) else { throw ModelingError("Too many corners to render") }
-        let normals = (0..<faceCount).map(faceNormal)
+        let normals = (0..<faceCount).map { scaleInvariant ? unitFaceNormal($0) : faceNormal($0) }
         var hard = [Bool](repeating: false, count: edgeCount)
         for e in 0..<edgeCount {
             let h = edgeCorners[e], t = twins[h]
@@ -129,7 +133,7 @@ public extension PolyMesh {
         var sides: [UInt8] = [], diagonals = false, corner = [Int]()
         sides.reserveCapacity(triangleCount)
         for f in 0..<faceCount {
-            triangulate(f, normal: normals[f]) { h in
+            triangulate(f, normal: normals[f], scaleInvariant: scaleInvariant) { h in
                 indices.append(render[h])
                 corner.append(h)
                 guard corner.count == 3 else { return }
@@ -166,7 +170,7 @@ public extension PolyMesh {
 extension PolyMesh {
     /// Emit corner indices for a face's triangles: the robust ear clipper in
     /// the face's own plane, or a fan when a warped face cannot be clipped.
-    func triangulate(_ f: Int, normal: V3, emit: (Int) -> Void) {
+    func triangulate(_ f: Int, normal: V3, scaleInvariant: Bool = false, emit: (Int) -> Void) {
         let range = face(f)
         if range.count == 3 {
             for h in range { emit(h) }
@@ -175,14 +179,14 @@ extension PolyMesh {
         let n = normal == .zero ? V3(0, 1, 0) : normal
         let helper = abs(n.x) < 0.6 ? V3(1, 0, 0) : V3(0, 1, 0)
         let u = D3(normalized(cross(helper, n))), w = D3(cross(n, normalized(cross(helper, n))))
-        let origin = D3(positions[corners[range.lowerBound]])
+        let origin = scaleInvariant ? D3(positions[corners[range.lowerBound]]) : .zero
         var polygon = range.map { h -> ProjectedCorner in
-            let p = D3(positions[corners[h]]) - origin
+            let p = scaleInvariant ? D3(positions[corners[h]]) - origin : D3(positions[corners[h]])
             return ProjectedCorner(x: (p * u).sum(), y: (p * w).sum(), index: UInt32(h))
         }
         var result: [UInt32] = []
         do {
-            try ProjectedCorner.triangulate(&polygon, into: &result)
+            try ProjectedCorner.triangulate(&polygon, into: &result, tieBreak: scaleInvariant ? 1e-5 : 0)
             for h in result { emit(Int(h)) }
         } catch {
             for h in (range.lowerBound + 1)..<(range.upperBound - 1) {

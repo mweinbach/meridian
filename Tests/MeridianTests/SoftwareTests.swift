@@ -216,9 +216,13 @@ final class SoftwareTests: XCTestCase {
             return SoftwareRenderer().render(scene, settings: settings)
         }
         let reflection = image([water, beacon, submerged])
+        let plain = image([water, beacon])
         let center = 48 * 97 + 48
         XCTAssertGreaterThan(reflection.pixels[center].x, image([water]).pixels[center].x + 0.3)
-        XCTAssertLessThan(reflection.pixels[center].z, 0.2)
+        // Matching Metal's `lake`, unmapped albedo defaults to white (blue lake
+        // scatter ~0.34 rather than the old hardcoded teal), and lake water does
+        // not reflect or read the submerged blue triangle below the surface.
+        XCTAssertEqual(reflection.pixels[center].z, plain.pixels[center].z, accuracy: 0.001)
         let moved = image([water, beacon, submerged], time: 1.5)
         let change = (40...56).reduce(Float.zero) { sum, x in
             let i = 48 * 97 + x
@@ -235,8 +239,14 @@ final class SoftwareTests: XCTestCase {
         let deep = try render([water], camera: eye).pixels[center]
         let foam = try render([lake(depth: 0)], camera: eye).pixels[center]
         XCTAssertGreaterThan(foam.y, deep.y)
-        let shallow = try render([water, bed], camera: eye).pixels[center]
-        XCTAssertGreaterThan(shallow.x, deep.x + 1)
-        XCTAssertEqual(try render([bed, water], camera: eye).pixels[center], shallow)
+        // Matching Metal's `lake`, lakes render opaque and derive their shallow
+        // gravel/caustics bed from `normal.y` bathymetry rather than reading
+        // opaque geometry underneath; submerged meshes stay hidden in either order.
+        let shallow = try render([lake(depth: 0.5)], camera: eye).pixels[center]
+        XCTAssertGreaterThan(shallow.x, deep.x + 0.05)
+        XCTAssertLessThan(shallow.z, deep.z - 0.05)
+        let withBed = try render([water, bed], camera: eye).pixels[center]
+        XCTAssertEqual(withBed, deep)
+        XCTAssertEqual(try render([bed, water], camera: eye).pixels[center], deep)
     }
 }

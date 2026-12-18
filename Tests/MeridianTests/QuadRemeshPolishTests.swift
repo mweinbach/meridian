@@ -63,7 +63,7 @@ final class QuadRemeshPolishTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(mesh.sharp.filter { $0 }.count, 500, "tooth tips, flanks and bore outlines stay edge lines")
         XCTAssertGreaterThan(report.droppedLines, 0, "the lines that did not fit are named")
         // Target is <= 6 s on a quiet Apple silicon machine; keep a generous ceiling for loaded runs.
-        if recordedHere { XCTAssertLessThan(elapsed, 20, "gear remesh time") }
+        if timedHere { XCTAssertLessThan(elapsed, 20, "gear remesh time") }
     }
 
     func testPlateWithHolesAndFilletsKeepsItsOutlines() throws {

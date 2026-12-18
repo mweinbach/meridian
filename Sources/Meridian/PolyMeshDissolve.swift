@@ -147,15 +147,15 @@ extension PolyMesh {
     /// vertices left on straight edges.
     func dissolvingLimited(_ faces: [Bool], angle: Float) throws -> PolyMesh {
         var group = [Int](repeating: -1, count: faceCount)
-        let limit = cosf(angle), normals = (0..<faceCount).map(faceNormal)
+        let limit = cos(Double(angle)), normals = (0..<faceCount).map(faceNormalDouble)
         for seed in 0..<faceCount where faces[seed] && group[seed] < 0 {
             group[seed] = seed
             var stack = [seed]
             while let f = stack.popLast() {
                 for h in face(f) where twins[h] >= 0 {
                     let g = cornerFaces[twins[h]]
-                    guard faces[g], group[g] < 0, parts[g] == parts[seed], dot(normals[g], normals[seed]) >= limit,
-                          dot(normals[g], normals[f]) >= limit else { continue }
+                    guard faces[g], group[g] < 0, parts[g] == parts[seed], (normals[g] * normals[seed]).sum() >= limit,
+                          (normals[g] * normals[f]).sum() >= limit else { continue }
                     group[g] = seed
                     stack.append(g)
                 }

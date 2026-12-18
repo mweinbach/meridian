@@ -90,7 +90,9 @@ extension Mesh {
 struct MeshDecimation {
     var vertices: [Vertex]
     let center: D3
+    let scale: Double
     var position: [D3]
+    var moved: [Bool]
     var quadric: [MeshDecimateQuadric]
     /// Triangles around each point. Dead ones are swept out on use.
     var faces: [[Int32]]
@@ -108,8 +110,31 @@ struct MeshDecimation {
     var markDegree: [Int32]
     var locked: [Bool]
     var queue = MeshDecimateQueue()
+    var batch = MeshDecimateBatch()
+    var batchFloor = 0.0
+    var batchCeiling = -1.0
     var triangles = 0, collapses = 0
     var worst = 0.0
+
+    /// Normalized RMS distance floor matching Float32 vertex rounding after plane projection.
+    static let flatError = 1e-6
+    /// Step-wise relative quadric-cost gap for clustering near-equal collapses across scales.
+    static let relativeCostTie = 1e-4
+    /// Upper bound on a single chained tie cluster relative to its lowest cost.
+    static let maxCostTie = 2e-3
+
+    @inline(__always) static func cleanCost(_ raw: Double, weight: Double) -> Double {
+        let floor = flatError * flatError * weight
+        return raw <= floor ? 0 : raw - floor
+    }
+
+    @inline(__always) static func costTolerance(_ cost: Double, weight: Double) -> Double {
+        flatError * flatError * weight + relativeCostTie * cost
+    }
+
+    @inline(__always) static func maxCostTolerance(_ cost: Double, weight: Double) -> Double {
+        flatError * flatError * weight + maxCostTie * cost
+    }
 
     @inline(__always) static func key(_ a: Int32, _ b: Int32) -> UInt64 {
         UInt64(UInt32(min(a, b))) << 32 | UInt64(UInt32(max(a, b)))
@@ -118,20 +143,31 @@ struct MeshDecimation {
     init(_ mesh: Mesh, _ options: MeshDecimateOptions, marks inputMarks: [(UInt32, UInt32, EdgeFlags)] = []) throws {
         let topology = try MeshRepairTopology(mesh)
         vertices = mesh.vertices
-        // Vertices equal in every attribute are one wedge, however the mesh indexed them.
-        struct Attributes: Hashable {
-            let point: UInt32
-            let normal: SIMD3<UInt32>
-            let uv: SIMD2<UInt32>
-            let extra: SIMD4<Int16>
-        }
-        var canonical: [Attributes: UInt32] = [:], wedgeOfVertex = [UInt32](repeating: 0, count: vertices.count)
+        // Vertices at the same point matching in extra channel, UV and normal
+        // within Float32 rounding share one wedge, so 1-2 ULP interpolation
+        // drift across scales does not invent spurious feature seams.
+        let count = topology.positions.count
+        var firstWedge = [UInt32](repeating: .max, count: count)
+        var nextWedge = [UInt32](repeating: .max, count: vertices.count)
+        var wedgeOfVertex = [UInt32](repeating: 0, count: vertices.count)
         for (i, v) in vertices.enumerated() {
-            let key = Attributes(point: topology.pointOfVertex[i], normal: SIMD3(v.normal.x.bitPattern, v.normal.y.bitPattern, v.normal.z.bitPattern),
-                                 uv: SIMD2(v.uv.x.bitPattern, v.uv.y.bitPattern), extra: v.liquid)
-            if let known = canonical[key] { wedgeOfVertex[i] = known }
-            else {
-                canonical[key] = UInt32(i)
+            let p = Int(topology.pointOfVertex[i])
+            let uvTol = 1e-6 * max(Float(1), abs(v.uv.x), abs(v.uv.y))
+            var match = UInt32.max, j = firstWedge[p]
+            while j != .max {
+                let u = vertices[Int(j)]
+                if u.liquid == v.liquid,
+                   max(abs(u.uv.x - v.uv.x), abs(u.uv.y - v.uv.y)) <= uvTol,
+                   max(abs(u.normal.x - v.normal.x), abs(u.normal.y - v.normal.y), abs(u.normal.z - v.normal.z)) <= 1e-6 {
+                    if j < match { match = j }
+                }
+                j = nextWedge[Int(j)]
+            }
+            if match != .max {
+                wedgeOfVertex[i] = match
+            } else {
+                nextWedge[i] = firstWedge[p]
+                firstWedge[p] = UInt32(i)
                 wedgeOfVertex[i] = UInt32(i)
             }
         }
@@ -141,9 +177,13 @@ struct MeshDecimation {
             high = pointwiseMax(high, D3(p))
         }
         let middle = topology.positions.isEmpty ? D3.zero : (low + high) / 2
+        let span = high - low
+        let extent = topology.positions.isEmpty ? 0 : max(span.x, span.y, span.z)
         center = middle
-        position = topology.positions.map { D3($0) - middle }
-        let count = topology.positions.count
+        scale = extent > 0 ? extent : 1
+        let inverse = 1.0 / scale
+        position = topology.positions.map { (D3($0) - middle) * inverse }
+        moved = [Bool](repeating: false, count: count)
         quadric = [MeshDecimateQuadric](repeating: .init(), count: count)
         faces = [[Int32]](repeating: [], count: count)
         wedge = mesh.indices.map { wedgeOfVertex[Int($0)] }
@@ -191,7 +231,7 @@ struct MeshDecimation {
                 // is smooth and the point is a corner that stays put.
                 let splitA = wedge[first] != wedge[topology.next(second)], splitB = wedge[topology.next(first)] != wedge[second]
                 isFeature = topology.isForward(first) == topology.isForward(second) || (splitA && splitB)
-                if let sharp, (normals[first / 3] * normals[second / 3]).sum() < sharp { isFeature = true }
+                if let sharp, (normals[first / 3] * normals[second / 3]).sum() < sharp - 1e-6 { isFeature = true }
                 if !isFeature && splitA != splitB { locked[Int(splitA ? a : b)] = true }
             }
             let edgeKey = Self.key(a, b)
@@ -249,8 +289,8 @@ struct MeshDecimation {
         indices.reserveCapacity(triangles * 3)
         for t in alive.indices where alive[t] {
             for i in 0..<3 {
-                let index = remap[Int(wedge[t * 3 + i])]
-                kept[Int(index)].position = V3(position[Int(point[t * 3 + i])] + center)
+                let p = Int(point[t * 3 + i]), index = remap[Int(wedge[t * 3 + i])]
+                if moved[p] { kept[Int(index)].position = V3(position[p] * scale + center) }
                 indices.append(index)
             }
         }
@@ -271,7 +311,7 @@ struct MeshDecimation {
         for t in alive.indices where alive[t] {
             for i in 0..<3 {
                 let p = Int(point[t * 3 + i]), index = remap[Int(wedge[t * 3 + i])]
-                kept[Int(index)].position = V3(position[p] + center)
+                if moved[p] { kept[Int(index)].position = V3(position[p] * scale + center) }
                 if vertexOfPoint[p] < 0 { vertexOfPoint[p] = Int(index) }
                 indices.append(index)
             }

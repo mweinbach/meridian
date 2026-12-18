@@ -148,11 +148,17 @@ public struct PolyMesh: Sendable, Equatable {
 
     // MARK: Geometry
 
-    /// Newell normal: robust for concave, slightly nonplanar and very small or large n-gons.
-    public func faceNormal(_ f: Int) -> V3 {
+    /// Newell normal: robust for concave and slightly nonplanar n-gons.
+    public func faceNormal(_ f: Int) -> V3 { normalized(faceArea(vector: f)) }
+
+    /// Double-precision normalized Newell normal for scale-invariant boolean triangulation.
+    func unitFaceNormal(_ f: Int) -> V3 { V3(faceNormalDouble(f)) }
+
+    /// Double-precision normalized Newell normal, for checks that must not depend on size.
+    func faceNormalDouble(_ f: Int) -> D3 {
         let a = faceAreaDouble(f)
         let l = (a * a).sum().squareRoot()
-        return l > 0 ? V3(a / l) : .zero
+        return l > 0 ? a / l : .zero
     }
     public func faceArea(_ f: Int) -> Float { length(faceArea(vector: f)) }
 
@@ -193,9 +199,10 @@ public struct PolyMesh: Sendable, Equatable {
 
     /// Interior angle of a face at a corner.
     func cornerAngle(_ h: Int) -> Float {
-        let p = positions[corners[h]]
-        let a = positions[target(h)] - p, b = positions[corners[prev(h)]] - p
-        return atan2f(length(cross(a, b)), dot(a, b))
+        let p = D3(positions[corners[h]])
+        let a = D3(positions[target(h)]) - p, b = D3(positions[corners[prev(h)]]) - p
+        let c = D3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+        return Float(atan2((c * c).sum().squareRoot(), (a * b).sum()))
     }
 
     /// Corner-angle weighted, so the result does not depend on how n-gons split.

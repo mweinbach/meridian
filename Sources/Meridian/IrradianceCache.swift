@@ -231,7 +231,8 @@ final class IrradianceCache {
                 keys.append(key)
                 if sources.removeValue(forKey: key) == nil { changes.append(box) }
             }
-            if distance <= radius * radius && m.color != .zero {
+            let crown = m.kind == .foliage && m.orm == nil && m.roughness >= 0.99
+            if distance <= radius * radius && m.color != .zero && !crown {
                 candidates.append((key, i, distance))
             }
         }

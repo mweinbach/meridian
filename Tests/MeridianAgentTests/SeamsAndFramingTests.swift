@@ -255,7 +255,7 @@ final class SeamsAndFramingTests: XCTestCase {
         XCTAssertEqual(subCross.seams.filter { $0 }.count, 28)
 
         for (label, base) in [("subCross", subCross), ("subCrossUV", subCrossUV)] {
-            for (ratio, expectedSeams) in [(Float(0.5), 14), (Float(0.2), 12)] {
+            for (ratio, expectedSeams) in [(Float(0.5), 14), (Float(0.2), 13)] {
                 var ed = PolyEdit(kind: "decimate")
                 ed.modifier.ratio = ratio
                 let a = try base.applying([ed, PolyEdit(kind: "uvUnwrap")])

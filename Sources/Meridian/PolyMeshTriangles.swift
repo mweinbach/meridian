@@ -12,11 +12,11 @@ extension PolyMesh {
 
     /// The render mesh with every face in part 0, so normals split only at
     /// sharp edges: a triangle tool then sees part borders as smooth.
-    func trianglesIgnoringParts() throws -> Mesh {
+    func trianglesIgnoringParts(scaleInvariant: Bool = false) throws -> Mesh {
         try PolyMesh(positions: positions, faceStart: faceStart, corners: corners, uvs: uvs,
                      parts: [Int](repeating: 0, count: faceCount), creases: creases, sharp: sharp, seams: seams, twins: twins,
                      cornerFaces: cornerFaces, edges: edges, edgeCorners: edgeCorners, vertexCorners: vertexCorners)
-            .mesh()
+            .renderMesh(scaleInvariant: scaleInvariant)
     }
 
     /// Weld a triangle mesh by exact position into one face per triangle.
@@ -103,17 +103,20 @@ extension PolyMesh {
 
 extension PolyMesh {
     /// The polygon corner behind each triangle corner, in render order.
-    func triangleCorners() -> [Int] {
+    func triangleCorners(scaleInvariant: Bool = false) -> [Int] {
         var result: [Int] = []
         result.reserveCapacity(3 * triangleCount)
-        for f in 0..<faceCount { triangulate(f, normal: faceNormal(f)) { result.append($0) } }
+        for f in 0..<faceCount {
+            let n = scaleInvariant ? unitFaceNormal(f) : faceNormal(f)
+            triangulate(f, normal: n, scaleInvariant: scaleInvariant) { result.append($0) }
+        }
         return result
     }
 
     /// Edge flags of each triangle half-edge in triangulation order; interior
     /// polygon diagonals take plain flags.
-    func triangleEdgeFlags() -> [EdgeFlags] {
-        let tc = triangleCorners()
+    func triangleEdgeFlags(scaleInvariant: Bool = false) -> [EdgeFlags] {
+        let tc = triangleCorners(scaleInvariant: scaleInvariant)
         var flags = [EdgeFlags](repeating: EdgeFlags(), count: tc.count)
         for k in tc.indices {
             let h = tc[k], h2 = tc[k % 3 == 2 ? k - 2 : k + 1]

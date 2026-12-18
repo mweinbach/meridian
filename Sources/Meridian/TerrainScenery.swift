@@ -6,6 +6,7 @@ extension TerrainField {
     func sceneryTile(center: D3, lod: Int) -> [TerrainPart] {
         let origin = D3(center.x, height(center.x, center.z), center.z)
         var leaves = SceneryMesh()
+        var crowns = SceneryMesh()
         var bark = SceneryMesh(repeatMetres: 1.65)
         var granite = SceneryMesh(repeatMetres: 2.7)
         for cell in 0..<16 {
@@ -29,7 +30,7 @@ extension TerrainField {
             let fir = rng.unit() < 0.23 + Float(wet) * 0.56
             if !cleared(px, pz) {
                 leaves.conifer(base: V3(D3(px, y, pz) - origin), height: size, angle: angle, fir: fir,
-                               lod: lod, seed: seed, bark: &bark)
+                               lod: lod, seed: seed, bark: &bark, crowns: &crowns)
             }
 
             // One cohort per grove. Keep the ring sparse on the overlook and
@@ -48,19 +49,20 @@ extension TerrainField {
                 let scale = 0.31 + jitter * (0.31 + Float(valley) * 0.34)
                 leaves.conifer(base: V3(D3(ax, ay, az) - origin), height: size * scale,
                                angle: direction + 1.3, fir: fir, lod: lod,
-                               seed: seed &+ 241 &* UInt32(j + 1), bark: &bark)
+                               seed: seed &+ 241 &* UInt32(j + 1), bark: &bark, crowns: &crowns)
             }
         }
         if abs(center.x - 45) < 64 && abs(center.z + 170) < 58 {
-            islandFringe(around: origin, lod: lod, to: &granite, leaves: &leaves, bark: &bark)
+            islandFringe(around: origin, lod: lod, to: &granite, leaves: &leaves, crowns: &crowns, bark: &bark)
         }
         if lod < 3 { talus(around: origin, lod: lod, to: &granite) }
         if lod < 2 { understory(around: origin, lod: lod, to: &leaves) }
         var parts = [TerrainPart]()
-        parts.reserveCapacity(3)
+        parts.reserveCapacity(4)
         granite.append(to: &parts, center: origin, material: ScenerySurfaces.granite)
         bark.append(to: &parts, center: origin, material: ScenerySurfaces.bark)
         leaves.append(to: &parts, center: origin, material: SceneryFoliage.material)
+        crowns.append(to: &parts, center: origin, material: SceneryFoliage.crown)
         return parts
     }
 

@@ -38,6 +38,24 @@ struct SoftwareUV {
         }
         return V3(value.x, value.y, value.z)
     }
+
+    /// Up to four taps along the major axis, matching Metal's max_anisotropy(4) sampler.
+    func aniso4(_ map: Texture2D) -> V3 {
+        let size = V2(Float(map.levels[0].width), Float(map.levels[0].height))
+        let x = dx * size, y = dy * size
+        let a = (x * x).sum(), b = (y * y).sum()
+        let major = max(a, b), minor = min(a, b)
+        if major > max(9, 9 * minor) {
+            let axis = a > b ? dx : dy
+            let lod = 0.5 * log2f(max(1, max(minor, major * 0.0625)))
+            let value = (map.sample(uv - axis * 0.375, lod: lod)
+                + map.sample(uv - axis * 0.125, lod: lod)
+                + map.sample(uv + axis * 0.125, lod: lod)
+                + map.sample(uv + axis * 0.375, lod: lod)) * 0.25
+            return V3(value.x, value.y, value.z)
+        }
+        return detail(map)
+    }
 }
 
 struct SoftwareSurface {
@@ -158,5 +176,66 @@ struct SoftwareSurface {
             bump += relief * (0.08 + 0.35 * softwareSmooth(0.03, 0.32, slope))
             normal = normalized(n + (bump - n * dot(n, bump)) * (0.72 + 0.58 * dry))
         }
+    }
+
+    /// Rain droplets on skin and fabric and world-space puddles with expanding
+    /// capillary ripples on upward-facing hard surfaces, matching Metal's `waterFilm`.
+    mutating func applyWaterFilm(
+        _ lighting: SoftwareLighting, kind: SurfaceKind, wetness wet: Float,
+        at position: V3, uv coords: SoftwareUV,
+        dXZ: () -> (dx: V2, dy: V2),
+        mappedNormal: (V3, V3) -> V3
+    ) {
+        guard wet > 0.001 else { return }
+        @inline(__always) func cellAndFract(_ value: Float) -> (UInt32, Float) {
+            guard value.isFinite else { return (0, 0) }
+            let floored = value.rounded(.down)
+            let clamped = max(-2_147_483_648, min(2_147_483_520, floored))
+            return (UInt32(truncatingIfNeeded: Int64(clamped)), min(value - floored, Float(1).nextDown))
+        }
+        let n = geometric
+        if kind == .skin || kind == .fabric {
+            let scale: Float = kind == .skin ? 89 : 34
+            let (cx, fx) = cellAndFract(coords.uv.x * scale)
+            let (cy, fy) = cellAndFract(coords.uv.y * scale)
+            let a = softwareHash(cx, cy), b = softwareHash(cx &+ 113, cy &+ 62)
+            let center = V2(0.19, 0.19) + V2(a, b) * 0.61
+            let xy = (V2(fx, fy) - center) * V2(1, 0.68 + 0.24 * a)
+            let radius = 0.047 + 0.096 * softwareHash(cx &+ 39, cy &+ 69)
+            let size = max(abs(coords.dx.x) + abs(coords.dy.x), abs(coords.dx.y) + abs(coords.dy.y)) * scale
+            let dist = hypotf(xy.x, xy.y)
+            let low = radius - 0.22 * size, high = radius + 0.65 * size
+            let edge: Float = high > low ? softwareSmooth(low, high, dist) : (dist < low ? 0 : 1)
+            let active = softwareHash(cx &+ 19, cy &- 12)
+            let caught: Float = (kind == .skin ? 0.083 : 0.18) + 0.43 * saturate(n.y + 0.21)
+            let bead = (1 - edge) * (active < caught * wet ? wet : 0) * (1 - softwareSmooth(0.14, 0.41, size))
+            guard bead > 0 else { return }
+            let lens = mappedNormal(n, V3(xy.x / radius, xy.y / radius, 0.82))
+            normal = normalized(mix(normal, lens, bead))
+            roughness += ((kind == .skin ? 0.217 : 0.165) - roughness) * bead
+        } else if n.y > 0.78 && (kind == .standard || kind == .terrain) {
+            let p = V2(position.x, position.z) + lighting.originXZ
+            let pool = 0.56 * softwareNoise(p * 0.67) + 0.3 * softwareNoise(p * 2.1) + 0.14 * softwareNoise(p * 7.0)
+            let cover = softwareSmooth(0.63, 0.77, pool + wet * 0.31) * wet * softwareSmooth(0.78, 0.995, n.y)
+            guard cover > 0 else { return }
+            var ripple = V2.zero
+            if lighting.rain > 0 {
+                let (cx, fx) = cellAndFract(p.x * 4.3)
+                let (cy, fy) = cellAndFract(p.y * 4.3)
+                let a = softwareHash(cx, cy), b = softwareHash(cx &+ 113, cy &+ 62)
+                let xy = V2(fx, fy) - V2(repeating: 0.35) - V2(a, b) * 0.3
+                let dist = hypotf(xy.x, xy.y)
+                let age = cellAndFract(lighting.time * (1.04 + a) + b).1
+                let ring = dist - age * 0.43
+                let (dx, dy) = dXZ()
+                let fw = V2(abs(dx.x) + abs(dy.x), abs(dx.y) + abs(dy.y)) * 4.3
+                let fade = 1 - softwareSmooth(0.015, 0.14, hypotf(fw.x, fw.y))
+                let wave = sinf(105 * ring) * expf(-880 * ring * ring) * (1 - age) * lighting.rain * fade
+                ripple = xy * (wave * 0.135 / max(0.001, dist))
+            }
+            normal = normalized(mix(normal, V3(ripple.x, 1, ripple.y), cover * 0.93))
+            roughness += (0.069 - roughness) * cover
+        }
+        roughness = max(0.05, min(1, roughness))
     }
 }

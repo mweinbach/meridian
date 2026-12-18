@@ -77,13 +77,82 @@ extension Editor {
         display.rings = []
         display.planes = []
         let brush = mode.brush
+        var local = ModelingDisplay()
         if let hit = mode.adjust?.hit ?? mode.hover {
-            display.addRing(at: hit.point, normal: hit.normal, radius: brush.radius,
-                            innerRadius: brush.radius * brush.hardness, symmetry: brush.symmetry)
+            local.addRing(at: hit.point, normal: hit.normal, radius: brush.radius,
+                          innerRadius: brush.radius * brush.hardness, symmetry: brush.symmetry, objectSpace: true)
         }
-        if brush.symmetry != .none { display.addPlanes(of: brush.symmetry) }
+        if brush.symmetry != .none { local.addPlanes(of: brush.symmetry) }
+        if ringTarget == mode.entity {
+            display.rings = local.rings
+            display.planes = local.planes
+        } else if let groomPose = Pose.world(mode.entity, in: shown.entities),
+                  let surfacePose = Pose.world(ringTarget, in: shown.entities) {
+            let mapped = Self.mapGroomDisplay(local, from: groomPose, to: surfacePose)
+            display.rings = mapped.rings
+            display.planes = mapped.planes
+        }
         shown.display(display, for: ringTarget)
         bench.ringed = ringTarget
+    }
+
+    /// Transform brush rings and symmetry planes authored in the groom entity's
+    /// local space into the surface entity's local space so the overlay matches
+    /// for any relative position, rotation and scale.
+    static func mapGroomDisplay(_ local: ModelingDisplay, from groomPose: Pose, to surfacePose: Pose)
+        -> (rings: [BrushRing], planes: [SymmetryPlane])
+    {
+        func safeInv(_ s: D3) -> D3 {
+            D3(abs(s.x) > 1e-12 ? 1 / s.x : 0, abs(s.y) > 1e-12 ? 1 / s.y : 0, abs(s.z) > 1e-12 ? 1 / s.z : 0)
+        }
+        func isUniform(_ v: D3) -> Bool {
+            let hi = max(v.x, v.y, v.z)
+            return hi > 0 && abs(v.x - hi) <= hi * 1e-5 && abs(v.y - hi) <= hi * 1e-5 && abs(v.z - hi) <= hi * 1e-5
+        }
+        let gInv = safeInv(groomPose.scale)
+        let sInv = safeInv(surfacePose.scale)
+        let sRotT = surfacePose.rotation.transposed
+        func mapPoint(_ p: V3) -> V3 {
+            let world = groomPose.position + groomPose.rotation(D3(p) * groomPose.scale)
+            return V3(sRotT(world - surfacePose.position) * sInv)
+        }
+        func mapNormal(_ n: V3) -> V3 {
+            let world = groomPose.rotation(D3(n) * gInv)
+            return normalized(V3(sRotT(world) * surfacePose.scale))
+        }
+        func mapAlong(_ v: V3) -> V3 {
+            let world = groomPose.rotation(D3(v) * groomPose.scale)
+            return normalized(V3(sRotT(world) * sInv))
+        }
+
+        let gs = D3(abs(groomPose.scale.x), abs(groomPose.scale.y), abs(groomPose.scale.z))
+        let gUniform = isUniform(gs)
+        let rel = sRotT * groomPose.rotation
+        let aligned = abs(rel.x.x - 1) <= 1e-5 && abs(rel.y.y - 1) <= 1e-5 && abs(rel.z.z - 1) <= 1e-5
+        let ratio = D3(gs.x * abs(sInv.x), gs.y * abs(sInv.y), gs.z * abs(sInv.z))
+        let useObjectSpace = !gUniform && aligned && isUniform(ratio)
+        let radiusScale: Float = useObjectSpace
+            ? Float(max(ratio.x, ratio.y, ratio.z))
+            : Float(gUniform ? max(gs.x, gs.y, gs.z) : (gs.x + gs.y + gs.z) / 3)
+        let sign = V3(groomPose.scale.x * surfacePose.scale.x < 0 ? -1 : 1,
+                      groomPose.scale.y * surfacePose.scale.y < 0 ? -1 : 1,
+                      groomPose.scale.z * surfacePose.scale.z < 0 ? -1 : 1)
+
+        let rings: [BrushRing] = local.rings.compactMap { ring in
+            let n = useObjectSpace ? normalized(ring.normal * sign) : mapNormal(ring.normal)
+            guard n != .zero else { return nil }
+            return BrushRing(point: mapPoint(ring.point), normal: n,
+                             radius: ring.radius * radiusScale,
+                             innerRadius: ring.innerRadius * radiusScale,
+                             objectSpace: useObjectSpace)
+        }
+        let planes: [SymmetryPlane] = local.planes.compactMap { plane in
+            let n = mapNormal(plane.normal)
+            guard n != .zero else { return nil }
+            let side = plane.side == .zero ? .zero : mapAlong(plane.side)
+            return SymmetryPlane(point: mapPoint(plane.point), normal: n, side: side)
+        }
+        return (rings, planes)
     }
 }
 #endif

@@ -14,8 +14,10 @@ extension PolyMesh {
     /// same-part regions merge back into polygons afterwards. With `quads`,
     /// triangle pairs on curved regions join as `trisToQuads` would join them
     /// by default. Off by default, so stacks saved without it rebuild as before.
+    /// Triangulation uses the scale-invariant rules booleans use, so the same
+    /// shape decimates alike at any size.
     func decimating(_ edit: PolyEdit) throws -> PolyMesh {
-        let render = try mesh(), owner = triangleFaces()
+        let render = try renderMesh(scaleInvariant: true), owner = triangleFaces()
         var vertices = render.vertices
         for t in owner.indices {
             for i in 0..<3 { vertices[Int(render.indices[3 * t + i])].liquid.x = Int16(truncatingIfNeeded: parts[owner[t]]) }
@@ -26,7 +28,7 @@ extension PolyMesh {
         let source = Mesh(vertices: vertices, indices: render.indices)
         var inputMarks: [(UInt32, UInt32, EdgeFlags)] = []
         if sharp.contains(true) || creases.contains(where: { $0 > 0 }) || seams.contains(true) {
-            let tc = triangleCorners()
+            let tc = triangleCorners(scaleInvariant: true)
             var renderVertex = [UInt32](repeating: .max, count: vertexCount)
             for k in tc.indices {
                 let v = corners[tc[k]]

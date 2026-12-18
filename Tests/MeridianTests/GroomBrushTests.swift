@@ -498,18 +498,25 @@ final class GroomBrushTests: XCTestCase {
             let p = V3(sinf(a) * 0.25, cosf(a) * 0.25, 0)
             return BrushSample(p, normal: normalized(p))
         }
-        let combStroke = GroomStroke(tool: .comb, brush: BrushStroke(samples: combSamples, radius: 0.15, strength: 0.8))
+        let combStrokeOn = GroomStroke(tool: .comb, brush: BrushStroke(samples: combSamples, radius: 0.15, strength: 0.8), collision: true)
+        let combStrokeOff = GroomStroke(tool: .comb, brush: BrushStroke(samples: combSamples, radius: 0.15, strength: 0.8), collision: false)
         // Warmup
-        _ = try dense.applying(combStroke, on: surface)
-        let combStart = Date()
+        _ = try dense.applying(combStrokeOff, on: surface)
+        _ = try dense.applying(combStrokeOn, on: surface)
         let combRuns = 5
         var combMoved = 0
+        let offStart = Date()
         for _ in 0..<combRuns {
-            combMoved = try dense.applying(combStroke, on: surface).moved
+            combMoved = try dense.applying(combStrokeOff, on: surface).moved
         }
-        let combMs = Date().timeIntervalSince(combStart) * 1000 / Double(combRuns)
+        let offMs = Date().timeIntervalSince(offStart) * 1000 / Double(combRuns)
+        let onStart = Date()
+        for _ in 0..<combRuns {
+            combMoved = try dense.applying(combStrokeOn, on: surface).moved
+        }
+        let onMs = Date().timeIntervalSince(onStart) * 1000 / Double(combRuns)
         XCTAssertGreaterThan(combMoved, 500)
-        print(String(format: "BENCHMARK comb 4096x16: %.2f ms (moved %d)", combMs, combMoved))
+        print(String(format: "BENCHMARK comb 4096x16: off %.2f ms, on %.2f ms (ratio %.2fx, moved %d)", offMs, onMs, onMs / max(0.001, offMs), combMoved))
 
         // Add 1,000 guides onto a sphere with 100 existing guides.
         let sparse = try HairGroom.grow(GroomGrowth(count: 100, length: 0.12, points: 8, seed: 2), on: surface)

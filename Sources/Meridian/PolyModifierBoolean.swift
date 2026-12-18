@@ -11,7 +11,7 @@ extension PolyMesh {
     func boolean(_ edit: PolyEdit, inputs: PolyModifierInputs) throws -> PolyMesh {
         guard let operation = MeshBooleanOperation(rawValue: edit.mode ?? "difference") else { throw ModelingError("Unknown boolean mode") }
         let other = try inputs.operand(edit).placed(offset: edit.offset, rotation: edit.rotation, scale: edit.scale)
-        let first = try trianglesIgnoringParts(), second = try other.trianglesIgnoringParts()
+        let first = try trianglesIgnoringParts(scaleInvariant: true), second = try other.trianglesIgnoringParts(scaleInvariant: true)
         let result: MeshBooleanResult
         do { result = try first.boolean(operation, with: second) }
         catch {
@@ -24,7 +24,7 @@ extension PolyMesh {
                                 : "The result is empty: operand \(edit.modifier.operand ?? "") covers the shape")
         }
         let faceA = triangleFaces(), faceB = other.triangleFaces()
-        let flagsA = triangleEdgeFlags(), flagsB = other.triangleEdgeFlags()
+        let flagsA = triangleEdgeFlags(scaleInvariant: true), flagsB = other.triangleEdgeFlags(scaleInvariant: true)
         let count = result.operand.count
         var group = [Int](repeating: 0, count: count), part = group
         for t in 0..<count {
