@@ -246,6 +246,11 @@ struct MetalTextureCache {
         return entry
     }
 
+    mutating func touch(_ asset: Texture2D) {
+        guard !asset.isLive else { return }
+        entries[ObjectIdentifier(asset)]?.used = true
+    }
+
     mutating func resource(for asset: Texture2D, device: any MTLDevice) throws -> any MTLTexture {
         // An early cut finishes the outstanding rows before the first sample.
         try transfer(asset, device: device, limit: .max).upload.texture
