@@ -76,6 +76,11 @@ public struct InspectionView: Codable, Sendable, Equatable {
     /// The eye in object space.
     public var eye: V3 { target + V3(camera.position) * size }
 
+    /// Normalized place [u, v] in 0...1 of a pixel [x, y] in this picture's width × height.
+    public func place(ofPixel pixel: V2) -> V2 {
+        V2(pixel.x / Float(width), pixel.y / Float(height))
+    }
+
     /// The object-space ray through a place in the picture: [0, 0] is the top left corner, [1, 1] the bottom right.
     public func ray(through uv: V2) -> (origin: V3, direction: V3) {
         (eye, camera.ray(through: uv, aspect: aspect))
@@ -94,10 +99,16 @@ public struct InspectionView: Codable, Sendable, Equatable {
 /// the object, or as places in a picture of it. Resolving one against a
 /// surface gives samples that lie on that surface.
 public struct BrushPath: Codable, Sendable, Equatable {
+    public static let acceptedForms = "points (object-space [x, y, z]), uv (normalized [u, v] in 0...1 of the picture), imagePixels (image [x, y] pixels), or pixels (normalized [u, v] with view/preview, whole-image [x, y] with sheet)"
+
     /// Object-space points. Each is moved to the nearest point of the surface.
     public var points: [V3]?
-    /// Places in the picture `view` describes, [0, 0] top left to [1, 1] bottom right.
+    /// Existing normalized picture places, [0, 0] top left to [1, 1] bottom right, for `view`.
     public var pixels: [V2]?
+    /// Explicit normalized picture places, [0, 0] top left to [1, 1] bottom right, for `view`.
+    public var uv: [V2]?
+    /// Explicit pixel coordinates `[x, y]` in `view`'s `width × height` image.
+    public var imagePixels: [V2]?
     public var view: InspectionView?
     /// One pressure per point or pixel. Default 1 throughout.
     public var pressure: [Float]?
@@ -108,10 +119,13 @@ public struct BrushPath: Codable, Sendable, Equatable {
     /// Pass through the points in a smooth curve rather than straight lines.
     public var curved: Bool?
 
-    public init(points: [V3]? = nil, pixels: [V2]? = nil, view: InspectionView? = nil, pressure: [Float]? = nil,
+    public init(points: [V3]? = nil, pixels: [V2]? = nil, uv: [V2]? = nil, imagePixels: [V2]? = nil,
+                view: InspectionView? = nil, pressure: [Float]? = nil,
                 tilt: [V2]? = nil, rotation: [Float]? = nil, curved: Bool? = nil) {
         self.points = points
         self.pixels = pixels
+        self.uv = uv
+        self.imagePixels = imagePixels
         self.view = view
         self.pressure = pressure
         self.tilt = tilt
@@ -119,12 +133,13 @@ public struct BrushPath: Codable, Sendable, Equatable {
         self.curved = curved
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case points, pixels, view, pressure, tilt, rotation, curved }
+    enum CodingKeys: String, CodingKey, CaseIterable { case points, pixels, uv, imagePixels, view, pressure, tilt, rotation, curved }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "path")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(points: try c.decodeIfPresent([V3].self, forKey: .points), pixels: try c.decodeIfPresent([V2].self, forKey: .pixels),
+                  uv: try c.decodeIfPresent([V2].self, forKey: .uv), imagePixels: try c.decodeIfPresent([V2].self, forKey: .imagePixels),
                   view: try c.decodeIfPresent(InspectionView.self, forKey: .view),
                   pressure: try c.decodeIfPresent([Float].self, forKey: .pressure),
                   tilt: try c.decodeIfPresent([V2].self, forKey: .tilt),
@@ -132,12 +147,33 @@ public struct BrushPath: Codable, Sendable, Equatable {
                   curved: try c.decodeIfPresent(Bool.self, forKey: .curved))
     }
 
+    /// Whether the path is given in picture coordinates (`uv`, `imagePixels` or `pixels`).
+    public var hasPictureCoordinates: Bool { uv != nil || imagePixels != nil || pixels != nil }
+
+    /// Picture coordinates normalized to `0...1` of `view`, or nil for an object-space path.
+    public func resolvedUVs() -> [V2]? {
+        if let uv { return uv }
+        if let pixels { return pixels }
+        if let imagePixels, let view { return imagePixels.map { view.place(ofPixel: $0) } }
+        return nil
+    }
+
     public func validate() throws {
-        guard (points == nil) != (pixels == nil) else { throw ModelingError("A path takes either points or pixels") }
-        let count = points?.count ?? pixels?.count ?? 0
+        let given = (points != nil ? 1 : 0) + (pixels != nil ? 1 : 0) + (uv != nil ? 1 : 0) + (imagePixels != nil ? 1 : 0)
+        guard given == 1 else { throw ModelingError("A path takes exactly one of: \(Self.acceptedForms)") }
+        let count = points?.count ?? uv?.count ?? imagePixels?.count ?? pixels?.count ?? 0
         guard (1...4096).contains(count) else { throw ModelingError("A path takes 1...4096 points") }
-        guard points?.allSatisfy(PolyBuilder.valid) != false, pixels?.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 16 && abs($0.y) <= 16 }) != false else {
+        guard points?.allSatisfy(PolyBuilder.valid) != false else {
             throw ModelingError("Path points must be finite and in range")
+        }
+        guard uv?.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 16 && abs($0.y) <= 16 }) != false else {
+            throw ModelingError("Path uv coordinates must be finite and within ±16 (0...1 inside the picture)")
+        }
+        guard pixels?.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 16 && abs($0.y) <= 16 }) != false else {
+            throw ModelingError("pixels with view takes normalized [u, v] in 0...1 (within ±16); for image pixels [x, y] pass imagePixels (or pixels with sheet), and for normalized coordinates pass uv")
+        }
+        guard imagePixels?.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 131_072 && abs($0.y) <= 131_072 }) != false else {
+            throw ModelingError("Path imagePixels must be finite pixel coordinates within ±131072")
         }
         guard pressure.map({ values in values.count == count && values.allSatisfy { (0...1).contains($0) } }) != false else {
             throw ModelingError("A path takes one pressure of 0...1 per point")
@@ -148,10 +184,35 @@ public struct BrushPath: Codable, Sendable, Equatable {
         guard rotation.map({ values in values.count == count && values.allSatisfy(BrushSample.isValidRotation) }) != false else {
             throw ModelingError("A path takes one rotation within ±1000 radians per point")
         }
-        if pixels != nil {
-            guard let view else { throw ModelingError("A path of pixels needs the view they were read from") }
+        if hasPictureCoordinates {
+            guard let view else { throw ModelingError("A picture path needs the view it was read from") }
             try view.validate()
         }
+    }
+
+    /// Resolve each explicit mark of the path directly onto the surface with no
+    /// interpolation between marks. Marks that miss the surface are skipped;
+    /// throws when all miss.
+    public func pointSamples(on surface: some BrushSurface) throws -> [BrushSample] {
+        try validate()
+        let uvs = resolvedUVs()
+        let count = points?.count ?? uvs?.count ?? 0
+        var result: [BrushSample] = []
+        result.reserveCapacity(count)
+        for i in 0..<count {
+            let hit: (position: V3, normal: V3)?
+            if let points {
+                hit = surface.brushPoint(near: points[i])
+            } else if let uvs, let view {
+                let ray = view.ray(through: uvs[i])
+                hit = surface.brushPoint(from: ray.origin, direction: ray.direction)
+            } else { hit = nil }
+            if let hit {
+                result.append(BrushSample(hit.position, normal: hit.normal, pressure: pressure?[i] ?? 1, tilt: tilt?[i], rotation: rotation?[i]))
+            }
+        }
+        guard !result.isEmpty else { throw ModelingError("The path does not meet the surface") }
+        return result
     }
 
     /// The path laid on a surface, with a sample at least every `step`
@@ -159,14 +220,15 @@ public struct BrushPath: Codable, Sendable, Equatable {
     /// each returned run is one unbroken stroke. Throws when all of it misses.
     public func samples(on surface: some BrushSurface, step: Float) throws -> [[BrushSample]] {
         try validate()
-        let marks = points ?? pixels!.map { V3($0.x, $0.y, 0) }
+        let uvs = resolvedUVs()
+        let marks = points ?? uvs!.map { V3($0.x, $0.y, 0) }
         /// Meters one unit of the path's own coordinates spans, for choosing how finely to cut it.
-        let unit = pixels == nil ? 1 : view!.size / view!.zoom * max(1, view!.aspect) * 1.5
+        let unit = uvs == nil ? 1 : view!.size / view!.zoom * max(1, view!.aspect) * 1.5
         func place(_ q: V3, _ pressure: Float, _ tVal: V2?, _ rVal: Float?) -> BrushSample? {
             let hit: (position: V3, normal: V3)?
-            if let view {
+            if let view, uvs != nil {
                 let ray = view.ray(through: V2(q.x, q.y))
-                hit = pixels == nil ? surface.brushPoint(near: q) : surface.brushPoint(from: ray.origin, direction: ray.direction)
+                hit = surface.brushPoint(from: ray.origin, direction: ray.direction)
             } else { hit = surface.brushPoint(near: q) }
             return hit.map { BrushSample($0.position, normal: $0.normal, pressure: pressure, tilt: tVal, rotation: rVal) }
         }

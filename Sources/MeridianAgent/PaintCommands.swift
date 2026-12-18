@@ -20,11 +20,11 @@ extension Catalog {
             "previewOnly": "check the edited document and report it without laying a stroke or writing a file",
             "show": "return a picture of the object with the document as it is now, without writing the maps: {views, width, height, shading, yaw, pitch, zoom, target, grid, exposure, backend, png, channel}, as previewAsset takes them. channel shows one map alone and flat: color, roughness, metallic, occlusion, height, emission, normal or mask:<layer>. The reply lists pictures as previewAsset does"
         ]),
-        "paintStrokes": Operation("Paint strokes on a paint layer, or on any layer's mask. A stroke is a BrushStroke (radius in metres, strength as flow per dab, falloff, hardness, spacing, pressure response, symmetry) with a tool (paint, erase, blur, smudge, clone), channel values, an opacity the stroke never paints past, an optional stamp and a path. A path is object-space points, moved onto the surface, or pixels of a previewAsset picture, cast through it; a pixel path that leaves the object splits into separate strokes. Dabs reach texels by distance on the object, so strokes cross UV seams and never reach surfaces facing away. Reports the 64-texel tiles that changed.", required: ["name", "layer", "strokes"], [
+        "paintStrokes": Operation("Paint strokes on a paint layer, or on any layer's mask. A stroke is a BrushStroke (radius in metres, strength as flow per dab, falloff, hardness, spacing 0.02...100 radii, pressure response, symmetry) with a tool (paint, erase, blur, smudge, clone), channel values, an opacity the stroke never paints past, an optional stamp, optional paintThrough (with depth limit in metres, default twice the radius) to reach back faces of thin parts, optional dots (one dab per path point with no interpolation), and a path. A path accepts points (object-space [x,y,z]), uv (normalized [u,v] in 0...1 of the picture), imagePixels (image [x,y] pixels), or pixels (normalized [u,v] with view/preview, whole-image [x,y] with sheet). Reports the 64-texel tiles that changed.", required: ["name", "layer", "strokes"], [
             "name": "paint document",
             "layer": "layer to paint: a paint layer, or with mask any layer",
             "mask": "paint the layer's mask instead: paint sets coverage, erase clears it, default false",
-            "strokes": "array of {path, brush, tool, values, mask, opacity, stamp, clone}. path: {points | pixels, view | sheet, picture, pressure, curved}. With sheet, pixels are [x, y] pixels of the whole image a previewAsset or show reply drew, and sheet is that reply's pictures (or {pictures, picture}); the stroke lies in the picture named by picture, else in the one holding its first pixel. brush: {radius, strength, falloff, hardness, spacing, pressureRadius, pressureStrength, symmetry}; a stroke with no path gives brush.samples, [{position, normal, pressure}] as a pen gave them (Studio's own strokes), laid exactly as given. values: color and emission as \"#rrggbb\" or linear [r,g,b], roughness, metallic, height, occlusion. mask: mask value 0...1 for mask strokes. stamp: {texture, channel, rotation (follow, fixed, seeded), angle, seed}. clone: object-space offset to copy from",
+            "strokes": "array of {path, brush, tool, values, mask, opacity, stamp, clone, paintThrough, depth, dots}. path: {points | uv | imagePixels | pixels, view | sheet, picture, pressure, curved}. brush: {radius, strength, falloff, hardness, spacing (0.02...100), pressureRadius, pressureStrength, symmetry}; a stroke with no path gives brush.samples, [{position, normal, pressure}] laid as given. paintThrough: true paints through to back faces within depth metres (default 2 * radius). dots: true places one dab at each point without connecting them. values: color and emission as \"#rrggbb\" or linear [r,g,b], roughness, metallic, height, occlusion. mask: mask value 0...1 for mask strokes. stamp: {texture, channel, rotation (follow, fixed, seeded), angle, seed}. clone: object-space offset to copy from",
             "preview": "the previewAsset picture pixel paths were read from, when a path gives no view: {yaw, pitch, zoom, target, width, height} with previewAsset's defaults, framed on the whole source asset",
             "sheet": "pictures of a previewAsset or show reply, for every pixel path that gives neither view nor sheet: pixels are then pixels of that whole image",
             "previewOnly": "lay the paths on the surface and report strokes and samples without painting or writing",
@@ -352,46 +352,6 @@ extension AgentSession {
         return report
     }
 
-    /// Turn a pixel path read off a sheet into places in one of its pictures, with that picture's view.
-    private func aim(_ path: inout BrushPath, sheet: JSON, picture: JSON?, place: String) throws {
-        var list = sheet, name: String?
-        if let picture {
-            guard case .string(let named) = picture else { throw Fault("\(place): picture must name a picture of the sheet") }
-            name = named
-        }
-        if case .object(var fields) = sheet {
-            guard let pictures = fields.removeValue(forKey: "pictures") else { throw Fault("\(place): sheet needs pictures") }
-            if let named = fields.removeValue(forKey: "picture") {
-                guard case .string(let text) = named else { throw Fault("\(place): sheet.picture must be a name") }
-                name = name ?? text
-            }
-            guard fields.isEmpty else { throw Fault("\(place): sheet takes pictures and picture") }
-            list = pictures
-        }
-        let pictures = try decodePaint([PreviewPicture].self, list, at: place + " sheet")
-        guard let pixels = path.pixels, !pixels.isEmpty else { throw Fault("\(place): a sheet goes with a path of pixels") }
-        guard path.view == nil else { throw Fault("\(place): give a view or a sheet, not both") }
-        func holds(_ p: PreviewPicture, _ q: V2) -> Bool {
-            p.rect.count == 4 && q.x >= Float(p.rect[0]) && q.y >= Float(p.rect[1])
-                && q.x < Float(p.rect[0] + p.rect[2]) && q.y < Float(p.rect[1] + p.rect[3])
-        }
-        let chosen: PreviewPicture
-        if let name {
-            guard let found = pictures.first(where: { $0.name == name }) else { throw Fault("\(place): the sheet has no picture named \(name)") }
-            chosen = found
-        } else {
-            guard let found = pictures.first(where: { holds($0, pixels[0]) }) else {
-                throw Fault("\(place): the path's first pixel lies in no picture of the sheet")
-            }
-            chosen = found
-        }
-        guard chosen.rect.count == 4, chosen.rect[2] > 0, chosen.rect[3] > 0 else {
-            throw Fault("\(place): the picture's rect must be [x, y, width, height]")
-        }
-        path.pixels = pixels.map { chosen.place(ofPixel: $0) }
-        path.view = chosen.view
-    }
-
     private func paintStrokes(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
         let (document, bytes, folder) = try loadPaint(a.string("name"))
         let show = try paintShow(a), sheet = a.fields["sheet"]
@@ -433,18 +393,33 @@ extension AgentSession {
             }
             guard case .object(var pathFields) = pathValue else { throw Fault("\(place): path must be an object") }
             let pathSheet = pathFields.removeValue(forKey: "sheet"), picture = pathFields.removeValue(forKey: "picture")
+            let rawView = pathFields["view"]
             var path = try decodePaint(BrushPath.self, .object(pathFields), at: place + " path")
-            if let chosen = pathSheet ?? (path.pixels != nil && path.view == nil ? sheet : nil) {
-                try aim(&path, sheet: chosen, picture: picture, place: place)
-            } else if picture != nil { throw Fault("\(place): picture goes with a sheet") }
-            if path.pixels != nil, path.view == nil {
-                guard let preview else { throw Fault("\(place): a path of pixels needs its view, or preview") }
-                path.view = preview
+            if path.hasPictureCoordinates {
+                guard path.points == nil else { throw Fault("\(place): pass exactly one of: \(BrushPath.acceptedForms)") }
+                let chosenSheet = pathSheet ?? (rawView == nil ? sheet : nil)
+                let resolved = try resolvePictureCoordinates(
+                    uv: path.uv, imagePixels: path.imagePixels, pixels: path.pixels,
+                    sheet: chosenSheet, picture: picture, view: rawView, preview: nil,
+                    defaultView: chosenSheet == nil ? preview : nil, at: place
+                )
+                path.uv = resolved.uvs
+                path.pixels = nil
+                path.imagePixels = nil
+                path.view = resolved.view
+            } else if pathSheet != nil || picture != nil {
+                throw Fault("\(place): sheet and picture go with uv, imagePixels or pixels")
             }
             let stroke = try decodePaint(PaintStroke.self, .object(fields), at: place)
             guard stroke.brush.samples.isEmpty else { throw Fault("\(place): give the stroke's samples as path") }
             guard stroke.brush.radius.isFinite, stroke.brush.radius > 0 else { throw Fault("\(place): radius must be above 0 m") }
-            let runs = try path.samples(on: canvas.surfaceTree, step: stroke.brush.radius * 0.25)
+            let runs: [[BrushSample]]
+            if stroke.dots == true {
+                guard path.curved != true else { throw Fault("\(place): dots places one dab per point and does not use curved") }
+                runs = [try path.pointSamples(on: canvas.surfaceTree)]
+            } else {
+                runs = try path.samples(on: canvas.surfaceTree, step: stroke.brush.radius * 0.25)
+            }
             for run in runs {
                 var piece = stroke
                 piece.brush.samples = run

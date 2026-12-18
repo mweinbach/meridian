@@ -164,9 +164,9 @@ extension AgentSession {
         }
     }
 
-    /// Resolve landmark/pixel points and `preview`/`view` names on a `SculptMask` request.
+    /// Resolve landmark/pixel points and `preview`/`view`/`sheet` on a `SculptMask` request.
     func resolveSculptMask(_ fields: [String: JSON], on sculpt: Sculpt, name: String, notes: SculptNotes,
-                           at place: String) throws -> (mask: SculptMask, missed: [SculptMissReport]) {
+                           sharedSheet: JSON? = nil, at place: String) throws -> (mask: SculptMask, missed: [SculptMissReport]) {
         var placed = fields
         var missed: [SculptMissReport] = []
         var firstFault: Fault?
@@ -176,7 +176,7 @@ extension AgentSession {
             endpointCount += 1
             if case .array = value { hitCount += 1; continue }
             let entryPlace = "\(place).\(key)"
-            switch try sculptRayHit(value, on: sculpt, name: name, notes: notes, at: entryPlace) {
+            switch try sculptRayHit(value, on: sculpt, name: name, notes: notes, sharedSheet: sharedSheet, at: entryPlace) {
             case .hit(let hit):
                 let p = hit.position
                 placed[key] = .array([p.x, p.y, p.z].map { .real(Double($0)) })
@@ -194,11 +194,40 @@ extension AgentSession {
         }
         if endpointCount > 0 && hitCount == 0, let firstFault { throw firstFault }
         let kind = placed["kind"]
-        if kind == .string("lasso"), (placed["preview"] != nil || (placed["view"].map { if case .string = $0 { true } else { false } } ?? false)) {
-            let view = try sculptView(placed, for: name, sculpt: sculpt, at: place)
-            (placed["preview"], placed["view"]) = (nil, nil)
+        if kind == .string("lasso") {
+            let accepted = "outline (normalized [u,v]), uv (normalized [u,v]), imagePixels ([x,y] pixels), or pixels ([u,v] with preview/view, or [x,y] with sheet)"
+            let rawOutline = placed.removeValue(forKey: "outline")
+            let rawUV = placed.removeValue(forKey: "uv")
+            let rawImagePixels = placed.removeValue(forKey: "imagePixels")
+            let rawPixels = placed.removeValue(forKey: "pixels")
+            let rawSheet = placed.removeValue(forKey: "sheet")
+            let rawPicture = placed.removeValue(forKey: "picture")
+            let kinds = [rawOutline, rawUV, rawImagePixels, rawPixels].compactMap { $0 }.count
+            guard kinds == 1 else { throw Fault("\(place): pass exactly one of: \(accepted)") }
+            if placed["lens"] != nil {
+                guard rawImagePixels == nil, rawPixels == nil, rawSheet == nil, rawPicture == nil else {
+                    throw Fault("\(place): imagePixels, pixels and sheet need view or preview, not lens")
+                }
+                let coords = try decodeVector2Array(rawOutline ?? rawUV, at: place + (rawOutline != nil ? ".outline" : ".uv"))!
+                placed["outline"] = .array(coords.map { .array([.real(Double($0.x)), .real(Double($0.y))]) })
+                return (try decodeSculpt(SculptMask.self, .object(placed), at: place), missed)
+            }
+            let rawView = placed.removeValue(forKey: "view")
+            let rawPreview = placed.removeValue(forKey: "preview")
+            let chosenSheet = rawSheet ?? (rawView == nil && rawPreview == nil ? sharedSheet : nil)
+            let normalized = try decodeVector2Array(rawOutline ?? rawUV, at: place + (rawOutline != nil ? ".outline" : ".uv"))
+            let imagePixels = try decodeVector2Array(rawImagePixels, at: place + ".imagePixels")
+            let pixels = try decodeVector2Array(rawPixels, at: place + ".pixels")
+            let resolved = try resolvePictureCoordinates(
+                uv: normalized, imagePixels: imagePixels, pixels: pixels,
+                sheet: chosenSheet, picture: rawPicture, view: rawView, preview: rawPreview,
+                defaultSheet: sculptDesk.pictures[name],
+                namedPicture: { try self.sculptNamedPicture($0, for: name, sculpt: sculpt) },
+                at: place
+            )
+            placed["outline"] = .array(resolved.uvs.map { .array([.real(Double($0.x)), .real(Double($0.y))]) })
             var mask = try decodeSculpt(SculptMask.self, .object(placed), at: place)
-            mask.view = view
+            mask.view = resolved.view
             return (mask, missed)
         }
         if kind == .string("normal"), placed["preview"] != nil || placed["view"] != nil {

@@ -45,6 +45,45 @@ public struct PreviewPicture: Codable, Sendable, Equatable {
     public func place(ofPixel pixel: V2) -> V2 {
         V2((pixel.x - Float(rect[0])) / Float(rect[2]), (pixel.y - Float(rect[1])) / Float(rect[3]))
     }
+
+    /// Check that `rect` is `[x, y, width, height]` with positive size.
+    public func validateRect(at place: String) throws {
+        guard rect.count == 4, rect[2] > 0, rect[3] > 0 else {
+            throw ModelingError("\(place): the picture's rect must be [x, y, width, height]")
+        }
+    }
+
+    /// Pick a picture from a contact sheet by name, by the whole-image pixel it contains,
+    /// or as the sole picture when `name` and `pixel` are both omitted.
+    public static func resolve(in pictures: [PreviewPicture], named name: String? = nil,
+                               containing pixel: V2? = nil, at place: String) throws -> PreviewPicture {
+        let chosen: PreviewPicture
+        if let name {
+            guard let found = pictures.first(where: { $0.name == name }) else {
+                let known = pictures.map(\.name).joined(separator: ", ")
+                let suffix = known.isEmpty ? "" : " (available: \(known))"
+                throw ModelingError("\(place): the sheet has no picture named \(name)\(suffix)")
+            }
+            chosen = found
+        } else if let pixel {
+            guard let found = pictures.first(where: {
+                $0.rect.count == 4 && pixel.x >= Float($0.rect[0]) && pixel.y >= Float($0.rect[1])
+                    && pixel.x < Float($0.rect[0] + $0.rect[2]) && pixel.y < Float($0.rect[1] + $0.rect[3])
+            }) else {
+                let known = pictures.map(\.name).joined(separator: ", ")
+                let suffix = known.isEmpty ? "" : "; pass picture (one of: \(known)) to pick one"
+                throw ModelingError("\(place): the first pixel lies in no picture of the sheet\(suffix)")
+            }
+            chosen = found
+        } else if pictures.count == 1 {
+            chosen = pictures[0]
+        } else {
+            let known = pictures.map(\.name).joined(separator: ", ")
+            throw ModelingError("\(place): pass picture (one of: \(known)) to choose which picture of the sheet normalized uv coordinates refer to")
+        }
+        try chosen.validateRect(at: place)
+        return chosen
+    }
 }
 
 /// Lays several pictures out in one image and writes on them: a name for

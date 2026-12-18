@@ -370,7 +370,7 @@ extension BrushPath {
         if let points {
             return points.enumerated().map { BrushSample($0.element, pressure: pressure?[$0.offset] ?? 1, tilt: tilt?[$0.offset], rotation: rotation?[$0.offset]) }
         }
-        let view = view!, pixels = pixels!, forward = view.camera.forward
+        let view = view!, pixels = resolvedUVs()!, forward = view.camera.forward
         var firstHit: (index: Int, position: V3, normal: V3)?
         for (i, pixel) in pixels.enumerated() {
             let start = view.ray(through: pixel)
