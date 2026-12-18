@@ -31,6 +31,12 @@ struct PaintBrush: Equatable {
     var axis = "y"
     /// The value a stroke on a mask paints toward.
     var maskValue: Float = 1
+    /// Paint onto back-facing surfaces behind each dab within `depth` (0 uses twice the radius).
+    var paintThrough = false
+    /// Maximum distance in metres behind a dab when `paintThrough` is on; 0 means twice the radius.
+    var depth: Float = 0
+    /// Lay separate dabs spaced along a drag without interpolating between them.
+    var dots = false
 
     static let radii: ClosedRange<Float> = 0.0005...5
 
@@ -53,7 +59,10 @@ struct PaintBrush: Equatable {
                                 pressureRadius: pressureRadius, pressureStrength: pressureStrength, symmetry: symmetry)
         return PaintStroke(brush: brush, tool: tool == .paint ? nil : tool, values: mask || tool != .paint ? nil : values,
                            mask: mask ? maskValue : nil, opacity: opacity == 1 ? nil : opacity,
-                           stamp: stamp.map { PaintStamp(texture: $0) }, clone: tool == .clone ? clone : nil)
+                           stamp: stamp.map { PaintStamp(texture: $0) }, clone: tool == .clone ? clone : nil,
+                           paintThrough: paintThrough ? true : nil,
+                           depth: paintThrough && depth > 0 ? depth : nil,
+                           dots: dots ? true : nil)
     }
 
     /// Take the values an eyedropper read.

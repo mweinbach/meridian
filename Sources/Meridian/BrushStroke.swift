@@ -201,7 +201,7 @@ public struct BrushStroke: Codable, Sendable, Equatable {
     public var falloff: BrushFalloff
     /// Share of the radius at full weight before the falloff starts, 0...0.99.
     public var hardness: Float
-    /// Distance between dabs as a share of the radius, 0.02...2.
+    /// Distance between dabs as a share of the radius, 0.02...100. Values above 2 leave gaps between dabs.
     public var spacing: Float
     /// How far pressure reaches into the radius and the strength: 0 ignores it, 1 scales fully.
     public var pressureRadius, pressureStrength: Float
@@ -254,7 +254,7 @@ public struct BrushStroke: Codable, Sendable, Equatable {
         guard (1e-6...1e6).contains(radius) else { throw ModelingError("brush radius must be 0.000001...1000000 m") }
         guard (0...1).contains(strength) else { throw ModelingError("brush strength must be 0...1") }
         guard (0...0.99).contains(hardness) else { throw ModelingError("brush hardness must be 0...0.99") }
-        guard (0.02...2).contains(spacing) else { throw ModelingError("brush spacing must be 0.02...2 radii") }
+        guard (0.02...100).contains(spacing) else { throw ModelingError("brush spacing must be 0.02...100 radii") }
         guard (0...1).contains(pressureRadius), (0...1).contains(pressureStrength) else {
             throw ModelingError("pressureRadius and pressureStrength must be 0...1")
         }
@@ -332,6 +332,14 @@ public struct BrushSampler: Sendable {
         remaining = radius * stroke.spacing
         count += 1
         return result
+    }
+
+    /// Emit one dab directly at `sample` without spacing interpolation.
+    /// Returns nil once `BrushStroke.maximumDabs` is reached.
+    public mutating func single(_ sample: BrushSample) -> BrushDab? {
+        previous = sample
+        guard count < BrushStroke.maximumDabs else { return nil }
+        return dab(sample)
     }
 
     /// The dabs one more sample adds. Stops adding at `BrushStroke.maximumDabs`.

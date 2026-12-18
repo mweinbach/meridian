@@ -17,6 +17,9 @@ public final class SurfacePaintStroke {
     private let tool: PaintTool
     private let opacity: Float
     private let copies: [BrushSymmetry.Copy]
+    private let through: Bool
+    private let depthLimit: Float?
+    private let dots: Bool
     /// Per slot of the plane: the value to lay down, and whether the stroke touches it.
     private let values: [SIMD4<Float>]
     private let enabled: [Bool]
@@ -40,6 +43,9 @@ public final class SurfacePaintStroke {
         tool = stroke.tool ?? .paint
         opacity = stroke.opacity ?? 1
         copies = stroke.brush.symmetry.copies
+        through = stroke.paintThrough == true
+        depthLimit = stroke.depth
+        dots = stroke.dots == true
         heading = [V3?](repeating: nil, count: copies.count)
         if mask {
             values = [SIMD4(stroke.mask ?? 1, 0, 0, 0)]
@@ -74,7 +80,8 @@ public final class SurfacePaintStroke {
         precondition(!finished, "The stroke is finished")
         stroke.brush.samples.append(sample)
         var tiles = Set<Int>()
-        for dab in sampler.add(sample) {
+        let dabs = dots ? (sampler.single(sample).map { [$0] } ?? []) : sampler.add(sample)
+        for dab in dabs {
             for (k, copy) in copies.enumerated() { tiles.formUnion(apply(dab.placed(copy), copy: k, reflected: copy.reflected)) }
         }
         touched.formUnion(tiles)
@@ -132,9 +139,23 @@ public final class SurfacePaintStroke {
     /// Apply one placed dab and return the tiles it changed.
     private func apply(_ dab: BrushDab, copy: Int, reflected: Bool) -> Set<Int> {
         let atlas = canvas.atlas
-        let reach = atlas.reach(dab.position, dab.radius)
+        let rawNormal = dab.normal ?? canvas.tree.closest(to: dab.position)?.normal ?? V3(0, 1, 0)
+        let normal = length(rawNormal) > 1e-12 ? normalized(rawNormal) : V3(0, 1, 0)
+        let through = self.through
+        let limit = through ? (depthLimit ?? (dab.radius * 2)) : 0
+        let reach: [(tile: Int, blocks: UInt64)]
+        if through {
+            let bounds = atlas.surface.bounds
+            let diagonal = length(bounds.high - bounds.low)
+            let span = min(limit, max(dab.radius, diagonal))
+            let halfAxial = Double(span + dab.radius) * 0.5
+            let reachCenter = dab.position - normal * Float(Double(span - dab.radius) * 0.5)
+            let reachRadius = Float((Double(dab.radius) * Double(dab.radius) + halfAxial * halfAxial).squareRoot())
+            reach = atlas.reach(reachCenter, reachRadius)
+        } else {
+            reach = atlas.reach(dab.position, dab.radius)
+        }
         guard !reach.isEmpty else { return [] }
-        let normal = dab.normal ?? canvas.tree.closest(to: dab.position)?.normal ?? V3(0, 1, 0)
         let axes = stamp == nil ? nil : frame(normal, travel: dab.travel, copy: copy, dab: dab.index, reflected: reflected)
         let stride = plane.stride
         for (t, _) in reach {
@@ -153,13 +174,28 @@ public final class SurfacePaintStroke {
         let slots = plane.slots, values = self.values, enabled = self.enabled, plane = self.plane
         /// How much the dab reaches one covered texel.
         @Sendable @inline(__always) func weight(_ p: V3, _ n: V3) -> Float {
-            let d = length(p - center)
-            guard d < radius else { return 0 }
-            var w = falloff.weight(at: d / radius, hardness: hardness)
-            // Leave surfaces that face away from the dab, such as the far side of a thin wall.
-            w *= saturate((dot(n, normal) + 0.1) / 0.4)
+            let q = p - center
+            var w: Float
+            if through {
+                let along = -dot(q, normal)
+                guard along <= limit else { return 0 }
+                if along < 0 {
+                    let d = length(q)
+                    guard d < radius else { return 0 }
+                    w = falloff.weight(at: d / radius, hardness: hardness)
+                } else {
+                    let lateral = length(q + normal * along)
+                    guard lateral < radius else { return 0 }
+                    w = falloff.weight(at: lateral / radius, hardness: hardness)
+                }
+            } else {
+                let d = length(q)
+                guard d < radius else { return 0 }
+                // Leave surfaces that face away from the dab, such as the far side of a thin wall.
+                w = falloff.weight(at: d / radius, hardness: hardness) * saturate((dot(n, normal) + 0.1) / 0.4)
+            }
             if let stamp, let (x, y) = axes {
-                let q = p - center, lx = dot(q, x) / radius, ly = dot(q, y) / radius
+                let lx = dot(q, x) / radius, ly = dot(q, y) / radius
                 guard abs(lx) < 1, abs(ly) < 1 else { return 0 }
                 w *= stamp.texture.sample(V2(0.5 + 0.5 * lx, 0.5 - 0.5 * ly), lod: stamp.lod)[stamp.channel]
             }
@@ -331,9 +367,7 @@ extension SurfacePaintCanvas {
             }
         }
         let session = try SurfacePaintStroke(canvas: self, state: state, layer: state.definition.name,
-                                             stroke: PaintStroke(brush: stroke.brush.emptied, tool: stroke.tool, values: stroke.values,
-                                                                 mask: stroke.mask, opacity: stroke.opacity, stamp: stroke.stamp, clone: stroke.clone),
-                                             mask: mask)
+                                             stroke: stroke.emptied, mask: mask)
         session.layAll(stroke.brush.samples)
     }
 
@@ -345,9 +379,7 @@ extension SurfacePaintCanvas {
         if probe.brush.samples.isEmpty { probe.brush.samples = [BrushSample(.zero)] }
         let state = try target(layer, mask: mask, strokes: [probe])
         let session = try SurfacePaintStroke(canvas: self, state: state, layer: layer,
-                                             stroke: PaintStroke(brush: stroke.brush.emptied, tool: stroke.tool, values: stroke.values,
-                                                                 mask: stroke.mask, opacity: stroke.opacity, stamp: stroke.stamp, clone: stroke.clone),
-                                             mask: mask)
+                                             stroke: stroke.emptied, mask: mask)
         if !stroke.brush.samples.isEmpty {
             _ = refresh(Set(stroke.brush.samples.flatMap { session.lay($0) }), heights: state.channels.contains(.height))
         }
@@ -363,9 +395,7 @@ extension SurfacePaintCanvas {
         var tiles = Set<Int>()
         for stroke in strokes {
             let session = try SurfacePaintStroke(canvas: self, state: state, layer: layer,
-                                                 stroke: PaintStroke(brush: stroke.brush.emptied, tool: stroke.tool, values: stroke.values,
-                                                                     mask: stroke.mask, opacity: stroke.opacity, stamp: stroke.stamp, clone: stroke.clone),
-                                                 mask: mask)
+                                                 stroke: stroke.emptied, mask: mask)
             session.layAll(stroke.brush.samples)
             session.finish()
             tiles.formUnion(session.touched)
@@ -379,6 +409,15 @@ extension BrushStroke {
     var emptied: BrushStroke {
         var copy = self
         copy.samples = []
+        return copy
+    }
+}
+
+extension PaintStroke {
+    /// The same stroke settings with no samples yet.
+    var emptied: PaintStroke {
+        var copy = self
+        copy.brush = brush.emptied
         return copy
     }
 }

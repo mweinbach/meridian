@@ -162,7 +162,31 @@ private struct PaintStrokeFields: View {
         paintSlider("Strength", brush.strength, 0...1) { v in change { $0.strength = v } }
         paintSlider("Opacity", brush.opacity, 0...1) { v in change { $0.opacity = v } }
         paintSlider("Hardness", brush.hardness, 0...0.99) { v in change { $0.hardness = v } }
-        paintSlider("Spacing", brush.spacing, 0.02...2) { v in change { $0.spacing = v } }
+        HStack(spacing: 6) {
+            Text("Method").foregroundStyle(Ink.muted).frame(width: 66, alignment: .leading)
+            Picker("Method", selection: Binding(get: { brush.dots }, set: { dots in
+                change {
+                    $0.dots = dots
+                    if dots && $0.spacing < 2 { $0.spacing = 3 }
+                    else if !dots && $0.spacing > 2 { $0.spacing = 0.2 }
+                }
+            })) {
+                Text("Free").tag(false)
+                Text("Dots").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().controlSize(.small)
+                .help("Free connects samples continuously; Dots lays separate dabs without painting between them")
+        }
+        paintSlider("Spacing", brush.spacing, brush.dots ? 0.5...20 : 0.02...2) { v in change { $0.spacing = v } }
+        HStack(spacing: 6) {
+            Toggle("Paint through", isOn: Binding(get: { brush.paintThrough }, set: { on in change { $0.paintThrough = on } }))
+                .toggleStyle(.checkbox).controlSize(.small)
+                .help("Also paint back-facing surfaces behind the brush within Depth")
+            Spacer()
+        }
+        if brush.paintThrough {
+            paintSlider("Depth · m", brush.depth, 0...1) { v in change { $0.depth = max(0, v) } }
+                .help("Maximum distance behind the brush to paint through; 0 uses twice the radius")
+        }
         choice("Falloff", value: brush.falloff.rawValue, options: BrushFalloff.allCases.map(\.rawValue), optional: false,
                labelWidth: 66) { picked in change { $0.falloff = picked.flatMap(BrushFalloff.init(rawValue:)) ?? .smooth } }
         paintSlider("Pen → size", brush.pressureRadius, 0...1) { v in change { $0.pressureRadius = v } }
