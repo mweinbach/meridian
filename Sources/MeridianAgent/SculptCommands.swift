@@ -6,7 +6,9 @@ extension Catalog {
     private static let sculptDry = "do everything, report it and draw the preview, but leave the sculpt as it was"
     private static let sculptPointForm = "[x,y,z] in the sculpt's own space, a landmark name, or {pixel: [u,v], preview: \"front\"} for what a picture shows there, or {from: [x,y,z], direction: [x,y,z]} for the first surface along that ray"
 
-    static let sculptCommands: [String: Operation] = [
+    static let sculptCommands: [String: Operation] = sculptBaseCommands.merging(sculptDynamicCommands) { a, _ in a }
+
+    private static let sculptBaseCommands: [String: Operation] = [
         "sculptCreate": Operation("Make a sculpt: a dense surface shaped with brushes. It starts from a shape, a mesh, a model or one of its parts, a signed distance form or another sculpt, after 0...6 levels of Catmull-Clark subdivision (each about quadruples the faces). The sculpt is a named asset drawn like a mesh (put.mesh, previewAsset) and is written to its .sculpt file when the scene is saved. Replies with vertices, faces, bounds and meanEdge, the mean edge length: a brush needs a radius of several edges to have anything to move.", required: ["name"], [
             "name": "key of the new sculpt",
             "path": "its file, default @models/<name>.sculpt",
@@ -21,10 +23,11 @@ extension Catalog {
             "subdivide": "levels, 0...6, default 0",
             "preview": sculptLook, "previewOnly": "build and report without adding the sculpt",
         ]),
-        "sculptStrokes": Operation("Lay brush strokes on a sculpt, in order, each on the surface the one before left. A stroke is {brush, stroke, path} plus brush settings. brush: draw, drawSharp, clay, clayStrips, layer, inflate, blob, crease, smooth, flatten, fill, scrape, pinch, grab, elastic, snakeHook, nudge, thumb, twist, mask, group or restore. stroke: {radius in metres or pictureRadius as a fraction of the picture's height, strength 0...1 (default 0.5), falloff, hardness, spacing, symmetry}. path: {points: [[x,y,z] or landmark names]} in the sculpt's space, or {pixels: [[u,v],...], preview: \"front\"} read from a picture of the last preview, u and v from [0,0] top left to [1,1] bottom right of that picture; curved rounds the corners. Settings: invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, alpha. The brushes that drag (grab, elastic, snakeHook, thumb, twist) take the surface under the first point along: later pixels stay at that depth, or give one point and move: [x,y,z] or pull: metres along the normal, which the surface under the point then travels in full (strength defaults to 1 with move and pull). Height of a pass is depth x radius x strength; mask 1 holds a vertex. Replies per stroke with the radius in metres, vertices moved, largest and mean displacement and the bounds of the change. A stroke that is refused is named, and then nothing changes.", required: ["name", "strokes"], [
+        "sculptStrokes": Operation("Lay brush strokes on a sculpt, in order, each on the surface the one before left. A stroke is {brush, stroke, path} plus brush settings. brush: draw, drawSharp, clay, clayStrips, layer, inflate, blob, crease, smooth, flatten, fill, scrape, pinch, grab, elastic, snakeHook, nudge, thumb, twist, mask, group, restore or simplify. stroke: {radius in metres or pictureRadius as a fraction of the picture's height, strength 0...1 (default 0.5), falloff, hardness, spacing, symmetry}. path: {points: [[x,y,z] or landmark names]} in the sculpt's space, or {pixels: [[u,v],...], preview: \"front\"} read from a picture of the last preview, u and v from [0,0] top left to [1,1] bottom right of that picture; curved rounds the corners. Settings: invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, alpha, detail ({sizing: constant|relative|perDab, size, sizes, mode: refine|coarsen|both, timing: before|after|both, collapseRatio: 0.1...0.49}). The brushes that drag (grab, elastic, snakeHook, thumb, twist) take the surface under the first point along: later pixels stay at that depth, or give one point and move: [x,y,z] or pull: metres along the normal, which the surface under the point then travels in full (strength defaults to 1 with move and pull). Height of a pass is depth x radius x strength; mask 1 holds a vertex. Replies per stroke with the radius in metres, vertices moved, largest and mean displacement and the bounds of the change. A stroke that is refused is named, and then nothing changes.", required: ["name", "strokes"], [
             "name": "sculpt",
-            "strokes": "array of {brush, stroke, path, move, pull, invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, alpha}. A stroke as Studio records it, with stroke.samples in place of path, is taken as it is",
+            "strokes": "array of {brush, stroke, path, move, pull, invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, alpha, detail}. A stroke as Studio records it, with stroke.samples in place of path, is taken as it is",
             "symmetry": "for strokes that give none: {mirror: [\"x\"], radial, axis, pivot}. pivot is a point: \(sculptPointForm)",
+            "detail": "for strokes that give none: {sizing: constant|relative|perDab, size, sizes, mode: refine|coarsen|both, timing: before|after|both, collapseRatio: 0.1...0.49}",
             "preview": sculptLook, "previewOnly": sculptDry,
         ]),
         "sculptFilter": Operation("Change the whole sculpt at once, through the mask: smooth, volumeSmooth, relax, sharpen, inflate, noise or sphere.", required: ["name", "filter"], [
@@ -122,6 +125,7 @@ extension Catalog {
 
     /// JSON schema of a sculpt operation parameter, or nil for any other operation.
     static func sculptParameter(_ name: String, _ description: String, operation: String) -> JSON? {
+        if let dynamic = sculptDynamicParameter(name, description, operation: operation) { return dynamic }
         guard sculptCommands[operation] != nil else { return nil }
         func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
             ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
@@ -132,6 +136,7 @@ extension Catalog {
         case "points": shape = ["type": .string("array"), "minItems": .integer(1), "maxItems": .integer(64)]
         case "remove": shape = ["type": .string("array"), "items": .object(["type": .string("string")])]
         case "symmetry" where operation == "sculptStrokes": shape = ["type": .string("object")]
+        case "detail" where operation == "sculptStrokes": shape = ["type": .string("object")]
         case "preview", "filter", "mask", "groups", "transform", "form", "set": shape = ["type": .string("object")]
         case "previewOnly", "fit", "tidy", "thin": shape = ["type": .string("boolean")]
         case "subdivide": shape = number(0, 6, integer: true)
@@ -168,6 +173,10 @@ struct SculptStrokeReport: Encodable {
     let largest, mean: Float
     var changedLow, changedHigh: V3?
     var maskChanged, groupsChanged: Int?
+    var topologyChanged: Bool?
+    var verticesDelta, facesDelta: Int?
+    var quadsSplit: Int?
+    var uvsDropped: Bool?
     var hint: String?
 }
 
@@ -187,6 +196,9 @@ struct SculptReport: Encodable {
     var maskChanged, groupsChanged: Int?
     /// True when the surface was rebuilt with new vertices.
     var rebuilt: Bool?
+    var dynamicTopology: Bool?
+    var quadsSplit: Int?
+    var uvsDropped: Bool?
     var strokes: [SculptStrokeReport]?
     var voxel: Float?
     var cells: [Int]?
@@ -224,6 +236,7 @@ extension AgentSession {
             case "sculptCheckpoint": return try sculptCheckpoint(a, renderer: renderer)
             case "sculptUndo": return try sculptUndo(a, redo: false, renderer: renderer)
             case "sculptRedo": return try sculptUndo(a, redo: true, renderer: renderer)
+            case "sculptDynamicTopology", "sculptDetailFlood", "sculptTrim": return try sculptDynamicOperation(op, a, renderer: renderer)
             default: return try sculptCompare(a)
             }
         } catch {
@@ -450,10 +463,11 @@ extension AgentSession {
     // MARK: Strokes
 
     /// One requested stroke as the strokes the engine takes: one per run of its path on the surface.
-    private func sculptPieces(_ value: JSON, at place: String, shared: JSON?, name: String, sculpt: Sculpt,
+    private func sculptPieces(_ value: JSON, at place: String, shared: JSON?, sharedDetail: JSON?, name: String, sculpt: Sculpt,
                               notes: SculptNotes) throws -> [SculptStroke] {
         guard case .object(var fields) = value else { throw Fault("\(place) must be an object") }
         let pathValue = fields.removeValue(forKey: "path"), move = fields.removeValue(forKey: "move"), pull = fields.removeValue(forKey: "pull")
+        if fields["detail"] == nil, let sharedDetail { fields["detail"] = sharedDetail }
         guard case .object(var geometry) = fields["stroke"] ?? .object([:]) else { throw Fault("\(place).stroke must be an object") }
         if geometry["symmetry"] == nil, let shared { geometry["symmetry"] = shared }
         // With move or pull the surface under the point goes that far, unless a strength says otherwise.
@@ -538,35 +552,64 @@ extension AgentSession {
         let requests = try a.array("strokes")
         guard (1...256).contains(requests.count) else { throw Fault("strokes takes 1...256 strokes a call") }
         if let shared = a.fields["symmetry"] { guard case .object = shared else { throw Fault("symmetry must be an object such as {mirror: [\"x\"]}") } }
+        if let sharedDetail = a.fields["detail"] { guard case .object = sharedDetail else { throw Fault("detail must be an object such as {size: 0.01}") } }
         var sculpt = start, reports: [SculptStrokeReport] = [], laid = 0
-        let edge = start.statistics().meanEdge
+        var edge = start.statistics().meanEdge
         for (i, request) in requests.enumerated() {
             let place = "strokes[\(i)]"
-            let pieces = try sculptPieces(request, at: place, shared: a.fields["symmetry"], name: name, sculpt: sculpt, notes: notes)
+            let pieces = try sculptPieces(request, at: place, shared: a.fields["symmetry"], sharedDetail: a.fields["detail"],
+                                          name: name, sculpt: sculpt, notes: notes)
             var alphas: [String: Texture2D] = [:]
             for key in Set(pieces.compactMap { $0.alpha?.texture }) {
                 guard let texture = game.texture(key) else { throw Fault("\(place): no texture named \(key) for alpha") }
                 alphas[key] = texture
             }
             let before = sculpt, brush = pieces[0].brush, radius = pieces[0].stroke.radius
-            do { try sculpt.apply(pieces, alphas: alphas) }
-            catch let error as ModelingError { throw Fault("\(place) (\(brush.rawValue)): \(error.description)") }
-            let motion = sculpt.motion(since: before)!
-            var report = SculptStrokeReport(index: i, brush: brush.rawValue, radius: radius, radiusInEdges: edge > 0 ? radius / edge : 0,
-                                            runs: pieces.count > 1 ? pieces.count : nil, samples: pieces.reduce(0) { $0 + $1.stroke.samples.count },
+            var entryQuads = 0, entryUVs = false
+            do {
+                var copy = sculpt
+                for piece in pieces {
+                    let session = try SculptSession(copy, stroke: piece, alphas: alphas)
+                    _ = session.finish()
+                    if let entry = session.dynamicEntry, !entry.alreadyEnabled {
+                        entryQuads += entry.quadsSplit
+                        entryUVs = entryUVs || entry.uvsDropped
+                    }
+                    copy = session.sculpt
+                }
+                sculpt = copy
+            } catch let error as ModelingError { throw Fault("\(place) (\(brush.rawValue)): \(error.description)") }
+            let sampleCount = pieces.reduce(0) { $0 + $1.stroke.samples.count }
+            var report: SculptStrokeReport
+            if let motion = sculpt.motion(since: before) {
+                report = SculptStrokeReport(index: i, brush: brush.rawValue, radius: radius, radiusInEdges: edge > 0 ? radius / edge : 0,
+                                            runs: pieces.count > 1 ? pieces.count : nil, samples: sampleCount,
                                             moved: motion.moved, largest: motion.largest, mean: motion.mean, changedLow: motion.low,
                                             changedHigh: motion.high, maskChanged: motion.masks > 0 ? motion.masks : nil,
                                             groupsChanged: motion.groups > 0 ? motion.groups : nil)
-            if motion.moved == 0, motion.masks == 0, motion.groups == 0 {
-                report.hint = radius < 1.5 * edge ? "Nothing changed: the radius is under 1.5 mean edges (\(edge) m), so few vertices are in reach. Use a larger brush or a finer sculpt"
-                                                 : "Nothing changed: the surface under the stroke is masked, in another face group, or already where this brush puts it"
-            } else if radius < 2 * edge {
-                report.hint = "The radius is under 2 mean edges (\(edge) m): the stroke will look faceted. Use a larger brush, or subdivide or remesh finer"
+                if pieces[0].detail == nil {
+                    if motion.moved == 0, motion.masks == 0, motion.groups == 0 {
+                        report.hint = radius < 1.5 * edge ? "Nothing changed: the radius is under 1.5 mean edges (\(edge) m), so few vertices are in reach. Use a larger brush or a finer sculpt"
+                                                         : "Nothing changed: the surface under the stroke is masked, in another face group, or already where this brush puts it"
+                    } else if radius < 2 * edge {
+                        report.hint = "The radius is under 2 mean edges (\(edge) m): the stroke will look faceted. Use a larger brush, or subdivide or remesh finer"
+                    }
+                }
+            } else {
+                let dv = sculpt.vertexCount - before.vertexCount, df = sculpt.faceCount - before.faceCount
+                report = SculptStrokeReport(index: i, brush: brush.rawValue, radius: radius, radiusInEdges: edge > 0 ? radius / edge : 0,
+                                            runs: pieces.count > 1 ? pieces.count : nil, samples: sampleCount,
+                                            moved: abs(dv), largest: 0, mean: 0, topologyChanged: true,
+                                            verticesDelta: dv, facesDelta: df,
+                                            quadsSplit: entryQuads > 0 ? entryQuads : nil,
+                                            uvsDropped: entryUVs ? true : nil)
+                edge = sculpt.statistics().meanEdge
             }
             reports.append(report)
             laid += 1
         }
         var report = try settleSculpt(name, from: start, to: sculpt, label: "sculptStrokes", strokes: laid, a, renderer: renderer)
+        if sculpt.isDynamicTopology { report.dynamicTopology = true }
         report.strokes = reports
         return report
     }

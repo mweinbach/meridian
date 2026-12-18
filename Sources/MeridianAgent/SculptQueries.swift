@@ -26,6 +26,7 @@ struct SculptInfoReport: Encodable {
     /// Vertices on an open border. 0 is a closed surface, which `sculptForm` needs.
     let borderVertices: Int
     let closed: Bool
+    var dynamicTopology: Bool?
     /// Enclosed volume in cubic metres; below 0 when the surface faces inward.
     let volume: Double
     /// True when the form the restore brush returns to differs from the surface now.
@@ -113,7 +114,8 @@ extension AgentSession {
             edges: facts.edges, low: facts.low, high: facts.high, size: facts.high - facts.low, shortestEdge: facts.shortestEdge,
             meanEdge: facts.meanEdge, longestEdge: facts.longestEdge, masked: facts.masked, maskCoverage: facts.maskCoverage,
             groups: facts.groups.map { .init(group: $0.group, faces: $0.faces, center: $0.center, low: $0.low, high: $0.high) },
-            borderVertices: facts.borderVertices, closed: facts.borderVertices == 0, volume: sculpt.volume, hasSavedForm: facts.hasSavedForm,
+            borderVertices: facts.borderVertices, closed: facts.borderVertices == 0,
+            dynamicTopology: sculpt.isDynamicTopology ? true : nil, volume: sculpt.volume, hasSavedForm: facts.hasSavedForm,
             symmetry: mirrors, pivot: pivot, landmarks: landmarks, strokes: notes.strokes, fileBytes: sculpt.fileByteCount,
             undoable: history.position, redoable: history.entries.count - history.position,
             checkpoints: history.checkpoints.isEmpty ? nil : history.checkpoints)
