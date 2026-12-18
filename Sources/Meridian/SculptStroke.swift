@@ -102,7 +102,7 @@ public struct SculptAlpha: Codable, Sendable, Equatable {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "alpha")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(texture: try c.decode(String.self, forKey: .texture),
-                  rotation: try c.decodeIfPresent(Rotation.self, forKey: .rotation) ?? .fixed,
+                  rotation: try StrictKeys.optionalChoice(Rotation.self, in: c, forKey: .rotation, as: "alpha rotation") ?? .fixed,
                   angle: try c.decodeIfPresent(Float.self, forKey: .angle) ?? 0,
                   seed: try c.decodeIfPresent(UInt64.self, forKey: .seed) ?? 0,
                   tile: try c.decodeIfPresent(Float.self, forKey: .tile),
@@ -192,7 +192,7 @@ public struct SculptStroke: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "sculpt stroke")
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(try c.decode(SculptBrush.self, forKey: .brush), try c.decode(BrushStroke.self, forKey: .stroke))
+        self.init(try StrictKeys.choice(SculptBrush.self, in: c, forKey: .brush, as: "brush"), try c.decode(BrushStroke.self, forKey: .stroke))
         invert = try c.decodeIfPresent(Bool.self, forKey: .invert) ?? false
         depth = try c.decodeIfPresent(Float.self, forKey: .depth)
         pinch = try c.decodeIfPresent(Float.self, forKey: .pinch)

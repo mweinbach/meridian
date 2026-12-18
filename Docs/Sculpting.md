@@ -300,7 +300,7 @@ Use it wherever a test or a tool needs a surface with real features.
 
 ## Sculpting through the agent
 
-An agent sculpts with the operations below. Each one calls the engine functions this page describes (`apply`, `combined`, `voxelRemeshed`, `subdivided`, `raycast`, `closest`, `symmetry`), so a stroke an agent sends and the same stroke drawn in Studio change the surface the same way: `SculptCommandTests.testAStrokeFromPointsIsTheEngineStroke` compares the bytes. Studio has no sculpt mode yet; when it gets one, its controls call these functions too.
+An agent sculpts with the operations below. Each one calls the engine functions this page describes (`apply`, `combined`, `voxelRemeshed`, `quadRemeshed`, `subdivided`, `raycast`, `closest`, `symmetry`), so a stroke an agent sends and the same stroke drawn in Studio change the surface the same way: `SculptCommandTests.testAStrokeFromPointsIsTheEngineStroke` and `SculptParityTests` compare the bytes.
 
 The agent works from pictures. Every operation that changes a sculpt takes `preview` and returns the picture inline, names each picture in it, and reports where each landmark falls in each picture. A point can be given as a pixel of one of those pictures, so what the agent sees is what it aims at.
 
@@ -358,11 +358,12 @@ Lengths are metres and angles radians unless a field says degrees. A point, wher
 | `sculptCreate` | adds a sculpt | `name`; one source of `shape`, `mesh` (asset or `cube`, `sphere`), `model` with `part`, `sculpt` (a copy with masks, groups and landmarks) or `form` (a signed distance form as `generateForm` takes it, with `detail`, `resolution` or `triangleBudget`); `subdivide` 0...6; `path`, default `@models/<name>.sculpt` |
 | `sculptStrokes` | surface, mask or groups | `strokes`, 1...256, each `{brush, stroke, path}` and brush settings; `symmetry` `{mirror: ["x"], radial, axis, pivot}` for strokes that give none |
 | `sculptFilter` | surface | `filter` `{kind, strength 0...1, count 1...200, groups, distance, size, octaves, seed}`; kinds `smooth`, `volumeSmooth`, `relax`, `sharpen`, `inflate`, `noise`, `sphere` |
-| `sculptMask` | mask | `mask` `{kind, combine, invert, value, count, selector, from, to, direction, angle, strength, groups}` |
-| `sculptGroups` | face groups | `groups` `{kind, group, angle, count, from}`; kinds `mask`, `normals`, `shells`, `grow`, `shrink`, `merge`, `clear` |
-| `sculptTransform` | surface, through the mask | `transform` `{move, axis, angle, scale, pivot}` |
-| `sculptExtract` | adds a sculpt | `as`; `thickness` 0 for a sheet or metres for a closed shell; `subdivide` 0...6 |
-| `sculptForm` | rebuilds the skin | `form`; `mode` `add`, `carve` or `intersect`; `blend` metres, 0 or more; `size` voxel metres; `symmetry` `x`, `y` or `z`; `sharpAngle` 0...180 degrees; `smooth` 0...100; `group` |
+| `sculptMask` | mask | `mask` `{kind, combine, invert, value, count, selector, from, to, direction, angle, strength, groups, outline, lens, view, preview, frontOnly}` |
+| `sculptGroups` | face groups and session visibility | `groups` `{kind, group, angle, count, from}`; kinds `parts`, `shells`, `mask`, `flood`, `grow`, `shrink`, `set`. Visibility (not saved): `hide` `[groups]`, `show` `[groups]`, `isolate` `group`, `showAll` `true` |
+| `sculptSymmetrize` | surface and mask | `axis` `x`, `y` or `z` (default `x`); `keep` `positive` (default) or `negative`; `pivot` point (default `[0, 0, 0]`) |
+| `sculptTransform` | surface, through the mask | `transform` `{move, axis, angle, scale, pivot, groups}` |
+| `sculptExtract` | adds a sculpt | `as`; `path`; `thickness` 0 for a sheet, positive outward or negative inward metres for a closed shell; `subdivide` 0...6 |
+| `sculptForm` | rebuilds the skin | `form` (signed distance node) or `source` (shape, sculpt, model with `part`, or mesh, with `position`, `yaw`, `pitch`, `roll`, `scale`); `mode` `add`, `carve` or `intersect`; `blend` metres, 0 or more; `size` voxel metres; `symmetry` `x`, `y` or `z`; `sharpAngle` 0...180 degrees; `smooth` 0...100; `group` |
 | `sculptRemesh` | rebuilds the skin | `size`, `resolution` 4...2048 or `faces` 8...1,048,576 for a voxel remesh; `quads` 6...120,000 or `edgeLength` for a retopology, with `adaptive` 0...1; `subdivide` 0...6, alone to subdivide in place; `sharpAngle`, `project` 0...1, `smooth` 0...100, `adaptivity` 0...1, `symmetry` |
 | `sculptLandmarks` | landmarks | `set` `{name: point}`, `remove` `[names]`. A view name (`front`, `top` and so on) is not a landmark name |
 | `sculptCheckpoint` | session history | `checkpoint` name |
@@ -373,7 +374,7 @@ Lengths are metres and angles radians unless a field says degrees. A point, wher
 
 Every operation that changes a sculpt also takes `preview`, and `previewOnly: true`, which does the work, reports it and draws the picture, then leaves the sculpt as it was. A refused request changes nothing; in `sculptStrokes` the refusal names the stroke. `sculptProbe` is in the read-only set of the tool index. `sculptInfo` and `sculptCompare` are not, because they can write a .png, as `previewAsset` can. Every sculpt operation is marked not destructive: undo takes any of them back.
 
-A stroke is `{brush, stroke: {radius or pictureRadius, strength 0...1 (default 0.5), falloff, hardness, spacing}, path}`, with `invert`, `depth`, `pinch`, `volume`, `turn`, `group`, `autosmooth`, `accumulate`, `frontOnly`, `connected`, `sameGroup`, `holdBorders` and `alpha` as the brushes above take them. `path` is `{points: [point, ...]}` or `{pixels: [[u, v], ...], preview: "front"}`, and `curved: true` rounds its corners. `pictureRadius` is a fraction of the picture's height, turned into metres at the depth where the path first meets the surface. The dragging brushes (`grab`, `elastic`, `snakeHook`, `thumb`, `twist`) take one point and `move: [x, y, z]`, or `pull`, metres along the normal; with either, strength defaults to 1 so the surface under the point travels the whole distance. The reply has one entry per stroke: its radius in metres and in mean edges, samples, vertices moved, largest and mean displacement, and the box of the change.
+A stroke is `{brush, stroke: {radius or pictureRadius, strength 0...1 (default 0.5), falloff, curve, hardness, spacing, pressureRadius, pressureStrength}, path}`, with `pressureCurve` (0.25...4), `invert`, `depth`, `pinch`, `volume`, `turn`, `group`, `autosmooth`, `accumulate`, `frontOnly`, `connected`, `sameGroup`, `holdBorders`, `groups` and `alpha` as the brushes above take them. `path` is `{points: [point, ...]}` or `{pixels: [[u, v], ...], preview: "front"}`, and `curved: true` rounds its corners. `pictureRadius` is a fraction of the picture's height, turned into metres at the depth where the path first meets the surface. The dragging brushes (`grab`, `elastic`, `snakeHook`, `thumb`, `twist`) take one point and `move: [x, y, z]`, or `pull`, metres along the normal; with either, strength defaults to 1 so the surface under the point travels the whole distance. The reply has one entry per stroke: its radius in metres and in mean edges, samples, vertices moved, largest and mean displacement, and the box of the change.
 
 `sculptForm` and `sculptRemesh` rebuild the skin as even quads. Masks and face groups carry over by transfer, landmarks move to the nearest point of the new skin, and the restore brush returns to the new skin as it was built. The faces a form brings are unmasked and in a group of their own. With no size, both pick the voxel that keeps the mean edge (`Sculpt.steadyVoxelSize`, about 1.19 mean edges), so rebuilding again and again does not make the skin finer. `blend` rounds the seam where form and sculpt meet over that many metres by smoothing a band around it; masked vertices stay where they are.
 
@@ -383,7 +384,7 @@ History belongs to the session: the last 256 changes of each sculpt, and named c
 
 ### Aiming from pictures
 
-`preview` takes `views` (any of `front`, `back`, `left`, `right`, `top`, `bottom`, `threeQuarter`, as one contact sheet with each picture named on it) or one `yaw` and `pitch` (within ±6.28 and ±1.55 radians; a positive pitch looks up from below), plus `target` (a point), `zoom`, `width`, `height` 64...4096, `shading` (clay by default) or `matcap`, `cavity`, `wireframe`, `flat`, `grid`, `difference`, `show` (`mask` or `groups`), `landmarks` and `png`. Every picture of one sheet has the same scale, so a length on one is the same length on another. Through MCP the picture comes back inline at up to 1,024 pixels on its longer side.
+`preview` takes `views` (any of `front`, `back`, `left`, `right`, `top`, `bottom`, `threeQuarter`, as one contact sheet with each picture named on it) or one `yaw` and `pitch` (within ±6.28 and ±1.55 radians; a positive pitch looks up from below), plus `target` (a point), `zoom`, `width`, `height` 64...4096, `shading` (clay by default) or `matcap`, `cavity`, `wireframe`, `flat`, `grid`, `difference`, `show` (`mask` or `groups`), `landmarks`, `hiddenGroups` and `png`. Every picture of one sheet has the same scale, so a length on one is the same length on another. Through MCP the picture comes back inline at up to 1,024 pixels on its longer side.
 
 - `grid: true` draws lines at tenths of each picture and numbers them. Read a pixel as tenths: the line marked 2 is `v = 0.2`.
 - The reply lists each landmark's pixel in each picture and names the pictures where something hides it. A pixel near a landmark's is near that landmark.
@@ -508,6 +509,7 @@ Select an object and press ⇧Tab, or use the hand button in the stage bar. On a
 | G, ⇧G, K, N, T, ⇧T, ⇧R | grab, elastic, snake hook, nudge, thumb, twist, restore |
 | M, ⇧M | mask brush, face group brush |
 | B, L, R | box mask, lasso mask, transform |
+| ⇧B, P, I | form tool, landmark tool, measure tool |
 | F, ⇧F | hold and move the pointer to set the radius or the strength; let go to keep it |
 | [ and ] | radius smaller and larger by 15%; with Shift, strength by 0.05 |
 | X, Y, Z | mirror on that axis, on or off |
@@ -525,16 +527,20 @@ The panel replaces the inspector while the mode is on. From the top:
 
 - **Palette.** Every brush and tool with its symbol and key. The current one is also drawn beside the pointer with the brush ring, and with its mirror images when symmetry is on.
 - **Shading.** Clay, matcaps, scene, wireframe and cavity, as in `Docs/ModelingViews.md`.
-- **Brush.** Radius in meters, strength, falloff presets and a curve of nine points to draw your own, hardness, and how much the pen's pressure changes the radius and the strength through a power curve kept for each brush.
+- **Brush.** Radius in meters, strength, per-brush depth, pinch, volume or turn when the brush uses them, falloff presets and a curve of nine points to draw your own, hardness, and how much the pen's pressure changes the radius and the strength through a power curve kept for each brush.
 - **Stroke.** Method: free, dots (dabs a brush width or more apart), anchored (one dab sized by the drag), line (a straight stroke from press to release) or steady (the brush trails the pointer by a set distance). Spacing, autosmooth, and the options accumulate, front faces only, connected only, own face group only and hold borders.
-- **Alpha.** A texture of the project as the brush tip, with its rotation mode and tiling.
+- **Alpha.** A texture of the project as the brush tip, with its rotation mode, angle, random seed, tiling and middle gray (0...0.95).
 - **Symmetry.** Mirror axes, a radial count about an axis, the pivot, and Make symmetric, which copies one half over the other.
-- **Mask.** Clear, invert, blur, sharpen, grow, shrink, mask by cavity, by the direction the view faces or by the paint group, and Extract, which makes the masked part a new object with a shell of the thickness set.
-- **Face groups.** The group the brush paints, making groups from parts, separate shells, creases or the mask, and a list with hide, mask and show-only for each group. Groups can be shown as overlay colours; hidden groups are neither drawn nor touched by any brush, filter or transform.
-- **Filter.** Kind and strength. Dragging the strength shows the filter on the surface without storing it; letting go applies it as one step.
+- **Mask.** Clear, fill, invert, blur, sharpen, grow, shrink, mask by cavity, by the direction the view faces or by the paint group, and Extract, which makes the masked part a new sculpt and object with `As` name, `Path`, shell thickness (negative goes inward) and subdivision levels (0...6).
+- **Face groups.** The group the brush paints, making groups from parts, separate shells, creases or the mask, growing, shrinking or clearing groups to 0, and a list with hide, mask and show-only for each group. Groups can be shown as overlay colours; hidden groups are neither drawn nor touched by any brush, filter or transform.
+- **Filter.** Kind, strength, passes, and for inflate and noise the distance, size, octaves and seed. Dragging the strength shows the filter on the surface without storing it; letting go applies it as one step.
 - **Transform.** Move, turn and scale the unmasked part about the center, the middle of what is unmasked, the origin or the last stroke. The transform tool draws handles for the same thing in the viewport, previewed while dragged.
-- **Remesh.** A voxel size, proposed as a 150th of the sculpt's largest side, a preview of the cells it would make with a grid of cells drawn over the surface, and Remesh, which keeps the mask and face groups. Retopologise makes a quad cage of the wanted count as a new object beside the sculpt.
-- **Reference pictures.** A picture pinned in front of, beside or above the object, with opacity and scale. It shows when the view looks along its side within 30 degrees.
+- **Form.** Pick a primitive (sphere, ellipsoid, box, capsule, cylinder, cone or torus) or another shape, mesh, model or sculpt asset. Place, turn and size it in the viewport with the gizmo while seeing it as a translucent ghost, choose add, carve or intersect, blend, group, voxel size, smoothing, symmetry and sharp angle, and apply.
+- **Remesh.** Switch between voxel remesh (by size, resolution or faces, with project, smooth, adaptivity, symmetry, sharp angle, cell preview and optional post-subdivision), quad retopology (by quads or edge length, adaptive, sharp angle, symmetry and optional post-subdivision, keeping masks and face groups) and subdivide alone (1...6 Catmull-Clark levels). Retopologise makes a quad cage of the wanted count as a new object beside the sculpt.
+- **Landmarks.** Toggle landmark pins on the surface, place a named pin by clicking with the Landmark tool, drag an existing pin along the surface, rename, frame or remove pins. Landmarks are saved with the scene and shared with the agent.
+- **Checkpoints.** Save a named checkpoint of the current undo position, see all checkpoints for the sculpt (also tagged in the History popover), click one to jump back or forward to it, or remove it. Checkpoints belong to the session and are not saved with the scene, matching the agent.
+- **Measure.** With the Measure tool active, hover to read position, normal, face group, mask, curvature and thickness under the pointer, and click points on the surface to display distances, normal angles and corner angles.
+- **Reference pictures.** A picture pinned in front of, beside or above the object, with opacity and scale. It shows when the view looks along its side within 30 degrees. Click Compare to run the outline comparison for that side (with fit, tolerance, size and max gaps) and draw missing/extra regions and numbered move arrows over the viewport.
 
 Brush settings, symmetry and reference pictures are workspace preferences, kept in `.meridian/sculpt-mode.json` and never in the scene.
 
@@ -549,7 +555,10 @@ Brush settings, symmetry and reference pictures are workspace preferences, kept 
 | filter | `SculptFilter` | change |
 | transform | `SculptTransform` with its pivot and groups | change |
 | Make symmetric | `SculptSymmetrize` | change |
-| voxel remesh | `VoxelRemeshOptions` | the surfaces before and after |
+| voxel, quad or subdivide remesh | `VoxelRemeshOptions`, `QuadRemeshOptions` or level count | the surfaces and notes before and after |
+| Form (add, carve, intersect) | `SculptFormAction` | the surfaces and notes before and after |
+| Landmark add, move, rename, remove | `SculptNotes` | the notes before and after |
+| Checkpoint | named undo index in session `History` | jumps along undo/redo; not saved |
 | Sculpt this, Retopologise, Extract | a scene edit | a scene checkpoint |
 
 A change holds only the pages the edit touched, so undoing a stroke costs what the stroke touched however large the sculpt is. A remesh makes a new surface that shares nothing with the old one, so its step keeps both.
@@ -601,12 +610,69 @@ Undo is dominated by the scene's copy of the sculpt: `setSculpt` takes 11 ms, 10
 - Sculpt steps share one budget of 1 GiB of pages in the undo history, counted from the pages each step replaced; past it the oldest steps are dropped.
 - The pen's tilt is not read.
 
+## Studio and the agent
+
+Every sculpt capability calls one engine function in `Sources/Meridian`. Given the same sculpt and parameters, Studio and the agent produce the same bytes (`Sculpt.contentKey()`).
+
+| capability | agent operation and fields | Studio control | engine function |
+| --- | --- | --- | --- |
+| Create sculpt | `sculptCreate` (`name`, `path`, `shape` / `mesh` / `model`+`part` / `sculpt` / `form`, `subdivide`) | **Sculpt this** popover (shape, mesh, model, `subdivide`) | `Game.createSculpt(_:from:subdivide:path:)` |
+| Brush stroke | `sculptStrokes` (`strokes[]`: `brush`, `stroke` `{radius\|pictureRadius, strength, falloff, curve, hardness, spacing, pressureRadius, pressureStrength, symmetry}`, `path` `{points\|pixels, pressure, curved}` or `samples`, `move`, `pull`, `pressureCurve`, `invert`, `depth`, `pinch`, `volume`, `turn`, `group`, `autosmooth`, `accumulate`, `frontOnly`, `connected`, `sameGroup`, `holdBorders`, `groups`, `alpha` `{texture, rotation, angle, seed, tile, middle}`) | Palette brushes (1..0, ⇧1..⇧3, G, ⇧G, K, N, T, ⇧T, ⇧R, M, ⇧M), Brush / Stroke / Alpha / Symmetry panels; methods free, dots (`spacing: 2`), anchored (1 sample), line (2 samples), steady | `Sculpt.apply(_:alphas:)` / `SculptSession`, `BrushSample.curvedPressure(_:curve:)` |
+| Box / lasso mask | `sculptMask` (`kind: lasso`, `outline`, `lens` or `view` / `preview`, `combine`, `invert`, `frontOnly`) | Box mask (`B`), Lasso mask (`L`) | `Sculpt.apply(_: SculptMask)` |
+| Mask edits | `sculptMask` (`clear`, `fill`+`value`, `invert`, `blur`/`sharpen`/`grow`/`shrink`+`count`, `select`+`selector`, `gradient`+`from`/`to`, `normal`+`direction` or `view`/`preview`+`angle`, `cavity`+`strength`, `group`+`groups`, `combine`, `invert`) | Mask panel (Clear, Fill, Invert, Blur, Sharpen, Grow, Shrink, Mask by cavities / facing the view / paint group), ⌥M, ⌃I, ⌃B, ⌃⇧B, ⌃=, ⌃-, ⌃-click group | `Sculpt.apply(_: SculptMask)` |
+| Extract masked part | `sculptExtract` (`name`, `as`, `path`, `thickness` ±m, `subdivide` 0...6) | Mask panel -> Extract (`As`, `Path`, `Thickness`, `Subdivide`) | `Sculpt.extractMask(thickness:)`, `Game.createSculpt` |
+| Face group edits | `sculptGroups` (`groups`: `parts`, `shells`, `mask`+`group`, `flood`+`angle`, `grow`/`shrink`+`group`/`count`, `set`+`group`/`from`) | Face groups panel (Make groups from parts / shells / creases / mask, Grow, Shrink, Clear to 0) | `Sculpt.apply(_: SculptGroups)` |
+| Hide / isolate face groups | `sculptGroups` (`hide`, `show`, `isolate`, `showAll`); session-only, also reflected in `sculptInfo.hiddenGroups`, `preview`, raycasts and edits | Face groups list (eye, scope, Show all), `H`, `⇧H`, `⌥H`; session-only | `Sculpt.visibleGroups(in:hiding:)`, `Sculpt.mesh(tints:hiding:)`, `Sculpt.raycast(..., hiding:)` |
+| Filter | `sculptFilter` (`kind`, `strength`, `count`, `groups`, `distance`, `size`, `octaves`, `seed`) | Filter panel (all 7 kinds, strength with live drag preview, passes, distance, size, octaves, seed) | `Sculpt.apply(_: SculptFilter)` |
+| Masked transform | `sculptTransform` (`move`, `axis`, `angle`, `scale`, `pivot`, `groups`) | Transform tool (`R`) gizmo and Transform panel (pivot, move, turn, scale) | `Sculpt.apply(_: SculptTransform)` |
+| Make symmetric | `sculptSymmetrize` (`axis`, `keep`, `pivot`) | Symmetry panel -> Make symmetric (+X onto -X, etc.) using symmetry pivot | `Sculpt.apply(_: SculptSymmetrize)` |
+| Combine form or asset | `sculptForm` (`form` or `source`+`part`+`position`/`yaw`/`pitch`/`roll`/`scale`, `mode` `add`/`carve`/`intersect`, `blend`, `group`, `size`, `smooth`, `symmetry`, `sharpAngle`) | Form tool (`⇧B`) gizmo and ghost, Form panel (primitives or project asset, mode, blend, group, size, smooth, symmetry, sharp angle) | `Sculpt.combined(with:_:_:group:blend:)`, `FormRecipe.build`, `Sculpt.transformFormMeshes` |
+| Voxel remesh | `sculptRemesh` (`size` / `resolution` / `faces`, `project`, `smooth`, `adaptivity`, `symmetry`, `sharpAngle`, `subdivide`) | Remesh panel -> Voxel (size / resolution / faces, project, smooth, adaptivity, symmetry, sharp angle, preview cells, subdivide) | `Sculpt.voxelRemeshed(_:)`, `Sculpt.voxelRemeshPlan(_:)`, `Sculpt.subdivided(levels:)` |
+| Quad remesh (in place) | `sculptRemesh` (`quads` / `edgeLength`, `adaptive`, `sharpAngle`, `symmetry`, `subdivide`) | Remesh panel -> Quads (quads / edge length, adaptive, sharp angle, symmetry, subdivide) | `Sculpt.quadRemeshed(_:)`, `Sculpt.subdivided(levels:)` |
+| Subdivide in place | `sculptRemesh` (`subdivide` 1...6 alone) | Remesh panel -> Subdivide (levels 1...6) | `Sculpt.subdivided(levels:)` |
+| Retopologise to cage | `retopologizeMesh` (`source` naming a sculpt, `as: shape\|model`, `quads` / `edgeLength`, `adaptive`, `sharpAngle`, `symmetry`, ...) | Remesh panel -> Retopologise (new polygon cage object beside sculpt) | `Sculpt.retopologized(_:)` |
+| Landmarks | `sculptLandmarks` (`set`, `remove`), saved in `SculptNotes` | Landmark tool (`P`) click to place and drag to move, Landmarks panel (show toggle, rename, frame, remove), saved in `SculptNotes` | `Game.sculptNotes(_:)`, `Game.setSculptNotes(_:for:)`, `Sculpt.validateLandmarkName(_:)` |
+| Checkpoints and undo/redo | `sculptCheckpoint` (`checkpoint`), `sculptUndo` / `sculptRedo` (`count` or `to`); session-only, not saved | Checkpoints panel (save, jump, remove) and History popover tags; session-only, not saved | `Sculpt.undo(_:)`, `Sculpt.redo(_:)`, `Sculpt.validateCheckpointName(_:)` |
+| Measure / probe | `sculptProbe` (`points` 1...64) | Measure tool (`I`) hover readout and clicked point chain, Measure panel | `Sculpt.probe(_:)`, `Sculpt.measureProbes(_:)` |
+| Compare outline | `sculptCompare` (`reference`, `view`, `background`, `tolerance`, `fit`, `size`, `gaps`, `png`) | Reference pictures -> Compare (per side, with fit, tolerance, size, gaps, snap view and viewport overlay) | `Sculpt.sideView(_:size:)`, `Sculpt.compare(sculpt:to:in:background:tolerance:fit:most:)` |
+| Inspect sculpt | `sculptInfo` (`pivot`, `preview`) | Panel header counts, Shading bar, Mask/Group toggles, Landmarks, Checkpoints | `Sculpt.statistics()`, `Sculpt.symmetry(axis:pivot:)` |
+
+Checkpoints are never saved with the scene in either Studio or the agent; they belong to the session's undo history and are cleared when a new scene is opened, or dropped if later edits discard the redo branch or trim past the history budget.
+
+A short script exercising the operations added for parity (`SculptParityAgentTests` runs every `jsonl` line of this section):
+
+```jsonl
+{"op":"sculptCreate","name":"puck","mesh":"sphere","subdivide":1}
+{"op":"sculptMask","name":"puck","mask":{"kind":"normal","preview":"front","angle":0.8}}
+{"op":"sculptGroups","name":"puck","groups":{"kind":"mask","group":1}}
+{"op":"sculptGroups","name":"puck","hide":[1]}
+{"op":"sculptFilter","name":"puck","filter":{"kind":"inflate","distance":0.05}}
+{"op":"sculptGroups","name":"puck","showAll":true}
+{"op":"sculptSymmetrize","name":"puck","axis":"x","keep":"positive"}
+{"op":"sculptExtract","name":"puck","as":"puckLiner","thickness":-0.04,"subdivide":1}
+{"op":"shape","name":"peg","kind":"box","radius":0.2,"height":0.4}
+{"op":"sculptForm","name":"puck","source":"peg","position":[0,0.85,0],"size":0.08}
+{"op":"retopologizeMesh","name":"puckCage","source":"puck","as":"shape","quads":120,"symmetry":"x"}
+```
+
+Measured parity operations on Apple M5 Ultra (36 cores, release build, 129,912-face ball, median of three runs, `MERIDIAN_SCULPT_PARITY_BENCH=1 swift test -c release --filter SculptParityTests/testMeasureParitySpeed`):
+
+| operation | time |
+| --- | --- |
+| `sculptProbe` (8 points + pairs and corners) | 0.11 ms |
+| `sculptSymmetrize` (axis `x`) | 3.81 ms |
+| `sculptRemesh` (`subdivide: 1`, to ~520k faces) | 49.9 ms |
+| `sculptCompare` (384 px) | 260 ms |
+| `retopologizeMesh` / `Sculpt.retopologized` (2,000 quads, `x`) | 344 ms |
+| `sculptForm` (`source` asset add, `blend: 0.005`, `x`) | 776 ms |
+
 ## Limits
 
 - The number of vertices and how they join never changes under a brush. There is no dynamic topology; a part pulled far out of the surface, as `snakeHook` and `grab` can, has long faces until `sculptForm` or `sculptRemesh` rebuilds the skin, which renumbers every vertex.
 - A voxel rebuild makes at most 1,048,576 quads, so a form on a sculpt of about a million faces needs a coarser `size` than its own.
-- Studio has no sculpt mode yet. The agent operations are the only way to sculpt by hand outside code.
-- Undo history and checkpoints belong to the agent session and are not saved.
+- Undo history, checkpoints and hidden face groups belong to the session and are not saved in either Studio or the agent.
+- Studio's Form panel builds single primitive nodes or combines an existing asset; multi-node CSG `FormNode` trees are authored through `sculptForm` or `generateForm` first.
+- Studio's `sculptMask` UI covers the direct mask operations and box/lasso outlines; `select` (by `PolySelector`) and `gradient` (by two points) remain agent-only fields of `sculptMask`.
 - Strokes do not multiply across subdivision levels. `subdivided` makes a new, denser sculpt; there is no stack of levels to step down again.
 - `polyMesh()`, and so a shape that takes a sculpt as its `source`, stops at 2,097,152 triangles. Drawing a sculpt by name has no such limit.
 - A sculpt is registered as one mesh with no detail levels.

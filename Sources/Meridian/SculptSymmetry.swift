@@ -30,7 +30,7 @@ public struct SculptSymmetrize: Codable, Sendable, Equatable {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "sculpt symmetrize")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(axis: try c.decodeIfPresent(String.self, forKey: .axis) ?? "x",
-                  keep: try c.decodeIfPresent(Side.self, forKey: .keep) ?? .positive,
+                  keep: try StrictKeys.optionalChoice(Side.self, in: c, forKey: .keep, as: "symmetrize side") ?? .positive,
                   pivot: try c.decodeIfPresent(V3.self, forKey: .pivot) ?? .zero)
     }
 

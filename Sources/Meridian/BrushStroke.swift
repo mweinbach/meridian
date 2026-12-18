@@ -194,7 +194,7 @@ public struct BrushStroke: Codable, Sendable, Equatable {
         self.init(samples: try c.decodeIfPresent([BrushSample].self, forKey: .samples) ?? [],
                   radius: try c.decode(Float.self, forKey: .radius),
                   strength: try c.decodeIfPresent(Float.self, forKey: .strength) ?? 0.5,
-                  falloff: try c.decodeIfPresent(BrushFalloff.self, forKey: .falloff) ?? .smooth,
+                  falloff: try StrictKeys.optionalChoice(BrushFalloff.self, in: c, forKey: .falloff, as: "falloff") ?? .smooth,
                   hardness: try c.decodeIfPresent(Float.self, forKey: .hardness) ?? 0,
                   spacing: try c.decodeIfPresent(Float.self, forKey: .spacing) ?? 0.2,
                   pressureRadius: try c.decodeIfPresent(Float.self, forKey: .pressureRadius) ?? 0,

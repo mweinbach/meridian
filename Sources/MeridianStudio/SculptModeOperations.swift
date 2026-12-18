@@ -12,6 +12,11 @@ enum SculptAction {
     case transform(SculptTransform)
     case symmetrize(SculptSymmetrize)
     case remesh(VoxelRemeshOptions)
+    case voxelRemesh(VoxelRemeshOptions, subdivide: Int)
+    case quadRemesh(QuadRemeshOptions, subdivide: Int)
+    case subdivide(Int)
+    case form(SculptFormAction)
+    case notes
 
     /// Apply to `sculpt` with the engine function an agent's call reaches.
     /// Returns the change to undo, or nil for a remesh, which makes a new surface.
@@ -26,6 +31,17 @@ enum SculptAction {
         case .remesh(let options):
             sculpt = try sculpt.voxelRemeshed(options).sculpt
             return nil
+        case .voxelRemesh(let options, let levels):
+            sculpt = try sculpt.voxelRemeshed(options).sculpt.subdivided(levels: levels)
+            return nil
+        case .quadRemesh(let options, let levels):
+            sculpt = try sculpt.quadRemeshed(options).sculpt.subdivided(levels: levels)
+            return nil
+        case .subdivide(let levels):
+            sculpt = try sculpt.subdivided(levels: levels)
+            return nil
+        case .form, .notes:
+            return nil
         }
     }
 }
@@ -37,11 +53,14 @@ struct SculptStep {
     enum Edit {
         case change(SculptChange)
         case swap(before: Sculpt, after: Sculpt)
+        case notes(before: SculptNotes, after: SculptNotes)
     }
     let name: String
     let edit: Edit
     /// The engine value the edit stored.
     let action: SculptAction
+    var notesBefore: SculptNotes? = nil
+    var notesAfter: SculptNotes? = nil
 
     /// Bytes held only by this step: the pages it replaced, or a remeshed surface.
     var footprint: Int {
@@ -49,6 +68,7 @@ struct SculptStep {
         case .change(let change):
             return 64 + change.update.vertexPages.count * Sculpt.pageSize * 32 + change.update.facePages.count * Sculpt.pageSize * 4
         case .swap(let before, let after): return (before.vertexCount + after.vertexCount) * 48
+        case .notes: return 128
         }
     }
 }
@@ -170,6 +190,14 @@ extension Editor {
         invalidate()
     }
 
+    /// Switch the active sculpt tool and initialize tool-specific state (such as placing the Form ghost).
+    func selectSculptTool(_ tool: SculptTool) {
+        if tool != .measure { sculptBench?.probe = nil }
+        if tool != .landmark { sculptBench?.hoveredLandmark = nil }
+        changeSculptMode(store: false) { $0.tool = tool }
+        if tool == .form { prepareSculptForm() }
+    }
+
     /// Textures a stroke's alpha may name, by name.
     var sculptAlphas: [String: Texture2D] {
         guard let name = sculptMode?.current.alpha?.texture, let texture = game.texture(name) else { return [:] }
@@ -192,14 +220,19 @@ extension Editor {
         guard var sculpt = game.sculpt(name) else { throw StudioError.message("No sculpt named \(name)") }
         guard sculptBench?.session == nil || sculptBench?.name != name else { throw StudioError.message("Sculpt \(name) is under a stroke") }
         finishGesture()
-        let before = sculpt, state = editorState
+        let before = sculpt, notesBefore = game.sculptNotes(name), state = editorState
         let edit: SculptStep.Edit
         if let change = try action.apply(to: &sculpt, alphas: alphas) {
             guard !change.isEmpty else { return false }
             edit = .change(change)
         } else { edit = .swap(before: before, after: sculpt) }
         try game.setSculpt(sculpt, named: name)
-        record(label, .sculpt(SculptStep(name: name, edit: edit, action: action)), before: state)
+        if case .stroke = action { try game.countSculptStrokes(1, on: name) }
+        let notesAfter = game.sculptNotes(name)
+        let step = SculptStep(name: name, edit: edit, action: action,
+                              notesBefore: notesBefore == notesAfter ? nil : notesBefore,
+                              notesAfter: notesBefore == notesAfter ? nil : notesAfter)
+        record(label, .sculpt(step), before: state)
         syncSculptBench()
         return true
     }
@@ -207,18 +240,29 @@ extension Editor {
     /// The same, with a failure shown in place of thrown.
     func sculptEdit(_ label: String, _ action: SculptAction) {
         guard let mode = sculptMode else { return }
+        if allSculptGroupsHidden {
+            switch action {
+            case .filter(let f) where f.groups == nil: return
+            case .transform(let t) where t.groups == nil: return
+            default: break
+            }
+        }
         do { try applySculpt(mode.name, label: label, action, alphas: sculptAlphas) } catch { report(error) }
     }
 
     /// Take a stroke the viewport drew into the scene as one undo step.
     func commitSculptStroke(_ session: SculptSession, name: String) {
-        let state = editorState
+        let state = editorState, notesBefore = game.sculptNotes(name)
         let change = session.finish()
         guard !change.isEmpty else { return }
         do {
             try game.setSculpt(session.sculpt, named: name)
-            record("Sculpt \(session.stroke.brush.rawValue)", .sculpt(SculptStep(name: name, edit: .change(change), action: .stroke(session.stroke))),
-                   before: state)
+            try game.countSculptStrokes(1, on: name)
+            let notesAfter = game.sculptNotes(name)
+            let step = SculptStep(name: name, edit: .change(change), action: .stroke(session.stroke),
+                                  notesBefore: notesBefore == notesAfter ? nil : notesBefore,
+                                  notesAfter: notesBefore == notesAfter ? nil : notesAfter)
+            record("Sculpt \(session.stroke.brush.rawValue)", .sculpt(step), before: state)
         } catch { report(error) }
     }
 
@@ -228,13 +272,19 @@ extension Editor {
         switch step.edit {
         case .change(let change):
             if backwards { try sculpt.undo(change) } else { try sculpt.redo(change) }
+            try game.setSculpt(sculpt, named: step.name)
         case .swap(let before, let after):
             guard sculpt == (backwards ? after : before) else {
                 throw StudioError.message("Sculpt \(step.name) no longer matches the remesh. Nothing was changed.")
             }
             sculpt = backwards ? before : after
+            try game.setSculpt(sculpt, named: step.name)
+        case .notes(let before, let after):
+            try game.setSculptNotes(backwards ? before : after, for: step.name)
         }
-        try game.setSculpt(sculpt, named: step.name)
+        if let notes = backwards ? step.notesBefore : step.notesAfter {
+            try game.setSculptNotes(notes, for: step.name)
+        }
         syncSculptBench()
     }
 
@@ -310,11 +360,17 @@ extension Editor {
         setSculptHidden(sculptMode?.hidden == others ? [] : others)
     }
 
-    /// Groups the next edit may touch: nil when none is hidden.
+    /// True when every face group on the sculpt is currently hidden.
+    var allSculptGroupsHidden: Bool {
+        guard let mode = sculptMode, !mode.hidden.isEmpty else { return false }
+        return Sculpt.visibleGroups(in: sculptGroupNumbers, hiding: mode.hidden)?.isEmpty == true
+    }
+
+    /// Groups the next edit may touch: nil when none is hidden (or all are hidden; check `allSculptGroupsHidden`).
     var sculptVisibleGroups: [Int32]? {
-        guard let mode = sculptMode, !mode.hidden.isEmpty else { return nil }
-        let open = sculptGroupNumbers.filter { !mode.hidden.contains($0) }
-        return open.isEmpty ? nil : open
+        guard let mode = sculptMode,
+              let open = Sculpt.visibleGroups(in: sculptGroupNumbers, hiding: mode.hidden), !open.isEmpty else { return nil }
+        return open
     }
 
     /// The filter the panel is set to, as the engine takes it.
@@ -326,6 +382,7 @@ extension Editor {
         case .noise:
             filter.distance = draft.distance * extent
             filter.size = max(1e-6, draft.size * extent)
+            filter.octaves = draft.octaves
             filter.seed = draft.seed
         default: break
         }
@@ -413,8 +470,20 @@ extension Editor {
     }
 
     func voxelOptions(_ draft: SculptRemeshDraft) -> VoxelRemeshOptions {
-        VoxelRemeshOptions(size: draft.size ?? proposedVoxelSize, smooth: draft.smooth, symmetry: draft.mirror ? "x" : nil,
-                           threads: ProcessInfo.processInfo.activeProcessorCount)
+        var options = VoxelRemeshOptions(
+            sharpAngle: draft.sharpAngle.map { $0 * .pi / 180 },
+            project: draft.project,
+            smooth: draft.smooth,
+            adaptivity: draft.adaptivity,
+            symmetry: draft.symmetry,
+            threads: sculptThreads
+        )
+        switch draft.sizing {
+        case .size: options.size = draft.size ?? proposedVoxelSize
+        case .resolution: options.resolution = draft.resolution
+        case .faces: options.faces = draft.faces
+        }
+        return options
     }
 
     /// What a remesh at the draft's size would make.
@@ -426,18 +495,20 @@ extension Editor {
         } catch { report(error) }
     }
 
-    func remeshSculpt() {
-        guard let mode = sculptMode else { return }
-        sculptEdit("Voxel remesh", .remesh(voxelOptions(mode.remesh)))
-        changeSculptMode { $0.remesh.plan = nil }
-    }
+    func remeshSculpt() { applySculptRemesh() }
 
     /// A new object beside the sculpt drawing a quad cage of it, as one undo step.
     func retopologizeSculpt() {
         guard let mode = sculptMode, let sculpt = game.sculpt(mode.name), let item = game.entities[mode.entity] else { return }
         let key = name("\(mode.entity) cage", asset: true)
         do {
-            let result = try sculpt.retopologized(QuadRemeshOptions(quads: mode.remesh.quads))
+            let options = QuadRemeshOptions(
+                quads: mode.remesh.quads,
+                adaptive: mode.remesh.adaptive,
+                sharpAngle: mode.remesh.quadSharpAngle * .pi / 180,
+                symmetry: mode.remesh.symmetry
+            )
+            let result = try sculpt.retopologized(options)
             let width = Double((sculpt.bounds.high.x - sculpt.bounds.low.x) * item.scale.x)
             edit("Retopologise \(mode.entity)") { game in
                 var recipe = ShapeRecipe(kind: "polygons")
@@ -448,15 +519,21 @@ extension Editor {
         } catch { report(error) }
     }
 
-    /// The masked part as a new object with the mode's thickness, as one undo step.
+    /// The masked part as a new object using the Extract settings (`as`, `path`, `thickness`, `subdivide`), as one undo step.
     func extractSculptMask() {
         guard let mode = sculptMode, let sculpt = game.sculpt(mode.name), let item = game.entities[mode.entity] else { return }
-        let key = name("\(mode.entity) extract", asset: true)
+        let draft = mode.extract
+        let wantedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = wantedName.isEmpty ? name("\(mode.entity) extract", asset: true) : wantedName
+        let wantedPath = draft.path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sanitized = key.map { "/:\\".contains($0) ? "-" : $0 }.reduce(into: "") { $0.append($1) }
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        let path = wantedPath.isEmpty ? "Sculpts/\(sanitized.isEmpty ? "extract" : sanitized).\(Sculpt.fileExtension)" : wantedPath
         do {
-            let shell = try sculpt.extractMask(thickness: mode.thickness)
+            let shell = try sculpt.extractMask(thickness: draft.thickness)
             guard shell.faceCount > 0 else { throw StudioError.message("Nothing is masked a half or more, so there is nothing to extract") }
             edit("Extract mask") { game in
-                try game.createSculpt(key, from: .polygons(shell), path: "Sculpts/\(key.map { "/:\\".contains($0) ? "-" : $0 }.reduce(into: "") { $0.append($1) }).\(Sculpt.fileExtension)")
+                try game.createSculpt(key, from: .polygons(shell), subdivide: draft.subdivide, path: path)
                 try game.upsert(placedBeside(item, id: name(key), mesh: key, offset: .zero))
             }
         } catch { report(error) }

@@ -5,7 +5,7 @@ extension Catalog {
     static let retopologyCommands: [String: Operation] = [
         "retopologizeMesh": Operation("Rebuild a dense surface (a sculpt, a scan, a boolean result) as a clean cage of quads whose edge loops follow its shape, and register the result. Quads run along the principal curvature, creases and open borders become edge lines, and the result is closed wherever the source is. Reports the quads built, the irregular vertices, how far corners are from right angles and the distance to the source.", required: ["name", "source"], [
             "name": "key of the new model, or of the new shape with as shape",
-            "source": "a shape, mesh or model asset, read at rest. A shape is read as its polygons, with its sharp edges and parts",
+            "source": "a shape, sculpt, mesh or model asset, read at rest. A shape is read as its polygons, with its sharp edges and parts",
             "part": "zero-based model part. Omit to rebuild all parts as one surface: part borders become edge lines and every face keeps its part's material",
             "as": "model (default) writes a .glb with each quad as two triangles; shape registers an editable shape of kind polygons that holds the quads exactly",
             "path": "output .glb for a model, default @models/<name>.glb",
@@ -134,16 +134,22 @@ extension AgentSession {
 
         // What to rebuild, and the material of each of its parts.
         var materials: [Material] = []
-        let source: PolyMesh
-        if game.shapes[sourceName] != nil {
+        let mesh: PolyMesh, report: QuadRemeshReport
+        if let sculpt = game.sculpt(sourceName) {
             guard a.fields["part"] == nil else { throw Fault("part is only valid for model assets") }
-            source = try game.shapePolygons(sourceName)
+            (mesh, report) = try sculpt.retopologized(options)
         } else {
-            let parts = try meshToolParts(a)
-            source = try PolyMesh.joining(parts: parts.map(\.part.mesh))
-            materials = parts.map(\.part.material)
+            let source: PolyMesh
+            if game.shapes[sourceName] != nil {
+                guard a.fields["part"] == nil else { throw Fault("part is only valid for model assets") }
+                source = try game.shapePolygons(sourceName)
+            } else {
+                let parts = try meshToolParts(a)
+                source = try PolyMesh.joining(parts: parts.map(\.part.mesh))
+                materials = parts.map(\.part.material)
+            }
+            (mesh, report) = try source.quadRemeshedReporting(options)
         }
-        let (mesh, report) = try source.quadRemeshedReporting(options)
         var reply = RetopologyReply(name: name, source: sourceName, kind: kind, report: report)
         (reply.lower, reply.upper) = mesh.bounds
 

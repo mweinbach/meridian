@@ -73,7 +73,7 @@ extension AgentSession {
 
     func sculptCheckpoint(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
         let name = try a.string("name"), label = try a.string("checkpoint")
-        guard !label.isEmpty, label.count <= 160 else { throw Fault("A checkpoint needs a name of 1...160 characters") }
+        try Sculpt.validateCheckpointName(label)
         var history = try sculptHistory(name)
         history.checkpoints[label] = history.position
         sculptDesk.histories[name] = history

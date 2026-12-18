@@ -4,6 +4,26 @@ import Meridian
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Reusable dark-theme controls shared by the sculpt mode panel sections.
+@MainActor func sculptSlider(_ title: String, _ value: Float, _ range: ClosedRange<Float>, width: CGFloat = 66,
+                             editing: ((Bool) -> Void)? = nil, update: @escaping (Float) -> Void) -> some View {
+    HStack(spacing: 7) {
+        Text(title).lineLimit(1).frame(width: width, alignment: .leading).foregroundStyle(Ink.muted)
+        Slider(value: Binding(get: { value }, set: update), in: range, onEditingChanged: { editing?($0) })
+            .controlSize(.small).accessibilityLabel(title)
+        NumberField(value: Double(value), fieldLabel: title) { update(min(max(Float($0), range.lowerBound), range.upperBound)) }
+            .frame(width: 62)
+    }
+}
+
+@MainActor func sculptToggle(_ title: String, _ on: Bool, hint: String, update: @escaping (Bool) -> Void) -> some View {
+    Toggle(title, isOn: Binding(get: { on }, set: update)).toggleStyle(.checkbox).controlSize(.small).help(hint)
+}
+
+@MainActor func sculptNote(_ text: String) -> some View {
+    Text(text).font(.system(size: 10.5)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+}
+
 /// The right column in sculpt mode: the palette of tools with their keys,
 /// the brush, symmetry, masks, face groups, filters, the transform, remesh
 /// and reference pictures. Every button is one engine call; see Docs/Sculpting.md.
@@ -34,15 +54,24 @@ struct SculptModePanel: View {
                             Spacer()
                             ModelingViewBar(editor: editor)
                         }.font(.system(size: 11)).padding(.horizontal, 12).padding(.bottom, 6)
-                        GroupPanel("Brush", "paintbrush.pointed") { brush(mode) }
-                        GroupPanel("Stroke", "scribble") { strokeOptions(mode) }
+                        if mode.tool == .form { GroupPanel("Form", "cube.transparent", expanded: true) { SculptFormSection(editor: editor, mode: mode) } }
+                        if mode.tool == .landmark { GroupPanel("Landmarks", "mappin", expanded: true) { SculptLandmarksSection(editor: editor, mode: mode) } }
+                        if mode.tool == .measure { GroupPanel("Measure", "ruler", expanded: true) { SculptMeasureSection(editor: editor, mode: mode) } }
+                        if mode.tool.brush != nil || mode.tool == .boxMask || mode.tool == .lassoMask {
+                            GroupPanel("Brush", "paintbrush.pointed") { brush(mode) }
+                            GroupPanel("Stroke", "scribble") { strokeOptions(mode) }
+                        }
                         GroupPanel("Alpha", "circle.dotted", expanded: mode.current.alpha != nil) { alpha(mode) }
                         GroupPanel("Symmetry", "arrow.left.and.right.righttriangle.left.righttriangle.right") { symmetry(mode) }
                         GroupPanel("Mask", "theatermasks") { masks(mode) }
                         GroupPanel("Face groups", "square.grid.2x2") { groups(mode) }
                         GroupPanel("Filter", "slider.horizontal.3", expanded: false) { filter(mode) }
                         GroupPanel("Transform", "move.3d", expanded: mode.tool == .transform) { transform(mode) }
-                        GroupPanel("Remesh", "square.grid.3x3.square", expanded: false) { remesh(mode) }
+                        if mode.tool != .form { GroupPanel("Form", "cube.transparent", expanded: false) { SculptFormSection(editor: editor, mode: mode) } }
+                        GroupPanel("Remesh", "square.grid.3x3.square", expanded: false) { SculptRemeshSection(editor: editor, mode: mode) }
+                        if mode.tool != .landmark { GroupPanel("Landmarks", "mappin", expanded: !editor.game.sculptNotes(mode.name).landmarks.isEmpty) { SculptLandmarksSection(editor: editor, mode: mode) } }
+                        GroupPanel("Checkpoints", "bookmark", expanded: !editor.sculptCheckpoints.isEmpty) { SculptCheckpointsSection(editor: editor, mode: mode) }
+                        if mode.tool != .measure { GroupPanel("Measure", "ruler", expanded: false) { SculptMeasureSection(editor: editor, mode: mode) } }
                         GroupPanel("Reference pictures", "photo.on.rectangle", expanded: !mode.references.isEmpty) { references(mode) }
                     }.padding(.bottom, 14)
                 }
@@ -66,22 +95,14 @@ struct SculptModePanel: View {
 
     private func slider(_ title: String, _ value: Float, _ range: ClosedRange<Float>, width: CGFloat = 66,
                         editing: ((Bool) -> Void)? = nil, update: @escaping (Float) -> Void) -> some View {
-        HStack(spacing: 7) {
-            Text(title).lineLimit(1).frame(width: width, alignment: .leading).foregroundStyle(Ink.muted)
-            Slider(value: Binding(get: { value }, set: update), in: range, onEditingChanged: { editing?($0) })
-                .controlSize(.small).accessibilityLabel(title)
-            NumberField(value: Double(value), fieldLabel: title) { update(min(max(Float($0), range.lowerBound), range.upperBound)) }
-                .frame(width: 52)
-        }
+        sculptSlider(title, value, range, width: width, editing: editing, update: update)
     }
 
     private func toggle(_ title: String, _ on: Bool, hint: String, update: @escaping (Bool) -> Void) -> some View {
-        Toggle(title, isOn: Binding(get: { on }, set: update)).toggleStyle(.checkbox).controlSize(.small).help(hint)
+        sculptToggle(title, on, hint: hint, update: update)
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 10.5)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-    }
+    private func note(_ text: String) -> some View { sculptNote(text) }
 
     // MARK: Palette
 
@@ -89,7 +110,7 @@ struct SculptModePanel: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 5), spacing: 3) {
             ForEach(SculptToolEntry.all, id: \.title) { entry in
                 let active = entry.tool == mode.tool
-                Button { change { $0.tool = entry.tool } } label: {
+                Button { editor.selectSculptTool(entry.tool) } label: {
                     VStack(spacing: 1) {
                         Image(systemName: entry.symbol).font(.system(size: 14, weight: .medium)).frame(height: 18)
                         Text(entry.keyLabel).font(.system(size: 8.5, weight: .semibold, design: .monospaced)).opacity(0.75)
@@ -113,6 +134,24 @@ struct SculptModePanel: View {
             .help("Hold F and move the pointer, or [ and ]")
         slider("Strength", settings.strength, 0...1) { v in changeBrush(mode) { $0.strength = v } }
             .help("Hold Shift-F and move the pointer, or Shift-[ and Shift-]")
+        if let brush = mode.tool.brush {
+            if [.draw, .drawSharp, .clay, .clayStrips, .layer, .inflate, .blob, .crease, .flatten, .fill, .scrape].contains(brush) {
+                slider("Depth", settings.depth ?? brush.defaultDepth, 0...2) { v in
+                    changeBrush(mode) { $0.depth = v == brush.defaultDepth ? nil : v }
+                }
+            }
+            if [.crease, .blob, .snakeHook].contains(brush) {
+                slider("Pinch", settings.pinch ?? brush.defaultPinch, 0...1) { v in
+                    changeBrush(mode) { $0.pinch = v == brush.defaultPinch ? nil : v }
+                }
+            }
+            if brush == .elastic {
+                slider("Volume", settings.volume ?? 1, 0...1) { v in changeBrush(mode) { $0.volume = v == 1 ? nil : v } }
+            }
+            if brush == .twist {
+                slider("Turn", settings.turn ?? 1, -6.3...6.3) { v in changeBrush(mode) { $0.turn = v == 1 ? nil : v } }
+            }
+        }
         HStack(spacing: 6) {
             Text("Falloff").foregroundStyle(Ink.muted).frame(width: 66, alignment: .leading)
             Menu {
@@ -166,14 +205,19 @@ struct SculptModePanel: View {
                 Text("Random").tag(SculptAlpha.Rotation.random)
             }.controlSize(.small)
             slider("Angle · °", alpha.angle * 180 / .pi, -180...180) { v in changeBrush(mode) { $0.alpha?.angle = v * .pi / 180 } }
+            if alpha.rotation == .random {
+                Stepper("Seed \(alpha.seed)", value: Binding(get: { Int(alpha.seed) }, set: { n in
+                    changeBrush(mode) { $0.alpha?.seed = UInt64(max(0, n)) }
+                }), in: 0...9999).controlSize(.small)
+            }
             toggle("Tile across the surface", alpha.tile != nil, hint: "Repeat the picture in place of one stamp per dab") { on in
                 changeBrush(mode) { $0.alpha?.tile = on ? mode.radius * 2 : nil }
             }
             if let tile = alpha.tile {
                 slider("Tile · m", tile, 1e-4...max(0.01, mode.radius * 20)) { v in changeBrush(mode) { $0.alpha?.tile = v } }
             }
-            slider("Middle", alpha.middle, 0...1) { v in changeBrush(mode) { $0.alpha?.middle = v } }
-                .help("The grey that neither raises nor lowers")
+            slider("Middle", min(alpha.middle, 0.95), 0...0.95) { v in changeBrush(mode) { $0.alpha?.middle = v } }
+                .help("The grey that neither raises nor lowers (0...0.95)")
         }
     }
 
@@ -200,6 +244,7 @@ struct SculptModePanel: View {
                 ForEach(["x", "y", "z"], id: \.self) { Text($0.uppercased()).tag($0) }
             }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 90)
         }
+        vector("Pivot · m", D3(mode.symmetry.pivot)) { i, v in change { $0.symmetry.pivot[i] = Float(v) } }
         Menu("Make symmetric") {
             ForEach(["x", "y", "z"], id: \.self) { axis in
                 Button("+\(axis.uppercased()) onto −\(axis.uppercased())") { editor.symmetrizeSculpt(axis: axis, keep: .positive) }
@@ -214,6 +259,7 @@ struct SculptModePanel: View {
         toggle("Show the mask", mode.showMask, hint: "Darken masked surface") { on in change { $0.showMask = on } }
         HStack(spacing: 4) {
             Button("Clear") { editor.sculptMask(.clear, label: "Clear mask") }.help("⌥M")
+            Button("Fill") { editor.sculptMask(.fill, label: "Fill mask") }
             Button("Invert") { editor.sculptMask(.invert, label: "Invert mask") }.help("⌃I")
             Button("Blur") { editor.sculptMask(.blur, label: "Blur mask") }.help("⌃B")
             Button("Sharpen") { editor.sculptMask(.sharpen, label: "Sharpen mask") }.help("⌃⇧B")
@@ -227,9 +273,7 @@ struct SculptModePanel: View {
                 Button("The paint group") { editor.maskSculptBy(.group) }.disabled(mode.paintGroup == nil)
             }.fixedSize()
         }.controlSize(.small)
-        slider("Shell · m", mode.thickness, -0.1...0.1) { v in change { $0.thickness = v } }
-        Button("Extract masked part") { editor.extractSculptMask() }.controlSize(.small)
-            .help("A new object from the faces masked a half or more, with the shell's thickness")
+        SculptExtractSection(editor: editor, mode: mode)
         note("M paints the mask, B drags a box and L draws a lasso; Command takes the mask away.")
     }
 
@@ -247,6 +291,13 @@ struct SculptModePanel: View {
             Button("Separate shells") { editor.sculptEdit("Groups from shells", .groups(SculptGroups(.shells))) }
             Button("Creases") { editor.sculptEdit("Groups from creases", .groups(SculptGroups(.flood))) }
             Button("The mask") { editor.sculptEdit("Group from mask", .groups(SculptGroups(.mask))) }
+            if let group = mode.paintGroup {
+                Divider()
+                Button("Grow group \(group)") { editor.sculptEdit("Grow group \(group)", .groups(SculptGroups(.grow, group: group))) }
+                Button("Shrink group \(group)") { editor.sculptEdit("Shrink group \(group)", .groups(SculptGroups(.shrink, group: group))) }
+            }
+            Divider()
+            Button("Clear all to group 0") { editor.sculptEdit("Clear groups", .groups(SculptGroups(.set, group: 0))) }
         }.controlSize(.small).fixedSize()
         let numbers = editor.sculptGroupNumbers
         ForEach(numbers.prefix(64), id: \.self) { group in
@@ -291,6 +342,8 @@ struct SculptModePanel: View {
         }
         if draft.kind == .noise {
             slider("Size", draft.size, 0.005...1) { v in change(store: false) { $0.filter.size = v } }
+            Stepper("Octaves \(draft.octaves)", value: Binding(get: { draft.octaves }, set: { n in change(store: false) { $0.filter.octaves = n } }),
+                    in: 1...8).controlSize(.small)
             Stepper("Seed \(draft.seed)", value: Binding(get: { Int(draft.seed) }, set: { n in change(store: false) { $0.filter.seed = UInt64(max(0, n)) } }),
                     in: 0...9999).controlSize(.small)
         }
@@ -325,30 +378,6 @@ struct SculptModePanel: View {
         note("R shows handles in the view: drag an arrow to move, the ring to turn and the square to size what the mask leaves free.")
     }
 
-    // MARK: Remesh
-
-    @ViewBuilder private func remesh(_ mode: SculptMode) -> some View {
-        let draft = mode.remesh, size = draft.size ?? editor.proposedVoxelSize
-        slider("Voxel · m", size, max(1e-4, size / 20)...max(size * 20, 1e-3)) { v in
-            change(store: false) { $0.remesh.size = v; $0.remesh.plan = nil }
-        }
-        Stepper("Smoothing passes \(draft.smooth)", value: Binding(get: { draft.smooth }, set: { n in change(store: false) { $0.remesh.smooth = n } }),
-                in: 0...20).controlSize(.small)
-        toggle("Mirror across X", draft.mirror, hint: "Make the result symmetric across the X plane") { on in change(store: false) { $0.remesh.mirror = on } }
-        HStack {
-            Button("Preview") { editor.planSculptRemesh() }.help("Count what the remesh makes, and show its cells under the pointer")
-            Button("Remesh") { editor.remeshSculpt() }.help("One even skin of quads; the mask and face groups carry over")
-        }.controlSize(.small)
-        if let plan = draft.plan {
-            note("\(plan.vertices.formatted()) vertices, \(plan.faces.formatted()) faces, a lattice of \(plan.cells.map(String.init).joined(separator: " × "))")
-        }
-        Divider().padding(.vertical, 3)
-        Stepper("Cage of \(draft.quads.formatted()) quads", value: Binding(get: { draft.quads }, set: { n in change(store: false) { $0.remesh.quads = n } }),
-                in: 100...120_000, step: 250).controlSize(.small)
-        Button("Retopologise") { editor.retopologizeSculpt() }.controlSize(.small)
-            .help("A new object beside the sculpt: a cage of even quads following its form")
-    }
-
     // MARK: References
 
     @ViewBuilder private func references(_ mode: SculptMode) -> some View {
@@ -359,6 +388,8 @@ struct SculptModePanel: View {
                     Text(side.title).font(.system(size: 11, weight: .semibold))
                     Text((reference.path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle).foregroundStyle(Ink.muted)
                     Spacer()
+                    GlyphButton("scope", "Look from \(side.title.lowercased())") { editor.lookFromSculptSide(side) }
+                    GlyphButton("square.on.square.dashed", "Compare outline with \(side.title.lowercased()) picture") { editor.compareSculpt(side: side) }
                     GlyphButton("xmark", "Take the picture away") { change { $0.references.removeAll { $0.side == side } } }
                 }
                 slider("Opacity", reference.opacity, 0.05...1) { v in change { $0.references[i].opacity = v } }
@@ -367,6 +398,7 @@ struct SculptModePanel: View {
                 Button("\(side.title) picture…") { choosePicture(for: side) }.controlSize(.small)
             }
         }
+        SculptCompareSection(editor: editor, mode: mode)
         note("Each picture stands behind the object and shows while the view looks along its side.")
     }
 

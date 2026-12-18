@@ -74,17 +74,39 @@ struct History {
 
     private(set) var undo = [HistoryRecord]()
     private(set) var redo = [HistoryRecord]()
+    /// Named session checkpoints per sculpt: label -> undo count (0...undo.count + redo.count). Not saved.
+    private(set) var checkpoints: [String: [String: Int]] = [:]
 
     var isEmpty: Bool { undo.isEmpty && redo.isEmpty }
 
     mutating func clear() {
         undo.removeAll()
         redo.removeAll()
+        checkpoints.removeAll()
+    }
+
+    mutating func setCheckpoint(_ label: String, for sculpt: String) {
+        checkpoints[sculpt, default: [:]][label] = undo.count
+    }
+
+    mutating func removeCheckpoint(_ label: String, for sculpt: String) {
+        checkpoints[sculpt]?.removeValue(forKey: label)
+        if checkpoints[sculpt]?.isEmpty == true { checkpoints.removeValue(forKey: sculpt) }
+    }
+
+    func checkpoint(_ label: String, for sculpt: String) -> Int? { checkpoints[sculpt]?[label] }
+
+    func checkpointLabels(at index: Int) -> [String] {
+        checkpoints.values.flatMap { $0.compactMap { $0.value == index ? $0.key : nil } }.sorted()
     }
 
     /// Merge a continuous adjustment of the same objects into the previous step.
     mutating func push(_ record: HistoryRecord) {
         redo.removeAll(keepingCapacity: true)
+        checkpoints = checkpoints.compactMapValues { table in
+            let kept = table.filter { $0.value <= undo.count }
+            return kept.isEmpty ? nil : kept
+        }
         if let key = record.coalesce, var last = undo.last, last.coalesce == key,
            record.time.timeIntervalSince(last.time) < Self.coalesceWindow,
            case .entities(let old, let residual) = last.change,
@@ -127,8 +149,17 @@ struct History {
         trim()
     }
 
+    private mutating func dropOldest(_ count: Int) {
+        guard count > 0 else { return }
+        undo.removeFirst(count)
+        checkpoints = checkpoints.compactMapValues { table in
+            let kept = table.compactMapValues { $0 >= count ? $0 - count : nil }
+            return kept.isEmpty ? nil : kept
+        }
+    }
+
     private mutating func trim() {
-        if undo.count > Self.depth { undo.removeFirst(undo.count - Self.depth) }
+        if undo.count > Self.depth { dropOldest(undo.count - Self.depth) }
         var bytes = 0, sculpt = 0
         for (i, record) in undo.enumerated().reversed() {
             switch record.change {
@@ -137,7 +168,7 @@ struct History {
             case .sculpt(let step): sculpt += step.footprint
             case .entities: continue
             }
-            if bytes > Self.sceneBudget || sculpt > Self.sculptBudget { undo.removeFirst(i + 1); return }
+            if bytes > Self.sceneBudget || sculpt > Self.sculptBudget { dropOldest(i + 1); return }
         }
     }
 

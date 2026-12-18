@@ -40,6 +40,7 @@ struct SculptInfoReport: Encodable {
     let fileBytes: Int
     let undoable, redoable: Int
     var checkpoints: [String: Int]?
+    var hiddenGroups: [Int32]?
     var preview: SculptPreviewReport?
 }
 
@@ -116,7 +117,8 @@ extension AgentSession {
             borderVertices: facts.borderVertices, closed: facts.borderVertices == 0, volume: sculpt.volume, hasSavedForm: facts.hasSavedForm,
             symmetry: mirrors, pivot: pivot, landmarks: landmarks, strokes: notes.strokes, fileBytes: sculpt.fileByteCount,
             undoable: history.position, redoable: history.entries.count - history.position,
-            checkpoints: history.checkpoints.isEmpty ? nil : history.checkpoints)
+            checkpoints: history.checkpoints.isEmpty ? nil : history.checkpoints,
+            hiddenGroups: sculptDesk.hidden[name].flatMap { $0.isEmpty ? nil : $0.sorted() })
         if let preview = a.fields["preview"] {
             report.preview = try sculptPreview(preview, name: name, sculpt: sculpt, before: nil, notes: notes, renderer: renderer)
         }
@@ -138,27 +140,13 @@ extension AgentSession {
             probes.append(probe)
             points.append(point)
         }
-        func degrees(_ a: V3, _ b: V3) -> Float {
-            let la = length(a), lb = length(b)
-            guard la > 0, lb > 0 else { return 0 }
-            return acosf(max(-1, min(1, dot(a, b) / (la * lb)))) * 180 / .pi
-        }
+        let measured = Sculpt.measureProbes(probes)
         var report = SculptProbeReport(name: name, points: points)
-        if probes.count > 1 {
-            // Every pair of a short list; of a long one only neighbours, which keeps the reply readable.
-            var pairs: [SculptProbeReport.Pair] = []
-            for i in probes.indices {
-                for j in probes.indices where j > i && (probes.count <= 8 || j == i + 1) {
-                    pairs.append(.init(from: i, to: j, distance: length(probes[j].position - probes[i].position),
-                                       normalAngle: degrees(probes[i].normal, probes[j].normal)))
-                }
-            }
-            report.pairs = pairs
+        if !measured.pairs.isEmpty {
+            report.pairs = measured.pairs.map { .init(from: $0.from, to: $0.to, distance: $0.distance, normalAngle: $0.normalAngle) }
         }
-        if probes.count > 2 {
-            report.corners = (1..<(probes.count - 1)).map { i in
-                .init(at: i, angle: degrees(probes[i - 1].position - probes[i].position, probes[i + 1].position - probes[i].position))
-            }
+        if !measured.corners.isEmpty {
+            report.corners = measured.corners.map { .init(at: $0.at, angle: $0.angle) }
         }
         return report
     }
@@ -177,10 +165,7 @@ extension AgentSession {
             guard case .object(let entries) = set else { throw Fault("set must be an object of landmark name to point") }
             // Each new landmark is placed on the sculpt with the landmarks it already had, so one may be given by another.
             for landmark in entries.keys.sorted() {
-                guard landmark.count <= 160, !landmark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    throw Fault("A landmark needs a name of 1...160 characters")
-                }
-                guard InspectionSide(rawValue: landmark) == nil else { throw Fault("\(landmark) names a view; choose another name for the landmark") }
+                try Sculpt.validateLandmarkName(landmark)
                 let hit = try sculptHit(entries[landmark]!, on: sculpt, name: name, notes: before, at: "set.\(landmark)")
                 notes.landmarks[landmark] = SculptLandmark(vertices: hit.vertices, weights: hit.weights)
             }
@@ -235,19 +220,14 @@ extension AgentSession {
         // The comparison is made at its own size, in the shape of the view's picture.
         let shape = Float(view.width) / Float(max(1, view.height))
         (view.width, view.height) = (min(4096, max(1, Int((Float(height) * shape).rounded()))), height)
-        try view.validate()
-        let wanted = Silhouette(picture: picture, background: background, tolerance: tolerance)
-        guard wanted.count > 0 else { throw Fault("The reference picture shows no object: check background, or give a picture with alpha") }
-        guard wanted.count < wanted.width * wanted.height else { throw Fault("The reference picture is all object: check background and tolerance") }
-        let mine = sculpt.silhouette(view)
-        guard mine.count > 0 else { throw Fault("The sculpt is not in this view") }
-        let reference = wanted.placed(over: mine, fit: try a.bool("fit", default: true))
-        let compared = try sculpt.compare(to: reference, in: view, most: most)
+        let result = try Sculpt.compare(sculpt: sculpt, to: picture, in: view, background: background,
+                                        tolerance: tolerance, fit: try a.bool("fit", default: true), most: most)
+        let compared = result.comparison
         let image = SculptPictures.picture(of: compared), settings = try RenderSettings(width: view.width, height: view.height, exposure: 0)
         let shown = PreviewPicture(name: "compare", view: view, rect: PreviewSheet.Cell(x: 0, y: 0, width: view.width, height: view.height).rect)
         var report = SculptCompareReport(
             name: name, width: view.width, height: view.height, overlap: compared.overlap,
-            missing: Float(compared.missing) / Float(max(1, reference.count)), extra: Float(compared.extra) / Float(max(1, mine.count)),
+            missing: Float(compared.missing) / Float(max(1, result.referenceCount)), extra: Float(compared.extra) / Float(max(1, result.sculptCount)),
             gaps: compared.gaps.enumerated().map { i, gap in
                 .init(number: i + 1, direction: gap.outward ? "out" : "in", area: gap.area, from: gap.from, to: gap.to, distance: gap.distance,
                       point: gap.point, move: gap.move)
