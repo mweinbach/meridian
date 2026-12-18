@@ -67,12 +67,13 @@ extension Catalog {
             "preview": "optional preview object rendered after planting, with the fields of groomPreview minus name",
             "previewOnly": "grow, report and draw preview without writing or registering the groom",
         ]),
-        "groomStrokes": Operation("Apply 1...256 grooming brush strokes to a hair groom asset on its surface, using the same engine function as Studio. Tools: comb, length, cut, puff, smooth, clump, part, add, delete. Each stroke is {tool, brush, path} plus optional tool fields (amount, density, direction, seed, view). path accepts object-space points, uv, imagePixels or pixels aimed from groomPreview (with preview, view or sheet), or pass brush.samples directly as Studio records them. Saves the .groom.json asset, reports moved/added/removed counts, and can return before and after pictures.", required: ["name", "strokes"], [
+        "groomStrokes": Operation("Apply 1...256 grooming brush strokes to a hair groom asset on its surface, using the same engine function as Studio. Tools: comb, length, cut, puff, smooth, clump, part, add, delete. Each stroke is {tool, brush, path} plus optional tool fields (amount, density, direction, seed, view, collision). path accepts object-space points, uv, imagePixels or pixels aimed from groomPreview (with preview, view or sheet), or pass brush.samples directly as Studio records them. Saves the .groom.json asset, reports moved/added/removed counts, and can return before and after pictures.", required: ["name", "strokes"], [
             "name": "groom asset key",
             "surface": "optional surface mesh, shape, sculpt or model asset key (default the groom's stored surface)",
             "part": "optional zero-based part index when surface is a model",
-            "strokes": "array of 1...256 {tool, brush, path, amount, density, direction, seed, view}. brush: {radius (or pictureRadius with a picture path), strength 0...1, falloff, hardness, spacing, pressureRadius, pressureStrength, symmetry, curve, samples}. path: {points | uv | imagePixels | pixels, view | preview | sheet, picture, pressure, curved}",
+            "strokes": "array of 1...256 {tool, brush, path, amount, density, direction, seed, view, collision}. brush: {radius (or pictureRadius with a picture path), strength 0...1, falloff, hardness, spacing, pressureRadius, pressureStrength, symmetry, curve, samples}. path: {points | uv | imagePixels | pixels, view | preview | sheet, picture, pressure, curved}. collision: true (default) keeps moved points of comb/puff/smooth/clump/part outside the scalp, false turns it off",
             "symmetry": "optional default symmetry {mirror, radial, axis, pivot} for strokes that omit one",
+            "collision": "optional default for strokes that omit collision: true (default) keeps moved points outside the scalp, false turns it off",
             "sheet": "optional contact-sheet pictures (or {pictures, picture}) from groomPreview for picture-aimed paths",
             "preview": "optional picture options after the strokes: fields of groomPreview minus name, plus before (true) and beforePng to also capture the matching before image",
             "previewOnly": "apply, report and draw previews without saving or modifying the groom",
@@ -99,7 +100,7 @@ extension Catalog {
         case "groups": shape = ["type": .string("array"), "items": .object(["type": .string("integer")])]
         case "symmetry", "region", "preview": shape = ["type": .string("object")]
         case "sheet": shape = ["type": .array([.string("array"), .string("object")])]
-        case "mask", "invertMask", "overwrite", "previewOnly", "wireframe", "flat", "grid": shape = ["type": .string("boolean")]
+        case "mask", "invertMask", "overwrite", "previewOnly", "wireframe", "flat", "grid", "collision": shape = ["type": .string("boolean")]
         case "count": shape = number(1, 4096, integer: true)
         case "points": shape = number(2, 96, integer: true)
         case "part", "seed": shape = ["type": .string("integer"), "minimum": .integer(0)]
@@ -433,9 +434,12 @@ extension AgentSession {
 
     private func decodeGroomStrokePieces(
         _ value: JSON, at place: String, name: String, groom: HairGroom, surface: GroomSurface,
-        sharedSymmetry: JSON?, sharedSheet: JSON?
+        sharedSymmetry: JSON?, sharedCollision: Bool?, sharedSheet: JSON?
     ) throws -> (pieces: [GroomStroke], tool: GroomTool, radius: Float) {
         guard case .object(var fields) = value else { throw Fault("\(place) must be an object") }
+        if fields["collision"] == nil, let sharedCollision {
+            fields["collision"] = .bool(sharedCollision)
+        }
         let pathValue = fields.removeValue(forKey: "path")
         guard case .object(var brushFields) = fields["brush"] ?? .object([:]) else {
             throw Fault("\(place).brush must be an object")
@@ -543,6 +547,7 @@ extension AgentSession {
         if let sym = a.fields["symmetry"] {
             guard case .object = sym else { throw Fault("symmetry must be an object such as {mirror: [\"x\"]}") }
         }
+        let sharedCollision: Bool? = a.fields["collision"] == nil ? nil : try a.bool("collision", default: true)
         var current = start
         var entries: [GroomStrokeEntryReport] = []
         var totalMoved = 0, totalAdded = 0, totalRemoved = 0
@@ -550,7 +555,7 @@ extension AgentSession {
             let place = "strokes[\(i)]"
             let (pieces, tool, radius) = try decodeGroomStrokePieces(
                 request, at: place, name: name, groom: current, surface: surface,
-                sharedSymmetry: a.fields["symmetry"], sharedSheet: a.fields["sheet"]
+                sharedSymmetry: a.fields["symmetry"], sharedCollision: sharedCollision, sharedSheet: a.fields["sheet"]
             )
             var strokeMoved = 0, strokeAdded = 0, strokeRemoved = 0, sampleCount = 0
             for piece in pieces {

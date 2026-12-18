@@ -37,9 +37,13 @@ public struct GroomStroke: Codable, Sendable, Equatable {
     public var seed: UInt64?
     /// Optional camera view used by `cut` so guides are trimmed along the sight ray.
     public var view: InspectionView?
+    /// Whether `comb`, `puff`, `smooth`, `clump` and `part` keep moved points outside
+    /// the scalp mesh. Defaults to true when omitted (nil).
+    public var collision: Bool?
 
     public init(tool: GroomTool, brush: BrushStroke, amount: Float? = nil, density: Float? = nil,
-                direction: V3? = nil, seed: UInt64? = nil, view: InspectionView? = nil) {
+                direction: V3? = nil, seed: UInt64? = nil, view: InspectionView? = nil,
+                collision: Bool? = nil) {
         self.tool = tool
         self.brush = brush
         self.amount = amount
@@ -47,10 +51,11 @@ public struct GroomStroke: Codable, Sendable, Equatable {
         self.direction = direction
         self.seed = seed
         self.view = view
+        self.collision = collision
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case tool, brush, amount, density, direction, seed, view
+        case tool, brush, amount, density, direction, seed, view, collision
     }
 
     public init(from decoder: Decoder) throws {
@@ -63,7 +68,8 @@ public struct GroomStroke: Codable, Sendable, Equatable {
             density: try c.decodeIfPresent(Float.self, forKey: .density),
             direction: try c.decodeIfPresent(V3.self, forKey: .direction),
             seed: try c.decodeIfPresent(UInt64.self, forKey: .seed),
-            view: try c.decodeIfPresent(InspectionView.self, forKey: .view)
+            view: try c.decodeIfPresent(InspectionView.self, forKey: .view),
+            collision: try c.decodeIfPresent(Bool.self, forKey: .collision)
         )
     }
 
@@ -146,6 +152,9 @@ public struct GroomSession: Sendable {
     private let profile: BrushProfile
     private let hardness: Float
     private let copies: [BrushSymmetry.Copy]
+    private let mirrorAxes: [Int]
+    private let symmetryPivot: V3
+    private let collisionEnabled: Bool
     private let initial: HairGroom
     private let initialCount: Int
 
@@ -159,8 +168,18 @@ public struct GroomSession: Sendable {
     private var deleted: [Bool]
     private var appliedLengthWeight: [Float]
     private var rootNormals: [V3?]
+    private var selfMirrorMask: [UInt8]
+    // Canonical symmetry partner index (< g) and copy index mapping canonical -> g, for mirror drift suppression.
+    private var canonicalOf: [Int] = []
+    private var canonicalCopy: [Int] = []
+    private var mirrorMembers: [[Int]] = []
+    private var dabTouched: [Int] = []
     private var totalPoints: Int
     private var addedCount = 0
+
+    // Lazily populated lower bounds on outside clearance (closed surfaces only).
+    private var guidePointOffset: [Int] = []
+    private var pointClearance: [Float] = []
 
     // Lazily populated only for `add`.
     private var addGrid: GroomRootGrid?
@@ -175,6 +194,9 @@ public struct GroomSession: Sendable {
     private var scratchOrig = [V3](repeating: .zero, count: 96)
     private var scratchSegLen = [Float](repeating: 0, count: 96)
     private var scratchArc = [Float](repeating: 0, count: 96)
+    private var scratchTotalLen: Float = 0
+    private var scratchPlanePt = [D3](repeating: .zero, count: 8)
+    private var scratchPlaneNorm = [D3](repeating: .zero, count: 8)
 
     public init(_ groom: HairGroom, stroke: GroomStroke, on surface: GroomSurface) throws {
         try groom.validate()
@@ -184,6 +206,11 @@ public struct GroomSession: Sendable {
         self.profile = stroke.brush.profile
         self.hardness = stroke.brush.hardness
         self.copies = stroke.brush.symmetry.copies
+        let mirrorAxes = GroomMirror.axes(of: stroke.brush.symmetry)
+        let pivot = stroke.brush.symmetry.pivot
+        self.mirrorAxes = mirrorAxes
+        self.symmetryPivot = pivot
+        self.collisionEnabled = stroke.collision != false
         self.initial = groom
         self.initialCount = groom.guides.count
         self.sampler = BrushSampler(stroke.brush)
@@ -218,6 +245,72 @@ public struct GroomSession: Sendable {
         self.deleted = [Bool](repeating: false, count: n)
         self.appliedLengthWeight = [Float](repeating: 0, count: n)
         self.rootNormals = [V3?](repeating: nil, count: n)
+        if mirrorAxes.isEmpty {
+            self.selfMirrorMask = []
+        } else {
+            self.selfMirrorMask = (0..<n).map {
+                GroomMirror.selfMask(for: groom.guides[$0], guideLength: lengths[$0], mirrorAxes: mirrorAxes, pivot: pivot)
+            }
+            if copies.count > 1 && [.comb, .puff, .smooth, .clump, .part, .length, .cut].contains(stroke.tool) {
+                var maxLen: Float = 0
+                for l in lengths where l > maxLen { maxLen = l }
+                let cellSize = Double(max(maxLen * 0.25, stroke.brush.radius * 0.25))
+                if cellSize > 0 {
+                    struct Bucket: Hashable { let x, y, z: Int64 }
+                    let inv = 1.0 / cellSize
+                    @inline(__always) func key(_ p: V3) -> Bucket {
+                        Bucket(x: Int64((Double(p.x) * inv).rounded(.down)),
+                               y: Int64((Double(p.y) * inv).rounded(.down)),
+                               z: Int64((Double(p.z) * inv).rounded(.down)))
+                    }
+                    var buckets: [Bucket: [Int]] = [:]
+                    buckets.reserveCapacity(n)
+                    for g in 0..<n { buckets[key(groom.guides[g].points[0]), default: []].append(g) }
+                    var canon = Array(0..<n)
+                    var cCopy = [Int](repeating: 0, count: n)
+                    var members = [[Int]](repeating: [], count: n)
+                    for g in 0..<n where canon[g] == g {
+                        let gPts = groom.guides[g].points
+                        let root = gPts[0]
+                        let tol = max(lengths[g], length(root - pivot)) * 1e-5
+                        let tol2 = tol * tol
+                        for ci in 1..<copies.count {
+                            let copy = copies[ci]
+                            let mr = copy.point(root)
+                            let bk = key(mr)
+                            var found = -1
+                            for dx: Int64 in -1...1 {
+                                for dy: Int64 in -1...1 {
+                                    for dz: Int64 in -1...1 {
+                                        guard let list = buckets[Bucket(x: bk.x + dx, y: bk.y + dy, z: bk.z + dz)] else { continue }
+                                        for m in list where m > g && canon[m] == m {
+                                            let mPts = groom.guides[m].points
+                                            guard mPts.count == gPts.count else { continue }
+                                            let dr = mPts[0] - mr
+                                            if dot(dr, dr) > tol2 { continue }
+                                            var allMatch = true
+                                            for i in 1..<gPts.count {
+                                                let dp = mPts[i] - copy.point(gPts[i])
+                                                if dot(dp, dp) > tol2 { allMatch = false; break }
+                                            }
+                                            if allMatch && (found < 0 || m < found) { found = m }
+                                        }
+                                    }
+                                }
+                            }
+                            if found >= 0 {
+                                canon[found] = g
+                                cCopy[found] = ci
+                                members[g].append(found)
+                            }
+                        }
+                    }
+                    self.canonicalOf = canon
+                    self.canonicalCopy = cCopy
+                    self.mirrorMembers = members
+                }
+            }
+        }
         self.totalPoints = total
 
         if stroke.tool == .add {
@@ -308,6 +401,7 @@ public struct GroomSession: Sendable {
 
     private mutating func applyDab(_ dab: BrushDab) {
         guard dab.radius > 0, dab.strength > 0 else { return }
+        if !canonicalOf.isEmpty { dabTouched.removeAll(keepingCapacity: true) }
         switch stroke.tool {
         case .comb: applyComb(dab)
         case .length: applyLength(dab)
@@ -318,6 +412,61 @@ public struct GroomSession: Sendable {
         case .part: applyPart(dab)
         case .add: applyAdd(dab)
         case .delete: applyDelete(dab)
+        }
+        if !dabTouched.isEmpty { syncMirrorPairs() }
+    }
+
+    @inline(__always)
+    private mutating func markMoved(_ g: Int) {
+        moved[g] = true
+        if !canonicalOf.isEmpty { dabTouched.append(g) }
+    }
+
+    /// Suppress sub-1e-4 floating-point drift between originally mirrored guide pairs
+    /// without overriding genuine divergence caused by an asymmetric surface.
+    private mutating func syncMirrorPairs() {
+        var visited = Set<Int>()
+        visited.reserveCapacity(dabTouched.count)
+        let driftScale: Float = 1e-3
+        for touched in dabTouched {
+            let c = canonicalOf[touched]
+            guard visited.insert(c).inserted else { continue }
+            let members = mirrorMembers[c]
+            guard !members.isEmpty, !deleted[c] else { continue }
+            let src = guides[c].points
+            let segTol = initialSegLen[c] * 5e-5
+            let driftTol = max(initialLength[c], stroke.brush.radius) * driftScale
+            for m in members where !deleted[m] {
+                let copy = copies[canonicalCopy[m]]
+                var dst = guides[m].points
+                guard length(dst[0] - copy.point(src[0])) <= segTol else { continue }
+                if src.count == dst.count {
+                    var close = true
+                    for i in 1..<src.count {
+                        if length(dst[i] - copy.point(src[i])) > driftTol { close = false; break }
+                    }
+                    guard close else { continue }
+                    for i in 1..<src.count { dst[i] = copy.point(src[i]) }
+                    guides[m].points = dst
+                    updateBounds(m)
+                    moved[m] = true
+                    if !pointClearance.isEmpty {
+                        let base = guidePointOffset[m]
+                        for i in 1..<dst.count { pointClearance[base + i] = -1 }
+                    }
+                } else if stroke.tool == .length || stroke.tool == .cut {
+                    guard length(dst[dst.count - 1] - copy.point(src[src.count - 1])) <= driftTol,
+                          totalPoints + src.count - dst.count <= 131_072 else { continue }
+                    var rebuilt = [V3]()
+                    rebuilt.reserveCapacity(src.count)
+                    rebuilt.append(dst[0])
+                    for i in 1..<src.count { rebuilt.append(copy.point(src[i])) }
+                    totalPoints += rebuilt.count - dst.count
+                    guides[m].points = rebuilt
+                    updateBounds(m)
+                    moved[m] = true
+                }
+            }
         }
     }
 
@@ -341,6 +490,7 @@ public struct GroomSession: Sendable {
             acc += l
             scratchArc[i] = acc
         }
+        scratchTotalLen = acc
         if acc > 0 {
             let inv = 1 / acc
             for i in 1..<count { scratchArc[i] *= inv }
@@ -377,23 +527,451 @@ public struct GroomSession: Sendable {
     }
 
     /// Enforce each segment's original length from root (`points[0]`, pinned) to tip.
+    /// Computed in double precision to avoid cancellation when subtracting short segments.
     @inline(__always)
     private static func enforceLengths(into pts: inout [V3], orig: [V3], segLen: [Float], count: Int) {
         pts.withUnsafeMutableBufferPointer { buf in
             for i in 1..<count {
-                let prev = buf[i - 1]
-                let d = buf[i] - prev
-                let len = length(d)
-                let target = segLen[i - 1]
+                let prev = D3(buf[i - 1])
+                let d = D3(buf[i]) - prev
+                let len = groomLength(d)
+                let target = Double(segLen[i - 1])
                 if len > target * 1e-9 {
-                    buf[i] = prev + d * (target / len)
+                    buf[i] = V3(prev + d * (target / len))
                 } else {
-                    let od = orig[i] - orig[i - 1]
-                    let olen = length(od)
-                    let dir = olen > 0 ? od / olen : V3(0, 1, 0)
-                    buf[i] = prev + dir * target
+                    let od = D3(orig[i]) - D3(orig[i - 1])
+                    let olen = groomLength(od)
+                    let dir = olen > 0 ? od / olen : D3(0, 1, 0)
+                    buf[i] = V3(prev + dir * target)
                 }
             }
+        }
+    }
+
+    @inline(__always)
+    private func mirrorMask(of g: Int) -> UInt8 {
+        g < selfMirrorMask.count ? selfMirrorMask[g] : 0
+    }
+
+    @inline(__always)
+    private static func pinSelfMirror(_ pts: inout [V3], count: Int, pivot: V3, mask: UInt8) {
+        guard mask != 0 else { return }
+        for i in 0..<count { GroomMirror.pinAxes(&pts[i], pivot: pivot, mask: mask) }
+    }
+
+    /// Push moved points of guide `g` outside `surface` by a scale-relative share
+    /// of the guide's arc length (`0.005 * length`, capped at `0.25` of cumulative
+    /// arc length near the root) while keeping exact segment lengths from root
+    /// outward. When a point hits multiple faces (such as a concave edge or corner),
+    /// an inner half-space solver projects against all encountered planes together
+    /// (up to 8 planes, 12 inner steps) so points do not oscillate between walls.
+    private mutating func resolveCollision(guide g: Int, count: Int, firstMoved: Int) {
+        guard collisionEnabled, !surface.isEmpty, count >= 2 else { return }
+        let totalLen = scratchTotalLen
+        let baseOffset = totalLen * 0.005
+        guard baseOffset > 0 else { return }
+        let startIdx = max(1, firstMoved)
+        guard startIdx < count else { return }
+
+        let canCache = !surface.collider.hasBoundary
+        let boundCenter = surface.collider.boundCenter
+        let boundRadius = surface.collider.boundRadius
+        if canCache {
+            // Fast guide-level rejection when the entire guide sits strictly outside the surface bounding sphere.
+            let minMargin = boundRadius + baseOffset * (1 + 1e-4)
+            let minMargin2 = minMargin * minMargin
+            var allClear = true
+            for i in startIdx..<count {
+                let d = guides[g].points[i] - boundCenter
+                if dot(d, d) < minMargin2 { allClear = false; break }
+            }
+            if allClear {
+                if !pointClearance.isEmpty {
+                    let b = guidePointOffset[g]
+                    for i in startIdx..<count { pointClearance[b + i] = -1 }
+                }
+                return
+            }
+        }
+        if canCache && pointClearance.isEmpty {
+            var offsets = [Int](repeating: 0, count: guides.count)
+            var cursor = 0
+            for k in 0..<guides.count {
+                offsets[k] = cursor
+                cursor += guides[k].points.count
+            }
+            guidePointOffset = offsets
+            pointClearance = [Float](repeating: -1, count: cursor)
+        }
+        let baseIdx = canCache ? guidePointOffset[g] : 0
+        if canCache {
+            for i in startIdx..<count {
+                let c = pointClearance[baseIdx + i]
+                if c >= 0 {
+                    pointClearance[baseIdx + i] = c - length(guides[g].points[i] - scratchOrig[i]) * (1 + 1e-4)
+                }
+            }
+        }
+
+        let mask = mirrorMask(of: g)
+        let pivot = symmetryPivot
+        let pivotD = D3(pivot)
+        let tree = surface.tree
+        let collider = surface.collider
+        let root = guides[g].points[0]
+        var witness = root
+        let maxPasses = 4
+        let maxInner = 12
+
+        @inline(__always)
+        func contactPlane(for p: V3, hit: SurfaceTree.Hit, n: V3, offset: Float) -> (point: D3, normal: D3)? {
+            let delta = p - hit.position
+            let signed = dot(delta, n)
+            let dist = hit.distance
+            if mask != 0 {
+                guard let unitSym = GroomMirror.symmetrizedNormal(n, mask: mask) else { return nil }
+                let denom = dot(unitSym, n)
+                guard denom > 1e-4 else { return nil }
+                var pp = D3(p) + D3(unitSym) * Double(max(0, (offset - signed) / denom))
+                if mask & 1 != 0 { pp.x = pivotD.x }
+                if mask & 2 != 0 { pp.y = pivotD.y }
+                if mask & 4 != 0 { pp.z = pivotD.z }
+                return (pp, D3(unitSym))
+            } else if signed > 0 && dist > 0 {
+                let floor = offset * 0.05
+                let pn = dist >= floor ? delta / dist : normalized(delta + n * (floor - dist))
+                return (D3(hit.position) + D3(pn) * Double(offset), D3(pn))
+            } else {
+                return (D3(hit.position) + D3(n) * Double(offset), D3(n))
+            }
+        }
+
+        @inline(__always)
+        func closestPoint(to p: V3, offset: Float) -> SurfaceTree.Hit? {
+            let dw = p - witness
+            let dr = p - root
+            let reach = max(min(dot(dw, dw), dot(dr, dr)).squareRoot() * (1 + 1e-3), offset * 2)
+            return tree.closest(to: p, within: reach) ?? tree.closest(to: p)
+        }
+
+        guides[g].points.withUnsafeMutableBufferPointer { buf in
+        for _ in 0..<maxPasses {
+            var anyUnresolved = false
+            var prevMoved = false
+            var chainClearance: Float = -1
+            if canCache && startIdx > 1 {
+                let cPrev = pointClearance[baseIdx + startIdx - 1]
+                if cPrev >= 0 { chainClearance = cPrev }
+            }
+            for i in startIdx..<count {
+                let prev = buf[i - 1]
+                let prevD = D3(prev)
+                let targetLen = scratchSegLen[i - 1]
+                let tLen = Double(targetLen)
+                var p = buf[i]
+                if prevMoved {
+                    let d = D3(p) - prevD
+                    let len = groomLength(d)
+                    var restored: V3
+                    if len > tLen * 1e-9 {
+                        restored = V3(prevD + d * (tLen / len))
+                    } else {
+                        let od = D3(scratchOrig[i]) - D3(scratchOrig[i - 1])
+                        let olen = groomLength(od)
+                        let dir = olen > 0 ? od / olen : D3(0, 1, 0)
+                        restored = V3(prevD + dir * tLen)
+                    }
+                    if mask != 0 { GroomMirror.pinAxes(&restored, pivot: pivot, mask: mask) }
+                    if canCache && pointClearance[baseIdx + i] >= 0 {
+                        pointClearance[baseIdx + i] -= length(restored - p) * (1 + 1e-4)
+                    }
+                    p = restored
+                    buf[i] = p
+                }
+
+                let offset = min(baseOffset, scratchArc[i] * totalLen * 0.25)
+                let trigger = offset * (1 - 1e-3)
+                if canCache {
+                    let db = p - boundCenter
+                    let minR = boundRadius + offset * (1 + 1e-4)
+                    if dot(db, db) >= minR * minR {
+                        let safe = (dot(db, db).squareRoot() - boundRadius) * (1 - 1e-4)
+                        pointClearance[baseIdx + i] = safe
+                        chainClearance = safe
+                        continue
+                    }
+                    if chainClearance >= 0 { chainClearance -= targetLen * (1 + 1e-4) }
+                    let cur = max(pointClearance[baseIdx + i], chainClearance)
+                    if cur >= offset * (1 + 1e-4) {
+                        pointClearance[baseIdx + i] = cur
+                        chainClearance = cur
+                        continue
+                    }
+                }
+
+                guard var hit = closestPoint(to: p, offset: offset) else { break }
+                witness = hit.position
+                var n = collider.normal(at: hit, tree: tree)
+                guard n != .zero else { continue }
+                var signed = dot(p - hit.position, n)
+                if signed >= 0 && hit.distance >= trigger {
+                    if canCache {
+                        let safe = hit.distance * (1 - 1e-4)
+                        pointClearance[baseIdx + i] = safe
+                        chainClearance = safe
+                    }
+                    continue
+                }
+
+                // Point collides: resolve against all active planes encountered for this point.
+                let desiredDir = D3(p) - prevD
+                var planeCount = 0
+                var cleared = false
+                var movedThis = false
+                for _ in 0..<maxInner {
+                    // When a point sits strictly inside, cast from `prev` to `p` to find the
+                    // actual front-facing entry feature. That avoids pushing back through an
+                    // unreachable closer face (across a convex lip or thin wall) and hits the
+                    // shared ridge edge directly instead of flipping between two equidistant
+                    // faces on 1-ULP rounding across scales.
+                    var planeHit = hit
+                    var planeN = n
+                    if signed < 0 {
+                        let seg = p - prev
+                        let segLen = length(seg)
+                        if segLen > targetLen * 1e-6,
+                           let entry = tree.raycast(from: prev, direction: seg / segLen, within: segLen, frontOnly: true) {
+                            var en = collider.normal(at: entry, tree: tree)
+                            if en == .zero || dot(en, seg) >= 0 { en = entry.normal }
+                            if en != .zero, dot(en, seg) < 0, dot(p - entry.position, en) < 0 {
+                                let ep = D3(entry.position) + D3(en) * Double(offset)
+                                let enD = D3(en)
+                                var seen = false
+                                for k in 0..<planeCount where groomDot(enD, scratchPlaneNorm[k]) > 1 - 1e-4 {
+                                    if groomDot(ep - scratchPlanePt[k], scratchPlaneNorm[k]) <= Double(offset) * 1e-4 {
+                                        seen = true; break
+                                    }
+                                }
+                                if !seen {
+                                    planeHit = entry
+                                    planeN = en
+                                }
+                            }
+                        }
+                    }
+                    guard let plane = contactPlane(for: p, hit: planeHit, n: planeN, offset: offset) else { break }
+                    var merged = false
+                    for k in 0..<planeCount {
+                        if groomDot(plane.normal, scratchPlaneNorm[k]) > 1 - 1e-4 {
+                            if groomDot(plane.point - scratchPlanePt[k], scratchPlaneNorm[k]) > 0 {
+                                scratchPlanePt[k] = plane.point
+                                scratchPlaneNorm[k] = plane.normal
+                            }
+                            merged = true
+                            break
+                        }
+                    }
+                    if !merged {
+                        if planeCount < 8 {
+                            scratchPlanePt[planeCount] = plane.point
+                            scratchPlaneNorm[planeCount] = plane.normal
+                            planeCount += 1
+                        } else {
+                            scratchPlanePt[planeCount - 1] = plane.point
+                            scratchPlaneNorm[planeCount - 1] = plane.normal
+                        }
+                    }
+
+                    let placedD: D3
+                    if planeCount == 1 {
+                        let ppD = scratchPlanePt[0], pnD = scratchPlaneNorm[0]
+                        let h = groomDot(prevD - ppD, pnD)
+                        if h >= tLen {
+                            placedD = prevD - pnD * tLen
+                        } else if h <= -tLen {
+                            placedD = prevD + pnD * tLen
+                        } else {
+                            let rTan = max(0, tLen * tLen - h * h).squareRoot()
+                            let raw = D3(p) - prevD
+                            var tang = raw - pnD * groomDot(raw, pnD)
+                            if mask != 0 { GroomMirror.zeroAxes(&tang, mask: mask) }
+                            var tanLen = groomLength(tang)
+                            let anchorFloor = tLen * 0.5
+                            if tanLen < anchorFloor {
+                                // Smoothly anchor nearly-perpendicular hits to the pre-dab tangent
+                                // so transverse float noise is not amplified by `rTan / tanLen`
+                                // when a segment is pressed head-on into a wall.
+                                let od = D3(scratchOrig[i]) - D3(scratchOrig[i - 1])
+                                var odTang = od - pnD * groomDot(od, pnD)
+                                if mask != 0 { GroomMirror.zeroAxes(&odTang, mask: mask) }
+                                let odLen = groomLength(odTang)
+                                if odLen > tLen * 1e-6 {
+                                    let odHat = odTang / odLen
+                                    let aligned = tang + odHat * (anchorFloor - tanLen)
+                                    tang = groomLength(aligned) >= anchorFloor * 0.5 ? aligned : odHat * anchorFloor
+                                    tanLen = groomLength(tang)
+                                }
+                            }
+                            if tanLen <= tLen * 1e-6 {
+                                for axisIdx in [1, 2, 0] where mask & UInt8(1 << axisIdx) == 0 {
+                                    var cand = D3.zero; cand[axisIdx] = 1
+                                    let proj = cand - pnD * groomDot(cand, pnD)
+                                    let pl = groomLength(proj)
+                                    if pl > 1e-4 { tang = proj; tanLen = pl; break }
+                                }
+                            }
+                            let foot = prevD - pnD * h
+                            placedD = tanLen > 0 ? foot + tang * (rTan / tanLen) : foot
+                        }
+                    } else {
+                        // Project `p` into the intersection of all active half-spaces.
+                        var q = D3(p)
+                        for _ in 0..<16 {
+                            var anyViol = false
+                            for k in 0..<planeCount {
+                                let viol = groomDot(q - scratchPlanePt[k], scratchPlaneNorm[k])
+                                if viol < 0 {
+                                    q -= scratchPlaneNorm[k] * viol
+                                    anyViol = true
+                                }
+                            }
+                            if mask & 1 != 0 { q.x = pivotD.x }
+                            if mask & 2 != 0 { q.y = pivotD.y }
+                            if mask & 4 != 0 { q.z = pivotD.z }
+                            if !anyViol { break }
+                        }
+                        let dq = q - prevD
+                        let dqLen = groomLength(dq)
+                        if dqLen >= tLen {
+                            placedD = prevD + dq * (tLen / dqLen)
+                        } else {
+                            // Project `dq` (from `prev` to the feasible corner point `q`) into the
+                            // feasible cone `{ dot(u, pn_k) >= 0 }`. When `dq` is already feasible
+                            // (such as climbing along a wall into a top lip), this extends `q`
+                            // smoothly along `dq` without amplifying sub-ULP residuals through `sqrt`.
+                            var u = dq
+                            if mask != 0 { GroomMirror.zeroAxes(&u, mask: mask) }
+                            for _ in 0..<16 {
+                                var changed = false
+                                for k in 0..<planeCount {
+                                    let d = groomDot(u, scratchPlaneNorm[k])
+                                    if d < 0 {
+                                        u -= scratchPlaneNorm[k] * d
+                                        changed = true
+                                    }
+                                }
+                                if mask != 0 { GroomMirror.zeroAxes(&u, mask: mask) }
+                                if !changed { break }
+                            }
+                            var uLen = groomLength(u)
+                            if uLen <= tLen * 1e-4 {
+                                // Choose the feasible wall-hugging exit tangent best aligned with `desiredDir`
+                                // so hair pushed into a concave corner slides continuously up the wall instead
+                                // of flipping across the plane tangent. When two tangents tie (symmetric ridge
+                                // or V-groove), fall back to the outward bisector to avoid a 1-ULP sign flip.
+                                var bestDir = D3.zero
+                                var bestScore = -Double.infinity
+                                var secondScore = -Double.infinity
+                                for k in 0..<planeCount {
+                                    let nk = scratchPlaneNorm[k]
+                                    for j in 0..<planeCount where j != k {
+                                        let nj = scratchPlaneNorm[j]
+                                        var cand = nj - nk * groomDot(nj, nk)
+                                        if mask != 0 { GroomMirror.zeroAxes(&cand, mask: mask) }
+                                        let cl = groomLength(cand)
+                                        guard cl > 1e-5 else { continue }
+                                        let unit = cand / cl
+                                        var feasible = true
+                                        for m in 0..<planeCount where groomDot(unit, scratchPlaneNorm[m]) < -1e-4 {
+                                            feasible = false; break
+                                        }
+                                        if feasible {
+                                            let score = groomDot(unit, desiredDir)
+                                            if score > bestScore {
+                                                if groomDot(unit, bestDir) < 1 - 1e-4 { secondScore = bestScore }
+                                                bestScore = score
+                                                bestDir = unit
+                                            } else if score > secondScore && groomDot(unit, bestDir) < 1 - 1e-4 {
+                                                secondScore = score
+                                            }
+                                        }
+                                    }
+                                }
+                                if bestScore.isFinite && bestScore - secondScore > tLen * 1e-4 {
+                                    u = bestDir
+                                    uLen = 1
+                                } else {
+                                    var nSum = D3.zero
+                                    for k in 0..<planeCount { nSum += scratchPlaneNorm[k] }
+                                    if mask != 0 { GroomMirror.zeroAxes(&nSum, mask: mask) }
+                                    let nSumLen = groomLength(nSum)
+                                    if nSumLen > 1e-6 {
+                                        u = nSum / nSumLen
+                                        uLen = 1
+                                    } else {
+                                        let pn0 = scratchPlaneNorm[0]
+                                        for axisIdx in [1, 2, 0] where mask & UInt8(1 << axisIdx) == 0 {
+                                            var cand = D3.zero; cand[axisIdx] = 1
+                                            let proj = cand - pn0 * groomDot(cand, pn0)
+                                            let pl = groomLength(proj)
+                                            if pl > 1e-4 { u = proj; uLen = pl; break }
+                                        }
+                                    }
+                                }
+                            }
+                            if uLen > 0 {
+                                let uHat = u / uLen
+                                let b = groomDot(dq, uHat)
+                                let c = dqLen * dqLen - tLen * tLen
+                                let s = max(0, -b + max(0, b * b - c).squareRoot())
+                                placedD = q + uHat * s
+                            } else {
+                                placedD = dqLen > tLen * 1e-9 ? prevD + dq * (tLen / dqLen) : D3(p)
+                            }
+                        }
+                    }
+
+                    var placed = V3(placedD)
+                    if mask != 0 { GroomMirror.pinAxes(&placed, pivot: pivot, mask: mask) }
+                    let stepDist = length(placed - p)
+                    if stepDist <= targetLen * 1e-7 { break }
+                    p = placed
+                    movedThis = true
+
+                    guard let nextHit = closestPoint(to: p, offset: offset) else {
+                        cleared = true; break
+                    }
+                    hit = nextHit
+                    witness = hit.position
+                    n = collider.normal(at: hit, tree: tree)
+                    if n == .zero { cleared = true; break }
+                    signed = dot(p - hit.position, n)
+                    if signed >= 0 && hit.distance >= trigger {
+                        cleared = true
+                        break
+                    }
+                }
+
+                if movedThis {
+                    buf[i] = p
+                    prevMoved = true
+                }
+                if cleared {
+                    if canCache {
+                        let safe = hit.distance * (1 - 1e-4)
+                        pointClearance[baseIdx + i] = safe
+                        chainClearance = safe
+                    }
+                } else {
+                    if signed < 0 { anyUnresolved = true }
+                    if canCache {
+                        pointClearance[baseIdx + i] = -1
+                        chainClearance = -1
+                    }
+                }
+            }
+            if !anyUnresolved { break }
+        }
         }
     }
 
@@ -447,12 +1025,24 @@ public struct GroomSession: Sendable {
                 }
             }
             if !touched { continue }
+            let mask = mirrorMask(of: g)
+            var firstMoved = count
             guides[g].points.withUnsafeMutableBufferPointer { buf in
-                for i in 1..<count { buf[i] += scratchDelta[i] }
+                for i in 1..<count {
+                    var delta = scratchDelta[i]
+                    if mask != 0 { GroomMirror.zeroAxes(&delta, mask: mask) }
+                    if delta != .zero {
+                        if firstMoved == count { firstMoved = i }
+                        buf[i] += delta
+                    }
+                }
             }
+            if firstMoved == count { continue }
             Self.enforceLengths(into: &guides[g].points, orig: scratchOrig, segLen: scratchSegLen, count: count)
+            if mask != 0 { Self.pinSelfMirror(&guides[g].points, count: count, pivot: symmetryPivot, mask: mask) }
+            if collisionEnabled { resolveCollision(guide: g, count: count, firstMoved: firstMoved) }
             updateBounds(g)
-            moved[g] = true
+            markMoved(g)
         }
     }
 
@@ -523,10 +1113,12 @@ public struct GroomSession: Sendable {
                 pts.append(start + tipDir * (step * Float(k)))
             }
         }
+        let mask = mirrorMask(of: g)
+        if mask != 0 { Self.pinSelfMirror(&pts, count: pts.count, pivot: symmetryPivot, mask: mask) }
         totalPoints += pts.count - oldCount
         guides[g].points = pts
         updateBounds(g)
-        moved[g] = true
+        markMoved(g)
     }
 
     private mutating func shrinkGuide(_ g: Int, by amount: Float, minLen: Float, targetSeg: Float) {
@@ -570,10 +1162,12 @@ public struct GroomSession: Sendable {
                 break
             }
         }
+        let mask = mirrorMask(of: g)
+        if mask != 0 { Self.pinSelfMirror(&pts, count: pts.count, pivot: symmetryPivot, mask: mask) }
         totalPoints += pts.count - oldCount
         guides[g].points = pts
         updateBounds(g)
-        moved[g] = true
+        markMoved(g)
     }
 
     // MARK: Cut
@@ -716,11 +1310,13 @@ public struct GroomSession: Sendable {
                 let dir = normalized(pts[1] - pts[0])
                 cut = [pts[0], pts[0] + (dir == .zero ? V3(0, 1, 0) : dir) * min(minLen, initialLength[g])]
             }
+            let mask = mirrorMask(of: g)
+            if mask != 0 { Self.pinSelfMirror(&cut, count: cut.count, pivot: symmetryPivot, mask: mask) }
             if cut == pts { continue }
             totalPoints += cut.count - pts.count
             guides[g].points = cut
             updateBounds(g)
-            moved[g] = true
+            markMoved(g)
         }
     }
 
@@ -755,16 +1351,28 @@ public struct GroomSession: Sendable {
                 }
             }
             if !touched { continue }
-            let normal = rootNormal(of: g)
+            let mask = mirrorMask(of: g)
+            var normal = rootNormal(of: g)
+            if mask != 0 {
+                guard let symN = GroomMirror.symmetrizedNormal(normal, mask: mask) else { continue }
+                normal = symN
+            }
+            var firstMoved = count
             guides[g].points.withUnsafeMutableBufferPointer { buf in
                 for i in 1..<count {
                     let w = min(1, scratchWeight[i]) * (1 - scratchArc[i])
-                    if w > 0 { buf[i] += normal * (lift * w) }
+                    if w > 0 {
+                        if firstMoved == count { firstMoved = i }
+                        buf[i] += normal * (lift * w)
+                    }
                 }
             }
+            if firstMoved == count { continue }
             Self.enforceLengths(into: &guides[g].points, orig: scratchOrig, segLen: scratchSegLen, count: count)
+            if mask != 0 { Self.pinSelfMirror(&guides[g].points, count: count, pivot: symmetryPivot, mask: mask) }
+            if collisionEnabled { resolveCollision(guide: g, count: count, firstMoved: firstMoved) }
             updateBounds(g)
-            moved[g] = true
+            markMoved(g)
         }
     }
 
@@ -798,6 +1406,8 @@ public struct GroomSession: Sendable {
                 }
             }
             if !touched { continue }
+            let mask = mirrorMask(of: g)
+            var firstMoved = count
             guides[g].points.withUnsafeMutableBufferPointer { buf in
                 for i in 1..<(count - 1) {
                     let w = min(1, scratchWeight[i]) * 0.5
@@ -806,12 +1416,19 @@ public struct GroomSession: Sendable {
                     let span = left + right
                     let avg = span > 0 ? (scratchOrig[i - 1] * right + scratchOrig[i + 1] * left) / span
                                        : (scratchOrig[i - 1] + scratchOrig[i + 1]) * 0.5
-                    buf[i] = mix(scratchOrig[i], avg, w)
+                    let next = mix(scratchOrig[i], avg, w)
+                    if next != scratchOrig[i] {
+                        if firstMoved == count { firstMoved = i }
+                        buf[i] = next
+                    }
                 }
             }
+            if firstMoved == count { continue }
             Self.enforceLengths(into: &guides[g].points, orig: scratchOrig, segLen: scratchSegLen, count: count)
+            if mask != 0 { Self.pinSelfMirror(&guides[g].points, count: count, pivot: symmetryPivot, mask: mask) }
+            if collisionEnabled { resolveCollision(guide: g, count: count, firstMoved: firstMoved) }
             updateBounds(g)
-            moved[g] = true
+            markMoved(g)
         }
     }
 
@@ -821,14 +1438,14 @@ public struct GroomSession: Sendable {
         let r = dab.radius, r2 = r * r, invR = 1 / r
         let copyCount = copies.count
         let copyPos = copies.map { $0.point(dab.position) }
-        var sumTarget = [Int: V3]()
-        var sumWeight = [Int: Float]()
-        var candidates: [(g: Int, w: Float)] = []
+        var sumTarget = [Int: D3]()
+        var sumWeight = [Int: Double]()
+        var candidates: [(g: Int, w: Double)] = []
         for c in 0..<copyCount {
             let center = copyPos[c]
             candidates.removeAll(keepingCapacity: true)
-            var tipSum = V3.zero
-            var wSum: Float = 0
+            var tipSum = D3.zero
+            var wSum: Double = 0
             for g in 0..<guides.count {
                 if deleted[g] { continue }
                 if Self.boxDistSq(boxLow[g], boxHigh[g], center) >= r2 { continue }
@@ -839,16 +1456,16 @@ public struct GroomSession: Sendable {
                     if d2 < bestD2 { bestD2 = d2 }
                 }
                 guard bestD2 < r2 else { continue }
-                let w = profile.weight(at: bestD2.squareRoot() * invR, hardness: hardness)
+                let w = Double(profile.weight(at: bestD2.squareRoot() * invR, hardness: hardness))
                 guard w > 0 else { continue }
                 candidates.append((g, w))
-                tipSum += pts[pts.count - 1] * w
+                tipSum += D3(pts[pts.count - 1]) * w
                 wSum += w
             }
             guard candidates.count >= 2, wSum > 0 else { continue }
             let localCenter = tipSum / wSum
             for (g, w) in candidates {
-                let eff = w * dab.strength
+                let eff = w * Double(dab.strength)
                 sumTarget[g, default: .zero] += localCenter * eff
                 sumWeight[g, default: 0] += eff
             }
@@ -860,8 +1477,10 @@ public struct GroomSession: Sendable {
             let targetCenter = sumTarget[g]! / wTotal
             let factor = min(1, wTotal) * 0.5
             let count = prepareGuideArc(guides[g].points)
-            let tip = scratchOrig[count - 1]
-            let delta = (targetCenter - tip) * factor
+            let tip = D3(scratchOrig[count - 1])
+            var delta = V3((targetCenter - tip) * factor)
+            let mask = mirrorMask(of: g)
+            if mask != 0 { GroomMirror.zeroAxes(&delta, mask: mask) }
             guard length(delta) > initialLength[g] * 1e-9 else { continue }
             guides[g].points.withUnsafeMutableBufferPointer { buf in
                 for i in 1..<count {
@@ -870,8 +1489,10 @@ public struct GroomSession: Sendable {
                 }
             }
             Self.enforceLengths(into: &guides[g].points, orig: scratchOrig, segLen: scratchSegLen, count: count)
+            if mask != 0 { Self.pinSelfMirror(&guides[g].points, count: count, pivot: symmetryPivot, mask: mask) }
+            if collisionEnabled { resolveCollision(guide: g, count: count, firstMoved: 1) }
             updateBounds(g)
-            moved[g] = true
+            markMoved(g)
         }
     }
 
@@ -896,16 +1517,15 @@ public struct GroomSession: Sendable {
         }
         let r = dab.radius, r2 = r * r, invR = 1 / r
         let push = stroke.amount ?? (r * 0.25)
+        let rawAcross = cross(normalBase, alongBase)
+        let acrossBase = length(rawAcross) > 1e-6 ? normalized(rawAcross) : RayFrame(alongBase).x
         let copyCount = copies.count
         var copyPos = [V3](repeating: .zero, count: copyCount)
         var copyAcross = [V3](repeating: .zero, count: copyCount)
         for c in 0..<copyCount {
             let copy = copies[c]
             copyPos[c] = copy.point(dab.position)
-            let along = normalized(copy.direction(alongBase))
-            let normal = normalized(copy.direction(normalBase))
-            let across = cross(normal, along)
-            copyAcross[c] = length(across) > 1e-6 ? normalized(across) : RayFrame(along).x
+            copyAcross[c] = normalized(copy.direction(acrossBase))
         }
         for g in 0..<guides.count {
             if deleted[g] { continue }
@@ -941,17 +1561,27 @@ public struct GroomSession: Sendable {
                 }
             }
             if !touched { continue }
+            let mask = mirrorMask(of: g)
+            var firstMoved = count
             guides[g].points.withUnsafeMutableBufferPointer { buf in
                 for i in 1..<count {
                     let w = scratchWeight[i]
                     guard w > 0 else { continue }
                     let scale = push * scratchArc[i] * (w > 1 ? 1 / w : 1)
-                    buf[i] += scratchDelta[i] * scale
+                    var delta = scratchDelta[i] * scale
+                    if mask != 0 { GroomMirror.zeroAxes(&delta, mask: mask) }
+                    if delta != .zero {
+                        if firstMoved == count { firstMoved = i }
+                        buf[i] += delta
+                    }
                 }
             }
+            if firstMoved == count { continue }
             Self.enforceLengths(into: &guides[g].points, orig: scratchOrig, segLen: scratchSegLen, count: count)
+            if mask != 0 { Self.pinSelfMirror(&guides[g].points, count: count, pivot: symmetryPivot, mask: mask) }
+            if collisionEnabled { resolveCollision(guide: g, count: count, firstMoved: firstMoved) }
             updateBounds(g)
-            moved[g] = true
+            markMoved(g)
         }
     }
 
@@ -1007,55 +1637,100 @@ public struct GroomSession: Sendable {
             let eff = falloff * dab.strength
             guard eff > 0 else { return }
             if eff < 1, rng.unitFloat() > eff { return }
-            if grid.hasNeighbor(within: spacing, of: p) { return }
-            let normal = surface.normal(triangle: t, weights: w, fallback: geoNormal)
-            guard let primary = interpolateGuide(at: p, normal: normal, radius: r, bvh: bvh) else { return }
-        var mirrors: [(guide: HairGroom.Guide, normal: V3, root: V3)] = []
-        if copies.count > 1 {
-            guard guides.count + copies.count <= 4096,
-                  totalPoints + copies.count * primary.points.count <= 131_072 else { return }
-            for copy in copies.dropFirst() {
-                let mp = copy.point(p)
-                if Double(length(mp - p)) < spacing * 0.5 { return }
-                if grid.hasNeighbor(within: spacing * 0.5, of: mp) { return }
-                guard let hit = surface.tree.closest(to: mp, within: r) else { return }
-                if mirrors.contains(where: { Double(length($0.root - hit.position)) < spacing * 0.5 }) { return }
-                let shift = hit.position - mp
-                var mirrored = primary.points.map { copy.point($0) + shift }
-                mirrored[0] = hit.position
-                var copyGuide = primary
-                copyGuide.points = mirrored
-                mirrors.append((copyGuide, surface.normal(at: hit), hit.position))
+            var plantT = t, plantW = w, plantP = p, plantGeoN = geoNormal
+            let fixedAxes = GroomMirror.snappedAxes(for: p, mirrorAxes: mirrorAxes, pivot: symmetryPivot,
+                                                    threshold: spacing * GroomMirror.snapFraction)
+            let fixedMask = GroomMirror.mask(for: fixedAxes)
+            if fixedMask != 0 {
+                let search = max(Float(spacing) * 0.75, r * 0.25)
+                guard let snapped = GroomMirror.snapToPlanes(p, axes: fixedAxes, pivot: symmetryPivot,
+                                                             on: surface.tree, searchRadius: search,
+                                                             referenceNormal: geoNormal) else { return }
+                let sd = snapped.position - dab.position
+                guard dot(sd, sd) < r2 else { return }
+                if let dabNormal, dot(snapped.geoNormal, dabNormal) < -0.2 { return }
+                plantT = snapped.triangle
+                plantW = snapped.weights
+                plantP = snapped.position
+                plantGeoN = snapped.geoNormal
             }
-        }
-        guard totalPoints + primary.points.count <= 131_072 else { return }
-        guides.append(primary)
-        boxLow.append(primary.points.reduce(primary.points[0], pointwiseMin))
-        boxHigh.append(primary.points.reduce(primary.points[0], pointwiseMax))
-        initialLength.append(0)
-        initialSegLen.append(0)
-        moved.append(false)
-        deleted.append(false)
-        appliedLengthWeight.append(0)
-        rootNormals.append(normal)
-        totalPoints += primary.points.count
-        addedCount += 1
-        grid.insert(p)
-
-        for m in mirrors {
-            guides.append(m.guide)
-            boxLow.append(m.guide.points.reduce(m.guide.points[0], pointwiseMin))
-            boxHigh.append(m.guide.points.reduce(m.guide.points[0], pointwiseMax))
+            if grid.hasNeighbor(within: spacing, of: plantP) { return }
+            var normal = surface.normal(triangle: plantT, weights: plantW, fallback: plantGeoN)
+            if fixedMask != 0 {
+                guard let symN = GroomMirror.symmetrizedNormal(normal, mask: fixedMask) else { return }
+                normal = symN
+            }
+            guard let primary = interpolateGuide(at: plantP, normal: normal, radius: r, bvh: bvh,
+                                                 fixedMask: fixedMask, pivot: symmetryPivot) else { return }
+            var mirrors: [(guide: HairGroom.Guide, normal: V3, root: V3, mask: UInt8)] = []
+            if copies.count > 1 {
+                for copy in copies.dropFirst() {
+                    let mp = copy.point(plantP)
+                    let selfDist = Double(length(mp - plantP))
+                    if selfDist <= spacing * 1e-4 { continue }
+                    if selfDist < spacing * 0.5 { return }
+                    if mirrors.contains(where: { Double(length($0.root - mp)) <= spacing * 1e-4 }) { continue }
+                    if grid.hasNeighbor(within: spacing, of: mp) { return }
+                    let preserved = fixedAxes.filter { GroomMirror.copyPreservesAxis(copy, axis: $0, pivot: symmetryPivot) }
+                    let preservedMask = GroomMirror.mask(for: preserved)
+                    let hitPos: V3
+                    let hitNormal: V3
+                    if !preserved.isEmpty {
+                        guard let snapped = GroomMirror.snapToPlanes(mp, axes: preserved, pivot: symmetryPivot,
+                                                                     on: surface.tree, searchRadius: r) else { return }
+                        hitPos = snapped.position
+                        hitNormal = surface.normal(triangle: snapped.triangle, weights: snapped.weights,
+                                                   fallback: snapped.geoNormal)
+                    } else if let hit = surface.tree.closest(to: mp, within: r) {
+                        hitPos = hit.position
+                        hitNormal = surface.normal(at: hit)
+                    } else {
+                        return
+                    }
+                    if mirrors.contains(where: { Double(length($0.root - hitPos)) < spacing * 0.5 }) { return }
+                    let shift = hitPos - mp
+                    var mirrored = primary.points.map { copy.point($0) + shift }
+                    mirrored[0] = hitPos
+                    if preservedMask != 0 {
+                        Self.pinSelfMirror(&mirrored, count: mirrored.count, pivot: symmetryPivot, mask: preservedMask)
+                    }
+                    var copyGuide = primary
+                    copyGuide.points = mirrored
+                    mirrors.append((copyGuide, hitNormal, hitPos, preservedMask))
+                }
+            }
+            let needed = 1 + mirrors.count
+            guard guides.count + needed <= 4096,
+                  totalPoints + needed * primary.points.count <= 131_072 else { return }
+            guides.append(primary)
+            boxLow.append(primary.points.reduce(primary.points[0], pointwiseMin))
+            boxHigh.append(primary.points.reduce(primary.points[0], pointwiseMax))
             initialLength.append(0)
             initialSegLen.append(0)
             moved.append(false)
             deleted.append(false)
             appliedLengthWeight.append(0)
-            rootNormals.append(m.normal)
-            totalPoints += m.guide.points.count
+            rootNormals.append(normal)
+            if !mirrorAxes.isEmpty { selfMirrorMask.append(fixedMask) }
+            totalPoints += primary.points.count
             addedCount += 1
-            grid.insert(m.root)
-        }
+            grid.insert(plantP)
+
+            for m in mirrors {
+                guides.append(m.guide)
+                boxLow.append(m.guide.points.reduce(m.guide.points[0], pointwiseMin))
+                boxHigh.append(m.guide.points.reduce(m.guide.points[0], pointwiseMax))
+                initialLength.append(0)
+                initialSegLen.append(0)
+                moved.append(false)
+                deleted.append(false)
+                appliedLengthWeight.append(0)
+                rootNormals.append(m.normal)
+                if !mirrorAxes.isEmpty { selfMirrorMask.append(m.mask) }
+                totalPoints += m.guide.points.count
+                addedCount += 1
+                grid.insert(m.root)
+            }
         }
 
         if smallArea > 0 {
@@ -1131,7 +1806,8 @@ public struct GroomSession: Sendable {
         return v + c + cross(axis, c) / denom
     }
 
-    private mutating func interpolateGuide(at root: V3, normal: V3, radius: Float, bvh: RayBVH) -> HairGroom.Guide? {
+    private mutating func interpolateGuide(at root: V3, normal: V3, radius: Float, bvh: RayBVH,
+                                           fixedMask: UInt8 = 0, pivot: V3 = .zero) -> HairGroom.Guide? {
         let k = min(4, initialCount)
         guard k > 0 else { return nil }
         var bestIdx = [Int](repeating: -1, count: k)
@@ -1208,6 +1884,7 @@ public struct GroomSession: Sendable {
                 let rotated = Self.rotateVector(sample, from: neighborNormals[i], to: normal)
                 sum += rotated * Float(weights[i])
             }
+            if fixedMask != 0 { GroomMirror.zeroAxes(&sum, mask: fixedMask) }
             rel[s] = sum
         }
         var rawLen: Float = 0
@@ -1217,19 +1894,33 @@ public struct GroomSession: Sendable {
             let scale = targetLen / rawLen
             var valid = true
             for s in 1..<outCount {
-                let p = root + rel[s] * scale
+                var p = root + rel[s] * scale
+                if fixedMask != 0 { GroomMirror.pinAxes(&p, pivot: pivot, mask: fixedMask) }
                 if length(p - pts[s - 1]) <= 2e-7 { valid = false; break }
                 pts[s] = p
             }
             if !valid {
                 let step = max(targetLen, Float(outCount) * 1e-6) / Float(outCount - 1)
                 let dir = length(normal) > 1e-6 ? normal : V3(0, 1, 0)
-                for s in 1..<outCount { pts[s] = root + dir * (step * Float(s)) }
+                for s in 1..<outCount {
+                    var p = root + dir * (step * Float(s))
+                    if fixedMask != 0 { GroomMirror.pinAxes(&p, pivot: pivot, mask: fixedMask) }
+                    pts[s] = p
+                }
             }
         } else {
             let step = max(targetLen, Float(outCount) * 1e-6) / Float(outCount - 1)
             let dir = length(normal) > 1e-6 ? normal : V3(0, 1, 0)
-            for s in 1..<outCount { pts[s] = root + dir * (step * Float(s)) }
+            for s in 1..<outCount {
+                var p = root + dir * (step * Float(s))
+                if fixedMask != 0 { GroomMirror.pinAxes(&p, pivot: pivot, mask: fixedMask) }
+                pts[s] = p
+            }
+        }
+        var guideOrigin = nearest.origin
+        if fixedMask != 0, var o = guideOrigin {
+            GroomMirror.pinAxes(&o, pivot: pivot, mask: fixedMask)
+            guideOrigin = o
         }
         return HairGroom.Guide(
             points: pts,
@@ -1240,7 +1931,7 @@ public struct GroomSession: Sendable {
             roll: hasRoll ? roll : nil,
             twist: hasTwist ? twist : nil,
             taper: hasTaper ? saturate(taper) : nil,
-            origin: nearest.origin
+            origin: guideOrigin
         )
     }
 

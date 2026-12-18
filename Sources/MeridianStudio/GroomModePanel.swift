@@ -90,6 +90,14 @@ struct GroomModePanel: View {
                 }
             }
         }
+        HStack(spacing: 6) {
+            Toggle("Scalp collision", isOn: Binding(get: { b.collision }, set: { on in
+                editor.changeGroom { $0.brush.collision = on }
+            }))
+            .toggleStyle(.checkbox).controlSize(.small)
+            .help("Keep combed, puffed, smoothed, clumped and parted points outside the scalp mesh")
+            Spacer()
+        }
         Divider()
         paintSlider("Press. size", b.pressureRadius, 0...1) { v in editor.changeGroom { $0.brush.pressureRadius = v } }
         paintSlider("Press. str.", b.pressureStrength, 0...1) { v in editor.changeGroom { $0.brush.pressureStrength = v } }
