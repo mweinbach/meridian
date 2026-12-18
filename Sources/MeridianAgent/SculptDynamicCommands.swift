@@ -24,10 +24,17 @@ extension Catalog {
         ]),
         "sculptTrim": Operation("Cut a closed sculpt with a box or lasso outline swept along the view direction and close the cut with exact boolean geometry. Keeps masks (interpolated), face groups and parts; assigns the cut cap its own face group.", required: ["name"], [
             "name": "sculpt",
-            "outline": "3...4096 corners [[u,v],...] in [0,0] top-left to [1,1] bottom-right of the picture. Give outline or box",
-            "box": "two opposite corners [[u0,v0],[u1,v1]] in [0,0]...[1,1]. Give outline or box",
-            "view": "picture name (front, right, or a name from the last preview) or a full InspectionView object. Give view or lens",
-            "lens": "object-space SculptLens {eye, forward, up, fovY, aspect}. Give view or lens",
+            "outline": "3...4096 corners [[u,v],...] in [0,0] top-left to [1,1] bottom-right of the picture. Give one of outline, uv, imagePixels, pixels, box, boxUV or boxPixels",
+            "uv": "3...4096 normalized corners [[u,v],...] in [0,0]...[1,1] of the picture (works with view, sheet + picture, or lens)",
+            "imagePixels": "3...4096 pixel corners [[x,y],...] of the image (whole sheet when paired with sheet or a named preview picture, else view.width × view.height)",
+            "pixels": "3...4096 corners: whole-image [[x,y],...] with sheet, or normalized [[u,v],...] with view",
+            "box": "two opposite normalized corners [[u0,v0],[u1,v1]] in [0,0]...[1,1]",
+            "boxUV": "two opposite normalized corners [[u0,v0],[u1,v1]] in [0,0]...[1,1]",
+            "boxPixels": "two opposite image-pixel corners [[x0,y0],[x1,y1]]",
+            "view": "picture name (front, right, or a name from the last preview) or a full InspectionView object. Give view, sheet or lens",
+            "sheet": "contact sheet pictures array (from preview.pictures) or {pictures, picture}, used with imagePixels, pixels or uv",
+            "picture": "picture name inside sheet, optional when sheet is {pictures, picture} or when pixels/imagePixels lie inside one panel",
+            "lens": "object-space SculptLens {eye, forward, up, fovY, aspect}. Give view, sheet or lens",
             "mode": "remove (default, cuts inside away) or keep (keeps only inside)",
             "orthographic": "true sweeps parallel to the view forward direction for an exact flat cut; false (default) sweeps along the perspective frustum",
             "detail": "optional target edge length in metres (0.000001...1000000) to retriangulate the cut cap",
@@ -55,14 +62,14 @@ extension Catalog {
             shape = ["type": .string("string"), "enum": .array(SculptTrim.Mode.allCases.map { .string($0.rawValue) })]
         case "groups":
             shape = ["type": .string("array"), "items": .object(["type": .string("integer"), "minimum": .integer(0)])]
-        case "outline":
+        case "outline", "uv", "imagePixels", "pixels":
             shape = ["type": .string("array"), "minItems": .integer(3), "maxItems": .integer(4096),
                      "items": .object(["type": .string("array"), "items": .object(["type": .string("number")]), "minItems": .integer(2), "maxItems": .integer(2)])]
-        case "box":
+        case "box", "boxUV", "boxPixels":
             shape = ["type": .string("array"), "minItems": .integer(2), "maxItems": .integer(2),
                      "items": .object(["type": .string("array"), "items": .object(["type": .string("number")]), "minItems": .integer(2), "maxItems": .integer(2)])]
         case "symmetry", "lens", "preview": shape = ["type": .string("object")]
-        case "view": shape = [:]
+        case "view", "sheet": shape = [:]
         default: shape = ["type": .string("string")]
         }
         shape["description"] = .string(description)
@@ -159,29 +166,56 @@ extension AgentSession {
 
     private func sculptTrim(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
         let name = try a.string("name"), start = try sculptNamed(name)
-        let hasOutline = a.fields["outline"] != nil, hasBox = a.fields["box"] != nil
-        guard hasOutline != hasBox else { throw Fault("Give outline or box, one of them") }
-        let outline: [V2]
-        if let raw = a.fields["outline"] {
-            guard case .array(let list) = raw else { throw Fault("outline must be an array of [u, v] pairs") }
-            outline = try list.enumerated().map { try $1.vector("outline[\($0)]") }
-        } else {
-            guard case .array(let list)? = a.fields["box"], list.count == 2 else { throw Fault("box must be [[u0, v0], [u1, v1]]") }
-            let p0: V2 = try list[0].vector("box[0]"), p1: V2 = try list[1].vector("box[1]")
-            let lo = pointwiseMin(p0, p1), hi = pointwiseMax(p0, p1)
-            outline = [lo, V2(hi.x, lo.y), hi, V2(lo.x, hi.y)]
-        }
-        let hasView = a.fields["view"] != nil, hasLens = a.fields["lens"] != nil
-        guard hasView != hasLens else { throw Fault("Give view or lens, one of them") }
-        var view: InspectionView?, lens: SculptLens?
-        if let rawView = a.fields["view"] {
-            switch rawView {
-            case .string(let picture): view = try sculptView(named: picture, for: name, sculpt: start)
-            case .object: view = try decodeSculpt(InspectionView.self, rawView, at: "view")
-            default: throw Fault("view must be a picture name (such as front) or an InspectionView object")
+        let accepted = "outline, uv, imagePixels, pixels (3+ corners), or box, boxUV, boxPixels (2 opposite corners)"
+        let rawOutline = a.fields["outline"], rawUV = a.fields["uv"], rawImagePixels = a.fields["imagePixels"], rawPixels = a.fields["pixels"]
+        let rawBox = a.fields["box"], rawBoxUV = a.fields["boxUV"], rawBoxPixels = a.fields["boxPixels"]
+        let shapeCount = [rawOutline, rawUV, rawImagePixels, rawPixels, rawBox, rawBoxUV, rawBoxPixels].compactMap { $0 }.count
+        guard shapeCount == 1 else { throw Fault("Give exactly one of: \(accepted)") }
+        let isBox = rawBox != nil || rawBoxUV != nil || rawBoxPixels != nil
+        func corners(from value: JSON, at place: String) throws -> [V2] {
+            let list = try decodeVector2Array(value, at: place)!
+            if isBox {
+                guard list.count == 2 else { throw Fault("\(place) must be [[x0, y0], [x1, y1]]") }
+                let lo = pointwiseMin(list[0], list[1]), hi = pointwiseMax(list[0], list[1])
+                return [lo, V2(hi.x, lo.y), hi, V2(lo.x, hi.y)]
             }
-        } else if let rawLens = a.fields["lens"] {
+            return list
+        }
+        let uvRaw: [V2]?
+        let imageRaw: [V2]?
+        let pixelsRaw: [V2]?
+        if let raw = rawOutline { uvRaw = try corners(from: raw, at: "outline"); imageRaw = nil; pixelsRaw = nil }
+        else if let raw = rawUV { uvRaw = try corners(from: raw, at: "uv"); imageRaw = nil; pixelsRaw = nil }
+        else if let raw = rawBox { uvRaw = try corners(from: raw, at: "box"); imageRaw = nil; pixelsRaw = nil }
+        else if let raw = rawBoxUV { uvRaw = try corners(from: raw, at: "boxUV"); imageRaw = nil; pixelsRaw = nil }
+        else if let raw = rawImagePixels { uvRaw = nil; imageRaw = try corners(from: raw, at: "imagePixels"); pixelsRaw = nil }
+        else if let raw = rawBoxPixels { uvRaw = nil; imageRaw = try corners(from: raw, at: "boxPixels"); pixelsRaw = nil }
+        else { uvRaw = nil; imageRaw = nil; pixelsRaw = try corners(from: rawPixels!, at: "pixels") }
+
+        let outline: [V2]
+        var view: InspectionView?, lens: SculptLens?
+        if let rawLens = a.fields["lens"] {
+            guard a.fields["view"] == nil, a.fields["sheet"] == nil, a.fields["picture"] == nil else {
+                throw Fault("Give lens, view, or sheet, one of them")
+            }
+            guard let uvRaw else {
+                throw Fault("imagePixels, boxPixels and pixels need view or sheet, not lens")
+            }
+            outline = uvRaw
             lens = try decodeSculpt(SculptLens.self, rawLens, at: "lens")
+        } else {
+            guard a.fields["view"] != nil || a.fields["sheet"] != nil || (imageRaw != nil && sculptDesk.pictures[name]?.isEmpty == false) else {
+                throw Fault("Give view, sheet or lens, one of them")
+            }
+            let resolved = try resolvePictureCoordinates(
+                uv: uvRaw, imagePixels: imageRaw, pixels: pixelsRaw,
+                sheet: a.fields["sheet"], picture: a.fields["picture"], view: a.fields["view"], preview: nil,
+                defaultSheet: sculptDesk.pictures[name],
+                namedPicture: { try self.sculptNamedPicture($0, for: name, sculpt: start) },
+                at: "sculptTrim"
+            )
+            outline = resolved.uvs
+            view = resolved.view
         }
         let modeName = try a.string("mode", default: "remove")
         guard let mode = SculptTrim.Mode(rawValue: modeName) else {

@@ -31,9 +31,11 @@ extension PolyEdit {
     var retopologyFields: [PolyEditField] {
         switch kind {
         case "drawFace":
-            return (modifier.pixels == nil ? [Self.line("Corners · m", 3...4)] : []) + [Self.join("Join within · m (0 = auto)")]
+            let hasPicture = modifier.pixels != nil || modifier.uv != nil || modifier.imagePixels != nil
+            return (!hasPicture ? [Self.line("Corners · m", 3...4)] : []) + [Self.join("Join within · m (0 = auto)")]
         case "drawStrip":
-            var all = modifier.pixels == nil ? [Self.line("Line · m", 2...4096)] : []
+            let hasPicture = modifier.pixels != nil || modifier.uv != nil || modifier.imagePixels != nil
+            var all = !hasPicture ? [Self.line("Line · m", 2...4096)] : []
             all.append(Field(id: "Width · m", control: .number({ Double($0.amount ?? 0.1) }, { edit, v in
                 if v > 0 { edit.amount = Float(min(1e6, v)) }
             })))
@@ -65,7 +67,7 @@ extension PolyEdit {
 
     var retopologyValues: [String] {
         switch kind {
-        case "drawFace": return ["\(modifier.points?.count ?? modifier.pixels?.count ?? 0) corners"]
+        case "drawFace": return ["\(modifier.points?.count ?? modifier.uv?.count ?? modifier.imagePixels?.count ?? modifier.pixels?.count ?? 0) corners"]
         case "drawStrip":
             let quads = count.map { "\($0) quads" } ?? "quads of \(Self.metres(modifier.size ?? amount ?? 0))"
             return ["\(Self.metres(amount ?? 0)) wide", quads]

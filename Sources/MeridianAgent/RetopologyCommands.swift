@@ -88,9 +88,10 @@ private struct RetopologyReply: Encodable {
     var fileBytes: Int?
     var lower = V3.zero, upper = V3.zero
     var uv: [MeshUnwrapMetrics]?
+    var warning: String?
     let report: QuadRemeshReport
 
-    enum CodingKeys: String, CodingKey { case name, source, kind = "as", path, fileBytes, lower, upper, uv }
+    enum CodingKeys: String, CodingKey { case name, source, kind = "as", path, fileBytes, lower, upper, uv, warning }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -102,6 +103,7 @@ private struct RetopologyReply: Encodable {
         try c.encode(lower, forKey: .lower)
         try c.encode(upper, forKey: .upper)
         try c.encodeIfPresent(uv, forKey: .uv)
+        try c.encodeIfPresent(warning, forKey: .warning)
         try report.encode(to: encoder)
     }
 }
@@ -154,6 +156,11 @@ extension AgentSession {
         }
         var reply = RetopologyReply(name: name, source: sourceName, kind: kind, report: report)
         (reply.lower, reply.upper) = mesh.bounds
+        if report.unclosedEdges > 0 {
+            let places = report.unclosedPlaces.prefix(4).map { String(format: "[%.4g, %.4g, %.4g]", $0.x, $0.y, $0.z) }.joined(separator: ", ")
+            let more = report.unclosedPlaces.count > 4 ? " (+\(report.unclosedPlaces.count - 4) more)" : ""
+            reply.warning = "The cage did not close: \(report.unclosedEdges) unclosed edge(s) near \(places)\(more). Try another quad count or fill the opening."
+        }
 
         if kind == "shape" {
             guard a.fields["path"] == nil else { throw Fault("path goes with a model; a shape is saved in the scene") }

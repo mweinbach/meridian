@@ -78,7 +78,8 @@ extension AgentSession {
         let source = try String(contentsOf: url, encoding: .utf8)
         // Swift reads a Windows line ending as one character.
         for (i, line) in source.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }).enumerated() {
-            if line.allSatisfy(\.isWhitespace) { continue }
+            let trimmed = line.drop(while: \.isWhitespace)
+            if trimmed.isEmpty || trimmed.first == "#" { continue }
             guard line.utf8.count <= Self.maximumRequestBytes,
                   let command = try? JSONDecoder().decode(JSON.self, from: Data(line.utf8)) else {
                 throw Fault("Invalid or oversized command on line \(i + 1)", code: "invalidJSON")

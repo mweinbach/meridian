@@ -263,10 +263,14 @@ extension Editor {
         } catch { report(error) }
     }
 
-    /// Add one pen sample, exactly as it arrived, and show the tiles it changed.
+    /// Add one pen sample, exactly as it arrived (or only once past `radius * spacing` in Dots mode), and show the tiles it changed.
     func continuePaintStroke(at hit: PaintHit, pressure: Float) {
         guard let open = openPaint, let stroke = open.stroke else { return }
         guard stroke.stroke.brush.samples.count < BrushStroke.maximumSamples else { return }
+        if stroke.stroke.dots == true, let last = stroke.stroke.brush.samples.last {
+            let step = stroke.stroke.brush.radius * stroke.stroke.brush.spacing
+            guard length(hit.point - last.position) >= step else { return }
+        }
         stroke.add(BrushSample(hit.point, normal: hit.normal, pressure: min(max(pressure, 0), 1)))
         open.display.update()
         invalidate()

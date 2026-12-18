@@ -161,7 +161,12 @@ extension Editor {
         applyMeshEdit(edit)
     }
 
-    func uvUnwrap() { runUVEdit("uvUnwrap", whole: true) { edit, session in edit.uv.pins = session.uv.pins } }
+    func uvUnwrap(mode: String? = nil) {
+        runUVEdit("uvUnwrap", whole: true) { edit, session in
+            edit.mode = mode
+            edit.uv.pins = session.uv.pins
+        }
+    }
     func uvRelax() { runUVEdit("uvRelax", whole: true) { edit, session in edit.uv.pins = session.uv.pins } }
     func uvPack() { runUVEdit("uvPack", whole: true) { edit, _ in edit.uv.rotate = "any" } }
     func uvStraighten() { runUVEdit("uvStraighten") }

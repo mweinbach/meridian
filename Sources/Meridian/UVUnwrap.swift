@@ -88,7 +88,9 @@ extension PolyMesh {
         let density = texture > 0 && surface > 0 ? (texture / surface).squareRoot() : 1 / max(1e-30, Double(area).squareRoot())
         let packing = chosen.count == faceCount && !pinned.contains(true)
         // Without marked seams, charts grow by facing as `unwrap` does by default.
-        let grow = (edit.mode ?? (seams.contains(true) ? "seams" : "charts")) == "charts"
+        let mode = edit.mode ?? (seams.contains(true) ? "seams" : "charts")
+        let grow = mode == "charts", organic = mode == "organic"
+        let totalChosenArea = chosen.reduce(0.0) { $0 + Double(faceArea($1)) }
         var out = uvs, split = [Bool](repeating: false, count: faceCount), triangleUV = [V2?](repeating: nil, count: tc.count)
         var islands: [[Int]] = []
         for chart in charts {
@@ -104,6 +106,27 @@ extension PolyMesh {
             if pins.count >= 2, var solved = conformal(patch, holding: start, mirrored: oldSign < 0), Self.unfolded(patch, solved, sign: oldSign < 0 ? -1 : 1) {
                 if (edit.count ?? 0) > 0 { relaxSymmetric(patch, &solved, sign: oldSign < 0 ? -1 : 1, scale: 1, iterations: edit.count!) }
                 for i in 0..<patch.count { for h in patch.members[i] { out[h] = V2(Float(solved[i].x), Float(solved[i].y)) } }
+                islands.append(chart)
+                continue
+            }
+            if organic {
+                let laid = try unwrapOrganic(chart, triangles: tc, relaxIterations: edit.count ?? 0, totalArea: totalChosenArea)
+                let placed = laid.uvs
+                var a = D2(repeating: .infinity), b = -a, c = a, d = -a
+                for f in chart { for h in face(f) { a = pointwiseMin(a, D2(uvs[h])); b = pointwiseMax(b, D2(uvs[h])) } }
+                for p in placed { c = pointwiseMin(c, p * density); d = pointwiseMax(d, p * density) }
+                let target = oldSign != 0 ? (a + b) / 2 : D2(0.5, 0.5)
+                let shift = target - (c + d) / 2
+                var t = 0
+                for f in chart {
+                    for tri in (faceStart[f] - 2 * f)..<(faceStart[f + 1] - 2 * (f + 1)) {
+                        for k in 0..<3 {
+                            let h = tc[3 * tri + k], p = placed[3 * t + k] * density + shift
+                            out[h] = V2(Float(p.x), Float(p.y))
+                        }
+                        t += 1
+                    }
+                }
                 islands.append(chart)
                 continue
             }
@@ -185,6 +208,7 @@ extension PolyMesh {
             var pack = PolyEdit(kind: "uvPack")
             pack.modifier.resolution = edit.modifier.resolution
             pack.modifier.margin = edit.modifier.margin
+            if organic { pack.uv.rotate = "any" }
             result = try result.packingUV([Bool](repeating: true, count: result.faceCount), pack)
         }
         return result

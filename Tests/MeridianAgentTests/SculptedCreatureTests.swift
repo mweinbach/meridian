@@ -12,10 +12,15 @@ final class SculptedCreatureTests: XCTestCase {
         .deletingLastPathComponent()
         .appendingPathComponent("Examples/Models/SculptedCreature.jsonl")
 
-    private func loadLines() throws -> [String] {
-        try String(contentsOf: Self.scriptURL, encoding: .utf8)
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .map(String.init)
+    private func loadLines() throws -> [(number: Int, text: String)] {
+        let raw = try String(contentsOf: Self.scriptURL, encoding: .utf8)
+        var result: [(Int, String)] = []
+        for (i, line) in raw.components(separatedBy: "\n").enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            result.append((i + 1, line.hasSuffix("\r") ? String(line.dropLast()) : line))
+        }
+        return result
     }
 
     private func makeProjectSession() throws -> (root: URL, session: AgentSession) {
@@ -41,21 +46,21 @@ final class SculptedCreatureTests: XCTestCase {
 
         let decoder = JSONDecoder()
         let operations = session.catalog.operations
-        for (index, line) in lines.enumerated() {
+        for (number, line) in lines {
             let decoded = try decoder.decode(JSON.self, from: Data(line.utf8))
-            guard case .object(let fields) = decoded else { return XCTFail("line \(index + 1): not a JSON object") }
+            guard case .object(let fields) = decoded else { return XCTFail("line \(number): not a JSON object") }
             guard case .string(let name)? = fields["op"], let operation = operations[name] else {
-                return XCTFail("line \(index + 1): unknown op")
+                return XCTFail("line \(number): unknown op")
             }
-            XCTAssertNoThrow(try operation.validate(Arguments(fields: fields)), "line \(index + 1): \(name)")
+            XCTAssertNoThrow(try operation.validate(Arguments(fields: fields)), "line \(number): \(name)")
         }
 
         var sculptInfo: JSON?
         var ran = 0
-        for (index, line) in lines.enumerated() {
+        for (number, line) in lines {
             let response = try session.execute(Data(line.utf8))
             let text = String(decoding: response.response, as: UTF8.self)
-            XCTAssertTrue(response.ok, "line \(index + 1) failed: \(text)")
+            XCTAssertTrue(response.ok, "line \(number) failed: \(text)")
             let result = try XCTUnwrap(try decoder.decode(JSON.self, from: response.response).at("/result"))
             ran += 1
             if line.contains(#""op":"sculptInfo""#) { sculptInfo = result }
@@ -93,7 +98,7 @@ final class SculptedCreatureTests: XCTestCase {
         var shotReply: JSON?
         var saved = false
 
-        for (index, raw) in lines.enumerated() {
+        for (number, raw) in lines {
             var line = raw
             #if !canImport(MetalKit)
             if line.contains(#""op":"render""#),
@@ -107,7 +112,7 @@ final class SculptedCreatureTests: XCTestCase {
             #endif
             let response = try session.execute(Data(line.utf8))
             let text = String(decoding: response.response, as: UTF8.self)
-            XCTAssertTrue(response.ok, "line \(index + 1) failed: \(text)")
+            XCTAssertTrue(response.ok, "line \(number) failed: \(text)")
             let result = try XCTUnwrap(try decoder.decode(JSON.self, from: response.response).at("/result"))
             if line.contains(#""op":"retopologyInfo""#) { retopoInfo = result }
             else if line.contains(#""op":"uvLayout""#) { uvLayout = result }
@@ -126,6 +131,8 @@ final class SculptedCreatureTests: XCTestCase {
         XCTAssertLessThan(try number(retopo, "/meanDistance"), 0.001)
 
         let uv = try XCTUnwrap(uvLayout)
+        XCTAssertLessThanOrEqual(try number(uv, "/layout/islands"), 30)
+        XCTAssertLessThan(try number(uv, "/layout/stretch"), 1.1)
         XCTAssertEqual(try number(uv, "/layout/overlap"), 0, accuracy: 1e-6)
         XCTAssertEqual(try number(uv, "/layout/flipped"), 0)
         XCTAssertEqual(try number(uv, "/layout/mirrored"), 0)

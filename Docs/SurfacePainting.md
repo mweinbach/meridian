@@ -137,18 +137,20 @@ before anything is painted or written, so a failed call changes nothing.
 | `show` | as for `paintSurface` | Answer with a picture of the result. |
 
 A path is `{points}` in object space, each moved to the nearest point of the
-surface, or `{pixels, view}` read from a picture, each cast through that picture
-onto the surface. `pressure` gives one value per point and `curved` passes
-through the points along a smooth curve. A pixel path that leaves the object
-splits into separate strokes. Samples are laid every quarter of the brush
-radius.
+surface, or picture coordinates read from a view, preview or contact sheet:
+`{uv}` (explicit normalized `[u, v]` in `0...1` of one picture), `{imagePixels}`
+(explicit `[x, y]` pixels: whole-sheet with `sheet`, or within
+`view.width × view.height` with `view`), or `{pixels}` (the existing form:
+normalized `[u, v]` with `view` or `preview`, and whole-image `[x, y]` with
+`sheet`). `pressure` gives one value per point and `curved` passes through the
+points along a smooth curve. A pixel path that leaves the object splits into
+separate strokes. Samples are laid every quarter of the brush radius (unless
+`dots: true` is set, which places one dab per point).
 
-A path can also aim at a sheet of pictures. `{"pixels": [[x, y], ...],
-"sheet": <the reply's pictures>}` takes whole-image pixel coordinates, the
-ones an agent reads off the image it was shown, and finds the picture that
-holds the first pixel; `"picture": "right"` names one instead. Each pixel is
-then cast through that picture's view. A path with its own `view` works as
-before.
+When aiming at a sheet of pictures, pass `"sheet": <the reply's pictures>` (or
+`{"pictures": [...], "picture": "right"}`). With `imagePixels` or `pixels`, the
+first pixel selects the panel that holds it unless `"picture"` names one; with
+`uv`, `"picture"` is required when the sheet has more than one panel.
 
 A stroke with no `path` gives `brush.samples`, each `{position, normal,
 pressure}` in object space. They are laid exactly as given, with no
@@ -262,7 +264,7 @@ invert, then combine.
 | `brush.strength` | 0...1 | Flow: how much each dab lays down. Default 0.5. |
 | `brush.falloff` | `smooth`, `sphere`, `root`, `sharp`, `linear`, `constant` | |
 | `brush.hardness` | 0...0.99 | Share of the radius at full weight. |
-| `brush.spacing` | 0.02...2 | Distance between dabs as a share of the radius. Default 0.2. |
+| `brush.spacing` | 0.02...100 | Distance between dabs as a share of the radius. Default 0.2. Values above 2 leave gaps between dabs. |
 | `brush.pressureRadius`, `brush.pressureStrength` | 0...1 | How far pressure reaches into the radius and the flow. |
 | `brush.symmetry` | `{mirror, radial, axis, pivot}` | Mirror across x, y and z, and repeat 1...64 times about an axis. |
 | `tool` | `paint`, `erase`, `blur`, `smudge`, `clone` | Default `paint`. |
@@ -271,6 +273,9 @@ invert, then combine.
 | `opacity` | 0...1 | The most the whole stroke can reach, however often it passes a spot. |
 | `stamp` | `{texture, channel, rotation, angle, seed}` | A greyscale picture that shapes each dab. `rotation` is `follow` (turns with the travel), `fixed` or `seeded`. |
 | `clone` | nonzero offset | Clone: copy from this far away in object space. |
+| `paintThrough` | bool | Default false. When true, skips the back-face check and paints into a cylinder behind the dab up to `depth`, so thin parts can be covered from one side. |
+| `depth` | 0.000001...1000000 m | Maximum distance behind the dab when `paintThrough` is true. Default twice the dab's radius. Refused when `paintThrough` is false. |
+| `dots` | bool | Default false. When true, lays one separate dab at each sample with no interpolation between them (for spots and scales). Incompatible with `path.curved`. |
 
 A stamp's picture stays upright: its up follows world up, or -z on surfaces
 facing straight up or down.
@@ -314,7 +319,9 @@ saved to show them.
   emission, each with a switch saying whether strokes lay it down. On a mask
   the rows give way to the mask value.
 - **Stroke**: radius in metres, strength (flow per dab), opacity (the most one
-  stroke reaches), hardness, spacing, falloff, how far pen pressure reaches
+  stroke reaches), hardness, method (`Free` for continuous strokes or `Dots` for
+  separate dabs spaced along a drag), spacing, `Paint through` with optional
+  `Depth · m` (0 uses twice the radius), falloff, how far pen pressure reaches
   into size and flow, an alpha stamp from the project's textures, and
   symmetry: mirror across x, y and z, and a radial count about an axis.
 - **Layers**: the stack top first, groups indented. The eye hides a layer.
@@ -436,6 +443,8 @@ Measured on Apple silicon in release builds, on a 4096 by 4096 atlas of a
 | Write five maps | 0.55 s |
 | Resident memory | 673 MB |
 
+On a single-layer 1024 by 1024 canvas of the 2,834-quad Fenling cage (fastest of three calls through `meridian serve`, release build on Apple M5 Ultra, 36 cores, mirrored curved horn stroke of 4 points, radius 0.024 m), `paintStrokes` takes 5.7 ms with `paintThrough` off, 13.6 ms with `paintThrough: true` (`depth: 0.055`), and 3.9 ms for a 5-point mirrored `dots: true` stroke (radius 0.013 m).
+
 `SurfacePaintSpeedTests.testSpeedAt4096` measures the dab and the replay, and
 fails above an 8 ms median dab or a 10 s replay.
 
@@ -463,6 +472,7 @@ at 128 cells with a 2048 by 2048 atlas, a 1024 by 1024 planks graph and box
 
 ## Limits
 
+- `paintThrough` reaches every texel inside a cylinder of radius `brush.radius` and length `depth` (default `2 * radius`) behind the dab plane regardless of facing, without testing intermediate walls; set `depth` just past the thin part's thickness when another surface sits close behind it.
 - At 4096 by 4096, a canvas with every channel holds about 670 MB. At 8192 it
   is four times that.
 - `blur` on a mask generator and the `blur` tool soften in UV space within one

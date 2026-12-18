@@ -101,7 +101,7 @@ The geometry is the `BrushStroke` every brush tool in the engine shares:
 | `strength` | 0...1 | 0.5 | |
 | `falloff` | `smooth`, `sphere`, `root`, `sharp`, `linear`, `constant` | `smooth` | how the brush fades from center to rim |
 | `hardness` | 0...0.99 | 0 | share of the radius at full weight before the falloff starts |
-| `spacing` | 0.02...2 radii | 0.2 | distance between dabs |
+| `spacing` | 0.02...100 radii | 0.2 | distance between dabs |
 | `pressureRadius`, `pressureStrength` | 0...1 | 0, 1 | how far pressure reaches into each |
 | `symmetry` | | none | `mirror`: any of `x`, `y`, `z`; `radial`: 1...64 copies about `axis`; `pivot` |
 
@@ -387,6 +387,7 @@ History belongs to the session: the last 256 changes of each sculpt, and named c
 `preview` takes `views` (any of `front`, `back`, `left`, `right`, `top`, `bottom`, `threeQuarter`, as one contact sheet with each picture named on it) or one `yaw` and `pitch` (within ±6.28 and ±1.55 radians; a positive pitch looks up from below), plus `target` (a point), `zoom`, `width`, `height` 64...4096, `shading` (clay by default) or `matcap`, `cavity`, `wireframe`, `flat`, `grid`, `difference`, `show` (`mask` or `groups`), `landmarks`, `hiddenGroups` and `png`. Every picture of one sheet has the same scale, so a length on one is the same length on another. Through MCP the picture comes back inline at up to 1,024 pixels on its longer side.
 
 - `grid: true` draws lines at tenths of each picture and numbers them. Read a pixel as tenths: the line marked 2 is `v = 0.2`.
+- Every picture-aiming operation (`sculptStrokes`, `sculptLandmarks`, `sculptProbe`, `sculptMask` `lasso` and `sculptTrim`) accepts explicit `uv` (normalized `[u, v]` in `0...1`) and `imagePixels` (`imagePixel` on single points; whole-image `[x, y]` with `sheet` or a named preview picture, or `[x, y]` within `view.width × view.height` with a standalone `view`), plus the existing `pixels` (`pixel` on single points: normalized with `view`/`preview`, whole-image with `sheet`). `sheet` accepts a `pictures` array or `{pictures, picture}`, with optional `picture`. `sculptTrim` also accepts `boxUV` and `boxPixels` alongside `box` and `outline`.
 - The reply lists each landmark's pixel in each picture and names the pictures where something hides it. A pixel near a landmark's is near that landmark.
 - `target` and `zoom` make a close-up about a point, often a landmark: `{target: "earLeft", zoom: 4}`. Every view of the sheet keeps the same centre and scale.
 - `difference: true` tints what moved outward orange and inward blue since the request began, and reports the largest move each way. Use it with `previewOnly` to try a stroke before keeping it.

@@ -411,9 +411,16 @@ public struct PaintStroke: Codable, Sendable, Equatable {
     public var stamp: PaintStamp?
     /// Clone: object-space offset from each point to where it copies from.
     public var clone: V3?
+    /// Paint onto back-facing surfaces behind the dab within `depth` (default twice the radius).
+    public var paintThrough: Bool?
+    /// Maximum distance in metres behind the dab that `paintThrough` reaches (0.000001...1000000).
+    /// Nil uses twice the dab's radius. Requires `paintThrough == true`.
+    public var depth: Float?
+    /// Lay one separate dab at each sample with no interpolation between samples.
+    public var dots: Bool?
 
     public init(brush: BrushStroke, tool: PaintTool? = nil, values: PaintValues? = nil, mask: Float? = nil, opacity: Float? = nil,
-                stamp: PaintStamp? = nil, clone: V3? = nil) {
+                stamp: PaintStamp? = nil, clone: V3? = nil, paintThrough: Bool? = nil, depth: Float? = nil, dots: Bool? = nil) {
         self.brush = brush
         self.tool = tool
         self.values = values
@@ -421,9 +428,12 @@ public struct PaintStroke: Codable, Sendable, Equatable {
         self.opacity = opacity
         self.stamp = stamp
         self.clone = clone
+        self.paintThrough = paintThrough
+        self.depth = depth
+        self.dots = dots
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case brush, tool, values, mask, opacity, stamp, clone }
+    enum CodingKeys: String, CodingKey, CaseIterable { case brush, tool, values, mask, opacity, stamp, clone, paintThrough, depth, dots }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "paint stroke")
@@ -431,7 +441,10 @@ public struct PaintStroke: Codable, Sendable, Equatable {
         self.init(brush: try c.decode(BrushStroke.self, forKey: .brush), tool: try c.decodeIfPresent(PaintTool.self, forKey: .tool),
                   values: try c.decodeIfPresent(PaintValues.self, forKey: .values), mask: try c.decodeIfPresent(Float.self, forKey: .mask),
                   opacity: try c.decodeIfPresent(Float.self, forKey: .opacity), stamp: try c.decodeIfPresent(PaintStamp.self, forKey: .stamp),
-                  clone: try c.decodeIfPresent(V3.self, forKey: .clone))
+                  clone: try c.decodeIfPresent(V3.self, forKey: .clone),
+                  paintThrough: try c.decodeIfPresent(Bool.self, forKey: .paintThrough),
+                  depth: try c.decodeIfPresent(Float.self, forKey: .depth),
+                  dots: try c.decodeIfPresent(Bool.self, forKey: .dots))
     }
 
     var flow: Float { brush.strength }
@@ -450,6 +463,10 @@ public struct PaintStroke: Codable, Sendable, Equatable {
         }
         guard tool == .paint || values == nil || onMask else { throw ModelingError("\(place): only the paint tool takes values") }
         guard (0...1).contains(opacity ?? 1) else { throw ModelingError("\(place): opacity must be 0...1") }
+        if let depth {
+            guard paintThrough == true else { throw ModelingError("\(place): depth requires paintThrough: true") }
+            guard depth.isFinite, (1e-6...1e6).contains(depth) else { throw ModelingError("\(place): depth must be 0.000001...1000000 m") }
+        }
         if tool == .clone {
             guard let clone, PolyBuilder.valid(clone), length(clone) > 0 else { throw ModelingError("\(place): clone needs a nonzero offset") }
         } else if clone != nil { throw ModelingError("\(place): clone is only for the clone tool") }

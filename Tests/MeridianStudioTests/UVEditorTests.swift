@@ -170,6 +170,28 @@ final class UVEditorTests: XCTestCase {
         XCTAssertTrue(editor.presented.game === editor.game)
     }
 
+    @MainActor func testOrganicUnwrapToolAndInspectorChoice() throws {
+        let editor = try meshEditor(ShapeRecipe(kind: "sphere", segments: 12))
+        editor.enterMeshEdit()
+        let mode = try session(editor)
+        let beforeFaces = mode.mesh.faceCount
+        editor.runMeshTool("uvUnwrapOrganic")
+        XCTAssertEqual(mode.edits.map(\.kind), ["uvUnwrap"])
+        XCTAssertEqual(mode.edits.first?.mode, "organic")
+        let cutField = try XCTUnwrap(mode.edits.first?.fields.first { $0.id == "Cut" })
+        if case .choice(let options, let get, _) = cutField.control {
+            XCTAssertTrue(options.contains("organic"))
+            XCTAssertEqual(get(mode.edits[0]), "organic")
+        } else {
+            XCTFail("Expected Cut choice field on uvUnwrap")
+        }
+        let layout = try mode.mesh.uvLayout()
+        XCTAssertEqual(layout.overlap, 0)
+        XCTAssertEqual(layout.flipped, 0)
+        XCTAssertLessThan(layout.stretch, 1.15)
+        XCTAssertEqual(mode.mesh.faceCount, beforeFaces, "organic unwrap keeps polygons intact")
+    }
+
     @MainActor func testPanelDrawsBesideTheViewport() throws {
         UserDefaults.standard.set(true, forKey: UVEditorPanel.key)
         let editor = try meshEditor(ShapeRecipe(kind: "cylinder", segments: 12))

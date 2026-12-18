@@ -4,7 +4,7 @@ import Meridian
 extension Catalog {
     static let sculptLook = "a picture of the result, returned inline: {views, yaw, pitch, target, zoom, width, height, shading, matcap, cavity, wireframe, flat, grid, difference, show, landmarks, exposure, png}. views takes any of front, back, left, right, top, bottom, threeQuarter. difference tints where the surface moved out (orange) and in (blue) since the call began. The reply lists each picture's name, rect and view, and each landmark's place in each picture"
     static let sculptDry = "do everything, report it and draw the preview, but leave the sculpt as it was"
-    private static let sculptPointForm = "[x,y,z] in the sculpt's own space, a landmark name, or {pixel: [u,v], preview: \"front\"} for what a picture shows there, or {from: [x,y,z], direction: [x,y,z]} for the first surface along that ray"
+    private static let sculptPointForm = "[x,y,z] in the sculpt's own space, a landmark name, {uv: [u,v], preview | view | sheet + picture}, {imagePixel: [x,y], preview | view | sheet}, {pixel: [u,v], preview | view} (or {pixel: [x,y], sheet}), or {from: [x,y,z], direction: [x,y,z]} for the first surface along that ray"
 
     static let sculptCommands: [String: Operation] = multiresCommands.merging(sculptDynamicCommands) { a, _ in a }.merging([
         "sculptCreate": Operation("Make a sculpt: a dense surface shaped with brushes. It starts from a shape, a mesh, a model or one of its parts, a signed distance form or another sculpt, after 0...6 levels of Catmull-Clark subdivision (each about quadruples the faces). The sculpt is a named asset drawn like a mesh (put.mesh, previewAsset) and is written to its .sculpt file when the scene is saved. Replies with vertices, faces, bounds and meanEdge, the mean edge length: a brush needs a radius of several edges to have anything to move.", required: ["name"], [
@@ -27,6 +27,7 @@ extension Catalog {
             "level": "multires level to edit (0...maxLevel); switches the active level to it",
             "symmetry": "for strokes that give none: {mirror: [\"x\"], radial, axis, pivot}. pivot is a point: \(sculptPointForm)",
             "detail": "for strokes that give none: {sizing: constant|relative|perDab, size, sizes, mode: refine|coarsen|both, timing: before|after|both, collapseRatio: 0.1...0.49}",
+            "sheet": "pictures of a preview or previewAsset reply (or {pictures, picture}) for picture paths that give neither view nor their own sheet",
             "preview": sculptLook, "previewOnly": sculptDry,
         ]),
         "sculptFilter": Operation("Change the whole sculpt at once, through the mask: smooth, volumeSmooth, relax, sharpen, inflate, noise or sphere.", required: ["name", "filter"], [
@@ -37,7 +38,8 @@ extension Catalog {
         ]),
         "sculptMask": Operation("Edit the mask, which holds vertices in place: 0 free, 1 held. Kinds: fill, clear, invert, blur, sharpen, grow, shrink, select, gradient, normal, cavity, group, lasso.", required: ["name", "mask"], [
             "name": "sculpt",
-            "mask": "{kind, combine: replace|add|subtract|multiply, invert, value, count, selector, from, to, direction, angle, strength, groups, outline, lens, view, preview, frontOnly}. from and to of a gradient are points: \(sculptPointForm). lasso takes outline and lens, view or preview; normal accepts view or preview in place of direction",
+            "mask": "{kind, combine: replace|add|subtract|multiply, invert, value, count, selector, from, to, direction, angle, strength, groups, outline, uv, imagePixels, pixels, lens, view, preview, sheet, picture, frontOnly}. from and to of a gradient are points: \(sculptPointForm). lasso takes outline, uv, imagePixels or pixels with lens, view, preview or sheet; normal accepts view or preview in place of direction",
+            "sheet": "optional contact-sheet pictures (or {pictures, picture}) for picture coordinates inside mask",
             "level": "multires level to edit (0...maxLevel); switches the active level to it",
             "preview": sculptLook + ". show: mask draws it", "previewOnly": sculptDry,
         ]),
@@ -103,11 +105,13 @@ extension Catalog {
         "sculptProbe": Operation("Ask what the surface is like at points: the surface point, its normal, face group, mask, curvature (1/m, above 0 on a bump, 1/r on a ball) and thickness (metres straight in to the far side). Also the distance between each two points and the angle between their normals, and the angle at each point between its neighbours in the list.", required: ["name", "points"], [
             "name": "sculpt",
             "points": "1...64 points, each \(sculptPointForm). A point in space is answered for the nearest surface point",
+            "sheet": "optional contact-sheet pictures (or {pictures, picture}) for picture points that give no sheet",
         ]),
         "sculptLandmarks": Operation("Name points of a sculpt. A landmark rides on the surface through every stroke and filter, is saved with the scene, can be given wherever an operation takes a point, and is marked on every preview with its place in each picture.", required: ["name"], [
             "name": "sculpt",
             "set": "object of landmark name to point: \(sculptPointForm). An existing name is moved",
             "remove": "names to take away",
+            "sheet": "optional contact-sheet pictures (or {pictures, picture}) for picture points that give no sheet",
             "preview": sculptLook,
         ]),
         "sculptCheckpoint": Operation("Name the sculpt's present state so sculptUndo and sculptRedo can return to it. Checkpoints and the undo history belong to the session.", required: ["name", "checkpoint"], [
@@ -152,6 +156,7 @@ extension Catalog {
         case "symmetry" where operation == "sculptStrokes": shape = ["type": .string("object")]
         case "detail" where operation == "sculptStrokes": shape = ["type": .string("object")]
         case "preview", "filter", "mask", "groups", "transform", "form", "set": shape = ["type": .string("object")]
+        case "sheet": shape = ["type": .array([.string("array"), .string("object")])]
         case "previewOnly", "fit", "tidy", "thin": shape = ["type": .string("boolean")]
         case "subdivide": shape = number(0, 6, integer: true)
         case "level": shape = number(0, Double(MultiresSculpt.maximumLevel), integer: true)
@@ -331,15 +336,18 @@ extension AgentSession {
         if case .object(let fields) = value, let fromVal = fields["from"], let from: V3 = try? fromVal.vector(place + ".from") {
             return Fault("\(place): the ray from [\(from.x), \(from.y), \(from.z)] meets nothing of the sculpt (\(detail))")
         }
-        if case .object(let fields) = value, let pixVal = fields["pixel"], let pixel: V2 = try? pixVal.vector(place + ".pixel") {
+        if case .object(let fields) = value,
+           let pixVal = fields["uv"] ?? fields["imagePixel"] ?? fields["pixel"],
+           let pixel: V2 = try? pixVal.vector(place) {
             return Fault("\(place): nothing of the sculpt is under [\(pixel.x), \(pixel.y)] in that picture (\(detail))")
         }
         return Fault("\(place): meets nothing of the sculpt (\(detail))")
     }
 
     /// Resolve a JSON point to a hit or a classified ray miss. Malformed input still throws `Fault`.
-    func sculptRayHit(_ value: JSON, on sculpt: Sculpt, name: String, notes: SculptNotes, at place: String) throws -> SculptRayResult {
+    func sculptRayHit(_ value: JSON, on sculpt: Sculpt, name: String, notes: SculptNotes, sharedSheet: JSON? = nil, at place: String) throws -> SculptRayResult {
         let near: V3
+        let accepted = "[x,y,z], a landmark name, {uv: [u,v], preview | view | sheet + picture}, {imagePixel: [x,y], preview | view | sheet}, {pixel: [u,v], preview | view} (or {pixel: [x,y], sheet}), or {from: [x,y,z], direction: [x,y,z]}"
         switch value {
         case .array: near = try value.vector(place)
         case .string(let landmark):
@@ -355,13 +363,25 @@ extension AgentSession {
             }
             return sculpt.castRay(from: from, direction: direction, hiding: sculptDesk.hidden[name] ?? [])
         case .object(let fields):
-            guard fields["pixel"] != nil, Set(fields.keys).isSubset(of: ["pixel", "preview", "view"]) else {
-                throw Fault("\(place): a point is [x,y,z], a landmark name, {pixel: [u,v], preview: a picture's name} or {from: [x,y,z], direction: [x,y,z]}")
+            let allowed: Set<String> = ["pixel", "uv", "imagePixel", "preview", "view", "sheet", "picture"]
+            let kinds = (fields["pixel"] != nil ? 1 : 0) + (fields["uv"] != nil ? 1 : 0) + (fields["imagePixel"] != nil ? 1 : 0)
+            guard kinds == 1, Set(fields.keys).isSubset(of: allowed) else {
+                throw Fault("\(place): a point is one of: \(accepted)")
             }
-            let pixel: V2 = try fields["pixel"]!.vector(place + ".pixel")
-            let ray = try sculptView(fields, for: name, sculpt: sculpt, at: place).ray(through: pixel)
+            let uv: [V2]? = try fields["uv"].map { [try $0.vector(place + ".uv")] }
+            let imagePixels: [V2]? = try fields["imagePixel"].map { [try $0.vector(place + ".imagePixel")] }
+            let pixels: [V2]? = try fields["pixel"].map { [try $0.vector(place + ".pixel")] }
+            let chosenSheet = fields["sheet"] ?? (fields["view"] == nil && fields["preview"] == nil ? sharedSheet : nil)
+            let resolved = try resolvePictureCoordinates(
+                uv: uv, imagePixels: imagePixels, pixels: pixels,
+                sheet: chosenSheet, picture: fields["picture"], view: fields["view"], preview: fields["preview"],
+                defaultSheet: sculptDesk.pictures[name],
+                namedPicture: { try self.sculptNamedPicture($0, for: name, sculpt: sculpt) },
+                at: place
+            )
+            let ray = resolved.view.ray(through: resolved.uvs[0])
             return sculpt.castRay(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: sculptDesk.hidden[name] ?? [])
-        default: throw Fault("\(place): a point is [x,y,z], a landmark name, {pixel: [u,v], preview: a picture's name} or {from: [x,y,z], direction: [x,y,z]}")
+        default: throw Fault("\(place): a point is one of: \(accepted)")
         }
         guard abs(near.x) <= 1e6, abs(near.y) <= 1e6, abs(near.z) <= 1e6, let hit = sculpt.closest(to: near) else { throw Fault("\(place) must be finite and within ±1000000 meters") }
         return .hit(hit)
@@ -395,7 +415,7 @@ extension AgentSession {
         return fields
     }
 
-    private func sculptPath(_ value: JSON, for name: String, sculpt: Sculpt, notes: SculptNotes, at place: String) throws -> (path: BrushPath, misses: [SculptMissReport]) {
+    private func sculptPath(_ value: JSON, for name: String, sculpt: Sculpt, notes: SculptNotes, sharedSheet: JSON?, at place: String) throws -> (path: BrushPath, misses: [SculptMissReport]) {
         guard case .object(var fields) = value else { throw Fault("\(place) must be an object") }
         var misses: [SculptMissReport] = []
         if case .array(let points)? = fields["points"] {
@@ -408,7 +428,7 @@ extension AgentSession {
                     continue
                 }
                 let entryPlace = "\(place).points[\(i)]"
-                switch try sculptRayHit(point, on: sculpt, name: name, notes: notes, at: entryPlace) {
+                switch try sculptRayHit(point, on: sculpt, name: name, notes: notes, sharedSheet: sharedSheet, at: entryPlace) {
                 case .hit(let hit):
                     let p = hit.position
                     kept.append(.array([p.x, p.y, p.z].map { .real(Double($0)) }))
@@ -430,19 +450,35 @@ extension AgentSession {
                 fields["points"] = .array(kept)
             }
         }
-        var view: InspectionView?
-        if fields["pixels"] != nil {
-            view = try sculptView(fields, for: name, sculpt: sculpt, at: place)
-            (fields["view"], fields["preview"]) = (nil, nil)
-        } else if fields["preview"] != nil || fields["view"] != nil {
-            throw Fault("\(place): preview and view say where pixels were read from; points need neither")
+        let hasPicture = fields["pixels"] != nil || fields["uv"] != nil || fields["imagePixels"] != nil
+        let rawView = fields.removeValue(forKey: "view")
+        let rawPreview = fields.removeValue(forKey: "preview")
+        let rawSheet = fields.removeValue(forKey: "sheet")
+        let rawPicture = fields.removeValue(forKey: "picture")
+        var resolved: (uvs: [V2], view: InspectionView)?
+        if hasPicture {
+            guard fields["points"] == nil else { throw Fault("\(place): pass exactly one of: \(BrushPath.acceptedForms)") }
+            let uv = try decodeVector2Array(fields.removeValue(forKey: "uv"), at: place + ".uv")
+            let imagePixels = try decodeVector2Array(fields.removeValue(forKey: "imagePixels"), at: place + ".imagePixels")
+            let pixels = try decodeVector2Array(fields.removeValue(forKey: "pixels"), at: place + ".pixels")
+            let chosenSheet = rawSheet ?? (rawView == nil && rawPreview == nil ? sharedSheet : nil)
+            resolved = try resolvePictureCoordinates(
+                uv: uv, imagePixels: imagePixels, pixels: pixels,
+                sheet: chosenSheet, picture: rawPicture, view: rawView, preview: rawPreview,
+                defaultSheet: sculptDesk.pictures[name],
+                namedPicture: { try self.sculptNamedPicture($0, for: name, sculpt: sculpt) },
+                at: place
+            )
+            fields["uv"] = .array(resolved!.uvs.map { .array([.real(Double($0.x)), .real(Double($0.y))]) })
+        } else if rawPreview != nil || rawView != nil || rawSheet != nil || rawPicture != nil {
+            throw Fault("\(place): preview, view, sheet and picture say where picture coordinates were read from; points need none of them")
         }
         var path = try decodeSculpt(BrushPath.self, .object(fields), at: place)
-        path.view = view
+        path.view = resolved?.view
         do { try path.validate() } catch let error as ModelingError { throw Fault("\(place): \(error.description)") }
-        if let pixels = path.pixels, let view {
+        if let uvs = path.resolvedUVs(), let view = path.view {
             let hidden = sculptDesk.hidden[name] ?? []
-            for (i, pixel) in pixels.enumerated() {
+            for (i, pixel) in uvs.enumerated() {
                 let ray = view.ray(through: pixel)
                 if case .miss(let reason, let nearest, let distance) = sculpt.castRay(from: ray.origin, direction: ray.direction, frontOnly: true, hiding: hidden) {
                     misses.append(SculptMissReport(index: i, reason: reason.rawValue, nearest: nearest, distance: distance))
@@ -570,7 +606,7 @@ extension AgentSession {
     // MARK: Strokes
 
     /// One requested stroke as the strokes the engine takes: one per run of its path on the surface.
-    private func sculptPieces(_ value: JSON, at place: String, shared: JSON?, sharedDetail: JSON?, name: String, sculpt: Sculpt,
+    private func sculptPieces(_ value: JSON, at place: String, shared: JSON?, sharedDetail: JSON?, sharedSheet: JSON?, name: String, sculpt: Sculpt,
                               notes: SculptNotes) throws -> (pieces: [SculptStroke], misses: [SculptMissReport]) {
         guard case .object(var fields) = value else { throw Fault("\(place) must be an object") }
         let pathValue = fields.removeValue(forKey: "path"), move = fields.removeValue(forKey: "move"), pull = fields.removeValue(forKey: "pull")
@@ -588,9 +624,9 @@ extension AgentSession {
         var pathMisses: [SculptMissReport] = []
         if let pathValue {
             guard geometry["samples"] == nil else { throw Fault("\(place): give path or stroke.samples, one of them") }
-            (path, pathMisses) = try sculptPath(pathValue, for: name, sculpt: sculpt, notes: notes, at: "\(place).path")
+            (path, pathMisses) = try sculptPath(pathValue, for: name, sculpt: sculpt, notes: notes, sharedSheet: sharedSheet, at: "\(place).path")
         } else if geometry["samples"] == nil {
-            throw Fault("\(place): give a path: {points: [[x,y,z],...]} or {pixels: [[u,v],...], preview: a picture's name}")
+            throw Fault("\(place): give a path with one of: \(BrushPath.acceptedForms)")
         }
         var radius: Float?
         if let fraction {
@@ -598,8 +634,8 @@ extension AgentSession {
             guard let share = fraction.number, (0.001...1).contains(share) else {
                 throw Fault("\(place).stroke: pictureRadius must be 0.001...1 of the picture's height")
             }
-            guard let path, let pixels = path.pixels, let view = path.view else {
-                throw Fault("\(place).stroke: pictureRadius needs a path of pixels; with points give radius in metres")
+            guard let path, let pixels = path.resolvedUVs(), let view = path.view else {
+                throw Fault("\(place).stroke: pictureRadius needs a picture path (uv, imagePixels or pixels); with points give radius in metres")
             }
             // The size of the picture at the depth where the path first meets the surface.
             let camera = view.camera
@@ -670,7 +706,7 @@ extension AgentSession {
         for (i, request) in requests.enumerated() {
             let place = "strokes[\(i)]"
             var (pieces, pathMisses) = try sculptPieces(request, at: place, shared: a.fields["symmetry"], sharedDetail: a.fields["detail"],
-                                                        name: name, sculpt: sculpt, notes: notes)
+                                                        sharedSheet: a.fields["sheet"], name: name, sculpt: sculpt, notes: notes)
             if target.multiresBefore != nil, pieces.contains(where: { $0.detail != nil || $0.brush == .simplify }) {
                 throw Fault("\(place): sculpt \(name) has subdivision levels, and dynamic topology (detail or the simplify brush) rebuilds its faces. Export a level with multiresExport first")
             }
@@ -752,7 +788,7 @@ extension AgentSession {
                 }
                 try sculpt.apply(filter)
             case "sculptMask":
-                let resolved = try resolveSculptMask(fields, on: start, name: name, notes: notes, at: key)
+                let resolved = try resolveSculptMask(fields, on: start, name: name, notes: notes, sharedSheet: a.fields["sheet"], at: key)
                 missed = resolved.missed
                 try sculpt.apply(resolved.mask)
             default:

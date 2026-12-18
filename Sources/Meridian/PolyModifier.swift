@@ -97,7 +97,15 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var points: [V3]?
     /// Retopology drawing: places in a picture, [0, 0] top left to [1, 1] bottom right, with the picture's `view`.
     public var pixels: [V2]?
+    /// Retopology drawing: explicit normalized picture coordinates `[u, v]` in `0...1`.
+    public var uv: [V2]?
+    /// Retopology drawing: explicit image pixel coordinates `[x, y]`.
+    public var imagePixels: [V2]?
     public var view: InspectionView?
+    /// Retopology drawing: contact-sheet pictures returned by `previewAsset`.
+    public var sheet: [PreviewPicture]?
+    /// Retopology drawing: picture name within `sheet`.
+    public var picture: String?
     /// `multires`: name of a multires sculpt asset holding the tangent-space displacements.
     public var sculpt: String?
     /// `multires`: subdivision level drawn in the viewport (0...8).
@@ -112,7 +120,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
              orient, seams, stretch, resolution, margin, quads, limit, gap, sides, border, preserve, grid, low, high,
              offsets, radii, length, startCap, endCap, gradient, name
         case adaptive, sharp, guides, density, project, smooth, adaptivity, shell, transfer
-        case points, pixels, view
+        case points, pixels, uv, imagePixels, view, sheet, picture
         case sculpt, level, renderLevel
     }
 
@@ -145,7 +153,8 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
             (.preserve, preserve != nil), (.grid, grid != nil), (.low, low != nil), (.high, high != nil),
             (.offsets, offsets != nil), (.radii, radii != nil), (.length, length != nil), (.startCap, startCap != nil),
             (.endCap, endCap != nil), (.gradient, gradient != nil), (.name, name != nil),
-            (.points, points != nil), (.pixels, pixels != nil), (.view, view != nil),
+            (.points, points != nil), (.pixels, pixels != nil), (.uv, uv != nil), (.imagePixels, imagePixels != nil),
+            (.view, view != nil), (.sheet, sheet != nil), (.picture, picture != nil),
             (.sculpt, sculpt != nil), (.level, level != nil), (.renderLevel, renderLevel != nil),
         ]
         return Set(flags.filter(\.1).map(\.0))

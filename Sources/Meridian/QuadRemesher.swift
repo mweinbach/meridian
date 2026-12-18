@@ -16,6 +16,10 @@ struct QuadPlan {
     /// 0...1: how much smaller quads get where the surface bends.
     var adaptive = 0.0
     var guides: [QuadGuide] = []
+    var symmetryAxis: Int? = nil
+    /// Normalize symmetry-plane borders, close open notches touching the plane, and lock on-plane
+    /// seam vertices. Enabled automatically when the plain layout leaves an unclosed symmetry opening.
+    var closeSymmetry = false
     var threads = 1
 }
 
@@ -175,9 +179,32 @@ enum QuadRemesher {
         let grid = try layout(chart, quads: plan.quads, threads: threads, note: note)
         var cage = grid.cage(pinned: pinned)
         note("\(cage.quads.count) quads, \(cage.broken) cells open")
-        let repaired = cage.close()
+        var repaired = cage.close()
+        let planeOnly: Bool
+        if let axis = plan.symmetryAxis, plan.closeSymmetry {
+            planeOnly = !(0..<source.corner.count).contains { h in
+                guard source.twin[h] < 0 else { return false }
+                let a = Int(source.corner[h]), b = Int(source.corner[QuadSurface.next(h)])
+                return abs(source.position[a][axis]) >= 1e-5 || abs(source.position[b][axis]) >= 1e-5
+            }
+            cage.normalizeSymmetryBorders(axis: axis, planeOnly: planeOnly)
+            repaired += cage.close()
+            cage.normalizeSymmetryBorders(axis: axis, planeOnly: planeOnly)
+            repaired += cage.closeSymmetryNotches(axis: axis) { p in
+                var q = p
+                for _ in 0..<4 {
+                    q[axis] = 0
+                    if let hit = tree.closest(to: V3(q)) { q = D3(hit.position) }
+                }
+                q[axis] = 0
+                return q
+            }
+            cage.lockSymmetryBorders(axis: axis)
+        } else {
+            planeOnly = false
+        }
         note("\(repaired) repaired")
-        let patched = cage.quads.suffix(repaired).map { quad -> D3 in
+        let patched = cage.quads.suffix(min(repaired, cage.quads.count)).map { quad -> D3 in
             let corners = (0..<(quad[3] < 0 ? 3 : 4)).map { cage.position[Int(quad[$0])] }
             return corners.reduce(D3.zero, +) / Double(corners.count)
         }
@@ -216,9 +243,10 @@ enum QuadRemesher {
                 if QuadMath.dot(n, src[f].normal) < 0 { flippedPlaces.append(centers[f]) }
             }
         }
+        let unclosed = cage.unclosedPlaces(symmetryAxis: plan.closeSymmetry ? plan.symmetryAxis : nil, planeOnly: planeOnly)
         let outcome = QuadOutcome(position: cage.position, faces: cage.quads, lines: cage.lines, repaired: repaired,
                                   flipped: turned, repairedPlaces: patched, trouble: patched + folded,
-                                  pinched: pinched, flippedPlaces: flippedPlaces, unclosedPlaces: cage.unclosedPlaces(),
+                                  pinched: pinched, flippedPlaces: flippedPlaces, unclosedPlaces: unclosed,
                                   cancelled: cancelled)
         return (outcome, prepared)
     }

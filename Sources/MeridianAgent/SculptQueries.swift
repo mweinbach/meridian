@@ -141,9 +141,10 @@ extension AgentSession {
         guard (1...64).contains(asked.count) else { throw Fault("points takes 1...64 points") }
         var probes: [SculptProbe] = [], hitIndices: [Int] = [], points: [SculptProbeReport.Point] = []
         var firstFault: Fault?
+        let sharedSheet = a.fields["sheet"]
         for (i, value) in asked.enumerated() {
             let place = "points[\(i)]"
-            switch try sculptRayHit(value, on: sculpt, name: name, notes: notes, at: place) {
+            switch try sculptRayHit(value, on: sculpt, name: name, notes: notes, sharedSheet: sharedSheet, at: place) {
             case .hit(let hit):
                 let probe = sculpt.probe(hit)
                 var point = SculptProbeReport.Point(index: i, hit: true, position: probe.position, normal: probe.normal,
@@ -187,12 +188,13 @@ extension AgentSession {
             guard case .object(let entries) = set else { throw Fault("set must be an object of landmark name to point") }
             var placedCount = 0
             var firstFault: Fault?
+            let sharedSheet = a.fields["sheet"]
             // Each new landmark is placed on the sculpt with the landmarks it already had, so one may be given by another.
             for landmark in entries.keys.sorted() {
                 try Sculpt.validateLandmarkName(landmark)
                 let place = "set.\(landmark)"
                 let value = entries[landmark]!
-                switch try sculptRayHit(value, on: sculpt, name: name, notes: before, at: place) {
+                switch try sculptRayHit(value, on: sculpt, name: name, notes: before, sharedSheet: sharedSheet, at: place) {
                 case .hit(let hit):
                     notes.landmarks[landmark] = SculptLandmark(vertices: hit.vertices, weights: hit.weights)
                     placedCount += 1

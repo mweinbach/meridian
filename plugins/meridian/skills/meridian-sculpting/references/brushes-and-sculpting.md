@@ -4,7 +4,7 @@ Reference for `sculptStrokes`, `sculptMask`, `sculptGroups`, `sculptFilter`, `sc
 
 ## Brushes
 
-`sculptStrokes` takes 1...256 entries of `{brush, stroke, path, ...}`. For additive brushes, one long straight pass reaches `depth * radius * strength` metres. `stroke` holds `radius` (or `pictureRadius` for pixel paths), `strength` (0...1, default 0.5), `falloff` (`smooth`, `sphere`, `root`, `sharp`, `linear`, `constant`), `hardness` (0...0.99), `spacing` (0.02...2 radii, default 0.2), `pressureRadius`, `pressureStrength` and `symmetry` (`mirror`, `radial`, `axis`, `pivot`).
+`sculptStrokes` takes 1...256 entries of `{brush, stroke, path, ...}`. For additive brushes, one long straight pass reaches `depth * radius * strength` metres. `stroke` holds `radius` (or `pictureRadius` for pixel paths), `strength` (0...1, default 0.5), `falloff` (`smooth`, `sphere`, `root`, `sharp`, `linear`, `constant`), `hardness` (0...0.99), `spacing` (0.02...100 radii, default 0.2), `pressureRadius`, `pressureStrength` and `symmetry` (`mirror`, `radial`, `axis`, `pivot`).
 
 | Brush | Effect | Notes |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ Common per-stroke flags: `invert`, `autosmooth` (0...1), `accumulate`, `frontOnl
 ## Filters, masks, groups and transforms
 
 - **`sculptFilter`**: `filter: {kind, strength (0...1), count (1...200), groups, distance, size, octaves (1...8), seed}`. Kinds: `smooth` (shrinks slightly), `volumeSmooth` (preserves volume), `relax` (evens spacing along the surface), `sharpen`, `inflate`, `noise`, `sphere`.
-- **`sculptMask`**: `mask: {kind, combine (replace|add|subtract|multiply), invert, ...}`. Kinds: `fill` (`value`), `clear`, `invert`, `blur`/`sharpen`/`grow`/`shrink` (`count` 1...200), `select` (`selector`), `gradient` (`from`, `to`), `normal` (`direction` or `view`/`preview`, `angle`), `cavity` (`strength` negative for ridges), `group` (`groups`), `lasso` (`outline` of `[u, v]` in `0...1`, `lens`/`view`/`preview`, `frontOnly`).
+- **`sculptMask`**: `mask: {kind, combine (replace|add|subtract|multiply), invert, ...}`. Kinds: `fill` (`value`), `clear`, `invert`, `blur`/`sharpen`/`grow`/`shrink` (`count` 1...200), `select` (`selector`), `gradient` (`from`, `to`), `normal` (`direction` or `view`/`preview`, `angle`), `cavity` (`strength` negative for ridges), `group` (`groups`), `lasso` (`outline`/`uv`/`imagePixels`/`pixels` with `lens`/`view`/`preview`/`sheet`, `frontOnly`).
 - **`sculptGroups`**: `groups: {kind, group, angle, count, from}` with kinds `parts`, `shells`, `mask`, `flood`, `grow`, `shrink`, `set`. Session visibility: `hide`, `show`, `isolate`, `showAll`. Hidden groups are skipped by previews, raycasts and edits without explicit `groups`.
 - **`sculptTransform`**: `transform: {move, axis, angle, scale, pivot, groups}`. Moves only unmasked vertices (scaled by `1 - mask`).
 - **`sculptExtract`**: `as`, optional `path`, `thickness` (0 sheet, positive outward, negative inward closed shell), `subdivide` (0...6).

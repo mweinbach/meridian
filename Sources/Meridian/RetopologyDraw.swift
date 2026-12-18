@@ -3,7 +3,8 @@ import Foundation
 extension PolyModifierFields {
     /// Modifier fields of the manual retopology kinds.
     static let retopologyAccepted: [String: Set<CodingKeys>] = [
-        "drawFace": [.points, .pixels, .view, .limit], "drawStrip": [.points, .pixels, .view, .limit, .size],
+        "drawFace": [.points, .pixels, .uv, .imagePixels, .view, .sheet, .picture, .limit],
+        "drawStrip": [.points, .pixels, .uv, .imagePixels, .view, .sheet, .picture, .limit, .size],
         "extendLoop": [.limit], "fillPatch": [.points], "relaxOnSurface": [],
     ]
 }
@@ -13,15 +14,21 @@ extension PolyEdit {
     public static let retopologyKinds = ["drawFace", "drawStrip", "extendLoop", "fillPatch", "relaxOnSurface"]
 
     static let pointsHelp = "object-space points, laid on the target along normal or to the nearest point"
-    static let pixelsHelp = "or places [u, v] in a previewAsset picture, 0...1 from the top left, with its view"
+    static let pixelsHelp = "normalized [u, v] in 0...1 with view, or whole-image [x, y] pixels with sheet"
+    static let uvHelp = "explicit normalized [u, v] in 0...1 of the picture, with view or sheet + picture"
+    static let imagePixelsHelp = "explicit image pixels [x, y] (whole-image pixels with sheet, or view pixels with view)"
 
     static let retopologyParameters: [String: [String: String]] = [
-        "drawFace": ["points": "3 or 4 corners, " + pointsHelp, "pixels": pixelsHelp,
-                     "view": "the picture's view, as previewAsset returns it", "normal": "direction to lay points along, such as the view",
+        "drawFace": ["points": "3 or 4 corners, " + pointsHelp, "pixels": pixelsHelp, "uv": uvHelp, "imagePixels": imagePixelsHelp,
+                     "view": "the picture's view, as previewAsset returns it",
+                     "sheet": "pictures array of a previewAsset contact sheet",
+                     "picture": "picture name inside sheet",
+                     "normal": "direction to lay points along, such as the view",
                      "limit": "a corner this close to an open vertex joins it, default a quarter of the mean side",
                      "part": "material part of the new face, default its neighbour's"],
-        "drawStrip": ["points": "2...4096 points of a line, " + pointsHelp, "pixels": pixelsHelp,
-                      "view": "the picture's view", "normal": "direction to lay points along",
+        "drawStrip": ["points": "2...4096 points of a line, " + pointsHelp, "pixels": pixelsHelp, "uv": uvHelp, "imagePixels": imagePixelsHelp,
+                      "view": "the picture's view", "sheet": "pictures array of a previewAsset contact sheet",
+                      "picture": "picture name inside sheet", "normal": "direction to lay points along",
                       "amount": "width of the strip in meters", "count": "quads along it, 1...4096",
                       "size": "or the quad length along it, default the width",
                       "limit": "a corner this close to an open vertex joins it, default 0.3 of the smaller quad side"],
@@ -41,30 +48,90 @@ extension PolyEdit {
         "drawStrip": 1...4096, "extendLoop": 1...64, "fillPatch": 2...5, "relaxOnSurface": 1...1000,
     ]
 
+    /// Resolve picture coordinates (`uv`, `imagePixels` or `pixels`) of a drawing edit into
+    /// normalized `[u, v]` in `0...1` and the picture's `InspectionView`.
+    func resolvedPicturePoints() throws -> (uvs: [V2], view: InspectionView)? {
+        let e = modifier
+        let hasPicture = e.pixels != nil || e.uv != nil || e.imagePixels != nil
+        guard hasPicture else { return nil }
+        guard !(e.view != nil && e.sheet != nil) else {
+            throw ModelingError("\(kind) takes view or sheet, not both")
+        }
+        if let sheet = e.sheet {
+            let chosen: PreviewPicture
+            if let uv = e.uv {
+                guard !uv.isEmpty else { throw ModelingError("\(kind) uv must not be empty") }
+                chosen = try PreviewPicture.resolve(in: sheet, named: e.picture, at: kind)
+                try chosen.view.validate()
+                return (uv, chosen.view)
+            }
+            let raw = e.imagePixels ?? e.pixels!
+            guard let first = raw.first else { throw ModelingError("\(kind) pixels must not be empty") }
+            chosen = try PreviewPicture.resolve(in: sheet, named: e.picture, containing: first, at: kind)
+            try chosen.view.validate()
+            return (raw.map { chosen.place(ofPixel: $0) }, chosen.view)
+        }
+        guard e.picture == nil else { throw ModelingError("\(kind) picture goes with sheet") }
+        guard let view = e.view else { throw ModelingError("\(kind) picture coordinates need view or sheet") }
+        try view.validate()
+        if let uv = e.uv { return (uv, view) }
+        if let imagePixels = e.imagePixels { return (imagePixels.map { view.place(ofPixel: $0) }, view) }
+        return (e.pixels!, view)
+    }
+
     /// Ranges of the fields the retopology kinds add.
     func validateRetopologyFields() throws {
         let e = modifier
         if let points = e.points, !(points.count <= 4096 && points.allSatisfy(PolyBuilder.valid)) {
             throw ModelingError("\(kind) points must be at most 4096 points within ±1000000 meters")
         }
-        if let pixels = e.pixels, !(pixels.count <= 4096 && pixels.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 16 && abs($0.y) <= 16 })) {
-            throw ModelingError("\(kind) pixels must be at most 4096 places within ±16")
+        let forms = (e.points != nil ? 1 : 0) + (e.pixels != nil ? 1 : 0) + (e.uv != nil ? 1 : 0) + (e.imagePixels != nil ? 1 : 0)
+        if e.pixels != nil || e.uv != nil || e.imagePixels != nil {
+            guard e.view != nil || e.sheet != nil else {
+                if e.pixels != nil {
+                    throw ModelingError("\(kind) pixels need the view of the picture they were read from (or sheet); accepted forms: \(BrushPath.acceptedForms)")
+                }
+                throw ModelingError("\(kind) picture coordinates need view or sheet; accepted forms: \(BrushPath.acceptedForms)")
+            }
+        } else if e.view != nil || e.sheet != nil || e.picture != nil {
+            throw ModelingError("\(kind) view, sheet and picture go with uv, imagePixels or pixels")
         }
-        if e.pixels != nil {
-            guard let view = e.view else { throw ModelingError("\(kind) pixels need the view of the picture they were read from") }
-            try view.validate()
-            guard e.points == nil else { throw ModelingError("\(kind) takes points or pixels, not both") }
-        } else if e.view != nil { throw ModelingError("\(kind) view goes with pixels") }
+        if forms > 1 {
+            throw ModelingError("\(kind) takes exactly one of: \(BrushPath.acceptedForms)")
+        }
+        if let uv = e.uv, !(uv.count <= 4096 && uv.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 16 && abs($0.y) <= 16 })) {
+            throw ModelingError("\(kind) uv must be at most 4096 places within ±16 (0...1 inside the picture)")
+        }
+        if let imagePixels = e.imagePixels, !(imagePixels.count <= 4096 && imagePixels.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 131_072 && abs($0.y) <= 131_072 })) {
+            throw ModelingError("\(kind) imagePixels must be at most 4096 finite pixel coordinates within ±131072")
+        }
+        if let pixels = e.pixels {
+            if e.sheet != nil {
+                guard pixels.count <= 4096 && pixels.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 131_072 && abs($0.y) <= 131_072 }) else {
+                    throw ModelingError("\(kind) pixels with sheet must be at most 4096 finite pixel coordinates within ±131072")
+                }
+            } else if !(pixels.count <= 4096 && pixels.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 16 && abs($0.y) <= 16 })) {
+                throw ModelingError("\(kind) pixels with view must be at most 4096 normalized [u, v] places within ±16; for image pixels [x, y] pass imagePixels (or pixels with sheet), and for normalized coordinates pass uv")
+            }
+        }
+        if e.pixels != nil || e.uv != nil || e.imagePixels != nil {
+            let rawCount = e.uv?.count ?? e.imagePixels?.count ?? e.pixels?.count ?? 0
+            if rawCount > 0 { _ = try resolvedPicturePoints() }
+        }
     }
 
     /// What each retopology kind needs before it can run.
     func validateRetopology() throws {
-        let e = modifier, given = e.points?.count ?? e.pixels?.count
+        let e = modifier, given = e.points?.count ?? e.uv?.count ?? e.imagePixels?.count ?? e.pixels?.count
         switch kind {
         case "drawFace":
-            guard let given, (3...4).contains(given) else { throw ModelingError("drawFace needs 3 or 4 points or pixels") }
+            guard let given, (3...4).contains(given) else {
+                throw ModelingError("drawFace needs 3 or 4 points, uv, imagePixels or pixels (\(BrushPath.acceptedForms))")
+            }
         case "drawStrip":
-            guard let given, given >= 2 else { throw ModelingError("drawStrip needs at least 2 points or pixels") }
+            guard let given, given >= 2 else {
+                throw ModelingError("drawStrip needs at least 2 points, uv, imagePixels or pixels (\(BrushPath.acceptedForms))")
+            }
             guard let amount, amount > 0 else { throw ModelingError("drawStrip needs a width, amount above 0") }
             if e.size != nil, count != nil { throw ModelingError("drawStrip takes count or size, not both") }
         case "extendLoop":
@@ -100,12 +167,12 @@ extension PolyMesh {
     /// The edit's points laid on the target: pixels along their rays from the picture's eye, points along
     /// `normal` or to the nearest point. Without a target, points stay where they are.
     func drawnPoints(_ edit: PolyEdit, surface: RetopologySurface?) throws -> [V3] {
-        if let pixels = edit.modifier.pixels, let view = edit.modifier.view {
-            guard let surface else { throw ModelingError("\(edit.kind) pixels need a retopology target to land on") }
-            return try pixels.enumerated().map { i, uv in
+        if let (uvs, view) = try edit.resolvedPicturePoints() {
+            guard let surface else { throw ModelingError("\(edit.kind) picture coordinates need a retopology target to land on") }
+            return try uvs.enumerated().map { i, uv in
                 let ray = view.ray(through: uv)
                 guard let hit = surface.seen(from: ray.origin, direction: ray.direction) else {
-                    throw ModelingError("\(edit.kind) pixel \(i) at [\(uv.x), \(uv.y)] does not meet the target")
+                    throw ModelingError("\(edit.kind) point \(i) at [\(uv.x), \(uv.y)] does not meet the target")
                 }
                 return hit.position
             }

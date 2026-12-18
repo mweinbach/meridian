@@ -162,7 +162,9 @@ private func run() throws -> Int32 {
     func submit() throws -> Bool {
         lineNumber += 1
         defer { line.removeAll(keepingCapacity: true) }
-        if line.count <= AgentSession.maximumRequestBytes && line.allSatisfy({ $0 == 0x20 || $0 == 0x0D || $0 == 0x09 }) { return true }
+        let trimmed = line.drop(while: { $0 == 0x20 || $0 == 0x0D || $0 == 0x09 })
+        if line.count <= AgentSession.maximumRequestBytes && trimmed.isEmpty { return true }
+        if scenario != nil, trimmed.first == 0x23 { return true }
         submitted = true
         if try send(line) { return true }
         failed = true
