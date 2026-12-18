@@ -57,7 +57,7 @@ Splitting every edge in three and triangulating leaves 60 triangles. `limitedDis
 {"op":"skeleton","name":"bodyBones","fromShape":"body"}
 ```
 
-A `skin` shape wraps a graph of points, radii and links in a cage of quads. These sixteen points make a pelvis, chest, neck and head on the x = 0 plane, with two arms and two legs. The cage has 82 quads on 84 vertices, closed with Euler characteristic 2, and it is mirrored across x = 0 because the graph is. The `mesh` shape `smoothBody` reads it as a source and subdivides it twice: 1,312 faces. `skeleton` with `fromShape` makes one joint per point, named by `names` and rooted at the chest, the point whose farthest point along the links (a foot) is nearest. Bind it as in [Rigging](Rigging.md).
+A `skin` shape wraps a graph of points, radii and links in a cage of quads. These sixteen points make a pelvis, chest, neck and head on the x = 0 plane, with two arms and two legs. The cage has 150 quads on 152 vertices, closed with Euler characteristic 2, and it is mirrored across x = 0 because the graph is. The `mesh` shape `smoothBody` reads it as a source and subdivides it twice: 2,400 faces, every point of the graph between 0.88 and 0.98 of its radius from the surface. The head, radius 0.15 at y = 1.85, is 0.30 across at its point and reaches y = 2.0. The cage itself is larger than the radii, so that the subdivided surface, which shrinks inside it, lands on them. `skeleton` with `fromShape` makes one joint per point, named by `names` and rooted at the chest, the point whose farthest point along the links (a foot) is nearest. Bind it as in [Rigging](Rigging.md).
 
 ## A pebble wrapped, smoothed and pinched
 
@@ -151,15 +151,33 @@ Existing kinds gain optional fields:
 | field | range | meaning |
 | --- | --- | --- |
 | `points` | 1…1024 [x, y, z], within ±1,000,000 m | where the cage passes |
-| `radii` | one per point, 0.0001…1,000,000 m | half the width of the square ring at the point |
+| `radii` | one per point, 0.0001…1,000,000 m | how far the subdivided surface lies from the point: half the tube's width there, a joint's reach where no link leaves, and how far a free end reaches past its point |
 | `links` | [a, b] index pairs | joins; no loops, no point joined to itself or twice to another, at most 16 links at a point |
 | `names` | optional, one per point, 1…160 characters, unique | joint names of the skeleton; default `joint0`, `joint1`, … |
+| `flatEnds` | optional, points of exactly one link, each once | ends cut flat at their point, as a sleeve or a pipe ends, instead of wrapped round it; per point, so one figure can have a flat neck stub and round fingertips. Saved only when used |
 
-How it works. Every run of links between points with other than two links becomes a tube of square rings, one ring per point, framed by rotation-minimising frames so it does not twist along a bend. Where three or more links meet, a ring is placed on each link and the joint is the convex hull of their corners. Rings slide out along their links until no ring cuts another's plane, and narrow when they cannot slide further. The hull's triangles pair into quads; a triangle left over pairs with another across a strip of quads, which is cut again along new rungs. A tube that ends at a joint meets the joint's ring corner to corner, spreading the turn this needs, at most an eighth of a turn, along its rings. A free end is closed by its last ring, and a point on its own becomes a cube. When the graph is symmetric across a plane through the middle of its bounds (x, then z, then y), points within a thousandth of the size snap onto the mirror, a joint is copied from its mirror twin, and the joints on the plane are built symmetric, so the cage is mirrored too. The UVs are a box projection per face.
+How it works. Every run of links between points with other than two links becomes a tube of square rings, one ring per point, framed by rotation-minimising frames so it does not twist along a bend. A ring at a bend is widened along the bend like a mitre, and a bend of more than about 8 degrees also gets a square ring one radius before and one after the point, as far as half the room to the next ring allows, so the corner is rounded by three rings. Where three or more links meet, a ring is placed on each link and the joint is the convex hull of their corners and of the corners of a box of the joint's radius (with the six points where the box's faces cross its axes, when the hull still pairs into quads with them). Rings slide out along their links until no ring cuts another's plane, and narrow when they cannot slide further; box corners that would rise above a ring are drawn in below it. The hull's triangles pair into quads; a triangle left over pairs with another across a strip of quads, which is cut again along new rungs. A tube that ends at a joint meets the joint's ring corner to corner, spreading the turn this needs, at most an eighth of a turn, along its rings. A free end gets one more ring, half as wide, 0.85 of a radius past its point, and closes with one quad across it; a flat end closes with one quad across its own ring. A point on its own becomes a cube. When the graph is symmetric across a plane through the middle of its bounds (x, then z, then y), points within a thousandth of the size snap onto the mirror, a joint is copied from its mirror twin, and the joints on the plane are built symmetric, so the cage is mirrored too. The UVs are a box projection per face.
+
+Then the cage is fitted so the subdivided surface, not the cage, lies on the radii. Catmull-Clark subdivision pulls every vertex in toward its neighbours; where it ends after endless subdividing, its limit point, is a fixed blend of the vertex, its edge neighbours and its faces. Each vertex has a target, and the vertices move until their limit points meet them: a ring's corners move only straight out from or in toward the ring's centre, to its radius, so rings keep their places; a joint's ring only widens, toward the width its link has there and at most by 1.3; round a bend the target is where the tubes of both links and the ball of the point end; a tip's last ring aims 1.02 radii from the point; a joint's own box points aim 1.1 times as far as they may go. Faces still sag between their corners, most across a joint's wide faces, so each joint is then measured on the cage subdivided twice. Where its nearest wall is short of its radius, the targets of the joint's vertices that face that spot are scaled up (by the shortfall, times 1.5, times the fourth power of how squarely they face it, never past 1.6 times), and the cage is fitted again, at most four more times. These factors are fixed inside the mesher; there is no field for them. The cage therefore stands out past the radii, and the subdivided surface lies on them.
+
+The rule for a free end: the subdivided surface reaches about one radius past the point along its link, and is a radius wide at the point. A two-point stick of radius 0.2 from y = 0 to y = 1 spans y = -0.20 to 1.20 after two subdivisions; with `flatEnds` [1] it stops at y = 0.94, just inside its point. A point on its own is a cube whose subdivided surface comes within 0.98 of the radius of its point.
+
+How far each point of the graph lies from the surface, over its radius, at worst and at best, and how far the surface stands out past the round shape the radii describe (a ball at every point, swept along every link), over the local radius:
+
+| graph | quads, before / now | cage | subdivided twice, before | subdivided twice, now | stands out, now |
+| --- | --- | --- | --- | --- | --- |
+| the figure above, 16 points | 82 / 150 | 0.50…1.07 | 0.093…0.981 | 0.884…0.978 | 0.38 |
+| hand: palm, four fingers and a thumb, 17 points | 86 / 169 | 0.94…1.06 | 0.070…0.910 | 0.927…0.981 | 0.22 |
+| four-legged animal, 19 points | 98 / 196 | 0.93…1.08 | 0.116…0.852 | 0.889…0.980 | 0.33 |
+| tree: trunk 0.3 to 0.22, four branches of 0.06 and twigs of 0.04, 10 points | 54 / 107 | 0.93…1.05 | 0.198…0.922 | 0.865…0.968 | 0.11 |
+| elbow of radius 0.1 at 90° | 10 / 26 | | 0.61…1.09 | 0.912…0.973 | 0.09 |
+| elbow of radius 0.1 at 150° | 10 / 26 | | 0.14…0.61 | 0.912…0.972 | 0.06 |
+
+Before, a free end stopped at its point and joints were the bare hull of their rings, so heads, hands and fingertips were thin and joints pinched. The figure's lowest wall is now its neck, a short link whose point the chest nearly swallows.
 
 `skeleton` with `fromShape` (and `Game.skeleton(ofSkin:)`) makes one joint per point. The root is the middle of each tree: the point whose farthest point along the links is nearest, preferring one on the mirror plane. Joints carry identity rotations; a tip joint has a tail as long as its radius, along its link.
 
-In Studio, **Skin** in the shape menu adds a standing figure. The inspector lists every point with its place and radius, a button that grows a new point from it (placed past it, away from its neighbours, 80% of its radius) and one that removes it (its neighbours stay joined), and **Make skeleton**.
+In Studio, **Skin** in the shape menu adds a standing figure. The inspector lists every point with its place and radius, a **Flat end** switch on points of one link, a button that grows a new point from it (placed past it, away from its neighbours, 80% of its radius) and one that removes it (its neighbours stay joined), and **Make skeleton**.
 
 ## What survives a triangle operation
 
@@ -227,10 +245,14 @@ Skin cages, then the same cage subdivided twice:
 
 | graph | cage | subdivided twice |
 | --- | --- | --- |
-| standing figure with fingers, 40 points | 0.001 s, 218 quads | 0.003 s, 3,488 faces |
-| hand, 17 points | under 0.001 s, 86 quads | 0.001 s, 1,376 faces |
-| four-legged animal, 19 points | under 0.001 s, 98 quads | 0.001 s, 1,568 faces |
-| binary tree, 1,024 points | 0.027 s, 8,182 quads | 0.145 s, 130,912 faces |
+| the figure above, 16 points | 0.017 s, 150 quads | 0.001 s, 2,400 faces |
+| standing figure with fingers, 40 points | 0.043 s, 438 quads | 0.004 s, 7,008 faces |
+| hand, 17 points | 0.016 s, 169 quads | 0.002 s, 2,704 faces |
+| four-legged animal, 19 points | 0.019 s, 196 quads | 0.002 s, 3,136 faces |
+| tree, 10 points | 0.009 s, 107 quads | 0.001 s, 1,712 faces |
+| binary tree, 1,024 points | 1.49 s, 12,778 quads | 0.16 s, 204,448 faces |
+
+Most of a cage's time is the fitting: each joint is measured on the cage subdivided twice, up to four times. Before fitting, the same cages took 0.001 s or less, and 0.027 s for the binary tree.
 
 ## Agent operations
 
@@ -239,17 +261,18 @@ Skin cages, then the same cage subdivided twice:
 - `shapeRename` with `name` and `to`, and `shapeRemove` with `name`.
 - `shapeModifiers`, optionally with `kind`, describes kinds, their fields and modes.
 - `unwrapMesh` accepts `seamSelect`, an edge `PolySelector` resolved on one part's welded polygons, alongside `seams`.
-- `shape` takes `kind` `skin` with a `skin` graph; `skeleton` takes `fromShape` to make a skeleton from a skin shape.
+- `shape` takes `kind` `skin` with a `skin` graph, `flatEnds` included; `skeleton` takes `fromShape` to make a skeleton from a skin shape.
+- A number in any request beyond the ±3.4 × 10³⁸ a 32-bit float holds, such as `"amount":1e40`, is refused before the request is read, with its place named: `edits[0].amount is 1e+40, beyond the ±3.4028235e+38 a 32-bit float holds`.
 - `shapeModifiers` describes the deforming and cleanup kinds, their fields and modes, and `gradient`.
 
 All of these work inside worker drafts.
 
 ## Swift API
 
-`PolyMesh.applying(_:inputs:)` runs a stack with `PolyModifierInputs` holding operand polygon meshes and textures by name. `ShapeRecipe.polygons(source:inputs:upTo:)` and `build(source:inputs:)` pass them through. `ShapeRecipe.references` and `dependencies` list what a recipe reads. `ShapeDependencies.order(_:)` sorts shapes so operands come first and throws on a cycle. `Game.shapePolygons(_:upTo:)` resolves everything from the scene. `Game.shapeDependants(of:)`, `renameShape(_:to:)` and `removeShape(_:)` manage the graph. `SkinGraph` holds a skin shape's graph: `polygons()` builds the cage, `skeleton()` the skeleton, and `branching(from:)` and `removing(point:)` edit it as Studio does. `PolyGradient.weight(at:)` gives a gradient's weight at a point. `PolyMesh.groups` lists the named selections a mesh carries.
+`PolyMesh.applying(_:inputs:)` runs a stack with `PolyModifierInputs` holding operand polygon meshes and textures by name. `ShapeRecipe.polygons(source:inputs:upTo:)` and `build(source:inputs:)` pass them through. `ShapeRecipe.references` and `dependencies` list what a recipe reads. `ShapeDependencies.order(_:)` sorts shapes so operands come first and throws on a cycle. `Game.shapePolygons(_:upTo:)` resolves everything from the scene. `Game.shapeDependants(of:)`, `renameShape(_:to:)` and `removeShape(_:)` manage the graph. `SkinGraph` holds a skin shape's graph: `polygons()` builds the cage, `skeleton()` the skeleton, and `branching(from:)`, `removing(point:)` and `settingFlatEnd(_:_:)` edit it as Studio does; a point that stops being a free end stops being flat. `PolyGradient.weight(at:)` gives a gradient's weight at a point. `PolyMesh.groups` lists the named selections a mesh carries.
 
 ## Limits
 
 Spin and extrude-along take 1–1024 steps, and noise takes 1–8 octaves. A full-turn spin must sweep a loose profile: faces still joined to the rest of the mesh, or open edges, would meet themselves. Boolean operands must be closed. Modifier fields are optional, saved only when used, and rejected on load when they do not belong to their kind. A lattice has at most 16×16×16 points; a curve deform, array path or set of offsets at most 4,096 points. A gradient fades only kinds that keep the vertex count. `wireframe` struts at sharp corners can cross when the thickness is large beside the faces. `weightedNormals` changes shading only; it is dropped by entries that rebuild the mesh, so put it last. `cast` moves each point along its line from `pivot`, so a box cast of a latitude-longitude sphere keeps its rings round on the top and bottom faces and cuts the corners where faces straddle a box edge; cast a cube-like mesh, or one subdivided with creased edges, for clean corners.
 
-A skin graph has at most 1,024 points and 16 links at a point, and no loops. Links that leave a point too close together for their radii are refused with the point named: spread them, make the radii smaller or the links longer. Joint hulls are convex, so a joint with many links (a palm with five fingers) gets long faces across it; add a point between to shape it. Joints with many links can be left with a triangle pair that no strip of quads joins; the cage then keeps those triangles. Fingers closer than their widths, or radii much larger than their links, give rings that overlap after subdivision.
+A skin graph has at most 1,024 points and 16 links at a point, and no loops. Links that leave a point too close together for their radii are refused with the point named: spread them, make the radii smaller or the links longer. Joint hulls are convex, so a joint with many links (a palm with five fingers) gets long faces across it; add a point between to shape it. Joints with many links can be left with a triangle pair that no strip of quads joins; the cage then keeps those triangles. Fingers closer than their widths, or radii much larger than their links, give rings that overlap after subdivision. The surface stands out past the round shape by up to 0.38 of a radius at joints with few box points, where one point carries a whole side: the figure's pelvis, and a palm as thick as its radius, which comes out wedge-shaped from the side. An elbow folded back to 30° between its links keeps only 0.79 of its radius at the bend. The fitting makes large graphs slow to build: 1.5 s for 1,024 points.

@@ -74,8 +74,9 @@ final class PolyDeformerBenchmarks: XCTestCase {
     }
 
     func testSkinCages() throws {
-        for (label, graph) in [("figure with fingers", SkinSamples.figure(fingers: true)), ("hand", SkinSamples.hand()),
-                               ("animal", SkinSamples.animal()), ("branch", SkinSamples.branch()), ("binary tree", tree(levels: 9))] {
+        for (label, graph) in [("page figure", SkinGraph.figure), ("figure with fingers", SkinSamples.figure(fingers: true)),
+                               ("hand", SkinSamples.hand()), ("animal", SkinSamples.animal()), ("tree", SkinWallTests.tree()),
+                               ("branch", SkinSamples.branch()), ("binary tree", tree(levels: 9))] {
             let cage = try timed("skin \(label), \(graph.points.count) points") { try graph.polygons() }
             print("BENCH   \(cage.faceCount) quads")
             let smooth = try timed("  subdivided twice") { try cage.subdivided(levels: 2) }

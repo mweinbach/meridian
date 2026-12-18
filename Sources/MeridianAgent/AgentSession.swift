@@ -176,6 +176,9 @@ public final class AgentSession {
     }
 
     func perform(_ op: String, _ a: Arguments) throws -> any Encodable {
+        if let (place, value) = JSON.object(a.fields).oversized() {
+            throw Fault("\(place) is \(value), beyond the ±\(Float.greatestFiniteMagnitude) a 32-bit float holds")
+        }
         // A worker may feed another session a list of scene commands. Keep
         // that outer call off the much larger stack frame for game values.
         if Catalog.workCommands[op] != nil { return try workOperation(op, a) }

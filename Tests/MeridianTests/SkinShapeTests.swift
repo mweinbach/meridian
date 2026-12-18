@@ -105,20 +105,25 @@ final class SkinShapeTests: XCTestCase {
         }
     }
 
-    func testOneLinkIsABoxAndAPointACube() throws {
-        let bar = try SkinGraph(points: [V3(0, 0, 0), V3(0, 2, 0)], radii: [0.5, 0.5], links: [[0, 1]]).polygons()
-        assertManifold(bar, closed: true, euler: 2)
-        XCTAssertEqual(bar.faceCount, 6)
-        XCTAssertEqual(bar.volume, 2, accuracy: 1e-5)
-        let cube = try SkinGraph(points: [V3(1, 1, 1)], radii: [0.25], links: []).polygons()
-        XCTAssertEqual(cube.volume, 0.125, accuracy: 1e-6)
-        XCTAssertEqual(cube.bounds.low, V3(0.75, 0.75, 0.75))
+    func testFlatEndsMakeABoxAndWrappedEndsRoundIt() throws {
+        // Both ends flat: one ring at each point and a quad across each, a box.
+        let bar = SkinGraph(points: [V3(0, 0, 0), V3(0, 2, 0)], radii: [0.5, 0.5], links: [[0, 1]], flatEnds: [0, 1])
+        let box = try bar.polygons()
+        assertManifold(box, closed: true, euler: 2)
+        XCTAssertEqual(box.faceCount, 6)
+        // Wrapped, each end has one more ring a radius past its point.
+        var wrapped = bar
+        wrapped.flatEnds = nil
+        XCTAssertEqual(try wrapped.polygons().faceCount, 14)
         // A bend widens its ring like a mitre so the tube keeps its width.
-        let elbow = try SkinGraph(points: [V3(0, 0, 0), V3(0, 1, 0), V3(1, 1, 0)], radii: [0.1, 0.1, 0.1], links: [[0, 1], [1, 2]]).polygons()
-        assertManifold(elbow, closed: true, euler: 2)
-        XCTAssertEqual(elbow.faceCount, 10)
-        XCTAssertEqual(elbow.bounds.high.y, 1.1, accuracy: 1e-5)
-        XCTAssertEqual(elbow.bounds.low.x, -0.1, accuracy: 1e-5)
+        let elbow = SkinGraph(points: [V3(0, 0, 0), V3(0, 1, 0), V3(1, 1, 0)], radii: [0.1, 0.1, 0.1], links: [[0, 1], [1, 2]])
+        let round = try elbow.polygons()
+        assertManifold(round, closed: true, euler: 2)
+        XCTAssertEqual(round.faceCount, 26)
+        let smooth = try round.subdivided(levels: 2)
+        XCTAssertEqual(smooth.bounds.high.y, 1.1, accuracy: 0.015)
+        XCTAssertEqual(smooth.bounds.low.y, -0.1, accuracy: 0.015)
+        XCTAssertEqual(smooth.bounds.high.x, 1.1, accuracy: 0.015)
     }
 
     func testJointsAreClosedQuadCages() throws {
@@ -137,7 +142,7 @@ final class SkinShapeTests: XCTestCase {
     }
 
     func testSymmetricGraphsGiveMirroredCages() throws {
-        for graph in [SkinSamples.figure(), SkinSamples.animal(), SkinSamples.figure(fingers: true)] {
+        for graph in [SkinGraph.figure, SkinSamples.figure(), SkinSamples.animal(), SkinSamples.figure(fingers: true)] {
             XCTAssertEqual(SkinMesher.mirror(of: graph)?.axis, 0)
             assertMirrored(try graph.polygons())
         }

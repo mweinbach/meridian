@@ -3,14 +3,34 @@ import Foundation
 /// Builds the cage of a `SkinGraph`.
 ///
 /// Every point of two links gets a square ring across the bisector of its
-/// links, widened along the bend so the tube keeps its width round a corner.
-/// A point of three or more links gets one ring on each link, as near as the
-/// convex hull of all of them leaves each ring a face of its own; the hull,
-/// less those faces, is the joint, its triangles paired into quads. Runs of
-/// rings between joints and free ends are carried by rotation-minimizing
-/// frames, with the twist needed to meet the next joint spread evenly along
-/// the run. A free end closes with one quad across its last ring, and a point
-/// with no links is a cube.
+/// links, widened along the bend so the tube keeps its width round a corner;
+/// a bend of more than about 8 degrees also gets a square ring a radius
+/// before and after the point, so the corner is rounded by three rings
+/// instead of one. A point of three or more links gets one ring on each link,
+/// as near as the convex hull of all of them leaves each ring a face of its
+/// own, and the corners of a box of its radius (with the six points where the
+/// box's faces cross its axes, when the hull pairs with them), drawn in below
+/// those rings; the hull, less the ring faces, is the joint, its triangles
+/// paired into quads. Runs of rings between joints and free ends are carried
+/// by rotation-minimizing frames, with the twist needed to meet the next joint
+/// spread evenly along the run. A free end gets one more ring, half as wide,
+/// 0.85 of a radius past its point, and closes with one quad across it,
+/// unless it is listed as flat, and a point with no links is a cube.
+///
+/// Last, the cage is fitted: every vertex has a target a known distance from
+/// a point of the graph, and the vertices move until the Catmull-Clark limit
+/// surface passes through their targets. A ring's corners only slide out or
+/// in from its centre, to the radius, so a ring keeps its place; a joint's
+/// ring only widens, toward the width its link has there but at most by
+/// 1.3, so the rings of thin branches do not crowd each other; round a bend the
+/// target is where the tubes of both links and the ball of the point end; a
+/// tip's last ring aims 1.02 radii from the point, so the end reaches one
+/// radius past it; a joint's own points aim a tenth past its radius. A face
+/// sags between its corners, so each joint is then measured on the surface
+/// subdivided twice, and where its nearest wall is short of its radius, the
+/// targets of its vertices facing that spot are scaled up, at most to 1.6
+/// times, in at most four more fits. The cage is then larger than the radii,
+/// and the subdivided surface lies on them.
 ///
 /// A graph that is its own mirror image across a plane through its middle,
 /// along x, z or y, is snapped to exact symmetry first. Every choice above is
@@ -43,10 +63,28 @@ struct SkinMesher {
         }
     }
 
+    /// Where a cage vertex should end up on the subdivided surface: `distance`
+    /// from `anchor` along the line from the anchor through the vertex, or,
+    /// when `shapes` is not empty, where that line first leaves them.
+    struct Aim {
+        var anchor: D3
+        var distance: Double
+        var shapes: [SkinShape] = []
+        /// Move the vertex only along its ray: a ring's corner, so the ring keeps its place and only widens or narrows.
+        var slide = false
+        /// Only push the vertex out to its distance, never pull it in: a joint's ring, held by its hull.
+        var atLeast = false
+        /// The joint whose wall this vertex holds, calibrated after a first fit; -1 for none.
+        var joint = -1
+    }
+
+
     let graph: SkinGraph
     var p: [D3]
     var r: [Double]
     var neighbours: [[Int]]
+    /// Free ends closed flat at their point instead of wrapped.
+    let flat: Set<Int>
     let mirror: Mirror?
     let reference: D3, fallback: D3
     let size: Double
@@ -61,6 +99,7 @@ struct SkinMesher {
             neighbours[link[1]].append(link[0])
         }
         for i in neighbours.indices { neighbours[i].sort() }
+        flat = Set(graph.flatEnds ?? [])
         mirror = Self.mirror(of: graph)
         if let m = mirror {
             for i in p.indices where m.map[i] >= i {
@@ -147,12 +186,26 @@ struct SkinMesher {
                     radius: min(r[j] + (r[n] - r[j]) * distance / len, r[n]))
     }
 
-    /// The joint at point `j`. Its triangles do not always pair up into
-    /// quads, so it tries the rings turned an eighth, then points on the
+    /// The joint at point `j`: its rings and a box of its radius, with the
+    /// box's six face points, then without them, square or turned an eighth,
+    /// with the rings turned an eighth too. Its triangles do not always pair up
+    /// into quads, so when no box pairs every triangle it tries points on the
     /// joint's own sphere along the axes the mirror keeps, fewest first, which
-    /// change which faces the hull has, and takes the first that pairs every triangle.
+    /// change which faces the hull has, and takes the first that pairs every
+    /// triangle, or else the one that leaves fewest.
     func joint(_ j: Int) throws -> Joint {
         var best: Joint?, placed: [Double: [Ring]] = [:]
+        for roll in [0, Double.pi / 4] { placed[roll] = rings(j, roll: roll) ?? [] }
+        // A box of the joint's radius first, square to the axes or turned an eighth about the one the mirror keeps.
+        for (turn, poles) in [(0, true), (Double.pi / 4, true), (0, false), (Double.pi / 4, false)] {
+            for roll in [0, Double.pi / 4] {
+                guard let rings = placed[roll], !rings.isEmpty, let made = box(j, rings, turn: turn, poles: poles) else { continue }
+                if made.triangles == 0 {
+                    return made
+                }
+                if best.map({ made.triangles < $0.triangles }) != false { best = made }
+            }
+        }
         let keep = mirror.map { m in m.map[j] == j ? [1, 2, 0].filter { $0 != m.axis } : [1, 2, 0] } ?? [1, 2, 0]
         var directions: [D3] = []
         for axis in keep {
@@ -165,9 +218,10 @@ struct SkinMesher {
             .map { mask in directions.indices.filter { mask & (1 << $0) != 0 }.map { directions[$0] } }
         for extra in poles {
             for roll in [0, Double.pi / 4] {
-                if placed[roll] == nil { placed[roll] = rings(j, roll: roll) ?? [] }
                 guard let rings = placed[roll], !rings.isEmpty, let made = hub(j, rings, poles: extra) else { continue }
-                if made.triangles == 0 { return made }
+                if made.triangles == 0 {
+                    return made
+                }
                 if best.map({ made.triangles < $0.triangles }) != false { best = made }
             }
         }
@@ -225,6 +279,48 @@ struct SkinMesher {
         return nil
     }
 
+    /// How far from joint `j` a point may go along unit `direction` and stay
+    /// below the plane of every ring, at most the joint's radius.
+    func room(_ j: Int, _ rings: [Ring], along direction: D3, out: Double = 1) -> Double {
+        var room = r[j] * out
+        for ring in rings {
+            let rise = Self.dot(direction, ring.t)
+            if rise > 1e-9 { room = min(room, 0.92 * Self.dot(ring.center - p[j], ring.t) / rise) }
+        }
+        return room
+    }
+
+    /// The hull of the rings and of the corners of a box of the joint's
+    /// radius, and with `poles` the points where its faces cross its axes,
+    /// turned by `turn` about the axis the mirror keeps (y when there is
+    /// none), each drawn in below every ring's plane. A point that would come
+    /// in past a quarter of the radius, sits on a ring corner or is not a
+    /// corner of the hull is left out; nil when none is left.
+    func box(_ j: Int, _ rings: [Ring], turn: Double, poles: Bool) -> Joint? {
+        var axis = D3(0, 1, 0)
+        if let m = mirror, m.map[j] == j { axis = .zero; axis[m.axis] = 1 }
+        let ringCorners = rings.flatMap(\.corners)
+        var extras: [D3] = []
+        var directions: [D3] = []
+        for x in [-1.0, 1.0] { for y in [-1.0, 1.0] { for z in [-1.0, 1.0] { directions.append(D3(x, y, z)) } } }
+        if poles { for k in 0..<3 { for sign in [-1.0, 1.0] { var e = D3.zero; e[k] = sign; directions.append(e) } } }
+        for raw in directions {
+            let direction = Self.rotate(Self.unit(raw), about: axis, by: turn)
+            let corner = raw.x != 0 && raw.y != 0 && raw.z != 0
+            let reach = room(j, rings, along: direction, out: corner ? 3.0.squareRoot() : 1)
+            guard reach >= 0.25 * r[j] else { continue }
+            let point = p[j] + direction * reach
+            guard ringCorners.allSatisfy({ let d = $0 - point; return (d * d).sum().squareRoot() > 0.1 * r[j] }) else { continue }
+            extras.append(point)
+        }
+        let corners = 4 * rings.count
+        let hull = SkinHull((ringCorners + extras).map { $0 - p[j] })
+        guard hull.closed else { return nil }
+        extras = extras.indices.filter { hull.corner[corners + $0] }.map { extras[$0] }
+        guard !extras.isEmpty else { return nil }
+        return hub(j, rings, extras: extras)
+    }
+
     /// The hull of the rings and of points `poles` (unit directions) on the
     /// joint's sphere, drawn in below every ring's plane; nil when a pole
     /// cannot be placed or adds nothing to the hull.
@@ -238,6 +334,12 @@ struct SkinMesher {
             guard reach >= 0.25 * r[j] else { return nil }
             extras.append(p[j] + direction * reach)
         }
+        return hub(j, rings, extras: extras)
+    }
+
+    /// The hull of the rings and of `extras`, points near the joint, its
+    /// triangles paired into quads; nil when an extra point is not a corner of it.
+    func hub(_ j: Int, _ rings: [Ring], extras: [D3]) -> Joint? {
         let local = rings.flatMap { $0.corners.map { $0 - p[j] } } + extras.map { $0 - p[j] }
         let hull = SkinHull(local), corners = 4 * rings.count
         guard hull.closed, (corners..<local.count).allSatisfy({ hull.corner[$0] }) else { return nil }
@@ -459,11 +561,7 @@ struct SkinMesher {
 
     func build() throws -> PolyMesh {
         let count = p.count
-        var positions: [D3] = [], faces: [[Int]] = []
-        func add(_ ring: Ring) -> [Int] {
-            positions += ring.corners
-            return Array(positions.count - 4..<positions.count)
-        }
+        var positions: [D3] = [], faces: [[Int]] = [], aims: [Aim] = []
         // Rings at joints, keyed by joint and neighbour.
         var jointRings: [Int: (ring: Ring, ids: [Int])] = [:]
         var built: [Int: Joint] = [:]
@@ -489,12 +587,19 @@ struct SkinMesher {
             built[j] = made
             var ids: [Int] = []
             for (k, n) in neighbours[j].enumerated() {
-                let ring = add(made.rings[k])
-                ids += ring
-                jointRings[j * count + n] = (made.rings[k], ring)
+                let ring = made.rings[k]
+                positions += ring.corners
+                let span = length(j, n), along = Self.dot(ring.center - p[j], ring.t)
+                let wide = max(ring.radius, min(r[j] + (r[n] - r[j]) * along / span, 1.3 * ring.radius))
+                aims += Array(repeating: Aim(anchor: ring.center, distance: wide, slide: true, atLeast: true, joint: j), count: 4)
+                ids += Array(positions.count - 4..<positions.count)
+                jointRings[j * count + n] = (ring, Array(positions.count - 4..<positions.count))
             }
-            positions += made.extras
-            ids += Array(positions.count - made.extras.count..<positions.count)
+            for extra in made.extras {
+                positions.append(extra)
+                aims.append(Aim(anchor: p[j], distance: 1.1 * room(j, made.rings, along: Self.unit(extra - p[j])), joint: j))
+                ids.append(positions.count - 1)
+            }
             faces += made.faces.map { $0.map { ids[$0] } }
         }
         // Runs of links from joints and free ends to the next joint or free end.
@@ -504,6 +609,7 @@ struct SkinMesher {
                 let c = p[start], h = r[start]
                 positions += [(-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]
                     .map { c + D3($0.0, $0.1, $0.2) * h }
+                aims += Array(repeating: Aim(anchor: c, distance: h), count: 8)
                 let b = positions.count - 8
                 faces += [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]].map { $0.map { b + $0 } }
                 continue
@@ -517,10 +623,50 @@ struct SkinMesher {
                 for k in 1..<run.count { done.insert(EdgeKey(run[k - 1], run[k])) }
                 // Frames start from a joint when the run has one, so a free end never pulls on its twist.
                 if neighbours[run[0]].count < 3 && neighbours[run.last!].count >= 3 { run.reverse() }
-                try tube(run, jointRings: jointRings, positions: &positions, faces: &faces)
+                try tube(run, jointRings: jointRings, positions: &positions, faces: &faces, aims: &aims)
             }
         }
+        // Fit, then measure each joint's nearest wall on the surface subdivided twice. Where it is
+        // short of the radius, scale up the targets of that joint's vertices that face the short
+        // spot, most for those facing it squarely, and fit again; at most four times, never past 1.6.
+        var scale = [Double](repeating: 1, count: aims.count), fit = positions
+        for round in 0...4 {
+            let scaled = aims.indices.map { k -> Aim in
+                var aim = aims[k]
+                aim.distance *= scale[k]
+                return aim
+            }
+            fit = Self.fitted(positions, faces: faces, rays: rays(positions, scaled), size: size)
+            if round == 4 { break }
+            let tree = SurfaceTree(try Self.mesh(fit, faces, size: size).subdivided(levels: 2))
+            var settled = true
+            for j in 0..<count where neighbours[j].count >= 3 && (mirror.map { $0.map[j] >= j } ?? true) {
+                guard let hit = tree.closest(to: V3(p[j])), hit.distance > 0 else { continue }
+                let ratio = Double(hit.distance) / r[j]
+                guard ratio < 0.98 else { continue }
+                settled = false
+                let u = Self.unit(D3(hit.position) - p[j])
+                // The twin joint gets the mirrored push; a joint on the mirror plane faces both halves at once.
+                var pushes = [(j, [u])]
+                if let m = mirror {
+                    if m.map[j] != j { pushes.append((m.map[j], [Self.mirrored(u, m)])) } else { pushes = [(j, [u, Self.mirrored(u, m)])] }
+                }
+                for (joint, towards) in pushes {
+                    for k in aims.indices where aims[k].joint == joint {
+                        let d = Self.unit(positions[k] - p[joint])
+                        let facing = pow(towards.map { max(0, Self.dot(d, $0)) }.max()!, 4)
+                        scale[k] = min(scale[k] * (1 + (1 / ratio - 1) * facing * 1.5), 1.6)
+                    }
+                }
+            }
+            if settled { break }
+        }
+        positions = fit
         if let m = mirror { Self.snap(&positions, m, size: size) }
+        return try Self.mesh(positions, faces, size: size)
+    }
+
+    static func mesh(_ positions: [D3], _ faces: [[Int]], size: Double) throws -> PolyMesh {
         var builder = PolyBuilder(positions: positions.map { V3($0) })
         for face in faces {
             builder.face(face, Self.projected(face.map { positions[$0] }, size: size), part: 0)
@@ -534,33 +680,73 @@ struct SkinMesher {
         return v
     }
 
-    /// One run of links: a ring at each point between its ends, the joint rings or end rings at its ends, quads between them.
+    /// One run of links: a ring at each point between its ends (three round a
+    /// sharp bend), the joint rings or end rings at its ends, quads between
+    /// them. A free end that is not flat gets one more ring, half as wide,
+    /// 0.85 of a radius past its point, so the end wraps round the point
+    /// instead of stopping at it.
     private func tube(_ run: [Int], jointRings: [Int: (ring: Ring, ids: [Int])],
-                      positions: inout [D3], faces: inout [[Int]]) throws {
+                      positions: inout [D3], faces: inout [[Int]], aims: inout [Aim]) throws {
         let count = p.count, last = run.count - 1
-        var rings: [Ring] = []
+        let first = jointRings[run[0] * count + run[1]], final = jointRings[run[last] * count + run[last - 1]]
+        var rings: [Ring] = [], ringAims: [Aim?] = []
         for (i, v) in run.enumerated() {
-            if i == 0, let joint = jointRings[v * count + run[1]] {
+            if i == 0, let joint = first {
                 rings.append(joint.ring)
-            } else if i == last, let joint = jointRings[v * count + run[i - 1]] {
+                ringAims.append(nil)
+            } else if i == last, let joint = final {
                 var ring = joint.ring
                 ring.t = -ring.t
                 rings.append(ring)
+                ringAims.append(nil)
             } else if i == 0 || i == last {
                 let t = Self.unit(i == 0 ? p[run[1]] - p[v] : p[v] - p[run[i - 1]])
-                rings.append(Ring(center: p[v], t: t, s: preferred(t), radius: r[v]))
+                let ring = Ring(center: p[v], t: t, s: preferred(t), radius: r[v]), aim = Aim(anchor: p[v], distance: r[v], slide: true)
+                var tip = ring
+                tip.center = p[v] + t * (i == 0 ? -r[v] : r[v]) * 0.85
+                tip.radius = r[v] / 2
+                let cap = Aim(anchor: p[v], distance: r[v] * 1.02)
+                if flat.contains(v) {
+                    rings.append(ring)
+                    ringAims.append(aim)
+                } else {
+                    rings += i == 0 ? [tip, ring] : [ring, tip]
+                    ringAims += i == 0 ? [cap, aim] : [aim, cap]
+                }
             } else {
-                let into = Self.unit(p[v] - p[run[i - 1]]), out = Self.unit(p[run[i + 1]] - p[v])
+                let before = run[i - 1], after = run[i + 1]
+                let into = Self.unit(p[v] - p[before]), out = Self.unit(p[after] - p[v])
                 let t = Self.unit(into + out)
                 guard t != .zero else { throw ModelingError("skin turns straight back on itself at point \(v)") }
+                // A bend of more than about 8 degrees gets a square ring a radius before and after it, as
+                // far as half the room to the rings beside it allows; a ring of less than a quarter radius is left out.
+                let sharp = Self.dot(into, out) < 0.99, lenA = length(before, v), lenB = length(v, after)
+                let roomA = Self.dot(p[v] - rings.last!.center, into)
+                let roomB = i + 1 == last && final != nil ? Self.dot(final!.ring.center - p[v], out) : 0.8 * lenB
+                let dA = min(r[v], 0.4 * lenA, 0.5 * roomA), dB = min(r[v], 0.4 * lenB, 0.5 * roomB)
+                if sharp && dA >= 0.25 * r[v] {
+                    let c = p[v] - into * dA, radius = r[v] + (r[before] - r[v]) * dA / lenA
+                    rings.append(Ring(center: c, t: into, s: preferred(into), radius: radius))
+                    ringAims.append(Aim(anchor: c, distance: radius, slide: true))
+                }
                 // Widen across the bend as a mitre does, at most twice.
                 rings.append(Ring(center: p[v], t: t, s: preferred(t), radius: r[v], bend: Self.unit(out - into),
                                   widen: 1 / max(Self.dot(t, out), 0.5)))
+                // The wall round a bend: where the tubes of both links and the ball of the point end.
+                ringAims.append(Aim(anchor: p[v], distance: r[v], shapes: [
+                    SkinShape(p[v], r[v], p[v], r[v]), SkinShape(p[before], r[before], p[v], r[v]), SkinShape(p[v], r[v], p[after], r[after])],
+                    slide: true))
+                if sharp && dB >= 0.25 * r[v] {
+                    let c = p[v] + out * dB, radius = r[v] + (r[after] - r[v]) * dB / lenB
+                    rings.append(Ring(center: c, t: out, s: preferred(out), radius: radius))
+                    ringAims.append(Aim(anchor: c, distance: radius, slide: true))
+                }
             }
         }
+        let end = rings.count - 1
         // Carry the first ring's side along the run without twisting, then spread the turn the far end needs.
         var sides = [rings[0].s], along = [0.0]
-        for i in 1...last {
+        for i in 1...end {
             let v1 = rings[i].center - rings[i - 1].center, c1 = Self.dot(v1, v1)
             let s = sides[i - 1], tPrev = rings[i - 1].t
             let sl = s - v1 * (2 / c1 * Self.dot(v1, s)), tl = tPrev - v1 * (2 / c1 * Self.dot(v1, tPrev))
@@ -569,31 +755,102 @@ struct SkinMesher {
             sides.append(Self.unit(carried - rings[i].t * Self.dot(carried, rings[i].t)))
             along.append(along[i - 1] + c1.squareRoot())
         }
-        let t = rings[last].t, target = rings[last].s, carried = sides[last]
-        let free = jointRings[run[last] * count + run[last - 1]] == nil
-        let turn = free ? 0 : atan2(Self.dot(Self.cross(carried, target), t), Self.dot(carried, target))
+        let t = rings[end].t, target = rings[end].s, carried = sides[end]
+        let turn = final == nil ? 0 : atan2(Self.dot(Self.cross(carried, target), t), Self.dot(carried, target))
         let quarters = (turn / (.pi / 2)).rounded(), twist = turn - quarters * .pi / 2
         let shift = ((Int(quarters) % 4) + 4) % 4
         var ids: [[Int]] = []
-        for i in 0...last {
-            if i == 0, let joint = jointRings[run[0] * count + run[1]] {
+        for i in 0...end {
+            if i == 0, let joint = first {
                 ids.append(joint.ids)
-            } else if i == last, let joint = jointRings[run[i] * count + run[i - 1]] {
+            } else if i == end, let joint = final {
                 // This ring's corner c is the joint ring's corner 3 − (c − shift), its frame being reversed and turned.
                 ids.append((0..<4).map { c in joint.ids[3 - ((c - shift + 4) % 4)] })
             } else {
                 var ring = rings[i]
-                ring.s = Self.rotate(sides[i], about: ring.t, by: twist * along[i] / max(along[last], 1e-30))
+                ring.s = Self.rotate(sides[i], about: ring.t, by: twist * along[i] / max(along[end], 1e-30))
                 positions += ring.corners
+                aims += Array(repeating: ringAims[i]!, count: 4)
                 ids.append(Array(positions.count - 4..<positions.count))
             }
         }
-        for i in 0..<last {
+        for i in 0..<end {
             let a = ids[i], b = ids[i + 1]
             for c in 0..<4 { faces.append([a[c], a[(c + 1) % 4], b[(c + 1) % 4], b[c]]) }
         }
-        if jointRings[run[0] * count + run[1]] == nil { faces.append(ids[0].reversed()) }
-        if jointRings[run[last] * count + run[last - 1]] == nil { faces.append(ids[last]) }
+        if first == nil { faces.append(ids[0].reversed()) }
+        if final == nil { faces.append(ids[end]) }
+    }
+
+    // MARK: Fitting
+
+    /// Each vertex's ray, from its anchor through it, and how far along it the surface should be:
+    /// the aim's distance, or where the ray leaves the aim's shapes.
+    func rays(_ positions: [D3], _ aims: [Aim]) -> [Ray] {
+        zip(positions, aims).map { position, aim in
+            let direction = Self.unit(position - aim.anchor)
+            guard direction != .zero else { return Ray(anchor: position, direction: .zero, distance: 0, start: position) }
+            var reach = aim.distance
+            if !aim.shapes.isEmpty, let leaves = SkinShape.exit(aim.shapes, from: aim.anchor, along: direction) { reach = leaves }
+            return Ray(anchor: aim.anchor, direction: direction, distance: reach, slide: aim.slide, atLeast: aim.atLeast,
+                       start: aim.atLeast ? position : aim.anchor + direction * reach)
+        }
+    }
+
+    struct Ray {
+        var anchor: D3, direction: D3, distance: Double
+        var slide = false, atLeast = false
+        var start: D3
+    }
+
+    /// Positions whose Catmull-Clark limit points lie their ray's distance out
+    /// along it: start at that distance and move each vertex by what its limit
+    /// point misses, until every miss is under a millionth of the size. A
+    /// vertex that slides moves only along its ray, so a ring keeps its place
+    /// and only widens or narrows; one held at least that far never moves in.
+    static func fitted(_ positions: [D3], faces: [[Int]], rays: [Ray], size: Double) -> [D3] {
+        let n = positions.count
+        var around = [[Int]](repeating: [], count: n), linked = [[Int]](repeating: [], count: n)
+        for (f, face) in faces.enumerated() {
+            for (k, v) in face.enumerated() {
+                around[v].append(f)
+                linked[v] += [face[(k + 1) % face.count], face[(k + face.count - 1) % face.count]]
+            }
+        }
+        // The limit point of a vertex of valence m, with face centroids c and edge neighbours e:
+        // ((m² − m) v + 2 Σe + 4 Σc) / (m (m + 5)), exact for quads.
+        var stencils: [[(Int, Double)]] = []
+        stencils.reserveCapacity(n)
+        for v in 0..<n {
+            let edges = Array(Set(linked[v])).sorted(), m = Double(edges.count)
+            guard edges.count >= 3 else { stencils.append([(v, 1)]); continue }
+            var weight: [Int: Double] = [v: (m * m - m) / (m * (m + 5))]
+            for e in edges { weight[e, default: 0] += 2 / (m * (m + 5)) }
+            for f in around[v] {
+                let share = 4 / (m * (m + 5)) / Double(faces[f].count)
+                for c in faces[f] { weight[c, default: 0] += share }
+            }
+            stencils.append(weight.keys.sorted().map { ($0, weight[$0]!) })
+        }
+        var x = rays.map(\.start)
+        for _ in 0..<400 {
+            var worst = 0.0, next = x
+            for v in 0..<n where rays[v].direction != .zero {
+                let ray = rays[v]
+                var limit = D3.zero
+                for (w, weight) in stencils[v] { limit += x[w] * weight }
+                var miss = ray.anchor + ray.direction * ray.distance - limit
+                if ray.slide { miss = ray.direction * Self.dot(miss, ray.direction) }
+                if ray.atLeast && Self.dot(miss, ray.direction) <= 0 { continue }
+                worst = max(worst, (miss * miss).sum().squareRoot())
+                next[v] = x[v] + miss
+            }
+            // A cage the limit map cannot settle keeps its unfitted positions.
+            guard worst.isFinite, worst < 10 * size else { return positions }
+            x = next
+            if worst < 1e-6 * size { break }
+        }
+        return x
     }
 
     /// Make mirrored vertices exact mirror images, when every vertex has a twin.
@@ -690,5 +947,74 @@ struct SkinHull {
                 if sides[a * n + b] != 1 || sides[b * n + a] != 1 { closed = false }
             }
         }
+    }
+}
+
+/// A ball, or the solid between two balls on a link whose width across the
+/// link changes evenly from one radius to the other, cut square at both ends:
+/// what a skin's surface should wrap at a point and along a link.
+struct SkinShape {
+    let a: D3, ra: Double, b: D3, rb: Double
+
+    init(_ a: D3, _ ra: Double, _ b: D3, _ rb: Double) {
+        (self.a, self.ra, self.b, self.rb) = (a, ra, b, rb)
+    }
+
+    /// Where the ray from `origin` along unit `direction` first leaves the
+    /// union of `shapes`, if the origin is inside one of them.
+    static func exit(_ shapes: [SkinShape], from origin: D3, along direction: D3) -> Double? {
+        let spans = shapes.compactMap { $0.span(from: origin, along: direction) }.sorted { $0.0 < $1.0 || ($0.0 == $1.0 && $0.1 < $1.1) }
+        var end = 0.0
+        for (enter, leave) in spans {
+            guard enter <= end + 1e-12 else { break }
+            end = max(end, leave)
+        }
+        return end > 0 ? end : nil
+    }
+
+    /// The part of the ray, t ≥ 0, inside this shape. It is convex, so the
+    /// part is one interval: found by searching for the deepest point and
+    /// then bisecting toward each side.
+    func span(from o: D3, along d: D3) -> (Double, Double)? {
+        let axis = b - a, length = (axis * axis).sum().squareRoot()
+        if length < 1e-12 {
+            let w = o - a, half = SkinMesher.dot(w, d), c = SkinMesher.dot(w, w) - ra * ra, disc = half * half - c
+            guard disc >= 0 else { return nil }
+            let root = disc.squareRoot(), leave = -half + root
+            guard leave > 0 else { return nil }
+            return (max(-half - root, 0), leave)
+        }
+        let u = axis / length, slope = (rb - ra) / length
+        let w = o - a, s0 = SkinMesher.dot(w, u), ds = SkinMesher.dot(d, u)
+        let reach = (w * w).sum().squareRoot() + length + 2 * max(ra, rb)
+        var low = 0.0, high = reach
+        if abs(ds) < 1e-12 {
+            guard s0 >= 0, s0 <= length else { return nil }
+        } else {
+            let t0 = -s0 / ds, t1 = (length - s0) / ds
+            low = max(low, min(t0, t1))
+            high = min(high, max(t0, t1))
+        }
+        guard low <= high else { return nil }
+        // How far outside the cone round the axis a point of the ray is; negative inside.
+        func outside(_ t: Double) -> Double {
+            let q = w + d * t, along = SkinMesher.dot(q, u), across = q - u * along
+            return (across * across).sum().squareRoot() - (ra + slope * along)
+        }
+        var (x0, x1) = (low, high)
+        let golden = (5.0.squareRoot() - 1) / 2
+        for _ in 0..<100 {
+            let m0 = x1 - golden * (x1 - x0), m1 = x0 + golden * (x1 - x0)
+            if outside(m0) <= outside(m1) { x1 = m1 } else { x0 = m0 }
+        }
+        let deepest = (x0 + x1) / 2
+        guard outside(deepest) <= 0 else { return nil }
+        func edge(_ inside: Double, _ beyond: Double) -> Double {
+            if outside(beyond) <= 0 { return beyond }
+            var (i, o) = (inside, beyond)
+            for _ in 0..<64 { let m = (i + o) / 2; if outside(m) <= 0 { i = m } else { o = m } }
+            return i
+        }
+        return (edge(deepest, low), edge(deepest, high))
     }
 }
