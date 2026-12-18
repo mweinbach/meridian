@@ -328,41 +328,47 @@ struct SkinLocalSubdiv {
         return val
     }
 
-    mutating func closest(to query: D3, faces: [Int], positions pos: [D3]) -> (position: D3, distance: Double)? {
+    mutating func closestFace(to query: D3, face f: Int, positions pos: [D3]) -> (position: D3, distanceSq: Double) {
         var bestSq = Double.infinity, bestPos = D3.zero
         @inline(__always) func checkTri(_ a: D3, _ b: D3, _ c: D3) {
             let (q, dSq) = Self.closestTriSq(query, a, b, c)
             if dSq < bestSq { bestSq = dSq; bestPos = q }
         }
+        let s = topo.fStart[f], e = topo.fStart[f + 1]
+        let vf = getV2F(f, pos)
+        let pF1 = getF1(f, pos)
+        for c in s..<e {
+            let cn = c + 1 == e ? s : c + 1
+            let cp = c == s ? e - 1 : c - 1
+            let v = topo.fVerts[c], ec = topo.fEdges[c], ep = topo.fEdges[cp]
+            let p00 = getV2V(v, pos)
+            let p20 = getV2E(ec, pos)
+            let p22 = vf
+            let p02 = getV2E(ep, pos)
+            let p11 = getF2(c, face: f, pos)
+            let pV1 = getV1(v, pos), pEc1 = getE1(ec, pos), pEp1 = getE1(ep, pos)
+            let twc = topo.cTwin[c], twp = topo.cTwin[cp]
+            let fc = topo.eFace0[ec] == f ? topo.eFace1[ec] : topo.eFace0[ec]
+            let fp = topo.eFace0[ep] == f ? topo.eFace1[ep] : topo.eFace0[ep]
+            let f2cTwin = twc >= 0 ? getF2(cornerNext(twc, face: fc), face: fc, pos) : p11
+            let f2pTwin = twp >= 0 ? getF2(twp, face: fp, pos) : p11
+            let p10 = (pV1 + pEc1 + p11 + f2cTwin) * 0.25
+            let p21 = (pEc1 + pF1 + p11 + getF2(cn, face: f, pos)) * 0.25
+            let p12 = (pF1 + pEp1 + p11 + getF2(cp, face: f, pos)) * 0.25
+            let p01 = (pEp1 + pV1 + p11 + f2pTwin) * 0.25
+            checkTri(p00, p10, p11); checkTri(p00, p11, p01)
+            checkTri(p10, p20, p21); checkTri(p10, p21, p11)
+            checkTri(p11, p21, p22); checkTri(p11, p22, p12)
+            checkTri(p01, p11, p12); checkTri(p01, p12, p02)
+        }
+        return (bestPos, bestSq)
+    }
+
+    mutating func closest(to query: D3, faces: [Int], positions pos: [D3]) -> (position: D3, distance: Double)? {
+        var bestSq = Double.infinity, bestPos = D3.zero
         for f in faces {
-            let s = topo.fStart[f], e = topo.fStart[f + 1]
-            let vf = getV2F(f, pos)
-            let pF1 = getF1(f, pos)
-            for c in s..<e {
-                let cn = c + 1 == e ? s : c + 1
-                let cp = c == s ? e - 1 : c - 1
-                let v = topo.fVerts[c], ec = topo.fEdges[c], ep = topo.fEdges[cp]
-                let p00 = getV2V(v, pos)
-                let p20 = getV2E(ec, pos)
-                let p22 = vf
-                let p02 = getV2E(ep, pos)
-                let p11 = getF2(c, face: f, pos)
-                let pV1 = getV1(v, pos), pEc1 = getE1(ec, pos), pEp1 = getE1(ep, pos)
-                let twc = topo.cTwin[c], twp = topo.cTwin[cp]
-                let fc = topo.eFace0[ec] == f ? topo.eFace1[ec] : topo.eFace0[ec]
-                let fp = topo.eFace0[ep] == f ? topo.eFace1[ep] : topo.eFace0[ep]
-                let f2cTwin = twc >= 0 ? getF2(cornerNext(twc, face: fc), face: fc, pos) : p11
-                let f2pTwin = twp >= 0 ? getF2(twp, face: fp, pos) : p11
-                let p10 = (pV1 + pEc1 + p11 + f2cTwin) * 0.25
-                let p21 = (pEc1 + pF1 + p11 + getF2(cn, face: f, pos)) * 0.25
-                let p12 = (pF1 + pEp1 + p11 + getF2(cp, face: f, pos)) * 0.25
-                let p01 = (pEp1 + pV1 + p11 + f2pTwin) * 0.25
-                // 4 subquads = 8 triangles
-                checkTri(p00, p10, p11); checkTri(p00, p11, p01)
-                checkTri(p10, p20, p21); checkTri(p10, p21, p11)
-                checkTri(p11, p21, p22); checkTri(p11, p22, p12)
-                checkTri(p01, p11, p12); checkTri(p01, p12, p02)
-            }
+            let (q, dSq) = closestFace(to: query, face: f, positions: pos)
+            if dSq < bestSq { bestSq = dSq; bestPos = q }
         }
         return bestSq.isFinite ? (bestPos, bestSq.squareRoot()) : nil
     }

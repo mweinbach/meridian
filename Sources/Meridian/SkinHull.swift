@@ -23,31 +23,40 @@ struct SkinHull {
         var scale = 1e-12
         for v in q { scale = max(scale, (v * v).sum().squareRoot()) }
         let eps = 1e-9 * scale
+        let tie = 1e-5 * scale
 
-        // 1. Seed tetrahedron: pick 4 maximally spread non-coplanar vertices deterministically.
+        // 1. Seed tetrahedron: pick 4 maximally spread non-coplanar vertices deterministically,
+        //    breaking near-ties by vertex index so tiny rounding changes cannot flip the seed.
         var i0 = 0
         for i in 1..<n {
-            if q[i].x < q[i0].x || (q[i].x == q[i0].x && q[i].y < q[i0].y) { i0 = i }
+            let dx = q[i].x - q[i0].x
+            if dx < -tie { i0 = i; continue }
+            if abs(dx) <= tie {
+                let dy = q[i].y - q[i0].y
+                if dy < -tie { i0 = i; continue }
+                if abs(dy) <= tie && q[i].z < q[i0].z - tie { i0 = i }
+            }
         }
         var i1 = -1, bestD = -1.0
         for i in 0..<n where i != i0 {
-            let d = ((q[i] - q[i0]) * (q[i] - q[i0])).sum()
-            if d > bestD { bestD = d; i1 = i }
+            let d = ((q[i] - q[i0]) * (q[i] - q[i0])).sum().squareRoot()
+            if d > bestD + tie { bestD = d; i1 = i }
         }
-        guard i1 >= 0, bestD > eps * eps else { return }
+        guard i1 >= 0, bestD > eps else { return }
         let e01 = q[i1] - q[i0]
         var i2 = -1, bestA = -1.0
+        let areaTie = tie * scale
         for i in 0..<n where i != i0 && i != i1 {
             let c = SkinMesher.cross(e01, q[i] - q[i0])
-            let a = (c * c).sum()
-            if a > bestA { bestA = a; i2 = i }
+            let a = (c * c).sum().squareRoot()
+            if a > bestA + areaTie { bestA = a; i2 = i }
         }
-        guard i2 >= 0, bestA > eps * eps * eps * eps else { return }
+        guard i2 >= 0, bestA > eps * eps else { return }
         let baseN = SkinMesher.unit(SkinMesher.cross(e01, q[i2] - q[i0]))
         var i3 = -1, bestH = -1.0
         for i in 0..<n where i != i0 && i != i1 && i != i2 {
             let h = abs(SkinMesher.dot(baseN, q[i] - q[i0]))
-            if h > bestH { bestH = h; i3 = i }
+            if h > bestH + tie { bestH = h; i3 = i }
         }
         guard i3 >= 0, bestH > eps else { return }
 
@@ -78,7 +87,7 @@ struct SkinHull {
                 let qi = q[i]
                 for t in tris.indices where tris[t].alive {
                     let d = SkinMesher.dot(tris[t].n, qi - q[tris[t].a])
-                    if d > bestDist {
+                    if d > (bestV < 0 ? bestDist : bestDist + tie) {
                         bestDist = d; bestV = i; seedT = t
                     }
                 }
@@ -153,7 +162,7 @@ struct SkinHull {
         func find(_ x: Int) -> Int {
             var x = x; while parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x] }; return x
         }
-        let coplanarCos = 1.0 - 1e-10
+        let coplanarCos = 1.0 - 1e-8
         for (i, tr) in alive.enumerated() {
             for (a, b) in [(tr.b, tr.a), (tr.c, tr.b), (tr.a, tr.c)] {
                 guard let j = edgeOwner[a * n + b], j > i else { continue }
@@ -218,6 +227,17 @@ struct SkinHull {
             facets.append(cleaned)
             normals.append(outward)
         }
+        // Canonicalize each facet to start at its smallest vertex index and sort lexicographically
+        // so downstream pairing never depends on incremental insertion order or union-find roots.
+        for i in facets.indices {
+            let f = facets[i]
+            var k0 = 0
+            for k in 1..<f.count where f[k] < f[k0] { k0 = k }
+            if k0 != 0 { facets[i] = Array(f[k0...] + f[..<k0]) }
+        }
+        let order = facets.indices.sorted { SkinMesher.lexLess(facets[$0], facets[$1]) }
+        facets = order.map { facets[$0] }
+        normals = order.map { normals[$0] }
         for facet in facets { for v in facet { corner[v] = strict[v] } }
         var sides: [Int: Int] = [:]
         for facet in facets { for c in facet.indices { sides[facet[c] * n + facet[(c + 1) % facet.count], default: 0] += 1 } }
