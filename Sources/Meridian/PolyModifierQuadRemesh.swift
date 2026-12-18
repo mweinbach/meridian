@@ -10,7 +10,9 @@ extension PolyEdit {
         "adaptive": "0...1, smaller quads where the surface bends, default 0",
         "sharp": "keep creases, marked sharp edges and part borders as edge lines, default true",
         "angle": "radians, 0.05...π: an edge bent more than this is a crease, default 40°",
-        "axis": "x | y | z: keep the positive side of that plane and mirror it",
+        "axis": "x | y | z: keep one side of that plane and mirror it",
+        "sides": "with axis: positive (default) or negative, the side kept; or average, which evens out a nearly symmetric sculpt first",
+        "transfer": "carry the input's UVs onto the quads, default false",
         "guides": "lines the quads run along: [{points: [[x,y,z],…], strength: 0...1}]",
         "density": "per vertex, 0.1...10: how many times finer the quads are there",
         "select": "edges to follow as guide lines, or faces or vertices where quads are finer",
@@ -20,7 +22,8 @@ extension PolyEdit {
     /// The options the entry's own fields spell, before `select` adds to them.
     var quadRemeshOptions: QuadRemeshOptions {
         QuadRemeshOptions(quads: count, edgeLength: modifier.size, adaptive: modifier.adaptive ?? 0, sharp: modifier.sharp ?? true,
-                          sharpAngle: angle ?? 40 * .pi / 180, symmetry: axis, guides: modifier.guides ?? [], density: modifier.density ?? [])
+                          sharpAngle: angle ?? 40 * .pi / 180, symmetry: axis, symmetrySide: modifier.sides, guides: modifier.guides ?? [],
+                          density: modifier.density ?? [], transfer: modifier.transfer ?? false)
     }
 
     func validateQuadRemesh() throws {
@@ -28,7 +31,8 @@ extension PolyEdit {
             // The stack's names for the two sizes, in place of the options' own.
             throw ModelingError(error.description.replacingOccurrences(of: "quads or edgeLength", with: "count or size")
                 .replacingOccurrences(of: "edgeLength", with: "size").replacingOccurrences(of: "quads must", with: "count must")
-                .replacingOccurrences(of: "sharpAngle", with: "angle").replacingOccurrences(of: "symmetry", with: "axis"))
+                .replacingOccurrences(of: "sharpAngle", with: "angle").replacingOccurrences(of: "symmetrySide", with: "sides")
+                .replacingOccurrences(of: "symmetry", with: "axis"))
         }
         if let amount, !(0.1...10).contains(amount) { throw ModelingError("quadRemesh amount must be 0.1...10") }
         guard amount == nil || select != nil else { throw ModelingError("quadRemesh amount needs a select of faces or vertices") }

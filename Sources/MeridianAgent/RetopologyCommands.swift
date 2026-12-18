@@ -15,10 +15,12 @@ extension Catalog {
             "adaptive": "0...1, how much smaller quads get where the surface bends, default 0",
             "sharp": "keep creases, marked sharp edges and part borders as edge lines, default true. Open borders always are",
             "sharpAngle": "degrees, 3...180: an edge bent more than this is a crease, default 40",
-            "symmetry": "x, y or z: keep the positive side of that plane through the object's origin and mirror it, with an edge loop on the plane",
+            "symmetry": "x, y or z: keep one side of that plane through the object's origin and mirror it, with an edge loop on the plane",
+            "symmetrySide": "with symmetry: positive (default) or negative, the side kept; or average, which first moves every point halfway to the mirror image of the other side, for a nearly symmetric sculpt",
             "guides": "lines the quads should run along, in object space: [{points: [[x,y,z],…], strength: 0...1 (default 1)}], at most 256",
             "density": "per vertex of the source, 0.1...10: how many times finer the quads are there. For a shape, one value per vertex of its polygons",
-            "unwrap": "give the result a texture layout; without it the result has no UVs. Default false",
+            "transfer": "carry the source's UVs onto the quads, each face from one source chart. Parts are carried either way. Default false",
+            "unwrap": "give the result a texture layout; without it or transfer the result has no UVs. Default false",
             "target": "with as shape: make the source the shape's retopology target, so later polygon edits land on its surface. Default false",
             "offset": "with target: metres the cage keeps above the source surface, default 0"
         ]),
@@ -48,7 +50,7 @@ extension Catalog {
         switch name {
         case "part" where operation == "retopologyTarget": shape = ["type": .array([.string("integer"), .string("string")]), "minimum": .integer(0)]
         case "part": shape = ["type": .string("integer"), "minimum": .integer(0)]
-        case "overwrite", "sharp", "unwrap", "clear": shape = ["type": .string("boolean")]
+        case "overwrite", "sharp", "unwrap", "clear", "transfer": shape = ["type": .string("boolean")]
         case "target" where operation == "retopologizeMesh": shape = ["type": .string("boolean")]
         case "target": shape = ["type": .string("string"), "pattern": .string(#"\S"#)]
         case "offset": shape = number(-1e6, 1e6)
@@ -56,6 +58,7 @@ extension Catalog {
         case "upTo": shape = ["type": .string("integer"), "minimum": .integer(0)]
         case "as": shape = choice(["model", "shape"])
         case "symmetry": shape = choice(["x", "y", "z"])
+        case "symmetrySide": shape = choice(QuadRemeshOptions.sides)
         case "quads": shape = number(Double(QuadRemeshOptions.quadRange.lowerBound), Double(QuadRemeshOptions.quadRange.upperBound), integer: true)
         case "edgeLength": shape = number(1e-6, 1e6)
         case "adaptive": shape = number(0, 1)
@@ -119,12 +122,15 @@ extension AgentSession {
         guard degrees.isFinite, (3...180).contains(degrees) else { throw Fault("sharpAngle must be 3...180 degrees") }
         options.sharpAngle = degrees == 40 ? options.sharpAngle : degrees * .pi / 180
         options.symmetry = try a.optionalString("symmetry")
+        options.symmetrySide = try a.optionalString("symmetrySide")
+        options.transfer = try a.bool("transfer", default: false)
         options.guides = try a.patch("guides", nil) ?? []
         options.density = try a.patch("density", nil) ?? []
         let unwrap = try a.bool("unwrap", default: false)
         let targeted = try a.bool("target", default: false)
         guard kind == "shape" || (!targeted && a.fields["offset"] == nil) else { throw Fault("target and offset go with as shape") }
         guard targeted || a.fields["offset"] == nil else { throw Fault("offset goes with target") }
+        guard !(unwrap && options.transfer) else { throw Fault("Choose unwrap or transfer for the UVs, not both") }
 
         // What to rebuild, and the material of each of its parts.
         var materials: [Material] = []

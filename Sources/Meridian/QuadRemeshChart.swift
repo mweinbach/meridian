@@ -9,6 +9,8 @@ struct QuadChart {
     let frames: QuadFrames
     /// Angle of the u direction in each triangle. v is a quarter turn on.
     var heading: [Double]
+    /// The field's direction of each feature line, per half-edge.
+    let lineAngle: [Double]
     /// Quarter turns of the coordinates across each half-edge; zero except on cuts.
     var turn: [Int8]
     var isCut: [Bool]
@@ -30,6 +32,7 @@ struct QuadChart {
     init(_ mesh: QuadSurface, _ frames: QuadFrames, _ field: QuadField) throws {
         self.mesh = mesh
         self.frames = frames
+        lineAngle = field.lineAngle
         let faces = mesh.triangleCount
         // Comb the crosses along a spanning tree of triangles; other edges are cut candidates.
         var comb = [Int](repeating: -1, count: faces), tree = [Bool](repeating: false, count: mesh.corner.count)
@@ -186,7 +189,7 @@ struct QuadChart {
 
     /// The coordinate that stays constant along a feature edge.
     func constantCoordinate(_ h: Int) -> Int {
-        let quarters = Int(((frames.angle[h] - heading[h / 3]) / (.pi / 2)).rounded())
+        let quarters = Int(((lineAngle[h] - heading[h / 3]) / (.pi / 2)).rounded())
         return quarters % 2 == 0 ? 1 : 0
     }
 

@@ -28,6 +28,10 @@ struct QuadOutcome {
     var lines: [UInt8] = []
     /// Faces a repair added where the grid did not close.
     var repaired = 0
+    /// Middles of the repaired faces, and those and the middles of the working triangles the grid folded over.
+    var repairedPlaces: [D3] = [], trouble: [D3] = []
+    /// Changes the cleanup made to cancel irregular vertices.
+    var cancelled = 0
 }
 
 /// The remesher proper, on one connected surface held as plain arrays:
@@ -111,6 +115,10 @@ enum QuadRemesher {
         note("working surface \(work.triangleCount) triangles")
         guard work.triangleCount >= 4 else { throw ModelingError("The surface is too small for quads of that size") }
 
+        var lines = 0, pins = 0
+        for h in work.corner.indices where work.feature[h] && work.twin[h] > Int32(h) { lines += 1 }
+        for v in 0..<work.vertexCount where mesher.pinned[v] { pins += 1 }
+        note("\(lines) feature edges, \(pins) pinned vertices")
         let frames = QuadFrames(work)
         var pulls = QuadField.bending(work, frames, rounds: 4)
         for t in pulls.indices {
@@ -121,15 +129,25 @@ enum QuadRemesher {
         let field = QuadField(work, frames, pulls: pulls, threads: threads)
         note("field with \(field.index.filter { $0 != 0 }.count) singular vertices")
         let chart = try QuadChart(work, frames, field)
+        note("chart: \(chart.unknowns) raw whole unknowns, \(chart.realCount) real")
         let grid = try layout(chart, quads: plan.quads, threads: threads, note: note)
         var cage = grid.cage(pinned: mesher.pinned)
         note("\(cage.quads.count) quads, \(cage.broken) cells open")
         let repaired = cage.close()
+        note("\(repaired) repaired")
+        let patched = cage.quads.suffix(repaired).map { quad -> D3 in
+            let corners = (0..<(quad[3] < 0 ? 3 : 4)).map { cage.position[Int(quad[$0])] }
+            return corners.reduce(D3.zero, +) / Double(corners.count)
+        }
+        let folded = grid.flipped.map { t in (0..<3).reduce(D3.zero) { $0 + work.position[Int(work.corner[3 * t + $1])] } / 3 }
         cage.untangle()
+        let cancelled = cage.cancelIrregularPairs()
+        note("\(cancelled) irregular pairs cancelled")
         cage.settle(rounds: 4, threads: threads, onto: onSource)
         let turned = cage.unfold(rounds: 8, nearest: nearest)
         note("\(turned) faces against the surface")
-        return QuadOutcome(position: cage.position, faces: cage.quads, lines: cage.lines, repaired: repaired)
+        return QuadOutcome(position: cage.position, faces: cage.quads, lines: cage.lines, repaired: repaired,
+                           repairedPlaces: patched, trouble: patched + folded, cancelled: cancelled)
     }
 
     /// Add each guide's direction to the pull of the triangles within a quad and a half of it.
@@ -185,6 +203,7 @@ enum QuadRemesher {
         var best: (grid: QuadGrid, folds: Int, off: Bool)?
         for pass in 0..<6 {
             let solve = QuadSolve(chart, stiff: stiff, threads: threads)
+            note("pass \(pass): solved, \(solve.free.count) free whole unknowns")
             if separation == nil { separation = QuadSeparation(solve) }
             var grid: QuadGrid?
             for _ in 0..<3 {

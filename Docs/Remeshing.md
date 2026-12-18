@@ -178,6 +178,7 @@ This sculpts a small idol as a blended form, builds a symmetric 1,500-quad cage 
 {"op":"inspectMesh","source":"IdolLow","merge":true}
 {"op":"shape","name":"Knob","kind":"sphere","radius":0.3,"segments":32,"edits":[{"kind":"quadRemesh","count":300}]}
 {"op":"shapeTopology","name":"Knob"}
+{"op":"retopologizeMesh","name":"IdolEven","source":"Idol","quads":800,"symmetry":"x","symmetrySide":"average","as":"shape"}
 {"op":"put","name":"Idol","mesh":"IdolLow","position":[0,0.3,-3]}
 {"op":"save"}
 ```
@@ -193,7 +194,7 @@ ws="$(mktemp -d)"
 
 The sculpt is one closed shell of 107,940 triangles. `IdolCage` comes back as 1,444 quads and no triangles on 1,446 vertices, closed, with 40 irregular vertices: three or five quads meet at the ends of the horns, hands and feet, at the shoulders and at the crotch, and four everywhere else. Quad corners are 5.8° from a right angle on average and 15.9° at the 95th percentile. No point of either surface is farther than 14 mm from the other, a third of the 40 mm mean edge. Because `symmetry` is `x`, the left half is the exact mirror of the right, and one edge loop runs up the middle on the plane.
 
-`IdolLow` asks for 60 mm edges on flat parts and lets the quads shrink where the surface bends. It has 1,502 quads, written to a GLB as 3,004 triangles, closed and oriented, with a texture layout of 40 charts. `Knob` shows the same remesher as a live stack entry: the 32-segment sphere becomes 294 quads on 296 vertices, and it rebuilds when the sphere's own fields change.
+`IdolLow` asks for 60 mm edges on flat parts and lets the quads shrink where the surface bends. It has 1,502 quads, written to a GLB as 3,004 triangles, closed and oriented, with a texture layout of 40 charts. `Knob` shows the same remesher as a live stack entry: the 32-segment sphere becomes 294 quads on 296 vertices, and it rebuilds when the sphere's own fields change. `IdolEven` lets both halves of the idol count: every point is moved halfway to the mirror image of the other side before one side is rebuilt and mirrored.
 
 ### Where it runs
 
@@ -215,7 +216,9 @@ The sculpt is one closed shell of 107,940 triangles. `IdolCage` comes back as 1,
 | `adaptive` | 0…1, default 0 | how much smaller quads get where the surface bends. With `quads` the count holds and flat parts get larger quads. With `edgeLength` that length holds on flat parts and bent parts get more quads. Sizes change through pairs of irregular vertices, never through T-junctions. |
 | `sharp` | default true | keep creases, edges marked sharp and part borders as edge lines. Open borders always stay edge lines. |
 | `sharpAngle` | 0.05…π radians, default 40° | an edge bent more than this is a crease. |
-| `symmetry` | `x`, `y` or `z` | keep the positive side of that plane through the object's origin, rebuild it, and mirror it. Coordinates across the plane are exact negations and one edge loop lies on the plane. |
+| `symmetry` | `x`, `y` or `z` | rebuild one side of that plane through the object's origin and mirror it. Coordinates across the plane are exact negations and one edge loop lies on the plane. |
+| `symmetrySide` | `positive` (default), `negative` or `average`; only with `symmetry` | the side kept. `average` first moves every source point halfway to the mirror image of the surface across the plane, so both sides count. |
+| `transfer` | default false | carry the source's UVs onto the result, through the same function as `transferAttributes`. A corner past a chart's border carries on in that chart. |
 | `guides` | at most 256 | polylines on or near the surface, each with 2…4,096 `points` in object space and a `strength` 0…1 (default 1). Quads near a guide turn to run along it. |
 | `density` | 0.1…10 per vertex | how many times finer the quads are at each source vertex. Empty, or one value per vertex. |
 
@@ -227,7 +230,8 @@ The stack entry `quadRemesh` holds the same settings under the names every modif
 | `size` | `edgeLength` |
 | `angle` | `sharpAngle`, in radians |
 | `axis` | `symmetry` |
-| `adaptive`, `sharp`, `guides`, `density` | the same |
+| `sides` | `symmetrySide` |
+| `adaptive`, `sharp`, `guides`, `density`, `transfer` | the same |
 | `select` of edges | the selected edges, chained end to end, become guides of strength 1 |
 | `select` of faces or vertices, with `amount` 0.1…10 (default 2) | quads are `amount` times finer in the selection |
 
@@ -240,15 +244,23 @@ The stack entry `quadRemesh` holds the same settings under the names every modif
 | `part` | one zero-based part of a model. Without it all parts are rebuilt as one surface: part borders become edge lines and every quad keeps the material of the part under it. |
 | `as` | `model` (default) writes a GLB. `shape` registers an editable shape of kind `polygons` that holds the quads exactly. |
 | `path`, `overwrite` | as for the other [mesh tools](MeshTools.md). `overwrite` also allows replacing a shape of that name. |
-| `unwrap` | give the result a texture layout. Without it the result has no UVs. |
+| `unwrap` | give the result a new texture layout. Without it or `transfer` the result has no UVs; asking for both is refused. |
 
 The reply carries `quads`, `triangles`, `vertices`, `irregularVertices`, `repairedFaces`, `shells`, `droppedShells`, `filledHoles`, `flippedFaces`, `angleErrorMean` and `angleError95` in degrees, `distance` and `edgeLengthMean` in metres, the bounds `lower` and `upper`, and for a model `path` and `fileBytes`. `distance` is the greater of the two one-sided distances between result and source. With `unwrap` it adds `uv`, the layout report of `unwrapMesh`.
+
+`QuadRemeshReport` in Swift also names places, in object space: `repairedPlaces` holds the centre of each repaired face, one per `repairedFaces`, and `droppedLinePlaces` the middle of each crease line that was left out, one per `droppedLines`. Studio and an agent can point at them instead of searching the whole surface.
+
+A model written by `retopologizeMesh` keeps its quad edges: each GLB primitive carries `extras.meridianPolygonEdges`, one byte per triangle that says which of its sides are polygon edges, so model previews and Studio draw the quads and not the diagonals. Other GLB readers ignore it.
 
 ### How it works
 
 The source is checked and scaled to a unit size. Points closer together than a millionth of that size are joined and the slivers between them dropped, holes smaller than one quad are filled, vertices where two sheets touch are split, and shells wound inside out are turned for the work and turned back at the end. Each shell is then coarsened to an even triangle mesh several times finer than the wanted quads, with every vertex projected back onto the source.
 
 On that working mesh a cross field is smoothed: four directions per triangle that follow the principal curvature where the surface bends clearly, run along creases, borders and guides, and vary as little as possible elsewhere. Where the field cannot stay smooth it leaves an irregular vertex. The surface is cut open into a disc, and two coordinates are solved over it whose gradients follow the field and whose values are whole numbers at irregular vertices, across cuts and along edge lines. The integer lines of those coordinates are the edges of the quads, so loops close and no T-junction can appear. The quads are read off, the few openings the grid leaves are closed, and the cage is relaxed along the surface and projected onto the source. A face left facing against the source, as in a groove narrower than a quad, has its corners pulled to the middle of their neighbours until it faces out again.
+
+Then pairs of irregular vertices are cancelled with two changes that keep every face a quad: an edge between two quads is turned to the other diagonal of their hexagon, or a quad is collapsed across its diagonal. A change is made when it brings the vertices it touches closer to four quads each and leaves quads no further from square, judged by the worst corner, than the ones it removes. Vertices on edge lines and borders never change. Changes are tried in index order for up to six rounds, so the result depends on the cage alone. This thins the rings of alternating three and five that the rounding leaves around eyes and mouths.
+
+Crease lines are split where three or more meet and where they turn by more than 60°, and their directions are averaged over about a quad so that a wavy sculpted edge does not twist the field. When the grid cannot be laid out with every line, only the lines within one and a half quads of the faces that folded or needed repair are left out and the part is tried again, at most twice. Only when that still leaves more than one face in a hundred repaired is the part rebuilt with no lines at all.
 
 Work that runs in parallel is split into fixed blocks and combined in order, so the result is the same bytes for any thread count, on every run and platform.
 
@@ -258,25 +270,33 @@ Release build on Apple silicon (M5 Ultra, 36 cores), run with `MERIDIAN_MESH_BEN
 
 | Source | Triangles | Quads asked | Quads built | Irregular vertices | Angle error, mean and 95th | Time |
 |---|---|---|---|---|---|---|
-| Bumpy ring | 200,344 | 5,000 | 4,977 | 14 | 4.3° and 10.3° | 1.0 s |
-| Bumpy ring, one thread | 200,344 | 5,000 | 4,977 | 14 | 4.3° and 10.3° | 1.6 s |
-| Bumpy ring | 1,002,528 | 5,000 | 4,942 | 16 | 4.2° and 10.1° | 2.7 s |
-| Bumpy ring | 1,002,528 | 20,000 | 19,879 | 36 | 6.8° and 18.0° | 5.1 s |
-| Subdivided figure | 475,136 | 5,000 | 5,095 | 40 | 4.1° and 11.4° | 1.5 s |
+| Bumpy ring | 200,344 | 5,000 | 4,977 | 14 | 4.3° and 10.3° | 0.9 s |
+| Bumpy ring, one thread | 200,344 | 5,000 | 4,977 | 14 | 4.3° and 10.3° | 1.3 s |
+| Bumpy ring | 1,002,528 | 5,000 | 4,942 | 16 | 4.2° and 10.1° | 1.9 s |
+| Bumpy ring | 1,002,528 | 20,000 | 19,879 | 36 | 6.8° and 18.0° | 4.6 s |
+| Subdivided figure | 475,136 | 5,000 | 5,095 | 40 | 4.1° and 11.4° | 1.3 s |
 | Subdivided figure | 118,784 | 3,000 | 3,067 | 40 | 4.2° and 12.1° | 0.5 s |
 
 None of these results holds a triangle or a repaired face.
 
-Through `retopologizeMesh`, which also joins the model's parts, writes the result and measures it against the source, on sculpts made with `generateForm`:
+Dense sculpts and machined parts, run with `MERIDIAN_QUAD_PICTURES=<folder> swift test -c release --filter QuadRemeshPictures`, which also draws each result with its irregular vertices marked. "Before" is the remesher without the pair cancelling, the averaged line directions and the local dropping of crease lines; both values were measured on the same machine on the same day.
 
-| Source | Triangles | Quads built | Irregular vertices | Repaired faces | Time |
-|---|---|---|---|---|---|
-| Standing figure | 346,540 | 2,958 | 66 | 0 | 1.5 s |
-| Mug with a handle | 450,156 | 5,108 | 31 | 8 | 3.0 s |
-| Bust with eye sockets, mouth and surface noise | 619,848 | 4,025 | 118 | 17 | 6.0 s |
-| Gear with 24 teeth and seven bores | 821,986 | 4,927 | 362 | 3 | 19 s |
+Each cell gives the value before, then after.
 
-Time goes to three things. Coarsening the source costs about a second per half million triangles. The cross field and the grid grow with the number of quads. The whole numbers are solved in one dense system whose size is the number of irregular vertices, so a surface with hundreds of them, like the gear with fifteen to a tooth, takes several times longer than a smooth one of the same size.
+| Source | Triangles | Quads | Irregular vertices | Repaired faces | Flipped faces | Edges kept as lines | Distance, in mean edges | Time |
+|---|---|---|---|---|---|---|---|---|
+| Bust with eye sockets, mouth and surface noise | 619,848 | 4,025 / 4,098 | 118 / 86 | 17 / 3 | 1 / 1 | 0 / 21 | 1.05 / 1.65 | 4.2 / 5.1 s |
+| The same bust, `symmetry` `x` | 619,848 | 4,076 / 3,984 | 115 / 99 | 3 / 0 | 0 / 2 | 0 / 10 | 0.89 / 1.19 | 1.9 / 3.3 s |
+| Sculpted head with ears | 786,432 | 1,933 / 1,933 | 64 / 58 | 0 / 0 | 0 / 0 | 0 / 0 | 0.37 / 0.38 | 1.4 / 1.4 s |
+| Gear with 24 teeth and seven bores | 821,986 | 4,927 / 5,000 | 362 / 402 | 3 / 6 | 0 / 0 | 0 / 236 | 0.59 / 0.54 | 11.1 / 14.4 s |
+| Plate with holes and fillets | 460,410 | 3,020 / 2,952 | 60 / 46 | 18 / 0 | 0 / 0 | 159 / 92 | 0.24 / 0.35 | 1.1 / 1.8 s |
+| Mug with a handle | 179,034 | 4,898 / 5,133 | 28 / 32 | 9 / 0 | 1 / 0 | 340 / 136 | 0.17 / 0.47 | 1.2 / 2.2 s |
+| Lathed tube, 96 segments | 768 | 612 / 577 | 0 / 16 | 0 / 0 | 0 / 0 | 48 / 52 | 0.15 / 0.15 | 0.1 / 0.2 s |
+| Tunnel through a block | 180,072 | 1,476 / 1,548 | 22 / 16 | 1 / 0 | 0 / 0 | 12 / 0 | 0.22 / 0.20 | 0.5 / 1.0 s |
+
+On the bust the pair cancelling thins the rings of irregular vertices around the eyes and mouth, and the averaged line directions let 21 edges of the lips and eyelids stay edge lines where before every crease was dropped. The three faces still repaired, and the one flipped, sit where an eyeball meets its socket. On the plate and the mug every repaired face is gone, paid for with fewer edges kept: the creases near the trouble are left out and come out rounded. The tube's outer wall quads were 2.9 times wider than tall before and are at most 1.9 now: the wall gets more quads around than the bore, through eight pairs of irregular vertices on the end caps. Times are longer mostly because a part whose layout fails is tried again with fewer lines, and partly because other builds shared the machine.
+
+Time goes to three things. Coarsening the source costs about a second per half million triangles. The cross field and the grid grow with the number of quads. The whole numbers are solved in one dense system whose size is the number of irregular vertices, so a surface with hundreds of them, like the gear with fifteen to a tooth, takes several times longer than a smooth one of the same size; that solve now runs its row updates in parallel. The gear is laid out three times: once with every crease, then twice more with only the creases near its failures left out. Each try costs 3 to 4.5 s, of which the field is 0.5 to 1 s and the whole numbers 1 to 2.5 s.
 
 ### Limits
 
@@ -285,13 +305,16 @@ Time goes to three things. Coarsening the source costs about a second per half m
 - A shell smaller than two quads of the wanted size is left out and counted in `droppedShells`. If every shell is that small the request is refused.
 - A hole whose rim is shorter than four quad edges, so smaller than one quad, is closed and counted in `filledHoles`. Larger openings stay open, with an edge loop around them.
 - Features closer together than about two quad edges, such as thin fins or narrow grooves, are bridged or rounded off. Ask for more quads, or raise `density` there.
-- Dense networks of creases, such as gear teeth two quads wide, cost many irregular vertices: each tooth corner is one. When a part's creases cannot all be kept, it is rebuilt without them rather than failing: its edges then come out rounded over the width of a quad, and the first try is paid for in time. Ask for more quads to keep such edges.
-- A sculpt with surface noise whose parts meet in tight grooves, such as an eyeball set into its socket, gets loops around the eyes and mouth but more irregular vertices beside the grooves than a modeller would place, and quads that bridge a groove narrower than themselves. Faces that still face against the source there are counted in `flippedFaces`: 1 of 4,025 on the bust above, 0 on every other surface measured here.
-- Rings of very different length that meet without room between them for irregular vertices share one count around. A rod 1 m wide with a 0.2 m bore through it gets twelve quads around both walls, so the quads of the outer wall are four times wider than tall.
+- Dense networks of creases, such as gear teeth two quads wide, cost many irregular vertices: each tooth corner is one. When a part's creases cannot all be kept, the ones near the trouble are left out and the part is tried again: those edges come out rounded over the width of a quad, `droppedLines` counts them and each try is paid for in time. The gear keeps 236 edges of its outlines and loses most tooth tips. Ask for more quads to keep such edges.
+- The gear takes 14 s, over the 6 s wanted: three layouts of a surface with about 400 irregular vertices.
+- A sculpt with surface noise whose parts meet in tight grooves, such as an eyeball set into its socket, gets loops around the eyes and mouth but more irregular vertices beside the grooves than a modeller would place, and quads that bridge a groove narrower than themselves. Faces that still face against the source there are counted in `flippedFaces`: 1 of 4,098 on the bust above, 2 on its mirrored cage, 0 on every other surface measured here.
+- Rings of very different length get different counts around only through pairs of irregular vertices between them. A rod 1 m wide with a 0.2 m bore through it gets eight pairs on each end cap, and its outer wall quads are at most 1.9 times wider than tall.
+- On the noisy bust the cage lies farther from the source than before, 1.65 mean edges at worst against 1.05, where quads now bridge the eye grooves instead of folding into them.
 - A surface that cannot be laid out at the wanted count is refused with a message naming the piece. A different count usually works.
-- `symmetry` keeps the positive side of the plane and discards the other, so the source should be close to symmetric itself.
+- `symmetry` with `positive` or `negative` discards the other side, so the source should be close to symmetric itself. `average` keeps both but splits a difference between them: a part that is only on one side comes out at half strength on both.
 - Studio sets `density` through a face or vertex selection and has no density painting. An agent can pass per-vertex values directly.
-- The result carries positions, sharp edges and parts. UVs, vertex colours and skin weights of the source are not transferred.
+- The result carries positions, sharp edges and parts, and with `transfer` the UVs. Vertex colours and skin weights of the source are not transferred: a `PolyMesh` holds neither.
+- `unwrap` cuts its seams by the unwrapper's usual rules, not along quad loops.
 
 ## Drawing a cage by hand
 

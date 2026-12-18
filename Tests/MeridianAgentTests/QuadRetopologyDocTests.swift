@@ -23,7 +23,7 @@ final class QuadRetopologyDocTests: XCTestCase {
             XCTAssertTrue(response.ok, String(decoding: response.response, as: UTF8.self))
             results.append(try XCTUnwrap(JSONDecoder().decode(JSON.self, from: response.response).at("/result")))
         }
-        XCTAssertEqual(results.count, 10)
+        XCTAssertEqual(results.count, 11)
         XCTAssertEqual(try results[0].at("/triangles"), .integer(107_940))
         XCTAssertEqual(try results[0].at("/shells"), .integer(1))
 
@@ -61,5 +61,11 @@ final class QuadRetopologyDocTests: XCTestCase {
         XCTAssertEqual(try results[7].at("/topology/faces"), .integer(294))
         XCTAssertEqual(try results[7].at("/topology/vertices"), .integer(296))
         XCTAssertEqual(try results[7].at("/applied"), .integer(1))
+
+        // Both halves counted, and the result is still an exact mirror.
+        let even = results[8]
+        XCTAssertEqual(try even.at("/repairedFaces"), .integer(0))
+        XCTAssertEqual(try even.at("/lower/0")?.number ?? 1, -(try even.at("/upper/0")?.number ?? 0))
+        XCTAssertLessThan(try even.at("/distance")?.number ?? 1, try even.at("/edgeLengthMean")?.number ?? 0)
     }
 }

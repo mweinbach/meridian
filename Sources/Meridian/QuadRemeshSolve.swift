@@ -14,10 +14,12 @@ struct QuadSolve {
     /// Inverse of the dense system the free whole numbers obey, and its right side.
     private let inverse: [Double]
     private let pull: [Double]
+    private let threads: Int
 
     /// `stiff` weighs each triangle: raising it where a layout folded over irons the fold out.
     init(_ chart: QuadChart, stiff: [Double], threads: Int) {
         self.chart = chart
+        self.threads = max(1, threads)
         let mesh = chart.mesh, frames = chart.frames, n = chart.realCount, raw = chart.unknowns
         var entries = QuadEntries(), right = [Double](repeating: 0, count: n + raw)
         var terms: [(Int, Double)] = []
@@ -130,10 +132,13 @@ struct QuadSolve {
     /// value each must take; they are settled first, in order.
     func rounded(scale: Double, demands: [(form: QuadForm, value: Int)] = []) throws -> [Int] {
         let k = free.count
-        var x = relaxed(scale: scale), c = inverse, open = [Bool](repeating: true, count: k), result = [Int](repeating: 0, count: k)
+        var x = relaxed(scale: scale), c = inverse, result = [Int](repeating: 0, count: k)
+        // Rows and columns of settled unknowns fall to zero, so only the open ones are carried on.
+        var live = Array(0..<k)
+        let workers = self.threads
         func settle(_ a: [(Int, Double)], to value: Double) {
             var row = [Double](repeating: 0, count: k)
-            for (i, f) in a { for j in 0..<k { row[j] += f * c[i * k + j] } }
+            for (i, f) in a { for j in live { row[j] += f * c[i * k + j] } }
             var spread = 0.0, now = 0.0
             for (i, f) in a {
                 spread += f * row[i]
@@ -141,13 +146,19 @@ struct QuadSolve {
             }
             guard spread > 1e-12 else { return }
             let step = (value - now) / spread
-            c.withUnsafeMutableBufferPointer { c in
-                for i in 0..<k {
-                    x[i] += step * row[i]
-                    let s = row[i] / spread
-                    guard s != 0 else { continue }
-                    for j in 0..<k { c[i * k + j] -= s * row[j] }
+            for i in live { x[i] += step * row[i] }
+            let rows = live.filter { row[$0] != 0 }, columns = live, shared = row, divide = spread
+            c.withUnsafeMutableBufferPointer { buffer in
+                nonisolated(unsafe) let base = buffer.baseAddress!
+                let width = 32, jobs = (rows.count + width - 1) / width
+                let body: @Sendable (Int) -> Void = { job in
+                    for r in (job * width)..<min(rows.count, (job + 1) * width) {
+                        let i = rows[r], s = shared[i] / divide
+                        for j in columns { base[i * k + j] -= s * shared[j] }
+                    }
                 }
+                // Each row is updated by one job alone, so the result does not depend on the thread count.
+                if workers > 1 && jobs > 4 && columns.count >= 192 { _ = formParallelMap(jobs, threads: workers, body) } else { for job in 0..<jobs { body(job) } }
             }
         }
         for demand in demands {
@@ -155,14 +166,14 @@ struct QuadSolve {
         }
         for _ in 0..<k {
             var best = -1, gap = Double.infinity
-            for i in 0..<k where open[i] {
+            for i in live {
                 let d = abs(x[i] - x[i].rounded())
                 if d < gap - 1e-12 { (best, gap) = (i, d) }
             }
             guard best >= 0, abs(x[best]) < 1e9 else { throw ModelingError("The quad layout of this surface did not settle") }
-            open[best] = false
             result[best] = Int(x[best].rounded())
             settle([(best, 1)], to: Double(result[best]))
+            live.removeAll { $0 == best }
         }
         return result
     }

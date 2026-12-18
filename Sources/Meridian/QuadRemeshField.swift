@@ -59,6 +59,9 @@ struct QuadField {
     /// Quads missing around each vertex, compared to four on the inside and the flat count on a line:
     /// 1 where three meet, -1 where five meet.
     var index: [Int8]
+    /// Per feature half-edge, the angle in its triangle of the line's direction averaged over about a quad;
+    /// the edge's own angle elsewhere. The chart reads which coordinate stays constant from it.
+    var lineAngle: [Double]
 
     /// Directions and strengths of surface bending, smoothed over about a quad.
     static func bending(_ mesh: QuadSurface, _ frames: QuadFrames, rounds: Int) -> [QuadPull] {
@@ -103,15 +106,63 @@ struct QuadField {
         }
     }
 
+    /// Directions of the feature edges averaged along their line over half a wanted quad size either way, so that a
+    /// line jagged finer than the quads (a boolean seam, a crease through noise) does not set the cross turning.
+    /// The average stops at vertices where lines meet and at corners sharper than 30 degrees. Zero off the lines.
+    static func lineDirections(_ mesh: QuadSurface) -> [D3] {
+        var edges: [Int] = [], first = [Int32](repeating: -1, count: mesh.vertexCount)
+        var second = first, degree = [Int](repeating: 0, count: mesh.vertexCount)
+        for h in mesh.corner.indices where mesh.feature[h] && (mesh.twin[h] < 0 || Int(mesh.twin[h]) > h) {
+            for v in [Int(mesh.corner[h]), mesh.target(h)] {
+                if degree[v] == 0 { first[v] = Int32(edges.count) } else if degree[v] == 1 { second[v] = Int32(edges.count) }
+                degree[v] += 1
+            }
+            edges.append(h)
+        }
+        func ends(_ e: Int) -> (Int, Int) { (Int(mesh.corner[edges[e]]), mesh.target(edges[e])) }
+        func vector(_ e: Int) -> D3 { mesh.position[ends(e).1] - mesh.position[ends(e).0] }
+        var result = [D3](repeating: .zero, count: mesh.corner.count)
+        for e in edges.indices {
+            let own = vector(e), (a, b) = ends(e)
+            let reach = (mesh.size[a] + mesh.size[b]) / 4
+            var sum = own
+            for start in [a, b] {
+                var v = start, at = e, walked = QuadMath.length(own) / 2
+                while degree[v] == 2 && walked < reach {
+                    let next = Int(first[v]) == at ? Int(second[v]) : Int(first[v])
+                    guard next != e else { break }
+                    let (c, d) = ends(next), (g, k) = ends(at)
+                    let far = c == v ? d : c, back = g == v ? k : g
+                    let away = QuadMath.unit(mesh.position[far] - mesh.position[v]), behind = QuadMath.unit(mesh.position[back] - mesh.position[v])
+                    guard QuadMath.dot(away, behind) < -0.866 else { break }
+                    let step = vector(next), span = QuadMath.length(step)
+                    let weight = span > 0 ? min(1, (reach - walked) / span) : 0
+                    sum += step * (QuadMath.dot(step, own) < 0 ? -weight : weight)
+                    walked += span
+                    (v, at) = (far, next)
+                }
+            }
+            let h = edges[e]
+            result[h] = sum
+            if mesh.twin[h] >= 0 { result[Int(mesh.twin[h])] = sum }
+        }
+        return result
+    }
+
     /// Find the smoothest field that follows the feature lines exactly and
     /// the pulls as far as they are strong.
     init(_ mesh: QuadSurface, _ frames: QuadFrames, pulls: [QuadPull], threads: Int) {
         let count = mesh.triangleCount
         // Triangles on a feature line take its direction.
         var fixed = [D2?](repeating: nil, count: count), along = [Double](repeating: 0, count: count)
+        let lines = Self.lineDirections(mesh)
+        lineAngle = frames.angle
+        for h in mesh.corner.indices where mesh.feature[h] && lines[h] != .zero {
+            lineAngle[h] = frames.angle(h / 3, of: lines[h])
+        }
         for h in mesh.corner.indices where mesh.feature[h] && fixed[h / 3] == nil {
-            fixed[h / 3] = D2(cos(4 * frames.angle[h]), sin(4 * frames.angle[h]))
-            along[h / 3] = frames.angle[h]
+            fixed[h / 3] = D2(cos(4 * lineAngle[h]), sin(4 * lineAngle[h]))
+            along[h / 3] = lineAngle[h]
         }
         var size = [Double](repeating: 0, count: count), total = 0.0
         for t in 0..<count {
