@@ -316,7 +316,9 @@ enum StudioError: LocalizedError {
         Game.keep(sculpts: image.sculpts)
         if image.files == game.meridianAssets { try game.load(image.data) }
         else {
-            try game.load(image.data, assetRoot: image.root)
+            let unsaved = try unsavedSculpts(of: image)
+            defer { if let unsaved { try? FileManager.default.removeItem(at: unsaved) } }
+            try game.load(image.data, assetRoot: image.root, overlay: unsaved)
             root = image.root
         }
         if keepingCamera && camera.isValid { game.camera = camera }

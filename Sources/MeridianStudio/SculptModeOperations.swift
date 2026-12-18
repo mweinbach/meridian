@@ -237,6 +237,23 @@ extension Editor {
         syncSculptBench()
     }
 
+    /// A temporary folder with the files of the sculpts a checkpoint names that
+    /// are not on disk yet, as after Sculpt this before a save, for a restore to
+    /// read in place of the asset folder. Nil when every file is there.
+    func unsavedSculpts(of image: Checkpoint) throws -> URL? {
+        var folder: URL?
+        for name in image.files.keys.sorted() {
+            guard let asset = image.files[name], asset.kind == "sculpt", let sculpt = image.sculpts[name],
+                  !FileManager.default.fileExists(atPath: try SceneAsset.resolve(asset.path, root: image.root).path) else { continue }
+            let into = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("Meridian sculpts \(UUID().uuidString)")
+            folder = into
+            let file = try SceneAsset.resolve(asset.path, root: into)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try sculpt.fileData().write(to: file)
+        }
+        return folder
+    }
+
     /// Show the scene's sculpt in the viewport when no stroke or preview is under way.
     /// Leaves the mode when its object or sculpt is gone.
     func syncSculptBench() {
