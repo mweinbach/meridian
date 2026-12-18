@@ -113,7 +113,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
         "solidify": [.side, .even, .rim], "spin": [.sweep], "extrudeAlong": [.path, .sweep],
         "deform": [.sweep], "displace": [.texture, .seed, .size, .midlevel],
         "decimate": [.ratio, .lock, .quads], "repair": [.orient], "unwrap": [.seams, .stretch, .resolution, .margin],
-        "quadRemesh": [.size, .adaptive, .sharp, .guides, .density],
+        "quadRemesh": [.size, .adaptive, .sharp, .guides, .density, .sides, .transfer],
         "voxelRemesh": [.size, .resolution, .project, .smooth, .adaptivity, .shell, .transfer],
     ].merging(deformerAccepted) { a, b in a.union(b) }
 

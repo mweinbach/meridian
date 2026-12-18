@@ -28,6 +28,10 @@ struct QuadOutcome {
     var lines: [UInt8] = []
     /// Faces a repair added where the grid did not close.
     var repaired = 0
+    /// Middles of the repaired faces, and those and the middles of the working triangles the grid folded over.
+    var repairedPlaces: [D3] = [], trouble: [D3] = []
+    /// Changes the cleanup made to cancel irregular vertices.
+    var cancelled = 0
 }
 
 /// The remesher proper, on one connected surface held as plain arrays:
@@ -36,19 +40,7 @@ enum QuadRemesher {
     /// Triangles the working surface may have: about nine per quad.
     static let maximumQuads = 120_000
 
-    // LAB: tracing and taps for the research phase; removed before the lane ends.
-    static let tracing = ProcessInfo.processInfo.environment["MERIDIAN_QUAD_TRACE"] != nil
-    nonisolated(unsafe) static var tap: ((QuadSurface, [Int8]) -> Void)?
-    static func knob(_ name: String, _ fallback: Double) -> Double {
-        ProcessInfo.processInfo.environment["QK_" + name].flatMap { Double($0) } ?? fallback
-    }
-
-    static func run(_ source: QuadSurface, plan: QuadPlan, note given: (String) -> Void = { _ in }) throws -> QuadOutcome {
-        let began = DispatchTime.now().uptimeNanoseconds
-        func note(_ text: String) {
-            given(text)
-            if tracing { FileHandle.standardError.write(Data(String(format: "  [%.2f s] %@\n", Double(DispatchTime.now().uptimeNanoseconds - began) / 1e9, text).utf8)) }
-        }
+    static func run(_ source: QuadSurface, plan: QuadPlan, note: (String) -> Void = { _ in }) throws -> QuadOutcome {
         let threads = max(1, plan.threads)
         let area = (0..<source.triangleCount).reduce(0) { $0 + source.area($1) }
         guard area > 0 else { throw ModelingError("The surface to retopologize has no area") }
@@ -93,7 +85,7 @@ enum QuadRemesher {
             let turn = 3 * adaptive * bend[v] * plain
             return max(edge * share[v] / 6, min(edge * share[v] / (1 + turn * turn).squareRoot(), reach / max(bend[v], 1e-300)))
         }
-        var edge = plain, reach = knob("REACH", 1.5)
+        var edge = plain, reach = 1.5
         if let quads = plan.quads {
             let measured = mesher.mesh
             func count(_ edge: Double) -> Double {
@@ -128,7 +120,7 @@ enum QuadRemesher {
         for v in 0..<work.vertexCount where mesher.pinned[v] { pins += 1 }
         note("\(lines) feature edges, \(pins) pinned vertices")
         let frames = QuadFrames(work)
-        var pulls = QuadField.bending(work, frames, rounds: Int(knob("PULLROUNDS", 4)))
+        var pulls = QuadField.bending(work, frames, rounds: 4)
         for t in pulls.indices {
             let local = (0..<3).reduce(0) { $0 + work.size[Int(work.corner[3 * t + $1])] } / 3
             pulls[t].weight = min(1, pulls[t].weight * local)
@@ -136,7 +128,6 @@ enum QuadRemesher {
         follow(plan.guides, on: work, frames, &pulls)
         let field = QuadField(work, frames, pulls: pulls, threads: threads)
         note("field with \(field.index.filter { $0 != 0 }.count) singular vertices")
-        tap?(work, field.index)
         let chart = try QuadChart(work, frames, field)
         note("chart: \(chart.unknowns) raw whole unknowns, \(chart.realCount) real")
         let grid = try layout(chart, quads: plan.quads, threads: threads, note: note)
@@ -144,11 +135,19 @@ enum QuadRemesher {
         note("\(cage.quads.count) quads, \(cage.broken) cells open")
         let repaired = cage.close()
         note("\(repaired) repaired")
+        let patched = cage.quads.suffix(repaired).map { quad -> D3 in
+            let corners = (0..<(quad[3] < 0 ? 3 : 4)).map { cage.position[Int(quad[$0])] }
+            return corners.reduce(D3.zero, +) / Double(corners.count)
+        }
+        let folded = grid.flipped.map { t in (0..<3).reduce(D3.zero) { $0 + work.position[Int(work.corner[3 * t + $1])] } / 3 }
         cage.untangle()
+        let cancelled = cage.cancelIrregularPairs()
+        note("\(cancelled) irregular pairs cancelled")
         cage.settle(rounds: 4, threads: threads, onto: onSource)
         let turned = cage.unfold(rounds: 8, nearest: nearest)
         note("\(turned) faces against the surface")
-        return QuadOutcome(position: cage.position, faces: cage.quads, lines: cage.lines, repaired: repaired)
+        return QuadOutcome(position: cage.position, faces: cage.quads, lines: cage.lines, repaired: repaired,
+                           repairedPlaces: patched, trouble: patched + folded, cancelled: cancelled)
     }
 
     /// Add each guide's direction to the pull of the triangles within a quad and a half of it.

@@ -152,7 +152,7 @@ extension PolyEdit {
         func finite(_ v: V3?) -> Bool { v.map { max(abs($0.x), abs($0.y), abs($0.z)) <= 1e6 } != false }
         if let limit = e.limit, !(limit.isFinite && limit > 0 && limit <= 1e6) { throw ModelingError("\(kind) limit must be above 0 and at most 1000000") }
         if let gap = e.gap, !(gap.isFinite && abs(gap) <= 1e6) { throw ModelingError("\(kind) gap must be within ±1000000") }
-        if let sides = e.sides, !["both", "forward", "backward"].contains(sides) {
+        if kind != "quadRemesh", let sides = e.sides, !["both", "forward", "backward"].contains(sides) {
             throw ModelingError("\(kind) sides must be both, forward or backward")
         }
         if let border = e.border, !["along", "fixed", "free"].contains(border) {

@@ -34,19 +34,29 @@ public struct QuadRemeshOptions: Codable, Sendable, Equatable {
     public var sharp = true
     /// Radians, 0.05...π: an edge bent more than this is a crease (default 40°).
     public var sharpAngle: Float = 40 * .pi / 180
-    /// "x", "y" or "z": keep the positive side of that plane through the object's origin and mirror it.
+    /// "x", "y" or "z": keep one side of that plane through the object's origin and mirror it.
     public var symmetry: String?
+    /// With `symmetry`: which side is kept. "positive" (default) or "negative", or "average", which first moves
+    /// every point halfway to the mirror image of the other side, so a nearly symmetric sculpt counts on both sides.
+    public var symmetrySide: String?
     public var guides: [QuadRemeshGuide] = []
     /// Per vertex of the source, 0.1...10: how many times finer than elsewhere the quads are there. Empty for even.
     public var density: [Float] = []
+    /// Carry the source's UVs onto the quads, each face from one source chart (default false: no UVs).
+    /// Parts are carried either way.
+    public var transfer = false
 
     public init(quads: Int? = nil, edgeLength: Float? = nil, adaptive: Float = 0, sharp: Bool = true,
-                sharpAngle: Float = 40 * .pi / 180, symmetry: String? = nil, guides: [QuadRemeshGuide] = [], density: [Float] = []) {
+                sharpAngle: Float = 40 * .pi / 180, symmetry: String? = nil, symmetrySide: String? = nil, guides: [QuadRemeshGuide] = [],
+                density: [Float] = [], transfer: Bool = false) {
         (self.quads, self.edgeLength, self.adaptive, self.sharp) = (quads, edgeLength, adaptive, sharp)
-        (self.sharpAngle, self.symmetry, self.guides, self.density) = (sharpAngle, symmetry, guides, density)
+        (self.sharpAngle, self.symmetry, self.symmetrySide, self.guides, self.density) = (sharpAngle, symmetry, symmetrySide, guides, density)
+        self.transfer = transfer
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case quads, edgeLength, adaptive, sharp, sharpAngle, symmetry, guides, density }
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case quads, edgeLength, adaptive, sharp, sharpAngle, symmetry, symmetrySide, guides, density, transfer
+    }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "quad remesh options")
@@ -57,8 +67,10 @@ public struct QuadRemeshOptions: Codable, Sendable, Equatable {
         sharp = try c.decodeIfPresent(Bool.self, forKey: .sharp) ?? true
         sharpAngle = try c.decodeIfPresent(Float.self, forKey: .sharpAngle) ?? 40 * .pi / 180
         symmetry = try c.decodeIfPresent(String.self, forKey: .symmetry)
+        symmetrySide = try c.decodeIfPresent(String.self, forKey: .symmetrySide)
         guides = try c.decodeIfPresent([QuadRemeshGuide].self, forKey: .guides) ?? []
         density = try c.decodeIfPresent([Float].self, forKey: .density) ?? []
+        transfer = try c.decodeIfPresent(Bool.self, forKey: .transfer) ?? false
     }
 
     /// Only what differs from the defaults, so a saved entry stays short.
@@ -70,12 +82,15 @@ public struct QuadRemeshOptions: Codable, Sendable, Equatable {
         if !sharp { try c.encode(sharp, forKey: .sharp) }
         if sharpAngle != 40 * .pi / 180 { try c.encode(sharpAngle, forKey: .sharpAngle) }
         try c.encodeIfPresent(symmetry, forKey: .symmetry)
+        try c.encodeIfPresent(symmetrySide, forKey: .symmetrySide)
         if !guides.isEmpty { try c.encode(guides, forKey: .guides) }
         if !density.isEmpty { try c.encode(density, forKey: .density) }
+        if transfer { try c.encode(transfer, forKey: .transfer) }
     }
 
     public static let quadRange = 6...QuadRemesher.maximumQuads
     public static let guideLimit = 256, guidePointLimit = 4096
+    public static let sides = ["positive", "negative", "average"]
 
     /// Refuse anything out of range, saying what is allowed.
     public func validate() throws {
@@ -89,6 +104,10 @@ public struct QuadRemeshOptions: Codable, Sendable, Equatable {
         guard adaptive.isFinite, (0...1).contains(adaptive) else { throw ModelingError("adaptive must be 0...1") }
         guard sharpAngle.isFinite, (0.05...Float.pi).contains(sharpAngle) else { throw ModelingError("sharpAngle must be 0.05...π radians") }
         if let symmetry, !["x", "y", "z"].contains(symmetry) { throw ModelingError("symmetry must be x, y or z") }
+        if let symmetrySide {
+            guard Self.sides.contains(symmetrySide) else { throw ModelingError("symmetrySide must be positive, negative or average") }
+            guard symmetry != nil else { throw ModelingError("symmetrySide goes with symmetry") }
+        }
         guard guides.count <= Self.guideLimit else { throw ModelingError("At most \(Self.guideLimit) guides are followed") }
         for (i, guide) in guides.enumerated() {
             guard (2...Self.guidePointLimit).contains(guide.points.count) else {
@@ -111,6 +130,12 @@ public struct QuadRemeshReport: Codable, Sendable, Equatable {
     public var irregularVertices = 0
     /// Faces added where the grid of quads did not close by itself.
     public var repairedFaces = 0
+    /// The middle of each repaired face, in object space, on the side that was built.
+    public var repairedPlaces: [SIMD3<Float>] = []
+    /// Feature lines (creases, part borders) the quads could not follow and so do not run along, each from one
+    /// corner or junction to the next; and the middle of each, in object space.
+    public var droppedLines = 0
+    public var droppedLinePlaces: [SIMD3<Float>] = []
     public var shells = 0
     /// Pieces of the source left out because they were smaller than two quads.
     public var droppedShells = 0
@@ -131,7 +156,7 @@ public struct QuadRemeshReport: Codable, Sendable, Equatable {
 
 extension PolyMesh {
     /// Rebuild the surface out of quads that follow its shape: automatic retopology.
-    /// UVs are not carried; unwrap the result when it needs them.
+    /// UVs are carried with `transfer`; otherwise unwrap the result when it needs them.
     public func quadRemeshed(_ options: QuadRemeshOptions, threads: Int = ProcessInfo.processInfo.activeProcessorCount) throws -> PolyMesh {
         try quadRemeshedReporting(options, threads: threads).mesh
     }
@@ -145,7 +170,7 @@ extension PolyMesh {
             throw ModelingError("density needs one value per vertex: \(vertexCount), not \(options.density.count)")
         }
         let axis = options.symmetry.map { ["x", "y", "z"].firstIndex(of: $0)! }
-        var input = try QuadRemeshInput(self, options: options, axis: axis)
+        var input = try QuadRemeshInput(self, options: options, axis: axis, threads: max(1, threads))
         var request = QuadRemeshInput.Request(quads: options.quads, edge: options.edgeLength.map { Double($0) / input.scale },
                                               adaptive: Double(options.adaptive), sharp: options.sharp, sharpAngle: Double(options.sharpAngle),
                                               threads: max(1, threads))
@@ -160,7 +185,18 @@ extension PolyMesh {
         let built = try input.run(request, tally: &tally)
         (report.repairedFaces, report.shells) = (tally.repairedFaces, tally.shells)
         (report.droppedShells, report.filledHoles) = (tally.droppedShells, tally.filledHoles)
-        let mesh = try assemble(built, input: input, axis: axis)
+        func objectSpace(_ p: D3) -> SIMD3<Float> {
+            var point = V3(p * input.scale + input.center)
+            if let axis, input.reflected { point[axis] = -point[axis] }
+            return point
+        }
+        report.repairedPlaces = tally.repairedPlaces.map(objectSpace)
+        (report.droppedLines, report.droppedLinePlaces) = (tally.droppedLines.count, tally.droppedLines.map(objectSpace))
+        var mesh = try assemble(built, input: input, axis: axis)
+        if options.transfer {
+            let options = AttributeTransferOptions(parts: false, uvs: true, edges: false, threads: min(64, max(1, threads)))
+            mesh = try mesh.transferringAttributes(from: self, options).mesh
+        }
         measure(mesh, built: built, input: input, axis: axis, threads: max(1, threads), report: &report)
         return (mesh, report)
     }
@@ -169,6 +205,9 @@ extension PolyMesh {
     private func assemble(_ built: QuadRemeshInput.Built, input: QuadRemeshInput, axis: Int?) throws -> PolyMesh {
         var points = built.position.map { V3($0 * input.scale + input.center) }
         var mirror = Array(points.indices)
+        // The negative side was built reflected; reflect it back, winding and all.
+        let reflected = input.reflected
+        if let axis, reflected { for v in points.indices { points[v][axis] = -points[v][axis] } }
         if let axis {
             for v in points.indices {
                 if built.onPlane[v] { points[v][axis] = 0 } else {
@@ -189,7 +228,8 @@ extension PolyMesh {
             }
         }
         var builder = PolyBuilder(positions: points)
-        for (f, face) in built.faces.enumerated() {
+        for (f, built) in built.faces.enumerated() {
+            let face = reflected ? Array(built.reversed()) : built
             try builder.addChecked(face, [V2](repeating: .zero, count: face.count), part: part[f])
             if axis != nil { try builder.addChecked(face.reversed().map { mirror[$0] }, [V2](repeating: .zero, count: face.count), part: part[f]) }
         }
@@ -263,14 +303,15 @@ extension PolyMesh {
 
 extension QuadRemeshInput {
     /// The triangles of a polygon mesh, centered on its bounds and scaled so its farthest point is one unit away.
-    init(_ mesh: PolyMesh, options: QuadRemeshOptions, axis: Int?) throws {
+    init(_ mesh: PolyMesh, options: QuadRemeshOptions, axis: Int?, threads: Int) throws {
         let (low, high) = mesh.bounds
         var middle = (D3(low) + D3(high)) / 2
         if let axis { middle[axis] = 0 }
         var reach = 0.0
         for p in mesh.positions { reach = max(reach, QuadMath.length(D3(p) - middle)) }
         guard reach > 0 else { throw ModelingError("The surface to retopologize has no size") }
-        let triangles = mesh.triangleCorners()
+        var points = mesh.positions.map { (D3($0) - middle) / reach }
+        var triangles = mesh.triangleCorners()
         var marked = [Bool](repeating: false, count: triangles.count)
         for i in triangles.indices {
             let h = triangles[i]
@@ -278,9 +319,33 @@ extension QuadRemeshInput {
             let other = mesh.twins[h]
             marked[i] = mesh.sharp[mesh.edges[h]] || (other >= 0 && mesh.parts[mesh.cornerFaces[h]] != mesh.parts[mesh.cornerFaces[other]])
         }
-        self.init(position: mesh.positions.map { (D3($0) - middle) / reach }, corner: triangles.map { Int32(mesh.corners[$0]) }, marked: marked,
+        let side = options.symmetrySide ?? "positive"
+        if let axis, side == "average" {
+            // Each point moves halfway to the mirror image of the nearest point of the surface across the plane.
+            let tree = SurfaceTree(mesh), block = 1024, count = points.count, source = points, middle = middle, reach = reach
+            points = formParallelMap((count + block - 1) / block, threads: threads) { job -> [D3] in
+                (job * block..<min(count, (job + 1) * block)).map { v in
+                    var across = mesh.positions[v]
+                    across[axis] = -across[axis]
+                    guard let hit = tree.closest(to: across) else { return source[v] }
+                    var image = (D3(hit.position) - middle) / reach
+                    image[axis] = -image[axis]
+                    return (source[v] + image) / 2
+                }
+            }.flatMap { $0 }
+        }
+        let reflect = axis != nil && side == "negative"
+        if let axis, reflect {
+            for v in points.indices { points[v][axis] = -points[v][axis] }
+            for t in 0..<triangles.count / 3 {
+                triangles.swapAt(3 * t + 1, 3 * t + 2)
+                marked.swapAt(3 * t, 3 * t + 2)
+            }
+        }
+        self.init(position: points, corner: triangles.map { Int32(mesh.corners[$0]) }, marked: marked,
                   size: options.density.isEmpty ? [Double](repeating: 1, count: mesh.vertexCount) : options.density.map { 1 / Double($0) },
                   center: middle, scale: reach, axis: axis)
+        reflected = reflect
     }
 }
 
@@ -302,11 +367,13 @@ public extension PolyMesh {
     /// The render triangles of each part that has faces, in part order, with
     /// normals split at sharp edges and part borders.
     func partMeshes() throws -> [(part: Int, mesh: Mesh)] {
-        let whole = try mesh(), owner = triangleFaces()
+        let whole = try mesh(), owner = triangleFaces(), known = whole.topology.polygonEdges
         var result: [(part: Int, mesh: Mesh)] = []
         for part in Set(parts).sorted() {
             var map = [UInt32](repeating: .max, count: whole.vertices.count), vertices: [Vertex] = [], indices: [UInt32] = []
+            var sides: [UInt8] = []
             for t in 0..<owner.count where parts[owner[t]] == part {
+                if let known { sides.append(known[t]) }
                 for k in 0..<3 {
                     let v = Int(whole.indices[3 * t + k])
                     if map[v] == .max {
@@ -316,7 +383,8 @@ public extension PolyMesh {
                     indices.append(map[v])
                 }
             }
-            result.append((part, Mesh(vertices: vertices, indices: indices)))
+            // Which triangle sides are polygon sides goes along, so previews draw the quads.
+            result.append((part, Mesh(vertices: vertices, indices: indices, strandColumns: 0, polygonEdges: known == nil ? nil : sides)))
         }
         return result
     }

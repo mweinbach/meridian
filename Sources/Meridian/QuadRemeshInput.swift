@@ -29,6 +29,8 @@ struct QuadRemeshInput {
     /// Counts gathered while building.
     struct Tally {
         var repairedFaces = 0, shells = 0, droppedShells = 0, filledHoles = 0
+        /// Middles of the repaired faces, and of the feature lines left out, in the remesher's coordinates.
+        var repairedPlaces: [D3] = [], droppedLines: [D3] = []
     }
 
     var position: [D3]
@@ -40,6 +42,8 @@ struct QuadRemeshInput {
     let center: D3
     let scale: Double
     let axis: Int?
+    /// Whether the negative side of the mirror plane is the one kept, so the work was done on its reflection.
+    var reflected = false
     /// Points of the kept source, for measuring how far the result strays.
     var keptSamples: [D3] = []
 
@@ -245,8 +249,10 @@ struct QuadRemeshInput {
             let least = axis == nil ? 6 : 3
             let plan = QuadPlan(quads: request.quads == nil && wanted >= Double(least) ? nil : max(least, Int(wanted.rounded())), edge: edge,
                                 adaptive: request.adaptive, guides: request.guides, threads: request.threads)
-            let outcome = try Self.attempt(shell, plan, number: index)
+            let (outcome, dropped) = try Self.attempt(shell, plan, number: index)
             tally.repairedFaces += outcome.repaired
+            tally.droppedLines += dropped
+            tally.repairedPlaces += outcome.repairedPlaces
             let base = built.position.count
             built.position += outcome.position
             built.onPlane += [Bool](repeating: false, count: outcome.position.count)
@@ -266,32 +272,51 @@ struct QuadRemeshInput {
         return built
     }
 
-    /// One shell, with second tries: a grid that would not close, or closed badly,
-    /// is laid out again without its creases, then with a few more quads.
-    private static func attempt(_ shell: QuadSurface, _ plan: QuadPlan, number: Int) throws -> QuadOutcome {
+    /// One shell, with second tries while any face needs a repair. Where the grid folds or does not close, the
+    /// feature lines through that place are left out, each from one corner or junction to the next, and the shell
+    /// is laid out again, twice at most. When more than one face in 100 (and more than 8) still needs a repair, a
+    /// layout without any creases follows, then one with a few more quads. The fewest repaired faces win, then the
+    /// fewest lines left out. Returns the middles of the lines left out.
+    private static func attempt(_ shell: QuadSurface, _ plan: QuadPlan, number: Int) throws -> (QuadOutcome, [D3]) {
         var plain = shell
-        plain.feature = plain.twin.map { $0 < 0 }
-        plain.refreshOutgoing()
-        let creased = shell.feature != plain.feature
-        var best: QuadOutcome?, failure = ""
-        for step in 0..<3 where step == 0 || best == nil || best!.repaired > max(8, best!.faces.count / 100) {
-            if step == 1 && !creased { continue }
-            var trial = plan
-            if step == 2 {
-                trial.quads = plan.quads.map { $0 + max(2, $0 / 8) }
-                trial.edge = plan.edge / 1.06
-            }
+        let every = plain.droppingLines { _ in true }, creased = !every.isEmpty
+        var best: (outcome: QuadOutcome, dropped: [D3], surface: QuadSurface)?, failure = ""
+        func enough() -> Bool { best != nil && best!.outcome.repaired == 0 }
+        func keep(_ outcome: QuadOutcome, _ dropped: [D3], _ surface: QuadSurface) {
+            if best == nil || (outcome.repaired, dropped.count) < (best!.outcome.repaired, best!.dropped.count) { best = (outcome, dropped, surface) }
+        }
+        func trial(_ surface: QuadSurface, _ plan: QuadPlan) -> QuadOutcome? {
             do {
-                let outcome = try QuadRemesher.run(step == 0 ? shell : plain, plan: trial)
-                guard clean(outcome) else {
-                    failure = "its quads did not close"
-                    continue
-                }
-                if best == nil || outcome.repaired < best!.repaired { best = outcome }
-            } catch let error as ModelingError { failure = error.description }
+                let outcome = try QuadRemesher.run(surface, plan: plan)
+                if clean(outcome) { return outcome }
+                failure = "its quads did not close"
+            } catch let error as ModelingError { failure = error.description } catch { failure = "\(error)" }
+            return nil
+        }
+        var surface = shell, dropped: [D3] = [], trouble: [D3] = []
+        for round in 0..<3 where !enough() {
+            if round > 0 {
+                let places = surface.droppingLines(near: trouble, within: 1.5 * plan.edge)
+                guard !places.isEmpty else { break }
+                dropped += places
+            }
+            guard let outcome = trial(surface, plan) else { break }
+            keep(outcome, dropped, surface)
+            trouble = outcome.trouble
+        }
+        func within(_ share: Int, _ least: Int) -> Bool { best != nil && best!.outcome.repaired <= max(least, best!.outcome.faces.count / share) }
+        if creased && !within(100, 8), let outcome = trial(plain, plan) {
+            keep(outcome, every, plain)
+        }
+        if !within(100, 8) {
+            var more = plan
+            more.quads = plan.quads.map { $0 + max(2, $0 / 8) }
+            more.edge = plan.edge / 1.06
+            let from = best ?? (QuadOutcome(), [], shell)
+            if let outcome = trial(from.surface, more) { keep(outcome, from.dropped, from.surface) }
         }
         guard let best else { throw ModelingError("Piece \(number) of the surface could not be laid out in quads: \(failure). Try another quad count") }
-        return best
+        return (best.outcome, best.dropped)
     }
 
     /// Whether no side is used twice the same way and no face touches a vertex twice.
@@ -307,5 +332,80 @@ struct QuadRemeshInput {
             if count == 4, quad[0] == quad[2] || quad[1] == quad[3] { return false }
         }
         return true
+    }
+}
+
+extension QuadSurface {
+    /// The feature lines off the open border, each running from one corner sharper than 60 degrees or junction to the
+    /// next, or around a loop, as lists of half-edges.
+    func featureLines() -> [[Int]] {
+        var all: [Int] = [], first = [Int32](repeating: -1, count: vertexCount)
+        var second = first, degree = [Int](repeating: 0, count: vertexCount)
+        for h in corner.indices where feature[h] && (twin[h] < 0 || Int(twin[h]) > h) {
+            for v in [Int(corner[h]), target(h)] {
+                if degree[v] == 0 { first[v] = Int32(all.count) } else if degree[v] == 1 { second[v] = Int32(all.count) }
+                degree[v] += 1
+            }
+            all.append(h)
+        }
+        var taken = [Bool](repeating: false, count: all.count), lines: [[Int]] = []
+        func far(_ e: Int, from v: Int) -> Int { Int(corner[all[e]]) == v ? target(all[e]) : Int(corner[all[e]]) }
+        for seed in all.indices where twin[all[seed]] >= 0 && !taken[seed] {
+            taken[seed] = true
+            var line = [seed]
+            for (index, start) in [Int(corner[all[seed]]), target(all[seed])].enumerated() {
+                var v = start, at = seed, part: [Int] = []
+                while degree[v] == 2 {
+                    let next = Int(first[v]) == at ? Int(second[v]) : Int(first[v])
+                    guard !taken[next], twin[all[next]] >= 0 else { break }
+                    let away = QuadMath.unit(position[far(next, from: v)] - position[v])
+                    let behind = QuadMath.unit(position[far(at, from: v)] - position[v])
+                    guard QuadMath.dot(away, behind) < -0.5 else { break }
+                    taken[next] = true
+                    part.append(next)
+                    (v, at) = (far(next, from: v), next)
+                }
+                line = index == 0 ? Array(part.reversed()) + line : line + part
+            }
+            lines.append(line.map { all[$0] })
+        }
+        return lines
+    }
+
+    /// Clear the feature lines `chosen` picks, as `featureLines` divides them, and return the middle of each.
+    mutating func droppingLines(_ chosen: ([Int]) -> Bool) -> [D3] {
+        var places: [D3] = []
+        for line in featureLines() where chosen(line) {
+            for h in line {
+                feature[h] = false
+                feature[Int(twin[h])] = false
+            }
+            let h = line[line.count / 2]
+            places.append((position[Int(corner[h])] + position[target(h)]) / 2)
+        }
+        if !places.isEmpty { refreshOutgoing() }
+        return places
+    }
+
+    /// Clear the feature lines that pass within `reach` of any of `points`.
+    mutating func droppingLines(near points: [D3], within reach: Double) -> [D3] {
+        guard !points.isEmpty, reach > 0 else { return [] }
+        func cell(_ p: D3) -> SIMD3<Int> { SIMD3(Int((p.x / reach).rounded(.down)), Int((p.y / reach).rounded(.down)), Int((p.z / reach).rounded(.down))) }
+        var cells: [SIMD3<Int>: [D3]] = [:]
+        for p in points { cells[cell(p), default: []].append(p) }
+        let surface = self
+        return droppingLines { line in
+            line.contains { h in
+                let middle = (surface.position[Int(surface.corner[h])] + surface.position[surface.target(h)]) / 2, home = cell(middle)
+                for dx in -1...1 {
+                    for dy in -1...1 {
+                        for dz in -1...1 {
+                            for p in cells[home &+ SIMD3(dx, dy, dz)] ?? [] where QuadMath.length(p - middle) < reach { return true }
+                        }
+                    }
+                }
+                return false
+            }
+        }
     }
 }
