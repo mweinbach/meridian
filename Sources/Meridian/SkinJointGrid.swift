@@ -1217,7 +1217,12 @@ extension SkinMesher {
                     }
                     guard ok else { continue }
                     let nq = Self.hubQuality(faces: candFaces, local: pts)
-                    let minAngTol = curQ.minAngle < 15.0 * .pi / 180.0 ? 0.0 : 0.5 * .pi / 180.0
+                    // Keep a 1e-4 rad floor (matching hub relaxation) so a valence-3 ring corner moving
+                    // collinearly along its lone hub edge cannot fail `>= curQ.minAngle` on 1-ULP rounding,
+                    // and ramp smoothly up to 0.5° across 14.5°...15.5° to avoid a step at 15°.
+                    let lowAng = 14.5 * .pi / 180.0, highAng = 15.5 * .pi / 180.0
+                    let angT = max(0.0, min(1.0, (curQ.minAngle - lowAng) / (highAng - lowAng)))
+                    let minAngTol = 1e-4 + angT * (0.5 * .pi / 180.0 - 1e-4)
                     let aspectCap = max(curQ.maxAspect, HubQuality.targetAspect) * 1.005
                     let strictlyBetter = nq.sliverPenalty < curQ.sliverPenalty * 0.90
                         && nq.minAngle >= curQ.minAngle - minAngTol
