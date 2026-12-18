@@ -220,6 +220,7 @@ final class MeshEditToolTests: XCTestCase {
             ("decimate", box, [], .face, nil), ("repair", box, [PolyEdit(kind: "delete", select: top)], .face, nil),
             ("unwrap", box, [], .face, nil), ("limitedDissolve", grid, [], .face, nil), ("spin", box, [], .face, top),
             ("extrudeAlong", box, [], .face, top), ("deform", box, [], .face, nil), ("displace", box, [], .face, nil),
+            ("quadRemesh", box, [], .face, nil),
         ]
         for (id, recipe, first, element, select) in cases {
             var start = recipe
