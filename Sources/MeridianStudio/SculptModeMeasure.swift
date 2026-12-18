@@ -59,7 +59,8 @@ extension Editor {
         let gold = NSColor(srgbRed: 1, green: 0.78, blue: 0.34, alpha: 1)
         let probes = sculptMeasuredProbes
         let measured = Sculpt.measureProbes(probes)
-        // Draw connecting lines between successive picked points with distances.
+        // Lines and markers first, then every badge, so no line crosses a reading.
+        var badges: [(text: String, at: CGPoint, color: NSColor)] = []
         if probes.count >= 2 {
             let lines = NSBezierPath()
             for i in 1..<probes.count {
@@ -69,11 +70,11 @@ extension Editor {
                 lines.line(to: CGPoint(x: CGFloat(b.x), y: CGFloat(b.y)))
                 let mid = (a + b) * 0.5
                 let dist = length(probes[i].position - probes[i - 1].position)
-                sculptDrawBadge(SculptFormat.length(dist), at: CGPoint(x: CGFloat(mid.x) + 4, y: CGFloat(mid.y) - 9), color: mint)
+                badges.append((SculptFormat.length(dist), CGPoint(x: CGFloat(mid.x) + 4, y: CGFloat(mid.y) - 9), mint))
             }
             sculptStrokePath(lines, mint, 1.8)
         }
-        // Draw numbered markers and corner angles.
+        // Numbered markers and corner angles.
         for (i, probe) in probes.enumerated() {
             guard let p = view.project(sculptWorldPoint(probe.position)) else { continue }
             let c = CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
@@ -82,8 +83,9 @@ extension Editor {
             if let corner = measured.corners.first(where: { $0.at == i }) {
                 caption += " · \(SculptFormat.angle(corner.angle))"
             }
-            sculptDrawBadge(caption, at: CGPoint(x: c.x + 8, y: c.y - 10), color: .white)
+            badges.append((caption, CGPoint(x: c.x + 8, y: c.y - 10), .white))
         }
+        for badge in badges { sculptDrawBadge(badge.text, at: badge.at, color: badge.color) }
         // Hover readout pill near the pointer.
         if let probe = bench.probe, let cursor = bench.cursor {
             let thickness = probe.thickness.map(SculptFormat.length) ?? "open"
