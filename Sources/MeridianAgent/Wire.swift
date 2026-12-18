@@ -63,6 +63,20 @@ enum JSON: Codable, Equatable, Sendable {
         return result
     }
 
+    /// The first number, in key order, too large for a 32-bit float, and its place as `edits[0].amount`.
+    /// Most fields are decoded as `Float`, where such a number would only fail as data that is not JSON.
+    func oversized(at place: String = "") -> (place: String, value: Double)? {
+        switch self {
+        case .real(let x) where !(abs(x) <= Double(Float.greatestFiniteMagnitude)): return (place.isEmpty ? "the value" : place, x)
+        case .array(let items):
+            for (i, item) in items.enumerated() { if let found = item.oversized(at: "\(place)[\(i)]") { return found } }
+        case .object(let fields):
+            for key in fields.keys.sorted() { if let found = fields[key]!.oversized(at: place.isEmpty ? key : "\(place).\(key)") { return found } }
+        default: break
+        }
+        return nil
+    }
+
     func at(_ pointer: String) throws -> JSON? {
         if pointer.isEmpty { return self }
         guard pointer.first == "/" else { throw Fault("path must be a JSON Pointer starting with /") }
