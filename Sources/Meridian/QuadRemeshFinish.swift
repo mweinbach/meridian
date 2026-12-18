@@ -45,7 +45,7 @@ extension QuadCage {
                     let a = loop[i], d = loop[(i + 3) % loop.count]
                     guard !used.contains(Side(a: a, b: d)), !used.contains(Side(a: d, b: a)) else { continue }
                     let size = length(a, d)
-                    if size < cost { (best, cost) = (i, size) }
+                    if size < cost * (1 - 1e-9) { (best, cost) = (i, size) }
                 }
                 guard best >= 0 else { return }
                 let n = loop.count, a = loop[best], b = loop[(best + 1) % n], c = loop[(best + 2) % n], d = loop[(best + 3) % n]
@@ -211,7 +211,7 @@ extension QuadCage {
                     let a = loop[i], d = loop[(i + 3) % loop.count]
                     guard a != d, !used.contains(Side(a: a, b: d)), !used.contains(Side(a: d, b: a)) else { continue }
                     let size = edgeLength(a, d)
-                    if size < cost { (best, cost) = (i, size) }
+                    if size < cost * (1 - 1e-9) { (best, cost) = (i, size) }
                 }
                 guard best >= 0 else { return }
                 let n = loop.count
@@ -357,6 +357,225 @@ extension QuadCage {
         (position, hold, triangle) = (fresh, freshHold, freshTriangle)
     }
 
+    /// Slide interior feature-line vertices (excluding corners, junctions and open borders) along their
+    /// smooth crease segments toward equal neighbor edge lengths, reducing stretched quads anchored to
+    /// fixed integer-grid crossings without lifting vertices off the crease or folding any face.
+    mutating func evenLines(rounds: Int = 4) {
+        let count = position.count
+        guard count > 0, !quads.isEmpty else { return }
+        var first = [Int32](repeating: -1, count: count)
+        var second = [Int32](repeating: -1, count: count)
+        var deg = [UInt8](repeating: 0, count: count)
+        var border = [Bool](repeating: false, count: count)
+        var faces = [[Int32]](repeating: [], count: count)
+        func record(_ u: Int32, _ v: Int32) {
+            let ui = Int(u)
+            if first[ui] == v || second[ui] == v { return }
+            if deg[ui] == 0 { first[ui] = v } else if deg[ui] == 1 { second[ui] = v }
+            if deg[ui] < 255 { deg[ui] += 1 }
+        }
+        var hasLine = false
+        for (f, quad) in quads.enumerated() {
+            let mask = lines[f]
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n { faces[Int(quad[k])].append(Int32(f)) }
+            guard mask != 0 else { continue }
+            for k in 0..<n {
+                let isLine = mask & UInt8(1 << k) != 0
+                let isBorder = mask & UInt8(16 << k) != 0
+                if isBorder {
+                    border[Int(quad[k])] = true
+                    border[Int(quad[(k + 1) % n])] = true
+                }
+                if isLine {
+                    hasLine = true
+                    let a = quad[k], b = quad[(k + 1) % n]
+                    record(a, b)
+                    record(b, a)
+                }
+            }
+        }
+        guard hasLine else { return }
+        let candidates = (0..<count).filter { hold[$0] == .line && deg[$0] == 2 && !border[$0] && first[$0] >= 0 && second[$0] >= 0 }
+        guard !candidates.isEmpty else { return }
+        @inline(__always) func faceNormal(_ f: Int32, override v: Int? = nil, to pt: D3 = .zero) -> D3 {
+            let q = quads[Int(f)]
+            @inline(__always) func pos(_ id: Int32) -> D3 { Int(id) == v ? pt : position[Int(id)] }
+            let a = pos(q.x), b = pos(q.y), c = pos(q.z)
+            return q.w < 0 ? QuadMath.cross(b - a, c - a) : QuadMath.cross(c - a, pos(q.w) - b)
+        }
+        @inline(__always) func quadAspect(_ f: Int32, override v: Int? = nil, to pt: D3 = .zero) -> Double {
+            let q = quads[Int(f)]
+            guard q.w >= 0 else { return 1 }
+            @inline(__always) func pos(_ id: Int32) -> D3 { Int(id) == v ? pt : position[Int(id)] }
+            let p0 = pos(q.x), p1 = pos(q.y), p2 = pos(q.z), p3 = pos(q.w)
+            let a = QuadMath.length(p1 - p0) + QuadMath.length(p3 - p2)
+            let b = QuadMath.length(p2 - p1) + QuadMath.length(p0 - p3)
+            return max(a, b) / max(min(a, b), 1e-20)
+        }
+        let aspectCap = 2.4
+        for _ in 0..<rounds {
+            var moved = false
+            for v in candidates {
+                let p = position[v], pa = position[Int(first[v])], pb = position[Int(second[v])]
+                let da = pa - p, db = pb - p
+                let la = QuadMath.length(da), lb = QuadMath.length(db)
+                guard la > 1e-12, lb > 1e-12 else { continue }
+                let turn = QuadMath.dot(-da / la, db / lb)
+                guard turn > 0.96 else { continue }
+                var maxBefore = 1.0
+                for f in faces[v] { maxBefore = max(maxBefore, quadAspect(f)) }
+                let gap = lb - la
+                let midTarget: D3
+                if turn > 0.999 {
+                    midTarget = p + (0.5 * (pa + pb) - p) * 0.5
+                } else {
+                    let shift = 0.25 * gap
+                    midTarget = shift > 0 ? p + db * (shift / lb) : p + da * (-shift / la)
+                }
+                func validAspect(_ target: D3) -> Double? {
+                    var worst = 1.0
+                    for f in faces[v] {
+                        let oldN = faceNormal(f), newN = faceNormal(f, override: v, to: target)
+                        let ol = QuadMath.length(oldN), nl = QuadMath.length(newN)
+                        if ol > 0 && (nl <= 0.1 * ol || QuadMath.dot(oldN, newN) <= 0.5 * ol * nl) { return nil }
+                        worst = max(worst, quadAspect(f, override: v, to: target))
+                    }
+                    return worst
+                }
+                if maxBefore > aspectCap {
+                    var bestTarget = p, bestAspect = maxBefore
+                    let trials = [midTarget, p + da * 0.15, p + da * 0.30, p + da * 0.45, p + db * 0.15, p + db * 0.30, p + db * 0.45]
+                    for t in trials {
+                        if let w = validAspect(t), w < bestAspect - 1e-3 {
+                            bestAspect = w
+                            bestTarget = t
+                        }
+                    }
+                    if bestAspect < maxBefore - 1e-3 {
+                        position[v] = bestTarget
+                        moved = true
+                    } else if abs(gap) > 1e-4 * (la + lb), let w = validAspect(midTarget), w <= maxBefore + 1e-3 {
+                        position[v] = midTarget
+                        moved = true
+                    }
+                } else if abs(gap) > 1e-4 * (la + lb), let w = validAspect(midTarget), w <= aspectCap {
+                    position[v] = midTarget
+                    moved = true
+                }
+            }
+            if !moved { break }
+        }
+    }
+
+    /// Worst quad aspect ratio (longer over shorter pair of summed opposite sides).
+    func worstAspect() -> Double {
+        var worst = 1.0
+        for q in quads where q.w >= 0 {
+            let p0 = position[Int(q.x)], p1 = position[Int(q.y)], p2 = position[Int(q.z)], p3 = position[Int(q.w)]
+            let a = QuadMath.length(p1 - p0) + QuadMath.length(p3 - p2)
+            let b = QuadMath.length(p2 - p1) + QuadMath.length(p0 - p3)
+            worst = max(worst, max(a, b) / max(min(a, b), 1e-20))
+        }
+        return worst
+    }
+
+    /// Locally relax free vertices in the 2-ring of quads stretched past `above`, accepting only moves on the
+    /// surface that strictly reduce the worst incident quad aspect without turning or flattening any face.
+    mutating func relaxStretched(above: Double, rounds: Int = 8, onto project: ([D3], [D3]) -> [D3]) {
+        guard worstAspect() > above else { return }
+        let count = position.count
+        var faces = [[Int32]](repeating: [], count: count)
+        var mark = [Bool](repeating: false, count: count)
+        @inline(__always) func quadAspect(_ f: Int, override v: Int? = nil, to pt: D3 = .zero) -> Double {
+            let q = quads[f]
+            guard q.w >= 0 else { return 1 }
+            @inline(__always) func pos(_ id: Int32) -> D3 { Int(id) == v ? pt : position[Int(id)] }
+            let p0 = pos(q.x), p1 = pos(q.y), p2 = pos(q.z), p3 = pos(q.w)
+            let a = QuadMath.length(p1 - p0) + QuadMath.length(p3 - p2)
+            let b = QuadMath.length(p2 - p1) + QuadMath.length(p0 - p3)
+            return max(a, b) / max(min(a, b), 1e-20)
+        }
+        @inline(__always) func faceNormal(_ f: Int, override v: Int? = nil, to pt: D3 = .zero) -> D3 {
+            let q = quads[f]
+            @inline(__always) func pos(_ id: Int32) -> D3 { Int(id) == v ? pt : position[Int(id)] }
+            let a = pos(q.x), b = pos(q.y), c = pos(q.z)
+            return q.w < 0 ? QuadMath.cross(b - a, c - a) : QuadMath.cross(c - a, pos(q.w) - b)
+        }
+        for (f, q) in quads.enumerated() {
+            let n = q.w < 0 ? 3 : 4
+            for k in 0..<n { faces[Int(q[k])].append(Int32(f)) }
+            if q.w >= 0 && quadAspect(f) > above {
+                for k in 0..<4 { mark[Int(q[k])] = true }
+            }
+        }
+        var active = mark
+        for v in 0..<count where mark[v] {
+            for f in faces[v] {
+                let q = quads[Int(f)], n = q.w < 0 ? 3 : 4
+                for k in 0..<n { active[Int(q[k])] = true }
+            }
+        }
+        let candidates = (0..<count).filter { active[$0] && hold[$0] == .free }
+        guard !candidates.isEmpty else { return }
+        for _ in 0..<rounds {
+            var moved = false
+            for v in candidates {
+                var maxBefore = 1.0, normal = D3.zero, sum = D3.zero
+                var neighbors: [Int] = []
+                for fi in faces[v] {
+                    let f = Int(fi), q = quads[f], n = q.w < 0 ? 3 : 4
+                    maxBefore = max(maxBefore, quadAspect(f))
+                    let p = position[v]
+                    for k in 0..<n where Int(q[k]) == v {
+                        let a = Int(q[(k + 1) % n]), b = Int(q[(k + n - 1) % n])
+                        normal += QuadMath.cross(position[a] - p, position[b] - p)
+                        if !neighbors.contains(a) { neighbors.append(a); sum += position[a] }
+                        if !neighbors.contains(b) { neighbors.append(b); sum += position[b] }
+                    }
+                }
+                guard maxBefore > 2.0, !neighbors.isEmpty else { continue }
+                let unitN = QuadMath.unit(normal)
+                guard unitN != .zero else { continue }
+                let p = position[v]
+                let mid = sum / Double(neighbors.count)
+                var raw: [D3] = []
+                raw.reserveCapacity(neighbors.count * 2 + 2)
+                for s in [0.4, 0.75] {
+                    let d = mid - p
+                    raw.append(p + (d - unitN * QuadMath.dot(d, unitN)) * s)
+                }
+                for nb in neighbors {
+                    let d = position[nb] - p
+                    let t = d - unitN * QuadMath.dot(d, unitN)
+                    raw.append(p + t * 0.25)
+                    raw.append(p - t * 0.25)
+                }
+                let projected = project(raw, [D3](repeating: unitN, count: raw.count))
+                var bestPt = p, bestAspect = maxBefore
+                for cand in projected {
+                    var worst = 1.0, ok = true
+                    for fi in faces[v] {
+                        let f = Int(fi)
+                        let oldN = faceNormal(f), newN = faceNormal(f, override: v, to: cand)
+                        let ol = QuadMath.length(oldN), nl = QuadMath.length(newN)
+                        if ol > 0 && (nl <= 0.1 * ol || QuadMath.dot(oldN, newN) <= 0.5 * ol * nl) { ok = false; break }
+                        worst = max(worst, quadAspect(f, override: v, to: cand))
+                    }
+                    if ok && worst < bestAspect - 1e-3 {
+                        bestAspect = worst
+                        bestPt = cand
+                    }
+                }
+                if bestAspect < maxBefore - 1e-3 {
+                    position[v] = bestPt
+                    moved = true
+                }
+            }
+            if !moved { break }
+        }
+    }
+
     /// Even out the free vertices along the surface and drop them back onto
     /// it. `project` returns the nearest surface point for a point and the
     /// normal it should agree with.
@@ -402,7 +621,7 @@ extension QuadCage {
     /// or the rounds run out. Faces that snapping pulls right back into a narrow
     /// groove are eased halfway toward their neighbors without re-projecting.
     /// Returns the faces still turned.
-    mutating func unfold(rounds: Int, nearest: ([D3]) -> [(point: D3, normal: D3)]) -> Int {
+    mutating func unfold(rounds: Int, minMargin: Double = 0, nearest: ([D3]) -> [(point: D3, normal: D3)]) -> Int {
         func turned(margin: Double = 0) -> [Int] {
             let source = nearest(quads.map { quad -> D3 in
                 let n = quad.w < 0 ? 3 : 4
@@ -446,9 +665,9 @@ extension QuadCage {
             for (i, item) in list.enumerated() { position[item.0] = placed[i].point }
             bad = turned()
         }
-        if !bad.isEmpty && rounds > 0 {
+        let margin = max(1e-3, minMargin * 2)
+        if (!bad.isEmpty || (minMargin > 0 && !turned(margin: minMargin).isEmpty)) && rounds > 0 {
             // Re-projecting keeps pulling these corners into a groove narrower than a quad; ease them gently off it.
-            let margin = 1e-3
             var stuck = turned(margin: margin), expand = false, stalled = 0, step = 0.5
             for _ in 0..<28 where !stuck.isEmpty {
                 let list = targets(for: stuck, expand: expand)
@@ -476,6 +695,67 @@ extension QuadCage {
                     step = 0.5
                     stalled = 0
                 } else if stalled >= 14 { break }
+            }
+            if !stuck.isEmpty && minMargin > 0 {
+                // If moving all stuck corners together dragged a neighbor across the margin, ease one free vertex
+                // at a time and keep each damped step that strictly raises the worst incident normal alignment.
+                var verts: [Int] = []
+                var seenV = [Bool](repeating: false, count: position.count)
+                for f in stuck {
+                    let q = quads[f], n = q.w < 0 ? 3 : 4
+                    for k in 0..<n {
+                        let v = Int(q[k])
+                        if hold[v] == .free && !seenV[v] { seenV[v] = true; verts.append(v) }
+                    }
+                }
+                var incident = [Int: [Int]]()
+                for v in verts { incident[v] = [] }
+                for (f, q) in quads.enumerated() {
+                    let n = q.w < 0 ? 3 : 4
+                    for k in 0..<n where seenV[Int(q[k])] { incident[Int(q[k])]!.append(f) }
+                }
+                func worstAlign(_ faces: [Int]) -> Double {
+                    let centers = faces.map { f -> D3 in
+                        let q = quads[f], n = q.w < 0 ? 3 : 4
+                        return (0..<n).reduce(D3.zero) { $0 + position[Int(q[$1])] } / Double(n)
+                    }
+                    let hits = nearest(centers)
+                    var best = 1.0
+                    for (i, f) in faces.enumerated() {
+                        let q = quads[f], a = position[Int(q.x)], b = position[Int(q.y)], c = position[Int(q.z)]
+                        let n = q.w < 0 ? QuadMath.cross(b - a, c - a) : QuadMath.cross(c - a, position[Int(q.w)] - b)
+                        let nl = QuadMath.length(n)
+                        best = min(best, nl > 1e-20 ? QuadMath.dot(n, hits[i].normal) / nl : -1)
+                    }
+                    return best
+                }
+                for _ in 0..<12 {
+                    var moved = false
+                    for v in verts {
+                        let fs = incident[v]!
+                        let before = worstAlign(fs)
+                        guard before <= margin else { continue }
+                        var sum = D3.zero, w = 0.0
+                        for f in fs {
+                            let q = quads[f], n = q.w < 0 ? 3 : 4
+                            for k in 0..<n where Int(q[k]) == v {
+                                sum += position[Int(q[(k + 1) % n])] + position[Int(q[(k + n - 1) % n])]
+                                w += 2
+                            }
+                        }
+                        guard w > 0 else { continue }
+                        let goal = sum / w, orig = position[v]
+                        var bestStep = 0.0, bestVal = before
+                        for s in [0.5, 0.25, 0.125, -0.125] {
+                            position[v] = orig + (goal - orig) * s
+                            let val = worstAlign(fs)
+                            if val > bestVal + 1e-4 { bestVal = val; bestStep = s }
+                        }
+                        position[v] = bestStep != 0 ? orig + (goal - orig) * bestStep : orig
+                        if bestStep != 0 { moved = true }
+                    }
+                    if !moved { break }
+                }
             }
             bad = turned()
         }
