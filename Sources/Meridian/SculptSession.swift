@@ -44,6 +44,8 @@ public final class SculptSession {
     private var tip: V3?
     /// Face group under the first dab, per symmetry copy.
     private var homeGroups: [Int32]?
+    /// By group number, whether `stroke.groups` names it. Nil without that limit.
+    private let open: [Bool]?
 
     /// Begin a stroke. Samples already in `stroke` are applied at once.
     /// `alphas` must hold the texture the stroke names, if it names one.
@@ -65,6 +67,11 @@ public final class SculptSession {
         wholeShare = min(1, stroke.stroke.spacing / SculptKernel.width(stroke))
         profile = SculptKernel.profile(stroke, share: wholeShare)
         paintGroup = stroke.invert ? 0 : stroke.group ?? (brush == .group ? (sculpt.faceGroups.max() ?? 0) + 1 : 0)
+        open = stroke.groups.map { list in
+            var open = [Bool](repeating: false, count: Int(list.max() ?? 0) + 1)
+            for group in list { open[Int(group)] = true }
+            return open
+        }
         self.stroke.group = brush == .group && !stroke.invert ? paintGroup : stroke.group
         try add(stroke.stroke.samples)
     }
@@ -370,11 +377,13 @@ public final class SculptSession {
         let marks: UnsafeMutablePointer<UInt32>?
         let tick: UInt32
         let homeGroups: [Int32]?
+        /// By group number, whether the stroke may work it. Nil when every group is open.
+        let open: [Bool]?
     }
 
     private var gate: Gate {
         Gate(frontOnly: stroke.frontOnly, holdBorders: stroke.holdBorders, ignoresMask: brush == .mask,
-             marks: stroke.connected ? scratch.marks : nil, tick: scratch.tick, homeGroups: homeGroups)
+             marks: stroke.connected ? scratch.marks : nil, tick: scratch.tick, homeGroups: homeGroups, open: open)
     }
 
     /// Move every vertex in reach. New values are computed from the old ones
@@ -382,7 +391,7 @@ public final class SculptSession {
     private func displace(_ reach: Reach, _ frame: SculptFrame, from source: Sculpt, anew: Bool = false) {
         let here = sculpt.view, there = source.view, base = sculpt.base.table, groups = source.groups
         let kernel = SculptKernel(stroke, frame, share: share), gate = gate, copies = copies, pivot = pivot
-        let clamps = clampsDepth, falloff = stroke.stroke.falloff, hardness = stroke.stroke.hardness, alpha = alpha
+        let clamps = clampsDepth, falloff = stroke.stroke.profile, hardness = stroke.stroke.hardness, alpha = alpha
         // `mask` and `restore` answer with a share, which has no direction to mirror.
         let scalar = brush == .mask || brush == .restore
         // With symmetry a vertex keeps count of what each copy has given it. For brushes whose dabs add up it
@@ -406,7 +415,8 @@ public final class SculptSession {
                 let now = here.vertex(v), from = anew ? there.vertex(v) : now
                 target[v & 255] = from
                 let free = gate_.ignoresMask ? 1 : 1 - from.w
-                guard free > 0, gate_.marks == nil || gate_.marks![v] == gate_.tick, !gate_.holdBorders || !there.isBorder(v) else {
+                guard free > 0, gate_.marks == nil || gate_.marks![v] == gate_.tick, !gate_.holdBorders || !there.isBorder(v),
+                      gate_.open == nil || there.belongs(v, among: gate_.open!, groups) else {
                     if anew, from != now { any = true }
                     continue
                 }
@@ -520,7 +530,7 @@ public final class SculptSession {
         let source = measuresFromStart || brush.isCaptured ? start : sculpt
         let there = source.view, groups = source.groups
         let kernel = SculptKernel(stroke, frame, share: share), gate = gate, copies = copies, pivot = pivot
-        let falloff = stroke.stroke.falloff, hardness = stroke.stroke.hardness, pages = reach.pages
+        let falloff = stroke.stroke.profile, hardness = stroke.stroke.hardness, pages = reach.pages
         // How far the brush reaches does not change between passes.
         let weights = scratch.weights(pages.count)
         nonisolated(unsafe) let gate_ = gate, weights_ = weights
@@ -530,7 +540,8 @@ public final class SculptSession {
             for v in there.range(p) {
                 weights_[slot * 256 + (v & 255)] = 0
                 let free = 1 - there.vertex(v).w
-                guard free > 0, gate_.marks == nil || gate_.marks![v] == gate_.tick else { continue }
+                guard free > 0, gate_.marks == nil || gate_.marks![v] == gate_.tick,
+                      gate_.open == nil || there.belongs(v, among: gate_.open!, groups) else { continue }
                 if there.isBorder(v), gate_.holdBorders || there.rings(v).count == 2 { continue }
                 let rest = there.position(v) - pivot
                 var squares = 0.0, cubes = 0.0
@@ -635,6 +646,7 @@ public final class SculptSession {
         var pages: [Int] = []
         for (slot, p) in reach.pages.enumerated() {
             for f in view.facesOwned(p) where sculpt.groups[f] != paintGroup {
+                if let open, !(Int(sculpt.groups[f]) < open.count && open[Int(sculpt.groups[f])]) { continue }
                 let c = view.faces[f]
                 var middle = view.position(Int(c.x)) + view.position(Int(c.y)) + view.position(Int(c.z))
                 if c.w >= 0 { middle += view.position(Int(c.w)) }

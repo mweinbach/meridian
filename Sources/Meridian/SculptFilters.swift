@@ -199,26 +199,34 @@ public struct SculptTransform: Codable, Sendable, Equatable {
     /// Per axis, 0.001...1000.
     public var scale: V3
     public var pivot: V3
+    /// Work only the vertices whose faces are all in these groups. Nil works every group.
+    public var groups: [Int32]?
 
-    public init(move: V3 = .zero, axis: V3 = V3(0, 1, 0), angle: Float = 0, scale: V3 = V3(repeating: 1), pivot: V3 = .zero) {
+    public init(move: V3 = .zero, axis: V3 = V3(0, 1, 0), angle: Float = 0, scale: V3 = V3(repeating: 1), pivot: V3 = .zero,
+                groups: [Int32]? = nil) {
         self.move = move
         self.axis = axis
         self.angle = angle
         self.scale = scale
         self.pivot = pivot
+        self.groups = groups
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case move, axis, angle, scale, pivot }
+    enum CodingKeys: String, CodingKey, CaseIterable { case move, axis, angle, scale, pivot, groups }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "sculpt transform")
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(move: try c.decodeIfPresent(V3.self, forKey: .move) ?? .zero, axis: try c.decodeIfPresent(V3.self, forKey: .axis) ?? V3(0, 1, 0),
                   angle: try c.decodeIfPresent(Float.self, forKey: .angle) ?? 0, scale: try c.decodeIfPresent(V3.self, forKey: .scale) ?? V3(repeating: 1),
-                  pivot: try c.decodeIfPresent(V3.self, forKey: .pivot) ?? .zero)
+                  pivot: try c.decodeIfPresent(V3.self, forKey: .pivot) ?? .zero,
+                  groups: try c.decodeIfPresent([Int32].self, forKey: .groups))
     }
 
     public func validate() throws {
+        guard groups.map({ !$0.isEmpty && $0.allSatisfy { $0 >= 0 } }) != false else {
+            throw ModelingError("transform groups must name at least one group, each 0 or more")
+        }
         guard PolyBuilder.valid(move), PolyBuilder.valid(pivot) else { throw ModelingError("transform move and pivot must be within ±1000000 m") }
         guard PolyBuilder.valid(axis), axis != .zero else { throw ModelingError("transform axis must be a direction, not zero") }
         guard abs(angle) <= 100 else { throw ModelingError("transform angle must be within ±100 radians") }
@@ -231,11 +239,11 @@ extension Sculpt {
     @discardableResult
     public mutating func apply(_ transform: SculptTransform) throws -> SculptChange {
         try transform.validate()
-        let axis = normalized(transform.axis), t = transform
+        let axis = normalized(transform.axis), t = transform, members = members(of: transform.groups)
         let next = formParallelMap(pageCount, threads: SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount) { [vertices] p in
             vertices.range(p).map { v -> V4 in
                 let old = vertices[v], w = 1 - old.w
-                guard w > 0 else { return old }
+                guard w > 0, members?[v] != false else { return old }
                 var q = (old.xyz - t.pivot) * (V3(repeating: 1) + (t.scale - 1) * w)
                 if t.angle != 0 { q = SculptMath.turn(q, about: axis, by: Double(t.angle) * Double(w)) }
                 return V4(t.pivot + q + t.move * w, old.w)
