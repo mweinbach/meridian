@@ -167,6 +167,34 @@ Release runs on an Apple M5 Ultra (macOS 27.4) on December 17, 2026, by `MERIDIA
 
 These rows add to a plain scene frame of 1.1 to 1.3 ms. On Metal 4.1 the same views measured between nothing and +0.42 ms over the two runs, with a plain frame of 1.0 to 1.6 ms; its frame time varied more than the views cost. The software renderer drew the plain frame in 101 to 112 ms and every view within 13 ms of that. It is the reference for agents and tests and is not meant for brushing a mesh this size.
 
+## Software renderer parity and costs
+
+Conifer crown cards, non-coastal water, and HDR post-processing match Metal across `SoftwareRenderer`, classic Metal, and Metal 4.1:
+
+- **Conifer crown cards.** `SceneryPlants.conifer` places its two crossed crown cards in a separate `SceneryFoliage.crown` draw (`roughness` 1, no ORM map, shared foliage atlas) with upward-biased normals (`spread` 0.25). Both Metal and Software keep crown normals in the upper hemisphere (`y >= 0`), suppress direct and indirect Fresnel glare, and keep roughness at 1 in rain. Near branch sprays stay on `SceneryFoliage.material`.
+- **Lake and non-spectral ocean water.** Non-coastal `lake` and non-spectral `oceanLight` in `SoftwareWater` match Metal's swells, 3-octave normal map sampled with 4-tap anisotropic filtering (`aniso4`), white default albedo, Fresnel clamp (`max(-dot(n, ray), -0.55 * ray.y)`), blue scatter `(0.28, 0.43, 0.59)`, shelf tint `exp(-0.29 * depth)`, procedural gravel bed and caustics below 8 m depth, shore foam below 1.5 m, and depth-faded planar reflection parallax. A tile-local 2 × 2 quad pre-pass computes `normalVariance` and the 4-tap clamped reflection filter on lakes, and skips shading occluded bed geometry to match Metal's opaque lake pass.
+- **Bloom and linear antialias.** `SoftwareBloom` runs on scene-linear HDR after `SceneEffects.finish` and `LensFilter.apply`, before display mapping, whenever `!scene.clipBelowWater && scene.bloomEnabled`. It extracts highlights with Metal's soft knee from the unfiltered image, builds four 9-tap tent scatter levels, runs Metal's perceptual-luma edge-detecting linear-RGB antialias pass (even when no pixel exceeds 1.0), and adds the four levels with weights `(0.027, 0.023, 0.018, 0.012)` clamped to `65504`.
+
+Measured on an Apple M5 Ultra (macOS 27.4) on December 18, 2026 in release builds. Parity compares `SoftwareRenderer` against Metal 4.1 (classic Metal and Metal 4.1 match to `max = 0` on all scenes below) as mean of the largest per-pixel channel difference out of 255 and share of pixels off by more than 24:
+
+| scene | before full (mean / > 24) | after full (mean / > 24) | before lower third | after lower third |
+| --- | ---: | ---: | ---: | ---: |
+| `foundry` (320 × 180) | 5.903 / 5.08% | 4.613 / 3.55% | 4.274 / 1.72% | 4.191 / 1.53% |
+| `harbor` (320 × 180) | 12.962 / 15.12% | 3.258 / 2.08% | 24.591 / 30.66% | 3.844 / 1.89% |
+| `lightkeeper` (320 × 180) | 12.295 / 15.15% | 4.573 / 4.16% | 14.656 / 19.39% | 4.693 / 2.99% |
+| `stormwatch` (320 × 180) | 6.729 / 6.21% | 5.746 / 4.71% | 8.666 / 5.74% | 8.104 / 4.48% |
+| North Point (1000 × 600) | 7.347 / 6.37% | 1.596 / 0.20% | n/a | n/a |
+| small floor (200 × 200) | 0.17 / 0.28% | 0.172 / 0.275% | n/a | n/a |
+
+Water-only pixels measure 2.073 mean on `harbor` and 2.265 on `lightkeeper` (0.407 and 0.232 without the water normal map). Release `SoftwareRenderer` median frame times (7 runs at 320 × 180, 3 runs at 1920 × 1080):
+
+| scene | 320 × 180 before | 320 × 180 after | 1920 × 1080 before | 1920 × 1080 after | 320 × 180 bloom + antialias delta |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `foundry` | 1237.76 ms | 1147.89 ms (-7.3%) | 45322.69 ms | 45468.79 ms (+0.3%) | +12.98 ms (within ~1% frame noise) |
+| `harbor` | 266.52 ms | 251.37 ms (-5.7%) | 8035.76 ms | 7601.77 ms (-5.4%) | +0.33 ms |
+| `lightkeeper` | 652.30 ms | 603.73 ms (-7.4%) | 20715.98 ms | 18701.39 ms (-9.7%) | +0.31 ms |
+| `stormwatch` | 649.80 ms | 544.84 ms (-16.2%) | 30977.00 ms | 29542.52 ms (-4.6%) | +4.32 ms |
+
 ## Limits
 
 - A live mesh takes about three times its size in GPU memory, one copy of its pages for each submission in flight.
@@ -181,3 +209,8 @@ These rows add to a plain scene frame of 1.1 to 1.3 ms. On Metal 4.1 the same vi
 - Two walls closer together than about a hundred-thousandth of their distance from the camera can show the far one through the near one in a modeling view.
 - At most 8 rings and 8 planes a draw, and 16 pictures a sheet.
 - In Studio the view applies to the one selected object, and the camera's post effects, such as bloom and grading, still apply to it.
+- On the software renderer, shadow map resolution scales with output resolution (`min(2048, max(256, resolution * 2))` near and `min(1280, max(192, resolution))` far) while Metal keeps 2048 × 2048 near and 1024 × 1024 automatic far (see `Docs/Shadows.md`). At 320 × 180 this accounts for most of the remaining difference on `foundry` and on the wooden dock in the lower third of `lightkeeper`.
+- The software renderer omits Metal's `waterFilm` rain puddle pass (`MetalShaders.swift`), leaving speckled wet-ground differences on `stormwatch`.
+- Coastal spectral ocean (`hasCoastalSurface`) remains in `SoftwareCoast` with straight-ray bed transmission and its shelter contract. Non-spectral ocean does not run the tile-local 2 × 2 quad `normalVariance` and 4-tap reflection filter pre-pass (enabled for lakes only).
+- Lake normal maps differ slightly between software `aniso4` (up to 4 taps) and hardware anisotropic filtering on Metal, and software bloom computes in `Float` while Metal's post chain stores intermediate bloom targets in `rg11b10Float` and `rgba16Float`.
+- Because `SoftwareBloom` matches `MetalPost.composite`, disabling `bloom` also disables the linear-RGB `antialias` pass.
