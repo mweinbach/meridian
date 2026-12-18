@@ -9,7 +9,8 @@ public final class MCPServer {
     private let encoder = JSONEncoder()
     private var protocolVersion: String?
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-    private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound", "movieReport"]
+    private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound", "movieReport", "paintSurface",
+                                                  "paintStrokes", "flattenPaint"]
 
     public init(session: AgentSession, listing: ToolListing = .all) {
         self.session = session
