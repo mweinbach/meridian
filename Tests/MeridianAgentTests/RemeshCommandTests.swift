@@ -94,5 +94,10 @@ final class RemeshCommandTests: XCTestCase {
         for op in ["remeshMesh", "transferAttributes"] { XCTAssertNotNil(session.catalog.operations[op], op) }
         XCTAssertEqual(try Catalog.remeshParameter("resolution", "", operation: "remeshMesh")?.at("/maximum"), .real(2048))
         XCTAssertNil(Catalog.remeshParameter("resolution", "", operation: "decimateMesh"))
+        let index = ToolIndex(operations: session.catalog.operations)
+        for (query, wanted) in [("voxel remesh", "remeshMesh"), ("remesh into quads", "remeshMesh"), ("transfer uvs", "transferAttributes"),
+                                ("copy attributes onto a remeshed mesh", "transferAttributes")] {
+            XCTAssertTrue(index.search(query).prefix(5).contains(wanted), "\(query): \(index.search(query).prefix(5))")
+        }
     }
 }
