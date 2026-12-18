@@ -461,11 +461,11 @@ struct SculptDynamicRemesher {
         let ci = min(copyIndex, activeVPage.count - 1)
         if hasDeadVerts {
             let reused = takeFrom(preferredPage)
-            if reused >= 0 { return reused }
+            if reused >= 0 { unlinkPartner(reused); return reused }
             let active = ci >= 0 ? activeVPage[ci] : -1
             if active >= 0, active < d.vertexPageCount, active != preferredPage {
                 let fromActive = takeFrom(active)
-                if fromActive >= 0 { return fromActive }
+                if fromActive >= 0 { unlinkPartner(fromActive); return fromActive }
             }
         }
         let oldCount = d.vertexSlotCount
@@ -609,7 +609,22 @@ struct SculptDynamicRemesher {
     @inline(__always) private func partnerOf(_ v: Int32, mask: Int) -> Int32 {
         if mask == 0 { return v }
         guard let row = localSlot[v] else { return -1 }
-        return partners[row * copies.count + mask]
+        let u = partners[row * copies.count + mask]
+        guard u >= 0, corner(u) >= 0 else { return -1 }
+        return u
+    }
+
+    private mutating func unlinkPartner(_ v: Int32) {
+        guard useMirrorOrbits, let row = localSlot.removeValue(forKey: v) else { return }
+        let k = copies.count
+        for mask in 1..<k {
+            let u = partners[row * k + mask]
+            if u >= 0, u != v, let ur = localSlot[u], partners[ur * k + mask] == v {
+                partners[ur * k + mask] = -1
+            }
+            partners[row * k + mask] = -1
+        }
+        partners[row * k] = -1
     }
 
     private mutating func ensurePartnerRow(_ v: Int32) -> Int {
@@ -1896,17 +1911,22 @@ struct SculptDynamicRemesher {
                 guard canCollapse(h, to: p) else { return 0 }
                 halfEdges.append(h)
             }
-            var kept: [(v: Int32, mask: Int)] = []
+            var kept: [(v: Int32, mask: Int, moved: Bool)] = []
+            var dropped: [Int32] = []
+            dropped.reserveCapacity(orbit.count)
             for (i, item) in orbit.enumerated() {
                 let h = halfEdges[i]
                 let p = item.mask == 0 ? newPos : reflect(newPos, mask: item.mask)
                 let bp = item.mask == 0 ? newBase.xyz : reflect(newBase.xyz, mask: item.mask)
                 let keepA = origin(h) == item.u ? (1 - tWeight) : tWeight
-                let a = origin(h)
+                let a = origin(h), b = target(h), moved = pos(a) != p
                 collapseHalfEdge(h, newPos: V4(p, newMask), newBase: V4(bp, newBase.w), weight: 1 - keepA)
-                kept.append((a, item.mask))
+                kept.append((a, item.mask, moved))
+                dropped.append(b)
             }
+            for b in dropped { unlinkPartner(b) }
             if symmetric {
+                for item in kept { unlinkPartner(item.v) }
                 let k = copies.count
                 var maskToV = [Int32](repeating: -1, count: k)
                 for item in kept {
@@ -1916,6 +1936,8 @@ struct SculptDynamicRemesher {
                     let row = ensurePartnerRow(item.v)
                     for rel in 0..<k { partners[row * k + rel] = maskToV[item.mask ^ rel] }
                 }
+            } else {
+                for item in kept where item.moved { unlinkPartner(item.v) }
             }
             return kept.count
         }
@@ -1925,6 +1947,8 @@ struct SculptDynamicRemesher {
         let eventMark = events.ops.count
         let hadTopo = anyTopologyChange
         recording = true
+        var sharedDropped: [Int32] = []
+        sharedDropped.reserveCapacity(orbit.count)
         for item in orbit {
             let shared = tWeight == 0 ? item.u : item.v
             let outer = tWeight == 0 ? item.v : item.u
@@ -1944,9 +1968,11 @@ struct SculptDynamicRemesher {
             }
             let bp = item.mask == 0 ? newBase.xyz : reflect(newBase.xyz, mask: item.mask)
             collapseHalfEdge(h, newPos: V4(p, newMask), newBase: V4(bp, newBase.w), weight: 0)
+            sharedDropped.append(outer)
         }
         recording = false
         undoLog.removeLast(undoLog.count - mark)
+        for v in sharedDropped { unlinkPartner(v) }
         let sharedRep = tWeight == 0 ? rep.u : rep.v
         let sharedStart = corner(sharedRep)
         if sharedStart >= 0 {
@@ -2119,22 +2145,38 @@ struct SculptDynamicRemesher {
         }
         if mirrorCheck {
             let k = copies.count
+            let moveTag = nextTick(), doneTag = nextTick()
+            for m in moves { vertPtr[Int(m.v)] = moveTag }
+            let symTol = max(1e-5, min(region.detailSize, max(d.edgeLength, 1e-4)) * 1e-2)
+            let symTol2 = symTol * symTol
             for m in moves {
-                guard mirrorPlaneMask(m.v) == 0 else { continue }
+                guard vertPtr[Int(m.v)] == moveTag, mirrorPlaneMask(m.v) == 0 else { continue }
                 let pm = pos(m.v)
-                var canonical = true
+                var canonical = true, valid = true, paired = 0
                 for mask in 1..<k {
                     let u = partnerOf(m.v, mask: mask)
-                    if u >= 0, u != m.v, beforeKey(D3(pm), D3(pos(u))) { canonical = false; break }
-                }
-                guard canonical else { continue }
-                let old = vert(m.v)
-                setVert(m.v, V4(m.p, old.w))
-                for mask in 1..<k {
-                    let u = partnerOf(m.v, mask: mask)
-                    if u >= 0, u != m.v {
-                        setVert(u, V4(reflect(m.p, mask: mask), vert(u).w))
+                    if u < 0 { continue }
+                    paired += 1
+                    guard u != m.v, partnerOf(u, mask: mask) == m.v, vertPtr[Int(u)] == moveTag else {
+                        valid = false; break
                     }
+                    let pu = pos(u), diff = reflect(pm, mask: mask) - pu
+                    guard dot(diff, diff) <= symTol2 else { valid = false; break }
+                    if beforeKey(D3(pm), D3(pu)) { canonical = false; break }
+                }
+                guard valid, canonical else { continue }
+                if paired == 0 {
+                    setVert(m.v, V4(m.p, vert(m.v).w))
+                    vertPtr[Int(m.v)] = doneTag
+                    continue
+                }
+                guard paired == k - 1 else { continue }
+                setVert(m.v, V4(m.p, vert(m.v).w))
+                vertPtr[Int(m.v)] = doneTag
+                for mask in 1..<k {
+                    let u = partnerOf(m.v, mask: mask)
+                    setVert(u, V4(reflect(m.p, mask: mask), vert(u).w))
+                    vertPtr[Int(u)] = doneTag
                 }
             }
         } else {
