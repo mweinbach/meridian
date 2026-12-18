@@ -16,13 +16,15 @@ extension Catalog {
             "other": "spline index to join", "points": "addSpline: points, each [x,y,z] or {position, in, out, handle, radius, tilt, weight}",
             "closed": "addSpline: close the new spline", "type": "addSpline: bezier (default), nurbs or poly"
         ]),
-        "importSVG": Operation("Make a curve shape from an SVG drawing: paths, rect, circle, ellipse, line, polyline and polygon through groups and transforms. Filled shapes become a filled curve (each kept under its own fill rule, holes and all) that can be extruded and bevelled; a drawing with no fills becomes tubes along its strokes. The drawing's y axis is turned up and it lies in the XY plane facing +Z.", required: ["name"], [
+        "importSVG": Operation("Make a curve shape from an SVG drawing: paths, rect, circle, ellipse, line, polyline and polygon through groups, transforms, use of defs and symbols, and nested svg viewports, styled by attributes, <style> rules (type, class and id selectors) and style attributes. Filled shapes become a filled curve (each kept under its own fill rule, holes and all) that can be extruded and bevelled; with several fill colours each colour becomes a part, later shapes cutting away what they cover. A drawing with no fills becomes tubes along its strokes, or with strokes ribbon, filled stroke areas. The reply lists each part's colour (hex and linear RGB) and notes on what was approximated, such as gradients (first stop) and clip paths (ignored). The drawing's y axis is turned up and it lies in the XY plane facing +Z.", required: ["name"], [
             "name": "new shape key", "path": "an .svg file in the workspace or project", "svg": "the SVG text itself, instead of path",
             "size": "fit the larger side of the drawing to this many metres", "scale": "metres per SVG unit, default 0.001",
             "center": "move the drawing's center to the origin, default true",
             "depth": "extrude filled areas this many metres along Z, default 0 (flat)",
             "bevel": "{width, depth, segments, round} bevel of extruded edges", "caps": "ngons (default) or triangles",
             "radius": "tube size for strokes, as a multiple of half the stroke width, default 1",
+            "colors": "unite (one part) or parts (a part per fill colour in painter's order); default parts when fills use more than one colour",
+            "strokes": "tube (default: strokes are swept when nothing is filled, else skipped) or ribbon (strokes become filled areas with their width, joins and caps)",
             "resolution": "spline segments per span (integer) or {\"error\": metres}"
         ]),
         "fontInfo": Operation("Read a font file or an installed font (macOS): its family, metrics, glyph count, kerning, and whether its licence lets its outlines be copied into a scene.", [
@@ -45,12 +47,37 @@ private struct SplineReport: Encodable {
 }
 
 private struct SVGReport: Encodable {
+    struct Part: Encodable {
+        let part: Int
+        let hex: String
+        let linear: [Double]
+    }
     let name: String
     let splines, points: Int
     let filled: Bool
     let skipped: [String: Int]
     let bounds: [[Double]]
     let vertices, faces: Int
+    let parts: [Part]?
+    let notes: [String]?
+}
+
+/// A reply with `base`'s fields; when a planar bevel had to narrow, `bevelNarrowed` and `narrowestBevel` (meters);
+/// for text, `fonts`, the fonts its glyphs come from.
+struct ShapeNoted<Base: Encodable>: Encodable {
+    let base: Base
+    let narrowest: Double?
+    let fonts: [String]?
+    enum Keys: String, CodingKey { case bevelNarrowed, narrowestBevel, fonts }
+    func encode(to encoder: Encoder) throws {
+        try base.encode(to: encoder)
+        var c = encoder.container(keyedBy: Keys.self)
+        if let narrowest {
+            try c.encode(true, forKey: .bevelNarrowed)
+            try c.encode(Float(narrowest), forKey: .narrowestBevel)
+        }
+        try c.encodeIfPresent(fonts, forKey: .fonts)
+    }
 }
 
 private struct FontReport: Encodable {
@@ -71,6 +98,11 @@ extension AgentSession {
         case "importSVG": return try importSVG(a)
         default: return try fontInfo(a)
         }
+    }
+
+    /// `base` with a note when shape `shape`'s bevel narrowed where its outline is thin, and a text's fonts.
+    func noted<T: Encodable>(_ base: T, shape: String) throws -> ShapeNoted<T> {
+        ShapeNoted(base: base, narrowest: try game.shapeBevelNarrowest(shape), fonts: try game.shapeFontsUsed(shape))
     }
 
     private func curveEdit(_ a: Arguments) throws -> any Encodable {
@@ -121,11 +153,19 @@ extension AgentSession {
         var importer = SVGImport(center: try a.bool("center", default: true))
         if a.fields["size"] != nil { importer.size = try a.double("size", default: 1, in: 1e-6...1e6) }
         if a.fields["scale"] != nil { importer.scale = try a.double("scale", default: 0.001, in: 1e-9...1e6) }
+        if let text = try a.optionalString("colors") {
+            guard let colors = SVGImport.Colors(rawValue: text) else { throw Fault("colors must be unite or parts") }
+            importer.colors = colors
+        }
+        if let text = try a.optionalString("strokes") {
+            guard let strokes = SVGImport.Strokes(rawValue: text) else { throw Fault("strokes must be tube or ribbon") }
+            importer.strokes = strokes
+        }
         let drawing = try importer.read(text)
         var curve = CurveShape(splines: drawing.splines, resolution: try a.patch("resolution", nil))
         if drawing.filled {
             curve.fill = CurveFill(depth: a.fields["depth"] == nil ? nil : try a.float("depth", default: 0),
-                                   bevel: try a.patch("bevel", nil), caps: try a.patch("caps", nil))
+                                   bevel: try a.patch("bevel", nil), caps: try a.patch("caps", nil), parts: drawing.splineParts)
         } else {
             curve.bevel = CurveBevel(radius: try a.float("radius", default: 1), sides: 12)
         }
@@ -133,11 +173,15 @@ extension AgentSession {
         recipe.curve = curve
         try game.modelShape(recipe, as: name)
         let mesh = try game.shapePolygons(name)
-        return changed(SVGReport(
+        return changed(try noted(SVGReport(
             name: name, splines: drawing.splines.count, points: drawing.splines.reduce(0) { $0 + $1.points.count },
             filled: drawing.filled, skipped: drawing.skipped,
             bounds: [[drawing.low.x, drawing.low.y], [drawing.high.x, drawing.high.y]],
-            vertices: mesh.vertexCount, faces: mesh.faceCount))
+            vertices: mesh.vertexCount, faces: mesh.faceCount,
+            parts: drawing.parts.isEmpty ? nil : drawing.parts.enumerated().map { k, p in
+                .init(part: k, hex: p.hex, linear: [p.linear.x, p.linear.y, p.linear.z].map { ($0 * 10000).rounded() / 10000 })
+            },
+            notes: drawing.notes.isEmpty ? nil : drawing.notes), shape: name))
     }
 
     private func fontInfo(_ a: Arguments) throws -> any Encodable {
@@ -191,6 +235,8 @@ extension Catalog {
         case ("curveEdit", "closed"), ("importSVG", "center"): shape = ["type": .string("boolean")]
         case ("curveEdit", "points"): shape = ["type": .string("array"), "minItems": .integer(1), "maxItems": .integer(16384)]
         case ("importSVG", "caps"): shape = ["type": .string("string"), "enum": .array([.string("ngons"), .string("triangles")])]
+        case ("importSVG", "colors"): shape = ["type": .string("string"), "enum": .array(SVGImport.Colors.allCases.map { .string($0.rawValue) })]
+        case ("importSVG", "strokes"): shape = ["type": .string("string"), "enum": .array(SVGImport.Strokes.allCases.map { .string($0.rawValue) })]
         case (_, _) where splineCommands[operation] != nil: shape = ["type": .string("string")]
         default: return nil
         }

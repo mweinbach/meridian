@@ -94,6 +94,39 @@ final class SplineCommandTests: XCTestCase {
         XCTAssertNil(session.game.shapes["none"])
     }
 
+    func testRepliesNoteNarrowedBevelsColourPartsAndFonts() throws {
+        // A bar 0.02 m thick cannot take a 0.03 m bevel on both sides: the bevel narrows to half the thickness.
+        let bar = #"{"splines":[{"kind":"poly","closed":true,"points":[[0,0,0],[1,0,0],[1,0.02,0],[0,0.02,0]]}]"#
+        var result = try send(#"{"op":"shape","name":"bar","kind":"curve","curve":"# + bar + #","fill":{"depth":0.1,"bevel":{"width":0.03}}}}"#)
+        XCTAssertEqual(try result.at("/bevelNarrowed"), .bool(true))
+        XCTAssertEqual(try number(result, "/narrowestBevel"), 0.01, accuracy: 1e-4)
+        XCTAssertTrue(try session.game.shapePolygons("bar").isClosed)
+        let strict = try send(#"{"op":"shape","name":"bar2","kind":"curve","curve":"# + bar
+                              + #","fill":{"depth":0.1,"bevel":{"width":0.03,"clamp":false}}}}"#, ok: false)
+        XCTAssertTrue("\(strict)".contains("too wide"), "\(strict)")
+        XCTAssertNil(session.game.shapes["bar2"])
+        result = try send(#"{"op":"shape","name":"bar","kind":"curve","curve":"# + bar + #","fill":{"depth":0.1,"bevel":{"width":0.005}}}}"#)
+        XCTAssertNil(try result.at("/bevelNarrowed"))
+        // Two colours, one covering the other: two parts, each colour in hex and linear light, and a note.
+        let svg = #"<svg><rect width='10' height='10' fill='#ff0000'/><circle cx='5' cy='5' r='3' fill='url(#g)'/>"#
+            + #"<linearGradient id='g'><stop offset='0' stop-color='#808080'/></linearGradient></svg>"#
+        result = try send(#"{"op":"importSVG","name":"badge","svg":"# + "\"\(svg)\"" + #","size":1,"depth":0.05}"#)
+        XCTAssertEqual(try result.at("/parts/0/hex"), .string("#ff0000"))
+        XCTAssertEqual(try result.at("/parts/1/hex"), .string("#808080"))
+        XCTAssertEqual(try number(result, "/parts/1/linear/0"), 0.2159, accuracy: 1e-4)
+        XCTAssertTrue("\(try XCTUnwrap(result.at("/notes")))".contains("first stop"))
+        XCTAssertEqual(Set(session.game.shapes["badge"]?.curve?.fill?.parts ?? []), [0, 1])
+        result = try send(#"{"op":"importSVG","name":"one","svg":"# + "\"\(svg)\"" + #","colors":"unite"}"#)
+        XCTAssertEqual(try result.at("/parts/0/hex"), .string("#ff0000"))
+        XCTAssertNil(try result.at("/parts/1"))
+        try send(#"{"op":"importSVG","name":"bad","svg":"<svg/>","colors":"rainbow"}"#, ok: false)
+        try send(#"{"op":"importSVG","name":"bad","svg":"<svg/>","strokes":"rope"}"#, ok: false)
+        #if os(macOS)
+        result = try send(#"{"op":"shape","name":"sign","kind":"text","text":{"string":"Ab","systemFont":"Georgia","size":0.3}}"#)
+        XCTAssertEqual(try result.at("/fonts"), .array([.string("Georgia")]))
+        #endif
+    }
+
     func testFontInfoAndTextShapes() throws {
         try send(#"{"op":"fontInfo","path":"missing.ttf"}"#, ok: false)
         try send(#"{"op":"fontInfo"}"#, ok: false)
