@@ -4,7 +4,7 @@ import Meridian
 extension Catalog {
     static let previewAsset = Operation("Inspect a texture, HDR panorama, material set, mesh or one model pose without altering the level. Returns an inline image over MCP.", required: ["name"], [
         "name": "asset or material key", "width": "output pixels, default 640", "height": "default 640 or the texture aspect ratio",
-        "yaw": "inspection camera heading in radians", "pitch": "camera tilt in radians",
+        "yaw": "inspection camera heading in radians", "pitch": "camera tilt in radians; negative pitch looks from above, positive from below",
         "target": "model-space point [x,y,z] at the middle of the picture, default the center", "zoom": "0.25...50, default 1. Above 1 looks closer.",
         "exposure": "exposure offset in stops",
         "animation": "optional model clip name", "time": "clip time in seconds", "backend": "software or metal for geometry",
@@ -92,10 +92,14 @@ extension AgentSession {
             }
             var lo = V3(repeating: Float.infinity), hi = -lo
             for part in parts {
-                for v in part.mesh.vertices {
-                    for k in 0..<3 {
-                        lo[k] = min(lo[k], v.position[k])
-                        hi[k] = max(hi[k], v.position[k])
+                let vertices = part.mesh.vertices, indices = part.mesh.indices
+                if indices.isEmpty {
+                    for v in vertices { lo = pointwiseMin(lo, v.position); hi = pointwiseMax(hi, v.position) }
+                } else {
+                    for index in indices {
+                        let p = vertices[Int(index)].position
+                        lo = pointwiseMin(lo, p)
+                        hi = pointwiseMax(hi, p)
                     }
                 }
             }
@@ -111,8 +115,10 @@ extension AgentSession {
                 var wall = Material(color: .zero, roughness: 1, emission: backdrop)
                 wall.emissionLight = false
                 // Seen from well above or below, a standing wall would cut through the object: lay it flat.
-                draws.append(Draw(mesh: Mesh.cube(), material: wall, offset: camera.forward * 10,
-                                  scale: abs(view.pitch) > .pi / 4 ? V3(25, 0.01, 25) : V3(25, 25, 0.01), yaw: yaw))
+                let wallDistance = max(Float(10), Float(-dot(V3(camera.position), camera.forward)) + 2)
+                let wallSpan = 25 * (wallDistance / 10)
+                draws.append(Draw(mesh: Mesh.cube(), material: wall, offset: camera.forward * wallDistance,
+                                  scale: abs(view.pitch) > .pi / 4 ? V3(wallSpan, 0.01, wallSpan) : V3(wallSpan, wallSpan, 0.01), yaw: yaw))
                 let fill = PointLight(position: D3(1.7, 1.24, -0.77), color: V3(0.61, 0.77, 1), intensity: 12, radius: 6)
                 var stage = RenderScene(camera: camera, draws: draws, sunDirection: normalized(V3(-0.5, 0.72, 0.87)),
                                         sunColor: V3(4.2, 3.74, 3.28), fogDensity: 0, lights: [fill])

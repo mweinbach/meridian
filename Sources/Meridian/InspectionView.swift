@@ -27,11 +27,32 @@ public struct InspectionView: Codable, Sendable, Equatable {
         self.height = height
     }
 
-    /// Frame a box: its center in the middle, its longest side filling the stage.
+    /// Frame a box: its center in the middle, sized to at least its longest side
+    /// and far enough back that all eight corners stay inside the frame at zoom 1
+    /// with a 5% margin on each side.
     public init(framing low: V3, _ high: V3, yaw: Float = 0.26, pitch: Float = -0.065, zoom: Float = 1,
                 width: Int = 640, height: Int = 640) {
-        self.init(yaw: yaw, pitch: pitch, target: (low + high) * 0.5, size: (high - low).max(), zoom: zoom,
-                  width: width, height: height)
+        let target = (low + high) * 0.5, span = high - low
+        var size = span.max()
+        if size.isFinite, size > 0, width > 0, height > 0 {
+            let aspect = Float(width) / Float(height)
+            let distance = Float(2.24 * max(1, Double(height) / Double(width)))
+            let camera = Camera(yaw: yaw, pitch: pitch, fovY: 0.56)
+            let keep: Float = 0.90
+            let tanY = tanf(0.56 * 0.5) * keep, tanX = tanY * aspect
+            let half = span * 0.5
+            for sx: Float in [-1, 1] {
+                for sy: Float in [-1, 1] {
+                    for sz: Float in [-1, 1] {
+                        let p = half * V3(sx, sy, sz)
+                        let px = abs(dot(p, camera.right)), py = abs(dot(p, camera.up)), pz = dot(p, camera.forward)
+                        let needed = (max(px / tanX, py / tanY) - pz) / distance
+                        if needed.isFinite { size = max(size, needed) }
+                    }
+                }
+            }
+        }
+        self.init(yaw: yaw, pitch: pitch, target: target, size: size, zoom: zoom, width: width, height: height)
     }
 
     public func validate() throws {
@@ -45,9 +66,10 @@ public struct InspectionView: Codable, Sendable, Equatable {
 
     /// The camera on the unit stage, where the object is scaled by `1 / size` about `target`.
     public var camera: Camera {
-        let fov: Float = 0.56
-        var camera = Camera(yaw: yaw, pitch: pitch, fovY: zoom == 1 ? fov : 2 * atanf(tanf(fov * 0.5) / zoom), near: 0.01, far: 100)
-        camera.position = -D3(camera.forward) * (2.24 * max(1, Double(height) / Double(width)))
+        let fov: Float = 0.56, distance = 2.24 * max(1, Double(height) / Double(width))
+        var camera = Camera(yaw: yaw, pitch: pitch, fovY: zoom == 1 ? fov : 2 * atanf(tanf(fov * 0.5) / zoom),
+                            near: 0.01, far: Float(max(100, distance * 4)))
+        camera.position = -D3(camera.forward) * distance
         return camera
     }
 

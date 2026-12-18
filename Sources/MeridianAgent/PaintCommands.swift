@@ -551,7 +551,7 @@ extension Catalog {
         "layer": "layer name", "index": "position among its new siblings, 0 at the bottom", "group": "group to move into, default the top level"
     ])
     static let paintPreview = Operation("The previewAsset picture a pixel path was read from.", [
-        "yaw": "radians, default 0.26", "pitch": "radians, default -0.065", "zoom": "0.25...50, default 1",
+        "yaw": "radians, default 0.26", "pitch": "radians, default -0.065; negative pitch looks from above, positive from below", "zoom": "0.25...50, default 1",
         "target": "model-space [x,y,z] at the middle, default the center", "width": "pixels, default 640", "height": "pixels, default 640"
     ])
 }
