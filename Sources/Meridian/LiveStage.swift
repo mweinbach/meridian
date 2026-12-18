@@ -9,6 +9,26 @@ struct ModelingStage {
     var meshes: [String: [Int: Mesh]] = [:]
     var displays: [String: ModelingDisplay] = [:]
     var poses: [String: [Int: LivePose]] = [:]
+    var looks: [String: [Int: PaintedLook]] = [:]
+}
+
+/// Maps an entity part shows in place of its material's while it is
+/// painted: the maps of a paint document as they are, usually snapshots of
+/// `LiveTexture`s. The maps carry everything, so the entity's colour,
+/// metallic and roughness are not applied.
+public struct PaintedLook: Sendable {
+    public var color, normal, orm, emission: Texture2D
+    /// One map shown alone, unlit, in place of the others: a single channel
+    /// of a document. It goes through the view's tone mapping like any emission.
+    public var flat: Texture2D?
+
+    public init(color: Texture2D, normal: Texture2D, orm: Texture2D, emission: Texture2D, flat: Texture2D? = nil) {
+        self.color = color
+        self.normal = normal
+        self.orm = orm
+        self.emission = emission
+        self.flat = flat
+    }
 }
 
 /// A live mesh turned and scaled the way a tilted entity bakes its mesh,
@@ -101,6 +121,20 @@ extension Game {
         if mesh?.live == nil { modelingStage.poses[entity]?[part] = nil }
     }
 
+    /// Shows painted maps in place of the material of one part of an
+    /// entity, or its own material again with nil. Like `present`, nothing
+    /// is registered or saved.
+    public func present(look: PaintedLook?, for entity: String, part: Int = 0) {
+        modelingStage.looks[entity, default: [:]][part] = look
+        if modelingStage.looks[entity]?.isEmpty == true { modelingStage.looks[entity] = nil }
+    }
+
+    /// Shows every part of an entity with its own material again.
+    public func removeLooks(from entity: String) { modelingStage.looks[entity] = nil }
+
+    /// The entities shown with painted maps now, in the order of their names.
+    public var paintedEntities: [String] { modelingStage.looks.keys.sorted() }
+
     /// Draws an entity as a modeling view does, with its brush rings and
     /// symmetry planes given in the entity's own space, or as the scene
     /// does again with nil.
@@ -119,6 +153,26 @@ extension Game {
 
     func stagedMesh(_ mesh: Mesh, for entity: Entity, part: Int) -> Mesh {
         modelingStage.meshes[entity.id]?[part] ?? mesh
+    }
+
+    /// The material of an entity part, or the painted look shown in its place.
+    func stagedMaterial(_ material: Material, for entity: Entity, part: Int) -> Material {
+        guard let look = modelingStage.looks[entity.id]?[part] else { return material }
+        var result = material
+        result.emissionLight = false
+        result.emission = V3(repeating: 1)
+        if let flat = look.flat {
+            result.color = .zero
+            result.metallic = 0
+            result.roughness = 1
+            (result.albedo, result.normalMap, result.orm, result.emissionMap) = (nil, nil, nil, flat)
+        } else {
+            result.color = V3(repeating: 1)
+            result.metallic = 1
+            result.roughness = 1
+            (result.albedo, result.normalMap, result.orm, result.emissionMap) = (look.color, look.normal, look.orm, look.emission)
+        }
+        return result
     }
 
     /// A draw of an entity that is not tilted, with what a modeling view adds.
