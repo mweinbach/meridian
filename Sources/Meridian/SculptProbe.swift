@@ -9,7 +9,8 @@ public struct SculptProbe: Sendable, Equatable {
     public let group: Int32
     /// 0 free ... 1 held, blended across the triangle.
     public let mask: Float
-    /// Mean bend of the surface, 1/m: above 0 on a bump, below in a hollow, 1/r on a ball of radius r.
+    /// Mean bend of the surface over about three mean edges around the point, 1/m:
+    /// above 0 on a bump, below in a hollow, 1/r on a ball of radius r.
     public let curvature: Float
     /// Metres straight in to the far side, or nil where nothing lies behind.
     public let thickness: Float?
@@ -75,12 +76,24 @@ extension Sculpt {
         return spread > 0 ? Float(-2 * along / spread) : 0
     }
 
+    /// Mean curvature at a surface point from the vertices within `reach` of
+    /// it, 1/m. A wider reach averages out the unevenness of a single ring.
+    public func curvature(at point: V3, normal: V3, within reach: Float) -> Float {
+        var along = 0.0, spread = 0.0
+        for v in vertices(within: reach, of: point) {
+            let d = position(v) - point, height = dot(d, normal)
+            along += Double(height)
+            spread += Double(dot(d, d) - height * height)
+        }
+        return spread > 0 ? Float(-2 * along / spread) : 0
+    }
+
     /// Everything `SculptProbe` reports at a point `raycast` or `closest` found.
     public func probe(_ hit: Hit) -> SculptProbe {
         let c = hit.vertices, w = hit.weights
         let a = Int(c.x), b = Int(c.y), d = Int(c.z)
         let blendedMask = mask(a) * w.x + mask(b) * w.y + mask(d) * w.z
-        let bend = curvature(at: a) * w.x + curvature(at: b) * w.y + curvature(at: d) * w.z
+        let bend = curvature(at: hit.position, normal: hit.normal, within: 3 * topology.edgeLength)
         // Start a little under the surface so the ray does not meet the face it leaves.
         let step = max(topology.edgeLength * 0.01, 1e-7)
         let far = raycast(from: hit.position - hit.normal * step, direction: -hit.normal)
@@ -247,10 +260,10 @@ extension Sculpt {
         return SculptDifference(tints: tints, outward: outward, inward: inward, full: top)
     }
 
-    /// The mask as tints: held vertices darken.
+    /// The mask as tints: held vertices turn a deep blue, so a mask reads at a glance in any shading.
     public func maskTints() -> [VertexTint] {
-        let view = view
-        return (0..<vertexCount).map { VertexTint.mask(view.vertex($0).w) }
+        let view = view, held = V3(0.06, 0.12, 0.55)
+        return (0..<vertexCount).map { VertexTint(color: held, strength: 0.8 * view.vertex($0).w) }
     }
 
     /// Face groups as tints, each group a hue of its own; a vertex takes the lowest-numbered face around it.

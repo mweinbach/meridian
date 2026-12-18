@@ -82,15 +82,17 @@ extension Sculpt {
 
     private func voxelOptions(_ options: VoxelRemeshOptions) -> VoxelRemeshOptions {
         var options = options
-        // With no size asked for, the skin is as fine as the surface was.
-        if options.size == nil, options.resolution == nil, options.faces == nil { options.size = max(topology.edgeLength, 1e-6) }
+        // With no size asked for, the skin is as fine as the surface was. A voxel skin's mean edge
+        // is about 0.84 of its voxel, so voxels that long keep the mean edge, and a sculpt rebuilt
+        // again and again does not grow finer each time.
+        if options.size == nil, options.resolution == nil, options.faces == nil { options.size = max(topology.edgeLength / 0.84, 1e-6) }
         return options
     }
 
     /// One even, all-quad, closed skin of this surface, as
     /// `PolyMesh.voxelRemeshed` makes it, keeping masks and face groups.
-    /// With no size, resolution or face count the voxels are as long as the
-    /// sculpt's mean edge. Texture coordinates, part numbers and a saved form
+    /// With no size, resolution or face count the voxels are sized to keep the
+    /// sculpt's mean edge, about 1.19 of it. Texture coordinates, part numbers and a saved form
     /// do not carry over.
     public func voxelRemeshed(_ options: VoxelRemeshOptions = .init()) throws -> SculptRebuild {
         let source = try groupedPolygons()
@@ -111,12 +113,15 @@ extension Sculpt {
     /// are, and return one even skin. Both must be closed and wound outward.
     /// The old surface keeps its masks and face groups; what comes from the
     /// form is unmasked and in `group`, by default one above the highest in use.
+    /// `blend` rounds the line where the two surfaces meet over about that
+    /// many metres, by smoothing the band that lies within it of both.
     public func combined(with form: [Mesh], _ mode: SculptFormMode, _ options: VoxelRemeshOptions = .init(),
-                         group: Int32? = nil) throws -> SculptRebuild {
+                         group: Int32? = nil, blend: Float = 0) throws -> SculptRebuild {
         guard (0..<vertexCount).allSatisfy({ !topology.isBorder($0) }) else {
             throw ModelingError("A form needs a closed sculpt to join or cut; this one has open borders. Remesh it first, which closes them")
         }
         guard group.map({ $0 >= 0 }) != false else { throw ModelingError("group must be 0 or more") }
+        guard blend.isFinite, blend >= 0, blend <= 1_000_000 else { throw ModelingError("blend must be 0...1000000 meters, not \(blend)") }
         var options = voxelOptions(options)
         try options.validate()
         options.shell = 0
@@ -136,8 +141,28 @@ extension Sculpt {
         catch let error as ModelingError where error.description.hasPrefix("Nothing is inside") {
             throw ModelingError("Nothing is left of the sculpt after this form at this voxel size")
         }
-        let label = group ?? ((faceGroups.max() ?? 0) + 1)
-        let (sculpt, count) = try dressed(made.mesh, source: source, form: SurfaceTree(positions: points, triangles: triangles), group: label)
+        let label = group ?? ((faceGroups.max() ?? 0) + 1), formTree = SurfaceTree(positions: points, triangles: triangles)
+        var (sculpt, count) = try dressed(made.mesh, source: source, form: formTree, group: label)
+        if blend > 0 { try sculpt.round(where: surface, meets: formTree, within: blend) }
         return SculptRebuild(sculpt: sculpt, size: made.size, cells: made.cells, quads: nil, formFaces: count, formGroup: label)
+    }
+
+    /// Smooth the band of vertices that lie within `reach` of both surfaces,
+    /// most where they are nearest both, and leave the mask as it was.
+    mutating func round(where a: SurfaceTree, meets b: SurfaceTree, within reach: Float) throws {
+        let me = self
+        let weights = formParallelMap(vertexCount, threads: Self.workers) { v -> Float in
+            let p = me.position(v)
+            guard let da = a.closest(to: p, within: reach), let db = b.closest(to: p, within: reach) else { return 0 }
+            let t = 1 - max(da.distance, db.distance) / reach
+            return t * t * (3 - 2 * t)
+        }
+        guard weights.contains(where: { $0 > 0 }) else { return }
+        let held = masks
+        try setMasks(zip(held, weights).map { mask, weight in 1 - (1 - mask) * weight })
+        // Smoothing spreads like heat: reaching across a band some edges wide takes passes as many as their square, and some more.
+        let edges = reach / max(topology.edgeLength, 1e-9)
+        try apply(SculptFilter(.smooth, strength: 1, count: min(200, max(1, Int((4 * edges * edges).rounded(.up))))))
+        try setMasks(held)
     }
 }
