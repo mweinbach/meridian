@@ -231,5 +231,201 @@ final class SculptModeTests: XCTestCase {
         XCTAssertTrue(editor.sculptKey(code: 48, keys: [.shift], repeating: false, view: view))
         XCTAssertEqual(editor.sculptMode?.symmetry.mirror, ["x"], "entering again reads the workspace's settings")
     }
+
+    /// A circle of pointer events about a point, for a lasso.
+    static func circle(_ centre: V2, radius: Float, count: Int = 24) -> [PenSample] {
+        (0...count).map { i in
+            let a = Float(i) / Float(count) * 2 * .pi
+            return PenSample(x: centre.x + radius * cosf(a), y: centre.y + radius * sinf(a))
+        }
+    }
+
+    @MainActor func testMasksFromOutlinesKeysAndTheMenu() throws {
+        let (editor, view) = try Self.sculptEditor()
+        let name = try XCTUnwrap(editor.sculptMode?.name)
+        let start = try XCTUnwrap(editor.game.sculpt(name))
+        func masked() -> Int { editor.game.sculpt(name)!.masks.filter { $0 > 0.5 }.count }
+        let steps = editor.history.undo.count
+        Self.draw(PenStroke(tool: .boxMask, samples: [PenSample(x: 360, y: 260), PenSample(x: 440, y: 340)]), in: editor, view: view)
+        let boxed = masked()
+        XCTAssertGreaterThan(boxed, 0)
+        XCTAssertLessThan(boxed, start.vertexCount / 4, "a box masks what lies inside it, in front")
+        guard case .sculpt(let step) = editor.history.undo.last?.change, case .mask(let mask) = step.action else {
+            return XCTFail("a box mask is stored as the engine's mask value")
+        }
+        XCTAssertEqual(mask.kind, .lasso)
+        var direct = start
+        _ = try SculptAction.mask(mask).apply(to: &direct, alphas: [:])
+        XCTAssertEqual(direct.masks, editor.game.sculpt(name)!.masks, "the stored value gives the same mask")
+        Self.draw(PenStroke(tool: .lassoMask, keys: [.command], samples: Self.circle(V2(400, 300), radius: 20)), in: editor, view: view)
+        let erased = masked()
+        XCTAssertLessThan(erased, boxed, "Command with the lasso unmasks inside it")
+        XCTAssertGreaterThan(erased, 0)
+        XCTAssertTrue(editor.sculptKey(code: 24, keys: [.control], repeating: false, view: view))
+        XCTAssertGreaterThan(masked(), erased, "Control = grows the mask")
+        XCTAssertTrue(editor.sculptKey(code: 27, keys: [.control], repeating: false, view: view))
+        XCTAssertTrue(editor.sculptKey(code: 11, keys: [.control], repeating: false, view: view))
+        XCTAssertTrue(editor.sculptKey(code: 11, keys: [.control, .shift], repeating: false, view: view))
+        let before = masked()
+        XCTAssertTrue(editor.sculptKey(code: 34, keys: [.control], repeating: false, view: view))
+        XCTAssertGreaterThan(masked(), start.vertexCount - before - start.vertexCount / 50, "Control I inverts")
+        XCTAssertTrue(editor.sculptKey(code: 46, keys: [.option], repeating: false, view: view))
+        XCTAssertEqual(masked(), 0, "Option M clears")
+        XCTAssertEqual(editor.history.undo.count, steps + 8, "each mask action is one step")
+        editor.maskSculptBy(.normal)
+        let facing = try XCTUnwrap(editor.game.sculpt(name))
+        var front = 0, back = 0
+        for v in 0..<facing.vertexCount where facing.mask(v) > 0.5 {
+            if facing.normal(v).z > 0 { front += 1 } else { back += 1 }
+        }
+        XCTAssertGreaterThan(front, 0)
+        XCTAssertEqual(back, 0, "mask by normal takes what faces the eye")
+        editor.maskSculptBy(.cavity)
+        XCTAssertEqual(editor.history.undo.count, steps + 10)
+        for _ in 0..<10 { editor.undo() }
+        XCTAssertEqual(editor.game.sculpt(name)?.key, start.key, "undo takes each mask action back")
+        XCTAssertEqual(editor.sculptBench?.shown.key, start.key)
+    }
+
+    @MainActor func testFaceGroupsHideIsolateAndKeepHiddenPartsUntouched() throws {
+        let (editor, view) = try Self.sculptEditor()
+        let name = try XCTUnwrap(editor.sculptMode?.name)
+        Self.draw(PenStroke(tool: .brush(.group), samples: Self.arc(from: V2(370, 290), to: V2(430, 310), bend: 5)), in: editor, view: view)
+        XCTAssertEqual(editor.sculptGroupNumbers, [0, 1], "the group brush starts a new group")
+        let grouped = try XCTUnwrap(editor.game.sculpt(name))
+        // Vertices whose every face is in group 1.
+        var inside = [Bool](repeating: true, count: grouped.vertexCount), touches = [Bool](repeating: false, count: grouped.vertexCount)
+        for f in 0..<grouped.faceCount {
+            for v in grouped.corners(f) {
+                touches[v] = true
+                if grouped.group(f) != 1 { inside[v] = false }
+            }
+        }
+        let only = (0..<grouped.vertexCount).filter { inside[$0] && touches[$0] }
+        XCTAssertFalse(only.isEmpty)
+        // Control-click masks the group under the pointer.
+        XCTAssertTrue(editor.sculptPointerDown(V2(400, 300), view: view, keys: [.control]))
+        let masked = try XCTUnwrap(editor.game.sculpt(name))
+        XCTAssertTrue(only.allSatisfy { masked.mask($0) > 0.5 })
+        editor.undo()
+        // H hides the group under the pointer: it is not drawn, and strokes leave it alone.
+        _ = editor.sculptPointerMoved(V2(400, 300), view: view)
+        XCTAssertTrue(editor.sculptKey(code: 4, keys: [], repeating: false, view: view))
+        XCTAssertEqual(editor.sculptMode?.hidden, [1])
+        XCTAssertEqual(editor.sculptBench?.hidden, [1])
+        let live = try XCTUnwrap(editor.sculptBench?.live)
+        let drawn = (0..<live.triangleCount).filter { t in
+            let c = live.triangle(t)
+            return c.x != c.y && c.y != c.z && c.x != c.z
+        }.count
+        XCTAssertLessThan(drawn, live.triangleCount, "hidden faces are not drawn")
+        Self.draw(PenStroke(tool: .brush(.draw), samples: Self.arc(from: V2(330, 300), to: V2(470, 300), bend: 0)), in: editor, view: view)
+        let stroked = try XCTUnwrap(editor.game.sculpt(name))
+        XCTAssertNotEqual(stroked.key, grouped.key, "the stroke works the visible part")
+        for v in only { XCTAssertEqual(stroked.position(v), grouped.position(v)) }
+        guard case .sculpt(let step) = editor.history.undo.last?.change, case .stroke(let stroke) = step.action else {
+            return XCTFail("a stroke is stored")
+        }
+        XCTAssertEqual(stroke.groups, [0], "the stored stroke names the groups it may touch")
+        XCTAssertTrue(editor.sculptKey(code: 4, keys: [.option], repeating: false, view: view))
+        XCTAssertEqual(editor.sculptMode?.hidden, [])
+        _ = editor.sculptPointerMoved(V2(400, 300), view: view)
+        XCTAssertTrue(editor.sculptKey(code: 4, keys: [.shift], repeating: false, view: view))
+        XCTAssertEqual(editor.sculptMode?.hidden, [0], "Shift H isolates the group under the pointer")
+        XCTAssertTrue(editor.sculptPointerDown(V2(400, 300), view: view, keys: [.control, .shift]))
+        XCTAssertEqual(editor.sculptMode?.hidden, [], "isolating the only group shown shows them all again")
+    }
+
+    @MainActor func testFilterPreviewAndTheTransformGizmo() throws {
+        let (editor, view) = try Self.sculptEditor()
+        let name = try XCTUnwrap(editor.sculptMode?.name)
+        let start = try XCTUnwrap(editor.game.sculpt(name))
+        let steps = editor.history.undo.count
+        let filter = editor.sculptFilter(SculptFilterDraft(kind: .inflate, strength: 1, distance: 0.05))
+        editor.previewSculpt(.filter(filter))
+        XCTAssertEqual(editor.game.sculpt(name)?.key, start.key, "a preview stores nothing")
+        XCTAssertNotEqual(editor.sculptBench?.shown.key, start.key, "a preview shows")
+        editor.previewSculpt(.filter(editor.sculptFilter(SculptFilterDraft(kind: .inflate, strength: 0.5, distance: 0.05))))
+        editor.endSculptPreview(apply: true, .filter(filter))
+        XCTAssertEqual(editor.history.undo.count, steps + 1)
+        var direct = start
+        _ = try direct.apply(filter)
+        XCTAssertEqual(editor.game.sculpt(name)?.key, direct.key, "applying stores the filter from the surface before the preview")
+        XCTAssertEqual(editor.sculptBench?.shown.key, direct.key)
+        editor.undo()
+        XCTAssertEqual(editor.game.sculpt(name)?.key, start.key)
+
+        editor.changeSculptMode { $0.tool = .transform; $0.transform.pivot = .center }
+        let handles = try XCTUnwrap(editor.sculptHandles(view: view))
+        let grab = handles.center + handles.axes[0] * 40
+        XCTAssertEqual(editor.sculptHandle(at: grab, view: view), .move(0))
+        XCTAssertTrue(editor.sculptPointerDown(grab, view: view, keys: []))
+        XCTAssertTrue(editor.sculptPointerDragged(grab + handles.axes[0] * 30, view: view))
+        XCTAssertEqual(editor.game.sculpt(name)?.key, start.key, "the gizmo previews while dragged")
+        XCTAssertNotEqual(editor.sculptBench?.shown.key, start.key)
+        XCTAssertTrue(editor.sculptPointerUp(grab + handles.axes[0] * 30, view: view))
+        guard case .sculpt(let step) = editor.history.undo.last?.change, case .transform(let transform) = step.action else {
+            return XCTFail("the gizmo stores a transform")
+        }
+        XCTAssertGreaterThan(transform.move.x, 0)
+        XCTAssertEqual(transform.move.y, 0, accuracy: 1e-5)
+        XCTAssertEqual(editor.history.undo.count, steps + 1)
+        let moved = try XCTUnwrap(editor.game.sculpt(name))
+        XCTAssertGreaterThan(moved.bounds.low.x, start.bounds.low.x)
+        // The handles follow the pivot: a square in the middle sizes, a ring turns.
+        let moved2 = try XCTUnwrap(editor.sculptHandles(view: view))
+        XCTAssertGreaterThan(moved2.center.x, handles.center.x)
+        XCTAssertEqual(editor.sculptHandle(at: moved2.center + V2(3, -2), view: view), .scale)
+        XCTAssertEqual(editor.sculptHandle(at: moved2.center + V2(-96, 0), view: view), .turn)
+    }
+
+    @MainActor func testRemeshRetopologyAndExtractAreEachOneStep() throws {
+        let (editor, _) = try Self.sculptEditor(levels: 1)
+        let name = try XCTUnwrap(editor.sculptMode?.name)
+        let start = try XCTUnwrap(editor.game.sculpt(name))
+        editor.changeSculptMode { $0.remesh.size = editor.proposedVoxelSize * 2 }
+        editor.planSculptRemesh()
+        let plan = try XCTUnwrap(editor.sculptMode?.remesh.plan)
+        let steps = editor.history.undo.count
+        editor.remeshSculpt()
+        XCTAssertNil(editor.message)
+        let remeshed = try XCTUnwrap(editor.game.sculpt(name))
+        XCTAssertNotEqual(remeshed.vertexCount, start.vertexCount)
+        XCTAssertGreaterThan(plan.vertices, 0)
+        XCTAssertEqual(editor.history.undo.count, steps + 1)
+        XCTAssertEqual(editor.sculptBench?.shown.key, remeshed.key, "the view takes the new surface")
+        editor.undo()
+        XCTAssertEqual(editor.game.sculpt(name)?.key, start.key)
+        XCTAssertEqual(editor.sculptBench?.live.vertexCount, start.mesh().vertexCount)
+        editor.redo()
+        XCTAssertEqual(editor.game.sculpt(name)?.key, remeshed.key)
+
+        let count = editor.game.entities.count
+        editor.changeSculptMode { $0.remesh.quads = 200 }
+        editor.retopologizeSculpt()
+        XCTAssertNil(editor.message)
+        XCTAssertEqual(editor.game.entities.count, count + 1, "retopologise adds a cage object beside the sculpt")
+        XCTAssertEqual(editor.history.undo.count, steps + 2)
+        editor.maskSculptBy(.normal)
+        editor.extractSculptMask()
+        XCTAssertNil(editor.message)
+        XCTAssertEqual(editor.game.entities.count, count + 2, "extract adds the masked part as an object")
+        XCTAssertEqual(editor.history.undo.count, steps + 4)
+        XCTAssertEqual(editor.sculptMode?.name, name, "the mode stays on the sculpt")
+        editor.undo()
+        XCTAssertEqual(editor.game.entities.count, count + 1)
+    }
+
+    @MainActor func testReferencePicturesStayWithTheWorkspace() throws {
+        let (editor, view) = try Self.sculptEditor(levels: 1)
+        editor.changeSculptMode { $0.references = [SculptReference(side: .front, path: "refs/front.png", opacity: 0.4, scale: 1.2)] }
+        let file = try XCTUnwrap(SculptModeFile.read(in: editor.root))
+        XCTAssertEqual(file.references, [SculptReference(side: .front, path: "refs/front.png", opacity: 0.4, scale: 1.2)])
+        XCTAssertTrue(editor.sculptKey(code: 53, keys: [], repeating: false, view: view))
+        XCTAssertNil(editor.sculptMode)
+        editor.toggleSculptMode()
+        XCTAssertEqual(editor.sculptMode?.references.first?.path, "refs/front.png")
+        XCTAssertNil(try editor.game.save().range(of: Data("refs/front.png".utf8)), "references are not part of the scene")
+    }
 }
 #endif

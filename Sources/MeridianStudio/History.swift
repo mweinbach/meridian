@@ -65,6 +65,8 @@ struct HistoryRecord {
 struct History {
     static let depth = 2_000
     static let sceneBudget = 192 << 20
+    /// Bytes of sculpt pages that undo steps alone hold, as `SculptStep.footprint` estimates them.
+    static let sculptBudget = 1 << 30
     static let coalesceWindow: TimeInterval = 1.5
 
     private(set) var undo = [HistoryRecord]()
@@ -111,11 +113,14 @@ struct History {
 
     private mutating func trim() {
         if undo.count > Self.depth { undo.removeFirst(undo.count - Self.depth) }
-        var bytes = 0
+        var bytes = 0, sculpt = 0
         for (i, record) in undo.enumerated().reversed() {
-            guard case .scene(let image) = record.change else { continue }
-            bytes += image.data.count
-            if bytes > Self.sceneBudget { undo.removeFirst(i + 1); return }
+            switch record.change {
+            case .scene(let image): bytes += image.data.count
+            case .sculpt(let step): sculpt += step.footprint
+            case .entities: continue
+            }
+            if bytes > Self.sceneBudget || sculpt > Self.sculptBudget { undo.removeFirst(i + 1); return }
         }
     }
 
