@@ -105,8 +105,11 @@ extension QuadGrid {
             let all = Double(o[0]) + Double(o[1]) + Double(o[2])
             func make(_ hold: QuadCage.Hold) -> Int32 {
                 let w = D3(Double(o[1]), Double(o[2]), Double(o[0])) / all
-                cage.position.append(mesh.position[Int(mesh.corner[3 * t])] * w.x + mesh.position[Int(mesh.corner[3 * t + 1])] * w.y
-                                     + mesh.position[Int(mesh.corner[3 * t + 2])] * w.z)
+                // One term at a time: the sum in one expression is more than the Swift 6.3 type checker settles.
+                var point: D3 = mesh.position[Int(mesh.corner[3 * t])] * w.x
+                point += mesh.position[Int(mesh.corner[3 * t + 1])] * w.y
+                point += mesh.position[Int(mesh.corner[3 * t + 2])] * w.z
+                cage.position.append(point)
                 cage.hold.append(hold)
                 cage.triangle.append(Int32(t))
                 return Int32(cage.position.count - 1)
