@@ -601,64 +601,152 @@ extension PolyMesh {
             held[b] = true
         }
         let rounds = edit.count ?? 10, amount = edit.amount ?? 0.5
-        let rings = (0..<vertexCount).map { held[$0] ? [] : neighbors($0) }
-        let normals = surface == nil ? (0..<vertexCount).map(vertexNormal) : []
-        guard held.contains(false) else { return self }
+        let activeVerts = (0..<vertexCount).filter { !held[$0] }
+        guard !activeVerts.isEmpty else { return self }
+        var rings = [[Int]](repeating: [], count: vertexCount)
+        var movable: [Int] = []
+        movable.reserveCapacity(activeVerts.count)
+        for v in activeVerts {
+            let nb = neighbors(v)
+            if !nb.isEmpty { rings[v] = nb; movable.append(v) }
+        }
+        guard !movable.isEmpty else { return self }
         var p = positions
-        let faceVerts = surface == nil ? [] : (0..<faceCount).map { Array(face($0).map { corners[$0] }) }
-        let incident = surface == nil ? [] : (0..<vertexCount).map { held[$0] ? [] : vertexFaces($0) }
-        func faceState(_ f: Int, _ pts: [V3]) -> (facing: Bool, unfolded: Bool) {
-            guard let surface else { return (true, true) }
-            let vs = faceVerts[f]
-            guard vs.count >= 3 else { return (true, true) }
+        var vNormals = [V3](repeating: .zero, count: vertexCount)
+        if let surface {
+            for v in movable { vNormals[v] = surface.nearest(p[v]).normal }
+        } else {
+            for v in movable { vNormals[v] = vertexNormal(v) }
+        }
+        // Only faces touching at least one movable vertex can change; skip untouched faces completely.
+        var activeFaceVerts: [[Int]] = []
+        var incident = [[Int]](repeating: [], count: vertexCount)
+        var initialFacing: [Bool] = []
+        var initialUnfolded: [Bool] = []
+        var cachedCenter: [V3] = []
+        var cachedUp: [D3] = []
+        if let surface {
+            for f in 0..<faceCount {
+                let range = face(f)
+                guard range.count >= 3 else { continue }
+                var touches = false
+                for h in range where !held[corners[h]] { touches = true; break }
+                guard touches else { continue }
+                let vs = Array(range.map { corners[$0] })
+                let slot = activeFaceVerts.count
+                activeFaceVerts.append(vs)
+                let (twiceArea, center) = retopoFaceMetrics(vs, p)
+                let cf = V3(center)
+                let up = D3(surface.nearest(cf).normal)
+                cachedCenter.append(cf)
+                cachedUp.append(up)
+                let fArea = V3(twiceArea * 0.5)
+                let facing = length(fArea) > 0 && dot(normalized(fArea), V3(up)) > 0
+                let unfolded = (vs.count == 3 || vs.count == 4) ? !retopoFaceFolded(vs, p, up: up) : facing
+                initialFacing.append(facing)
+                initialUnfolded.append(unfolded)
+                for v in vs where !held[v] { incident[v].append(slot) }
+            }
+        }
+        let centerEpsSq = (surface.map { $0.size } ?? 1) * 5e-4
+        let stepEpsSq = (surface.map { $0.size } ?? 1) * 3e-5
+        let centerTolSq = centerEpsSq * centerEpsSq
+        let stepTolSq = stepEpsSq * stepEpsSq
+        func preserves(_ slot: Int, _ pts: [V3], surface: RetopologySurface) -> Bool {
+            let needFacing = initialFacing[slot], needUnfolded = initialUnfolded[slot]
+            if !needFacing && !needUnfolded { return true }
+            let vs = activeFaceVerts[slot]
             let (twiceArea, center) = retopoFaceMetrics(vs, pts)
-            let up = D3(surface.nearest(V3(center)).normal)
+            let cf = V3(center)
+            let up: D3
+            let dc = cf - cachedCenter[slot]
+            if dot(dc, dc) <= centerTolSq {
+                up = cachedUp[slot]
+            } else {
+                up = D3(surface.nearest(cf).normal)
+                cachedCenter[slot] = cf
+                cachedUp[slot] = up
+            }
             let fArea = V3(twiceArea * 0.5)
             let facing = length(fArea) > 0 && dot(normalized(fArea), V3(up)) > 0
             let unfolded = (vs.count == 3 || vs.count == 4) ? !retopoFaceFolded(vs, pts, up: up) : facing
-            return (facing, unfolded)
+            return (!needFacing || facing) && (!needUnfolded || unfolded)
         }
-        let initial = surface == nil ? [] : (0..<faceCount).map { faceState($0, p) }
-        func preserves(_ f: Int, _ pts: [V3]) -> Bool {
-            let was = initial[f]
-            if !was.facing && !was.unfolded { return true }
-            let now = faceState(f, pts)
-            return (!was.facing || now.facing) && (!was.unfolded || now.unfolded)
-        }
+        let symAxis = surface?.axis
+        var movedVert = [Bool](repeating: false, count: vertexCount)
         for _ in 0..<rounds {
             var next = p
-            for v in 0..<vertexCount where !held[v] && !rings[v].isEmpty {
-                let mean = rings[v].reduce(V3.zero) { $0 + p[$1] } / Float(rings[v].count)
-                let up = surface?.nearest(p[v]).normal ?? normals[v]
+            var nextNormals = vNormals
+            var movedAny = false
+            for v in movable { movedVert[v] = false }
+            for v in movable {
+                let nb = rings[v]
+                let mean = nb.reduce(V3.zero) { $0 + p[$1] } / Float(nb.count)
+                let up = vNormals[v]
                 var step = (mean - p[v]) * amount
                 step -= up * dot(step, up)
-                guard let surface else { next[v] = p[v] + step; continue }
-                var q = surface.nearest(p[v] + step).position
-                if let axis = surface.axis, p[v][axis] == 0 { q = surface.centred(q) }
-                next[v] = q
+                guard surface == nil || dot(step, step) > stepTolSq else { continue }
+                guard let surface else {
+                    let q = p[v] + step
+                    if q != p[v] { next[v] = q; movedVert[v] = true; movedAny = true }
+                    continue
+                }
+                let hit = surface.nearest(p[v] + step)
+                var q = hit.position
+                var qn = hit.normal
+                if let axis = symAxis, p[v][axis] == 0 {
+                    let c = surface.centred(q)
+                    if c != q { q = c; qn = surface.nearest(q).normal }
+                }
+                if q != p[v] {
+                    next[v] = q
+                    nextNormals[v] = qn
+                    movedVert[v] = true
+                    movedAny = true
+                }
             }
-            if surface == nil || (0..<faceCount).allSatisfy({ preserves($0, next) }) {
+            if !movedAny { break }
+            guard let surface else { p = next; continue }
+            var allOk = true
+            for slot in activeFaceVerts.indices {
+                var dirty = false
+                for v in activeFaceVerts[slot] where movedVert[v] { dirty = true; break }
+                if dirty && !preserves(slot, next, surface: surface) { allOk = false; break }
+            }
+            if allOk {
                 p = next
+                vNormals = nextNormals
                 continue
             }
-            guard let surface else { p = next; continue }
-            for v in 0..<vertexCount where !held[v] && !rings[v].isEmpty {
-                let start = p[v]
-                let mean = rings[v].reduce(V3.zero) { $0 + p[$1] } / Float(rings[v].count)
-                let up = surface.nearest(start).normal
+            var stepMoved = false
+            for v in movable {
+                let start = p[v], startN = vNormals[v]
+                let nb = rings[v]
+                let mean = nb.reduce(V3.zero) { $0 + p[$1] } / Float(nb.count)
                 var raw = mean - start
-                raw -= up * dot(raw, up)
+                raw -= startN * dot(raw, startN)
                 var alpha = amount
                 var kept = false
                 for _ in 0..<5 {
-                    var q = surface.nearest(start + raw * alpha).position
-                    if let axis = surface.axis, start[axis] == 0 { q = surface.centred(q) }
+                    let hit = surface.nearest(start + raw * alpha)
+                    var q = hit.position
+                    var qn = hit.normal
+                    if let axis = symAxis, start[axis] == 0 {
+                        let c = surface.centred(q)
+                        if c != q { q = c; qn = surface.nearest(q).normal }
+                    }
                     p[v] = q
-                    if incident[v].allSatisfy({ preserves($0, p) }) { kept = true; break }
+                    if incident[v].allSatisfy({ preserves($0, p, surface: surface) }) {
+                        vNormals[v] = qn
+                        kept = true
+                        if q != start { stepMoved = true }
+                        break
+                    }
                     alpha *= 0.5
                 }
                 if !kept { p[v] = start }
             }
+            if !stepMoved { break }
         }
         return try moving(p)
     }
