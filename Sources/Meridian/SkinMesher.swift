@@ -382,10 +382,24 @@ struct SkinMesher {
             }
             // Prefer exact world axis if close, else worstNormal; add mirror and opposite if helpful.
             var candidates: [[D3]] = []
-            var d1 = [bf.worstNormal]
-            if onPlane, let m, abs(bf.worstNormal[m.axis]) > 0.05 { d1.append(Self.mirrored(bf.worstNormal, m)) }
-            candidates.append(d1)
-            candidates.append([bf.worstNormal, -bf.worstNormal])
+            if onPlane, let m {
+                var wn0 = bf.worstNormal
+                if abs(wn0[m.axis]) <= 0.05 {
+                    wn0[m.axis] = 0
+                    wn0 = Self.unit(wn0)
+                    if wn0 != .zero {
+                        candidates.append([wn0])
+                        candidates.append([wn0, -wn0])
+                    }
+                } else {
+                    let mw = Self.mirrored(wn0, m)
+                    candidates.append([wn0, mw])
+                    candidates.append([wn0, mw, -wn0, -mw])
+                }
+            } else {
+                candidates.append([bf.worstNormal])
+                candidates.append([bf.worstNormal, -bf.worstNormal])
+            }
             let wn = bf.worstNormal
             let dom = abs(wn.z) >= abs(wn.x) - ratioTie && abs(wn.z) >= abs(wn.y) - ratioTie
                 ? 2 : (abs(wn.y) >= abs(wn.x) - ratioTie ? 1 : 0)
@@ -539,22 +553,41 @@ struct SkinMesher {
 
     private func rings(_ j: Int, roll: Double, softGap: Bool) -> [Ring]? {
         let limbs = neighbours[j]
+        let onPlaneMirror = mirror.flatMap { $0.map[j] == j ? $0 : nil }
+        let twinSlot: [Int] = limbs.indices.map { k in
+            guard let m = onPlaneMirror, m.map[limbs[k]] != limbs[k],
+                  let idx = limbs.firstIndex(of: m.map[limbs[k]]) else { return k }
+            return idx
+        }
         var caps = limbs.map { n in length(j, n) * (neighbours[n].count >= 3 ? 0.45 : 0.9) }
         var distance = limbs.indices.map { k -> Double in
             let t = Self.unit(p[limbs[k]] - p[j])
             return min(ellipsoidRadius(j, along: t), caps[k])
         }
         var narrow = [Double](repeating: 1, count: limbs.count)
-        let rolls = limbs.map { n in mirror.map { $0.map[j] == j && $0.map[n] == n } == true ? 0 : roll }
+        let rolls = limbs.map { n in onPlaneMirror.map { $0.map[n] == n } == true ? 0 : roll }
         let eps = 1e-6 * size
         for _ in 0..<200 {
-            let rings = limbs.indices.map { k -> Ring in
-                var ring = jointRing(j, limbs[k], distance: distance[k], roll: rolls[k])
-                ring.radius *= narrow[k]
-                ring.radiusB *= narrow[k]
-                return ring
+            var rings = [Ring]()
+            rings.reserveCapacity(limbs.count)
+            for k in limbs.indices {
+                if let m = onPlaneMirror, twinSlot[k] < k {
+                    let twin = rings[twinSlot[k]]
+                    rings.append(Ring(center: Self.reflect(twin.center, m), t: Self.mirrored(twin.t, m),
+                                      s: Self.mirrored(twin.s, m), radius: twin.radius, radiusB: twin.radiusB,
+                                      through: twin.through != .zero ? Self.mirrored(twin.through, m) : .zero))
+                } else {
+                    var ring = jointRing(j, limbs[k], distance: distance[k], roll: rolls[k])
+                    ring.radius *= narrow[k]
+                    ring.radiusB *= narrow[k]
+                    rings.append(ring)
+                }
             }
             let corners = rings.map(\.corners)
+            var nextCaps = caps
+            var nextDistance = distance
+            var shrinkCount = [Int](repeating: 0, count: limbs.count)
+            var pushed = [Bool](repeating: false, count: limbs.count)
             var changed = false, clear = true
             for k in rings.indices {
                 var above: [Int] = []
@@ -578,22 +611,45 @@ struct SkinMesher {
                 guard !above.isEmpty else { continue }
                 clear = false
                 for i in above where caps[i] > caps[k] + eps && (!softGap || Self.dot(rings[i].t, rings[k].t) > 0.72) {
-                    caps[i] = caps[k]
-                    distance[i] = min(distance[i], caps[i])
-                    changed = true
+                    if caps[k] < nextCaps[i] {
+                        nextCaps[i] = caps[k]
+                        changed = true
+                    }
                 }
                 if distance[k] < caps[k] {
-                    distance[k] = min(distance[k] * 1.08 + 0.01 * r[j], caps[k])
+                    pushed[k] = true
                     changed = true
                 } else {
                     for i in above where narrow[i] > 0.25 {
-                        narrow[i] = max(narrow[i] * 0.95, 0.25)
+                        shrinkCount[i] += 1
                         changed = true
                     }
                 }
             }
             if clear { return rings }
             if !changed { return nil }
+            for k in limbs.indices {
+                if pushed[k] { nextDistance[k] = min(distance[k] * 1.08 + 0.01 * r[j], nextCaps[k]) }
+                else { nextDistance[k] = min(distance[k], nextCaps[k]) }
+                if shrinkCount[k] > 0 {
+                    var nk = narrow[k]
+                    for _ in 0..<shrinkCount[k] { nk = max(nk * 0.95, 0.25) }
+                    narrow[k] = nk
+                }
+            }
+            if onPlaneMirror != nil {
+                for k in limbs.indices where twinSlot[k] < k {
+                    let tk = twinSlot[k]
+                    let c = min(nextCaps[k], nextCaps[tk])
+                    let d = min(c, max(nextDistance[k], nextDistance[tk]))
+                    let nw = min(narrow[k], narrow[tk])
+                    nextCaps[k] = c; nextCaps[tk] = c
+                    nextDistance[k] = d; nextDistance[tk] = d
+                    narrow[k] = nw; narrow[tk] = nw
+                }
+            }
+            caps = nextCaps
+            distance = nextDistance
         }
         return nil
     }
@@ -1164,7 +1220,12 @@ struct SkinMesher {
                     run.append(w)
                 }
                 for k in 1..<run.count { done.insert(EdgeKey(run[k - 1], run[k])) }
-                if neighbours[run[0]].count < 3 && neighbours[run.last!].count >= 3 { run.reverse() }
+                if neighbours[run[0]].count < 3 && neighbours[run.last!].count >= 3 {
+                    run.reverse()
+                } else if let m = mirror, (neighbours[run[0]].count >= 3) == (neighbours[run.last!].count >= 3) {
+                    let a = run[0], b = run.last!
+                    if min(b, m.map[b]) < min(a, m.map[a]) { run.reverse() }
+                }
                 try tube(run, jointRings: jointRings, positions: &positions, faces: &faces, aims: &aims,
                          checkRingPoints: &checkRingPoints)
             }
@@ -1400,7 +1461,14 @@ struct SkinMesher {
             } else if i == 0 || i == last {
                 let t = Self.unit(i == 0 ? p[run[1]] - p[v] : p[v] - p[run[i - 1]])
                 let ell = isElliptical(v)
-                let (s, th) = ringSide(t, elliptical: ell)
+                let (s, th): (D3, D3)
+                if let m = mirror, m.map[v] < v {
+                    let (ts, tth) = ringSide(Self.mirrored(t, m), elliptical: ell)
+                    s = Self.mirrored(ts, m)
+                    th = tth != .zero ? Self.mirrored(tth, m) : .zero
+                } else {
+                    (s, th) = ringSide(t, elliptical: ell)
+                }
                 let isFlat = flat.contains(v)
                 let ring = Ring(center: p[v], t: t, s: s, radius: r[v], radiusB: r2[v], through: th)
                 let nb = i == 0 ? run[1] : run[i - 1]
@@ -1572,11 +1640,15 @@ struct SkinMesher {
                     ring.s = Self.rotate(sides[i], about: ring.t, by: twist * along[i] / max(along[end], 1e-30))
                 } else {
                     // Align elliptical ring corners with its principal (across, through) axes, picking the
-                    // quarter-turn closest to the carried RMF side so the tube does not twist.
-                    let ac = Self.unit(Self.cross(ring.through != .zero ? ring.through : Self.throughAxis(for: ring.t), ring.t))
-                    let delta = atan2(Self.dot(Self.cross(sides[i], ac), ring.t), Self.dot(sides[i], ac))
-                    let q = Self.roundHalfZero(delta / (.pi / 2))
-                    ring.s = Self.rotate(ac, about: ring.t, by: -q * .pi / 2)
+                    // quarter-turn closest to the carried RMF side in a reflection-equivariant way.
+                    let th = ring.through != .zero ? ring.through : Self.throughAxis(for: ring.t)
+                    let ac = Self.unit(Self.cross(th, ring.t))
+                    let da = Self.dot(sides[i], ac), dt = Self.dot(sides[i], th)
+                    if abs(da) >= abs(dt) - 1e-4 {
+                        ring.s = da >= 0 ? ac : -ac
+                    } else {
+                        ring.s = dt >= 0 ? th : -th
+                    }
                 }
                 let baseAim = specs[i].aim!
                 let spec = specs[i]
