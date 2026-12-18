@@ -85,9 +85,19 @@ final class QuadRemeshFieldTests: XCTestCase {
         XCTAssertNil(edit.count)
         XCTAssertEqual(edit.modifier.size, 0.1)
         XCTAssertEqual(get(edit), "edge length")
-        XCTAssertEqual(edit.fields.map(\.id), ["Size by", "Edge · m", "Adaptive", "Keep sharp edges", "Sharp past · °", "Symmetry"])
+        XCTAssertEqual(edit.fields.map(\.id), ["Size by", "Edge · m", "Adaptive", "Keep sharp edges", "Sharp past · °", "Symmetry", "Carry UVs"])
         set(&edit, "quads")
         XCTAssertEqual(edit, PolyEdit(kind: "quadRemesh", count: 600))
+        // With a mirror plane the side kept can be chosen; clearing the plane clears the side.
+        var mirrored = PolyEdit(kind: "quadRemesh", count: 600)
+        mirrored.axis = "x"
+        guard case .choice(_, let side, let choose)? = mirrored.fields.first(where: { $0.id == "Side kept" })?.control else {
+            return XCTFail("no side choice")
+        }
+        XCTAssertEqual(side(mirrored), "positive")
+        choose(&mirrored, "average")
+        XCTAssertEqual(mirrored.modifier.sides, "average")
+        XCTAssertNoThrow(try mirrored.validate())
     }
 }
 #endif

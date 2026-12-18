@@ -120,22 +120,6 @@ struct QuadSketch {
         }
     }
 
-    /// The working triangles of the remesher, their feature lines in orange and the field's singular vertices as dots.
-    mutating func draw(_ work: QuadSurface, index: [Int8], center: D3 = .zero, scale: Double = 1) {
-        func point(_ v: Int) -> V3 { V3(work.position[v] * scale + center) }
-        for t in 0..<work.triangleCount {
-            fill(point(Int(work.corner[3 * t])), point(Int(work.corner[3 * t + 1])), point(Int(work.corner[3 * t + 2])), color: Self.clay)
-        }
-        for h in work.corner.indices where work.twin[h] < 0 || h < Int(work.twin[h]) {
-            let a = point(Int(work.corner[h])), b = point(work.target(h))
-            if work.feature[h] { line(a, b, color: work.twin[h] < 0 ? Self.green : Self.orange, thick: 3) }
-            else { line(a, b, color: V3(0.55, 0.55, 0.6)) }
-        }
-        for v in 0..<work.vertexCount where index[v] != 0 {
-            mark(point(v), color: index[v] == 1 ? Self.red : index[v] == -1 ? Self.blue : Self.magenta)
-        }
-    }
-
     func png() -> Data {
         var bytes = [UInt8](repeating: 0, count: width * height * 3)
         for y in 0..<height {
@@ -213,9 +197,12 @@ extension QuadRemeshForms {
     }
 }
 
-/// Writes the pictures the quad retopology work is judged by. Run with
+/// Writes the pictures the quad retopology work is judged by, and prints the
+/// numbers under each. Run with
 /// `MERIDIAN_QUAD_PICTURES=<folder> swift test -c release --filter QuadRemeshPictures`.
 final class QuadRemeshPictures: XCTestCase {
+    private typealias Forms = QuadRemeshForms
+    private typealias Look = QuadSketch.Look
     private var folder: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["MERIDIAN_QUAD_PICTURES"] ?? "", isDirectory: true) }
 
     override func setUpWithError() throws {
@@ -230,125 +217,76 @@ final class QuadRemeshPictures: XCTestCase {
     }
 
     @discardableResult
-    private func picture(_ name: String, _ source: PolyMesh, _ options: QuadRemeshOptions, looks: [QuadSketch.Look]) throws -> PolyMesh {
-        var taps: [(QuadSurface, [Int8])] = []
-        QuadRemesher.tap = { taps.append(($0, $1)) }
-        defer { QuadRemesher.tap = nil }
+    private func picture(_ name: String, _ source: PolyMesh, _ options: QuadRemeshOptions, looks: [Look]) throws -> PolyMesh {
         let ((mesh, report), seconds) = try timed { try source.quadRemeshedReporting(options) }
-        // The working surface of every try, in the remesher's own centered and scaled coordinates.
-        var middle = (D3(source.bounds.low) + D3(source.bounds.high)) / 2, reach = 0.0
-        if let axis = options.symmetry.map({ ["x", "y", "z"].firstIndex(of: $0)! }) { middle[axis] = 0 }
-        for p in source.positions { reach = max(reach, QuadMath.length(D3(p) - middle)) }
-        for (k, tapped) in taps.enumerated() {
-            let columns = min(3, looks.count), rows = (looks.count + columns - 1) / columns, tile = 640
-            var board = QuadSketch(width: columns * tile, height: rows * tile)
-            for (i, look) in looks.enumerated() {
-                board.aim(look, at: source.bounds, x: i % columns * tile, y: i / columns * tile, width: tile, height: tile)
-                board.draw(tapped.0, index: tapped.1, center: middle, scale: reach)
-            }
-            try board.png().write(to: folder.appendingPathComponent("\(name)-work\(k).png"))
-        }
         let flow = QuadFlow(mesh)
         print(String(format: "PICTURE %@: %d triangles to %d quads + %d triangles in %.2f s; irregular %d (%d three, %d five, %d other); "
-            + "repaired %d, flipped %d; angle %.1f° / %.1f°; aspect %.2f mean, %.2f worst; distance %.4f, edge %.4f",
+            + "repaired %d, flipped %d; angle %.1f° / %.1f°; aspect %.2f mean, %.2f worst; distance %.5f, edge %.5f, sharp edges %d",
             name, source.triangleCount, report.quads, report.triangles, seconds, flow.irregular, flow.three, flow.five, flow.other,
             report.repairedFaces, report.flippedFaces, report.angleErrorMean, report.angleError95, flow.aspectMean, flow.aspectWorst,
-            report.distance, report.edgeLengthMean))
+            report.distance, report.edgeLengthMean, mesh.sharp.filter { $0 }.count))
         try QuadSketch.sheet(mesh, looks: looks).write(to: folder.appendingPathComponent("\(name).png"))
         return mesh
     }
 
+    /// Views around an object, then close views of points given as fractions of its bounds.
+    private func looks(_ mesh: PolyMesh, close: [(V3, Float, Float, Float)]) -> [Look] {
+        let (low, high) = mesh.bounds
+        var result = [Look(0), Look(0.8), Look(1.6)]
+        for (fraction, span, yaw, pitch) in close {
+            result.append(Look(yaw, pitch, target: low + (high - low) * fraction, span: span * length(high - low)))
+        }
+        return result
+    }
+
     func testBust() throws {
-        let bust = try QuadRemeshForms.bust()
-        let looks = [QuadSketch.Look(0), .init(0.7), .init(1.6), .init(0, 0.05, target: V3(0, 1.05, 0.5), span: 1.0),
+        let bust = try Forms.bust()
+        let looks = [Look(0), .init(0.7), .init(1.6), .init(0, 0.05, target: V3(0, 1.05, 0.5), span: 1.0),
                      .init(0.25, 0.05, target: V3(0.2, 1.15, 0.45), span: 0.5), .init(0, -0.1, target: V3(0, 0.88, 0.6), span: 0.6)]
         try picture("bust", bust, QuadRemeshOptions(quads: 4000), looks: looks)
-        if ProcessInfo.processInfo.environment["QUAD_ONLY"] == nil { try picture("bust-symmetric", bust, QuadRemeshOptions(quads: 4000, symmetry: "x"), looks: looks) }
+        try picture("bust-symmetric", bust, QuadRemeshOptions(quads: 4000, symmetry: "x"), looks: looks)
+    }
+
+    func testSculptedHead() throws {
+        let head = try SculptHead.load().sculpt().polyMesh()
+        let looks = looks(head, close: [(V3(0.5, 0.6, 0.9), 0.55, 0, 0), (V3(0.85, 0.6, 0.45), 0.5, 1.5, 0), (V3(0.5, 0.45, 0.9), 0.45, 0.3, -0.2)])
+        try picture("head", head, QuadRemeshOptions(quads: 2000), looks: looks)
+        try picture("head-symmetric", head, QuadRemeshOptions(quads: 2000, symmetry: "x"), looks: looks)
+    }
+
+    func testFormHead() throws {
+        let head = try Forms.head()
+        let looks = looks(head, close: [(V3(0.5, 0.65, 0.9), 0.55, 0, 0), (V3(0.9, 0.65, 0.4), 0.45, 1.5, 0)])
+        try picture("formhead", head, QuadRemeshOptions(quads: 3000), looks: looks)
     }
 
     func testGear() throws {
-        let gear = try QuadRemeshForms.gear()
-        let looks = [QuadSketch.Look(0, 1.2), .init(0.5, 0.5), .init(0, 1.5, target: V3(0.07, 0, 0.05), span: 0.09),
+        let gear = try Forms.gear()
+        let looks = [Look(0, 1.2), .init(0.5, 0.5), .init(0, 1.5, target: V3(0.07, 0, 0.05), span: 0.09),
                      .init(0.6, 0.35, target: V3(0.08, 0, 0.05), span: 0.07), .init(0, -1.2), .init(0.3, 0.7, target: V3(0, 0.01, 0), span: 0.09)]
         try picture("gear", gear, QuadRemeshOptions(quads: 5000), looks: looks)
     }
-}
 
-// LAB: writes the triangles the remesher starts from, for the side package; removed before the lane ends.
-final class QuadRemeshDumps: XCTestCase {
-    private typealias Forms = QuadRemeshForms
-
-    static func write(_ mesh: PolyMesh, axis: Int?, to url: URL) throws {
-        let (low, high) = mesh.bounds
-        var middle = (D3(low) + D3(high)) / 2
-        if let axis { middle[axis] = 0 }
-        var reach = 0.0
-        for p in mesh.positions { reach = max(reach, QuadMath.length(D3(p) - middle)) }
-        let triangles = mesh.triangleCorners()
-        var marked = [UInt8](repeating: 0, count: triangles.count)
-        for i in triangles.indices {
-            let h = triangles[i]
-            guard mesh.next(h) == triangles[i % 3 == 2 ? i - 2 : i + 1] else { continue }
-            let other = mesh.twins[h]
-            let mark = mesh.sharp[mesh.edges[h]] || (other >= 0 && mesh.parts[mesh.cornerFaces[h]] != mesh.parts[mesh.cornerFaces[other]])
-            marked[i] = mark ? 1 : 0
-        }
-        var data = Data()
-        func put<T>(_ values: [T]) { values.withUnsafeBytes { data.append(contentsOf: $0) } }
-        put([Int64(mesh.vertexCount), Int64(triangles.count), Int64(axis ?? -1)])
-        put([middle.x, middle.y, middle.z, reach])
-        put(mesh.positions.map { (D3($0) - middle) / reach }.flatMap { [$0.x, $0.y, $0.z] })
-        put(triangles.map { Int32(mesh.corners[$0]) })
-        put(marked)
-        try data.write(to: url)
+    func testPlate() throws {
+        let plate = try Forms.plate()
+        let looks = looks(plate, close: [(V3(0.8, 0.2, 0.5), 0.5, 0.3, 1.1), (V3(0.1, 0.65, 0.5), 0.5, -1.3, 0.2)])
+        try picture("plate", plate, QuadRemeshOptions(quads: 3000), looks: looks)
     }
 
-    func testDump() throws {
-        guard let path = ProcessInfo.processInfo.environment["MERIDIAN_QUAD_DUMP"] else { throw XCTSkip("Set MERIDIAN_QUAD_DUMP to a folder") }
-        let folder = URL(fileURLWithPath: path, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let only = ProcessInfo.processInfo.environment["QUAD_ONLY"].map { Set($0.split(separator: ",").map(String.init)) }
-        func dump(_ name: String, axis: Int? = nil, _ make: () throws -> PolyMesh) throws {
-            if let only, !only.contains(name) { return }
-            let mesh = try make()
-            try Self.write(mesh, axis: axis, to: folder.appendingPathComponent("\(name).bin"))
-            print("DUMP \(name): \(mesh.vertexCount) vertices, \(mesh.triangleCount) triangles, area \(mesh.area), closed \(mesh.isClosed)")
-        }
-        try dump("bust") { try Forms.bust() }
-        try dump("bust-x", axis: 0) { try Forms.bust() }
-        try dump("gear") { try Forms.gear() }
-        try dump("head") { try Forms.head() }
-        try dump("head-x", axis: 0) { try Forms.head() }
-        try dump("plate") { try Forms.plate() }
-        try dump("tunnel") { try Forms.tunnel() }
-        try dump("sphere") { try Forms.shape("sphere") }
-        try dump("torus") { try Forms.shape("torus", thickness: 0.35) }
-        try dump("capsule") { try Forms.shape("capsule", radius: 0.5, height: 3) }
-        try dump("roundedbox") { try Forms.shape("roundedBox", radius: 1, height: 1.4, thickness: 0.3) }
-        try dump("figure") { try Forms.figure() }
-        try dump("figure-x", axis: 0) { try Forms.figure(lean: 1) }
-        try dump("figure-z", axis: 2) { try Forms.figure(lean: 1) }
-        try dump("bracket") { try Forms.bracket() }
-        try dump("cylinder") { try Forms.shape("cylinder", radius: 0.5, height: 3, segments: 64) }
-        try dump("opentube") {
-            let tube = try Forms.shape("cylinder", radius: 0.5, height: 2, segments: 48)
-            return try PolyMesh(positions: tube.positions,
-                                faces: (0..<tube.faceCount).filter { abs(tube.faceNormal($0).y) < 0.5 }.map { tube.faceVertices($0) })
-        }
-        try dump("sheet") { try Forms.shape("plane", radius: 1, height: 3, segments: 20) }
-        try dump("tube") { try Forms.lathe([V2(0.1, -1), V2(0.5, -1), V2(0.5, 1), V2(0.1, 1)], segments: 96) }
-        try dump("grooved") {
-            try Forms.lathe([V2(0, -1), V2(0.5, -1), V2(0.5, -0.03), V2(0.3, 0), V2(0.5, 0.03), V2(0.5, 1), V2(0, 1)], segments: 96)
-        }
-        try dump("rod") { try Forms.shape("capsule", radius: 0.05, height: 3, segments: 24) }
-        try dump("thinplate") { try Forms.shape("box", radius: 1, height: 0.04) }
-        try dump("halves") {
-            let sphere = try Forms.shape("sphere")
-            return try PolyMesh(positions: sphere.positions, faces: (0..<sphere.faceCount).map { sphere.faceVertices($0) },
-                                parts: (0..<sphere.faceCount).map { sphere.faceCenter($0).y > 0 ? 3 : 7 })
-        }
-        try dump("lens") { try Forms.moved(try Forms.shape("sphere", segments: 96)) { _, p in V3(p.x, 0.3 * p.y, p.z) } }
-        try dump("mug") { try Forms.mug() }
+    func testTubeAndTunnel() throws {
+        let tube = try Forms.lathe([V2(0.1, -1), V2(0.5, -1), V2(0.5, 1), V2(0.1, 1)], segments: 96)
+        try picture("tube", tube, QuadRemeshOptions(quads: 600), looks: [Look(0, 0.3), Look(0, 1.5), Look(0.4, -0.6)])
+        let tunnel = try Forms.tunnel()
+        try picture("tunnel", tunnel, QuadRemeshOptions(quads: 1500), looks: looks(tunnel, close: [(V3(0, 0.5, 0.5), 0.4, -1.5, 0)]))
+    }
+
+    func testSmoothForms() throws {
+        let forms: [(String, PolyMesh, Int)] = [
+            ("figure", try Forms.figure(), 3000), ("mug", try Forms.mug(), 5000), ("torus", try Forms.shape("torus", thickness: 0.35), 600),
+            ("roundedbox", try Forms.shape("roundedBox", radius: 1, height: 1.4, thickness: 0.3), 800), ("sphere", try Forms.shape("sphere"), 600),
+            ("capsule", try Forms.shape("capsule", radius: 0.5, height: 3), 600), ("bracket", try Forms.bracket(), 1500),
+        ]
+        for (name, form, quads) in forms { try picture(name, form, QuadRemeshOptions(quads: quads), looks: [Look(0.5, 0.4), Look(2.2, -0.3)]) }
     }
 }
 

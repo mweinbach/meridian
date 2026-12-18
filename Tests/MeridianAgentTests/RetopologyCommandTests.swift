@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import Meridian
+@testable import Meridian
 @testable import MeridianAgent
 
 final class RetopologyCommandTests: XCTestCase {
@@ -125,6 +125,34 @@ final class RetopologyCommandTests: XCTestCase {
         let bore = try send(#"{"op":"retopologizeMesh","name":"Bore","source":"Block","part":1,"quads":200}"#)
         XCTAssertEqual(try bore.at("/triangles"), .integer(0))
         XCTAssertEqual(session.game.model("Bore")?.parts.count, 1)
+    }
+
+    func testSideTransferAndQuadEdgesReachTheModel() throws {
+        let left = try send(#"{"op":"retopologizeMesh","name":"Left","source":"Ball","quads":400,"symmetry":"x","symmetrySide":"negative"}"#)
+        XCTAssertEqual(try number(left, "/quads"), 400, accuracy: 40)
+        XCTAssertEqual(try left.at("/repairedFaces"), .integer(0))
+        // The model keeps which triangle sides are quad sides, so a wireframe preview draws the quads.
+        let part = try XCTUnwrap(session.game.model("Left")?.parts.first?.mesh)
+        let sides = try XCTUnwrap(part.topology.polygonEdges)
+        XCTAssertEqual(sides.count * 3, part.indices.count)
+        XCTAssertTrue(sides.allSatisfy { $0.nonzeroBitCount == 2 }, "every triangle is half a quad")
+        let picture = folder.appendingPathComponent("Left.png")
+        try send(#"{"op":"previewAsset","name":"Left","width":480,"height":360,"shading":"clay","wireframe":true,"png":"@models/Left.png"}"#)
+        XCTAssertGreaterThan(try Data(contentsOf: picture).count, 1000)
+        if let keep = ProcessInfo.processInfo.environment["MERIDIAN_QUAD_PICTURES"] {
+            try? FileManager.default.copyItem(at: picture, to: URL(fileURLWithPath: keep).appendingPathComponent("model-wireframe.png"))
+        }
+        // UVs come over from the source with transfer, and a request for both layouts is refused.
+        let carried = try send(#"{"op":"retopologizeMesh","name":"Carried","source":"Ball","quads":300,"transfer":true}"#)
+        XCTAssertNil(try? carried.at("/uv"))
+        let uvs = try XCTUnwrap(session.game.model("Carried")?.parts.first?.mesh.vertices.map(\.uv))
+        XCTAssertTrue(uvs.contains { $0 != .zero })
+        let refused = try send(#"{"op":"retopologizeMesh","name":"Both","source":"Ball","quads":300,"transfer":true,"unwrap":true}"#, ok: false)
+        XCTAssertTrue("\(refused)".contains("unwrap or transfer"))
+        let lone = try send(#"{"op":"retopologizeMesh","name":"Lone","source":"Ball","quads":300,"symmetrySide":"average"}"#, ok: false)
+        XCTAssertTrue("\(lone)".contains("symmetrySide goes with symmetry"))
+        XCTAssertNil(session.game.model("Both"))
+        XCTAssertNil(session.game.model("Lone"))
     }
 
     func testBadRequestsAreRefusedAndLeaveNothingBehind() throws {
