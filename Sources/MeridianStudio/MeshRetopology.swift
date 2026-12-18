@@ -90,6 +90,8 @@ struct RetopologyDraw {
     var mode: Mode
     /// Object-space points on the target, in the order they were placed.
     var points: [V3] = []
+    /// True when the first two points were carried forward from the previous quad's last edge.
+    var continued = false
     var press: Press?
     var hover: V2?
     /// Screen distance within which a click lands on an open vertex of the cage.
@@ -302,9 +304,14 @@ extension MeshEditInput {
         guard let session = editor.meshSession, let draw = session.retopology else { return false }
         switch key {
         case 36, 76: commitRetopology(session, closing: true)
-        case 51: if !draw.points.isEmpty { session.retopology?.points.removeLast() }
+        case 51:
+            if !draw.points.isEmpty {
+                session.retopology?.points.removeLast()
+                if (session.retopology?.points.count ?? 0) < 2 { session.retopology?.continued = false }
+            }
         case 53, 48:
-            if draw.points.isEmpty || key == 48 { editor.endRetopologyDraw() } else { session.retopology?.points = [] }
+            if draw.points.isEmpty || key == 48 { editor.endRetopologyDraw() }
+            else { session.retopology?.points = []; session.retopology?.continued = false }
         default: return false
         }
         editor.meshChanged()
@@ -319,10 +326,22 @@ extension MeshEditInput {
         switch draw.mode {
         case .draw:
             guard points.count == 4 || closing && points.count == 3 else { return }
+            var ordered = points
+            // When continuing from the previous quad's last edge, accept either order of the two new clicks
+            // so the quad stays untwisted instead of forming a bowtie.
+            if ordered.count == 4 && draw.continued && dot(ordered[1] - ordered[0], ordered[3] - ordered[2]) > 0 {
+                ordered.swapAt(2, 3)
+            }
             var edit = PolyEdit(kind: "drawFace")
-            edit.modifier.points = points
+            edit.modifier.points = ordered
             let done = editor.applyMeshEdit(edit)
-            session.retopology?.points = done && points.count == 4 ? [points[3], points[2]] : done ? [] : points
+            if done && ordered.count == 4 {
+                session.retopology?.points = [ordered[3], ordered[2]]
+                session.retopology?.continued = true
+            } else if done {
+                session.retopology?.points = []
+                session.retopology?.continued = false
+            }
         case .strip:
             guard closing, points.count >= 2 else { return }
             var edit = PolyEdit(kind: "drawStrip", amount: stripWidth(session, points))
