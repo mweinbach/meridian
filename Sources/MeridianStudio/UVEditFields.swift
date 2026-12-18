@@ -74,7 +74,7 @@ extension PolyEdit {
             }
             return all
         case "uvUnwrap":
-            return [Field(id: "Cut", control: .choice(["auto", "seams", "charts"], { $0.mode ?? "auto" }, { $0.mode = $1 == "auto" ? nil : $1 })),
+            return [Field(id: "Cut", control: .choice(["auto", "seams", "charts", "organic"], { $0.mode ?? "auto" }, { $0.mode = $1 == "auto" ? nil : $1 })),
                     Self.whole("Relax rounds", \.count, 0...1000, default: 0), Self.uvMargin]
         case "uvRelax": return [Self.whole("Rounds", \.count, 1...1000, default: 20)]
         case "uvTransform":
@@ -133,6 +133,7 @@ extension MeshTool {
         MeshTool("seamClear", "Clear seam", symbol: "eraser", in: .uv) { $0.uvSeams("clear") },
         MeshTool("seamSharp", "Seams from sharp", symbol: "angle", in: .uv) { $0.uvSeams("sharp") },
         MeshTool("uvUnwrap", "Unwrap UVs", in: .uv) { $0.uvUnwrap() },
+        MeshTool("uvUnwrapOrganic", "Unwrap organic", symbol: "map.fill", in: .uv) { $0.uvUnwrap(mode: "organic") },
         MeshTool("uvPack", "Pack UVs", in: .uv) { $0.uvPack() },
         MeshTool("uvRelax", "Relax UVs", in: .uv) { $0.uvRelax() },
         MeshTool("uvProject", "Project from view", in: .uv) { $0.uvProjectFromView() },

@@ -93,11 +93,26 @@ extension AgentSession {
         recipe.edits = stack.isEmpty && recipe.kind != "mesh" && action == "clear" ? nil : stack
         try game.modelShape(recipe, as: name)
         let mesh = try game.shapePolygons(name)
+        struct UVSummary: Encodable {
+            let islands: Int
+            let stretch: Double
+            let coverage: Double
+            let overlap: Double
+            let flipped: Int
+            let outside: Int
+        }
         struct Result: Encodable {
             let edits: Int
             let topology: PolyStats
+            var uv: UVSummary?
         }
-        return changed(Result(edits: stack.count, topology: PolyStats(mesh)))
+        var result = Result(edits: stack.count, topology: PolyStats(mesh))
+        if let unwrap = given.last(where: { $0.kind == "uvUnwrap" || $0.kind == "unwrap" }),
+           let metrics = try? mesh.uvLayout(resolution: unwrap.modifier.resolution ?? 1024) {
+            result.uv = UVSummary(islands: metrics.islands, stretch: metrics.stretch, coverage: metrics.coverage,
+                                  overlap: metrics.overlap, flipped: metrics.flipped, outside: metrics.outside)
+        }
+        return changed(result)
     }
 
     /// Bake the first `upTo` entries into the shape's base polygons.

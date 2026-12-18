@@ -69,7 +69,7 @@ extension PolyEdit {
     public static let uvModes: [String: [String]] = [
         "seam": ["mark", "clear", "islands", "sharp"],
         "uvProject": ["planar", "box", "cylinder", "sphere", "quads"],
-        "uvUnwrap": ["seams", "charts"],
+        "uvUnwrap": ["seams", "charts", "organic"],
         "uvTransform": ["selection", "islands"],
         "uvAlign": ["u", "v", "auto"],
         "uvStitch": ["island", "average"],
@@ -87,7 +87,7 @@ extension PolyEdit {
                       "point": "quads: start from the selected face nearest this point",
                       "fit": "fit into the unit square, default true"],
         "uvUnwrap": ["select": "faces to unwrap, default all", "pins": "vertices that keep their UVs",
-                     "mode": "seams (cut only at marked seams) | charts (also cut by facing); default seams when any edge is marked",
+                     "mode": "seams (cut only at marked seams) | charts (also cut by facing) | organic (automatic seams along concave and less visible edges); default seams when any edge is marked",
                      "count": "symmetric Dirichlet relaxation rounds after the conformal map, 0...1000, default 0",
                      "resolution": "texture width, when the whole mesh is packed", "margin": "texels between packed islands"],
         "uvRelax": ["select": "faces whose UVs may move", "pins": "vertices that stay", "count": "rounds, 1...1000, default 20"],

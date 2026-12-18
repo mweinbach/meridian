@@ -64,7 +64,8 @@ struct UVEditorPanel: View {
     private func tools(_ session: MeshEdit) -> some View {
         let busy = session.operation != nil
         return VStack(alignment: .leading, spacing: 5) {
-            row([("map", "Unwrap", "Unwrap the selected faces, or all, holding pins", editor.uvUnwrap),
+            row([("map", "Unwrap", "Unwrap the selected faces, or all, holding pins", { editor.uvUnwrap() }),
+                 ("map.fill", "Organic", "Unwrap with automatic seams along concave and less visible edges", { editor.uvUnwrap(mode: "organic") }),
                  ("square.grid.3x3.square", "Pack", "Pack every island into the square", editor.uvPack),
                  ("wind", "Relax", "Relax toward true shapes without folding", editor.uvRelax),
                  ("camera.viewfinder", "From view", "Project the selection, or all, as the viewport looks", editor.uvProjectFromView)])
