@@ -26,7 +26,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var texture: String?
     /// `displace` noise seed.
     public var seed: Int?
-    /// `displace` noise feature size in meters (default 1).
+    /// `displace` noise feature size in meters (default 1); `voxelRemesh` voxel edge.
     public var size: Float?
     /// `displace`: the texture value that does not move (default 0.5) or the noise offset (default 0).
     public var midlevel: Float?
@@ -42,16 +42,26 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
     public var seams: [[Int]]?
     /// `unwrap`: split a chart whose texture stretch exceeds this (default 1.15).
     public var stretch: Float?
-    /// `unwrap`: texture width in texels (default 1024).
+    /// `unwrap`: texture width in texels (default 1024); `voxelRemesh`: voxels along the longest side.
     public var resolution: Int?
     /// `unwrap`: texels between charts (default 4).
     public var margin: Int?
+    /// `voxelRemesh`: pull toward the input, 0...1.
+    public var project: Float?
+    /// `voxelRemesh`: volume-keeping smoothing rounds, 0...100.
+    public var smooth: Int?
+    /// `voxelRemesh`: merge flat areas into larger quads, 0...1.
+    public var adaptivity: Float?
+    /// `voxelRemesh`: thickness for open sheets in meters; 0 lets them vanish.
+    public var shell: Float?
+    /// `voxelRemesh`: carry parts, UVs, sharp edges and creases over from the input (default true).
+    public var transfer: Bool?
 
     public init() {}
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case operand, operandPart, merge, clip, side, even, rim, sweep, path, texture, seed, size, midlevel, ratio, lock,
-             orient, seams, stretch, resolution, margin, quads
+             orient, seams, stretch, resolution, margin, quads, project, smooth, adaptivity, shell, transfer
     }
 
     static let keys = CodingKeys.allCases.map(\.rawValue)
@@ -64,6 +74,7 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
         "solidify": [.side, .even, .rim], "spin": [.sweep], "extrudeAlong": [.path, .sweep],
         "deform": [.sweep], "displace": [.texture, .seed, .size, .midlevel],
         "decimate": [.ratio, .lock, .quads], "repair": [.orient], "unwrap": [.seams, .stretch, .resolution, .margin],
+        "voxelRemesh": [.size, .resolution, .project, .smooth, .adaptivity, .shell, .transfer],
     ]
 
     func present() -> Set<CodingKeys> {
@@ -73,6 +84,8 @@ public struct PolyModifierFields: Codable, Sendable, Equatable {
             (.texture, texture != nil), (.seed, seed != nil), (.size, size != nil), (.midlevel, midlevel != nil),
             (.ratio, ratio != nil), (.lock, lock != nil), (.orient, orient != nil), (.seams, seams != nil),
             (.stretch, stretch != nil), (.resolution, resolution != nil), (.margin, margin != nil), (.quads, quads != nil),
+            (.project, project != nil), (.smooth, smooth != nil), (.adaptivity, adaptivity != nil), (.shell, shell != nil),
+            (.transfer, transfer != nil),
         ]
         return Set(flags.filter(\.1).map(\.0))
     }
@@ -123,7 +136,7 @@ extension PolyEdit {
     /// Stack entries added by the modifier lane. They run like any other edit;
     /// `boolean` and texture `displace` read other assets through `PolyModifierInputs`.
     public static let modifierKinds = ["boolean", "decimate", "repair", "unwrap", "limitedDissolve", "spin",
-                                       "extrudeAlong", "deform", "displace"]
+                                       "extrudeAlong", "deform", "displace", "voxelRemesh"]
 
     /// One line per field a modifier kind reads, for editors and agents that list kinds generically.
     public static let modifierParameters: [String: [String: String]] = [
@@ -155,6 +168,13 @@ extension PolyEdit {
         "array": ["mode": "linear | radial", "scale": "scale step per copy", "sweep": "radial: total angle, default 2π",
                   "pivot": "radial center", "axis": "radial axis"],
         "solidify": ["side": "−1 inside … 1 outside", "even": "even thickness", "rim": "close open boundaries, default true"],
+        "voxelRemesh": ["size": "voxel edge in meters", "resolution": "or voxels along the longest side, default 128",
+                        "count": "or about this many quads", "angle": "keep edges bent more than this crisp; absent gives a smooth skin",
+                        "project": "pull toward the input, 0...1, default 0", "smooth": "smoothing rounds, default 0",
+                        "adaptivity": "merge flat areas into larger quads, 0...1, default 0",
+                        "axis": "x | y | z: mirror exactly across that plane through the origin",
+                        "shell": "thickness for open sheets in meters, default 1.5 voxels, 0 lets them vanish",
+                        "transfer": "carry parts, UVs, sharp edges and creases from the input, default true"],
     ]
 
     static let modifierModes: [String: [String]] = [
@@ -181,7 +201,7 @@ extension PolyEdit {
         try range(e.midlevel, -1e6...1e6, "midlevel")
         try range(e.stretch, 1...1000, "stretch")
         if let ratio = e.ratio, !(ratio > 0 && ratio <= 1) { throw ModelingError("decimate ratio must be above 0 and at most 1") }
-        if let r = e.resolution, !(16...16384).contains(r) { throw ModelingError("unwrap resolution must be 16...16384") }
+        if kind == "unwrap", let r = e.resolution, !(16...16384).contains(r) { throw ModelingError("unwrap resolution must be 16...16384") }
         if let m = e.margin, !(0...(e.resolution ?? 1024) / 4).contains(m) { throw ModelingError("unwrap margin must be 0...resolution/4") }
         if let seams = e.seams, !seams.allSatisfy({ $0.count == 2 && $0.allSatisfy { $0 >= 0 } }) {
             throw ModelingError("unwrap seams must be pairs of vertex indices")
@@ -210,7 +230,7 @@ extension PolyEdit {
         }
         if let mode, Self.modifierModes[kind]?.contains(mode) != true { throw ModelingError("\(kind) does not support mode \(mode)") }
         let counts: [String: ClosedRange<Int>] = ["decimate": 0...Int(Int32.max), "repair": 0...1_000_000, "unwrap": 0...1000,
-                                                  "spin": 1...1024, "displace": 1...8]
+                                                  "spin": 1...1024, "displace": 1...8, "voxelRemesh": 8...PolyMesh.maximumTriangles / 2]
         if let count, counts[kind]?.contains(count) != true { throw ModelingError("\(kind) count is out of range") }
         switch kind {
         case "boolean":
@@ -231,6 +251,7 @@ extension PolyEdit {
         case "displace":
             guard amount != nil else { throw ModelingError("displace needs an amount") }
             guard (mode == "texture") == (e.texture != nil) else { throw ModelingError("displace mode texture needs a texture, and only it") }
+        case "voxelRemesh": try validateVoxelRemesh()
         default: break
         }
     }
@@ -251,6 +272,7 @@ extension PolyMesh {
             return try sweeping(faces: as_(.face), edit)
         case "deform": return try deformed(as_(.vertex), edit)
         case "displace": return try displaced(as_(.vertex), edit, inputs: inputs)
+        case "voxelRemesh": return try voxelRemeshing(edit)
         case "mirror": return try mirroredClipped(edit)
         case "array": return try arrayedStepped(edit)
         default: return try solidifiedShell(edit)

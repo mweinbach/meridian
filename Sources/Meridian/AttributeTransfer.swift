@@ -98,6 +98,8 @@ struct AttributeTransfer: Sendable {
     let normals: [V3]
     let charts: [Int32]
     let reach: Float, facing: Float
+    /// How much farther than the nearest point a facing or same-chart point may lie: a fiftieth of the source's diagonal.
+    let slack: Float
 
     init(source: PolyMesh, target: PolyMesh, options: AttributeTransferOptions) {
         self.source = source
@@ -120,6 +122,7 @@ struct AttributeTransfer: Sendable {
         charts = Self.charts(source)
         reach = options.distance ?? .greatestFiniteMagnitude
         facing = cosf(options.normalAngle)
+        slack = tree.bounds.map { 0.02 * length($0.high - $0.low) } ?? 0
     }
 
     /// Faces joined across edges whose UVs agree on both sides share a chart, named by its lowest face.
@@ -143,14 +146,19 @@ struct AttributeTransfer: Sendable {
     }
 
     /// The nearest source point facing within the angle of `normal`, else the
-    /// nearest of any facing; the flag says the fallback was taken.
+    /// nearest of any facing; the flag says the fallback was taken. With a
+    /// chart, only that chart's faces count and there is no fallback. Points
+    /// more than four times the nearest distance plus `slack` away are not
+    /// looked at, which keeps a search with nothing to find short.
     func nearest(_ p: V3, _ normal: V3, chart: Int32? = nil) -> (SurfaceTree.Hit, Bool)? {
+        guard let any = tree.closest(to: p, within: reach) else { return nil }
         let faces = tree.faces, normals = normals, charts = charts, facing = facing
-        if let hit = tree.closest(to: p, within: reach, where: { t in
-            dot(normals[t], normal) >= facing && (chart == nil || charts[Int(faces[t])] == chart)
-        }) { return (hit, false) }
-        guard let hit = tree.closest(to: p, within: reach, where: { chart == nil || charts[Int(faces[$0])] == chart }) else { return nil }
-        return (hit, true)
+        let fits = { (t: Int) in chart == nil || charts[Int(faces[t])] == chart }
+        if fits(any.triangle), dot(normals[any.triangle], normal) >= facing { return (any, false) }
+        let radius = min(reach, 4 * any.distance + slack)
+        if let hit = tree.closest(to: p, within: radius, where: { fits($0) && dot(normals[$0], normal) >= facing }) { return (hit, false) }
+        guard chart != nil else { return (any, true) }
+        return tree.closest(to: p, within: radius, where: fits).map { ($0, true) }
     }
 
     func run(_ values: [[Float]]) -> AttributeTransferResult {
@@ -192,18 +200,16 @@ struct AttributeTransfer: Sendable {
                 // across a seam of the same chart: then it carries on from the centre's triangle.
                 let centre = uv(at: hit.position, on: hit.triangle)
                 var corners: [V2] = []
-                var missed = 0
                 for h in target.face(f) {
                     let p = target.positions[target.corners[h]], carried = uv(at: p, on: hit.triangle)
                     guard let (corner, _) = nearest(p, unit[f], chart: charts[face]) else {
-                        missed += 1
-                        corners.append(target.uvs[h])
+                        corners.append(carried)
                         continue
                     }
                     let near = uv(at: p, on: corner.triangle), step = carried - centre, jump = near - carried
                     corners.append((jump * jump).sum() <= max((step * step).sum(), 1e-12) ? near : carried)
                 }
-                return (source.parts[face], corners, (fallback ? 1 : 0), missed)
+                return (source.parts[face], corners, (fallback ? 1 : 0), 0)
             }
             for (f, (part, corners, fallback, missed)) in faces.enumerated() {
                 unfacing += fallback

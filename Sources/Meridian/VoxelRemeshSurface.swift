@@ -112,7 +112,7 @@ struct VoxelRemesher: Sendable {
         let faces = Int((Double(counted) * Double(trial / cell) * Double(trial / cell)).rounded())
         let vertices = faces + 2
         // Positions, corners, UVs, twins, half-edge maps and edges of a quad mesh, and its render mesh.
-        let polygonBytes = vertices * 24 + faces * (8 + 4 * (8 + 8 + 8 + 8 + 8) + 8) + 2 * faces * (8 + 4 + 1)
+        let polygonBytes = vertices * 24 + faces * 16 + 4 * faces * 40 + 2 * faces * 13
         return VoxelRemeshPlan(size: cell, cells: [lattice.points.x, lattice.points.y, lattice.points.z].map { Int($0) - 1 },
                                faces: faces, vertices: vertices, polygonBytes: polygonBytes,
                                meshBytes: vertices * MemoryLayout<Vertex>.stride + 2 * faces * 12)
