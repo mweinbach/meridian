@@ -110,13 +110,18 @@ final class ThinWallShadowTests: XCTestCase {
         XCTAssertEqual(tankExplicit.halfWidth, 60)
         XCTAssertLessThan(length((tankExplicit.center ?? .zero) - tankOffset), 5)
 
-        // A 400 m ground keeps the landscape default.
-        let ground = RenderScene(camera: Camera(position: D3(0, 5, 0)),
+        // A 400 m ground fits the visible frustum slice when automatic, and keeps
+        // the explicit radius and forward offset when `shadowRadius` is set.
+        var ground = RenderScene(camera: Camera(position: D3(0, 5, 0)),
                                  draws: [Draw(mesh: .cube(), material: Material(), offset: V3(0, -0.5, 0), scale: V3(400, 0.5, 400))],
                                  sunDirection: sun)
         let groundFit = ground.nearShadow(defaultRadius: 60, x: right, y: up, z: sun)
-        XCTAssertEqual(groundFit.halfWidth, 60)
-        XCTAssertNil(groundFit.center)
+        XCTAssertLessThan(groundFit.halfWidth, 60)
+        XCTAssertNotNil(groundFit.center)
+        ground.shadowRadius = 60
+        let groundExplicit = ground.nearShadow(defaultRadius: 60, x: right, y: up, z: sun)
+        XCTAssertEqual(groundExplicit.halfWidth, 60)
+        XCTAssertNil(groundExplicit.center)
     }
 
     @MainActor func testMugInnerRimAndDeterminismAcrossBackends() throws {
