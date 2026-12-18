@@ -29,8 +29,9 @@ final class SculptBenchmarks: XCTestCase {
 
         // A dab is one stamp of the brush. Each stroke below is long enough to lay many, and the time is per stamp.
         for (label, radius) in [("10k", Float(0.272)), ("100k", Float(0.735))] {
-            let inside = sculpt.vertices(within: radius, of: V3(0, 1, 0)).count
             for brush in [SculptBrush.draw, .clay, .inflate, .crease, .smooth, .flatten, .pinch, .layer, .snakeHook, .grab, .elastic, .mask] {
+                // What a dab has to look at: the vertices inside the radius, or inside three radii for `elastic`.
+                let inside = sculpt.vertices(within: radius * brush.reach, of: V3(0, 1, 0)).count
                 let samples = SculptFixtures.arc(V3(0, 1, 0), V3(1, 0, 0), from: -0.25, to: 0.25, count: 17)
                 let stroke = SculptStroke(brush, BrushStroke(samples: samples, radius: radius, strength: 0.5, spacing: 0.25))
                 // Grab and its kin move the whole reach again with every sample instead of stamping.
@@ -40,7 +41,7 @@ final class SculptBenchmarks: XCTestCase {
                     for sample in samples { try session.add(sample) }
                     _ = session.finish()
                 }
-                print("SCULPT dab \(label) \(brush.rawValue):", ms(time / Double(max(1, dabs))), "per dab,", dabs, "dabs,", inside, "vertices inside")
+                print("SCULPT dab \(label) \(brush.rawValue):", ms(time / Double(max(1, dabs))), "per dab,", dabs, "dabs,", inside, "vertices in reach")
             }
             let samples = SculptFixtures.arc(V3(0, 1, 0), V3(1, 0, 0), from: -0.25, to: 0.25, count: 17)
             let mirrored = SculptStroke(.draw, BrushStroke(samples: samples, radius: radius, strength: 0.5, spacing: 0.25, symmetry: BrushSymmetry(mirror: ["x"])),
