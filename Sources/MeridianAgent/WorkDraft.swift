@@ -85,7 +85,7 @@ extension AgentSession {
         for (i, entry) in commands.enumerated() {
             do {
                 let (name, args) = try child.scriptCommand(entry.command, line: entry.line, script: true)
-                guard allowed.contains(name) else { throw Fault("\(name) is unavailable in an authoring draft") }
+                guard allowed.contains(name) || Catalog.sculptCommands[name] != nil else { throw Fault("\(name) is unavailable in an authoring draft") }
                 if name == "bakeORM" || name == "exportModel" || name == "refineModel" {
                     guard args.fields["registerAs"] != nil else { throw Fault("Specify registerAs for a staged export") }
                 }
@@ -97,6 +97,7 @@ extension AgentSession {
                 throw Fault("Task \(item.task), command \(i + 1) on line \(entry.line) failed. \(reason)", code: "commandFailed")
             }
         }
+        try child.stageSculpts(in: folder, project: store.project.root)
         let candidate = try child.game.save()
         // Measure edits against the engine's normalized snapshot, then apply
         // only those edits to the actual checkout. Explicit nulls and omitted
@@ -267,7 +268,7 @@ extension WorkStore {
         for path in item.files {
             let src = try SceneAsset.resolve(path, root: folder), dest = try project.resolve(path)
             if !files.fileExists(atPath: src.path) ||
-                (files.fileExists(atPath: dest.path) && !files.contentsEqual(atPath: src.path, andPath: dest.path)) {
+                (files.fileExists(atPath: dest.path) && !path.hasSuffix(".sculpt") && !files.contentsEqual(atPath: src.path, andPath: dest.path)) {
                 conflicts.append("file:" + path)
             }
         }
@@ -284,7 +285,7 @@ extension WorkStore {
         let roots = ["models", "textures", "audio", "environments"].compactMap { project.manifest.folders[$0] }
         var result = Set<String>(), unchanged = Set<String>()
         for (key, asset) in assets where outputs.contains(asset.path) {
-            guard original[key] != asset else {
+            guard original[key] != asset || asset.kind == "sculpt" else {
                 unchanged.insert(asset.path)
                 continue
             }
@@ -319,14 +320,18 @@ extension WorkStore {
 
     func publish(_ paths: [String], from root: URL, scene: Data, to url: URL) throws {
         let manager = FileManager.default
-        var created: [URL] = []
+        var created: [URL] = [], replaced: [(URL, Data)] = []
         do {
             for path in paths {
                 let source = try SceneAsset.resolve(path, root: root)
                 let target = try project.resolve(path)
                 if manager.fileExists(atPath: target.path) {
                     guard manager.contentsEqual(atPath: source.path, andPath: target.path) else {
-                        throw Fault("File changed at \(path)", code: "mergeConflict")
+                        // A sculpt is edited under its own path; the scene names the state, which is where a conflict shows.
+                        guard path.hasSuffix(".sculpt") else { throw Fault("File changed at \(path)", code: "mergeConflict") }
+                        replaced.append((target, try Data(contentsOf: target)))
+                        try Data(contentsOf: source).write(to: target, options: .atomic)
+                        continue
                     }
                 } else {
                     try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -337,6 +342,7 @@ extension WorkStore {
             try scene.write(to: url, options: .atomic)
         } catch {
             for path in created { try? manager.removeItem(at: path) }
+            for (target, bytes) in replaced { try? bytes.write(to: target, options: .atomic) }
             throw error
         }
     }

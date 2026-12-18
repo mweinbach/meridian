@@ -1,0 +1,652 @@
+import Foundation
+import Meridian
+
+extension Catalog {
+    private static let sculptLook = "a picture of the result, returned inline: {views, yaw, pitch, target, zoom, width, height, shading, matcap, cavity, wireframe, flat, grid, difference, show, landmarks, exposure, png}. views takes any of front, back, left, right, top, bottom, threeQuarter. difference tints where the surface moved out (orange) and in (blue) since the call began. The reply lists each picture's name, rect and view, and each landmark's place in each picture"
+    private static let sculptDry = "do everything, report it and draw the preview, but leave the sculpt as it was"
+    private static let sculptPointForm = "[x,y,z] in the sculpt's own space, a landmark name, or {pixel: [u,v], preview: \"front\"} for what a picture shows there"
+
+    static let sculptCommands: [String: Operation] = [
+        "sculptCreate": Operation("Make a sculpt: a dense surface shaped with brushes. It starts from a shape, a mesh, a model or one of its parts, a signed distance form or another sculpt, after 0...6 levels of Catmull-Clark subdivision (each about quadruples the faces). The sculpt is a named asset drawn like a mesh (put.mesh, previewAsset) and is written to its .sculpt file when the scene is saved. Replies with vertices, faces, bounds and meanEdge, the mean edge length: a brush needs a radius of several edges to have anything to move.", required: ["name"], [
+            "name": "key of the new sculpt",
+            "path": "its file, default @models/<name>.sculpt",
+            "shape": "start from this shape's polygons, quads kept. One of shape, mesh, model, sculpt, form",
+            "mesh": "or from this mesh asset or primitive (cube, sphere), welded",
+            "model": "or from this model, every part unless part is given", "part": "zero-based part number or part name of model",
+            "sculpt": "or a copy of this sculpt with its masks, groups and landmarks",
+            "form": "or a signed distance form, as generateForm takes it: a node object with a kind", "detail": "form: cell size in metres",
+            "resolution": "form: or cells along the longest side", "triangleBudget": "form: or about this many triangles, default 100000",
+            "lower": "form: lowest corner of the box to mesh", "upper": "form: highest corner", "sharpAngle": "form: degrees", "seed": "form: noise seed",
+            "minimumShell": "form: drop closed pieces with fewer triangles", "tidy": "form: even out triangle shapes", "thin": "form: keep thin features",
+            "subdivide": "levels, 0...6, default 0",
+            "preview": sculptLook, "previewOnly": "build and report without adding the sculpt",
+        ]),
+        "sculptStrokes": Operation("Lay brush strokes on a sculpt, in order, each on the surface the one before left. A stroke is {brush, stroke, path} plus brush settings. brush: draw, drawSharp, clay, clayStrips, layer, inflate, blob, crease, smooth, flatten, fill, scrape, pinch, grab, elastic, snakeHook, nudge, thumb, twist, mask, group or restore. stroke: {radius in metres or pictureRadius as a fraction of the picture's height, strength 0...1 (default 0.5), falloff, hardness, spacing, symmetry}. path: {points: [[x,y,z] or landmark names]} in the sculpt's space, or {pixels: [[u,v],...], preview: \"front\"} read from a picture of the last preview, u and v from [0,0] top left to [1,1] bottom right of that picture; curved rounds the corners. Settings: invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, alpha. The brushes that drag (grab, elastic, snakeHook, thumb, twist) take the surface under the first point along: later pixels stay at that depth, or give one point and move: [x,y,z] or pull: metres along the normal. Height of a pass is depth x radius x strength; mask 1 holds a vertex. Replies per stroke with the radius in metres, vertices moved, largest and mean displacement and the bounds of the change. A stroke that is refused is named, and then nothing changes.", required: ["name", "strokes"], [
+            "name": "sculpt",
+            "strokes": "array of {brush, stroke, path, move, pull, invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, alpha}. A stroke as Studio records it, with stroke.samples in place of path, is taken as it is",
+            "symmetry": "for strokes that give none: {mirror: [\"x\"], radial, axis, pivot}. pivot is a point: \(sculptPointForm)",
+            "preview": sculptLook, "previewOnly": sculptDry,
+        ]),
+        "sculptFilter": Operation("Change the whole sculpt at once, through the mask: smooth, volumeSmooth, relax, sharpen, inflate, noise or sphere.", required: ["name", "filter"], [
+            "name": "sculpt",
+            "filter": "{kind, strength 0...1 (default 1), count 1...200 passes (default 1), groups: only these face groups, distance: metres for inflate and noise, size, octaves and seed for noise}",
+            "preview": sculptLook, "previewOnly": sculptDry,
+        ]),
+        "sculptMask": Operation("Edit the mask, which holds vertices in place: 0 free, 1 held. Kinds: clear, fill, invert, set, grow, shrink, blur, sharpen, selection, groups, gradient, normal, cavity, borders.", required: ["name", "mask"], [
+            "name": "sculpt",
+            "mask": "{kind, combine: replace|add|subtract|multiply, invert, value, count, selector, from, to, direction, angle, strength, groups}. from and to of a gradient are points: \(sculptPointForm)",
+            "preview": sculptLook + ". show: mask draws it", "previewOnly": sculptDry,
+        ]),
+        "sculptGroups": Operation("Edit face groups, the numbered regions brushes, filters and masks can be limited to: mask (held faces become a group), normals (split by facing), shells, grow, shrink, merge, clear.", required: ["name", "groups"], [
+            "name": "sculpt",
+            "groups": "{kind, group, angle, count, from}",
+            "preview": sculptLook + ". show: groups draws them", "previewOnly": sculptDry,
+        ]),
+        "sculptTransform": Operation("Move, turn and size what the mask leaves free; a vertex masked a half goes half way.", required: ["name", "transform"], [
+            "name": "sculpt",
+            "transform": "{move: [x,y,z], axis, angle in radians, scale: [x,y,z], pivot}. pivot is a point: \(sculptPointForm)",
+            "preview": sculptLook, "previewOnly": sculptDry,
+        ]),
+        "sculptExtract": Operation("Make a new sculpt from the masked part of one: the faces whose vertices are all held more than a half, as a sheet or, with thickness, a closed shell around it.", required: ["name", "as"], [
+            "name": "sculpt to take from", "as": "key of the new sculpt", "path": "its file, default @models/<as>.sculpt",
+            "thickness": "metres, 0 (default) for an open sheet", "subdivide": "levels for the new sculpt, 0...6, default 0",
+            "preview": "a picture of the new sculpt: " + sculptLook, "previewOnly": "report what would be made without adding it",
+        ]),
+        "sculptForm": Operation("Add a signed distance form to a sculpt, carve it out, or keep only where both are, and return one even all-quad skin. The form is described as generateForm takes it and is placed in the sculpt's own space. Masks and face groups carry over; the faces that come from the form are unmasked and in a group of their own. Vertices are renumbered: landmarks move to the nearest points and the saved form for the restore brush is dropped. The sculpt must be closed.", required: ["name", "form"], [
+            "name": "sculpt", "mode": "add (default), carve or intersect",
+            "form": "a node object with a kind, such as {kind: sphere, radius: 0.05, position: [0, 0.1, 0]}",
+            "detail": "form: cell size in metres, default the voxel size", "resolution": "form: or cells along the longest side",
+            "triangleBudget": "form: or about this many triangles", "lower": "form: lowest corner of the box to mesh", "upper": "form: highest corner",
+            "seed": "form: noise seed", "minimumShell": "form: drop closed pieces with fewer triangles", "tidy": "form: even out triangle shapes",
+            "thin": "form: keep thin features",
+            "size": "voxel edge of the new skin in metres, default the sculpt's mean edge",
+            "group": "face group for what comes from the form, default one above the highest in use",
+            "smooth": "rounds of volume-keeping smoothing of the new skin, 0...100, default 0",
+            "symmetry": "x, y or z: make the skin mirror exactly across that plane through the origin",
+            "preview": sculptLook, "previewOnly": sculptDry,
+        ]),
+        "sculptRemesh": Operation("Rebuild a sculpt's skin with even faces, keeping masks and face groups: a voxel remesh at a size, which closes holes and fuses folds, or with quads or edgeLength a quad retopology whose loops follow the form. Vertices are renumbered: landmarks move to the nearest points and the saved form for the restore brush is dropped.", required: ["name"], [
+            "name": "sculpt",
+            "size": "voxel edge in metres, default the mean edge", "resolution": "or voxels along the longest side, 4...2048",
+            "faces": "or about this many quads, 8...1048576",
+            "quads": "retopology instead: about this many quads, 6...120000", "edgeLength": "retopology instead: the quad edge in metres",
+            "adaptive": "retopology: 0...1, smaller quads where the surface bends, default 0",
+            "sharpAngle": "degrees: keep edges bent more than this crisp. Voxel default none, retopology default 40",
+            "project": "voxel: pull vertices toward the old surface, 0...1, default 1", "smooth": "voxel: rounds of volume-keeping smoothing, 0...100, default 0",
+            "adaptivity": "voxel: merge quads in flat areas, 0...1, default 0",
+            "symmetry": "x, y or z: mirror exactly across that plane through the origin, keeping the positive side",
+            "subdivide": "levels of subdivision afterwards, 0...6, default 0",
+            "preview": sculptLook, "previewOnly": sculptDry,
+        ]),
+        "sculptInfo": Operation("Measure a sculpt: vertices, faces, bounds, edge lengths, mask coverage, face groups with sizes and centres, how far it is from mirror symmetry about each axis, its landmarks, stroke count, file size and what this session can undo. With preview it also returns a picture, which is how to look at a sculpt without changing it.", required: ["name"], [
+            "name": "sculpt",
+            "pivot": "point the mirror planes pass through, default the origin: \(sculptPointForm)",
+            "preview": "a picture: {views, yaw, pitch, target, zoom, width, height, shading, matcap, cavity, wireframe, flat, grid, show, landmarks, exposure, png}",
+        ]),
+        "sculptProbe": Operation("Ask what the surface is like at points: the surface point, its normal, face group, mask, curvature (1/m, above 0 on a bump, 1/r on a ball) and thickness (metres straight in to the far side). Also the distance between each two points and the angle between their normals, and the angle at each point between its neighbours in the list.", required: ["name", "points"], [
+            "name": "sculpt",
+            "points": "1...64 points, each \(sculptPointForm). A point in space is answered for the nearest surface point",
+        ]),
+        "sculptLandmarks": Operation("Name points of a sculpt. A landmark rides on the surface through every stroke and filter, is saved with the scene, can be given wherever an operation takes a point, and is marked on every preview with its place in each picture.", required: ["name"], [
+            "name": "sculpt",
+            "set": "object of landmark name to point: \(sculptPointForm). An existing name is moved",
+            "remove": "names to take away",
+            "preview": sculptLook,
+        ]),
+        "sculptCheckpoint": Operation("Name the sculpt's present state so sculptUndo and sculptRedo can return to it. Checkpoints and the undo history belong to the session.", required: ["name", "checkpoint"], [
+            "name": "sculpt", "checkpoint": "name of the checkpoint; an existing one moves here",
+            "preview": sculptLook,
+        ]),
+        "sculptUndo": Operation("Take back the last edits this session made to a sculpt: strokes, filters, masks, groups, transforms, forms, remeshes and landmark changes, one per call that made them.", required: ["name"], [
+            "name": "sculpt", "count": "edits to undo, default 1", "to": "or back to this checkpoint",
+            "preview": sculptLook,
+        ]),
+        "sculptRedo": Operation("Put back edits sculptUndo took away, until a new edit is made.", required: ["name"], [
+            "name": "sculpt", "count": "edits to redo, default 1", "to": "or forward to this checkpoint",
+            "preview": sculptLook,
+        ]),
+        "sculptCompare": Operation("Compare a sculpt's outline with a reference picture for one view: a silhouette or a photo on a plain background or with alpha. Reports how much the outlines overlap and the largest places where they part, each with where the surface is (from), where it should be (to), how far, and the move in the sculpt's space that closes it, and returns a picture: the sculpt grey, what only the reference covers green, what only the sculpt covers red. The view is kept as the picture named compare, so a stroke can aim with pixels: [from, to], preview: compare.", required: ["name", "reference"], [
+            "name": "sculpt",
+            "reference": "path of a .png, or a texture key",
+            "view": "which way to look: a side (front, back, left, right, top, bottom, threeQuarter), a picture of the last preview, or a view object. Default front",
+            "background": "the reference's backdrop colour as \"#rrggbb\" or [r,g,b] in 0...1, default its top left pixel. Ignored when the picture has alpha",
+            "tolerance": "how far from background a pixel may be and still be backdrop, 0...1 per channel, default 0.12",
+            "fit": "true (default) scales and centres the reference's outline to the sculpt's height; false lays the picture over the view as it is",
+            "size": "pixels of the comparison's height, 64...1024, default 384",
+            "gaps": "most gaps to list, 0...32, default 6",
+            "png": "also write the picture to this .png path",
+        ]),
+    ]
+
+    /// JSON schema of a sculpt operation parameter, or nil for any other operation.
+    static func sculptParameter(_ name: String, _ description: String, operation: String) -> JSON? {
+        guard sculptCommands[operation] != nil else { return nil }
+        func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
+            ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
+        }
+        var shape: [String: JSON]
+        switch name {
+        case "strokes": shape = ["type": .string("array"), "items": .object(["type": .string("object")]), "minItems": .integer(1), "maxItems": .integer(256)]
+        case "points": shape = ["type": .string("array"), "minItems": .integer(1), "maxItems": .integer(64)]
+        case "remove": shape = ["type": .string("array"), "items": .object(["type": .string("string")])]
+        case "symmetry" where operation == "sculptStrokes": shape = ["type": .string("object")]
+        case "preview", "filter", "mask", "groups", "transform", "form", "set": shape = ["type": .string("object")]
+        case "previewOnly", "fit", "tidy", "thin": shape = ["type": .string("boolean")]
+        case "subdivide": shape = number(0, 6, integer: true)
+        case "count" where operation == "sculptUndo" || operation == "sculptRedo": shape = number(0, Double(SculptHistory.most), integer: true)
+        case "gaps": shape = number(0, 32, integer: true)
+        case "size" where operation == "sculptCompare": shape = number(64, 1024, integer: true)
+        case "resolution", "faces", "quads", "triangleBudget", "minimumShell", "seed", "group": shape = ["type": .string("integer"), "minimum": .integer(0)]
+        case "size", "detail", "edgeLength", "thickness": shape = ["type": .string("number"), "minimum": .integer(0)]
+        case "adaptive", "project", "adaptivity", "tolerance": shape = number(0, 1)
+        case "smooth": shape = number(0, 100, integer: true)
+        case "sharpAngle": shape = number(0, 180)
+        case "symmetry": shape = ["type": .string("string"), "enum": .array(["x", "y", "z"].map(JSON.string))]
+        case "mode": shape = ["type": .string("string"), "enum": .array(SculptFormMode.allCases.map { .string($0.rawValue) })]
+        case "lower", "upper":
+            shape = ["type": .string("array"), "items": .object(["type": .string("number")]), "minItems": .integer(3), "maxItems": .integer(3)]
+        case "part", "pivot", "view", "background": shape = [:]
+        default: shape = ["type": .string("string")]
+        }
+        shape["description"] = .string(description)
+        return .object(shape)
+    }
+}
+
+struct SculptStrokeReport: Encodable {
+    let index: Int
+    let brush: String
+    /// Brush radius in metres, and that many mean edges of the sculpt.
+    let radius: Float
+    let radiusInEdges: Float
+    /// Runs the path was cut into where it left the surface, when more than one.
+    var runs: Int?
+    let samples: Int
+    let moved: Int
+    let largest, mean: Float
+    var changedLow, changedHigh: V3?
+    var maskChanged, groupsChanged: Int?
+    var hint: String?
+}
+
+/// What every sculpt operation says about the sculpt it leaves.
+struct SculptReport: Encodable {
+    let name: String
+    var previewOnly: Bool?
+    var path: String?
+    var vertices = 0, faces = 0
+    var low = V3.zero, high = V3.zero
+    /// Mean edge length, metres.
+    var meanEdge: Float = 0
+    /// What the call changed, for edits that keep the vertices.
+    var moved: Int?
+    var largest, mean: Float?
+    var changedLow, changedHigh: V3?
+    var maskChanged, groupsChanged: Int?
+    /// True when the surface was rebuilt with new vertices.
+    var rebuilt: Bool?
+    var strokes: [SculptStrokeReport]?
+    var voxel: Float?
+    var cells: [Int]?
+    var retopology: QuadRemeshReport?
+    var formFaces: Int?
+    var formGroup: Int32?
+    var source: String?
+    var landmarks: [String: V3]?
+    var undone, redone: Int?
+    /// Edits this session can undo and redo, and the count of edits at each checkpoint.
+    var undoable, redoable: Int?
+    var checkpoints: [String: Int]?
+    var preview: SculptPreviewReport?
+
+    mutating func history(_ history: SculptHistory) {
+        (undoable, redoable) = (history.position, history.entries.count - history.position)
+        checkpoints = history.checkpoints.isEmpty ? nil : history.checkpoints
+    }
+}
+
+extension AgentSession {
+    func sculptOperation(_ op: String, _ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
+        let pictures = sculptDesk.pictures
+        do {
+            switch op {
+            case "sculptCreate": return try sculptCreate(a, renderer: renderer)
+            case "sculptStrokes": return try sculptStrokes(a, renderer: renderer)
+            case "sculptFilter", "sculptMask", "sculptGroups", "sculptTransform": return try sculptEdit(op, a, renderer: renderer)
+            case "sculptExtract": return try sculptExtract(a, renderer: renderer)
+            case "sculptForm": return try sculptForm(a, renderer: renderer)
+            case "sculptRemesh": return try sculptRemesh(a, renderer: renderer)
+            case "sculptInfo": return try sculptInfo(a, renderer: renderer)
+            case "sculptProbe": return try sculptProbe(a)
+            case "sculptLandmarks": return try sculptLandmarks(a, renderer: renderer)
+            case "sculptCheckpoint": return try sculptCheckpoint(a, renderer: renderer)
+            case "sculptUndo": return try sculptUndo(a, redo: false, renderer: renderer)
+            case "sculptRedo": return try sculptUndo(a, redo: true, renderer: renderer)
+            default: return try sculptCompare(a)
+            }
+        } catch {
+            // A refused call leaves no trace, not even the views of a picture it drew on the way.
+            sculptDesk.pictures = pictures
+            if let error = error as? ModelingError { throw Fault(error.description) }
+            throw error
+        }
+    }
+
+    // MARK: Reading values
+
+    func sculptNamed(_ name: String) throws -> Sculpt {
+        guard let sculpt = game.sculpt(name) else {
+            let known = game.sculpts.keys.sorted()
+            throw Fault("No sculpt named \(name)" + (known.isEmpty ? ". Make one with sculptCreate" : "; there are \(known.prefix(12).joined(separator: ", "))"), code: "notFound")
+        }
+        return sculpt
+    }
+
+    func decodeSculpt<T: Decodable>(_ type: T.Type, _ value: JSON, at place: String) throws -> T {
+        do { return try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value)) }
+        catch let error as ModelingError { throw Fault("\(place): \(error.description)") }
+        catch let error as DecodingError { throw Fault("\(place): \(Self.explain(error))") }
+    }
+
+    /// The view pixels were read from: `preview` or `view` naming a picture, or `view` as a whole view.
+    func sculptView(_ fields: [String: JSON], for name: String, sculpt: Sculpt, at place: String) throws -> InspectionView {
+        let view: InspectionView
+        switch (fields["view"], fields["preview"]) {
+        case (.string(let picture)?, nil), (nil, .string(let picture)?): view = try sculptView(named: picture, for: name, sculpt: sculpt)
+        case (.object?, nil): view = try decodeSculpt(InspectionView.self, fields["view"]!, at: place + ".view")
+        default: throw Fault("\(place): pixels need the picture they were read from: preview with a picture's name, such as front, or view")
+        }
+        do { try view.validate() } catch let error as ModelingError { throw Fault("\(place): \(error.description)") }
+        return view
+    }
+
+    /// The surface point a JSON point stands for: the nearest to [x,y,z], a landmark, or what a pixel of a picture shows.
+    func sculptHit(_ value: JSON, on sculpt: Sculpt, name: String, notes: SculptNotes, at place: String) throws -> Sculpt.Hit {
+        let near: V3
+        switch value {
+        case .array: near = try value.vector(place)
+        case .string(let landmark):
+            guard let position = notes.landmarks[landmark].flatMap({ sculpt.position(of: $0) }) else {
+                let known = notes.landmarks.keys.sorted().joined(separator: ", ")
+                throw Fault("\(place): sculpt \(name) has no landmark named \(landmark)" + (known.isEmpty ? "" : "; it has \(known)"))
+            }
+            near = position
+        case .object(let fields):
+            guard fields["pixel"] != nil, Set(fields.keys).isSubset(of: ["pixel", "preview", "view"]) else {
+                throw Fault("\(place): a point is [x,y,z], a landmark name, or {pixel: [u,v], preview: a picture's name}")
+            }
+            let pixel: V2 = try fields["pixel"]!.vector(place + ".pixel")
+            let ray = try sculptView(fields, for: name, sculpt: sculpt, at: place).ray(through: pixel)
+            guard let hit = sculpt.raycast(from: ray.origin, direction: ray.direction, frontOnly: true) else {
+                throw Fault("\(place): nothing of the sculpt is under [\(pixel.x), \(pixel.y)] in that picture")
+            }
+            return hit
+        default: throw Fault("\(place): a point is [x,y,z], a landmark name, or {pixel: [u,v], preview: a picture's name}")
+        }
+        guard abs(near.x) <= 1e6, abs(near.y) <= 1e6, abs(near.z) <= 1e6, let hit = sculpt.closest(to: near) else { throw Fault("\(place) must be finite and within ±1000000 meters") }
+        return hit
+    }
+
+    /// A point in space: [x,y,z] as given, or the surface point of a landmark or a pixel.
+    func sculptPoint(_ value: JSON, on sculpt: Sculpt, name: String, notes: SculptNotes, at place: String) throws -> V3 {
+        if case .array = value { return try value.vector(place) }
+        return try sculptHit(value, on: sculpt, name: name, notes: notes, at: place).position
+    }
+
+    /// `fields` with the points under `keys` written out as [x,y,z].
+    private func sculptPoints(in fields: [String: JSON], _ keys: [String], on sculpt: Sculpt, name: String, notes: SculptNotes,
+                              at place: String) throws -> [String: JSON] {
+        var fields = fields
+        for key in keys {
+            guard let value = fields[key] else { continue }
+            if case .array = value { continue }
+            let p = try sculptPoint(value, on: sculpt, name: name, notes: notes, at: "\(place).\(key)")
+            fields[key] = .array([p.x, p.y, p.z].map { .real(Double($0)) })
+        }
+        return fields
+    }
+
+    private func sculptPath(_ value: JSON, for name: String, sculpt: Sculpt, notes: SculptNotes, at place: String) throws -> BrushPath {
+        guard case .object(var fields) = value else { throw Fault("\(place) must be an object") }
+        if case .array(let points)? = fields["points"] {
+            fields["points"] = .array(try points.enumerated().map { i, point in
+                if case .array = point { return point }
+                let p = try sculptPoint(point, on: sculpt, name: name, notes: notes, at: "\(place).points[\(i)]")
+                return .array([p.x, p.y, p.z].map { .real(Double($0)) })
+            })
+        }
+        var view: InspectionView?
+        if fields["pixels"] != nil {
+            view = try sculptView(fields, for: name, sculpt: sculpt, at: place)
+            (fields["view"], fields["preview"]) = (nil, nil)
+        } else if fields["preview"] != nil || fields["view"] != nil {
+            throw Fault("\(place): preview and view say where pixels were read from; points need neither")
+        }
+        var path = try decodeSculpt(BrushPath.self, .object(fields), at: place)
+        path.view = view
+        do { try path.validate() } catch let error as ModelingError { throw Fault("\(place): \(error.description)") }
+        return path
+    }
+
+    // MARK: Reports
+
+    /// The common part of a report for `sculpt`, what differs from `start`, and the picture `preview` asks for.
+    func sculptReport(_ name: String, _ sculpt: Sculpt, since start: Sculpt?, notes: SculptNotes, _ a: Arguments,
+                      renderer: AgentRenderer) throws -> SculptReport {
+        var report = SculptReport(name: name)
+        let facts = sculpt.statistics()
+        (report.vertices, report.faces, report.low, report.high, report.meanEdge) = (facts.vertices, facts.faces, facts.low, facts.high, facts.meanEdge)
+        if let start {
+            if let motion = sculpt.motion(since: start) {
+                (report.moved, report.largest, report.mean) = (motion.moved, motion.largest, motion.mean)
+                (report.changedLow, report.changedHigh) = (motion.low, motion.high)
+                if motion.masks > 0 { report.maskChanged = motion.masks }
+                if motion.groups > 0 { report.groupsChanged = motion.groups }
+            } else {
+                report.rebuilt = true
+            }
+        }
+        if let preview = a.fields["preview"] {
+            report.preview = try sculptPreview(preview, name: name, sculpt: sculpt, before: start, notes: notes, renderer: renderer)
+        }
+        return report
+    }
+
+    /// Put an edited sculpt into the scene, unless only previewing, record it for undo, and report.
+    /// The picture is drawn first, so a preview that is refused leaves the sculpt alone.
+    func settleSculpt(_ name: String, from start: Sculpt, to next: Sculpt, label: String, strokes: Int = 0, _ a: Arguments,
+                      renderer: AgentRenderer) throws -> SculptReport {
+        let history = try sculptHistory(name), before = game.sculptNotes(name)
+        var notes = before
+        notes.strokes += strokes
+        // A rebuilt surface has new vertices: landmarks go to the nearest points, as the scene will put them.
+        if next.motion(since: start) == nil { notes = notes.moved(from: start, to: next) }
+        var report = try sculptReport(name, next, since: start, notes: notes, a, renderer: renderer)
+        if try a.bool("previewOnly", default: false) {
+            report.previewOnly = true
+            return report
+        }
+        try game.setSculpt(next, named: name)
+        try game.setSculptNotes(notes, for: name)
+        recordSculpt(name, label: label, before: start, notesBefore: before, history: history)
+        if let recorded = sculptDesk.histories[name] { report.history(recorded) }
+        frame = nil
+        return report
+    }
+
+    // MARK: Making
+
+    private func sculptDestination(_ key: String, _ a: Arguments) throws -> String {
+        guard game.meridianAssets[key] == nil, game.shapes[key] == nil, game.mesh(key) == nil else {
+            throw Fault("An asset named \(key) already exists. Choose another name for the sculpt")
+        }
+        let path = try expanded(a.string("path", default: "@models/" + key + ".sculpt"))
+        _ = try SceneAsset.resolve(path, root: root)
+        return path
+    }
+
+    private func sculptCreate(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
+        let name = try a.string("name"), path = try sculptDestination(name, a), levels = try a.integer("subdivide", default: 0)
+        let given = ["shape", "mesh", "model", "sculpt", "form"].filter { a.fields[$0] != nil }
+        guard given.count == 1 else { throw Fault("Give what the sculpt starts from: one of shape, mesh, model, sculpt or form") }
+        let formOnly = ["detail", "resolution", "triangleBudget", "lower", "upper", "sharpAngle", "seed", "minimumShell", "tidy", "thin"]
+        if given[0] != "form", let stray = formOnly.first(where: { a.fields[$0] != nil }) { throw Fault("\(stray) describes a form; this sculpt starts from a \(given[0])") }
+        if given[0] != "model", a.fields["part"] != nil { throw Fault("part chooses a part of model") }
+        let source: SculptSource
+        switch given[0] {
+        case "shape": source = .shape(try a.string("shape"))
+        case "mesh": source = .mesh(try a.string("mesh"))
+        case "sculpt": source = .sculpt(try a.string("sculpt"))
+        case "model":
+            let part = try a.fields["part"].map { try decodeSculpt(ModelPartReference.self, $0, at: "part") }
+            source = .model(try a.string("model"), part: part)
+        default:
+            let built = try formRecipe(a).build(texture: { [game] in game.texture($0) })
+            source = .polygons(try Sculpt.build(built.parts.map { ($0.mesh, 0) }).polyMesh())
+        }
+        // Build in a copy of the scene, so that only previewing adds nothing.
+        let trial = try a.bool("previewOnly", default: false) ? game.fork() : game
+        let sculpt = try trial.createSculpt(name, from: source, subdivide: levels, path: path)
+        var report = try sculptReport(name, sculpt, since: nil, notes: trial.sculptNotes(name), a, renderer: renderer)
+        (report.path, report.source) = (path, given[0])
+        if trial !== game {
+            report.previewOnly = true
+            sculptDesk.pictures[name] = nil
+            return report
+        }
+        sculptDesk.histories[name] = nil
+        return changed(report)
+    }
+
+    private func sculptExtract(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
+        let from = try a.string("name"), name = try a.string("as"), sculpt = try sculptNamed(from)
+        let path = try sculptDestination(name, a), thickness = try a.float("thickness", default: 0)
+        guard thickness >= 0 else { throw Fault("thickness must be 0 or more metres") }
+        let piece = try sculpt.extractMask(thickness: thickness)
+        let trial = try a.bool("previewOnly", default: false) ? game.fork() : game
+        let made = try trial.createSculpt(name, from: .polygons(piece), subdivide: a.integer("subdivide", default: 0), path: path)
+        var report = try sculptReport(name, made, since: nil, notes: SculptNotes(), a, renderer: renderer)
+        (report.path, report.source) = (path, from)
+        if trial !== game {
+            report.previewOnly = true
+            sculptDesk.pictures[name] = nil
+            return report
+        }
+        sculptDesk.histories[name] = nil
+        return changed(report)
+    }
+
+    // MARK: Strokes
+
+    /// One requested stroke as the strokes the engine takes: one per run of its path on the surface.
+    private func sculptPieces(_ value: JSON, at place: String, shared: JSON?, name: String, sculpt: Sculpt,
+                              notes: SculptNotes) throws -> [SculptStroke] {
+        guard case .object(var fields) = value else { throw Fault("\(place) must be an object") }
+        let pathValue = fields.removeValue(forKey: "path"), move = fields.removeValue(forKey: "move"), pull = fields.removeValue(forKey: "pull")
+        guard case .object(var geometry) = fields["stroke"] ?? .object([:]) else { throw Fault("\(place).stroke must be an object") }
+        if geometry["symmetry"] == nil, let shared { geometry["symmetry"] = shared }
+        if case .object(let mirror)? = geometry["symmetry"] {
+            geometry["symmetry"] = .object(try sculptPoints(in: mirror, ["pivot"], on: sculpt, name: name, notes: notes, at: "\(place).stroke.symmetry"))
+        }
+        let fraction = geometry.removeValue(forKey: "pictureRadius")
+        var path: BrushPath?
+        if let pathValue {
+            guard geometry["samples"] == nil else { throw Fault("\(place): give path or stroke.samples, one of them") }
+            path = try sculptPath(pathValue, for: name, sculpt: sculpt, notes: notes, at: "\(place).path")
+        } else if geometry["samples"] == nil {
+            throw Fault("\(place): give a path: {points: [[x,y,z],...]} or {pixels: [[u,v],...], preview: a picture's name}")
+        }
+        var radius: Float?
+        if let fraction {
+            guard geometry["radius"] == nil else { throw Fault("\(place).stroke: give radius or pictureRadius, one of them") }
+            guard let share = fraction.number, (0.001...1).contains(share) else {
+                throw Fault("\(place).stroke: pictureRadius must be 0.001...1 of the picture's height")
+            }
+            guard let path, let pixels = path.pixels, let view = path.view else {
+                throw Fault("\(place).stroke: pictureRadius needs a path of pixels; with points give radius in metres")
+            }
+            // The size of the picture at the depth where the path first meets the surface.
+            let camera = view.camera
+            let depth = pixels.lazy.compactMap { pixel -> Float? in
+                let ray = view.ray(through: pixel)
+                return sculpt.raycast(from: ray.origin, direction: ray.direction, frontOnly: true).map { dot($0.position - ray.origin, camera.forward) }
+            }.first
+            guard let depth else { throw Fault("\(place): the path does not meet the surface") }
+            radius = Float(share) * 2 * tanf(camera.fovY * 0.5) * depth
+            geometry["radius"] = .real(1)
+        }
+        guard geometry["radius"] != nil else { throw Fault("\(place).stroke: give radius in metres, or pictureRadius as a fraction of the picture's height") }
+        fields["stroke"] = .object(geometry)
+        var stroke = try decodeSculpt(SculptStroke.self, .object(fields), at: place)
+        if let radius { stroke.stroke.radius = radius }
+        let pieces: [SculptStroke]
+        do {
+            try stroke.validate()
+            if let path {
+                if stroke.brush.followsPointer {
+                    var samples = try path.dragSamples(on: sculpt)
+                    if move != nil || pull != nil {
+                        guard samples.count == 1, (move == nil) != (pull == nil) else {
+                            throw Fault("\(place): move or pull, one of them, carries a path of one point")
+                        }
+                        let first = samples[0], normal = first.normal ?? sculpt.closest(to: first.position)?.normal ?? .zero
+                        var offset = normal
+                        if let move { offset = try move.vector("\(place).move") }
+                        else if let metres = pull?.number, metres.isFinite { offset = normal * Float(metres) }
+                        else { throw Fault("\(place).pull must be a number of metres") }
+                        samples.append(BrushSample(first.position + offset, normal: first.normal, pressure: first.pressure))
+                    }
+                    guard samples.count >= 2 else {
+                        throw Fault("\(place): \(stroke.brush.rawValue) drags the surface: give a path of two or more points, or one point with move or pull")
+                    }
+                    stroke.stroke.samples = samples
+                    pieces = [stroke]
+                } else {
+                    guard move == nil, pull == nil else { throw Fault("\(place): move and pull are for the brushes that drag: grab, elastic, snakeHook, thumb and twist") }
+                    pieces = try path.samples(on: sculpt, step: stroke.stroke.radius * 0.25).map { run in
+                        var piece = stroke
+                        piece.stroke.samples = run
+                        return piece
+                    }
+                }
+            } else {
+                guard move == nil, pull == nil else { throw Fault("\(place): move and pull go with a path") }
+                pieces = [stroke]
+            }
+            for piece in pieces { try piece.validate() }
+        } catch let error as ModelingError {
+            throw Fault("\(place) (\(stroke.brush.rawValue)): \(error.description)")
+        }
+        return pieces
+    }
+
+    private func sculptStrokes(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
+        let name = try a.string("name"), start = try sculptNamed(name), notes = game.sculptNotes(name)
+        let requests = try a.array("strokes")
+        guard (1...256).contains(requests.count) else { throw Fault("strokes takes 1...256 strokes a call") }
+        if let shared = a.fields["symmetry"] { guard case .object = shared else { throw Fault("symmetry must be an object such as {mirror: [\"x\"]}") } }
+        var sculpt = start, reports: [SculptStrokeReport] = [], laid = 0
+        let edge = start.statistics().meanEdge
+        for (i, request) in requests.enumerated() {
+            let place = "strokes[\(i)]"
+            let pieces = try sculptPieces(request, at: place, shared: a.fields["symmetry"], name: name, sculpt: sculpt, notes: notes)
+            var alphas: [String: Texture2D] = [:]
+            for key in Set(pieces.compactMap { $0.alpha?.texture }) {
+                guard let texture = game.texture(key) else { throw Fault("\(place): no texture named \(key) for alpha") }
+                alphas[key] = texture
+            }
+            let before = sculpt, brush = pieces[0].brush, radius = pieces[0].stroke.radius
+            do { try sculpt.apply(pieces, alphas: alphas) }
+            catch let error as ModelingError { throw Fault("\(place) (\(brush.rawValue)): \(error.description)") }
+            let motion = sculpt.motion(since: before)!
+            var report = SculptStrokeReport(index: i, brush: brush.rawValue, radius: radius, radiusInEdges: edge > 0 ? radius / edge : 0,
+                                            runs: pieces.count > 1 ? pieces.count : nil, samples: pieces.reduce(0) { $0 + $1.stroke.samples.count },
+                                            moved: motion.moved, largest: motion.largest, mean: motion.mean, changedLow: motion.low,
+                                            changedHigh: motion.high, maskChanged: motion.masks > 0 ? motion.masks : nil,
+                                            groupsChanged: motion.groups > 0 ? motion.groups : nil)
+            if motion.moved == 0, motion.masks == 0, motion.groups == 0 {
+                report.hint = radius < 1.5 * edge ? "Nothing changed: the radius is under 1.5 mean edges (\(edge) m), so few vertices are in reach. Use a larger brush or a finer sculpt"
+                                                 : "Nothing changed: the surface under the stroke is masked, in another face group, or already where this brush puts it"
+            } else if radius < 2 * edge {
+                report.hint = "The radius is under 2 mean edges (\(edge) m): the stroke will look faceted. Use a larger brush, or subdivide or remesh finer"
+            }
+            reports.append(report)
+            laid += pieces.count
+        }
+        var report = try settleSculpt(name, from: start, to: sculpt, label: "sculptStrokes", strokes: laid, a, renderer: renderer)
+        report.strokes = reports
+        return report
+    }
+
+    // MARK: Whole-surface edits
+
+    private func sculptEdit(_ op: String, _ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
+        let name = try a.string("name"), start = try sculptNamed(name), notes = game.sculptNotes(name)
+        let key = ["sculptFilter": "filter", "sculptMask": "mask", "sculptGroups": "groups", "sculptTransform": "transform"][op]!
+        guard case .object(let fields)? = a.fields[key] else { throw Fault("\(key) must be an object") }
+        var sculpt = start
+        do {
+            switch op {
+            case "sculptFilter": try sculpt.apply(decodeSculpt(SculptFilter.self, .object(fields), at: key))
+            case "sculptMask":
+                let placed = try sculptPoints(in: fields, ["from", "to"], on: start, name: name, notes: notes, at: key)
+                try sculpt.apply(decodeSculpt(SculptMask.self, .object(placed), at: key))
+            case "sculptGroups": try sculpt.apply(decodeSculpt(SculptGroups.self, .object(fields), at: key))
+            default:
+                let placed = try sculptPoints(in: fields, ["pivot"], on: start, name: name, notes: notes, at: key)
+                try sculpt.apply(decodeSculpt(SculptTransform.self, .object(placed), at: key))
+            }
+        } catch let error as ModelingError {
+            throw Fault("\(key): \(error.description)")
+        }
+        return try settleSculpt(name, from: start, to: sculpt, label: op, a, renderer: renderer)
+    }
+
+    // MARK: New skins
+
+    private func sculptSymmetry(_ a: Arguments) throws -> String? {
+        guard a.fields["symmetry"] != nil else { return nil }
+        let axis = try a.string("symmetry")
+        guard ["x", "y", "z"].contains(axis) else { throw Fault("symmetry must be x, y or z") }
+        return axis
+    }
+
+    private var sculptThreads: Int { min(64, max(1, ProcessInfo.processInfo.activeProcessorCount)) }
+
+    private func sculptForm(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
+        let name = try a.string("name"), start = try sculptNamed(name)
+        let modeName = try a.string("mode", default: "add")
+        guard let mode = SculptFormMode(rawValue: modeName) else { throw Fault("mode must be add, carve or intersect, not \(modeName)") }
+        var options = VoxelRemeshOptions(project: 1, smooth: try a.integer("smooth", default: 0), symmetry: try sculptSymmetry(a), threads: sculptThreads)
+        let size = try a.float("size", default: start.statistics().meanEdge)
+        guard size > 0 else { throw Fault("size must be above 0 metres") }
+        options.size = size
+        let group: Int32? = try a.fields["group"].map { _ in Int32(clamping: try a.integer("group", default: 0)) }
+        // With no fineness asked for, the form is meshed as finely as the skin will be.
+        var recipeFields = a.fields
+        if ["detail", "resolution", "triangleBudget"].allSatisfy({ a.fields[$0] == nil }) { recipeFields["detail"] = .real(Double(size)) }
+        let built = try formRecipe(Arguments(fields: recipeFields)).build(texture: { [game] in game.texture($0) })
+        let made = try start.combined(with: built.parts.map(\.mesh), mode, options, group: group)
+        var report = try settleSculpt(name, from: start, to: made.sculpt, label: "sculptForm", a, renderer: renderer)
+        (report.voxel, report.cells, report.formFaces, report.formGroup) = (made.size, made.cells, made.formFaces, made.formGroup)
+        return report
+    }
+
+    private func sculptRemesh(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
+        let name = try a.string("name"), start = try sculptNamed(name), symmetry = try sculptSymmetry(a)
+        let quads = a.fields["quads"] != nil || a.fields["edgeLength"] != nil
+        let voxelOnly = ["size", "resolution", "faces", "project", "smooth", "adaptivity"], quadOnly = ["adaptive"]
+        if let stray = (quads ? voxelOnly : quadOnly).first(where: { a.fields[$0] != nil }) {
+            throw Fault(quads ? "\(stray) belongs to a voxel remesh; quads and edgeLength ask for a retopology" : "\(stray) belongs to a retopology; give quads or edgeLength with it")
+        }
+        var degrees: Float?
+        if a.fields["sharpAngle"] != nil {
+            degrees = try a.float("sharpAngle", default: 0)
+            guard (0...180).contains(degrees!) else { throw Fault("sharpAngle must be within 0...180 degrees") }
+        }
+        let made: SculptRebuild
+        if quads {
+            var options = QuadRemeshOptions(adaptive: try a.float("adaptive", default: 0), symmetry: symmetry)
+            if a.fields["quads"] != nil { options.quads = try a.integer("quads", default: 0) }
+            if a.fields["edgeLength"] != nil { options.edgeLength = try a.float("edgeLength", default: 0) }
+            guard (options.quads == nil) != (options.edgeLength == nil) else { throw Fault("Give quads or edgeLength, one of them") }
+            if let degrees {
+                guard degrees >= 3 else { throw Fault("sharpAngle must be 3...180 degrees for a retopology") }
+                options.sharpAngle = degrees * .pi / 180
+            }
+            made = try start.quadRemeshed(options)
+        } else {
+            var options = VoxelRemeshOptions(project: try a.float("project", default: 1), smooth: try a.integer("smooth", default: 0),
+                                             adaptivity: try a.float("adaptivity", default: 0), symmetry: symmetry, threads: sculptThreads)
+            if a.fields["size"] != nil { options.size = try a.float("size", default: 0) }
+            if a.fields["resolution"] != nil { options.resolution = try a.integer("resolution", default: 0) }
+            if a.fields["faces"] != nil { options.faces = try a.integer("faces", default: 0) }
+            if let degrees { options.sharpAngle = degrees * .pi / 180 }
+            made = try start.voxelRemeshed(options)
+        }
+        let rebuilt = try made.sculpt.subdivided(levels: a.integer("subdivide", default: 0))
+        var report = try settleSculpt(name, from: start, to: rebuilt, label: "sculptRemesh", a, renderer: renderer)
+        (report.voxel, report.cells, report.retopology) = (made.size, made.cells, made.quads)
+        return report
+    }
+}

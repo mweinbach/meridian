@@ -15,6 +15,25 @@ extension Catalog {
 }
 
 extension AgentSession {
+    /// The stage a preview puts geometry on: framed by `view`, in front of a plain wall, lit the same for every asset.
+    static func previewStage(_ parts: [Model.Part], view: InspectionView, look: ModelingView, backdrop: V3) -> RenderScene {
+        let scale = V3(repeating: 1 / view.size), yaw = view.yaw, camera = view.camera
+        let offset = -view.target * scale - V3(camera.position)
+        var draws = parts.map { Draw(mesh: $0.mesh, material: $0.material, offset: offset, scale: scale) }
+        if !look.isScene { for k in draws.indices { draws[k].display = ModelingDisplay(look) } }
+        // The wall is a backdrop, not a lamp: it lights nothing it stands behind.
+        var wall = Material(color: .zero, roughness: 1, emission: backdrop)
+        wall.emissionLight = false
+        // Seen from well above or below, a standing wall would cut through the object: lay it flat.
+        draws.append(Draw(mesh: Mesh.cube(), material: wall, offset: camera.forward * 10,
+                          scale: abs(view.pitch) > .pi / 4 ? V3(25, 0.01, 25) : V3(25, 25, 0.01), yaw: yaw))
+        let fill = PointLight(position: D3(1.7, 1.24, -0.77), color: V3(0.61, 0.77, 1), intensity: 12, radius: 6)
+        var stage = RenderScene(camera: camera, draws: draws, sunDirection: normalized(V3(-0.5, 0.72, 0.87)),
+                                sunColor: V3(4.2, 3.74, 3.28), fogDensity: 0, lights: [fill])
+        stage.shadowRadius = 2.8
+        return stage
+    }
+
     func previewAsset(_ a: Arguments, renderer: AgentRenderer) throws -> FrameMetrics {
         let key = try a.string("name")
         let width = try a.integer("width", default: 640)
@@ -97,23 +116,7 @@ extension AgentSession {
             let size = (hi - lo).max()
             guard size.isFinite, size > 0 else { throw Fault("Asset has no visible extent") }
             let backdrop = V3(0.034, 0.043, 0.06)
-            func staged(_ view: InspectionView) -> RenderScene {
-                let scale = V3(repeating: 1 / view.size), yaw = view.yaw, camera = view.camera
-                let offset = -view.target * scale - V3(camera.position)
-                var draws = parts.map { Draw(mesh: $0.mesh, material: $0.material, offset: offset, scale: scale) }
-                if !look.isScene { for k in draws.indices { draws[k].display = ModelingDisplay(look) } }
-                // The wall is a backdrop, not a lamp: it lights nothing it stands behind.
-                var wall = Material(color: .zero, roughness: 1, emission: backdrop)
-                wall.emissionLight = false
-                // Seen from well above or below, a standing wall would cut through the object: lay it flat.
-                draws.append(Draw(mesh: Mesh.cube(), material: wall, offset: camera.forward * 10,
-                                  scale: abs(view.pitch) > .pi / 4 ? V3(25, 0.01, 25) : V3(25, 25, 0.01), yaw: yaw))
-                let fill = PointLight(position: D3(1.7, 1.24, -0.77), color: V3(0.61, 0.77, 1), intensity: 12, radius: 6)
-                var stage = RenderScene(camera: camera, draws: draws, sunDirection: normalized(V3(-0.5, 0.72, 0.87)),
-                                        sunColor: V3(4.2, 3.74, 3.28), fogDensity: 0, lights: [fill])
-                stage.shadowRadius = 2.8
-                return stage
-            }
+            func staged(_ view: InspectionView) -> RenderScene { Self.previewStage(parts, view: view, look: look, backdrop: backdrop) }
             let backend = try a.string("backend", default: "software")
             var view = InspectionView(framing: lo, hi, yaw: try a.float("yaw", default: 0.26), pitch: try a.float("pitch", default: -0.065),
                                       zoom: try a.float("zoom", default: 1), width: width, height: height)

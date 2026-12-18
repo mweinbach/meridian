@@ -1588,6 +1588,8 @@ public final class Game {
         var bindings: [String: SkinBinding]? = nil
         /// The content key of each sculpt; the surfaces are in their files.
         var sculpts: [String: String]? = nil
+        /// Landmarks and stroke counts of sculpts that have any.
+        var sculptNotes: [String: SculptNotes]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1648,7 +1650,8 @@ public final class Game {
                                 ragdolls: ragdolls.isEmpty ? nil : ragdolls,
                                 skeletons: assets.rigging.skeletons.isEmpty ? nil : assets.rigging.skeletons,
                                 bindings: assets.rigging.bindings.isEmpty ? nil : assets.rigging.bindings,
-                                sculpts: assets.sculptKeys())
+                                sculpts: assets.sculptKeys(),
+                                sculptNotes: assets.sculptNotes.isEmpty ? nil : assets.sculptNotes)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1757,6 +1760,7 @@ public final class Game {
             throw corrupt("its assets differ from the ones loaded, and no asset folder was given to load them from")
         }
         try library.restoreSculpts(snapshot.sculpts ?? [:], fromFiles: root != nil)
+        try library.restoreSculptNotes(snapshot.sculptNotes ?? [:])
         if let sky = snapshot.environment?.skyLight, library.probes[sky.map] == nil { throw SceneError.missingAsset(sky.map) }
         if let presets = snapshot.environmentPresets {
             guard presets.count <= 128 else { throw corrupt("it has \(presets.count) environment presets; at most 128") }

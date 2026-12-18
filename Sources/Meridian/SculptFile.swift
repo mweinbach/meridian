@@ -22,7 +22,7 @@ import Foundation
 extension Sculpt {
     public static let fileExtension = "sculpt"
     static let fileMagic = Array("MRDNSCLP".utf8)
-    static let fileHeader = 48
+    public static let fileHeader = 48
 
     var storesBase: Bool {
         for p in 0..<pageCount where base.pages[p] !== vertices.pages[p] {

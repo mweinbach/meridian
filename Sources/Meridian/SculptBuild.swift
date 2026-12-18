@@ -17,7 +17,10 @@ extension Sculpt {
     public init(_ mesh: PolyMesh) throws { self = try Sculpt.build(mesh).sculpt }
 
     /// The same, with the vertex of `mesh` that each sculpt vertex came from.
-    public static func build(_ mesh: PolyMesh) throws -> (sculpt: Sculpt, vertices: [Int]) {
+    public static func build(_ mesh: PolyMesh) throws -> (sculpt: Sculpt, vertices: [Int]) { try build(parts(mesh).list) }
+
+    /// The faces of `mesh` as a sculpt's, and where the faces made from each of its faces start.
+    static func parts(_ mesh: PolyMesh) -> (list: SculptParts, start: [Int]) {
         var list = SculptParts()
         var start = [0]
         start.reserveCapacity(mesh.faceCount + 1)
@@ -74,7 +77,7 @@ extension Sculpt {
             }
         }
         list.positions = mesh.positions.map { V4($0, 0) }
-        return try build(list)
+        return (list, start)
     }
 
     /// Build from a render mesh. Coincident vertices weld within a millionth

@@ -31,7 +31,7 @@ struct ToolIndex {
         "ground", "inspectMesh", "jointPosition", "jointReport", "joints", "liquidReport", "oceanHit", "oceanSample", "oceanSurvey",
         "oceanVolumeReport", "oceanVolumeSample", "overlapShape", "physicsIslands", "pick", "ragdollPreset", "sampleEdit", "sampleTrack",
         "shapeDependencies", "shapeTopology", "shotReport", "surfaceHit", "terrainPoint", "vibrationReport", "weatherReport",
-        "paintInfo",
+        "paintInfo", "sculptProbe",
     ]
     /// Operations that change the open scene or add files. Nothing already
     /// on disk is replaced without asking for it.
@@ -42,7 +42,7 @@ struct ToolIndex {
 
     static func annotations(_ name: String) -> JSON {
         var hints: [String: JSON] = ["openWorldHint": .bool(false), "readOnlyHint": .bool(readOnly.contains(name))]
-        if additive.contains(name) { hints["destructiveHint"] = .bool(false) }
+        if additive.contains(name) || Catalog.sculptCommands[name] != nil { hints["destructiveHint"] = .bool(false) }
         return .object(hints)
     }
 
