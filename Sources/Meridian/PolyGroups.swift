@@ -4,7 +4,7 @@ import Foundation
 /// the `named` selector. Vertices are followed by number, so every edit that
 /// keeps vertex numbers (moves, cuts, extrusions, bevels, merges, mirrors and
 /// the like) carries the group; a face selection also keeps its faces where
-/// an edit copies them. Edits that rebuild the mesh from triangles (boolean,
+/// an edit copies them, and Catmull-Clark passes each face on to its children. Edits that rebuild the mesh from triangles (boolean,
 /// decimate, repair) drop saved selections.
 public struct PolyGroup: Sendable, Equatable {
     public let name: String

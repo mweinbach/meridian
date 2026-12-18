@@ -254,6 +254,14 @@ final class PolyDeformerTests: XCTestCase {
         ]).polygons()
         XCTAssertEqual(stack.bounds.high.y, 2, accuracy: 1e-5)
         XCTAssertEqual(stack.groups.map(\.name), ["lid"])
+        // Catmull-Clark carries the saved faces to their four children each: the lid's 4 quads, removed, leave an open cup.
+        let cup = try ShapeRecipe(kind: "box", radius: 0.5, height: 1, edits: [
+            edit("selection") { $0.select = top; $0.modifier.name = "lid" }, PolyEdit(kind: "subdivide", count: 1),
+            edit("mask") { $0.select = recall; $0.mode = "remove" },
+        ]).polygons()
+        XCTAssertEqual(cup.faceCount, 20)
+        XCTAssertEqual((0..<cup.edgeCount).filter { cup.isBoundary(edge: $0) }.count, 8)
+        XCTAssertEqual(cup.groups.first?.faces?.filter { $0 }.count, 0, "the removed faces are gone from the group")
         let saved = try JSONDecoder().decode(PolyMesh.self, from: JSONEncoder().encode(stack))
         XCTAssertEqual(saved.groups, stack.groups)
         XCTAssertThrowsError(try cube.applying(PolyEdit(kind: "transform", select: recall, offset: V3(0, 1, 0)))) {
