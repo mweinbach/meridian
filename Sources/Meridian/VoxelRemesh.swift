@@ -21,8 +21,11 @@ public struct VoxelRemeshOptions: Codable, Sendable, Equatable {
     public var adaptivity: Float = 0
     /// x, y or z: the result mirrors exactly across that plane through the origin; the positive side is kept.
     public var symmetry: String?
-    /// Thickness given to open sheets, which have no inside. Nil chooses one and
-    /// a half voxels; 0 lets sheets vanish; other values below that are raised to it.
+    /// Thickness given to open sheets, which have no inside. A piece joined by
+    /// shared edges is a sheet when its holes, as discs, cover a fifth of its
+    /// area or more; a piece with smaller holes is a skin, and they close.
+    /// Nil chooses one and a half voxels; other values below that are raised
+    /// to it; 0 treats every piece as a skin, so flat sheets vanish.
     public var shell: Float?
     /// Worker threads. The result does not depend on it.
     public var threads = 1
@@ -152,6 +155,10 @@ extension Mesh {
 struct VoxelSoup: Sendable {
     var positions: [V3] = []
     var triangles: [SIMD3<Int32>] = []
+    /// Per triangle, whether its piece is an open sheet rather than a skin
+    /// around a volume: one whose holes, taken as discs as long around as
+    /// each loop of open sides, cover at least a fifth of its area.
+    var sheet: [Bool] = []
 
     static func triangles(_ mesh: Mesh) -> ([V3], [SIMD3<Int32>]) {
         let index = mesh.indices
@@ -217,6 +224,7 @@ struct VoxelSoup: Sendable {
     /// across edges two triangles share, so non-manifold fins stay apart.
     private mutating func orient() {
         let count = triangles.count
+        sheet = [Bool](repeating: true, count: count)
         guard count > 1 else { return }
         var halves = [(UInt64, UInt32)](), index = 0
         halves.reserveCapacity(3 * count)
@@ -230,10 +238,14 @@ struct VoxelSoup: Sendable {
         // Up to three neighbours per triangle, and whether reaching them keeps the winding.
         var links = [Int32](repeating: -1, count: 3 * count), same = [Bool](repeating: false, count: 3 * count)
         func start(_ h: UInt32) -> Int32 { triangles[Int(h) / 3][Int(h) % 3] }
-        var run = 0
+        var run = 0, rims: [(Int32, Int32, Int32)] = []
         while run < halves.count {
             var end = run + 1
             while end < halves.count && halves[end].0 == halves[run].0 { end += 1 }
+            if end - run == 1 {
+                let h = Int(halves[run].1), t = triangles[h / 3]
+                rims.append((t[h % 3], t[(h + 1) % 3], Int32(h / 3)))
+            }
             if end - run == 2 {
                 let h = halves[run].1, g = halves[run + 1].1, agree = start(h) != start(g)
                 links[Int(h)] = Int32(g / 3)
@@ -244,6 +256,7 @@ struct VoxelSoup: Sendable {
             run = end
         }
         var parity = [Int8](repeating: -1, count: count), queue: [Int32] = [], members: [Int32] = []
+        var piece = [Int32](repeating: 0, count: count), areas: [Double] = []
         for seed in 0..<count where parity[seed] < 0 {
             parity[seed] = 0
             queue = [Int32(seed)]
@@ -264,11 +277,36 @@ struct VoxelSoup: Sendable {
                 }
             }
             let flip: Int8 = area.1 > area.0 ? 0 : 1
-            for t in members where parity[Int(t)] == flip {
+            for t in members {
+                piece[Int(t)] = Int32(areas.count)
+                guard parity[Int(t)] == flip else { continue }
                 let i = triangles[Int(t)]
                 triangles[Int(t)] = SIMD3(i.x, i.z, i.y)
             }
+            areas.append((area.0 + area.1) * 0.5)
         }
+        // Join open sides into loops by their ends, then measure each loop against its piece.
+        var parent = [Int32](repeating: -1, count: positions.count)
+        func root(_ v: Int32) -> Int32 {
+            var v = v
+            while parent[Int(v)] >= 0 && parent[Int(v)] != v { v = parent[Int(v)] }
+            return v
+        }
+        for (a, b, _) in rims {
+            if parent[Int(a)] < 0 { parent[Int(a)] = a }
+            if parent[Int(b)] < 0 { parent[Int(b)] = b }
+            let (x, y) = (root(a), root(b))
+            if x != y { parent[Int(max(x, y))] = min(x, y) }
+        }
+        var lengths = [Double](repeating: 0, count: positions.count), owner = [Int32](repeating: -1, count: positions.count)
+        for (a, b, t) in rims {
+            let r = Int(root(a))
+            lengths[r] += Double(length(positions[Int(a)] - positions[Int(b)]))
+            if owner[r] < 0 { owner[r] = piece[Int(t)] }
+        }
+        var holes = [Double](repeating: 0, count: areas.count)
+        for r in lengths.indices where owner[r] >= 0 { holes[Int(owner[r])] += lengths[r] * lengths[r] / (4 * Double.pi) }
+        for t in 0..<count { sheet[t] = holes[Int(piece[t])] >= 0.2 * areas[Int(piece[t])] }
     }
 }
 

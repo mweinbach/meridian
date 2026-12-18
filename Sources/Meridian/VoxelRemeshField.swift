@@ -70,8 +70,9 @@ struct VoxelLattice: Sendable {
 }
 
 /// Inside or outside at every lattice point, with the distance to the surface
-/// where it matters. Inside means a generalised winding number above one half
-/// in size, or, for a point beside an open sheet, lying within half the shell.
+/// where it matters. Inside means a generalised winding number of the skins
+/// around volumes above one half in size, or lying within half the shell of
+/// an open sheet.
 struct VoxelField: Sendable {
     let lattice: VoxelLattice
     /// Per block: the index of its points in `inside` and `distance`, or
@@ -119,7 +120,12 @@ struct VoxelField: Sendable {
 /// Samples the input onto a lattice.
 struct VoxelSampler: Sendable {
     let tree: SurfaceTree
-    let winding: SurfaceWinding
+    /// Winding number of the skins around volumes, nil when there are none.
+    let winding: SurfaceWinding?
+    /// The skins alone, when some pieces are sheets.
+    let skins: SurfaceTree?
+    /// The open sheets, which get a shell.
+    let sheets: SurfaceTree?
     let lattice: VoxelLattice
     /// Half the thickness open sheets get, or 0 when they get none.
     let shellHalf: Float
@@ -171,7 +177,14 @@ struct VoxelSampler: Sendable {
     }
 
     @inline(__always) func inside(atLattice l: V3) -> Bool {
-        abs(winding.number(at: lattice.world(lattice.canonical(l)))) > 0.5
+        inside(lattice.world(lattice.canonical(l)))
+    }
+
+    /// Inside or outside for a point farther than `reach` from every triangle,
+    /// so beyond any sheet's shell.
+    @inline(__always) func inside(_ point: V3) -> Bool {
+        guard let winding else { return false }
+        return abs(winding.number(at: point)) > 0.5
     }
 
     /// Inside or outside for every block away from the surface, from the
@@ -289,9 +302,9 @@ struct VoxelSampler: Sendable {
                         if k >> 6 != 7 { visit(k + 64) }
                     }
                     if split {
-                        for k in members { state[k] = abs(winding.number(at: points[k])) > 0.5 ? 2 : -2 }
+                        for k in members { state[k] = self.inside(points[k]) ? 2 : -2 }
                     } else {
-                        if vote == 0 { vote = abs(winding.number(at: points[seed])) > 0.5 ? 1 : -1 }
+                        if vote == 0 { vote = self.inside(points[seed]) ? 1 : -1 }
                         for k in members { state[k] = vote * 2 }
                     }
                 }
@@ -302,18 +315,18 @@ struct VoxelSampler: Sendable {
         return (parts.flatMap(\.0), parts.flatMap(\.1), parts.reduce(0) { $0 + $1.2 })
     }
 
-    /// Inside, distance to the skin, and whether the point lies beside an open sheet.
+    /// Inside, distance to the nearest surface of the result, and whether only a sheet's shell holds the point.
     @inline(__always) func value(at point: V3, _ hit: SurfaceTree.Hit) -> (Bool, Float, Bool) {
-        let w = winding.number(at: point)
-        let inside = abs(w) > 0.5
-        guard shellHalf > 0, !inside else { return (inside, hit.distance, false) }
-        // Beside a sheet the winding number is near ±½ on either side, so it
-        // is near 0 on the sheet itself; on a closed skin it is near ½ there.
-        let side = dot(point - hit.position, hit.normal)
-        let onSurface = w + (side > 0 ? 0.5 : side < 0 ? -0.5 : 0)
-        guard abs(onSurface) < 0.25 else { return (inside, hit.distance, false) }
-        let shell = hit.distance - shellHalf
-        return (shell < 0, min(abs(shell), reach), true)
+        guard let sheets else { return (inside(point), hit.distance, false) }
+        // A skin's side: signed distance, negative inside. A sheet's shell: distance less half the shell.
+        var solid = reach
+        if winding != nil {
+            let near = skins.flatMap { $0.closest(to: point, within: reach) }?.distance ?? reach
+            solid = inside(point) ? -near : near
+        }
+        let shell = (skins == nil ? hit : sheets.closest(to: point, within: reach)).map { $0.distance - shellHalf } ?? reach
+        let signed = min(solid, shell)
+        return (signed < 0, min(abs(signed), reach), shell < 0 && solid >= 0)
     }
 }
 

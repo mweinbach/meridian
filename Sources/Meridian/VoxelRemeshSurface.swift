@@ -24,14 +24,27 @@ struct VoxelRemesher: Sendable {
     let soup: VoxelSoup
     let options: VoxelRemeshOptions
     let tree: SurfaceTree
-    let winding: SurfaceWinding
+    /// Winding number of the skins around volumes, or of every piece without a shell.
+    let winding: SurfaceWinding?
+    /// The skins and the open sheets apart, when there is a shell and both kinds.
+    let skins: SurfaceTree?, sheets: SurfaceTree?
 
     init(_ soup: VoxelSoup, _ options: VoxelRemeshOptions) throws {
         guard !soup.triangles.isEmpty else { throw ModelingError("There is no surface to remesh") }
         self.soup = soup
         self.options = options
         tree = SurfaceTree(positions: soup.positions, triangles: soup.triangles)
-        winding = SurfaceWinding(tree)
+        let sheeted = options.shell == 0 ? 0 : soup.sheet.reduce(0) { $0 + ($1 ? 1 : 0) }
+        if sheeted == 0 {
+            (winding, skins, sheets) = (SurfaceWinding(tree), nil, nil)
+        } else if sheeted == soup.triangles.count {
+            (winding, skins, sheets) = (nil, nil, tree)
+        } else {
+            let skin = SurfaceTree(positions: soup.positions, triangles: soup.triangles.indices.filter { !soup.sheet[$0] }.map { soup.triangles[$0] })
+            winding = SurfaceWinding(skin)
+            skins = skin
+            sheets = SurfaceTree(positions: soup.positions, triangles: soup.triangles.indices.filter { soup.sheet[$0] }.map { soup.triangles[$0] })
+        }
     }
 
     var bounds: (low: V3, high: V3) {
@@ -79,8 +92,8 @@ struct VoxelRemesher: Sendable {
         let shell = shellThickness(cell), reach = 1.25 * cell + shell * 0.5
         let (low, high) = bounds
         let lattice = try VoxelLattice(low: low, high: high, cell: cell, margin: reach + 2 * cell, symmetry: options.symmetryAxis)
-        let sampler = VoxelSampler(tree: tree, winding: winding, lattice: lattice, shellHalf: shell * 0.5, reach: reach,
-                                   threads: options.threads)
+        let sampler = VoxelSampler(tree: tree, winding: winding, skins: skins, sheets: sheets, lattice: lattice, shellHalf: shell * 0.5,
+                                   reach: reach, threads: options.threads)
         var table = [Int32](repeating: VoxelField.outside, count: lattice.blockCount)
         let near = sampler.nearBlocks()
         for b in near { table[b] = 0 }

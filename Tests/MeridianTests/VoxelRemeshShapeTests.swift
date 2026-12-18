@@ -115,10 +115,38 @@ final class VoxelRemeshShapeTests: XCTestCase {
         // A thicker shell when asked; a thinner one is raised to the least.
         let thick = try square.voxelRemeshed(VoxelRemeshOptions(resolution: 32, shell: 0.25))
         XCTAssertEqual(thick.shell, 0.25)
-        XCTAssertEqual(thick.mesh.volume, 4 * 0.25, accuracy: 0.1)
+        // A slab with a half-round rim along the square's eight metres of edge.
+        XCTAssertEqual(thick.mesh.volume, 4 * 0.25 + 8 * .pi * 0.125 * 0.125 / 2, accuracy: 0.05)
         XCTAssertEqual(try square.voxelRemeshed(VoxelRemeshOptions(resolution: 32, shell: 0.001)).shell, 1.5 * result.size)
         // Without a shell nothing is left.
         XCTAssertThrowsError(try square.voxelRemeshed(VoxelRemeshOptions(resolution: 32, shell: 0)))
+    }
+
+    func testFoldedSheetAndOpenBowlGetAShellAndNoFill() throws {
+        // Seen from the hollow of a fold or a bowl the winding number passes
+        // one half; neither may be filled, and neither may tear.
+        for (rise, resolution) in [(Float(0.4), 40), (2, 80)] {
+            let folded = soup([V3(-1, 0, -1), V3(1, 0, -1), V3(1, rise, 1), V3(-1, 0, 1)], [SIMD3(0, 2, 1), SIMD3(0, 3, 2)])
+            for shell: Float? in [nil, 0.2] {
+                let result = try folded.voxelRemeshed(VoxelRemeshOptions(resolution: resolution, shell: shell))
+                assertCleanSkin(result.mesh)
+                XCTAssertEqual(result.mesh.eulerCharacteristic, 2, "rise \(rise), shell \(String(describing: shell))")
+                // About the sheet's area times the shell, the rims rounding off a little.
+                let area = 2 * length(cross(V3(2, rise, 2), V3(2, 0, 0))) / 2
+                XCTAssertEqual(result.mesh.volume, area * result.shell!, accuracy: 0.15 * area * result.shell!)
+            }
+        }
+        let sphere = Mesh.sphere(segments: 32)
+        var lower: [UInt32] = []
+        for t in stride(from: 0, to: sphere.indices.count, by: 3) {
+            let corners = sphere.indices[t..<t + 3]
+            if corners.reduce(Float(0), { $0 + sphere.vertices[Int($1)].position.y }) < 0 { lower += corners }
+        }
+        let bowl = try Mesh(vertices: sphere.vertices, indices: lower).voxelRemeshed(VoxelRemeshOptions(resolution: 40))
+        assertCleanSkin(bowl.mesh)
+        XCTAssertEqual(bowl.mesh.eulerCharacteristic, 2)
+        // A shell over the half sphere's 2π m², not a filled half ball of 2.09 m³.
+        XCTAssertEqual(bowl.mesh.volume, 2 * .pi * bowl.shell!, accuracy: 0.05 * 2 * .pi * bowl.shell!)
     }
 
     func testHollowBallKeepsItsCavityWhenTheInnerShellFacesIn() throws {
