@@ -140,6 +140,10 @@ extension AgentSession {
         return [(0, Model.Part(mesh: mesh, material: Material()))]
     }
 
+    /// The same two for mesh tools kept in other files.
+    func meshToolParts(_ a: Arguments) throws -> [(index: Int, part: Model.Part)] { try parts(a) }
+    func meshToolDestination(_ a: Arguments) throws -> (key: String, path: String, overwrite: Bool) { try destination(a) }
+
     private func destination(_ a: Arguments) throws -> (key: String, path: String, overwrite: Bool) {
         let key = try a.string("name")
         try checkKey(key, kind: "model")

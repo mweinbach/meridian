@@ -330,6 +330,7 @@ public final class AgentSession {
         case "generateEnvironment", "captureEnvironment": return try environmentCommand(op, a)
         case "generateMesh": return try generateMesh(a)
         case "inspectMesh", "repairMesh", "decimateMesh", "unwrapMesh", "booleanMesh": return try meshTool(op, a)
+        case "retopologizeMesh": return try retopologizeMesh(a)
         case "refineModel": return try refineModel(a)
         case "paintTexture": return try paintTexture(a)
         case "generateHairAtlas": return try generateHairAtlas(a)
