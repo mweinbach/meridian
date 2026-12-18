@@ -202,8 +202,11 @@ struct GeneratedShapeFields: View {
         }), axis: .vertical).lineLimit(1...6).textFieldStyle(.roundedBorder)
             .onSubmit { draft = nil }
         if let font = text.font {
-            choice("Font", value: font, options: editor.game.meridianAssets.filter { $0.value.kind == "font" }.map(\.key).sorted(),
-                   optional: false) { picked in change("Change font") { $0.text?.font = picked } }
+            let fonts = editor.game.meridianAssets.filter { $0.value.kind == "font" }.map(\.key).sorted()
+            choice("Font", value: font, options: fonts, optional: false) { picked in change("Change font") { $0.text?.font = picked } }
+            choice("Fallback", value: text.fallback?.first, options: fonts.filter { $0 != font }) { picked in
+                change("Fallback font") { $0.text?.fallback = picked.map { [$0] } }
+            }
         } else {
             SystemFontField(name: text.systemFont ?? "") { name in
                 change("Change font") {
@@ -212,13 +215,19 @@ struct GeneratedShapeFields: View {
                 }
             }
         }
+        VariationField(variation: text.variation) { variation in change("Font variation") { $0.text?.variation = variation } }
         number("Size · m", Double(text.size ?? 1)) { v in change("Text size") { $0.text?.size = Float(v) } }
         number("Depth · m", Double(text.depth ?? 0)) { v in change("Text depth") { $0.text?.depth = Float(v) } }
         number("Bevel · m", Double(text.bevel?.width ?? 0)) { v in
             change("Text bevel") {
                 let old = $0.text?.bevel
-                $0.text?.bevel = v > 0 ? PlanarBevel(width: Float(v), depth: old?.depth, segments: old?.segments) : nil
+                $0.text?.bevel = v > 0 ? PlanarBevel(width: Float(v), depth: old?.depth, segments: old?.segments, clamp: old?.clamp) : nil
             }
+        }
+        if let bevel = text.bevel {
+            Toggle("Narrow bevel at thin strokes", isOn: Binding(get: { bevel.clamp ?? true }, set: { on in
+                change("Bevel narrowing") { $0.text?.bevel?.clamp = on ? nil : false }
+            })).toggleStyle(.checkbox).controlSize(.small).help("Off refuses outlines too thin for the full bevel instead")
         }
         choice("Align", value: (text.alignment ?? .left).rawValue, options: TextShape.Alignment.allCases.map(\.rawValue), optional: false) { picked in
             change("Align text") { $0.text?.alignment = picked.flatMap(TextShape.Alignment.init(rawValue:)) }
@@ -228,13 +237,22 @@ struct GeneratedShapeFields: View {
         number("Wrap width · m", Double(text.width ?? 0)) { v in change("Wrap width") { $0.text?.width = v > 0 ? Float(v) : nil } }
         Toggle("Kerning", isOn: Binding(get: { text.kerning ?? true }, set: { on in change("Kerning") { $0.text?.kerning = on ? nil : false } }))
             .toggleStyle(.checkbox).controlSize(.small)
+        Toggle("Ligatures", isOn: Binding(get: { text.ligatures ?? true }, set: { on in
+            change("Ligatures") { $0.text?.ligatures = on ? nil : false }
+        })).toggleStyle(.checkbox).controlSize(.small)
         Toggle("Along a path", isOn: Binding(get: { text.path != nil }, set: { on in
             change("Text path") {
                 let width = Float(text.size ?? 1) * Float(max(text.string.count, 2)) * 0.6
                 $0.text?.path = on ? Spline(points: [SplinePoint(V3(0, 0, 0)), SplinePoint(V3(width / 2, width / 4, 0)),
                                                      SplinePoint(V3(width, 0, 0))]) : nil
+                if !on { $0.text?.deform = nil }
             }
         })).toggleStyle(.checkbox).controlSize(.small)
+        if text.path != nil {
+            Toggle("Bend letters along the path", isOn: Binding(get: { text.deform ?? false }, set: { on in
+                change("Bend text") { $0.text?.deform = on ? true : nil }
+            })).toggleStyle(.checkbox).controlSize(.small)
+        }
     }
 
     @ViewBuilder private func curveFields(_ curve: CurveShape) -> some View {
@@ -253,18 +271,66 @@ struct GeneratedShapeFields: View {
         if let fill = curve.fill {
             number("Fill depth · m", Double(fill.depth ?? 0)) { v in change("Fill depth") { $0.curve?.fill?.depth = Float(v) } }
             number("Fill bevel · m", Double(fill.bevel?.width ?? 0)) { v in
-                change("Fill bevel") { $0.curve?.fill?.bevel = v > 0 ? PlanarBevel(width: Float(v)) : nil }
+                change("Fill bevel") {
+                    let clamp = $0.curve?.fill?.bevel?.clamp
+                    $0.curve?.fill?.bevel = v > 0 ? PlanarBevel(width: Float(v), clamp: clamp) : nil
+                }
+            }
+            if let bevel = fill.bevel {
+                Toggle("Narrow bevel at thin parts", isOn: Binding(get: { bevel.clamp ?? true }, set: { on in
+                    change("Bevel narrowing") { $0.curve?.fill?.bevel?.clamp = on ? nil : false }
+                })).toggleStyle(.checkbox).controlSize(.small).help("Off refuses outlines too thin for the full bevel instead")
             }
         }
     }
 
     @ViewBuilder private func loftFields(_ loft: LoftShape) -> some View {
         number("Steps", Double(loft.steps ?? 8)) { v in change("Loft steps") { $0.loft?.steps = Int(v) } }
-        Toggle("Smooth", isOn: Binding(get: { loft.smooth ?? true }, set: { on in change("Loft smoothing") { $0.loft?.smooth = on ? nil : false } }))
-            .toggleStyle(.checkbox).controlSize(.small)
+        let style = loft.interpolation ?? (loft.smooth == false ? .linear : .smooth)
+        choice("Between", value: style.rawValue, options: LoftInterpolation.allCases.map(\.rawValue), optional: false) { picked in
+            change("Loft interpolation") {
+                $0.loft?.smooth = nil
+                $0.loft?.interpolation = picked.flatMap(LoftInterpolation.init(rawValue:)).flatMap { $0 == .smooth ? nil : $0 }
+            }
+        }
         Toggle("Caps", isOn: Binding(get: { loft.caps?.start ?? true }, set: { on in
             change("Loft caps") { $0.loft?.caps = on ? nil : LoftCaps(start: false, end: false) }
         })).toggleStyle(.checkbox).controlSize(.small)
+    }
+}
+
+/// A variable font's design, typed as a named instance ("Bold") or axis values ("wght=650 wdth=90"),
+/// or both; applied when entered, cleared when emptied.
+private struct VariationField: View {
+    let variation: TextVariation?
+    let apply: (TextVariation?) -> Void
+    @State private var text: String?
+
+    static func describe(_ v: TextVariation?) -> String {
+        guard let v else { return "" }
+        let axes = (v.axes ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.formatted())" }
+        return ([v.instance].compactMap { $0 } + axes).joined(separator: " ")
+    }
+
+    var body: some View {
+        HStack {
+            Text("Variation").foregroundStyle(Ink.muted)
+            Spacer()
+            TextField("Bold, or wght=650", text: Binding(get: { text ?? Self.describe(variation) }, set: { text = $0 }))
+                .textFieldStyle(.roundedBorder).frame(width: 150)
+                .onSubmit {
+                    guard let text else { return }
+                    self.text = nil
+                    var instance: [String] = [], axes: [String: Float] = [:]
+                    for word in text.split(separator: " ") {
+                        let pair = word.split(separator: "=")
+                        if pair.count == 2, let value = Float(pair[1]) { axes[String(pair[0])] = value } else { instance.append(String(word)) }
+                    }
+                    let next = instance.isEmpty && axes.isEmpty ? nil
+                        : TextVariation(instance: instance.isEmpty ? nil : instance.joined(separator: " "), axes: axes.isEmpty ? nil : axes)
+                    if next != variation { apply(next) }
+                }
+        }
     }
 }
 
