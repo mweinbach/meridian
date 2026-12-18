@@ -96,7 +96,8 @@ struct SkinMesher {
                 }
                 if widen > 1.0 && bend != .zero {
                     let along = SkinMesher.dot(o, bend)
-                    if along > 0 || outerTaper >= 0.999 {
+                    let alongEps = 1e-6 * max(radius, radiusB, 1e-12)
+                    if along > -alongEps || outerTaper >= 0.999 {
                         o += bend * (along * (widen - 1.0))
                     } else {
                         // Taper transverse width (perpendicular to bend) smoothly toward a capsule tip on acute folds.
@@ -1970,10 +1971,11 @@ struct SkinMesher {
                         let sinH = max(Self.dot(-spec.fanStep, spec.fanMitreNormal), 1e-3)
                         let dBase = ((ring.center - spec.fanOrigin) * (ring.center - spec.fanOrigin)).sum().squareRoot()
                         let proj = Self.dot(o, spec.fanMitreNormal)
+                        let projEps = 1e-6 * max(ring.radius, ring.radiusB, 1e-12)
                         let dNeed = (proj + spec.fanGap) / sinH
                         let dOuter = dBase * spec.fanOuterScale
                         let dCap = min(spec.fanMaxBack, max(dBase, 2.25 * max(ring.radius, ring.radiusB)))
-                        let d = min(max(proj > 0 ? dBase : dOuter, dNeed), dCap)
+                        let d = min(max(proj > projEps ? dBase : dOuter, dNeed), dCap)
                         let dir = Self.unit(o)
                         var dFinal = d
                         let ra = spec.fanRa0 + (spec.fanRa1 - spec.fanRa0) * (d / max(spec.fanLen, 1e-12))
@@ -1995,7 +1997,7 @@ struct SkinMesher {
                         }
                         var pos = anchorF + o * (raF / max(ring.radius, 1e-12))
                         var a = baseAim
-                        if spec.fanOuterScale < 0.99 && proj <= 0 {
+                        if spec.fanOuterScale < 0.99 && proj <= projEps {
                             let rel = pos - spec.fanOrigin
                             let relDir = Self.unit(rel)
                             pos = spec.fanOrigin + relDir * raF
@@ -2013,7 +2015,7 @@ struct SkinMesher {
                         positions.append(corner)
                         var a = baseAim
                         let dir = Self.unit(corner - ring.center)
-                        if ring.outerTaper < 0.999 && Self.dot(dir, ring.bend) < 0 {
+                        if ring.outerTaper < 0.999 && Self.dot(dir, ring.bend) < -1e-6 {
                             let arch = 0.76 + 0.24 * ring.outerTaper
                             a.distance *= arch
                             a.shapes = []
