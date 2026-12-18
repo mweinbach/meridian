@@ -78,10 +78,14 @@ struct GLTFDocument: Decodable {
     struct Primitive: Decodable {
         struct Extras: Decodable {
             let controlVertices: Int?
-            enum Key: CodingKey { case meridianControlVertices }
+            /// Which sides of each triangle are sides of the polygon it came from, a byte a triangle in base64.
+            let polygonEdges: [UInt8]?
+            enum Key: CodingKey { case meridianControlVertices, meridianPolygonEdges }
             init(from decoder: Decoder) {
                 let fields = try? decoder.container(keyedBy: Key.self)
                 controlVertices = try? fields?.decode(Int.self, forKey: .meridianControlVertices)
+                let text = try? fields?.decode(String.self, forKey: .meridianPolygonEdges)
+                polygonEdges = text.flatMap { Data(base64Encoded: $0) }.map { [UInt8]($0) }
             }
         }
         let attributes: [String: Int]

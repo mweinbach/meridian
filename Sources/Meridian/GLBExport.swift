@@ -183,8 +183,13 @@ final class GLBWriter {
                 accessors.append(["bufferView": fork, "componentType": 5122, "type": "VEC4", "count": size])
                 attributes["_FORK"] = accessors.count - 1
             }
-            parts.append(["attributes": attributes, "indices": indices,
-                          "material": material(draw.material, name: "\(name) \(part + 1)")])
+            var primitive: Object = ["attributes": attributes, "indices": indices,
+                                     "material": material(draw.material, name: "\(name) \(part + 1)")]
+            if let sides = draw.mesh.topology.polygonEdges, sides.count * 3 == draw.mesh.indices.count {
+                // Meridian draws polygon outlines from this; other readers pass it over.
+                primitive["extras"] = ["meridianPolygonEdges": Data(sides).base64EncodedString()]
+            }
+            parts.append(primitive)
         }
         guard !parts.isEmpty else { return }
         nodes.append(["name": name, "mesh": meshes.count])
