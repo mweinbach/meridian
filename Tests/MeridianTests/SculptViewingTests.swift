@@ -477,7 +477,8 @@ final class SculptViewingTests: XCTestCase {
         var options = VoxelRemeshOptions()
         options.resolution = 48
         let plan = try ball.voxelRemeshPlan(options)
-        let (made, size) = try ball.voxelRemeshed(options)
+        let rebuilt = try ball.voxelRemeshed(options)
+        let made = rebuilt.sculpt, size = try XCTUnwrap(rebuilt.size)
         XCTAssertEqual(size, plan.size)
         XCTAssertEqual(size, 5 / 48, accuracy: 0.02)
         XCTAssertEqual(Double(made.faceCount), Double(plan.faces), accuracy: Double(plan.faces) * 0.4)

@@ -46,8 +46,8 @@ extension Sculpt {
         let mesh = try polyMesh(), table = groups.table
         return PolyMesh(positions: mesh.positions, faceStart: mesh.faceStart, corners: mesh.corners, uvs: mesh.uvs,
                         parts: (0..<faceCount).map { Int(table[$0 >> 8][$0 & 255]) }, creases: mesh.creases, sharp: mesh.sharp,
-                        twins: mesh.twins, cornerFaces: mesh.cornerFaces, edges: mesh.edges, edgeCorners: mesh.edgeCorners,
-                        vertexCorners: mesh.vertexCorners)
+                        seams: mesh.seams, twins: mesh.twins, cornerFaces: mesh.cornerFaces, edges: mesh.edges,
+                        edgeCorners: mesh.edgeCorners, vertexCorners: mesh.vertexCorners)
     }
 
     private static var workers: Int { min(64, max(1, SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount)) }
@@ -86,7 +86,7 @@ extension Sculpt {
     /// not grow finer each time.
     public var steadyVoxelSize: Float { max(topology.edgeLength / 0.84, 1e-6) }
 
-    private func voxelOptions(_ options: VoxelRemeshOptions) -> VoxelRemeshOptions {
+    func voxelOptions(_ options: VoxelRemeshOptions) -> VoxelRemeshOptions {
         var options = options
         if options.size == nil, options.resolution == nil, options.faces == nil { options.size = steadyVoxelSize }
         return options
