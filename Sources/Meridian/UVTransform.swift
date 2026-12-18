@@ -120,6 +120,38 @@ extension PolyMesh {
             } else { pairs.append((a, b, matches)) }
         }
         guard !pairs.isEmpty else { throw ModelingError("uvStitch needs seam edges whose two sides differ in texture coordinates") }
+        let shell = shells(), shellCount = (shell.max() ?? -1) + 1
+        var closedShell = [Bool](repeating: true, count: shellCount)
+        for h in corners.indices where twins[h] < 0 { closedShell[shell[cornerFaces[h]]] = false }
+        var closedSets = MeshRepairSets(count: cornerCount)
+        for v in 0..<vertexCount {
+            var first: [SIMD2<UInt32>: Int] = [:]
+            for h in outgoing(v) {
+                let key = SIMD2((uvs[h].x + 0).bitPattern, (uvs[h].y + 0).bitPattern)
+                if let other = first[key] { closedSets.union(h, other) } else { first[key] = h }
+            }
+        }
+        var touchedShell = [Bool](repeating: false, count: shellCount)
+        for e in 0..<edgeCount {
+            let h = edgeCorners[e], t = twins[h]
+            guard t >= 0 else { continue }
+            if chosen[e] || uvContinuous(h) {
+                closedSets.union(h, next(t))
+                closedSets.union(next(h), t)
+                if chosen[e] && !uvContinuous(h) { touchedShell[shell[cornerFaces[h]]] = true }
+            }
+        }
+        var openSeams = [Int](repeating: 0, count: shellCount)
+        for e in 0..<edgeCount {
+            let h = edgeCorners[e], t = twins[h]
+            guard t >= 0 else { continue }
+            if closedSets.find(h) != closedSets.find(next(t)) || closedSets.find(next(h)) != closedSets.find(t) {
+                openSeams[shell[cornerFaces[h]]] += 1
+            }
+        }
+        for s in 0..<shellCount where closedShell[s] && touchedShell[s] && openSeams[s] == 0 {
+            throw ModelingError("uvStitch cannot close shell \(s): a closed shell must keep one seam chain")
+        }
         var out = uvs
         var faces = [Int](repeating: 0, count: count), sign = [Double](repeating: 0, count: count)
         for f in 0..<faceCount {
@@ -161,7 +193,37 @@ extension PolyMesh {
             for m in matches { weld(m.moving, to: out[m.staying]) }
             group[movingRoot] = flip ? ra : rb
         }
-        return try withUVs(out)
+        let result = try withUVs(out)
+        let (afterIsland, afterCount) = result.uvIslands()
+        var signed = [Double](repeating: 0, count: afterCount)
+        var afterUnsigned = [Double](repeating: 0, count: afterCount)
+        var beforeUnsigned = [Double](repeating: 0, count: afterCount)
+        var hit = [Bool](repeating: false, count: afterCount)
+        var ownerShell = [Int](repeating: 0, count: afterCount)
+        for f in 0..<faceCount {
+            let k = afterIsland[f]
+            let area = result.uvArea(f)
+            signed[k] += area
+            afterUnsigned[k] += abs(area)
+            beforeUnsigned[k] += abs(uvArea(f))
+            ownerShell[k] = shell[f]
+        }
+        for e in 0..<edgeCount where chosen[e] {
+            let h = edgeCorners[e], t = twins[h]
+            guard t >= 0, !uvContinuous(h) else { continue }
+            hit[afterIsland[cornerFaces[h]]] = true
+            hit[afterIsland[cornerFaces[t]]] = true
+        }
+        for k in 0..<afterCount where hit[k] && beforeUnsigned[k] > 0 {
+            guard abs(signed[k]) > 1e-4 * max(beforeUnsigned[k], afterUnsigned[k]) else {
+                let s = ownerShell[k]
+                if closedShell[s] {
+                    throw ModelingError("uvStitch cannot close shell \(s): a closed shell must keep one seam chain")
+                }
+                throw ModelingError("uvStitch would collapse shell \(s) to zero texture area; leave one seam chain open")
+            }
+        }
+        return result
     }
 
     /// Every corner of a vertex, in fan order.
