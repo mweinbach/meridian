@@ -32,12 +32,14 @@ struct QuadSolve {
     private let pull: [Double]
     private let unitRelaxed: [Double]
     private let threads: Int
+    private let blocked: Bool
 
     /// `stiff` weighs each triangle: raising it where a layout folded over irons the fold out.
     /// Pass `cache` from an earlier solve on the same chart to skip assembly, dissection and symbolic analysis.
-    init(_ chart: QuadChart, stiff: [Double], threads: Int, cache existing: Cache? = nil) {
+    init(_ chart: QuadChart, stiff: [Double], threads: Int, cache existing: Cache? = nil, blocked: Bool = false) {
         self.chart = chart
         self.threads = max(1, threads)
+        self.blocked = blocked
         let mesh = chart.mesh, frames = chart.frames, n = chart.realCount, raw = chart.unknowns
 
         let cache: Cache
@@ -228,7 +230,7 @@ struct QuadSolve {
             }
         }
         self.pull = pull
-        let inv = QuadDense.inverse(system, size: k, threads: threads)
+        let inv = QuadDense.inverse(system, size: k, threads: threads, blocked: blocked)
         inverse = inv
         unitRelaxed = (0..<k).map { i in
             var sum = 0.0
@@ -243,11 +245,14 @@ struct QuadSolve {
     /// Covariance and mean after a prefix of linear demands has been enforced, so adding more demands
     /// during separation tightening does not repeat the earlier updates.
     struct RoundingState {
-        // Flush every rank-1 update immediately so the Schur complement matches the sequential
-        // rounding order without 1-ULP drift that can trigger extra retry rounds on dense sculpts.
-        private static let flushBlock = 1
+        // Use blocked rank-16 updates on large structured free-unknown systems (at or above `rankOneUpdate`'s
+        // parallel dispatch threshold); smaller and smooth-surface systems flush every step to preserve exact
+        // sequential summation order.
+        private static let flushBlock = 16
+        private static let blockThreshold = 256
         let k: Int
         let threads: Int
+        let blocked: Bool
         let minSpread: Double
         var x: [Double]
         /// Row-major `k x k` matrix; only the upper triangle `j >= i` is read or updated.
@@ -257,9 +262,10 @@ struct QuadSolve {
         private var scratchU: [Double] = []
         private var scratchScale = [Double](repeating: 0, count: flushBlock)
 
-        init(x: [Double], inverse: [Double], threads: Int) {
+        init(x: [Double], inverse: [Double], threads: Int, blocked: Bool = false) {
             self.k = x.count
             self.threads = threads
+            self.blocked = blocked
             var maxDiag = 1.0
             for i in 0..<x.count { maxDiag = max(maxDiag, inverse[i * x.count + i]) }
             self.minSpread = 1e-12 * maxDiag
@@ -370,7 +376,8 @@ struct QuadSolve {
         /// Greedily round the remaining unknowns, nearest to an integer first, leaving `x` and `c` unchanged.
         mutating func finish() throws -> [Int] {
             guard k > 0 else { return [] }
-            let k = self.k, threads = self.threads, minSpread = self.minSpread, blockSize = Self.flushBlock
+            let k = self.k, threads = self.threads, minSpread = self.minSpread
+            let blockSize = (blocked && k >= Self.blockThreshold) ? Self.flushBlock : 1
             var x = self.x
             if scratchC.count != c.count {
                 scratchC = c
@@ -465,7 +472,7 @@ struct QuadSolve {
         }
     }
 
-    func roundingState(scale: Double) -> RoundingState { RoundingState(x: relaxed(scale: scale), inverse: inverse, threads: threads) }
+    func roundingState(scale: Double) -> RoundingState { RoundingState(x: relaxed(scale: scale), inverse: inverse, threads: threads, blocked: blocked) }
 
     /// Settle whole values one at a time, nearest first, letting the rest
     /// adjust after each. `demands` are forms over the free unknowns and the
@@ -492,7 +499,7 @@ struct QuadSolve {
 
 extension QuadDense {
     /// Inverse of a symmetric semidefinite matrix. Directions it does not see get zero rows.
-    static func inverse(_ matrix: [Double], size n: Int, threads: Int) -> [Double] {
+    static func inverse(_ matrix: [Double], size n: Int, threads: Int, blocked: Bool = false) -> [Double] {
         guard n > 0 else { return [] }
         // Column-major lower triangle equals row-major upper, so symmetric input needs no transpose.
         var l = matrix
@@ -530,8 +537,24 @@ extension QuadDense {
                     let ci = cp + i * n
                     for j in i..<n {
                         let cj = cp + j * n
-                        var sum = 0.0
-                        for r in j..<n { sum += ci[r] * cj[r] }
+                        let sum: Double
+                        if blocked && n >= 256 {
+                            var s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0
+                            var r = j
+                            while r + 3 < n {
+                                s0 += ci[r] * cj[r]
+                                s1 += ci[r + 1] * cj[r + 1]
+                                s2 += ci[r + 2] * cj[r + 2]
+                                s3 += ci[r + 3] * cj[r + 3]
+                                r += 4
+                            }
+                            while r < n { s0 += ci[r] * cj[r]; r += 1 }
+                            sum = (s0 + s1) + (s2 + s3)
+                        } else {
+                            var s = 0.0
+                            for r in j..<n { s += ci[r] * cj[r] }
+                            sum = s
+                        }
                         rp[i * n + j] = sum
                         rp[j * n + i] = sum
                     }

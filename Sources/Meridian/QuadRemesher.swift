@@ -182,7 +182,7 @@ enum QuadRemesher {
         let field = QuadField(work, frames, pulls: pulls, threads: threads)
         let chart = try QuadChart(work, frames, field)
         note("chart: \(chart.unknowns) raw whole unknowns, \(chart.realCount) real")
-        let laid = try layout(chart, quads: plan.quads, rescue: structured || plan.rescue, threads: threads, note: note)
+        let laid = try layout(chart, quads: plan.quads, rescue: structured || plan.rescue, blocked: structured, threads: threads, note: note)
         let grid = laid.grid
         var cage = grid.cage(pinned: pinned)
         note("\(cage.quads.count) quads, \(cage.broken) cells open")
@@ -230,13 +230,15 @@ enum QuadRemesher {
                     guard var candGrid = try? QuadGrid(chart, raw: solve.raw(values), real: real) else { continue }
                     guard abs(candGrid.quads / Double(wantedQuads) - 1) <= 0.12 else { continue }
                     if !candGrid.flipped.isEmpty && candGrid.flipped.count <= 128 { _ = candGrid.untangle() }
+                    guard candGrid.flipped.count <= 16 else { continue }
                     var cand = candGrid.cage(pinned: pinned)
-                    let candRepaired = closeAndClean(&cand)
-                    if candRepaired < repaired {
+                    // Only swap to a nearby scale if it eliminates all repairs; taking a partial-repair cage
+                    // from another scale moves `repairedPlaces` off `laid.scale` and stalls later trim rounds.
+                    if closeAndClean(&cand) == 0 {
                         cage = cand
-                        repaired = candRepaired
+                        repaired = 0
                         laidScale = s
-                        if repaired == 0 { break }
+                        break
                     }
                 }
             }
@@ -337,6 +339,7 @@ enum QuadRemesher {
             polishLines(&cage)
             if source.triangleCount >= 4096, let wantedQuads = plan.quads,
                let solve = laid.solve, let sep = laid.separation {
+                let baseSharp = cage.sharpEdgeCount()
                 var bestWorst = cage.worstAspect()
                 if bestWorst > 2.85 {
                     for fresh in [false, true] where bestWorst > 2.85 {
@@ -351,6 +354,7 @@ enum QuadRemesher {
                             guard candGrid.flipped.isEmpty else { continue }
                             var cand = candGrid.cage(pinned: pinned)
                             guard closeAndClean(&cand) == 0 else { continue }
+                            guard cand.sharpEdgeCount() >= baseSharp else { continue }
                             cand.untangle()
                             let candCancelled = cand.cancelIrregularPairs()
                             cand.settle(rounds: 4, threads: threads, onto: onSource)
@@ -369,6 +373,7 @@ enum QuadRemesher {
                 }
                 let samples = surfaceSamples()
                 let baseFit = measureFit(cage, samples: samples)
+                let fitSharpFloor = max(baseSharp, cage.sharpEdgeCount())
                 if baseFit.bwd >= 0.60 {
                     var bestFit = baseFit
                     let aspectCap = max(baseFit.aspect, 2.85)
@@ -385,6 +390,7 @@ enum QuadRemesher {
                             guard candGrid.flipped.count <= 4 else { continue }
                             var cand = candGrid.cage(pinned: pinned)
                             guard closeAndClean(&cand) == 0 else { continue }
+                            guard cand.sharpEdgeCount() >= fitSharpFloor else { continue }
                             cand.untangle()
                             let candCancelled = cand.cancelIrregularPairs()
                             cand.settle(rounds: 4, threads: threads, onto: onSource)
@@ -524,7 +530,7 @@ enum QuadRemesher {
 
     /// Solve for the grid, round it, and where the result folds over itself
     /// weigh the folded triangles more and try again. The fewest folds win.
-    private static func layout(_ chart: QuadChart, quads: Int?, rescue: Bool, threads: Int, note: (String) -> Void) throws -> LayoutResult {
+    private static func layout(_ chart: QuadChart, quads: Int?, rescue: Bool, blocked: Bool, threads: Int, note: (String) -> Void) throws -> LayoutResult {
         let work = chart.mesh
         func spread(from seeds: [Int], _ factors: [Double], into stiff: inout [Double]) {
             var ring = [Int](repeating: factors.count, count: work.vertexCount)
@@ -545,9 +551,10 @@ enum QuadRemesher {
         var stiff = [Double](repeating: 1, count: work.triangleCount)
         spread(from: (0..<work.vertexCount).filter { chart.isSingular[$0] }, [4, 2], into: &stiff)
         var scale = 1.0, separation: QuadSeparation?, cache: QuadSolve.Cache?
-        var best: (grid: QuadGrid, folds: Int, off: Bool, solve: QuadSolve, scale: Double)?
+        var best: (grid: QuadGrid, overCap: Bool, folds: Int, off: Bool, solve: QuadSolve, scale: Double)?
         var stalled = 0, prevFolded: [Int] = [], prevDemands = -1
         func isOff(_ g: QuadGrid) -> Bool { quads.map { abs(g.quads / Double($0) - 1) > 0.08 } ?? false }
+        func isOverCap(_ g: QuadGrid) -> Bool { quads.map { abs(g.quads / Double($0) - 1) > 0.12 } ?? false }
         func tryScale(_ solve: QuadSolve, _ s: Double, fresh: Bool, from sep: QuadSeparation) throws -> (QuadGrid, Int, Bool, QuadSeparation) {
             var local = fresh ? QuadSeparation(solve) : sep
             let values = try solve.rounded(scale: s, keeping: &local)
@@ -556,7 +563,7 @@ enum QuadRemesher {
             return (g, g.flipped.count, isOff(g), local)
         }
         for pass in 0..<6 {
-            let solve = QuadSolve(chart, stiff: stiff, threads: threads, cache: cache)
+            let solve = QuadSolve(chart, stiff: stiff, threads: threads, cache: cache, blocked: blocked)
             cache = solve.cache
             note("pass \(pass): solved, \(solve.free.count) free whole unknowns")
             if separation == nil { separation = QuadSeparation(solve) }
@@ -571,29 +578,55 @@ enum QuadRemesher {
                 if abs(ratio - 1) < 0.04 { break }
                 scale *= ratio.squareRoot()
             }
-            // A single unlucky greedy rounding can cascade into many folded triangles; probe nearby scales
-            // on the already-factored solve before aborting and dropping creases.
-            if rescue, quads != nil, let current = grid, current.flipped.count * 40 > work.triangleCount {
+            // A single unlucky greedy rounding can cascade into many folded triangles, whose negative signed
+            // area also makes `grid.quads` look artificially close to the target. Probe nearby scales first;
+            // rank non-catastrophic grids ahead of quad-count closeness, and if the initial scale was still
+            // uncalibrated (all clean candidates outside 12%), retarget from the first clean candidate's true
+            // quad count so we do not abort the pass and drop intact feature lines near bogus folds.
+            if rescue, let wanted = quads, let current = grid, current.flipped.count * 40 > work.triangleCount {
+                let thresh = work.triangleCount / 40
+                func catKey(_ g: QuadGrid, _ folds: Int, _ off: Bool) -> (Int, Int, Int, Int) {
+                    (folds > thresh ? 1 : 0, isOverCap(g) ? 1 : 0, off ? 1 : 0, folds)
+                }
                 var bestHere = (current, current.flipped.count, isOff(current), scale, separation!)
                 let baseSep = separation!
-                for factor in [1.02, 0.98, 1.04, 0.96, 1.06, 0.94] {
-                    let s = scale * factor
-                    if let cand = try? tryScale(solve, s, fresh: true, from: baseSep),
-                       quads.map({ abs(cand.0.quads / Double($0) - 1) <= 0.12 }) ?? true,
-                       (cand.2 ? 1 : 0, cand.1) < (bestHere.2 ? 1 : 0, bestHere.1) {
+                var firstNonCat: (scale: Double, quads: Double)?
+                func consider(_ s: Double) -> Bool {
+                    guard let cand = try? tryScale(solve, s, fresh: true, from: baseSep) else { return false }
+                    let nonCat = cand.1 <= thresh
+                    if nonCat && firstNonCat == nil { firstNonCat = (s, cand.0.quads) }
+                    if catKey(cand.0, cand.1, cand.2) < catKey(bestHere.0, bestHere.1, bestHere.2) {
                         bestHere = (cand.0, cand.1, cand.2, s, cand.3)
-                        if cand.1 * 40 <= work.triangleCount && !cand.2 { break }
+                        return nonCat && !cand.2
                     }
+                    return false
+                }
+                var rescued = false
+                for factor in [1.02, 0.98, 1.04, 0.96, 1.06, 0.94] {
+                    if consider(scale * factor) { rescued = true; break }
+                }
+                if !rescued, isOverCap(bestHere.0) || bestHere.1 > thresh, let nc = firstNonCat {
+                    let ratio = max(0.25, min(4, Double(wanted) / max(nc.quads, 1)))
+                    let target = nc.scale * ratio.squareRoot()
+                    for factor in [1.0, 0.98, 1.02, 0.96, 1.04] {
+                        if consider(target * factor) { break }
+                    }
+                }
+                if bestHere.1 <= thresh && bestHere.2 {
+                    let ratio = max(0.25, min(4, Double(wanted) / max(bestHere.0.quads, 1)))
+                    bestHere.3 *= ratio.squareRoot()
                 }
                 (grid, scale, separation) = (bestHere.0, bestHere.3, bestHere.4)
             }
             let folded = grid!.flipped
             let off = isOff(grid!)
+            let overCap = rescue && isOverCap(grid!)
+            let thresh = work.triangleCount / 40
             note("pass \(pass): \(grid!.quads) quads, \(folded.count) folded")
-            if best == nil || (folded.count, off ? 1 : 0) < (best!.folds, best!.off ? 1 : 0) {
-                best = (grid!, folded.count, off, solve, scale)
+            if best == nil || (overCap ? 1 : 0, folded.count, off ? 1 : 0) < (best!.overCap ? 1 : 0, best!.folds, best!.off ? 1 : 0) {
+                best = (grid!, overCap, folded.count, off, solve, scale)
                 stalled = 0
-            } else {
+            } else if !overCap || folded.count > thresh {
                 stalled += 1
             }
             if folded.isEmpty && !off { break }

@@ -502,6 +502,21 @@ extension QuadCage {
         return count
     }
 
+    /// Number of unique interior feature-line edges (excluding open borders).
+    func sharpEdgeCount() -> Int {
+        var seen = Set<Side>()
+        for (f, quad) in quads.enumerated() {
+            let mask = lines[f]
+            guard mask != 0 else { continue }
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n where (mask >> UInt8(k)) & 17 == 1 {
+                let a = quad[k], b = quad[(k + 1) % n]
+                seen.insert(a < b ? Side(a: a, b: b) : Side(a: b, b: a))
+            }
+        }
+        return seen.count
+    }
+
     /// Worst quad aspect ratio (longer over shorter pair of summed opposite sides).
     func worstAspect() -> Double {
         var worst = 1.0
