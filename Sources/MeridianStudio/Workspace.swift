@@ -96,8 +96,10 @@ struct Workspace: View {
                 VStack(spacing: 0) {
                     stageBar
                     Divider()
-                    Viewport(editor: editor, renderer: renderer).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Ink.inset)
+                    HStack(spacing: 0) {
+                        Viewport(editor: editor, renderer: renderer).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        UVEditorPanel(editor: editor)
+                    }.background(Ink.inset)
                     if editor.showingTimeline {
                         TimelinePanel(editor: editor)
                     }
