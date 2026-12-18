@@ -45,6 +45,7 @@ public enum Outlines {
             } else if command == 0 {
                 throw ModelingError("SVG path data must start with a command, not \"\(Character(Unicode.Scalar(next)))\"")
             }
+            if steps.isEmpty, command | 0x20 != 0x6D { throw ModelingError("SVG path data must start with a move (M or m)") }
             let relative = command >= 97, base = relative ? point : D2(0, 0)
             switch command | 0x20 {
             case 0x6D: // m

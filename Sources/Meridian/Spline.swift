@@ -178,10 +178,11 @@ extension Spline {
         func automatic() -> (V3, V3) {
             switch (before, after) {
             case let (b?, a?):
-                // Catmull-Rom direction, each handle a third of its own span long.
+                // Catmull-Rom direction; each handle is its own span over 2.5614, which rounds four points
+                // into a circle within 0.03% (handles of 0.5523 r), as Blender's auto handles do.
                 let lb = length(p - b), la = length(a - p)
                 let direction = normalized(normalized(a - p) * lb + normalized(p - b) * la)
-                return (-direction * (lb / 3), direction * (la / 3))
+                return (-direction * (lb / 2.5614), direction * (la / 2.5614))
             case let (b?, nil):
                 // An end leans toward the curve's last turn, like a parabola through the end span.
                 let c = neighbour(i, -2).map { points[$0].position }

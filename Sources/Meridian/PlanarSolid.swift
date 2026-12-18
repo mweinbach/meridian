@@ -176,6 +176,14 @@ struct PlanarSolid {
                         throw ModelingError("crosses")
                     }
                 }
+                // Without crossing, a grown hole may still have swallowed the outline or another hole.
+                let loops = insets.map { PlanarLoop($0.nodes) }
+                for h in loops.indices.dropFirst() {
+                    guard loops[0].winding(loops[h].points[0]) != 0 else { throw ModelingError("leaves its outline") }
+                    for other in loops.indices.dropFirst() where other != h && loops[other].winding(loops[h].points[0]) != 0 {
+                        throw ModelingError("swallows a hole")
+                    }
+                }
             }
             result.append(insets)
         }

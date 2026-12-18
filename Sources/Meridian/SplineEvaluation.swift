@@ -338,20 +338,21 @@ public extension Spline {
                 if d < best.d { best = (t, d) }
             }
         }
-        // Newton steps on (C(t) - p) . C'(t) = 0, held near the coarse winner.
-        let low = max(0, best.t - 1.0 / Double(steps)), high = min(Double(curve.spans), best.t + 1.0 / Double(steps))
-        var t = best.t
-        for _ in 0..<12 {
-            let h = 1e-5, q = curve.point(t) - p, d1 = curve.derivative(t)
-            let f = (q * d1).sum()
-            let ahead = min(high, t + h), behind = max(low, t - h)
-            let qa = curve.point(ahead) - p, qb = curve.point(behind) - p
-            let slope = ((qa * curve.derivative(ahead)).sum() - (qb * curve.derivative(behind)).sum()) / max(ahead - behind, 1e-12)
-            guard slope > 1e-18 else { break }
-            let next = min(max(t - f / slope, low), high)
-            let q2 = curve.point(next) - p
-            if (q2 * q2).sum() <= (q * q).sum() { t = next } else { break }
+        // Golden-section search for the closest parameter within a step either side of the coarse winner.
+        func gap(_ t: Double) -> Double { let q = curve.point(t) - p; return (q * q).sum() }
+        var low = max(0, best.t - 1.0 / Double(steps)), high = min(Double(curve.spans), best.t + 1.0 / Double(steps))
+        let ratio = (5.0.squareRoot() - 1) / 2
+        var x1 = high - (high - low) * ratio, x2 = low + (high - low) * ratio
+        var f1 = gap(x1), f2 = gap(x2)
+        for _ in 0..<48 {
+            if f1 < f2 {
+                high = x2; x2 = x1; f2 = f1; x1 = high - (high - low) * ratio; f1 = gap(x1)
+            } else {
+                low = x1; x1 = x2; f1 = f2; x2 = low + (high - low) * ratio; f2 = gap(x2)
+            }
         }
+        let middle = (low + high) / 2
+        let t = gap(middle) < best.d ? middle : best.t
         let q = curve.point(t)
         return (t, V3(q), Float(((q - p) * (q - p)).sum().squareRoot()))
     }
