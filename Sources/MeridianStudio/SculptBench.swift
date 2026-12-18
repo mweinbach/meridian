@@ -40,6 +40,8 @@ enum SculptGesture {
     case adjust(strength: Bool, from: V2, value: Float)
     case box(start: V2, end: V2, erase: Bool)
     case lasso([V2], erase: Bool)
+    case trimBox(start: V2, end: V2, keep: Bool)
+    case trimLasso([V2], keep: Bool)
     /// A drag on a transform handle: which one, where it started, and the transform it makes so far.
     case gizmo(SculptHandle, from: V2, transform: SculptTransform?)
     /// A drag on the Form tool's handle.
@@ -118,7 +120,18 @@ enum SculptHandle: Equatable {
 
     /// Bring the live mesh up to date with what one engine call changed.
     func refresh(_ update: SculptUpdate, in next: Sculpt) throws {
+        if !shown.sharesDynamicLineage(with: next) {
+            try show(next)
+            return
+        }
         shown = next
+        let nextV = next.isDynamicTopology ? next.vertexSlotCount : live.vertexCount
+        let nextT = next.isDynamicTopology ? next.faceSlotCount : live.triangleCount
+        let grew = nextV > live.vertexCount || nextT > live.triangleCount
+        let shrunk = nextV < live.vertexCount || nextT < live.triangleCount
+        if next.isDynamicTopology && grew {
+            try live.resize(vertices: max(live.vertexCount, nextV), triangles: max(live.triangleCount, nextT))
+        }
         if !update.vertexPages.isEmpty {
             let ranges = update.meshRanges(in: next)
             var vertices: [Vertex] = []
@@ -130,7 +143,9 @@ enum SculptHandle: Equatable {
             let ranges = update.paintRanges(in: next)
             try live.tint(ranges, with: paint(ranges))
         }
-        if !hidden.isEmpty, !update.facePages.isEmpty {
+        let needsTriangles = (update.topologyChanged && !update.trianglePages.isEmpty)
+            || (!hidden.isEmpty && (!update.facePages.isEmpty || !update.trianglePages.isEmpty))
+        if needsTriangles {
             let ranges = update.triangleRanges(in: next)
             var indices: [UInt32] = [], edges: [UInt8] = []
             for range in ranges {
@@ -139,6 +154,9 @@ enum SculptHandle: Equatable {
                 edges += part.polygonEdges
             }
             try live.updateTriangles(ranges, with: indices, polygonEdges: edges)
+        }
+        if next.isDynamicTopology && shrunk {
+            try live.resize(vertices: nextV, triangles: nextT)
         }
     }
 

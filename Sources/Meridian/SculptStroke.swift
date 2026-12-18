@@ -45,6 +45,8 @@ public enum SculptBrush: String, Codable, CaseIterable, Sendable {
     case group
     /// Return toward the sculpt's saved base.
     case restore
+    /// Only refine, coarsen and flip triangles under dynamic topology without moving the surface.
+    case simplify
 
     /// Works on what the first sample covered, and follows the last sample.
     public var isCaptured: Bool { [.grab, .elastic, .thumb, .twist].contains(self) }
@@ -167,10 +169,12 @@ public struct SculptStroke: Codable, Sendable, Equatable {
     /// This is how a viewer that hides groups keeps a stroke off them.
     public var groups: [Int32]?
     public var alpha: SculptAlpha?
+    /// Dynamic topology settings for this stroke. Nil leaves topology fixed.
+    public var detail: SculptDetail?
 
     public init(_ brush: SculptBrush, _ stroke: BrushStroke, invert: Bool = false, depth: Float? = nil, pinch: Float? = nil,
                 autosmooth: Float = 0, accumulate: Bool? = nil, frontOnly: Bool = false, connected: Bool = false,
-                group: Int32? = nil, alpha: SculptAlpha? = nil) {
+                group: Int32? = nil, alpha: SculptAlpha? = nil, detail: SculptDetail? = nil) {
         self.brush = brush
         self.stroke = stroke
         self.invert = invert
@@ -182,11 +186,12 @@ public struct SculptStroke: Codable, Sendable, Equatable {
         self.connected = connected
         self.group = group
         self.alpha = alpha
+        self.detail = detail
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case brush, stroke, invert, depth, pinch, volume, turn, group, autosmooth, accumulate
-        case frontOnly, connected, sameGroup, holdBorders, groups, alpha
+        case frontOnly, connected, sameGroup, holdBorders, groups, alpha, detail
     }
 
     public init(from decoder: Decoder) throws {
@@ -207,6 +212,7 @@ public struct SculptStroke: Codable, Sendable, Equatable {
         holdBorders = try c.decodeIfPresent(Bool.self, forKey: .holdBorders) ?? false
         groups = try c.decodeIfPresent([Int32].self, forKey: .groups)
         alpha = try c.decodeIfPresent(SculptAlpha.self, forKey: .alpha)
+        detail = try c.decodeIfPresent(SculptDetail.self, forKey: .detail)
     }
 
     /// Settings at their defaults are left out.
@@ -225,6 +231,7 @@ public struct SculptStroke: Codable, Sendable, Equatable {
         where value { try c.encode(true, forKey: key) }
         try c.encodeIfPresent(groups, forKey: .groups)
         try c.encodeIfPresent(alpha, forKey: .alpha)
+        try c.encodeIfPresent(detail, forKey: .detail)
     }
 
     public func validate() throws {
@@ -239,5 +246,6 @@ public struct SculptStroke: Codable, Sendable, Equatable {
             throw ModelingError("groups must name at least one group, each 0...1048575")
         }
         try alpha?.validate()
+        try detail?.validate()
     }
 }

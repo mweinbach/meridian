@@ -467,7 +467,7 @@ struct SculptFormSection: View {
                 Button("Show gizmo") { editor.selectSculptTool(.form) }
             }
         }.controlSize(.small)
-        sculptNote("⇧B shows the form ghost and gizmo. Drag an arrow to move, the ring to turn and the square to size. Calls Sculpt.combined.")
+        sculptNote("O shows the form ghost and gizmo. Drag an arrow to move, the ring to turn and the square to size. Calls Sculpt.combined.")
     }
 }
 #endif

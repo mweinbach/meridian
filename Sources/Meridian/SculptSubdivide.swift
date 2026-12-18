@@ -27,7 +27,8 @@ extension Sculpt {
     /// surface is small enough for it; this one has no limit but the sculpt's own.
     public func subdivided(levels: Int = 1) throws -> Sculpt {
         guard (0...6).contains(levels) else { throw ModelingError("Expected 0...6 subdivision levels") }
-        var result = self
+        guard levels > 0 else { return self }
+        var result = dynamic != nil ? try compacted() : self
         for _ in 0..<levels { result = try result.refined() }
         return result
     }

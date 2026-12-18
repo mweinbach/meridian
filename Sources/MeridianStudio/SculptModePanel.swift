@@ -71,6 +71,8 @@ struct SculptModePanel: View {
                         GroupPanel("Multiresolution", "square.3.layers.3d", expanded: editor.game.multires(mode.name) != nil) {
                             SculptMultiresPanel(editor: editor, mode: mode)
                         }
+                        GroupPanel("Dynamic topology", "triangle", expanded: mode.detail.enabled || mode.tool == .brush(.simplify)) { dynamicTopology(mode) }
+                        GroupPanel("Trim", "scissors", expanded: mode.tool.isTrim) { trim(mode) }
                         if mode.tool != .form { GroupPanel("Form", "cube.transparent", expanded: false) { SculptFormSection(editor: editor, mode: mode) } }
                         GroupPanel("Remesh", "square.grid.3x3.square", expanded: false) { SculptRemeshSection(editor: editor, mode: mode) }
                         if mode.tool != .landmark { GroupPanel("Landmarks", "mappin", expanded: !editor.game.sculptNotes(mode.name).landmarks.isEmpty) { SculptLandmarksSection(editor: editor, mode: mode) } }
@@ -380,6 +382,76 @@ struct SculptModePanel: View {
             Button("Reset") { change(store: false) { $0.transform = SculptTransformDraft(pivot: draft.pivot) } }.disabled(draft.isIdentity)
         }.controlSize(.small)
         note("R shows handles in the view: drag an arrow to move, the ring to turn and the square to size what the mask leaves free.")
+    }
+
+    // MARK: Dynamic topology and trim
+
+    @ViewBuilder private func dynamicTopology(_ mode: SculptMode) -> some View {
+        let draft = mode.detail
+        let isDynamic = editor.game.sculpt(mode.name)?.isDynamicTopology == true
+        toggle("Enable dynamic topology", draft.enabled,
+               hint: "Refine and coarsen triangles under the brush. Converts quads to triangles and drops UVs") { on in
+            editor.setSculptDynamicTopology(on)
+        }
+        Picker("Sizing", selection: Binding(get: { draft.sizing }, set: { s in change { $0.detail.sizing = s } })) {
+            ForEach(SculptDetailDraft.Sizing.allCases, id: \.self) { Text($0.title).tag($0) }
+        }.pickerStyle(.segmented).controlSize(.small)
+        switch draft.sizing {
+        case .relative:
+            slider("Detail · r", draft.relative, 0.02...1.0) { v in change { $0.detail.relative = v } }
+                .help("Target edge length as a share of the brush radius")
+        case .constant:
+            let top = max(0.01, editor.proposedVoxelSize * 20)
+            slider("Detail · m", draft.constant, 1e-4...top) { v in change { $0.detail.constant = v } }
+                .help("Target edge length in metres")
+        case .pixels:
+            slider("Detail · px", draft.pixels, 2...64) { v in change { $0.detail.pixels = v } }
+                .help("Target edge length in pixels at the cursor depth")
+        }
+        Picker("Mode", selection: Binding(get: { draft.mode }, set: { m in change { $0.detail.mode = m } })) {
+            Text("Both").tag(SculptDetail.Mode.both)
+            Text("Refine").tag(SculptDetail.Mode.refine)
+            Text("Coarsen").tag(SculptDetail.Mode.coarsen)
+        }.pickerStyle(.segmented).controlSize(.small)
+        Picker("When", selection: Binding(get: { draft.timing }, set: { t in change { $0.detail.timing = t } })) {
+            Text("Both").tag(SculptDetail.Timing.both)
+            Text("Before").tag(SculptDetail.Timing.before)
+            Text("After").tag(SculptDetail.Timing.after)
+        }.pickerStyle(.segmented).controlSize(.small)
+        slider("Collapse", draft.collapseRatio, 0.1...0.49) { v in change { $0.detail.collapseRatio = v } }
+            .help("Collapse edges shorter than this share of the detail size")
+        HStack(spacing: 6) {
+            Button("Flood fill") { editor.floodSculptDetail() }
+                .help("Bring the entire surface to the current detail size as one undo step")
+            if isDynamic {
+                Button("Compact") { editor.leaveSculptDynamicTopology() }
+                    .help("Compact triangles back into a fixed-topology sculpt")
+            }
+        }.controlSize(.small)
+        if let entryNote = draft.entryNote { note("Entered dynamic topology: \(entryNote).") }
+        else if !isDynamic { note("Triangles only while active. Quads split symmetrically and UVs are dropped on entry.") }
+    }
+
+    @ViewBuilder private func trim(_ mode: SculptMode) -> some View {
+        HStack(spacing: 6) {
+            Button("Box trim") { change { $0.tool = .boxTrim } }
+                .buttonStyle(.bordered).tint(mode.tool == .boxTrim ? Ink.mint : nil).help("⇧B")
+            Button("Lasso trim") { change { $0.tool = .lassoTrim } }
+                .buttonStyle(.bordered).tint(mode.tool == .lassoTrim ? Ink.mint : nil).help("⇧L")
+        }.controlSize(.small)
+        Picker("Action", selection: Binding(get: { mode.trim.mode }, set: { m in change(store: false) { $0.trim.mode = m } })) {
+            Text("Remove inside").tag(SculptTrim.Mode.remove)
+            Text("Keep inside").tag(SculptTrim.Mode.keep)
+        }.pickerStyle(.segmented).controlSize(.small)
+        toggle("Orthographic cut", mode.trim.orthographic,
+               hint: "Sweep parallel to the view direction so a straight line makes a flat perpendicular cut") { on in
+            change(store: false) { $0.trim.orthographic = on }
+        }
+        toggle("Refine cut cap", mode.trim.refineCap,
+               hint: "Retriangulate the new cap to the dynamic topology detail size when enabled") { on in
+            change(store: false) { $0.trim.refineCap = on }
+        }
+        note("⇧B drags a trim box, ⇧L draws a trim lasso. Hold Command to flip between remove and keep.")
     }
 
     // MARK: References

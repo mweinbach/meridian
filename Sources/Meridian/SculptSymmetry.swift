@@ -45,6 +45,15 @@ extension Sculpt {
     @discardableResult
     public mutating func apply(_ edit: SculptSymmetrize) throws -> SculptChange {
         try edit.validate()
+        if dynamic != nil {
+            let before = self
+            var plain = try compacted()
+            _ = try plain.apply(edit)
+            _ = try plain.enableDynamicTopology(symmetry: BrushSymmetry(mirror: [edit.axis], pivot: edit.pivot))
+            let change = SculptChange(from: before, to: &plain)
+            self = plain
+            return change
+        }
         let a = edit.axis == "x" ? 0 : edit.axis == "y" ? 1 : 2
         let sign: Float = edit.keep == .positive ? 1 : -1, plane = edit.pivot[a]
         let tolerance = 0.05 * topology.edgeLength, limit = tolerance * tolerance

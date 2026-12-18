@@ -103,7 +103,7 @@ extension Sculpt {
             let unit = InspectionView(yaw: yaw, pitch: pitch, target: target, size: 1, width: width, height: height)
             let camera = unit.camera, reach = length(V3(camera.position))
             let tall = tanf(camera.fovY * 0.5) * fill, wide = tall * unit.aspect
-            for v in 0..<vertexCount {
+            for v in 0..<vertexSlotCount where isVertexAlive(v) {
                 // A point this far to the side is inside the picture once the eye stands far enough back.
                 let offset = position(v) - target, depth = dot(offset, camera.forward)
                 let across = abs(dot(offset, camera.right)) / wide, along = abs(dot(offset, camera.up)) / tall

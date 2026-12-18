@@ -505,11 +505,12 @@ Select an object and press ⇧Tab, or use the hand button in the stage bar. On a
 | --- | --- |
 | drag | the brush in hand; Shift smooths with any brush; Command or the pen's eraser end inverts |
 | Option drag | orbit about where the last stroke ended |
-| 1 to 0, ⇧1 to ⇧3 | draw, draw sharp, clay, clay strips, layer, inflate, blob, crease, smooth, flatten; fill, scrape, pinch |
+| 1 to 0, ⇧1 to ⇧4 | draw, draw sharp, clay, clay strips, layer, inflate, blob, crease, smooth, flatten; fill, scrape, pinch, simplify |
 | G, ⇧G, K, N, T, ⇧T, ⇧R | grab, elastic, snake hook, nudge, thumb, twist, restore |
 | M, ⇧M | mask brush, face group brush |
 | B, L, R | box mask, lasso mask, transform |
-| ⇧B, P, I | form tool, landmark tool, measure tool |
+| ⇧B, ⇧L | box trim, lasso trim |
+| O, P, I | form tool, landmark tool, measure tool |
 | F, ⇧F | hold and move the pointer to set the radius or the strength; let go to keep it |
 | [ and ] | radius smaller and larger by 15%; with Shift, strength by 0.05 |
 | X, Y, Z | mirror on that axis, on or off |
@@ -626,7 +627,7 @@ Every sculpt capability calls one engine function in `Sources/Meridian`. Given t
 | Filter | `sculptFilter` (`kind`, `strength`, `count`, `groups`, `distance`, `size`, `octaves`, `seed`) | Filter panel (all 7 kinds, strength with live drag preview, passes, distance, size, octaves, seed) | `Sculpt.apply(_: SculptFilter)` |
 | Masked transform | `sculptTransform` (`move`, `axis`, `angle`, `scale`, `pivot`, `groups`) | Transform tool (`R`) gizmo and Transform panel (pivot, move, turn, scale) | `Sculpt.apply(_: SculptTransform)` |
 | Make symmetric | `sculptSymmetrize` (`axis`, `keep`, `pivot`) | Symmetry panel -> Make symmetric (+X onto -X, etc.) using symmetry pivot | `Sculpt.apply(_: SculptSymmetrize)` |
-| Combine form or asset | `sculptForm` (`form` or `source`+`part`+`position`/`yaw`/`pitch`/`roll`/`scale`, `mode` `add`/`carve`/`intersect`, `blend`, `group`, `size`, `smooth`, `symmetry`, `sharpAngle`) | Form tool (`⇧B`) gizmo and ghost, Form panel (primitives or project asset, mode, blend, group, size, smooth, symmetry, sharp angle) | `Sculpt.combined(with:_:_:group:blend:)`, `FormRecipe.build`, `Sculpt.transformFormMeshes` |
+| Combine form or asset | `sculptForm` (`form` or `source`+`part`+`position`/`yaw`/`pitch`/`roll`/`scale`, `mode` `add`/`carve`/`intersect`, `blend`, `group`, `size`, `smooth`, `symmetry`, `sharpAngle`) | Form tool (`O`) gizmo and ghost, Form panel (primitives or project asset, mode, blend, group, size, smooth, symmetry, sharp angle) | `Sculpt.combined(with:_:_:group:blend:)`, `FormRecipe.build`, `Sculpt.transformFormMeshes` |
 | Voxel remesh | `sculptRemesh` (`size` / `resolution` / `faces`, `project`, `smooth`, `adaptivity`, `symmetry`, `sharpAngle`, `subdivide`) | Remesh panel -> Voxel (size / resolution / faces, project, smooth, adaptivity, symmetry, sharp angle, preview cells, subdivide) | `Sculpt.voxelRemeshed(_:)`, `Sculpt.voxelRemeshPlan(_:)`, `Sculpt.subdivided(levels:)` |
 | Quad remesh (in place) | `sculptRemesh` (`quads` / `edgeLength`, `adaptive`, `sharpAngle`, `symmetry`, `subdivide`) | Remesh panel -> Quads (quads / edge length, adaptive, sharp angle, symmetry, subdivide) | `Sculpt.quadRemeshed(_:)`, `Sculpt.subdivided(levels:)` |
 | Subdivide in place | `sculptRemesh` (`subdivide` 1...6 alone) | Remesh panel -> Subdivide (levels 1...6) | `Sculpt.subdivided(levels:)` |
@@ -635,6 +636,10 @@ Every sculpt capability calls one engine function in `Sources/Meridian`. Given t
 | Checkpoints and undo/redo | `sculptCheckpoint` (`checkpoint`), `sculptUndo` / `sculptRedo` (`count` or `to`); session-only, not saved | Checkpoints panel (save, jump, remove) and History popover tags; session-only, not saved | `Sculpt.undo(_:)`, `Sculpt.redo(_:)`, `Sculpt.validateCheckpointName(_:)` |
 | Measure / probe | `sculptProbe` (`points` 1...64) | Measure tool (`I`) hover readout and clicked point chain, Measure panel | `Sculpt.probe(_:)`, `Sculpt.measureProbes(_:)` |
 | Compare outline | `sculptCompare` (`reference`, `view`, `background`, `tolerance`, `fit`, `size`, `gaps`, `png`) | Reference pictures -> Compare (per side, with fit, tolerance, size, gaps, snap view and viewport overlay) | `Sculpt.sideView(_:size:)`, `Sculpt.compare(sculpt:to:in:background:tolerance:fit:most:)` |
+| Dynamic topology on or off | `sculptDynamicTopology` (`enabled`, `symmetry`) | Dynamic topology panel -> Enable, Compact | `Sculpt.enableDynamicTopology(symmetry:)`, `Sculpt.disableDynamicTopology()` |
+| Detail while stroking, simplify brush | `sculptStrokes` (`detail` `{sizing, size, sizes, mode, timing, collapseRatio}` shared or per stroke, brush `simplify`) | Dynamic topology panel (sizing Relative / Constant / Pixels, detail, mode, when, collapse), Simplify tool (`⇧4`) | `Sculpt.apply(_: [SculptStroke])` with `SculptStroke.detail` |
+| Detail flood | `sculptDetailFlood` (`size`, `mode`, `collapseRatio`, `passes`, `symmetry`, `groups`, `holdBorders`) | Dynamic topology panel -> Flood fill | `Sculpt.apply(_: SculptDetailFlood)` |
+| Box / lasso trim | `sculptTrim` (`box` or `outline`, `view` or `lens`, `mode`, `orthographic`, `detail`, `group`) | Box trim (`⇧B`), Lasso trim (`⇧L`), Trim panel | `Sculpt.apply(_: SculptTrim)` |
 | Inspect sculpt | `sculptInfo` (`pivot`, `preview`) | Panel header counts, Shading bar, Mask/Group toggles, Landmarks, Checkpoints | `Sculpt.statistics()`, `Sculpt.symmetry(axis:pivot:)` |
 
 Checkpoints are never saved with the scene in either Studio or the agent; they belong to the session's undo history and are cleared when a new scene is opened, or dropped if later edits discard the redo branch or trim past the history budget.
@@ -666,9 +671,79 @@ Measured parity operations on Apple M5 Ultra (36 cores, release build, 129,912-f
 | `retopologizeMesh` / `Sculpt.retopologized` (2,000 quads, `x`) | 344 ms |
 | `sculptForm` (`source` asset add, `blend: 0.005`, `x`) | 776 ms |
 
+## Dynamic topology
+
+Dynamic topology is a triangle-only mode of `Sculpt` in which brushes refine and coarsen triangles inside the brush as a stroke runs, so long shapes pulled with `snakeHook` or `grab` stay evenly tessellated instead of stretching. Entering the mode splits every quad symmetrically into triangles and drops texture coordinates, reporting `quadsSplit` and `uvsDropped` in `SculptDynamicEntry`.
+
+### A worked example
+
+`SculptDynamicCommandTests.testDynamicTopologyDocExampleRuns` runs every `jsonl` block in this section in one session.
+
+```jsonl
+{"op":"sculptCreate","name":"hornHead","form":{"kind":"sphere","radius":0.12},"resolution":24}
+{"op":"sculptDynamicTopology","name":"hornHead","enabled":true,"symmetry":{"mirror":["x"]}}
+{"op":"sculptStrokes","name":"hornHead","symmetry":{"mirror":["x"]},"detail":{"sizing":"constant","size":0.008,"mode":"both"},"strokes":[{"brush":"snakeHook","stroke":{"radius":0.036,"strength":0.95,"spacing":0.15},"pinch":0.2,"path":{"points":[[0.055,0.095,0.015],[0.09,0.16,-0.02],[0.12,0.23,-0.01]],"curved":true}},{"brush":"snakeHook","stroke":{"radius":0.045,"strength":0.9,"spacing":0.15},"path":{"points":[[0,-0.005,0.115],[0,-0.015,0.19]]}},{"brush":"draw","stroke":{"radius":0.018,"strength":0.7},"path":{"points":[[0.015,0.055,0.105],[0.06,0.055,0.08]],"curved":true}}]}
+{"op":"sculptStrokes","name":"hornHead","symmetry":{"mirror":["x"]},"strokes":[{"brush":"simplify","stroke":{"radius":0.04,"strength":1},"detail":{"sizing":"constant","size":0.014,"mode":"coarsen"},"path":{"points":[[0.055,0.095,0.015]]}}]}
+{"op":"sculptDetailFlood","name":"hornHead","size":0.01,"mode":"refine","passes":2,"symmetry":{"mirror":["x"]}}
+{"op":"sculptTrim","name":"hornHead","box":[[0,0.8],[1,1]],"view":"front","orthographic":true,"detail":0.01}
+{"op":"sculptInfo","name":"hornHead"}
+```
+
+### Detail settings, brushes and operations
+
+A `SculptStroke` takes an optional `detail` object (`SculptDetail`). If `detail` is set on a plain sculpt, the first dab that hits enters dynamic topology automatically. Painting brushes (`mask` and `group`) ignore `detail`.
+
+| field | values | default | meaning |
+| --- | --- | --- | --- |
+| `sizing` | `constant`, `relative`, `perDab` | `constant` | `constant` uses metres, `relative` uses a share of the brush radius, `perDab` records one metre size per dab (used by Studio's pixel-size mode so strokes replay identically without the camera) |
+| `size` | 0.000001...1,000,000 m, or 0.01...2 radii for `relative` | 0.01 (0.2 for `relative`) | target maximum edge length; fallback for `perDab` |
+| `sizes` | up to 65,536 numbers in 0.000001...1,000,000 m | none | per-dab metre sizes when `sizing` is `perDab` |
+| `mode` | `refine`, `coarsen`, `both` | `both` | split long edges only, collapse short edges only, or both |
+| `timing` | `before`, `after`, `both` | `both` | when local remeshing runs relative to a dab's displacement |
+| `collapseRatio` | 0.1...0.49 | 0.4 | collapse edges shorter than `detail * collapseRatio` (strictly below 0.5 to prevent split-collapse oscillation) |
+
+Additional brush and operations:
+
+| item | what it does | fields |
+| --- | --- | --- |
+| `simplify` brush | refines, coarsens and flips triangles to `detail` without displacing vertices | uses `detail` and `strength` |
+| `sculptDynamicTopology` | turns dynamic topology on (splitting quads, dropping UVs) or off (compacting back to fixed topology) | `name`, `enabled`, optional `symmetry` |
+| `sculptDetailFlood` | brings the whole surface to one detail size, respecting masks and `groups` | `name`, `size`, `mode`, `collapseRatio`, `passes` 1...16, `symmetry`, `groups`, `holdBorders` |
+| `sculptTrim` | cuts a closed sculpt with a box or lasso swept along the view direction and closes the cut, transferring masks, groups and parts and putting the cap in its own group | `name`, `outline` (3...4096 `[u,v]`) or `box` (`[[u0,v0],[u1,v1]]`), `view` or `lens`, `mode` (`remove` or `keep`), `orthographic`, `detail`, `group` |
+
+In Studio, the **Dynamic topology** panel provides the enable toggle, sizing mode (`Relative`, `Constant`, `Pixels`), detail slider, mode, timing, collapse ratio, **Flood fill**, and **Compact**. While active, a hexagonal triangle patch of the target edge length is drawn at the cursor depth. The palette adds **Simplify** (`⇧4`), **Box trim** (`⇧B`) and **Lasso trim** (`⇧L`); holding Command during trim flips between remove and keep. Each operation, toggle, flood and trim records one `SculptStep` in Studio's undo history.
+
+### How it works
+
+While dynamic topology is active, `Sculpt` stores a packed corner table (12-byte triangles, 12-byte twin half-edges, and one canonical outgoing half-edge per vertex) inside the same copy-on-write 256-slot `SculptPages` used for positions. Splits, collapses and flips are O(1) local edits that reuse freed slots within the same page before appending, so only touched pages are copied for undo (`SculptChange`) and uploaded to `LiveMesh` (`SculptUpdate.trianglePages`). Collapses enforce the 2-manifold link condition, border-bridge prevention, minimum-angle preservation, and face-normal fold checks. Open borders stay borders, masks interpolate across splits and collapses, face groups and parts stay intact across splits and never flip across seams, and hidden groups (`groups`) are skipped. With mirror symmetry, candidate edges are grouped into mirror orbits and ordered by reflection-invariant length and midpoint keys, with exact reflected vertex placement so mirrored sides stay mirror images triangle for triangle. Two incremental paged AABB trees (`faceBVH` and `vertexBVH`) update only modified pages and insert new leaves with surface-area-guided balancing. `detailFlood` uses parallel red-green (1-to-2, 1-to-3, 1-to-4) subdivision for splitting so million-triangle surfaces refine in one pass. `SculptTrim` extrudes the validated simple polygon along the `SculptLens` frustum (or parallel to `forward` when `orthographic` is true), runs exact `Mesh.boolean`, transfers attributes via source-triangle barycentrics, and optionally refines the cap.
+
+### Measured dynamic topology costs
+
+Apple M5 Ultra (36 cores), release build (`MERIDIAN_SCULPT_BENCHMARKS=1 swift test -c release --filter 'MeridianTests.SculptDynamicBenchmarks'`). Best and median of three runs (five inner iterations per dab, three for `detailFlood`):
+
+| what | result |
+| --- | --- |
+| enter dynamic topology on 98,304 quads (196,608 triangles) | 10.7 ms best, 11.0 ms median |
+| `draw` dab over 21,184 triangles in reach, `refine` after, `size` = 1.18× local median edge (+12,672 triangles, 1.60× local density) | 6.87 ms best, 7.00 ms median |
+| `draw` dab over 21,184 triangles in reach, `both` before and after, `size` = 1.18× local median edge (+12,120 triangles) | 8.61 ms best, 8.85 ms median |
+| `draw` dab over 21,184 triangles in reach, heavy `refine` before, `size` = 0.90× local median edge (+45,104 triangles, 3.13× local density) | 17.5 ms best, 17.8 ms median |
+| `detailFlood` 1,002,252 to 2,688,648 triangles (2.68× density, 1 pass, `mode: .both`) | 106.3 ms best, 114.1 ms median |
+| stored page and topology memory at 1,002,252 triangles (compacted) | 44.6 MiB dynamic vs 59.7 MiB plain (0.75×) |
+
+Memory is lower than a plain `Sculpt` of the same triangle count because 12-byte packed corner-table triangles and twins replace the fixed-topology 16-byte face array and full ring/spoke/adjacency tables (`SculptTopology.empty` is shared while dynamic mode is active).
+
+### Dynamic topology limits
+
+- Texture coordinates are dropped on entering dynamic topology and do not come back when leaving it (undoing the entry step restores them).
+- Saving writes the compacted version 1 `.sculpt` file without dead slots; loading it back opens it as a plain triangle sculpt until dynamic topology is enabled again.
+- Exact triangle-for-triangle symmetry applies to mirror-plane symmetry (`x`, `y`, `z`); radial symmetry and asymmetric inputs remesh without mirror-orbit pairing.
+- `SculptTrim` requires a closed sculpt and a simple non-self-intersecting outline, and refuses cuts that would remove the entire surface.
+- While dynamic topology is active, `vertexCount` and `faceCount` count live elements; `vertexSlotCount`, `faceSlotCount`, `isVertexAlive(_:)` and `isFaceAlive(_:)` inspect the underlying paged slots, which may contain dead slots until `disableDynamicTopology()`.
+- A sculpt with subdivision levels (see `Docs/Multires.md`) refuses dynamic topology, detail flood, trim, and strokes with `detail` or the `simplify` brush in both Studio and the agent, because they rebuild its faces. Export a level first.
+
 ## Limits
 
-- The number of vertices and how they join never changes under a brush. There is no dynamic topology; a part pulled far out of the surface, as `snakeHook` and `grab` can, has long faces until `sculptForm` or `sculptRemesh` rebuilds the skin, which renumbers every vertex.
+- In fixed-topology mode the number of vertices and how they join never changes under a brush. Enable dynamic topology (`SculptDetail` / `sculptDynamicTopology`) for local refinement and coarsening under the brush.
 - A voxel rebuild makes at most 1,048,576 quads, so a form on a sculpt of about a million faces needs a coarser `size` than its own.
 - Undo history, checkpoints and hidden face groups belong to the session and are not saved in either Studio or the agent.
 - Studio's Form panel builds single primitive nodes or combines an existing asset; multi-node CSG `FormNode` trees are authored through `sculptForm` or `generateForm` first.

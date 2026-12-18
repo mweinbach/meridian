@@ -66,10 +66,11 @@ public struct SculptMotion: Sendable, Equatable {
 extension Sculpt {
     /// Mean curvature at a vertex from its ring of neighbors, 1/m.
     public func curvature(at v: Int) -> Float {
+        guard isVertexAlive(v) else { return 0 }
         let view = view, p = view.position(v), n = view.normal(v)
         var along = 0.0, spread = 0.0
-        for k in view.rings(v) {
-            let d = view.position(Int(view.ring[k])) - p
+        view.forEachNeighbor(v) { u, _ in
+            let d = view.position(Int(u)) - p
             along += Double(dot(d, n))
             spread += Double(dot(d, d))
         }
@@ -93,9 +94,10 @@ extension Sculpt {
         let c = hit.vertices, w = hit.weights
         let a = Int(c.x), b = Int(c.y), d = Int(c.z)
         let blendedMask = mask(a) * w.x + mask(b) * w.y + mask(d) * w.z
-        let bend = curvature(at: hit.position, normal: hit.normal, within: 3 * topology.edgeLength)
+        let edge = max(edgeLength, 1e-7)
+        let bend = curvature(at: hit.position, normal: hit.normal, within: 3 * edge)
         // Start a little under the surface so the ray does not meet the face it leaves.
-        let step = max(topology.edgeLength * 0.01, 1e-7)
+        let step = max(edge * 0.01, 1e-7)
         let far = raycast(from: hit.position - hit.normal * step, direction: -hit.normal)
         return SculptProbe(position: hit.position, normal: hit.normal, face: hit.face, group: group(hit.face), mask: blendedMask,
                            curvature: bend, thickness: far.map { $0.distance + step },
@@ -104,38 +106,56 @@ extension Sculpt {
 
     /// Counts, bounds, edge lengths, mask coverage and face groups.
     public func statistics() -> SculptStatistics {
-        let view = view, n = vertexCount
+        let view = view, n = vertexSlotCount, m = faceSlotCount, liveN = vertexCount
         var edges = 0, total = 0.0, shortest = Float.infinity, longest: Float = 0
         var masked = 0, held = 0.0, borders = 0
-        for v in 0..<n {
+        for v in 0..<n where view.isAlive(v) {
             let p = view.vertex(v)
             if p.w > 0 { masked += 1 }
             held += Double(p.w)
             if view.isBorder(v) { borders += 1 }
-            for k in view.rings(v) where Int(view.ring[k]) > v {
-                let d = length(view.position(Int(view.ring[k])) - p.xyz)
-                edges += 1
-                total += Double(d)
-                shortest = min(shortest, d)
-                longest = max(longest, d)
+            view.forEachNeighbor(v) { u, _ in
+                if Int(u) > v {
+                    let d = length(view.position(Int(u)) - p.xyz)
+                    edges += 1
+                    total += Double(d)
+                    shortest = min(shortest, d)
+                    longest = max(longest, d)
+                }
             }
         }
         var found: [Int32: (faces: Int, sum: D3, low: V3, high: V3)] = [:]
-        for f in 0..<faceCount {
-            let c = view.faces[f], sides = c.w < 0 ? 3 : 4
-            var centre = V3.zero, low = V3(repeating: .infinity), high = V3(repeating: -.infinity)
-            for k in 0..<sides {
-                let p = view.position(Int(c[k]))
-                centre += p
-                low = pointwiseMin(low, p)
-                high = pointwiseMax(high, p)
+        if let dv = view.dynamic {
+            for f in 0..<m {
+                let t = dv.tri(f)
+                guard t.x >= 0 else { continue }
+                let pa = view.position(Int(t.x)), pb = view.position(Int(t.y)), pc = view.position(Int(t.z))
+                let centre = (pa + pb + pc) / 3
+                let low = pointwiseMin(pointwiseMin(pa, pb), pc), high = pointwiseMax(pointwiseMax(pa, pb), pc)
+                let key = groups[f]
+                if let old = found[key] {
+                    found[key] = (old.faces + 1, old.sum + D3(centre), pointwiseMin(old.low, low), pointwiseMax(old.high, high))
+                } else {
+                    found[key] = (1, D3(centre), low, high)
+                }
             }
-            centre /= Float(sides)
-            let key = groups[f]
-            if let old = found[key] {
-                found[key] = (old.faces + 1, old.sum + D3(centre), pointwiseMin(old.low, low), pointwiseMax(old.high, high))
-            } else {
-                found[key] = (1, D3(centre), low, high)
+        } else {
+            for f in 0..<m {
+                let c = view.faces[f], sides = c.w < 0 ? 3 : 4
+                var centre = V3.zero, low = V3(repeating: .infinity), high = V3(repeating: -.infinity)
+                for k in 0..<sides {
+                    let p = view.position(Int(c[k]))
+                    centre += p
+                    low = pointwiseMin(low, p)
+                    high = pointwiseMax(high, p)
+                }
+                centre /= Float(sides)
+                let key = groups[f]
+                if let old = found[key] {
+                    found[key] = (old.faces + 1, old.sum + D3(centre), pointwiseMin(old.low, low), pointwiseMax(old.high, high))
+                } else {
+                    found[key] = (1, D3(centre), low, high)
+                }
             }
         }
         let list = found.keys.sorted().map { key -> SculptStatistics.Group in
@@ -143,9 +163,9 @@ extension Sculpt {
             return SculptStatistics.Group(group: key, faces: g.faces, center: V3(g.sum / Double(g.faces)), low: g.low, high: g.high)
         }
         let box = bounds
-        return SculptStatistics(vertices: n, faces: faceCount, triangles: triangleCount, edges: edges, low: box.low, high: box.high,
+        return SculptStatistics(vertices: liveN, faces: faceCount, triangles: triangleCount, edges: edges, low: box.low, high: box.high,
                                 shortestEdge: edges > 0 ? shortest : 0, meanEdge: edges > 0 ? Float(total / Double(edges)) : 0,
-                                longestEdge: longest, masked: masked, maskCoverage: Float(held / Double(max(1, n))), groups: list,
+                                longestEdge: longest, masked: masked, maskCoverage: Float(held / Double(max(1, liveN))), groups: list,
                                 borderVertices: borders, hasSavedForm: storesBase)
     }
 
@@ -154,6 +174,22 @@ extension Sculpt {
     /// `pivot`, and measure how far each lands from the surface.
     public func symmetry(axis: Int, pivot: Float = 0, samples: Int = 4096) -> SculptSymmetry {
         precondition((0...2).contains(axis) && samples > 0)
+        if let d = dynamic, !d.isCompact {
+            let live = (0..<d.vertexSlotCount).filter { d.vertexCorner[$0] >= 0 }
+            let step = max(1, live.count / samples), count = (live.count + step - 1) / step
+            let distances = formParallelMap(count, threads: count > 256 ? ProcessInfo.processInfo.activeProcessorCount : 1) { i -> Float in
+                var p = position(live[i * step])
+                p[axis] = 2 * pivot - p[axis]
+                return closest(to: p)?.distance ?? 0
+            }
+            var total = 0.0, largest: Float = -1, worst = 0
+            for (i, dist) in distances.enumerated() {
+                total += Double(dist)
+                if dist > largest { (largest, worst) = (dist, i) }
+            }
+            return SculptSymmetry(samples: count, mean: Float(total / Double(max(1, count))), largest: max(0, largest),
+                                  worst: live.isEmpty ? .zero : position(live[worst * step]))
+        }
         let step = max(1, vertexCount / samples), count = (vertexCount + step - 1) / step
         let distances = [Float](unsafeUninitializedCapacity: count) { buffer, done in
             nonisolated(unsafe) let out = buffer.baseAddress!
@@ -176,12 +212,12 @@ extension Sculpt {
     /// What differs from an earlier state of the same surface, or nil when
     /// `before` has other vertices, as after a remesh.
     public func motion(since before: Sculpt) -> SculptMotion? {
-        guard before.topology === topology else { return nil }
+        guard sharesTopology(with: before) else { return nil }
         var moved = 0, masks = 0, total = 0.0, largest: Float = 0
         var low = V3(repeating: .infinity), high = V3(repeating: -.infinity)
         for page in vertices.replaced(since: before.vertices) {
             let old = before.vertices.table[page], new = vertices.table[page]
-            for v in vertices.range(page) {
+            for v in vertices.range(page) where isVertexAlive(v) {
                 let a = old[v & 255], b = new[v & 255]
                 if a.w != b.w { masks += 1 }
                 guard a.xyz != b.xyz else { continue }
@@ -196,7 +232,7 @@ extension Sculpt {
         var regrouped = 0
         for page in groups.replaced(since: before.groups) {
             let old = before.groups.table[page], new = groups.table[page]
-            for f in groups.range(page) where old[f & 255] != new[f & 255] { regrouped += 1 }
+            for f in groups.range(page) where isFaceAlive(f) && old[f & 255] != new[f & 255] { regrouped += 1 }
         }
         return SculptMotion(moved: moved, largest: largest, mean: moved > 0 ? Float(total / Double(moved)) : 0,
                             low: moved > 0 ? low : nil, high: moved > 0 ? high : nil, masks: masks, groups: regrouped)
@@ -221,7 +257,7 @@ extension Sculpt {
     /// `before`, above 0 outside it. `full` is the distance tinted at full
     /// strength, by default the largest there is.
     public func difference(since before: Sculpt, full: Float? = nil) -> SculptDifference {
-        let n = vertexCount, same = before.topology === topology
+        let n = vertexSlotCount, same = sharesTopology(with: before)
         let changed = same ? Set(vertices.replaced(since: before.vertices)) : []
         let view = view, old = before.view
         let signed = [Float](unsafeUninitializedCapacity: n) { buffer, done in
@@ -229,6 +265,10 @@ extension Sculpt {
             sculptParallel(pageCount, grain: 8) { page in
                 for v in view.range(page) {
                     var d: Float = 0
+                    if !view.isAlive(v) {
+                        (out + v).initialize(to: 0)
+                        continue
+                    }
                     if same {
                         if changed.contains(page) {
                             let step = view.position(v) - old.position(v)
@@ -263,7 +303,7 @@ extension Sculpt {
     /// The mask as tints: held vertices turn a deep blue, so a mask reads at a glance in any shading.
     public func maskTints() -> [VertexTint] {
         let view = view, held = V3(0.06, 0.12, 0.55)
-        return (0..<vertexCount).map { VertexTint(color: held, strength: 0.8 * view.vertex($0).w) }
+        return (0..<vertexSlotCount).map { view.isAlive($0) ? VertexTint(color: held, strength: 0.8 * view.vertex($0).w) : .none }
     }
 
     /// Face groups as tints, each group a hue of its own; a vertex takes the lowest-numbered face around it.
@@ -271,21 +311,23 @@ extension Sculpt {
         let view = view
         var slot: [Int32: Int] = [:]
         for (i, key) in Set(faceGroups).sorted().enumerated() { slot[key] = i }
-        return (0..<vertexCount).map { v in
+        return (0..<vertexSlotCount).map { v in
+            guard view.isAlive(v) else { return .none }
             var face = Int32.max
-            for k in view.rings(v) where view.spokes[k] >= 0 { face = min(face, view.spokes[k]) }
+            view.forEachNeighbor(v) { _, f in if f >= 0 { face = min(face, f) } }
             return face == .max ? .none : VertexTint.group(slot[groups[Int(face)]] ?? 0)
         }
     }
 
-    /// The drawable mesh with one tint per vertex laid over it, for a modeling view.
+    /// The drawable mesh with one tint per vertex slot laid over it, for a modeling view.
     public func mesh(tints: [VertexTint]) throws -> Mesh {
-        guard tints.count == vertexCount else {
-            throw ModelingError("A tinted sculpt takes one tint per vertex: \(vertexCount), not \(tints.count)")
+        let n = vertexSlotCount
+        guard tints.count == n else {
+            throw ModelingError("A tinted sculpt takes one tint per vertex: \(n), not \(tints.count)")
         }
-        let extras = topology.layout.extras
+        let extras = dynamic == nil ? topology.layout.extras : []
         var live = try LiveMesh(mesh())
-        try live.tint([0..<(vertexCount + extras.count)], with: tints + extras.map { tints[Int($0)] })
+        try live.tint([0..<(n + extras.count)], with: tints + extras.map { tints[Int($0)] })
         return live.mesh
     }
 }
@@ -295,15 +337,20 @@ extension Sculpt {
 extension Sculpt {
     /// Bytes `fileData()` would have, without making them.
     public var fileByteCount: Int {
-        let n = vertexCount, m = faceCount, t = topology
+        let n = vertexCount, m = faceCount
+        if let d = dynamic {
+            let parts = d.parts.count > 0 ? (2 * m + 3) & ~3 : 0
+            return Self.fileHeader + 16 * n + 20 * m + parts + (storesBase ? 16 * n : 0)
+        }
+        let t = topology
         let parts = t.parts.count > 0 ? (2 * m + 3) & ~3 : 0
         return Self.fileHeader + 16 * n + 20 * m + parts + (t.uvs.count > 0 ? 32 * m : 0) + (storesBase ? 16 * n : 0)
     }
 
-    /// Everything that differs from an earlier state with the same vertices,
-    /// as one change that `undo` and `redo` take. Nil when `before` has other vertices.
+    /// Everything that differs from an earlier state of the same sculpt lineage,
+    /// as one change that `undo` and `redo` take. Nil when `before` is an unrelated surface.
     public mutating func change(since before: Sculpt) -> SculptChange? {
-        before.topology === topology ? SculptChange(from: before, to: &self) : nil
+        sharesDynamicLineage(with: before) ? SculptChange(from: before, to: &self) : nil
     }
 }
 

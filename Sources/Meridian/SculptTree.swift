@@ -19,6 +19,7 @@ extension Sculpt {
     public func raycast(from origin: V3, direction: V3, within reach: Float = .greatestFiniteMagnitude, frontOnly: Bool = false) -> Hit? {
         let d = normalized(direction)
         guard d != .zero else { return nil }
+        if let dyn = dynamic { return dynamicRaycast(dyn, from: origin, direction: d, within: reach, frontOnly: frontOnly) }
         let view = view, ray = TriangleRay(origin, d), slabs = RaySlabs(origin, d), table = boxes.table
         var limit = reach, best: (face: Int, corners: SIMD3<Int32>, weights: V3)?
         func entry(_ node: Int) -> Float {
@@ -60,6 +61,7 @@ extension Sculpt {
 
     /// The nearest point of the surface, or nil when none lies within `reach`.
     public func closest(to p: V3, within reach: Float = .greatestFiniteMagnitude) -> Hit? {
+        if let dyn = dynamic { return dynamicClosest(dyn, to: p, within: reach) }
         let view = view, table = boxes.table
         var limit = reach, best: (face: Int, corners: SIMD3<Int32>, weights: V3)?
         func gap(_ node: Int) -> Float {
@@ -96,6 +98,7 @@ extension Sculpt {
         let view = view
         return pages(within: radius, of: p).flatMap { page in
             view.range(page).filter { v in
+                guard view.isAlive(v) else { return false }
                 let d = view.position(v) - p
                 return dot(d, d) <= radius * radius
             }
@@ -104,6 +107,7 @@ extension Sculpt {
 
     /// Pages whose box comes within `radius` of a point, ascending.
     func pages(within radius: Float, of p: V3) -> [Int] {
+        if let dyn = dynamic { return dyn.vertexBVH.pages(within: radius, of: p) }
         let table = boxes.table
         var found: [Int] = [], stack = [1]
         while let node = stack.popLast() {
@@ -116,6 +120,80 @@ extension Sculpt {
             stack.append(2 * node)
         }
         return found
+    }
+
+    private func dynamicRaycast(_ dyn: SculptDynamic, from origin: V3, direction d: V3, within reach: Float, frontOnly: Bool) -> Hit? {
+        guard dyn.faceBVH.root >= 0 else { return nil }
+        let view = view, ray = TriangleRay(origin, d), slabs = RaySlabs(origin, d), table = dyn.faceBVH.nodes.table
+        let faces = dyn.faces.table
+        var limit = reach, best: (face: Int, corners: SIMD3<Int32>, weights: V3)?
+        func entry(_ idx: Int32) -> Float {
+            let n = table[Int(idx) >> 8][Int(idx) & 255]
+            return n.low.x > n.high.x ? .infinity : slabs.entry(n.bounds, 0, limit)
+        }
+        var stack: [(node: Int32, entry: Float)] = []
+        if entry(dyn.faceBVH.root).isFinite { stack.append((dyn.faceBVH.root, 0)) }
+        while let top = stack.popLast() {
+            guard top.entry <= limit else { continue }
+            let n = table[Int(top.node) >> 8][Int(top.node) & 255]
+            if n.isLeaf {
+                let fp = Int(n.right), r = dyn.faces.range(fp), ft = faces[fp]
+                for i in 0..<r.count {
+                    let t = ft[i]
+                    guard t.x >= 0 else { continue }
+                    let f = r.lowerBound + i
+                    let a = Int(t.x), b = Int(t.y), c = Int(t.z)
+                    let p = view.position(a), q = view.position(b), rr = view.position(c)
+                    guard let (distance, w) = ray.intersect(p, q, rr, 0, limit),
+                          distance < limit || best == nil || f < best!.face,
+                          !frontOnly || dot(cross(q - p, rr - p), d) < 0 else { continue }
+                    limit = distance
+                    best = (f, SIMD3(t.x, t.y, t.z), w)
+                }
+                continue
+            }
+            let near = entry(n.left), far = entry(n.right)
+            let first = near <= far ? (n.left, near) : (n.right, far)
+            let second = near <= far ? (n.right, far) : (n.left, near)
+            if second.1.isFinite { stack.append(second) }
+            if first.1.isFinite { stack.append(first) }
+        }
+        return best.map { hit(view, $0.face, $0.corners, $0.weights, limit) }
+    }
+
+    private func dynamicClosest(_ dyn: SculptDynamic, to p: V3, within reach: Float) -> Hit? {
+        guard dyn.faceBVH.root >= 0 else { return nil }
+        let view = view, table = dyn.faceBVH.nodes.table, faces = dyn.faces.table
+        var limit = reach, best: (face: Int, corners: SIMD3<Int32>, weights: V3)?
+        func gap(_ idx: Int32) -> Float {
+            let n = table[Int(idx) >> 8][Int(idx) & 255]
+            guard n.low.x <= n.high.x else { return .infinity }
+            let d = pointwiseMax(pointwiseMax(n.low - p, p - n.high), .zero)
+            return length(d)
+        }
+        var stack: [(node: Int32, gap: Float)] = [(dyn.faceBVH.root, gap(dyn.faceBVH.root))]
+        while let top = stack.popLast() {
+            guard top.gap <= limit * (1 + 4 * Float.ulpOfOne) else { continue }
+            let n = table[Int(top.node) >> 8][Int(top.node) & 255]
+            if n.isLeaf {
+                let fp = Int(n.right), r = dyn.faces.range(fp), ft = faces[fp]
+                for i in 0..<r.count {
+                    let t = ft[i]
+                    guard t.x >= 0 else { continue }
+                    let f = r.lowerBound + i
+                    let pa = view.position(Int(t.x)), pb = view.position(Int(t.y)), pc = view.position(Int(t.z))
+                    let (w, distance) = TriangleGrid.closest(p, pa, pb, pc)
+                    guard distance < limit || (distance == limit && (best == nil || f < best!.face)) else { continue }
+                    limit = distance
+                    best = (f, SIMD3(t.x, t.y, t.z), w)
+                }
+                continue
+            }
+            let near = gap(n.left), far = gap(n.right)
+            stack.append(near <= far ? (n.right, far) : (n.left, near))
+            stack.append(near <= far ? (n.left, near) : (n.right, far))
+        }
+        return best.map { hit(view, $0.face, $0.corners, $0.weights, limit) }
     }
 }
 

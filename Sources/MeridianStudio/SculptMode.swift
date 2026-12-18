@@ -72,6 +72,7 @@ struct SculptBrushSettings: Codable, Equatable {
         var settings = SculptBrushSettings()
         switch brush {
         case .grab, .elastic, .snakeHook, .thumb, .mask, .group, .restore: settings.strength = 1
+        case .simplify: settings.strength = 0.5
         case .inflate: settings.strength = 0.3
         case .crease, .blob: settings.strength = 0.4
         case .clay, .clayStrips, .flatten, .fill, .scrape, .smooth: settings.strength = 0.6
@@ -86,14 +87,16 @@ struct SculptBrushSettings: Codable, Equatable {
     func pressure(_ raw: Float) -> Float { BrushSample.curvedPressure(raw, curve: pressureCurve) }
 }
 
-/// What the pointer does in sculpt mode: a brush, a mask drawn as an outline, or the transform handles.
+/// What the pointer does in sculpt mode: a brush, an outline mask or trim, or the transform handles.
 enum SculptTool: Hashable {
     case brush(SculptBrush)
     case boxMask, lassoMask
+    case boxTrim, lassoTrim
     case transform
     case form, landmark, measure
 
     var brush: SculptBrush? { if case .brush(let brush) = self { brush } else { nil } }
+    var isTrim: Bool { self == .boxTrim || self == .lassoTrim }
 }
 
 /// A tool as the palette lists it: its name, its symbol and its key.
@@ -128,6 +131,8 @@ struct SculptToolEntry: Equatable {
                         hint: "Lower what is above the area's plane"),
         SculptToolEntry(tool: .brush(.pinch), title: "Pinch", symbol: "arrow.down.right.and.arrow.up.left", key: "3", shift: true,
                         hint: "Draw vertices toward the stroke"),
+        SculptToolEntry(tool: .brush(.simplify), title: "Simplify", symbol: "triangle", key: "4", shift: true,
+                        hint: "Refine or coarsen triangles to the dynamic topology detail size"),
         SculptToolEntry(tool: .brush(.grab), title: "Grab", symbol: "hand.raised", key: "g", hint: "Drag what was under the press"),
         SculptToolEntry(tool: .brush(.elastic), title: "Elastic", symbol: "hand.draw", key: "g", shift: true,
                         hint: "Drag as through an elastic solid"),
@@ -143,8 +148,12 @@ struct SculptToolEntry: Equatable {
                         hint: "Paint a face group"),
         SculptToolEntry(tool: .boxMask, title: "Box mask", symbol: "rectangle.dashed", key: "b", hint: "Mask what a dragged box covers"),
         SculptToolEntry(tool: .lassoMask, title: "Lasso mask", symbol: "lasso", key: "l", hint: "Mask what a drawn outline covers"),
+        SculptToolEntry(tool: .boxTrim, title: "Box trim", symbol: "crop", key: "b", shift: true,
+                        hint: "Cut away what a dragged box covers and close the cut. Command keeps the inside"),
+        SculptToolEntry(tool: .lassoTrim, title: "Lasso trim", symbol: "scissors", key: "l", shift: true,
+                        hint: "Cut away what a drawn outline covers and close the cut. Command keeps the inside"),
         SculptToolEntry(tool: .transform, title: "Transform", symbol: "move.3d", key: "r", hint: "Move, turn and size what the mask leaves free"),
-        SculptToolEntry(tool: .form, title: "Form", symbol: "cube.transparent", key: "b", shift: true, hint: "Add, carve or intersect a form or asset"),
+        SculptToolEntry(tool: .form, title: "Form", symbol: "cube.transparent", key: "o", hint: "Add, carve or intersect a form or asset"),
         SculptToolEntry(tool: .landmark, title: "Landmark", symbol: "mappin", key: "p", hint: "Place or drag named points on the surface"),
         SculptToolEntry(tool: .measure, title: "Measure", symbol: "ruler", key: "i", hint: "Read curvature, thickness, distances and angles"),
     ]
@@ -186,6 +195,82 @@ struct SculptTransformDraft: Equatable {
     var scale = V3(repeating: 1)
 
     var isIdentity: Bool { move == .zero && turn == .zero && scale == V3(repeating: 1) }
+}
+
+/// Dynamic topology controls kept in the sculpt panel. `pixels` converts to `SculptDetail.Sizing.perDab`
+/// using the cursor depth on each pointer sample so recorded strokes replay identically without the camera.
+struct SculptDetailDraft: Codable, Equatable {
+    enum Sizing: String, Codable, CaseIterable {
+        case relative, constant, pixels
+
+        var title: String {
+            switch self {
+            case .relative: "Relative"
+            case .constant: "Constant"
+            case .pixels: "Pixels"
+            }
+        }
+    }
+
+    var enabled = false
+    var sizing = Sizing.relative
+    /// Share of brush radius (0.01...2) when `relative`.
+    var relative: Float = 0.2
+    /// Target edge length in metres when `constant`.
+    var constant: Float = 0.01
+    /// Target edge length in screen pixels (2...64) at the cursor depth when `pixels`.
+    var pixels: Float = 12
+    var mode = SculptDetail.Mode.both
+    var timing = SculptDetail.Timing.both
+    var collapseRatio: Float = 0.4
+    /// Optional status note from the most recent entry into dynamic topology.
+    var entryNote: String?
+
+    enum CodingKeys: String, CodingKey { case enabled, sizing, relative, constant, pixels, mode, timing, collapseRatio }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        sizing = try c.decodeIfPresent(Sizing.self, forKey: .sizing) ?? .relative
+        relative = min(2, max(0.01, try c.decodeIfPresent(Float.self, forKey: .relative) ?? 0.2))
+        constant = min(1e6, max(1e-6, try c.decodeIfPresent(Float.self, forKey: .constant) ?? 0.01))
+        pixels = min(64, max(2, try c.decodeIfPresent(Float.self, forKey: .pixels) ?? 12))
+        mode = try c.decodeIfPresent(SculptDetail.Mode.self, forKey: .mode) ?? .both
+        timing = try c.decodeIfPresent(SculptDetail.Timing.self, forKey: .timing) ?? .both
+        collapseRatio = min(0.49, max(0.1, try c.decodeIfPresent(Float.self, forKey: .collapseRatio) ?? 0.4))
+    }
+
+    /// Target edge length in object-space metres at a point where 1 object metre covers `pixelsPerMeter` pixels.
+    func meters(radius: Float, pixelsPerMeter: Float?) -> Float {
+        switch sizing {
+        case .relative: return max(1e-6, radius * relative)
+        case .constant: return max(1e-6, constant)
+        case .pixels:
+            let ppm = max(pixelsPerMeter ?? 100, 1e-4)
+            return max(1e-6, min(1e6, pixels / ppm))
+        }
+    }
+
+    /// Engine `SculptDetail` recorded on a `SculptStroke`.
+    func engine(fallbackMeters: Float) -> SculptDetail {
+        switch sizing {
+        case .relative:
+            return SculptDetail(sizing: .relative, size: min(2, max(0.01, relative)), mode: mode, timing: timing, collapseRatio: collapseRatio)
+        case .constant:
+            return SculptDetail(sizing: .constant, size: min(1e6, max(1e-6, constant)), mode: mode, timing: timing, collapseRatio: collapseRatio)
+        case .pixels:
+            return SculptDetail(sizing: .perDab, size: min(1e6, max(1e-6, fallbackMeters)), mode: mode, timing: timing, collapseRatio: collapseRatio)
+        }
+    }
+}
+
+struct SculptTrimDraft: Equatable {
+    var mode = SculptTrim.Mode.remove
+    var orthographic = false
+    /// When true, retriangulate the cut cap to the active dynamic topology detail size.
+    var refineCap = true
 }
 
 struct SculptRemeshDraft: Equatable {
@@ -260,6 +345,7 @@ struct SculptModeFile: Codable, Equatable {
     var brushes: [String: SculptBrushSettings] = [:]
     var symmetry = BrushSymmetry.none
     var references: [SculptReference] = []
+    var detail: SculptDetailDraft?
 
     static func url(in root: URL) -> URL { root.appendingPathComponent(".meridian/sculpt-mode.json") }
 
@@ -306,6 +392,8 @@ struct SculptMode: Equatable {
     var filter = SculptFilterDraft()
     var transform = SculptTransformDraft()
     var form = SculptFormDraft()
+    var detail = SculptDetailDraft()
+    var trim = SculptTrimDraft()
     var remesh = SculptRemeshDraft()
     var extract = SculptExtractDraft()
     var compare = SculptCompareDraft()
@@ -327,7 +415,10 @@ struct SculptMode: Equatable {
     var current: SculptBrushSettings { settings(tool.brush ?? .mask) }
 
     var file: SculptModeFile {
-        var file = SculptModeFile(symmetry: symmetry, references: references)
+        var cleanDetail = detail
+        cleanDetail.entryNote = nil
+        var file = SculptModeFile(symmetry: symmetry, references: references,
+                                  detail: cleanDetail == SculptDetailDraft() ? nil : cleanDetail)
         for (brush, settings) in brushes where settings != .standard(brush) { file.brushes[brush.rawValue] = settings }
         return file
     }
@@ -337,6 +428,7 @@ struct SculptMode: Equatable {
         for (name, settings) in file.brushes { if let brush = SculptBrush(rawValue: name) { brushes[brush] = settings } }
         symmetry = (try? file.symmetry.validate()) == nil ? .none : file.symmetry
         references = file.references
+        detail = file.detail ?? SculptDetailDraft()
     }
 }
 #endif

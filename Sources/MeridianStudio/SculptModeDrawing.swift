@@ -116,6 +116,20 @@ extension Editor {
                 path.close()
             }
             stroke(path, erasing ? erase : .white, 1.2, dashed: true)
+        case .trimBox(let start, let end, let keep):
+            let low = pointwiseMin(start, end), high = pointwiseMax(start, end)
+            let trimColor = keep ? tint : NSColor(srgbRed: 1, green: 0.72, blue: 0.28, alpha: 1)
+            stroke(NSBezierPath(rect: CGRect(x: CGFloat(low.x), y: CGFloat(low.y), width: CGFloat(high.x - low.x), height: CGFloat(high.y - low.y))),
+                   trimColor, 1.4, dashed: true)
+        case .trimLasso(let points, let keep):
+            let path = NSBezierPath()
+            if let first = points.first {
+                path.move(to: point(first))
+                for p in points.dropFirst() { path.line(to: point(p)) }
+                path.close()
+            }
+            let trimColor = keep ? tint : NSColor(srgbRed: 1, green: 0.72, blue: 0.28, alpha: 1)
+            stroke(path, trimColor, 1.4, dashed: true)
         case .adjust(let strength, let from, _):
             let value = strength ? mode.current.strength : mode.radius
             if !strength, let hover = bench.hover {
@@ -144,6 +158,9 @@ extension Editor {
             }
         }
         if mode.remesh.plan != nil, let hover = bench.hover { drawCells(mode, at: hover.point, view: view, stroke: stroke) }
+        if (mode.detail.enabled || mode.tool == .brush(.simplify)), bench.gesture == nil, !playing, let hover = bench.hover {
+            drawDetailPreview(mode, at: hover.point, view: view, stroke: stroke)
+        }
         // The tool in hand beside the pointer.
         if let cursor = bench.cursor, bench.gesture == nil, !playing {
             let entry = SculptToolEntry.entry(mode.tool)
@@ -173,6 +190,33 @@ extension Editor {
             }
         }
         stroke(path, NSColor(srgbRed: 1, green: 0.74, blue: 0.36, alpha: 1), 1, false)
+    }
+
+    /// A small equilateral-triangle patch of the dynamic topology detail size at the cursor's depth.
+    private func drawDetailPreview(_ mode: SculptMode, at point: V3, view: ViewRays, stroke: (NSBezierPath, NSColor, CGFloat, Bool) -> Void) {
+        let ppm = sculptPixels(1, at: point, view: view)
+        let detailMeters = mode.detail.meters(radius: mode.radius, pixelsPerMeter: ppm)
+        let size = Double(detailMeters * Float(sculptPose?.scale.x ?? 1))
+        let h = size * 0.8660254
+        let center = sculptWorldPoint(point), right = D3(view.camera.right), up = D3(view.camera.up)
+        let path = NSBezierPath()
+        func proj(_ x: Double, _ y: Double) -> CGPoint? {
+            view.project(center + right * x + up * y).map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
+        }
+        // Two-row hexagonal cluster of equilateral triangles centered at the cursor.
+        let rings: [[(Double, Double)]] = [
+            [(-size, 0), (-size * 0.5, h), (0, 0)],
+            [(-size * 0.5, h), (size * 0.5, h), (0, 0)],
+            [(size * 0.5, h), (size, 0), (0, 0)],
+            [(size, 0), (size * 0.5, -h), (0, 0)],
+            [(size * 0.5, -h), (-size * 0.5, -h), (0, 0)],
+            [(-size * 0.5, -h), (-size, 0), (0, 0)],
+        ]
+        for tri in rings {
+            guard let a = proj(tri[0].0, tri[0].1), let b = proj(tri[1].0, tri[1].1), let c = proj(tri[2].0, tri[2].1) else { continue }
+            path.move(to: a); path.line(to: b); path.line(to: c); path.close()
+        }
+        stroke(path, NSColor(srgbRed: 0.35, green: 0.91, blue: 0.78, alpha: 0.9), 0.9, false)
     }
 
     /// Reference pictures standing behind the object, each shown while the eye looks along its side.

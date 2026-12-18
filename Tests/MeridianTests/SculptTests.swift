@@ -226,7 +226,7 @@ final class SculptTests: XCTestCase {
 
     private func everyBrush(mirror: Bool = false) -> [SculptStroke] {
         let symmetry = BrushSymmetry(mirror: mirror ? ["x"] : [])
-        return SculptBrush.allCases.enumerated().map { i, brush in
+        return SculptBrush.allCases.filter { $0 != .simplify }.enumerated().map { i, brush in
             let t = Float(i) * 0.37
             let a = normalized(V3(sinf(t) * 0.5, cosf(t * 1.7) * 0.4, 1)), b = normalized(cross(a, V3(cosf(t), sinf(t), 0.2)))
             var stroke = SculptStroke(brush, BrushStroke(samples: SculptFixtures.arc(a, b, from: -0.35, to: 0.4, count: 7, pressure: 0.9),

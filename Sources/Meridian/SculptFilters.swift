@@ -91,8 +91,10 @@ extension Sculpt {
         let wanted = Set(groups), view = view, faces = self.groups
         return formParallelMap(pageCount, threads: SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount) { p in
             view.range(p).map { v in
-                for i in view.rings(v) where view.spokes[i] >= 0 && !wanted.contains(faces[Int(view.spokes[i])]) { return false }
-                return true
+                guard view.isAlive(v) else { return false }
+                var ok = true
+                view.forEachNeighbor(v) { _, f in if f >= 0 && !wanted.contains(faces[Int(f)]) { ok = false } }
+                return ok
             }
         }.flatMap { $0 }
     }
@@ -106,7 +108,7 @@ extension Sculpt {
         try filter.validate()
         let before = self, members = members(of: filter.groups), strength = filter.strength
         let distance = filter.distance ?? extent / 50, size = Double(filter.size ?? extent / 10)
-        let octaves = filter.octaves ?? 3, edge = topology.edgeLength
+        let octaves = filter.octaves ?? 3, edge = edgeLength
         var work = self
 
         /// One pass: `move` gives the offset for a vertex that is wholly free.
@@ -123,7 +125,7 @@ extension Sculpt {
             let view = work.view
             let sums = formParallelMap(work.pageCount, threads: SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount) { p -> (D3, Double) in
                 var sum = D3.zero, count = 0.0
-                for v in view.range(p) where view.vertex(v).w < 1 && members?[v] != false {
+                for v in view.range(p) where view.isAlive(v) && view.vertex(v).w < 1 && members?[v] != false {
                     sum += D3(view.position(v))
                     count += 1
                 }
@@ -134,7 +136,7 @@ extension Sculpt {
             let center = total.0 / total.1
             let radii = formParallelMap(work.pageCount, threads: SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount) { p -> Double in
                 var sum = 0.0
-                for v in view.range(p) where view.vertex(v).w < 1 && members?[v] != false {
+                for v in view.range(p) where view.isAlive(v) && view.vertex(v).w < 1 && members?[v] != false {
                     let d = D3(view.position(v)) - center
                     sum += (d * d).sum().squareRoot()
                 }
@@ -239,11 +241,11 @@ extension Sculpt {
     @discardableResult
     public mutating func apply(_ transform: SculptTransform) throws -> SculptChange {
         try transform.validate()
-        let axis = normalized(transform.axis), t = transform, members = members(of: transform.groups)
+        let axis = normalized(transform.axis), t = transform, members = members(of: transform.groups), view = view
         let next = formParallelMap(pageCount, threads: SculptThreads.limit ?? ProcessInfo.processInfo.activeProcessorCount) { [vertices] p in
             vertices.range(p).map { v -> V4 in
                 let old = vertices[v], w = 1 - old.w
-                guard w > 0, members?[v] != false else { return old }
+                guard view.isAlive(v), w > 0, members?[v] != false else { return old }
                 var q = (old.xyz - t.pivot) * (V3(repeating: 1) + (t.scale - 1) * w)
                 if t.angle != 0 { q = SculptMath.turn(q, about: axis, by: Double(t.angle) * Double(w)) }
                 return V4(t.pivot + q + t.move * w, old.w)

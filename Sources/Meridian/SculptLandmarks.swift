@@ -86,7 +86,8 @@ extension Sculpt {
 
     private func holds(_ landmark: SculptLandmark) -> Bool {
         let v = landmark.vertices, w = landmark.weights
-        guard v.x >= 0, v.y >= 0, v.z >= 0, Int(max(v.x, v.y, v.z)) < vertexCount else { return false }
+        guard v.x >= 0, v.y >= 0, v.z >= 0, Int(max(v.x, v.y, v.z)) < vertexSlotCount,
+              isVertexAlive(Int(v.x)), isVertexAlive(Int(v.y)), isVertexAlive(Int(v.z)) else { return false }
         guard w.x.isFinite, w.y.isFinite, w.z.isFinite, w.min() >= -1e-4 else { return false }
         return abs(w.x + w.y + w.z - 1) <= 1e-3
     }

@@ -111,11 +111,23 @@ enum SculptFixtures {
     /// Fails unless every position, normal and mask is a number, normals are unit and the tree holds the surface.
     static func assertSound(_ s: Sculpt, _ what: String = "", file: StaticString = #filePath, line: UInt = #line) {
         var bad = 0
-        for v in 0..<s.vertexCount {
+        for v in 0..<s.vertexSlotCount where s.isVertexAlive(v) {
             let p = s.position(v), n = s.normal(v), m = s.mask(v)
             if !(p.x.isFinite && p.y.isFinite && p.z.isFinite && abs(length(n) - 1) < 1e-3 && m >= 0 && m <= 1) { bad += 1 }
         }
         XCTAssertEqual(bad, 0, "\(what): vertices with a broken position, normal or mask", file: file, line: line)
+        if let d = s.dynamic {
+            var liveV = 0, liveF = 0
+            for v in 0..<d.vertexSlotCount where d.vertexCorner[v] >= 0 { liveV += 1 }
+            for f in 0..<d.faceSlotCount where d.faces[f].x >= 0 { liveF += 1 }
+            XCTAssertEqual(liveV, d.liveVertexCount, "\(what): liveVertexCount mismatch", file: file, line: line)
+            XCTAssertEqual(liveF, d.liveFaceCount, "\(what): liveFaceCount mismatch", file: file, line: line)
+            var normals = s
+            normals.updateNormals(Array(0..<s.pageCount))
+            let staleN = (0..<s.vertexSlotCount).filter { s.isVertexAlive($0) && normals.normal($0) != s.normal($0) }.count
+            XCTAssertEqual(staleN, 0, "\(what): dynamic normals out of date", file: file, line: line)
+            return
+        }
         let view = s.view
         var stale = 0
         for p in 0..<s.pageCount {

@@ -139,7 +139,7 @@ extension Game {
     /// Content key of a sculpt's file on disk (`MRDNMRES` for multires, `MRDNSCLP` for plain sculpt).
     package func sculptFileKey(_ name: String) -> String? {
         if var m = assets.multires[name] { return m.contentKey() }
-        if var s = assets.sculpts[name] { return s.contentKey() }
+        if var s = assets.sculpts[name] { return s.savedFileKey() }
         return nil
     }
 
