@@ -23,8 +23,8 @@ struct ModelGeometrySummary {
     init(_ model: Model) {
         for part in model.parts {
             let mesh = part.mesh
-            vertices += mesh.vertices.count
-            triangles += mesh.indices.count / 3
+            vertices += mesh.vertexCount
+            triangles += mesh.indexCount / 3
             coarsestTriangles += (mesh.detailLevels.last?.mesh ?? mesh).indices.count / 3
             if !mesh.detailLevels.isEmpty { reducedParts += 1 }
         }

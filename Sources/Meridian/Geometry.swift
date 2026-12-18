@@ -93,22 +93,63 @@ public final class Mesh: Sendable {
     /// Immutable topology has its own identity. A skinned pose can change
     /// every vertex without uploading or validating the triangles again.
     public final class Topology: Sendable {
-        public let indices: [UInt32]
+        private let stored: [UInt32]
+        /// The paged triangles of a live mesh, read in place by the
+        /// renderers. `indices` gathers them into one array on first use.
+        let live: LiveFaces?
+        public var indices: [UInt32] {
+            _read {
+                if let live { yield live.resolved.stored } else { yield stored }
+            }
+        }
+        /// Three a triangle, without gathering a live mesh's pages.
+        public var indexCount: Int { live?.indexCount ?? stored.count }
         /// Rows of two or three vertices describe the width of a fine hair.
         /// Retain that layout when the groom is posed or a face morphs.
         let strandColumns: Int
-        fileprivate init(_ indices: [UInt32], strandColumns: Int) {
-            self.indices = indices
+        /// One byte a triangle saying which of its sides are edges of the
+        /// polygon it was cut from: bit 0 the side from its first corner to
+        /// its second, bit 1 second to third, bit 2 third to first. Nil
+        /// where the polygons are not known, and every side is drawn.
+        let polygonEdges: [UInt8]?
+        fileprivate init(_ indices: [UInt32], strandColumns: Int, polygonEdges: [UInt8]? = nil) {
+            precondition(polygonEdges == nil || polygonEdges!.count * 3 == indices.count)
+            stored = indices
+            live = nil
             self.strandColumns = strandColumns
+            self.polygonEdges = polygonEdges
+        }
+
+        init(live: LiveFaces) {
+            stored = []
+            self.live = live
+            strandColumns = 0
+            polygonEdges = nil
         }
     }
-    public let vertices: [Vertex]
+    private let stored: [Vertex]
+    /// The pages of a live mesh at one moment. The renderers read them in
+    /// place; `vertices` gathers them into one array on first use.
+    let live: LiveSnapshot?
+    public var vertices: [Vertex] {
+        _read {
+            if let live { yield live.resolved.stored } else { yield stored }
+        }
+    }
     public let topology: Topology
     /// Optional raster alternatives, from finest to coarsest. The vertices
     /// and indices on this mesh always describe the original surface.
     public let detailLevels: [GeometryDetailLevel]
-    let rasterPartition: RasterPartition?
-    public var indices: [UInt32] { topology.indices }
+    private let partition: RasterPartition?
+    /// Bounds of each run of 256 triangles. A live mesh makes its own from
+    /// the bounds of its pages, on first use.
+    var rasterPartition: RasterPartition? { live?.partition ?? partition }
+    public var indices: [UInt32] {
+        _read { yield topology.indices }
+    }
+    /// Counts that do not gather the pages of a live mesh into one array.
+    public var vertexCount: Int { live?.vertexCount ?? stored.count }
+    public var indexCount: Int { topology.indexCount }
     public let radius: Float
     let bounds: (low: V3, high: V3)
 
@@ -128,32 +169,64 @@ public final class Mesh: Sendable {
         self.init(vertices: vertices, indices: indices, strandColumns: 0)
     }
 
-    init(vertices: [Vertex], indices: [UInt32], strandColumns: Int) {
+    init(vertices: [Vertex], indices: [UInt32], strandColumns: Int, polygonEdges: [UInt8]? = nil) {
         precondition(indices.count.isMultiple(of: 3) && indices.allSatisfy { Int($0) < vertices.count })
         precondition(strandColumns == 0 || ((2...3).contains(strandColumns) && vertices.count.isMultiple(of: strandColumns)))
-        self.vertices = vertices
-        topology = Topology(indices, strandColumns: strandColumns)
+        stored = vertices
+        live = nil
+        topology = Topology(indices, strandColumns: strandColumns, polygonEdges: polygonEdges)
         detailLevels = []
-        rasterPartition = nil
+        partition = nil
         (radius,bounds) = Self.extent(of: vertices)
     }
 
     public init(deforming source: Mesh, vertices: [Vertex]) {
-        precondition(source.vertices.count == vertices.count)
-        self.vertices = vertices
-        topology = source.topology
+        precondition(source.vertexCount == vertices.count)
+        stored = vertices
+        live = nil
+        topology = source.topology.live?.resolved ?? source.topology
         detailLevels = []
-        rasterPartition = nil
+        partition = nil
         (radius,bounds) = Self.extent(of: vertices)
     }
 
     init(sharing source: Mesh, detailLevels: [GeometryDetailLevel], partition: RasterPartition) {
-        vertices = source.vertices
-        topology = source.topology
+        stored = source.vertices
+        live = nil
+        topology = source.topology.live?.resolved ?? source.topology
         radius = source.radius
         bounds = source.bounds
         self.detailLevels = detailLevels
-        rasterPartition = partition
+        self.partition = partition
+    }
+
+    /// A live mesh at one moment. Nothing is copied or measured again: the
+    /// pages carry their own bounds.
+    init(live: LiveSnapshot, topology: Topology) {
+        stored = []
+        self.live = live
+        self.topology = topology
+        detailLevels = []
+        partition = nil
+        radius = live.radius
+        bounds = live.bounds
+    }
+
+    /// The pages of a live mesh gathered into plain arrays, already checked.
+    init(gathered vertices: [Vertex], topology: Topology, radius: Float,
+         bounds: (low: V3, high: V3), partition: RasterPartition?) {
+        stored = vertices
+        live = nil
+        self.topology = topology
+        detailLevels = []
+        self.partition = partition
+        self.radius = radius
+        self.bounds = bounds
+    }
+
+    /// The triangles of a live mesh gathered into one array.
+    static func gatheredTopology(_ indices: [UInt32], polygonEdges: [UInt8]?) -> Topology {
+        Topology(indices, strandColumns: 0, polygonEdges: polygonEdges)
     }
 }
 
@@ -252,6 +325,11 @@ public struct Draw: Sendable {
     public internal(set) var irradiance: Irradiance?
     /// Cryptomatte hash of the owning entity ID, or 0 for terrain, water and effects.
     public internal(set) var object: UInt32 = 0
+    /// How a modeling view shows this draw in place of its material. Nil draws it as the scene does.
+    public var display: ModelingDisplay?
+    /// The runs of indices of a live mesh that one view can see, where
+    /// that is not all of them. Set by `RenderScene.visibleDraws`.
+    var spans: [Range<Int>]?
     let cosine, sine: Float
 
     public init(mesh: Mesh, material: Material, offset: V3, scale: V3 = V3(repeating: 1), yaw: Float = 0) {
@@ -262,6 +340,15 @@ public struct Draw: Sendable {
         self.yaw = yaw
         cosine = cosf(yaw)
         sine = sinf(yaw)
+    }
+
+    /// The same draw of another mesh, with everything a renderer was told about it.
+    func replacing(mesh: Mesh) -> Draw {
+        var draw = Draw(mesh: mesh, material: material, offset: offset, scale: scale, yaw: yaw)
+        draw.irradiance = irradiance
+        draw.object = object
+        draw.display = display
+        return draw
     }
 
     func rotate(_ p: V3) -> V3 {
@@ -374,6 +461,7 @@ public struct RenderScene: Sendable {
             var copy = Draw(mesh: draw.mesh, material: draw.material, offset: draw.offset + displacement,
                             scale: draw.scale, yaw: draw.yaw)
             copy.irradiance = draw.irradiance
+            copy.display = draw.display
             return copy
         }
         var scene = RenderScene(camera: mirror, draws: reflected, sunDirection: sunDirection,
@@ -410,7 +498,7 @@ public struct RenderScene: Sendable {
         for draw in draws where abs(dot(draw.offset, right)) <= dot(draw.offset, forward) * slope + draw.radius * normalLength {
             if pixels > 0 && draw.mesh.rasterPartition != nil {
                 if let visible = draw.rasterDetail(camera: camera, slopes: V2(slope, halfY), pixelSlope: pixelSlope) {
-                    result.append(visible)
+                    result.append(visible.windowed(camera: camera, slopes: V2(slope, halfY)))
                 }
             } else {
                 result.append(draw)

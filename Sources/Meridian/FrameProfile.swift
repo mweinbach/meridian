@@ -110,7 +110,7 @@ public struct FrameProfile: Codable, Sendable {
             }
             let visible = snapshot.visibleDraws(aspect: aspect, height: settings.renderHeight)
             maxDraws = max(maxDraws, visible.count)
-            maxTriangles = max(maxTriangles, visible.reduce(0) { $0 + $1.mesh.indices.count / 3 })
+            maxTriangles = max(maxTriangles, visible.reduce(0) { $0 + $1.mesh.indexCount / 3 })
             maxContacts = max(maxContacts, game.contacts.count)
             maxSleepingBodies = max(maxSleepingBodies, game.sleepingBodyCount)
             maxLights = max(maxLights, snapshot.lights.count)

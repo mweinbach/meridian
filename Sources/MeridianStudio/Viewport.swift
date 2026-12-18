@@ -174,7 +174,7 @@ private final class Guides: NSView {
     }
 
     private func describe(_ scene: RenderScene, settings: RenderSettings, fps: Int? = nil) {
-        let count = scene.visibleDraws(aspect:settings.renderAspect, height:settings.renderHeight).reduce(0) { $0 + $1.mesh.indices.count/3 }
+        let count = scene.visibleDraws(aspect:settings.renderAspect, height:settings.renderHeight).reduce(0) { $0 + $1.mesh.indexCount/3 }
         let rate = fps.map { "   ·   \($0) FPS" } ?? ""
         let stats = "\(count.formatted()) tris   ·   \(settings.renderWidth) × \(settings.renderHeight)\(rate)"
         if stats != editor.stats { editor.stats = stats }

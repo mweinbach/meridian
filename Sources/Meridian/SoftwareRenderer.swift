@@ -174,7 +174,7 @@ private struct Batch {
         // A dense floor may cover the screen while most of its millions
         // of triangles lie outside the lens. Grow only if more survive.
         let estimate = draws.reduce(0) { count, draw in
-            let faces = draw.mesh.indices.count / 3
+            let faces = draw.mesh.indexCount / 3
             return count + (draw.mesh.rasterPartition == nil ? faces : min(65_536, faces))
         }
         triangles.reserveCapacity(estimate)
@@ -190,11 +190,12 @@ private struct Batch {
             let water = draw.material.kind == .water
             let needsBasis = draw.material.kind == .hair || draw.material.corneaRadius > 0 ||
                 (draw.material.normalMap != nil && !water && draw.material.kind != .terrain)
+            let source = draw.mesh.vertices
             for span in spans {
                 vertices.removeAll(keepingCapacity: true)
                 vertices.reserveCapacity(span.vertices.count)
                 for j in span.vertices {
-                    let vertex = draw.mesh.vertices[j]
+                    let vertex = source[j]
                     let p = view.project(draw.transform(vertex.position))
                     // Water stores signed bed depth in normal.y, not a unit normal.
                     let normal = water ? vertex.normal : draw.transformNormal(vertex.normal)

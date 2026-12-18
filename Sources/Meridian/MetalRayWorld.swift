@@ -57,7 +57,7 @@ private struct MetalRayBuild {
         triangles.vertexStride = MemoryLayout<Vertex>.stride
         triangles.indexBuffer = buffers.indices
         triangles.indexType = .uint32
-        triangles.triangleCount = mesh.indices.count / 3
+        triangles.triangleCount = mesh.indexCount / 3
         let descriptor = MTLPrimitiveAccelerationStructureDescriptor()
         descriptor.geometryDescriptors = [triangles]
         return MetalRayPrimitive(mesh: buffers, structure: try build(descriptor, in: encoder))
@@ -158,7 +158,7 @@ final class MetalRayWorld {
             geometry.endFrame()
             textures.endFrame()
         }
-        let count = next.count { !$0.mesh.indices.isEmpty }
+        let count = next.count { $0.mesh.indexCount > 0 }
         guard count > 0 else { return }
         typealias Instance = MTLAccelerationStructureInstanceDescriptor
         func buffer<T>(_ type: T.Type) throws -> any MTLBuffer {
@@ -189,7 +189,7 @@ final class MetalRayWorld {
         var encoder: (any MTLAccelerationStructureCommandEncoder)?
         defer { encoder?.endEncoding() }
         // The same list the CPU path tracer samples, indexed by instance.
-        let lights = RayEmitters(next.filter { !$0.mesh.indices.isEmpty })
+        let lights = RayEmitters(next.filter { $0.mesh.indexCount > 0 })
         if lights.total > 0, !lights.patches.isEmpty {
             func upload<T>(_ values: [T]) throws -> any MTLBuffer {
                 let length = values.count * MemoryLayout<T>.stride
@@ -203,7 +203,7 @@ final class MetalRayWorld {
             emitters = MetalRayEmitterCount(count: UInt32(lights.patches.count), total: lights.total)
         }
         var i = 0
-        for draw in next where !draw.mesh.indices.isEmpty {
+        for draw in next where draw.mesh.indexCount > 0 {
             guard draw.scale.x != 0, draw.scale.y != 0, draw.scale.z != 0 else {
                 throw MetalFailure("Ray instances require an invertible scale")
             }
@@ -230,7 +230,7 @@ final class MetalRayWorld {
                                             indices: primitive.mesh.indices.gpuAddress, albedo: texture(draw.material.albedo),
                                             normals: texture(draw.material.normalMap), orm: texture(draw.material.orm),
                                             emissive: texture(draw.material.emissionMap),
-                                            triangleCount: UInt32(draw.mesh.indices.count / 3),
+                                            triangleCount: UInt32(draw.mesh.indexCount / 3),
                                             lightFirst: lights.tables[i].first, lightDivisions: UInt32(lights.tables[i].divisions),
                                             box: BoxUniforms(draw), forked: draw.material.forked ? 1 : 0)
             i += 1

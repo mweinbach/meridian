@@ -215,6 +215,7 @@ public final class Game {
     let colliderShapes = ColliderShapeCache()
     var colliderMaterials: [String: PhysicalMaterial]?
     private var variants: [String: [Int: MeshVariant]] = [:]
+    var modelingStage = ModelingStage()
     private var wallCount = 0
     public var hasFractures: Bool { wallCount > 0 }
     var fractureCache = FractureCache()
@@ -1115,11 +1116,14 @@ public final class Game {
         let scale = entity.visualScale
         let pitch = entity.pitch ?? 0, roll = entity.roll ?? 0
         let tilted = pitch != 0 || roll != 0
+        let mesh = stagedMesh(mesh, for: entity, part: part)
         if !tilted && entity.uv == nil {
-            return Draw(mesh: mesh, material: material, offset: relative, scale: scale, yaw: entity.yaw)
+            return staged(Draw(mesh: mesh, material: material, offset: relative, scale: scale, yaw: entity.yaw), for: entity)
         }
         let result: Mesh
-        if let variant = variants[entity.id]?[part],
+        if let posed = livePose(mesh, for: entity, part: part, scale: scale, pitch: pitch, roll: roll) {
+            result = posed
+        } else if let variant = variants[entity.id]?[part],
            variant.matches(mesh, scale: scale, pitch: pitch, roll: roll, uv: entity.uv) {
             result = variant.result
         } else {
@@ -1134,8 +1138,9 @@ public final class Game {
         // A mapping of the entity's own moves or replaces the first set of a
         // forked mesh and not the second: read the first alone.
         if let uv = entity.uv, uv != UVMapping() { material.forked = false }
-        return Draw(mesh: result, material: material, offset: relative,
-                    scale: tilted ? V3(repeating: 1) : scale, yaw: entity.yaw)
+        let draw = Draw(mesh: result, material: material, offset: relative,
+                        scale: tilted ? V3(repeating: 1) : scale, yaw: entity.yaw)
+        return tilted ? staged(draw, for: entity, scale: scale, pitch: pitch, roll: roll) : staged(draw, for: entity)
     }
 
     private func poseKey(for entity: Entity, clock: PoseClock, eye: D3, fovY: Float?) -> PoseKey? {

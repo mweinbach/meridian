@@ -776,7 +776,8 @@ final class BoxBlendBakeCache: @unchecked Sendable {
     /// the background the first time it is asked for; until then, and for
     /// every other draw, the draw is returned as is.
     var coordinatesOnly: Draw {
-        guard let request = BoxBlendBake.request(for: self) else { return self }
+        // The bake stands a fixed mesh in for the part, which a mesh being edited is not.
+        guard !mesh.isLive, let request = BoxBlendBake.request(for: self) else { return self }
         return BoxBlendBakeCache.shared.ready(self, request)?.draw ?? self
     }
 }
