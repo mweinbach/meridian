@@ -119,10 +119,11 @@ extension PolyMesh {
     public func openVertices() -> [Int] { (0..<vertexCount).filter { vertexCorners[$0] < 0 || isBoundary(vertex: $0) } }
 
     /// The open vertex nearest `p` within `limit`, not yet taken; ties go to the lower number.
-    func joinable(_ p: V3, among open: [Int], limit: Float, taken: Set<Int>) -> Int? {
+    func joinable(_ p: V3, among open: [Int], limit: Float, taken: Set<Int>, in points: [V3]? = nil) -> Int? {
+        let pts = points ?? positions
         var best: (Int, Float)?
         for v in open where !taken.contains(v) {
-            let d = length(positions[v] - p)
+            let d = length(pts[v] - p)
             if d <= limit, best.map({ d < $0.1 }) != false { best = (v, d) }
         }
         return best?.0
@@ -171,6 +172,28 @@ extension PolyMesh {
             } else { face.append(builder.vertex(p)) }
         }
         try orient(&face, builder.positions, surface: surface, view: edit.normal)
+        let metrics = retopoFaceMetrics(face, builder.positions)
+        let faceUp: D3
+        if let surface {
+            faceUp = D3(surface.nearest(V3(metrics.center)).normal)
+        } else if let view = edit.normal {
+            faceUp = -D3(normalized(view))
+        } else {
+            faceUp = metrics.twiceArea
+        }
+        if retopoFaceFolded(face, builder.positions, up: faceUp) {
+            throw ModelingError("drawFace would fold against the surface; place corners in order without crossing an existing edge or use a smaller limit")
+        }
+        if surface == nil && edit.normal == nil {
+            let fn = normalized(V3(metrics.twiceArea))
+            for k in face.indices {
+                let a = face[k], b = face[(k + 1) % face.count]
+                guard a < vertexCount, b < vertexCount else { continue }
+                if let h = outgoing(b).first(where: { target($0) == a }), dot(fn, faceNormal(cornerFaces[h])) < -0.5 {
+                    throw ModelingError("drawFace would fold back over an adjacent face")
+                }
+            }
+        }
         builder.face(face, [V2](repeating: .zero, count: n), part: edit.part ?? neighbourPart(face))
         return try built(builder, edit.kind)
     }
@@ -304,6 +327,31 @@ extension PolyMesh {
             reverse = away * 2 > faces.count
         }
         if reverse { faces = faces.map { Array($0.reversed()) } }
+        var prevNormal: V3?
+        var stripBoxes: [(face: [Int], up: D3, box: RetopoBox)] = []
+        stripBoxes.reserveCapacity(faces.count)
+        let checkAllPairs = faces.count <= 512
+        for (k, face) in faces.enumerated() {
+            let metrics = retopoFaceMetrics(face, builder.positions)
+            let up = surface.map { D3($0.nearest(V3(metrics.center)).normal) }
+                ?? (edit.normal.map { -D3(normalized($0)) } ?? metrics.twiceArea)
+            if retopoFaceFolded(face, builder.positions, up: up) {
+                throw ModelingError("drawStrip quad \(k) would fold; draw a gentler curve, use a narrower amount or a smaller limit")
+            }
+            let fn = normalized(V3(metrics.twiceArea))
+            if surface == nil, let prev = prevNormal, dot(fn, prev) < -0.5 {
+                throw ModelingError("drawStrip quad \(k) would fold back over the previous quad; draw a gentler curve")
+            }
+            let box = RetopoBox(face, builder.positions)
+            let firstCheck = checkAllPairs ? 0 : max(0, k - 1)
+            for j in firstCheck..<k where box.overlaps(stripBoxes[j].box) {
+                if retopoQuadsOverlapOnSurface(face, up0: up, stripBoxes[j].face, up1: stripBoxes[j].up, builder.positions) {
+                    throw ModelingError("drawStrip quad \(k) would fold over quad \(j); draw a gentler curve or use a narrower amount")
+                }
+            }
+            stripBoxes.append((face, up, box))
+            prevNormal = fn
+        }
         let part = edit.part ?? faces.lazy.map(neighbourPart).first { $0 != 0 } ?? 0
         for face in faces { builder.face(face, [V2](repeating: .zero, count: 4), part: part) }
         return try built(builder, edit.kind)
@@ -328,16 +376,26 @@ extension PolyMesh {
         let rows = edit.count ?? 1, step = edit.amount! / Float(rows)
         let limit = edit.modifier.limit ?? 0.3 * step
         var builder = PolyBuilder(self, faces: true)
-        let open = openVertices()
+        var open = openVertices()
         var taken = Set<Int>()
+        struct BoundEdge { let a, b: Int; let up: D3; let box: RetopoBox }
+        var boundEdges: [BoundEdge] = []
+        for e in 0..<edgeCount where isBoundary(edge: e) {
+            let (a, b) = edgeVertices(e)
+            let mid = (positions[a] + positions[b]) * 0.5
+            let up = surface.map { D3($0.nearest(mid).normal) } ?? D3(faceNormal(cornerFaces[edgeCorners[e]]))
+            boundEdges.append(BoundEdge(a: a, b: b, up: up, box: RetopoBox([a, b], positions)))
+        }
+        var placed: [(face: [Int], up: D3, box: RetopoBox)] = []
         for run in runs {
+            let sourceEdges = run.edges.map { edges[$0] }
             // The chain of vertices and, per edge, the face it borders.
             var chain = run.edges.map { corners[$0] }
             if !run.closed { chain.append(target(run.edges.last!)) }
             var normals = run.edges.map { faceNormal(cornerFaces[$0]) }
             let part = parts[cornerFaces[run.edges[0]]]
             let inChain = Set(chain)
-            for _ in 0..<rows {
+            for row in 0..<rows {
                 let p = chain.map { builder.positions[$0] }
                 let count = run.closed ? chain.count : chain.count - 1
                 var outs: [V3] = []
@@ -346,33 +404,177 @@ extension PolyMesh {
                     let up = surface?.nearest((p[e] + p[(e + 1) % chain.count]) / 2).normal ?? normals[e]
                     outs.append(normalized(cross(d, up)))
                 }
-                var next: [Int] = []
+                var dirs: [V3] = [], reaches: [Float] = []
                 for v in chain.indices {
                     let before = run.closed ? (v + count - 1) % count : v - 1, after = v < count ? v : -1
                     let around = [before, after].filter { $0 >= 0 && $0 < count }.map { outs[$0] }
                     var direction = normalized(around.reduce(.zero, +))
                     if direction == .zero { direction = around[0] }
-                    // Keep the row's width where the border turns.
                     let miter = around.map { dot(direction, $0) }.min() ?? 1
-                    var q = p[v], reach = step / max(0.5, miter)
-                    let pieces = 4
-                    for _ in 0..<pieces {
-                        q += direction * (reach / Float(pieces))
-                        if let surface {
-                            let landed = surface.nearest(q)
-                            q = landed.position
-                            direction = normalized(direction - landed.normal * dot(direction, landed.normal))
+                    dirs.append(direction)
+                    reaches.append(step / max(0.5, miter))
+                }
+                func march(_ v: Int, _ distance: Float) -> V3 {
+                    var q = p[v], direction = dirs[v]
+                    if distance > 0 {
+                        let pieces = 4
+                        for _ in 0..<pieces {
+                            q += direction * (distance / Float(pieces))
+                            if let surface {
+                                let landed = surface.nearest(q)
+                                q = landed.position
+                                direction = normalized(direction - landed.normal * dot(direction, landed.normal))
+                            }
                         }
                     }
-                    if let surface, let axis = surface.axis, p[v][axis] == 0 { q = surface.centred(q) }
-                    let joined = joinable(q, among: open.filter { !inChain.contains($0) }, limit: limit, taken: taken)
-                    if let joined { taken.insert(joined) }
-                    next.append(joined ?? builder.vertex(q))
+                    if let surface, let axis = surface.axis {
+                        if p[v][axis] == 0 { q = surface.centred(q) }
+                        else if (p[v][axis] > 0 && q[axis] < 0) || (p[v][axis] < 0 && q[axis] > 0) { q = surface.centred(q) }
+                    }
+                    return q
+                }
+                let chainSet = Set(chain)
+                let candidatesOpen = open.filter { !inChain.contains($0) && !chainSet.contains($0) }
+                let baseCount = builder.positions.count
+                func evaluate(_ scales: [Float], allowJoin: [Bool]) -> (pos: [V3], joined: [Int?], bad: Set<Int>) {
+                    var candPos = [V3](repeating: .zero, count: chain.count)
+                    var candJoin = [Int?](repeating: nil, count: chain.count)
+                    var localTaken = taken
+                    for v in chain.indices {
+                        let q = march(v, reaches[v] * scales[v])
+                        if allowJoin[v], limit > 0, let j = joinable(q, among: candidatesOpen, limit: limit, taken: localTaken, in: builder.positions) {
+                            localTaken.insert(j)
+                            candJoin[v] = j
+                            candPos[v] = builder.positions[j]
+                        } else {
+                            candPos[v] = q
+                        }
+                    }
+                    var rowQuads: [(face: [Int], up: D3, box: RetopoBox)] = []
+                    rowQuads.reserveCapacity(count)
+                    var bad = Set<Int>()
+                    var scratch = builder.positions
+                    scratch.append(contentsOf: candPos)
+                    for e in 0..<count {
+                        let vn = (e + 1) % chain.count
+                        let a = chain[e], b = chain[vn]
+                        let c = candJoin[e] ?? (baseCount + e), d = candJoin[vn] ?? (baseCount + vn)
+                        let q = [b, a, c, d]
+                        let center = (scratch[b] + scratch[a] + scratch[c] + scratch[d]) * 0.25
+                        let up = surface.map { D3($0.nearest(center).normal) } ?? D3(normalized(normals[e]))
+                        let box = RetopoBox(q, scratch)
+                        rowQuads.append((q, up, box))
+                        if a == c || a == d || b == c || b == d || c == d || retopoFaceFolded(q, scratch, up: up) {
+                            bad.insert(e)
+                            continue
+                        }
+                        for prev in placed where box.overlaps(prev.box) {
+                            if retopoQuadsOverlapOnSurface(q, up0: up, prev.face, up1: prev.up, scratch) { bad.insert(e); break }
+                        }
+                        if bad.contains(e) { continue }
+                        let newEdges = [(a, c), (b, d), (c, d)]
+                        for be in boundEdges where box.overlaps(be.box) {
+                            for (u, w) in newEdges where u != be.a && u != be.b && w != be.a && w != be.b {
+                                if retopoEdgesCrossOnSurface(scratch[u], scratch[w], upA: up, positions[be.a], positions[be.b], upB: be.up) {
+                                    bad.insert(e); break
+                                }
+                            }
+                            if bad.contains(e) { break }
+                        }
+                    }
+                    for e in 0..<count where !bad.contains(e) {
+                        for f in (e + 1)..<count where !bad.contains(f) && rowQuads[e].box.overlaps(rowQuads[f].box) {
+                            if retopoQuadsOverlapOnSurface(rowQuads[e].face, up0: rowQuads[e].up, rowQuads[f].face, up1: rowQuads[f].up, scratch) {
+                                bad.insert(e); bad.insert(f)
+                            }
+                        }
+                    }
+                    return (candPos, candJoin, bad)
+                }
+                var scales = [Float](repeating: 1, count: chain.count)
+                var allowJoin = [Bool](repeating: true, count: chain.count)
+                var trial = evaluate(scales, allowJoin: allowJoin)
+                if !trial.bad.isEmpty {
+                    // First drop joins only on vertices whose new quad folded, keeping valid joins intact.
+                    var dropped = false
+                    for e in trial.bad {
+                        for v in [e, (e + 1) % chain.count] where trial.joined[v] != nil {
+                            allowJoin[v] = false; dropped = true
+                        }
+                    }
+                    if dropped { trial = evaluate(scales, allowJoin: allowJoin) }
+                }
+                if !trial.bad.isEmpty {
+                    let noJoin = [Bool](repeating: false, count: chain.count)
+                    var local = scales
+                    for _ in 0..<12 {
+                        for e in trial.bad {
+                            local[e] *= 0.6
+                            local[(e + 1) % chain.count] *= 0.6
+                        }
+                        if (local.min() ?? 0) < 0.005 { break }
+                        trial = evaluate(local, allowJoin: allowJoin)
+                        if trial.bad.isEmpty { scales = local; break }
+                        let plain = evaluate(local, allowJoin: noJoin)
+                        if plain.bad.isEmpty { scales = local; trial = plain; break }
+                    }
+                }
+                if !trial.bad.isEmpty {
+                    // Uniform binary search to stop the row short right before it folds or crosses.
+                    let noJoin = [Bool](repeating: false, count: chain.count)
+                    var lo: Float = 0.01, hi: Float = 1.0
+                    var bestTrial: (pos: [V3], joined: [Int?], scale: Float)?
+                    for _ in 0..<10 {
+                        let mid = (lo + hi) * 0.5
+                        let uniform = [Float](repeating: mid, count: chain.count)
+                        let withJoin = evaluate(uniform, allowJoin: allowJoin)
+                        if withJoin.bad.isEmpty {
+                            bestTrial = (withJoin.pos, withJoin.joined, mid); lo = mid
+                        } else {
+                            let plain = evaluate(uniform, allowJoin: noJoin)
+                            if plain.bad.isEmpty { bestTrial = (plain.pos, plain.joined, mid); lo = mid }
+                            else { hi = mid }
+                        }
+                    }
+                    if bestTrial == nil {
+                        let tiny = [Float](repeating: 0.01, count: chain.count)
+                        let withJoin = evaluate(tiny, allowJoin: allowJoin)
+                        if withJoin.bad.isEmpty { bestTrial = (withJoin.pos, withJoin.joined, 0.01) }
+                        else {
+                            let plain = evaluate(tiny, allowJoin: noJoin)
+                            if plain.bad.isEmpty { bestTrial = (plain.pos, plain.joined, 0.01) }
+                        }
+                    }
+                    if let bestTrial {
+                        trial = (bestTrial.pos, bestTrial.joined, [])
+                        scales = [Float](repeating: bestTrial.scale, count: chain.count)
+                    }
+                }
+                if !trial.bad.isEmpty {
+                    if row > 0 { break }
+                    let names = trial.bad.map { sourceEdges[$0] }.sorted()
+                    let list = names.map(String.init).joined(separator: ", ")
+                    throw ModelingError("extendLoop would fold or cross at edge\(names.count == 1 ? "" : "s") \(list); use a shorter amount or smaller limit")
+                }
+                var next: [Int] = []
+                for v in chain.indices {
+                    if let j = trial.joined[v] {
+                        taken.insert(j)
+                        next.append(j)
+                    } else {
+                        next.append(builder.vertex(trial.pos[v]))
+                    }
                 }
                 for e in 0..<count {
                     let a = chain[e], b = chain[(e + 1) % chain.count], c = next[e], d = next[(e + 1) % chain.count]
-                    guard Set([a, b, c, d]).count == 4 else { throw ModelingError("extendLoop row folds onto itself; use a shorter amount") }
-                    builder.face([b, a, c, d], [V2](repeating: .zero, count: 4), part: part)
+                    guard Set([a, b, c, d]).count == 4 else {
+                        throw ModelingError("extendLoop row folds onto itself at edge \(sourceEdges[e]); use a shorter amount")
+                    }
+                    let q = [b, a, c, d]
+                    builder.face(q, [V2](repeating: .zero, count: 4), part: part)
+                    let center = (builder.positions[b] + builder.positions[a] + builder.positions[c] + builder.positions[d]) * 0.25
+                    let up = surface.map { D3($0.nearest(center).normal) } ?? D3(normalized(normals[e]))
+                    placed.append((q, up, RetopoBox(q, builder.positions)))
                 }
                 normals = (0..<count).map { e in
                     let a = builder.positions[chain[e]], b = builder.positions[chain[(e + 1) % chain.count]]
@@ -380,7 +582,9 @@ extension PolyMesh {
                     return normalized(cross(a - d, c - b))
                 }
                 chain = next
+                if (scales.max() ?? 1) < 0.05 { break }
             }
+            for v in chain where v >= vertexCount { open.append(v) }
         }
         return try built(builder, edit.kind)
     }
@@ -399,7 +603,28 @@ extension PolyMesh {
         let rounds = edit.count ?? 10, amount = edit.amount ?? 0.5
         let rings = (0..<vertexCount).map { held[$0] ? [] : neighbors($0) }
         let normals = surface == nil ? (0..<vertexCount).map(vertexNormal) : []
+        guard held.contains(false) else { return self }
         var p = positions
+        let faceVerts = surface == nil ? [] : (0..<faceCount).map { Array(face($0).map { corners[$0] }) }
+        let incident = surface == nil ? [] : (0..<vertexCount).map { held[$0] ? [] : vertexFaces($0) }
+        func faceState(_ f: Int, _ pts: [V3]) -> (facing: Bool, unfolded: Bool) {
+            guard let surface else { return (true, true) }
+            let vs = faceVerts[f]
+            guard vs.count >= 3 else { return (true, true) }
+            let (twiceArea, center) = retopoFaceMetrics(vs, pts)
+            let up = D3(surface.nearest(V3(center)).normal)
+            let fArea = V3(twiceArea * 0.5)
+            let facing = length(fArea) > 0 && dot(normalized(fArea), V3(up)) > 0
+            let unfolded = (vs.count == 3 || vs.count == 4) ? !retopoFaceFolded(vs, pts, up: up) : facing
+            return (facing, unfolded)
+        }
+        let initial = surface == nil ? [] : (0..<faceCount).map { faceState($0, p) }
+        func preserves(_ f: Int, _ pts: [V3]) -> Bool {
+            let was = initial[f]
+            if !was.facing && !was.unfolded { return true }
+            let now = faceState(f, pts)
+            return (!was.facing || now.facing) && (!was.unfolded || now.unfolded)
+        }
         for _ in 0..<rounds {
             var next = p
             for v in 0..<vertexCount where !held[v] && !rings[v].isEmpty {
@@ -412,7 +637,28 @@ extension PolyMesh {
                 if let axis = surface.axis, p[v][axis] == 0 { q = surface.centred(q) }
                 next[v] = q
             }
-            p = next
+            if surface == nil || (0..<faceCount).allSatisfy({ preserves($0, next) }) {
+                p = next
+                continue
+            }
+            guard let surface else { p = next; continue }
+            for v in 0..<vertexCount where !held[v] && !rings[v].isEmpty {
+                let start = p[v]
+                let mean = rings[v].reduce(V3.zero) { $0 + p[$1] } / Float(rings[v].count)
+                let up = surface.nearest(start).normal
+                var raw = mean - start
+                raw -= up * dot(raw, up)
+                var alpha = amount
+                var kept = false
+                for _ in 0..<5 {
+                    var q = surface.nearest(start + raw * alpha).position
+                    if let axis = surface.axis, start[axis] == 0 { q = surface.centred(q) }
+                    p[v] = q
+                    if incident[v].allSatisfy({ preserves($0, p) }) { kept = true; break }
+                    alpha *= 0.5
+                }
+                if !kept { p[v] = start }
+            }
         }
         return try moving(p)
     }
