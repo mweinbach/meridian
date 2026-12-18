@@ -11,7 +11,8 @@ Meridian is a 3D engine you drive with JSON commands. One set of commands models
 
 | Task | Skill |
 | --- | --- |
-| Shapes, polygon modeling, recipes, trees, scatters, textures, materials, HDR skies | `meridian-modeling` |
+| Shapes, polygon modeling, modifiers, curves, text, remeshing, UVs, recipes, trees, scatters, textures, materials, HDR skies | `meridian-modeling` |
+| Sculpting, skin graphs, multires, dynamic topology, retopology, detail baking, layered 3D painting | `meridian-sculpting` |
 | Skeletons, skinning, poses, walk cycles, routes, property curves | `meridian-animation` |
 | Rigid bodies, colliders, joints, ragdolls, cloth, rope, water, contact sound | `meridian-physics` |
 | Cameras, shots, edits, path-traced frames, movies, simulation caches, USD | `meridian-film` |

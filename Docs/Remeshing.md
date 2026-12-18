@@ -391,7 +391,7 @@ These are stack entries like every other [modifier](Modifiers.md). `shapeEdits` 
 
 A drawn corner that only touches the cage at a vertex, with no shared edge yet, keeps a copy of that vertex. The copies are welded as soon as the faces around them close, which lets faces be drawn around a ring in any order.
 
-Ordinary polygon edits keep working on a cage and keep it on the surface. A moved vertex goes to the nearest point. `loopCut`, `insertLoop` and `slideLoop` put their new and slid vertices on the surface. Modifiers with their own targets (shrinkwrap, solidify, array, mirror) and whole-mesh rebuilds are not snapped.
+Ordinary polygon edits keep working on a cage and keep it on the surface. A moved vertex goes to the nearest point. `loopCut`, `insertLoop` and `slideLoop` put their new and slid vertices on the surface. Modifiers with their own targets (shrinkwrap, solidify, array, mirror), whole-mesh rebuilds, and UV edits (`seam`, `uv*`) are not snapped or re-mirrored, so unwrapping and packing keep separate UVs on both sides of a symmetric cage. Marked UV seams are preserved and mirrored when a geometry edit runs.
 
 ### Filling a border
 
