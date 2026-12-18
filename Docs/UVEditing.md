@@ -126,9 +126,20 @@ The reply holds `layout`, with these totals:
 
 `perIsland` repeats these for each island, with `low`, `high`, `uvArea` and `surfaceArea`. The picture is also returned as an inline image over MCP.
 
+## Studio
+
+In polygon edit mode, the map button in the edit bar shows the UV editor beside the viewport. Every button and key below makes one entry in the shape's edit stack, the same entry the agent op would add, and one undo step.
+
+- **Canvas.** The unit square is drawn over a checker, or over a texture chosen from the header menu. Islands are coloured by island, stretch or angle stretch, or left plain. Scroll pans. Command or option with scroll zooms, and so does a pinch. Home or the frame button fits the islands.
+- **Selection.** Selection is shared with the 3D view both ways, in the current element mode. A click picks the nearest vertex or edge, or the face under the pointer. Shift adds to the selection and command toggles. A double-click or option-click picks the whole island. Dragging on empty space selects with a box. Command-A selects everything.
+- **Move, turn, scale.** G, R and S start a move, turn or scale of the selection that follows the pointer. X or U holds it to the u axis, and Y or V to the v axis. Typed digits, minus and backspace give an exact value. Return or a click applies it. Escape, a right click, or leaving the panel cancels it. While dragging, the model in the viewport shows the new layout.
+- **Seams.** Seam and Clear mark and clear seams on the selected edges, in either view. Seams from islands marks every island border.
+- **Tools.** The panel has buttons for Unwrap, Pack, Relax, From view (a planar projection as the viewport looks), Straighten, Stitch, Weld, Split, Align u, Align v and Pin selection. The UV group of the tool list has these too, plus Turn UVs 90° and Even texel density, with their fields in the inspector. Unwrap and Relax hold pinned vertices in place.
+- **Checker on the model.** While the panel is open, the edited shape is drawn in the viewport with the panel's checker or texture. Seams and stretch show on the model as breaks and uneven squares. The scene itself is not changed.
+
 ## How it works
 
-- **Charts and islands.** A chart is a set of chosen faces joined across edges that are not seams. A free chart goes to the mesh unwrapper, which uses a least-squares conformal map and halves a chart that cannot lie flat, as `unwrap` does. If such a cut crosses a polygon, that polygon becomes triangles.
+- **Charts and islands.** A chart is a set of chosen faces joined across edges that are not seams. In `charts` mode, faces are first grouped by facing, within 60 degrees of a group's mean. The grouping is decided per polygon, and a polygon moves to its neighbours' group when that group holds more of its edges, so borders follow polygon edges and have no steps. Each group then goes to the mesh unwrapper, which uses a least-squares conformal map and halves a group that cannot lie flat or stays too stretched, as `unwrap` does. If such a cut crosses a polygon, that polygon becomes triangles.
 - **Pinned unwrap.** A chart with pins is solved as a least-squares conformal map with the pins held. It uses the same conjugate-gradient solver, starting from the pins' mean. The solve runs in a mirror image when the island was wound clockwise, so it keeps its handedness.
 - **Relax.** Relaxing lowers the symmetric Dirichlet energy: the sum over triangles of area times the squared size of the map and of its inverse. Each round steps along the cotangent Laplacian's solution of the gradient. The step goes no further than the first root at which a triangle would fold, then backs off until the energy falls. An island that is folded to begin with is first laid flat conformally about its pins. An island with no fixed points is placed back on its old position and size by a least-squares similarity.
 - **Packing.** Each island is drawn conservatively into a grid of up to 512 cells across and grown by the margin. Every grid column keeps the runs of rows already taken. An island goes to the lowest place where each of its columns finds a free run, so it can sit under an overhang or inside a ring.
@@ -156,16 +167,16 @@ The pipe's figure is low because, with no seams, charts follow its bends and com
 
 ## Costs
 
-Release build on an Apple M5 Ultra (36 cores), measured by `UVEditingTests.testTimings` (`UV_TIMINGS=1`). Times are in seconds. `uvUnwrap` of every face includes its pack.
+Release build on an Apple M5 Ultra (36 cores), measured by `UVEditingTests.testTimings` (`UV_TIMINGS=1`). Times are in seconds, the faster of two runs. Other builds were running on the machine (load average about 70), so packing, which runs in parallel, is slower here than on an idle machine. `uvUnwrap` of every face includes its pack.
 
 | Mesh | Faces | `uvUnwrap` | `uvRelax` 20 | `uvPack` any | `uvProject` box | `uvLayout` | 512 picture and PNG |
 |---|---|---|---|---|---|---|---|
-| crate | 78 | 0.10 | 0.001 | 0.12 | 0.0001 | 0.010 | 0.006 |
-| mug | 293 | 0.18 | 0.001 | 0.23 | 0.0001 | 0.012 | 0.009 |
-| character | 756 | 0.38 | 0.007 | 0.47 | 0.0001 | 0.014 | 0.009 |
-| pipe | 657 | 0.06 | 0.011 | 0.22 | 0.0001 | 0.003 | 0.005 |
-| character subdivided | 2848 | 0.49 | 0.040 | 0.88 | 0.0002 | 0.017 | 0.011 |
-| sphere | 8192 | 0.53 | 0.26 | 1.00 | 0.0007 | 0.022 | 0.016 |
+| crate | 78 | 0.11 | 0.001 | 0.15 | 0.0001 | 0.010 | 0.007 |
+| mug | 293 | 0.23 | 0.002 | 0.46 | 0.0001 | 0.014 | 0.009 |
+| character | 756 | 0.47 | 0.007 | 1.17 | 0.0001 | 0.014 | 0.009 |
+| pipe | 657 | 0.11 | 0.014 | 0.31 | 0.0001 | 0.004 | 0.005 |
+| character subdivided | 2848 | 0.58 | 0.038 | 0.98 | 0.0003 | 0.017 | 0.011 |
+| sphere | 8192 | 1.19 | 0.43 | 1.59 | 0.0008 | 0.021 | 0.015 |
 
 Packing time grows with the number of islands and the grid size more than with faces. Projection, transforms, align, weld and stitch are linear in the corners and take well under a millisecond at these sizes.
 
