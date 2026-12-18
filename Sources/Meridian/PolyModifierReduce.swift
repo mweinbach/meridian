@@ -48,16 +48,20 @@ extension PolyMesh {
     }
 
     /// Lay out new UVs with the mesh unwrapper. Seams come from the edge
-    /// selection, from `seams` vertex pairs, and from the method. A polygon
+    /// selection, from `seams` vertex pairs, from edges marked as seams (which
+    /// make `seams` the default method) and from the method. A polygon
     /// split between charts becomes triangles; every other face keeps its
     /// corners and only takes new texture coordinates.
     func unwrapping(_ edit: PolyEdit, seams chosen: [Bool]?) throws -> PolyMesh {
-        guard let method = MeshUnwrapOptions.Method(rawValue: edit.mode ?? "charts") else { throw ModelingError("Unknown unwrap mode") }
+        let marked = self.seams.contains(true)
+        guard let method = MeshUnwrapOptions.Method(rawValue: edit.mode ?? (marked ? "seams" : "charts")) else {
+            throw ModelingError("Unknown unwrap mode")
+        }
         let tc = triangleCorners()
         let mesh = Mesh(vertices: positions.map { Vertex(position: $0, normal: V3(0, 1, 0), uv: .zero) },
                         indices: tc.map { UInt32(corners[$0]) })
         var seams: [SIMD2<UInt32>] = []
-        for e in 0..<edgeCount where chosen?[e] == true {
+        for e in 0..<edgeCount where chosen?[e] == true || self.seams[e] {
             let (a, b) = edgeVertices(e)
             seams.append(SIMD2(UInt32(a), UInt32(b)))
         }

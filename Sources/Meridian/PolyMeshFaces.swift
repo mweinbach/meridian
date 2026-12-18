@@ -10,7 +10,7 @@ extension PolyMesh {
         let limit = cosf(maximumAngle)
         for e in 0..<edgeCount {
             let h = edgeCorners[e], t = twins[h]
-            guard t >= 0, creases[e] == 0, !sharp[e] else { continue }
+            guard t >= 0, creases[e] == 0, !sharp[e], !seams[e] else { continue }
             let f = cornerFaces[h], g = cornerFaces[t]
             guard faces[f], faces[g], face(f).count == 3, face(g).count == 3, parts[f] == parts[g],
                   uvs[h] == uvs[next(t)], uvs[t] == uvs[next(h)],

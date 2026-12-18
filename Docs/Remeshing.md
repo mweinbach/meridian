@@ -77,7 +77,7 @@ The report gives `voxel`, `cells`, `faces`, `vertices`, `triangles`, `polygonByt
 | --- | --- | --- |
 | `target` | shape, mesh or model key | The mesh that receives attributes. Model parts are merged; `targetPart` picks one. |
 | `source` | shape, mesh or model key | The mesh to copy from. `part` picks one. |
-| `parts`, `uvs`, `edges` | default true | What to copy. `edges` copies sharp flags and crease weights. |
+| `parts`, `uvs`, `edges` | default true | What to copy. `edges` copies sharp flags, crease weights and texture seams. |
 | `distance` | above 0, at most 1000000 m | Farthest a point looks for the source. Points beyond keep what they had and count as `unmatched`. Default any distance. |
 | `normalAngle` | 0...180°, default 60 | Source faces turned further than this from a point's normal are passed over, so a thin part takes its own side. |
 | `threads` | 1...64 | As above. |

@@ -9,7 +9,7 @@ public final class MCPServer {
     private let encoder = JSONEncoder()
     private var protocolVersion: String?
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-    private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound", "movieReport"]
+    private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound", "movieReport", "uvLayout"]
 
     public init(session: AgentSession, listing: ToolListing = .all) {
         self.session = session
@@ -30,6 +30,7 @@ public final class MCPServer {
         if let tool = Catalog.meshToolParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.paintParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.retopologyParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.uvParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.colliderParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.deformableParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.textureGraphParameter(name, description, operation: operation) { return tool }
@@ -812,7 +813,7 @@ public final class MCPServer {
             guard case .bool(let enabled) = supplied else { return try failure(-32602, "includeMedia must be a boolean") }
             includeMedia = enabled
         }
-        if includeMedia && op == "movieReport" {
+        if includeMedia && (op == "movieReport" || op == "uvLayout") {
             session.onPicture = { png in
                 attachment = .object(["type": .string("image"), "mimeType": .string("image/png"), "data": .string(png.base64EncodedString())])
             }

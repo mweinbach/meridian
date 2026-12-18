@@ -42,7 +42,7 @@ extension PolyMesh {
         guard meshes.count != 1 else { return meshes[0] }
         var positions: [V3] = [], faceStart = [0], corners: [Int] = [], uvs: [V2] = [], parts: [Int] = [], creases: [Float] = []
         var sharp: [Bool] = [], twins: [Int] = [], cornerFaces: [Int] = [], edges: [Int] = [], edgeCorners: [Int] = []
-        var vertexCorners: [Int] = []
+        var vertexCorners: [Int] = [], seams: [Bool] = []
         for mesh in meshes {
             func shift(_ base: Int) -> (Int) -> Int { { $0 < 0 ? $0 : $0 + base } }
             let vertexBase = positions.count, cornerBase = corners.count, faceBase = parts.count, edgeBase = edgeCorners.count
@@ -53,6 +53,7 @@ extension PolyMesh {
             parts += mesh.parts
             creases += mesh.creases
             sharp += mesh.sharp
+            seams += mesh.seams
             twins += mesh.twins.map(shift(cornerBase))
             cornerFaces += mesh.cornerFaces.map(shift(faceBase))
             edges += mesh.edges.map(shift(edgeBase))
@@ -60,7 +61,7 @@ extension PolyMesh {
             vertexCorners += mesh.vertexCorners.map(shift(cornerBase))
         }
         return PolyMesh(positions: positions, faceStart: faceStart, corners: corners, uvs: uvs, parts: parts, creases: creases,
-                        sharp: sharp, twins: twins, cornerFaces: cornerFaces, edges: edges, edgeCorners: edgeCorners,
+                        sharp: sharp, seams: seams, twins: twins, cornerFaces: cornerFaces, edges: edges, edgeCorners: edgeCorners,
                         vertexCorners: vertexCorners)
     }
 
@@ -77,8 +78,8 @@ extension PolyMesh {
     /// Every face in one part.
     public func relabelled(part: Int) -> PolyMesh {
         PolyMesh(positions: positions, faceStart: faceStart, corners: corners, uvs: uvs, parts: [Int](repeating: part, count: faceCount),
-                 creases: creases, sharp: sharp, twins: twins, cornerFaces: cornerFaces, edges: edges, edgeCorners: edgeCorners,
-                 vertexCorners: vertexCorners)
+                 creases: creases, sharp: sharp, seams: seams, twins: twins, cornerFaces: cornerFaces, edges: edges,
+                 edgeCorners: edgeCorners, vertexCorners: vertexCorners)
     }
 
     /// Bytes the arrays of this mesh hold, as `VoxelRemeshPlan.polygonBytes` predicts them.

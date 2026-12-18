@@ -69,15 +69,17 @@ final class AttributeTransferTests: XCTestCase {
         var box = try PolyMesh(Mesh.cube().transformed(scale: V3(repeating: 2)))
         XCTAssertEqual(box.sharp.filter { $0 }.count, 12)
         box = PolyMesh(positions: box.positions, faceStart: box.faceStart, corners: box.corners, uvs: box.uvs, parts: box.parts,
-                       creases: box.sharp.map { $0 ? 0.7 : 0 }, sharp: box.sharp, twins: box.twins, cornerFaces: box.cornerFaces,
+                       creases: box.sharp.map { $0 ? 0.7 : 0 }, sharp: box.sharp, seams: box.sharp, twins: box.twins, cornerFaces: box.cornerFaces,
                        edges: box.edges, edgeCorners: box.edgeCorners, vertexCorners: box.vertexCorners)
         let skin = try box.voxelRemeshed(VoxelRemeshOptions(resolution: 16, sharpAngle: 0.5)).mesh
         let plain = PolyMesh(positions: skin.positions, faceStart: skin.faceStart, corners: skin.corners, uvs: skin.uvs, parts: skin.parts,
-                             creases: skin.creases, sharp: skin.sharp.map { _ in false }, twins: skin.twins, cornerFaces: skin.cornerFaces,
+                             creases: skin.creases, sharp: skin.sharp.map { _ in false }, seams: skin.seams, twins: skin.twins, cornerFaces: skin.cornerFaces,
                              edges: skin.edges, edgeCorners: skin.edgeCorners, vertexCorners: skin.vertexCorners)
         let result = try plain.transferringAttributes(from: box)
         let mesh = result.mesh
         XCTAssertGreaterThanOrEqual(result.sharpEdges, 12 * 14)
+        // Texture seams marked on the same edges carry the same way.
+        XCTAssertEqual(mesh.seams.filter { $0 }.count, result.sharpEdges)
         XCTAssertEqual(result.sharpEdges, result.creasedEdges)
         for e in 0..<mesh.edgeCount where mesh.sharp[e] {
             XCTAssertEqual(mesh.creases[e], 0.7)

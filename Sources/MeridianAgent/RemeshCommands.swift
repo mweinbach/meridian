@@ -25,7 +25,7 @@ extension Catalog {
             "target": "the mesh to receive attributes: a shape, mesh or model asset. Model parts are merged",
             "targetPart": "use one part of the target",
             "source": "the mesh to copy from: a shape, mesh or model asset", "part": "use one part of the source",
-            "parts": "copy parts, default true", "uvs": "copy UVs, default true", "edges": "copy sharp edges and creases, default true",
+            "parts": "copy parts, default true", "uvs": "copy UVs, default true", "edges": "copy sharp edges, creases and texture seams, default true",
             "distance": "farthest a point looks for the source in metres; points beyond keep what they had. Default any distance",
             "normalAngle": "degrees, 0...180, default 60: source faces turned further than this from a point's normal are passed over",
             "threads": "worker threads 1...64, default every core. The result is the same for any count",

@@ -70,7 +70,7 @@ extension PolyEdit {
         "boolean": "Boolean", "decimate": "Decimate", "repair": "Repair", "unwrap": "Unwrap",
         "limitedDissolve": "Limited dissolve", "spin": "Spin", "extrudeAlong": "Extrude along path",
         "deform": "Deform", "displace": "Displace", "quadRemesh": "Quad remesh", "voxelRemesh": "Voxel remesh",
-    ].merging(deformerTitles) { first, _ in first }
+    ].merging(deformerTitles) { first, _ in first }.merging(uvTitles) { old, _ in old }
 
     static let symbols: [String: String] = [
         "transform": "arrow.up.and.down.and.arrow.left.and.right", "extrude": "square.stack.3d.up", "inset": "square.inset.filled",
@@ -87,10 +87,11 @@ extension PolyEdit {
         "extrudeAlong": "point.topleft.down.to.point.bottomright.curvepath", "deform": "wave.3.right", "displace": "water.waves",
         "quadRemesh": "square.grid.3x3.square",
         "voxelRemesh": "cube.transparent",
-    ].merging(deformerSymbols) { first, _ in first }
+    ].merging(deformerSymbols) { first, _ in first }.merging(uvSymbols) { old, _ in old }
 
     var title: String {
         if kind == "sharp", mode == "clear" { return "Clear sharp" }
+        if let uvTitle { return uvTitle }
         if kind == "transform" {
             let moved = offset.map { length($0) > 0 } ?? false, turned = rotation.map { length($0) > 0 } ?? false
             let sized = scale.map { $0 != V3(repeating: 1) } ?? false
@@ -170,7 +171,7 @@ extension PolyEdit {
         case "crease": parts.append(String(format: "%.2g", amount ?? 0))
         case "autoSmooth": parts.append("past \(Self.degrees(angle ?? 0))")
         case "part": parts.append("part \(part ?? 0)")
-        default: parts += modifierValues
+        default: parts += Self.uvKinds.contains(kind) ? uvValues : modifierValues
         }
         return parts.joined(separator: " · ")
     }

@@ -131,9 +131,9 @@ extension PolyMesh {
                              [cornerUVs[h], edgeUV(h), faceUVs[f], edgeUV(p)], part: parts[f])
             }
         }
-        for e in 0..<edgeCount where creases[e] > 0 || sharp[e] {
+        for e in 0..<edgeCount where creases[e] > 0 || sharp[e] || seams[e] {
             let (a, b) = edgeVertices(e)
-            let value = EdgeFlags(crease: creases[e] >= 1 ? 1 : max(0, creases[e] - 0.1), sharp: sharp[e])
+            let value = EdgeFlags(crease: creases[e] >= 1 ? 1 : max(0, creases[e] - 0.1), sharp: sharp[e], seam: seams[e])
             builder.setFlag(a, edgeBase + e, value)
             builder.setFlag(edgeBase + e, b, value)
         }

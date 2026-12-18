@@ -38,9 +38,9 @@ extension PolyMesh {
             copy = copy.map { pivot + turn(rotate(($0 - pivot) * scale, by: angles)) + offset }
             let base = builder.positions.count
             builder.positions += copy
-            for e in 0..<edgeCount where creases[e] != 0 || sharp[e] {
+            for e in 0..<edgeCount where creases[e] != 0 || sharp[e] || seams[e] {
                 let (a, b) = edgeVertices(e)
-                builder.setFlag(base + a, base + b, EdgeFlags(crease: creases[e], sharp: sharp[e]))
+                builder.setFlag(base + a, base + b, edgeFlags(e))
             }
             for f in 0..<faceCount { builder.copy(f, of: self) { base + $0 } }
         }
@@ -69,9 +69,9 @@ extension PolyMesh {
             builder.positions[v] = positions[v] + normals[v] * (outer * factor[v])
             _ = builder.vertex(positions[v] + normals[v] * (inner * factor[v]))
         }
-        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] {
+        for e in 0..<edgeCount where creases[e] != 0 || sharp[e] || seams[e] {
             let (a, b) = edgeVertices(e)
-            builder.setFlag(base + a, base + b, EdgeFlags(crease: creases[e], sharp: sharp[e]))
+            builder.setFlag(base + a, base + b, edgeFlags(e))
         }
         for f in 0..<faceCount { builder.copy(f, of: self, reversed: true) { base + $0 } }
         if edit.modifier.rim != false {

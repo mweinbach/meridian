@@ -164,9 +164,9 @@ extension PolyMesh {
                 guard let name else { return }
                 let cap = try inputs.operand(named: name), base = builder.positions.count
                 builder.positions += cap.positions.map(move)
-                for e in 0..<cap.edgeCount where cap.creases[e] != 0 || cap.sharp[e] {
+                for e in 0..<cap.edgeCount where cap.creases[e] != 0 || cap.sharp[e] || cap.seams[e] {
                     let (x, y) = cap.edgeVertices(e)
-                    builder.setFlag(base + x, base + y, EdgeFlags(crease: cap.creases[e], sharp: cap.sharp[e]))
+                    builder.setFlag(base + x, base + y, cap.edgeFlags(e))
                 }
                 for f in 0..<cap.faceCount { builder.copy(f, of: cap) { base + $0 } }
             }

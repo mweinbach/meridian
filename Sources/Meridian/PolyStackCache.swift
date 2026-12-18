@@ -46,6 +46,7 @@ struct StackDigest: Hashable, Sendable {
         for uv in mesh.uvs { mix(uv) }
         for p in mesh.parts { mix(p) }
         for e in 0..<mesh.edgeCount { mix(mesh.creases[e]); mix(mesh.sharp[e] ? 1 : 0) }
+        for e in 0..<mesh.edgeCount where mesh.seams[e] { mix(e) }
         for group in mesh.groups {
             mix(Data(group.name.utf8))
             mix(PolyElement.allCases.firstIndex(of: group.element)!)

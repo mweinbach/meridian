@@ -226,6 +226,12 @@ final class MeshEditToolTests: XCTestCase {
             ("cast", box, [PolyEdit(kind: "subdivide")], .face, nil), ("wireframe", box, [], .face, nil), ("weld", box, [PolyEdit(kind: "split", select: top)], .face, nil),
             ("screw", grid, [], .face, .all(.face)), ("weightedNormals", box, [], .face, nil), ("edgeSplit", box, [], .face, nil),
             ("mask", box, [], .face, top), ("selection", box, [], .face, top),
+            ("seam", box, [], .edge, .all(.edge)), ("seamClear", box, [PolyEdit(kind: "seam", select: .all(.edge))], .edge, .all(.edge)),
+            ("seamSharp", box, [], .face, nil), ("uvUnwrap", box, [], .face, nil), ("uvPack", box, [], .face, nil),
+            ("uvRelax", box, [], .face, nil), ("uvProject", box, [], .face, nil), ("uvStraighten", box, [], .face, top),
+            ("uvStitch", box, [PolyEdit(kind: "uvUnwrap")], .edge, .nearest(.edge, to: V3(0.5, 0.5, 0))), ("uvAlign", box, [], .face, top),
+            ("uvWeld", box, [], .face, top), ("uvSplit", box, [], .face, top), ("uvTransform", box, [], .face, nil),
+            ("uvDensity", box, [PolyEdit(kind: "uvUnwrap")], .face, nil),
         ]
         for (id, recipe, first, element, select) in cases {
             var start = recipe

@@ -204,6 +204,7 @@ extension Sculpt {
         }
         return PolyMesh(positions: positions, faceStart: start, corners: corners, uvs: uvs, parts: (0..<m).map(part),
                         creases: [Float](repeating: 0, count: edgeCorners.count), sharp: [Bool](repeating: false, count: edgeCorners.count),
+                        seams: [Bool](repeating: false, count: edgeCorners.count),
                         twins: twins, cornerFaces: cornerFaces, edges: edges, edgeCorners: edgeCorners, vertexCorners: vertexCorners)
     }
 

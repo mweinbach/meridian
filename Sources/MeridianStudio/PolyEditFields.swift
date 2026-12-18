@@ -119,7 +119,7 @@ extension PolyEdit {
         case "autoSmooth": return [Self.number("Angle · °", \.angle, in: 0...Self.halfTurn, scale: Self.degrees)]
         case "part":
             return [Field(id: "Part", control: .integer(0...65535, { $0.part ?? 0 }, { $0.part = min(65535, max(0, $1)) }))]
-        default: return modifierFields
+        default: return Self.uvKinds.contains(kind) ? uvFields : modifierFields
         }
     }
 }

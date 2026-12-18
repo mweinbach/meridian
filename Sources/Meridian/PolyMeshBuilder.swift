@@ -8,7 +8,9 @@ struct EdgeKey: Hashable {
 struct EdgeFlags: Equatable {
     var crease: Float = 0
     var sharp = false
-    var isPlain: Bool { crease == 0 && !sharp }
+    /// A texture seam: where unwrapping cuts by default.
+    var seam = false
+    var isPlain: Bool { crease == 0 && !sharp && !seam }
 }
 
 /// Collects polygons for a new `PolyMesh`. Edge attributes are keyed by vertex
@@ -35,9 +37,9 @@ struct PolyBuilder {
         positions = mesh.positions
         groups = mesh.groups
         weighting = mesh.normalWeighting
-        for e in 0..<mesh.edgeCount where mesh.creases[e] != 0 || mesh.sharp[e] {
+        for e in 0..<mesh.edgeCount where mesh.creases[e] != 0 || mesh.sharp[e] || mesh.seams[e] {
             let (a, b) = mesh.edgeVertices(e)
-            flags[EdgeKey(a, b)] = EdgeFlags(crease: mesh.creases[e], sharp: mesh.sharp[e])
+            flags[EdgeKey(a, b)] = mesh.edgeFlags(e)
         }
         if faces {
             corners = mesh.corners
@@ -214,7 +216,7 @@ struct PolyBuilder {
             return try copy.build(keepingUnused: true)
         }
         var edges = [Int](repeating: -1, count: corners.count), edgeCorners: [Int] = []
-        var creases: [Float] = [], sharp: [Bool] = []
+        var creases: [Float] = [], sharp: [Bool] = [], seams: [Bool] = []
         for h in corners.indices where edges[h] < 0 {
             edges[h] = edgeCorners.count
             if twins[h] >= 0 { edges[twins[h]] = edgeCorners.count }
@@ -222,9 +224,10 @@ struct PolyBuilder {
             let value = flags[EdgeKey(corners[h], corners[next(h)])] ?? EdgeFlags()
             creases.append(value.crease)
             sharp.append(value.sharp)
+            seams.append(value.seam)
         }
         var mesh = PolyMesh(positions: positions, faceStart: faceStart, corners: corners, uvs: uvs, parts: parts,
-                            creases: creases, sharp: sharp, twins: twins, cornerFaces: cornerFaces, edges: edges,
+                            creases: creases, sharp: sharp, seams: seams, twins: twins, cornerFaces: cornerFaces, edges: edges,
                             edgeCorners: edgeCorners, vertexCorners: vertexCorners)
         mesh.normalWeighting = weighting
         if !groups.isEmpty { mesh.groups = carried(to: mesh, vertexMap: vertexMap) }

@@ -196,7 +196,7 @@ struct VoxelFinish: Sendable {
         guard let sharpAngle else { return mesh }
         let sharp = (0..<mesh.edgeCount).map { (mesh.dihedral($0) ?? 0) > sharpAngle }
         return PolyMesh(positions: mesh.positions, faceStart: mesh.faceStart, corners: mesh.corners, uvs: mesh.uvs, parts: mesh.parts,
-                        creases: mesh.creases, sharp: sharp, twins: mesh.twins, cornerFaces: mesh.cornerFaces, edges: mesh.edges,
+                        creases: mesh.creases, sharp: sharp, seams: mesh.seams, twins: mesh.twins, cornerFaces: mesh.cornerFaces, edges: mesh.edges,
                         edgeCorners: mesh.edgeCorners, vertexCorners: mesh.vertexCorners)
     }
 }
@@ -260,6 +260,7 @@ extension PolyMesh {
         return PolyMesh(positions: positions, faceStart: Array(stride(from: 0, through: count, by: 4)), corners: corners,
                         uvs: [V2](repeating: .zero, count: count), parts: [Int](repeating: 0, count: quads.count),
                         creases: [Float](repeating: 0, count: edgeCorners.count), sharp: [Bool](repeating: false, count: edgeCorners.count),
+                        seams: [Bool](repeating: false, count: edgeCorners.count),
                         twins: twins, cornerFaces: (0..<count).map { $0 >> 2 }, edges: edges, edgeCorners: edgeCorners,
                         vertexCorners: vertexCorners)
     }

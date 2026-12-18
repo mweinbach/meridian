@@ -437,6 +437,7 @@ public final class AgentSession {
             return changed(recipe)
         case "shapeEdits": return try shapeEdits(a)
         case "shapeTopology": return try shapeTopology(a)
+        case "uvLayout": return try uvLayout(a)
         case "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers": return try modifierCommand(op, a)
         case "exportOBJ":
             let path = try a.string("path")

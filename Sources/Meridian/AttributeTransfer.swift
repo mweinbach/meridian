@@ -219,10 +219,11 @@ struct AttributeTransfer: Sendable {
             }
         }
         // Edges along sharp or creased source edges.
-        var sharp = target.sharp, creases = target.creases
-        if options.edges { transferEdges(&sharp, &creases) }
+        var sharp = target.sharp, creases = target.creases, seams = target.seams
+        if options.edges { transferEdges(&sharp, &creases, &seams) }
         let mesh = PolyMesh(positions: target.positions, faceStart: target.faceStart, corners: target.corners, uvs: uvs, parts: parts,
-                            creases: creases, sharp: sharp, twins: target.twins, cornerFaces: target.cornerFaces, edges: target.edges,
+                            creases: creases, sharp: sharp, seams: seams, twins: target.twins, cornerFaces: target.cornerFaces,
+                            edges: target.edges,
                             edgeCorners: target.edgeCorners, vertexCorners: target.vertexCorners)
         return AttributeTransferResult(mesh: mesh, values: channels, unfacing: unfacing, unmatched: unmatched,
                                        sharpEdges: sharp.filter { $0 }.count, creasedEdges: creases.filter { $0 > 0 }.count)
@@ -243,11 +244,11 @@ struct AttributeTransfer: Sendable {
     }
 
     /// A target edge whose ends and middle all lie within a fifth of its
-    /// length of a sharp or creased source edge, and which runs along it,
-    /// takes that edge's flag and crease.
-    func transferEdges(_ sharp: inout [Bool], _ creases: inout [Float]) {
+    /// length of a sharp, creased or seam source edge, and which runs along
+    /// it, takes that edge's flag, crease and seam.
+    func transferEdges(_ sharp: inout [Bool], _ creases: inout [Float], _ seams: inout [Bool]) {
         var segments: [SIMD3<Int32>] = [], owning: [Int] = []
-        for e in 0..<source.edgeCount where source.sharp[e] || source.creases[e] > 0 {
+        for e in 0..<source.edgeCount where source.sharp[e] || source.creases[e] > 0 || source.seams[e] {
             let (a, b) = source.edgeVertices(e)
             segments.append(SIMD3(Int32(a), Int32(b), Int32(b)))
             owning.append(e)
@@ -256,7 +257,7 @@ struct AttributeTransfer: Sendable {
         let lines = SurfaceTree(positions: source.positions, triangles: segments)
         let target = target, source = source, owners = owning, reach = reach
         let along = cosf(.pi / 9)
-        let found = formParallelMap(target.edgeCount, threads: options.threads) { e -> (Bool, Float)? in
+        let found = formParallelMap(target.edgeCount, threads: options.threads) { e -> (Bool, Float, Bool)? in
             let (i, j) = target.edgeVertices(e)
             let p = target.positions[i], q = target.positions[j], span = length(q - p)
             guard span > 0 else { return nil }
@@ -275,12 +276,14 @@ struct AttributeTransfer: Sendable {
             }
             let hard = lies { source.sharp[$0] } != nil
             let crease = lies { source.creases[$0] > 0 }.map { source.creases[$0] } ?? 0
-            return hard || crease > 0 ? (hard, crease) : nil
+            let cut = lies { source.seams[$0] } != nil
+            return hard || crease > 0 || cut ? (hard, crease, cut) : nil
         }
         for (e, value) in found.enumerated() {
-            guard let (hard, crease) = value else { continue }
+            guard let (hard, crease, cut) = value else { continue }
             if hard { sharp[e] = true }
             if crease > 0 { creases[e] = crease }
+            if cut { seams[e] = true }
         }
     }
 }
