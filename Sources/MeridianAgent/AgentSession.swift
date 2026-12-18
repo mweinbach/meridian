@@ -107,6 +107,7 @@ public final class AgentSession {
     var game = Game()
     private var renderer = AgentRenderer()
     var sculptDesk = SculptDesk()
+    var groomDesk = GroomDesk()
     var lastDamage: DamageReport?
     var frame: FrameMetrics?
     var paintCanvases: [PaintCanvasEntry] = []
@@ -172,6 +173,7 @@ public final class AgentSession {
         pendingProject = nil
         frame = nil
         lastDamage = nil
+        groomDesk = GroomDesk()
         renderer = AgentRenderer()
     }
 
@@ -347,6 +349,7 @@ public final class AgentSession {
         case "paintTexture": return try paintTexture(a)
         case "generateHairAtlas": return try generateHairAtlas(a)
         case "writeGroom": return try writeGroom(a)
+        case "growGroom", "groomStrokes", "groomPreview": return try groomCommand(op, a, renderer: renderer)
         case "bakeORM": return try bakeORM(a)
         case "exportModel": return try exportModel(a)
         case "writeMesh": return try writeMesh(a)
