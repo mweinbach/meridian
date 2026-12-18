@@ -303,7 +303,11 @@ struct Inspector: View {
         }
         if let groom = editor.game.groom(item.mesh) {
             GroupPanel("Hair groom", "wind") {
-                Text("\(groom.guides.count) authored guides")
+                HStack {
+                    Text("\(groom.guides.count) authored guides")
+                    Spacer()
+                    Button("Groom…") { editor.enterGroomMode() }.controlSize(.small)
+                }
                 groomSettings(item.hair ?? HairSettings())
             }
         }

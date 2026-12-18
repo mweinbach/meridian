@@ -124,6 +124,8 @@ struct Workspace: View {
                         MeshEditPanel(editor: editor)
                     } else if editor.painting != nil {
                         PaintModePanel(editor: editor)
+                    } else if editor.grooming != nil {
+                        GroomModePanel(editor: editor)
                     } else if editor.weightPainting != nil {
                         WeightPaintPanel(editor: editor)
                     } else if editor.curveEditing != nil {
@@ -247,6 +249,8 @@ struct Workspace: View {
                 GlyphButton("figure.stand", "Pose the selected rig  P", action: editor.enterPoseMode).disabled(!editor.canPose)
                 GlyphButton("paintbrush", "Paint the selected object's surface  B", active: editor.painting != nil,
                             action: editor.togglePaintMode).disabled(editor.painting == nil && !editor.canPaint)
+                GlyphButton("wind", "Groom the selected hair or character  ⇧G", active: editor.grooming != nil,
+                            action: editor.toggleGroomMode).disabled(editor.grooming == nil && !editor.canGroom)
                 CameraBar(editor: editor)
             }
             Spacer(minLength: 6)

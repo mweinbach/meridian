@@ -68,6 +68,8 @@ struct HistoryRecord {
         case scene(Checkpoint)
         /// A paint document's change, kept apart from the scene.
         case paint(PaintStep)
+        /// A groom stroke, kept apart from the scene; see GroomMode.swift.
+        case groom(GroomStep)
         /// A sculpt edit, undone in place; see SculptModeOperations.swift.
         case sculpt(SculptStep)
         /// A single shape recipe edit, undone in place while sharing unchanged scene assets.
@@ -84,6 +86,7 @@ struct HistoryRecord {
         switch change {
         case .scene(let image): return image.data.count
         case .paint(let step): return step.before.count + step.after.count + step.tileBytes
+        case .groom(let step): return step.before.count + step.after.count
         case .sculpt(let step): return step.footprint
         case .shape(let step): return step.footprint
         case .entities(let deltas, _):
@@ -215,6 +218,7 @@ struct History {
             switch record.change {
             case .scene(let image): bytes += image.data.count
             case .paint(let step): bytes += step.tileBytes
+            case .groom(let step): bytes += step.before.count + step.after.count
             case .sculpt(let step): sculpt += step.footprint
             case .shape(let step): bytes += step.footprint
             case .entities: continue

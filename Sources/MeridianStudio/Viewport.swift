@@ -287,6 +287,8 @@ private final class Guides: NSView {
         if !flags.contains(.command), editor.curveKey(code: key, text: event.charactersIgnoringModifiers ?? "") { refreshGuides(); return }
         if !flags.contains(.command), editor.paintKey(code: key, shift: flags.contains(.shift), repeating: event.isARepeat,
                                                       cursor: cursor ?? size * 0.5, view: rays) { return }
+        if !flags.contains(.command), editor.groomKey(code: key, shift: flags.contains(.shift), repeating: event.isARepeat,
+                                                      cursor: cursor ?? size * 0.5, view: rays) { return }
         if editor.transform != nil, !event.modifierFlags.contains(.command) {
             let text = key == 53 ? "\u{1b}" : key == 36 || key == 76 ? "\r" : key == 51 ? "\u{7f}" : event.charactersIgnoringModifiers ?? ""
             let constraint = editor.transform?.constraint
@@ -342,7 +344,8 @@ private final class Guides: NSView {
             }
         case 5:
             guard !event.isARepeat else { return }
-            if event.modifierFlags.contains(.shift) || editor.playing || !beginModal(.move) { impact() }
+            if event.modifierFlags.contains(.shift) && !editor.playing && (editor.grooming != nil || editor.canGroom) { editor.toggleGroomMode() }
+            else if event.modifierFlags.contains(.shift) || editor.playing || !beginModal(.move) { impact() }
         case 15:
             if !event.isARepeat { _ = beginModal(.rotate) }
         case 1:
@@ -372,6 +375,7 @@ private final class Guides: NSView {
 
     override func keyUp(with event: NSEvent) {
         if editor.paintKeyUp(code: event.keyCode) { return }
+        if editor.groomKeyUp(code: event.keyCode) { return }
         held.remove(event.keyCode)
         if editor.sculptKeyUp(code: event.keyCode) { refreshGuides() }
     }
@@ -466,6 +470,7 @@ private final class Guides: NSView {
         if editor.sculptPointerMoved(p, view: rays) { refreshGuides(); return }
         if editor.weightPointerMoved(p) { return }
         if editor.paintPointerMoved(p, view: rays) { return }
+        if editor.groomPointerMoved(p, view: rays) { return }
         if editor.curveEditing != nil { return }
         meshInput.mouseMoved(event, at: p, view: rays)
         if let current = modal {
@@ -814,6 +819,8 @@ private final class Guides: NSView {
         if editor.weightPointerDown(p, view: rays, shift: flags.contains(.shift), option: flags.contains(.option)) { return }
         if event.type == .leftMouseDown, editor.paintPointerDown(p, view: rays, pressure: Editor.pressure(event),
                                                                  command: flags.contains(.command), option: flags.contains(.option)) { return }
+        if event.type == .leftMouseDown, editor.groomPointerDown(p, view: rays, pressure: Editor.pressure(event),
+                                                                 option: flags.contains(.option)) { return }
         if editor.curvePointerDown(p, view: rays, shift: flags.contains(.shift), option: flags.contains(.option)) { refreshGuides(); return }
         if meshInput.mouseDown(event, at: p, view: rays) { refreshGuides(); return }
         if physicsInput.mouseDown(p, view: rays) { refreshGuides(); return }
@@ -907,6 +914,7 @@ private final class Guides: NSView {
         if event.type == .leftMouseUp, editor.sculptPointerUp(p, view: rays) { refreshGuides(); return }
         if event.type == .leftMouseUp, editor.weightPointerUp() { return }
         if event.type == .leftMouseUp, editor.paintPointerUp() { return }
+        if event.type == .leftMouseUp, editor.groomPointerUp() { return }
         if event.type == .leftMouseUp, editor.curvePointerUp() { refreshGuides(); return }
         if event.type == .leftMouseUp, meshInput.mouseUp(event, at: p, view: rays) { refreshGuides(); return }
         if event.type == .leftMouseUp, physicsInput.mouseUp() { refreshGuides(); return }
@@ -960,6 +968,7 @@ private final class Guides: NSView {
         }
         if event.type == .leftMouseDragged, editor.weightPointerDragged(pixel(event), view: rays) { return }
         if event.type == .leftMouseDragged, editor.paintPointerDragged(pixel(event), view: rays, pressure: Editor.pressure(event)) { return }
+        if event.type == .leftMouseDragged, editor.groomPointerDragged(pixel(event), view: rays, pressure: Editor.pressure(event)) { return }
         if event.type == .leftMouseDragged, editor.curvePointerDragged(pixel(event), view: rays) { refreshGuides(); return }
         if event.type == .leftMouseDragged, meshInput.mouseDragged(event, at: pixel(event), view: rays) { refreshGuides(); return }
         if event.type == .leftMouseDragged, physicsInput.mouseDragged(pixel(event), view: rays) { refreshGuides(); return }
