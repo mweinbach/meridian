@@ -243,7 +243,9 @@ struct QuadSolve {
     /// Covariance and mean after a prefix of linear demands has been enforced, so adding more demands
     /// during separation tightening does not repeat the earlier updates.
     struct RoundingState {
-        private static let flushBlock = 16
+        // Flush every rank-1 update immediately so the Schur complement matches the sequential
+        // rounding order without 1-ULP drift that can trigger extra retry rounds on dense sculpts.
+        private static let flushBlock = 1
         let k: Int
         let threads: Int
         let minSpread: Double
@@ -528,17 +530,8 @@ extension QuadDense {
                     let ci = cp + i * n
                     for j in i..<n {
                         let cj = cp + j * n
-                        var s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0
-                        var r = j
-                        while r + 3 < n {
-                            s0 += ci[r] * cj[r]
-                            s1 += ci[r + 1] * cj[r + 1]
-                            s2 += ci[r + 2] * cj[r + 2]
-                            s3 += ci[r + 3] * cj[r + 3]
-                            r += 4
-                        }
-                        while r < n { s0 += ci[r] * cj[r]; r += 1 }
-                        let sum = (s0 + s1) + (s2 + s3)
+                        var sum = 0.0
+                        for r in j..<n { sum += ci[r] * cj[r] }
                         rp[i * n + j] = sum
                         rp[j * n + i] = sum
                     }
