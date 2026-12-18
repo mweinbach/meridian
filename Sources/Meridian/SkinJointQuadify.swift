@@ -172,13 +172,12 @@ extension SkinMesher {
         guard joint.triangles > 0 else { return joint }
         let corners = 4 * joint.rings.count
         var local = joint.rings.flatMap { $0.corners.map { $0 - p[j] } } + joint.extras.map { $0 - p[j] }
-        let onPlane = mirror.map { $0.map[j] == j } == true
-        let mirrorAxis = onPlane ? mirror!.axis : -1
-        var vTwin = onPlane ? Self.pointMirror(local, axis: mirrorAxis) : nil
+        let onPlaneMirror = mirror.flatMap { $0.map[j] == j ? $0 : nil }
+        var vTwin = onPlaneMirror.flatMap { Self.pointMirror(local, mirror: $0) }
         var faces = joint.faces.map(Self.canonicalCycle).sorted(by: Self.lexLess)
 
         func reflectLocal(_ v: D3) -> D3 {
-            var v = v; v[mirrorAxis] = -v[mirrorAxis]; return v
+            onPlaneMirror.map { Self.mirrored(v, $0) } ?? v
         }
         func faceNormal(_ f: [Int]) -> D3 {
             var n = D3.zero
@@ -200,7 +199,7 @@ extension SkinMesher {
         }
         func appendVertex(_ pos: D3, selfMirrored: Bool = false) -> Int {
             var pos = pos
-            if selfMirrored && mirrorAxis >= 0 { pos[mirrorAxis] = 0 }
+            if selfMirrored, let m = onPlaneMirror { pos = Self.snapDirToPlane(pos, m) }
             let id = local.count
             local.append(pos)
             vTwin?.append(id)
@@ -452,6 +451,9 @@ extension SkinMesher {
         out.extras = local[corners...].map { p[j] + $0 }
         out.faces = faces
         out.triangles = remaining
+        if remaining == 0 && joint.rings.count >= 4 {
+            out.quality = Self.hubQuality(faces: faces, local: local)
+        }
         return out
     }
 }

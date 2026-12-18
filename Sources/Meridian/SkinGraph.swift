@@ -25,11 +25,14 @@ public struct SkinGraph: Codable, Sendable, Equatable {
     /// pipe ends, instead of wrapped a radius past it. Per point, because one
     /// figure may want a flat neck stub and round fingertips.
     public var flatEnds: [Int]?
-    /// Optional second radius per point, in meters, along the through axis:
-    /// world +Z at a joint or isolated point, and world +Z projected square to
-    /// the tube (falling back to +Y when the tube runs within about 18 degrees
-    /// of Z). A `nil` entry matches `radii[i]` (round). Saved only when at least
-    /// one point differs from `radii`.
+    /// Optional second radius per point, in meters, along the graph's intrinsic
+    /// through axis (the mirror normal crossed with the major in-plane axis when
+    /// mirrored, or the smallest principal axis of the radius-weighted points
+    /// when unmirrored; coincides with world Z on upright figures, hands, and
+    /// isolated points). Along a tube it is projected square to the link tangent,
+    /// falling back to the primary graph axis when within about 18 degrees of the
+    /// through axis. A `nil` entry matches `radii[i]` (round). Saved only when at
+    /// least one point differs from `radii`.
     public var secondRadii: [Float?]?
 
     public init(points: [V3], radii: [Float], links: [[Int]], names: [String]? = nil, flatEnds: [Int]? = nil,
