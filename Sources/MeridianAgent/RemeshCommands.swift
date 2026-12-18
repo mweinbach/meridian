@@ -89,6 +89,7 @@ private struct RemeshReport: Encodable {
     var fileBytes: Int?
     var shell: Float?
     var filledPoints, heldVertices, mergedFaces: Int?
+    var joinedPieces: Int?
     var closed: Bool?
     var eulerCharacteristic: Int?
     var unfacing, unmatched, sharpEdges, creasedEdges: Int?
@@ -208,6 +209,7 @@ extension AgentSession {
         report.filledPoints = result.remesh.filledPoints
         report.heldVertices = result.remesh.heldVertices
         report.mergedFaces = result.remesh.mergedFaces
+        if result.remesh.joinedPieces > 0 { report.joinedPieces = result.remesh.joinedPieces }
         report.closed = mesh.isClosed
         report.eulerCharacteristic = mesh.eulerCharacteristic
         if let moved = result.transfer {

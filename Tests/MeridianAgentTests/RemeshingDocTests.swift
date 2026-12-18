@@ -34,8 +34,8 @@ final class RemeshingDocTests: XCTestCase {
         XCTAssertEqual(try number(3, "/faces"), 6000)
         XCTAssertEqual(try r[3].at("/closed"), .bool(true))
         XCTAssertEqual(try r[3].at("/eulerCharacteristic"), .integer(2))
-        XCTAssertEqual(try number(3, "/sharpEdges"), 380)
-        XCTAssertEqual(try [0, 1, 2].map { try number(3, "/parts/\($0)/faces") }, [2432, 1696, 1872])
+        XCTAssertEqual(try number(3, "/sharpEdges"), 469)
+        XCTAssertEqual(try [0, 1, 2].map { try number(3, "/parts/\($0)/faces") }, [2446, 1682, 1872])
         // The awning: a shell raised to one and a half voxels.
         XCTAssertEqual(try number(6, "/voxel"), 0.03125)
         XCTAssertEqual(try number(6, "/shell"), 0.046875)

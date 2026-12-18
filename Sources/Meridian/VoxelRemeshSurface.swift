@@ -11,6 +11,9 @@ struct VoxelSkin: Sendable {
     var centres: [V3] = []
     /// Vertices fitted to a crease or corner, which smoothing leaves in place.
     var feature: [Bool] = []
+    /// With `sharpAngle`: the plane of each vertex on one face, and the
+    /// direction of each vertex on a feature line; zero otherwise.
+    var planes: [V3] = [], lines: [V3] = []
     var cells: [SIMD3<Int32>] = []
     var quads: [SIMD4<Int32>] = []
     /// Lattice axis each quad crosses, 0...2, plus 3 when the outside lies toward the lower end.
@@ -35,6 +38,8 @@ struct VoxelRemesher: Sendable {
 
     init(_ soup: VoxelSoup, _ options: VoxelRemeshOptions, level: Float? = nil) throws {
         guard !soup.triangles.isEmpty else { throw ModelingError("There is no surface to remesh") }
+        var soup = soup
+        if !soup.rims.isEmpty { soup.classify(gap: Self.gap(soup, options), threads: options.threads) }
         self.soup = soup
         self.options = options
         self.level = level
@@ -50,6 +55,27 @@ struct VoxelRemesher: Sendable {
             skins = skin
             sheets = SurfaceTree(positions: soup.positions, triangles: soup.triangles.indices.filter { soup.sheet[$0] }.map { soup.triangles[$0] })
         }
+    }
+
+    /// Open sides this close together are joined: about one voxel, known
+    /// before any trial. A face target uses the size its first guess takes.
+    static func gap(_ soup: VoxelSoup, _ options: VoxelRemeshOptions) -> Float {
+        if let size = options.size { return size }
+        var low = soup.positions[0], high = low
+        for p in soup.positions {
+            low = pointwiseMin(low, p)
+            high = pointwiseMax(high, p)
+        }
+        if let a = options.symmetryAxis { (low[a], high[a]) = (-max(abs(low[a]), abs(high[a])), max(abs(low[a]), abs(high[a]))) }
+        let longest = max(high.x - low.x, high.y - low.y, high.z - low.z, 1e-6)
+        if let resolution = options.resolution { return longest / Float(resolution) }
+        guard let faces = options.faces else { return longest / Float(VoxelRemeshOptions.defaultResolution) }
+        var area = 0.0
+        for t in soup.triangles {
+            let a = soup.positions[Int(t.x)], b = soup.positions[Int(t.y)], c = soup.positions[Int(t.z)]
+            area += Double(length(cross(b - a, c - a))) * 0.5
+        }
+        return max(Float((1.5 * area / Double(faces)).squareRoot()), longest / Float(VoxelRemeshOptions.maximumResolution - 8))
     }
 
     var bounds: (low: V3, high: V3) {
@@ -155,14 +181,20 @@ struct VoxelRemesher: Sendable {
             for _ in 0..<options.smooth { finish.smooth(&skin, neighbours) }
         }
         if options.project > 0 { finish.project(&skin, amount: options.project) }
-        var merged = 0
-        let held = finish.unfold(&skin)
+        var merged = 0, held = 0
+        if let sharpAngle = options.sharpAngle {
+            let moved = finish.unfoldFeatures(&skin)
+            held = moved.reduce(0) { $0 + ($1 ? 1 : 0) }
+            _ = finish.evenFeatures(&skin, held: moved, sharpAngle: sharpAngle)
+        } else {
+            held = finish.unfold(&skin)
+        }
         if options.adaptivity > 0 { merged = VoxelAdaptive(finish: finish).merge(&skin, adaptivity: options.adaptivity) }
         let mesh = try finish.polygons(skin, sharpAngle: options.sharpAngle)
         let lattice = made.field.lattice
         return VoxelRemeshResult(mesh: mesh, size: cell, cells: [lattice.points.x, lattice.points.y, lattice.points.z].map { Int($0) - 1 },
                                  shell: made.field.shelled > 0 ? made.shell : nil, filledPoints: made.filled, heldVertices: held,
-                                 mergedFaces: merged)
+                                 mergedFaces: merged, joinedPieces: soup.joinedPieces)
     }
 }
 
@@ -341,11 +373,12 @@ struct VoxelRemeshField: Sendable {
             var cells: [UInt16] = []
             var positions: [V3] = [], centres: [V3] = []
             var feature: [Bool] = []
+            var fits: [VoxelFeatureFit] = []
         }
         let portion = 16, jobs = (blocks.count + portion - 1) / portion
         let made = formParallelMap(jobs, threads: threads) { job -> [Made] in
             var inside = [Bool](repeating: false, count: 729), distance = [Float](repeating: 0, count: 729)
-            var normals = [V3](repeating: .zero, count: 12)
+            var normals = [V3](repeating: .zero, count: 12), points = [V3](repeating: .zero, count: 12)
             var out: [Made] = []
             for i in job * portion..<min(blocks.count, (job + 1) * portion) {
                 gather(blocks[i], inside: &inside, distance: &distance)
@@ -358,56 +391,67 @@ struct VoxelRemeshField: Sendable {
                     for c in 0..<8 where inside[slot(c)] { mask |= 1 << c }
                     guard mask != 0 && mask != 255 else { continue }
                     let low = lattice.world(base &+ SIMD3(x, y, z)), high = low + V3(repeating: h)
-                    var qef = FormQEF(), sum = V3.zero, count: Float = 0, found = 0
+                    var sum = V3.zero, count: Float = 0, found = 0
                     for (a, b) in cubeEdges where (mask >> a & 1) != (mask >> b & 1) {
                         let fa = inside[slot(a)] ? -distance[slot(a)] : distance[slot(a)]
                         let fb = inside[slot(b)] ? -distance[slot(b)] : distance[slot(b)]
                         let t = fa == fb ? 0.5 : min(1, max(0, fa / (fa - fb)))
                         let pa = low + corners[a] * h, pb = low + corners[b] * h
-                        let point = pa + (pb - pa) * t
+                        var point = pa + (pb - pa) * t
                         sum += point
                         count += 1
                         guard limit != nil else { continue }
-                        // The outward direction along this edge orients the nearest face's normal.
+                        // The outward direction along this edge orients the face's normal.
                         let outward = (pb - pa) * (inside[slot(a)] ? 1 : -1)
-                        var normal = tree.closest(to: point, within: 2 * h)?.normal ?? normalized(outward)
+                        var normal = normalized(outward)
+                        // Where the edge meets the input, or from a point turned inside by repair, the nearest point.
+                        if let hit = tree.raycast(from: pa, direction: pb - pa, within: h) {
+                            (point, normal) = (hit.position, hit.normal)
+                        } else if let hit = tree.closest(to: point, within: 2 * h) {
+                            (point, normal) = (hit.position, hit.normal)
+                        }
                         if dot(normal, outward) < 0 { normal = -normal }
                         if normal == .zero { normal = normalized(outward) }
+                        points[found] = point
                         normals[found] = normal
                         found += 1
-                        qef.add(point, normal)
+                    }
+                    if let limit {
+                        block.cells.append(UInt16(x | y << 3 | z << 6))
+                        block.centres.append(low + V3(repeating: 0.5 * h))
+                        block.fits.append(VoxelFeatureFit.fit(points, normals, found, low: low, cell: h, limit: limit))
+                        continue
                     }
                     let margin = 0.05 * h
-                    var position = sum / count, isFeature = false
-                    if let limit {
-                        var smallest: Float = 1
-                        for i in 0..<found { for j in (i + 1)..<max(i + 1, found) { smallest = min(smallest, dot(normals[i], normals[j])) } }
-                        if smallest < limit {
-                            position = qef.solve(low: low + V3(repeating: margin), high: high - V3(repeating: margin))
-                            isFeature = true
-                        }
-                    }
-                    position = pointwiseMin(pointwiseMax(position, low + V3(repeating: margin)), high - V3(repeating: margin))
+                    let position = pointwiseMin(pointwiseMax(sum / count, low + V3(repeating: margin)), high - V3(repeating: margin))
                     block.cells.append(UInt16(x | y << 3 | z << 6))
                     block.positions.append(position)
                     block.centres.append(low + V3(repeating: 0.5 * h))
-                    block.feature.append(isFeature)
+                    block.feature.append(false)
                 } } }
                 out.append(block)
             }
             return out
         }.flatMap { $0 }
-        var skin = VoxelSkin()
+        var skin = VoxelSkin(), fits: [VoxelFeatureFit] = []
         var cellVertex = [Int32](repeating: -1, count: blocks.count * VoxelLattice.volume)
         for (i, block) in made.enumerated() {
-            let base = lattice.block(blocks[i]) &* VoxelLattice.side
+            let base = lattice.block(blocks[i]) &* VoxelLattice.side, first = skin.cells.count
             for (k, c) in block.cells.enumerated() {
-                cellVertex[i * VoxelLattice.volume + Int(c)] = Int32(skin.positions.count + k)
+                cellVertex[i * VoxelLattice.volume + Int(c)] = Int32(first + k)
                 skin.cells.append(base &+ SIMD3(Int32(c & 7), Int32(c >> 3 & 7), Int32(c >> 6)))
             }
             skin.positions += block.positions
             skin.centres += block.centres
             skin.feature += block.feature
+            fits += block.fits
+        }
+        if limit != nil {
+            VoxelFeatureFit.settle(&fits, centres: skin.centres, origin: lattice.origin, cell: h)
+            skin.positions = fits.map(\.position)
+            skin.feature = fits.map { $0.kind != .face }
+            skin.planes = fits.map(\.plane)
+            skin.lines = fits.map(\.line)
         }
         let cellTableCopy = cellTable, cellVertexCopy = cellVertex
         @Sendable func vertex(_ c: SIMD3<Int32>) -> Int32 {

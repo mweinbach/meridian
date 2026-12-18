@@ -98,6 +98,8 @@ public struct VoxelRemeshResult: Sendable {
     public let heldVertices: Int
     /// Quads merged away by adaptivity.
     public let mergedFaces: Int
+    /// Separate pieces classed as one because their open sides run within a voxel of each other.
+    public let joinedPieces: Int
 }
 
 /// What a remesh will cost, from a coarse trial run.
@@ -159,6 +161,11 @@ struct VoxelSoup: Sendable {
     /// around a volume: one whose holes, taken as discs as long around as
     /// each loop of open sides, cover at least a fifth of its area.
     var sheet: [Bool] = []
+    /// Pieces joined to others across hairline gaps by `classify(gap:threads:)`.
+    var joinedPieces = 0
+    /// Each triangle's piece, each piece's area, and the open sides as their two ends and their triangle.
+    var piece: [Int32] = [], areas: [Double] = []
+    var rims: [(Int32, Int32, Int32)] = []
 
     static func triangles(_ mesh: Mesh) -> ([V3], [SIMD3<Int32>]) {
         let index = mesh.indices
@@ -285,6 +292,20 @@ struct VoxelSoup: Sendable {
             }
             areas.append((area.0 + area.1) * 0.5)
         }
+        (self.piece, self.areas, self.rims) = (piece, areas, rims)
+        classify(gap: 0, threads: 1)
+    }
+
+    /// Class each piece as a sheet or a skin. Open sides within `gap` of
+    /// another open side running alongside them have a partner: pieces whose
+    /// sides partner are wound alike and classed as one, and a hole counts
+    /// only by the part of its border without a partner.
+    mutating func classify(gap: Float, threads: Int) {
+        let count = triangles.count
+        guard count > 1 else { return }
+        var covered = [Double](repeating: 0, count: rims.count), group = (0..<Int32(areas.count)).map { $0 }
+        joinedPieces = 0
+        if gap > 0 && !rims.isEmpty { (covered, group) = join(gap: gap, threads: threads) }
         // Join open sides into loops by their ends, then measure each loop against its piece.
         var parent = [Int32](repeating: -1, count: positions.count)
         func root(_ v: Int32) -> Int32 {
@@ -299,14 +320,18 @@ struct VoxelSoup: Sendable {
             if x != y { parent[Int(max(x, y))] = min(x, y) }
         }
         var lengths = [Double](repeating: 0, count: positions.count), owner = [Int32](repeating: -1, count: positions.count)
-        for (a, b, t) in rims {
+        for (k, (a, b, t)) in rims.enumerated() {
             let r = Int(root(a))
-            lengths[r] += Double(length(positions[Int(a)] - positions[Int(b)]))
-            if owner[r] < 0 { owner[r] = piece[Int(t)] }
+            lengths[r] += max(0, Double(length(positions[Int(a)] - positions[Int(b)])) - covered[k])
+            if owner[r] < 0 { owner[r] = group[Int(piece[Int(t)])] }
         }
-        var holes = [Double](repeating: 0, count: areas.count)
+        var holes = [Double](repeating: 0, count: areas.count), area = [Double](repeating: 0, count: areas.count)
         for r in lengths.indices where owner[r] >= 0 { holes[Int(owner[r])] += lengths[r] * lengths[r] / (4 * Double.pi) }
-        for t in 0..<count { sheet[t] = holes[Int(piece[t])] >= 0.2 * areas[Int(piece[t])] }
+        for p in areas.indices { area[Int(group[p])] += areas[p] }
+        for t in 0..<count {
+            let g = Int(group[Int(piece[t])])
+            sheet[t] = holes[g] >= 0.2 * area[g]
+        }
     }
 }
 
