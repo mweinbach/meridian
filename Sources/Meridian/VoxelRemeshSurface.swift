@@ -28,11 +28,16 @@ struct VoxelRemesher: Sendable {
     let winding: SurfaceWinding?
     /// The skins and the open sheets apart, when there is a shell and both kinds.
     let skins: SurfaceTree?, sheets: SurfaceTree?
+    /// When set, inside is where the signed winding number of the pieces as
+    /// they are wound exceeds this, which joins (0.5), cuts (0.5, with the
+    /// cutter wound inward) or crosses (1.5) closed skins. Nil takes any winding as inside.
+    let level: Float?
 
-    init(_ soup: VoxelSoup, _ options: VoxelRemeshOptions) throws {
+    init(_ soup: VoxelSoup, _ options: VoxelRemeshOptions, level: Float? = nil) throws {
         guard !soup.triangles.isEmpty else { throw ModelingError("There is no surface to remesh") }
         self.soup = soup
         self.options = options
+        self.level = level
         tree = SurfaceTree(positions: soup.positions, triangles: soup.triangles)
         let sheeted = options.shell == 0 ? 0 : soup.sheet.reduce(0) { $0 + ($1 ? 1 : 0) }
         if sheeted == 0 {
@@ -93,7 +98,7 @@ struct VoxelRemesher: Sendable {
         let (low, high) = bounds
         let lattice = try VoxelLattice(low: low, high: high, cell: cell, margin: reach + 2 * cell, symmetry: options.symmetryAxis)
         let sampler = VoxelSampler(tree: tree, winding: winding, skins: skins, sheets: sheets, lattice: lattice, shellHalf: shell * 0.5,
-                                   reach: reach, threads: options.threads)
+                                   reach: reach, threads: options.threads, level: level)
         var table = [Int32](repeating: VoxelField.outside, count: lattice.blockCount)
         let near = sampler.nearBlocks()
         for b in near { table[b] = 0 }
@@ -142,7 +147,7 @@ struct VoxelRemesher: Sendable {
             throw ModelingError("The remesh would have \(skin.quads.count) quads; the most is \(PolyMesh.maximumTriangles / 2). Use larger voxels")
         }
         let finish = VoxelFinish(tree: tree, cell: cell, axis: options.symmetryAxis, lattice: made.field.lattice,
-                                 threads: options.threads, flipped: soup.isInsideOut)
+                                 threads: options.threads, flipped: level == nil && soup.isInsideOut)
         finish.symmetrize(&skin.positions, skin)
         skin.fitted = skin.positions
         if options.smooth > 0 {

@@ -2,7 +2,7 @@
 
 A sculpt is a dense surface that is shaped with brushes instead of edits: millions of vertices, each with a position and a mask, and a group number on every face. It is made from a shape, a mesh, a part of a model or another sculpt, optionally subdivided on the way, and it is saved with the scene as a named asset in a binary file of its own. An entity draws it by name like any mesh, and a shape can start from it.
 
-This page describes the engine: the surface, the 22 brushes, filters, masks, face groups, storage and what it all costs. Everything here is one set of functions in `Sources/Meridian`. Studio's sculpt mode, described under [Studio](#studio), and the agent's operations call these same functions.
+This page describes the engine: the surface, the 22 brushes, filters, masks, face groups, storage and what it all costs. Everything here is one set of functions in `Sources/Meridian`. Studio's sculpt mode, described under [Studio](#studio), and the agent's operations, described in [Sculpting through the agent](#sculpting-through-the-agent), call these same functions.
 
 ## A worked example
 
@@ -298,6 +298,151 @@ The subdivided cube is its own mirror image to within rounding, 0.03 µm, and no
 
 Use it wherever a test or a tool needs a surface with real features.
 
+## Sculpting through the agent
+
+An agent sculpts with the operations below. Each one calls the engine functions this page describes (`apply`, `combined`, `voxelRemeshed`, `subdivided`, `raycast`, `closest`, `symmetry`), so a stroke an agent sends and the same stroke drawn in Studio change the surface the same way: `SculptCommandTests.testAStrokeFromPointsIsTheEngineStroke` compares the bytes. Studio has no sculpt mode yet; when it gets one, its controls call these functions too.
+
+The agent works from pictures. Every operation that changes a sculpt takes `preview` and returns the picture inline, names each picture in it, and reports where each landmark falls in each picture. A point can be given as a pixel of one of those pictures, so what the agent sees is what it aims at.
+
+### A worked example
+
+A snowman in twelve requests. `SculptAgentDocTests` runs every `jsonl` block of this section in one session and checks the numbers given here.
+
+Block the body and head. The second ball is added as a form and joined with a 2 cm rounded seam:
+
+```jsonl
+{"op":"sculptCreate","name":"snowman","form":{"kind":"sphere","radius":0.1},"resolution":64}
+{"op":"sculptRemesh","name":"snowman","size":0.004,"symmetry":"x"}
+{"op":"sculptForm","name":"snowman","symmetry":"x","form":{"kind":"sphere","radius":0.065,"position":[0,0.14,0]},"blend":0.02,"preview":{"views":["front","right"],"width":768,"height":384,"grid":true}}
+```
+
+The body is 11,856 faces after the rebuild and 15,992 with the head, which came in as face group 1 (4,440 faces). The front picture has a grid of tenths. The head's middle is near the line marked 2, a little over a fifth of the way down, so the face is at pixel `[0.5, 0.22]` of the picture named `front`. The belly is easier to name with a ray straight in from the front:
+
+```jsonl
+{"op":"sculptLandmarks","name":"snowman","set":{"face":{"pixel":[0.5,0.22],"preview":"front"},"belly":{"from":[0,0,1],"direction":[0,0,-1]}}}
+```
+
+The reply puts `face` at `[0, 0.139, 0.065]`, on the front of the head. The carrot, the coal eyes and the buttons are all solids, so they go on as one more form, placed from that position. Subdividing in place then halves the edges without a rebuild, so the smile, a mirrored crease stroke aimed with rays, has a brush of three mean edges:
+
+```jsonl
+{"op":"sculptForm","name":"snowman","symmetry":"x","form":{"kind":"union","children":[{"kind":"cone","from":[0,0.139,0.055],"to":[0,0.134,0.115],"radius":0.009},{"kind":"mirror","axis":"x","children":[{"kind":"sphere","radius":0.007,"position":[0.022,0.162,0.056]}]},{"kind":"sphere","radius":0.008,"position":[0,0.05,0.0846]},{"kind":"sphere","radius":0.008,"position":[0,0.015,0.0969]},{"kind":"sphere","radius":0.008,"position":[0,-0.02,0.096]}]},"blend":0.004}
+{"op":"sculptRemesh","name":"snowman","subdivide":1}
+{"op":"sculptStrokes","name":"snowman","symmetry":{"mirror":["x"]},"strokes":[{"brush":"crease","stroke":{"radius":0.005,"strength":1},"path":{"points":[{"from":[0.026,0.122,1],"direction":[0,0,-1]},{"from":[0.013,0.113,1],"direction":[0,0,-1]},{"from":[0,0.111,1],"direction":[0,0,-1]}],"curved":true}}],"preview":{"views":["front","right"],"width":768,"height":384,"difference":true}}
+```
+
+![The snowman after the smile, with the change tinted](Previews/Sculpting/agent-snowman.png)
+
+Measure, try something, and take it back:
+
+```jsonl
+{"op":"sculptProbe","name":"snowman","points":["face","belly",{"from":[0,0.135,1],"direction":[0,0,-1]}]}
+{"op":"sculptCheckpoint","name":"snowman","checkpoint":"dressed"}
+{"op":"sculptFilter","name":"snowman","filter":{"kind":"smooth","count":20}}
+{"op":"sculptUndo","name":"snowman","to":"dressed"}
+```
+
+The probe reports the face and the belly 0.148 m apart, and the ray at the carrot's root lands on the carrot, 3 cm in front of the face. Twenty passes of smoothing soften everything; `sculptUndo` with `to` returns to the checkpoint. A last look:
+
+```jsonl
+{"op":"sculptInfo","name":"snowman","preview":{"views":["front","threeQuarter"],"width":768,"height":384}}
+```
+
+The snowman is closed, mirror-symmetric across x, and has three face groups: the body, the head and the dressing.
+
+### Operations
+
+Lengths are metres and angles radians unless a field says degrees. A point, wherever one is taken, is any of: `[x, y, z]` in the sculpt's own space; a landmark name; `{pixel: [u, v], preview: "front"}`, the surface under that pixel of a picture from the last preview (u and v run from `[0, 0]` at the top left to `[1, 1]` at the bottom right of that picture); or `{from: [x, y, z], direction: [x, y, z]}`, the first surface along that ray. A point in space that is not a ray is answered for the nearest surface point.
+
+| operation | changes | fields |
+| --- | --- | --- |
+| `sculptCreate` | adds a sculpt | `name`; one source of `shape`, `mesh` (asset or `cube`, `sphere`), `model` with `part`, `sculpt` (a copy with masks, groups and landmarks) or `form` (a signed distance form as `generateForm` takes it, with `detail`, `resolution` or `triangleBudget`); `subdivide` 0...6; `path`, default `@models/<name>.sculpt` |
+| `sculptStrokes` | surface, mask or groups | `strokes`, 1...256, each `{brush, stroke, path}` and brush settings; `symmetry` `{mirror: ["x"], radial, axis, pivot}` for strokes that give none |
+| `sculptFilter` | surface | `filter` `{kind, strength 0...1, count 1...200, groups, distance, size, octaves, seed}`; kinds `smooth`, `volumeSmooth`, `relax`, `sharpen`, `inflate`, `noise`, `sphere` |
+| `sculptMask` | mask | `mask` `{kind, combine, invert, value, count, selector, from, to, direction, angle, strength, groups}` |
+| `sculptGroups` | face groups | `groups` `{kind, group, angle, count, from}`; kinds `mask`, `normals`, `shells`, `grow`, `shrink`, `merge`, `clear` |
+| `sculptTransform` | surface, through the mask | `transform` `{move, axis, angle, scale, pivot}` |
+| `sculptExtract` | adds a sculpt | `as`; `thickness` 0 for a sheet or metres for a closed shell; `subdivide` 0...6 |
+| `sculptForm` | rebuilds the skin | `form`; `mode` `add`, `carve` or `intersect`; `blend` metres, 0 or more; `size` voxel metres; `symmetry` `x`, `y` or `z`; `sharpAngle` 0...180 degrees; `smooth` 0...100; `group` |
+| `sculptRemesh` | rebuilds the skin | `size`, `resolution` 4...2048 or `faces` 8...1,048,576 for a voxel remesh; `quads` 6...120,000 or `edgeLength` for a retopology, with `adaptive` 0...1; `subdivide` 0...6, alone to subdivide in place; `sharpAngle`, `project` 0...1, `smooth` 0...100, `adaptivity` 0...1, `symmetry` |
+| `sculptLandmarks` | landmarks | `set` `{name: point}`, `remove` `[names]`. A view name (`front`, `top` and so on) is not a landmark name |
+| `sculptCheckpoint` | session history | `checkpoint` name |
+| `sculptUndo`, `sculptRedo` | the sculpt | `count`, or `to` a checkpoint |
+| `sculptInfo` | nothing | `pivot` for the mirror planes |
+| `sculptProbe` | nothing | `points`, 1...64 |
+| `sculptCompare` | nothing | `reference` (a .png path or texture key), `view`, `background`, `tolerance` 0...1, `fit`, `size` 64...1024, `gaps` 0...32, `png` |
+
+Every operation that changes a sculpt also takes `preview`, and `previewOnly: true`, which does the work, reports it and draws the picture, then leaves the sculpt as it was. A refused request changes nothing; in `sculptStrokes` the refusal names the stroke. `sculptProbe` is in the read-only set of the tool index. `sculptInfo` and `sculptCompare` are not, because they can write a .png, as `previewAsset` can. Every sculpt operation is marked not destructive: undo takes any of them back.
+
+A stroke is `{brush, stroke: {radius or pictureRadius, strength 0...1 (default 0.5), falloff, hardness, spacing}, path}`, with `invert`, `depth`, `pinch`, `volume`, `turn`, `group`, `autosmooth`, `accumulate`, `frontOnly`, `connected`, `sameGroup`, `holdBorders` and `alpha` as the brushes above take them. `path` is `{points: [point, ...]}` or `{pixels: [[u, v], ...], preview: "front"}`, and `curved: true` rounds its corners. `pictureRadius` is a fraction of the picture's height, turned into metres at the depth where the path first meets the surface. The dragging brushes (`grab`, `elastic`, `snakeHook`, `thumb`, `twist`) take one point and `move: [x, y, z]`, or `pull`, metres along the normal; with either, strength defaults to 1 so the surface under the point travels the whole distance. The reply has one entry per stroke: its radius in metres and in mean edges, samples, vertices moved, largest and mean displacement, and the box of the change.
+
+`sculptForm` and `sculptRemesh` rebuild the skin as even quads. Masks and face groups carry over by transfer, landmarks move to the nearest point of the new skin, and the restore brush returns to the new skin as it was built. The faces a form brings are unmasked and in a group of their own. With no size, both pick the voxel that keeps the mean edge (`Sculpt.steadyVoxelSize`, about 1.19 mean edges), so rebuilding again and again does not make the skin finer. `blend` rounds the seam where form and sculpt meet over that many metres by smoothing a band around it; masked vertices stay where they are.
+
+`sculptInfo` reports vertices, faces, bounds, edge lengths, mask coverage, each face group's size, centre and box, whether the skin is closed, its volume, how far it is from mirror symmetry across each axis (`symmetric` is true when no mirrored vertex lands more than a quarter of the mean edge from the surface), landmarks, strokes, file size, and what can be undone and redone. `sculptProbe` reports, for each point, the surface point, its normal, face group, mask, curvature (1/m, above 0 on a bump, 1/r on a ball, fitted over three mean edges) and thickness straight through; for up to eight points the distance and normal angle of every pair; and the angle at each point between its neighbours in the list. `sculptCompare` lays the sculpt's outline over a reference picture's for one view and lists where they part: where the surface is, where it should be, how far, and the move that closes the gap. Its picture is kept under the name `compare`, so a stroke can aim with `pixels: [from, to], preview: "compare"`.
+
+History belongs to the session: the last 256 changes of each sculpt, and named checkpoints. Undo uses the engine's change records, so undoing a stroke on a million vertices costs what the stroke touched. A worker draft can run every sculpt operation; changed .sculpt files are staged in the draft and replace the project's files when the draft merges, and are put back if the merge fails. A work task that sculpts needs `/assets/<name>`, `/sculpts` and `/sculptNotes` in its scopes.
+
+### Aiming from pictures
+
+`preview` takes `views` (any of `front`, `back`, `left`, `right`, `top`, `bottom`, `threeQuarter`, as one contact sheet with each picture named on it) or one `yaw` and `pitch` (within ±6.28 and ±1.55 radians; a positive pitch looks up from below), plus `target` (a point), `zoom`, `width`, `height` 64...4096, `shading` (clay by default) or `matcap`, `cavity`, `wireframe`, `flat`, `grid`, `difference`, `show` (`mask` or `groups`), `landmarks` and `png`. Every picture of one sheet has the same scale, so a length on one is the same length on another. Through MCP the picture comes back inline at up to 1,024 pixels on its longer side.
+
+- `grid: true` draws lines at tenths of each picture and numbers them. Read a pixel as tenths: the line marked 2 is `v = 0.2`.
+- The reply lists each landmark's pixel in each picture and names the pictures where something hides it. A pixel near a landmark's is near that landmark.
+- `target` and `zoom` make a close-up about a point, often a landmark: `{target: "earLeft", zoom: 4}`. Every view of the sheet keeps the same centre and scale.
+- `difference: true` tints what moved outward orange and inward blue since the request began, and reports the largest move each way. Use it with `previewOnly` to try a stroke before keeping it.
+- `show: "mask"` draws the mask deep blue; `show: "groups"` gives each face group a colour.
+- A ray is the way to find how far forward something is: `{from: [0.026, -0.011, 0.3], direction: [0, 0, -1]}` lands on whatever the front view shows at that place.
+
+### Advice
+
+These came from sculpting the head and the newt below.
+
+- Block with forms, then detail with strokes. A form is placed exactly, comes in its own face group and joins with a seam you choose; a stroke is for what grows out of the surface.
+- Rebuild finer before the small features. A brush under two mean edges leaves facets, and three or more look smooth; the reply gives `radiusInEdges`, and a hint when it is under two, and a feature smaller than about two mean edges does not survive a rebuild.
+- Give `symmetry: "x"` to every form and remesh of a symmetric model. Without it the voxel grid is not centred on the mirror plane, and thin parts such as toes come out up to half a voxel apart from side to side. Mirror the strokes with `symmetry: {mirror: ["x"]}`.
+- A linear gradient mask leaves a ridge where it ends when it drives a transform. Blur it first: `{kind: "blur", count: 80}`.
+- A long thin part pulled out with `snakeHook` can be thinner than a pixel. Make it with a form (a cone for a carrot, capsules for toes).
+- A brush bump of a millimetre or two on a 0.2 m object barely shows in clay shading. Look again with `target` and `zoom`, use a stronger stroke, or use a form.
+- Probe with rays, not points in space: a point in space is answered for the nearest surface, which may be beside the place you meant.
+- Check `sculptInfo` for `closed` before a form (a form needs a closed sculpt), and for `symmetric` at the end.
+
+### The head and the newt
+
+`Tests/Fixtures/sculpt-agent-head.jsonl` is a stylised head sculpted from a sphere through these operations, and `sculpt-agent-creature.jsonl` is a small newt blocked out with forms and finished with strokes. Both were written request by request while looking at the pictures each one returned, and keep their notes as `#` lines. `SculptScriptTests` replays them and checks that each is closed and mirror-symmetric, its face groups, and its proportions from its landmarks: the head's eyes halfway between crown and chin and 0.049 m apart, the nose in front of the brow, the ears behind the eyes; the newt 0.435 m from snout to tail tip with its feet on the ground.
+
+![The head: front, three-quarter and right](Previews/Sculpting/agent-head.png)
+
+The head is 21 requests and 129,000 faces with 1 mm edges. The skull is a sphere narrowed and lengthened through a blurred gradient mask; the neck, eyeballs, ears and nose are forms; the jaw, brow, sockets, cheeks, lips, eyelids, ear bowls and rims are strokes; the nostrils are carved where rays from below found the underside of the nose.
+
+![The nose from below, with the landmarks](Previews/Sculpting/agent-head-nose.png)
+
+![The newt: front, right, top and three-quarter](Previews/Sculpting/agent-newt.png)
+
+The newt is 16 requests and 67,000 faces: a body, head, legs with palms and toes, tail and eyes as forms, the tail flattened through a mask, then a crest, mouth, nostrils, eyelids, a flat belly and grooves along the flanks as strokes.
+
+### Costs
+
+Apple M5 Ultra, 36 cores, release build, one request at a time through `AgentSession`, measured with the `SculptScriptTests` workbench (`MERIDIAN_SCULPT_SCRIPT`). The sculpt is a ball 0.2 m across at two densities; the stroke is one `draw` of two points with a 1 cm radius. Each figure is the middle of three runs, or the slower of two for `previewOnly`, forms and remeshes.
+
+| request | 130,680 faces | 1,018,944 faces |
+| --- | --- | --- |
+| `sculptInfo` | 18 ms | 50 ms |
+| `sculptStrokes`, one stroke | 13 ms | 87 ms |
+| the same, mirrored | 14 ms | 89 ms |
+| the same, with a 768-pixel picture | 37 ms | 180 ms |
+| `sculptInfo` with a 4-view sheet, 1,024 pixels | 77 ms | 302 ms |
+| `previewOnly` stroke with a `difference` picture | 43 ms | 289 ms |
+| `sculptProbe`, 8 points | 0.5 ms | 0.8 ms |
+| `sculptLandmarks`, 3 points | 4.7 ms | 35 ms |
+| `sculptCompare`, 384 pixels | 250 ms | 260 ms |
+| `sculptCheckpoint` | 4.5 ms | 35 ms |
+| `sculptUndo` | 5.5 ms | 40 ms |
+| `sculptForm`, a 3 cm ball, default size | 750 ms | 5.4 s at a 0.5 mm voxel (785,512 faces) |
+| the same with `blend` 0.01 | 920 ms | 6.1 s |
+| `sculptRemesh`, default size | 575 ms | 4.4 s at 0.5 mm (760,972 faces) |
+| `sculptRemesh` with `subdivide` 1 | 81 ms, to 522,720 faces | |
+
+The head script runs in 4.3 s and the newt in 1.3 s. A form or remesh of the million-face ball at its default size is refused: it would make more than 1,048,576 quads, the most a voxel remesh makes, and the reply says to use larger voxels.
+
 ## Measured costs
 
 Apple M5 Ultra, 36 cores, release build, a ball of 998,786 vertices and 998,784 quads, 2 m across. `SculptBenchmarks` prints these with `MERIDIAN_SCULPT_BENCHMARKS=1`.
@@ -458,7 +603,10 @@ Undo is dominated by the scene's copy of the sculpt: `setSculpt` takes 11 ms, 10
 
 ## Limits
 
-- The number of vertices and how they join never changes under a brush. There is no dynamic topology and no remeshing; a part pulled far out of the surface, as `snakeHook` and `grab` can, has long faces until the sculpt is rebuilt from a denser source.
+- The number of vertices and how they join never changes under a brush. There is no dynamic topology; a part pulled far out of the surface, as `snakeHook` and `grab` can, has long faces until `sculptForm` or `sculptRemesh` rebuilds the skin, which renumbers every vertex.
+- A voxel rebuild makes at most 1,048,576 quads, so a form on a sculpt of about a million faces needs a coarser `size` than its own.
+- Studio has no sculpt mode yet. The agent operations are the only way to sculpt by hand outside code.
+- Undo history and checkpoints belong to the agent session and are not saved.
 - Strokes do not multiply across subdivision levels. `subdivided` makes a new, denser sculpt; there is no stack of levels to step down again.
 - `polyMesh()`, and so a shape that takes a sculpt as its `source`, stops at 2,097,152 triangles. Drawing a sculpt by name has no such limit.
 - A sculpt is registered as one mesh with no detail levels.

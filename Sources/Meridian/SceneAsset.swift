@@ -54,6 +54,8 @@ struct Assets {
     var shapes: [String: ShapeRecipe] = [:]
     /// Sculpted surfaces by name; each also has a file and a mesh under the same name.
     var sculpts: [String: Sculpt] = [:]
+    /// Landmarks and stroke counts of sculpts, by sculpt name.
+    var sculptNotes: [String: SculptNotes] = [:]
     /// Authored skeletons and the shapes bound to them; each binding owns a model.
     var rigging = Rigging()
     var textures: [String: Texture2D] = [:]

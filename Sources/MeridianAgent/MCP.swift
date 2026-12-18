@@ -9,8 +9,8 @@ public final class MCPServer {
     private let encoder = JSONEncoder()
     private var protocolVersion: String?
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-    private static let mediaTools: Set<String> = ["render", "previewAsset", "reviewWork", "sound", "movieReport", "uvLayout",
-                                                  "paintSurface", "paintStrokes", "flattenPaint"]
+    private static let mediaTools: Set<String> = Catalog.sculptMedia.union(["render", "previewAsset", "reviewWork", "sound", "movieReport", "uvLayout",
+                                                                            "paintSurface", "paintStrokes", "flattenPaint"])
 
     public init(session: AgentSession, listing: ToolListing = .all) {
         self.session = session
@@ -41,6 +41,7 @@ public final class MCPServer {
         if let tool = Catalog.bakeParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.modelingPreviewParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.remeshParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.sculptParameter(name, description, operation: operation) { return tool }
         var shape: [String: JSON] = [:]
         func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
             ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
@@ -821,7 +822,7 @@ public final class MCPServer {
             }
         } else if includeMedia && op != "sound" {
             session.onRender = { frame, settings, hud in
-                let factor = min(1.0, 640.0 / Double(max(settings.width, settings.height)))
+                let factor = min(1.0, (Catalog.sculptMedia.contains(op) ? 1024.0 : 640.0) / Double(max(settings.width, settings.height)))
                 let preview = try RenderSettings(width: max(1, Int((Double(settings.width) * factor).rounded())),
                                                  height: max(1, Int((Double(settings.height) * factor).rounded())),
                                                  exposure: settings.exposure)

@@ -106,6 +106,7 @@ public final class AgentSession {
     private let encoder = JSONEncoder()
     var game = Game()
     private var renderer = AgentRenderer()
+    var sculptDesk = SculptDesk()
     var lastDamage: DamageReport?
     var frame: FrameMetrics?
     var paintCanvases: [PaintCanvasEntry] = []
@@ -188,6 +189,7 @@ public final class AgentSession {
         if Catalog.colliderCommands[op] != nil { return try colliderOperation(op, a) }
         if Catalog.formCommands[op] != nil { return try formOperation(op, a) }
         if Catalog.remeshCommands[op] != nil { return try remeshOperation(op, a) }
+        if Catalog.sculptCommands[op] != nil { return try sculptOperation(op, a, renderer: renderer) }
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
         if Catalog.rigCommands[op] != nil { return try rigOperation(op, a) }
         if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }

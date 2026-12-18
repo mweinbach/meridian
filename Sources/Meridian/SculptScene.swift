@@ -107,6 +107,16 @@ extension Assets {
             }
         }
     }
+
+    /// Take the landmarks and stroke counts a saved scene holds, once its sculpts are in place.
+    mutating func restoreSculptNotes(_ notes: [String: SculptNotes]) throws {
+        func corrupt(_ reason: String) -> SceneError { .invalidSnapshot(reason: "The saved scene is invalid: \(reason)") }
+        for name in notes.keys.sorted() {
+            guard let sculpt = sculpts[name] else { throw corrupt("it has notes for sculpt \(name), which is not among its sculpts") }
+            do { try notes[name]!.validate(on: sculpt) } catch { throw corrupt("sculpt \(name): \(error)") }
+        }
+        sculptNotes = notes.filter { !$0.value.isEmpty }
+    }
 }
 
 extension Game {
@@ -198,6 +208,11 @@ extension Game {
         var updated = assets
         try updated.install(sculpt, as: name)
         updated.files[name] = SceneAsset(kind: "sculpt", path: path)
+        // A copy of a sculpt keeps its landmarks, on the nearest points when subdividing renumbered it.
+        if case .sculpt(let from) = source, let notes = assets.sculptNotes[from], !notes.landmarks.isEmpty {
+            let kept = subdivide == 0 ? notes : notes.moved(from: assets.sculpts[from]!, to: sculpt)
+            updated.sculptNotes[name] = SculptNotes(landmarks: kept.landmarks)
+        }
         assets = updated
         return sculpt
     }
@@ -215,6 +230,8 @@ extension Game {
         }
         var updated = assets
         try updated.install(next, as: name)
+        // A rebuilt surface renumbers its vertices: landmarks go to the nearest points of the new one.
+        if old.topology !== next.topology, let notes = updated.sculptNotes[name] { updated.sculptNotes[name] = notes.moved(from: old, to: next) }
         try updated.rebuildDependants(of: name)
         try updated.prepareVibrations(in: entities, materials: physicalMaterials)
         let rebuilt = [name] + ShapeDependencies.dependants(of: name, in: updated.shapes)
@@ -253,6 +270,7 @@ extension Game {
         }
         var updated = assets
         updated.sculpts[name] = nil
+        updated.sculptNotes[name] = nil
         updated.meshes[name] = nil
         updated.files[name] = nil
         assets = updated
