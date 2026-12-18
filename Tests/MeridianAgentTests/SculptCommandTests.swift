@@ -413,3 +413,51 @@ extension Data {
     /// An 8-bit RGB PNG, for reference pictures in tests.
     static func pngData(width: Int, height: Int, rgb: [UInt8]) -> Data { HDRFrame.png(width: width, height: height, rgb: rgb) }
 }
+
+final class SculptDraftTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    private var file: URL { root.appendingPathComponent("Dock/Art/Models/Pebble.sculpt") }
+    private var session: AgentSession!
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        session = try AgentSession(workspace: root)
+        try send(##"{"op":"createProject","path":"Dock","folders":{"models":"Art/Models","textures":"Art/Textures"}}"##)
+    }
+
+    override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
+
+    @discardableResult
+    private func send(_ json: String, ok: Bool = true, file: StaticString = #filePath, line: UInt = #line) throws -> JSON {
+        let response = try session.execute(Data(json.utf8))
+        XCTAssertEqual(response.ok, ok, String(decoding: response.response, as: UTF8.self), file: file, line: line)
+        let result = try JSONDecoder().decode(JSON.self, from: response.response)
+        return try XCTUnwrap(result.at(ok ? "/result" : "/error"), file: file, line: line)
+    }
+
+    private func revision(_ reply: JSON) throws -> Int { Int(try XCTUnwrap(try reply.at("/revision")?.number, "no revision")) }
+
+    func testAWorkerSculptsInADraftAndTheFileMergesAndIsReplacedByALaterDraft() throws {
+        try send(##"{"op":"planWork","tasks":[{"task":"make","title":"Make the pebble","scopes":["/assets/Pebble","/sculpts","/sculptNotes"]},{"task":"dent","title":"Dent the pebble","scopes":["/assets/Pebble","/sculpts","/sculptNotes"]}]}"##)
+        var reply = try send(##"{"op":"claimWork","worker":"sculptor","task":"make"}"##)
+        reply = try send(##"{"op":"stageWork","task":"make","worker":"sculptor","revision":\##(try revision(reply)),"submit":true,"commands":[{"op":"sculptCreate","name":"Pebble","form":{"kind":"sphere","radius":0.1},"resolution":32},{"op":"sculptStrokes","name":"Pebble","strokes":[{"brush":"flatten","stroke":{"radius":0.08,"strength":1},"path":{"points":[[0,-0.1,0]]}}]}]}"##)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertNil(session.game.sculpt("Pebble"))
+        try send(##"{"op":"mergeWork","task":"make","revision":\##(try revision(reply))}"##)
+        let made = try Data(contentsOf: file)
+        var reopened = try AgentSession(workspace: root, project: "Dock")
+        let first = try XCTUnwrap(reopened.game.sculpt("Pebble"))
+        XCTAssertGreaterThan(first.bounds.0.y, -0.1)
+
+        // A second draft strokes the same sculpt; its file is replaced under the same path.
+        reply = try send(##"{"op":"claimWork","worker":"sculptor","task":"dent"}"##)
+        reply = try send(##"{"op":"stageWork","task":"dent","worker":"sculptor","revision":\##(try revision(reply)),"submit":true,"commands":[{"op":"sculptStrokes","name":"Pebble","strokes":[{"brush":"grab","stroke":{"radius":0.05},"path":{"points":[[0,0.1,0]]},"pull":0.05}]}]}"##)
+        XCTAssertEqual(try Data(contentsOf: file), made)
+        try send(##"{"op":"mergeWork","task":"dent","revision":\##(try revision(reply))}"##)
+        XCTAssertNotEqual(try Data(contentsOf: file), made)
+        reopened = try AgentSession(workspace: root, project: "Dock")
+        let second = try XCTUnwrap(reopened.game.sculpt("Pebble"))
+        XCTAssertEqual(second.bounds.1.y, 0.15, accuracy: 0.005)
+        XCTAssertEqual(second.bounds.0.y, first.bounds.0.y, accuracy: 1e-6)
+    }
+}

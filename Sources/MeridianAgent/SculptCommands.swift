@@ -52,7 +52,7 @@ extension Catalog {
             "thickness": "metres, 0 (default) for an open sheet", "subdivide": "levels for the new sculpt, 0...6, default 0",
             "preview": "a picture of the new sculpt: " + sculptLook, "previewOnly": "report what would be made without adding it",
         ]),
-        "sculptForm": Operation("Add a signed distance form to a sculpt, carve it out, or keep only where both are, and return one even all-quad skin. The form is described as generateForm takes it and is placed in the sculpt's own space. Masks and face groups carry over; the faces that come from the form are unmasked and in a group of their own. Vertices are renumbered: landmarks move to the nearest points and the saved form for the restore brush is dropped. The sculpt must be closed.", required: ["name", "form"], [
+        "sculptForm": Operation("Add a signed distance form to a sculpt, carve it out, or keep only where both are, and return one even all-quad skin. The form is described as generateForm takes it and is placed in the sculpt's own space. Masks and face groups carry over; the faces that come from the form are unmasked and in a group of their own. Vertices are renumbered: landmarks move to the nearest points and the restore brush returns to the new skin as it was built. The sculpt must be closed.", required: ["name", "form"], [
             "name": "sculpt", "mode": "add (default), carve or intersect",
             "form": "a node object with a kind, such as {kind: sphere, radius: 0.05, position: [0, 0.1, 0]}",
             "detail": "form: cell size in metres, default the voxel size", "resolution": "form: or cells along the longest side",
@@ -67,7 +67,7 @@ extension Catalog {
             "sharpAngle": "degrees, 0...180: keep edges that bend more than this crisp, such as the rim of a cylinder's end. Default none",
             "preview": sculptLook, "previewOnly": sculptDry,
         ]),
-        "sculptRemesh": Operation("Rebuild a sculpt's skin with even faces, keeping masks and face groups: a voxel remesh at a size, which closes holes and fuses folds, or with quads or edgeLength a quad retopology whose loops follow the form, or with subdivide alone Catmull-Clark levels of the surface as it is, for finer detail. Vertices are renumbered: landmarks move to the nearest points and the saved form for the restore brush is dropped.", required: ["name"], [
+        "sculptRemesh": Operation("Rebuild a sculpt's skin with even faces, keeping masks and face groups: a voxel remesh at a size, which closes holes and fuses folds, or with quads or edgeLength a quad retopology whose loops follow the form, or with subdivide alone Catmull-Clark levels of the surface as it is, for finer detail. Vertices are renumbered: landmarks move to the nearest points and the restore brush returns to the new skin as it was built.", required: ["name"], [
             "name": "sculpt",
             "size": "voxel edge in metres, default the size that keeps the mean edge (about 1.19 of it)", "resolution": "or voxels along the longest side, 4...2048",
             "faces": "or about this many quads, 8...1048576",

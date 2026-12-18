@@ -12,6 +12,8 @@ struct SculptScript {
         let reply: JSON
         /// The picture the request returned inline, if any.
         let image: Data?
+        /// Wall time of the request, seconds.
+        let seconds: Double
     }
 
     let session: AgentSession
@@ -31,13 +33,15 @@ struct SculptScript {
             guard !request.isEmpty, !request.hasPrefix("#") else { continue }
             var image: Data?
             session.onRender = { frame, settings, _ in image = frame.png(settings: settings) }
+            let started = Date()
             let response = try session.execute(Data(request.utf8))
+            let seconds = Date().timeIntervalSince(started)
             session.onRender = nil
             let decoded = try JSONDecoder().decode(JSON.self, from: response.response)
             guard response.ok, let reply = try decoded.at("/result") else {
                 throw Fault("Line \(number + 1) was refused: \(String(decoding: response.response, as: UTF8.self))")
             }
-            steps.append(Step(line: number + 1, request: request, reply: reply, image: image))
+            steps.append(Step(line: number + 1, request: request, reply: reply, image: image, seconds: seconds))
         }
     }
 
@@ -143,6 +147,7 @@ final class SculptScriptTests: XCTestCase {
         encoder.outputFormatting = [.sortedKeys]
         for step in script.steps where step.line >= from {
             if let image = step.image { try image.write(to: out.appendingPathComponent("\(step.line).png")) }
+            print("TIME \(step.line): \(String(format: "%.1f", step.seconds * 1000)) ms")
             print("LINE \(step.line): " + String(decoding: try encoder.encode(step.reply), as: UTF8.self))
         }
         print("SCRIPT TOOK \(Date().timeIntervalSince(started)) s for \(script.steps.count) requests")

@@ -28,6 +28,7 @@ struct SculptInfoReport: Encodable {
     let closed: Bool
     /// Enclosed volume in cubic metres; below 0 when the surface faces inward.
     let volume: Double
+    /// True when the form the restore brush returns to differs from the surface now.
     let hasSavedForm: Bool
     /// Across the plane through `pivot` square to each axis.
     let symmetry: [String: Mirror]
