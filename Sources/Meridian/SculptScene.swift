@@ -147,6 +147,22 @@ extension Game {
         }
     }
 
+    /// How large a sculpt `createSculpt` would make from a source after
+    /// `subdivide` levels, without making it: each level turns every face
+    /// into one quad a corner and adds a vertex for every edge and face.
+    public func sculptSize(from source: SculptSource, subdivide: Int = 0) throws -> (vertices: Int, faces: Int) {
+        guard (0...6).contains(subdivide) else { throw ModelingError("subdivide must be 0...6 levels") }
+        let start = try sculptStart(source, subdivide: 0), topology = start.topology
+        var vertices = start.vertexCount, faces = start.faceCount, corners = 0, open = 0
+        for f in 0..<faces { corners += topology.faces[f].w < 0 ? 3 : 4 }
+        for v in 0..<vertices where topology.isBorder(v) { open += 1 }
+        var edges = (corners + open) / 2
+        for _ in 0..<subdivide {
+            (vertices, faces, edges, corners) = (vertices + edges + faces, corners, 2 * edges + corners, 4 * corners)
+        }
+        return (vertices, faces)
+    }
+
     /// Why `path` cannot hold a sculpt, or nil.
     private func sculptPathFault(_ path: String, for name: String) -> String? {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
