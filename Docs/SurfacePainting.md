@@ -273,7 +273,7 @@ invert, then combine.
 | `opacity` | 0...1 | The most the whole stroke can reach, however often it passes a spot. |
 | `stamp` | `{texture, channel, rotation, angle, seed}` | A greyscale picture that shapes each dab. `rotation` is `follow` (turns with the travel), `fixed` or `seeded`. |
 | `clone` | nonzero offset | Clone: copy from this far away in object space. |
-| `paintThrough` | bool | Default false. When true, skips the back-face check and paints into a cylinder behind the dab up to `depth`, so thin parts can be covered from one side. |
+| `paintThrough` | bool | Default false. When true, paints the connected front-facing patch under the dab and the first opposing back-facing exit surface behind it within `depth` (fading smoothly as the exit normal turns away from opposing the dab), stopping before later surfaces or other parts. |
 | `depth` | 0.000001...1000000 m | Maximum distance behind the dab when `paintThrough` is true. Default twice the dab's radius. Refused when `paintThrough` is false. |
 | `dots` | bool | Default false. When true, lays one separate dab at each sample with no interpolation between them (for spots and scales). Incompatible with `path.curved`. |
 
@@ -370,7 +370,7 @@ every covered texel gets its object-space point and normal from the mesh.
 volume tree. For each triangle it walks only the texels that triangle covers,
 weighs them by distance in object space, and skips texels whose normal faces
 away from the dab. A dab on one side of a seam reaches the other chart with no
-extra work. Symmetry copies are laid in the same pass.
+extra work. Symmetry copies are laid in the same pass. With `paintThrough` enabled, each dab stamps the front-facing triangle patch reachable across welded edges within the radius from the hit triangle, projects candidate triangles in the dab cylinder into a flat 2D grid sorted front to back, and accepts only unoccluded texels on that front patch plus back-facing texels whose earliest earlier hit along the dab axis is on that front patch within `depth` (with no intervening surface strictly after that entry) and whose smooth normal opposes the dab (fading from 0 at `dot(n, normal) = -0.46` to 1 at `-0.55`).
 
 **Gutters.** Texels that no chart covers are filled from the nearest covered
 texel. A breadth-first walk records each uncovered texel's source and distance.
@@ -443,7 +443,7 @@ Measured on Apple silicon in release builds, on a 4096 by 4096 atlas of a
 | Write five maps | 0.55 s |
 | Resident memory | 673 MB |
 
-On a single-layer 1024 by 1024 canvas of the 2,834-quad Fenling cage (fastest of three calls through `meridian serve`, release build on Apple M5 Ultra, 36 cores, mirrored curved horn stroke of 4 points, radius 0.024 m), `paintStrokes` takes 5.7 ms with `paintThrough` off, 13.6 ms with `paintThrough: true` (`depth: 0.055`), and 3.9 ms for a 5-point mirrored `dots: true` stroke (radius 0.013 m).
+On a single-layer 1024 by 1024 canvas of the 2,834-quad Fenling cage (release build on Apple M5 Ultra, 36 cores, mirrored curved horn stroke of 4 points, radius 0.024 m), `paintStrokes` through `meridian serve` takes 5.7 ms with `paintThrough` off (5.4 ms cold / 6.0 ms warm in re-checks), 18.2 ms cold / 17.0 ms warm with `paintThrough: true` (`depth: 0.055`, up from 13.6 ms before first-exit filtering; the cold call builds the per-surface welded triangle adjacency once; in-process `SurfacePaintCanvas.paint` takes 15.7 ms vs 10.9 ms before), and 3.9 ms for a 5-point mirrored `dots: true` stroke (radius 0.013 m).
 
 `SurfacePaintSpeedTests.testSpeedAt4096` measures the dab and the replay, and
 fails above an 8 ms median dab or a 10 s replay.
@@ -472,7 +472,7 @@ at 128 cells with a 2048 by 2048 atlas, a 1024 by 1024 planks graph and box
 
 ## Limits
 
-- `paintThrough` reaches every texel inside a cylinder of radius `brush.radius` and length `depth` (default `2 * radius`) behind the dab plane regardless of facing, without testing intermediate walls; set `depth` just past the thin part's thickness when another surface sits close behind it.
+- `paintThrough` stops after the first opposing back-facing exit surface along the dab direction within `depth` (default `2 * radius`). Back-facing texels whose smooth normal turns more than about 63 degrees away from opposing the dab normal (`dot(n, normal) >= -0.46`) are faded out instead of painted, which prevents bleeding onto adjacent smoothly joined thick surfaces (such as a skull behind a horn base); cover steeply curved sides near the silhouette with a stroke aimed closer to them.
 - At 4096 by 4096, a canvas with every channel holds about 670 MB. At 8192 it
   is four times that.
 - `blur` on a mask generator and the `blur` tool soften in UV space within one
