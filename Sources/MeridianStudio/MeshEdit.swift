@@ -32,6 +32,8 @@ struct MeshAdjustment {
     private(set) var active: Int?
     var hover: Int?
     var operation: MeshOperation?
+    /// The texture layout panel's window, colours, pins and drag.
+    var uv = UVEditorState()
     var last: MeshAdjustment?
     /// The edit whose values the stack panel shows.
     var inspected: Int?
