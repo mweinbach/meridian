@@ -242,20 +242,22 @@ extension SoftwareLighting {
 
     private func reflectedRadiance(_ ray: V3, normal: V3) -> V3 {
         let reflected = ray - normal * (2 * dot(ray, normal))
-        guard let reflection else { return sky(reflected) }
+        let skyColor = imageLighting?.skyRadiance(reflected, lod: 2.65)
+            ?? Self.skylight(reflected, mu: saturate(dot(reflected, sun)), day: day)
+        guard let reflection else { return skyColor }
         // Reproject in the reflected camera basis. Attenuate distortion for
         // nearby features, whose reflected ray travels less than a sky ray.
         let distorted = V3(reflected.x, -reflected.y, reflected.z)
         let projected = mix(ray, distorted, 0.24)
         let z = dot(projected, forward)
-        guard z > 0 else { return sky(reflected) }
+        guard z > 0 else { return skyColor }
         let screen = V2(dot(projected, right), dot(projected, up))
         let uv = V2(repeating: 0.5) + screen * projectionScale / z
         let edge = min(uv.x, uv.y, 1 - max(uv.x, uv.y))
-        guard edge > 0 else { return sky(reflected) }
+        guard edge > 0 else { return skyColor }
         let sample = reflection.bilinear(uv)
         if edge >= 0.018 { return sample }
-        return mix(sky(reflected), sample, softwareSmooth(0, 0.018, edge))
+        return mix(skyColor, sample, softwareSmooth(0, 0.018, edge))
     }
 }
 

@@ -189,8 +189,10 @@ struct RayPass: Sendable {
                 radiance += throughput * water * (V3(repeating: 1) - transmission)
                 throughput *= transmission
             } else if fog > 0 {
-                radiance += throughput * lighting.fog(.zero, direction, segment)
-                throughput *= expf(-fog * segment)
+                let (haze, transmission) = lighting.pathFog(direction, distance: segment,
+                                                            startY: origin.y + direction.y * traveled)
+                radiance += throughput * haze
+                throughput *= transmission
             }
             if throughput == .zero { break }
             let position = origin + direction * hit.distance
