@@ -374,6 +374,7 @@ public final class MetalRenderer {
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass)
         else { throw MetalFailure("Cannot encode sunlight shadow map") }
         defer { encoder.endEncoding() }
+        encoder.setDepthClipMode(.clamp)
         try draw(casters, frame: frame, into: encoder, shadowsOnly: true)
     }
 
@@ -472,7 +473,9 @@ public final class MetalRenderer {
         }
         try encodeShadows(frame.casters, frame: frame.main, target: shadowMap, into: command)
         if let distant = frame.distantCasters {
-            if distantMap == nil { distantMap = try metalShadowMap(device: device) }
+            if distantMap?.width != frame.distantResolution {
+                distantMap = try metalShadowMap(device: device, size: frame.distantResolution)
+            }
             try encodeShadows(distant, frame: frame.main.wideProjection, target: distantMap!, into: command)
         } else { distantMap = nil }
         try encodeEmitterShadows(frame.emitters, into: command)

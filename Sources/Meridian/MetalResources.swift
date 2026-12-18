@@ -234,6 +234,7 @@ func metalTexture(_ asset: Texture2D, device: any MTLDevice, baseMip: Int = 0) t
 }
 
 private let shadowResolution = 2048
+private let autoFarShadowResolution = 1024
 
 func metalTarget(_ format: MTLPixelFormat, width: Int, height: Int,
                  device: any MTLDevice, usage: MTLTextureUsage) throws -> any MTLTexture {
@@ -247,9 +248,8 @@ func metalTarget(_ format: MTLPixelFormat, width: Int, height: Int,
     return texture
 }
 
-func metalShadowMap(device: any MTLDevice) throws -> any MTLTexture {
-    try metalTarget(.depth32Float, width: shadowResolution, height: shadowResolution,
-                    device: device, usage: .shaderRead)
+func metalShadowMap(device: any MTLDevice, size: Int = shadowResolution) throws -> any MTLTexture {
+    try metalTarget(.depth32Float, width: size, height: size, device: device, usage: .shaderRead)
 }
 
 /// A directional shadow travels along the sun axis. A plane through
@@ -308,24 +308,15 @@ private struct ShadowVolume {
     let center: V3
     let halfWidth, halfDepth: Float
 
-    init(scene: RenderScene, sun: V3, radius: Float? = nil, wide: Bool = false) {
-        let camera = scene.camera
-        z = sun
-        x = normalized(cross(abs(sun.y) < 0.99 ? V3(0, 1, 0) : V3(0, 0, 1), sun))
-        y = cross(z, x)
-        let focus: V3
-        if wide {
-            halfWidth = radius ?? 60
-            halfDepth = max(24, halfWidth * 3)
-            focus = camera.forward * (halfWidth * 0.57)
-        } else {
-            let resolved = scene.nearShadow(defaultRadius: 60, x: x, y: y, z: z)
-            halfWidth = resolved.halfWidth
-            halfDepth = resolved.halfDepth
-            focus = resolved.center ?? camera.forward * (scene.shadowRadius.map { camera.lens?.focusDistance ?? $0 * 0.57 } ?? 32)
-        }
-        let world = camera.position + D3(focus)
-        let texel = 2 * Double(halfWidth) / Double(shadowResolution)
+    init(scene: RenderScene, cascade: ShadowCascade, x: V3, y: V3, z: V3, resolution: Int = shadowResolution) {
+        self.x = x
+        self.y = y
+        self.z = z
+        halfWidth = cascade.halfWidth
+        halfDepth = cascade.halfDepth
+        let focus = cascade.focus(camera: scene.camera, explicitRadius: scene.shadowRadius)
+        let world = scene.camera.position + D3(focus)
+        let texel = 2 * Double(halfWidth) / Double(resolution)
         func snap(_ axis: V3) -> Float {
             let p = world * D3(axis)
             return Float((p.x + p.y + p.z).remainder(dividingBy: texel))
@@ -336,7 +327,7 @@ private struct ShadowVolume {
     func includes(_ draw: Draw) -> Bool {
         let p = draw.offset - center, radius = draw.radius
         return abs(dot(p, x)) <= halfWidth + radius && abs(dot(p, y)) <= halfWidth + radius
-            && abs(dot(p, z)) <= halfDepth + radius
+            && dot(p, z) >= -(halfDepth + radius)
     }
 }
 
@@ -358,8 +349,10 @@ struct FrameUniforms {
     private let shelters: (Shelter, Shelter, Shelter, Shelter)
 
     init(rayScene scene: RenderScene, width: Int, height: Int) {
-        let shadow = ShadowVolume(scene: scene, sun: normalized(scene.sunDirection))
-        self.init(scene, aspect: Float(width) / Float(height), width: width, height: height,
+        let aspect = Float(width) / Float(height)
+        let layout = scene.shadowCascades(aspect: aspect)
+        let shadow = ShadowVolume(scene: scene, cascade: layout.near, x: layout.x, y: layout.y, z: layout.z)
+        self.init(scene, aspect: aspect, width: width, height: height,
                   shadow: shadow, eye: scene.camera.position, hasReflection: scene.waterLevel != nil)
     }
 
@@ -475,6 +468,7 @@ struct MetalFrame {
     /// The draws of the main view a modeling view changes, each with its look.
     let modeled: [(draw: Draw, look: ModelingLook)]
     let distantCasters: [Draw]?
+    let distantResolution: Int
     let residentTextures: [Texture2D]
     let upcomingTextures: [Texture2D]
     let textureDemand: TextureDemand?
@@ -524,26 +518,40 @@ struct MetalFrame {
         let scale = min(0.5, 1024 / Float(max(width, height)))
         reflectionWidth = max(1, Int((Float(width) * scale).rounded()))
         reflectionHeight = max(1, Int((Float(height) * scale).rounded()))
-        let shadow = ShadowVolume(scene: scene, sun: normalized(scene.sunDirection))
+        let layout = scene.shadowCascades(aspect: aspect)
+        let shadow = ShadowVolume(scene: scene, cascade: layout.near, x: layout.x, y: layout.y, z: layout.z)
         let receivers = ShadowReceivers(camera: scene.camera, mirror: mirror?.camera, sun: shadow.z, aspect: aspect)
         // Include the receiver normal bias, the full blocker search disk
         // (30 * 11/8 texels), and the linear comparison footprint.
         let nearPad: Float = 0.005 + 46 * (2 * shadow.halfWidth / Float(shadowResolution))
         let wide: ShadowVolume?
-        if let distance = scene.effects?.farShadowRadius, distance > shadow.halfWidth, scene.sunColor != .zero {
-            let volume = ShadowVolume(scene: scene, sun: shadow.z, radius: distance, wide: true)
-            wide = volume
-            let minSize = distance / Float(shadowResolution)
-            let farPad: Float = 0.005 + 6 * (2 * minSize)
-            distantCasters = scene.allDraws.compactMap {
+        if let farCascade = layout.far, scene.sunColor != .zero {
+            let isExplicit = scene.effects?.farShadowRadius != nil
+            let resolution = isExplicit ? shadowResolution : autoFarShadowResolution
+            let volume = ShadowVolume(scene: scene, cascade: farCascade, x: layout.x, y: layout.y, z: layout.z,
+                                      resolution: resolution)
+            let texel = 2 * volume.halfWidth / Float(resolution)
+            let minSize = (isExplicit ? 0.5 : 1.0) * texel
+            let farPad: Float = 0.005 + 6 * texel
+            let list: [Draw] = scene.allDraws.compactMap {
                 guard $0.material.kind.castsShadow && $0.metalLayer != .strand &&
                     $0.mesh.indexCount > 0 && $0.radius >= minSize && volume.includes($0)
                     && receivers.includes($0, padding: farPad) else { return nil }
-                return scene.shadowCaster($0, texel: 2 * minSize)
+                return scene.shadowCaster($0, texel: texel)
+            }
+            if !list.isEmpty || isExplicit {
+                wide = volume
+                distantCasters = list
+                distantResolution = resolution
+            } else {
+                wide = nil
+                distantCasters = nil
+                distantResolution = 0
             }
         } else {
             wide = nil
             distantCasters = nil
+            distantResolution = 0
         }
         casters = scene.sunColor == .zero ? [] : scene.allDraws.compactMap {
             guard $0.material.kind.castsShadow && $0.metalLayer != .strand && $0.mesh.indexCount > 0 && shadow.includes($0)

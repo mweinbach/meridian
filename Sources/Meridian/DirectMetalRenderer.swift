@@ -336,6 +336,7 @@ public final class DirectMetalRenderer {
             encoder.setRenderPipelineState(volumeExit)
         } else {
             encoder.setRenderPipelineState(shadows)
+            if draws.first?.material.kind != .glass { encoder.setDepthClipMode(.clamp) }
         }
         let opaqueDepth = draws.first?.material.kind == .glass ? paneDepth : reversedDepth
         if !exitOnly { encoder.setDepthStencilState(opaqueDepth) }
@@ -454,7 +455,9 @@ public final class DirectMetalRenderer {
         let main = frame.store(plan.main)
         try draw(plan.casters, frame: frame, uniforms: main, target: nil, label: "Sun shadows")
         if let distant = plan.distantCasters {
-            if distantMap == nil { distantMap = try metalShadowMap(device: device) }
+            if distantMap?.width != plan.distantResolution {
+                distantMap = try metalShadowMap(device: device, size: plan.distantResolution)
+            }
             try draw(distant, frame: frame, uniforms: frame.store(plan.main.wideProjection), target: nil,
                      label: "Distant sun shadows", shadowTarget: distantMap)
         } else { distantMap = nil }
