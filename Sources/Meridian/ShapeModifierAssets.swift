@@ -31,7 +31,7 @@ extension Assets {
     /// Operands and textures a recipe reads, resolved from the current assets.
     func shapeInputs(_ recipe: ShapeRecipe) throws -> PolyModifierInputs {
         var inputs = PolyModifierInputs()
-        if let key = recipe.text?.font { inputs.fonts[key] = fonts[key] }
+        for key in (recipe.text?.font.map { [$0] } ?? []) + (recipe.text?.fallback ?? []) { inputs.fonts[key] = fonts[key] }
         for reference in recipe.references {
             let label = "Edit \(reference.edit) (\(reference.kind == .operand ? "boolean" : "displace"))"
             switch reference.kind {

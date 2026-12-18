@@ -113,6 +113,11 @@ public struct NURBSPatch: Codable, Sendable, Equatable {
     }
 }
 
+/// How a loft runs from one section to the next: `smooth` on a Catmull-Rom curve, which may swing past a section;
+/// `monotone` on a curve that never passes beyond its two neighbouring sections, coordinate by coordinate;
+/// `linear` straight.
+public enum LoftInterpolation: String, Codable, Sendable, CaseIterable { case smooth, monotone, linear }
+
 /// Shape kind `loft`: a surface through section curves, or a NURBS patch.
 /// Sections may have different point counts; each is resampled evenly to
 /// the same count and turned to line up with the one before. With a `rail`,
@@ -128,6 +133,8 @@ public struct LoftShape: Codable, Sendable, Equatable {
     public var steps: Int?
     /// Pass through the sections on a smooth curve (default) or go straight from one to the next.
     public var smooth: Bool?
+    /// How the surface runs between sections (default smooth); replaces `smooth`.
+    public var interpolation: LoftInterpolation?
     /// Flat caps on the first and last closed sections. Default true.
     public var caps: LoftCaps?
     public var resolution: SplineResolution?
@@ -163,6 +170,8 @@ public struct LoftShape: Codable, Sendable, Equatable {
         guard (0...256).contains(between) else { throw ModelingError("Loft steps must be 0...256") }
         let count = points ?? min(4096, sections.map { $0.samples(layout).count - 1 }.max()! + (closed ? 0 : 1))
         guard (3...4096).contains(count) else { throw ModelingError("Loft points must be 3...4096") }
+        guard smooth == nil || interpolation == nil else { throw ModelingError("Give a loft interpolation or smooth, not both") }
+        let style = interpolation ?? (smooth == false ? .linear : .smooth)
         // Evenly resampled sections, each turned to start where the one before does.
         var rings = try sections.map { try $0.resampled(count: count).map(D3.init) }
         func centered(_ ring: [D3]) -> [D3] {
@@ -223,7 +232,7 @@ public struct LoftShape: Codable, Sendable, Equatable {
                 return ring.map { p + s * $0.x + u * $0.y }
             }
             // Interpolation happens in each section's own plane; stations map ring fractions to the rail.
-            let interpolated = interpolate(rings, between: between, smooth: smooth ?? true)
+            let interpolated = interpolate(rings, between: between, style: style)
             var result: [[D3]] = []
             for (k, ring) in interpolated.enumerated() {
                 let segment = min(k / (between + 1), sections.count - 2), f = Double(k - segment * (between + 1)) / Double(between + 1)
@@ -233,21 +242,44 @@ public struct LoftShape: Codable, Sendable, Equatable {
             try stitch(result, closed: closed, into: &builder)
             return try builder.build()
         }
-        try stitch(interpolate(rings, between: between, smooth: smooth ?? true), closed: closed, into: &builder)
+        try stitch(interpolate(rings, between: between, style: style), closed: closed, into: &builder)
         return try builder.build()
     }
 
-    /// Rings through the sections: `between` extra rings in each gap, on a Catmull-Rom curve or straight lines.
-    private func interpolate(_ sections: [[D3]], between: Int, smooth: Bool) -> [[D3]] {
+    /// Rings through the sections: `between` extra rings in each gap, on a Catmull-Rom curve, a monotone curve
+    /// or straight lines.
+    private func interpolate(_ sections: [[D3]], between: Int, style: LoftInterpolation) -> [[D3]] {
         var result: [[D3]] = []
         let last = sections.count - 1
+        // Monotone slopes (Fritsch and Carlson, harmonic mean): zero where a coordinate turns at a section.
+        var slopes: [[D3]] = []
+        if style == .monotone {
+            for k in 0...last {
+                let before = k > 0 ? sections[k].indices.map { sections[k][$0] - sections[k - 1][$0] } : nil
+                let after = k < last ? sections[k].indices.map { sections[k + 1][$0] - sections[k][$0] } : nil
+                slopes.append(sections[k].indices.map { j in
+                    guard let before, let after else { return before?[j] ?? after![j] }
+                    var m = D3.zero
+                    for axis in 0..<3 {
+                        let p = before[j][axis], q = after[j][axis]
+                        m[axis] = p * q > 0 ? 2 * p * q / (p + q) : 0
+                    }
+                    return m
+                })
+            }
+        }
         for k in 0..<last {
             for step in 0...between {
                 let t = Double(step) / Double(between + 1)
                 if step == 0 { result.append(sections[k]); continue }
                 let a = sections[max(k - 1, 0)], b = sections[k], c = sections[k + 1], d = sections[min(k + 2, last)]
                 result.append(b.indices.map { j in
-                    guard smooth else { return b[j] + (c[j] - b[j]) * t }
+                    if style == .linear { return b[j] + (c[j] - b[j]) * t }
+                    if style == .monotone {
+                        let t2 = t * t, t3 = t2 * t
+                        let h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = 3 * t2 - 2 * t3, h11 = t3 - t2
+                        return b[j] * h00 + slopes[k][j] * h10 + c[j] * h01 + slopes[k + 1][j] * h11
+                    }
                     let p0 = k == 0 ? b[j] * 2 - c[j] : a[j], p3 = k + 1 == last ? c[j] * 2 - b[j] : d[j]
                     let t2 = t * t, t3 = t2 * t
                     let first = b[j] * 2 + (c[j] - p0) * t

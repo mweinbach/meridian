@@ -38,6 +38,10 @@ public struct FontFile: Sendable {
     let loca: [Int]
     let cff: FontCFF?
     let kerning: FontKerning
+    let ligatures: FontLigatures
+    let variations: FontVariations?
+    /// Normalized design coordinates, one per axis (empty or all 0 at the default instance).
+    public private(set) var coordinates: [Double] = []
 
     /// Read a font file. A collection (.ttc) gives its font at `index`.
     public init(data: Data, index: Int = 0) throws {
@@ -99,6 +103,8 @@ public struct FontFile: Sendable {
         }
         kerning = FontKerning(kern: tables["kern"].map { FontBytes(bytes: $0, name: "kern table") },
                               gpos: tables["GPOS"].map { FontBytes(bytes: $0, name: "GPOS table") })
+        ligatures = FontLigatures(gsub: tables["GSUB"].map { FontBytes(bytes: $0, name: "GSUB table") })
+        variations = try FontVariations(tables: tables, names: names)
     }
 
     /// Whether the font's licence bits let its outlines be copied into a saved scene.
@@ -121,7 +127,62 @@ public struct FontFile: Sendable {
 
     public func glyph(for scalar: Unicode.Scalar) -> Int? { characters[scalar.value] }
 
-    public func advance(_ glyph: Int) -> Int { advances.indices.contains(glyph) ? advances[glyph] : 0 }
+    public func advance(_ glyph: Int) -> Int {
+        guard advances.indices.contains(glyph) else { return 0 }
+        guard let variations, coordinates.contains(where: { $0 != 0 }), let count = try? pointCount(glyph),
+              let d = try? variations.deltas(glyph, count: count, ends: nil, original: [], coordinates: coordinates) else {
+            return advances[glyph]
+        }
+        return max(0, advances[glyph] + Int((d[count + 1].x - d[count].x).rounded()))
+    }
+
+    // MARK: Variations
+
+    /// The design axes of a variable font; empty for others.
+    public var axes: [FontAxis] { variations?.axes ?? [] }
+
+    /// The named instances of a variable font.
+    public var instances: [FontInstance] { variations?.instances ?? [] }
+
+    /// This font at a named instance and axis values by tag (in axis units, which override the instance's).
+    /// Values beyond an axis's range are held to it.
+    public func varied(instance: String? = nil, axes values: [String: Double] = [:]) throws -> FontFile {
+        guard let variations else { throw ModelingError("The font \(family) is not a variable font: it has no fvar table") }
+        guard cff == nil else {
+            throw ModelingError("The font \(family) varies CFF2 outlines, which are read at their default only; "
+                                + "use a TrueType (glyf) variable font")
+        }
+        var settings: [String: Double] = [:]
+        if let instance {
+            guard let found = variations.instances.first(where: { $0.name.caseInsensitiveCompare(instance) == .orderedSame }) else {
+                let names = variations.instances.map(\.name).joined(separator: ", ")
+                throw ModelingError("The font \(family) has no instance named \(instance); it has \(names)")
+            }
+            for (axis, value) in zip(variations.axes, found.coordinates) { settings[axis.tag] = value }
+        }
+        for (tag, value) in values { settings[tag] = value }
+        var copy = self
+        copy.coordinates = try variations.normalized(settings)
+        return copy
+    }
+
+    /// The points of a glyph's own outline, or its component count for a composite.
+    private func pointCount(_ glyph: Int) throws -> Int {
+        guard let glyf, glyph + 1 < loca.count, loca[glyph + 1] > loca[glyph] else { return 0 }
+        let start = loca[glyph], contours = try glyf.i16(start)
+        if contours >= 0 { return contours == 0 ? 0 : try glyf.u16(start + 10 + 2 * (contours - 1)) + 1 }
+        var count = 0, at = start + 10, more = true
+        while more {
+            let flags = try glyf.u16(at)
+            at += 4 + (flags & 1 != 0 ? 4 : 2) + (flags & 0x08 != 0 ? 2 : flags & 0x40 != 0 ? 4 : flags & 0x80 != 0 ? 8 : 0)
+            count += 1
+            more = flags & 0x20 != 0 && count < 4096
+        }
+        return count
+    }
+
+    /// The standard (`liga`) ligature starting at `glyphs[start]`: how many glyphs it replaces and its glyph.
+    public func ligature(_ glyphs: [Int], at start: Int) -> (count: Int, glyph: Int)? { ligatures.match(glyphs, at: start) }
 
     /// Kerning between two glyphs in font units, from GPOS pair positioning or the kern table.
     public func kerning(_ left: Int, _ right: Int) -> Int { kerning.value(left, right) }
@@ -242,8 +303,15 @@ public struct FontFile: Sendable {
                     if shortBit == 2 { xs.append(Double(value)) } else { ys.append(Double(value)) }
                 }
             }
-            return ((0..<count).map { Point(x: xs[$0], y: ys[$0], on: flags[$0] & 1 != 0) }, ends)
+            var points = (0..<count).map { Point(x: xs[$0], y: ys[$0], on: flags[$0] & 1 != 0) }
+            if let variations, let d = try variations.deltas(glyph, count: count, ends: ends, original: points.map { D2($0.x, $0.y) },
+                                                              coordinates: coordinates) {
+                for k in points.indices { points[k].x += d[k].x; points[k].y += d[k].y }
+            }
+            return (points, ends)
         }
+        let shifts = try variations?.deltas(glyph, count: try pointCount(glyph), ends: nil, original: [], coordinates: coordinates)
+        var index = 0
         var points: [Point] = [], ends: [Int] = [], at = start + 10, more = true
         while more {
             let flags = try glyf.u16(at), component = try glyf.u16(at + 2)
@@ -284,6 +352,8 @@ public struct FontFile: Sendable {
                 dx = points[arg1].x - moved[arg2].x
                 dy = points[arg1].y - moved[arg2].y
             }
+            if flags & 2 != 0, let shifts, index < shifts.count - 4 { dx += shifts[index].x; dy += shifts[index].y }
+            index += 1
             for k in moved.indices { moved[k].x += dx; moved[k].y += dy }
             let base = points.count
             points += moved
