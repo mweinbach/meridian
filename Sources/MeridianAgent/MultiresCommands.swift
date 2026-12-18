@@ -295,7 +295,8 @@ extension AgentSession {
 
     private func multiresReport(_ name: String, _ mr: MultiresSculpt, since start: Sculpt?, notes: SculptNotes,
                                 _ a: Arguments, renderer: AgentRenderer, reproject: MultiresReprojectReport? = nil,
-                                path: String? = nil, source: String? = nil) throws -> MultiresReport {
+                                path: String? = nil, source: String? = nil,
+                                materials: [(material: Material, name: String?)]? = nil) throws -> MultiresReport {
         let active = try mr.sculpt()
         let facts = active.statistics()
         var report = MultiresReport(
@@ -306,7 +307,8 @@ extension AgentSession {
             levels: mr.levelInfos(), fileBytes: mr.fileByteCount, reproject: reproject,
             undoable: nil, redoable: nil, checkpoints: nil, preview: nil)
         if let preview = a.fields["preview"] {
-            report.preview = try sculptPreview(preview, name: name, sculpt: active, before: start, notes: notes, renderer: renderer)
+            report.preview = try sculptPreview(preview, name: name, sculpt: active, before: start, notes: notes, renderer: renderer,
+                                               materials: materials)
         }
         return report
     }
@@ -411,8 +413,10 @@ extension AgentSession {
         }
         let trial = try a.bool("previewOnly", default: false) ? game.fork() : game
         try trial.createMultires(name, multires: built, path: path)
+        trial.attachSculptMaterials(from: source, to: name)
         var report = try multiresReport(name, built, since: nil, notes: trial.sculptNotes(name), a, renderer: renderer,
-                                        reproject: reproject, path: path, source: given[0])
+                                        reproject: reproject, path: path, source: given[0],
+                                        materials: trial.sculptMaterials(name))
         if trial !== game {
             report.previewOnly = true
             sculptDesk.pictures[name] = nil
@@ -522,6 +526,7 @@ extension AgentSession {
             var recipe = ShapeRecipe(kind: "polygons")
             recipe.base = poly
             try game.modelShape(recipe, as: asName)
+            game.copySculptMaterials(from: name, to: asName)
             return changed(reply)
         }
         try checkKey(asName, kind: "mesh")

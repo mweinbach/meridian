@@ -152,7 +152,8 @@ extension Editor {
         let size = sculpt.bounds.high - sculpt.bounds.low
         var mode = SculptMode(entity: item.id, name: item.mesh, radius: max(1e-4, size.max() * 0.06))
         if let file = SculptModeFile.read(in: root) { mode.take(file) }
-        do { sculptBench = try SculptBench(entity: item.id, name: item.mesh, sculpt: sculpt, mask: mode.showMask, groups: mode.showGroups) } catch {
+        let splitParts = !game.sculptMaterials(item.mesh).isEmpty
+        do { sculptBench = try SculptBench(entity: item.id, name: item.mesh, sculpt: sculpt, mask: mode.showMask, groups: mode.showGroups, splitParts: splitParts) } catch {
             report(error)
             return
         }
@@ -172,7 +173,7 @@ extension Editor {
         endSculptPreview(apply: false)
         saveSculptModeFile()
         for shown in [game, stage?.game].compactMap({ $0 }) {
-            shown.present(nil, for: mode.entity)
+            shown.present([:], for: mode.entity)
             if var display = shown.modelingDisplay(for: mode.entity) {
                 display.rings = []
                 display.planes = []
@@ -640,6 +641,7 @@ extension Editor {
                 var recipe = ShapeRecipe(kind: "polygons")
                 recipe.base = result.mesh
                 try game.modelShape(recipe, as: key)
+                game.copySculptMaterials(from: mode.name, to: key)
                 try game.upsert(placedBeside(item, id: name(key), mesh: key, offset: D3(width * 1.2, 0, 0)))
             }
         } catch { report(error) }
@@ -660,6 +662,7 @@ extension Editor {
             guard shell.faceCount > 0 else { throw StudioError.message("Nothing is masked a half or more, so there is nothing to extract") }
             edit("Extract mask") { game in
                 try game.createSculpt(key, from: .polygons(shell), subdivide: draft.subdivide, path: path)
+                game.copySculptMaterials(from: mode.name, to: key)
                 try game.upsert(placedBeside(item, id: name(key), mesh: key, offset: .zero))
             }
         } catch { report(error) }

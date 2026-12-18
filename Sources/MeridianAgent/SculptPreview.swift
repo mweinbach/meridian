@@ -70,7 +70,8 @@ extension AgentSession {
     /// Render `sculpt` as `preview` asks and report the pictures. `before` is
     /// the state the operation started from, for `difference`.
     func sculptPreview(_ value: JSON, name: String, sculpt: Sculpt, before: Sculpt?, notes: SculptNotes,
-                       renderer: AgentRenderer) throws -> SculptPreviewReport {
+                       renderer: AgentRenderer,
+                       materials: [(material: Material, name: String?)]? = nil) throws -> SculptPreviewReport {
         try Catalog.sculptPreview.decode(value, at: "preview") { p in
             let width = try p.integer("width", default: 768), height = try p.integer("height", default: width)
             guard (64...4096).contains(width), (64...4096).contains(height) else { throw Fault("width and height must be 64...4096 pixels") }
@@ -100,8 +101,17 @@ extension AgentSession {
                     return Int32(clamping: v)
                 })
             }
-            let mesh = try sculpt.mesh(tints: tints, hiding: hiding)
-            let parts = [Model.Part(mesh: mesh, material: Material(color: V3(repeating: 0.52)))]
+            let parts: [Model.Part]
+            let carried = materials ?? game.sculptMaterials(name)
+            if look.isScene, tints == nil, !carried.isEmpty {
+                parts = try sculpt.partMeshes(hiding: hiding).map { piece in
+                    let entry = carried.indices.contains(piece.part) ? carried[piece.part] : (Material(color: V3(repeating: 0.52)), nil)
+                    return Model.Part(mesh: piece.mesh, material: entry.material, materialName: entry.name)
+                }
+            } else {
+                let mesh = try sculpt.mesh(tints: tints, hiding: hiding)
+                parts = [Model.Part(mesh: mesh, material: Material(color: V3(repeating: 0.52)))]
+            }
             let (low, high) = sculpt.bounds
             guard (high - low).max() > 0 else { throw Fault("The sculpt has no visible extent") }
             let yaw = try p.float("yaw", default: 0.26), pitch = try p.float("pitch", default: -0.065)

@@ -1277,24 +1277,21 @@ public final class Game {
             let sculpted = applyingBoundMultires(posed, modelKey: entity.mesh, forRender: forRender)
             let parts = garmentParts(sculpted, model: model, entity: entity)
             for (i, part) in parts.enumerated() {
-                var material = part.material
-                material.color *= entity.color
-                material.emissionMap = glow ?? material.emissionMap
-                material.emission = entity.emitted(material.emission, mapped: glow != nil)
-                material.emissionLight = source.lightsFromEmission
-                material.albedo = albedo ?? material.albedo
-                material.normalMap = normal ?? material.normalMap
-                material.orm = orm ?? material.orm
-                if let profile = entity.partShading?[i] ?? entity.shading { material.kind = profile.kind }
-                if let cutoff = entity.alphaCutoff { material.alphaCutoff = cutoff }
-                if material.alphaCutoff > 0 && (albedo != nil || entity.alphaCutoff != nil) {
-                    material.albedo = maskCache.filtered(material.albedo, cutoff: material.alphaCutoff)
-                }
-                if entity.metallic != 0 { material.metallic = entity.metallic }
-                if entity.roughness != 0.7 { material.roughness = entity.roughness }
-                basinFilm?.bind(&material, entity:entity, game:self)
-                if entity.garment != nil { applyFabricMoisture(to: &material, on: entity, part: i) }
+                let material = resolvedPartMaterial(part.material, part: i, entity: entity, source: source,
+                                                    albedo: albedo, normal: normal, orm: orm, glow: glow, basinFilm: basinFilm)
                 output.append(draw(entity, mesh: part.mesh, material: material, part: i, eye: eye))
+            }
+            return
+        }
+        if let partMaterials = assets.resolvedPartMaterials(for: entity.mesh), !partMaterials.isEmpty,
+           entity.fracture == nil, entity.fragment == nil, entity.deformable == nil, entity.cloth == nil,
+           assets.dynamicGuideCount(entity.mesh) == nil,
+           let pieces = resolvedPartMeshes(for: entity.mesh, forRender: forRender) {
+            for piece in pieces {
+                let base = partMaterials.indices.contains(piece.part) ? partMaterials[piece.part].material : Material()
+                let material = resolvedPartMaterial(base, part: piece.part, entity: entity, source: source,
+                                                    albedo: albedo, normal: normal, orm: orm, glow: glow, basinFilm: basinFilm)
+                output.append(draw(entity, mesh: piece.mesh, material: material, part: piece.part, eye: eye))
             }
             return
         }
@@ -1322,6 +1319,36 @@ public final class Game {
         else if isHair { mesh = hairMesh(entity, rest: rest, eye: eye, fovY: fovY ?? viewCamera.fovY) }
         else { mesh = rest }
         output.append(draw(entity, mesh: mesh, material: material, part: 0, eye: eye))
+    }
+
+    private func resolvedPartMaterial(_ base: Material, part: Int, entity: Entity, source: Entity,
+                                      albedo: Texture2D?, normal: Texture2D?, orm: Texture2D?, glow: Texture2D?,
+                                      basinFilm: BasinFilmSource?) -> Material {
+        var material = base
+        material.color *= entity.color
+        material.emissionMap = glow ?? material.emissionMap
+        material.emission = entity.emitted(material.emission, mapped: glow != nil)
+        material.emissionLight = source.lightsFromEmission
+        material.albedo = albedo ?? material.albedo
+        material.normalMap = normal ?? material.normalMap
+        material.orm = orm ?? material.orm
+        if let profile = entity.partShading?[part] ?? entity.shading { material.kind = profile.kind }
+        if let cutoff = entity.alphaCutoff { material.alphaCutoff = cutoff }
+        if material.alphaCutoff > 0 && (albedo != nil || entity.alphaCutoff != nil) {
+            material.albedo = maskCache.filtered(material.albedo, cutoff: material.alphaCutoff)
+        }
+        if entity.metallic != 0 { material.metallic = entity.metallic }
+        if entity.roughness != 0.7 { material.roughness = entity.roughness }
+        basinFilm?.bind(&material, entity: entity, game: self)
+        if entity.garment != nil { applyFabricMoisture(to: &material, on: entity, part: part) }
+        return material
+    }
+
+    private func resolvedPartMeshes(for key: String, forRender: Bool) -> [(part: Int, mesh: Mesh)]? {
+        if forRender, let rendered = shapeMesh(for: key, forRender: true), assets.shapePartMeshes[key] == nil {
+            return [(0, rendered)]
+        }
+        return assets.resolvedPartMeshes(for: key)
     }
 
     /// Path tracers integrate light transport themselves and can skip the raster irradiance pass.
@@ -1595,6 +1622,8 @@ public final class Game {
         var sculpts: [String: String]? = nil
         /// Landmarks and stroke counts of sculpts that have any.
         var sculptNotes: [String: SculptNotes]? = nil
+        /// Material references inherited by sculpts (and shapes exported from them).
+        var sculptMaterials: [String: [SculptPartMaterial]]? = nil
     }
 
     public func save() throws -> Data { try save(startingWith: playback) }
@@ -1656,7 +1685,8 @@ public final class Game {
                                 skeletons: assets.rigging.skeletons.isEmpty ? nil : assets.rigging.skeletons,
                                 bindings: assets.rigging.bindings.isEmpty ? nil : assets.rigging.bindings,
                                 sculpts: assets.sculptKeys(),
-                                sculptNotes: assets.sculptNotes.isEmpty ? nil : assets.sculptNotes)
+                                sculptNotes: assets.sculptNotes.isEmpty ? nil : assets.sculptNotes,
+                                sculptMaterials: assets.sculptMaterials.isEmpty ? nil : assets.sculptMaterials)
     }
 
     public func load(_ data: Data, asProgress: Bool = false) throws {
@@ -1780,6 +1810,7 @@ public final class Game {
             try Task.checkCancellation()
             try library.build(shapes[key]!, as: key)
         }
+        try library.restoreSculptMaterials(snapshot.sculptMaterials ?? [:])
         try library.installRigging(skeletons: snapshot.skeletons ?? [:], bindings: snapshot.bindings ?? [:], keeping: keepShapes)
         try library.installPoseClips(snapshot.poseClips ?? [:])
         let materials = snapshot.physicalMaterials ?? [:]

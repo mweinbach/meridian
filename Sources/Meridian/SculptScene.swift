@@ -75,6 +75,7 @@ extension Assets {
         SculptShelf.shared.keep(kept, key: kept.contentKey())
         sculpts[key] = kept
         meshes[key] = kept.mesh()
+        if sculptPartMaterials[key] != nil { refreshPartMeshes(for: key) }
     }
 
     /// Read a sculpt's file while registering it as an asset.
@@ -225,9 +226,11 @@ extension Game {
         guard (0...6).contains(subdivide) else { throw ModelingError("subdivide must be 0...6 levels") }
         if let fault = sculptPathFault(path, for: name) { throw ModelingError(fault) }
         let sculpt = try sculptStart(source, subdivide: subdivide)
+        let captured = try assets.capturedMaterials(for: source)
         var updated = assets
         try updated.install(sculpt, as: name)
         updated.files[name] = SceneAsset(kind: "sculpt", path: path)
+        if let captured { updated.setSculptMaterials(captured.saved, live: captured.live, for: name) }
         // A copy of a sculpt keeps its landmarks, on the nearest points when subdividing renumbered it.
         if case .sculpt(let from) = source, let notes = assets.sculptNotes[from], !notes.landmarks.isEmpty {
             let kept = subdivide == 0 ? notes : notes.moved(from: assets.sculpts[from]!, to: sculpt)
@@ -304,6 +307,7 @@ extension Game {
         updated.sculpts[name] = nil
         updated.multires[name] = nil
         updated.sculptNotes[name] = nil
+        updated.clearSculptMaterials(for: name)
         updated.meshes[name] = nil
         updated.files[name] = nil
         assets = updated

@@ -378,7 +378,8 @@ extension AgentSession {
 
     /// The common part of a report for `sculpt`, what differs from `start`, and the picture `preview` asks for.
     func sculptReport(_ name: String, _ sculpt: Sculpt, since start: Sculpt?, notes: SculptNotes, _ a: Arguments,
-                      renderer: AgentRenderer) throws -> SculptReport {
+                      renderer: AgentRenderer,
+                      materials: [(material: Material, name: String?)]? = nil) throws -> SculptReport {
         var report = SculptReport(name: name)
         let facts = sculpt.statistics()
         (report.vertices, report.faces, report.low, report.high, report.meanEdge) = (facts.vertices, facts.faces, facts.low, facts.high, facts.meanEdge)
@@ -393,7 +394,8 @@ extension AgentSession {
             }
         }
         if let preview = a.fields["preview"] {
-            report.preview = try sculptPreview(preview, name: name, sculpt: sculpt, before: start, notes: notes, renderer: renderer)
+            report.preview = try sculptPreview(preview, name: name, sculpt: sculpt, before: start, notes: notes, renderer: renderer,
+                                               materials: materials)
         }
         return report
     }
@@ -453,7 +455,8 @@ extension AgentSession {
         // Build in a copy of the scene, so that only previewing adds nothing.
         let trial = try a.bool("previewOnly", default: false) ? game.fork() : game
         let sculpt = try trial.createSculpt(name, from: source, subdivide: levels, path: path)
-        var report = try sculptReport(name, sculpt, since: nil, notes: trial.sculptNotes(name), a, renderer: renderer)
+        var report = try sculptReport(name, sculpt, since: nil, notes: trial.sculptNotes(name), a, renderer: renderer,
+                                      materials: trial.sculptMaterials(name))
         (report.path, report.source) = (path, given[0])
         if trial !== game {
             report.previewOnly = true
@@ -472,7 +475,9 @@ extension AgentSession {
         let piece = try sculpt.extractMask(thickness: thickness)
         let trial = try a.bool("previewOnly", default: false) ? game.fork() : game
         let made = try trial.createSculpt(name, from: .polygons(piece), subdivide: a.integer("subdivide", default: 0), path: path)
-        var report = try sculptReport(name, made, since: nil, notes: SculptNotes(), a, renderer: renderer)
+        trial.copySculptMaterials(from: from, to: name)
+        var report = try sculptReport(name, made, since: nil, notes: SculptNotes(), a, renderer: renderer,
+                                      materials: trial.sculptMaterials(name))
         (report.path, report.source) = (path, from)
         if trial !== game {
             report.previewOnly = true

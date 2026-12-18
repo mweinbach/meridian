@@ -77,7 +77,11 @@ extension Editor {
     func showSculptMode(in shown: Game) {
         syncSculptBench()
         guard let mode = sculptMode, let bench = sculptBench else { return }
-        shown.present(bench.live.mesh, for: mode.entity)
+        if bench.partLives.isEmpty {
+            shown.present([0: bench.live.mesh], for: mode.entity)
+        } else {
+            shown.present(bench.partLives.mapValues(\.mesh), for: mode.entity)
+        }
         var display = shown.modelingDisplay(for: mode.entity) ?? ModelingDisplay()
         display.view = playing ? ModelingView() : modelingView
         display.rings = []

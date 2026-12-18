@@ -137,11 +137,13 @@ extension AgentSession {
         let mesh: PolyMesh, report: QuadRemeshReport
         if let sculpt = game.sculpt(sourceName) {
             guard a.fields["part"] == nil else { throw Fault("part is only valid for model assets") }
+            materials = game.sculptMaterials(sourceName).map(\.material)
             (mesh, report) = try sculpt.retopologized(options)
         } else {
             let source: PolyMesh
             if game.shapes[sourceName] != nil {
                 guard a.fields["part"] == nil else { throw Fault("part is only valid for model assets") }
+                materials = game.sculptMaterials(sourceName).map(\.material)
                 source = try game.shapePolygons(sourceName)
             } else {
                 let parts = try meshToolParts(a)
@@ -170,6 +172,7 @@ extension AgentSession {
                                                      symmetry: options.symmetry)
             }
             try game.modelShape(recipe, as: name)
+            game.copySculptMaterials(from: sourceName, to: name)
             if unwrap { reply.uv = [try game.shapePolygons(name).mesh().unwrapMetrics(resolution: 1024)] }
             return changed(reply)
         }
