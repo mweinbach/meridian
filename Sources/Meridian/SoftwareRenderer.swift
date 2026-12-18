@@ -76,11 +76,18 @@ public final class SoftwareRenderer: Sendable {
             frost?.resolve(into: output)
             count = view.width * view.height
         }
-        guard let depth else { return HDRFrame(width: view.width, height: view.height, pixels: pixels) }
-        let depths = UnsafeBufferPointer(start: depth, count: pixels.count)
-        let graded = grade.map { SceneEffects.finish(pixels, depth: depths, width: view.width, height: view.height, params: $0) } ?? pixels
-        let result = filter ? LensFilter.apply(graded, depth: depths, width: view.width, height: view.height,
-                                                optics: scene.camera.opticalParameters(height: view.height)) : graded
+        var result: [V3]
+        if let depth {
+            let depths = UnsafeBufferPointer(start: depth, count: pixels.count)
+            let graded = grade.map { SceneEffects.finish(pixels, depth: depths, width: view.width, height: view.height, params: $0) } ?? pixels
+            result = filter ? LensFilter.apply(graded, depth: depths, width: view.width, height: view.height,
+                                               optics: scene.camera.opticalParameters(height: view.height)) : graded
+        } else {
+            result = pixels
+        }
+        if !scene.clipBelowWater && scene.bloomEnabled {
+            SoftwareBloom.apply(&result, width: view.width, height: view.height)
+        }
         return HDRFrame(width: view.width, height: view.height, pixels: result)
     }
 }
