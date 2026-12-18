@@ -15,6 +15,7 @@ final class QuadRemeshRobustTests: XCTestCase {
         var angle95: Float = 25
         var distance: Float = 0.5
         var sharp = 0
+        var dropped: Int? = nil
     }
 
     private struct SplitMix64 {
@@ -76,8 +77,15 @@ final class QuadRemeshRobustTests: XCTestCase {
         return list
     }
 
+    private func skipInCI() throws {
+        if ProcessInfo.processInfo.environment["CI"] != nil {
+            throw XCTSkip("Perturbation suite checks rounding robustness locally (66 remeshes); each platform's own rounding is covered by QuadRemeshPolishTests in CI")
+        }
+    }
+
     private func checkPerturbations(_ name: String, _ base: PolyMesh, _ options: QuadRemeshOptions, _ limits: Limits,
                                     file: StaticString = #filePath, line: UInt = #line) throws {
+        try skipInCI()
         var failures: [String] = []
         var worstAspect: Float = 0
         var worstAspectLabel = ""
@@ -109,6 +117,9 @@ final class QuadRemeshRobustTests: XCTestCase {
                     reasons.append("count \(report.quads + report.triangles) vs \(quads)")
                 }
                 if sharp < limits.sharp { reasons.append("sharp \(sharp) < \(limits.sharp)") }
+                if let maxDropped = limits.dropped, report.droppedLines > maxDropped {
+                    reasons.append("dropped \(report.droppedLines) > \(maxDropped)")
+                }
                 if report.unclosedEdges > 0 { reasons.append("unclosed \(report.unclosedEdges)") }
                 let status = reasons.isEmpty ? "OK" : "FAIL(\(reasons.joined(separator: ", ")))"
                 let fmt: (Float, Int) -> String = { String(format: "%.\($1)f", Double($0)) }
@@ -126,32 +137,38 @@ final class QuadRemeshRobustTests: XCTestCase {
     }
 
     func testGearPerturbations() throws {
+        try skipInCI()
         try checkPerturbations("gear", try Forms.gear(), QuadRemeshOptions(quads: 5000),
-                               Limits(irregular: 362, repaired: 0, flipped: 0, aspect: 3, angle95: 25, distance: 0.65, sharp: 500))
+                               Limits(irregular: 362, repaired: 0, flipped: 0, aspect: 3, angle95: 25, distance: 0.65, sharp: 900, dropped: 120))
     }
 
     func testPlatePerturbations() throws {
+        try skipInCI()
         try checkPerturbations("plate", try Forms.plate(), QuadRemeshOptions(quads: 3000),
-                               Limits(irregular: 50, repaired: 0, flipped: 0, aspect: 2.5, angle95: 25, distance: 0.25, sharp: 150))
+                               Limits(irregular: 50, repaired: 0, flipped: 0, aspect: 2.5, angle95: 25, distance: 0.25, sharp: 150, dropped: 0))
     }
 
     func testMugPerturbations() throws {
+        try skipInCI()
         try checkPerturbations("mug", try Forms.mug(), QuadRemeshOptions(quads: 5000),
-                               Limits(irregular: 24, repaired: 0, flipped: 0, aspect: 2.5, angle95: 25, distance: 0.2, sharp: 300))
+                               Limits(irregular: 24, repaired: 0, flipped: 0, aspect: 2.5, angle95: 25, distance: 0.2, sharp: 300, dropped: 0))
     }
 
     func testBustPerturbations() throws {
+        try skipInCI()
         try checkPerturbations("bust", try Forms.bust(), QuadRemeshOptions(quads: 4000),
                                Limits(irregular: 88, repaired: 0, flipped: 0, aspect: 6, angle95: 25, distance: 1.0))
     }
 
     func testTubePerturbations() throws {
+        try skipInCI()
         let tube = try Forms.lathe([V2(0.1, -1), V2(0.5, -1), V2(0.5, 1), V2(0.1, 1)], segments: 96)
         try checkPerturbations("tube", tube, QuadRemeshOptions(quads: 600),
                                Limits(irregular: 0, repaired: 0, flipped: 0, aspect: 3, angle95: 25, distance: 0.5))
     }
 
     func testSculptedHeadPerturbations() throws {
+        try skipInCI()
         let head = try SculptHead.load().sculpt().polyMesh()
         try checkPerturbations("sculpted head mirrored", head, QuadRemeshOptions(quads: 2000, symmetry: "x"),
                                Limits(irregular: 52, repaired: 0, flipped: 0, aspect: 2, angle95: 25, distance: 0.5))

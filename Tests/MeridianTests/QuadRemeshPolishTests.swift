@@ -60,8 +60,9 @@ final class QuadRemeshPolishTests: XCTestCase {
         let (mesh, report) = try expect("gear", gear, QuadRemeshOptions(quads: 5000),
                                         Limits(irregular: 362, repaired: 0, flipped: 0, aspect: 3, distance: 0.65))
         let elapsed = Date().timeIntervalSince(started)
-        XCTAssertGreaterThanOrEqual(mesh.sharp.filter { $0 }.count, 500, "tooth tips, flanks and bore outlines stay edge lines")
+        XCTAssertGreaterThanOrEqual(mesh.sharp.filter { $0 }.count, 900, "tooth tips, flanks, hub and bore outlines stay edge lines")
         XCTAssertGreaterThan(report.droppedLines, 0, "the lines that did not fit are named")
+        XCTAssertLessThanOrEqual(report.droppedLines, 120, "only the tightest stretches that cannot fit are dropped")
         // Target is <= 6 s on a quiet Apple silicon machine; keep a generous ceiling for loaded runs.
         if timedHere { XCTAssertLessThan(elapsed, 20, "gear remesh time") }
     }
