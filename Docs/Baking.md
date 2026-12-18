@@ -59,7 +59,7 @@ Here the height and tangent normals go to 32-bit float OpenEXR files, and the ot
 | Field | Range | Default | Meaning |
 | --- | --- | --- | --- |
 | `high` | key or array of keys | required | the dense mesh, shape or model assets, baked together |
-| `low` | key | required | the light mesh, shape or model with UVs; every part bakes into one image |
+| `low` | key | required | the light mesh, shape or model with UVs; every part bakes into one image. A model whose UVs cover no area, such as a form made without `unwrap`, is refused |
 | `name` | text without `/` | required | the set's key; maps register as `<name>/<map>` |
 | `maps` | names above | none | extra maps beyond `color`, `normal` and `orm` |
 | `size` | 64...8192 | 1024 | square size in pixels |

@@ -125,6 +125,12 @@ final class BakeDetailCommandTests: XCTestCase {
         }
         let missing = try send(#"{"op":"bakeDetail","high":"Boulder","low":"RockLow","name":"RockBake","size":64}"#, ok: false)
         XCTAssertTrue(message(missing).contains("No mesh, shape or model named Boulder"), message(missing))
+        // A light model that was never unwrapped has nowhere to bake to, in a preview as in a bake.
+        try send(#"{"op":"generateForm","name":"Bare","form":{"kind":"box","size":[1,1,1]},"resolution":8}"#)
+        for preview in ["", #","previewOnly":true"#] {
+            let bare = try send(#"{"op":"bakeDetail","high":"Rock","low":"Bare","name":"RockBake","size":64"# + preview + "}", ok: false)
+            XCTAssertTrue(message(bare).contains("no texture layout"), message(bare))
+        }
         // A key of another kind blocks the whole set before anything is written.
         try send(#"{"op":"generateMaterial","name":"Taken","pattern":"granite","size":64}"#)
         try send(#"{"op":"bakeORM","name":"RockLow","path":"@textures/Taken/height.png","registerAs":"Taken/height","size":64,"rays":4}"#)

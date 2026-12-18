@@ -18,6 +18,7 @@ public enum DetailBake {
         }
         try options.validate()
         let highSurface = try DetailBakeSurface(high, side: "high"), lowSurface = try DetailBakeSurface(low, side: "low")
+        _ = try layoutArea(low)
         let groups = try DetailBakeGroups(high: highSurface, low: lowSurface, match: options.match,
                                           matchedOcclusion: options.matchedOcclusion)
         var report = DetailBakeReport(width: options.width, height: options.height, samples: options.samples)
@@ -44,6 +45,7 @@ public enum DetailBake {
                             cage: [Mesh]? = nil) throws -> [Mesh] {
         try options.validate()
         let highSurface = try DetailBakeSurface(high, side: "high"), lowSurface = try DetailBakeSurface(low, side: "low")
+        _ = try layoutArea(low)
         let groups = try DetailBakeGroups(high: highSurface, low: lowSurface, match: options.match,
                                           matchedOcclusion: options.matchedOcclusion)
         return try DetailBakeCage(high: highSurface, low: lowSurface, groups: groups, options: options, explicit: cage).meshes(lowSurface)
@@ -84,8 +86,10 @@ public enum DetailBake {
 }
 
 extension DetailBake {
-    /// The estimate for these parts, with the coverage read from the low model's UV area.
-    public static func estimate(high: [DetailBakePart], low: [DetailBakePart], options: DetailBakeOptions) throws -> Estimate {
+    /// The share of the image the low model's triangles cover in UV space. A
+    /// model whose UVs cover nothing, as a generated form has before it is
+    /// unwrapped, would bake to blank maps, so it is refused.
+    static func layoutArea(_ low: [DetailBakePart]) throws -> Double {
         var area = 0.0
         for part in low {
             let v = part.mesh.vertices, i = part.mesh.indices
@@ -94,6 +98,15 @@ extension DetailBake {
                 area += abs(Double((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))) / 2
             }
         }
+        guard area > 1e-9 else {
+            throw ModelingError("The low model has no texture layout: its UVs cover no area. Unwrap it first, with unwrapMesh or unwrap on generateForm")
+        }
+        return area
+    }
+
+    /// The estimate for these parts, with the coverage read from the low model's UV area.
+    public static func estimate(high: [DetailBakePart], low: [DetailBakePart], options: DetailBakeOptions) throws -> Estimate {
+        let area = try layoutArea(low)
         return try estimate(highTriangles: high.reduce(0) { $0 + $1.mesh.indices.count / 3 },
                             lowTriangles: low.reduce(0) { $0 + $1.mesh.indices.count / 3 }, options: options,
                             coverage: min(1, max(area, 0.01)))
