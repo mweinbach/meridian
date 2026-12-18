@@ -31,7 +31,7 @@ struct PaintBrush: Equatable {
     var axis = "y"
     /// The value a stroke on a mask paints toward.
     var maskValue: Float = 1
-    /// Paint onto back-facing surfaces behind each dab within `depth` (0 uses twice the radius).
+    /// Paint the connected front patch and first opposing exit face behind each dab within `depth` (0 uses twice the radius).
     var paintThrough = false
     /// Maximum distance in metres behind a dab when `paintThrough` is on; 0 means twice the radius.
     var depth: Float = 0

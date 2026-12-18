@@ -180,7 +180,7 @@ private struct PaintStrokeFields: View {
         HStack(spacing: 6) {
             Toggle("Paint through", isOn: Binding(get: { brush.paintThrough }, set: { on in change { $0.paintThrough = on } }))
                 .toggleStyle(.checkbox).controlSize(.small)
-                .help("Also paint back-facing surfaces behind the brush within Depth")
+                .help("Also paint the far side of a thin part behind the brush within Depth, stopping before surfaces further behind")
             Spacer()
         }
         if brush.paintThrough {

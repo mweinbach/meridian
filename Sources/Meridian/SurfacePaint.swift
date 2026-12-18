@@ -411,7 +411,7 @@ public struct PaintStroke: Codable, Sendable, Equatable {
     public var stamp: PaintStamp?
     /// Clone: object-space offset from each point to where it copies from.
     public var clone: V3?
-    /// Paint onto back-facing surfaces behind the dab within `depth` (default twice the radius).
+    /// Paint the connected front patch and the first opposing exit face behind the dab within `depth` (default twice the radius), stopping before surfaces further behind.
     public var paintThrough: Bool?
     /// Maximum distance in metres behind the dab that `paintThrough` reaches (0.000001...1000000).
     /// Nil uses twice the dab's radius. Requires `paintThrough == true`.
