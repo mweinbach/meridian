@@ -55,9 +55,11 @@ final class CurveShapeTests: XCTestCase {
         XCTAssertGreaterThan(CurveGeometry.volume(solid), 0)
         XCTAssertLessThan(CurveGeometry.volume(solid), 3 * 0.4)
         XCTAssertGreaterThan(CurveGeometry.volume(solid), 3 * 0.4 * 0.9)
-        // Too wide a bevel is refused, naming the widest that fits.
+        // Too wide a bevel narrows where it must; with clamp off it is refused, naming the widest that fits.
+        XCTAssertTrue(try CurveShape(splines: [square(1), square(0.9, clockwise: true)],
+                                     fill: CurveFill(depth: 1, bevel: PlanarBevel(width: 0.2))).polygons().isClosed)
         XCTAssertThrowsError(try CurveShape(splines: [square(1), square(0.9, clockwise: true)],
-                                            fill: CurveFill(depth: 1, bevel: PlanarBevel(width: 0.2))).polygons()) { error in
+                                            fill: CurveFill(depth: 1, bevel: PlanarBevel(width: 0.2, clamp: false))).polygons()) { error in
             XCTAssertTrue("\(error)".contains("The widest that fits is about 0.04"), "\(error)")
         }
     }
