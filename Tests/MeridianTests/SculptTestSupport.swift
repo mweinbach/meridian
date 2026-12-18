@@ -67,6 +67,30 @@ enum SculptFixtures {
         return positions.map { at[key(V3(-$0.x, $0.y, $0.z))] ?? -1 }
     }
 
+    /// The same for a surface that is its own mirror image only to within `tolerance`, as a subdivided one
+    /// is: the vertex nearest each vertex's mirror image, or -1 when none is that near.
+    static func mirrorPairs(_ sculpt: Sculpt, within tolerance: Float) -> [Int] {
+        let positions = sculpt.positions, cell = max(tolerance * 4, 1e-5)
+        func key(_ p: V3) -> SIMD3<Int32> { SIMD3<Int32>((p / cell).rounded(.down)) }
+        var at: [SIMD3<Int32>: [Int]] = [:]
+        for (i, p) in positions.enumerated() { at[key(p), default: []].append(i) }
+        return positions.map { p in
+            let q = V3(-p.x, p.y, p.z), middle = key(q)
+            var best = -1, least = tolerance
+            for dx in Int32(-1)...1 {
+                for dy in Int32(-1)...1 {
+                    for dz in Int32(-1)...1 {
+                        for i in at[middle &+ SIMD3(dx, dy, dz)] ?? [] where length(positions[i] - q) <= least {
+                            least = length(positions[i] - q)
+                            best = i
+                        }
+                    }
+                }
+            }
+            return best
+        }
+    }
+
     /// How bumpy a surface is: the mean distance of a vertex from the middle of its neighbors, along its normal.
     static func roughness(_ s: Sculpt) -> Float {
         let view = s.view
