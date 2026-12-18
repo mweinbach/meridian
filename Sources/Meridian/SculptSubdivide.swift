@@ -1,6 +1,20 @@
 import Foundation
 
 extension Sculpt {
+    /// Build from polygons after `levels` of Catmull-Clark, 0...6. The polygon
+    /// rules, which know creases and faces of any size, do as many levels as
+    /// fit their limits, and the sculpt's own do the rest. `Game.createSculpt`
+    /// builds its surfaces this way.
+    public init(_ mesh: PolyMesh, subdivide levels: Int) throws {
+        guard (0...6).contains(levels) else { throw ModelingError("Expected 0...6 subdivision levels") }
+        var mesh = mesh, left = levels
+        while left > 0, Double(mesh.cornerCount) * 2 <= Double(PolyMesh.maximumTriangles) {
+            mesh = try mesh.subdivided(levels: 1)
+            left -= 1
+        }
+        self = try Sculpt(mesh).subdivided(levels: left)
+    }
+
     /// Catmull-Clark subdivision of the surface as it is now: every face
     /// becomes one quad per corner, so each level about quadruples the faces.
     /// An open border keeps its outline as a smooth curve, and the corner of a

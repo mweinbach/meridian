@@ -124,21 +124,12 @@ extension Game {
 
     /// The surface a source names, before any subdivision.
     private func sculptStart(_ source: SculptSource, subdivide levels: Int) throws -> Sculpt {
-        func refined(_ mesh: PolyMesh) throws -> Sculpt {
-            // Polygon subdivision knows creases and n-gons, so it goes first for as many levels as it has room for.
-            var mesh = mesh, left = levels
-            while left > 0, Double(mesh.cornerCount) * 2 <= Double(PolyMesh.maximumTriangles) {
-                mesh = try mesh.subdivided(levels: 1)
-                left -= 1
-            }
-            return try Sculpt(mesh).subdivided(levels: left)
-        }
         switch source {
-        case .polygons(let mesh): return try refined(mesh)
+        case .polygons(let mesh): return try Sculpt(mesh, subdivide: levels)
         case .shape(let name):
             guard let recipe = assets.shapes[name] else { throw ModelingError("No shape named \(name)") }
             guard recipe.kind != "hair" else { throw ModelingError("Shape \(name) is hair and has no surface to sculpt") }
-            return try refined(shapePolygons(name))
+            return try Sculpt(shapePolygons(name), subdivide: levels)
         case .mesh(let name):
             guard assets.grooms[name] == nil, let mesh = assets.meshes[name] else { throw ModelingError("No mesh named \(name)") }
             return try Sculpt(mesh).subdivided(levels: levels)
