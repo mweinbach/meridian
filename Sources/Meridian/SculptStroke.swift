@@ -67,7 +67,9 @@ public enum SculptBrush: String, Codable, CaseIterable, Sendable {
 
 /// A texture that shapes a brush: white works fully, black not at all.
 public struct SculptAlpha: Codable, Sendable, Equatable {
-    /// How a stamp is turned about the direction it faces.
+    /// How a stamp is turned about the direction it faces. `travel` points
+    /// the top of the picture along the stroke; a stroke's first dab has no
+    /// direction yet and is stamped as `fixed`.
     public enum Rotation: String, Codable, Sendable, CaseIterable { case travel, fixed, random }
 
     /// Name the caller resolves to a `Texture2D`.
