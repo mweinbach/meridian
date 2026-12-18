@@ -18,6 +18,7 @@ extension Catalog {
         "show": "mask darkens held vertices, groups colours each face group. Not with difference",
         "landmarks": "false leaves the landmarks' crosses and names off the picture, default true",
         "exposure": "exposure offset in stops, default 0", "backend": "software (default) or metal",
+        "hiddenGroups": "face groups to hide in this picture (default the session's hidden groups)",
         "png": "also write the image to this .png path",
     ])
 }
@@ -51,6 +52,7 @@ struct SculptPreviewReport: Encodable {
 final class SculptDesk {
     var pictures: [String: [PreviewPicture]] = [:]
     var histories: [String: SculptHistory] = [:]
+    var hidden: [String: Set<Int32>] = [:]
 }
 
 extension AgentSession {
@@ -62,10 +64,7 @@ extension AgentSession {
             let known = (sculptDesk.pictures[name]?.map(\.name) ?? []) + InspectionSide.allCases.map(\.rawValue)
             throw Fault("No picture named \(view) to read pixels from. Use one of \(Set(known).sorted().joined(separator: ", ")), or give the view itself")
         }
-        let (low, high) = sculpt.bounds, angles = side.angles
-        var framed = InspectionView(framing: low, high, yaw: angles.0, pitch: angles.1)
-        framed.size = sculpt.viewSize(from: [angles], target: framed.target, width: framed.width, height: framed.height)
-        return framed
+        return try sculpt.sideView(side, size: 640)
     }
 
     /// Render `sculpt` as `preview` asks and report the pictures. `before` is
@@ -92,7 +91,16 @@ extension AgentSession {
                 difference = sculpt.difference(since: before)
             }
             let tints = difference?.tints ?? (show == "mask" ? sculpt.maskTints() : show == "groups" ? sculpt.groupTints() : nil)
-            let mesh = try tints.map { try sculpt.mesh(tints: $0) } ?? sculpt.mesh()
+            var hiding = sculptDesk.hidden[name] ?? []
+            if p.fields["hiddenGroups"] != nil {
+                hiding = Set(try p.array("hiddenGroups").enumerated().map { i, item in
+                    guard case .integer(let v) = item, v >= 0 else {
+                        throw Fault("hiddenGroups[\(i)] must be a group number, 0 or more")
+                    }
+                    return Int32(clamping: v)
+                })
+            }
+            let mesh = try sculpt.mesh(tints: tints, hiding: hiding)
             let parts = [Model.Part(mesh: mesh, material: Material(color: V3(repeating: 0.52)))]
             let (low, high) = sculpt.bounds
             guard (high - low).max() > 0 else { throw Fault("The sculpt has no visible extent") }
