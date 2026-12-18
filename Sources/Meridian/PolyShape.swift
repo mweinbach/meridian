@@ -47,7 +47,9 @@ extension ShapeRecipe {
         } else {
             start = .mesh(try primitive())
         }
-        return try modeled(start, inputs: inputs, upTo: upTo ?? stack.count)
+        let limit = upTo ?? stack.count
+        if kind == "polygons", let base, limit == 0, retopology == nil { return base }
+        return try modeled(start, inputs: inputs, upTo: limit)
     }
 
     /// Whether export should write the shape as modelled polygons: it has a

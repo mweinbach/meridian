@@ -280,6 +280,18 @@ final class RetopologyStudioTests: XCTestCase {
         let currentRecipe = try session(editor).recipe
         let inputs = try editor.game.modifierInputs(of: currentRecipe)
         let rawExtend = try median { _ = try currentMesh.applying(extend, inputs: inputs) }
+        let rawNeck = try median { _ = try currentMesh.applying(fill, inputs: inputs) }
+        // Verify undo and redo preserve exact saved scene bytes before timing the fresh clicks.
+        let bytesBefore = try editor.game.save()
+        var probe = extend; probe.amount = 0.00805
+        XCTAssertTrue(editor.applyMeshEdit(probe))
+        let bytesAfter = try editor.game.save()
+        XCTAssertNotEqual(bytesAfter, bytesBefore)
+        editor.undo()
+        XCTAssertEqual(try editor.game.save(), bytesBefore, "undo restores the exact saved scene")
+        editor.redo()
+        XCTAssertEqual(try editor.game.save(), bytesAfter, "redo restores the exact saved scene")
+        editor.undo()
         // Use distinct amounts so each click misses the final stack-cache entry (like a fresh user click).
         var extendTimes: [Double] = []
         for k in 1...5 {
@@ -304,6 +316,9 @@ final class RetopologyStudioTests: XCTestCase {
         try editor.game.modelShape(mouthRecipe, as: "HeadCage")
         editor.choose(.entity("HeadCage"))
         editor.enterMeshEdit()
+        let mouthBase = try session(editor).mesh
+        let mouthInputs = try editor.game.modifierInputs(of: try session(editor).recipe)
+        let rawMouth = try median { _ = try mouthBase.applying(edits[7], inputs: mouthInputs) }
         var mouthTimes: [Double] = []
         for k in 1...5 {
             var e = edits[7]; e.point = V3(0, -0.079 - Float(k) * 0.0001, 0.11)
@@ -312,8 +327,72 @@ final class RetopologyStudioTests: XCTestCase {
             mouthTimes.append(Date().timeIntervalSince(t0))
             editor.undo()
         }
-        print(String(format: "studio-bench: raw extendLoop=%.2f ms | cached extendLoop+undo=%.2f ms | fresh extendLoop click=%.2f ms | fresh neck fillPatch click=%.2f ms | fresh mouth fillPatch click=%.2f ms",
-                     rawExtend * 1000, tExtend * 1000, extendTimes.sorted()[2] * 1000, fillTimes.sorted()[2] * 1000, mouthTimes.sorted()[2] * 1000))
+        let medExtend = extendTimes.sorted()[2], medNeck = fillTimes.sorted()[2], medMouth = mouthTimes.sorted()[2]
+        print(String(format: "studio-bench: raw extendLoop=%.2f ms | raw mouth=%.2f ms | raw neck=%.2f ms | cached extendLoop+undo=%.2f ms | fresh extendLoop click=%.2f ms (+%.2f ms) | fresh mouth fillPatch click=%.2f ms (+%.2f ms) | fresh neck fillPatch click=%.2f ms (+%.2f ms)",
+                     rawExtend * 1000, rawMouth * 1000, rawNeck * 1000, tExtend * 1000,
+                     medExtend * 1000, (medExtend - rawExtend) * 1000,
+                     medMouth * 1000, (medMouth - rawMouth) * 1000,
+                     medNeck * 1000, (medNeck - rawNeck) * 1000))
+        XCTAssertLessThanOrEqual((medExtend - rawExtend) * 1000, 10.0, "extendLoop click overhead must stay within 10 ms")
+        XCTAssertLessThanOrEqual((medMouth - rawMouth) * 1000, 10.0, "mouth fillPatch click overhead must stay within 10 ms")
+        XCTAssertLessThanOrEqual((medNeck - rawNeck) * 1000, 10.0, "neck fillPatch click overhead must stay within 10 ms")
+
+        // Restore the full cage and apply a fresh extendLoop click for a Studio window capture when requested.
+        if let folder = ProcessInfo.processInfo.environment["MERIDIAN_STUDIO_PICTURES"] {
+            editor.leaveMeshEdit()
+            try editor.game.modelShape(cageRecipe, as: "HeadCage")
+            editor.choose(.entity("HeadCage"))
+            editor.enterMeshEdit()
+            XCTAssertTrue(editor.applyMeshEdit(extend))
+            editor.runMeshTool("drawFace")
+            editor.game.camera = Camera(position: D3(0.16, -0.02, -0.58), yaw: -0.36, pitch: -0.02, fovY: 0.72, near: 0.01, far: 100)
+            let dir = URL(fileURLWithPath: folder, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let studio = try SculptModePictures.StudioWindow(editor)
+            let url = dir.appendingPathComponent("studio-head-cage.png")
+            try studio.capture(url)
+            print("studio-picture: \(url.path)")
+        }
+    }
+
+    @MainActor func testChangingOrSculptingTargetInvalidatesCacheAndRebuildsCage() throws {
+        let editor = try Editor(url: nil, audioEnabled: false)
+        try editor.newScene(.blank)
+        // Sculpt target with a cage referencing it.
+        var ball = ShapeRecipe(kind: "sphere"); ball.radius = 0.5; ball.segments = 32
+        let basePoly = try ball.polygons()
+        var sculpt = try editor.game.createSculpt("Target", from: .polygons(basePoly), subdivide: 0, path: "Art/Models/Target.sculpt")
+        var cage = ShapeRecipe(kind: "polygons")
+        cage.base = try PolyMesh(positions: [], faces: [])
+        cage.retopology = RetopologyTarget(target: "Target")
+        try editor.game.modelShape(cage, as: "Cage")
+        try editor.game.upsert(Entity(id: "Cage", mesh: "Cage", position: D3(0, 0, -2)))
+        editor.choose(.entity("Cage"))
+        editor.enterMeshEdit()
+        var draw = PolyEdit(kind: "drawFace")
+        draw.modifier.points = [V3(-0.08, -0.08, 0.8), V3(0.08, -0.08, 0.8), V3(0.08, 0.08, 0.8), V3(-0.08, 0.08, 0.8)]
+        let beforeSave = try editor.game.save()
+        XCTAssertTrue(editor.applyMeshEdit(draw))
+        let afterSave = try editor.game.save()
+        let beforeZ = try XCTUnwrap(editor.game.shapePolygons("Cage").positions.map(\.z).max())
+        // Undo/redo through the compact .shape history record must match saved bytes exactly.
+        editor.undo()
+        XCTAssertEqual(try editor.game.save(), beforeSave)
+        editor.redo()
+        XCTAssertEqual(try editor.game.save(), afterSave)
+        // Sculpt a clay stroke outward on +Z and verify the cage rebuilds onto the raised surface.
+        let stroke = SculptStroke(.draw, BrushStroke(samples: [
+            BrushSample(V3(0, 0, 0.5), normal: V3(0, 0, 1)),
+            BrushSample(V3(0.02, 0, 0.5), normal: V3(0, 0, 1)),
+        ], radius: 0.25, strength: 0.8))
+        _ = try sculpt.apply([stroke])
+        try editor.game.setSculpt(sculpt, named: "Target")
+        let afterZ = try XCTUnwrap(editor.game.shapePolygons("Cage").positions.map(\.z).max())
+        XCTAssertGreaterThan(afterZ, beforeZ + 0.02, "sculpting the target must invalidate the cached digest and rebuild the cage")
+        // Verify PolyMesh.moving also invalidates the cached StackDigest on a shape target.
+        let shifted = try basePoly.moving(basePoly.positions.map { $0 + V3(0, 0, 0.2) })
+        XCTAssertNotEqual(StackDigest(basePoly), StackDigest(shifted))
+        XCTAssertNotEqual(basePoly, shifted)
     }
 }
 #endif

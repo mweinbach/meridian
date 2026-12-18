@@ -319,6 +319,7 @@ func solvePatch2D(
     totalVerts: Int,
     localFaces: [[Int]],
     seedUV: [D2]? = nil,
+    initial: PatchSolution2D? = nil,
     refineQuality: Bool = true
 ) -> PatchSolution2D? {
     let m = plane.border.count
@@ -385,6 +386,7 @@ func solvePatch2D(
         let n = Double(interior + 4).squareRoot()
         let omega = min(1.88, 2.0 / (1.0 + sin(Double.pi / max(3.0, n))))
         let limit = min(800, max(160, interior * 4))
+        let tol = refineQuality ? 1e-16 : 1e-12
         for _ in 0..<limit {
             var maxMove = 0.0
             for v in m..<totalVerts {
@@ -397,16 +399,21 @@ func solvePatch2D(
                 uv[v] += delta
                 maxMove = max(maxMove, (delta * delta).sum())
             }
-            if maxMove < 1e-16 { break }
+            if maxMove < tol { break }
         }
         return uv
     }
 
-    // 1. Direct Tutte embedding: guaranteed fold-free on convex borders, and often already valid on mild concavities.
-    let tutte = solveTutte(boundary: plane.border)
-    let tutteSol = evaluate(tutte)
-    if let sol = tutteSol, sol.strictlyConvex {
-        if !refineQuality || (sol.minAngle >= 55.0 && sol.maxEdgeRatio <= 2.2) { return sol }
+    // 1. Direct Tutte embedding (skipped when Stage 2 already starts from a valid Stage 1 solution).
+    var tutte: [D2]?
+    var tutteSol: PatchSolution2D?
+    if initial == nil || initial?.uv.count != totalVerts {
+        let t = solveTutte(boundary: plane.border)
+        tutte = t
+        tutteSol = evaluate(t)
+        if let sol = tutteSol, sol.strictlyConvex {
+            if !refineQuality || (sol.minAngle >= 55.0 && sol.maxEdgeRatio <= 2.2) { return sol }
+        }
     }
 
     // Build corner triangles that contain at least one free vertex for Garanzha-Kaporin untangling.
@@ -425,20 +432,23 @@ func solvePatch2D(
             if p2 >= m { incident[p2 - m].append((idx, 2)) }
         }
     }
-    let s0 = 1.0 / Double(max(1, localFaces.count))
+    let invS0 = Double(max(1, localFaces.count))
 
     func untangle(from start: [D2], theta: Double, sweeps: Int, weights: [Double]? = nil) -> [D2] {
         var uv = start
         var eps = 1e-2
         var allPositive = false
         for sweep in 0..<sweeps {
-            var minS = Double.infinity
-            for c in corners {
-                let s = retopoCross2(uv[c.p0], uv[c.p1], uv[c.p2]) / s0
-                if s < minS { minS = s }
+            // Once strictly positive, the barrier check below keeps every corner positive on all later sweeps.
+            if !allPositive {
+                var minS = Double.infinity
+                for c in corners {
+                    let s = retopoCross2(uv[c.p0], uv[c.p1], uv[c.p2]) * invS0
+                    if s < minS { minS = s }
+                }
+                allPositive = minS > 0
+                eps = allPositive ? 1e-6 : max(1e-5, 0.2 * (-minS) + 1e-4)
             }
-            allPositive = minS > 0
-            eps = allPositive ? 1e-6 : max(1e-5, 0.2 * (-minS) + 1e-4)
             let barrier = allPositive
 
             func cornerEnergy(_ c: Corner, at pos: [D2], vOverride: Int, vp: D2) -> (e: Double, s: Double) {
@@ -446,8 +456,8 @@ func solvePatch2D(
                 let b = c.p1 == vOverride ? vp : pos[c.p1]
                 let d = c.p2 == vOverride ? vp : pos[c.p2]
                 let u = b - a, w = d - a
-                let f = ((u * u).sum() + (w * w).sum()) / s0
-                let s = (u.x * w.y - u.y * w.x) / s0
+                let f = ((u * u).sum() + (w * w).sum()) * invS0
+                let s = (u.x * w.y - u.y * w.x) * invS0
                 let r = (s * s + 4 * eps * eps).squareRoot()
                 let chi = s >= 0 ? 0.5 * (s + r) : (2 * eps * eps) / (r - s)
                 let num = (1 - theta) * f + theta * (1 + s * s)
@@ -463,8 +473,8 @@ func solvePatch2D(
                     let c = corners[item.corner]
                     let wt = weights?[item.corner] ?? 1.0
                     let u = uv[c.p1] - uv[c.p0], w = uv[c.p2] - uv[c.p0]
-                    let f = ((u * u).sum() + (w * w).sum()) / s0
-                    let s = (u.x * w.y - u.y * w.x) / s0
+                    let f = ((u * u).sum() + (w * w).sum()) * invS0
+                    let s = (u.x * w.y - u.y * w.x) * invS0
                     let r = (s * s + 4 * eps * eps).squareRoot()
                     let chi = s >= 0 ? 0.5 * (s + r) : (2 * eps * eps) / (r - s)
                     let rMinusS = s <= 0 ? (r - s) : (4 * eps * eps) / (r + s)
@@ -477,9 +487,9 @@ func solvePatch2D(
                     energy += e * wt
                     let gf: D2, gs: D2, cf: Double
                     switch item.role {
-                    case 0: gf = -2 * (u + w) / s0; gs = D2(u.y - w.y, w.x - u.x) / s0; cf = 4 / s0
-                    case 1: gf = 2 * u / s0; gs = D2(w.y, -w.x) / s0; cf = 2 / s0
-                    default: gf = 2 * w / s0; gs = D2(-u.y, u.x) / s0; cf = 2 / s0
+                    case 0: gf = -2 * (u + w) * invS0; gs = D2(u.y - w.y, w.x - u.x) * invS0; cf = 4 * invS0
+                    case 1: gf = 2 * u * invS0; gs = D2(w.y, -w.x) * invS0; cf = 2 * invS0
+                    default: gf = 2 * w * invS0; gs = D2(-u.y, u.x) * invS0; cf = 2 * invS0
                     }
                     gx += ef * gf.x + es * gs.x
                     gy += ef * gf.y + es * gs.y
@@ -587,9 +597,25 @@ func solvePatch2D(
         }
     }
 
+    if let initial, initial.uv.count == totalVerts, refineQuality {
+        best = initial
+        let sweeps = initial.strictlyConvex ? 36 : 60
+        consider(untangle(from: initial.uv, theta: 0.01, sweeps: sweeps))
+        if let b = best, b.strictlyConvex {
+            minimaxPolish()
+            return best
+        }
+        // Only compute Tutte and fallback untangles when the Stage 1 solution still has a concave free corner.
+        let t = solveTutte(boundary: plane.border)
+        tutte = t
+        tutteSol = evaluate(t)
+        if let ts = tutteSol { consider(t); if ts.strictlyConvex { minimaxPolish(); return best } }
+    }
+
+    let tutteUV = tutte ?? solveTutte(boundary: plane.border)
     if let sol = tutteSol, sol.strictlyConvex {
         // Tutte is already strictly convex (even on mildly concave borders); one fast polish suffices.
-        consider(untangle(from: tutte, theta: 0.01, sweeps: 36))
+        consider(untangle(from: tutteUV, theta: 0.01, sweeps: 36))
         minimaxPolish()
         return best
     }
@@ -614,12 +640,12 @@ func solvePatch2D(
         if best != nil { return best }
         consider(untangle(from: pullback, theta: 0.05, sweeps: 20))
         if best != nil { return best }
-        consider(untangle(from: tutte, theta: 0.05, sweeps: 20))
+        consider(untangle(from: tutteUV, theta: 0.05, sweeps: 20))
         return best
     }
 
     if tutteSol != nil {
-        consider(untangle(from: tutte, theta: 0.01, sweeps: 60))
+        consider(untangle(from: tutteUV, theta: 0.01, sweeps: 60))
         if let b = best, b.strictlyConvex {
             minimaxPolish()
             return best
@@ -639,7 +665,7 @@ func solvePatch2D(
 
     // 3. Also try untangling directly from the Tutte embedding, and with zero area bias for narrow corners.
     if tutteSol == nil {
-        let fromTutte = untangle(from: tutte, theta: 0.02, sweeps: 100)
+        let fromTutte = untangle(from: tutteUV, theta: 0.02, sweeps: 100)
         consider(fromTutte)
         if let b = best, b.strictlyConvex {
             minimaxPolish()
@@ -699,13 +725,6 @@ func liftAndSettlePatch(
         return D3(surface.nearest(c).normal)
     }
 
-    func allValid(_ p: [V3]) -> Bool {
-        for face in localFaces {
-            if retopoFaceFolded(face, p, up: faceUp(face, p), minSin: 1e-6, minCos: 1e-3) { return false }
-        }
-        return true
-    }
-
     func evaluateLifted(_ p: [V3]) -> (minA: Double, maxR: Double)? {
         var minA = 180.0, maxR = 1.0
         let radToDeg = 180.0 / Double.pi
@@ -739,15 +758,22 @@ func liftAndSettlePatch(
             let lifted = plane.lift(solution.uv[m + i], border3D: border3D)
             p.append(projectPoint(lifted, alongPlane: alongPlane))
         }
-        // If curved projection flipped a face, pull flipped faces' free vertices gently toward their neighbours.
-        if !allValid(p), interior > 0 {
+        // If curved projection flipped a face, pull flipped faces' free vertices gently toward their neighbours,
+        // caching each face's surface normal and recomputing only faces whose vertices moved.
+        var cachedUp = localFaces.map { faceUp($0, p) }
+        if localFaces.indices.contains(where: { retopoFaceFolded(localFaces[$0], p, up: cachedUp[$0], minSin: 1e-6, minCos: 1e-3) }), interior > 0 {
+            var vertFaces = [[Int]](repeating: [], count: interior)
+            for (fi, face) in localFaces.enumerated() {
+                for v in face where v >= m { vertFaces[v - m].append(fi) }
+            }
             for _ in 0..<40 {
                 var badVerts = [Bool](repeating: false, count: interior), anyBad = false
-                for face in localFaces where retopoFaceFolded(face, p, up: faceUp(face, p), minSin: 1e-6, minCos: 1e-3) {
+                for (fi, face) in localFaces.enumerated() where retopoFaceFolded(face, p, up: cachedUp[fi], minSin: 1e-6, minCos: 1e-3) {
                     anyBad = true
                     for v in face where v >= m { badVerts[v - m] = true }
                 }
                 if !anyBad { break }
+                var dirtyFaces = [Bool](repeating: false, count: localFaces.count)
                 for i in 0..<interior where badVerts[i] && !order[i].isEmpty {
                     let v = m + i
                     let mean = order[i].reduce(V3.zero) { $0 + p[$1] } / Float(order[i].count)
@@ -757,7 +783,9 @@ func liftAndSettlePatch(
                         step -= up * dot(step, up)
                         p[v] = surface.nearest(p[v] + step).position
                     } else { p[v] += step }
+                    for fi in vertFaces[i] { dirtyFaces[fi] = true }
                 }
+                for fi in localFaces.indices where dirtyFaces[fi] { cachedUp[fi] = faceUp(localFaces[fi], p) }
             }
         }
         guard var curQ = evaluateLifted(p) else { return nil }

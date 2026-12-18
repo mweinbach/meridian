@@ -9,7 +9,7 @@ public struct PolyMesh: Sendable, Equatable {
     /// Triangles after n-gon triangulation. Edits and stacks fail rather than exceed it.
     public static let maximumTriangles = 2_097_152
 
-    public private(set) var positions: [V3]
+    public private(set) var positions: [V3] { didSet { digestBox = DigestBox() } }
     /// Corner range of face `f` is `faceStart[f]..<faceStart[f + 1]`.
     public let faceStart: [Int]
     /// Vertex at each corner. Corners wind counterclockwise seen from outside.
@@ -36,9 +36,21 @@ public struct PolyMesh: Sendable, Equatable {
     /// whose own edge is open, so rotating from it visits the whole fan.
     public let vertexCorners: [Int]
     /// Selections saved by name with `selection` stack entries (see `PolyGroup`).
-    public internal(set) var groups: [PolyGroup] = []
+    public internal(set) var groups: [PolyGroup] = [] { didSet { digestBox = DigestBox() } }
     /// Face weighting of shading normals set by `weightedNormals`; nil weighs by corner angle.
-    public internal(set) var normalWeighting: PolyNormalWeighting?
+    public internal(set) var normalWeighting: PolyNormalWeighting? { didSet { digestBox = DigestBox() } }
+    /// Cached content digest shared by unmutated copies; replaced whenever a mutable field changes.
+    var digestBox = DigestBox()
+
+    public static func == (lhs: PolyMesh, rhs: PolyMesh) -> Bool {
+        if lhs.digestBox === rhs.digestBox { return true }
+        return lhs.positions == rhs.positions && lhs.faceStart == rhs.faceStart && lhs.corners == rhs.corners
+            && lhs.uvs == rhs.uvs && lhs.parts == rhs.parts && lhs.creases == rhs.creases
+            && lhs.sharp == rhs.sharp && lhs.seams == rhs.seams && lhs.twins == rhs.twins
+            && lhs.cornerFaces == rhs.cornerFaces && lhs.edges == rhs.edges && lhs.edgeCorners == rhs.edgeCorners
+            && lhs.vertexCorners == rhs.vertexCorners && lhs.groups == rhs.groups
+            && lhs.normalWeighting == rhs.normalWeighting
+    }
 
     public var vertexCount: Int { positions.count }
     public var faceCount: Int { parts.count }

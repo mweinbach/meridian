@@ -28,6 +28,38 @@ struct EntityDelta: Equatable {
     var before, after: Entity?
 }
 
+/// One shape recipe change undone in place without serialising unchanged large assets.
+/// Unchanged base polygons are shared across `before` and `after`.
+struct ShapeStep {
+    let key: String
+    let before: ShapeRecipe
+    var after: ShapeRecipe
+    var footprint: Int
+
+    init(key: String, before: ShapeRecipe, after: ShapeRecipe) {
+        self.key = key
+        self.before = before
+        self.after = after
+        self.footprint = Self.estimate(key: key, before: before, after: after)
+    }
+
+    static func estimate(key: String, before: ShapeRecipe, after: ShapeRecipe) -> Int {
+        var bytes = 64 + key.utf8.count
+        if let base = before.base, before.base != after.base {
+            bytes += base.vertexCount * 12 + base.cornerCount * 44 + base.faceCount * 16 + base.edgeCount * 8
+        }
+        if let base = after.base, before.base != after.base {
+            bytes += base.vertexCount * 12 + base.cornerCount * 44 + base.faceCount * 16 + base.edgeCount * 8
+        }
+        let encoder = JSONEncoder()
+        var plainBefore = before; plainBefore.base = nil
+        var plainAfter = after; plainAfter.base = nil
+        bytes += (try? encoder.encode(plainBefore).count) ?? 0
+        bytes += (try? encoder.encode(plainAfter).count) ?? 0
+        return bytes
+    }
+}
+
 struct HistoryRecord {
     enum Change {
         /// Reversible in place. `residual` fingerprints everything else in the scene.
@@ -38,6 +70,8 @@ struct HistoryRecord {
         case paint(PaintStep)
         /// A sculpt edit, undone in place; see SculptModeOperations.swift.
         case sculpt(SculptStep)
+        /// A single shape recipe edit, undone in place while sharing unchanged scene assets.
+        case shape(ShapeStep)
     }
     var label: String
     var change: Change
@@ -51,6 +85,7 @@ struct HistoryRecord {
         case .scene(let image): return image.data.count
         case .paint(let step): return step.before.count + step.after.count + step.tileBytes
         case .sculpt(let step): return step.footprint
+        case .shape(let step): return step.footprint
         case .entities(let deltas, _):
             let encoder = JSONEncoder()
             return deltas.reduce(64) { sum, delta in
@@ -181,6 +216,7 @@ struct History {
             case .scene(let image): bytes += image.data.count
             case .paint(let step): bytes += step.tileBytes
             case .sculpt(let step): sculpt += step.footprint
+            case .shape(let step): bytes += step.footprint
             case .entities: continue
             }
             if bytes > Self.sceneBudget || sculpt > sculptBudget {
