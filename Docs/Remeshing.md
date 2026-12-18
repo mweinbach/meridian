@@ -347,7 +347,7 @@ cp head.obj "$ws/"
 
 The head is 393,216 quads. `retopologizeMesh` turns it into `HeadCage`, 1,160 quads that are closed and symmetric, with 36 poles: 22 vertices where three quads meet and 14 where five do. `"target":true` keeps `Head` as the cage's target. The first `retopologyInfo` reports a largest distance of 3.8 mm from the head.
 
-After the eleven entries the cage has 1,210 faces, all quads, with no flipped faces. It is still exactly symmetric, and every vertex is within 0.0001 mm of the head (`vertexDistance` 3e-8 m). The largest distance of a face centre is 3.8 mm, where flat quads sag under the cheekbones. The neck now ends in an open loop of 30 edges. Each eye is ringed by two rows of quads, the lips by one row that runs along the mouth line, and the neck by three rings. The poles went from 44 to 90. They sit where a new ring meets the old grid: at the corners of each opening, at the mouth corners and beside the nose. The test of this page checks these numbers.
+After the eleven entries the cage has 1,210 faces, all quads, with no flipped faces. It is still exactly symmetric, and every vertex is within 0.0001 mm of the head (`vertexDistance` 3e-8 m). The largest distance of a face centre is 3.8 mm, where flat quads sag under the cheekbones. The neck now ends in an open loop of 30 edges. Each eye is ringed by two rows of quads, the lips by one row that runs along the mouth line, and the neck by three rings. The poles went from 36 to 89. They sit where a new ring meets the old grid: at the corners of each opening, at the mouth corners and beside the nose. The test of this page checks these numbers.
 
 ### The target
 
