@@ -310,18 +310,20 @@ final class SkinMirrorAndTurnsTests: XCTestCase {
             }
         }
 
-        // Unmirrored random trees (pts >= 3, round and oval) under arbitrary 3D rotations and shifts.
+        // Unmirrored random trees (pts >= 3, round and oval) under several arbitrary 3D rotations and shifts.
         var treeChecked = 0
         for (ti, g) in SkinJointFixTests.seed2026Trees().enumerated() where g.points.count >= 3 {
             guard SkinMesher.mirror(of: g) == nil, let base = try? g.polygons() else { continue }
             let sz = Self.size(g)
-            let rot = rng.rotationMatrix()
-            let move = V3(rng.range(-3, 3), rng.range(-3, 3), rng.range(-3, 3)) * sz
-            let tc = try Self.transformed(g) { Self.apply(rot, $0) + move }.polygons()
             treeChecked += 1
-            XCTAssertEqual(tc.corners, base.corners, "seed2026 tree \(ti) rot3D topology changed")
-            for (a, b) in zip(tc.positions, base.positions) {
-                XCTAssertLessThan(length(a - (Self.apply(rot, b) + move)) / sz, 1e-4, "seed2026 tree \(ti) rot3D drift")
+            for rIdx in 0..<4 {
+                let rot = rng.rotationMatrix()
+                let move = V3(rng.range(-3, 3), rng.range(-3, 3), rng.range(-3, 3)) * sz
+                let tc = try Self.transformed(g) { Self.apply(rot, $0) + move }.polygons()
+                XCTAssertEqual(tc.corners, base.corners, "seed2026 tree \(ti) rot3D[\(rIdx)] topology changed")
+                for (a, b) in zip(tc.positions, base.positions) {
+                    XCTAssertLessThan(length(a - (Self.apply(rot, b) + move)) / sz, 1e-4, "seed2026 tree \(ti) rot3D[\(rIdx)] drift")
+                }
             }
         }
         XCTAssertGreaterThanOrEqual(treeChecked, 180)
