@@ -28,6 +28,8 @@ public final class Texture2D: Sendable {
             case linear([V4])
             case rgba8([SIMD4<UInt8>], sRGB: Bool)
             case gray16([UInt16])
+            /// The pages of a `LiveTexture` level: bytes as `rgba8`, read in place.
+            case tiled(LiveTexturePages)
         }
         public let storage: Storage
         static let packingThreshold = 2048 * 2048
@@ -36,7 +38,7 @@ public final class Texture2D: Sendable {
         public var storageByteCount: Int {
             switch storage {
             case .linear: count * MemoryLayout<V4>.stride
-            case .rgba8: count * 4
+            case .rgba8, .tiled: count * 4
             case .gray16: count * 2
             }
         }
@@ -65,6 +67,11 @@ public final class Texture2D: Sendable {
             case .gray16(let values):
                 let v = Float(values[index]) / 65535
                 return V4(v, v, v, 1)
+            case .tiled(let pages):
+                let p = pages[index]
+                if !pages.sRGB { return V4(p) / 255 }
+                let linear = TextureTransfer.byte
+                return V4(linear[Int(p.x)], linear[Int(p.y)], linear[Int(p.z)], Float(p.w) / 255)
             }
         }
 
@@ -106,6 +113,8 @@ public final class Texture2D: Sendable {
             case .rgba8(_, let sRGB):
                 let bytes = reduceTexels(w, h, alphaWeighted) { Self.encoded($0, sRGB: sRGB) }
                 next = .rgba8(bytes, sRGB: sRGB)
+            case .tiled(let pages):
+                next = .rgba8(reduceTexels(w, h, alphaWeighted) { Self.encoded($0, sRGB: pages.sRGB) }, sRGB: pages.sRGB)
             case .gray16:
                 next = .gray16(reduceTexels(w, h, false) { UInt16((saturate($0.x) * 65535).rounded()) })
             }
@@ -232,6 +241,11 @@ public final class Texture2D: Sendable {
     // Packed charts must never mix neighboring regions at coarser mip levels.
     init(singleLevel: Level) {
         levels = [singleLevel]
+    }
+
+    /// A snapshot of a live texture: its levels as they are.
+    init(liveLevels: [Level]) {
+        levels = liveLevels
     }
 
     init(base: Level) {

@@ -74,6 +74,47 @@ final class MetalLiveCopy {
     }
 }
 
+/// One copy of a live texture on the GPU, every mip level, with the
+/// version of each page it holds. Like `MetalLiveCopy`, bringing it up to a
+/// snapshot copies only the pages whose version differs.
+final class MetalLiveTextureCopy {
+    let texture: any MTLTexture
+    private var seen: [[UInt64]]
+    fileprivate var holder: ObjectIdentifier?
+    fileprivate var used = true
+    /// Frames since a draw last used this copy.
+    fileprivate var idle = 0
+
+    init(_ levels: [LiveTexturePages], device: any MTLDevice) throws {
+        let top = levels[0]
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: top.sRGB ? .rgba8Unorm_srgb : .rgba8Unorm, width: top.width, height: top.height,
+            mipmapped: levels.count > 1)
+        descriptor.mipmapLevelCount = levels.count
+        descriptor.usage = .shaderRead
+        guard let made = device.makeTexture(descriptor: descriptor)
+        else { throw MetalFailure("Cannot allocate a live texture (\(top.width)×\(top.height))") }
+        texture = made
+        seen = levels.map { [UInt64](repeating: 0, count: $0.pages.count) }
+    }
+
+    /// Copies the pages that differ and returns the bytes copied.
+    fileprivate func bring(to levels: [LiveTexturePages]) -> Int {
+        var copied = 0
+        for (level, pages) in levels.enumerated() {
+            for page in pages.pages.indices where seen[level][page] != pages.versions[page] {
+                let r = pages.rectangle(page)
+                texture.replace(region: MTLRegionMake2D(r.x, r.y, r.width, r.height), mipmapLevel: level,
+                                withBytes: UnsafeRawPointer(pages.pages[page].texels.baseAddress!),
+                                bytesPerRow: LiveTexture.pageSide * 4)
+                seen[level][page] = pages.versions[page]
+                copied += r.width * r.height * 4
+            }
+        }
+        return copied
+    }
+}
+
 /// The copies of live meshes that one submission in flight draws from. A
 /// renderer keeps one of these for each submission it lets run at once and
 /// writes to it only when the submission that last drew from it is done,
@@ -86,6 +127,39 @@ final class MetalLiveBuffers {
     private(set) var copied = 0
     /// Bytes copied in the last frame that ended.
     private(set) var lastCopied = 0
+
+    private var textureCopies = [ObjectIdentifier: [MetalLiveTextureCopy]]()
+    private var textureOwners = [ObjectIdentifier: LiveTexture.Identity]()
+    /// Frames an unused texture copy is kept, so a texture hidden for a
+    /// moment, such as a channel view switched off and on, is not uploaded whole again.
+    static let textureKeep = 240
+
+    /// The copy of a live texture snapshot for this submission, brought up to it.
+    func texture(for asset: Texture2D, device: any MTLDevice) throws -> (any MTLTexture)? {
+        guard let levels = asset.livePages else { return nil }
+        let key = ObjectIdentifier(levels[0].identity), holder = ObjectIdentifier(asset)
+        textureOwners[key] = levels[0].identity
+        var list = textureCopies[key] ?? []
+        let copy: MetalLiveTextureCopy
+        if let held = list.first(where: { $0.holder == holder }) {
+            copy = held
+        } else {
+            if let free = list.first(where: { $0.holder == nil && $0.texture.width == levels[0].width
+                                              && $0.texture.height == levels[0].height
+                                              && $0.texture.mipmapLevelCount == levels.count }) {
+                copy = free
+            } else {
+                copy = try MetalLiveTextureCopy(levels, device: device)
+                list.append(copy)
+                textureCopies[key] = list
+            }
+            copied += copy.bring(to: levels)
+            copy.holder = holder
+        }
+        copy.used = true
+        copy.idle = 0
+        return copy.texture
+    }
 
     func resource(for mesh: Mesh, device: any MTLDevice) throws -> MetalMesh? {
         guard let snapshot = mesh.live, snapshot.faces.triangleCount > 0 else { return nil }
@@ -128,6 +202,20 @@ final class MetalLiveBuffers {
                 owners[key] = nil
             } else if kept.count != list.count {
                 copies[key] = kept
+            }
+        }
+        for (key, list) in textureCopies {
+            for copy in list {
+                copy.idle = copy.used ? 0 : copy.idle + 1
+                copy.used = false
+                copy.holder = nil
+            }
+            let kept = list.filter { $0.idle < Self.textureKeep }
+            if kept.isEmpty {
+                textureCopies[key] = nil
+                textureOwners[key] = nil
+            } else if kept.count != list.count {
+                textureCopies[key] = kept
             }
         }
     }

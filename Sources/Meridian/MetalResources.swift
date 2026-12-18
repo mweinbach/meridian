@@ -167,6 +167,7 @@ struct MetalTextureUpload {
         case .rgba8(_, let sRGB): format = sRGB ? .rgba8Unorm_srgb : .rgba8Unorm
         case .gray16: format = .r16Unorm
         case .linear: format = .rgba16Float
+        case .tiled(let pages): format = pages.sRGB ? .rgba8Unorm_srgb : .rgba8Unorm
         }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: format, width: base.width, height: base.height, mipmapped: asset.levels.count > baseMip+1
@@ -202,6 +203,8 @@ struct MetalTextureUpload {
             switch level.storage {
             case .rgba8(let values, _): values.withUnsafeBytes(copy)
             case .gray16(let values): values.withUnsafeBytes(copy)
+            case .tiled(let pages):
+                pages.rows.withUnsafeBytes(copy)
             case .linear(let values):
                 if scratch == nil { scratch = .allocate(byteCount:block,alignment:64) }
                 // vImage also supports Intel Macs without Swift.Float16.

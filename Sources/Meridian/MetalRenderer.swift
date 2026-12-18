@@ -269,6 +269,10 @@ public final class MetalRenderer {
     /// is done. Waits for it the first time a frame draws a live mesh.
     private func liveBuffers(for mesh: Mesh) -> MetalLiveBuffers? {
         guard mesh.isLive else { return nil }
+        return liveSlot()
+    }
+
+    private func liveSlot() -> MetalLiveBuffers {
         if !liveUsed {
             liveWork[liveNext]?.waitUntilCompleted()
             liveWork[liveNext] = nil
@@ -299,6 +303,7 @@ public final class MetalRenderer {
 
     private func texture(_ source: Texture2D?) throws -> any MTLTexture {
         guard let source else { return white }
+        if source.isLive, let live = try liveSlot().texture(for: source, device: device) { return live }
         return try textures.resource(for: source, device: device)
     }
 

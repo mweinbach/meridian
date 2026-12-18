@@ -203,6 +203,7 @@ extension AgentSession {
             case .linear: "rgba32_float"
             case .rgba8(_, let sRGB): sRGB ? "rgba8_srgb" : "rgba8_unorm"
             case .gray16: "r16_unorm"
+            case .tiled(let pages): pages.sRGB ? "rgba8_srgb" : "rgba8_unorm"
             }
         }
         let parts = model?.parts ?? game.mesh(name).map { [Model.Part(mesh: $0, material: Material())] }
