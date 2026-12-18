@@ -117,6 +117,24 @@ final class PaintCommandTests: XCTestCase {
         XCTAssertEqual(try document().layer("wear")?.mask?.strokes?.count, 1)
         XCTAssertTrue(try message(##"{"op":"paintInfo","name":"Nothing"}"##).contains("No paint document named Nothing"))
     }
+
+    func testBoxBlendRoundTripAndValidation() throws {
+        try send(##"{"op":"paintSurface","name":"Box","source":"Block","width":256,"layers":[{"name":"coat","kind":"fill","fill":{"values":{"color":"#886644"},"projection":"box","blend":0.25}}]}"##)
+        let saved = try Data(contentsOf: folder.appendingPathComponent("paint.json"))
+        XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains("\"blend\""))
+        XCTAssertEqual(try document().layer("coat")?.fill?.blend, 0.25)
+
+        // Invalid range or non-box projection is refused without altering paint.json.
+        XCTAssertTrue(try message(##"{"op":"paintSurface","name":"Box","replace":[{"name":"coat","kind":"fill","fill":{"values":{"color":"#886644"},"projection":"box","blend":0.8}}]}"##).contains("0...0.5"))
+        XCTAssertTrue(try message(##"{"op":"paintSurface","name":"Box","replace":[{"name":"coat","kind":"fill","fill":{"values":{"color":"#886644"},"projection":"uv","blend":0.2}}]}"##).contains("box projection"))
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("paint.json")), saved)
+
+        // Omitting blend omits the key from saved paint.json.
+        try send(##"{"op":"paintSurface","name":"Box","replace":[{"name":"coat","kind":"fill","fill":{"values":{"color":"#886644"},"projection":"box"}}]}"##)
+        let plain = try String(contentsOf: folder.appendingPathComponent("paint.json"), encoding: .utf8)
+        XCTAssertFalse(plain.contains("\"blend\""), plain)
+        XCTAssertNil(try document().layer("coat")?.fill?.blend)
+    }
 }
 
 final class PaintDraftTests: XCTestCase {

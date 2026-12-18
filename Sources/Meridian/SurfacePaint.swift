@@ -145,9 +145,13 @@ public struct PaintFill: Codable, Sendable, Equatable {
     public var axis: V3?
     /// How sharply box projection turns from one side to the next, 1...64, default 8.
     public var sharpness: Float?
+    /// Box only. Width over which adjacent box projections fade into one another,
+    /// 0...0.5, matching `UVMapping.blend`. When set, replaces `sharpness`.
+    public var blend: Float?
 
     public init(values: PaintValues? = nil, material: String? = nil, graph: Graph? = nil, projection: Projection? = nil,
-                scale: Float? = nil, rotation: Float? = nil, offset: V2? = nil, axis: V3? = nil, sharpness: Float? = nil) {
+                scale: Float? = nil, rotation: Float? = nil, offset: V2? = nil, axis: V3? = nil, sharpness: Float? = nil,
+                blend: Float? = nil) {
         self.values = values
         self.material = material
         self.graph = graph
@@ -157,9 +161,10 @@ public struct PaintFill: Codable, Sendable, Equatable {
         self.offset = offset
         self.axis = axis
         self.sharpness = sharpness
+        self.blend = blend
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case values, material, graph, projection, scale, rotation, offset, axis, sharpness }
+    enum CodingKeys: String, CodingKey, CaseIterable { case values, material, graph, projection, scale, rotation, offset, axis, sharpness, blend }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "fill")
@@ -168,7 +173,8 @@ public struct PaintFill: Codable, Sendable, Equatable {
                   graph: try c.decodeIfPresent(Graph.self, forKey: .graph), projection: try c.decodeIfPresent(Projection.self, forKey: .projection),
                   scale: try c.decodeIfPresent(Float.self, forKey: .scale), rotation: try c.decodeIfPresent(Float.self, forKey: .rotation),
                   offset: try c.decodeIfPresent(V2.self, forKey: .offset), axis: try c.decodeIfPresent(V3.self, forKey: .axis),
-                  sharpness: try c.decodeIfPresent(Float.self, forKey: .sharpness))
+                  sharpness: try c.decodeIfPresent(Float.self, forKey: .sharpness),
+                  blend: try c.decodeIfPresent(Float.self, forKey: .blend))
     }
 
     func validate(_ place: String) throws {
@@ -189,6 +195,10 @@ public struct PaintFill: Codable, Sendable, Equatable {
         }
         if let axis { guard PolyBuilder.valid(axis), length(axis) > 1e-6 else { throw ModelingError("\(place): axis must be a nonzero direction") } }
         guard (1...64).contains(sharpness ?? 8) else { throw ModelingError("\(place): sharpness must be 1...64") }
+        if let blend {
+            guard projection == .box else { throw ModelingError("\(place): blend needs the box projection") }
+            guard UVMapping.blendRange.contains(blend) else { throw ModelingError("\(place): blend must be 0...0.5") }
+        }
     }
 }
 

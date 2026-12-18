@@ -292,6 +292,36 @@ import XCTest
         try picture("crate-roughness")
     }
 
+    func testBoxBlendParityAndProjectionReset() throws {
+        try crate()
+        let open = try makeDocument("Blend crate", size: 256)
+        editor.addPaintLayer(.fill)
+        editor.changePaint { $0.layer = "Fill" }
+        editor.changePaintLayer("Fill", "Box blend") {
+            $0.fill = PaintFill(values: PaintValues(color: V3(0.5, 0.35, 0.2)), projection: .box, blend: 0.25)
+        }
+        XCTAssertEqual(open.canvas.document.layer("Fill")?.fill?.blend, 0.25)
+        // Host the paint panel with the box blend slider visible.
+        let panel = NSHostingView(rootView: PaintModePanel(editor: editor).frame(width: 295, height: 900))
+        panel.frame.size = CGSize(width: 295, height: 900)
+        panel.layoutSubtreeIfNeeded()
+        let jsonURL = editor.root.appendingPathComponent("@textures/Blend crate/paint.json")
+        let saved = try String(contentsOf: jsonURL, encoding: .utf8)
+        XCTAssertTrue(saved.contains("\"blend\""), saved)
+        // Switching projection away from box clears blend so paint.json stays valid and omits it.
+        editor.changePaintLayer("Fill", "Fill projection") {
+            $0.fill?.projection = .uv
+            if $0.fill?.projection != .box { $0.fill?.blend = nil }
+        }
+        XCTAssertNil(editor.message)
+        XCTAssertNil(open.canvas.document.layer("Fill")?.fill?.blend)
+        XCTAssertFalse(try String(contentsOf: jsonURL, encoding: .utf8).contains("\"blend\""))
+        // Undo brings box projection and blend back.
+        editor.undo()
+        XCTAssertEqual(open.canvas.document.layer("Fill")?.fill?.projection, .box)
+        XCTAssertEqual(open.canvas.document.layer("Fill")?.fill?.blend, 0.25)
+    }
+
     // MARK: Pictures
 
     private var folder: URL? {
