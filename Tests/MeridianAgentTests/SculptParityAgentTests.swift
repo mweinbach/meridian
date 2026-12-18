@@ -101,7 +101,7 @@ final class SculptParityAgentTests: XCTestCase {
         XCTAssertEqual(try send(#"{"op":"sculptInfo","name":"ball"}"#).at("/symmetry/x/symmetric"), .bool(true))
         XCTAssertNotEqual(try key(), mirrored)
         // Invalid axis is refused.
-        XCTAssertTrue(try message(#"{"op":"sculptSymmetrize","name":"ball","axis":"w"}"#).contains("x, y or z"))
+        XCTAssertTrue(try message(#"{"op":"sculptSymmetrize","name":"ball","axis":"w"}"#).contains("x, y, z"))
     }
 
     func testHiddenGroupsProtectFromEditsAndAreSessionOnly() throws {

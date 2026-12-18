@@ -104,15 +104,15 @@ final class ModelingPreviewTests: XCTestCase {
         func refused(_ fields: String, _ message: String, line: UInt = #line) throws {
             XCTAssertEqual(try refusal(#"{"op":"previewAsset","name":"cone","width":200,"height":200,\#(fields)}"#), message, line: line)
         }
-        try refused(#""shading":"glossy""#, "shading must be one of scene, clay, matcap, normals, uvCheck, not glossy")
-        try refused(#""matcap":"gold""#, "matcap must be one of clay, redWax, pearl, darkMetal, chrome, zebra, not gold")
+        try refused(#""shading":"glossy""#, "Unknown shading glossy: shading must be one of scene, clay, matcap, normals, uvCheck, not glossy")
+        try refused(#""matcap":"gold""#, "Unknown matcap gold: matcap must be one of clay, redWax, pearl, darkMetal, chrome, zebra, not gold")
         try refused(#""shading":"clay","matcap":"chrome""#, "matcap chooses the look of shading matcap; leave it out with shading clay")
         try refused(#""cavity":2.5"#, "cavity must be 0...2, not 2.5")
         try refused(#""cavity":-1"#, "cavity must be 0...2, not -1.0")
         let sides = "front, back, left, right, top, bottom, threeQuarter"
         try refused(#""views":[]"#, "views names 1...7 sides once each: \(sides)")
         try refused(#""views":["front","front"]"#, "views names 1...7 sides once each: \(sides)")
-        try refused(#""views":["front","under"]"#, "views takes any of \(sides)")
+        try refused(#""views":["front","under"]"#, "Unknown view under: views takes any of \(sides)")
         try refused(#""views":["front"],"yaw":1"#, "views chooses where each picture looks from; leave out yaw and pitch")
         XCTAssertEqual(try refusal(#"{"op":"previewAsset","name":"cone","width":90,"height":90,"views":["front","back","top","left"]}"#),
                        "4 pictures need at least 48 pixels each way; 90 x 90 is too small")
