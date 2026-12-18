@@ -1751,8 +1751,7 @@ public final class Game {
                     let path = try SceneAsset.resolve(asset.path, root: dir)
                     return FileManager.default.fileExists(atPath: path.path) ? dir : nil
                 }
-                try library.register(asset, as: key, root: draft ?? root,
-                                     keptSculpt: library.unwrittenSculpt(asset, state: snapshot.sculpts?[key], root: draft ?? root))
+                try library.register(asset, as: key, root: draft ?? root)
             }
         } else if snapshot.meridianAssets != library.files {
             throw corrupt("its assets differ from the ones loaded, and no asset folder was given to load them from")

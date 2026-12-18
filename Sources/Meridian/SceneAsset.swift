@@ -98,7 +98,7 @@ struct Assets {
     }
 
     mutating func register(_ asset: SceneAsset, as key: String, root: URL, preparedModel: Model? = nil,
-                           preparedMesh: Mesh? = nil, keptSculpt: Sculpt? = nil) throws {
+                           preparedMesh: Mesh? = nil) throws {
         guard !key.isEmpty, Self.primitives[key] == nil, shapes[key] == nil,
               asset.surface == nil || asset.kind == "texture",
               asset.physicalMaterial == nil || asset.kind == "texture",
@@ -125,7 +125,7 @@ struct Assets {
             meshes[key] = try (preparedMesh ?? Mesh(obj: String(contentsOf: url, encoding: .utf8))).preparingDetail()
         case "sculpt":
             guard textures[key] == nil, models[key] == nil, grooms[key] == nil else { throw SceneError.invalidAsset(key) }
-            if let keptSculpt { try install(keptSculpt, as: key) } else { try loadSculpt(url, as: key, path: asset.path) }
+            try loadSculpt(url, as: key, path: asset.path)
         case "model":
             guard textures[key] == nil, meshes[key] == nil else { throw SceneError.invalidAsset(key) }
             models[key] = try preparedModel ?? Model(data: Data(contentsOf: url, options: .mappedIfSafe),

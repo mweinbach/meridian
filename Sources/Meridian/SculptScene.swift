@@ -74,14 +74,6 @@ extension Assets {
         meshes[key] = kept.mesh()
     }
 
-    /// The state a saved scene names for a sculpt whose file is not written
-    /// yet, as when an editor's redo returns to a scene that made the sculpt.
-    /// Nil when the file is there, or the state is no longer in memory.
-    func unwrittenSculpt(_ asset: SceneAsset, state: String?, root: URL) throws -> Sculpt? {
-        guard asset.kind == "sculpt", let state, let kept = SculptShelf.shared.find(state) else { return nil }
-        return FileManager.default.fileExists(atPath: try SceneAsset.resolve(asset.path, root: root).path) ? nil : kept
-    }
-
     /// Read a sculpt's file while registering it as an asset.
     mutating func loadSculpt(_ url: URL, as key: String, path: String) throws {
         do { try install(Sculpt(file: Data(contentsOf: url, options: .mappedIfSafe)), as: key) }
