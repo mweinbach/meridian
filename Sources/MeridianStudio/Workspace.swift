@@ -120,6 +120,8 @@ struct Workspace: View {
                         MeshEditPanel(editor: editor)
                     } else if editor.weightPainting != nil {
                         WeightPaintPanel(editor: editor)
+                    } else if let session = editor.detailBake {
+                        DetailBakePanel(editor: editor, session: session)
                     } else { Inspector(editor: editor).disabled(editor.playing) }
                 }.frame(width: 295)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)

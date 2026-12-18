@@ -131,6 +131,8 @@ enum StudioError: LocalizedError {
     @Published var poseMode: PoseMode? { didSet { invalidate() } }
     /// Weight painting on a bound object; see WeightPaint.swift.
     @Published var weightPaint: WeightPaint? { didSet { viewport?.refreshGuides() } }
+    /// The Bake panel for one low object; see DetailBakeSession.swift.
+    @Published var detailBake: DetailBakeSession? { didSet { viewport?.refreshGuides() } }
     var posePreview: PosePreview?
     /// The document and key selection a timeline drag or keyed transform started from.
     var timelineOrigin: (doc: Cutscene, selection: Set<KeyRef>)?
@@ -213,6 +215,7 @@ enum StudioError: LocalizedError {
         stage = nil
         poseMode = nil
         weightPaint = nil
+        closeDetailBake()
         posePreview = nil
         if tool == .sculpt { tool = .move }
         if next.viewMode != .fly { mode = next.viewMode }

@@ -134,18 +134,18 @@ extension AgentSession {
             for map in maps { try checkKey(name + "/" + map.rawValue, kind: map.assetKind) }
 
             var reply = DetailBakeReply(name: name, path: folder, maps: maps.map(\.rawValue), width: options.width, height: options.height)
-            let sources = try high.flatMap { try game.detailBakeParts($0) }, target = try game.detailBakeParts(low)
-            reply.highTriangles = sources.reduce(0) { $0 + $1.mesh.indices.count / 3 }
-            reply.lowTriangles = target.reduce(0) { $0 + $1.mesh.indices.count / 3 }
+            let input = try game.detailBakeInput(high: high, low: low, cage: a.optionalString("cage"))
+            reply.highTriangles = input.high.reduce(0) { $0 + $1.mesh.indices.count / 3 }
+            reply.lowTriangles = input.low.reduce(0) { $0 + $1.mesh.indices.count / 3 }
             if try a.bool("previewOnly", default: false) {
-                let estimate = try DetailBake.estimate(high: sources, low: target, options: options)
+                let estimate = try DetailBake.estimate(input, options: options)
                 reply.previewOnly = true
                 reply.predictedBytes = estimate.bytes
                 reply.predictedRays = estimate.rays
                 reply.predictedSeconds = (estimate.seconds * 100).rounded() / 100
                 return reply
             }
-            let result = try game.bakeDetail(high: high, low: low, cage: a.optionalString("cage"), options: options)
+            let result = try DetailBake.bake(input, options: options)
             let overwrite = try a.bool("overwrite", default: false)
             let output = try game.registerDetailBake(result, name: name, folder: folder, files: files, assetRoot: root) { outputs in
                 try writeOutputs(outputs, overwrite: overwrite)

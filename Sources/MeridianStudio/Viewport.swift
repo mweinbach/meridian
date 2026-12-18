@@ -562,6 +562,7 @@ private final class Guides: NSView {
             return
         }
         if waterAim { ring(size * 0.5, 5, .systemTeal, 1.5) }
+        DetailBakeOverlay.draw(editor, view: ViewRays(camera: editor.game.camera, size: size))
         if editor.pickingDestination { badge("Click a walkable surface  ·  Esc to cancel", tint: .white) }
         if let id = editor.entity?.id, let route = editor.game.routes[id] {
             let path = NSBezierPath()

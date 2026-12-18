@@ -49,6 +49,34 @@ public struct DetailBakeFiles: Sendable, Equatable {
     }
 }
 
+/// The models a bake reads, gathered from a scene so the bake itself can
+/// run on another thread.
+public struct DetailBakeInput: Sendable {
+    public let high: [DetailBakePart]
+    public let low: [DetailBakePart]
+    public let cage: [Mesh]?
+
+    public init(high: [DetailBakePart], low: [DetailBakePart], cage: [Mesh]? = nil) {
+        self.high = high
+        self.low = low
+        self.cage = cage
+    }
+}
+
+extension DetailBake {
+    public static func bake(_ input: DetailBakeInput, options: DetailBakeOptions, progress: Progress? = nil) throws -> DetailBakeResult {
+        try bake(high: input.high, low: input.low, options: options, cage: input.cage, progress: progress)
+    }
+
+    public static func cage(_ input: DetailBakeInput, options: DetailBakeOptions) throws -> [Mesh] {
+        try cage(high: input.high, low: input.low, options: options, cage: input.cage)
+    }
+
+    public static func estimate(_ input: DetailBakeInput, options: DetailBakeOptions) throws -> Estimate {
+        try estimate(high: input.high, low: input.low, options: options)
+    }
+}
+
 /// What a bake registered: one asset per map under `<name>/<map>`.
 public struct DetailBakeOutput: Sendable {
     public let name: String
@@ -67,16 +95,19 @@ extension Game {
         return [DetailBakePart(mesh: mesh)]
     }
 
-    /// Bake from the assets named `high` onto the asset named `low`, reading
-    /// each at rest in its own model space. `cage`, when given, names a mesh
-    /// or model with the low model's vertices pushed outward.
+    /// The parts a bake reads from the assets named `high` and `low`, each
+    /// at rest in its own model space. `cage`, when given, names a mesh or
+    /// model with the low model's vertices pushed outward.
+    public func detailBakeInput(high: [String], low: String, cage: String? = nil) throws -> DetailBakeInput {
+        guard !high.isEmpty else { throw ModelingError("Name at least one high model") }
+        return DetailBakeInput(high: try high.flatMap { try detailBakeParts($0) }, low: try detailBakeParts(low),
+                               cage: try cage.map { try detailBakeParts($0).map(\.mesh) })
+    }
+
+    /// Bake from the assets named `high` onto the asset named `low`.
     public func bakeDetail(high: [String], low: String, cage: String? = nil, options: DetailBakeOptions,
                            progress: DetailBake.Progress? = nil) throws -> DetailBakeResult {
-        guard !high.isEmpty else { throw ModelingError("Name at least one high model") }
-        let sources = try high.flatMap { try detailBakeParts($0) }
-        let target = try detailBakeParts(low)
-        let explicit = try cage.map { try detailBakeParts($0).map(\.mesh) }
-        return try DetailBake.bake(high: sources, low: target, options: options, cage: explicit, progress: progress)
+        try DetailBake.bake(detailBakeInput(high: high, low: low, cage: cage), options: options, progress: progress)
     }
 
     /// Check that every map of a bake can register under `<name>/<map>`, before anything is written.
