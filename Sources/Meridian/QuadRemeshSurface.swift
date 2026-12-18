@@ -249,26 +249,31 @@ extension QuadSurface {
             feature[h] = false
             if twin[h] >= 0 { feature[Int(twin[h])] = false }
         }
-        for _ in 0..<4 {
-            var trimmed = false
-            for v in 0..<vertexCount where outgoing[v] >= 0 {
-                var here = lines(v)
-                guard here.count == 1, twin[here[0]] >= 0 else { continue }
-                var path: [Int] = [], length = 0.0, at = v
-                while here.count == (path.isEmpty ? 1 : 2), length < shortest {
-                    guard let onward = here.first(where: { x in !path.contains { $0 == x || Int(twin[$0]) == x } }), twin[onward] >= 0 else { break }
-                    path.append(onward)
-                    length += span(onward)
-                    at = other(onward, at)
-                    here = lines(at)
+        func trimLooseEnds() {
+            for _ in 0..<4 {
+                var trimmed = false
+                for v in 0..<vertexCount where outgoing[v] >= 0 {
+                    var here = lines(v)
+                    guard here.count == 1, twin[here[0]] >= 0 else { continue }
+                    var path: [Int] = [], length = 0.0, at = v
+                    while here.count == (path.isEmpty ? 1 : 2), length < shortest {
+                        guard let onward = here.first(where: { x in !path.contains { $0 == x || Int(twin[$0]) == x } }), twin[onward] >= 0 else { break }
+                        path.append(onward)
+                        length += span(onward)
+                        at = other(onward, at)
+                        here = lines(at)
+                    }
+                    if length < shortest {
+                        path.forEach(clear)
+                        trimmed = true
+                    }
                 }
-                if length < shortest {
-                    path.forEach(clear)
-                    trimmed = true
-                }
+                if !trimmed { break }
             }
-            if !trimmed { break }
         }
+        trimLooseEnds()
+        breakShortCycles(shorterThan: shortest)
+        trimLooseEnds()
         // Whole creases too small to hold a quad.
         var seen = [Bool](repeating: false, count: corner.count)
         for seed in corner.indices where feature[seed] && twin[seed] >= 0 && !seen[seed] {
@@ -292,5 +297,127 @@ extension QuadSurface {
             if length < 2 * shortest && !touchesBorder { group.forEach(clear) }
         }
         refreshOutgoing()
+    }
+
+    /// Break cycles of feature edges shorter than `limit` by clearing their longest non-border chain, leaving the
+    /// shorter path along the crease intact. Dual-contouring and boolean outputs often leave tiny triangle blisters
+    /// of sharp edges along an otherwise smooth rim; clearing the detour lets the rim merge into one clean loop.
+    private mutating func breakShortCycles(shorterThan limit: Double) {
+        guard limit > 0 else { return }
+        var edges: [Int] = [], first = [Int32](repeating: -1, count: vertexCount), second = first
+        var degree = [Int32](repeating: 0, count: vertexCount), border = [Bool](repeating: false, count: vertexCount)
+        for h in corner.indices where feature[h] && (twin[h] < 0 || Int(twin[h]) > h) {
+            let a = Int(corner[h]), b = target(h), id = Int32(edges.count)
+            for v in [a, b] {
+                if degree[v] == 0 { first[v] = id } else if degree[v] == 1 { second[v] = id }
+                degree[v] += 1
+                if twin[h] < 0 { border[v] = true }
+            }
+            edges.append(h)
+        }
+        guard !edges.isEmpty else { return }
+        func ends(_ e: Int) -> (Int, Int) { (Int(corner[edges[e]]), target(edges[e])) }
+        func edgeLength(_ e: Int) -> Double {
+            let (a, b) = ends(e)
+            return QuadMath.length(position[b] - position[a])
+        }
+        func isNode(_ v: Int) -> Bool { degree[v] != 2 || border[v] }
+        struct Chain { var halfEdges: [Int]; var a, b: Int; var length: Double; var droppable: Bool }
+        var taken = [Bool](repeating: false, count: edges.count), chains: [Chain] = []
+        func walk(from startVertex: Int, edge startEdge: Int) {
+            var v = startVertex, e = startEdge, list: [Int] = [], total = 0.0
+            let droppable = twin[edges[e]] >= 0
+            while true {
+                taken[e] = true
+                list.append(edges[e])
+                total += edgeLength(e)
+                let (u, w) = ends(e), nextV = u == v ? w : u
+                v = nextV
+                if isNode(v) || v == startVertex { break }
+                let otherE = Int(first[v]) == e ? Int(second[v]) : Int(first[v])
+                guard !taken[otherE], (twin[edges[otherE]] >= 0) == droppable else { break }
+                e = otherE
+            }
+            chains.append(Chain(halfEdges: list, a: startVertex, b: v, length: total, droppable: droppable))
+        }
+        for e in edges.indices where !taken[e] {
+            let (a, b) = ends(e)
+            if isNode(a) { walk(from: a, edge: e) } else if isNode(b) { walk(from: b, edge: e) }
+        }
+        // Any remaining untaken edge belongs to a closed degree-2 loop.
+        for e in edges.indices where !taken[e] {
+            walk(from: ends(e).0, edge: e)
+        }
+        // Only chains shorter than `limit` can belong to a cycle shorter than `limit`.
+        var shortNodes: [Int: Int] = [:], nodeCount = 0
+        func nodeId(_ v: Int) -> Int {
+            if let existing = shortNodes[v] { return existing }
+            let id = nodeCount
+            shortNodes[v] = id
+            nodeCount += 1
+            return id
+        }
+        var candidates: [Int] = []
+        var adj: [[(chain: Int, to: Int, length: Double)]] = []
+        for i in chains.indices where chains[i].length < limit {
+            let na = nodeId(chains[i].a), nb = nodeId(chains[i].b)
+            while adj.count < nodeCount { adj.append([]) }
+            adj[na].append((i, nb, chains[i].length))
+            if na != nb { adj[nb].append((i, na, chains[i].length)) }
+            if chains[i].droppable { candidates.append(i) }
+        }
+        guard !candidates.isEmpty else { return }
+        candidates.sort { a, b in
+            if chains[a].length != chains[b].length { return chains[a].length > chains[b].length }
+            return a < b
+        }
+        var alive = [Bool](repeating: true, count: chains.count)
+        var stamp = [Int32](repeating: 0, count: nodeCount), settled = [Int32](repeating: 0, count: nodeCount)
+        var dist = [Double](repeating: 0, count: nodeCount), tick: Int32 = 0
+        var frontier: [Int] = []
+        func hasAlternatePath(skipping c: Int, from start: Int, to goal: Int, budget: Double) -> Bool {
+            guard budget > 0 else { return false }
+            tick += 1
+            stamp[start] = tick
+            dist[start] = 0
+            frontier.removeAll(keepingCapacity: true)
+            frontier.append(start)
+            while !frontier.isEmpty {
+                var bestIndex = 0
+                for i in 1..<frontier.count where dist[frontier[i]] < dist[frontier[bestIndex]] { bestIndex = i }
+                frontier.swapAt(bestIndex, frontier.count - 1)
+                let u = frontier.removeLast()
+                let du = dist[u]
+                if du >= budget { return false }
+                if u == goal { return true }
+                settled[u] = tick
+                for edge in adj[u] where edge.chain != c && alive[edge.chain] && settled[edge.to] != tick {
+                    let nd = du + edge.length
+                    guard nd < budget else { continue }
+                    if stamp[edge.to] != tick {
+                        stamp[edge.to] = tick
+                        dist[edge.to] = nd
+                        frontier.append(edge.to)
+                    } else if nd < dist[edge.to] {
+                        dist[edge.to] = nd
+                    }
+                }
+            }
+            return false
+        }
+        var dropped = 0
+        for c in candidates where alive[c] {
+            let chain = chains[c]
+            let na = shortNodes[chain.a]!, nb = shortNodes[chain.b]!
+            if na == nb || hasAlternatePath(skipping: c, from: na, to: nb, budget: limit - chain.length) {
+                alive[c] = false
+                dropped += 1
+                for h in chain.halfEdges {
+                    feature[h] = false
+                    feature[Int(twin[h])] = false
+                }
+            }
+        }
+        if dropped > 0 { refreshOutgoing() }
     }
 }

@@ -104,10 +104,15 @@ extension QuadSolve {
     /// Whole values at a scale that keep apart everything `separation` knows about.
     func rounded(scale: Double, keeping separation: inout QuadSeparation) throws -> [Int] {
         let relaxed = relaxed(scale: scale)
-        var values = try rounded(scale: scale, demands: separation.demands)
-        for _ in 0..<12 {
+        var state = roundingState(scale: scale), applied = 0
+        var values: [Int] = []
+        for _ in 0...12 {
+            while applied < separation.demands.count {
+                state.apply(separation.demands[applied])
+                applied += 1
+            }
+            values = try state.finish()
             guard separation.tighten(values, relaxed: relaxed) else { break }
-            values = try rounded(scale: scale, demands: separation.demands)
         }
         return values
     }

@@ -192,17 +192,18 @@ extension PolyMesh {
         }
         report.repairedPlaces = tally.repairedPlaces.map(objectSpace)
         (report.droppedLines, report.droppedLinePlaces) = (tally.droppedLines.count, tally.droppedLines.map(objectSpace))
-        var mesh = try assemble(built, input: input, axis: axis)
+        let objectTree = Set(parts).count > 1 ? SurfaceTree(self) : nil
+        var mesh = try assemble(built, input: input, axis: axis, sourceTree: objectTree)
         if options.transfer {
             let options = AttributeTransferOptions(parts: false, uvs: true, edges: false, threads: min(64, max(1, threads)))
             mesh = try mesh.transferringAttributes(from: self, options).mesh
         }
-        measure(mesh, built: built, input: input, axis: axis, threads: max(1, threads), report: &report)
+        measure(mesh, built: built, input: input, axis: axis, threads: max(1, threads), sourceTree: objectTree, report: &report)
         return (mesh, report)
     }
 
     /// Faces of every shell as one mesh in object space, mirrored when symmetric.
-    private func assemble(_ built: QuadRemeshInput.Built, input: QuadRemeshInput, axis: Int?) throws -> PolyMesh {
+    private func assemble(_ built: QuadRemeshInput.Built, input: QuadRemeshInput, axis: Int?, sourceTree: SurfaceTree?) throws -> PolyMesh {
         var points = built.position.map { V3($0 * input.scale + input.center) }
         var mirror = Array(points.indices)
         // The negative side was built reflected; reflect it back, winding and all.
@@ -220,8 +221,7 @@ extension PolyMesh {
         }
         // A face takes the part of the source face under its center, when the source has more than one.
         var part = [Int](repeating: parts.first ?? 0, count: built.faces.count)
-        if Set(parts).count > 1 {
-            let tree = SurfaceTree(self)
+        if let tree = sourceTree {
             for (f, face) in built.faces.enumerated() {
                 let center = face.reduce(V3.zero) { $0 + points[$1] } / Float(face.count)
                 if let hit = tree.closest(to: center) { part[f] = parts[Int(tree.faces[hit.triangle])] }
@@ -244,7 +244,7 @@ extension PolyMesh {
 
     /// Fill in the report from the finished mesh.
     private func measure(_ mesh: PolyMesh, built: QuadRemeshInput.Built, input: QuadRemeshInput, axis: Int?, threads: Int,
-                         report: inout QuadRemeshReport) {
+                         sourceTree: SurfaceTree?, report: inout QuadRemeshReport) {
         report.vertices = mesh.vertexCount
         var errors: [Float] = [], edges = 0.0
         for f in 0..<mesh.faceCount {
@@ -271,7 +271,9 @@ extension PolyMesh {
             report.irregularVertices += 1
         }
         // From the result to the source: every vertex and face center of the half that was built.
-        let source = SurfaceTree(self)
+        let normalized = sourceTree == nil && built.tree != nil
+        let source = sourceTree ?? built.tree ?? SurfaceTree(self)
+        let center = input.center, scale = input.scale
         let probes: [(point: V3, normal: V3)] = built.position.indices.map { (mesh.positions[$0], .zero) } + built.faces.indices.map {
             let own = axis == nil ? $0 : 2 * $0
             return (mesh.faceCenter(own), mesh.faceNormal(own))
@@ -280,8 +282,10 @@ extension PolyMesh {
         let near = formParallelMap((probes.count + block - 1) / block, threads: threads) { job -> (Float, Int) in
             var far: Float = 0, flipped = 0
             for i in job * block..<min(probes.count, (job + 1) * block) {
-                guard let hit = source.closest(to: probes[i].point) else { continue }
-                far = max(far, hit.distance)
+                let query = normalized ? V3((D3(probes[i].point) - center) / scale) : probes[i].point
+                guard let hit = source.closest(to: query) else { continue }
+                let dist = normalized ? Float(Double(hit.distance) * scale) : hit.distance
+                far = max(far, dist)
                 if dot(hit.normal, probes[i].normal) < 0 { flipped += 1 }
             }
             return (far, flipped)

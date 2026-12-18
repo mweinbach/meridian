@@ -40,11 +40,12 @@ final class QuadRemeshPolishTests: XCTestCase {
 
     func testBustFaceHasNoPoleRingsRepairsOrFlips() throws {
         let bust = try Forms.bust()
-        // Before this work: 118 irregular vertices in rings around the eyes and mouth, 17 repaired faces, 1 flipped.
-        // Now 86, 3 and 1, and 99, 0 and 2 mirrored: the faces left against the source sit in the eye grooves.
-        try expect("bust", bust, QuadRemeshOptions(quads: 4000), Limits(irregular: 92, repaired: 4, flipped: 1, aspect: 5, distance: 1.8))
+        // Before this work: 86 irregular vertices, 3 repaired faces, 1 flipped, distance 1.65 edges (99, 0, 2, 1.19
+        // mirrored). Now 82, 0 and 0, distance 0.80 (worst aspect 5.49 is on the smooth crown band between the horns),
+        // and 103, 0 and 0 mirrored, distance 0.75, aspect 3.06.
+        try expect("bust", bust, QuadRemeshOptions(quads: 4000), Limits(irregular: 88, repaired: 0, flipped: 0, aspect: 6, distance: 1.0))
         try expect("bust mirrored", bust, QuadRemeshOptions(quads: 4000, symmetry: "x"),
-                   Limits(irregular: 105, flipped: 2, aspect: 3.5, distance: 1.3))
+                   Limits(irregular: 105, repaired: 0, flipped: 0, aspect: 3.5, distance: 1.0))
     }
 
     func testSculptedHeadWithEarsComesOutClean() throws {
@@ -54,20 +55,39 @@ final class QuadRemeshPolishTests: XCTestCase {
     }
 
     func testGearKeepsItsCreasesWhereTheQuadsFit() throws {
-        let (mesh, report) = try expect("gear", try Forms.gear(), QuadRemeshOptions(quads: 5000), Limits(irregular: 420, repaired: 8, aspect: 3, distance: 0.7))
-        XCTAssertGreaterThan(mesh.sharp.filter { $0 }.count, 150, "tooth and bore outlines stay edge lines")
+        let gear = try Forms.gear()
+        let started = Date()
+        let (mesh, report) = try expect("gear", gear, QuadRemeshOptions(quads: 5000),
+                                        Limits(irregular: 362, repaired: 0, flipped: 0, aspect: 3, distance: 0.65))
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertGreaterThanOrEqual(mesh.sharp.filter { $0 }.count, 500, "tooth tips, flanks and bore outlines stay edge lines")
         XCTAssertGreaterThan(report.droppedLines, 0, "the lines that did not fit are named")
+        // Target is <= 6 s on a quiet Apple silicon machine; keep a generous ceiling for loaded runs.
+        XCTAssertLessThan(elapsed, 20, "gear remesh time")
     }
 
     func testPlateWithHolesAndFilletsKeepsItsOutlines() throws {
-        let (mesh, _) = try expect("plate", try Forms.plate(), QuadRemeshOptions(quads: 3000), Limits(irregular: 60, aspect: 2.5))
-        XCTAssertGreaterThan(mesh.sharp.filter { $0 }.count, 60)
+        let (mesh, _) = try expect("plate", try Forms.plate(), QuadRemeshOptions(quads: 3000),
+                                   Limits(irregular: 50, repaired: 0, flipped: 0, aspect: 2.5, distance: 0.25))
+        XCTAssertGreaterThanOrEqual(mesh.sharp.filter { $0 }.count, 150, "bore, bolt-hole and slot rims stay edge lines")
     }
 
-    /// The lathed tube once came out with outer wall quads 2.9 times wider than tall: the bound is 2.5.
+    func testMugKeepsItsSharpRim() throws {
+        let mug = try Forms.mug()
+        let started = Date()
+        let (mesh, _) = try expect("mug", mug, QuadRemeshOptions(quads: 5000),
+                                   Limits(irregular: 24, repaired: 0, flipped: 0, aspect: 2.5, distance: 0.2))
+        XCTAssertGreaterThanOrEqual(mesh.sharp.filter { $0 }.count, 300, "outer and inner rim stay edge lines")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10, "mug remesh time")
+    }
+
+    /// A tube with the same quad count around wall and bore needs no irregular vertices; at a 5:1 radius ratio
+    /// outer wall quads reach about 2.9:1 aspect, while a closer ratio stays near square.
     func testLathedTubeQuadsStayNearSquare() throws {
         let tube = try Forms.lathe([V2(0.1, -1), V2(0.5, -1), V2(0.5, 1), V2(0.1, 1)], segments: 96)
-        try expect("tube", tube, QuadRemeshOptions(quads: 600), Limits(irregular: 24, aspect: 2.5))
+        try expect("tube", tube, QuadRemeshOptions(quads: 600), Limits(irregular: 0, aspect: 3))
+        let thicker = try Forms.lathe([V2(0.3, -1), V2(0.5, -1), V2(0.5, 1), V2(0.3, 1)], segments: 96)
+        try expect("tube thicker", thicker, QuadRemeshOptions(quads: 600), Limits(irregular: 0, aspect: 2))
     }
 
     /// Two quads with an edge turned the wrong way make two vertices of three and two of five; the cleanup turns it back.
@@ -167,5 +187,159 @@ final class QuadRemeshPolishTests: XCTestCase {
         try writer.append("Cage", draws: [Draw(mesh: quads, material: Material(), offset: .zero)])
         let model = try Model(data: try writer.finish(), baseURL: FileManager.default.temporaryDirectory)
         XCTAssertEqual(model.parts.first?.mesh.topology.polygonEdges, sides)
+    }
+
+    /// Build a flat triangulated grid over `xs` and `ys`, splitting each cell from lower-left to upper-right.
+    private func flatGrid(_ xs: [Double], _ ys: [Double], size: Double = 1) -> (QuadSurface, (Int, Int) -> Int32) {
+        var positions: [D3] = [], corners: [Int32] = []
+        let nx = xs.count, ny = ys.count
+        func id(_ ix: Int, _ iy: Int) -> Int32 { Int32(iy * nx + ix) }
+        for y in ys { for x in xs { positions.append(D3(x, y, 0)) } }
+        for iy in 0..<(ny - 1) {
+            for ix in 0..<(nx - 1) {
+                let a = id(ix, iy), b = id(ix + 1, iy), c = id(ix + 1, iy + 1), d = id(ix, iy + 1)
+                corners += [a, b, c, a, c, d]
+            }
+        }
+        return (QuadSurface(position: positions, corner: corners, size: [Double](repeating: size, count: positions.count)), id)
+    }
+
+    private func markEdge(_ surface: QuadSurface, _ a: Int32, _ b: Int32, in flags: inout [Bool]) {
+        for h in surface.corner.indices {
+            let u = surface.corner[h], v = Int32(surface.target(h))
+            if (u == a && v == b) || (u == b && v == a) { flags[h] = true }
+        }
+    }
+
+    private func annularRing(sides: Int, inner: Double = 2, middle: Double = 3, outer: Double = 4, size: Double = 1) -> (QuadSurface, [Int32]) {
+        var positions: [D3] = [], corners: [Int32] = [], midIds: [Int32] = []
+        for r in [inner, middle, outer] {
+            for i in 0..<sides {
+                let a = 2 * Double.pi * Double(i) / Double(sides)
+                if r == middle { midIds.append(Int32(positions.count)) }
+                positions.append(D3(r * cos(a), r * sin(a), 0))
+            }
+        }
+        for band in 0..<2 {
+            let lo = band * sides, hi = (band + 1) * sides
+            for i in 0..<sides {
+                let j = (i + 1) % sides
+                let a = Int32(lo + i), b = Int32(lo + j), c = Int32(hi + j), d = Int32(hi + i)
+                corners += [a, b, c, a, c, d]
+            }
+        }
+        return (QuadSurface(position: positions, corner: corners, size: [Double](repeating: size, count: positions.count)), midIds)
+    }
+
+    func testMarkCreasesBreaksShortBlisterCycleAndKeepsLargeLoop() {
+        var (surface, id) = flatGrid([0, 1, 2, 2.2, 2.4, 3.4, 4.4, 5.4], [0, 1, 1.2, 2.2])
+        var marked = [Bool](repeating: false, count: surface.corner.count)
+        // Straight interior line running from the left border to the right border along y = 1.
+        for ix in 0..<7 { markEdge(surface, id(ix, 1), id(ix + 1, 1), in: &marked) }
+        // Tiny triangle blister of total perimeter ~0.68 (< 1.5) riding on segment (2, 1)-(2.2, 1).
+        markEdge(surface, id(2, 1), id(3, 2), in: &marked)
+        markEdge(surface, id(3, 2), id(3, 1), in: &marked)
+        surface.markCreases(angle: .pi / 4, marked: marked, shortest: 1.5)
+        let lines = surface.featureLines()
+        XCTAssertEqual(lines.count, 1, "blister detour is removed so the line stays whole")
+        XCTAssertEqual(lines[0].count, 7)
+
+        // A square loop of perimeter 4.0 (>= 1.5) stays intact.
+        var (big, bid) = flatGrid([0, 1, 2, 3], [0, 1, 2, 3])
+        var bigMarked = [Bool](repeating: false, count: big.corner.count)
+        markEdge(big, bid(1, 1), bid(2, 1), in: &bigMarked)
+        markEdge(big, bid(2, 1), bid(2, 2), in: &bigMarked)
+        markEdge(big, bid(2, 2), bid(1, 2), in: &bigMarked)
+        markEdge(big, bid(1, 2), bid(1, 1), in: &bigMarked)
+        big.markCreases(angle: .pi / 4, marked: bigMarked, shortest: 1.5)
+        XCTAssertEqual(big.featureLines().count, 4, "larger cycle is kept")
+    }
+
+    func testDroppingStretchesKeepsRestOfClosedLoopAndDropsShortStub() {
+        var (surface, mid) = annularRing(sides: 12, inner: 2, middle: 3, outer: 4)
+        for i in 0..<12 { markEdge(surface, mid[i], mid[(i + 1) % 12], in: &surface.feature) }
+        surface.refreshOutgoing()
+        XCTAssertEqual(surface.featureLines().count, 1)
+        func midpoint(_ i: Int) -> D3 { (surface.position[Int(mid[i])] + surface.position[Int(mid[(i + 1) % 12])]) * 0.5 }
+        let first = surface.droppingStretches(near: [midpoint(0)], within: 1.0, minimum: 2.0)
+        XCTAssertEqual(first.count, 1)
+        let afterFirst = surface.featureLines()
+        XCTAssertEqual(afterFirst.count, 1)
+        XCTAssertEqual(afterFirst[0].count, 11, "only the touched stretch drops; the rest of the loop stays")
+
+        // Each edge is ~1.55 long (< 2.0), so dropping edge 2 also clears the isolated edge 1 stub.
+        let second = surface.droppingStretches(near: [midpoint(2)], within: 1.0, minimum: 2.0)
+        XCTAssertEqual(second.count, 1)
+        let afterSecond = surface.featureLines()
+        XCTAssertEqual(afterSecond.count, 1)
+        XCTAssertEqual(afterSecond[0].count, 9, "the short stub between the two cuts is cleared")
+    }
+
+    func testLineDirectionsAreSymmetricOnCurvesAndNearCorners() {
+        // 10-gon turns 36 degrees per vertex (between 30 and 60); each edge direction stays unskewed.
+        var (ring, mid) = annularRing(sides: 10, inner: 2, middle: 3, outer: 4, size: 12)
+        for i in 0..<10 { markEdge(ring, mid[i], mid[(i + 1) % 10], in: &ring.feature) }
+        ring.refreshOutgoing()
+        let dirs = QuadField.lineDirections(ring)
+        for h in ring.corner.indices where ring.feature[h] && ring.twin[h] >= 0 {
+            let own = QuadMath.unit(ring.position[ring.target(h)] - ring.position[Int(ring.corner[h])])
+            let got = QuadMath.unit(dirs[h])
+            XCTAssertEqual(abs(QuadMath.dot(own, got)), 1, accuracy: 1e-9, "regular ring tangent stays aligned")
+        }
+
+        // Next to a 90-degree corner, the walk clamps to 0 on both sides so a bent neighbor does not tilt the edge.
+        var (grid, id) = flatGrid([0, 1, 2, 3, 4], [0, 1, 2, 3], size: 8)
+        grid.position[Int(id(1, 1))] = D3(1.1, 0.7, 0)
+        markEdge(grid, id(1, 1), id(2, 1), in: &grid.feature)
+        markEdge(grid, id(2, 1), id(3, 1), in: &grid.feature)
+        markEdge(grid, id(3, 1), id(3, 2), in: &grid.feature)
+        grid.refreshOutgoing()
+        let gridDirs = QuadField.lineDirections(grid)
+        let cornerHalf = grid.corner.indices.first { grid.corner[$0] == id(2, 1) && Int32(grid.target($0)) == id(3, 1) }!
+        let got = QuadMath.unit(gridDirs[cornerHalf])
+        XCTAssertEqual(abs(QuadMath.dot(got, D3(1, 0, 0))), 1, accuracy: 1e-9, "edge next to a 90-degree corner stays straight")
+    }
+
+    func testUnfoldEasesCornersWhenSnappingPullsThemBack() {
+        var cage = QuadCage()
+        for z in 0...2 { for x in 0...2 { cage.position.append(D3(Double(x), 0, Double(z))) } }
+        cage.position[4] = D3(2.6, 0, 2.6)
+        cage.hold = [QuadCage.Hold](repeating: .point, count: 9)
+        cage.hold[4] = .free
+        cage.triangle = [Int32](repeating: 0, count: 9)
+        cage.quads = [SIMD4(0, 3, 4, 1), SIMD4(1, 4, 5, 2), SIMD4(3, 6, 7, 4), SIMD4(4, 7, 8, 5)]
+        cage.lines = [0, 0, 0, 0]
+        func stickyGroove(_ points: [D3]) -> [(point: D3, normal: D3)] {
+            points.map { p in
+                let snapped = QuadMath.length(p - D3(1, 0, 1)) < 0.8 ? D3(2.6, 0, 2.6) : D3(p.x, 0, p.z)
+                return (snapped, D3(0, 1, 0))
+            }
+        }
+        XCTAssertEqual(cage.unfold(rounds: 8, nearest: stickyGroove), 0)
+        // One damped half-step from (2.6, 0, 2.6) toward (1, 0, 1) lands at (1.8, 0, 1.8), strictly inside [0, 2]^2.
+        XCTAssertEqual(cage.position[4].x, 1.8, accuracy: 1e-9)
+        XCTAssertEqual(cage.position[4].z, 1.8, accuracy: 1e-9)
+    }
+
+    func testEmptyQuadFactorAndUnclosedPlaces() {
+        let factor = QuadFactor(owner: [], points: [], neighbors: ([0], []), entries: QuadEntries(), tail: 0, threads: 1)
+        XCTAssertEqual(factor.solve([]), [])
+
+        var cage = QuadCage()
+        cage.position = [D3(0, 0, 0), D3(1, 0, 0), D3(1, 1, 0), D3(0, 1, 0)]
+        cage.quads = [SIMD4(0, 1, 2, 3)]
+        cage.lines = [0]
+        XCTAssertEqual(cage.unclosedPlaces().count, 4)
+        cage.lines = [0xF0]
+        XCTAssertTrue(cage.unclosedPlaces().isEmpty)
+    }
+
+    func testCreasedMugIsDeterministicAcrossThreadCounts() throws {
+        let mug = try Forms.mug()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let (one, r1) = try mug.quadRemeshedReporting(QuadRemeshOptions(quads: 5000), threads: 1)
+        let (many, r36) = try mug.quadRemeshedReporting(QuadRemeshOptions(quads: 5000), threads: 36)
+        XCTAssertEqual(try encoder.encode(one) + encoder.encode(r1), try encoder.encode(many) + encoder.encode(r36))
     }
 }

@@ -106,9 +106,10 @@ struct QuadField {
         }
     }
 
-    /// Directions of the feature edges averaged along their line over half a wanted quad size either way, so that a
-    /// line jagged finer than the quads (a boolean seam, a crease through noise) does not set the cross turning.
-    /// The average stops at vertices where lines meet and at corners sharper than 30 degrees. Zero off the lines.
+    /// Directions of the feature edges averaged symmetrically along their line over up to a quarter of a wanted quad
+    /// size either way, so that a line jagged finer than the quads (a boolean seam, a crease through noise) does not
+    /// set the cross turning, while a smooth curve or a line meeting a corner stays unskewed. Both sides stop at
+    /// vertices where lines meet or corners sharper than 60 degrees, and are clamped to the shorter of the two walks.
     static func lineDirections(_ mesh: QuadSurface) -> [D3] {
         var edges: [Int] = [], first = [Int32](repeating: -1, count: mesh.vertexCount)
         var second = first, degree = [Int](repeating: 0, count: mesh.vertexCount)
@@ -123,23 +124,34 @@ struct QuadField {
         func vector(_ e: Int) -> D3 { mesh.position[ends(e).1] - mesh.position[ends(e).0] }
         var result = [D3](repeating: .zero, count: mesh.corner.count)
         for e in edges.indices {
-            let own = vector(e), (a, b) = ends(e)
+            let own = vector(e), ownLen = QuadMath.length(own), (a, b) = ends(e)
             let reach = (mesh.size[a] + mesh.size[b]) / 4
-            var sum = own
-            for start in [a, b] {
-                var v = start, at = e, walked = QuadMath.length(own) / 2
+            var sides: [[(D3, Double)]] = [[], []], reached = [reach, reach]
+            for (si, start) in [a, b].enumerated() {
+                var v = start, at = e, walked = ownLen / 2
                 while degree[v] == 2 && walked < reach {
                     let next = Int(first[v]) == at ? Int(second[v]) : Int(first[v])
                     guard next != e else { break }
                     let (c, d) = ends(next), (g, k) = ends(at)
                     let far = c == v ? d : c, back = g == v ? k : g
                     let away = QuadMath.unit(mesh.position[far] - mesh.position[v]), behind = QuadMath.unit(mesh.position[back] - mesh.position[v])
-                    guard QuadMath.dot(away, behind) < -0.866 else { break }
+                    guard QuadMath.dot(away, behind) < -0.5 else { break }
                     let step = vector(next), span = QuadMath.length(step)
-                    let weight = span > 0 ? min(1, (reach - walked) / span) : 0
-                    sum += step * (QuadMath.dot(step, own) < 0 ? -weight : weight)
+                    let aligned = QuadMath.dot(step, own) < 0 ? -step : step
+                    sides[si].append((aligned, span))
                     walked += span
                     (v, at) = (far, next)
+                }
+                reached[si] = min(reach, walked)
+            }
+            let limit = min(reached[0], reached[1])
+            var sum = own
+            for si in 0..<2 {
+                var walked = ownLen / 2
+                for (step, span) in sides[si] where walked < limit {
+                    let weight = span > 0 ? min(1, (limit - walked) / span) : 0
+                    sum += step * weight
+                    walked += span
                 }
             }
             let h = edges[e]
@@ -183,12 +195,15 @@ struct QuadField {
             start[t + 1] = Int32(column.count)
             centers.append((0..<3).reduce(D3.zero) { $0 + mesh.position[Int(mesh.corner[3 * t + $1])] } / 3)
         }
-        var place = [Int32](repeating: -1, count: count), owner: [Int32] = []
+        var place = [Int32](repeating: -1, count: count), owner: [Int32] = [], active: [Int32] = []
         for t in 0..<count where fixed[t] == nil {
             place[t] = Int32(owner.count)
+            active.append(Int32(t))
             owner.append(Int32(t))
             owner.append(Int32(t))
         }
+        let ordering = QuadFactor.Ordering(active: active, points: centers, neighbors: (start, column))
+        var symbolic2: QuadFactor.Symbolic?
         let bias = Self.axes(frames)
         var field = (0..<count).map { fixed[$0] ?? pulls[$0].direction * min(1, pulls[$0].weight) + bias[$0] * 0.1 }
         func solver(_ reach: Double) -> (QuadFactor, [Double]) {
@@ -218,7 +233,8 @@ struct QuadField {
                 entries.add(i, i, diagonal)
                 entries.add(i + 1, i + 1, diagonal)
             }
-            return (QuadFactor(owner: owner, points: centers, neighbors: (start, column), entries: entries, threads: threads), constant)
+            if symbolic2 == nil { symbolic2 = QuadFactor.Symbolic(owner: owner, ordering: ordering, entries: entries, threads: threads) }
+            return (QuadFactor(symbolic: symbolic2!, values: entries.value, threads: threads), constant)
         }
         func round(_ system: (QuadFactor, [Double]), reach: Double, keepLength: Bool) {
             var right = system.1
@@ -280,7 +296,8 @@ struct QuadField {
             }
             entries.add(i, i, diagonal)
         }
-        let change = QuadFactor(owner: single, points: centers, neighbors: (start, column), entries: entries, threads: threads).solve(right)
+        let symbolic1 = QuadFactor.Symbolic(owner: single, ordering: ordering, entries: entries, threads: threads)
+        let change = QuadFactor(symbolic: symbolic1, values: entries.value, threads: threads).solve(right)
         for t in 0..<count where place[t] >= 0 { angle[t] += change[Int(place[t]) / 2] }
     }
 

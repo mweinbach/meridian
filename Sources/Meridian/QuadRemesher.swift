@@ -28,8 +28,13 @@ struct QuadOutcome {
     var lines: [UInt8] = []
     /// Faces a repair added where the grid did not close.
     var repaired = 0
+    /// Faces still facing against the source after unfolding.
+    var flipped = 0
     /// Middles of the repaired faces, and those and the middles of the working triangles the grid folded over.
     var repairedPlaces: [D3] = [], trouble: [D3] = []
+    /// Middles of quads pinched into slivers alongside an interior feature line, of faces left flipped, and of
+    /// non-border sides that `close()` could not pair up.
+    var pinched: [D3] = [], flippedPlaces: [D3] = [], unclosedPlaces: [D3] = []
     /// Changes the cleanup made to cancel irregular vertices.
     var cancelled = 0
 }
@@ -40,16 +45,101 @@ enum QuadRemesher {
     /// Triangles the working surface may have: about nine per quad.
     static let maximumQuads = 120_000
 
-    static func run(_ source: QuadSurface, plan: QuadPlan, note: (String) -> Void = { _ in }) throws -> QuadOutcome {
+    /// Working triangles prepared once for a shell so local crease retries can reuse them and the source tree.
+    struct Prepared {
+        let tree: SurfaceTree
+        let work: QuadSurface
+        let frames: QuadFrames
+        let pinned: [Bool]
+    }
+
+    static func run(_ source: QuadSurface, plan: QuadPlan, tree existingTree: SurfaceTree? = nil,
+                    prepared: Prepared? = nil, note: (String) -> Void = { _ in }) throws -> QuadOutcome {
+        let (outcome, _) = try runPrepared(source, plan: plan, tree: existingTree, prepared: prepared, note: note)
+        return outcome
+    }
+
+    static func runPrepared(_ source: QuadSurface, plan: QuadPlan, tree existingTree: SurfaceTree? = nil,
+                            prepared existing: Prepared? = nil, note: (String) -> Void = { _ in }) throws -> (QuadOutcome, Prepared) {
         let threads = max(1, plan.threads)
-        let area = (0..<source.triangleCount).reduce(0) { $0 + source.area($1) }
-        guard area > 0 else { throw ModelingError("The surface to retopologize has no area") }
-        let plain = plan.quads.map { (area / Double($0)).squareRoot() } ?? plan.edge
-        guard area / (plain * plain) <= Double(maximumQuads) * 1.5 else {
-            throw ModelingError("That edge length asks for about \(Int(area / (plain * plain))) quads; at most \(maximumQuads) are built at once")
+        let tree: SurfaceTree
+        let work: QuadSurface
+        let frames: QuadFrames
+        let pinned: [Bool]
+        let plain: Double
+        if let existing {
+            (tree, work, frames, pinned) = (existing.tree, existing.work, existing.frames, existing.pinned)
+            plain = plan.edge
+        } else {
+            let area = (0..<source.triangleCount).reduce(0) { $0 + source.area($1) }
+            guard area > 0 else { throw ModelingError("The surface to retopologize has no area") }
+            plain = plan.quads.map { (area / Double($0)).squareRoot() } ?? plan.edge
+            guard area / (plain * plain) <= Double(maximumQuads) * 1.5 else {
+                throw ModelingError("That edge length asks for about \(Int(area / (plain * plain))) quads; at most \(maximumQuads) are built at once")
+            }
+            if let existingTree {
+                tree = existingTree
+            } else {
+                tree = SurfaceTree(positions: source.position.map { V3($0) },
+                                   triangles: (0..<source.triangleCount).map { SIMD3(source.corner[3 * $0], source.corner[3 * $0 + 1], source.corner[3 * $0 + 2]) })
+            }
+            func project(_ points: [D3], _ normals: [D3]) -> [D3] {
+                let block = 512
+                return formParallelMap((points.count + block - 1) / block, threads: threads) { job -> [D3] in
+                    (job * block..<min(points.count, (job + 1) * block)).map { i in
+                        guard normals[i] != .zero, let hit = tree.closest(to: V3(points[i])) else { return points[i] }
+                        return QuadMath.dot(D3(hit.normal), normals[i]) > 0 ? D3(hit.position) : points[i]
+                    }
+                }.flatMap { $0 }
+            }
+            // A first pass at a fifth of the quad size measures bending free of the input's noise.
+            var first = source
+            // The surface's own sizes say how many times coarser than elsewhere the quads are at each vertex.
+            for v in 0..<first.vertexCount { first.size[v] = plain * max(0.1, min(10, source.size[v])) }
+            var mesher = QuadWorkingMesher(first, ratio: 0.2, threads: threads)
+            mesher.coarsen()
+            note("measured on \(mesher.mesh.triangleCount) triangles")
+            let bend = mesher.mesh.bending(), share = mesher.mesh.size.map { $0 / plain }
+            // Quads shrink where the surface bends, by choice (`adaptive`) and by need: none spans more
+            // than `reach` radii of a bulge, so a limb however thin still gets four quads around.
+            let adaptive = plan.adaptive
+            func size(_ v: Int, _ edge: Double, _ reach: Double) -> Double {
+                let turn = 3 * adaptive * bend[v] * plain
+                return max(edge * share[v] / 6, min(edge * share[v] / (1 + turn * turn).squareRoot(), reach / max(bend[v], 1e-300)))
+            }
+            var edge = plain, reach = 1.5
+            if let quads = plan.quads {
+                let measured = mesher.mesh
+                func count(_ edge: Double) -> Double {
+                    var total = 0.0
+                    for t in 0..<measured.triangleCount {
+                        var mean = 0.0
+                        for i in 0..<3 { mean += size(Int(measured.corner[3 * t + i]), edge, reach) / 3 }
+                        total += measured.area(t) / (mean * mean)
+                    }
+                    return total
+                }
+                // The plain edge gives too many quads once some shrink; widen it until the count fits.
+                while count(8 * plain) > Double(quads) && reach < 1e6 { reach *= 1.5 }
+                var low = plain / 8, high = 8 * plain
+                for _ in 0..<40 {
+                    let middle = (low * high).squareRoot()
+                    if count(middle) > Double(quads) { low = middle } else { high = middle }
+                }
+                edge = high
+            }
+            for v in 0..<mesher.mesh.vertexCount { mesher.mesh.size[v] = size(v, edge, reach) }
+            mesher.mesh.grade(0.3)
+            mesher.ratio = 0.5
+            mesher.coarsen()
+            mesher.refine(5, onto: project)
+            work = mesher.mesh
+            pinned = mesher.pinned
+            note("working surface \(work.triangleCount) triangles")
+            guard work.triangleCount >= 4 else { throw ModelingError("The surface is too small for quads of that size") }
+            frames = QuadFrames(work)
         }
-        let tree = SurfaceTree(positions: source.position.map { V3($0) },
-                               triangles: (0..<source.triangleCount).map { SIMD3(source.corner[3 * $0], source.corner[3 * $0 + 1], source.corner[3 * $0 + 2]) })
+        let prepared = Prepared(tree: tree, work: work, frames: frames, pinned: pinned)
         func onSource(_ points: [D3], _ normals: [D3]) -> [D3] {
             let block = 512
             return formParallelMap((points.count + block - 1) / block, threads: threads) { job -> [D3] in
@@ -59,7 +149,6 @@ enum QuadRemesher {
                 }
             }.flatMap { $0 }
         }
-
         func nearest(_ points: [D3]) -> [(point: D3, normal: D3)] {
             let block = 512
             return formParallelMap((points.count + block - 1) / block, threads: threads) { job -> [(point: D3, normal: D3)] in
@@ -70,56 +159,10 @@ enum QuadRemesher {
             }.flatMap { $0 }
         }
 
-        // A first pass at a fifth of the quad size measures bending free of the input's noise.
-        var first = source
-        // The surface's own sizes say how many times coarser than elsewhere the quads are at each vertex.
-        for v in 0..<first.vertexCount { first.size[v] = plain * max(0.1, min(10, source.size[v])) }
-        var mesher = QuadWorkingMesher(first, ratio: 0.2, threads: threads)
-        mesher.coarsen()
-        note("measured on \(mesher.mesh.triangleCount) triangles")
-        let bend = mesher.mesh.bending(), share = mesher.mesh.size.map { $0 / plain }
-        // Quads shrink where the surface bends, by choice (`adaptive`) and by need: none spans more
-        // than `reach` radii of a bulge, so a limb however thin still gets four quads around.
-        let adaptive = plan.adaptive
-        func size(_ v: Int, _ edge: Double, _ reach: Double) -> Double {
-            let turn = 3 * adaptive * bend[v] * plain
-            return max(edge * share[v] / 6, min(edge * share[v] / (1 + turn * turn).squareRoot(), reach / max(bend[v], 1e-300)))
-        }
-        var edge = plain, reach = 1.5
-        if let quads = plan.quads {
-            let measured = mesher.mesh
-            func count(_ edge: Double) -> Double {
-                var total = 0.0
-                for t in 0..<measured.triangleCount {
-                    var mean = 0.0
-                    for i in 0..<3 { mean += size(Int(measured.corner[3 * t + i]), edge, reach) / 3 }
-                    total += measured.area(t) / (mean * mean)
-                }
-                return total
-            }
-            // The plain edge gives too many quads once some shrink; widen it until the count fits.
-            while count(8 * plain) > Double(quads) && reach < 1e6 { reach *= 1.5 }
-            var low = plain / 8, high = 8 * plain
-            for _ in 0..<40 {
-                let middle = (low * high).squareRoot()
-                if count(middle) > Double(quads) { low = middle } else { high = middle }
-            }
-            edge = high
-        }
-        for v in 0..<mesher.mesh.vertexCount { mesher.mesh.size[v] = size(v, edge, reach) }
-        mesher.mesh.grade(0.3)
-        mesher.ratio = 0.5
-        mesher.coarsen()
-        mesher.refine(5, onto: onSource)
-        let work = mesher.mesh
-        note("working surface \(work.triangleCount) triangles")
-        guard work.triangleCount >= 4 else { throw ModelingError("The surface is too small for quads of that size") }
-
         var lines = 0, pins = 0
         for h in work.corner.indices where work.feature[h] && work.twin[h] > Int32(h) { lines += 1 }
-        for v in 0..<work.vertexCount where mesher.pinned[v] { pins += 1 }
+        for v in 0..<work.vertexCount where pinned[v] { pins += 1 }
         note("\(lines) feature edges, \(pins) pinned vertices")
-        let frames = QuadFrames(work)
         var pulls = QuadField.bending(work, frames, rounds: 4)
         for t in pulls.indices {
             let local = (0..<3).reduce(0) { $0 + work.size[Int(work.corner[3 * t + $1])] } / 3
@@ -127,11 +170,10 @@ enum QuadRemesher {
         }
         follow(plan.guides, on: work, frames, &pulls)
         let field = QuadField(work, frames, pulls: pulls, threads: threads)
-        note("field with \(field.index.filter { $0 != 0 }.count) singular vertices")
         let chart = try QuadChart(work, frames, field)
         note("chart: \(chart.unknowns) raw whole unknowns, \(chart.realCount) real")
         let grid = try layout(chart, quads: plan.quads, threads: threads, note: note)
-        var cage = grid.cage(pinned: mesher.pinned)
+        var cage = grid.cage(pinned: pinned)
         note("\(cage.quads.count) quads, \(cage.broken) cells open")
         let repaired = cage.close()
         note("\(repaired) repaired")
@@ -146,8 +188,39 @@ enum QuadRemesher {
         cage.settle(rounds: 4, threads: threads, onto: onSource)
         let turned = cage.unfold(rounds: 8, nearest: nearest)
         note("\(turned) faces against the surface")
-        return QuadOutcome(position: cage.position, faces: cage.quads, lines: cage.lines, repaired: repaired,
-                           repairedPlaces: patched, trouble: patched + folded, cancelled: cancelled)
+        let pinchRatio = 6.0, pinchThin = 0.2 * plain
+        var pinched: [D3] = []
+        for (f, q) in cage.quads.enumerated() where q.w >= 0 {
+            let p0 = cage.position[Int(q.x)], p1 = cage.position[Int(q.y)], p2 = cage.position[Int(q.z)], p3 = cage.position[Int(q.w)]
+            let a = (QuadMath.length(p1 - p0) + QuadMath.length(p3 - p2)) * 0.5
+            let b = (QuadMath.length(p2 - p1) + QuadMath.length(p0 - p3)) * 0.5
+            let lo = min(a, b), hi = max(a, b)
+            guard lo < pinchThin, hi > pinchRatio * max(lo, 1e-20) else { continue }
+            // Only flag slivers pinned beside an interior feature line (not pure open borders).
+            let onInteriorLine = (0..<4).contains { k in
+                let bit = UInt8(1 << k)
+                return (cage.lines[f] & bit) != 0 && (cage.lines[f] & (bit << 4)) == 0
+            } || (cage.lines[f] & 0xF0 == 0 && (0..<4).contains { cage.hold[Int(q[$0])] != .free })
+            if onInteriorLine { pinched.append((p0 + p1 + p2 + p3) * 0.25) }
+        }
+        var flippedPlaces: [D3] = []
+        if turned > 0 {
+            let centers = cage.quads.map { q -> D3 in
+                let n = q.w < 0 ? 3 : 4
+                return (0..<n).reduce(D3.zero) { $0 + cage.position[Int(q[$1])] } / Double(n)
+            }
+            let src = nearest(centers)
+            for (f, q) in cage.quads.enumerated() {
+                let a = cage.position[Int(q.x)], b = cage.position[Int(q.y)], c = cage.position[Int(q.z)]
+                let n = q.w < 0 ? QuadMath.cross(b - a, c - a) : QuadMath.cross(c - a, cage.position[Int(q.w)] - b)
+                if QuadMath.dot(n, src[f].normal) < 0 { flippedPlaces.append(centers[f]) }
+            }
+        }
+        let outcome = QuadOutcome(position: cage.position, faces: cage.quads, lines: cage.lines, repaired: repaired,
+                                  flipped: turned, repairedPlaces: patched, trouble: patched + folded,
+                                  pinched: pinched, flippedPlaces: flippedPlaces, unclosedPlaces: cage.unclosedPlaces(),
+                                  cancelled: cancelled)
+        return (outcome, prepared)
     }
 
     /// Add each guide's direction to the pull of the triangles within a quad and a half of it.
@@ -199,10 +272,12 @@ enum QuadRemesher {
         // Triangles at a singular vertex are the first to fold, so they start out firmer.
         var stiff = [Double](repeating: 1, count: work.triangleCount)
         spread(from: (0..<work.vertexCount).filter { chart.isSingular[$0] }, [4, 2], into: &stiff)
-        var scale = 1.0, separation: QuadSeparation?
+        var scale = 1.0, separation: QuadSeparation?, symbolic: QuadFactor.Symbolic?
         var best: (grid: QuadGrid, folds: Int, off: Bool)?
+        var stalled = 0, prevFolded: [Int] = [], prevDemands = -1
         for pass in 0..<6 {
-            let solve = QuadSolve(chart, stiff: stiff, threads: threads)
+            let solve = QuadSolve(chart, stiff: stiff, threads: threads, symbolic: symbolic)
+            symbolic = solve.symbolic
             note("pass \(pass): solved, \(solve.free.count) free whole unknowns")
             if separation == nil { separation = QuadSeparation(solve) }
             var grid: QuadGrid?
@@ -210,6 +285,7 @@ enum QuadRemesher {
                 let values = try solve.rounded(scale: scale, keeping: &separation!)
                 let (_, real) = solve.coordinates(values.map(Double.init), scale: scale)
                 grid = try QuadGrid(chart, raw: solve.raw(values), real: real)
+                if grid!.flipped.count * 40 > work.triangleCount { break }
                 guard let quads else { break }
                 let ratio = max(0.25, min(4, Double(quads) / max(grid!.quads, 1)))
                 if abs(ratio - 1) < 0.04 { break }
@@ -218,11 +294,20 @@ enum QuadRemesher {
             let folded = grid!.flipped
             let off = quads.map { abs(grid!.quads / Double($0) - 1) > 0.08 } ?? false
             note("pass \(pass): \(grid!.quads) quads, \(folded.count) folded")
-            if best == nil || (folded.count, off ? 1 : 0) < (best!.folds, best!.off ? 1 : 0) { best = (grid!, folded.count, off) }
+            if best == nil || (folded.count, off ? 1 : 0) < (best!.folds, best!.off ? 1 : 0) {
+                best = (grid!, folded.count, off)
+                stalled = 0
+            } else {
+                stalled += 1
+            }
             if folded.isEmpty && !off { break }
             // A layout folded all over, as under more crease lines than the quads can follow,
             // is not one that more weight irons out.
             if folded.count * 40 > work.triangleCount { break }
+            let demands = separation!.demands.count
+            if stalled >= 3 || (stalled >= 2 && demands == prevDemands && folded == prevFolded) { break }
+            prevFolded = folded
+            prevDemands = demands
             var seeds: [Int] = []
             for t in folded { for i in 0..<3 { seeds.append(Int(work.corner[3 * t + i])) } }
             spread(from: seeds, [2, 1.5, 1.2], into: &stiff)
