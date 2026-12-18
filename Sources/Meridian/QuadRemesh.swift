@@ -342,7 +342,7 @@ extension QuadRemeshInput {
         for p in mesh.positions { reach = max(reach, QuadMath.length(D3(p) - middle)) }
         guard reach > 0 else { throw ModelingError("The surface to retopologize has no size") }
         var points = mesh.positions.map { (D3($0) - middle) / reach }
-        var triangles = mesh.triangleCorners()
+        var triangles = Self.stableTriangleCorners(of: mesh, points: points)
         var marked = [Bool](repeating: false, count: triangles.count)
         for i in triangles.indices {
             let h = triangles[i]
@@ -377,6 +377,70 @@ extension QuadRemeshInput {
                   size: options.density.isEmpty ? [Double](repeating: 1, count: mesh.vertexCount) : options.density.map { 1 / Double($0) },
                   center: middle, scale: reach, axis: axis)
         reflected = reflect
+    }
+
+    /// Triangulate `mesh` into half-edge indices. On dense polygon meshes (`>= 4096` faces with at least one
+    /// non-triangle), split convex quads using scale- and rotation-invariant double-precision triangle quality
+    /// with a 0.5% relative tie-break ordered by sorted diagonal vertex indices so last-place input changes do
+    /// not flip hundreds of near-equal quad diagonals. Pure triangle meshes and small polygon meshes reuse
+    /// `PolyMesh.triangleCorners()` unchanged.
+    private static func stableTriangleCorners(of mesh: PolyMesh, points: [D3]) -> [Int] {
+        guard mesh.faceCount >= 4096, mesh.corners.count != 3 * mesh.faceCount else {
+            return mesh.triangleCorners()
+        }
+        @inline(__always) func sq(_ a: D3, _ b: D3) -> Double {
+            let d = a - b
+            return (d * d).sum()
+        }
+        var result: [Int] = []
+        result.reserveCapacity(3 * mesh.triangleCount)
+        let tieBreak = 5e-3
+        for f in 0..<mesh.faceCount {
+            let range = mesh.face(f)
+            let h0 = range.lowerBound
+            let count = range.count
+            if count == 3 {
+                result.append(h0)
+                result.append(h0 + 1)
+                result.append(h0 + 2)
+                continue
+            }
+            if count != 4 {
+                mesh.triangulate(f, normal: mesh.unitFaceNormal(f), scaleInvariant: true) { result.append($0) }
+                continue
+            }
+            let h1 = h0 + 1, h2 = h0 + 2, h3 = h0 + 3
+            let v0 = mesh.corners[h0], v1 = mesh.corners[h1], v2 = mesh.corners[h2], v3 = mesh.corners[h3]
+            let p0 = points[v0], p1 = points[v1], p2 = points[v2], p3 = points[v3]
+            let rawNormal = QuadMath.unit(QuadMath.cross(p2 - p0, p3 - p1))
+            let normal = rawNormal == .zero ? D3(0, 1, 0) : rawNormal
+            let c0 = QuadMath.dot(QuadMath.cross(p1 - p0, p2 - p0), normal)
+            let c1 = QuadMath.dot(QuadMath.cross(p2 - p0, p3 - p0), normal)
+            let c2 = QuadMath.dot(QuadMath.cross(p2 - p1, p3 - p1), normal)
+            let c3 = QuadMath.dot(QuadMath.cross(p3 - p1, p0 - p1), normal)
+            let acOk = c0 > 0 && c1 > 0
+            let bdOk = c2 > 0 && c3 > 0
+            let d01 = sq(p0, p1), d12 = sq(p1, p2), d23 = sq(p2, p3), d30 = sq(p3, p0)
+            let d02 = sq(p0, p2), d13 = sq(p1, p3)
+            let ac = min(c0 / max(d01, d12, d02, 1e-300), c1 / max(d23, d30, d02, 1e-300))
+            let bd = min(c2 / max(d12, d23, d13, 1e-300), c3 / max(d30, d01, d13, 1e-300))
+            let pickAC: Bool
+            if !acOk || !bdOk {
+                pickAC = acOk || (!bdOk && ac >= bd)
+            } else if abs(ac - bd) <= tieBreak * max(ac, bd) {
+                pickAC = (min(v0, v2), max(v0, v2)) < (min(v1, v3), max(v1, v3))
+            } else {
+                pickAC = ac > bd
+            }
+            if pickAC {
+                result.append(h0); result.append(h1); result.append(h2)
+                result.append(h2); result.append(h3); result.append(h0)
+            } else {
+                result.append(h1); result.append(h2); result.append(h3)
+                result.append(h3); result.append(h0); result.append(h1)
+            }
+        }
+        return result
     }
 }
 
