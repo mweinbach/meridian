@@ -223,7 +223,8 @@ final class RenderQueueTests: XCTestCase {
         XCTAssertEqual(stepped.status, .done)
         XCTAssertEqual(blended.status, .done)
 
-        /// Where the box is in frame 5, which falls at tick 12.5: the mean column of the pixels darker than the sky.
+        /// Where the box is in frame 5, which falls at tick 12.5: the mean column of the darkest pixels below the
+        /// horizon. The box sits on the horizon; above it a clear sky can be darker than the box, below it is pale haze.
         func box(_ name: String) async throws -> Double {
             let reader = AVAssetImageGenerator(asset: AVURLAsset(url: out.appendingPathComponent("\(name).mp4")))
             reader.requestedTimeToleranceBefore = .zero
@@ -234,8 +235,9 @@ final class RenderQueueTests: XCTestCase {
                                                   bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
                                                   bitmapInfo: CGImageAlphaInfo.none.rawValue))
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            let darkest = Int(try XCTUnwrap(gray.min()))
-            let columns = gray.indices.filter { Int(gray[$0]) < darkest + 12 }.map { Double($0 % image.width) }
+            let below = (image.width * image.height / 2)..<gray.count
+            let darkest = Int(try XCTUnwrap(gray[below].min()))
+            let columns = below.filter { Int(gray[$0]) < darkest + 12 }.map { Double($0 % image.width) }
             XCTAssertGreaterThan(columns.count, 20, "the box is in view")
             return columns.reduce(0, +) / Double(columns.count)
         }
@@ -244,7 +246,8 @@ final class RenderQueueTests: XCTestCase {
         XCTAssertEqual(between, 64, accuracy: 2, "at tick 12.5 the box is in the middle of the view")
     }
 
-    /// Where the darkest thing in a movie's frame 5 is: the mean column of the pixels darker than the sky.
+    /// Where the box is in a movie's frame 5: the mean column of the darkest pixels below the horizon.
+    /// The box sits on the horizon; above it a clear sky can be darker than the box, below it is pale haze.
     private static func darkColumn(_ url: URL) async throws -> Double {
         let reader = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         reader.requestedTimeToleranceBefore = .zero
@@ -255,8 +258,9 @@ final class RenderQueueTests: XCTestCase {
                                               bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
                                               bitmapInfo: CGImageAlphaInfo.none.rawValue))
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let darkest = Int(try XCTUnwrap(gray.min()))
-        let columns = gray.indices.filter { Int(gray[$0]) < darkest + 12 }.map { Double($0 % image.width) }
+        let below = (image.width * image.height / 2)..<gray.count
+        let darkest = Int(try XCTUnwrap(gray[below].min()))
+        let columns = below.filter { Int(gray[$0]) < darkest + 12 }.map { Double($0 % image.width) }
         XCTAssertGreaterThan(columns.count, 20, "the box is in view")
         return columns.reduce(0, +) / Double(columns.count)
     }
