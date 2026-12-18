@@ -218,10 +218,15 @@ public extension Spline {
         return copy
     }
 
-    /// Open a closed spline at its first point, which then also ends it.
+    /// Open a closed spline by dropping the span from its last point back to its first.
+    /// The other spans keep their shape. Use split at a point to cut it open there instead.
     func opening() throws -> Spline {
         guard isClosed else { return self }
-        return try splitting(at: 0)[0]
+        var copy = freezing([0, points.count - 1])
+        copy.closed = nil
+        if type == .nurbs { copy.knots = nil }
+        try copy.validate()
+        return copy
     }
 
     /// Round the corner at point `i` with a circular arc of `radius` meters,

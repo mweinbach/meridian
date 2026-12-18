@@ -61,7 +61,10 @@ final class SplineTests: XCTestCase {
         let closed = try s.closing()
         XCTAssertTrue(closed.isClosed)
         XCTAssertGreaterThan(closed.arcLength, s.arcLength)
-        XCTAssertFalse(try closed.opening().isClosed)
+        let reopened = try closed.opening()
+        XCTAssertFalse(reopened.isClosed)
+        XCTAssertEqual(reopened.points.count, closed.points.count, "opening drops the closing span, not a point")
+        XCTAssertEqual(reopened.point(at: 1.5), closed.point(at: 1.5))
         XCTAssertEqual(s.reversed().point(at: 0), s.point(at: Double(s.spanCount)))
     }
 
