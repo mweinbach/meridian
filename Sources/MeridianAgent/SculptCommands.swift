@@ -21,7 +21,7 @@ extension Catalog {
             "subdivide": "levels, 0...6, default 0",
             "preview": sculptLook, "previewOnly": "build and report without adding the sculpt",
         ]),
-        "sculptStrokes": Operation("Lay brush strokes on a sculpt, in order, each on the surface the one before left. A stroke is {brush, stroke, path} plus brush settings. brush: draw, drawSharp, clay, clayStrips, layer, inflate, blob, crease, smooth, flatten, fill, scrape, pinch, grab, elastic, snakeHook, nudge, thumb, twist, mask, group or restore. stroke: {radius in metres or pictureRadius as a fraction of the picture's height, strength 0...1 (default 0.5), falloff, hardness, spacing, symmetry}. path: {points: [[x,y,z] or landmark names]} in the sculpt's space, or {pixels: [[u,v],...], preview: \"front\"} read from a picture of the last preview, u and v from [0,0] top left to [1,1] bottom right of that picture; curved rounds the corners. Settings: invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, alpha. The brushes that drag (grab, elastic, snakeHook, thumb, twist) take the surface under the first point along: later pixels stay at that depth, or give one point and move: [x,y,z] or pull: metres along the normal. Height of a pass is depth x radius x strength; mask 1 holds a vertex. Replies per stroke with the radius in metres, vertices moved, largest and mean displacement and the bounds of the change. A stroke that is refused is named, and then nothing changes.", required: ["name", "strokes"], [
+        "sculptStrokes": Operation("Lay brush strokes on a sculpt, in order, each on the surface the one before left. A stroke is {brush, stroke, path} plus brush settings. brush: draw, drawSharp, clay, clayStrips, layer, inflate, blob, crease, smooth, flatten, fill, scrape, pinch, grab, elastic, snakeHook, nudge, thumb, twist, mask, group or restore. stroke: {radius in metres or pictureRadius as a fraction of the picture's height, strength 0...1 (default 0.5), falloff, hardness, spacing, symmetry}. path: {points: [[x,y,z] or landmark names]} in the sculpt's space, or {pixels: [[u,v],...], preview: \"front\"} read from a picture of the last preview, u and v from [0,0] top left to [1,1] bottom right of that picture; curved rounds the corners. Settings: invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, alpha. The brushes that drag (grab, elastic, snakeHook, thumb, twist) take the surface under the first point along: later pixels stay at that depth, or give one point and move: [x,y,z] or pull: metres along the normal, which the surface under the point then travels in full (strength defaults to 1 with move and pull). Height of a pass is depth x radius x strength; mask 1 holds a vertex. Replies per stroke with the radius in metres, vertices moved, largest and mean displacement and the bounds of the change. A stroke that is refused is named, and then nothing changes.", required: ["name", "strokes"], [
             "name": "sculpt",
             "strokes": "array of {brush, stroke, path, move, pull, invert, depth, pinch, volume, turn, group, autosmooth, accumulate, frontOnly, connected, sameGroup, holdBorders, alpha}. A stroke as Studio records it, with stroke.samples in place of path, is taken as it is",
             "symmetry": "for strokes that give none: {mirror: [\"x\"], radial, axis, pivot}. pivot is a point: \(sculptPointForm)",
@@ -59,15 +59,17 @@ extension Catalog {
             "triangleBudget": "form: or about this many triangles", "lower": "form: lowest corner of the box to mesh", "upper": "form: highest corner",
             "seed": "form: noise seed", "minimumShell": "form: drop closed pieces with fewer triangles", "tidy": "form: even out triangle shapes",
             "thin": "form: keep thin features",
-            "size": "voxel edge of the new skin in metres, default the sculpt's mean edge",
+            "size": "voxel edge of the new skin in metres, default the size that keeps the sculpt's mean edge (about 1.19 of it)",
             "group": "face group for what comes from the form, default one above the highest in use",
+            "blend": "metres over which to round the line where form and sculpt meet, default 0 (a sharp join). A few mean edges and up. Masked vertices stay where they are",
             "smooth": "rounds of volume-keeping smoothing of the new skin, 0...100, default 0",
             "symmetry": "x, y or z: make the skin mirror exactly across that plane through the origin",
+            "sharpAngle": "degrees, 0...180: keep edges that bend more than this crisp, such as the rim of a cylinder's end. Default none",
             "preview": sculptLook, "previewOnly": sculptDry,
         ]),
-        "sculptRemesh": Operation("Rebuild a sculpt's skin with even faces, keeping masks and face groups: a voxel remesh at a size, which closes holes and fuses folds, or with quads or edgeLength a quad retopology whose loops follow the form. Vertices are renumbered: landmarks move to the nearest points and the saved form for the restore brush is dropped.", required: ["name"], [
+        "sculptRemesh": Operation("Rebuild a sculpt's skin with even faces, keeping masks and face groups: a voxel remesh at a size, which closes holes and fuses folds, or with quads or edgeLength a quad retopology whose loops follow the form, or with subdivide alone Catmull-Clark levels of the surface as it is, for finer detail. Vertices are renumbered: landmarks move to the nearest points and the saved form for the restore brush is dropped.", required: ["name"], [
             "name": "sculpt",
-            "size": "voxel edge in metres, default the mean edge", "resolution": "or voxels along the longest side, 4...2048",
+            "size": "voxel edge in metres, default the size that keeps the mean edge (about 1.19 of it)", "resolution": "or voxels along the longest side, 4...2048",
             "faces": "or about this many quads, 8...1048576",
             "quads": "retopology instead: about this many quads, 6...120000", "edgeLength": "retopology instead: the quad edge in metres",
             "adaptive": "retopology: 0...1, smaller quads where the surface bends, default 0",
@@ -75,7 +77,7 @@ extension Catalog {
             "project": "voxel: pull vertices toward the old surface, 0...1, default 1", "smooth": "voxel: rounds of volume-keeping smoothing, 0...100, default 0",
             "adaptivity": "voxel: merge quads in flat areas, 0...1, default 0",
             "symmetry": "x, y or z: mirror exactly across that plane through the origin, keeping the positive side",
-            "subdivide": "levels of subdivision afterwards, 0...6, default 0",
+            "subdivide": "levels of subdivision afterwards, 0...6, default 0. Alone, it subdivides without remeshing; each level about quadruples the faces",
             "preview": sculptLook, "previewOnly": sculptDry,
         ]),
         "sculptInfo": Operation("Measure a sculpt: vertices, faces, bounds, edge lengths, mask coverage, face groups with sizes and centres, how far it is from mirror symmetry about each axis, its landmarks, stroke count, file size and what this session can undo. With preview it also returns a picture, which is how to look at a sculpt without changing it.", required: ["name"], [
@@ -137,7 +139,7 @@ extension Catalog {
         case "gaps": shape = number(0, 32, integer: true)
         case "size" where operation == "sculptCompare": shape = number(64, 1024, integer: true)
         case "resolution", "faces", "quads", "triangleBudget", "minimumShell", "seed", "group": shape = ["type": .string("integer"), "minimum": .integer(0)]
-        case "size", "detail", "edgeLength", "thickness": shape = ["type": .string("number"), "minimum": .integer(0)]
+        case "size", "detail", "edgeLength", "thickness", "blend": shape = ["type": .string("number"), "minimum": .integer(0)]
         case "adaptive", "project", "adaptivity", "tolerance": shape = number(0, 1)
         case "smooth": shape = number(0, 100, integer: true)
         case "sharpAngle": shape = number(0, 180)
@@ -445,6 +447,8 @@ extension AgentSession {
         let pathValue = fields.removeValue(forKey: "path"), move = fields.removeValue(forKey: "move"), pull = fields.removeValue(forKey: "pull")
         guard case .object(var geometry) = fields["stroke"] ?? .object([:]) else { throw Fault("\(place).stroke must be an object") }
         if geometry["symmetry"] == nil, let shared { geometry["symmetry"] = shared }
+        // With move or pull the surface under the point goes that far, unless a strength says otherwise.
+        if move != nil || pull != nil, geometry["strength"] == nil { geometry["strength"] = .real(1) }
         if case .object(let mirror)? = geometry["symmetry"] {
             geometry["symmetry"] = .object(try sculptPoints(in: mirror, ["pivot"], on: sculpt, name: name, notes: notes, at: "\(place).stroke.symmetry"))
         }
@@ -551,7 +555,7 @@ extension AgentSession {
                 report.hint = "The radius is under 2 mean edges (\(edge) m): the stroke will look faceted. Use a larger brush, or subdivide or remesh finer"
             }
             reports.append(report)
-            laid += pieces.count
+            laid += 1
         }
         var report = try settleSculpt(name, from: start, to: sculpt, label: "sculptStrokes", strokes: laid, a, renderer: renderer)
         report.strokes = reports
@@ -601,12 +605,19 @@ extension AgentSession {
         let size = try a.float("size", default: start.statistics().meanEdge)
         guard size > 0 else { throw Fault("size must be above 0 metres") }
         options.size = size
+        if a.fields["sharpAngle"] != nil {
+            let degrees = try a.float("sharpAngle", default: 0)
+            guard (0...180).contains(degrees) else { throw Fault("sharpAngle must be within 0...180 degrees") }
+            options.sharpAngle = degrees * .pi / 180
+        }
         let group: Int32? = try a.fields["group"].map { _ in Int32(clamping: try a.integer("group", default: 0)) }
         // With no fineness asked for, the form is meshed as finely as the skin will be.
         var recipeFields = a.fields
         if ["detail", "resolution", "triangleBudget"].allSatisfy({ a.fields[$0] == nil }) { recipeFields["detail"] = .real(Double(size)) }
         let built = try formRecipe(Arguments(fields: recipeFields)).build(texture: { [game] in game.texture($0) })
-        let made = try start.combined(with: built.parts.map(\.mesh), mode, options, group: group)
+        let blend = try a.float("blend", default: 0)
+        guard blend.isFinite, blend >= 0 else { throw Fault("blend must be 0 or more metres") }
+        let made = try start.combined(with: built.parts.map(\.mesh), mode, options, group: group, blend: blend)
         var report = try settleSculpt(name, from: start, to: made.sculpt, label: "sculptForm", a, renderer: renderer)
         (report.voxel, report.cells, report.formFaces, report.formGroup) = (made.size, made.cells, made.formFaces, made.formGroup)
         return report
@@ -615,6 +626,12 @@ extension AgentSession {
     private func sculptRemesh(_ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
         let name = try a.string("name"), start = try sculptNamed(name), symmetry = try sculptSymmetry(a)
         let quads = a.fields["quads"] != nil || a.fields["edgeLength"] != nil
+        let rebuildFields = ["size", "resolution", "faces", "project", "smooth", "adaptivity", "quads", "edgeLength", "adaptive", "sharpAngle", "symmetry"]
+        if a.fields["subdivide"] != nil, rebuildFields.allSatisfy({ a.fields[$0] == nil }) {
+            let levels = try a.integer("subdivide", default: 1)
+            guard (1...6).contains(levels) else { throw Fault("subdivide must be 1...6 levels") }
+            return try settleSculpt(name, from: start, to: start.subdivided(levels: levels), label: "sculptRemesh", a, renderer: renderer)
+        }
         let voxelOnly = ["size", "resolution", "faces", "project", "smooth", "adaptivity"], quadOnly = ["adaptive"]
         if let stray = (quads ? voxelOnly : quadOnly).first(where: { a.fields[$0] != nil }) {
             throw Fault(quads ? "\(stray) belongs to a voxel remesh; quads and edgeLength ask for a retopology" : "\(stray) belongs to a retopology; give quads or edgeLength with it")

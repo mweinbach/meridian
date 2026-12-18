@@ -7,7 +7,7 @@ extension Catalog {
         "views": "several pictures in one image, each named on it: any of front, back, left, right, top, bottom, threeQuarter, each framed on the whole sculpt. Replaces yaw and pitch.",
         "yaw": "heading of a single picture, radians, default 0.26", "pitch": "tilt of a single picture, radians, default -0.065",
         "target": "point at the middle of every picture: [x,y,z], a landmark name or {pixel, preview}. Default the centre of the bounds",
-        "zoom": "0.25...50, default 1. Above 1 looks closer at target",
+        "zoom": "0.25...50, default 1, which shows the whole sculpt. Above 1 looks closer at target: with target a landmark and zoom 3, a close-up of it",
         "width": "image pixels, 64...4096, default 768", "height": "default width",
         "shading": "clay (default), matcap, normals, uvCheck or scene",
         "matcap": "look for shading matcap: clay, redWax, pearl, darkMetal, chrome or zebra. Giving it chooses shading matcap.",
@@ -101,11 +101,12 @@ extension AgentSession {
             if let target = p.fields["target"] {
                 view.target = try sculptPoint(target, on: sculpt, name: name, notes: notes, at: "target")
             }
-            // One scale for every picture, the closest at which each shows the whole sculpt.
+            // One scale for every picture, the closest at which each shows the whole sculpt from the middle of its
+            // bounds; a target elsewhere and a zoom then look closer without changing it.
             let cells = try sides.map { try PreviewSheet.cells($0.count, width: width, height: height) }
                 ?? [PreviewSheet.Cell(x: 0, y: 0, width: width, height: height)]
             let angles = sides?.map { (yaw: $0.angles.0, pitch: $0.angles.1) } ?? [(yaw: view.yaw, pitch: view.pitch)]
-            view.size = sculpt.viewSize(from: angles, target: view.target, width: cells[0].width, height: cells[0].height)
+            view.size = sculpt.viewSize(from: angles, target: (low + high) * 0.5, width: cells[0].width, height: cells[0].height)
             try view.validate()
             let backdrop = V3(0.034, 0.043, 0.06), backend = try p.string("backend", default: "software")
             var pictures: [PreviewPicture] = [], image: HDRFrame
@@ -139,7 +140,8 @@ extension AgentSession {
                     places[picture.name] = seen.uv
                     let eye = picture.view.eye, reach = length(position - eye)
                     let wall = sculpt.raycast(from: eye, direction: position - eye, within: reach)
-                    if let wall, wall.distance < reach - 1e-3 * picture.view.size { hidden.append(picture.name) }
+                    // A point on the outline is seen along a grazing ray, which may touch the skin just before it.
+                    if let wall, wall.distance < reach - 0.03 * picture.view.size / picture.view.zoom { hidden.append(picture.name) }
                     else { pins[k].append((landmark, seen.uv)) }
                 }
                 report.landmarks = (report.landmarks ?? []) + [.init(name: landmark, position: position, pixels: places, hidden: hidden.isEmpty ? nil : hidden)]
