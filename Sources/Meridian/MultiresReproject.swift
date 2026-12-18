@@ -73,7 +73,7 @@ struct MultiresReprojectTarget: Sendable {
     /// True when the owning source face is a quad.
     let triIsQuad: [Bool]
     /// Longest edge of the owning source face (or triangle for raw `Mesh` targets).
-    let triMaxEdge: [Float]
+    let triMeanEdge: [Float]
     /// Catmull-Clark limit positions for smooth `Sculpt` / `PolyMesh` vertices (empty for `Mesh`).
     let limitPositions: [V3]
     /// True when a triangle belongs to a face touching a sharp/creased edge or split normal.
@@ -83,35 +83,35 @@ struct MultiresReprojectTarget: Sendable {
         let n = sculpt.vertexCount, m = sculpt.faceCount, top = sculpt.topology
         let positions = sculpt.positions
         var triangles: [SIMD3<Int32>] = []
-        var triFace: [Int32] = [], triIsQuad: [Bool] = [], triMaxEdge: [Float] = []
+        var triFace: [Int32] = [], triIsQuad: [Bool] = [], triMeanEdge: [Float] = []
         triangles.reserveCapacity(sculpt.triangleCount)
         triFace.reserveCapacity(sculpt.triangleCount)
         triIsQuad.reserveCapacity(sculpt.triangleCount)
-        triMaxEdge.reserveCapacity(sculpt.triangleCount)
+        triMeanEdge.reserveCapacity(sculpt.triangleCount)
         for f in 0..<m {
             let c = top.faces[f]
             let a = positions[Int(c.x)], b = positions[Int(c.y)], d = positions[Int(c.z)]
             if c.w >= 0 {
                 let e = positions[Int(c.w)]
-                let longest = max(length(b - a), max(length(d - b), max(length(e - d), length(a - e))))
+                let size = (length(b - a) + length(d - b) + length(e - d) + length(a - e)) / 4
                 triangles.append(SIMD3(c.x, c.y, c.z))
                 triangles.append(SIMD3(c.x, c.z, c.w))
                 triFace.append(Int32(f)); triFace.append(Int32(f))
                 triIsQuad.append(true); triIsQuad.append(true)
-                triMaxEdge.append(longest); triMaxEdge.append(longest)
+                triMeanEdge.append(size); triMeanEdge.append(size)
             } else {
-                let longest = max(length(b - a), max(length(d - b), length(a - d)))
+                let size = (length(b - a) + length(d - b) + length(a - d)) / 3
                 triangles.append(SIMD3(c.x, c.y, c.z))
                 triFace.append(Int32(f))
                 triIsQuad.append(false)
-                triMaxEdge.append(longest)
+                triMeanEdge.append(size)
             }
         }
         let tree = SurfaceTree(positions: positions, triangles: triangles)
         let vNorms = (0..<n).map { sculpt.normal($0) }
         let limits = Self.sculptLimitPositions(sculpt, positions: positions)
         self.init(tree: tree, vertexNormals: vNorms, sculpt: sculpt, polyMesh: nil,
-                  triFace: triFace, triIsQuad: triIsQuad, triMaxEdge: triMaxEdge,
+                  triFace: triFace, triIsQuad: triIsQuad, triMeanEdge: triMeanEdge,
                   limitPositions: limits, triSharp: [])
     }
 
@@ -131,30 +131,30 @@ struct MultiresReprojectTarget: Sendable {
         for f in 0..<faceCount {
             let r = polyMesh.face(f)
             faceQuad[f] = r.count == 4
-            var longest: Float = 0, hard = false
+            var total: Float = 0, hard = false
             for h in r {
                 let v = polyMesh.corners[h], w = polyMesh.target(h)
-                longest = max(longest, length(polyMesh.positions[w] - polyMesh.positions[v]))
+                total += length(polyMesh.positions[w] - polyMesh.positions[v])
                 if vertexHard[v] { hard = true }
             }
-            faceEdge[f] = longest
+            faceEdge[f] = total / Float(max(1, r.count))
             faceHard[f] = hard
         }
         let triFace = tree.faces
         let triIsQuad = triFace.map { faceQuad[Int($0)] }
-        let triMaxEdge = triFace.map { faceEdge[Int($0)] }
+        let triMeanEdge = triFace.map { faceEdge[Int($0)] }
         let triSharp = triFace.map { faceHard[Int($0)] }
         let limits = Self.polyLimitPositions(polyMesh, vertexHard: vertexHard)
         self.init(tree: tree, vertexNormals: vNorms, sculpt: nil, polyMesh: polyMesh,
-                  triFace: triFace, triIsQuad: triIsQuad, triMaxEdge: triMaxEdge,
+                  triFace: triFace, triIsQuad: triIsQuad, triMeanEdge: triMeanEdge,
                   limitPositions: limits, triSharp: triSharp)
     }
 
     init(mesh: Mesh) {
         let welded = mesh.welded(), index = mesh.indices
-        var triangles: [SIMD3<Int32>] = [], triMaxEdge: [Float] = []
+        var triangles: [SIMD3<Int32>] = [], triMeanEdge: [Float] = []
         triangles.reserveCapacity(index.count / 3)
-        triMaxEdge.reserveCapacity(index.count / 3)
+        triMeanEdge.reserveCapacity(index.count / 3)
         let nVerts = welded.positions.count
         var sums = [V3](repeating: .zero, count: nVerts)
         var firstNormal = [V3?](repeating: nil, count: nVerts)
@@ -172,7 +172,7 @@ struct MultiresReprojectTarget: Sendable {
             guard a != b, b != c, c != a else { continue }
             triangles.append(SIMD3(a, b, c))
             let pa = welded.positions[Int(a)], pb = welded.positions[Int(b)], pc = welded.positions[Int(c)]
-            triMaxEdge.append(max(length(pb - pa), max(length(pc - pb), length(pa - pc))))
+            triMeanEdge.append((length(pb - pa) + length(pc - pb) + length(pa - pc)) / 3)
             let n = cross(pb - pa, pc - pa)
             sums[Int(a)] += n
             sums[Int(b)] += n
@@ -181,11 +181,11 @@ struct MultiresReprojectTarget: Sendable {
         let triSharp = triangles.map { vertexHard[Int($0.x)] || vertexHard[Int($0.y)] || vertexHard[Int($0.z)] }
         let tree = SurfaceTree(positions: welded.positions, triangles: triangles)
         self.init(tree: tree, vertexNormals: sums.map(normalized), sculpt: nil, polyMesh: nil,
-                  triFace: [], triIsQuad: [], triMaxEdge: triMaxEdge, limitPositions: [], triSharp: triSharp)
+                  triFace: [], triIsQuad: [], triMeanEdge: triMeanEdge, limitPositions: [], triSharp: triSharp)
     }
 
     private init(tree: SurfaceTree, vertexNormals: [V3], sculpt: Sculpt?, polyMesh: PolyMesh?,
-                 triFace: [Int32], triIsQuad: [Bool], triMaxEdge: [Float],
+                 triFace: [Int32], triIsQuad: [Bool], triMeanEdge: [Float],
                  limitPositions: [V3], triSharp: [Bool]) {
         self.tree = tree
         self.vertexNormals = vertexNormals
@@ -193,7 +193,7 @@ struct MultiresReprojectTarget: Sendable {
         self.polyMesh = polyMesh
         self.triFace = triFace
         self.triIsQuad = triIsQuad
-        self.triMaxEdge = triMaxEdge
+        self.triMeanEdge = triMeanEdge
         self.limitPositions = limitPositions
         self.triSharp = triSharp
         self.triangleNormals = tree.triangles.indices.map { t in
@@ -255,14 +255,16 @@ struct MultiresReprojectTarget: Sendable {
     /// Smooth target point for `hit` when the projected mesh is finer than the hit source face.
     /// Avoids baking flat triangle facets (especially across stretched non-planar quads) into a
     /// denser multires level, while keeping coarse/same-density hits and sharp edges unchanged.
+    /// Both sides compare mean edge lengths; the blend starts below 0.85 so the spread of edge
+    /// lengths within one density never smooths a same-density level.
     func surfacePoint(for hit: SurfaceTree.Hit, targetEdgeLength: Float) -> V3 {
         let ti = hit.triangle
         guard triSharp.isEmpty || !triSharp[ti] else { return hit.position }
-        let srcEdge = triMaxEdge[ti]
+        let srcEdge = triMeanEdge[ti]
         guard srcEdge > 0, targetEdgeLength > 0 else { return hit.position }
         let ratio = targetEdgeLength / srcEdge
-        guard ratio < 1.0 else { return hit.position }
-        let weight = min(1.0, max(0.0, (1.0 - ratio) / 0.35))
+        guard ratio < 0.85 else { return hit.position }
+        let weight = min(1.0, max(0.0, (0.85 - ratio) / 0.3))
         let pos = tree.positions, t = tree.triangles[ti]
         let smooth: V3
         if !triFace.isEmpty, triIsQuad[ti] {
