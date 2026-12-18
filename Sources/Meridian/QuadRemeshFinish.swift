@@ -82,6 +82,27 @@ extension QuadCage {
         return added
     }
 
+    /// Midpoints of non-border face sides that still lack an opposite face, for example an opening that broke onto
+    /// a border and could not be closed as a cycle.
+    func unclosedPlaces() -> [D3] {
+        var used = Set<Side>()
+        for quad in quads {
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n { used.insert(Side(a: quad[k], b: quad[(k + 1) % n])) }
+        }
+        var places: [D3] = []
+        for (f, quad) in quads.enumerated() {
+            let n = quad.w < 0 ? 3 : 4
+            for k in 0..<n where lines[f] & (16 << UInt8(k)) == 0 {
+                let a = quad[k], b = quad[(k + 1) % n]
+                if !used.contains(Side(a: b, b: a)) {
+                    places.append((position[Int(a)] + position[Int(b)]) * 0.5)
+                }
+            }
+        }
+        return places
+    }
+
     /// Give every separate fan of faces its own vertex and drop vertices no face uses.
     mutating func untangle() {
         var fans: [Side: Int] = [:]
@@ -165,9 +186,11 @@ extension QuadCage {
     /// Turn back the faces that came to face against the surface, as happens
     /// in a groove narrower than a quad: their free corners move to the middle
     /// of their neighbors and back onto the surface, until no face is turned
-    /// or the rounds run out. Returns the faces still turned.
+    /// or the rounds run out. Faces that snapping pulls right back into a narrow
+    /// groove are eased halfway toward their neighbors without re-projecting.
+    /// Returns the faces still turned.
     mutating func unfold(rounds: Int, nearest: ([D3]) -> [(point: D3, normal: D3)]) -> Int {
-        func turned() -> [Int] {
+        func turned(margin: Double = 0) -> [Int] {
             let source = nearest(quads.map { quad -> D3 in
                 let n = quad.w < 0 ? 3 : 4
                 return (0..<n).reduce(D3.zero) { $0 + position[Int(quad[$1])] } / Double(n)
@@ -175,14 +198,22 @@ extension QuadCage {
             return quads.indices.filter { f in
                 let quad = quads[f], a = position[Int(quad.x)], b = position[Int(quad.y)], c = position[Int(quad.z)]
                 let normal = quad.w < 0 ? QuadMath.cross(b - a, c - a) : QuadMath.cross(c - a, position[Int(quad.w)] - b)
-                return QuadMath.dot(normal, source[f].normal) < 0
+                if margin == 0 { return QuadMath.dot(normal, source[f].normal) < 0 }
+                return QuadMath.dot(normal, source[f].normal) <= margin * QuadMath.length(normal)
             }
         }
-        var bad = turned()
-        for _ in 0..<rounds where !bad.isEmpty {
+        func targets(for faces: [Int], expand: Bool) -> [(Int, D3)] {
             var moving = [Bool](repeating: false, count: position.count)
-            for f in bad {
+            for f in faces {
                 for k in 0..<4 where quads[f][k] >= 0 && hold[Int(quads[f][k])] == .free { moving[Int(quads[f][k])] = true }
+            }
+            if expand {
+                let seed = moving
+                for quad in quads {
+                    let n = quad.w < 0 ? 3 : 4
+                    guard (0..<n).contains(where: { seed[Int(quad[$0])] }) else { continue }
+                    for k in 0..<n where hold[Int(quad[k])] == .free { moving[Int(quad[k])] = true }
+                }
             }
             var sum = [D3](repeating: .zero, count: position.count), weight = [Double](repeating: 0, count: position.count)
             for quad in quads {
@@ -192,10 +223,47 @@ extension QuadCage {
                     weight[Int(quad[k])] += 2
                 }
             }
-            let list = moving.indices.filter { moving[$0] && weight[$0] > 0 }
+            return moving.indices.compactMap { moving[$0] && weight[$0] > 0 ? ($0, sum[$0] / weight[$0]) : nil }
+        }
+        var bad = turned()
+        for _ in 0..<rounds where !bad.isEmpty {
+            let list = targets(for: bad, expand: false)
             guard !list.isEmpty else { break }
-            let placed = nearest(list.map { sum[$0] / weight[$0] })
-            for (i, v) in list.enumerated() { position[v] = placed[i].point }
+            let placed = nearest(list.map(\.1))
+            for (i, item) in list.enumerated() { position[item.0] = placed[i].point }
+            bad = turned()
+        }
+        if !bad.isEmpty && rounds > 0 {
+            // Re-projecting keeps pulling these corners into a groove narrower than a quad; ease them gently off it.
+            let margin = 1e-3
+            var stuck = turned(margin: margin), expand = false, stalled = 0, step = 0.5
+            for _ in 0..<28 where !stuck.isEmpty {
+                let list = targets(for: stuck, expand: expand)
+                guard !list.isEmpty else { break }
+                let saved = position
+                for (v, goal) in list { position[v] = position[v] + (goal - position[v]) * step }
+                let next = turned(margin: margin)
+                if next.count <= stuck.count {
+                    stalled = next.count < stuck.count ? 0 : stalled + 1
+                    stuck = next
+                } else {
+                    position = saved
+                    if step > 0.15 {
+                        step *= 0.5
+                    } else if !expand {
+                        expand = true
+                        step = 0.25
+                        stalled = 0
+                    } else {
+                        break
+                    }
+                }
+                if stalled >= 4 && !expand {
+                    expand = true
+                    step = 0.5
+                    stalled = 0
+                } else if stalled >= 14 { break }
+            }
             bad = turned()
         }
         return bad.count

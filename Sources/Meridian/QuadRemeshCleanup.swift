@@ -77,7 +77,7 @@ extension QuadCage {
                         var ring = neighbors(x)
                         ring.remove(lost)
                         if gained >= 0 { ring.insert(gained) }
-                        moved[Int(x)] = ring.reduce(D3.zero) { $0 + position[Int($1)] } / Double(ring.count)
+                        moved[Int(x)] = ring.sorted().reduce(D3.zero) { $0 + position[Int($1)] } / Double(ring.count)
                     }
                     guard Self.squareness(turned, moved) <= Self.squareness([first, second], position) + 1e-9 else { continue }
                     best = (gain, turned)
