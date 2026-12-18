@@ -69,7 +69,7 @@ extension PolyEdit {
         "sharp": "Mark sharp", "crease": "Crease", "autoSmooth": "Auto smooth", "part": "Assign part",
         "boolean": "Boolean", "decimate": "Decimate", "repair": "Repair", "unwrap": "Unwrap",
         "limitedDissolve": "Limited dissolve", "spin": "Spin", "extrudeAlong": "Extrude along path",
-        "deform": "Deform", "displace": "Displace",
+        "deform": "Deform", "displace": "Displace", "quadRemesh": "Quad remesh",
     ]
 
     static let symbols: [String: String] = [
@@ -85,6 +85,7 @@ extension PolyEdit {
         "boolean": "square.on.circle", "decimate": "triangle.inset.filled", "repair": "bandage", "unwrap": "map",
         "limitedDissolve": "square.dashed.inset.filled", "spin": "arrow.triangle.2.circlepath",
         "extrudeAlong": "point.topleft.down.to.point.bottomright.curvepath", "deform": "wave.3.right", "displace": "water.waves",
+        "quadRemesh": "square.grid.3x3.square",
     ]
 
     var title: String {

@@ -150,6 +150,7 @@ extension PolyEdit {
                         Self.number("Offset", \.modifier.midlevel)]
             }
             return all
+        case "quadRemesh": return quadRemeshFields
         default: return []
         }
     }
@@ -218,6 +219,7 @@ extension PolyEdit {
             parts.append(mode == "texture" ? "texture \(modifier.texture ?? "")" : "noise")
             parts.append(Self.metres(amount ?? 0))
             if mode != "texture", let seed = modifier.seed { parts.append("seed \(seed)") }
+        case "quadRemesh": parts += quadRemeshValues
         default: break
         }
         return parts
