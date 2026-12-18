@@ -131,6 +131,8 @@ struct VoxelSampler: Sendable {
     let shellHalf: Float
     let reach: Float
     let threads: Int
+    /// See `VoxelRemesher.level`.
+    var level: Float? = nil
 
     /// Blocks whose points may come within `reach` of a triangle, or of its
     /// mirror image under symmetry, ascending.
@@ -184,6 +186,7 @@ struct VoxelSampler: Sendable {
     /// so beyond any sheet's shell.
     @inline(__always) func inside(_ point: V3) -> Bool {
         guard let winding else { return false }
+        if let level { return winding.number(at: point) > level }
         return abs(winding.number(at: point)) > 0.5
     }
 
