@@ -50,8 +50,16 @@ public final class MetalRenderer {
     /// The emitter lights of the view being encoded.
     private var lit: MetalEmitters?
     private var meshes = MetalGeometryCache()
+    /// Copies of live meshes for the three submissions the queue lets run
+    /// at once, each with the submission that last drew from it.
+    private let liveSlots = (0..<3).map { _ in MetalLiveBuffers() }
+    private var liveWork = [(any MTLCommandBuffer)?](repeating: nil, count: 3)
+    private var liveNext = 0, liveUsed = false
     private var textures = MetalTextureCache()
     public var textureResidency: TextureResidency { textures.metrics }
+    /// Bytes of live meshes copied to the GPU for the last frame encoded:
+    /// the pages that changed since its submission slot last drew them.
+    public private(set) var liveUploadBytes = 0
     private var targets, reflection: MetalTargets?
 
     /// Called on the presentation thread with the drawable's presentation timestamp.
@@ -151,6 +159,38 @@ public final class MetalRenderer {
         return lit ? made.lit : made.plain
     }
 
+    /// The copies this submission may write: those whose last submission
+    /// is done. Waits for it the first time a frame draws a live mesh.
+    private func liveBuffers(for mesh: Mesh) -> MetalLiveBuffers? {
+        guard mesh.isLive else { return nil }
+        if !liveUsed {
+            liveWork[liveNext]?.waitUntilCompleted()
+            liveWork[liveNext] = nil
+            liveUsed = true
+        }
+        return liveSlots[liveNext]
+    }
+
+    /// After a commit: the copies this submission drew from stay as they are until it is done.
+    private func liveCommitted(_ command: any MTLCommandBuffer) {
+        guard liveUsed else { return }
+        liveWork[liveNext] = command
+        liveNext = (liveNext + 1) % liveSlots.count
+        liveUsed = false
+    }
+
+    /// Draws the whole mesh, or the runs of a live mesh the view can see.
+    /// `each` is told the first triangle of a run before it is drawn.
+    private static func submit(_ draw: Draw, _ mesh: MetalMesh, to encoder: any MTLRenderCommandEncoder,
+                               each: (Int) -> Void = { _ in }) {
+        for span in draw.spans ?? [0..<draw.mesh.indexCount] {
+            each(span.lowerBound / 3)
+            encoder.drawIndexedPrimitives(type: .triangle, indexCount: span.count, indexType: .uint32,
+                                          indexBuffer: mesh.indices,
+                                          indexBufferOffset: span.lowerBound * MemoryLayout<UInt32>.stride)
+        }
+    }
+
     private func texture(_ source: Texture2D?) throws -> any MTLTexture {
         guard let source else { return white }
         return try textures.resource(for: source, device: device)
@@ -168,7 +208,7 @@ public final class MetalRenderer {
         encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         // The opaque surface's variant: 0 plain, 1 a blended box projection, 2 forked.
         var layer = MetalLayer.opaque, variant = 0
-        for draw in draws where !draw.mesh.indices.isEmpty {
+        for draw in draws where draw.mesh.indexCount > 0 {
             if !shadowsOnly && !exitsOnly && layer != draw.metalLayer {
                 layer = draw.metalLayer
                 variant = 0
@@ -189,7 +229,7 @@ public final class MetalRenderer {
                                                : variant == 2 ? try forkedSurface(lit: lights) : surface)
             }
             let blended = variant == 1
-            let mesh = try meshes.resource(for: draw.mesh, device: device)
+            let mesh = try meshes.resource(for: draw.mesh, device: device, live: liveBuffers(for: draw.mesh))
             let material = draw.material
             if blended {
                 var box = BoxUniforms(draw)
@@ -208,8 +248,7 @@ public final class MetalRenderer {
                 encoder.setFragmentTexture(try texture(material.emissionMap), index: 11)
                 encoder.setFragmentTexture(try texture(draw.irradiance?.texture), index: 5)
             }
-            encoder.drawIndexedPrimitives(type: .triangle, indexCount: draw.mesh.indices.count,
-                                           indexType: .uint32, indexBuffer: mesh.indices, indexBufferOffset: 0)
+            Self.submit(draw, mesh, to: encoder)
         }
     }
 
@@ -254,14 +293,13 @@ public final class MetalRenderer {
             var face = view.face
             encoder.setVertexBytes(&face, length: MemoryLayout<EmitterFace>.stride, index: 1)
             for draw in view.casters {
-                let mesh = try meshes.resource(for: draw.mesh, device: device)
+                let mesh = try meshes.resource(for: draw.mesh, device: device, live: liveBuffers(for: draw.mesh))
                 var object = ObjectUniforms(draw)
                 encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
                 encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
                 encoder.setFragmentBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
                 encoder.setFragmentTexture(try texture(draw.material.alphaCutoff > 0 ? draw.material.albedo : nil), index: 0)
-                encoder.drawIndexedPrimitives(type: .triangle, indexCount: draw.mesh.indices.count,
-                                               indexType: .uint32, indexBuffer: mesh.indices, indexBufferOffset: 0)
+                Self.submit(draw, mesh, to: encoder)
             }
         }
     }
@@ -310,6 +348,9 @@ public final class MetalRenderer {
         textures.beginFrame(frame.textureDemand)
         defer {
             meshes.endFrame()
+            // A frame with no live mesh lets every slot go of what it holds.
+            for slot in liveUsed ? [liveSlots[liveNext]] : liveSlots { slot.endFrame() }
+            liveUploadBytes = liveUsed ? liveSlots[liveNext].lastCopied : 0
             textures.prefetch(frame.upcomingTextures, device: device)
             textures.endFrame()
         }
@@ -413,6 +454,7 @@ public final class MetalRenderer {
     /// Synchronous linear HDR readback at internal resolution, before exposure and display mapping.
     public func render(_ scene: RenderScene, settings: RenderSettings) throws -> HDRFrame {
         guard let command = queue.makeCommandBuffer() else { throw MetalFailure("Cannot create Metal command buffer") }
+        defer { liveUsed = false }
         let image = try encode(scene, settings: settings, into: command)
         let output = try post.captureTarget(device: device, width: image.width, height: image.height,
                                             filtered: scene.bloomEnabled)
@@ -424,6 +466,7 @@ public final class MetalRenderer {
             blit.endEncoding()
         }
         command.commit()
+        liveCommitted(command)
         command.waitUntilCompleted()
         if let error = command.error { throw error }
         return try output.image()
@@ -437,6 +480,8 @@ public final class MetalRenderer {
     @MainActor func submit(_ scene: RenderScene, settings: RenderSettings, to output: MetalPresentation) throws -> MetalCompletion? {
         let headroom = try output.headroom(device: device)
         guard let command = queue.makeCommandBuffer() else { throw MetalFailure("Cannot create Metal command buffer") }
+        // A frame that is not committed, for want of a drawable, leaves its slot free.
+        defer { liveUsed = false }
         let image = try encode(scene, settings: settings, into: command)
         guard let destination = output.acquire() else { return nil }
         try post.present(image, to: destination.texture, enabled: scene.bloomEnabled,
@@ -446,6 +491,7 @@ public final class MetalRenderer {
             command.present(drawable)
         }
         command.commit()
+        liveCommitted(command)
         guard destination.drawable == nil else { return nil }
         return {
             command.waitUntilCompleted()

@@ -11,6 +11,8 @@ final class DirectFrame {
     let command: any MTL4CommandBuffer
     let table: any MTL4ArgumentTable
     let poses = MetalPoseBuffers()
+    /// This slot's copies of live meshes, written only after `wait`.
+    let live = MetalLiveBuffers()
     private let allocator: any MTL4CommandAllocator
     private let residency: any MTLResidencySet
     private let finished = DispatchSemaphore(value: 0)
@@ -95,6 +97,7 @@ final class DirectFrame {
         defer {
             command.endCommandBuffer()
             poses.endFrame()
+            live.endFrame()
         }
         command.useResidencySet(residency)
         return try encode()

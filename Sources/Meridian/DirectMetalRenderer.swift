@@ -45,6 +45,9 @@ public final class DirectMetalRenderer {
     private var meshes = MetalGeometryCache()
     private var textures = MetalTextureCache()
     public var textureResidency: TextureResidency { textures.metrics }
+    /// Bytes of live meshes copied to the GPU for the last frame recorded:
+    /// the pages that changed since its submission slot last drew them.
+    public private(set) var liveUploadBytes = 0
     private var targets, reflected: MetalTargets?
     private var upscale: DirectScale?
 
@@ -245,7 +248,7 @@ public final class DirectMetalRenderer {
         // A draw snapshots the argument table, so one binding serves the entire pass.
         // The opaque surface's variant: 0 plain, 1 a blended box projection, 2 forked.
         var layer = MetalLayer.opaque, variant = 0
-        for draw in draws where !draw.mesh.indices.isEmpty {
+        for draw in draws where draw.mesh.indexCount > 0 {
             if target != nil && layer != draw.metalLayer {
                 layer = draw.metalLayer
                 variant = 0
@@ -267,7 +270,7 @@ public final class DirectMetalRenderer {
             }
             let blended = variant == 1
             if blended { table.setAddress(frame.store(BoxUniforms(draw)), index: 4) }
-            let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses)
+            let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses, live: frame.live)
             frame.use(mesh.vertices)
             frame.use(mesh.indices)
             table.setAddress(mesh.vertices.gpuAddress, index: 0)
@@ -283,9 +286,7 @@ public final class DirectMetalRenderer {
                 table.setTexture(try texture(material.emissionMap, frame: frame), index: 11)
                 table.setTexture(try texture(draw.irradiance?.texture, frame: frame), index: 5)
             }
-            encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: draw.mesh.indices.count,
-                                          indexType: .uint32, indexBuffer: mesh.indices.gpuAddress,
-                                          indexBufferLength: mesh.indices.length)
+            Self.submit(draw, mesh, to: encoder)
         }
         // MetalFX owns its internal stages. Order the input store before all its work.
         if beforeScale { encoder.barrier(afterStages: .fragment, beforeQueueStages: .all) }
@@ -305,17 +306,28 @@ public final class DirectMetalRenderer {
             encoder.setScissorRect(MetalEmitters.scissor(view))
             table.setAddress(frame.store(view.face), index: 1)
             for draw in view.casters {
-                let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses)
+                let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses, live: frame.live)
                 frame.use(mesh.vertices)
                 frame.use(mesh.indices)
                 table.setAddress(mesh.vertices.gpuAddress, index: 0)
                 table.setAddress(frame.store(ObjectUniforms(draw)), index: 2)
                 let albedo = draw.material.alphaCutoff > 0 ? draw.material.albedo : nil
                 table.setTexture(try texture(albedo, frame: frame), index: 0)
-                encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: draw.mesh.indices.count,
-                                              indexType: .uint32, indexBuffer: mesh.indices.gpuAddress,
-                                              indexBufferLength: mesh.indices.length)
+                Self.submit(draw, mesh, to: encoder)
             }
+        }
+    }
+
+    /// Draws the whole mesh, or the runs of a live mesh the view can see.
+    /// `each` is told the first triangle of a run before it is drawn.
+    private static func submit(_ draw: Draw, _ mesh: MetalMesh, to encoder: any MTL4RenderCommandEncoder,
+                               each: (Int) -> Void = { _ in }) {
+        for span in draw.spans ?? [0..<draw.mesh.indexCount] {
+            let offset = span.lowerBound * MemoryLayout<UInt32>.stride
+            each(span.lowerBound / 3)
+            encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: span.count, indexType: .uint32,
+                                          indexBuffer: mesh.indices.gpuAddress + MTLGPUAddress(offset),
+                                          indexBufferLength: mesh.indices.length - offset)
         }
     }
 
@@ -458,6 +470,7 @@ public final class DirectMetalRenderer {
             for band in output.bands { frame.use(band.buffer) }
             try post.capture(color, to: output, draw: { try fullscreen($0, frame: frame) }, copy: frame.copyForReadback)
         }
+        liveUploadBytes = frame.live.lastCopied
         frame.commit(to: queue)
         try frame.wait()
         return try output.image()
@@ -485,6 +498,7 @@ public final class DirectMetalRenderer {
             }
             return target
         }
+        liveUploadBytes = frame.live.lastCopied
         guard let destination else { return nil }
         if let drawable = destination.drawable {
             if let onPresented { drawable.addPresentedHandler { onPresented($0.presentedTime) } }

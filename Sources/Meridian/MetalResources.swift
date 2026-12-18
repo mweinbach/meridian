@@ -50,6 +50,10 @@ struct MetalCache<Asset: AnyObject, Resource> {
 struct MetalMesh {
     let vertices: any MTLBuffer
     let indices: any MTLBuffer
+    /// A tint a vertex, where a live mesh carries them.
+    var tints: (any MTLBuffer)? = nil
+    /// A byte a triangle saying which sides are polygon edges, where known.
+    var edges: (any MTLBuffer)? = nil
 
     fileprivate static func upload<T>(_ values: [T], device: any MTLDevice) throws -> any MTLBuffer {
         try values.withUnsafeBytes { bytes in
@@ -87,7 +91,7 @@ final class MetalPoseBuffers {
         // Give it separate immutable storage instead of overwriting the first.
         if let prior = writers[id], prior !== mesh { return nil }
         let buffer = try buffers.resource(for: mesh.topology) { _ in
-            let size = mesh.vertices.count * MemoryLayout<Vertex>.stride
+            let size = mesh.vertexCount * MemoryLayout<Vertex>.stride
             guard size <= device.maxBufferLength,
                   let value = device.makeBuffer(length: size, options: [.storageModeShared, .cpuCacheModeWriteCombined])
             else { throw MetalFailure("Cannot allocate posed vertices") }
@@ -112,7 +116,11 @@ struct MetalGeometryCache {
     private var meshes = MetalCache<Mesh, MetalMesh>()
     private var faces = MetalCache<Mesh.Topology, any MTLBuffer>()
 
-    mutating func resource(for mesh: Mesh, device: any MTLDevice, poses: MetalPoseBuffers? = nil) throws -> MetalMesh {
+    /// `live` holds the copies of live meshes for the submission being
+    /// recorded. Without it a live mesh is uploaded whole, as any other.
+    mutating func resource(for mesh: Mesh, device: any MTLDevice, poses: MetalPoseBuffers? = nil,
+                           live: MetalLiveBuffers? = nil) throws -> MetalMesh {
+        if let live, let copy = try live.resource(for: mesh, device: device) { return copy }
         // Only changing vertices on a known topology need streamed storage.
         // Stable objects still share one immutable allocation across slots.
         let moving = poses != nil && faces.contains(mesh.topology) && !meshes.contains(mesh)
@@ -504,7 +512,7 @@ struct MetalFrame {
             let farPad: Float = 0.005 + 6 * (2 * minSize)
             distantCasters = scene.allDraws.compactMap {
                 guard $0.material.kind.castsShadow && $0.metalLayer != .strand &&
-                    !$0.mesh.indices.isEmpty && $0.radius >= minSize && volume.includes($0)
+                    $0.mesh.indexCount > 0 && $0.radius >= minSize && volume.includes($0)
                     && receivers.includes($0, padding: farPad) else { return nil }
                 return scene.shadowCaster($0, texel: 2 * minSize)
             }
@@ -513,7 +521,7 @@ struct MetalFrame {
             distantCasters = nil
         }
         casters = scene.sunColor == .zero ? [] : scene.allDraws.compactMap {
-            guard $0.material.kind.castsShadow && $0.metalLayer != .strand && !$0.mesh.indices.isEmpty && shadow.includes($0)
+            guard $0.material.kind.castsShadow && $0.metalLayer != .strand && $0.mesh.indexCount > 0 && shadow.includes($0)
                 && receivers.includes($0, padding: nearPad) else { return nil }
             return scene.shadowCaster($0, texel: 2 * shadow.halfWidth / Float(shadowResolution))
         }
