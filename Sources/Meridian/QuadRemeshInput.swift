@@ -11,6 +11,8 @@ struct QuadRemeshInput {
         var sharp: [(Int, Int)] = []
         /// Vertices of the open border that lies on the mirror plane.
         var onPlane: [Bool] = []
+        /// Reusable normalized source tree when a single unclipped, unflipped shell without filled holes was built.
+        var tree: SurfaceTree?
     }
 
     /// What to build, in the remesher's coordinates.
@@ -232,8 +234,9 @@ struct QuadRemeshInput {
         if turned.contains(true) { whole = QuadSurface(position: position, corner: corner, size: size) }
         if request.sharp { whole.markCreases(angle: request.sharpAngle, marked: marked, shortest: 1.5 * edge) }
 
-        var built = Built()
-        for (index, list) in whole.shells().enumerated() {
+        var built = Built(), singleTree: SurfaceTree?
+        let shellLists = whole.shells()
+        for (index, list) in shellLists.enumerated() {
             let shell = whole.extracting(list)
             let own = (0..<shell.triangleCount).reduce(0) { $0 + shell.area($1) }, wanted = own / (edge * edge)
             guard wanted >= 2 else {
@@ -249,7 +252,8 @@ struct QuadRemeshInput {
             let least = axis == nil ? 6 : 3
             let plan = QuadPlan(quads: request.quads == nil && wanted >= Double(least) ? nil : max(least, Int(wanted.rounded())), edge: edge,
                                 adaptive: request.adaptive, guides: request.guides, threads: request.threads)
-            let (outcome, dropped) = try Self.attempt(shell, plan, number: index)
+            let (outcome, dropped, shellTree) = try Self.attempt(shell, plan, number: index)
+            if shellLists.count == 1 && axis == nil && !reflected && tally.filledHoles == 0 && !turned[index] { singleTree = shellTree }
             tally.repairedFaces += outcome.repaired
             tally.droppedLines += dropped
             tally.repairedPlaces += outcome.repairedPlaces
@@ -269,42 +273,137 @@ struct QuadRemeshInput {
             }
         }
         guard !built.faces.isEmpty else { throw ModelingError("Every piece of the surface is smaller than two quads of that size") }
+        built.tree = singleTree
         return built
     }
 
-    /// One shell, with second tries while any face needs a repair. Where the grid folds or does not close, the
-    /// feature lines through that place are left out, each from one corner or junction to the next, and the shell
-    /// is laid out again, twice at most. When more than one face in 100 (and more than 8) still needs a repair, a
-    /// layout without any creases follows, then one with a few more quads. The fewest repaired faces win, then the
-    /// fewest lines left out. Returns the middles of the lines left out.
-    private static func attempt(_ shell: QuadSurface, _ plan: QuadPlan, number: Int) throws -> (QuadOutcome, [D3]) {
+    /// One shell, with local crease retries while any face needs a repair, leaves an unclosed side, stays flipped, or
+    /// is pinched beside a crease. Each retry clears only the short feature-line stretches near trouble while reusing
+    /// and source tree. If repairs or flips remain after creases were cleared, the working surface is rebuilt once or
+    /// twice from the source so curvature hidden under the dropped creases is measured. When more than one face in 100
+    /// (and more than 8) still needs a repair, a layout without any creases follows, then one with a few more quads.
+    /// The fewest repaired, flipped, pinched faces win, then the fewest stretches left out.
+    private static func attempt(_ shell: QuadSurface, _ plan: QuadPlan, number: Int) throws -> (QuadOutcome, [D3], SurfaceTree?) {
         var plain = shell
         let every = plain.droppingLines { _ in true }, creased = !every.isEmpty
         var best: (outcome: QuadOutcome, dropped: [D3], surface: QuadSurface)?, failure = ""
-        func enough() -> Bool { best != nil && best!.outcome.repaired == 0 }
-        func keep(_ outcome: QuadOutcome, _ dropped: [D3], _ surface: QuadSurface) {
-            if best == nil || (outcome.repaired, dropped.count) < (best!.outcome.repaired, best!.dropped.count) { best = (outcome, dropped, surface) }
+        var cachedTree: SurfaceTree?, cachedPrepared: QuadRemesher.Prepared?
+        func score(_ outcome: QuadOutcome, _ dropped: [D3]) -> (Int, Int, Int, Int, Int) {
+            (outcome.unclosedPlaces.count, outcome.repaired, outcome.flipped, outcome.pinched.count, dropped.count)
         }
-        func trial(_ surface: QuadSurface, _ plan: QuadPlan) -> QuadOutcome? {
+        func enough() -> Bool {
+            guard let b = best else { return false }
+            return b.outcome.unclosedPlaces.isEmpty && b.outcome.repaired == 0 && b.outcome.flipped == 0 && b.outcome.pinched.isEmpty
+        }
+        func keep(_ outcome: QuadOutcome, _ dropped: [D3], _ surface: QuadSurface) {
+            if best == nil || score(outcome, dropped) < score(best!.outcome, best!.dropped) { best = (outcome, dropped, surface) }
+        }
+        func trial(_ surface: QuadSurface, _ plan: QuadPlan, prepared: QuadRemesher.Prepared? = nil) -> QuadOutcome? {
             do {
-                let outcome = try QuadRemesher.run(surface, plan: plan)
+                let (outcome, prep) = try QuadRemesher.runPrepared(surface, plan: plan, tree: cachedTree, prepared: prepared)
+                if cachedTree == nil { cachedTree = prep.tree }
+                if prepared == nil && cachedPrepared == nil { cachedPrepared = prep }
                 if clean(outcome) { return outcome }
                 failure = "its quads did not close"
             } catch let error as ModelingError { failure = error.description } catch { failure = "\(error)" }
             return nil
         }
-        var surface = shell, dropped: [D3] = [], trouble: [D3] = []
-        for round in 0..<3 where !enough() {
-            if round > 0 {
-                let places = surface.droppingLines(near: trouble, within: 1.5 * plan.edge)
+        let smallReach = 1.0, wideReach = 1.5, minPiece = 1.5 * plan.edge
+        var surface = shell, workCopy: QuadSurface?
+        var dropped: [D3] = [], lastOutcome: QuadOutcome?, prevBad: Int?, stalled = 0, extraReach = 0.0
+        for round in 0..<5 where !enough() {
+            var prep: QuadRemesher.Prepared?
+            if round > 0, let prev = lastOutcome, let prepBase = cachedPrepared {
+                let primary: [D3]
+                let isPinchOnly: Bool
+                if !prev.repairedPlaces.isEmpty {
+                    primary = prev.repairedPlaces
+                    isPinchOnly = false
+                } else if !prev.unclosedPlaces.isEmpty {
+                    primary = prev.unclosedPlaces
+                    isPinchOnly = false
+                } else {
+                    primary = prev.pinched + prev.flippedPlaces
+                    isPinchOnly = true
+                }
+                let badCount = prev.repaired + prev.unclosedPlaces.count
+                // Trim narrowly around a handful of repairs or a single pinched sliver; start wider when many faces failed.
+                let reach = ((isPinchOnly || badCount < 12 ? smallReach : wideReach) + extraReach) * plan.edge
+                var work = workCopy ?? prepBase.work
+                var usedPoints = primary
+                var places = work.droppingStretches(near: primary, within: reach, minimum: minPiece)
+                if places.isEmpty && !isPinchOnly {
+                    let fallback = prev.trouble + prev.unclosedPlaces
+                    if !fallback.isEmpty {
+                        places = work.droppingStretches(near: fallback, within: reach, minimum: minPiece)
+                        usedPoints = fallback
+                    }
+                }
                 guard !places.isEmpty else { break }
+                // When many faces remain repaired and almost nothing is left to trim near them, skip straight to
+                // rebuilding the working surface so bending beneath the dropped creases is measured.
+                guard !(places.count <= 2 && badCount >= 12 && !dropped.isEmpty) else { break }
+                workCopy = work
+                let pins = QuadWorkingMesher(work, ratio: 0.5, threads: plan.threads).pinned
+                prep = QuadRemesher.Prepared(tree: prepBase.tree, work: work, frames: prepBase.frames, pinned: pins)
+                _ = surface.droppingStretches(near: usedPoints, within: reach, minimum: minPiece)
                 dropped += places
             }
-            guard let outcome = trial(surface, plan) else { break }
+            let prevScore = best.map { score($0.outcome, $0.dropped) }
+            guard let outcome = trial(surface, plan, prepared: prep) else { break }
             keep(outcome, dropped, surface)
-            trouble = outcome.trouble
+            let bad = outcome.repaired + outcome.unclosedPlaces.count
+            if let pr = prevBad, pr > 0, bad * 4 > pr * 3 {
+                extraReach = min(1.5, extraReach + 0.5)
+            }
+            prevBad = bad
+            lastOutcome = outcome
+            if let prevScore, score(outcome, dropped) >= prevScore {
+                stalled += 1
+                if round >= 2 && stalled >= 2 { break }
+            } else {
+                stalled = 0
+            }
         }
-        func within(_ share: Int, _ least: Int) -> Bool { best != nil && best!.outcome.repaired <= max(least, best!.outcome.faces.count / share) }
+        // Dropping a crease exposes the real bending beneath it (such as a tight eye socket); when the reused working
+        // surface still needs repairs, has unclosed openings, or has flipped faces after creases were cleared, rebuild
+        // it from the source with any remaining whole feature lines near the trouble removed.
+        if let current = best,
+           (current.outcome.repaired > 0 || current.outcome.flipped > 0 || !current.outcome.unclosedPlaces.isEmpty),
+           !current.dropped.isEmpty {
+            var rebuiltSurface = current.surface
+            let extra = rebuiltSurface.droppingLines(near: current.outcome.trouble + current.outcome.unclosedPlaces + current.outcome.flippedPlaces,
+                                                     within: wideReach * plan.edge)
+            var rebuiltDropped = current.dropped + extra
+            for step in 0..<2 {
+                guard let outcome = trial(rebuiltSurface, plan) else { break }
+                keep(outcome, rebuiltDropped, rebuiltSurface)
+                if outcome.repaired == 0 && outcome.flipped == 0 && outcome.unclosedPlaces.isEmpty {
+                    if !outcome.pinched.isEmpty {
+                        var tried = rebuiltSurface.feature
+                        for factor in [0.75, wideReach] {
+                            var trimmed = rebuiltSurface
+                            let pinchPoints = trimmed.droppingStretches(near: outcome.pinched, within: factor * plan.edge, minimum: minPiece)
+                            guard !pinchPoints.isEmpty, trimmed.feature != tried else { continue }
+                            tried = trimmed.feature
+                            guard let cleaner = trial(trimmed, plan) else { continue }
+                            keep(cleaner, rebuiltDropped + pinchPoints, trimmed)
+                            if cleaner.repaired == 0 && cleaner.flipped == 0 && cleaner.unclosedPlaces.isEmpty && cleaner.pinched.isEmpty { break }
+                        }
+                    }
+                    break
+                }
+                guard step == 0 else { break }
+                let more = rebuiltSurface.droppingLines(near: outcome.trouble + outcome.unclosedPlaces + outcome.flippedPlaces,
+                                                        within: wideReach * plan.edge)
+                guard !more.isEmpty else { break }
+                rebuiltDropped += more
+            }
+        }
+        func within(_ share: Int, _ least: Int) -> Bool {
+            guard let best else { return false }
+            return best.outcome.unclosedPlaces.isEmpty && best.outcome.repaired <= max(least, best.outcome.faces.count / share)
+        }
         if creased && !within(100, 8), let outcome = trial(plain, plan) {
             keep(outcome, every, plain)
         }
@@ -316,7 +415,7 @@ struct QuadRemeshInput {
             if let outcome = trial(from.surface, more) { keep(outcome, from.dropped, from.surface) }
         }
         guard let best else { throw ModelingError("Piece \(number) of the surface could not be laid out in quads: \(failure). Try another quad count") }
-        return (best.outcome, best.dropped)
+        return (best.outcome, best.dropped, cachedTree)
     }
 
     /// Whether no side is used twice the same way and no face touches a vertex twice.
@@ -407,5 +506,88 @@ extension QuadSurface {
                 return false
             }
         }
+    }
+
+    /// Clear only the stretches of feature lines within `reach` of any of `points`, plus any remaining piece of a
+    /// touched line shorter than `minimum`. Returns the middle of each cleared stretch.
+    mutating func droppingStretches(near points: [D3], within reach: Double, minimum: Double) -> [D3] {
+        guard !points.isEmpty, reach > 0 else { return [] }
+        func cell(_ p: D3) -> SIMD3<Int> { SIMD3(Int((p.x / reach).rounded(.down)), Int((p.y / reach).rounded(.down)), Int((p.z / reach).rounded(.down))) }
+        var cells: [SIMD3<Int>: [D3]] = [:]
+        for p in points { cells[cell(p), default: []].append(p) }
+        func isNear(_ h: Int) -> Bool {
+            let middle = (position[Int(corner[h])] + position[target(h)]) / 2, home = cell(middle)
+            for dx in -1...1 {
+                for dy in -1...1 {
+                    for dz in -1...1 {
+                        for p in cells[home &+ SIMD3(dx, dy, dz)] ?? [] where QuadMath.length(p - middle) < reach { return true }
+                    }
+                }
+            }
+            return false
+        }
+        func ends(_ h: Int) -> (Int, Int) { (Int(corner[h]), target(h)) }
+        func isClosed(_ line: [Int]) -> Bool {
+            let n = line.count
+            guard n >= 2 else { return false }
+            let (a0, b0) = ends(line[0]), (a1, b1) = ends(line[1])
+            if n == 2 { return (a0 == a1 && b0 == b1) || (a0 == b1 && b0 == a1) }
+            let first = (a0 == a1 || a0 == b1) ? b0 : a0
+            let (ap, bp) = ends(line[n - 2]), (al, bl) = ends(line[n - 1])
+            let last = (al == ap || al == bp) ? bl : al
+            return first == last
+        }
+        var places: [D3] = []
+        for line in featureLines() {
+            let n = line.count
+            var hit = line.map(isNear)
+            guard hit.contains(true) else { continue }
+            let lengths = line.map { QuadMath.length(position[target($0)] - position[Int(corner[$0])]) }
+            let ordered: [Int]
+            if isClosed(line), let start = (0..<n).first(where: { !hit[$0] && hit[($0 + n - 1) % n] }) {
+                ordered = (0..<n).map { (start + $0) % n }
+            } else {
+                ordered = Array(0..<n)
+            }
+            // Drop any remaining kept piece shorter than `minimum` so no tiny dangling stub stays behind.
+            var i = 0
+            while i < n {
+                guard !hit[ordered[i]] else { i += 1; continue }
+                var j = i, span = 0.0
+                while j < n && !hit[ordered[j]] {
+                    span += lengths[ordered[j]]
+                    j += 1
+                }
+                if span < minimum {
+                    for k in i..<j { hit[ordered[k]] = true }
+                }
+                i = j
+            }
+            if hit.allSatisfy({ $0 }) {
+                for h in line {
+                    feature[h] = false
+                    feature[Int(twin[h])] = false
+                }
+                let h = line[n / 2]
+                places.append((position[Int(corner[h])] + position[target(h)]) / 2)
+            } else {
+                i = 0
+                while i < n {
+                    guard hit[ordered[i]] else { i += 1; continue }
+                    var j = i
+                    while j < n && hit[ordered[j]] {
+                        let h = line[ordered[j]]
+                        feature[h] = false
+                        feature[Int(twin[h])] = false
+                        j += 1
+                    }
+                    let h = line[ordered[(i + j) / 2]]
+                    places.append((position[Int(corner[h])] + position[target(h)]) / 2)
+                    i = j
+                }
+            }
+        }
+        if !places.isEmpty { refreshOutgoing() }
+        return places
     }
 }
