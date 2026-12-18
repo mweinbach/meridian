@@ -18,7 +18,7 @@ Nothing here is saved with a scene. The repository test `ModelingViewsDocTests` 
 {"op":"previewAsset","name":"cup","width":480,"height":480,"yaw":0.6,"pitch":-0.5,"zoom":0.8,"shading":"normals","flat":true,"png":"cup-facets.png"}
 ```
 
-The shape is a cup with a 5 mm wall and a handle: 2,128 quads in one closed shell with Euler characteristic 0. Each preview is the same camera with a different view. A single picture frames the built mesh bounds so all eight corners stay inside the frame at `zoom` 1 with a 5% margin on each side; this steep look from above pulls back further with `zoom` 0.8 for extra room around the cup.
+The shape is a cup with a 5 mm wall and a handle: 2,112 quads in one closed shell with Euler characteristic 0. Each preview is the same camera with a different view. A single picture frames the built mesh bounds so all eight corners stay inside the frame at `zoom` 1 with a 5% margin on each side; this steep look from above pulls back further with `zoom` 0.8 for extra room around the cup.
 
 - `clay` with `cavity` 1 is a neutral matte lit by a key, a fill and a rim that turn with the camera. Cavity lightens the rim of the cup and darkens the joins of the handle.
 - `matcap` `redWax` with `wireframe` draws the polygon edges over the wax. The quads of the subdivided cage show without the diagonal of each pair of triangles, and lines behind the surface are hidden.

@@ -186,7 +186,8 @@ final class MeshBooleanPoints {
     func projection(_ a: Int32, _ b: Int32, _ c: Int32) -> (axis: Int, sign: Int)? {
         let u = approximate[Int(b)] - approximate[Int(a)], v = approximate[Int(c)] - approximate[Int(a)]
         let n = SIMD3(abs(u.y * v.z - u.z * v.y), abs(u.z * v.x - u.x * v.z), abs(u.x * v.y - u.y * v.x))
-        let first = n.x >= n.y && n.x >= n.z ? 0 : n.y >= n.z ? 1 : 2
+        let biggest = max(n.x, n.y, n.z), tie = biggest * 1e-5
+        let first = n.x >= biggest - tie ? 0 : n.y >= biggest - tie ? 1 : 2
         for axis in [first, (first + 1) % 3, (first + 2) % 3] {
             let sign = orient2d(a, b, c, dropping: axis)
             if sign != 0 { return (axis, sign) }

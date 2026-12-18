@@ -28,6 +28,7 @@ public final class SurfacePaintStroke {
     private var cover: [Int: UnsafeMutableBufferPointer<Float>] = [:]
     /// Last direction of travel of each symmetry copy, for stamps that follow it.
     private var heading: [V3?]
+    private var throughScratch: PaintThroughScratch?
     private var finished = false
     /// Every tile the stroke has changed so far.
     public private(set) var touched = Set<Int>()
@@ -143,19 +144,29 @@ public final class SurfacePaintStroke {
         let normal = length(rawNormal) > 1e-12 ? normalized(rawNormal) : V3(0, 1, 0)
         let through = self.through
         let limit = through ? (depthLimit ?? (dab.radius * 2)) : 0
-        let reach: [(tile: Int, blocks: UInt64)]
         if through {
-            let bounds = atlas.surface.bounds
-            let diagonal = length(bounds.high - bounds.low)
-            let span = min(limit, max(dab.radius, diagonal))
-            let halfAxial = Double(span + dab.radius) * 0.5
-            let reachCenter = dab.position - normal * Float(Double(span - dab.radius) * 0.5)
-            let reachRadius = Float((Double(dab.radius) * Double(dab.radius) + halfAxial * halfAxial).squareRoot())
-            reach = atlas.reach(reachCenter, reachRadius)
-        } else {
-            reach = atlas.reach(dab.position, dab.radius)
+            let adjacency = canvas.adjacency
+            let span = min(limit, max(dab.radius, adjacency.diagonal))
+            let scratch = throughScratch ?? PaintThroughScratch()
+            throughScratch = scratch
+            guard scratch.prepare(center: dab.position, normal: normal, radius: dab.radius, limit: limit,
+                                  span: span, adjacency: adjacency, tree: canvas.tree, surface: atlas.surface) else {
+                return []
+            }
+            let reach = atlas.reach(scratch.reachCenter, scratch.reachRadius)
+            guard !reach.isEmpty else { return [] }
+            return scratch.withView { view in
+                applyPrepared(dab, normal: normal, copy: copy, reflected: reflected, reach: reach, throughView: view)
+            }
         }
+        let reach = atlas.reach(dab.position, dab.radius)
         guard !reach.isEmpty else { return [] }
+        return applyPrepared(dab, normal: normal, copy: copy, reflected: reflected, reach: reach, throughView: nil)
+    }
+
+    private func applyPrepared(_ dab: BrushDab, normal: V3, copy: Int, reflected: Bool,
+                               reach: [(tile: Int, blocks: UInt64)], throughView: PaintThroughView?) -> Set<Int> {
+        let atlas = canvas.atlas
         let axes = stamp == nil ? nil : frame(normal, travel: dab.travel, copy: copy, dab: dab.index, reflected: reflected)
         let stride = plane.stride
         for (t, _) in reach {
@@ -173,21 +184,12 @@ public final class SurfacePaintStroke {
         let center = dab.position, radius = dab.radius, stamp = self.stamp, tool = self.tool, opacity = self.opacity
         let slots = plane.slots, values = self.values, enabled = self.enabled, plane = self.plane
         /// How much the dab reaches one covered texel.
-        @Sendable @inline(__always) func weight(_ p: V3, _ n: V3) -> Float {
+        @Sendable @inline(__always) func weight(_ p: V3, _ n: V3, _ tri: Int) -> Float {
             let q = p - center
             var w: Float
-            if through {
-                let along = -dot(q, normal)
-                guard along <= limit else { return 0 }
-                if along < 0 {
-                    let d = length(q)
-                    guard d < radius else { return 0 }
-                    w = falloff.weight(at: d / radius, hardness: hardness)
-                } else {
-                    let lateral = length(q + normal * along)
-                    guard lateral < radius else { return 0 }
-                    w = falloff.weight(at: lateral / radius, hardness: hardness)
-                }
+            if let throughView {
+                guard let hit = throughView.evaluate(at: p, normal: n, triangle: tri) else { return 0 }
+                w = falloff.weight(at: hit.distance / radius, hardness: hardness) * hit.scale
             } else {
                 let d = length(q)
                 guard d < radius else { return 0 }
@@ -212,31 +214,110 @@ public final class SurfacePaintStroke {
             nonisolated(unsafe) let b = before, cv = cover
             let targets = tiles.map { plane.tiles[$0]! }
             nonisolated(unsafe) let out = targets, hit = touchedFlags
-            TextureWork.rows(tiles.count, threads: tiles.count > 2 ? canvas.threads : 1) { k in
-                let base = tiles[k] << 12
-                Self.blocks(masks[k]) { local in
-                    let i = base + local
-                    guard atlas.triangle[i] >= 0 else { return }
-                    let texel = atlas.texel(i), f = weight(texel.position, texel.normal)
-                    guard f > 0 else { return }
-                    hit[k] = true
-                    var a = cv[k][local]
-                    a += (opacity - a) * min(1, f)
-                    cv[k][local] = a
-                    for (s, slot) in slots.enumerated() where enabled[s] {
-                        let o = local * stride + slot.offset
-                        let width = slot.width
-                        let oldAlpha = b[k][o + width]
-                        if tool == .erase {
-                            for c in 0..<width { out[k][o + c] = b[k][o + c] }
-                            out[k][o + width] = oldAlpha * (1 - a)
-                        } else {
-                            let alpha = a + oldAlpha * (1 - a)
-                            for c in 0..<width {
-                                let old = b[k][o + c]
-                                out[k][o + c] = alpha > 0 ? (values[s][c] * a + old * oldAlpha * (1 - a)) / alpha : old
+            if let view = throughView {
+                var totalBlocks = 0
+                for mask in masks { totalBlocks += mask.nonzeroBitCount }
+                let workers = totalBlocks > 32 ? min(canvas.threads, (totalBlocks + 31) / 32) : 1
+                let invRadius = 1 / radius
+                let isErase = tool == .erase
+                let surface = atlas.surface
+                nonisolated(unsafe) let atlasTri = atlas.triangle
+                nonisolated(unsafe) let atlasW = atlas.weights
+                surface.positions.withUnsafeBufferPointer { posBuf in
+                    surface.normals.withUnsafeBufferPointer { normBuf in
+                        surface.triangles.withUnsafeBufferPointer { triBuf in
+                            nonisolated(unsafe) let positions = posBuf.baseAddress!
+                            nonisolated(unsafe) let normals = normBuf.baseAddress!
+                            nonisolated(unsafe) let triangles = triBuf.baseAddress!
+                            TextureWork.rows(tiles.count, threads: workers) { k in
+                                let base = tiles[k] << 12
+                                let bRow = b[k], cvRow = cv[k], outRow = out[k]
+                                var tileHit = false
+                                Self.blocks(masks[k]) { local in
+                                    let i = base + local
+                                    let tri = Int(atlasTri[i])
+                                    guard tri >= 0 else { return }
+                                    let kind = view.kind(of: tri)
+                                    guard kind != 0 else { return }
+                                    let bw = atlasW[i]
+                                    let s = Float(bw.x) * (1.0 / 65535), r = Float(bw.y) * (1.0 / 65535), q = 1 - s - r
+                                    let c = triangles[tri]
+                                    let p = positions[Int(c.x)] * q + positions[Int(c.y)] * s + positions[Int(c.z)] * r
+                                    var w: Float
+                                    if kind == 2 {
+                                        guard let dist = view.evaluateFrontClear(at: p) else { return }
+                                        w = falloff.weight(at: dist * invRadius, hardness: hardness)
+                                    } else if kind == 1 {
+                                        guard let dist = view.evaluateFront(at: p, triangle: tri) else { return }
+                                        w = falloff.weight(at: dist * invRadius, hardness: hardness)
+                                    } else {
+                                        guard let bc = view.backCoords(at: p) else { return }
+                                        let rn = normals[Int(c.x)] * q + normals[Int(c.y)] * s + normals[Int(c.z)] * r
+                                        guard let res = view.evaluateBack(px: bc.px, py: bc.py, r2xy: bc.r2xy,
+                                                                          along: bc.along, rawNormal: rn, triangle: tri) else { return }
+                                        w = falloff.weight(at: res.distance * invRadius, hardness: hardness) * res.scale
+                                    }
+                                    if let stamp, let (x, y) = axes {
+                                        let dp = p - center
+                                        let lx = dot(dp, x) * invRadius, ly = dot(dp, y) * invRadius
+                                        guard abs(lx) < 1, abs(ly) < 1 else { return }
+                                        w *= stamp.texture.sample(V2(0.5 + 0.5 * lx, 0.5 - 0.5 * ly), lod: stamp.lod)[stamp.channel]
+                                    }
+                                    let f = w * flow
+                                    guard f > 0 else { return }
+                                    tileHit = true
+                                    var a = cvRow[local]
+                                    a += (opacity - a) * min(1, f)
+                                    cvRow[local] = a
+                                    for (si, slot) in slots.enumerated() where enabled[si] {
+                                        let o = local * stride + slot.offset
+                                        let width = slot.width
+                                        let oldAlpha = bRow[o + width]
+                                        if isErase {
+                                            for ch in 0..<width { outRow[o + ch] = bRow[o + ch] }
+                                            outRow[o + width] = oldAlpha * (1 - a)
+                                        } else {
+                                            let alpha = a + oldAlpha * (1 - a)
+                                            for ch in 0..<width {
+                                                let old = bRow[o + ch]
+                                                outRow[o + ch] = alpha > 0 ? (values[si][ch] * a + old * oldAlpha * (1 - a)) / alpha : old
+                                            }
+                                            outRow[o + width] = alpha
+                                        }
+                                    }
+                                }
+                                if tileHit { hit[k] = true }
                             }
-                            out[k][o + width] = alpha
+                        }
+                    }
+                }
+            } else {
+                TextureWork.rows(tiles.count, threads: tiles.count > 2 ? canvas.threads : 1) { k in
+                    let base = tiles[k] << 12
+                    Self.blocks(masks[k]) { local in
+                        let i = base + local
+                        guard atlas.triangle[i] >= 0 else { return }
+                        let texel = atlas.texel(i), f = weight(texel.position, texel.normal, texel.triangle)
+                        guard f > 0 else { return }
+                        hit[k] = true
+                        var a = cv[k][local]
+                        a += (opacity - a) * min(1, f)
+                        cv[k][local] = a
+                        for (s, slot) in slots.enumerated() where enabled[s] {
+                            let o = local * stride + slot.offset
+                            let width = slot.width
+                            let oldAlpha = b[k][o + width]
+                            if tool == .erase {
+                                for c in 0..<width { out[k][o + c] = b[k][o + c] }
+                                out[k][o + width] = oldAlpha * (1 - a)
+                            } else {
+                                let alpha = a + oldAlpha * (1 - a)
+                                for c in 0..<width {
+                                    let old = b[k][o + c]
+                                    out[k][o + c] = alpha > 0 ? (values[s][c] * a + old * oldAlpha * (1 - a)) / alpha : old
+                                }
+                                out[k][o + width] = alpha
+                            }
                         }
                     }
                 }
@@ -264,7 +345,7 @@ public final class SurfacePaintStroke {
                 Self.blocks(masks[k]) { local in
                     let i = base + local
                     guard atlas.triangle[i] >= 0 else { return }
-                    let texel = atlas.texel(i), f = min(1, weight(texel.position, texel.normal) * opacity)
+                    let texel = atlas.texel(i), f = min(1, weight(texel.position, texel.normal, texel.triangle) * opacity)
                     guard f > 0 else { return }
                     hit[k] = true
                     let (x, y) = atlas.coordinates(i)

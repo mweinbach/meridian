@@ -7,7 +7,8 @@ public extension PolyMesh {
     /// vertices are split, and triangle pairs that clearly form a quad merge.
     public init(_ mesh: Mesh, recoverQuads: Bool = true) throws {
         let source = mesh.vertices, (low, high) = mesh.bounds
-        let tolerance = max(1e-9, 1e-6 * max(high.x - low.x, high.y - low.y, high.z - low.z))
+        let span = max(high.x - low.x, high.y - low.y, high.z - low.z)
+        let tolerance: Float = span > 0 ? max(1e-12, 1e-6 * span) : 1e-9
         // Each cell keeps a linked list of welded points (head per cell, next per point),
         // so a vertex costs 27 lookups and no allocation. The weld takes the lowest
         // matching index, as a scan in any order would.
@@ -174,8 +175,9 @@ extension PolyMesh {
         let n = normal == .zero ? V3(0, 1, 0) : normal
         let helper = abs(n.x) < 0.6 ? V3(1, 0, 0) : V3(0, 1, 0)
         let u = D3(normalized(cross(helper, n))), w = D3(cross(n, normalized(cross(helper, n))))
+        let origin = D3(positions[corners[range.lowerBound]])
         var polygon = range.map { h -> ProjectedCorner in
-            let p = D3(positions[corners[h]])
+            let p = D3(positions[corners[h]]) - origin
             return ProjectedCorner(x: (p * u).sum(), y: (p * w).sum(), index: UInt32(h))
         }
         var result: [UInt32] = []

@@ -114,11 +114,14 @@ final class MeshBooleanArrangement {
         var pairs: [SIMD2<Int32>] = []
         var touched = [[Bool](repeating: false, count: a.triangleCount), [Bool](repeating: false, count: b.triangleCount)]
         for t in 0..<a.triangleCount where !a.isDegenerate(t) {
+            let start = pairs.count
             tree.overlapping(sides[0].low[t], sides[0].high[t]) { other in
                 pairs.append(SIMD2(Int32(t), Int32(other)))
                 touched[0][t] = true
                 touched[1][other] = true
             }
+            // Sort each triangle's candidates so traversal does not depend on Morton rounding across scales.
+            if pairs.count - start > 1 { pairs[start...].sort { $0.y < $1.y } }
         }
         // An intersection point can coincide with a vertex only if that
         // vertex belongs to a candidate triangle, so index those first.

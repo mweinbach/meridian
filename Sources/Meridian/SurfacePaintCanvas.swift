@@ -224,6 +224,7 @@ public final class SurfacePaintCanvas: @unchecked Sendable {
     private let lookup: (String) -> Texture2D?
     private var textureCache: [String: Texture2D] = [:]
     private var edgeCache: PaintEdges?
+    private var adjacencyCache: PaintAdjacency?
     var states: [String: PaintLayerState] = [:]
     var program: [(step: Int, state: PaintLayerState)] = []
     private var baseLanes = PaintLanes.zero
@@ -252,6 +253,7 @@ public final class SurfacePaintCanvas: @unchecked Sendable {
             atlas = old.atlas
             tree = old.tree
             edgeCache = old.edgeCache
+            adjacencyCache = old.adjacencyCache
         } else {
             atlas = PaintAtlas(surface: surface, width: document.width, height: document.height, threads: self.threads)
             tree = surface.tree()
@@ -272,6 +274,13 @@ public final class SurfacePaintCanvas: @unchecked Sendable {
         if let edgeCache { return edgeCache }
         let made = PaintEdges(atlas.surface)
         edgeCache = made
+        return made
+    }
+
+    var adjacency: PaintAdjacency {
+        if let adjacencyCache { return adjacencyCache }
+        let made = PaintAdjacency(atlas.surface)
+        adjacencyCache = made
         return made
     }
 
