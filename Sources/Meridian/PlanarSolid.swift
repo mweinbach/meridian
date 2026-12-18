@@ -115,7 +115,12 @@ struct PlanarSolid {
             return bevel.isRound ? h * sin(f * .pi / 2) : h * f
         }
         let levels = Array(allLevels.dropFirst())
-        let skeletons = try areas.map { try PlanarSkeleton($0, levels: levels) }
+        var skeletons: [PlanarSkeleton] = []
+        skeletons.reserveCapacity(areas.count)
+        for (index, area) in areas.enumerated() {
+            do { skeletons.append(try PlanarSkeleton(area, levels: levels)) }
+            catch { throw Self.bevelError(outline: index + 1, area: area, bevel: bevel) }
+        }
         let narrowest = skeletons.compactMap(\.narrowest).min()
         if let narrowest, bevel.clamp == false {
             throw ModelingError("A bevel \(bevel.width) m wide is too wide for this outline: it would cross itself or close a gap. "
@@ -132,7 +137,7 @@ struct PlanarSolid {
         }
         let shared = base <= 1e-12
         let straight = !bevel.isRound
-        for skeleton in skeletons {
+        for (areaIndex, skeleton) in skeletons.enumerated() {
             let loops = skeleton.loops
             var frontIDs = [Int](repeating: -1, count: skeleton.points.count), backIDs = frontIDs
             func top(_ p: Int) -> Int {
@@ -198,7 +203,9 @@ struct PlanarSolid {
                 var area = PlanarArea(outer: PlanarLoop(outer.map { skeleton.points[$0] }),
                                       holes: holes.map { PlanarLoop($0.map { skeleton.points[$0] }) })
                 area.outer.corners = [Bool](repeating: false, count: outer.count)
-                let pieces = try capFaces(area)
+                let pieces: [[Int]]
+                do { pieces = try capFaces(area) }
+                catch { throw Self.bevelError(outline: areaIndex + 1, area: areas[areaIndex], bevel: bevel) }
                 let all = ids.flatMap { $0 }
                 for face in pieces {
                     builder.face(face.map { top(all[$0]) }, face.map { uv(skeleton.points[all[$0]], 1) }, part: part)
@@ -208,6 +215,24 @@ struct PlanarSolid {
             }
         }
         return narrowest
+    }
+
+    /// Actionable message when a bevel cannot be closed on an outline, estimating the widest width that builds.
+    static func bevelError(outline: Int, area: PlanarArea, bevel: PlanarBevel) -> ModelingError {
+        var low = 0.0, high = Double(bevel.width)
+        for _ in 0..<18 {
+            let mid = (low + high) / 2
+            var probe = bevel
+            probe.width = Float(mid)
+            let levels = Array(insets(probe).dropFirst())
+            guard let last = levels.last, last > 0 else { low = mid; continue }
+            if (try? PlanarSkeleton(area, levels: levels)) != nil { low = mid } else { high = mid }
+        }
+        if low > 0 {
+            return ModelingError("Outline \(outline): bevel \(bevel.width) m wide could not be built. "
+                                 + "The widest that fits is about \(Float(low * 0.98)) m")
+        }
+        return ModelingError("Outline \(outline): bevel \(bevel.width) m wide could not be built. Try a smaller bevel width")
     }
 
     /// Outer loops (anticlockwise) with the holes (clockwise) directly inside them, as point indices.

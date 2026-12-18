@@ -125,4 +125,56 @@ final class PlanarSkeletonTests: XCTestCase {
         XCTAssertEqual(deeper.narrowest ?? 0, 0.25, accuracy: 1e-9)
         XCTAssertTrue(deeper.top.isEmpty)
     }
+
+    func testSimultaneousEventsMeetAtOneVertexAndStayOrderIndependent() throws {
+        // Exact regular polygons and stars collapse every face to one shared apex vertex.
+        for n in [4, 5, 12, 32] {
+            let poly = (0..<n).map { k -> D2 in let a = Double(k) * 2 * .pi / Double(n); return D2(cos(a), sin(a)) }
+            let sk = try PlanarSkeleton(PlanarArea(outer: PlanarLoop(poly), holes: []), levels: [1.5])
+            XCTAssertTrue(sk.top.isEmpty)
+            let apex = Set(sk.faces.flatMap(\.points)).filter { sk.times[$0] > 0 }
+            XCTAssertEqual(apex.count, 1, "regular \(n)-gon must meet at one apex")
+            let p = sk.points[apex.first!]
+            XCTAssertEqual(length2(p).squareRoot(), 0, accuracy: 1e-12)
+        }
+        for n in [5, 12, 24] {
+            let inner = 0.2
+            let star = (0..<(2 * n)).map { k -> D2 in
+                let r = k % 2 == 0 ? 0.5 : inner, a = Double(k) * .pi / Double(n)
+                return D2(r * cos(a), r * sin(a))
+            }
+            let base = try PlanarSkeleton(PlanarArea(outer: PlanarLoop(star), holes: []), levels: [0.4])
+            XCTAssertTrue(base.top.isEmpty)
+            let apex = Set(base.faces.flatMap(\.points)).filter { base.times[$0] > 0 }
+            XCTAssertEqual(apex.count, 1, "\(n)-point star must meet at one apex")
+            XCTAssertEqual(length2(base.points[apex.first!]).squareRoot(), 0, accuracy: 1e-12)
+            // Cyclically shifting the starting point preserves the apex inset and single-vertex topology.
+            let shifted = Array(star.dropFirst(3) + star.prefix(3))
+            let again = try PlanarSkeleton(PlanarArea(outer: PlanarLoop(shifted), holes: []), levels: [0.4])
+            XCTAssertEqual(again.narrowest ?? 0, base.narrowest ?? 0, accuracy: 1e-14)
+            let shiftedApex = Set(again.faces.flatMap(\.points)).filter { again.times[$0] > 0 }
+            XCTAssertEqual(shiftedApex.count, 1)
+        }
+        // Plus sign: four reflex corners meet at one vertex at the origin; four arms close to straight ridges.
+        let a = 0.1, b = 0.5
+        let plus = [D2(-a, -b), D2(a, -b), D2(a, -a), D2(b, -a), D2(b, a), D2(a, a),
+                    D2(a, b), D2(-a, b), D2(-a, a), D2(-b, a), D2(-b, -a), D2(-a, -a)]
+        let plusSk = try PlanarSkeleton(PlanarArea(outer: PlanarLoop(plus), holes: []), levels: [0.15])
+        XCTAssertTrue(plusSk.top.isEmpty)
+        let centerIDs = Set(plusSk.faces.flatMap(\.points)).filter { length2(plusSk.points[$0]) < 1e-20 }
+        XCTAssertEqual(centerIDs.count, 1)
+        // Rotated square with centered square hole (float-rounded): must merge into a closed ridge, never pass through.
+        let c = cos(0.37), s = sin(0.37)
+        let rot: (D2) -> D2 = { p in D2(Double(Float(c * p.x - s * p.y)), Double(Float(s * p.x + c * p.y))) }
+        let outer = [D2(-0.5, -0.5), D2(0.5, -0.5), D2(0.5, 0.5), D2(-0.5, 0.5)].map(rot)
+        let hole = [D2(-0.3, -0.3), D2(-0.3, 0.3), D2(0.3, 0.3), D2(0.3, -0.3)].map(rot)
+        let frame = try PlanarSkeleton(PlanarArea(outer: PlanarLoop(outer), holes: [PlanarLoop(hole)]), levels: [0.15])
+        XCTAssertTrue(frame.top.isEmpty)
+        XCTAssertEqual(frame.narrowest ?? 0, 0.1, accuracy: 1e-6)
+        // Actionable refusal names the outline and the widest width that fits.
+        let err = PlanarSolid.bevelError(outline: 2, area: PlanarArea(outer: PlanarLoop(outer), holes: []),
+                                         bevel: PlanarBevel(width: 0.2))
+        XCTAssertTrue(err.description.contains("Outline 2"), err.description)
+        XCTAssertTrue(err.description.contains("widest that fits") || err.description.contains("smaller bevel width"), err.description)
+    }
 }
