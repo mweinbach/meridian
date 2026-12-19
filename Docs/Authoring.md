@@ -64,6 +64,51 @@ An edit that only changes objects stores the objects as they were before and aft
 
 **Edit → Undo History…** (Option-Command-Z) lists every step and its size. Click a row to go back or forward to that step. Play, physics preview and sequence scrubbing happen on a separate copy of the scene, so the history doesn't change while they run. Undo and redo are unavailable until you stop. Opening a scene clears the history. Saving marks the current step as clean, and returning to that step with undo or redo marks the document as unedited again. If an undo step no longer matches the scene, Studio leaves the scene unchanged and shows a message.
 
+## Collections
+
+Collections group objects for viewport visibility, render visibility, and locking without changing the transform hierarchy. One object can belong to several collections at once. Collections are stored optionally on `Game` (up to 256, names 1 to 120 trimmed characters) and omitted from saved scene JSON when empty. Deleting an entity prunes its ID from every collection automatically; removing a collection leaves its entities in the scene.
+
+Visibility and locking rules:
+
+- **Viewport visibility (`hidden`):** an object is hidden in `Game.scene(forRender: false)` only when it belongs to at least one collection and every collection containing it has `hidden` set to `true`.
+- **Render visibility (`renderHidden`):** evaluated in `Game.scene(forRender: true)`. Omitting `renderHidden` defaults to `false`, so a collection hidden in the viewport still renders.
+- **Locking (`locked`):** an object is locked when any collection containing it has `locked` set to `true`. Viewport picking skips locked objects and passes through to what sits behind them; transforms skip locked objects and show a brief status bar notice when the whole selection is locked.
+- **Solo:** session-only in Studio (never saved). Activating solo on a collection shows only its members and clears automatically when clicked again, when loading a scene, or when entering Play mode.
+
+In Studio, open the **+** menu in the outliner and choose **Collection**, use **View → New Collection**, or press **M** with objects selected to open **Move to Collection…**. Right-click an entity row for the **Collections** submenu with membership checkmarks. Right-click a collection header to select members, add or remove the selection, rename, assign a color tag, solo, or delete the collection. Every edit goes through undo and redo.
+
+From the agent protocol:
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"hero","mesh":"cube","position":[0,0,0]}
+{"op":"put","name":"crate","mesh":"cube","position":[2,0,0]}
+{"op":"setCollection","name":"Cast","entities":["hero"],"color":"blue"}
+{"op":"setCollection","name":"Props","entities":["crate"],"color":"orange","hidden":true}
+{"op":"setCollection","name":"Props","add":["hero"],"locked":true}
+{"op":"listCollections","entity":"hero"}
+{"op":"removeCollection","name":"Props"}
+```
+
+`setCollection` accepts `entities` to replace the member list, or `add` and `remove` for incremental updates (not both in the same call), plus optional `rename`, `color` (or `null` to clear), `hidden`, `renderHidden`, and `locked`. `removeCollection` accepts `ifExists: true`. `listCollections` is read-only and accepts an optional `entity` filter. `setCollection` and `removeCollection` are available inside `stageWork` drafts under the `/collections` scope.
+
+## Asset Browser
+
+Toggle the resizable **Asset Browser** bottom drawer with **Option-Command-B** (**View → Asset Browser**), the **Assets** button in the bottom status bar, or the grid button in the **Mesh library** header.
+
+The browser indexes live scene assets and project-folder files across **All**, **Models**, **Shapes**, **Materials**, **Texture Graphs**, **Textures**, **Sculpts**, **Grooms**, **Environments**, **Pose Clips**, and **Audio**. Filter by name or kind, sort by **Name**, **Kind**, or **Usage**, and switch between the thumbnail grid and compact list view. Thumbnails and material swatches render lazily in the background and stay cached across toggles.
+
+Double-click a card, use the bottom footer, or right-click to act on an asset:
+
+- **Models, Shapes, Sculpts:** **Place in Scene** at the 3D cursor (origin by default) as one undo step, or **Select Users**.
+- **Materials:** **Assign to Selection**, **Edit Material** in the Inspector's Materials tab, or **Select Users**.
+- **Texture Graphs:** **Edit Texture Graph** in the node editor window.
+- **Textures:** **Assign as Albedo** on the selected objects, or **Copy Key**.
+- **Grooms:** **Select / Groom** an existing user (or place the groom if unused).
+- **Pose Clips:** **Apply to Selected Actor** when the selected entity uses the clip's target model.
+- **Environments:** **Apply Preset** or **Apply HDR** to the active sky light.
+- **File-backed and unused assets:** **Reveal in Finder** opens the file on disk; unregistered files in `@models`, `@textures`, `@audio`, and `@environments` can be imported directly; unused materials, shapes without dependants, sculpts, and inactive environment presets can be deleted.
+
 ## Mesh edit mode
 
 Select one object and press **Tab**, or click the cube button in the stage bar or **Edit mesh** in the inspector's Geometry group. Studio then edits the vertices, edges and faces of the object's shape. **Tab** or **Esc** leaves. Every change becomes an edit in the shape's stack, described in [Polygon modeling](PolygonModeling.md), so the scene file stores the edits and not a baked mesh.
