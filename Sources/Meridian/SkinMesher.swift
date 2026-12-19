@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 /// Builds the closed quad cage of a `SkinGraph`.
 ///
@@ -28,8 +31,8 @@ import Foundation
 /// local patch (`SkinLocalSubdiv`) at a joint or degree-2 point falls short of
 /// its radius (or ellipsoid radius), vertices facing that spot scale up smoothly
 /// over up to five refinement rounds, warm-started from the prior fit.
-struct SkinMesher {
-    struct Mirror {
+struct SkinMesher: Sendable {
+    struct Mirror: Sendable {
         /// 0, 1, or 2 when aligned with a world axis; -1 for a general tilted mirror plane.
         let axis: Int
         /// Signed unit mirror plane normal, canonicalized rotation-invariantly when pairs swap.
@@ -39,7 +42,7 @@ struct SkinMesher {
         let map: [Int]
     }
 
-    struct Ring {
+    struct Ring: Sendable {
         var center: D3
         var t: D3
         var s: D3
@@ -231,7 +234,7 @@ struct SkinMesher {
 
     // MARK: Joints
 
-    struct Joint {
+    struct Joint: Sendable {
         var rings: [Ring]
         var extras: [D3] = []
         var faces: [[Int]]
@@ -1013,15 +1016,99 @@ struct SkinMesher {
         return map.indices.allSatisfy({ map[map[$0]] == $0 }) ? map : nil
     }
 
+    private static func solvePairing(
+        n: Int,
+        partner: UnsafeMutablePointer<Int>,
+        optStart: UnsafePointer<Int>,
+        optNb: UnsafePointer<Int>,
+        optScore: UnsafePointer<Double>,
+        twin: UnsafePointer<Int>?,
+        useRegret: Bool,
+        budget: inout Int
+    ) -> Bool {
+        var pick = -1, fewest = Int.max, bestRegret = -1.0
+        for t in 0..<n where partner[t] < 0 {
+            var free = 0, top0 = -1.0, top1 = -1.0
+            var k = optStart[t]
+            let hi = optStart[t + 1]
+            while k < hi {
+                let nb = optNb[k]
+                if partner[nb] < 0 {
+                    free += 1
+                    let sc = optScore[k]
+                    if sc > top0 { top1 = top0; top0 = sc }
+                    else if sc > top1 { top1 = sc }
+                }
+                k += 1
+            }
+            if free < fewest {
+                pick = t; fewest = free; bestRegret = free >= 2 ? top0 - top1 : top0
+            } else if useRegret && free == fewest && free >= 2 {
+                // Commit decisive pairs (such as flat inter-finger web rectangles) before near-tied fan faces.
+                let regret = top0 - top1
+                if regret > bestRegret + 5e-3 { pick = t; bestRegret = regret }
+            }
+            if free == 0 { break }
+        }
+        guard pick >= 0 else { return true }
+        guard fewest > 0, budget > 0 else { return false }
+        budget -= 1
+        var k = optStart[pick]
+        let hi = optStart[pick + 1]
+        while k < hi {
+            let u = optNb[k]
+            k += 1
+            guard partner[u] < 0 else { continue }
+            var ma = -1, mb = -1
+            if let twin {
+                let a = twin[pick], b = twin[u]
+                if !((a == pick && b == u) || (a == u && b == pick)) {
+                    guard a != b, a != pick, a != u, b != pick, b != u, partner[a] < 0, partner[b] < 0 else { continue }
+                    ma = a; mb = b
+                }
+            }
+            partner[pick] = u; partner[u] = pick
+            if ma >= 0 {
+                partner[ma] = mb; partner[mb] = ma
+                if solvePairing(n: n, partner: partner, optStart: optStart, optNb: optNb,
+                                optScore: optScore, twin: twin, useRegret: useRegret, budget: &budget) { return true }
+                partner[ma] = -1; partner[mb] = -1
+            } else if solvePairing(n: n, partner: partner, optStart: optStart, optNb: optNb,
+                                   optScore: optScore, twin: twin, useRegret: useRegret, budget: &budget) {
+                return true
+            }
+            partner[pick] = -1; partner[u] = -1
+            if budget <= 0 { return false }
+        }
+        return false
+    }
+
     static func paired(_ triangles: [[Int]], _ q: [D3], rings: Int = 0, mirror: [Int]?) -> (quads: [[Int]], rest: [[Int]]) {
         let n = triangles.count, points = q.count
         guard n > 0 else { return ([], []) }
-        var owner: [Int: Int] = [:]
-        owner.reserveCapacity(n * 3)
-        for (t, tri) in triangles.enumerated() { for e in 0..<3 { owner[tri[e] * points + tri[(e + 1) % 3]] = t } }
+        let useFlat = points <= 128
+        var ownerFlat = useFlat ? [Int](repeating: -1, count: points * points) : []
+        var ownerDict: [Int: Int] = [:]
+        if !useFlat { ownerDict.reserveCapacity(n * 3) }
+        for (t, tri) in triangles.enumerated() {
+            let a = tri[0], b = tri[1], c = tri[2]
+            if useFlat {
+                ownerFlat[a * points + b] = t
+                ownerFlat[b * points + c] = t
+                ownerFlat[c * points + a] = t
+            } else {
+                ownerDict[a * points + b] = t
+                ownerDict[b * points + c] = t
+                ownerDict[c * points + a] = t
+            }
+        }
+        @inline(__always) func ownerOf(_ u: Int, _ v: Int) -> Int {
+            let key = u * points + v
+            return useFlat ? ownerFlat[key] : (ownerDict[key] ?? -1)
+        }
         func quad(_ t: Int, _ u: Int) -> [Int]? {
             let a = triangles[t]
-            for e in 0..<3 where owner[a[(e + 1) % 3] * points + a[e]] == u {
+            for e in 0..<3 where ownerOf(a[(e + 1) % 3], a[e]) == u {
                 let x = a[e], y = a[(e + 1) % 3], c = a[(e + 2) % 3]
                 guard let d = triangles[u].first(where: { $0 != x && $0 != y }) else { return nil }
                 return [x, d, y, c]
@@ -1040,7 +1127,8 @@ struct SkinMesher {
         for t in 0..<n {
             for e in 0..<3 {
                 let a = triangles[t][e], b = triangles[t][(e + 1) % 3]
-                if let u = owner[b * points + a], let face = quad(t, u) { options[t].append((u, score(face, t, u))) }
+                let u = ownerOf(b, a)
+                if u >= 0, let face = quad(t, u) { options[t].append((u, score(face, t, u))) }
             }
             options[t].sort {
                 if abs($0.1 - $1.1) > 1e-4 { return $0.1 > $1.1 }
@@ -1055,65 +1143,83 @@ struct SkinMesher {
             if map.allSatisfy({ $0 >= 0 }) { twin = map }
         }
         var partner = [Int](repeating: -1, count: n), budget = 4000
-        func pairs(_ t: Int, _ u: Int) -> [(Int, Int)]? {
-            guard let twin else { return [(t, u)] }
-            let (a, b) = (twin[t], twin[u])
-            if (a == t && b == u) || (a == u && b == t) { return [(t, u)] }
-            guard a != b, a != t, a != u, b != t, b != u, partner[a] < 0, partner[b] < 0 else { return nil }
-            return [(t, u), (a, b)]
+        // Returns `-1` when valid with no separate mirror twin, `>= 0` encoding `a * n + b` for a valid
+        // mirror twin pair `(a, b)`, or `-2` when pairing `(t, u)` violates mirror symmetry.
+        @inline(__always) func mirrorPair(_ t: Int, _ u: Int) -> Int {
+            guard let twin else { return -1 }
+            let a = twin[t], b = twin[u]
+            if (a == t && b == u) || (a == u && b == t) { return -1 }
+            guard a != b, a != t, a != u, b != t, b != u, partner[a] < 0, partner[b] < 0 else { return -2 }
+            return a * n + b
+        }
+        var optStart = [Int](repeating: 0, count: n + 1)
+        var totalOpts = 0
+        for t in 0..<n { totalOpts += options[t].count; optStart[t + 1] = totalOpts }
+        var optNb = [Int](repeating: 0, count: totalOpts)
+        var optScore = [Double](repeating: 0, count: totalOpts)
+        var oi = 0
+        for t in 0..<n {
+            for (u, sc) in options[t] {
+                optNb[oi] = u
+                optScore[oi] = sc
+                oi += 1
+            }
         }
         let useRegret = rings >= 4
-        func solve() -> Bool {
-            var pick = -1, fewest = Int.max, bestRegret = -1.0
-            for t in 0..<n where partner[t] < 0 {
-                var free = 0, top0 = -1.0, top1 = -1.0
-                for opt in options[t] where partner[opt.0] < 0 {
-                    free += 1
-                    if opt.1 > top0 { top1 = top0; top0 = opt.1 }
-                    else if opt.1 > top1 { top1 = opt.1 }
+        func runSolve() -> Bool {
+            partner.withUnsafeMutableBufferPointer { pBuf in
+                optStart.withUnsafeBufferPointer { sBuf in
+                    optNb.withUnsafeBufferPointer { nBuf in
+                        optScore.withUnsafeBufferPointer { scBuf in
+                            guard let pp = pBuf.baseAddress, let sp = sBuf.baseAddress,
+                                  let np = nBuf.baseAddress, let scp = scBuf.baseAddress else { return false }
+                            if let twin {
+                                return twin.withUnsafeBufferPointer { tBuf in
+                                    Self.solvePairing(n: n, partner: pp, optStart: sp, optNb: np,
+                                                      optScore: scp, twin: tBuf.baseAddress,
+                                                      useRegret: useRegret, budget: &budget)
+                                }
+                            }
+                            return Self.solvePairing(n: n, partner: pp, optStart: sp, optNb: np,
+                                              optScore: scp, twin: nil,
+                                              useRegret: useRegret, budget: &budget)
+                        }
+                    }
                 }
-                if free < fewest {
-                    (pick, fewest, bestRegret) = (t, free, free >= 2 ? top0 - top1 : top0)
-                } else if useRegret && free == fewest && free >= 2 {
-                    // Commit decisive pairs (such as flat inter-finger web rectangles) before near-tied fan faces.
-                    let regret = top0 - top1
-                    if regret > bestRegret + 5e-3 { (pick, bestRegret) = (t, regret) }
-                }
-                if free == 0 { break }
             }
-            guard pick >= 0 else { return true }
-            guard fewest > 0, budget > 0 else { return false }
-            budget -= 1
-            for (u, _) in options[pick] where partner[u] < 0 {
-                guard let chosen = pairs(pick, u) else { continue }
-                for (x, y) in chosen { partner[x] = y; partner[y] = x }
-                if solve() { return true }
-                for (x, y) in chosen { partner[x] = -1; partner[y] = -1 }
-                if budget <= 0 { return false }
-            }
-            return false
         }
         var canMatchAll = (n % 2 == 0)
         if canMatchAll {
             var visited = [Bool](repeating: false, count: n)
             var stack: [Int] = []
+            stack.reserveCapacity(n)
             for s in 0..<n where !visited[s] {
                 visited[s] = true
                 stack.append(s)
                 var cnt = 0
                 while let cur = stack.popLast() {
                     cnt += 1
-                    for (nb, _) in options[cur] where !visited[nb] { visited[nb] = true; stack.append(nb) }
+                    for k in optStart[cur]..<optStart[cur + 1] {
+                        let nb = optNb[k]
+                        if !visited[nb] { visited[nb] = true; stack.append(nb) }
+                    }
                 }
                 if cnt % 2 != 0 { canMatchAll = false; break }
             }
         }
-        if !canMatchAll || !solve() {
+        if !canMatchAll || !runSolve() {
             partner = [Int](repeating: -1, count: n)
             for t in 0..<n where partner[t] < 0 {
-                for (u, _) in options[t] where partner[u] < 0 {
-                    guard let chosen = pairs(t, u) else { continue }
-                    for (x, y) in chosen { partner[x] = y; partner[y] = x }
+                for k in optStart[t]..<optStart[t + 1] {
+                    let u = optNb[k]
+                    guard partner[u] < 0 else { continue }
+                    let mp = mirrorPair(t, u)
+                    guard mp != -2 else { continue }
+                    partner[t] = u; partner[u] = t
+                    if mp >= 0 {
+                        let a = mp / n, b = mp - a * n
+                        partner[a] = b; partner[b] = a
+                    }
                     break
                 }
             }
@@ -1309,6 +1415,28 @@ struct SkinMesher {
         var built: [Int: Joint] = [:]
         var jointHubFaceRange: [Int: Range<Int>] = [:]
         var jointExtraVerts = [[Int]](repeating: [], count: count)
+        var precomputed = [Joint?](repeating: nil, count: count)
+        #if canImport(Dispatch)
+        var uniqueJoints: [Int] = []
+        for j in 0..<count where neighbours[j].count >= 3 {
+            if let m = mirror, m.map[j] < j { continue }
+            uniqueJoints.append(j)
+        }
+        if uniqueJoints.count >= 2 {
+            let jobs = uniqueJoints
+            let mesher = self
+            var results = [Result<Joint, Error>?](repeating: nil, count: jobs.count)
+            results.withUnsafeMutableBufferPointer { buf in
+                nonisolated(unsafe) let dst = buf.baseAddress!
+                DispatchQueue.concurrentPerform(iterations: jobs.count) { i in
+                    dst[i] = Result { try mesher.joint(jobs[i]) }
+                }
+            }
+            for i in jobs.indices {
+                precomputed[jobs[i]] = try results[i]!.get()
+            }
+        }
+        #endif
         for j in 0..<count where neighbours[j].count >= 3 {
             var made: Joint
             if let m = mirror, m.map[j] < j, let twin = built[m.map[j]] {
@@ -1326,7 +1454,7 @@ struct SkinMesher {
                 made = Joint(rings: rings, extras: twin.extras.map { Self.reflect($0, m) }, faces: faces, triangles: twin.triangles,
                              extraMargin: twin.extraMargin, pinnedExtraStart: twin.pinnedExtraStart, quality: twin.quality)
             } else {
-                made = try joint(j)
+                made = try precomputed[j] ?? joint(j)
             }
             built[j] = made
             var ids: [Int] = []
@@ -2120,3 +2248,6 @@ struct SkinMesher {
         return corners.map { V2(Float($0[u] * inv + 0.5), Float($0[v] * inv + 0.5)) }
     }
 }
+
+// `Frame` contains only three `D3` value vectors; declared here to keep `SkinFrame.swift` untouched.
+extension SkinMesher.Frame: @unchecked Sendable {}

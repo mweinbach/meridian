@@ -1,6 +1,6 @@
 ---
 name: meridian-modeling
-description: Make models and surfaces in Meridian. Covers shapes, polygon edits and non-destructive modifiers (bevel, inset, extrude, shrinkwrap, lattice, smooth, deform, wireframe, screw, skin), curves, lofts, NURBS patches, 3D text and SVG import, booleans, mesh repair, voxel and quad remeshing, UV editing and inspection, generateForm recipes, trees with generateGrowth, scatter, sweepMesh, generateMaterial and generateTexture graphs, detail baking, the material library, emission, modeling views and generated HDR skies. Use when the user asks to model, build curves or text, remesh, unwrap, texture, shade or light a prop, rock, tree, terrain, lamp or sky in a Meridian project. For sculpting characters and layered 3D painting use meridian-sculpting.
+description: Make models and surfaces in Meridian. Covers shapes, polygon edits and non-destructive modifiers (bevel, inset, extrude, shrinkwrap, lattice, smooth, deform, wireframe, screw, skin), curves, lofts, NURBS patches, 3D text and SVG import, booleans, mesh repair, voxel and quad remeshing, UV editing and inspection, generateForm recipes, trees with generateGrowth, scatter, sweepMesh, generateMaterial and generateTexture graphs, detail baking, principled PBR materials, emission, area lights and local shadow maps, modeling views with path-traced previews and generated HDR skies. Use when the user asks to model, build curves or text, remesh, unwrap, texture, shade or light a prop, rock, tree, terrain, lamp or sky in a Meridian project. For sculpting characters and layered 3D painting use meridian-sculpting.
 ---
 
 # Meridian modeling
@@ -27,11 +27,12 @@ Read the `meridian` skill first for projects, tools and the render loop. This sk
 | Bake dense normals, height, occlusion onto a light mesh | `bakeDetail` | Writes `color`, `normal`, `orm` and requested maps as a material set. See `meridian-sculpting` for details. |
 | Layered 3D surface painting | `paintSurface`, `paintStrokes`, `paintInfo`, `flattenPaint` | 6-channel stack with procedural/baked masks and 3D strokes across seams. See `meridian-sculpting`. |
 | Ready-made PBR set | `generateMaterial` | Twelve patterns: `granite`, `weatheredTimber`, `paintedSteel`, `concrete` and more. |
-| Your own PBR set | `generateTexture` | Node graph: noise, cells, bricks, scratches, ramps, filters. |
-| One look shared by many entities | `material` with `action:"set"`, then `put.visualMaterial` | Presets: `matte`, `plastic`, `rubber`, `steel`, `gold`, `glass`, `stone`, `wood`, `skin`, `lamp`. |
+| Your own PBR set | `generateTexture` | Node graph: noise, cells, bricks, scratches, ramps, filters. Editable visually in Studio with Option-Command-G. |
+| One look shared by many entities | `material` with `action:"set"`, then `put.visualMaterial` | Presets: `matte`, `plastic`, `rubber`, `steel`, `gold`, `glass`, `stone`, `wood`, `skin`, `lamp`, `carPaint`, `ceramic`, `clearGlass`, `frostedGlass`, `velvet`, `wax`, `jade`. Optional principled channels (`clearcoat`, `sheen`, `transmission`, `ior`, `subsurface`, `specular`, `opacity`). |
 | Glow | `put.emission` and `emissionStrength`, or an `emission` output | Lights the scene in every renderer except desktop GL and Android. |
+| Area lights and local shadow maps | `setAreaLight`, `clearAreaLight`, `listAreaLights` | `rectangle`, `disk`, `sphere`, `tube` with `normalize`, `spread`, `twoSided`, `visibleInCamera`, `castsShadow`. Spot `PointLight` also accepts `castsShadow`. |
 | Sky, sun, studio lighting | `generateEnvironment`, then `environment.skyLight` | HDR panorama from a recipe of layers. |
-| Look at one asset alone | `previewAsset` | `views` contact sheet, `shading` (`scene`, `clay`, `matcap`, `normals`, `uvCheck`), `cavity`, `wireframe`, `grid`, `material`. |
+| Look at one asset alone | `previewAsset` | `views` contact sheet, `shading` (`scene`, `clay`, `matcap`, `normals`, `uvCheck`), `cavity`, `wireframe`, `grid`, `material`, plus optional path tracing (`samples`, `bounces`, `denoise`, `clamp`). |
 
 Look up an operation's fields before first use (`findTools`, or `formNodes` for form nodes). Unknown fields are rejected with the list of fields the node does take.
 
@@ -157,4 +158,4 @@ Emission is radiance: 1 to 3 reads as a screen, 10 to 40 as a lamp face, hundred
 - [references/surfaces.md](references/surfaces.md): texture graph patterns, displacement from height maps, the material library, emission maps, studio and night skies, and captured environments. Read it when a surface or the light needs work.
 - `meridian-sculpting`: sculpting brushes, multiresolution, dynamic topology, voxel and quad remeshing, manual retopology, UV editing, detail baking and layered surface painting.
 
-Full guides: `meridian docs GeneratedModels`, `PolygonModeling`, `Modifiers`, `Curves`, `MeshTools`, `Remeshing`, `UVEditing`, `Sculpting`, `Multires`, `Baking`, `SurfacePainting`, `Grooming`, `ModelingViews`, `Materials`, `TextureGraphs`, `HighResolutionTextures`, `Environments`, `DenseModels` and `GeometryDetail`.
+Full guides: `meridian docs GeneratedModels`, `meridian docs PolygonModeling`, `meridian docs Modifiers`, `meridian docs Curves`, `meridian docs MeshTools`, `meridian docs Remeshing`, `meridian docs UVEditing`, `meridian docs Sculpting`, `meridian docs Multires`, `meridian docs Baking`, `meridian docs SurfacePainting`, `meridian docs Grooming`, `meridian docs ModelingViews`, `meridian docs Materials`, `meridian docs AreaLights`, `meridian docs TextureGraphs`, `meridian docs HighResolutionTextures`, `meridian docs Environments`, `meridian docs DenseModels` and `meridian docs GeometryDetail`.

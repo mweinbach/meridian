@@ -36,6 +36,13 @@ public final class DirectMetalRenderer {
     private var faceted: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
     /// And for draws with active principled PBR material layers.
     private var principled: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    /// Lazily compiled pipelines for scenes with analytic area lights or local shadow casters.
+    private var areaLibrary, areaPrincipledLibrary: (any MTLLibrary)?
+    private var areaShadow: (any MTLRenderPipelineState)?
+    private var areaSurface: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    private var areaPrincipled: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    private var localShadowAtlas: (any MTLTexture)?
+    private var activeArea: (lights: MetalAreaLights, address: MTLGPUAddress)?
     /// What draws modeling views, made when a frame first has one.
     private var modeling: (surface: any MTLRenderPipelineState, guide: any MTLRenderPipelineState, assets: MetalModelingAssets)?
     private var modelingGuide: MetalTargets?
@@ -54,6 +61,7 @@ public final class DirectMetalRenderer {
     private var next = 0
     private var meshes = MetalGeometryCache()
     private var textures = MetalTextureCache()
+    private let volumeCache = MetalVolumeCache()
     public var textureResidency: TextureResidency { textures.metrics }
     /// Bytes of live meshes copied to the GPU for the last frame recorded:
     /// the pages that changed since its submission slot last drew them.
@@ -170,6 +178,46 @@ public final class DirectMetalRenderer {
         let made = (plain: try make("surfacePrincipled"), lit: try make("surfaceLitPrincipled"))
         principled = (made.plain, made.lit)
         return lit ? made.lit : made.plain
+    }
+
+    private func areaBaseLibrary() throws -> any MTLLibrary {
+        if let areaLibrary { return areaLibrary }
+        let lib = try Self.library(compiler, "Meridian area lights", meridianAreaLightSource)
+        areaLibrary = lib
+        return lib
+    }
+
+    private func areaShadowPipeline() throws -> any MTLRenderPipelineState {
+        if let areaShadow { return areaShadow }
+        let lib = try areaBaseLibrary()
+        let p = try Self.pipeline(compiler, lib, vertex: "localShadowVertex", fragment: "shadowFragment",
+                                  format: .invalid, layout: MetalMesh.descriptor())
+        areaShadow = p
+        return p
+    }
+
+    private func areaSurfacePipeline(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? areaSurface.lit : areaSurface.plain { return made }
+        let lib = try areaBaseLibrary()
+        let name = lit ? "surfaceLitArea" : "surfaceArea"
+        let p = try Self.pipeline(compiler, lib, vertex: "geometry", fragment: name, layout: MetalMesh.descriptor())
+        if lit { areaSurface.lit = p } else { areaSurface.plain = p }
+        return p
+    }
+
+    private func areaPrincipledPipeline(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? areaPrincipled.lit : areaPrincipled.plain { return made }
+        let lib: any MTLLibrary
+        if let cached = areaPrincipledLibrary {
+            lib = cached
+        } else {
+            lib = try Self.library(compiler, "Meridian principled area lights", meridianPrincipledAreaSource)
+            areaPrincipledLibrary = lib
+        }
+        let name = lit ? "surfaceLitPrincipledArea" : "surfacePrincipledArea"
+        let p = try Self.pipeline(compiler, lib, vertex: "geometry", fragment: name, layout: MetalMesh.descriptor())
+        if lit { areaPrincipled.lit = p } else { areaPrincipled.plain = p }
+        return p
     }
 
     private func modelingViews() throws -> (surface: any MTLRenderPipelineState, guide: any MTLRenderPipelineState,
@@ -331,7 +379,9 @@ public final class DirectMetalRenderer {
         let table = frame.table
         table.setAddress(uniforms, index: 1)
         let lights = lit?.set.isEmpty == false
-        let surface = lights ? surfaceLit : surface, strand = lights ? strandLit : strand
+        let useArea = target != nil && activeArea?.lights.isEmpty == false
+        let surface = useArea ? try areaSurfacePipeline(lit: lights) : (lights ? surfaceLit : surface)
+        let strand = lights ? strandLit : strand
         if let target {
             frame.use(target.color)
             table.setTexture(try texture(panorama, frame: frame), index: 6)
@@ -342,6 +392,11 @@ public final class DirectMetalRenderer {
             if let lit { table.setAddress(lit.address, index: 3) }
             table.setTexture((emitterAtlas ?? shadowMap).gpuResourceID, index: 12)
             table.setTexture((emitterTiles?.texture ?? noTiles).gpuResourceID, index: 13)
+            if let activeArea, !activeArea.lights.isEmpty {
+                table.setAddress(activeArea.address, index: 5)
+                let atlas = activeArea.lights.castsShadows ? (localShadowAtlas ?? shadowMap) : shadowMap
+                table.setTexture(atlas.gpuResourceID, index: 14)
+            }
             if !overlay {
                 encoder.setRenderPipelineState(sky)
                 encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
@@ -377,16 +432,26 @@ public final class DirectMetalRenderer {
                 }
                 encoder.setDepthStencilState(layer == .opaque ? opaqueDepth : layer == .whitewater ? foamDepth : readDepth)
             }
+            let isFluidOrGlass = draw.material.kind == .water || draw.material.kind == .liquid || draw.material.kind == .glass
             let wanted = draw.material.boxBlend != nil ? 1
                 : draw.material.forked ? 2
                 : draw.sceneFaceted ? 3
-                : draw.material.usesPrincipledRaster ? 4 : 0
+                : draw.material.usesPrincipledRaster ? 4
+                : (useArea && lights && isFluidOrGlass) ? 5 : 0
             if target != nil && layer == .opaque && variant != wanted {
                 variant = wanted
-                encoder.setRenderPipelineState(variant == 1 ? try boxedSurface(lit: lights)
-                                               : variant == 2 ? try forkedSurface(lit: lights)
-                                               : variant == 3 ? try facetedSurface(lit: lights)
-                                               : variant == 4 ? try principledSurface(lit: lights) : surface)
+                let nextPipeline: any MTLRenderPipelineState
+                if variant == 4 && useArea {
+                    nextPipeline = try areaPrincipledPipeline(lit: lights)
+                } else if variant == 5 {
+                    nextPipeline = try areaSurfacePipeline(lit: false)
+                } else {
+                    nextPipeline = variant == 1 ? try boxedSurface(lit: lights)
+                        : variant == 2 ? try forkedSurface(lit: lights)
+                        : variant == 3 ? try facetedSurface(lit: lights)
+                        : variant == 4 ? try principledSurface(lit: lights) : surface
+                }
+                encoder.setRenderPipelineState(nextPipeline)
             }
             let blended = variant == 1
             if blended { table.setAddress(frame.store(BoxUniforms(draw)), index: 4) }
@@ -448,6 +513,32 @@ public final class DirectMetalRenderer {
         }
     }
 
+    private func encodeLocalShadows(_ areaLights: MetalAreaLights, frame: DirectFrame) throws {
+        guard areaLights.castsShadows else { return }
+        if localShadowAtlas == nil { localShadowAtlas = try MetalAreaLights.atlas(device: device) }
+        let shadowPipe = try areaShadowPipeline()
+        let encoder = try renderPass(frame, color: nil, depth: localShadowAtlas, label: "Local shadows", after: .all)
+        defer { encoder.endEncoding() }
+        encoder.setRenderPipelineState(shadowPipe)
+        encoder.setDepthStencilState(reversedDepth)
+        let table = frame.table
+        for view in areaLights.views {
+            encoder.setViewport(MetalAreaLights.viewport(view))
+            encoder.setScissorRect(MetalAreaLights.scissor(view))
+            table.setAddress(frame.store(view.slot), index: 1)
+            for draw in view.casters {
+                let mesh = try meshes.resource(for: draw.mesh, device: device, poses: frame.poses, live: frame.live)
+                frame.use(mesh.vertices)
+                frame.use(mesh.indices)
+                table.setAddress(mesh.vertices.gpuAddress, index: 0)
+                table.setAddress(frame.store(ObjectUniforms(draw)), index: 2)
+                let albedo = draw.material.alphaCutoff > 0 ? draw.material.albedo : nil
+                table.setTexture(try texture(albedo, frame: frame), index: 0)
+                Self.submit(draw, mesh, to: encoder)
+            }
+        }
+    }
+
     /// Draws the whole mesh, or the runs of a live mesh the view can see.
     /// `each` is told the first triangle of a run before it is drawn.
     private static func submit(_ draw: Draw, _ mesh: MetalMesh, to encoder: any MTL4RenderCommandEncoder,
@@ -474,7 +565,7 @@ public final class DirectMetalRenderer {
         encoder.endEncoding()
     }
 
-    private func encode(_ plan: MetalFrame, settings: RenderSettings, metalFX: Bool, headroom: Float = 0,
+    private func encode(_ plan: MetalFrame, volumes: [RenderVolume], settings: RenderSettings, metalFX: Bool, headroom: Float = 0,
                         into frame: DirectFrame) throws -> any MTLTexture {
         if metalFX {
             guard settings.scale < 1, settings.renderWidth < settings.width || settings.renderHeight < settings.height else {
@@ -544,6 +635,8 @@ public final class DirectMetalRenderer {
         }
         try encodeEmitterShadows(plan.emitters, frame: frame)
         if let atlas = emitterAtlas { frame.use(atlas) }
+        try encodeLocalShadows(plan.areaLights, frame: frame)
+        if plan.areaLights.castsShadows, let atlas = localShadowAtlas { frame.use(atlas) }
         for emitters in [plan.emitters, plan.reflectedEmitters].compactMap({ $0 })
         where emitters.set.tiles.contains(where: { $0 != nil }) {
             if emitterTiles == nil { emitterTiles = try MetalEmitterTiles(device: device) }
@@ -552,7 +645,10 @@ public final class DirectMetalRenderer {
         frame.use(emitterTiles?.texture ?? noTiles)
         let glow = (plan.emitters.set, frame.store(plan.emitters.uniforms))
         lit = plan.reflectedEmitters.map { ($0.set, frame.store($0.uniforms)) } ?? glow
-        defer { lit = nil }
+        let mainArea: (MetalAreaLights, MTLGPUAddress)? = plan.areaLights.isEmpty ? nil
+            : (plan.areaLights, frame.store(plan.areaLights.uniforms))
+        activeArea = plan.reflectedAreaLights.flatMap { $0.isEmpty ? nil : ($0, frame.store($0.uniforms)) }
+        defer { lit = nil; activeArea = nil }
         if let reflection = plan.reflection {
             if reflected?.color.width != plan.reflectionWidth || reflected?.color.height != plan.reflectionHeight {
                 reflected = try MetalTargets(width: plan.reflectionWidth, height: plan.reflectionHeight, device: device)
@@ -563,21 +659,24 @@ public final class DirectMetalRenderer {
             reflected = nil
         }
         lit = glow
-        let scaleNext = metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty
+        activeArea = mainArea
+        let hasVolumes = !volumes.isEmpty
+        let keepDepth = plan.keepDepth || hasVolumes
+        let scaleNext = metalFX && !hasVolumes && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty
         let views = !plan.modeled.isEmpty && MetalModelingAssets.isSupported(device)
         try draw(plan.draws, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
                  panorama: plan.panorama, shoreline: plan.shoreline, label: "HDR scene",
                  beforeScale: scaleNext && !plan.hasTransmission && !views,
-                 saveDepth: plan.keepDepth || plan.hasTransmission)
+                 saveDepth: keepDepth || plan.hasTransmission)
         try drawModeling(plan, frame: frame, uniforms: main, settings: settings, headroom: headroom,
-                         beforeScale: scaleNext && !plan.hasTransmission, saveDepth: plan.keepDepth || plan.hasTransmission)
+                         beforeScale: scaleNext && !plan.hasTransmission, saveDepth: keepDepth || plan.hasTransmission)
         let hasMoreTranslucent = !plan.translucent.isEmpty
         if !plan.oceans.isEmpty {
             let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
             let more = !plan.liquids.isEmpty || !plan.whitewater.isEmpty || !plan.panes.isEmpty || hasMoreTranslucent
             try draw(plan.oceans, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
                      panorama: plan.panorama, shoreline: plan.shoreline, label: "Shallow ocean transmission", beforeScale: scaleNext && !more,
-                     saveDepth: plan.keepDepth || more, overlay: true, backdrop: background)
+                     saveDepth: keepDepth || more, overlay: true, backdrop: background)
         }
         if let glass = try post.refraction(targets!.color, frame: plan, draw: {
             try fullscreen($0, frame: frame)
@@ -588,7 +687,7 @@ public final class DirectMetalRenderer {
             let afterLiquid = !plan.whitewater.isEmpty || !plan.panes.isEmpty || hasMoreTranslucent
             try draw(plan.liquids, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
                      label: "Liquid transmission", beforeScale: scaleNext && !afterLiquid,
-                     saveDepth: plan.keepDepth || afterLiquid,
+                     saveDepth: keepDepth || afterLiquid,
                      overlay: true, backdrop: glass.background, exits: glass.exit)
         }
         let foamBed = try post.contactDepth(targets!.depth,frame:plan) { try fullscreen($0,frame:frame) }
@@ -599,27 +698,47 @@ public final class DirectMetalRenderer {
         if !plan.whitewater.isEmpty && plan.foamOrder != .afterGlass {
             try draw(plan.whitewater, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
                      label: "Aerated water", beforeScale: scaleNext && plan.panes.isEmpty && !hasMoreTranslucent,
-                     saveDepth: plan.keepDepth || !plan.panes.isEmpty || hasMoreTranslucent, overlay: true,
+                     saveDepth: keepDepth || !plan.panes.isEmpty || hasMoreTranslucent, overlay: true,
                      backdrop: foamBed, paneGuide: guide)
         }
         if !plan.panes.isEmpty {
             let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
             try draw(plan.panes, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
                      label: "Window transmission", beforeScale: scaleNext && plan.foamOrder == .beforeGlass && !hasMoreTranslucent,
-                     saveDepth: plan.keepDepth || plan.foamOrder != .beforeGlass || hasMoreTranslucent,
+                     saveDepth: keepDepth || plan.foamOrder != .beforeGlass || hasMoreTranslucent,
                      overlay: true, backdrop: background)
         }
         if hasMoreTranslucent {
             let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
             try draw(plan.translucent, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
                      label: "Principled transmission", beforeScale: scaleNext && plan.foamOrder == .beforeGlass,
-                     saveDepth: plan.keepDepth || plan.foamOrder != .beforeGlass,
+                     saveDepth: keepDepth || plan.foamOrder != .beforeGlass,
                      overlay: true, backdrop: background)
         }
         if plan.foamOrder != .beforeGlass {
             try draw(plan.whitewater, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
-                     label: "Foreground spray", beforeScale: scaleNext, saveDepth: plan.keepDepth,
+                     label: "Foreground spray", beforeScale: scaleNext, saveDepth: keepDepth,
                      overlay: true, backdrop: foamBed)
+        }
+        if hasVolumes {
+            let prepared = try volumeCache.prepare(volumes, device: device)
+            let pso = try volumeCache.directPipeline(compiler: compiler)
+            let encoder = try renderPass(frame, color: targets!.color, depth: nil, label: "Smoke volumes",
+                                         after: .fragment, overlay: true)
+            encoder.setRenderPipelineState(pso)
+            frame.use(targets!.depth)
+            frame.table.setAddress(main, index: 0)
+            frame.table.setAddress(frame.store(prepared.batch), index: 1)
+            frame.table.setTexture(targets!.depth.gpuResourceID, index: 0)
+            for i in 0..<prepared.textures.count {
+                frame.use(prepared.textures[i])
+                frame.table.setTexture(prepared.textures[i].gpuResourceID, index: 1 + i)
+            }
+            encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+            if metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty {
+                encoder.barrier(afterStages: .fragment, beforeQueueStages: .all)
+            }
+            encoder.endEncoding()
         }
         let color = try post.optics(targets!, frame: plan, usage: usage) {
             try fullscreen($0, frame: frame, beforeScale: metalFX && plan.overlays.isEmpty)
@@ -659,8 +778,9 @@ public final class DirectMetalRenderer {
                                             filtered: scene.bloomEnabled)
         var committed = false
         defer { if !committed { distantCache.reset() } }
-        try frame.record(plan, outputUniforms: output.filtered ? 1 + output.bands.count : 0) {
-            let color = try encode(plan, settings: settings, metalFX: metalFX, into: frame)
+        let volUniforms = scene.volumes.isEmpty ? 0 : 8
+        try frame.record(plan, outputUniforms: (output.filtered ? 1 + output.bands.count : 0) + volUniforms) {
+            let color = try encode(plan, volumes: scene.volumes, settings: settings, metalFX: metalFX, into: frame)
             for band in output.bands { frame.use(band.buffer) }
             try post.capture(color, to: output, draw: { try fullscreen($0, frame: frame) }, copy: frame.copyForReadback)
         }
@@ -686,8 +806,9 @@ public final class DirectMetalRenderer {
         let enabled = scene.bloomEnabled
         var committed = false
         defer { if !committed { distantCache.reset() } }
-        let destination: MetalPresentation.Surface? = try frame.record(plan, outputUniforms: enabled ? 2 : 1) {
-            let color = try encode(plan, settings: settings, metalFX: metalFX, headroom: headroom, into: frame)
+        let volUniforms = scene.volumes.isEmpty ? 0 : 8
+        let destination: MetalPresentation.Surface? = try frame.record(plan, outputUniforms: (enabled ? 2 : 1) + volUniforms) {
+            let color = try encode(plan, volumes: scene.volumes, settings: settings, metalFX: metalFX, headroom: headroom, into: frame)
             guard let target = output.acquire() else { return nil }
             if let drawable = target.drawable { frame.command.useResidencySet(drawable.layer.residencySet) }
             try post.present(color, to: target.texture, enabled: enabled,

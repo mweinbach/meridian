@@ -43,7 +43,8 @@ struct Catalog: Encodable {
     static let light = Operation("A world light or an entity-local fixture.", required: ["position"], [
         "position": "[x,y,z]", "color": "[r,g,b] in 0...65504, default white",
         "intensity": "float in 0...1e9, default 20", "radius": "cutoff in 0.001...1e6 meters, default 10",
-        "cone": "optional spot cone with direction and half angles"
+        "cone": "optional spot cone with direction and half angles",
+        "castsShadow": "boolean, default false in raster (spot lights only); true in path tracers unless false"
     ])
     static let cone = Operation("Soft spotlight. Inner angle must be below the outer angle.", required: ["direction"], [
         "direction": "nonzero axis pointing out of the fixture",
@@ -459,6 +460,8 @@ struct Catalog: Encodable {
         .merging(Catalog.rigCommands) { a, _ in a }
         .merging(Catalog.deformableCommands) { a, _ in a }
         .merging(Catalog.cellFractureCommands) { a, _ in a }
+        .merging(Catalog.smokeCommands) { a, _ in a }
+        .merging(Catalog.areaLightCommands) { a, _ in a }
         .merging(Catalog.generatorCommands) { a, _ in a }
         .merging(Catalog.environmentCommands) { a, _ in a }
         .merging(Catalog.formCommands) { a, _ in a }

@@ -92,12 +92,15 @@ struct JobFailure: Error, CustomStringConvertible {
         return report
     }
     let shot = plan.item.shot == nil ? nil : game.currentShot, startTick = game.playback?.tick
+    let env = game.currentEnvironment
+    let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
     let target = try movieTarget(plan, base: base)
     let clock = ContinuousClock(), start = clock.now
     var last = start
     let made = try await AppleMovie.export(game, to: target, frames: frames, settings: plan.settings(for: shot), ticks: ticks,
                                            fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio,
-                                           codec: plan.codec, transform: plan.transform(for: shot), hdr: plan.hdr,
+                                           codec: plan.codec, transform: plan.transform(for: shot, environment: env), hdr: plan.hdr,
+                                           grade: plan.item.grade ?? shot?.grade, assetRoot: lutRoot,
                                            progress: { frame, count in
         JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
                                                   seconds: lap(clock, &last)))
@@ -138,9 +141,12 @@ struct JobFailure: Error, CustomStringConvertible {
     }
     let player = try RenderEdit.player(plan, game: game)
     try RenderEdit.attachCaches(plan, player: player, game: game, base: base)
+    let editTransform = plan.transform(forEdit: player.edit, environment: game.currentEnvironment)
+    let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
     let made = try await AppleEditMovie.export(player, base: game, to: target, frames: frames, settings: plan.settings, fps: plan.fps,
                                                shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
-                                               transform: plan.transform, hdr: plan.hdr, animatic: plan.animatic,
+                                               transform: editTransform, hdr: plan.hdr, animatic: plan.animatic,
+                                               grade: plan.item.grade, assetRoot: lutRoot,
                                                progress: { frame, count in
         JobOutput.emit("progress", RenderProgress(item: item, name: plan.name, frame: frame, frames: count, written: true,
                                                   seconds: lap(clock, &last)))

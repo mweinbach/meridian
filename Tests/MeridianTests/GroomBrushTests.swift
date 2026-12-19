@@ -535,4 +535,51 @@ final class GroomBrushTests: XCTestCase {
         print(String(format: "BENCHMARK add %d guides: %.2f ms", warmAdd.added, addMs))
         XCTAssertGreaterThanOrEqual(warmAdd.added, 800)
     }
+
+    func testRepeatedCutScaleDriftBelowOneFiftieth() throws {
+        let head1 = try ShapeRecipe(kind: "sphere", radius: 0.14, segments: 24).build()
+        let base1 = try HairGroom.grow(
+            GroomGrowth(count: 24, length: 0.1, points: 6, width: 0.012,
+                        facing: V3(0, 1, 0), facingMin: 0.5, seed: 11),
+            on: GroomSurface(head1)
+        )
+        let size: Float = 0.28
+        func runRepeatedCuts(scale s: Float, pinned: Float?) throws -> HairGroom {
+            let scaledMesh = Mesh(
+                vertices: head1.vertices.map { Vertex(position: $0.position * s, normal: $0.normal, uv: $0.uv) },
+                indices: head1.indices
+            )
+            let surf = GroomSurface(scaledMesh)
+            var g = HairGroom(
+                origin: base1.origin * s,
+                guides: base1.guides.map {
+                    HairGroom.Guide(points: $0.points.map { $0 * s }, width: $0.width * s,
+                                    pinned: pinned, response: pinned == nil ? 0 : 0.6)
+                }
+            )
+            for k in 0..<5 {
+                let y: Float = 0.24 - Float(k) * 0.03
+                let brush = BrushStroke(samples: [BrushSample(V3(0, y * s, 0))], radius: 0.18 * s, strength: 1)
+                g = try g.applying(GroomStroke(tool: .cut, brush: brush), on: surf).groom
+                try g.validate()
+                _ = try g.build()
+            }
+            return g
+        }
+        for pinned: Float? in [nil, 0.5] {
+            let ref = try runRepeatedCuts(scale: 1, pinned: pinned)
+            let cap100: Float = pinned == nil ? 5.5e-5 : 6.5e-5
+            let cap128: Float = pinned == nil ? 7.0e-5 : 8.5e-5
+            for (s, cap) in [(Float(1.0 / 100.0), cap100), (Float(1.0 / 128.0), cap128)] {
+                let got = try runRepeatedCuts(scale: s, pinned: pinned)
+                var worst: Float = 0
+                for (a, b) in zip(ref.guides, got.guides) {
+                    let la = zip(a.points, a.points.dropFirst()).reduce(Float(0)) { $0 + length($1.1 - $1.0) }
+                    let lb = zip(b.points, b.points.dropFirst()).reduce(Float(0)) { $0 + length($1.1 - $1.0) } / s
+                    worst = max(worst, abs(la - lb) / size)
+                }
+                XCTAssertLessThan(worst, cap, "pinned=\(String(describing: pinned)) scale=1/\(Int((1 / s).rounded())) drift=\(worst)")
+            }
+        }
+    }
 }

@@ -1079,9 +1079,9 @@ public struct GroomSession: Sendable {
             let delta = amount * (effW - prevW)
             let initLen = initialLength[g]
             let targetSeg = max(initialSegLen[g], initLen * 0.01)
-            // A share of the guide's own length, so a groom at any scale shrinks alike; the floor only keeps
-            // the last segment well above the 1e-7 m that validate() refuses.
-            let minLen = max(initLen * 0.05, 1e-6)
+            // A share of the guide's own length, so a groom at any scale shrinks alike; the floor only stays
+            // just above the 1e-7 m segment that validate() requires (and BoundGroom's free-span floor).
+            let minLen = max(initLen * 0.05, Self.minValidGuideLength(for: guides[g]))
             if delta > 0 {
                 growGuide(g, by: delta, targetSeg: targetSeg)
             } else {
@@ -1121,6 +1121,29 @@ public struct GroomSession: Sendable {
         markMoved(g)
     }
 
+    /// Smallest segment length that stays strictly above `HairGroom.validate()`'s `1e-7 m` floor
+    /// even after `Float` rounding around `origin`.
+    private static func minValidSegmentLength(near origin: V3) -> Float {
+        let maxCoord = max(abs(origin.x), max(abs(origin.y), abs(origin.z)))
+        return max(1.1e-7, 1.0e-7 + maxCoord * Float.ulpOfOne * 4)
+    }
+
+    /// Smallest total guide length that satisfies both `HairGroom.validate()` (`> 1e-7 m`)
+    /// and `BoundGroom.init` (`> 1e-8 m` per free simulation span when `guide.mobile`).
+    private static func minValidGuideLength(for guide: HairGroom.Guide) -> Float {
+        let root = guide.points[0]
+        let maxCoord = max(abs(root.x), max(abs(root.y), abs(root.z)))
+        let ulpPad = maxCoord * Float.ulpOfOne * 4
+        var floor = max(1.1e-7, 1.0e-7 + ulpPad)
+        if guide.mobile {
+            let freeFraction = max(1e-4, 1 - (guide.pinned ?? 0))
+            let spanFloor = max(1.1e-8, 1.0e-8 + ulpPad)
+            let rigFloor = Float(GroomRig.spans) * spanFloor / freeFraction
+            if rigFloor > floor { floor = rigFloor }
+        }
+        return floor
+    }
+
     private mutating func shrinkGuide(_ g: Int, by amount: Float, minLen: Float, targetSeg: Float) {
         var pts = guides[g].points
         let oldCount = pts.count
@@ -1151,11 +1174,12 @@ public struct GroomSession: Sendable {
             }
         }
         // Collapse a tiny trailing stub if one remains and the guide still has interior points.
+        let segFloor = Self.minValidSegmentLength(near: pts[pts.count - 1])
         while pts.count > 2 {
             let tail = length(pts[pts.count - 1] - pts[pts.count - 2])
-            if tail < max(targetSeg * 0.2, 1e-6) {
+            if tail < max(targetSeg * 0.2, segFloor) {
                 let tip = pts.removeLast()
-                if length(tip - pts[pts.count - 2]) > 1e-6 {
+                if length(tip - pts[pts.count - 2]) > segFloor {
                     pts[pts.count - 1] = tip
                 }
             } else {
@@ -1265,7 +1289,7 @@ public struct GroomSession: Sendable {
                         guard let t = Self.segmentConeEntry(pts[i], pts[i + 1], eye: cone.eye, dir: cone.dir, slope: cone.slope) else { continue }
                         if i > bestSeg || (i == bestSeg && t >= bestT) { break }
                         let hit = mix(pts[i], pts[i + 1], t)
-                        if surface.tree.blocks(from: cone.eye, to: hit, margin: max(1e-6, cone.depth * 1e-4)) { continue }
+                        if surface.tree.blocks(from: cone.eye, to: hit, margin: max(1e-8, cone.depth * 1e-4)) { continue }
                         bestSeg = i
                         bestT = t
                         bestPoint = hit
@@ -1286,9 +1310,11 @@ public struct GroomSession: Sendable {
             }
             guard bestSeg < pts.count - 1 else { continue }
             var cut = Array(pts.prefix(bestSeg + 1))
-            // A share of the guide's own length, so a groom at any scale cuts alike; the floor only keeps
-            // the stub well above the 1e-7 m segment that validate() refuses.
-            let minLen = max(initialLength[g] * 0.01, 1e-6)
+            // A share of the guide's own length, so a groom at any scale cuts alike; the floor only stays
+            // just above validate()'s 1e-7 m segment limit (and BoundGroom's free-span limit when mobile).
+            let guideFloor = Self.minValidGuideLength(for: guides[g])
+            let segFloor = Self.minValidSegmentLength(near: bestPoint)
+            let minLen = max(initialLength[g] * 0.01, guideFloor)
             let lastDist = length(bestPoint - cut[cut.count - 1])
             if cut.count == 1 {
                 if lastDist >= minLen {
@@ -1298,9 +1324,9 @@ public struct GroomSession: Sendable {
                     let stub = pts[0] + (dir == .zero ? V3(0, 1, 0) : dir) * min(minLen, length(pts[1] - pts[0]))
                     cut.append(stub)
                 }
-            } else if lastDist > max(initialSegLen[g] * 0.1, 1e-6) {
+            } else if lastDist > max(initialSegLen[g] * 0.1, segFloor) {
                 cut.append(bestPoint)
-            } else {
+            } else if length(bestPoint - cut[cut.count - 2]) > segFloor {
                 cut[cut.count - 1] = bestPoint
             }
             // Enforce total length >= minLen.

@@ -67,7 +67,7 @@ Every generated set registers `<name>/color`, `/normal`, `/orm` and, when asked,
 {"op":"captureEnvironment","name":"Shelf","position":[3,0.3,0.6],"mode":"raster","width":256,"exclude":["Vase"]}
 ```
 
-`users` returns `["Cup","Pebble","Vase"]`, and the second `set` changed all three. `assert` on `/visualMaterials/Glaze/roughness` proves the edit landed. `captureEnvironment` renders the scene in every direction from a point into an HDR you can use as `skyLight` for an object set there; `exclude` leaves that object out. `raster` mode at width 256 is quick; the default path-traced capture at 1024 is the quality setting. Built-in bases for `set`: `glass`, `gold`, `lamp`, `matte`, `plastic`, `rubber`, `skin`, `steel`, `stone`, `wood`.
+`users` returns `["Cup","Pebble","Vase"]`, and the second `set` changed all three. `assert` on `/visualMaterials/Glaze/roughness` proves the edit landed. `captureEnvironment` renders the scene in every direction from a point into an HDR you can use as `skyLight` for an object set there; `exclude` leaves that object out. `raster` mode at width 256 is quick; the default path-traced capture at 1024 is the quality setting. Built-in bases for `set`: `carPaint`, `ceramic`, `clearGlass`, `frostedGlass`, `glass`, `gold`, `jade`, `lamp`, `matte`, `plastic`, `rubber`, `skin`, `steel`, `stone`, `velvet`, `wax`, `wood`.
 
 **Light from surfaces at night.** A texture graph with an `emission` output written as EXR, and a named material with `emission` and `emissionStrength`. The path tracer lights the wall, floor and stone from both.
 
@@ -110,4 +110,4 @@ Emission maps stop at 1 in a PNG. List `emission` in `exr` and multiply the mask
 | Relief looks painted on, edges stay straight | The normal map alone does not move geometry. Displace a dense `generateMesh` with the `/height` map, or `displace` with `map` in a form. |
 | Metal looks like a blurred mirror of nothing | Metal shows its surroundings. Give it a studio or sky with structure, and roughness from a map. |
 
-For every field, run `meridian schema` and read `generateTexture`, `generateMaterial`, `material`, `generateEnvironment` and `captureEnvironment`; the guides are `meridian docs TextureGraphs`, `meridian docs Materials`, `meridian docs HighResolutionTextures` and `meridian docs Environments`.
+For every field, run `meridian schema` and read `generateTexture`, `generateMaterial`, `material`, `generateEnvironment` and `captureEnvironment`; the guides are `meridian docs TextureGraphs`, `meridian docs Materials`, `meridian docs AreaLights`, `meridian docs HighResolutionTextures` and `meridian docs Environments`.

@@ -49,7 +49,7 @@ A sculpt is a named asset stored in its own `.sculpt` file (written on `save`). 
 | Layered 3D surface painting | `paintSurface`, `paintStrokes`, `paintInfo`, `flattenPaint` | 6 channels, masks with baked/procedural generators, 3D strokes across seams, `flattenPaint` registers `<name>/<map>`. |
 | Hair grooming with brushes | `growGroom`, `groomStrokes`, `groomPreview` | Grow guides on a sculpt mask, face group or density map and brush with 9 tools (`comb`, `length`, `cut`, `puff`, `smooth`, `clump`, `part`, `add`, `delete`), reusing picture aiming and symmetry. Pair with `generateHairAtlas`. |
 | Turn a skin shape into a rig and bind | `skeleton`, `bind`, `weights`, `editWeights` | `skeleton` takes `fromShape` on a `skin` shape. See `meridian-animation` for posing. |
-| Inspect any asset from several sides | `previewAsset` | `views` sheet, `shading` (`scene`, `clay`, `matcap`, `normals`, `uvCheck`), `matcap`, `cavity`, `wireframe`, `grid`, `material`. |
+| Inspect any asset from several sides | `previewAsset` | `views` sheet, `shading` (`scene`, `clay`, `matcap`, `normals`, `uvCheck`), `matcap`, `cavity`, `wireframe`, `grid`, `material`, plus optional path tracing (`samples`, `bounces`, `denoise`, `clamp`). |
 
 ## How to work
 
@@ -151,4 +151,4 @@ A small stylized sprout-idol: skin graph base, sculpted snout and ear nubs, land
 - [references/retopo-and-uvs.md](references/retopo-and-uvs.md): voxel remesh, attribute transfer, quad retopology, manual retopology drawing on a target, UV seams, stack edits and `uvLayout`.
 - [references/bake-paint-and-rig.md](references/bake-paint-and-rig.md): `bakeDetail` and `multiresBake` maps, `paintSurface` layers and mask generators, `show` sheet aiming, `flattenPaint`, and rigging from a skin graph or with multires.
 
-Full guides: `meridian docs Sculpting`, `Multires`, `Remeshing`, `UVEditing`, `Baking`, `SurfacePainting`, `ModelingViews`, `Modifiers` and `Rigging`.
+Full guides: `meridian docs Sculpting`, `meridian docs Multires`, `meridian docs Remeshing`, `meridian docs UVEditing`, `meridian docs Baking`, `meridian docs SurfacePainting`, `meridian docs Grooming`, `meridian docs ModelingViews`, `meridian docs Modifiers` and `meridian docs Rigging`.

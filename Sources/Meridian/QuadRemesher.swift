@@ -105,7 +105,7 @@ enum QuadRemesher {
             var first = source
             // The surface's own sizes say how many times coarser than elsewhere the quads are at each vertex.
             for v in 0..<first.vertexCount { first.size[v] = plain * max(0.1, min(10, source.size[v])) }
-            var mesher = QuadWorkingMesher(first, ratio: 0.2, threads: threads)
+            var mesher = QuadWorkingMesher(first, ratio: 0.2, threads: threads, classifyNow: false)
             mesher.coarsen()
             note("measured on \(mesher.mesh.triangleCount) triangles")
             let bend = mesher.mesh.bending(), share = mesher.mesh.size.map { $0 / plain }
@@ -369,6 +369,55 @@ enum QuadRemesher {
                                 if bestWorst <= 2.80 { break }
                             }
                         }
+                    }
+                }
+                if bestWorst > 3.0 {
+                    let extraFactors = [0.995, 1.005, 0.985, 1.015, 0.97, 1.03, 0.95, 1.05, 0.93, 1.07, 0.92, 0.90, 0.88]
+                    var bestFound: (cage: QuadCage, cancelled: Int, aspect: Double, sharp: Int)?
+                    for keepRatio in [0.96, 0.92] {
+                        let sharpFloor = Int((Double(baseSharp) * keepRatio).rounded(.down))
+                        for fresh in [false, true] {
+                            for factor in extraFactors {
+                                var local = fresh ? QuadSeparation(solve) : sep
+                                let s = laidScale * factor
+                                guard let values = try? solve.rounded(scale: s, keeping: &local) else { continue }
+                                let (_, real) = solve.coordinates(values.map(Double.init), scale: s)
+                                guard var candGrid = try? QuadGrid(chart, raw: solve.raw(values), real: real) else { continue }
+                                guard abs(candGrid.quads / Double(wantedQuads) - 1) <= 0.12 else { continue }
+                                if !candGrid.flipped.isEmpty && candGrid.flipped.count <= 32 { _ = candGrid.untangle() }
+                                guard candGrid.flipped.count <= 4 else { continue }
+                                var cand = candGrid.cage(pinned: pinned)
+                                guard closeAndClean(&cand) == 0 else { continue }
+                                let cs = cand.sharpEdgeCount()
+                                guard cs >= sharpFloor else { continue }
+                                cand.untangle()
+                                let candCancelled = cand.cancelIrregularPairs()
+                                cand.settle(rounds: 4, threads: threads, onto: onSource)
+                                guard cand.unfold(rounds: 8, nearest: nearest) == 0 else { continue }
+                                guard cand.unclosedPlaces(symmetryAxis: plan.closeSymmetry ? plan.symmetryAxis : nil, planeOnly: planeOnly).isEmpty else { continue }
+                                polishLines(&cand)
+                                let cw = cand.worstAspect()
+                                guard cw < bestWorst - 1e-4 else { continue }
+                                let better: Bool
+                                if let prev = bestFound {
+                                    let nowOk = cw <= 2.95, prevOk = prev.aspect <= 2.95
+                                    if nowOk != prevOk { better = nowOk }
+                                    else if nowOk { better = cs > prev.sharp || (cs == prev.sharp && cw < prev.aspect - 1e-4) }
+                                    else { better = cw < prev.aspect - 1e-4 }
+                                } else {
+                                    better = true
+                                }
+                                if better { bestFound = (cand, candCancelled, cw, cs) }
+                                if cw <= 2.90 && cs >= baseSharp { break }
+                            }
+                            if let found = bestFound, found.aspect <= 2.95 { break }
+                        }
+                        if let found = bestFound, found.aspect <= 3.0 { break }
+                    }
+                    if let found = bestFound, found.aspect < bestWorst - 1e-4 {
+                        cage = found.cage
+                        cancelled = found.cancelled
+                        bestWorst = found.aspect
                     }
                 }
                 let samples = surfaceSamples()

@@ -43,7 +43,7 @@ struct USDStageWriter {
                 var track = USDTrack(id: id, parent: id == options.root ? nil : parent, first: time,
                                      matrices: USDCurve(tolerance: tolerance),
                                      deforms: options.deforming && Self.deforms(source, in: game),
-                                     light: source.light, visualMaterial: source.visualMaterial)
+                                     light: source.light, areaLight: source.areaLight, visualMaterial: source.visualMaterial)
                 if full, let light = world.light { track.lightCurves = USDLightCurves(tolerance: tolerance, cone: light.cone != nil) }
                 if options.cameras, source.camera != nil {
                     track.camera = USDCameraCurves(tolerance: tolerance ?? USDExportOptions.defaultTolerance, units: true, aspect: options.aspect)
@@ -59,14 +59,15 @@ struct USDStageWriter {
             var local = matrix
             if let parent = track.parent, let base = worlds[parent]?.inverse { local = matrix.then(base) }
             track.matrices.add(time, local.values)
+            if track.areaTransform == nil && track.areaLight != nil { track.areaTransform = local }
             USDTrack.record(world.hidden != true, at: time, in: &track.visible)
             track.lightCurves?.add(world.light, time: time)
             if track.camera != nil, let eye = game.cameraView(id) { track.camera?.add(eye, time: time, placement: false) }
             if track.skeleton != nil { try track.skeleton?.capture(world, in: game, time: time) }
             let restyled = full && (track.animatedLooks != nil || USDTrack.lookKey(world) != track.lookKey)
             if track.parts.isEmpty || track.deforms || restyled {
-                // A camera entity is never drawn, with or without `cameras`; its placeholder mesh would enclose the lens.
-                var draws = source.camera != nil ? [] : game.draws(for: world, eye: world.position)
+                // A camera entity or hidden standalone area light is never drawn; its placeholder mesh would enclose the lens or block the emitter.
+                var draws = (source.camera != nil || (source.areaLight != nil && source.hidden == true)) ? [] : game.draws(for: world, eye: world.position)
                 if track.parts.isEmpty && options.polygons {
                     track.polygon = try USDPolygonMesh(source, draws: draws, world: matrix, game: game, cage: options.subdivision)
                 }
@@ -211,6 +212,14 @@ struct USDStageWriter {
     private func writeEntity(_ id: String, start: Int, names: inout USDNames, children: [String: [String]], out: inout USDText) {
         guard let track = tracks[id] else { return }
         let name = names.unique(id)
+        let kids = children[id] ?? []
+        if let area = track.areaLight, track.parts.isEmpty, track.light == nil, track.camera == nil,
+           track.skeleton == nil, kids.isEmpty {
+            if options.lights {
+                USDLights.area(area, name: name, meridianId: id, transform: track.areaTransform, out: &out)
+            }
+            return
+        }
         let type = track.camera != nil ? "Camera" : track.skeleton != nil ? "SkelRoot" : "Xform"
         var schemas = ""
         if let skeleton = track.skeleton { schemas = skeleton.rootSchemas }
@@ -227,9 +236,11 @@ struct USDStageWriter {
         let skeleton = track.skeleton.map { _ in local.unique("Skeleton") }
         if let skeleton { track.skeleton?.binding(skeleton, out: &out) }
         let parts = track.parts.indices.map { local.unique("Geom\($0)") }
-        let kids = children[id] ?? []
         if let curves = track.lightCurves { curves.write(name: local.unique("Light"), out: &out) }
         else if let light = track.light { USDLights.point(light, name: local.unique("Light"), out: &out) }
+        if options.lights, let area = track.areaLight {
+            USDLights.area(area, name: local.unique("AreaLight"), out: &out)
+        }
         if let rig = track.skeleton, let skeleton {
             rig.write(skeleton, parts: track.parts, names: parts, out: &out)
         } else {

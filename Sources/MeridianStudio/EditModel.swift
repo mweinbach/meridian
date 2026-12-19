@@ -76,19 +76,22 @@ struct EditOperations {
             next.clips[i].trimEnd = value == 0 ? nil : value
         }
         let span = spans[index]
+        let sourceDelta = span.clip.speed.map { Int((Double(delta) * $0).rounded()) } ?? delta
         switch mode {
         case .ripple, .slip:
-            if tail { setTail(index, out: span.source.upperBound + delta) } else { setHead(index, in: span.source.lowerBound - delta) }
+            if tail { setTail(index, out: span.source.upperBound + sourceDelta) } else { setHead(index, in: span.source.lowerBound - sourceDelta) }
         case .roll:
             // The cut after a tail, or before a head, moves; the neighbour gives or takes the ticks.
             let cut = tail ? index : index - 1
             guard cut >= 0, cut + 1 < spans.count else {
-                if tail { setTail(index, out: span.source.upperBound + delta) } else { setHead(index, in: span.source.lowerBound - delta) }
+                if tail { setTail(index, out: span.source.upperBound + sourceDelta) } else { setHead(index, in: span.source.lowerBound - sourceDelta) }
                 return try checked(next)
             }
             let snapped = Self.snap(spans[cut].record.upperBound + delta, grid: grid) - spans[cut].record.upperBound
-            setTail(cut, out: spans[cut].source.upperBound + snapped)
-            setHead(cut + 1, in: spans[cut + 1].source.lowerBound + snapped)
+            let leftDelta = spans[cut].clip.speed.map { Int((Double(snapped) * $0).rounded()) } ?? snapped
+            let rightDelta = spans[cut + 1].clip.speed.map { Int((Double(snapped) * $0).rounded()) } ?? snapped
+            setTail(cut, out: spans[cut].source.upperBound + leftDelta)
+            setHead(cut + 1, in: spans[cut + 1].source.lowerBound + rightDelta)
         }
         return try checked(next)
     }

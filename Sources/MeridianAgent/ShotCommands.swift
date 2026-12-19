@@ -18,16 +18,49 @@ extension Catalog {
         "lens": "lens override", "shadowRadius": "sun shadow half width in meters 0.1...1000",
         "hide": "entity IDs hidden during the shot", "show": "entity IDs shown during the shot"
     ])
-    static let editClip = Operation("One clip: a sequence shot or tick range, trimmed, with an optional transition in.",
+    static let editClip = Operation("One clip: a sequence shot or tick range, trimmed, with an optional transition in, speed and per-clip grade.",
                                     required: ["sequence"], [
         "name": "label", "sequence": "source sequence", "shot": "shot of the sequence; or give start and end",
         "start": "first source tick", "end": "tick after the last", "trimStart": "ticks removed from the head",
         "trimEnd": "ticks removed from the tail", "dissolve": "cross-dissolve ticks from the previous clip, which runs on past its out",
-        "fadeIn": "ticks fading up from black", "fadeOut": "ticks fading down to black"
+        "fadeIn": "ticks fading up from black", "fadeOut": "ticks fading down to black",
+        "speed": "playback speed multiplier 0.1...16.0; default 1.0",
+        "grade": "optional per-clip compositeStack object applied before blending; see setGrade"
+    ])
+    static let editOverlay = Operation("A timed text title or image overlay composited over an edit in display space.",
+                                       required: ["kind", "start", "duration"], [
+        "name": "label", "kind": "text or image",
+        "start": "first 60 Hz record tick, >= 0", "duration": "length in 60 Hz record ticks, >= 1",
+        "fadeIn": "fade-in length in record ticks, >= 0", "fadeOut": "fade-out length in record ticks, >= 0",
+        "opacity": "peak opacity 0...1, default 1.0",
+        "position": "normalized [x, y] in 0...1 (top-left origin); default [0.5, 0.85] for text, [0.5, 0.5] for image",
+        "anchor": "center (default), topLeft, topRight, bottomLeft or bottomRight",
+        "text": "text string 1...500 characters (required for kind text; supports \\n line breaks)",
+        "fontSize": "font height in px at 1080p reference height, 8...256, default 48",
+        "color": "sRGB [r, g, b] in 0...1, default [1, 1, 1]",
+        "background": "optional sRGB [r, g, b] pill tint in 0...1",
+        "backgroundOpacity": "background pill opacity 0...1, default 0",
+        "padding": "text padding in px at 1080p reference height, 0...64, default 0",
+        "texture": "registered texture asset key (required for kind image)",
+        "scale": "image height as fraction of frame height, 0.01...4.0, default 0.25"
+    ])
+    static let editAudioClip = Operation("An extra audio clip mixed into an edit's 48 kHz stereo soundtrack.",
+                                         required: ["audio", "start"], [
+        "name": "label", "audio": "registered sound asset key",
+        "start": "first 60 Hz record tick, >= 0",
+        "trimStart": "offset into the source audio clip in seconds, >= 0, default 0",
+        "duration": "length in 60 Hz record ticks, >= 1; omit for remainder of clip (or edit end when loop is true)",
+        "fadeIn": "fade-in length in record ticks, >= 0", "fadeOut": "fade-out length in record ticks, >= 0",
+        "gain": "linear gain multiplier 0...4, default 1.0",
+        "gainCurve": "optional curve object over clip-local ticks multiplying gain, clamped 0...4",
+        "loop": "wrap around the source clip until duration or edit end, default false"
     ])
     static let sceneEdit = Operation("An ordered cut of sequence shots and ranges, stored with the scene.", required: ["clips"], [
         "clips": "1...1024 editClip objects in record order", "fps": "conform rate 24 (default), 25, 30 or 60",
-        "handles": "default handle ticks for shot renders and conform exports, 0...216000"
+        "handles": "default handle ticks for shot renders and conform exports, 0...216000",
+        "grade": "optional master compositeStack object applied once after clip blending and before overlays",
+        "overlays": "optional array of up to \(EditOverlay.maximumCount) editOverlay objects",
+        "audioTracks": "optional array of up to \(EditAudioClip.maximumCount) editAudioClip objects"
     ])
     private static let move: [String: String] = [
         "sequence": "sequence to key", "kind": "dolly | crane | orbit | lookAt | follow | shake | focusPull",
@@ -73,14 +106,18 @@ extension Catalog {
 }
 
 struct EditSample: Encodable {
-    struct Clip: Encodable { let clip: Int; let name, sequence: String; let shot: String?; let source, record: [Int] }
-    struct Layer: Encodable { let clip: Int; let tick: Int; let weight: Double }
+    struct Clip: Encodable { let clip: Int; let name, sequence: String; let shot: String?; let source, record: [Int]; let speed: Double? }
+    struct Layer: Encodable { let clip: Int; let tick: Int; let sourceTick: Double; let weight: Double }
     struct Voice: Encodable { let clip: Int; let tick: Int; let gain: [Double] }
+    struct Overlay: Encodable { let index: Int; let name: String; let kind: EditOverlayKind; let opacity: Float }
+    struct AudioTrack: Encodable { let index: Int; let name: String; let audio: String; let gain: Float }
     let duration: Int
     let clips: [Clip]
     let tick: Int?
     let pictures: [Layer]?
     let sound: [Voice]?
+    let overlays: [Overlay]?
+    let audioTracks: [AudioTrack]?
 }
 
 struct ShotReport: Encodable {
@@ -96,6 +133,7 @@ extension AgentSession {
         do { return try shotCommand(op, a) }
         catch let error as TrackError { throw Fault(error.message) }
         catch let error as RenderJobError { throw Fault(error.message) }
+        catch let error as CompositeError { throw Fault(error.message) }
     }
 
     private func shotCommand(_ op: String, _ a: Arguments) throws -> any Encodable {
@@ -136,7 +174,24 @@ extension AgentSession {
                               focus: try subjects.map { try view.focus(on: $0, acceptableMM: limit) })
         case "edit":
             let name = try a.string("name")
-            let edit: Edit? = try a.patch("edit", nil, schema: Catalog.sceneEdit)
+            var edit: Edit? = try a.patch("edit", nil, schema: Catalog.sceneEdit)
+            if var parsed = edit {
+                func expandLUTs(_ stack: inout CompositeStack) throws {
+                    for i in stack.layers.indices {
+                        if case .lut3d(var lut) = stack.layers[i].kind, lut.path.hasPrefix("@") {
+                            lut.path = try expanded(lut.path)
+                            stack.layers[i].kind = .lut3d(lut)
+                        }
+                    }
+                }
+                if var master = parsed.grade { try expandLUTs(&master); parsed.grade = master }
+                for i in parsed.clips.indices where parsed.clips[i].grade != nil {
+                    var clipGrade = parsed.clips[i].grade!
+                    try expandLUTs(&clipGrade)
+                    parsed.clips[i].grade = clipGrade
+                }
+                edit = parsed
+            }
             try game.setEdit(edit, named: name)
             guard let edit else { return changed(edit) }
             let warnings = try edit.timeline(game.cutscenes).handleWarnings(edit.handles ?? 0)
@@ -145,14 +200,27 @@ extension AgentSession {
             reply["warnings"] = .array(warnings.map(JSON.string))
             return changed(JSON.object(reply))
         case "sampleEdit":
-            let timeline = try chosenEdit(a).timeline(game.cutscenes)
+            let chosen = try chosenEdit(a)
+            let timeline = try chosen.timeline(game.cutscenes)
             let tick = a.fields["tick"] == nil ? nil : try a.integer("tick", default: 0)
             if let tick, !(0..<timeline.duration).contains(tick) { throw Fault("tick must be 0..<\(timeline.duration)") }
+            let activeOverlays = tick.map { t in
+                EditOverlayRenderer.active(chosen.overlays, at: t).map {
+                    EditSample.Overlay(index: $0.index, name: $0.overlay.label, kind: $0.overlay.kind, opacity: $0.opacity)
+                }
+            }
+            let activeAudio = tick.map { t in
+                EditAudioMixer.active(chosen.audioTracks, at: t, editDuration: timeline.duration, sound: game.sound).map {
+                    EditSample.AudioTrack(index: $0.index, name: $0.track.label, audio: $0.track.audio, gain: $0.gain)
+                }
+            }
             return EditSample(duration: timeline.duration, clips: timeline.spans.map {
                 EditSample.Clip(clip: $0.index, name: $0.clip.label, sequence: $0.clip.sequence, shot: $0.clip.shot,
-                                source: [$0.source.lowerBound, $0.source.upperBound], record: [$0.record.lowerBound, $0.record.upperBound])
-            }, tick: tick, pictures: tick.map { timeline.layers(at: $0).map { EditSample.Layer(clip: $0.clip, tick: $0.tick, weight: $0.weight) } },
-               sound: tick.map { timeline.audio(at: $0).map { EditSample.Voice(clip: $0.clip, tick: $0.tick, gain: [$0.gain.0, $0.gain.1]) } })
+                                source: [$0.source.lowerBound, $0.source.upperBound], record: [$0.record.lowerBound, $0.record.upperBound],
+                                speed: $0.clip.speed)
+            }, tick: tick, pictures: tick.map { timeline.layers(at: $0).map { EditSample.Layer(clip: $0.clip, tick: $0.tick, sourceTick: $0.sourceTick, weight: $0.weight) } },
+               sound: tick.map { timeline.audio(at: $0).map { EditSample.Voice(clip: $0.clip, tick: $0.tick, gain: [$0.gain.0, $0.gain.1]) } },
+               overlays: activeOverlays, audioTracks: activeAudio)
         case "exportEdit":
             let edit = try chosenEdit(a), path = try a.string("path")
             let title = try a.optionalString("name") ?? a.string("sequence")

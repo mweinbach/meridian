@@ -105,4 +105,28 @@ extension DeformableRig {
         }
         return vertices
     }
+
+    /// Separate capped tubes for each contiguous unbroken span of a torn rope.
+    static func tornTubeMesh(_ points: [D3], tornLinks: [Int], anchor: D3, radius: Double, sides: Int) -> Mesh? {
+        let count = points.count
+        guard count >= 2 else { return nil }
+        let broken = Set(tornLinks)
+        var vertices = [Vertex]()
+        var indices = [UInt32]()
+        var runStart = 0
+        while runStart < count {
+            var runEnd = runStart
+            while runEnd + 1 < count && !broken.contains(runEnd) { runEnd += 1 }
+            if runEnd > runStart {
+                let span = Array(points[runStart...runEnd])
+                let base = UInt32(vertices.count)
+                vertices += tubeVertices(span, anchor: anchor, radius: radius, sides: sides)
+                for idx in tubeIndices(particles: span.count, sides: sides) {
+                    indices.append(base + idx)
+                }
+            }
+            runStart = runEnd + 1
+        }
+        return indices.isEmpty ? nil : Mesh(vertices: vertices, indices: indices)
+    }
 }

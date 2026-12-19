@@ -87,17 +87,107 @@ struct DeformableSolver {
     /// The velocity of what the particles touched this tick, summed over
     /// every touch, and the number of touches.
     var under = D3.zero, contacts = 0
+    /// Active torn cloth topology; nil while intact.
+    var topology: DeformableTopology?
+    /// Active constraints and triangle indices (COW copies of `rig` when intact).
+    var stretch: [DeformableRig.Link]
+    var bend: [DeformableRig.Link]
+    var triangles: [Int32]
+    var inverseMass: [Double]
+    /// Per-link broken flags for torn ropes; empty while intact.
+    var brokenStretch = [Bool]()
+    var brokenBend = [Bool]()
+    /// Mutated rest shape, mass-weighted centre and clamped volume for plastic soft bodies.
+    var plasticRest: [D3]?
+    var plasticRestCenter: D3?
+    var plasticRestVolume: Double?
+    var plasticActive = false
+    var topologyChanged = false
+    var plasticChanged = false
 
-    init(_ rig: DeformableRig, _ settings: Deformable, state: DeformableState) {
+    init(_ rig: DeformableRig, _ settings: Deformable, state: DeformableState,
+         topology: DeformableTopology? = nil) {
         self.rig = rig
         self.settings = settings
+        self.topology = topology
         x = state.points
         v = state.velocities
+        if let topology {
+            stretch = topology.stretch
+            bend = topology.bend
+            triangles = topology.triangles
+            inverseMass = topology.inverseMass
+        } else {
+            stretch = rig.stretch
+            bend = rig.bend
+            triangles = rig.triangles
+            inverseMass = rig.inverseMass
+        }
+        if let tornLinks = state.tornLinks, !tornLinks.isEmpty {
+            brokenStretch = [Bool](repeating: false, count: stretch.count)
+            brokenBend = [Bool](repeating: false, count: bend.count)
+            for k in tornLinks where k < brokenStretch.count {
+                brokenStretch[k] = true
+                if k < brokenBend.count { brokenBend[k] = true }
+                if k > 0, k - 1 < brokenBend.count { brokenBend[k - 1] = true }
+            }
+        }
+        if let savedStretch = state.stretchRest, savedStretch.count == stretch.count {
+            for i in savedStretch.indices { stretch[i].rest = savedStretch[i] }
+            plasticActive = true
+        }
+        if let savedBend = state.bendRest, savedBend.count == bend.count {
+            for i in savedBend.indices { bend[i].rest = savedBend[i] }
+            plasticActive = true
+        }
+        if rig.kind == .soft, let savedRest = state.restShape, savedRest.count == rig.count {
+            let metrics = Self.softRestMetrics(rest: savedRest, inverseMass: rig.inverseMass, triangles: rig.triangles)
+            let limit = settings.resolvedPlasticLimit
+            let minScale = max(0.1, 1.0 - limit)
+            let minVol = max(0.1 * rig.volume, minScale * rig.volume)
+            let maxVol = (1.0 + limit) * rig.volume
+            plasticRest = savedRest
+            plasticRestCenter = metrics.center
+            plasticRestVolume = metrics.volume > 0 ? min(maxVol, max(minVol, metrics.volume)) : rig.volume
+            plasticActive = true
+        }
+    }
+
+    func writeBack(into state: inout DeformableState) {
+        if plasticActive {
+            state.stretchRest = stretch.map(\.rest)
+            state.bendRest = bend.isEmpty ? nil : bend.map(\.rest)
+            state.restShape = plasticRest
+        }
+        if rig.kind == .rope && !brokenStretch.isEmpty {
+            let torn = brokenStretch.indices.filter { brokenStretch[$0] }
+            state.tornLinks = torn.isEmpty ? nil : torn
+        }
+        if let topology, !topology.splits.isEmpty {
+            state.splits = topology.splits
+        }
+    }
+
+    struct TickContext {
+        let steps: Int
+        let h, keep, stretch, bend: Double
+        let pull: D3
+        let starts: [D3]
     }
 
     mutating func step(_ frame: inout DeformableFrame) {
-        let n = rig.count, steps = frame.substeps, h = Game.timeStep / Double(steps)
-        weight = rig.inverseMass
+        let context = beginTick(&frame, steps: frame.substeps)
+        for step in 1...context.steps {
+            predictAndSolve(&frame, step: step, context: context)
+            collideAndSeparate(&frame, h: context.h)
+            finishSubstep(&frame, h: context.h, steps: context.steps)
+        }
+        endTick(&frame, starts: context.starts)
+    }
+
+    mutating func beginTick(_ frame: inout DeformableFrame, steps: Int) -> TickContext {
+        let n = x.count, h = Game.timeStep / Double(steps)
+        weight = inverseMass
         touched = [Int32](repeating: Self.untouched, count: n)
         under = .zero
         contacts = 0
@@ -117,45 +207,61 @@ struct DeformableSolver {
         let keep = max(0, 1 - settings.resolvedDamping * h)
         let stretch = settings.resolvedStretch / (h * h), bend = settings.resolvedBend / (h * h)
         let pull = frame.gravity * h
-        for step in 1...steps {
-            let back = Game.timeStep - Double(step) * h
-            if frame.forceFields.isEmpty {
-                for i in 0..<n where weight[i] > 0 {
-                    v[i] = (v[i] + pull) * keep
-                    prior[i] = x[i]
-                    x[i] += v[i] * h
-                }
-            } else {
-                let fieldTime = frame.time + Double(step - 1) * h
-                for i in 0..<n where weight[i] > 0 {
-                    let mass = 1.0 / weight[i]
-                    let f = ForceField.netForce(frame.forceFields, at: x[i], velocity: v[i],
-                                                mass: mass, time: fieldTime, dt: h)
-                    let dv = f * (weight[i] * h)
-                    v[i] = (v[i] + pull + dv) * keep
-                    prior[i] = x[i]
-                    x[i] += v[i] * h
-                }
+        return TickContext(steps: steps, h: h, keep: keep, stretch: stretch, bend: bend, pull: pull, starts: starts)
+    }
+
+    mutating func predictAndSolve(_ frame: inout DeformableFrame, step: Int, context: TickContext) {
+        let n = x.count, steps = context.steps, h = context.h
+        let keep = context.keep, pull = context.pull
+        let back = Game.timeStep - Double(step) * h
+        if frame.forceFields.isEmpty {
+            for i in 0..<n where weight[i] > 0 {
+                v[i] = (v[i] + pull) * keep
+                prior[i] = x[i]
+                x[i] += v[i] * h
             }
-            for (k, pin) in frame.pins.enumerated() {
-                prior[pin.particle] = x[pin.particle]
-                x[pin.particle] = starts[k] + (pin.target - starts[k]) * (Double(step) / Double(steps))
+        } else {
+            let fieldTime = frame.time + Double(step - 1) * h
+            for i in 0..<n where weight[i] > 0 {
+                let mass = 1.0 / weight[i]
+                let f = ForceField.netForce(frame.forceFields, at: x[i], velocity: v[i],
+                                            mass: mass, time: fieldTime, dt: h)
+                let dv = f * (weight[i] * h)
+                v[i] = (v[i] + pull + dv) * keep
+                prior[i] = x[i]
+                x[i] += v[i] * h
             }
-            for i in frame.colliders.indices { frame.colliders[i].place(back, masses: frame.masses) }
-            for tie in frame.attachments where tie.carried {
-                prior[tie.particle] = x[tie.particle]
-                x[tie.particle] = anchor(tie, frame.masses[tie.mass], back: back).point
-            }
-            solve(rig.stretch, compliance: stretch, back: rig.kind == .rope)
-            for span in frame.spans { reach(span) }
-            solve(rig.bend, compliance: bend)
-            if rig.kind == .soft { holdShape(h: h, steps: steps) }
-            for i in frame.attachments.indices where !frame.attachments[i].carried { attach(&frame, i, back: back, h: h) }
-            if settings.collisions != false { collide(&frame, h: h) }
-            if settings.selfCollision == true { separate() }
-            for i in 0..<n { v[i] = (x[i] - prior[i]) / h }
-            if !frame.masses.isEmpty { exchange(&frame, h: h) }
         }
+        for (k, pin) in frame.pins.enumerated() {
+            prior[pin.particle] = x[pin.particle]
+            x[pin.particle] = context.starts[k] + (pin.target - context.starts[k]) * (Double(step) / Double(steps))
+        }
+        for i in frame.colliders.indices { frame.colliders[i].place(back, masses: frame.masses) }
+        for tie in frame.attachments where tie.carried {
+            prior[tie.particle] = x[tie.particle]
+            x[tie.particle] = anchor(tie, frame.masses[tie.mass], back: back).point
+        }
+        let sLinks = stretch, bLinks = bend, sBroken = brokenStretch, bBroken = brokenBend
+        solve(sLinks, broken: sBroken, compliance: context.stretch, back: rig.kind == .rope)
+        for span in frame.spans { reach(span) }
+        solve(bLinks, broken: bBroken, compliance: context.bend)
+        if rig.kind == .soft { holdShape(h: h, steps: steps) }
+        for i in frame.attachments.indices where !frame.attachments[i].carried { attach(&frame, i, back: back, h: h) }
+    }
+
+    mutating func collideAndSeparate(_ frame: inout DeformableFrame, h: Double) {
+        if settings.collisions != false { collide(&frame, h: h) }
+        if settings.selfCollision == true { separate() }
+    }
+
+    mutating func finishSubstep(_ frame: inout DeformableFrame, h: Double, steps: Int) {
+        for i in 0..<x.count { v[i] = (x[i] - prior[i]) / h }
+        if !frame.masses.isEmpty { exchange(&frame, h: h) }
+        if settings.tearStrain != nil { applyTearing(&frame) }
+        if settings.plasticYield != nil { applyPlasticity(steps: steps) }
+    }
+
+    mutating func endTick(_ frame: inout DeformableFrame, starts: [D3]) {
         // The body is where the rigid step put it, not where the ties
         // wanted it: the last link takes up the difference, out of sight.
         for tie in frame.attachments { x[tie.particle] = frame.masses[tie.mass].body.position + tie.arm }
@@ -175,7 +281,7 @@ struct DeformableSolver {
     /// One pass over distance constraints: C = |a − b| − rest. With `back`,
     /// a second pass the other way: a pull at the far end of a rope reaches
     /// the near end in that same substep instead of one link a pass.
-    mutating func solve(_ links: [DeformableRig.Link], compliance: Double, back: Bool = false) {
+    mutating func solve(_ links: [DeformableRig.Link], broken: [Bool] = [], compliance: Double, back: Bool = false) {
         func pull(_ link: DeformableRig.Link) {
             let a = Int(link.a), b = Int(link.b), wa = weight[a], wb = weight[b], sum = wa + wb
             guard sum > 0 else { return }
@@ -185,8 +291,13 @@ struct DeformableSolver {
             x[a] -= step * wa
             x[b] += step * wb
         }
-        for link in links { pull(link) }
-        if back { for k in stride(from: links.count - 1, through: 0, by: -1) { pull(links[k]) } }
+        if broken.isEmpty {
+            for link in links { pull(link) }
+            if back { for k in stride(from: links.count - 1, through: 0, by: -1) { pull(links[k]) } }
+        } else {
+            for k in links.indices where !broken[k] { pull(links[k]) }
+            if back { for k in stride(from: links.count - 1, through: 0, by: -1) where !broken[k] { pull(links[k]) } }
+        }
     }
 
     /// Air on the surface, once a tick: each triangle is pushed along its
@@ -199,10 +310,12 @@ struct DeformableSolver {
         if rig.kind == .rope {
             let side = 2 * settings.resolvedThickness * rig.spacing
             // Only the air that crosses a rope pushes it: air along it slips by.
-            let last = rig.count - 1
+            let last = x.count - 1
             for i in 0...last where weight[i] > 0 {
                 var air = frame.wind - v[i]
-                let along = x[min(last, i + 1)] - x[max(0, i - 1)], length = (along * along).sum()
+                let prev = (i > 0 && (brokenStretch.isEmpty || !brokenStretch[i - 1])) ? i - 1 : i
+                let next = (i < last && (brokenStretch.isEmpty || !brokenStretch[i])) ? i + 1 : i
+                let along = x[next] - x[prev], length = (along * along).sum()
                 if length > 1e-18 { air -= along * ((air * along).sum() / length) }
                 v[i] += air * min(1, drag * side * air.norm * dt * weight[i])
             }
@@ -210,7 +323,7 @@ struct DeformableSolver {
         }
         // A closed body shows the wind half its faces.
         let facing = rig.kind == .soft ? 0.5 : 1.0
-        let t = rig.triangles
+        let t = triangles
         for k in stride(from: 0, to: t.count, by: 3) {
             let a = Int(t[k]), b = Int(t[k + 1]), c = Int(t[k + 2])
             let cross = (x[b] - x[a]).crossed(with: x[c] - x[a]), doubled = cross.norm

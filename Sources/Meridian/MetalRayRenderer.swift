@@ -16,6 +16,9 @@ public final class MetalRayRenderer {
     private let queue: any MTLCommandQueue
     private let library: any MTLLibrary
     private let integrate, sky: any MTLComputePipelineState
+    private var integrateVolumes, integrateGuidedVolumes, skyVolumes: (any MTLComputePipelineState)?
+    private let volumeCache = MetalVolumeCache()
+    private var preparedVolumes: (batch: VolumeBatchGPU, textures: [any MTLTexture])?
     private var displays = [MTLPixelFormat: any MTLRenderPipelineState]()
     private var pending = [any MTLCommandBuffer]()
     private var world: MetalRayWorld?
@@ -86,10 +89,13 @@ public final class MetalRayRenderer {
         self.queue = queue
         let options = MTLCompileOptions()
         options.languageVersion = .version3_1
-        let library = try device.makeLibrary(source: meridianMetalSource + meridianRaySource + meridianRayDenoiseSource,
+        let library = try device.makeLibrary(source: meridianMetalSource + meridianVolumeCommonSource + meridianRaySource + meridianRayDenoiseSource,
                                              options: options)
         self.library = library
-        guard let background = library.makeFunction(name: "pathSky") else { throw MetalFailure("Missing Metal sky kernel") }
+        let skyConstants = MTLFunctionConstantValues()
+        var noVolumes = false
+        skyConstants.setConstantValue(&noVolumes, type: .bool, index: 1)
+        let background = try library.makeFunction(name: "pathSky", constantValues: skyConstants)
         integrate = try MetalRayDenoise.integrator(library, guided: false)
         sky = try device.makeComputePipelineState(function: background)
     }
@@ -136,6 +142,11 @@ public final class MetalRayRenderer {
         }
         seaMedium = SeaMedium(extinction: scene.ocean?.bedExtinction ?? .zero, tint: scene.ocean?.color ?? .zero)
         sceneTextures.endFrame()
+        if scene.volumes.isEmpty {
+            preparedVolumes = nil
+        } else {
+            preparedVolumes = try volumeCache.prepare(scene.volumes, device: device)
+        }
         if world.matches(scene.allDraws),
            scene.allDraws.elementsEqual(worldEmissionLights, by: { $0.material.emissionLight == $1 }) {
             self.world = world
@@ -172,12 +183,40 @@ public final class MetalRayRenderer {
         return try MetalRayDenoise.Targets(program: program, output: image(settings, capture: capture))
     }
 
-    private func encode(_ world: MetalRayWorld, frame: inout FrameUniforms, image: any MTLTexture,
-                        filter: MetalRayDenoise.Targets?,
+    private func volumePipeline(empty: Bool, guided: Bool) throws -> any MTLComputePipelineState {
+        if empty {
+            if let p = skyVolumes { return p }
+            let c = MTLFunctionConstantValues()
+            var on = true
+            c.setConstantValue(&on, type: .bool, index: 1)
+            let fn = try library.makeFunction(name: "pathSky", constantValues: c)
+            let p = try device.makeComputePipelineState(function: fn)
+            skyVolumes = p
+            return p
+        }
+        if guided, let p = integrateGuidedVolumes { return p }
+        if !guided, let p = integrateVolumes { return p }
+        let c = MTLFunctionConstantValues()
+        var g = guided, on = true
+        c.setConstantValue(&g, type: .bool, index: 0)
+        c.setConstantValue(&on, type: .bool, index: 1)
+        let fn = try library.makeFunction(name: "pathIntegrate", constantValues: c)
+        let p = try device.makeComputePipelineState(function: fn)
+        if guided { integrateGuidedVolumes = p } else { integrateVolumes = p }
+        return p
+    }
+
+    private func encode(_ world: MetalRayWorld, frame: inout FrameUniforms, areaLights: inout AreaLightUniforms,
+                        image: any MTLTexture, filter: MetalRayDenoise.Targets?,
                         from: Int, samples: Int, bounces: Int, y: Int, rows: Int, seed: UInt32 = 0,
                         in command: any MTLCommandBuffer) throws {
         guard let encoder = command.makeComputeCommandEncoder() else { throw MetalFailure("Cannot encode Metal ray tracing") }
-        let pipeline = world.isEmpty ? sky : (filter?.program.integrate ?? integrate)
+        let pipeline: any MTLComputePipelineState
+        if preparedVolumes != nil {
+            pipeline = try volumePipeline(empty: world.isEmpty, guided: filter != nil)
+        } else {
+            pipeline = world.isEmpty ? sky : (filter?.program.integrate ?? integrate)
+        }
         encoder.setComputePipelineState(pipeline)
         encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         var batch = SIMD4<UInt32>(UInt32(from), UInt32(samples), UInt32(bounces), UInt32(y))
@@ -188,11 +227,19 @@ public final class MetalRayRenderer {
         MetalRayEnvironment.bind(environment, to: encoder, empty: world.emptyBuffer)
         var limit = effectiveClamp
         encoder.setBytes(&limit, length: MemoryLayout<Float>.size, index: 14)
+        encoder.setBytes(&areaLights, length: MemoryLayout<AreaLightUniforms>.stride, index: 15)
         encoder.setTexture(image, index: 0)
         encoder.setTexture(panorama ?? world.white, index: 3)
         if !world.isEmpty {
             encoder.setTexture(shoreline ?? world.white, index: 4)
             encoder.setBytes(&seaMedium, length: MemoryLayout<SeaMedium>.stride, index: 5)
+        }
+        if let prepared = preparedVolumes {
+            var batch = prepared.batch
+            encoder.setBytes(&batch, length: MemoryLayout<VolumeBatchGPU>.stride, index: 16)
+            for i in 0..<prepared.textures.count {
+                encoder.setTexture(prepared.textures[i], index: 5 + i)
+            }
         }
         filter?.bind(encoder)
         let width = pipeline.threadExecutionWidth
@@ -215,9 +262,10 @@ public final class MetalRayRenderer {
         let output = filter?.output ?? image
         let width = image.width, height = image.height
         var frame = FrameUniforms(rayScene: scene, width: width, height: height)
+        var areaLights = AreaLightUniforms(rayScene: scene)
         // Bound GPU work per command even for large, many-bounce captures. Queue
         // several bands ahead of the GPU; never read intermediate results on CPU.
-        let paths = (1 << 23) / ((bounces + 1) * (1 + scene.lights.count))
+        let paths = (1 << 23) / ((bounces + 1) * (1 + scene.lights.count + scene.areaLights.count))
         let rows = min(height, max(1, paths / width))
         let batch = min(16, max(1, paths / (width * rows)))
         for y in stride(from: 0, to: height, by: rows) {
@@ -226,7 +274,7 @@ public final class MetalRayRenderer {
                 try autoreleasepool {
                     let command = try begin()
                     command.label = "Integrate path samples"
-                    try encode(world, frame: &frame, image: image, filter: filter, from: start,
+                    try encode(world, frame: &frame, areaLights: &areaLights, image: image, filter: filter, from: start,
                                samples: min(samples - start, batch), bounces: bounces, y: y, rows: count, seed: seed,
                                in: command)
                     let last = y + count == height && start + batch >= samples
@@ -278,7 +326,9 @@ public final class MetalRayRenderer {
             && previous.skin == scene.skin
             && previous.shelters == scene.shelters
             && previous.cloudCover == scene.cloudCover && previous.flash == scene.flash
-            && previous.lights == scene.lights && previous.clipBelowWater == scene.clipBelowWater
+            && previous.lights == scene.lights && previous.areaLights == scene.areaLights
+            && previous.clipBelowWater == scene.clipBelowWater
+            && previous.volumes == scene.volumes
     }
 
     /// Trace one additional sample per frame until the still image reaches the
@@ -317,7 +367,8 @@ public final class MetalRayRenderer {
         let start = restart ? 0 : accumulatedSamples
         if start < samples {
             var frame = FrameUniforms(rayScene: scene, width: width, height: height)
-            try encode(world, frame: &frame, image: history, filter: liveFilter, from: start, samples: 1,
+            var areaLights = AreaLightUniforms(rayScene: scene)
+            try encode(world, frame: &frame, areaLights: &areaLights, image: history, filter: liveFilter, from: start, samples: 1,
                        bounces: bounces, y: 0, rows: height, in: command)
             try liveFilter?.filter(history, samples: start + 1, camera: scene.camera, in: command)
         }

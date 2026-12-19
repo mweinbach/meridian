@@ -21,6 +21,15 @@ public struct Deformable: Codable, Equatable, Sendable {
     public var pressure: Double?
     /// Soft bodies: how strongly the whole shape is pulled back each tick, 0...1.
     public var stiffness: Double?
+    /// Soft bodies: XPBD shape-matching compliance in metres per newton, 0...1e6.
+    /// When set, replaces `stiffness` with mass- and substep-independent shape matching.
+    public var shapeCompliance: Double?
+    /// Soft bodies: fraction of internal wobble lost per second, 0...100. Default 4.
+    public var wobbleDamping: Double?
+    /// Soft bodies: rolling resistance as a multiple of weight where touching, 0...2. Default 0.05.
+    public var rollResistance: Double?
+    /// Soft bodies: sliding grip as a multiple of weight where touching, 0...2. Default 0.1.
+    public var slideGrip: Double?
     /// Fraction of velocity lost per second to the air.
     public var damping: Double?
     public var friction: Double?
@@ -34,6 +43,20 @@ public struct Deformable: Codable, Equatable, Sendable {
     public var collisions: Bool?
     /// Particles against the body's own triangles, or a rope's own segments.
     public var selfCollision: Bool?
+    /// Particles and triangles against other deformables that also enable this.
+    public var collideOthers: Bool?
+    /// Cloth and soft bodies: strain threshold |L - L0| / L0 above which permanent
+    /// deformation begins, 0...2. Nil keeps the body purely elastic.
+    public var plasticYield: Double?
+    /// Cloth and soft bodies: fraction of excess strain absorbed into the rest shape
+    /// each 60 Hz tick, 0...1. Default 0.25 when `plasticYield` is set.
+    public var plasticRate: Double?
+    /// Cloth and soft bodies: maximum cumulative plastic strain from the original
+    /// rest shape, 0...5. Default 0.5 when `plasticYield` is set.
+    public var plasticLimit: Double?
+    /// Cloth and ropes: tensile strain (L - L0) / L0 above which a link tears,
+    /// 0.01...10. Nil keeps the body untearable.
+    public var tearStrain: Double?
     public var pins: [DeformablePin]?
     public var rope: DeformableRope?
 
@@ -42,7 +65,10 @@ public struct Deformable: Codable, Equatable, Sendable {
                 stiffness: Double? = nil, damping: Double? = nil, friction: Double? = nil,
                 gravity: Double? = nil, windResponse: Double? = nil, substeps: Int? = nil,
                 collisions: Bool? = nil, selfCollision: Bool? = nil, pins: [DeformablePin]? = nil,
-                rope: DeformableRope? = nil) {
+                rope: DeformableRope? = nil, shapeCompliance: Double? = nil, wobbleDamping: Double? = nil,
+                rollResistance: Double? = nil, slideGrip: Double? = nil, collideOthers: Bool? = nil,
+                plasticYield: Double? = nil, plasticRate: Double? = nil, plasticLimit: Double? = nil,
+                tearStrain: Double? = nil) {
         self.kind = kind
         self.density = density
         self.thickness = thickness
@@ -51,6 +77,10 @@ public struct Deformable: Codable, Equatable, Sendable {
         self.volumeCompliance = volumeCompliance
         self.pressure = pressure
         self.stiffness = stiffness
+        self.shapeCompliance = shapeCompliance
+        self.wobbleDamping = wobbleDamping
+        self.rollResistance = rollResistance
+        self.slideGrip = slideGrip
         self.damping = damping
         self.friction = friction
         self.gravity = gravity
@@ -58,6 +88,11 @@ public struct Deformable: Codable, Equatable, Sendable {
         self.substeps = substeps
         self.collisions = collisions
         self.selfCollision = selfCollision
+        self.collideOthers = collideOthers
+        self.plasticYield = plasticYield
+        self.plasticRate = plasticRate
+        self.plasticLimit = plasticLimit
+        self.tearStrain = tearStrain
         self.pins = pins
         self.rope = rope
     }
@@ -72,16 +107,26 @@ public struct Deformable: Codable, Equatable, Sendable {
     var resolvedDamping: Double { damping ?? (kind == .cloth ? 0.6 : 0.3) }
     var resolvedFriction: Double { friction ?? 0.5 }
     var resolvedSubsteps: Int { substeps ?? 8 }
+    var resolvedPlasticRate: Double { plasticRate ?? 0.25 }
+    var resolvedPlasticLimit: Double { plasticLimit ?? 0.5 }
 
     public var isValid: Bool {
         func within(_ value: Double?, _ range: ClosedRange<Double>) -> Bool { value.map(range.contains) ?? true }
         guard within(density, 1e-4...1e5), within(thickness, 1e-4...10), within(stretchCompliance, 0...1e3),
               within(bendCompliance, 0...1e6), within(volumeCompliance, 0...1e3), within(pressure, 0...10),
-              within(stiffness, 0...1), within(damping, 0...100), within(friction, 0...4), within(gravity, -10...10),
-              within(windResponse, 0...10), substeps.map(Self.substepRange.contains) ?? true,
+              within(stiffness, 0...1), within(shapeCompliance, 0...1e6), within(wobbleDamping, 0...100),
+              within(rollResistance, 0...2), within(slideGrip, 0...2), within(damping, 0...100),
+              within(friction, 0...4), within(gravity, -10...10), within(windResponse, 0...10),
+              within(plasticYield, 0...2), within(plasticRate, 0...1), within(plasticLimit, 0...5),
+              within(tearStrain, 0.01...10),
+              substeps.map(Self.substepRange.contains) ?? true,
               (pins?.count ?? 0) <= Self.maximumPins, pins?.allSatisfy(\.isValid) != false else { return false }
         // Options of another kind are refused, so a typo cannot silently do nothing.
-        if kind != .soft && (volumeCompliance != nil || pressure != nil || stiffness != nil) { return false }
+        if kind != .soft && (volumeCompliance != nil || pressure != nil || stiffness != nil
+                             || shapeCompliance != nil || wobbleDamping != nil || rollResistance != nil
+                             || slideGrip != nil) { return false }
+        if kind == .rope && (plasticYield != nil || plasticRate != nil || plasticLimit != nil) { return false }
+        if kind == .soft && tearStrain != nil { return false }
         return kind == .rope ? rope?.isValid == true : rope == nil
     }
 
@@ -152,9 +197,23 @@ public struct DeformablePin: Codable, Equatable, Sendable {
     }
 }
 
+/// One deterministic vertex split produced when a cloth tears. Particle
+/// `vertex` is duplicated to the next particle slot, and the sorted rig
+/// triangle indices in `triangles` move from `vertex` to the duplicate.
+public struct DeformableSplit: Codable, Equatable, Sendable {
+    public var vertex: Int
+    public var triangles: [Int]
+
+    public init(vertex: Int, triangles: [Int]) {
+        self.vertex = vertex
+        self.triangles = triangles
+    }
+}
+
 /// Particle positions and velocities in world space, as saved. The rest
 /// shape is not saved: it is rebuilt from the mesh, which gives the same
-/// particles in the same order every time.
+/// particles in the same order every time. Optional plasticity and tearing
+/// fields are omitted whenever the deformable stays elastic and intact.
 public struct DeformableState: Codable, Equatable, Sendable {
     public var points: [D3]
     public var velocities: [D3]
@@ -162,9 +221,70 @@ public struct DeformableState: Codable, Equatable, Sendable {
     public var calm: Int?
     /// Set while asleep: a digest of everything around that could wake it.
     public var asleep: UInt64?
+    /// Mutated rest lengths of stretch links when plasticity has yielded them.
+    public var stretchRest: [Double]?
+    /// Mutated rest lengths of bend links when plasticity has yielded them.
+    public var bendRest: [Double]?
+    /// Mutated rest particle positions (entity axes) for a yielded soft body.
+    public var restShape: [D3]?
+    /// Sorted indices of broken stretch links on a torn rope.
+    public var tornLinks: [Int]?
+    /// Ordered vertex splits applied to a torn cloth.
+    public var splits: [DeformableSplit]?
 
-    func valid(count: Int) -> Bool {
-        points.count == count && velocities.count == count && (calm ?? 0) >= 0 && (calm ?? 0) <= 1 << 20
-            && points.allSatisfy(\.inWorld) && velocities.allSatisfy({ $0.inWorld && $0.absolute.max() <= 1e6 })
+    public init(points: [D3], velocities: [D3], calm: Int? = nil, asleep: UInt64? = nil,
+                stretchRest: [Double]? = nil, bendRest: [Double]? = nil, restShape: [D3]? = nil,
+                tornLinks: [Int]? = nil, splits: [DeformableSplit]? = nil) {
+        self.points = points
+        self.velocities = velocities
+        self.calm = calm
+        self.asleep = asleep
+        self.stretchRest = stretchRest
+        self.bendRest = bendRest
+        self.restShape = restShape
+        self.tornLinks = tornLinks
+        self.splits = splits
+    }
+
+    func expectedCount(rigCount: Int) -> Int { rigCount + (splits?.count ?? 0) }
+
+    func valid(rig: DeformableRig) -> Bool {
+        if rig.kind != .rope && tornLinks != nil { return false }
+        if rig.kind != .cloth && splits != nil { return false }
+        if rig.kind != .soft && restShape != nil { return false }
+        if let tornLinks {
+            var prev = -1
+            for index in tornLinks {
+                guard index > prev, index < rig.stretch.count else { return false }
+                prev = index
+            }
+        }
+        let stretchCount: Int, bendCount: Int, particleCount: Int
+        if let splits {
+            guard !splits.isEmpty, rig.count + splits.count <= Deformable.maximumParticles,
+                  let topology = DeformableTopology.replay(rig, splits: splits) else { return false }
+            stretchCount = topology.stretch.count
+            bendCount = topology.bend.count
+            particleCount = topology.particleCount
+        } else {
+            stretchCount = rig.stretch.count
+            bendCount = rig.bend.count
+            particleCount = rig.count
+        }
+        if let stretchRest {
+            guard stretchRest.count == stretchCount,
+                  stretchRest.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 1e6 }) else { return false }
+        }
+        if let bendRest {
+            guard bendRest.count == bendCount,
+                  bendRest.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1e6 }) else { return false }
+        }
+        if let restShape {
+            guard restShape.count == rig.count, restShape.allSatisfy(\.inWorld) else { return false }
+        }
+        return points.count == particleCount && velocities.count == particleCount
+            && (calm ?? 0) >= 0 && (calm ?? 0) <= 1 << 20
+            && points.allSatisfy(\.inWorld)
+            && velocities.allSatisfy({ $0.inWorld && $0.absolute.max() <= 1e6 })
     }
 }

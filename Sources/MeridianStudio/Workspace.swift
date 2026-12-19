@@ -370,6 +370,9 @@ private struct Outliner: View {
                     Button("Shallow Basin", action: editor.addBasin)
                     Button("Breakable Wall", action: editor.addWall)
                     Button("Force Field") { editor.addForceField() }
+                    Button("Smoke Domain") { editor.addSmokeDomain() }
+                    Button("Smoke Emitter") { editor.addSmokeEmitter() }
+                    Button("Area Light") { editor.addAreaLight() }
                     Button("Point Light", action: editor.addLight)
                     Button("Camera", action: editor.addCamera)
                     Button("Import OBJ / glTF…") { editor.importPanel() }
@@ -390,9 +393,12 @@ private struct Outliner: View {
                         ForEach(rows) { node in
                             let wall = editor.game.entities[node.id]?.fracture != nil
                             let isField = editor.game.entities[node.id]?.forceField != nil
-                            let symbol = wall ? "rectangle.split.3x3" : isField ? "hurricane" : node.branch ? "square.stack.3d.up" : "cube"
+                            let isSmoke = editor.game.entities[node.id]?.smokeVolume != nil
+                            let isEmitter = editor.game.entities[node.id]?.smokeEmitter != nil
+                            let isAreaLight = editor.game.entities[node.id]?.areaLight != nil
+                            let symbol = wall ? "rectangle.split.3x3" : isAreaLight ? "light.panel" : isField ? "hurricane" : isSmoke ? "cloud.fill" : isEmitter ? "flame.fill" : node.branch ? "square.stack.3d.up" : "cube"
                             row(node.id, symbol: symbol, target: .entity(node.id),
-                                color: wall ? Ink.gold : node.branch ? Ink.text : Ink.muted, node: node, order: order).id(node.id)
+                                color: (wall || isAreaLight) ? Ink.gold : node.branch ? Ink.text : Ink.muted, node: node, order: order).id(node.id)
                         }
                         ForEach(editor.game.environment.lights.indices, id: \.self) { index in
                             row("Point light \(index + 1)", symbol: "lightbulb", target: .light(index), color: Ink.gold, order: order)

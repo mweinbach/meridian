@@ -9,7 +9,7 @@ Fields for shots, camera moves, render jobs and exchange, with delivery settings
 | `name`, `start`, `end` | Unique name; first tick and the tick after the last |
 | `camera` | Camera entity. Omitted: the sequence's camera keys |
 | `exposure` | Display stops for PNG and movie output, not linear EXR |
-| `transform` | `filmic`, `filmicRec709`, `pq` or `hlg`; a job's `transform` wins |
+| `transform` | `filmic`, `filmicRec709`, `agx`, `agxPunchy`, `pq` or `hlg`; a job's `transform` wins |
 | `lens` | `fStop`, `focusDistance`, `sensorHeightMM` override for the shot |
 | `hide`, `show` | Entities hidden or shown for this shot only |
 | `environment` | Environment preset during the shot |
@@ -53,6 +53,7 @@ Moves ease in and out; `"easing":"linear"` keeps a constant speed. A move replac
 | `shutter`, `shutterSamples` | 0, 1 | Degrees; time samples per frame for exact-time blur |
 | `passes` | none | `depth`, `normal`, `albedo`, `emission`, `motion`, `object` |
 | `codec`, `transform` | `h264`, `filmic` | See below |
+| `grade` | none | Optional `CompositeStack` override for the item (also applies to offline movie export) |
 | `cache`, `bake` | none, false | Play a `.mcache`; `bake` makes or extends it first |
 | `frameRange` | all | `[first, last]`, to split a shot across processes |
 | `contactSheet`, `animatic` | false | One PNG of every shot; one held pose per clip |
@@ -60,7 +61,7 @@ Moves ease in and out; `"easing":"linear"` keeps a constant speed. A move replac
 
 | Codec | Container | Transforms |
 | --- | --- | --- |
-| `h264` | .mp4, .mov | `filmic`, `filmicRec709` |
+| `h264` | .mp4, .mov | `filmic`, `filmicRec709`, `agx`, `agxPunchy` |
 | `hevc10` | .mp4, .mov | all but `linear` |
 | `prores422HQ`, `prores4444` | .mov | all but `linear` |
 
