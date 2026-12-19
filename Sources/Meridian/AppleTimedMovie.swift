@@ -18,7 +18,14 @@ public enum AppleTimedMovie {
     nonisolated(nonsending) public static func export(_ plan: RenderJobPlan, game: Game, ticks: Int, base: URL, to url: URL, frames: FrameRenderer,
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> AppleMovie.Report {
         let shot = plan.item.sequence.flatMap { game.cutscenes[$0] }.flatMap { s in plan.item.shot.flatMap { s.shot(named: $0) } }
-        let settings = try plan.settings(for: shot), transform = plan.transform(for: shot)
+        let env = game.currentEnvironment
+        let settings = try plan.settings(for: shot), transform = plan.transform(for: shot, environment: env)
+        let activeGrade = plan.grade(for: shot, environment: env)
+        if let activeGrade { try activeGrade.validate() }
+        let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
+        let neededPasses = activeGrade?.requiredPasses ?? []
+        let passTracer = neededPasses.isEmpty ? nil : PassTracer()
+        let entityNames = neededPasses.isEmpty ? [] : game.entities.keys.sorted()
         // The soundtrack's simulation is copied before the picture source starts stepping.
         let listener = plan.audio ? try soundGame(plan, game: game) : nil
         let source = try RenderTimed.source(plan, game: game, ticks: ticks, base: base)
@@ -31,8 +38,22 @@ public enum AppleTimedMovie {
             }
         }
         return try await write(plan, to: url, settings: settings, transform: transform, ticks: ticks, sound: sound, picture: { frame in
+            var passData: PassFrame?
+            if let passTracer {
+                let open = min(plan.sampler.open(frame), Double(ticks - 1))
+                let now = try source.present(at: open).frameScene(indirect: frames.indirect, aspect: plan.settings.renderAspect)
+                passData = passTracer.render(now, previous: nil, width: plan.settings.width, height: plan.settings.height,
+                                             passes: neededPasses, matteSamples: plan.matteSamples, names: entityNames)
+            }
             let made = try RenderTimed.frame(plan, source: source, game: game, frame: frame, renderer: frames, settings: plan.settings)
-            return (made.image, made.renders, made.renders)
+            let image: HDRFrame
+            if let activeGrade {
+                image = try Compositor.applyIfActive(activeGrade, to: made.image, settings: plan.settings,
+                                                     passes: passData, frameIndex: frame, assetRoot: lutRoot)
+            } else {
+                image = made.image
+            }
+            return (image, made.renders, made.renders)
         }, progress: progress)
     }
 
@@ -41,6 +62,7 @@ public enum AppleTimedMovie {
     nonisolated(nonsending) public static func export(_ edit: TimedEdit, to url: URL, frames: FrameRenderer,
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> AppleMovie.Report {
         let plan = edit.plan, player = plan.audio ? try edit.soundPlayer() : nil
+        let transform = plan.transform(forEdit: edit.edit, environment: edit.scene.currentEnvironment)
         let sound: ((Int) throws -> [Float])? = player.map { player in
             { _ in
                 let mix = try player.sound()
@@ -48,14 +70,22 @@ public enum AppleTimedMovie {
                 return mix
             }
         }
-        return try await write(plan, to: url, settings: plan.settings, transform: plan.transform, ticks: edit.timeline.duration,
-                               sound: sound, picture: { try edit.frame($0, renderer: frames, settings: plan.settings, display: true) },
+        let overlays = edit.edit.overlays
+        let duration = edit.timeline.duration
+        return try await write(plan, to: url, settings: plan.settings, transform: transform, ticks: duration,
+                               sound: sound, overlays: overlays, texture: edit.scene.texture,
+                               overlayTick: { min(duration - 1, max(0, Int(plan.sampler.open($0).rounded(.down)))) },
+                               picture: { try edit.frame($0, renderer: frames, settings: plan.settings, display: true) },
                                progress: progress)
     }
 
     /// Encode `picture` for every frame, then `sound` for every tick, and publish the movie at `url`.
     nonisolated(nonsending) static func write(_ plan: RenderJobPlan, to url: URL, settings: RenderSettings, transform: DisplayTransform, ticks: Int,
-                      sound: ((Int) throws -> [Float])?, picture: (Int) throws -> Picture,
+                      sound: ((Int) throws -> [Float])?,
+                      overlays: [EditOverlay]? = nil,
+                      texture: ((String) -> Texture2D?)? = nil,
+                      overlayTick: ((Int) -> Int)? = nil,
+                      picture: (Int) throws -> Picture,
                       progress: (Int, Int) -> Void) async throws -> AppleMovie.Report {
         let codec = plan.codec, fps = plan.fps, w = settings.width, h = settings.height, audio = sound != nil
         guard url.isFileURL, ["mp4", "mov"].contains(url.pathExtension.lowercased()), w.isMultiple(of: 2), h.isMultiple(of: 2),
@@ -94,11 +124,21 @@ public enum AppleTimedMovie {
                 let made = try autoreleasepool { try picture(frame) }
                 renders += made.renders
                 if made.samples > 1 { integrated += 1 }
+                let hasOverlays = overlays?.isEmpty == false
                 let pixels = try autoreleasepool {
                     if deep {
+                        if hasOverlays, let texture, let overlayTick {
+                            return try AppleEditMovie.deepBuffer(pool, made.image, hud: nil, overlays: overlays,
+                                                                 overlayTick: overlayTick(frame), texture: texture,
+                                                                 settings: settings, transform: transform, meter: meter)
+                        }
                         return try AppleMovie.deepBuffer(pool, made.image, hud: nil, settings: settings, transform: transform, meter: meter)
                     }
                     var rgba = made.image.rgba8(settings: settings)
+                    if hasOverlays, let texture, let overlayTick {
+                        EditOverlayRenderer.apply(overlays, at: overlayTick(frame), toRGBA8: &rgba,
+                                                  width: w, height: h, transform: transform, texture: texture)
+                    }
                     return try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h)
                 }
                 try await pictures.append(pixels, with: CMTime(value: Int64(frame), timescale: Int32(fps)))

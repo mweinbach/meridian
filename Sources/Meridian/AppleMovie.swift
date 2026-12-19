@@ -24,12 +24,14 @@ public enum AppleMovie {
                               settings: RenderSettings, ticks: Int, fps: Int = 30,
                               shutter: Double = 0, hud: Bool = true, audio: Bool = true,
                               codec: MovieCodec = .h264, transform: DisplayTransform = .filmic,
+                              grade: CompositeStack? = nil, assetRoot: URL? = nil,
                               input: (Int, Game) throws -> Input = { _, _ in Input() }) async throws -> Report {
         let frames = FrameRenderer(name: renderer.name, indirect: true) { scene, settings, _ in
             try renderer.render(scene, settings: settings)
         }
         return try await export(source, to: url, frames: frames, settings: settings, ticks: ticks, fps: fps,
-                                shutter: shutter, hud: hud, audio: audio, codec: codec, transform: transform, input: input)
+                                shutter: shutter, hud: hud, audio: audio, codec: codec, transform: transform,
+                                grade: grade, assetRoot: assetRoot, input: input)
     }
 
     /// Any frame source, including the path tracers. Each pose is rendered from
@@ -40,6 +42,7 @@ public enum AppleMovie {
                               settings: RenderSettings, ticks: Int, fps: Int = 30,
                               shutter: Double = 0, hud: Bool = true, audio: Bool = true,
                               codec: MovieCodec = .h264, transform: DisplayTransform = .filmic, hdr: MovieHDR? = nil,
+                              grade: CompositeStack? = nil, assetRoot: URL? = nil,
                               input: (Int, Game) throws -> Input = { _, _ in Input() },
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> Report {
         let w = settings.width, h = settings.height
@@ -53,6 +56,12 @@ public enum AppleMovie {
         try MovieShutter.validate(shutter, fps: fps)
         let schedule = MovieShutter(ticks: ticks, fps: fps, degrees: shutter)
         let game = try source.fork()
+        let pinnedShot = game.playback?.shot != nil ? game.currentShot : nil
+        let activeGrade = Compositor.activeGrade(item: grade, shot: pinnedShot?.grade, environment: game.currentEnvironment.grade)
+        if let activeGrade { try activeGrade.validate() }
+        let neededPasses = activeGrade?.requiredPasses ?? []
+        let passTracer = neededPasses.isEmpty ? nil : PassTracer()
+        let entityNames = neededPasses.isEmpty ? [] : game.entities.keys.sorted()
         let movie = url.pathExtension.lowercased() == "mov"
         let temp = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
         let files = FileManager.default
@@ -94,6 +103,7 @@ public enum AppleMovie {
         var exposure = MovieExposure()
         var previous: MoviePose?
         var overlay: MissionOverlay.Snapshot?
+        var passData: PassFrame?
         let end = CMTime(value: Int64(ticks), timescale: 60)
         do {
             try writer.start()
@@ -107,16 +117,28 @@ public enum AppleMovie {
                 // Adjacent windows can share a boundary pose. Render it once
                 // and feed both exposures before stepping the simulation.
                 var rendered: HDRFrame?
+                var renderScene: RenderScene?
+                func currentScene() -> RenderScene {
+                    if let renderScene { return renderScene }
+                    let next = game.frameScene(indirect: frames.indirect, aspect: settings.renderAspect)
+                    renderScene = next
+                    return next
+                }
                 while frame < schedule.frames, schedule[frame].first <= tick {
                     let window = schedule[frame]
                     if previous?.continues(into: game) != false {
-                        if hud && exposure.samples == 0 { overlay = MissionOverlay.Snapshot(game) }
+                        if exposure.samples == 0 {
+                            if hud { overlay = MissionOverlay.Snapshot(game) }
+                            if let passTracer {
+                                passData = passTracer.render(currentScene(), previous: nil, width: w, height: h,
+                                                             passes: neededPasses, matteSamples: 3, names: entityNames)
+                            }
+                        }
                         let image: HDRFrame
                         if let rendered { image = rendered }
                         else {
                             image = try autoreleasepool {
-                                try frames.render(game.frameScene(indirect: frames.indirect, aspect: settings.renderAspect),
-                                                  settings, FrameRenderer.seed(tick: tick))
+                                try frames.render(currentScene(), settings, FrameRenderer.seed(tick: tick))
                             }
                             rendered = image
                             renders += 1
@@ -128,8 +150,16 @@ public enum AppleMovie {
                         }
                     }
                     // A cut closes the old shutter before the new pose can
-                    // contribute. Tone mapping and UI run once per output.
-                    let image = exposure.image
+                    // contribute. Grading, tone mapping and UI run once per output.
+                    let image: HDRFrame
+                    if let activeGrade {
+                        image = try autoreleasepool {
+                            try Compositor.applyIfActive(activeGrade, to: exposure.image, settings: settings,
+                                                         passes: passData, frameIndex: frame, assetRoot: assetRoot)
+                        }
+                    } else {
+                        image = exposure.image
+                    }
                     let pixels: CVReadOnlyPixelBuffer
                     if deep {
                         var hud: (plain: [UInt8], drawn: [UInt8])?
@@ -145,6 +175,7 @@ public enum AppleMovie {
                     if exposure.samples > 1 { integrated += 1 }
                     exposure = MovieExposure()
                     previous = nil
+                    passData = nil
                     frame += 1
                 }
                 if let sound {

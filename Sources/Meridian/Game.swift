@@ -1992,7 +1992,7 @@ public final class Game {
             _ = try validateDrivers(savedDrivers, entities: restored, assets: library,
                                     lights: snapshot.environment?.lights.count ?? 0, cutscenes: shots)
         }
-        for (name, edit) in snapshot.edits ?? [:] { try edit.validate(name: name, sequences: shots) }
+        for (name, edit) in snapshot.edits ?? [:] { try edit.validate(name: name, sequences: shots, assets: library) }
         for (id, binding) in snapshot.triggers ?? [:] {
             try binding.validate(id, in: restored, shots: shots, assets: library)
         }

@@ -34,6 +34,8 @@ public struct ConformEvent: Sendable, Equatable {
     /// The media file's first frame number and length.
     public let mediaStart, mediaFrames: Int
     public let dissolve, fadeIn, fadeOut: Int?
+    /// Playback speed multiplier when different from 1.0.
+    public let speed: Double?
 }
 
 public enum EditExport {
@@ -72,7 +74,8 @@ public enum EditExport {
                                 mediaStart: first, mediaFrames: mediaEnd - mediaStart,
                                 dissolve: try span.clip.dissolve.map { try frames($0, "\(label) dissolve") },
                                 fadeIn: try span.clip.fadeIn.map { try frames($0, "\(label) fadeIn") },
-                                fadeOut: try span.clip.fadeOut.map { try frames($0, "\(label) fadeOut") })
+                                fadeOut: try span.clip.fadeOut.map { try frames($0, "\(label) fadeOut") },
+                                speed: span.clip.speed.flatMap { $0 == 1.0 ? nil : $0 })
         }
         // A dissolve plays the outgoing clip past its out point: the media must hold it.
         if let (a, b, ticks) = timeline.dissolveHandles.first(where: { $0.ticks > conform.handles }) {
@@ -113,8 +116,10 @@ public enum EditExport {
             "\(reel.padding(toLength: 8, withPad: " ", startingAt: 0)) V     D    \(String(format: "%03d", d)) \(tc(a)) \(tc(b)) \(rec(r0)) \(rec(r1))"
         }
         func notes(_ e: ConformEvent, from: ConformEvent? = nil) -> [String] {
-            (from.map { ["* FROM CLIP NAME: \($0.name)", "* TO CLIP NAME: \(e.name)"] } ?? ["* FROM CLIP NAME: \(e.name)"])
+            var rows = (from.map { ["* FROM CLIP NAME: \($0.name)", "* TO CLIP NAME: \(e.name)"] } ?? ["* FROM CLIP NAME: \(e.name)"])
                 + ["* SOURCE FILE: \(e.path)"]
+            if let speed = e.speed { rows.append(String(format: "* SPEED: %.4gx", speed)) }
+            return rows
         }
         for (i, e) in events.enumerated() {
             let tail = e.fadeOut ?? 0
@@ -186,6 +191,13 @@ public enum EditExport {
             clip["source_range"] = range(e.sourceIn, e.sourceOut - e.sourceIn)
             clip["media_references"] = ["DEFAULT_MEDIA": reference(e)]
             clip["active_media_reference_key"] = "DEFAULT_MEDIA"
+            if let speed = e.speed {
+                clip["effects"] = [[
+                    "OTIO_SCHEMA": "LinearTimeWarp.1", "name": "Speed",
+                    "effect_name": "LinearTimeWarp", "time_scalar": speed,
+                    "metadata": [String: Any]()
+                ] as [String: Any]]
+            }
             children.append(clip)
             if let f = e.fadeOut {
                 children.append(transition(f, 0, "fadeOut"))
@@ -196,9 +208,33 @@ public enum EditExport {
         track["kind"] = "Video"
         track["source_range"] = NSNull()
         track["children"] = children
+        var tracks: [[String: Any]] = [track]
+        if let audioTracks = edit.audioTracks, !audioTracks.isEmpty {
+            var audioChildren = [[String: Any]]()
+            for (i, a) in audioTracks.sorted(by: { $0.start < $1.start }).enumerated() {
+                var aClip = item("Clip.2", a.label)
+                var meta: [String: Any] = ["audio": a.audio, "startTick": a.start, "track": i + 1]
+                if let gain = a.gain { meta["gain"] = gain }
+                if let loop = a.loop { meta["loop"] = loop }
+                aClip["metadata"] = ["meridian": meta]
+                let startFrames = Int(((a.trimStart ?? 0) * fps).rounded())
+                let durFrames = max(1, (a.duration ?? 60) * conform.fps / 60)
+                aClip["source_range"] = range(startFrames, durFrames)
+                let ref: [String: Any] = ["OTIO_SCHEMA": "ExternalReference.1", "name": a.audio, "target_url": a.audio,
+                                          "available_range": NSNull(), "available_image_bounds": NSNull(), "metadata": [String: Any]()]
+                aClip["media_references"] = ["DEFAULT_MEDIA": ref]
+                aClip["active_media_reference_key"] = "DEFAULT_MEDIA"
+                audioChildren.append(aClip)
+            }
+            var audioTrack = item("Track.1", "A2")
+            audioTrack["kind"] = "Audio"
+            audioTrack["source_range"] = NSNull()
+            audioTrack["children"] = audioChildren
+            tracks.append(audioTrack)
+        }
         var stack = item("Stack.1", "tracks")
         stack["source_range"] = NSNull()
-        stack["children"] = [track]
+        stack["children"] = tracks
         let timeline: [String: Any] = ["OTIO_SCHEMA": "Timeline.1", "name": conform.title,
                                        "metadata": ["meridian": ["fps": conform.fps, "handles": conform.handles]],
                                        "global_start_time": time(3600 * conform.fps), "tracks": stack]

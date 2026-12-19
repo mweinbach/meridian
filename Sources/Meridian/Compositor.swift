@@ -61,6 +61,22 @@ public enum Compositor {
         return chosen
     }
 
+    /// Resolve the winning per-clip grade inside an edit: job > clip > shot > scene environment.
+    /// When a job-level `item` grade is set it replaces per-clip grades (applied once after blending).
+    public static func activeClipGrade(item: CompositeStack?, clip: CompositeStack?,
+                                       shot: CompositeStack?, environment: CompositeStack?) -> CompositeStack? {
+        if item != nil { return nil }
+        guard let chosen = clip ?? shot ?? environment, chosen.isEnabled else { return nil }
+        return chosen
+    }
+
+    /// Resolve the winning master grade applied once after edit clip blending (`job > edit`).
+    /// A disabled winning grade disables master grading rather than falling back.
+    public static func activeEditGrade(item: CompositeStack?, edit: CompositeStack?) -> CompositeStack? {
+        guard let chosen = item ?? edit, chosen.isEnabled else { return nil }
+        return chosen
+    }
+
     /// Apply `stack` to a scene-linear `HDRFrame`.
     ///
     /// - Returns `frame` untouched (bit-identical) when `stack.enabled == false` or when
@@ -205,8 +221,20 @@ public enum Compositor {
         }
     }
 
+    /// Apply `stack` if non-nil and enabled, resampling to `settings` when needed and
+    /// resolving `.cube` LUTs against `assetRoot` when provided.
+    static func applyIfActive(_ stack: CompositeStack?, to image: HDRFrame, settings: RenderSettings,
+                              passes: PassFrame?, frameIndex: Int, assetRoot: URL?) throws -> HDRFrame {
+        guard let stack, stack.isEnabled else { return image }
+        let target = image.resampled(to: settings)
+        if let assetRoot {
+            return try apply(stack, to: target, passes: passes, frameIndex: frameIndex, assetRoot: assetRoot)
+        }
+        return try apply(stack, to: target, passes: passes, frameIndex: frameIndex)
+    }
+
     /// Resolve the root directory for LUT assets during a render job item.
-    static func jobAssetRoot(scene: String?, base: URL) -> URL {
+    public static func jobAssetRoot(scene: String?, base: URL) -> URL {
         guard let scene else { return base }
         let url = URL(fileURLWithPath: scene, relativeTo: base).standardizedFileURL
         if let located = try? GameProject.locate(url).1 { return located.root }
