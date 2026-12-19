@@ -28,6 +28,7 @@ struct MeshEditPanel: View {
             if let session = editor.meshShown {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        shapeKeyBanner
                         notes(session)
                         MeshLastOperation(editor: editor, session: session)
                         MeshStackList(editor: editor, session: session)
@@ -38,6 +39,31 @@ struct MeshEditPanel: View {
                     }.padding(.bottom, 14)
                 }
             } else { Spacer() }
+        }
+    }
+
+    @ViewBuilder private var shapeKeyBanner: some View {
+        if let draft = editor.shapeKeyDraft, editor.meshShown?.entity == draft.draftEntity {
+            GroupPanel("Shape key cage", "slider.horizontal.3") {
+                Text("Move vertices (keep topology) for '\(draft.name)' on \(draft.binding).")
+                    .font(.system(size: 11)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Button("Save shape key") { _ = editor.commitShapeKeyFromMeshEditCage() }
+                    Button("Cancel") { editor.cancelShapeKeyFromMeshEditCage() }
+                }.controlSize(.small)
+            }
+        } else {
+            let matching = editor.shapeKeyBindingsForMeshEdit()
+            if !matching.isEmpty {
+                GroupPanel("Shape key", "slider.horizontal.3", expanded: false) {
+                    Menu("New key from cage") {
+                        ForEach(matching, id: \.self) { binding in
+                            Button(binding) { _ = editor.addShapeKeyFromMeshEditCage(to: binding) }
+                        }
+                    }.controlSize(.small).fixedSize()
+                        .help("Save this mesh-edit cage as a shape key on a binding with matching topology")
+                }
+            }
         }
     }
 

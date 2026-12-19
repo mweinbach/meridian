@@ -35,13 +35,14 @@ extension MCPServer {
         case ("skeletonJoint", "limit"): return object("skeletonLimit")
         case ("editSkeleton", "limit"): return object("skeletonLimit", nullable: true)
         case ("skeletonLimit", _): return vector(3, -2 * .pi, 2 * .pi)
-        case ("editSkeleton", "action"): return choices(["add", "insert", "remove", "rename", "reparent", "move", "mirror"])
+        case ("editSkeleton", "action"): return choices(["add", "insert", "remove", "rename", "reparent", "move", "mirror", "roll", "subdivide", "symmetrize"])
         case ("editSkeleton", "parent"): return nullable(string)
         case ("editSkeleton", "tail"): return nullable(vector())
         case (_, "rotation"): return vector(4, -1, 1)
         case ("editSkeleton", "turn"): return vector(3, -1000, 1000)
+        case ("editSkeleton", "angle"): return number(-1000, 1000)
         case (_, "head"), (_, "position"), (_, "scale"), (_, "tail"), (_, "point"): return vector()
-        case ("editSkeleton", "childrenFollow"): return ["type": .string("boolean")]
+        case ("editSkeleton", "childrenFollow"), ("editSkeleton", "rewriteReferences"): return ["type": .string("boolean")]
         case (_, "axis"): return choices(["x", "y", "z"])
         case ("bind", "binding"): return object("skinBinding", nullable: true)
         case ("bind", "weights"): return choices(AutoWeights.Method.allCases.map(\.rawValue))
@@ -65,8 +66,9 @@ extension MCPServer {
         case ("weightEdit", "count"): return number(1, 32, integer: true)
         case ("weightEdit", "radius"): return number(0, 1e6)
         case ("weightEdit", "falloff"): return choices(WeightEdit.falloffs)
-        case ("weightEdit", "side"): return choices(["positive", "negative"])
-        case ("shapeKey", "action"): return choices(["list", "set", "remove", "rename", "move", "mirror", "value"])
+        case ("weightEdit", "side"), ("editSkeleton", "side"): return choices(["positive", "negative"])
+        case ("weightEdit", "autoNormalize"): return ["type": .string("boolean")]
+        case ("shapeKey", "action"): return choices(["list", "set", "duplicate", "remove", "rename", "move", "mirror", "value"])
         case ("shapeKey", "edits"):
             return ["type": .string("array"), "maxItems": .integer(PolyEdit.maximumStack), "items": .object([
                 "type": .string("object"), "required": .array([.string("kind")]),

@@ -61,13 +61,15 @@ final class RigEditorTests: XCTestCase {
         editor.weightPaint?.radius = 0.3
         let original = try XCTUnwrap(editor.game.bindings["arm"]), steps = editor.history.undo.count
         editor.beginWeightStroke(at: V3(0.2, 1.9, 0))
-        let first = try XCTUnwrap(editor.game.bindings["arm"])
-        XCTAssertNotEqual(first, original)
+        // Mid-stroke, live weights update immediately while the persisted binding waits for endWeightStroke.
+        XCTAssertEqual(editor.game.bindings["arm"], original)
+        let first = try XCTUnwrap(editor.activeWeightValues(for: "side.L"))
+        XCTAssertGreaterThan(first.max() ?? 0, 0)
         // A move shorter than a quarter of the radius does not dab again.
         editor.continueWeightStroke(to: V3(0.2, 1.85, 0))
-        XCTAssertEqual(editor.game.bindings["arm"], first)
+        XCTAssertEqual(editor.activeWeightValues(for: "side.L"), first)
         editor.continueWeightStroke(to: V3(0.2, 1.9, 0))
-        XCTAssertEqual(editor.game.bindings["arm"], first)
+        XCTAssertEqual(editor.activeWeightValues(for: "side.L"), first)
         for y in stride(from: Float(1.8), to: 1.25, by: -0.1) { editor.continueWeightStroke(to: V3(0.2, y, 0)) }
         editor.continueWeightStroke(to: V3(0.2, 1.2, 0))
         editor.endWeightStroke()

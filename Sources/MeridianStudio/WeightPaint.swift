@@ -21,8 +21,18 @@ struct WeightPaint: Equatable {
     /// Weight added or removed per dab, the target weight of Replace, or Smooth's blend.
     var strength: Float = 0.25
     var falloff = "smooth"
-    /// Repeat each dab across X on the joint's left/right counterpart.
-    var mirror = false
+    /// Repeat each dab across any combination of `"x"`, `"y"`, `"z"` planes,
+    /// swapping left/right joint counterparts via `WeightEdit.brushDab`.
+    var mirrorAxes: [String] = []
+    /// Backwards-compatible shorthand for mirroring across X.
+    var mirror: Bool {
+        get { mirrorAxes.contains("x") }
+        set { mirrorAxes = ["x", "y", "z"].filter { $0 == "x" ? newValue : mirrorAxes.contains($0) } }
+    }
+    /// Symmetry representation matching `SculptMode` and `ModelingDisplay`.
+    var symmetry: BrushSymmetry { BrushSymmetry(mirror: mirrorAxes) }
+    /// Rebalance other joints to sum to 1 on every touched vertex.
+    var autoNormalize = true
     /// Cage vertices picked for numeric entry, ascending.
     var selected: [Int] = []
     /// Pointer in view points, for the brush ring.
@@ -30,22 +40,45 @@ struct WeightPaint: Equatable {
     /// Rest-space point of the stroke's last dab; nil between strokes.
     var last: V3?
 
-    /// The edits one dab makes at a rest-space point. `joints` are the
-    /// skeleton's joint names, to find the mirror counterpart.
-    func dab(at point: V3, joints: [String]) -> [WeightEdit] {
-        func edit(_ point: V3, _ joint: String) -> WeightEdit? {
-            switch mode {
-            case .add: WeightEdit(kind: "add", joint: joint, amount: strength, point: point, radius: radius, falloff: falloff)
-            case .subtract: WeightEdit(kind: "subtract", joint: joint, amount: strength, point: point, radius: radius, falloff: falloff)
-            case .replace: WeightEdit(kind: "set", joint: joint, amount: strength, point: point, radius: radius, falloff: falloff)
-            case .smooth: WeightEdit(kind: "smooth", amount: strength, count: 1, point: point, radius: radius, falloff: falloff)
-            case .select: nil
-            }
+    init(entity: String, binding: String, joint: String, mode: Mode = .add, radius: Float = 0.15,
+         strength: Float = 0.25, falloff: String = "smooth", mirror: Bool = false,
+         mirrorAxes: [String]? = nil, autoNormalize: Bool = true, selected: [Int] = [],
+         cursor: V2? = nil, last: V3? = nil) {
+        self.entity = entity
+        self.binding = binding
+        self.joint = joint
+        self.mode = mode
+        self.radius = radius
+        self.strength = strength
+        self.falloff = falloff
+        if let mirrorAxes {
+            self.mirrorAxes = ["x", "y", "z"].filter { mirrorAxes.contains($0) }
+        } else {
+            self.mirrorAxes = mirror ? ["x"] : []
         }
-        guard let first = edit(point, joint) else { return [] }
-        guard mirror else { return [first] }
-        let twin = Skeleton.mirroredName(joint).flatMap { joints.contains($0) ? $0 : nil } ?? joint
-        return [first] + [edit(V3(-point.x, point.y, point.z), twin)].compactMap { $0 }
+        self.autoNormalize = autoNormalize
+        self.selected = selected
+        self.cursor = cursor
+        self.last = last
+    }
+
+    /// The edits one dab makes at a rest-space point, built by the engine's
+    /// shared `WeightEdit.brushDab` helper.
+    func dab(at point: V3, joints: [String]) -> [WeightEdit] {
+        let kind: String
+        let targetJoint: String?
+        let count: Int?
+        switch mode {
+        case .add: (kind, targetJoint, count) = ("add", joint, nil)
+        case .subtract: (kind, targetJoint, count) = ("subtract", joint, nil)
+        case .replace: (kind, targetJoint, count) = ("set", joint, nil)
+        case .smooth: (kind, targetJoint, count) = ("smooth", nil, 1)
+        case .select: return []
+        }
+        return WeightEdit.brushDab(kind: kind, joint: targetJoint, amount: strength, count: count,
+                                   point: point, radius: radius, falloff: falloff,
+                                   mirrorAxes: mirrorAxes, joints: joints,
+                                   autoNormalize: autoNormalize)
     }
 }
 
