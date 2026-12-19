@@ -104,7 +104,8 @@ extension DeformableSolver {
                 guard (offset * offset).sum() <= far * far else { continue }
                 let found = surface.map { body.meshTouch($0, from: start, to: p, skin: skin) }
                     ?? rest(body, from: start, to: p, moved: moved, skin: skin)
-                guard var (target, normal) = found else { continue }
+                guard let (hitTarget, normal) = found else { continue }
+                var target = hitTarget
                 let depth = max(0, ((target - p) * normal).sum())
                 let slot = collider.mass.map(Int32.init) ?? Self.world
                 touched[i] = touched[i] == Self.untouched || touched[i] == slot ? slot : Self.world

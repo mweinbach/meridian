@@ -421,6 +421,75 @@ final class SmokeVolumeTests: XCTestCase {
         #endif
     }
 
+    func testSmokeVolumeAndAreaLightCoexistAndAttenuate() throws {
+        let settings = try RenderSettings(width: 64, height: 48)
+        func makeScene(withSmoke: Bool, withMesh: Bool) throws -> RenderScene {
+            let game = makeEmptyGame()
+            game.camera = Camera(position: D3(0, 1.5, 4), yaw: 0, pitch: 0)
+            game.environment.sunDirection = normalized(V3(0.4, 0.8, 0.5))
+            game.environment.sunColor = V3(0.05, 0.05, 0.05)
+            game.environment.fogDensity = 0
+            var light = Entity(id: "softbox", mesh: "cube", position: D3(0, 1.5, -5), hidden: true)
+            light.areaLight = AreaLight(
+                shape: .rectangle, color: V3(1, 1, 1), intensity: 40,
+                width: 6, height: 6, twoSided: true, visibleInCamera: true, castsShadow: true
+            )
+            try game.upsert(light)
+            if withMesh {
+                try game.upsert(Entity(id: "floor", mesh: "cube", position: D3(0, -1.0, 0),
+                                       scale: V3(12, 0.2, 12), color: V3(0.4, 0.4, 0.4), roughness: 0.7))
+            }
+            if withSmoke {
+                var fog = Entity(id: "smoke", mesh: "cube", position: D3(0, 1.5, 0), scale: V3(4, 4, 2))
+                fog.smokeVolume = SmokeVolume(
+                    resolution: [8, 8, 8], color: V3(0.02, 0.02, 0.02),
+                    densityScale: 4.0, ambientDensity: 2.0, noiseAmount: 0, noiseScale: 1
+                )
+                try game.upsert(fog)
+            }
+            return game.scene(indirect: false)
+        }
+
+        let clearMesh = try makeScene(withSmoke: false, withMesh: true)
+        let hazyMesh = try makeScene(withSmoke: true, withMesh: true)
+        let clearSky = try makeScene(withSmoke: false, withMesh: false)
+        let hazySky = try makeScene(withSmoke: true, withMesh: false)
+
+        let ray = RayRenderer()
+        let cpuClearMesh = try ray.render(clearMesh, settings: settings, samples: 1, bounces: 1)
+        let cpuHazyMesh = try ray.render(hazyMesh, settings: settings, samples: 1, bounces: 1)
+        XCTAssertLessThan(meanCenterLuminance(cpuHazyMesh), meanCenterLuminance(cpuClearMesh) * 0.25)
+
+        let sw = SoftwareRenderer()
+        let swHazy = sw.render(hazyMesh, settings: settings)
+        XCTAssertTrue(swHazy.pixels.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite })
+
+        #if canImport(MetalKit)
+        if let mtl = try? MetalRenderer() {
+            let mHazy = try mtl.render(hazyMesh, settings: settings)
+            XCTAssertTrue(mHazy.pixels.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite })
+        }
+        #if compiler(>=6.4) && canImport(MetalFX)
+        if #available(macOS 27.0, iOS 27.0, *), DirectMetalRenderer.isSupported,
+           let direct = try? DirectMetalRenderer() {
+            let dHazy = try direct.render(hazyMesh, settings: settings)
+            XCTAssertTrue(dHazy.pixels.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite })
+        }
+        #endif
+        #endif
+
+        #if os(macOS)
+        if MetalRayRenderer.isSupported, let mpt = try? MetalRayRenderer() {
+            let gpuClearMesh = try mpt.render(clearMesh, settings: settings, samples: 1, bounces: 1)
+            let gpuHazyMesh = try mpt.render(hazyMesh, settings: settings, samples: 1, bounces: 1)
+            XCTAssertLessThan(meanCenterLuminance(gpuHazyMesh), meanCenterLuminance(gpuClearMesh) * 0.25)
+            let gpuClearSky = try mpt.render(clearSky, settings: settings, samples: 1, bounces: 1)
+            let gpuHazySky = try mpt.render(hazySky, settings: settings, samples: 1, bounces: 1)
+            XCTAssertLessThan(meanCenterLuminance(gpuHazySky), meanCenterLuminance(gpuClearSky) * 0.25)
+        }
+        #endif
+    }
+
     func testReleaseTimingAndOptionalVisualCapture() throws {
         let game = makeEmptyGame()
         game.environment.sunDirection = normalized(V3(-0.35, 0.15, 0.92))
