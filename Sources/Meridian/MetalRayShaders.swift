@@ -76,6 +76,41 @@ PathHit pathQuery(ray r, instance_acceleration_structure world, device const Pat
             query.get_committed_triangle_barycentric_coord()};
 }
 
+float3 pathShadow(ray r, instance_acceleration_structure world, device const PathObject *objects) {
+    intersection_params params;
+    params.assume_geometry_type(geometry_type::triangle);
+    params.accept_any_intersection(true);
+    intersection_query<triangle_data, instancing> query;
+    query.reset(r, world, 2u, params);
+    float3 pass = float3(1.0f);
+    while (query.next()) {
+        uint inst = query.get_candidate_instance_id();
+        uint tri = query.get_candidate_primitive_id();
+        float2 b = query.get_candidate_triangle_barycentric_coord();
+        device const PathObject &d = objects[inst];
+        if (!passesCutout(d, tri, b)) continue;
+        uint flags = uint(d.object.lights.z);
+        if ((flags & 40u) != 0u) {
+            device const uint *idx = d.indices + 3u * tri;
+            float3 a = d.vertices[idx[0]].position, u = d.vertices[idx[1]].position, v = d.vertices[idx[2]].position;
+            float c = d.object.offset.w, s = d.object.scale.w;
+            float3 sc = d.object.scale.xyz;
+            float3 e1 = yaw((u - a) * sc, c, s), e2 = yaw((v - a) * sc, c, s);
+            float3 face = unit(cross(e1, e2));
+            pass *= pbrShadowPass(d.object, dot(face, r.direction));
+            if (max(pass.x, max(pass.y, pass.z)) < 0.001f) {
+                query.commit_triangle_intersection();
+                return float3(0.0f);
+            }
+            continue;
+        }
+        query.commit_triangle_intersection();
+        return float3(0.0f);
+    }
+    if (query.get_committed_intersection_type() != intersection_type::none) return float3(0.0f);
+    return pass;
+}
+
 struct PathTriangle {
     float3 start, edge1, edge2, normal;
     float2 uv, du, dv;
@@ -194,7 +229,10 @@ Finish pathOcean(device const PathObject &d, float2 wave, float3 relative, float
     return {foam*float3(0.72f,0.82f,0.84f),waterN,float3(0.0204f),rough,1,waterKind,foam,profile};
 }
 Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, float3 p, float3 face, float3 v,
-                    float coneWidth, constant Frame &f, texture2d<float> shoreline) {
+                    float coneWidth, constant Frame &f, texture2d<float> shoreline,
+                    thread float4 &rawPBR, thread float &rawMetal) {
+    rawPBR = float4(d.object.color.rgb, d.object.emission.w);
+    rawMetal = d.object.color.w;
     float3 n = dot(t.normal, v) < 0 ? -t.normal : t.normal;
     if (dot(n, face) <= 0) n = face;
     if (d.object.material.x == waterKind && f.sea.x > 1) {
@@ -381,6 +419,8 @@ Finish pathMaterial(device const PathObject &d, PathTriangle t, PathHit hit, flo
         base *= 1.0f-localFilm.x*(1.0f-0.54f*metalness);
         roughness = mix(roughness,min(roughness,0.13f),localFilm.y);
     }
+    rawPBR = float4(base, saturate(d.object.emission.w * orm.g));
+    rawMetal = metalness;
     return {base * (1 - metalness), n, mix(float3(cornea ? 0.021f : 0.04f), base, metalness), clamp(roughness, 0.05f, 1.0f),
             saturate(orm.r), d.object.material.x, saturate(orm.a), profile};
 }
@@ -434,11 +474,430 @@ float3 pathLight(Finish s, float3 p, float3 face, float3 v, float3 l, float dist
     float bias = offsetScale(p);
     if (distance <= 2 * bias) return 0;
     ray shadow(p + face * copysign(bias, side), l, 0, distance - 2 * bias);
-    if (pathQuery(shadow, world, objects, true).distance >= 0) return 0;
-    if (visible) *visible = 1;
-    return direct(s, v, l, leaf);
+    float3 pass = pathShadow(shadow, world, objects);
+    if (max(pass.x, max(pass.y, pass.z)) <= 0.0f) return 0;
+    if (visible) *visible = max(pass.x, max(pass.y, pass.z));
+    return direct(s, v, l, leaf) * pass;
 }
 \(meridianRayLightSource)
+
+struct PathPrincipled {
+    float3x3 basis;
+    float3 view, face, base;
+    bool frontFace, thinWalled, interiorExit;
+    float ior, eta;
+    float alphaB, aB2, visB;
+    float alphaC, aC2, visC, coatWeight;
+    float alphaS;
+    float3 sheenColor;
+    float3 specF0, specF90, diffWeight, sssWeight;
+    float glassWeight;
+    float pSheen, pCoat, pSpec, pGlass, pDiff, pSSS;
+    float3 extinction, sssRadius;
+    float sssScale;
+};
+struct PathPrincipledSample {
+    uint kind; // 0 = none, 1 = reflect, 2 = transmit, 3 = subsurface
+    float3 direction, weight;
+    float pdf, alpha;
+    bool blurry, entersMedium, exitsMedium;
+};
+float3 pathSpherical(float cosT, float phi) {
+    float r = sqrt(max(0.0f, 1.0f - cosT * cosT));
+    return float3(r * cos(phi), r * sin(phi), cosT);
+}
+float3 pathSampleVNDF(float3x3 basis, float3 v, float alpha, float u1, float u2) {
+    float3 vh = unit(float3(alpha * dot(v, basis[0]), alpha * dot(v, basis[1]), max(1e-5f, dot(v, basis[2]))));
+    float3 cap = pathSpherical(1.0f - u1 * (1.0f + vh.z), 2.0f * M_PI_F * u2);
+    float3 m = cap + vh;
+    return basis * unit(float3(alpha * m.x, alpha * m.y, max(0.0f, m.z)));
+}
+float pbrMax3(float3 v) { return max(v.x, max(v.y, v.z)); }
+
+PathPrincipled makePathPrincipled(Object o, float3 rawBase, float metalness, float rawRough,
+                                  float3 n, float3 face, float3 v, bool frontFace) {
+    PathPrincipled pr;
+    pr.basis = pathBasis(n);
+    pr.view = v;
+    pr.face = face;
+    pr.frontFace = frontFace;
+    pr.base = saturate(rawBase);
+    float specular = o.pbr0.x;
+    pr.ior = o.pbr0.y;
+    float coat = o.pbr0.z, coatRough = o.pbr0.w;
+    float3 specTint = o.pbr1.xyz;
+    float sheen = o.pbr1.w;
+    float3 sheenTint = o.pbr2.xyz;
+    float sheenRough = o.pbr2.w;
+    float transmission = o.pbr3.x, attDist = o.pbr3.y, sss = o.pbr3.z;
+    pr.sssScale = o.pbr3.w;
+    pr.sssRadius = float3(o.pbr4.w, o.pbr5.x, o.pbr5.y);
+    pr.thinWalled = o.pbr5.z > 0.5f;
+    pr.extinction = pbrExtinction(o.pbr4.xyz, attDist, pr.thinWalled);
+
+    float baseR = max(0.005f, rawRough);
+    pr.alphaB = max(0.002f, baseR * baseR);
+    pr.aB2 = pr.alphaB * pr.alphaB;
+    float nv = max(1e-4f, dot(n, v));
+    pr.visB = pbrGGXVis(nv, pr.aB2);
+
+    if (!frontFace && !pr.thinWalled && transmission > 0.0f) {
+        pr.interiorExit = true;
+        pr.eta = pr.ior;
+        pr.alphaC = 1.0f; pr.aC2 = 1.0f; pr.visC = 0.0f; pr.coatWeight = 0.0f;
+        pr.alphaS = 0.25f; pr.sheenColor = float3(0.0f);
+        pr.specF0 = float3(0.0f); pr.specF90 = float3(0.0f);
+        pr.diffWeight = float3(0.0f); pr.sssWeight = float3(0.0f);
+        pr.glassWeight = 1.0f;
+        pr.pSheen = 0; pr.pCoat = 0; pr.pSpec = 0; pr.pGlass = 1; pr.pDiff = 0; pr.pSSS = 0;
+        return pr;
+    }
+    pr.interiorExit = false;
+    pr.eta = 1.0f / pr.ior;
+
+    pr.alphaS = pbrSheenAlpha(sheenRough);
+    pr.sheenColor = sheenTint * sheen;
+    float eSheen = sheen > 0.0f ? pbrSheenAlbedo(nv, pr.alphaS) : 0.0f;
+    float sheenAtten = max(0.0f, 1.0f - pbrMax3(pr.sheenColor) * eSheen);
+
+    float coatR = max(0.005f, coatRough);
+    pr.alphaC = max(0.002f, coatR * coatR);
+    pr.aC2 = pr.alphaC * pr.alphaC;
+    pr.visC = pbrGGXVis(nv, pr.aC2);
+    pr.coatWeight = sheenAtten * coat;
+    float coatFnv = coat > 0.0f ? pbrSchlick(nv, 0.04f) : 0.0f;
+    float coatAtten = max(0.0f, 1.0f - coat * coatFnv);
+
+    float belowCoat = sheenAtten * coatAtten;
+    float metalW = belowCoat * metalness;
+    float dielW = belowCoat * (1.0f - metalness);
+    pr.glassWeight = dielW * transmission;
+    float opaqueW = dielW * (1.0f - transmission);
+    float3 f90D;
+    float3 f0D = pbrDielectricF0(pr.ior, specular, specTint, f90D);
+    pr.specF0 = pr.base * metalW + f0D * opaqueW;
+    pr.specF90 = float3(metalW) + f90D * opaqueW;
+    float3 fDielNV = pbrSchlick3(nv, f0D, f90D);
+    float3 underSpec = (1.0f - fDielNV) * opaqueW;
+    pr.sssWeight = underSpec * sss;
+    pr.diffWeight = underSpec * (1.0f - sss) * pr.base;
+
+    float eSh = sheen > 0.0f ? max(0.01f, pbrMax3(pr.sheenColor) * eSheen) : 0.0f;
+    float eCo = coat > 0.0f ? max(0.01f, pr.coatWeight * coatFnv) : 0.0f;
+    float eSp = pbrMax3(pbrSchlick3(nv, pr.specF0, pr.specF90));
+    float eGl = pr.glassWeight;
+    float eDi = pbrMax3(pr.diffWeight);
+    float eSS = pbrMax3(pr.sssWeight * pr.base);
+    float total = eSh + eCo + eSp + eGl + eDi + eSS;
+    if (total > 1e-6f) {
+        float inv = 1.0f / total;
+        pr.pSheen = eSh * inv; pr.pCoat = eCo * inv; pr.pSpec = eSp * inv;
+        pr.pGlass = eGl * inv; pr.pDiff = eDi * inv; pr.pSSS = eSS * inv;
+    } else {
+        pr.pSheen = 0; pr.pCoat = 0; pr.pSpec = 0; pr.pGlass = 0; pr.pDiff = 0; pr.pSSS = 0;
+    }
+    return pr;
+}
+
+float3 evalPathPrincipled(PathPrincipled pr, float3 l, thread float &pdf) {
+    pdf = 0.0f;
+    if (pr.interiorExit) return float3(0.0f);
+    float nl = dot(pr.basis[2], l);
+    if (nl <= 0.0f) {
+        if ((pr.thinWalled || pr.sssScale <= 0.0f) && pr.pSSS > 0.0f && dot(pr.face, l) < 0.0f) {
+            return pr.sssWeight * pr.base * (-0.5f * nl / M_PI_F);
+        }
+        return float3(0.0f);
+    }
+    if (dot(pr.face, l) <= 0.0f) return float3(0.0f);
+    float nv = max(1e-4f, dot(pr.basis[2], pr.view));
+    float3 sumVL = pr.view + l;
+    float len2 = dot(sumVL, sumVL);
+    if (len2 <= 1e-12f) return float3(0.0f);
+    float3 h = sumVL * rsqrt(len2);
+    float nh = saturate(dot(pr.basis[2], h));
+    float vh = saturate(dot(pr.view, h));
+    float3 factor = float3(0.0f);
+    bool thinSSS = (pr.thinWalled || pr.sssScale <= 0.0f) && pr.pSSS > 0.0f;
+    if (pr.pDiff > 0.0f || thinSSS) {
+        float dPDF = nl / M_PI_F;
+        factor += pr.diffWeight * dPDF;
+        pdf += pr.pDiff * dPDF;
+        if (thinSSS) {
+            factor += pr.sssWeight * pr.base * (0.5f * dPDF);
+            pdf += pr.pSSS * 0.5f * dPDF;
+        }
+    }
+    if (pr.pSpec > 0.0f || pr.pGlass > 0.0f) {
+        float sPDF = pbrGGXPDF(nh, pr.aB2, pr.visB);
+        float g1 = pbrGGXG1(nl, pr.aB2);
+        if (pr.pSpec > 0.0f) {
+            factor += pbrSchlick3(vh, pr.specF0, pr.specF90) * (sPDF * g1);
+            pdf += pr.pSpec * sPDF;
+        }
+        if (pr.pGlass > 0.0f) {
+            float fg = pbrFresnelDielectric(vh, pr.eta);
+            factor += float3(pr.glassWeight * fg * sPDF * g1);
+            pdf += pr.pGlass * fg * sPDF;
+        }
+    }
+    if (pr.pCoat > 0.0f) {
+        float cPDF = pbrGGXPDF(nh, pr.aC2, pr.visC);
+        float g1 = pbrGGXG1(nl, pr.aC2);
+        factor += float3(pr.coatWeight * pbrSchlick(vh, 0.04f) * cPDF * g1);
+        pdf += pr.pCoat * cPDF;
+    }
+    if (pr.pSheen > 0.0f) {
+        factor += pr.sheenColor * pbrCharlie(nv, nl, nh, pr.alphaS);
+        pdf += pr.pSheen * (0.5f / M_PI_F);
+    }
+    return factor;
+}
+
+PathPrincipledSample makeReflectPrincipled(PathPrincipled pr, float3 dir, bool blurry, float alpha) {
+    float3 l = unit(dir);
+    if (dot(l, pr.face) <= 0.0f || dot(l, pr.basis[2]) <= 0.0f) return {0u, 0, 0, 0, 0, false, false, false};
+    float pdf = 0.0f;
+    float3 factor = evalPathPrincipled(pr, l, pdf);
+    if (pdf <= 1e-12f || !isfinite(pdf)) return {0u, 0, 0, 0, 0, false, false, false};
+    float3 w = factor / pdf;
+    if (!all(isfinite(w))) return {0u, 0, 0, 0, 0, false, false, false};
+    return {1u, l, w, pdf, alpha, blurry, false, false};
+}
+
+PathPrincipledSample samplePathPrincipled(PathPrincipled pr, thread uint &state) {
+    float choice = variate(state), u1 = variate(state), u2 = variate(state);
+    if (pr.interiorExit) {
+        float3 h = pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
+        float vh = saturate(dot(pr.view, h));
+        float fg = pbrFresnelDielectric(vh, pr.eta);
+        if (variate(state) < fg) {
+            float3 l = h * (2.0f * dot(h, pr.view)) - pr.view;
+            float nl = dot(pr.basis[2], l);
+            if (nl <= 1e-5f || dot(pr.face, l) <= 0.0f) return {0u, 0, 0, 0, 0, false, false, false};
+            return {1u, unit(l), float3(pbrGGXG1(nl, pr.aB2)), 0.0f, pr.alphaB, pr.alphaB > 0.04f, false, false};
+        }
+        float sin2T = pr.eta * pr.eta * max(0.0f, 1.0f - vh * vh);
+        float cosT = sqrt(max(0.0f, 1.0f - sin2T));
+        float3 l = h * (pr.eta * vh - cosT) - pr.view * pr.eta;
+        float absNL = -dot(pr.basis[2], l);
+        if (absNL <= 1e-5f || dot(pr.face, l) >= 0.0f) return {0u, 0, 0, 0, 0, false, false, false};
+        return {2u, unit(l), float3(pbrGGXG1(absNL, pr.aB2)), 0.0f, pr.alphaB, pr.alphaB > 0.04f, false, true};
+    }
+    float cursor = pr.pSheen;
+    if (choice < cursor) {
+        return makeReflectPrincipled(pr, pr.basis * pathSpherical(u1, 2.0f * M_PI_F * u2), true, pr.alphaS);
+    }
+    cursor += pr.pCoat;
+    if (choice < cursor) {
+        float3 h = pathSampleVNDF(pr.basis, pr.view, pr.alphaC, u1, u2);
+        return makeReflectPrincipled(pr, h * (2.0f * dot(h, pr.view)) - pr.view, pr.alphaC > 0.04f, pr.alphaC);
+    }
+    cursor += pr.pSpec;
+    if (choice < cursor) {
+        float3 h = pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
+        return makeReflectPrincipled(pr, h * (2.0f * dot(h, pr.view)) - pr.view, pr.alphaB > 0.04f, pr.alphaB);
+    }
+    cursor += pr.pGlass;
+    if (choice < cursor) {
+        float3 h = pathSampleVNDF(pr.basis, pr.view, pr.alphaB, u1, u2);
+        float vh = saturate(dot(pr.view, h));
+        float fg = pbrFresnelDielectric(vh, pr.eta);
+        if (variate(state) < fg) {
+            return makeReflectPrincipled(pr, h * (2.0f * dot(h, pr.view)) - pr.view, pr.alphaB > 0.04f, pr.alphaB);
+        }
+        if (pr.thinWalled) {
+            float3 refl = h * (2.0f * vh) - pr.view;
+            float3 l = refl - pr.basis[2] * (2.0f * dot(refl, pr.basis[2]));
+            float absNL = -dot(pr.basis[2], l);
+            if (absNL <= 1e-5f || dot(pr.face, l) >= 0.0f) return {0u, 0, 0, 0, 0, false, false, false};
+            return {2u, unit(l), pr.base * (pr.glassWeight * pbrGGXG1(absNL, pr.aB2) / pr.pGlass),
+                    0.0f, pr.alphaB, pr.alphaB > 0.04f, false, false};
+        }
+        float sin2T = pr.eta * pr.eta * max(0.0f, 1.0f - vh * vh);
+        float cosT = sqrt(max(0.0f, 1.0f - sin2T));
+        float3 l = h * (pr.eta * vh - cosT) - pr.view * pr.eta;
+        float absNL = -dot(pr.basis[2], l);
+        if (absNL <= 1e-5f || dot(pr.face, l) >= 0.0f) return {0u, 0, 0, 0, 0, false, false, false};
+        return {2u, unit(l), pr.base * (pr.glassWeight * pbrGGXG1(absNL, pr.aB2) / pr.pGlass),
+                0.0f, pr.alphaB, pr.alphaB > 0.04f, true, false};
+    }
+    cursor += pr.pDiff;
+    if (choice < cursor) {
+        return makeReflectPrincipled(pr, pr.basis * pathSpherical(sqrt(u1), 2.0f * M_PI_F * u2), true, 0.5f);
+    }
+    if (pr.pSSS > 0.0f) {
+        if (pr.thinWalled || pr.sssScale <= 0.0f) {
+            if (variate(state) < 0.5f) {
+                return makeReflectPrincipled(pr, pr.basis * pathSpherical(sqrt(u1), 2.0f * M_PI_F * u2), true, 0.5f);
+            }
+            float3 l = pathBasis(-pr.basis[2]) * pathSpherical(sqrt(u1), 2.0f * M_PI_F * u2);
+            if (dot(l, pr.face) >= 0.0f) return {0u, 0, 0, 0, 0, false, false, false};
+            return {2u, unit(l), pr.sssWeight * pr.base / pr.pSSS, 0.0f, 0.5f, true, false, false};
+        }
+        float3 l = pathBasis(-pr.basis[2]) * pathSpherical(sqrt(u1), 2.0f * M_PI_F * u2);
+        float3 dir = dot(l, -pr.face) > 0.01f ? unit(l) : -pr.face;
+        return {3u, dir, pr.sssWeight / pr.pSSS, 0.0f, 0.5f, true, false, false};
+    }
+    return {0u, 0, 0, 0, 0, false, false, false};
+}
+
+float3 pathDirectPrincipled(PathPrincipled pr, float3 p, bool continuation, bool submerged,
+                            constant Frame &f, instance_acceleration_structure world, device const PathObject *objects,
+                            constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
+                            texture2d<float> panorama, constant PathEnvironment &env,
+                            device const float *envRows, device const float *envCols, device const float *envDensity,
+                            thread uint &state) {
+    float3 sum = float3(0.0f);
+    if (pr.interiorExit) return sum;
+    float bias = offsetScale(p);
+    if (any(f.radiance.rgb > 0.0f)) {
+        float3 l = unit(pathBasis(f.sun.xyz) * float3(pathDisk(state) * (f.viewport.w >= 0 ? f.viewport.w : 0.00465f), 1.0f));
+        float pdf;
+        float3 factor = evalPathPrincipled(pr, l, pdf);
+        if (any(factor > 0.0f)) {
+            float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, f.sun.w), world, objects);
+            sum += f.radiance.rgb * factor * pass;
+        }
+    }
+    for (uint i = 0; i < uint(f.effects.w); ++i) {
+        float4 light = f.lights[i].position;
+        float3 delta = light.xyz - p;
+        float d2 = dot(delta, delta), fade = 1.0f - saturate(d2 * light.w);
+        if (fade <= 0.0f || d2 < 1e-12f) continue;
+        float3 l = delta * rsqrt(d2);
+        float cone = spotWeight(f.lights[i], l);
+        if (cone <= 0.0f) continue;
+        float pdf;
+        float3 factor = evalPathPrincipled(pr, l, pdf);
+        float dist = sqrt(d2);
+        if (any(factor > 0.0f) && dist > 2.0f * bias) {
+            float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, dist - 2.0f * bias), world, objects);
+            sum += f.lights[i].power.rgb * factor * pass * (cone * fade * fade / max(0.01f, d2));
+        }
+    }
+    if (lights.total > 0.0f) {
+        float target = variate(state) * lights.total;
+        uint lo = 0, hi = lights.count - 1;
+        while (lo < hi) {
+            uint mid = (lo + hi) >> 1;
+            if (patches[mid].cumulative > target) hi = mid; else lo = mid + 1;
+        }
+        PathPatch patch = patches[lo];
+        device const PathObject &d = objects[patch.draw];
+        float u = sqrt(variate(state));
+        float2 bary = float2(u * variate(state), 0.0f);
+        bary.y = u - bary.x;
+        uint n = d.lightDivisions;
+        if (n > 1u) {
+            uint sq = patch.cell >> 1;
+            bary = (float2(sq % n, sq / n) + ((patch.cell & 1u) == 0u ? bary : 1.0f - bary)) / float(n);
+        }
+        if (passesCutout(d, patch.triangle, bary)) {
+            PathTriangle t = pathTriangle(d, patch.triangle, bary);
+            float3 emitted = pathEmission(d, t, bary);
+            float3 delta = t.start + bary.x * t.edge1 + bary.y * t.edge2 - p;
+            float d2 = dot(delta, delta);
+            if (any(emitted > 0.0f) && d2 >= 1e-12f) {
+                float3 l = delta * rsqrt(d2);
+                float3 av = cross(t.edge1, t.edge2);
+                float lpdf = emitterPDF(d, densities, lights.total, patch.triangle, bary, av, l, d2);
+                float bpdf;
+                float3 factor = evalPathPrincipled(pr, l, bpdf);
+                float dist = sqrt(d2), cosine = abs(dot(av, l)) / max(1e-30f, length(av));
+                float reach = dist - min(0.5f * dist, 4.0f * offsetScale(p + delta) / max(1e-4f, cosine));
+                if (lpdf > 0.0f && any(factor > 0.0f) && reach > 2.0f * bias) {
+                    float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, reach - 2.0f * bias), world, objects);
+                    float w = continuation && bpdf > 0.0f ? powerWeight(lpdf, bpdf) : 1.0f;
+                    sum += emitted * factor * pass * (w / lpdf);
+                }
+            }
+        }
+    }
+    if (env.width > 0u && !submerged) {
+        float lpdf = 0.0f;
+        float3 l = sampleEnvironment(f, env, envRows, envCols, envDensity, state, lpdf);
+        if (lpdf > 0.0f) {
+            float bpdf;
+            float3 factor = evalPathPrincipled(pr, l, bpdf);
+            if (any(factor > 0.0f)) {
+                float3 pass = pathShadow(ray(p + pr.face * copysign(bias, dot(pr.face, l)), l, 0.0f, f.sun.w), world, objects);
+                float w = continuation && bpdf > 0.0f ? powerWeight(lpdf, bpdf) : 1.0f;
+                sum += probeRadiance(l, f, panorama, 0.0f) * factor * pass * (w / lpdf);
+            }
+        }
+    }
+    return sum;
+}
+
+float3 pathDirectLambert(float3 p, float3 face, float3 n, bool submerged,
+                         constant Frame &f, instance_acceleration_structure world, device const PathObject *objects,
+                         constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
+                         texture2d<float> panorama, constant PathEnvironment &env,
+                         device const float *envRows, device const float *envCols, device const float *envDensity,
+                         thread uint &state) {
+    Object matte;
+    matte.lights = float4(0, 0, 1, 1);
+    matte.pbr0 = float4(0, 1.5f, 0, 0.03f);
+    matte.pbr1 = float4(1, 1, 1, 0);
+    matte.pbr2 = float4(1, 1, 1, 0.5f);
+    matte.pbr3 = float4(0, 0, 0, 0);
+    matte.pbr4 = float4(1, 1, 1, 1);
+    matte.pbr5 = float4(0.2f, 0.1f, 0, 0);
+    PathPrincipled pr = makePathPrincipled(matte, float3(1.0f), 0.0f, 1.0f, n, face, n, true);
+    return pathDirectPrincipled(pr, p, true, submerged, f, world, objects, lights, patches, densities,
+                                panorama, env, envRows, envCols, envDensity, state);
+}
+
+bool pathRandomWalk(uint inst, float3 start, float3 dir, float3 base, float3 radius, float scale,
+                    instance_acceleration_structure world, device const PathObject *objects,
+                    thread uint &state, thread float3 &exitPos, thread float3 &exitFace,
+                    thread float3 &exitNormal, thread float3 &walkOut) {
+    float3 mfp = max(float3(1e-4f), radius * scale);
+    float3 sigmaT = 1.0f / mfp;
+    float3 albedo = pbrSubsurfaceAlbedo(base);
+    float3 pos = start;
+    float3 walk = float3(1.0f);
+    for (uint step = 0; step < 24u; ++step) {
+        float sumW = walk.x + walk.y + walk.z;
+        if (sumW <= 1e-6f || !isfinite(sumW)) return false;
+        float3 chW = walk / sumW;
+        float pick = variate(state);
+        float sigma = pick < chW.x ? sigmaT.x : (pick < chW.x + chW.y ? sigmaT.y : sigmaT.z);
+        float dist = -log(max(1e-6f, 1.0f - variate(state))) / sigma;
+        PathHit hit = pathQuery(ray(pos, dir, 0.0f, dist), world, objects, false);
+        if (hit.distance >= 0.0f) {
+            if (hit.instance != inst) return false;
+            float3 trans = exp(-sigmaT * hit.distance);
+            float pdf = max(1e-12f, dot(chW, trans));
+            walk *= trans / pdf;
+            if (!all(isfinite(walk))) return false;
+            exitPos = pos + dir * hit.distance;
+            PathTriangle t = pathTriangle(objects[hit.instance], hit.triangle, hit.bary);
+            float3 ef = unit(cross(t.edge1, t.edge2));
+            if (dot(ef, dir) < 0.0f) ef = -ef;
+            float3 en = dot(t.normal, dir) < 0.0f ? -t.normal : t.normal;
+            if (dot(en, ef) <= 0.0f) en = ef;
+            exitFace = ef;
+            exitNormal = en;
+            walkOut = walk;
+            return true;
+        }
+        float3 trans = exp(-sigmaT * dist);
+        float3 st = sigmaT * trans;
+        float pdf = max(1e-12f, dot(chW, st));
+        walk *= albedo * st / pdf;
+        if (!all(isfinite(walk))) return false;
+        pos += dir * dist;
+        if (step >= 6u) {
+            float survive = clamp(pbrMax3(walk), 0.05f, 0.95f);
+            if (variate(state) >= survive) return false;
+            walk /= survive;
+        }
+        dir = pathSpherical(1.0f - 2.0f * variate(state), 2.0f * M_PI_F * variate(state));
+    }
+    return false;
+}
 constant bool pathGuided [[function_constant(0)]];
 struct SeaMedium { float3 extinction, tint; };
 struct PathFirstHit {
@@ -477,7 +936,9 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         float3 diffuseSky = f.probeGain.w >= 0 ? probeDiffuse(float3(0,1,0),f) : float3(0.32f,0.42f,0.63f);
         medium = seaMedium.tint * diffuseSky * 0.5f;
     }
-    uint plates = 0;
+    uint plates = 0, passthroughs = 0;
+    bool inGlass = false;
+    float3 glassSigma = float3(0.0f);
     float traveled = 0, foamBed = -1;
     for (uint bounce = 0; bounce <= bounces;) {
         PathHit hit = pathQuery(r, world, objects, false);
@@ -509,7 +970,9 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         float3 areaVector = cross(t.edge1, t.edge2);
         float3 face = unit(areaVector);
         if (dot(face, v) < 0) face = -face;
-        if (submerged) {
+        if (inGlass) {
+            if (any(glassSigma > 0.0f)) throughput *= exp(-segment * glassSigma);
+        } else if (submerged) {
             float3 extinction = inSea ? seaMedium.extinction : localExtinction;
             float3 transmission = exp(-segment * extinction);
             result += throughput * (1 - transmission) * medium;
@@ -525,6 +988,15 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             }
             result += throughput * (1 - transmission) * haze;
             throughput *= transmission;
+        }
+        uint pbrFlags = uint(d.object.lights.z);
+        if ((pbrFlags & 32u) != 0u && d.object.lights.w < 1.0f && variate(state) >= d.object.lights.w) {
+            if (++passthroughs > 32u) break;
+            width += cone * segment;
+            traveled = hit.distance;
+            r.min_distance = nextafter(max(hit.distance, r.min_distance), INFINITY);
+            if (r.min_distance >= r.max_distance) break;
+            continue;
         }
         float weight = 1;
         float3 emitted = d.object.emission.rgb;
@@ -591,10 +1063,13 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         }
         traveled = 0;
         foamBed = -1;
-        Finish s = pathMaterial(d, t, hit, p, face, v, width, f, shoreline);
+        float4 rawPBR;
+        float rawMetal;
+        Finish s = pathMaterial(d, t, hit, p, face, v, width, f, shoreline, rawPBR, rawMetal);
         bool leaf = d.object.material.x == foliageKind;
         bool water = d.object.material.x == waterKind || d.object.material.x == liquidKind;
         bool pane = d.object.material.x == glassKind;
+        bool usePrincipled = (pbrFlags & 31u) != 0u && !water && !pane;
         if (pathGuided && firstSample && bounce == 0 && plates == 0 && !any(d.object.emission.rgb > 0)) {
             // The center sample is identical across all batch sizes. Reserve
             // zero depth for the sky and self-lit surfaces; never diffuse those.
@@ -619,6 +1094,85 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
             s.base = float3(0.61f,0.76f,0.81f) * s.mask;
             result += throughput * s.base * sky;
         } else if (water || pane) s.base = 0;
+        if (usePrincipled) {
+            float det = d.object.scale.x * d.object.scale.y * d.object.scale.z;
+            bool frontFace = (dot(areaVector, v) >= 0.0f) == (det >= 0.0f);
+            PathPrincipled pr = makePathPrincipled(d.object, rawPBR.rgb, rawMetal, rawPBR.a, s.normal, face, v, frontFace);
+            bool closes = bounce == bounces && (total > 0 || environment.width > 0);
+            result += throughput * pathDirectPrincipled(pr, p, bounce < bounces || closes, submerged, f, world, objects,
+                                                        lights, patches, densities, panorama, environment,
+                                                        environmentRows, environmentColumns, environmentDensity, state);
+            if (closes) {
+                PathPrincipledSample gs = samplePathPrincipled(pr, state);
+                if (gs.kind == 1u && gs.pdf > 0.0f) {
+                    result += throughput * gs.weight * s.occlusion
+                        * gatherLight(p + face * offsetScale(p), gs.direction, gs.pdf, submerged, f, world, objects,
+                                      lights, densities, panorama, environment, environmentDensity);
+                }
+            }
+            if (bounce == bounces) break;
+            PathPrincipledSample ev = samplePathPrincipled(pr, state);
+            float3 nextOrigin = p;
+            float3 nextDir = r.direction;
+            if (ev.kind == 0u) {
+                throughput = float3(0.0f);
+            } else if (ev.kind == 1u) {
+                nextDir = ev.direction;
+                throughput *= ev.weight * (pr.interiorExit ? 1.0f : s.occlusion);
+                previousPDF = ev.pdf;
+                if (cap > 0.0f && !blurred && ev.blurry) pending = true;
+                cone = max(cone, 0.08f * ev.alpha);
+                nextOrigin = p + face * offsetScale(p);
+            } else if (ev.kind == 2u) {
+                nextDir = ev.direction;
+                throughput *= ev.weight * (ev.exitsMedium ? 1.0f : s.occlusion);
+                previousPDF = 0.0f;
+                if (cap > 0.0f && !blurred && ev.blurry) pending = true;
+                cone = max(cone, 0.08f * ev.alpha);
+                if (ev.entersMedium) {
+                    inGlass = true;
+                    glassSigma = pr.extinction;
+                } else if (ev.exitsMedium) {
+                    inGlass = false;
+                    glassSigma = float3(0.0f);
+                }
+                nextOrigin = p - face * offsetScale(p);
+            } else {
+                throughput *= ev.weight * s.occlusion;
+                float3 exitPos, exitFace, exitNormal, walkW;
+                if (pathRandomWalk(hit.instance, p - face * offsetScale(p), ev.direction, pr.base,
+                                   pr.sssRadius, pr.sssScale, world, objects, state,
+                                   exitPos, exitFace, exitNormal, walkW)) {
+                    throughput *= walkW;
+                    result += throughput * pathDirectLambert(exitPos, exitFace, exitNormal, submerged, f, world, objects,
+                                                             lights, patches, densities, panorama, environment,
+                                                             environmentRows, environmentColumns, environmentDensity, state);
+                    float u1 = variate(state), u2 = variate(state);
+                    nextDir = pathBasis(exitNormal) * pathSpherical(sqrt(u1), 2.0f * M_PI_F * u2);
+                    float nl = dot(exitNormal, nextDir);
+                    if (nl <= 1e-5f || dot(exitFace, nextDir) <= 0.0f) {
+                        throughput = float3(0.0f);
+                    } else {
+                        previousPDF = nl / M_PI_F;
+                        if (cap > 0.0f && !blurred) pending = true;
+                        cone = max(cone, 0.04f);
+                        nextOrigin = exitPos + exitFace * offsetScale(exitPos);
+                    }
+                } else {
+                    throughput = float3(0.0f);
+                }
+            }
+            float peak = pbrMax3(throughput);
+            if (peak <= 0.0f || !isfinite(peak)) break;
+            if (bounce >= 2u) {
+                float survival = clamp(peak, 0.05f, 0.95f);
+                if (variate(state) >= survival) break;
+                throughput /= survival;
+            }
+            r = ray(nextOrigin, unit(nextDir), 0.0f, f.sun.w);
+            ++bounce;
+            continue;
+        }
         float sunVisible = 0;
         if (any(f.radiance.rgb > 0)) {
             float3 light = pathBasis(f.sun.xyz) * float3(pathDisk(state) * (f.viewport.w >= 0 ? f.viewport.w : 0.00465f), 1);

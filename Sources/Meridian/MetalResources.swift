@@ -665,12 +665,32 @@ struct DistantShadowCache {
 struct ObjectUniforms {
     private let offset, scale, color, emission, inverseScale, material: V4
     private let chartOrigin, chartDensity, chartSize: V4
-    /// The emitter lights fitted to this draw, which it takes no light from.
+    /// The emitter lights fitted to this draw (`xy`), principled layer bitmask (`z`), and opacity (`w`).
     private let lights: V4
+    /// Packed principled PBR layers. Unread by shaders when `lights.z == 0`.
+    /// Total struct size is 16 `V4`s = 256 bytes, matching `DirectFrame`'s alignment stride.
+    private let pbr0, pbr1, pbr2, pbr3, pbr4, pbr5: V4
 
     init(_ draw: Draw, strandGrade: V4? = nil, behindGlass: Bool = false, own: UInt32 = 0) {
         let m = draw.material
-        lights = V4(Float(own & 0xffff), Float(own >> 16), 0, 0)
+        let flags = m.principledFlags
+        lights = V4(Float(own & 0xffff), Float(own >> 16), Float(flags), m.opacity ?? 1)
+        if flags == 0 {
+            pbr0 = .zero; pbr1 = .zero; pbr2 = .zero; pbr3 = .zero; pbr4 = .zero; pbr5 = .zero
+        } else {
+            let allowVolume = m.kind != .glass && m.kind != .water && m.kind != .liquid
+            let specTint = m.specularTint ?? V3(repeating: 1)
+            let shTint = m.sheenTint ?? V3(repeating: 1)
+            let attColor = m.attenuationColor ?? V3(repeating: 1)
+            let sssRad = m.subsurfaceRadius ?? VisualMaterial.defaultSubsurfaceRadius
+            pbr0 = V4(m.specular ?? 1, m.ior ?? 1.5, m.clearcoat ?? 0, m.clearcoatRoughness ?? 0.03)
+            pbr1 = V4(specTint, m.sheen ?? 0)
+            pbr2 = V4(shTint, m.sheenRoughness ?? 0.5)
+            pbr3 = V4(allowVolume ? (m.transmission ?? 0) : 0, m.attenuationDistance ?? 0,
+                      allowVolume ? (m.subsurface ?? 0) : 0, m.subsurfaceScale ?? 0.02)
+            pbr4 = V4(attColor, sssRad.x)
+            pbr5 = V4(sssRad.y, sssRad.z, m.thinWalled == true ? 1 : 0, 0)
+        }
         offset = V4(draw.offset, draw.cosine)
         scale = V4(draw.scale, draw.sine)
         color = V4(m.color, m.metallic)
@@ -699,9 +719,9 @@ struct MetalFrame {
     let main: FrameUniforms
     let optics, grade: V4?
     let reflection: FrameUniforms?
-    let draws, reflectedDraws, casters, overlays, oceans, liquids, closedLiquids, whitewater, panes: [Draw]
+    let draws, reflectedDraws, casters, overlays, oceans, liquids, closedLiquids, whitewater, panes, translucent: [Draw]
     let foamOrder: WhitewaterOrder
-    var hasTransmission: Bool { !oceans.isEmpty || !liquids.isEmpty || !whitewater.isEmpty || !panes.isEmpty }
+    var hasTransmission: Bool { !oceans.isEmpty || !liquids.isEmpty || !whitewater.isEmpty || !panes.isEmpty || !translucent.isEmpty }
     var keepDepth: Bool { !overlays.isEmpty || grade != nil || !modeled.isEmpty }
     /// The draws of the main view a modeling view changes, each with its look.
     let modeled: [(draw: Draw, look: ModelingLook)]
@@ -736,15 +756,19 @@ struct MetalFrame {
         whitewater = foam
         let windows = visible.filter { $0.material.kind == .glass }
         panes = windows
+        let blended = visible.filter {
+            $0.metalLayer == .opaque && $0.material.isPrincipledTranslucent
+        }.sorted { dot($0.offset, scene.camera.forward) > dot($1.offset, scene.camera.forward) }
+        translucent = blended
         foamOrder = WhitewaterOrder(sheets: foam, panes: windows, camera: scene.camera)
         // A modeling view is drawn over the opaque surfaces, so rain falls after it.
-        let delayRain = scene.camera.lens != nil || !seas.isEmpty || !waterVolumes.isEmpty || !windows.isEmpty || !strands.isEmpty || !foam.isEmpty
-            || visible.contains { $0.display != nil }
+        let delayRain = scene.camera.lens != nil || !seas.isEmpty || !waterVolumes.isEmpty || !windows.isEmpty
+            || !blended.isEmpty || !strands.isEmpty || !foam.isEmpty || visible.contains { $0.display != nil }
         overlays = delayRain ? strands + visible.filter { $0.material.isRainStreak } : []
-        draws = overlays.isEmpty && seas.isEmpty && waterVolumes.isEmpty && windows.isEmpty && foam.isEmpty ? visible :
+        draws = overlays.isEmpty && seas.isEmpty && waterVolumes.isEmpty && windows.isEmpty && blended.isEmpty && foam.isEmpty ? visible :
             visible.filter {
                 $0.metalLayer == .opaque && $0.material.kind != .liquid && $0.material.kind != .glass
-                    && !(readsBed && $0.material.kind == .water)
+                    && !(readsBed && $0.material.kind == .water) && !$0.material.isPrincipledTranslucent
             }
         modeled = Self.modeled(draws)
         residentTextures = scene.residentTextures
@@ -781,7 +805,7 @@ struct MetalFrame {
             let allDraws = scene.allDraws
             for i in 0..<allDraws.count {
                 let draw = allDraws[i]
-                guard draw.material.kind.castsShadow && draw.metalLayer != .strand && draw.mesh.indexCount > 0 else { continue }
+                guard draw.material.castsShadow && draw.metalLayer != .strand && draw.mesh.indexCount > 0 else { continue }
                 let inNearVol = shadow.includes(draw)
                 let inFarVol: Bool
                 if let fc = farCandidate {
