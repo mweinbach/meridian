@@ -1,6 +1,6 @@
 ---
 name: meridian-animation
-description: Animate in Meridian. Covers keyframes, property tracks and curves, looping scene animation, generateTrack, skeletons, skinning and weights, shape keys, pose clips, IK and aim constraints, walk and run cycles, routes with planted feet, retargeting, and baking physics or ragdolls to keys. Use when the user wants something to move, a character rigged, walking, waving, reaching or falling, or a rig exported as an animated GLB.
+description: Animate in Meridian. Covers keyframes, property tracks and curves, looping scene animation, property drivers with expressions, generateTrack, skeletons, skinning and weights, shape keys, pose clips, IK, aim, childOf space switching and rig constraints, walk and run cycles, routes with planted feet, retargeting, and baking physics or ragdolls to keys. Use when the user wants something to move, a character rigged, a property driven by an expression or bone angle, walking, waving, reaching or falling, or a rig exported as an animated GLB.
 ---
 
 # Meridian animation
@@ -15,13 +15,14 @@ Animation in Meridian is keys. Every generator writes ordinary tracks and clips 
 | List what a target can animate | `animatable` |
 | A loop that runs on the world clock outside any sequence | `sceneLoop`, or `generateTrack` with `loop` and `duration` |
 | Waves, noise, flicker, springs, bounces, paths, orbits, look-at, camera framing | `generateTrack` with a `recipe` (field list in [track recipes](references/recipes.md)) |
-| A skeleton for a modelled shape | `skeleton`, `editSkeleton` (`mirror` copies `.L` joints to `.R`) |
+| Drive a property or shape key from an expression, bone angle or distance | `setDriver`, `removeDriver`, `listDrivers`, `evaluateDrivers` |
+| A skeleton for a modelled shape | `skeleton`, `editSkeleton` (`mirror` copies `.L` joints to `.R`; `rename` rewrites references by default) |
 | Skin a shape to it | `bind`, then `weights` to read and `editWeights` to fix |
 | Blend shapes (breathing, bulges, faces) | `shapeKey`, animated on path `shapeKey.<name>` |
 | A walk, jog, run, sneak, idle or gesture clip | `generateClip` |
 | A character walking a route, over steps, with turns and stops | `generateTravel` |
 | Hand-key joints | `poseClip`, `jointKey`, `capturePose` |
-| Layers, IK, aim, held props | `poseStack` with `layers` and `constraints`, then `bakePose` |
+| Layers, IK, aim, `childOf`, `copyScale`, limits, `floor`, `followPath` | `poseStack` with `layers` and `constraints`, `setConstraintInverse`, `switchSpace`, then `bakePose` |
 | Mirror, trim, retime, loop-match a clip | `mirrorClip`, `editClip`, `convertClip` for imported clips |
 | Play one rig's clip on another | `put` with `retarget` |
 | Turn a physics take or a ragdoll fall into keys | `bakeMotion` |
@@ -215,4 +216,4 @@ Joints are matched by role (`thigh.L` to `mixamorig:LeftUpLeg`). Pass `bones` (s
 
 ## More
 
-`meridian docs AnimationCurves`, `meridian docs Rigging`, `meridian docs PoseAnimation`, `meridian docs GeneratedAnimation` and `meridian docs GeneratedTravel` print the full guides: every curve field, recipe, constraint and measurement.
+`meridian docs AnimationCurves`, `meridian docs Drivers`, `meridian docs Rigging`, `meridian docs PoseAnimation`, `meridian docs GeneratedAnimation` and `meridian docs GeneratedTravel` print the full guides: every curve, driver, recipe, constraint and measurement.
