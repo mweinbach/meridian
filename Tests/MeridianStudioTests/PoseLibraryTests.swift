@@ -160,12 +160,13 @@ final class PoseLibraryTests: XCTestCase {
         XCTAssertEqual(list[3].limits?.map(\.joint).sorted(), [T.arm, T.fore, T.hand].sorted())
         editor.setConstraintInfluence(0, 0.3)
         XCTAssertEqual(editor.editedStack.constraints?[0].influence?.value(at: 0) ?? 0, 0.3, accuracy: 1e-9)
+        let total = PoseConstraintKind.allCases.count
         let steps = editor.history.undo.count
         editor.removePoseConstraint(1)
-        XCTAssertEqual(editor.editedStack.constraints?.count, 3)
+        XCTAssertEqual(editor.editedStack.constraints?.count, total - 1)
         editor.undo()
         XCTAssertEqual(editor.history.undo.count, steps)
-        XCTAssertEqual(editor.editedStack.constraints?.count, 4)
+        XCTAssertEqual(editor.editedStack.constraints?.count, total)
     }
 }
 #endif
