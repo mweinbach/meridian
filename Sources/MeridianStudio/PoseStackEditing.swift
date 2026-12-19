@@ -96,6 +96,53 @@ extension Editor {
             let limit = JointLimit(joint: joint, min: [-.pi / 4, -.pi / 4, -.pi / 4], max: [.pi / 4, .pi / 4, .pi / 4])
             c.joint = nil
             c.limits = editedBones.map { JointLimit(joint: $0, min: limit.min, max: limit.max) }
+        case .childOf:
+            let other = game.entities.keys.sorted().first { $0 != mode.entity }
+            c.target = other.map { PoseTarget(entity: $0) } ?? bone.parent.map { PoseTarget(joint: $0) } ?? PoseTarget(offset: .zero)
+            if (editedStack.constraints ?? []).contains(where: { $0.kind == .childOf && $0.joint == joint }) {
+                c.influence = Curve(constant: 0)
+            }
+        case .copyScale:
+            let other = mirrorBone(joint)
+            c.target = PoseTarget(joint: other == joint ? (bone.parent ?? joint) : other)
+        case .limitLocation:
+            c.min = [-1, -1, -1]
+            c.max = [1, 1, 1]
+        case .limitScale:
+            c.min = [0.5, 0.5, 0.5]
+            c.max = [2, 2, 2]
+        case .floor:
+            break
+        case .followPath:
+            var createdCurve: (String, ShapeRecipe)?
+            if let existing = game.shapes.keys.sorted().first(where: { game.shapes[$0]?.curve?.splines.isEmpty == false }) {
+                c.curve = existing
+            } else {
+                var idx = 1
+                while game.shapes["path_\(idx)"] != nil { idx += 1 }
+                let name = "path_\(idx)"
+                var recipe = ShapeRecipe(kind: "curve")
+                let start = V3(bone.head)
+                let end = V3(bone.head + D3(0, 0, 1))
+                recipe.curve = CurveShape(splines: [Spline(.poly, points: [SplinePoint(start), SplinePoint(end)])],
+                                          bevel: CurveBevel(radius: 0.015))
+                c.curve = name
+                createdCurve = (name, recipe)
+            }
+            if let (name, recipe) = createdCurve {
+                let owner = poseStackTarget
+                var stack = editedStack
+                guard (stack.constraints ?? []).count < PoseStack.maximumConstraints else {
+                    report(KeyEditError("At most \(PoseStack.maximumConstraints) constraints")); return
+                }
+                stack.constraints = (stack.constraints ?? []) + [c]
+                edit("Add \(kind.title) on \(PoseLane.short(joint))") { g in
+                    try g.modelShape(recipe, as: name)
+                    if owner == .sequence { try g.setPoseStack(stack, on: mode.entity, in: sequenceName) }
+                    else { try g.setPoseStack(stack, on: mode.entity) }
+                }
+                return
+            }
         }
         editPoseStack("Add \(kind.title) on \(PoseLane.short(joint))") { stack in
             guard (stack.constraints ?? []).count < PoseStack.maximumConstraints else {
@@ -123,6 +170,35 @@ extension Editor {
 
     func setConstraintInfluence(_ i: Int, _ value: Double, key: Bool = false) {
         updatePoseConstraint(i, key ? "Key influence" : "Influence") { $0.influence = keyed($0.influence, min(1, max(0, value)), key: key) }
+    }
+
+    func setConstraintOffset(_ i: Int, _ value: Double, key: Bool = false) {
+        updatePoseConstraint(i, key ? "Key path offset" : "Path offset") {
+            let clamped = $0.loop == true ? value : min(1, max(0, value))
+            $0.offset = keyed($0.offset, clamped, key: key)
+        }
+    }
+
+    /// Compute and store the exact `childOf` inverse via the shared engine function.
+    func setConstraintInverse(_ i: Int, entity explicitEntity: String? = nil, sequence explicitSequence: String?? = nil,
+                              tick explicitTick: Int? = nil, keyInfluence: Bool = false) {
+        guard let id = explicitEntity ?? posed?.entity ?? entity?.id else { return }
+        let seq = explicitSequence ?? (poseStackTarget == .sequence ? sequenceName : nil)
+        let at = explicitTick ?? Int(stackTick.rounded())
+        edit("Set constraint inverse") {
+            try $0.setConstraintInverse(on: id, sequence: seq, index: i, tick: at, keyInfluence: keyInfluence)
+        }
+    }
+
+    /// Switch the active `childOf` space at the playhead via the shared engine function.
+    func switchConstraintSpace(_ i: Int?, entity explicitEntity: String? = nil, sequence explicitSequence: String?? = nil,
+                               tick explicitTick: Int? = nil, keyInfluence: Bool = true) {
+        guard let id = explicitEntity ?? posed?.entity ?? entity?.id else { return }
+        let seq = explicitSequence ?? (poseStackTarget == .sequence ? sequenceName : nil)
+        let at = explicitTick ?? Int(stackTick.rounded())
+        edit("Switch space") {
+            try $0.switchSpace(on: id, sequence: seq, to: i, tick: at, keyInfluence: keyInfluence)
+        }
     }
 
     /// Move a constraint's point target to where the active bone's tip is now.

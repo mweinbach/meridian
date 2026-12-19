@@ -60,7 +60,7 @@ extension Game {
                     i = rig.links[i].parent
                 }
                 path.reversed().forEach(add)
-            case .aim, .copyTransform: add(c.joint)
+            case .aim, .copyTransform, .childOf, .copyScale, .limitLocation, .limitScale, .floor, .followPath: add(c.joint)
             case .limitRotation: (c.limits ?? []).forEach { add($0.joint) }
             }
         }

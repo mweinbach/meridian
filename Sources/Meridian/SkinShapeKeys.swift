@@ -100,6 +100,21 @@ extension Game {
     public func removeShapeKey(_ name: String, on key: String) throws {
         var (binding, _) = try binding(key)
         guard let index = binding.keys?.firstIndex(where: { $0.name == name }) else { throw ModelingError("No shape key named '\(name)'") }
+        let path = AnimationRegistry.shapeKeyPrefix + name
+        if let list = drivers, list.contains(where: { d in
+            let matchesTarget: Bool
+            switch d.target {
+            case .shapeKey(let e, let k): matchesTarget = entities[e]?.mesh == key && k == name
+            case .property(let t, let p, _): matchesTarget = t.entityID.flatMap({ entities[$0]?.mesh }) == key && p == path
+            }
+            if matchesTarget { return true }
+            return d.variables.contains { v in
+                (v.entity.flatMap({ entities[$0]?.mesh }) == key && v.shapeKey == name)
+                    || (v.target?.entityID.flatMap({ entities[$0]?.mesh }) == key && v.path == path)
+            }
+        }) {
+            throw ModelingError("A property driver references shape key '\(name)' on \(key); remove the driver first")
+        }
         binding.keys!.remove(at: index)
         if binding.keys!.isEmpty { binding.keys = nil }
         try setBinding(binding, named: key)
@@ -124,7 +139,8 @@ extension Game {
         binding.keys![index].name = new
         for i in binding.keys!.indices where binding.keys![i].relativeTo == name { binding.keys![i].relativeTo = new }
         let users = entities.values.filter { $0.mesh == key && $0.shapeKeys?[name] != nil }.sorted { $0.id < $1.id }
-        let ids = Set(users.map(\.id)), saved = (assets, cutscenes, animations)
+        let allMeshUsers = Set(entities.values.filter { $0.mesh == key }.map(\.id))
+        let ids = Set(users.map(\.id)), saved = (assets, cutscenes, animations, drivers)
         let old = AnimationRegistry.shapeKeyPrefix + name, path = AnimationRegistry.shapeKeyPrefix + new
         func renamed(_ tracks: [PropertyTrack]) -> [PropertyTrack] {
             tracks.map { track in
@@ -145,6 +161,7 @@ extension Game {
             }
             for id in cutscenes.keys.sorted() { cutscenes[id]!.tracks = cutscenes[id]!.tracks.map(renamed) }
             for id in animations.keys.sorted() { animations[id]!.tracks = renamed(animations[id]!.tracks) }
+            renameDriverShapeKey(name, to: new, onEntities: allMeshUsers)
             for var entity in users {
                 entity.shapeKeys![new] = entity.shapeKeys!.removeValue(forKey: name)
                 try upsert(entity)
@@ -152,7 +169,8 @@ extension Game {
             try setBinding(binding, named: key)
         } catch {
             installPoseLibrary(saved.0)
-            (cutscenes, animations) = (saved.1, saved.2)
+            (cutscenes, animations, drivers) = (saved.1, saved.2, saved.3)
+            rebuildDriverPlan()
             for entity in users { try? upsert(entity) }
             throw error
         }

@@ -112,6 +112,8 @@ struct Workspace: View {
                         PhysicsPreviewPanel(editor: editor)
                     } else if editor.showingDirector {
                         DirectorPanel(editor: editor, renderer: renderer)
+                    } else if editor.showingDrivers {
+                        DriverPanel(editor: editor)
                     } else if editor.shots.showingShots && !editor.playing {
                         ShotPanel(editor: editor)
                     } else if editor.playing, let mission = editor.game.mission {
@@ -201,6 +203,7 @@ struct Workspace: View {
                 GlyphButton("film.stack", "Sequences  ⇧⌘K", active: editor.showingDirector, action: editor.toggleDirector)
                 GlyphButton("timeline.selection", "Timeline  ⇧⌘T", active: editor.showingTimeline, action: editor.toggleTimeline)
                 GlyphButton("point.3.connected.trianglepath.dotted", "Texture Graph Editor  ⌥⌘G") { editor.openTextureGraph() }
+                GlyphButton("function", "Drivers", active: editor.showingDrivers, action: editor.toggleDrivers)
                 ShotButtons(editor: editor)
             }.disabled(editor.playing)
             RenderButton(editor: editor, renderer: renderer)

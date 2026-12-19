@@ -75,6 +75,12 @@ extension PoseConstraintKind {
         case .aim: "Aim"
         case .copyTransform: "Copy transform"
         case .limitRotation: "Limit rotation"
+        case .childOf: "Child of"
+        case .copyScale: "Copy scale"
+        case .limitLocation: "Limit location"
+        case .limitScale: "Limit scale"
+        case .floor: "Floor"
+        case .followPath: "Follow path"
         }
     }
 }

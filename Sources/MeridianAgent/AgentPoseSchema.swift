@@ -38,11 +38,26 @@ extension MCPServer {
         case ("poseConstraint", "limits"): return list("jointLimit", max: PoseClip.maximumJoints)
         case ("poseLayer", "mask"): return object("poseMask")
         case ("poseConstraint", "target"), ("poseConstraint", "pole"): return object("poseTarget")
+        case ("poseConstraint", "inverse"): return object("constraintTransform")
         case ("jointCurves", "rotation"), ("jointCurves", "translation"), ("jointCurves", "scale"),
              ("jointTrack", "rotation"), ("jointTrack", "translation"), ("jointTrack", "scale"): return channels
-        case ("poseLayer", "weight"), ("jointTrack", "weight"), ("poseConstraint", "influence"), ("morphCurve", "curve"):
+        case ("poseLayer", "weight"), ("jointTrack", "weight"), ("poseConstraint", "influence"),
+             ("poseConstraint", "offset"), ("morphCurve", "curve"):
             if case .object(let shape) = curve { return shape }
             return nil
+        case ("poseConstraint", "curve"): return ["type": .string("string")]
+        case ("poseConstraint", "axes"):
+            return ["type": .string("array"), "items": .object(boolean), "minItems": .integer(3), "maxItems": .integer(3)]
+        case ("poseConstraint", "min"), ("poseConstraint", "max"): return vector(-1e13, 1e13)
+        case ("poseConstraint", "floorOffset"): return number(-1e13, 1e13)
+        case ("poseConstraint", "scale"), ("poseConstraint", "followCurve"), (_, "keyInfluence"): return boolean
+        case ("constraintTransform", "offset"): return vector(-1e13, 1e13)
+        case ("constraintTransform", "turn"): return vector(-1000, 1000)
+        case ("constraintTransform", "scale"): return vector(-1e9, 1e9)
+        case ("setConstraintInverse", "index"): return number(0, Double(PoseStack.maximumConstraints - 1), integer: true)
+        case ("switchSpace", "index"):
+            return ["type": .array([.string("integer"), .string("null")]),
+                    "minimum": .integer(0), "maximum": .integer(PoseStack.maximumConstraints - 1)]
         case ("morphCurve", "target"): return number(0, 255, integer: true)
         case ("rootMotion", "mode"): return choices(PoseRootMotion.Mode.allCases.map(\.rawValue))
         case ("poseConstraint", "kind"): return choices(PoseConstraintKind.allCases.map(\.rawValue))
@@ -50,7 +65,9 @@ extension MCPServer {
         case ("poseConstraint", "position"), ("poseConstraint", "rotation"), ("poseTarget", "camera"), (_, "mirror"), (_, "delete"),
              (_, "overwrite"), (_, "loop"): return boolean
         case ("poseConstraint", "iterations"): return number(1, 64, integer: true)
-        case ("poseConstraint", "axis"), ("poseConstraint", "up"), ("poseTarget", "offset"): return vector()
+        case ("poseConstraint", "axis"):
+            return ["anyOf": .array([.object(vector()), .object(choices(["+X", "-X", "+Y", "-Y", "+Z", "-Z"]))])]
+        case ("poseConstraint", "up"), ("poseTarget", "offset"): return vector()
         case ("poseTarget", "turn"): return vector(-1000, 1000)
         case ("jointLimit", "min"), ("jointLimit", "max"): return vector(-2 * .pi, 2 * .pi)
         case ("poseMask", "include"), ("poseMask", "exclude"), ("capturePose", "joints"), ("exportAnimatedModel", "clips"): return strings
