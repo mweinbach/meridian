@@ -325,6 +325,8 @@ struct Inspector: View {
             clothPanel(item, segments: shape.segments)
         }
         if DeformablePanel.shows(item, in: editor.game) { DeformablePanel(editor: editor, item: item) }
+        if CellFracturePanel.shows(item) { CellFracturePanel(editor: editor, item: item) }
+        ForceFieldPanel(editor: editor, item: item)
         if let basin = item.basin {
             BasinPanel(editor: editor, id: item.id, settings: basin)
         } else if item.mesh == "cube", item.fracture == nil, item.deformable == nil {
