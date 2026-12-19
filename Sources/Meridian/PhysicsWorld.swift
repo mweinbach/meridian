@@ -48,6 +48,7 @@ struct SolverWork: Equatable {
 struct PhysicsWorld {
     var settings = WorldPhysics()
     var basins: [BasinDomain] = []
+    var forceFields: [EvaluatedForceField] = []
     var dragWork: [String: WaterDragWork] = [:]
     var surfaces = ContactSurfaces()
 
@@ -202,6 +203,16 @@ struct PhysicsWorld {
                 let before = bodies[i].motion
                 bodies[i].motion.linear.y -= acceleration * dt
                 bodies[i].external.linear.y = -acceleration * dt
+                if !forceFields.isEmpty {
+                    let mass = 1.0 / bodies[i].inverseMass
+                    let fieldTime = seconds + Double(step) * dt
+                    let f = ForceField.netForce(forceFields, at: bodies[i].position,
+                                                velocity: bodies[i].motion.linear,
+                                                mass: mass, time: fieldTime, dt: dt)
+                    let dv = f * (bodies[i].inverseMass * dt)
+                    bodies[i].motion.linear += dv
+                    bodies[i].external.linear = D3(dv.x, -acceleration * dt + dv.y, dv.z)
+                }
                 guard bodies[i].material.displacesWater else { continue }
                 var immersed = false
                 for k in basins.indices {

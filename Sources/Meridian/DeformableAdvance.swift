@@ -75,6 +75,10 @@ extension Game {
         if (settings.windResponse ?? 1) > 0 {
             frame.wind = D3(localWeather(currentEnvironment.weather, at: (low + high) * 0.5)?.wind ?? .zero)
         }
+        if forceFieldCount > 0 {
+            frame.forceFields = activeForceFields(forRigid: false, forDeformable: true)
+            frame.time = Double(max(0, tick - 1)) * Self.timeStep
+        }
         var slots = [String: Int]()
         func mass(_ owner: String) -> Int? {
             if let slot = slots[owner] { return slot }
@@ -148,6 +152,14 @@ extension Game {
         digest.add(frame.gravity)
         digest.add(frame.wind)
         digest.add(frame.airDensity)
+        if !frame.forceFields.isEmpty {
+            var timeVarying = false
+            for entry in frame.forceFields {
+                entry.mix(into: &digest)
+                if entry.field.isTimeVarying { timeVarying = true }
+            }
+            if timeVarying { digest.add(frame.time) }
+        }
         for pin in frame.pins { digest.add(pin.target) }
         for tie in frame.attachments { digest.add(tie.arm) }
         for mass in frame.masses {

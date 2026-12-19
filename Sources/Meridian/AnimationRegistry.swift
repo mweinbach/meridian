@@ -90,6 +90,23 @@ public enum AnimationRegistry {
         scalar("audio.pitch", 0.25...4, "emitter playback rate", { $0.audio?.pitch }, { $0.audio?.pitch = $1 })
     ] + light.map { $0.lifted("light.", note: " of the attached light", get: { $0.light }, set: { $0.light = $1 }) }
         + rig.map { $0.lifted("camera.", note: " of the camera component", get: { $0.camera }, set: { $0.camera = $1 }) }
+        + forceField.map { $0.lifted("forceField.", note: " of the attached force field", get: { $0.forceField }, set: { $0.forceField = $1 }) }
+
+    static let forceField: [PropertyAccess<ForceField>] = [
+        PropertyAccess(AnimatableProperty("strength", .scalar, ForceField.strengthRange,
+                                          "field magnitude (m/s² or N; 1/s or N·s/m for drag, >= 0)"),
+                       read: { [$0.strength] }, write: { field, v in
+                           field.strength = field.kind == .drag ? max(0, v[0]) : v[0]
+                       }),
+        PropertyAccess(AnimatableProperty("enabled", .toggle, 0...1, "1 enables the force field"),
+                       read: { [$0.isEnabled ? 1 : 0] }, write: { $0.enabled = $1[0] >= 0.5 }),
+        PropertyAccess(AnimatableProperty("maxDistance", .scalar, ForceField.distanceRange,
+                                          "outer cutoff distance or sphere radius in meters"),
+                       read: { [$0.maxDistance ?? ($0.shape == .sphere ? $0.resolvedSphereRadius : 1e6)] },
+                       write: { field, v in
+                           field.maxDistance = max(field.resolvedMinDistance, v[0])
+                       })
+    ]
 
     static let rig: [PropertyAccess<CameraRig>] = [
         scalar("fovY", 0.01...3.13, "vertical field of view in radians", { $0.focalLength == nil ? $0.verticalFieldOfView : nil }) {

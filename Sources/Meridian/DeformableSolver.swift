@@ -54,6 +54,8 @@ struct DeformableFrame {
     var spans = [(a: Int, b: Int, length: Double)]()
     var masses = [DeformableMass]()
     var colliders = [DeformableCollider]()
+    var forceFields = [EvaluatedForceField]()
+    var time = 0.0
     var ground: TerrainStream?
 }
 
@@ -117,10 +119,23 @@ struct DeformableSolver {
         let pull = frame.gravity * h
         for step in 1...steps {
             let back = Game.timeStep - Double(step) * h
-            for i in 0..<n where weight[i] > 0 {
-                v[i] = (v[i] + pull) * keep
-                prior[i] = x[i]
-                x[i] += v[i] * h
+            if frame.forceFields.isEmpty {
+                for i in 0..<n where weight[i] > 0 {
+                    v[i] = (v[i] + pull) * keep
+                    prior[i] = x[i]
+                    x[i] += v[i] * h
+                }
+            } else {
+                let fieldTime = frame.time + Double(step - 1) * h
+                for i in 0..<n where weight[i] > 0 {
+                    let mass = 1.0 / weight[i]
+                    let f = ForceField.netForce(frame.forceFields, at: x[i], velocity: v[i],
+                                                mass: mass, time: fieldTime, dt: h)
+                    let dv = f * (weight[i] * h)
+                    v[i] = (v[i] + pull + dv) * keep
+                    prior[i] = x[i]
+                    x[i] += v[i] * h
+                }
             }
             for (k, pin) in frame.pins.enumerated() {
                 prior[pin.particle] = x[pin.particle]
