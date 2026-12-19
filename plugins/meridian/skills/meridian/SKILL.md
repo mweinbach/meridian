@@ -73,6 +73,7 @@ A live step changes the scene you save. Build and save first, then simulate on a
 - **Colors:** linear RGB. Emission above 1 is brighter than white.
 - **Box size:** `scale` is the full size of the unit cube, not half of it. A box resting on y = 0 sits at half its height.
 - **Entity IDs** are the names you give `put`. Reusing a name patches that entity.
+- **Collections:** group entities with `setCollection`, `removeCollection` and `listCollections` for viewport/render visibility and locking.
 - **Parents:** a child's position is local to its parent. `reparent` keeps the world pose. `put` with `parent` does not.
 - **Paths** are project-relative. `@scenes`, `@models`, `@textures`, `@audio`, `@environments`, `@scripts`, `@renders` and `@builds` follow the project's folder map. `importAsset.source` is workspace-relative.
 

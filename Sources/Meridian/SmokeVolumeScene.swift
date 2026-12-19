@@ -136,7 +136,7 @@ extension Game {
         }
     }
 
-    func buildRenderVolumes(eye: D3) -> [RenderVolume] {
+    func buildRenderVolumes(eye: D3, collectionFilter: CollectionVisibilityFilter? = nil) -> [RenderVolume] {
         guard smokeVolumeCount > 0 else { return [] }
         let ids = orderedSmokeVolumes
         guard !ids.isEmpty else { return [] }
@@ -144,7 +144,8 @@ extension Game {
         result.reserveCapacity(min(ids.count, SmokeVolume.maximumActiveVolumes))
         for id in ids {
             guard result.count < SmokeVolume.maximumActiveVolumes else { break }
-            guard let world = presentedEntity(id) ?? worldEntity(id),
+            guard collectionFilter?.isHidden(id) != true,
+                  let world = presentedEntity(id) ?? worldEntity(id),
                   world.hidden != true,
                   let settings = world.smokeVolume, settings.isEnabled else { continue }
             let ambient = settings.resolvedAmbientDensity
