@@ -123,6 +123,8 @@ enum StudioError: LocalizedError {
     @Published var showingMaterials = false
     /// Material swatches and USD transfers; see MaterialStudio.swift.
     let materialStudio = MaterialStudio()
+    /// Floating visual node editor for `TextureGraph` assets; see TextureGraphEditorPanel.swift.
+    let textureGraphWindow = TextureGraphWindow()
     @Published var sequenceName = "" { didSet { invalidate() } }
     @Published var sequenceTick = 0 { didSet { invalidate() } }
     @Published var showingTimeline = false { didSet { invalidate() } }

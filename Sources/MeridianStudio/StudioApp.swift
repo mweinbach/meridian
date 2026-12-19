@@ -231,6 +231,7 @@ private func fail(_ error: Error) -> Never {
         editor.cancelSceneLoad()
         editor.cancelSequenceSeek()
         editor.exportTask?.cancel()
+        editor.textureGraphWindow.close()
         editor.viewport?.stop()
         if FileManager.default.fileExists(atPath: editor.staging.path) {
             try? FileManager.default.removeItem(at: editor.staging)
@@ -310,6 +311,7 @@ private func fail(_ error: Error) -> Never {
         item(edit, "Add Selection to Mission", "m", #selector(addObjective), shift: true)
         item(edit, "Sequences", "k", #selector(director), shift: true)
         item(edit, "Timeline", "t", #selector(timeline), shift: true)
+        item(edit, "Texture Graph…", "g", #selector(textureGraph), option: true)
         item(edit, "Render Queue…", "r", #selector(renderQueue), option: true)
         item(edit, "Look Through Camera", "c", #selector(lookThroughCamera), option: true)
         item(edit, "Lock Camera to View", "", #selector(lockCameraToView))
@@ -323,11 +325,14 @@ private func fail(_ error: Error) -> Never {
         switch menuItem.action {
         case #selector(play): return editor.loadingScene == nil
         case #selector(renderQueue), #selector(connectAgents): return true
+        case #selector(textureGraph): return !editor.playing
         case #selector(reloadScene): return !editor.playing && editor.document != nil && editor.loadingScene == nil
-        case #selector(undo): return editor.canUndo
-        case #selector(redo): return editor.canRedo
+        case #selector(undo): return editor.textureGraphWindow.isKey ? (editor.textureGraphWindow.state?.canUndo == true) : editor.canUndo
+        case #selector(redo): return editor.textureGraphWindow.isKey ? (editor.textureGraphWindow.state?.canRedo == true) : editor.canRedo
+        case #selector(saveScene): return editor.textureGraphWindow.isKey ? true : !editor.playing
         case #selector(addObjective): return !editor.playing && editor.entity != nil
-        case #selector(duplicate), #selector(frameSelection): return !editor.playing && editor.selection != .world
+        case #selector(duplicate): return editor.textureGraphWindow.isKey ? !(editor.textureGraphWindow.state?.selection.isEmpty ?? true) : (!editor.playing && editor.selection != .world)
+        case #selector(frameSelection): return editor.textureGraphWindow.isKey ? true : (!editor.playing && editor.selection != .world)
         case #selector(history): return !editor.playing && !editor.history.isEmpty
         case #selector(group), #selector(cursorToSelection): return !editor.playing && editor.canTransform
         case #selector(align(_:)), #selector(distribute(_:)): return !editor.playing && editor.picked.count > 1
@@ -342,20 +347,33 @@ private func fail(_ error: Error) -> Never {
     @objc private func reloadScene() {
         if let url = editor.document { editor.prepareToOpen(url) }
     }
-    @objc private func saveScene() { editor.save() }
+    @objc private func saveScene() {
+        if editor.textureGraphWindow.isKey, let graph = editor.textureGraphWindow.state { graph.saveGraph() }
+        else { editor.save() }
+    }
     @objc private func saveAs() { editor.save(as: true) }
     @objc private func importModel() { editor.importPanel() }
     @objc private func importAudio() { editor.importPanel(kind: "audio", assign: false) }
     @objc private func director() { editor.toggleDirector() }
     @objc private func timeline() { editor.toggleTimeline() }
+    @objc private func textureGraph() { editor.openTextureGraph() }
     @objc private func renderQueue() { editor.showingRenders = true }
     @objc private func lookThroughCamera() { editor.toggleLookThrough() }
     @objc private func lockCameraToView() { editor.shots.lockToView.toggle() }
     @objc private func shotList() { editor.shots.showingShots.toggle() }
     @objc private func editPanel() { editor.shots.showingEdit.toggle() }
-    @objc private func undo() { editor.undo() }
-    @objc private func redo() { editor.redo() }
-    @objc private func duplicate() { editor.duplicate() }
+    @objc private func undo() {
+        if editor.textureGraphWindow.isKey, let graph = editor.textureGraphWindow.state { graph.undo() }
+        else { editor.undo() }
+    }
+    @objc private func redo() {
+        if editor.textureGraphWindow.isKey, let graph = editor.textureGraphWindow.state { graph.redo() }
+        else { editor.redo() }
+    }
+    @objc private func duplicate() {
+        if editor.textureGraphWindow.isKey, let graph = editor.textureGraphWindow.state { graph.duplicateSelection() }
+        else { editor.duplicate() }
+    }
     @objc private func history() { editor.showingHistory = true }
     @objc private func group() { editor.groupSelection() }
     @objc private func unparent() { editor.unparentSelection() }
@@ -366,7 +384,10 @@ private func fail(_ error: Error) -> Never {
     @objc private func cursorToSelection() { editor.cursorToSelection() }
     @objc private func align(_ sender: NSMenuItem) { editor.align(axis: sender.tag / 4, to: AlignEdge.allCases[sender.tag % 4]) }
     @objc private func distribute(_ sender: NSMenuItem) { editor.distribute(axis: sender.tag) }
-    @objc private func frameSelection() { editor.focus() }
+    @objc private func frameSelection() {
+        if editor.textureGraphWindow.isKey, let graph = editor.textureGraphWindow.state { graph.fitView(in: graph.lastCanvasSize) }
+        else { editor.focus() }
+    }
     @objc private func addObjective() {
         editor.focusViewport()
         if let id = editor.entity?.id { editor.addObjective(id) }
