@@ -11,7 +11,7 @@ public final class MCPServer {
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     private static let mediaTools: Set<String> = Catalog.sculptMedia.union(["render", "previewAsset", "reviewWork", "sound", "movieReport", "uvLayout",
                                                                             "paintSurface", "paintStrokes", "flattenPaint",
-                                                                            "growGroom", "groomStrokes", "groomPreview"])
+                                                                            "growGroom", "groomStrokes", "groomPreview", "compositeFrame"])
 
     public init(session: AgentSession, listing: ToolListing = .all) {
         self.session = session
@@ -44,6 +44,7 @@ public final class MCPServer {
         if let tool = Catalog.remeshParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.sculptParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.groomParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.compositeParameter(name, description, operation: operation) { return tool }
         var shape: [String: JSON] = [:]
         func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
             ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
@@ -821,7 +822,7 @@ public final class MCPServer {
             guard case .bool(let enabled) = supplied else { return try failure(-32602, "includeMedia must be a boolean") }
             includeMedia = enabled
         }
-        if includeMedia && (op == "movieReport" || op == "uvLayout") {
+        if includeMedia && (op == "movieReport" || op == "uvLayout" || op == "compositeFrame") {
             session.onPicture = { png in
                 attachment = .object(["type": .string("image"), "mimeType": .string("image/png"), "data": .string(png.base64EncodedString())])
             }

@@ -81,7 +81,8 @@ extension AgentSession {
             "bodyJoint", "coupling", "ragdoll",
             "skeleton", "editSkeleton", "bind", "weights", "editWeights", "shapeKey",
             "clothBody", "rope", "softBody", "deformablePins",
-            "generateTrack", "generateClip", "generateTravel", "generateEnvironment", "captureEnvironment"]
+            "generateTrack", "generateClip", "generateTravel", "generateEnvironment", "captureEnvironment",
+            "setGrade", "clearGrade", "gradeReport", "inspectLUT"]
         for (i, entry) in commands.enumerated() {
             do {
                 let (name, args) = try child.scriptCommand(entry.command, line: entry.line, script: true)
