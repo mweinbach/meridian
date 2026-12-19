@@ -29,9 +29,14 @@ public struct WeightEdit: Codable, Sendable, Equatable {
     /// from, `positive` (default) or `negative`.
     public var axis: String?
     public var side: String?
+    /// Rebalance other joints to sum to 1 after `set`, `add`, `subtract` and
+    /// `smooth` (default true). Pass false to edit the target joint directly
+    /// without renormalising the remaining joints on each dab.
+    public var autoNormalize: Bool?
 
     public init(kind: String, joint: String? = nil, select: PolySelector? = nil, amount: Float? = nil, count: Int? = nil,
-                point: V3? = nil, radius: Float? = nil, falloff: String? = nil, axis: String? = nil, side: String? = nil) {
+                point: V3? = nil, radius: Float? = nil, falloff: String? = nil, axis: String? = nil, side: String? = nil,
+                autoNormalize: Bool? = nil) {
         self.kind = kind
         self.joint = joint
         self.select = select
@@ -42,9 +47,10 @@ public struct WeightEdit: Codable, Sendable, Equatable {
         self.falloff = falloff
         self.axis = axis
         self.side = side
+        self.autoNormalize = autoNormalize
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case kind, joint, select, amount, count, point, radius, falloff, axis, side }
+    enum CodingKeys: String, CodingKey, CaseIterable { case kind, joint, select, amount, count, point, radius, falloff, axis, side, autoNormalize }
 
     public init(from decoder: Decoder) throws {
         try StrictKeys.check(decoder, CodingKeys.allCases.map(\.rawValue), in: "weight edit")
@@ -59,6 +65,7 @@ public struct WeightEdit: Codable, Sendable, Equatable {
         falloff = try c.decodeIfPresent(String.self, forKey: .falloff)
         axis = try c.decodeIfPresent(String.self, forKey: .axis)
         side = try c.decodeIfPresent(String.self, forKey: .side)
+        autoNormalize = try c.decodeIfPresent(Bool.self, forKey: .autoNormalize)
     }
 
     /// What an edit touched.
@@ -90,25 +97,55 @@ public struct WeightEdit: Codable, Sendable, Equatable {
         }
     }
 
+    /// Falloff factor for a distance in `0...radius`.
+    @inline(__always)
+    static func falloffFactor(distance: Float, radius: Float, falloff: String?) -> Float {
+        let x = 1 - min(1, distance / radius)
+        switch falloff ?? "smooth" {
+        case "linear": return x
+        case "sharp": return x * x
+        case "root": return x.squareRoot()
+        case "constant": return x > 0 ? 1 : 0
+        default: return x * x * (3 - 2 * x)
+        }
+    }
+
+    /// Build the ordered brush edit(s) for a dab at `point`, expanding across
+    /// `mirrorAxes` (`x`, `y`, `z`) via `BrushSymmetry` and swapping left/right
+    /// joint names on reflected copies using the same rule as `mirror`.
+    public static func brushDab(kind: String, joint: String?, amount: Float, count: Int? = nil,
+                                point: V3, radius: Float, falloff: String = "smooth",
+                                mirrorAxes: [String] = [], joints: [String] = [],
+                                autoNormalize: Bool = true) -> [WeightEdit] {
+        let norm: Bool? = autoNormalize ? nil : false
+        let canonical = ["x", "y", "z"].filter { mirrorAxes.contains($0) }
+        let copies = canonical.isEmpty ? BrushSymmetry.none.copies : BrushSymmetry(mirror: canonical).copies
+        let swappedJoint: String? = joint.map { name in
+            Skeleton.mirroredName(name).flatMap { joints.contains($0) ? $0 : nil } ?? name
+        }
+        return copies.map { copy in
+            let targetJoint = copy.reflected ? swappedJoint : joint
+            return WeightEdit(kind: kind, joint: targetJoint, amount: amount, count: count,
+                              point: copy.point(point), radius: radius, falloff: falloff,
+                              autoNormalize: norm)
+        }
+    }
+
     /// Strength of the edit at each cage vertex, 0...1.
     func strengths(_ cage: PolyMesh) throws -> [Float] {
         let chosen = try select.map { cage.converting(try cage.select($0), to: .vertex).mask }
             ?? [Bool](repeating: true, count: cage.vertexCount)
         guard let radius else { return chosen.map { $0 ? 1 : 0 } }
-        func shaped(_ distance: Float) -> Float {
-            let x = 1 - min(1, distance / radius)
-            switch falloff ?? "smooth" {
-            case "linear": return x
-            case "sharp": return x * x
-            case "root": return x.squareRoot()
-            case "constant": return x > 0 ? 1 : 0
-            default: return x * x * (3 - 2 * x)
+        let kind = falloff
+        if let point {
+            return cage.positions.indices.map {
+                chosen[$0] ? Self.falloffFactor(distance: length(cage.positions[$0] - point), radius: radius, falloff: kind) : 0
             }
         }
-        if let point { return cage.positions.indices.map { chosen[$0] ? shaped(length(cage.positions[$0] - point)) : 0 } }
         let picked = chosen.indices.filter { chosen[$0] }.map { cage.positions[$0] }
         return cage.positions.indices.map { v in
-            chosen[v] ? 1 : shaped(picked.reduce(Float.infinity) { min($0, length($1 - cage.positions[v])) })
+            chosen[v] ? 1 : Self.falloffFactor(distance: picked.reduce(Float.infinity) { min($0, length($1 - cage.positions[v])) },
+                                               radius: radius, falloff: kind)
         }
     }
 }
@@ -116,15 +153,15 @@ public struct WeightEdit: Codable, Sendable, Equatable {
 extension WeightTable {
     /// Keep the edited joint and the strongest others within the cap, then
     /// let the others share what the edited joint leaves.
-    private mutating func settle(_ v: Int, keeping j: Int?) {
+    mutating func settle(_ v: Int, keeping j: Int?, normalize shouldNormalize: Bool = true) {
         if let j, self[v, j] > 0 {
             let others = joints.indices.filter { $0 != j && self[v, $0] > 0 }
                 .sorted { self[v, $0] > self[v, $1] || (self[v, $0] == self[v, $1] && $0 < $1) }
             for extra in others.dropFirst(SkinBinding.maximumInfluences - 1) { self[v, extra] = 0 }
-            normalize(v, keeping: j)
+            if shouldNormalize { normalize(v, keeping: j) }
         } else {
             limit(v, to: SkinBinding.maximumInfluences)
-            normalize(v)
+            if shouldNormalize { normalize(v) }
         }
     }
 
@@ -162,7 +199,8 @@ extension WeightTable {
             }
             // Smoothing one joint lets the others rebalance around it; pruning never keeps the pruned joint.
             let kept = ["set", "add", "subtract", "smooth"].contains(edit.kind) ? j : nil
-            for v in touched { settle(v, keeping: kept) }
+            let shouldNormalize = edit.kind == "normalize" || edit.autoNormalize != false
+            for v in touched { settle(v, keeping: kept, normalize: shouldNormalize) }
         }
         report.changed = (0..<count).filter { v in joints.indices.contains { self[v, $0] != before[v, $0] } }.count
         return report
