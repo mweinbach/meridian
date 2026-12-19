@@ -23,7 +23,7 @@ import Meridian
     /// While playing the guides are redrawn every frame only when they show something that moves.
     var drawsWhilePlaying: Bool {
         editor.physicsTools.showColliders || editor.physicsTools.joint != nil ||
-            editor.selectedIDs.contains { editor.game.entities[$0]?.forceField != nil }
+            editor.selectedIDs.contains { editor.game.entities[$0]?.forceField != nil || editor.game.entities[$0]?.areaLight != nil }
     }
 
     private var handles: (name: String, joint: Joint, handles: JointHandles)? {
@@ -35,6 +35,7 @@ import Meridian
     func draw(view: ViewRays) {
         ColliderOverlay.draw(editor, view: view)
         ForceFieldOverlay.draw(editor, view: view)
+        AreaLightOverlay.draw(editor, view: view)
         deformables.draw(view: view)
         guard let (name, joint, handles) = handles, let anchor = view.project(handles.anchor) else { return }
         func point(_ p: V2) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }
