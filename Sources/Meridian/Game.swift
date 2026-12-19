@@ -45,6 +45,10 @@ public struct Entity: Codable, Sendable, Equatable {
     }
     public var body: Body?
     public var fracture: Fracture?
+    /// Impact-triggered Voronoi cell fracture settings. Omitted when nil.
+    public var cellFracture: CellFractureTrigger?
+    /// Spatial force field (wind, point, vortex, turbulence, drag). Omitted when nil.
+    public var forceField: ForceField?
     public var retarget: Retarget?
     public var uv: UVMapping?
     public var surface: FootstepSurface?
@@ -218,6 +222,8 @@ public final class Game {
     var modelingStage = ModelingStage()
     private var wallCount = 0
     public var hasFractures: Bool { wallCount > 0 }
+    var cellFractureCount = 0
+    var forceFieldCount = 0
     var fractureCache = FractureCache()
     var fractureEvents: [FractureEvent] = []
     var oceanSpray: [HullSplash] = []
@@ -751,6 +757,12 @@ public final class Game {
         try assets.validate(entity)
         try assets.validatePoseReferences(entity, in: entities)
         try validateCamera(entity)
+        try entity.forceField?.validate(for: entity.id)
+        try entity.cellFracture?.validate(for: entity.id)
+        if let interiorMat = entity.cellFracture?.options.interiorMaterial?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !interiorMat.isEmpty, VisualMaterial.named(interiorMat, library: assets.materials) == nil {
+            throw SceneError.missingAsset(interiorMat)
+        }
         if triggers[entity.id] != nil && entity.body?.kind != .trigger {
             throw SceneError.invalidEntity(entity.id, reason: "has a trigger binding, so its body must stay a trigger; clear the binding first")
         }
@@ -889,6 +901,11 @@ public final class Game {
         }
         if old?.fracture == nil && entity.fracture != nil { wallCount += 1 }
         if old?.fracture != nil && entity.fracture == nil { wallCount -= 1 }
+        if old?.cellFracture == nil && entity.cellFracture != nil { cellFractureCount += 1 }
+        if old?.cellFracture != nil && entity.cellFracture == nil { cellFractureCount -= 1 }
+        if old?.forceField == nil && entity.forceField != nil { forceFieldCount += 1 }
+        if old?.forceField != nil && entity.forceField == nil { forceFieldCount -= 1 }
+        if old?.forceField != entity.forceField { wakePhysics() }
         if old?.fracture != nil || old?.fragment != nil { fractureCache.remove(entity.id) }
         if entity.moves { moving.insert(entity.id) } else { moving.remove(entity.id) }
     }
@@ -927,6 +944,8 @@ public final class Game {
         else { return false }
         for key in keys {
             if entities[key]?.fracture != nil { wallCount -= 1 }
+            if entities[key]?.cellFracture != nil { cellFractureCount -= 1 }
+            if entities[key]?.forceField != nil { forceFieldCount -= 1 }
             fractureCache.remove(key)
             resetHair(key)
             resetCloth(key)
@@ -1006,6 +1025,17 @@ public final class Game {
             dragWork = [:]
             if environment.ocean?.volume != nil { prepareOceanVolume(advance:true) }
             brokenJoints.removeAll(keepingCapacity: true)
+            let rigidFields: [EvaluatedForceField]
+            if forceFieldCount > 0 {
+                let now = Double(tick) * Self.timeStep
+                rigidFields = activeForceFields(forRigid: true, forDeformable: false)
+                if !rigidFields.isEmpty {
+                    wakeBodiesForForceFields(rigidFields, ids: ids, time: now)
+                }
+            } else {
+                rigidFields = []
+            }
+            physicsWorld.forceFields = rigidFields
             if !physicsSleeping {
                 if ids.contains(where: { entities[$0]?.body != nil }) {
                     let beds = breakerBeds, basins = physicsBasins(), surfaces = contactSurfaces()
@@ -1020,11 +1050,13 @@ public final class Game {
                     for key in brokenJoints { joints[key] = nil; jointMeshes[key] = nil }
                     if !brokenJoints.isEmpty, !mechanisms.joints.isEmpty { retireMechanisms(brokenJoints) }
                     if hasFractures && !contacts.isEmpty { resolveImpacts(contacts) }
+                    if cellFractureCount > 0 && !contacts.isEmpty { resolveCellFractureImpacts(contacts) }
                 } else {
                     contacts.removeAll(keepingCapacity: true)
                     physicsSleeping = true
                 }
             }
+            if !physicsWorld.forceFields.isEmpty { physicsWorld.forceFields.removeAll(keepingCapacity: true) }
             // Preserve the accepted sweep through its final tick for the
             // tank solve. The authored collider still stops immediately.
             var slideVelocities: [String: D3] = [:]
@@ -1842,6 +1874,15 @@ public final class Game {
         }
         for id in restored.keys.sorted() { try library.validatePoseReferences(restored[id]!, in: restored) }
         for id in restored.keys.sorted() { try restored[id]!.camera?.validate(on: restored[id]!, in: restored) }
+        for id in restored.keys.sorted() {
+            let entity = restored[id]!
+            try entity.forceField?.validate(for: id)
+            try entity.cellFracture?.validate(for: id)
+            if let interiorMat = entity.cellFracture?.options.interiorMaterial?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !interiorMat.isEmpty, VisualMaterial.named(interiorMat, library: library.materials) == nil {
+                throw SceneError.missingAsset(interiorMat)
+            }
+        }
         for (id, work) in snapshot.waterDragWork ?? [:] {
             guard restored[id]?.body?.displacesWater == true, work.isValid else {
                 throw corrupt("waterDragWork for \(id) needs a body that displaces water")
@@ -1960,6 +2001,8 @@ public final class Game {
         maskCache = MaskedTextures()
         poses.removeAll()
         wallCount = snapshot.entities.lazy.filter { $0.fracture != nil }.count
+        cellFractureCount = snapshot.entities.lazy.filter { $0.cellFracture != nil }.count
+        forceFieldCount = snapshot.entities.lazy.filter { $0.forceField != nil }.count
         fractureCache = FractureCache()
         queryCache = RayCache()
         irradiance = nil

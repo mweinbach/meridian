@@ -356,6 +356,7 @@ private struct Outliner: View {
                     Button("Liquid Tank", action: editor.addLiquid)
                     Button("Shallow Basin", action: editor.addBasin)
                     Button("Breakable Wall", action: editor.addWall)
+                    Button("Force Field") { editor.addForceField() }
                     Button("Point Light", action: editor.addLight)
                     Button("Camera", action: editor.addCamera)
                     Button("Import OBJ / glTF…") { editor.importPanel() }
@@ -375,7 +376,8 @@ private struct Outliner: View {
                         let order = rows.map { Selection.entity($0.id) } + editor.game.environment.lights.indices.map(Selection.light)
                         ForEach(rows) { node in
                             let wall = editor.game.entities[node.id]?.fracture != nil
-                            let symbol = wall ? "rectangle.split.3x3" : node.branch ? "square.stack.3d.up" : "cube"
+                            let isField = editor.game.entities[node.id]?.forceField != nil
+                            let symbol = wall ? "rectangle.split.3x3" : isField ? "hurricane" : node.branch ? "square.stack.3d.up" : "cube"
                             row(node.id, symbol: symbol, target: .entity(node.id),
                                 color: wall ? Ink.gold : node.branch ? Ink.text : Ink.muted, node: node, order: order).id(node.id)
                         }

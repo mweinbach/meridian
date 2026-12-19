@@ -201,6 +201,7 @@ public final class AgentSession {
         if Catalog.cacheCommands[op] != nil { return try cacheOperation(op, a) }
         if Catalog.jointCommands[op] != nil { return try jointOperation(op, a) }
         if Catalog.deformableCommands[op] != nil { return try deformableOperation(op, a) }
+        if Catalog.cellFractureCommands[op] != nil { return try cellFractureOperation(op, a, renderer: renderer) }
         if Catalog.generatorCommands[op] != nil { return try generatorOperation(op, a) }
         if op == "put" { return try putEntity(a) }
         return try sceneOperation(op, a)
