@@ -13,6 +13,7 @@ public enum AppleEditMovie {
     nonisolated(nonsending) public static func export(_ player: EditPlayer, base: Game, to url: URL, frames: FrameRenderer, settings: RenderSettings,
                               fps: Int = 24, shutter: Double = 0, hud: Bool = false, audio: Bool = true, codec: MovieCodec = .h264,
                               transform: DisplayTransform = .filmic, hdr: MovieHDR? = nil, animatic: Bool = false,
+                              grade: CompositeStack? = nil, assetRoot: URL? = nil,
                               progress: (Int, Int) -> Void = { _, _ in }) async throws -> AppleMovie.Report {
         let w = settings.width, h = settings.height, ticks = player.duration
         guard url.isFileURL, ["mp4", "mov"].contains(url.pathExtension.lowercased()), player.tick == 0,
@@ -21,6 +22,11 @@ public enum AppleEditMovie {
               !codec.requiresMOV || url.pathExtension.lowercased() == "mov", hdr == nil || transform.isHDR
         else { throw AppleMovie.Failure.invalidSettings }
         let meter = hdr?.measure == true ? LightMeter(transform) : nil
+        let masterGrade = Compositor.activeEditGrade(item: grade, edit: player.edit.grade)
+        if let masterGrade { try masterGrade.validate() }
+        let masterNeeded = masterGrade?.requiredPasses ?? []
+        let hasOverlays = player.edit.overlays?.isEmpty == false
+        let uniformOutput = settings.scale != 1 && player.hasAnyGrade(jobGrade: grade)
         try MovieShutter.validate(shutter, fps: fps)
         let schedule = MovieShutter(ticks: ticks, fps: fps, degrees: animatic ? 0 : shutter)
         let movie = url.pathExtension.lowercased() == "mov"
@@ -56,9 +62,11 @@ public enum AppleEditMovie {
             mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 8,
             mFramesPerPacket: 1, mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
         let pcm = try CMAudioFormatDescription(audioStreamBasicDescription: stream)
-        let stills = animatic ? try RenderEdit.stills(player, base: base, renderer: frames, settings: settings, display: true) : nil
+        let stills = animatic ? try RenderEdit.stills(player, base: base, renderer: frames, settings: settings,
+                                                      display: true, grade: grade, assetRoot: assetRoot) : nil
+        var masterTracer: PassTracer?
         var frame = 0, integrated = 0, renders = stills?.count ?? 0
-        var exposure = MovieExposure(), previous: EditPlayer.Pose?
+        var exposure = MovieExposure(), previous: EditPlayer.Pose?, masterPassData: PassFrame?
         var overlay: MissionOverlay.Snapshot?
         let end = CMTime(value: Int64(ticks), timescale: 60)
         do {
@@ -73,30 +81,58 @@ public enum AppleEditMovie {
                 while frame < schedule.frames, schedule[frame].first <= tick {
                     let window = schedule[frame]
                     if previous?.continues(into: player) != false {
-                        if hud && exposure.samples == 0 { overlay = player.caption.map { MissionOverlay.Snapshot(caption: $0) } }
+                        if exposure.samples == 0 {
+                            if hud { overlay = player.caption.map { MissionOverlay.Snapshot(caption: $0) } }
+                            if !masterNeeded.isEmpty {
+                                masterPassData = try player.traceMasterPasses(for: masterNeeded, settings: settings,
+                                                                              indirect: frames.indirect, tracer: &masterTracer)
+                            }
+                        }
                         if mixed == nil {
                             if let stills { mixed = RenderEdit.held(stills, player.layers, settings: settings) }
                             else {
-                                mixed = try autoreleasepool { try player.picture(frames, settings: settings, display: true) }
+                                mixed = try autoreleasepool {
+                                    try player.picture(frames, settings: settings, display: true,
+                                                       grade: grade, frameIndex: frame, assetRoot: assetRoot,
+                                                       applyMasterGrade: false)
+                                }
                                 renders += player.layers.filter { $0.weight > 0 }.count
                             }
                         }
-                        exposure.add(mixed!, weight: window.weight(at: tick))
+                        let sample = uniformOutput && mixed!.width != settings.width ? mixed!.resampled(to: settings) : mixed!
+                        exposure.add(sample, weight: window.weight(at: tick))
                         if tick < window.last {
                             previous = player.pose
                             break
                         }
                     }
-                    let image = exposure.image
+                    let image: HDRFrame
+                    if let masterGrade {
+                        image = try autoreleasepool {
+                            try Compositor.applyIfActive(masterGrade, to: exposure.image, settings: settings,
+                                                         passes: masterPassData, frameIndex: frame, assetRoot: assetRoot)
+                        }
+                    } else {
+                        image = exposure.image
+                    }
                     let pixels: CVReadOnlyPixelBuffer
                     if deep {
                         var heads: (plain: [UInt8], drawn: [UInt8])?
                         if let overlay { heads = try await AppleMovie.deepHeads(overlay, image, settings: settings, transform: transform) }
                         pixels = try autoreleasepool {
-                            try AppleMovie.deepBuffer(pool, image, hud: heads, settings: settings, transform: transform, meter: meter)
+                            if hasOverlays {
+                                return try deepBuffer(pool, image, hud: heads, overlays: player.edit.overlays,
+                                                      overlayTick: window.first, texture: base.texture,
+                                                      settings: settings, transform: transform, meter: meter)
+                            }
+                            return try AppleMovie.deepBuffer(pool, image, hud: heads, settings: settings, transform: transform, meter: meter)
                         }
                     } else {
                         var rgba = image.rgba8(settings: settings)
+                        if hasOverlays {
+                            EditOverlayRenderer.apply(player.edit.overlays, at: window.first, toRGBA8: &rgba,
+                                                      width: w, height: h, transform: transform, texture: base.texture)
+                        }
                         if let overlay { rgba = try await AppleMovie.heads(overlay, over: rgba, settings: settings) }
                         pixels = try autoreleasepool { try AppleMovie.pixelBuffer(pool, rgba: &rgba, width: w, height: h) }
                     }
@@ -106,6 +142,7 @@ public enum AppleEditMovie {
                     exposure = MovieExposure()
                     previous = nil
                     overlay = nil
+                    masterPassData = nil
                     frame += 1
                 }
                 if let sound { try await sound.append(AppleMovie.audioBuffer(player.sound(), format: pcm, tick: tick)) }
@@ -134,6 +171,41 @@ public enum AppleEditMovie {
         if files.fileExists(atPath: url.path) { _ = try files.replaceItemAt(url, withItemAt: temp) }
         else { try files.moveItem(at: temp, to: url) }
         return AppleMovie.Report(frames: frame, integratedFrames: integrated, renderedPoses: renders, light: meter?.light)
+    }
+
+    /// 16-bit big-endian ARGB with display transform, edit overlays and optional HUD applied.
+    static func deepBuffer(_ pool: CVMutablePixelBuffer.Pool, _ image: HDRFrame,
+                           hud: (plain: [UInt8], drawn: [UInt8])?,
+                           overlays: [EditOverlay]?, overlayTick: Int,
+                           texture: (String) -> Texture2D?,
+                           settings: RenderSettings, transform: DisplayTransform,
+                           meter: LightMeter? = nil) throws -> CVReadOnlyPixelBuffer {
+        let w = settings.width, h = settings.height
+        var rgb = transform.rgb16(image, settings: settings)
+        EditOverlayRenderer.apply(overlays, at: overlayTick, toRGB16: &rgb,
+                                  width: w, height: h, transform: transform, texture: texture)
+        meter?.add(rgb)
+        if let (plain, rgba) = hud {
+            for p in 0..<(plain.count / 4) where rgba[p * 4..<p * 4 + 3] != plain[p * 4..<p * 4 + 3] {
+                for c in 0..<3 { rgb[p * 3 + c] = UInt16(rgba[p * 4 + c]) * 257 }
+            }
+        }
+        var output = try pool.makeMutablePixelBuffer()
+        try output.accessUnsafeMutableRawPlaneBytes { planes in
+            guard let plane = planes.first else { throw AppleMovie.Failure.missingBuffer }
+            let row = plane.properties.bytesPerRow
+            for y in 0..<h {
+                let line = plane.bytes.baseAddress!.advanced(by: y * row).assumingMemoryBound(to: UInt16.self)
+                for x in 0..<w {
+                    let i = (y * w + x) * 3
+                    line[x * 4] = UInt16(65535).bigEndian
+                    line[x * 4 + 1] = rgb[i].bigEndian
+                    line[x * 4 + 2] = rgb[i + 1].bigEndian
+                    line[x * 4 + 3] = rgb[i + 2].bigEndian
+                }
+            }
+        }
+        return CVReadOnlyPixelBuffer(output)
     }
 }
 #endif
