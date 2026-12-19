@@ -11,7 +11,8 @@ import XCTest
 /// the rasteriser matched Metal's indirect ambient, grazing Fresnel and
 /// height-correlated Smith masking). The rasterised digest was updated again
 /// when Software matched Metal's fixed 2048 near shadow map size instead of
-/// scaling down to 256 at 48 x 32.
+/// scaling down to 256 at 48 x 32, and again when Software switched its compact
+/// sun shadow lookup from 1 bilinear tap to Metal's 4-tap rotated bilinear PCF.
 final class NoEmissionGoldenTests: XCTestCase {
     private func quad(_ corners: [V3], normal: V3) -> Mesh {
         let uvs = [V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)]
@@ -56,5 +57,5 @@ final class NoEmissionGoldenTests: XCTestCase {
     }
 
     static let traced: UInt64 = 8876475624623032372
-    static let rasterised: UInt64 = 13833476887795444002
+    static let rasterised: UInt64 = 9250782787334049520
 }
