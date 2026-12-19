@@ -283,6 +283,8 @@ public final class Game {
     public internal(set) var animations: [String: SceneLoop] = [:]
     /// Property drivers evaluated in topological order during presentation; nil when empty.
     public internal(set) var drivers: [PropertyDriver]?
+    /// Named entity collections for visibility and locking; nil when empty.
+    public internal(set) var collections: [SceneCollection]?
     var driverPlan: DriverPlan = .empty
     var driverStage: DriverStage?
     var evaluatingDrivers = false
@@ -983,6 +985,7 @@ public final class Game {
             variants[key] = nil
             moving.remove(key)
         }
+        if collections != nil { pruneCollections(removing: removed) }
         colliderIDs = nil
         spatialIndex = nil
         rainField = nil
@@ -1409,7 +1412,7 @@ public final class Game {
     /// Path tracers integrate light transport themselves and can skip the raster irradiance pass.
     public func scene(indirect: Bool = true, from override: Camera? = nil,
                       liquidQuality: LiquidSurface.Quality? = nil, showAvatar: Bool = false, aspect: Float? = nil,
-                      forRender: Bool = false) -> RenderScene {
+                      forRender: Bool = false, soloCollection: String? = nil) -> RenderScene {
         var clock = poseClock
         // An external portrait lens can see the body even when the player's
         // own first-person or retracted camera must hide it.
@@ -1494,6 +1497,7 @@ public final class Game {
         func keep(_ map: Texture2D?) {
             if let map, knownMaps.insert(ObjectIdentifier(map)).inserted { actorMaps.append(map) }
         }
+        let collectionFilter = collectionVisibilityFilter(forRender: forRender, soloCollection: soloCollection)
         for id in orderedIDs {
             guard var entity = entities[id] else { continue }
             if let cinematic, entity.hidden != true {
@@ -1519,7 +1523,7 @@ public final class Game {
                 guard let resolved = entity.resolved(in: entities, models: assets.models, clock: clock) else { continue }
                 entity = resolved
             }
-            guard entity.hidden != true, entity.camera == nil else { continue }
+            guard entity.hidden != true, entity.camera == nil, collectionFilter?.isHidden(id) != true else { continue }
             if let liquid, entity.liquid != nil, liquid.id == id {
                 liquidMeshes[id, default: [:]][liquid.quality] = liquid.task.finish()
             }
@@ -1671,6 +1675,7 @@ public final class Game {
         var deformableStates: [String: DeformableState]? = nil
         var animations: [String: SceneLoop]? = nil
         var drivers: [PropertyDriver]? = nil
+        var collections: [SceneCollection]? = nil
         var visualMaterials: [String: VisualMaterial]? = nil
         var poseClips: [String: PoseClip]? = nil
         var edits: [String: Edit]? = nil
@@ -1738,6 +1743,7 @@ public final class Game {
                                 deformableStates: deformables.states.isEmpty ? nil : deformables.states,
                                 animations: animations.isEmpty ? nil : animations,
                                 drivers: drivers?.isEmpty == false ? drivers : nil,
+                                collections: collections?.isEmpty == false ? collections : nil,
                                 visualMaterials: assets.materials.isEmpty ? nil : assets.materials,
                                 poseClips: assets.poseClips.isEmpty ? nil : assets.poseClips,
                                 edits: edits.isEmpty ? nil : edits,
@@ -2002,9 +2008,12 @@ public final class Game {
             else { throw corrupt("its playback names cutscene \(current.name), which is missing or shorter than tick \(current.tick)") }
         }
         try snapshot.mission?.validate(in: restored, cutscenes: shots)
+        let validatedCollections = try Self.validateCollections(snapshot.collections, in: restored)
         try library.prepareVibrations(in: restored, materials: materials, loading: true)
         // Only commit after decoding, loading every file and checking all references.
-        install(snapshot, library: library, restored: restored)
+        var canonical = snapshot
+        canonical.collections = validatedCollections
+        install(canonical, library: library, restored: restored)
     }
 
     func install(_ snapshot: Snapshot, library: Assets, restored: [String: Entity]) {
@@ -2062,6 +2071,7 @@ public final class Game {
         cutscenes = snapshot.cutscenes ?? [:]
         animations = snapshot.animations ?? [:]
         drivers = snapshot.drivers?.isEmpty == false ? snapshot.drivers : nil
+        collections = snapshot.collections?.isEmpty == false ? snapshot.collections : nil
         driverStage = nil
         evaluatingDrivers = false
         edits = snapshot.edits ?? [:]
