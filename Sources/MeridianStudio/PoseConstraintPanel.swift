@@ -22,9 +22,9 @@ struct PoseConstraintPanel: View {
     @ViewBuilder private func constraint(_ i: Int, _ c: PoseConstraint) -> some View {
         let joints = editor.presentedRig()?.names ?? []
         VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 4) {
+                HStack(spacing: 4) {
                 Text(c.kind.title).font(.system(size: 11, weight: .semibold))
-                Text(c.joint.map(PoseLane.short) ?? "").foregroundStyle(Ink.muted).lineLimit(1)
+                Text(c.joint.map(PoseLane.short) ?? (c.kind == .limitRotation ? "" : "Entity")).foregroundStyle(Ink.muted).lineLimit(1)
                 Spacer()
                 if c.joint != nil, c.target?.offset != nil {
                     GlyphButton("scope", "Move the target to the bone as posed now") { editor.snapConstraintTarget(i) }
@@ -68,6 +68,80 @@ struct PoseConstraintPanel: View {
                     editor.updatePoseConstraint(i, "Limit \(PoseLane.short(joint))") {
                         $0.limits = ($0.limits ?? []) + [JointLimit(joint: joint, min: [-.pi / 4, -.pi / 4, -.pi / 4], max: [.pi / 4, .pi / 4, .pi / 4])]
                     }
+                }
+            case .childOf:
+                target(i, c)
+                HStack {
+                    Toggle("Loc", isOn: Binding(get: { c.position != false }, set: { on in editor.updatePoseConstraint(i, "ChildOf location") { $0.position = on ? nil : false } }))
+                    Toggle("Rot", isOn: Binding(get: { c.rotation != false }, set: { on in editor.updatePoseConstraint(i, "ChildOf rotation") { $0.rotation = on ? nil : false } }))
+                    Toggle("Scale", isOn: Binding(get: { c.scale != false }, set: { on in editor.updatePoseConstraint(i, "ChildOf scale") { $0.scale = on ? nil : false } }))
+                }
+                if let inv = c.inverse {
+                    let o = inv.translation
+                    Text(String(format: "Offset %.3f, %.3f, %.3f", o.x, o.y, o.z))
+                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(Ink.muted)
+                }
+                HStack(spacing: 6) {
+                    Button("Set Inverse") { editor.setConstraintInverse(i) }
+                        .help("Compute the exact inverse offset so enabling this constraint does not pop")
+                    Button("Switch Space Here") { editor.switchConstraintSpace(i) }
+                        .help("Switch to this parent at the playhead with zero pop and key competing influences")
+                }.controlSize(.small)
+            case .copyScale:
+                target(i, c)
+                let mask = c.axes ?? [true, true, true]
+                HStack {
+                    ForEach(0..<3, id: \.self) { axis in
+                        Toggle(["X", "Y", "Z"][axis], isOn: Binding(get: { mask[safe: axis] ?? true }, set: { on in
+                            editor.updatePoseConstraint(i, "Copy scale axis") {
+                                var next = $0.axes ?? [true, true, true]
+                                next[axis] = on
+                                if next.contains(true) { $0.axes = next == [true, true, true] ? nil : next }
+                            }
+                        }))
+                    }
+                }
+            case .limitLocation:
+                boundsEditor(i, c, isScale: false)
+            case .limitScale:
+                boundsEditor(i, c, isScale: true)
+            case .floor:
+                let entities = editor.game.entities.keys.sorted().filter { $0 != editor.posed?.entity }
+                choice("Plane", value: c.target?.entity ?? "World", options: ["World"] + entities, optional: false) { pick in
+                    guard let pick else { return }
+                    editor.updatePoseConstraint(i, "Floor target") { $0.target = pick == "World" ? nil : PoseTarget(entity: pick) }
+                }
+                let cardinals = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
+                choice("Axis", value: floorAxisLabel(c.axis), options: cardinals, optional: false) { pick in
+                    guard let pick, let vec = PoseConstraint.cardinalAxis(pick) else { return }
+                    editor.updatePoseConstraint(i, "Floor axis") { $0.axis = vec == V3(0, 1, 0) ? nil : vec }
+                }
+                number("Offset · m", c.floorOffset ?? 0) { v in
+                    editor.updatePoseConstraint(i, "Floor offset") { $0.floorOffset = v == 0 ? nil : v }
+                }
+            case .followPath:
+                let curves = editor.game.shapes.keys.sorted().filter { editor.game.shapes[$0]?.curve?.splines.isEmpty == false }
+                choice("Curve", value: c.curve, options: curves.isEmpty ? [c.curve ?? ""] : curves, optional: false) { pick in
+                    guard let pick, !pick.isEmpty else { return }
+                    editor.updatePoseConstraint(i, "Path curve") { $0.curve = pick }
+                }
+                let entities = editor.game.entities.keys.sorted().filter { $0 != editor.posed?.entity }
+                choice("Anchor", value: c.target?.entity ?? "World", options: ["World"] + entities, optional: false) { pick in
+                    guard let pick else { return }
+                    editor.updatePoseConstraint(i, "Path anchor") { $0.target = pick == "World" ? nil : PoseTarget(entity: pick) }
+                }
+                HStack(spacing: 6) {
+                    Text("Offset").foregroundStyle(Ink.muted).frame(width: 60, alignment: .leading)
+                    let off = c.offset?.value(at: editor.stackTick) ?? 0
+                    Slider(value: Binding(get: { Swift.min(1, Swift.max(0, off)) }, set: { editor.setConstraintOffset(i, $0) }), in: 0...1) { changing in
+                        if changing { editor.beginGesture() } else { editor.finishGesture() }
+                    }.controlSize(.small).accessibilityLabel("Path offset")
+                    Text(String(format: "%.2f", off)).font(.system(size: 11, design: .monospaced)).frame(width: 36)
+                    WeightKey(keyed: (c.offset?.keys.count ?? 0) > 1, hint: "Key the path offset at the playhead") { editor.setConstraintOffset(i, off, key: true) }
+                }
+                HStack {
+                    Toggle("Follow curve", isOn: Binding(get: { c.followCurve != false }, set: { on in editor.updatePoseConstraint(i, "Follow curve") { $0.followCurve = on ? nil : false } }))
+                    Toggle("Loop", isOn: Binding(get: { c.loop == true }, set: { on in editor.updatePoseConstraint(i, "Loop path") { $0.loop = on ? true : nil } }))
                 }
             }
         }.padding(8).well()
@@ -118,6 +192,53 @@ struct PoseConstraintPanel: View {
             if let low { l.min[axis] = Swift.min(Swift.max(-360, low), l.max[axis] * 180 / .pi) * .pi / 180 }
             if let high { l.max[axis] = Swift.max(Swift.min(360, high), l.min[axis] * 180 / .pi) * .pi / 180 }
             c.limits?[n] = l
+        }
+    }
+
+    private func floorAxisLabel(_ axis: V3?) -> String {
+        let v = normalized(axis ?? V3(0, 1, 0))
+        if v.x > 0.7 { return "+X" }
+        if v.x < -0.7 { return "-X" }
+        if v.y < -0.7 { return "-Y" }
+        if v.z > 0.7 { return "+Z" }
+        if v.z < -0.7 { return "-Z" }
+        return "+Y"
+    }
+
+    @ViewBuilder private func boundsEditor(_ i: Int, _ c: PoseConstraint, isScale: Bool) -> some View {
+        let fallbackMin = isScale ? [0.5, 0.5, 0.5] : [-1.0, -1.0, -1.0]
+        let fallbackMax = isScale ? [2.0, 2.0, 2.0] : [1.0, 1.0, 1.0]
+        Toggle("Minimum", isOn: Binding(get: { c.min != nil }, set: { on in
+            editor.updatePoseConstraint(i, "Limit minimum") {
+                if on { $0.min = fallbackMin }
+                else if $0.max != nil { $0.min = nil }
+            }
+        }))
+        if let lo = c.min, lo.count == 3 {
+            vector("Min", D3(lo[0], lo[1], lo[2])) { axis, v in
+                editor.updatePoseConstraint(i, "Limit minimum") {
+                    var next = $0.min ?? fallbackMin
+                    let clamped = isScale ? Swift.max(1e-4, v) : v
+                    next[axis] = $0.max.map { Swift.min(clamped, $0[axis]) } ?? clamped
+                    $0.min = next
+                }
+            }
+        }
+        Toggle("Maximum", isOn: Binding(get: { c.max != nil }, set: { on in
+            editor.updatePoseConstraint(i, "Limit maximum") {
+                if on { $0.max = fallbackMax }
+                else if $0.min != nil { $0.max = nil }
+            }
+        }))
+        if let hi = c.max, hi.count == 3 {
+            vector("Max", D3(hi[0], hi[1], hi[2])) { axis, v in
+                editor.updatePoseConstraint(i, "Limit maximum") {
+                    var next = $0.max ?? fallbackMax
+                    let clamped = isScale ? Swift.max(1e-4, v) : v
+                    next[axis] = $0.min.map { Swift.max(clamped, $0[axis]) } ?? clamped
+                    $0.max = next
+                }
+            }
         }
     }
 }
