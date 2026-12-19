@@ -466,4 +466,5 @@ struct Catalog: Encodable {
         .merging(Catalog.remeshCommands) { a, _ in a }
         .merging(Catalog.sculptCommands) { a, _ in a }
         .merging(Catalog.groomCommands) { a, _ in a }
+        .merging(Catalog.compositeCommands) { a, _ in a }
 }

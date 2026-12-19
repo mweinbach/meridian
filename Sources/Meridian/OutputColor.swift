@@ -8,6 +8,10 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
     case filmic
     /// The same tone curve encoded for a BT.1886 (γ 2.4) Rec.709 display.
     case filmicRec709
+    /// AgX view transform on Rec.709 primaries with sRGB transfer.
+    case agx
+    /// AgX view transform with a punchy contrast and saturation look, sRGB transfer.
+    case agxPunchy
     /// SMPTE ST 2084 on Rec.2020 primaries. Scene 1.0 is 203 cd/m² (BT.2408 reference white).
     case pq
     /// ARIB STD-B67 / BT.2100 HLG on Rec.2020 primaries, reference white at 75 % signal.
@@ -16,6 +20,8 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
     case linear
 
     public var isHDR: Bool { self == .pq || self == .hlg }
+    public var isSDR: Bool { !isHDR && self != .linear }
+    public var isSRGB: Bool { self == .filmic || self == .agx || self == .agxPunchy }
 
     /// Peak luminance that PQ highlights roll off toward, in cd/m².
     public static let pqPeak: Float = 1000
@@ -28,6 +34,10 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
         case .filmicRec709:
             let c = V3(Self.filmic(color.x), Self.filmic(color.y), Self.filmic(color.z))
             return V3(powf(c.x, 1 / 2.4), powf(c.y, 1 / 2.4), powf(c.z, 1 / 2.4))
+        case .agx:
+            return Self.agxEncode(color, punchy: false)
+        case .agxPunchy:
+            return Self.agxEncode(color, punchy: true)
         case .pq:
             let nits = Self.rec2020(color) * Self.referenceWhite
             func channel(_ n: Float) -> Float { Self.pq(Self.shoulder(n, knee: 0.6 * Self.pqPeak, limit: Self.pqPeak) / 10000) }
@@ -46,13 +56,32 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
     public func rgb16(_ frame: HDRFrame, settings: RenderSettings) -> [UInt16] {
         precondition(self != .linear, "16-bit encoding needs a display transform")
         let gain = exp2f(settings.exposure)
-        let count = settings.width * settings.height * 3
+        let w = settings.width, h = settings.height
+        let count = w * h * 3
         return [UInt16](unsafeUninitializedCapacity: count) { buffer, initialized in
-            frame.resample(to: settings) { color, pixel in
-                let signal = encode(color * gain)
-                buffer[pixel * 3] = Self.code(signal.x)
-                buffer[pixel * 3 + 1] = Self.code(signal.y)
-                buffer[pixel * 3 + 2] = Self.code(signal.z)
+            if frame.width == w && frame.height == h {
+                nonisolated(unsafe) let dst = buffer
+                let pixels = frame.pixels
+                let transform = self
+                CompositeOps.parallelRows(height: h) { rows in
+                    for y in rows {
+                        let row = y * w
+                        for x in 0..<w {
+                            let pixel = row + x
+                            let signal = transform.encode(pixels[pixel] * gain)
+                            dst[pixel * 3] = Self.code(signal.x)
+                            dst[pixel * 3 + 1] = Self.code(signal.y)
+                            dst[pixel * 3 + 2] = Self.code(signal.z)
+                        }
+                    }
+                }
+            } else {
+                frame.resample(to: settings) { color, pixel in
+                    let signal = encode(color * gain)
+                    buffer[pixel * 3] = Self.code(signal.x)
+                    buffer[pixel * 3 + 1] = Self.code(signal.y)
+                    buffer[pixel * 3 + 2] = Self.code(signal.z)
+                }
             }
             initialized = count
         }
@@ -70,6 +99,12 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
         return rgb16(frame, settings: settings).map { UInt8((UInt32($0) * 255 + 32767) / 65535) }
     }
 
+    /// Encode a frame as a lossless PNG using this display transform.
+    public func png(_ frame: HDRFrame, settings: RenderSettings, compress: Bool = false) -> Data {
+        if self == .filmic { return frame.png(settings: settings, compress: compress) }
+        return HDRFrame.png(width: settings.width, height: settings.height, rgb: rgb8(frame, settings: settings), compress: compress)
+    }
+
     @inline(__always) static func code(_ v: Float) -> UInt16 {
         guard v > 0 else { return 0 } // Includes NaN.
         return v >= 1 ? 65535 : UInt16(v * 65535 + 0.5)
@@ -82,6 +117,55 @@ public enum DisplayTransform: String, Codable, CaseIterable, Sendable {
 
     @inline(__always) static func sRGB(_ y: Float) -> Float {
         y <= 0.0031308 ? 12.92 * y : 1.055 * powf(y, 1 / 2.4) - 0.055
+    }
+
+    /// Blender/Troy Sobotka AgX view transform with row-normalized inset and exact
+    /// inverse outset matrices so neutral grays remain neutral. The 6th-order sigmoid
+    /// outputs display-referred gamma 2.2, which is linearized and re-encoded to sRGB.
+    @inline(__always) static func agxEncode(_ color: V3, punchy: Bool) -> V3 {
+        let minEV: Float = -12.47393
+        let maxEV: Float = 4.026069
+        let invSpan: Float = 1.0 / (maxEV - minEV)
+        let r0: Float = color.x > 0 ? color.x : 0
+        let g0: Float = color.y > 0 ? color.y : 0
+        let b0: Float = color.z > 0 ? color.z : 0
+        let ir: Float = 0.84236416 * r0 + 0.07842290 * g0 + 0.07921294 * b0
+        let ig: Float = 0.04232981 * r0 + 0.87850114 * g0 + 0.07916906 * b0
+        let ib: Float = 0.04237768 * r0 + 0.07843735 * g0 + 0.87918497 * b0
+        let lr: Float = min(1, max(0, (log2f(max(1e-10, ir)) - minEV) * invSpan))
+        let lg: Float = min(1, max(0, (log2f(max(1e-10, ig)) - minEV) * invSpan))
+        let lb: Float = min(1, max(0, (log2f(max(1e-10, ib)) - minEV) * invSpan))
+        var sr: Float = agxSigmoid(lr)
+        var sg: Float = agxSigmoid(lg)
+        var sb: Float = agxSigmoid(lb)
+        if punchy {
+            let pr: Float = powf(sr, 1.35)
+            let pg: Float = powf(sg, 1.35)
+            let pb: Float = powf(sb, 1.35)
+            let luma: Float = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb
+            sr = luma + 1.4 * (pr - luma)
+            sg = luma + 1.4 * (pg - luma)
+            sb = luma + 1.4 * (pb - luma)
+        }
+        let or: Float = min(1, max(0, 1.19704227 * sr - 0.09801725 * sg - 0.09902501 * sb))
+        let og: Float = min(1, max(0, -0.05290407 * sr + 1.15186052 * sg - 0.09895645 * sb))
+        let ob: Float = min(1, max(0, -0.05297886 * sr - 0.09803982 * sg + 1.15101868 * sb))
+        let dr: Float = powf(or, 2.2)
+        let dg: Float = powf(og, 2.2)
+        let db: Float = powf(ob, 2.2)
+        return V3(sRGB(dr), sRGB(dg), sRGB(db))
+    }
+
+    @inline(__always) private static func agxSigmoid(_ x: Float) -> Float {
+        let x2: Float = x * x
+        let x4: Float = x2 * x2
+        let t6: Float = 15.5 * x4 * x2
+        let t5: Float = -40.14 * x4 * x
+        let t4: Float = 31.96 * x4
+        let t3: Float = -6.868 * x2 * x
+        let t2: Float = 0.4298 * x2
+        let t1: Float = 0.1191 * x - 0.00232
+        return min(1, max(0, t6 + t5 + t4 + t3 + t2 + t1))
     }
 
     /// BT.2087 Rec.709 to Rec.2020 primaries, both D65 and linear.

@@ -139,6 +139,7 @@ enum StudioError: LocalizedError {
     @Published var missionStep = 0 { didSet { invalidate() } }
     @Published var showingDirector = false
     @Published var showingDrivers = false
+    @Published var showingCompositor = false
     @Published var showingHistory = false
     /// Non-nil when older sculpt undo steps were dropped to stay under the sculpt undo budget.
     @Published var historyNotice: String?
@@ -290,6 +291,7 @@ enum StudioError: LocalizedError {
         next.stopCutscene()
         showingDirector = false
         showingDrivers = false
+        showingCompositor = false
         sequenceName = opening?.name ?? next.cutscenes.keys.sorted().first ?? ""
         sequenceTick = opening?.tick ?? 0
         timeline.reset()

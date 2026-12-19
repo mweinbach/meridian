@@ -14,7 +14,7 @@ extension Catalog {
         "name": "unique shot name without /", "start": "first tick", "end": "tick after the last, at most the duration",
         "camera": "camera entity to look through; omit for the sequence's camera keys and tracks",
         "environment": "environment preset applied during the shot", "exposure": "display exposure in stops, -24...24",
-        "transform": "display transform for the shot's renders: filmic, filmicRec709, pq or hlg",
+        "transform": "display transform for the shot's renders: filmic, filmicRec709, agx, agxPunchy, pq or hlg",
         "lens": "lens override", "shadowRadius": "sun shadow half width in meters 0.1...1000",
         "hide": "entity IDs hidden during the shot", "show": "entity IDs shown during the shot"
     ])

@@ -1,0 +1,138 @@
+# Compositing, color grading and AgX
+
+Meridian includes a portable, deterministic scene-linear HDR compositor and two AgX display transforms (`agx` and `agxPunchy`). The same `CompositeStack` data and `Compositor.apply` engine function serve offline render jobs, single stills, agent operations and Meridian Studio's Look & Grade panel.
+
+When no grade is set (or `enabled` is `false`) and `transform` is left at `filmic`, output bytes match prior versions bit for bit. All saved fields are optional and omitted when `nil`.
+
+## View transforms
+
+`DisplayTransform` converts exposed scene-linear Rec.709 radiance into an encoded signal:
+
+| Transform | Primaries / transfer | Notes |
+| --- | --- | --- |
+| `filmic` (default) | Rec.709 / sRGB | ACES filmic fit; historical default for PNG and movies |
+| `filmicRec709` | Rec.709 / BT.1886 (gamma 2.4) | Same filmic curve for broadcast Rec.709 |
+| `agx` | Rec.709 / sRGB | Row-normalized Blender/AgX inset matrix, log2 shaper (-12.47393 to +4.026069 EV), 6th-order sigmoid, exact inverse outset, linearized from gamma 2.2 and re-encoded to sRGB. Neutral grays stay neutral (`|R - G|, |G - B| < 1e-4`), and bright saturated primaries roll smoothly toward white. |
+| `agxPunchy` | Rec.709 / sRGB | `agx` with the punchy look (power 1.35, Rec.709 luminance saturation 1.4) applied in AgX log space before the outset matrix. |
+| `pq` | Rec.2020 / ST 2084 | HDR; requires `hevc10`, `prores422HQ` or `prores4444` |
+| `hlg` | Rec.2020 / ARIB STD-B67 | HDR; requires `hevc10`, `prores422HQ` or `prores4444` |
+| `linear` | Rec.709 / linear | EXR only; scene-linear passthrough |
+
+PNG outputs accept the four SDR transforms (`filmic`, `filmicRec709`, `agx`, `agxPunchy`). EXR outputs always store scene-linear values.
+
+## Precedence
+
+Grades can be stored on three levels:
+
+1. `RenderJobItem.grade` (job item override)
+2. `Shot.grade` (per-shot override inside a cutscene)
+3. `SceneEnvironment.grade` (scene default)
+
+The highest-precedence grade replaces lower ones (`job > shot > scene`). Setting `"enabled": false` on a higher-precedence grade disables grading for that item or shot instead of falling back.
+
+Display transform selection follows the same hierarchy (for non-EXR outputs):
+
+1. Explicit `RenderJobItem.transform`
+2. Winning enabled `RenderJobItem.grade.transform` (when `RenderJobItem.grade` is set)
+3. Explicit `Shot.transform`
+4. Winning enabled `Shot.grade.transform` or `SceneEnvironment.grade.transform`
+5. Default (`filmic` for PNG and movies; `linear` for EXR)
+
+When `grade` is active on an EXR sequence or `compositeFrame` EXR output, only the beauty `R`, `G`, `B` channels are graded. Auxiliary pass layers (`Z`, `N.*`, `albedo.*`, `emission.*`, `motion.*`, `CryptoObject*`) are preserved untouched.
+
+## Stack and layer schema
+
+A `CompositeStack` is a JSON object with unknown fields rejected:
+
+| Field | Type / range | Default | Notes |
+| --- | --- | --- | --- |
+| `enabled` | `bool` | `true` | `false` bypasses exposure, layers and `transform` |
+| `transform` | `DisplayTransform` | none | Optional view transform override |
+| `exposure` | `float`, `-24...24` | `0` | Scene-linear exposure in EV applied before layers |
+| `layers` | array of `0...64` layers | `[]` | Applied in order from index 0 |
+
+Each `CompositeLayer` is a flat JSON object discriminated by `kind`:
+
+| Field | Type / range | Default | Notes |
+| --- | --- | --- | --- |
+| `kind` | string (required) | required | One of the nine operations below |
+| `id` | string, `1...160` chars | none | Optional stable identifier |
+| `name` | string, `0...160` chars | none | Optional display name |
+| `enabled` | `bool` | `true` | `false` skips the layer and its pass requirements |
+| `opacity` | `float`, `0...1` | `1` | `0` skips the layer |
+| `blend` | `normal`, `add`, `multiply`, `screen`, `overlay` | `normal` | HDR-safe `screen` and `overlay` avoid negative outputs above 1.0 |
+| `mask` | `CompositeMask` | none | Optional Cryptomatte and/or depth mask |
+
+### Masks (`CompositeMask`)
+
+Masks are evaluated in this order:
+
+1. If `objects` is nonempty, start from the clamped sum of `PassFrame.coverage(of:)` across those entity names; otherwise start from `1.0`.
+2. Subtract `exclude` entity coverage and clamp to `0...1`.
+3. If `depth` (`{near, far}`, finite `0 <= near < far <= 1e9`) is set, multiply by a smoothstep ramp where `near` is `0`, `far` is `1` and `PassFrame.background` (`1e10`) is `1`.
+4. If `invert` is `true`, replace `m` with `1 - m`.
+5. If `feather` (`0...64` px) is above `0`, apply a separable Gaussian blur and clamp to `0...1`.
+
+Pixels with effective weight `0` are kept bit-identical to the layer input. When `objects`/`exclude` or `depth` is used in a render job, `render` PNG or live `compositeFrame`, the required pass (`object` or `depth`) is traced automatically (and auto-traced passes are not added to EXR files unless listed in `passes`). In `Compositor.apply` or EXR-input `compositeFrame`, a missing required pass returns an error naming the layer and pass.
+
+### Layer operations
+
+1. **`exposure`**: `stops` (`-16...16` EV), `temperature` (`-1...1`, positive warm), `tint` (`-1...1`, positive magenta). White balance multipliers are normalized by Rec.709 luminance.
+2. **`cdl`** (ASC CDL 1.2): `slope` (`[r,g,b]`, finite `>= 0`, default `[1,1,1]`), `offset` (`[r,g,b]`, `-4...4`, default `[0,0,0]`), `power` (`[r,g,b]`, `> 0` and `<= 8`, default `[1,1,1]`), `saturation` (`0...4`, default `1`). Negative values clamp to `0` before `power`; saturation pivots around Rec.709 luminance.
+3. **`contrast`**: `contrast` (`0...4`, default `1`), `pivot` (`0.001...4`, default `0.18`), `highlights`, `shadows`, `whites`, `blacks` (`-1...1`, default `0`). Contrast scales `pivot * (x / pivot)^contrast` (pivot-invariant). Tonal bands apply smooth log-luminance masks centered on `pivot`.
+4. **`hueSaturation`**: `hue` (`-180...180` degrees, default `0`), `saturation` (`0...4`, default `1`), `value` (`0...4`, default `1`). Evaluated in HDR-safe HSV where `value` is not clamped to `1.0`.
+5. **`curves`**: optional `master`, `red`, `green`, `blue` arrays of `2...32` `[x, y]` points with `x` and `y` in `0...1` and strictly increasing `x`. Interpolated with monotone Fritsch-Carlson cubic Hermite splines (no overshoot on flat segments). `master` runs before per-channel curves. Curves run in the normalized offset-log2 domain `u = log2(1 + max(0, x) / 0.001) / 16` (`0 -> 0`, `0.18 -> 0.469`, `1.0 -> 0.623`, `65.535 -> 1.0`); values above `65.535` scale by the endpoint gain.
+6. **`lut3d`**: `path` (workspace/project-relative `.cube` file; supports `@` project aliases, rejects `..` and symlinks), `intensity` (`0...1`, default `1`). Parses Adobe/Iridas 3D `.cube` files (`TITLE`, `LUT_3D_SIZE` `2...65`, `DOMAIN_MIN`, `DOMAIN_MAX`, `#` comments; rejects 1D, truncated and malformed files with 1-based line numbers) and evaluates with 6-tetrahedra interpolation directly over `[DOMAIN_MIN, DOMAIN_MAX]`, clamping outside values to the cube boundary.
+7. **`glare`**: `mode` (`bloom`, `fogGlow`, `streaks`, default `bloom`), `threshold` (`0...1000`, default `1`), `softKnee` (`0...1`, default `0.5`), `mix` (`0...2`, default `0.25`), `radius` (`1...128` px, default `16`), `streaks` (`2...16`, default `4`), `angle` (`-360...360` degrees, default `0`). Uses a quadratic soft-knee bright pass; `bloom` uses a downsampled separable Gaussian pyramid above radius 10, `fogGlow` sums four pyramid scales, and `streaks` accumulates exponentially decaying radial taps.
+8. **`mist`**: `start` (`0...1e9` m, default `0`), `depth` (`0.001...1e9` m, default `100`), `falloff` (`linear`, `quadratic`, `inverseQuadratic`, default `quadratic`), `color` (`[r,g,b]`, `0...65504`, default `[1,1,1]`), `intensity` (`0...1`, default `1`). Requires the `depth` pass.
+9. **`lens`**: `vignette` (`0...1`, default `0`), `vignetteRoundness` (`0.2...2`, default `1`), `chromaticAberration` (`0...16` px radial at corners, default `0`), `sharpen` (`0...2`, default `0`), `grain` (`0...1`, default `0`), `grainSize` (`0.5...8` px, default `1`), `grainSeed` (`UInt32`, default `0`). Grain combines `grainSeed` and `frameIndex` with a deterministic 64-bit hash so grain does not freeze across animation frames while remaining identical across runs and thread counts.
+
+## Agent operations
+
+- `setGrade`: set or replace the scene grade (or a shot's override via `sequence` + `shot`). Validates all fields and referenced `.cube` files before mutating the scene; returns a layer summary.
+- `clearGrade`: clear the scene grade or a shot's override.
+- `gradeReport`: inspect the stored grade, effective precedence (`shot`, `scene` or `none`), effective transform, required passes and available options.
+- `compositeFrame`: composite the live scene or an existing `.exr` (`input`) through an inline `grade` or the active scene/shot grade, writing `png`, `beforePng` and/or `exr`. Returns scene-linear luminance stats (`min`, `mean`, `p99`, `max`) and `clippedFraction` (share of pixels with any encoded channel `>= 0.999`, or linear luminance `> 1.0` for `linear`).
+- `inspectLUT`: parse and validate a `.cube` file, returning `title`, `size`, `entryCount`, `domainMin`, `domainMax` and `sha256`.
+
+`render` also applies the active enabled scene/shot grade when writing a PNG (leaving `exr`, `hdr`, `pfm` and `ppm` raw, and staying bit-identical when no grade is active). `setGrade`, `clearGrade`, `gradeReport` and `inspectLUT` are allowed inside staged `stageWork` drafts.
+
+### Worked example
+
+```jsonl
+{"op":"reset","terrain":false,"seed":7}
+{"op":"camera","position":[0,1.6,5.2],"yaw":0,"pitch":-0.18,"fovY":0.9}
+{"op":"put","name":"floor","mesh":"cube","position":[0,-0.5,0],"scale":[12,1,12],"color":[0.28,0.29,0.32],"roughness":0.8}
+{"op":"put","name":"hero","mesh":"sphere","position":[-1.1,0.7,0],"scale":[1.4,1.4,1.4],"color":[0.75,0.72,0.7],"roughness":0.45}
+{"op":"put","name":"beacon","mesh":"sphere","position":[1.1,0.7,0],"scale":[1.4,1.4,1.4],"color":[1.0,0.2,0.1],"emission":[12.0,1.5,0.4],"roughness":0.3}
+{"op":"setGrade","grade":{"transform":"agx","exposure":0.1,"layers":[{"name":"Balance","kind":"exposure","temperature":0.12,"tint":0.04},{"name":"Look","kind":"cdl","slope":[1.04,1.0,0.96],"power":[1.05,1.03,1.0],"saturation":1.12},{"name":"Glow","kind":"glare","mode":"bloom","threshold":1.2,"softKnee":0.5,"mix":0.35,"radius":18},{"name":"Finish","kind":"lens","vignette":0.22,"grain":0.05,"grainSeed":42}]}}
+{"op":"gradeReport"}
+{"op":"compositeFrame","width":320,"height":180,"png":"graded.png","beforePng":"before.png","exr":"graded.exr"}
+{"op":"setGrade","grade":{"transform":"agx","layers":[{"name":"IsolateHero","kind":"cdl","slope":[0.4,1.6,0.5],"mask":{"objects":["hero"],"feather":2}}]}}
+{"op":"compositeFrame","width":320,"height":180,"png":"masked.png"}
+{"op":"clearGrade"}
+```
+
+## Studio panel
+
+In Meridian Studio, click the **Look & Grade** button (filters icon) in the top toolbar next to the Shots, Edit and Render buttons. Every edit routes through `Editor.edit` with full undo/redo:
+
+- Switch between **Scene** grade and the active **Shot** grade (when a shot is active).
+- Toggle **Enabled**, pick the **View Transform**, and set global **Exposure (EV)**.
+- Add any of the nine layer types, toggle visibility, reorder up/down, duplicate, delete, and adjust opacity and blend mode.
+- Edit per-layer parameters, including an interactive control-point curve plot, `.cube` file picker (workspace-relative), Cryptomatte object include/exclude pickers, depth ramp near/far, invert and feather.
+- Click **Refresh Preview** to render a small split or side-by-side before/after preview on demand without blocking typing or dragging.
+
+## Determinism and performance
+
+Parallel work splits images into fixed contiguous row blocks using `DispatchQueue.concurrentPerform` where available. Every output pixel depends only on fixed-order inputs, so output bytes are identical across repeated runs and thread counts.
+
+Measured 1920x1080 release speed on Apple silicon (exposure + CDL + curves + bloom radius 16 + vignette + grain + AgX 8-bit encode, 5-run mean after warmup): 8.70 ms for the compositor stack and 6.57 ms for AgX 8-bit display encoding (15.27 ms total).
+
+## Limits
+
+- Offline movie exports (`AppleMovie`, `AppleTimedMovie`, `AppleEditMovie`) honor `agx` and `agxPunchy` view transforms (with Rec.709 / sRGB tags) and `RenderJobPlan.transform(for:)`, but do not currently run `CompositeStack` layers or trace compositing passes. Use EXR/PNG sequences for graded multi-layer renders.
+- Edits, animatics and contact sheets mix clips without per-clip `CompositeStack` passes.
+- The live interactive Metal viewport does not apply `CompositeStack` layers; use the Look & Grade panel's Refresh Preview button or `compositeFrame` / `render` for graded stills.
+- `lut3d` supports 3D `.cube` files only (`LUT_3D_SIZE` `2...65`). 1D `.cube` LUTs and `LUT_3D_INPUT_RANGE` are rejected.
+- `lut3d` evaluates directly against scene-linear values using the file's `DOMAIN_MIN` / `DOMAIN_MAX`; a display-referred LUT designed for log footage should be preceded by a matching curve or shaper.

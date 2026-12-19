@@ -42,7 +42,7 @@ extension MCPServer {
         case "focusOffset" where operation == "cameraRig", "offset" where move, "direction" where operation == "frameShot": return vector()
         case "exposure" where operation == "shotEntry": return number(-24, 24)
         case "transform" where operation == "shotEntry":
-            return ["type": .string("string"), "enum": .array(["filmic", "filmicRec709", "pq", "hlg"].map(JSON.string))]
+            return ["type": .string("string"), "enum": .array(["filmic", "filmicRec709", "agx", "agxPunchy", "pq", "hlg"].map(JSON.string))]
         case "shadowRadius" where operation == "shotEntry": return number(0.1, 1000)
         case "hide" where operation == "shotEntry", "show" where operation == "shotEntry": return strings(256)
         case "kind" where move: return ["type": .string("string"), "enum": .array(CameraMove.Kind.allCases.map { .string($0.rawValue) })]

@@ -116,6 +116,8 @@ struct Workspace: View {
                         DriverPanel(editor: editor)
                     } else if editor.shots.showingShots && !editor.playing {
                         ShotPanel(editor: editor)
+                    } else if editor.showingCompositor && !editor.playing {
+                        CompositorPanel(editor: editor)
                     } else if editor.playing, let mission = editor.game.mission {
                         MissionRun(editor: editor, mission: mission)
                     } else if editor.posed != nil {
@@ -205,6 +207,10 @@ struct Workspace: View {
                 GlyphButton("point.3.connected.trianglepath.dotted", "Texture Graph Editor  ⌥⌘G") { editor.openTextureGraph() }
                 GlyphButton("function", "Drivers", active: editor.showingDrivers, action: editor.toggleDrivers)
                 ShotButtons(editor: editor)
+                GlyphButton("camera.filters", "Look & Grade", active: editor.showingCompositor) {
+                    editor.showingCompositor.toggle()
+                    if editor.showingCompositor { editor.showingDirector = false; editor.shots.showingShots = false }
+                }
             }.disabled(editor.playing)
             RenderButton(editor: editor, renderer: renderer)
             Divider().frame(height: 22).padding(.horizontal, 7)

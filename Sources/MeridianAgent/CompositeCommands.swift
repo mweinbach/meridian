@@ -1,0 +1,565 @@
+import Foundation
+import Meridian
+
+extension Catalog {
+    static let compositeCommands: [String: Operation] = [
+        "setGrade": Operation("Set or replace the scene's compositing and color grading stack, or a named shot's override when sequence and shot are given. Validates every field and referenced .cube LUT before mutating the scene. See Docs/Compositing.md.", required: ["grade"], [
+            "grade": "compositeStack object {enabled?, transform?, exposure?, layers: [{id?, name?, enabled?, opacity?, blend?, mask?, kind, ...}]} (up to \(CompositeStack.maximumLayers) layers)",
+            "sequence": "optional cutscene name when setting a shot's override (requires shot)",
+            "shot": "optional shot name inside sequence whose grade override to replace (requires sequence)"
+        ]),
+        "clearGrade": Operation("Remove the scene's compositing grade, or a named shot's override when sequence and shot are given.", [
+            "sequence": "optional cutscene name when clearing a shot's override (requires shot)",
+            "shot": "optional shot name inside sequence whose grade override to clear (requires sequence)"
+        ]),
+        "gradeReport": Operation("Inspect the active compositing grade (scene or named shot), its required passes, effective precedence and available display transforms.", [
+            "sequence": "optional cutscene name (requires shot)",
+            "shot": "optional shot name inside sequence (requires sequence)"
+        ]),
+        "compositeFrame": Operation("Composite either the live scene or an existing multi-layer .exr file through an inline grade (or the active scene/shot grade) with a display transform and exposure. Writes png, beforePng and/or exr and returns scene-linear luminance statistics (min, mean, p99, max, clippedFraction).", [
+            "input": "optional workspace/project-relative .exr file path; omit to render the live scene",
+            "grade": "optional inline compositeStack object; omit to use the scene or active shot grade",
+            "transform": "filmic | filmicRec709 | agx | agxPunchy | pq | hlg | linear; default active grade's transform, shot transform or agx",
+            "exposure": "display exposure offset in EV, -24...24, default 0",
+            "frameIndex": "integer frame index used for deterministic lens grain, default live tick (or 0 for input EXR)",
+            "png": "optional *.png graded display-mapped output (requires an SDR transform)",
+            "beforePng": "optional *.png ungraded display-mapped output with the same transform and exposure",
+            "exr": "optional *.exr graded scene-linear output (preserves auxiliary pass layers untouched)",
+            "width": "live render width in pixels, 1...16384, default 640",
+            "height": "live render height in pixels, 1...16384, default 360",
+            "scale": "live render scale, 0.1...4, default 1",
+            "backend": "live render backend: software (default) or metal",
+            "samples": "live path-tracing samples per pixel, \(RayRenderer.sampleRange)",
+            "bounces": "live path-tracing bounces, \(RayRenderer.bounceRange), default 2 (requires samples)",
+            "denoise": "denoise Metal path tracing, default false",
+            "clamp": "path-tracer indirect firefly clamp, > 0 and <= 65504 (requires samples)",
+            "sequence": "optional cutscene to start on an isolated copy (live render only)",
+            "ticks": "advance the live preview copy by 0...216000 ticks (live render only)",
+            "viewpoint": "private camera override {position, lookAt, fovY?, lens?} (live render only)",
+            "matteSamples": "Cryptomatte coverage samples per pixel axis, 1...8, default 3 (live render only)"
+        ]),
+        "inspectLUT": Operation("Parse and validate an Adobe/Iridas 3D .cube LUT file inside the workspace, returning title, size, domain bounds and SHA-256 digest.", required: ["path"], [
+            "path": "workspace/project-relative .cube file path"
+        ])
+    ]
+
+    static func compositeParameter(_ name: String, _ description: String, operation: String) -> JSON? {
+        guard compositeCommands[operation] != nil else { return nil }
+        func choices(_ values: [String]) -> [String: JSON] {
+            ["type": .string("string"), "enum": .array(values.map(JSON.string))]
+        }
+        func number(_ low: Double, _ high: Double, integer: Bool = false) -> [String: JSON] {
+            ["type": .string(integer ? "integer" : "number"), "minimum": .real(low), "maximum": .real(high)]
+        }
+        var shape: [String: JSON]
+        switch name {
+        case "grade":
+            shape = ["type": .string("object"), "additionalProperties": .bool(false), "properties": .object([
+                "enabled": .object(["type": .string("boolean")]),
+                "transform": .object(choices(DisplayTransform.allCases.map(\.rawValue))),
+                "exposure": .object(number(-24, 24)),
+                "layers": .object([
+                    "type": .string("array"), "maxItems": .integer(CompositeStack.maximumLayers),
+                    "items": .object([
+                        "type": .string("object"), "required": .array([.string("kind")]),
+                        "properties": .object([
+                            "id": .object(["type": .string("string"), "minLength": .integer(1), "maxLength": .integer(160)]),
+                            "name": .object(["type": .string("string"), "maxLength": .integer(160)]),
+                            "enabled": .object(["type": .string("boolean")]),
+                            "opacity": .object(number(0, 1)),
+                            "blend": .object(choices(CompositeBlend.allCases.map(\.rawValue))),
+                            "mask": .object(["type": .string("object")]),
+                            "kind": .object(choices(CompositeLayerKind.Tag.allCases.map(\.rawValue)))
+                        ])
+                    ])
+                ])
+            ])]
+        case "transform": shape = choices(DisplayTransform.allCases.map(\.rawValue))
+        case "exposure": shape = number(-24, 24)
+        case "frameIndex": shape = ["type": .string("integer")]
+        case "width", "height": shape = number(1, 16384, integer: true)
+        case "scale": shape = number(0.1, 4)
+        case "backend": shape = choices(["software", "metal"])
+        case "samples": shape = number(Double(RayRenderer.sampleRange.lowerBound), Double(RayRenderer.sampleRange.upperBound), integer: true)
+        case "bounces": shape = number(Double(RayRenderer.bounceRange.lowerBound), Double(RayRenderer.bounceRange.upperBound), integer: true)
+        case "denoise": shape = ["type": .string("boolean")]
+        case "clamp": shape = ["type": .string("number"), "exclusiveMinimum": .integer(0), "maximum": .integer(65504)]
+        case "ticks": shape = number(0, 216_000, integer: true)
+        case "matteSamples": shape = number(1, 8, integer: true)
+        case "viewpoint": shape = ["type": .string("object")]
+        case "input", "png", "beforePng", "exr", "path", "sequence", "shot": shape = ["type": .string("string")]
+        default: return nil
+        }
+        shape["description"] = .string(description)
+        return .object(shape)
+    }
+}
+
+private struct GradeLayerSummary: Encodable {
+    let index: Int
+    let id: String?
+    let name: String?
+    let kind: String
+    let enabled: Bool
+    let opacity: Float
+    let blend: String
+    let masked: Bool
+    let requiredPasses: [String]
+
+    init(_ layer: CompositeLayer, index: Int) {
+        self.index = index
+        id = layer.id
+        name = layer.name
+        kind = layer.kind.tag.rawValue
+        enabled = layer.isEnabled
+        opacity = layer.effectiveOpacity
+        blend = layer.effectiveBlend.rawValue
+        masked = layer.mask.map { !$0.isEmpty } ?? false
+        requiredPasses = layer.requiredPasses.sorted().map(\.rawValue)
+    }
+}
+
+private struct SetGradeResult: Encodable {
+    let scope: String
+    let sequence: String?
+    let shot: String?
+    let enabled: Bool
+    let transform: String?
+    let exposure: Float?
+    let layerCount: Int
+    let layers: [GradeLayerSummary]
+    let requiredPasses: [String]
+}
+
+private struct ClearGradeResult: Encodable {
+    let scope: String
+    let sequence: String?
+    let shot: String?
+    let cleared: Bool
+}
+
+private struct GradeReportResult: Encodable {
+    let scope: String
+    let sequence: String?
+    let shot: String?
+    let grade: CompositeStack?
+    let effectiveSource: String
+    let effectiveGrade: CompositeStack?
+    let effectiveTransform: String
+    let requiredPasses: [String]
+    let availableTransforms: [String]
+    let sdrTransforms: [String]
+    let hdrTransforms: [String]
+    let blendModes: [String]
+    let layerKinds: [String]
+}
+
+private struct CompositeFrameResult: Encodable {
+    let source: String
+    let width: Int
+    let height: Int
+    let transform: String
+    let exposure: Float
+    let frameIndex: Int
+    let layerCount: Int
+    let appliedLayers: Int
+    let requiredPasses: [String]
+    let png: String?
+    let beforePng: String?
+    let exr: String?
+    let min: Double
+    let mean: Double
+    let p99: Double
+    let max: Double
+    let clippedFraction: Double
+}
+
+private struct InspectLUTResult: Encodable {
+    let path: String
+    let title: String?
+    let size: Int
+    let entryCount: Int
+    let domainMin: [Float]
+    let domainMax: [Float]
+    let sha256: String
+}
+
+extension AgentSession {
+    func compositeOperation(_ op: String, _ a: Arguments, renderer: AgentRenderer) throws -> any Encodable {
+        switch op {
+        case "setGrade": return try setGrade(a)
+        case "clearGrade": return try clearGrade(a)
+        case "gradeReport": return try gradeReport(a)
+        case "compositeFrame": return try compositeFrame(a, renderer: renderer)
+        case "inspectLUT": return try inspectLUT(a)
+        default: throw Fault("Unknown composite operation: \(op)")
+        }
+    }
+
+    private func gradeScope(_ a: Arguments) throws -> (sequence: String, shot: String)? {
+        let sequence = try a.optionalString("sequence")
+        let shot = try a.optionalString("shot")
+        switch (sequence, shot) {
+        case (nil, nil): return nil
+        case (.some(let s), .some(let t)): return (s, t)
+        default: throw Fault("Specify both sequence and shot to target a shot grade, or omit both for the scene grade")
+        }
+    }
+
+    func decodeGrade(_ value: JSON) throws -> CompositeStack {
+        guard case .object = value else { throw Fault("grade must be an object") }
+        let data = try JSONEncoder().encode(value)
+        var stack: CompositeStack
+        do {
+            stack = try JSONDecoder().decode(CompositeStack.self, from: data)
+        } catch let error as CompositeError {
+            throw Fault(error.message)
+        } catch let error as DecodingError {
+            throw Fault(error.localizedDescription)
+        }
+        for i in stack.layers.indices {
+            if case .lut3d(var lut) = stack.layers[i].kind, lut.path.hasPrefix("@") {
+                lut.path = try expanded(lut.path)
+                stack.layers[i].kind = .lut3d(lut)
+            }
+        }
+        do {
+            try stack.validate()
+        } catch let error as CompositeError {
+            throw Fault(error.message)
+        }
+        return stack
+    }
+
+    private func validateLUTs(in stack: CompositeStack, includeDisabled: Bool) throws {
+        for path in stack.lutPaths(includeDisabled: includeDisabled) {
+            do {
+                _ = try Compositor.loadLUT(path, root: root)
+            } catch let error as CompositeError {
+                throw Fault(error.message)
+            }
+        }
+    }
+
+    private func setGrade(_ a: Arguments) throws -> SetGradeResult {
+        let scope = try gradeScope(a)
+        guard let raw = a.fields["grade"] else { throw Fault("Missing field: grade") }
+        let stack = try decodeGrade(raw)
+        try validateLUTs(in: stack, includeDisabled: true)
+        if let scope {
+            guard let timeline = game.cutscenes[scope.sequence] else {
+                throw Fault("No sequence named \(scope.sequence)", code: "notFound")
+            }
+            guard var shot = timeline.shot(named: scope.shot) else {
+                throw Fault("Sequence \(scope.sequence) has no shot named \(scope.shot)", code: "notFound")
+            }
+            shot.grade = stack
+            try game.setShot(shot, named: scope.shot, in: scope.sequence)
+        } else {
+            var environment = game.environment
+            environment.grade = stack
+            guard environment.isValid else { throw Fault("Invalid environment grade") }
+            game.environment = environment
+        }
+        frame = nil
+        return SetGradeResult(
+            scope: scope == nil ? "scene" : "shot",
+            sequence: scope?.sequence,
+            shot: scope?.shot,
+            enabled: stack.isEnabled,
+            transform: stack.transform?.rawValue,
+            exposure: stack.exposure,
+            layerCount: stack.layers.count,
+            layers: stack.layers.enumerated().map { GradeLayerSummary($0.element, index: $0.offset) },
+            requiredPasses: stack.requiredPasses.sorted().map(\.rawValue)
+        )
+    }
+
+    private func clearGrade(_ a: Arguments) throws -> ClearGradeResult {
+        let scope = try gradeScope(a)
+        if let scope {
+            guard let timeline = game.cutscenes[scope.sequence] else {
+                throw Fault("No sequence named \(scope.sequence)", code: "notFound")
+            }
+            guard var shot = timeline.shot(named: scope.shot) else {
+                throw Fault("Sequence \(scope.sequence) has no shot named \(scope.shot)", code: "notFound")
+            }
+            shot.grade = nil
+            try game.setShot(shot, named: scope.shot, in: scope.sequence)
+        } else {
+            game.environment.grade = nil
+        }
+        frame = nil
+        return ClearGradeResult(scope: scope == nil ? "scene" : "shot", sequence: scope?.sequence, shot: scope?.shot, cleared: true)
+    }
+
+    private func gradeReport(_ a: Arguments) throws -> GradeReportResult {
+        let scope = try gradeScope(a)
+        let targetGrade: CompositeStack?
+        let shotObj: Shot?
+        if let scope {
+            guard let timeline = game.cutscenes[scope.sequence] else {
+                throw Fault("No sequence named \(scope.sequence)", code: "notFound")
+            }
+            guard let shot = timeline.shot(named: scope.shot) else {
+                throw Fault("Sequence \(scope.sequence) has no shot named \(scope.shot)", code: "notFound")
+            }
+            shotObj = shot
+            targetGrade = shot.grade
+        } else {
+            shotObj = nil
+            targetGrade = game.environment.grade
+        }
+        let sceneGrade = game.environment.grade
+        let effective = Compositor.activeGrade(item: nil, shot: shotObj?.grade, environment: sceneGrade)
+        let source: String
+        if let s = shotObj?.grade {
+            source = s.isEnabled ? "shot" : "none"
+        } else if let e = sceneGrade, e.isEnabled {
+            source = "scene"
+        } else {
+            source = "none"
+        }
+        let effectiveTransform = shotObj?.transform ?? effective?.transform ?? .filmic
+        return GradeReportResult(
+            scope: scope == nil ? "scene" : "shot",
+            sequence: scope?.sequence,
+            shot: scope?.shot,
+            grade: targetGrade,
+            effectiveSource: source,
+            effectiveGrade: effective,
+            effectiveTransform: effectiveTransform.rawValue,
+            requiredPasses: (effective?.requiredPasses ?? []).sorted().map(\.rawValue),
+            availableTransforms: DisplayTransform.allCases.map(\.rawValue),
+            sdrTransforms: DisplayTransform.allCases.filter(\.isSDR).map(\.rawValue),
+            hdrTransforms: DisplayTransform.allCases.filter(\.isHDR).map(\.rawValue),
+            blendModes: CompositeBlend.allCases.map(\.rawValue),
+            layerKinds: CompositeLayerKind.Tag.allCases.map(\.rawValue)
+        )
+    }
+
+    private func inspectLUT(_ a: Arguments) throws -> InspectLUTResult {
+        let rawPath = try a.string("path")
+        let expandedPath = try expanded(rawPath)
+        guard expandedPath.lowercased().hasSuffix(".cube") else {
+            throw Fault("path: expected a .cube file, found \"\(rawPath)\"")
+        }
+        let lut: CubeLUT
+        do {
+            lut = try Compositor.loadLUT(expandedPath, root: root)
+        } catch let error as CompositeError {
+            throw Fault(error.message)
+        }
+        return InspectLUTResult(
+            path: rawPath,
+            title: lut.title,
+            size: lut.size,
+            entryCount: lut.entries.count,
+            domainMin: [lut.domainMin.x, lut.domainMin.y, lut.domainMin.z],
+            domainMax: [lut.domainMax.x, lut.domainMax.y, lut.domainMax.z],
+            sha256: lut.digest
+        )
+    }
+
+    private func compositeFrame(_ a: Arguments, renderer: AgentRenderer) throws -> CompositeFrameResult {
+        let inputPath = try a.optionalString("input")
+        let exposure = try a.float("exposure", default: 0)
+        guard (-24...24).contains(exposure) else { throw Fault("exposure: found \(exposure); allowed -24...24") }
+
+        let inlineGrade: CompositeStack?
+        if let rawGrade = a.fields["grade"], rawGrade != .null {
+            inlineGrade = try decodeGrade(rawGrade)
+        } else {
+            inlineGrade = nil
+        }
+
+        let explicitTransform: DisplayTransform?
+        if let rawTransform = try a.optionalString("transform") {
+            guard let parsed = DisplayTransform(rawValue: rawTransform) else {
+                let names = DisplayTransform.allCases.map(\.rawValue).joined(separator: ", ")
+                throw Fault("transform: found \"\(rawTransform)\"; allowed \(names)")
+            }
+            explicitTransform = parsed
+        } else {
+            explicitTransform = nil
+        }
+
+        let pngPath = try a.optionalString("png")
+        let beforePngPath = try a.optionalString("beforePng")
+        let exrPath = try a.optionalString("exr")
+        let pngURL = try pngPath.map { try file($0, suffix: ".png") }
+        let beforePngURL = try beforePngPath.map { try file($0, suffix: ".png") }
+        let exrURL = try exrPath.map { try file($0, suffix: ".exr") }
+
+        let liveOnlyKeys = ["width", "height", "scale", "backend", "samples", "bounces", "denoise", "clamp", "sequence", "ticks", "viewpoint", "matteSamples"]
+        if inputPath != nil {
+            if let bad = liveOnlyKeys.first(where: { a.fields[$0] != nil }) {
+                throw Fault("\(bad) applies only when rendering the live scene; omit input or remove \(bad)")
+            }
+        }
+
+        let sourceFrame: HDRFrame
+        let sourcePasses: PassFrame?
+        let sourceLayers: ImageLayers?
+        let chosenGrade: CompositeStack?
+        let shotTransform: DisplayTransform?
+        let frameIndex: Int
+        let sourceLabel: String
+
+        if let inputPath {
+            let inputURL = try file(inputPath, suffix: ".exr")
+            let data: Data
+            do { data = try Data(contentsOf: inputURL) }
+            catch { throw Fault("input: could not read \(inputPath) (\(error.localizedDescription))", code: "notFound") }
+            let layers = try ImageLayers(exr: data)
+            let extracted: (frame: HDRFrame, passes: PassFrame)
+            do { extracted = try layers.extractCompositeInputs() }
+            catch let error as CompositeError { throw Fault(error.message) }
+            sourceFrame = extracted.frame
+            sourcePasses = extracted.passes
+            sourceLayers = layers
+            chosenGrade = inlineGrade ?? Compositor.activeGrade(item: nil, shot: game.currentShot?.grade, environment: game.currentEnvironment.grade)
+            shotTransform = nil
+            frameIndex = a.fields["frameIndex"] == nil ? 0 : try a.integer("frameIndex", default: 0)
+            sourceLabel = inputPath
+        } else {
+            let offset = try a.integer("ticks", default: 0)
+            guard (0...216_000).contains(offset) else { throw Fault("ticks: found \(offset); allowed 0...216000") }
+            let sequence = try a.optionalString("sequence")
+            let view = try (offset > 0 || sequence != nil) ? game.fork() : game
+            if let sequence { try view.playCutscene(sequence) }
+            if offset > 0 { view.pauseCutscene(false); view.step(ticks: offset) }
+            let settings = try RenderSettings(width: a.integer("width", default: 640), height: a.integer("height", default: 360),
+                                              scale: a.float("scale", default: 1), exposure: 0)
+            let trace = a.fields["samples"] != nil
+            let samples = try a.integer("samples", default: 1), bounces = try a.integer("bounces", default: 2)
+            guard trace || a.fields["bounces"] == nil else { throw Fault("bounces requires samples") }
+            guard RayRenderer.sampleRange.contains(samples), RayRenderer.bounceRange.contains(bounces) else {
+                throw Fault("samples must be \(RayRenderer.sampleRange) and bounces \(RayRenderer.bounceRange)")
+            }
+            let matteSamples = try a.integer("matteSamples", default: 3)
+            guard (1...8).contains(matteSamples) else { throw Fault("matteSamples: found \(matteSamples); allowed 1...8") }
+            chosenGrade = inlineGrade ?? Compositor.activeGrade(item: nil, shot: view.currentShot?.grade, environment: view.currentEnvironment.grade)
+            shotTransform = view.currentShot?.transform
+            let camera = try a.viewpoint(default: view.viewCamera)
+            let scene = view.scene(indirect: !trace, from: camera, aspect: settings.renderAspect, forRender: true)
+            let (rendered, _) = try renderer.render(scene, settings: settings, backend: a.string("backend", default: "software"),
+                                                    samples: trace ? samples : nil, bounces: bounces, denoise: a.bool("denoise", default: false),
+                                                    clamp: a.fields["clamp"] == nil ? nil : a.float("clamp", default: 0))
+            sourceFrame = rendered.resampled(to: settings)
+            let needed = chosenGrade?.isEnabled == true ? chosenGrade!.requiredPasses : []
+            if needed.isEmpty {
+                sourcePasses = nil
+            } else {
+                sourcePasses = PassTracer().render(scene, previous: nil, width: settings.width, height: settings.height,
+                                                   passes: needed, matteSamples: matteSamples, names: view.entities.keys.sorted())
+            }
+            sourceLayers = nil
+            frameIndex = a.fields["frameIndex"] == nil ? view.tick : try a.integer("frameIndex", default: 0)
+            sourceLabel = "live"
+        }
+
+        let transform = explicitTransform ?? (chosenGrade?.isEnabled == true ? chosenGrade?.transform : nil) ?? shotTransform ?? .agx
+        if (pngURL != nil || beforePngURL != nil) && !transform.isSDR {
+            throw Fault("png and beforePng require an SDR transform (filmic, filmicRec709, agx or agxPunchy), found \(transform.rawValue)")
+        }
+
+        let graded: HDRFrame
+        if let chosenGrade {
+            do {
+                graded = try Compositor.apply(chosenGrade, to: sourceFrame, passes: sourcePasses,
+                                              frameIndex: frameIndex, assetRoot: root)
+            } catch let error as CompositeError {
+                throw Fault(error.message)
+            }
+        } else {
+            graded = sourceFrame
+        }
+
+        let outSettings = try RenderSettings(width: graded.width, height: graded.height, exposure: exposure)
+        var writtenPNG: Data?
+        if let beforePngURL {
+            try transform.png(sourceFrame, settings: outSettings, compress: true).write(to: beforePngURL, options: .atomic)
+        }
+        if let pngURL {
+            let data = transform.png(graded, settings: outSettings, compress: true)
+            try data.write(to: pngURL, options: .atomic)
+            writtenPNG = data
+        }
+        if let exrURL {
+            var layers = sourceLayers ?? ImageLayers(width: graded.width, height: graded.height)
+            layers.set(rgb: nil, graded.pixels)
+            if sourceLayers == nil, let sourcePasses { sourcePasses.write(into: &layers) }
+            try layers.writeEXR(to: exrURL, compression: .preferred)
+        }
+        if let onPicture, transform.isSDR {
+            if let writtenPNG {
+                onPicture(writtenPNG)
+            } else {
+                let factor = min(1.0, 640.0 / Double(max(graded.width, graded.height)))
+                let preview = try RenderSettings(width: max(1, Int((Double(graded.width) * factor).rounded())),
+                                                 height: max(1, Int((Double(graded.height) * factor).rounded())),
+                                                 exposure: exposure)
+                onPicture(transform.png(graded, settings: preview, compress: true))
+            }
+        }
+
+        let stats = Compositor.LuminanceStats(frame: graded, transform: transform, exposure: exposure)
+        let activeLayers = chosenGrade?.isEnabled == true ? chosenGrade!.layers.filter { $0.isEnabled && $0.effectiveOpacity > 0 }.count : 0
+        return CompositeFrameResult(
+            source: sourceLabel,
+            width: graded.width,
+            height: graded.height,
+            transform: transform.rawValue,
+            exposure: exposure,
+            frameIndex: frameIndex,
+            layerCount: chosenGrade?.layers.count ?? 0,
+            appliedLayers: activeLayers,
+            requiredPasses: (chosenGrade?.requiredPasses ?? []).sorted().map(\.rawValue),
+            png: pngPath,
+            beforePng: beforePngPath,
+            exr: exrPath,
+            min: stats.min,
+            mean: stats.mean,
+            p99: stats.p99,
+            max: stats.max,
+            clippedFraction: stats.clippedFraction
+        )
+    }
+
+    /// Apply the active scene/shot grade to a rendered PNG frame for the `render` operation.
+    func gradedPNG(image: HDRFrame, settings: RenderSettings, scene: RenderScene, game: Game,
+                   grade: CompositeStack, hud: Bool) throws -> Data {
+        let needed = grade.requiredPasses
+        let passes = needed.isEmpty ? nil : PassTracer().render(
+            scene, previous: nil, width: settings.width, height: settings.height,
+            passes: needed, matteSamples: 3, names: game.entities.keys.sorted()
+        )
+        let graded: HDRFrame
+        do {
+            graded = try Compositor.apply(grade, to: image.resampled(to: settings), passes: passes,
+                                          frameIndex: game.tick, assetRoot: root)
+        } catch let error as CompositeError {
+            throw Fault(error.message)
+        }
+        let transform: DisplayTransform = (grade.transform?.isSDR == true ? grade.transform : nil) ?? .filmic
+        let display = try RenderSettings(width: settings.width, height: settings.height, exposure: settings.exposure)
+        guard hud else { return transform.png(graded, settings: display) }
+        let rgb = transform.rgb8(graded, settings: display)
+        let count = settings.width * settings.height
+        var rgba = [UInt8](repeating: 255, count: count * 4)
+        for i in 0..<count {
+            rgba[i * 4] = rgb[i * 3]
+            rgba[i * 4 + 1] = rgb[i * 3 + 1]
+            rgba[i * 4 + 2] = rgb[i * 3 + 2]
+        }
+        PortableHUD.draw(game, width: settings.width, height: settings.height, pixels: &rgba, skip: false)
+        var out = [UInt8](repeating: 0, count: count * 3)
+        for i in 0..<count {
+            out[i * 3] = rgba[i * 4]
+            out[i * 3 + 1] = rgba[i * 4 + 1]
+            out[i * 3 + 2] = rgba[i * 4 + 2]
+        }
+        return HDRFrame.png(width: settings.width, height: settings.height, rgb: out)
+    }
+}

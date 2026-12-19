@@ -15,7 +15,7 @@ extension MovieCodec {
 
 extension DisplayTransform {
     var title: String {
-        switch self { case .filmic: "Filmic sRGB"; case .filmicRec709: "Filmic Rec.709"; case .pq: "HDR PQ"; case .hlg: "HDR HLG"; case .linear: "Linear" }
+        switch self { case .filmic: "Filmic sRGB"; case .filmicRec709: "Filmic Rec.709"; case .agx: "AgX"; case .agxPunchy: "AgX Punchy"; case .pq: "HDR PQ"; case .hlg: "HDR HLG"; case .linear: "Linear" }
     }
 }
 
