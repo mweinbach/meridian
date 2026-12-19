@@ -64,7 +64,7 @@ extension DeformableSolver {
     }
 
     private mutating func separateSurface(_ skin: Double) {
-        let t = rig.triangles, reach = D3(repeating: 2 * skin), grid = hash
+        let t = triangles, reach = D3(repeating: 2 * skin), grid = hash
         for k in stride(from: 0, to: t.count, by: 3) {
             let a = Int(t[k]), b = Int(t[k + 1]), c = Int(t[k + 2])
             let low = pointwiseMin(pointwiseMin(x[a], x[b]), x[c]) - reach
@@ -109,11 +109,14 @@ extension DeformableSolver {
 
     /// Segment against segment, skipping the neighbours a segment is tied to.
     private mutating func separateRope(gap: Double) {
-        let n = rig.count - 1, reach = D3(repeating: gap + 1.5 * rig.spacing), grid = hash
+        let n = x.count - 1, reach = D3(repeating: gap + 1.5 * rig.spacing), grid = hash
+        let broken = brokenStretch
         for i in 0..<n {
+            if !broken.isEmpty, broken[i] { continue }
             let low = pointwiseMin(x[i], x[i + 1]) - reach, high = pointwiseMax(x[i], x[i + 1]) + reach
             grid.visit(low: low, high: high) { j in
                 guard j > i + 2, j < n else { return }
+                if !broken.isEmpty, broken[j] { return }
                 let p1 = x[i], q1 = x[i + 1], p2 = x[j], q2 = x[j + 1]
                 let (s, t) = Self.nearest(p1, q1, p2, q2)
                 let offset = p1 + (q1 - p1) * s - p2 - (q2 - p2) * t, distance = offset.norm

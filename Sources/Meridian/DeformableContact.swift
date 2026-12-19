@@ -55,7 +55,7 @@ extension DeformableSolver {
         guard let ground = frame.ground, settings.collisions != false else { return }
         let dt = Game.timeStep, fall = frame.gravity.norm * dt
         let skin = settings.resolvedThickness
-        for i in 0..<rig.count {
+        for i in 0..<x.count {
             let p = x[i], height = ground.height(x: p.x, z: p.z)
             let reach = skin + (v[i].norm + fall) * dt + 0.05
             guard p.y - height < reach else { floor.append(nil); continue }
@@ -91,14 +91,14 @@ extension DeformableSolver {
     /// each other's speed, friction included, is settled once the substep's
     /// speeds are known.
     mutating func collide(_ frame: inout DeformableFrame, h: Double) {
-        let skin = settings.resolvedThickness, own = settings.resolvedFriction, n = rig.count
+        let skin = settings.resolvedThickness, own = settings.resolvedFriction, n = x.count
         for c in frame.colliders.indices {
             let collider = frame.colliders[c], body = collider.body
             let mu = (own * collider.friction).squareRoot(), carried = collider.linear * h
             let near = collider.reach + skin, surface = body.triangleSurface
             let taker = collider.mass.map { frame.masses[$0] }
             for i in 0..<n where weight[i] > 0 {
-                if let exempt = collider.exempt, exempt[i] { continue }
+                if let exempt = collider.exempt, i < exempt.count, exempt[i] { continue }
                 let p = x[i], start = prior[i] + carried, move = p - start
                 let moved = move.norm, offset = p - body.position, far = near + moved
                 guard (offset * offset).sum() <= far * far else { continue }
