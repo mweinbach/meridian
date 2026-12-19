@@ -31,13 +31,13 @@ struct ToolIndex {
         "ground", "inspectMesh", "jointPosition", "jointReport", "joints", "liquidReport", "oceanHit", "oceanSample", "oceanSurvey",
         "oceanVolumeReport", "oceanVolumeSample", "overlapShape", "physicsIslands", "pick", "ragdollPreset", "sampleEdit", "sampleTrack",
         "shapeDependencies", "shapeTopology", "shotReport", "surfaceHit", "terrainPoint", "vibrationReport", "weatherReport",
-        "paintInfo", "retopologyInfo", "sculptProbe", "sampleForceField", "smokeReport", "smokeSample", "listAreaLights", "listDrivers", "evaluateDrivers", "gradeReport", "inspectLUT",
+        "paintInfo", "retopologyInfo", "sculptProbe", "sampleForceField", "smokeReport", "smokeSample", "listAreaLights", "listDrivers", "evaluateDrivers", "listCollections", "gradeReport", "inspectLUT",
     ]
     /// Operations that change the open scene or add files. Nothing already
     /// on disk is replaced without asking for it.
     private static let additive: Set<String> = [
         "put", "remove", "editScene", "environment", "camera", "step", "previewAsset", "createProject", "linkProject", "writeScript",
-        "importAsset", "movieReport", "uvLayout", "groomPreview", "setGrade", "clearGrade",
+        "importAsset", "movieReport", "uvLayout", "groomPreview", "setGrade", "clearGrade", "setCollection", "removeCollection",
     ]
 
     static func annotations(_ name: String) -> JSON {

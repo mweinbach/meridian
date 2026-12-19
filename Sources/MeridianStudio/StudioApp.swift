@@ -335,6 +335,11 @@ private func fail(_ error: Error) -> Never {
         item(edit, "Shots", "", #selector(shotList))
         item(edit, "Edit", "", #selector(editPanel))
         item(edit, "Play / Stop", "\r", #selector(play))
+        let view = submenu("View")
+        item(view, "Asset Browser", "b", #selector(assetBrowser), option: true)
+        view.addItem(.separator())
+        item(view, "New Collection", "", #selector(newCollection))
+        item(view, "Move to Collection…", "", #selector(moveToCollection))
         NSApp.mainMenu = root
     }
 
@@ -353,6 +358,11 @@ private func fail(_ error: Error) -> Never {
         case #selector(history): return !editor.playing && !editor.history.isEmpty
         case #selector(group), #selector(cursorToSelection): return !editor.playing && editor.canTransform
         case #selector(align(_:)), #selector(distribute(_:)): return !editor.playing && editor.picked.count > 1
+        case #selector(assetBrowser):
+            menuItem.state = editor.showingAssetBrowser ? .on : .off
+            return !editor.playing
+        case #selector(newCollection): return !editor.playing
+        case #selector(moveToCollection): return !editor.playing && !editor.selectedIDs.isEmpty
         default: return !editor.playing
         }
     }
@@ -410,6 +420,9 @@ private func fail(_ error: Error) -> Never {
         if let id = editor.entity?.id { editor.addObjective(id) }
     }
     @objc private func play() { editor.togglePlay() }
+    @objc private func assetBrowser() { editor.toggleAssetBrowser() }
+    @objc private func newCollection() { editor.createCollection(entities: editor.selectedIDs) }
+    @objc private func moveToCollection() { editor.showingMoveToCollection = true }
 }
 
 @main @MainActor private struct StudioApp {
