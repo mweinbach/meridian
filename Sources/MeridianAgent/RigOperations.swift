@@ -116,7 +116,7 @@ extension AgentSession {
     }
 
     private func editSkeleton(_ a: Arguments) throws -> any Encodable {
-        let key = try a.string("skeleton"), action = try a.string("action"), joint = try a.string("joint")
+        let key = try a.string("skeleton"), action = try a.string("action")
         func point(_ field: String) throws -> V3? { try a.fields[field].map { try $0.vector(field) } }
         func rotation() throws -> Quaternion? {
             if let value = a.fields["rotation"] {
@@ -135,32 +135,45 @@ extension AgentSession {
             }
         }
         let allowed: [String: Set<String>] = [
-            "add": ["parent", "head", "position", "rotation", "turn", "scale", "tail", "limit"], "insert": ["above", "head"],
-            "remove": [], "rename": ["to"], "reparent": ["parent"],
-            "move": ["head", "position", "rotation", "turn", "scale", "tail", "limit", "childrenFollow"], "mirror": ["axis"]
+            "add": ["joint", "parent", "head", "position", "rotation", "turn", "scale", "tail", "limit"],
+            "insert": ["joint", "above", "head"],
+            "remove": ["joint"],
+            "rename": ["joint", "to", "rewriteReferences"],
+            "reparent": ["joint", "parent"],
+            "move": ["joint", "head", "position", "rotation", "turn", "scale", "tail", "limit", "childrenFollow"],
+            "mirror": ["joint", "axis"],
+            "roll": ["joint", "angle", "childrenFollow"],
+            "subdivide": ["joint", "to"],
+            "symmetrize": ["axis", "side"]
         ]
         guard let takes = allowed[action] else { throw Fault("action must be one of \(allowed.keys.sorted().joined(separator: ", "))") }
-        for field in a.fields.keys.sorted() where !["op", "id", "skeleton", "action", "joint"].contains(field) && !takes.contains(field) {
+        for field in a.fields.keys.sorted() where !["op", "id", "skeleton", "action"].contains(field) && !takes.contains(field) {
             throw Fault("\(action) does not take \(field)")
         }
         let parent: String? = a.fields["parent"] == .null ? nil : try a.optionalString("parent")
         var created: [String]?
         switch action {
         case "add":
+            let joint = try a.string("joint")
             var added = SkeletonJoint(name: joint, parent: parent, position: try point("position") ?? .zero, rotation: try rotation(),
                                       scale: try point("scale"))
             try extras(&added)
             let head = try point("head")
             try game.editSkeleton(key) { try $0.add(added, head: head) }
         case "insert":
-            let child = try a.string("above"), head = try point("head")
+            let joint = try a.string("joint"), child = try a.string("above"), head = try point("head")
             try game.editSkeleton(key) { try $0.insert(joint, above: child, head: head) }
-        case "remove": try game.removeJoint(joint, from: key)
-        case "rename": try game.renameJoint(joint, to: a.string("to"), in: key)
+        case "remove": try game.removeJoint(try a.string("joint"), from: key)
+        case "rename":
+            let joint = try a.string("joint"), to = try a.string("to")
+            let rewrite = try a.bool("rewriteReferences", default: true)
+            try game.renameJoint(joint, to: to, in: key, rewriteReferences: rewrite)
         case "reparent":
+            let joint = try a.string("joint")
             guard a.fields["parent"] != nil else { throw Fault("reparent needs parent, or null for a root") }
             try game.editSkeleton(key) { try $0.reparent(joint, to: parent) }
         case "move":
+            let joint = try a.string("joint")
             let head = try point("head"), position = try point("position"), turn = try rotation(), scale = try point("scale")
             let follow = try a.bool("childrenFollow", default: false)
             try game.editSkeleton(key) { skeleton in
@@ -168,7 +181,24 @@ extension AgentSession {
                 guard let i = skeleton.index(of: joint) else { return }
                 try extras(&skeleton.joints[i])
             }
+        case "roll":
+            let joint = try a.string("joint")
+            guard a.fields["angle"] != nil else { throw Fault("roll needs angle in radians") }
+            let angle = Double(try a.float("angle", default: 0))
+            let follow = try a.bool("childrenFollow", default: false)
+            try game.editSkeleton(key) { try $0.roll(joint, by: angle, childrenFollow: follow) }
+        case "subdivide":
+            let joint = try a.string("joint")
+            let to = try a.optionalString("to")
+            try game.editSkeleton(key) { _ = try $0.subdivide(joint, named: to) }
+        case "symmetrize":
+            let across = try axis(a)
+            let sideRaw = try a.string("side", default: "positive")
+            guard sideRaw == "positive" || sideRaw == "negative" else { throw Fault("side must be positive or negative") }
+            let sign = sideRaw == "negative" ? -1 : 1
+            try game.editSkeleton(key) { created = try $0.symmetrize(axis: across, side: sign) }
         default:
+            let joint = try a.string("joint")
             let across = try axis(a)
             try game.editSkeleton(key) { created = try $0.mirror(joint, axis: across) }
         }
@@ -226,6 +256,7 @@ extension AgentSession {
         let key = try a.string("binding"), action = try a.string("action", default: "list")
         let allowed: [String: Set<String>] = [
             "list": [], "set": ["name", "edits", "from", "vertices", "offsets", "value", "relativeTo", "minimum", "maximum"],
+            "duplicate": ["name", "as"],
             "remove": ["name"], "rename": ["name", "to"], "move": ["name", "index"], "mirror": ["name", "as", "axis"],
             "value": ["name", "value", "entity"]
         ]
@@ -261,6 +292,19 @@ extension AgentSession {
             if let value = a.fields["relativeTo"] { relative = .some(value == .null ? nil : try a.string("relativeTo")) }
             try game.setShapeKey(name, on: key, from: sources.first, value: a.fields["value"] == nil ? nil : try a.float("value", default: 0),
                                  relativeTo: relative, range: range)
+        case "duplicate":
+            let copyName: String
+            if let explicit = try a.optionalString("as") {
+                copyName = explicit
+            } else {
+                var candidate = "\(name) 2", n = 3
+                while game.bindings[key]?.keys?.contains(where: { $0.name == candidate }) == true {
+                    candidate = "\(name) \(n)"
+                    n += 1
+                }
+                copyName = candidate
+            }
+            try game.duplicateShapeKey(name, as: copyName, on: key)
         case "remove": try game.removeShapeKey(name, on: key)
         case "rename": try game.renameShapeKey(name, to: a.string("to"), on: key)
         case "move":

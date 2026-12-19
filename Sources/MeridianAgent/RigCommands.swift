@@ -38,7 +38,8 @@ extension Catalog {
         "count": "smooth passes 1...32, or influences kept by limit",
         "point": "[x,y,z] brush centre in the shape's space", "radius": "brush radius in meters; without point, falloff distance around the selection",
         "falloff": "smooth (default) | linear | sharp | root | constant", "axis": "mirror axis x (default) | y | z",
-        "side": "mirror source side: positive (default) | negative"
+        "side": "mirror source side: positive (default) | negative",
+        "autoNormalize": "rebalance other joints to sum to 1 on touched vertices, default true"
     ])
 
     static let rigCommands: [String: Operation] = [
@@ -46,17 +47,20 @@ extension Catalog {
             "name": "skeleton name; omit to list", "skeleton": "skeletonValue or null", "fromModel": "skinned model asset key to copy joints from",
             "fromShape": "skin shape to build joints from: one per graph point, named by the graph's names"
         ]),
-        "editSkeleton": Operation("Edit one joint of a skeleton. Bound shapes are rebuilt and keep their weights.",
-                                  required: ["skeleton", "action", "joint"], [
-            "skeleton": "skeleton name", "action": "add | insert | remove | rename | reparent | move | mirror",
-            "joint": "joint to edit; the new joint for add and insert; the chain root for mirror",
+        "editSkeleton": Operation("Edit one joint of a skeleton (or symmetrize sided chains). Bound shapes are rebuilt and keep their weights.",
+                                  required: ["skeleton", "action"], [
+            "skeleton": "skeleton name", "action": "add | insert | remove | rename | reparent | move | mirror | roll | subdivide | symmetrize",
+            "joint": "joint to edit (required except for symmetrize); the new joint for add and insert; the chain root for mirror",
             "parent": "add, reparent: parent joint, null for a root", "above": "insert: the child the new joint goes above",
             "head": "add, insert, move: [x,y,z] position in model space", "position": "add, move: [x,y,z] local rest translation",
             "rotation": "add, move: [x,y,z,w] local rest rotation", "turn": "add, move: [yaw,pitch,roll] radians instead of rotation",
             "scale": "add, move: [x,y,z] local rest scale", "tail": "add, move: [x,y,z] tip in the joint's axes, null to clear",
-            "limit": "add, move: skeletonLimit, null to clear", "to": "rename: new name",
-            "childrenFollow": "move: carry the subtree along instead of leaving children in place, default false",
-            "axis": "mirror: x (default) | y | z"
+            "limit": "add, move: skeletonLimit, null to clear", "to": "rename: new name; subdivide: optional new midpoint joint name",
+            "rewriteReferences": "rename: rewrite pose stacks, reach tracks, entity joint attachments and ragdolls referencing the joint, default true",
+            "childrenFollow": "move, roll: carry the subtree along instead of leaving children in place, default false",
+            "angle": "roll: rotation angle in radians about the joint's local +Y bone axis",
+            "axis": "mirror, symmetrize: x (default) | y | z",
+            "side": "symmetrize: source side positive (default) | negative"
         ]),
         "bind": Operation("List bindings, get one, bind a shape to a skeleton with automatic weights, store explicit weights (binding), or unbind (binding: null). A binding is a model asset: put an entity with mesh set to its name.", [
             "name": "binding and model asset key; omit to list", "shape": "shape recipe to skin", "skeleton": "skeleton name",
@@ -77,13 +81,13 @@ extension Catalog {
         ]),
         "shapeKey": Operation("List, create or change shape keys of a binding. Animate one with a track on path shapeKey.<name>.",
                               required: ["binding"], [
-            "binding": "binding name", "action": "list (default) | set | remove | rename | move | mirror | value",
+            "binding": "binding name", "action": "list (default) | set | duplicate | remove | rename | move | mirror | value",
             "name": "key name", "edits": "set: PolyEdits applied to the cage that move vertices without changing topology",
             "from": "set: shape whose cage has the same topology", "vertices": "set: cage vertex indices", "offsets": "set: one [x,y,z] per vertex",
             "value": "set, value: resting value, or the entity's value; null with entity returns it to the resting value",
             "relativeTo": "set: key to measure from, null for the base", "minimum": "set: slider low, default 0",
             "maximum": "set: slider high, default 1", "to": "rename: new name", "index": "move: new position in the list",
-            "as": "mirror: name of the mirrored key, default the left/right swapped name or the key itself",
+            "as": "mirror, duplicate: name of the resulting key, default the left/right swapped name (mirror) or a unique copy name (duplicate)",
             "axis": "mirror: x (default) | y | z", "entity": "value: entity drawing the binding"
         ])
     ]
