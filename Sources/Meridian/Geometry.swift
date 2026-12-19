@@ -545,6 +545,8 @@ public struct RenderScene: Sendable {
     var bloomEnabled: Bool { effects?.bloom ?? (waterLevel != nil) }
     public let time: Float
     public let lights: [PointLight]
+    /// Up to `AreaLight.maximumActive` (16) resolved analytic area lights in world space.
+    public var areaLights: [SceneAreaLight] = []
     public let waterLevel: Double?
     public let weather: Weather?
     public let cloudOffset: V2
@@ -615,6 +617,7 @@ public struct RenderScene: Sendable {
         scene.basinFilm = basinFilm
         scene.skin = skin
         scene.shelters = shelters.map { $0.shifted(by: displacement) }
+        scene.areaLights = areaLights
         return scene
     }
 

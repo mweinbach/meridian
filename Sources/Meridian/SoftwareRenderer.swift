@@ -16,6 +16,9 @@ public final class SoftwareRenderer: Sendable {
         let width = settings.renderWidth, height = settings.renderHeight
         let aspect = Float(width) / Float(height)
         let shadows = SoftwareShadows(scene, width: width, height: height)
+        let localPlan = (!scene.areaLights.isEmpty || scene.hasLocalShadowCasters)
+            ? LocalShadowAtlas.plan(scene, shadows: true) : nil
+        let localShadows = localPlan.flatMap { SoftwareLocalShadowAtlas($0) }
         var reflection: HDRFrame?
         if let mirrored = scene.reflection() {
             let scale = min(0.5, 1024 / Float(max(width, height)))
@@ -23,15 +26,21 @@ public final class SoftwareRenderer: Sendable {
             let h = max(1, Int((Float(height) * scale).rounded()))
             let mirror = Projection(mirrored, width: w, height: h, aspect: aspect)
             reflection = pass(mirrored, mirror, shadows: shadows, reflection: nil,
-                              emitters: SoftwareEmitters(mirrored, aspect: aspect, rays: nil), exposure: settings.exposure)
+                              emitters: SoftwareEmitters(mirrored, aspect: aspect, rays: nil),
+                              areaLights: SoftwareAreaLights(mirrored, plan: nil), localShadows: nil,
+                              exposure: settings.exposure)
         }
         let view = Projection(scene, width: width, height: height, aspect: aspect)
         return pass(scene, view, shadows: shadows, reflection: reflection,
-                    emitters: SoftwareEmitters(scene, aspect: aspect, rays: rays), exposure: settings.exposure)
+                    emitters: SoftwareEmitters(scene, aspect: aspect, rays: rays),
+                    areaLights: SoftwareAreaLights(scene, plan: localPlan), localShadows: localShadows,
+                    exposure: settings.exposure)
     }
 
     private func pass(_ scene: RenderScene, _ view: Projection, shadows: SoftwareShadows?,
-                      reflection: HDRFrame?, emitters: SoftwareEmitters?, exposure: Float) -> HDRFrame {
+                      reflection: HDRFrame?, emitters: SoftwareEmitters?,
+                      areaLights: SoftwareAreaLights? = nil, localShadows: SoftwareLocalShadowAtlas? = nil,
+                      exposure: Float) -> HDRFrame {
         let visible = scene.visibleDraws(aspect: view.aspect, height: view.height)
         let translucent = visible.filter { $0.material.isPrincipledTranslucent }
             .sorted { dot($0.offset, view.forward) > dot($1.offset, view.forward) }
@@ -45,7 +54,7 @@ public final class SoftwareRenderer: Sendable {
         let transBatch = translucent.isEmpty ? nil : Batch(view, translucent, softContact: false, wet: wet)
         let frost = SoftwareFrost(width: view.width, height: view.height, side: tileSide, draws: draws)
         let lighting = SoftwareLighting(scene, extent: view.extent, shadows: shadows, reflection: reflection,
-                                        emitters: emitters)
+                                        emitters: emitters, areaLights: areaLights, localShadows: localShadows)
         let filter = !scene.clipBelowWater && scene.camera.needsOpticalPass(draws, height: view.height)
         let grade = scene.clipBelowWater ? nil : scene.effects?.cameraParameters(scene.camera, height: view.height)
         nonisolated(unsafe) let depth = (filter || grade != nil) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil

@@ -905,8 +905,8 @@ fragment float4 rainStreak(Surface in [[stage_in]], constant Frame &f [[buffer(1
 /// (`BoxBlend`), and `forked` for draws that read a second set of
 /// coordinates near forks (`Vertex.Fork`), for the same reason.
 /// `faceted` shades each triangle by its own plane, turned to the viewer, in place of its smoothed normals.
-func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = false, faceted: Bool = false) -> String {
-    let passed = emitters ? ", e, emitterShadows, emitterTiles" : ""
+func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = false, faceted: Bool = false, area: Bool = false) -> String {
+    let passed = (emitters ? ", e, emitterShadows, emitterTiles" : "") + (area ? ", areaLights, localShadows" : "")
     func read(_ map: String, _ uv: String, gathered: String) -> String {
         boxed ? "maps.\(gathered)" : forked ? "forkTexel(\(map), fork, steps)" : "\(map).sample(tiled, \(uv))"
     }
@@ -923,20 +923,26 @@ func meridianSurfaceShader(emitters: Bool, boxed: Bool = false, forked: Bool = f
     if ((leaf || o.material.x == hairKind || o.material.x == fabricKind || o.material.x == glassKind) && dot(n, v) < 0) n = -n;
 
 """
-    let variant = boxed ? "Boxed" : forked ? "Forked" : faceted ? "Faceted" : ""
+    let variant = (boxed ? "Boxed" : forked ? "Forked" : faceted ? "Faceted" : "") + (area ? "Area" : "")
+    let hasFluids = !(emitters && area)
     let leaned = boxed ? "maps.normal" : "forkNormal(normals, fork, steps, n)"
     return """
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
                       constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
 ,
                       constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
+""" : "")\(area ? """
+,
+                      constant AreaLights &areaLights, depth2d<float> localShadows
 """ : ""));
 
 fragment float4 \(emitters ? "surfaceLit" : "surface")\(variant)(\(forked ? "ForkSurface fork" : "Surface in") [[stage_in]], constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
                         \(emitters ? """
 constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]],
                         texture2d_array<float> emitterTiles [[texture(13)]],
-""" : "")\(boxed ? "constant BoxMap &box [[buffer(4)]]," : "")
+""" : "")\(boxed ? "constant BoxMap &box [[buffer(4)]]," : "")\(area ? """
+constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[texture(14)]],
+""" : "")
                         texture2d<float> albedo [[texture(0)]], texture2d<float> normals [[texture(1)]],
                         texture2d<float> orm [[texture(2)]], depth2d<float> shadowMap [[texture(3)]],
                         texture2d<float> mirror [[texture(4)]], texture2d<float> atlas [[texture(5)]],
@@ -979,7 +985,7 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
                                 s.kind == skinKind ? s.mask : 0.0f, s.kind == eyeKind);
     float3 lit;
     float3 transmitted = 0;
-    if (s.kind == glassKind) {
+    if (\(hasFluids ? "s.kind == glassKind" : "false")) {
         if (o.inverseScale.w > 0) {
 \(boxed || forked ? """
             float4 leaned = \(leaned);
@@ -993,7 +999,7 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
         }
         s.roughness = clamp(s.roughness, 0.057f, 1.0f);
         lit = plateLight(s, in, v, f, backdrop, panorama, transmitted);
-    } else if (s.kind == liquidKind) {
+    } else if (\(hasFluids ? "s.kind == liquidKind" : "false")) {
         if (o.inverseScale.w > 0) {
             float3 map = mix(normals.sample(tiled,uv).rgb, normals.sample(tiled,other).rgb, cycle.z) * 2 - 1;
             float3 geometric = dot(n,v) >= 0 ? n : -n;
@@ -1002,7 +1008,7 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
             s.roughness = filteredRoughness(s.roughness,map);
         }
         lit = liquidLight(s, in, v, f, o, exits, backdrop, panorama);
-    } else if (water) {
+    } else if (\(hasFluids ? "water" : "false")) {
         lit = lake(s, in, v, visibility, f, normals, mirror, panorama, orm, o.inverseScale.w > 0, backdrop, shoreline, albedo, transmitted);
     } else {
         if (o.material.x == terrainKind) {
@@ -1092,12 +1098,15 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
 
 /// What both kinds of surface add after their textures are read: the sun, the
 /// local lights, the glow and the air in front of them.
-func meridianFinishShader(emitters: Bool) -> String {
+func meridianFinishShader(emitters: Bool, area: Bool = false) -> String {
     """
 float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, float visibility,
                       constant Frame &f, constant Object &o, texture2d<float> panorama, float3 glow\(emitters ? """
 ,
                       constant Emitters &e, depth2d<float> emitterShadows, texture2d_array<float> emitterTiles
+""" : "")\(area ? """
+,
+                      constant AreaLights &areaLights, depth2d<float> localShadows
 """ : "")) {
     float roughness = s.roughness;
     if (hasCornea(s) && f.viewport.w > 0) s.roughness = eyeSunRoughness(roughness, f.viewport.w);
@@ -1105,7 +1114,7 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
     s.roughness = roughness;
     uint2 tile = min(uint2(15, 8), uint2(in.clip.xy * f.viewport.xy * float2(16.0f, 9.0f)));
     uint mask = f.tiles[tile.y * 16 + tile.x];
-    while (mask != 0) {
+\(area ? "    float4 localVis = evalLocalShadows(in.relative, unit(in.normal), areaLights, localShadows);\n" : "")    while (mask != 0) {
         uint i = ctz(mask);
         mask &= mask - 1;
         float4 light = f.lights[i].position;
@@ -1114,8 +1123,13 @@ float4 finishLighting(Surface in, Finish s, float3 lit, float3 v, bool leaf, flo
         if (fade <= 0 || d2 < 1e-12f) continue;
         float3 l = unit(delta);
         float cone = spotWeight(f.lights[i], l);
-        if (cone > 0) lit += direct(s, v, l, leaf) * f.lights[i].power.xyz * (cone * fade * fade / max(0.01f, d2));
+        if (cone > 0) lit += direct(s, v, l, leaf) * f.lights[i].power.xyz * (\(area ? "pointLocalShadow(i, areaLights, localVis) * " : "")cone * fade * fade / max(0.01f, d2));
     }
+\(area ? """
+    if (areaLights.counts.x > 0u && s.kind != waterKind && s.kind != liquidKind && s.kind != glassKind) {
+        lit += areaLightStandard(s, v, in.relative, areaLights, localVis);
+    }
+""" : "")
 \(emitters ? """
     // Emitting surfaces light what stands near them. Water, liquid and glass take none.
     if (e.header.x > 0 && s.kind != waterKind && s.kind != liquidKind && s.kind != glassKind) {
