@@ -624,7 +624,7 @@ public final class MCPServer {
             shape["then"] = .object(["required": .array([.string("title")]), "properties": .object([
                 "title": .object(["pattern": .string(#"\S"#), "maxLength": .integer(Mission.maximumTitleLength)])
             ])])
-        } else if name == "render" {
+        } else if name == "render" || name == "previewAsset" {
             shape["if"] = .object(["required": .array([.string("bounces")])])
             shape["then"] = .object(["required": .array([.string("samples")])])
         } else if name == "shape" {

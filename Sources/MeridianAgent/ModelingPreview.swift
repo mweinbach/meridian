@@ -24,6 +24,8 @@ extension Catalog {
             shape = ["type": .string("number"), "minimum": .real(Double(ModelingView.cavityRange.lowerBound)),
                      "maximum": .real(Double(ModelingView.cavityRange.upperBound))]
         case "wireframe", "flat", "grid": shape = ["type": .string("boolean")]
+        case "clamp":
+            shape = ["type": .string("number"), "exclusiveMinimum": .integer(0), "maximum": .integer(65504)]
         case "views":
             shape = ["type": .string("array"), "items": .object(choices(InspectionSide.allCases.map(\.rawValue))),
                      "minItems": .integer(1), "maxItems": .integer(InspectionSide.allCases.count), "uniqueItems": .bool(true)]
