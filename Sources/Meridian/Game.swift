@@ -802,6 +802,7 @@ public final class Game {
             if let drivers, !drivers.isEmpty, let old,
                old.mesh != entity.mesh || old.parent != entity.parent || old.poseStack != entity.poseStack
                 || (old.light != nil) != (entity.light != nil) || (old.light?.cone != nil) != (entity.light?.cone != nil)
+                || (old.forceField != nil) != (entity.forceField != nil)
                 || (old.audio != nil) != (entity.audio != nil) || old.camera != entity.camera {
                 driverPlan = try validateDrivers(drivers, entities: entities, assets: assets,
                                                  lights: environment.lights.count, cutscenes: cutscenes)

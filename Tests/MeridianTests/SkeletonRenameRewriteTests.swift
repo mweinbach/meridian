@@ -248,4 +248,66 @@ final class SkeletonRenameRewriteTests: XCTestCase {
         let elbowR = rig.restPositions[try XCTUnwrap(rig.index(of: "elbow.R"))]
         XCTAssertLessThan(length(elbowR - V3(-0.55, 1, 0)), 1e-5)
     }
+
+    func testRenameRewritesPropertyDriverJointReferences() throws {
+        let game = try buildScene()
+        try game.upsert(Entity(id: "gauge", position: D3(0, 1, 0)))
+        try game.upsert(Entity(id: "anchor", position: D3(1, 0, 0)))
+        try game.setDriver(PropertyDriver(
+            name: "elbowScale",
+            target: .property(target: .entity("gauge"), path: "scale", channel: 0),
+            variables: [
+                .jointAngle("a", entity: "hero", joint: "lower", axis: .angle),
+                .distance("d", a: PoseTarget(entity: "hero", joint: "lower"), b: PoseTarget(entity: "anchor"))
+            ],
+            expression: "1 + a * 0.1 + d * 0.01"
+        ))
+
+        try game.renameJoint("lower", to: "forearm", in: "rig")
+        let updated = try XCTUnwrap(game.drivers?.first { $0.name == "elbowScale" })
+        XCTAssertEqual(updated.variables[0].joint, "forearm")
+        XCTAssertEqual(updated.variables[1].a?.joint, "forearm")
+        let evals = try game.evaluateDrivers(names: ["elbowScale"])
+        XCTAssertEqual(evals.count, 1)
+        XCTAssertTrue(evals[0].value.isFinite)
+
+        // Clean driver-only scene: rewriteReferences: false refuses and leaves scene untouched.
+        let clean = Game(terrain: false)
+        clean.usesRecordedAudio = false
+        try clean.modelShape(RigFixture.tube(), as: "tube")
+        try clean.setSkeleton(Skeleton(joints: [
+            SkeletonJoint(name: "upper", tail: V3(0, 1, 0)),
+            SkeletonJoint(name: "forearm", parent: "upper", position: V3(0, 1, 0), tail: V3(0, 0.8, 0))
+        ]), named: "rig")
+        _ = try clean.bind(shape: "tube", to: "rig", as: "arm", weights: AutoWeights(method: .distance))
+        var hero = Entity(id: "hero", position: .zero)
+        hero.mesh = "arm"
+        try clean.upsert(hero)
+        try clean.upsert(Entity(id: "gauge", position: D3(0, 1, 0)))
+        try clean.setDriver(PropertyDriver(
+            name: "elbowScale",
+            target: .property(target: .entity("gauge"), path: "scale", channel: 0),
+            variables: [.jointAngle("a", entity: "hero", joint: "forearm", axis: .angle)],
+            expression: "1 + a"
+        ))
+        let before = try clean.save()
+        XCTAssertThrowsError(try clean.renameJoint("forearm", to: "arm", in: "rig", rewriteReferences: false)) { error in
+            XCTAssertTrue("\(error)".contains("elbowScale"), "\(error)")
+        }
+        XCTAssertEqual(try clean.save(), before)
+
+        // Removing a forceField referenced by a driver is rejected by upsert.
+        var blower = Entity(id: "blower", position: .zero)
+        blower.forceField = ForceField(kind: .wind, strength: 10)
+        try clean.upsert(blower)
+        try clean.setDriver(PropertyDriver(
+            name: "windRead",
+            target: .property(target: .entity("gauge"), path: "position", channel: 0),
+            variables: [.property("s", target: .entity("blower"), path: "forceField.strength")],
+            expression: "s * 0.5"
+        ))
+        blower.forceField = nil
+        XCTAssertThrowsError(try clean.upsert(blower))
+        XCTAssertNotNil(clean.entities["blower"]?.forceField)
+    }
 }

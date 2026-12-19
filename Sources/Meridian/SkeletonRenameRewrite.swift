@@ -185,6 +185,11 @@ extension Game {
                     throw ModelingError("Joint '\(joint)' is referenced by ragdoll on entity \(actor); pass rewriteReferences to update it")
                 }
             }
+            for driver in (drivers ?? []).sorted(by: { $0.name < $1.name }) {
+                if Self.driver(driver, referencesJoint: joint, boundEntities: boundEntities) {
+                    throw ModelingError("Joint '\(joint)' is referenced by driver '\(driver.name)'; pass rewriteReferences to update it")
+                }
+            }
             try setSkeleton(skeleton, named: key) { updated, users in
                 try Self.rewriteRigAssets(&updated, bindings: users, from: joint, to: new)
             }
@@ -331,30 +336,88 @@ extension Game {
         for actor in proposedRagdolls.keys.sorted() where boundEntities.contains(actor) {
             try proposedRagdolls[actor]!.validate(actor, in: proposedEntities, joints: mechanisms.joints, assets: updated, others: proposedRagdolls)
         }
+        var proposedDrivers = drivers
+        var driversChanged = false
+        if var list = proposedDrivers, !list.isEmpty {
+            for i in list.indices {
+                if Self.rewriteDriverJoint(&list[i], from: joint, to: new, boundEntities: boundEntities) {
+                    driversChanged = true
+                }
+            }
+            if driversChanged { proposedDrivers = list }
+        }
+        let proposedDriverPlan: DriverPlan? = if let list = proposedDrivers, !list.isEmpty {
+            try validateDrivers(list, entities: proposedEntities, assets: updated,
+                                lights: environment.lights.count, cutscenes: proposedCutscenes)
+        } else { nil }
+
         try updated.prepareVibrations(in: proposedEntities, materials: physicalMaterials)
 
         // Commit atomically; on any unexpected failure roll back every field.
         let savedAssets = assets
         let savedCutscenes = cutscenes
         let savedRagdolls = ragdolls
+        let savedDrivers = drivers
+        let savedDriverPlan = driverPlan
         let orderedChanges = changedJointEntities + changedStackEntities
         var applied: [Entity] = []
         do {
             installPoseLibrary(updated)
             if cutscenesChanged { cutscenes = proposedCutscenes }
             if ragdollsChanged { ragdolls = proposedRagdolls }
+            if driversChanged { drivers = proposedDrivers }
+            if let proposedDriverPlan { driverPlan = proposedDriverPlan }
             for pair in orderedChanges {
                 try upsert(pair.new)
                 applied.append(pair.old)
             }
             try installBound(updated, models: users)
+            if driversChanged { rebuildDriverPlan() }
         } catch {
             installPoseLibrary(savedAssets)
             if cutscenesChanged { cutscenes = savedCutscenes }
             if ragdollsChanged { ragdolls = savedRagdolls }
+            if driversChanged { drivers = savedDrivers }
+            driverPlan = savedDriverPlan
             for old in applied { try? upsert(old) }
             throw error
         }
+    }
+
+    private static func driver(_ driver: PropertyDriver, referencesJoint joint: String,
+                               boundEntities: Set<String>) -> Bool {
+        driver.variables.contains { v in
+            if v.kind == .jointAngle, let entity = v.entity, boundEntities.contains(entity), v.joint == joint {
+                return true
+            }
+            if let a = v.a, let entity = a.entity, boundEntities.contains(entity), a.joint == joint { return true }
+            if let b = v.b, let entity = b.entity, boundEntities.contains(entity), b.joint == joint { return true }
+            return false
+        }
+    }
+
+    private static func rewriteDriverJoint(_ driver: inout PropertyDriver, from joint: String,
+                                           to new: String, boundEntities: Set<String>) -> Bool {
+        var changed = false
+        for i in driver.variables.indices {
+            if driver.variables[i].kind == .jointAngle,
+               let entity = driver.variables[i].entity, boundEntities.contains(entity),
+               driver.variables[i].joint == joint {
+                driver.variables[i].joint = new
+                changed = true
+            }
+            if var a = driver.variables[i].a, let entity = a.entity, boundEntities.contains(entity), a.joint == joint {
+                a.joint = new
+                driver.variables[i].a = a
+                changed = true
+            }
+            if var b = driver.variables[i].b, let entity = b.entity, boundEntities.contains(entity), b.joint == joint {
+                b.joint = new
+                driver.variables[i].b = b
+                changed = true
+            }
+        }
+        return changed
     }
 
     private static func rewriteRigAssets(_ updated: inout Assets, bindings users: [String],

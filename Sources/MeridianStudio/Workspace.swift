@@ -209,7 +209,11 @@ struct Workspace: View {
                 ShotButtons(editor: editor)
                 GlyphButton("camera.filters", "Look & Grade", active: editor.showingCompositor) {
                     editor.showingCompositor.toggle()
-                    if editor.showingCompositor { editor.showingDirector = false; editor.shots.showingShots = false }
+                    if editor.showingCompositor {
+                        editor.showingDirector = false
+                        editor.showingDrivers = false
+                        editor.shots.showingShots = false
+                    }
                 }
             }.disabled(editor.playing)
             RenderButton(editor: editor, renderer: renderer)

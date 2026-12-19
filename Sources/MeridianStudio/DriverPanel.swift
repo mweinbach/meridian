@@ -14,6 +14,7 @@ extension Editor {
         showingDrivers.toggle()
         if showingDrivers {
             showingDirector = false
+            showingCompositor = false
             showingMission = false
             showingMaterials = false
         }
