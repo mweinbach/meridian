@@ -115,6 +115,164 @@ extension Editor {
     func setEditFPS(_ fps: Int) { updateEdit("Edit rate \(fps)") { var e = $0; e.fps = fps; return e } }
     func setEditHandles(_ ticks: Int) { updateEdit("Edit handles") { var e = $0; e.handles = ticks <= 0 ? nil : ticks; return e } }
 
+    func setClipSpeed(_ speed: Double, on index: Int) {
+        let clamped = min(EditClip.speedRange.upperBound, max(EditClip.speedRange.lowerBound, speed))
+        let normalized: Double? = abs(clamped - 1.0) < 1e-4 ? nil : clamped
+        updateEdit("Clip speed") { edit in
+            guard edit.clips.indices.contains(index) else { return edit }
+            var next = edit
+            next.clips[index].speed = normalized
+            return next
+        }
+    }
+
+    func setClipGrade(_ grade: CompositeStack?, on index: Int, label: String = "Clip grade") {
+        updateEdit(label) { edit in
+            guard edit.clips.indices.contains(index) else { return edit }
+            var next = edit
+            next.clips[index].grade = grade
+            return next
+        }
+    }
+
+    func copySceneGradeToClip(_ index: Int) {
+        guard let sceneGrade = game.environment.grade else {
+            message = "The scene has no grade to copy."
+            return
+        }
+        setClipGrade(sceneGrade, on: index, label: "Copy scene grade to clip")
+    }
+
+    func toggleClipGradeEnabled(on index: Int) {
+        updateEdit("Toggle clip grade") { edit in
+            guard edit.clips.indices.contains(index), var grade = edit.clips[index].grade else { return edit }
+            grade.enabled = grade.isEnabled ? false : nil
+            var next = edit
+            next.clips[index].grade = grade
+            return next
+        }
+    }
+
+    func setEditGrade(_ grade: CompositeStack?, label: String = "Edit grade") {
+        updateEdit(label) { edit in
+            var next = edit
+            next.grade = grade
+            return next
+        }
+    }
+
+    func copySceneGradeToEdit() {
+        guard let sceneGrade = game.environment.grade else {
+            message = "The scene has no grade to copy."
+            return
+        }
+        setEditGrade(sceneGrade, label: "Copy scene grade to edit")
+    }
+
+    func toggleEditGradeEnabled() {
+        updateEdit("Toggle edit grade") { edit in
+            guard var grade = edit.grade else { return edit }
+            grade.enabled = grade.isEnabled ? false : nil
+            var next = edit
+            next.grade = grade
+            return next
+        }
+    }
+
+    func addOverlay(_ kind: EditOverlayKind) {
+        let start = max(0, shots.editTick)
+        let total = openEditTimeline?.duration ?? 120
+        let duration = max(1, min(120, max(30, total - start)))
+        let overlay: EditOverlay
+        switch kind {
+        case .text:
+            var item = EditOverlay(kind: .text, start: start, duration: duration, text: "Title")
+            item.fadeIn = min(12, duration / 2)
+            item.fadeOut = min(12, duration - (item.fadeIn ?? 0))
+            item.fontSize = 48
+            item.position = [0.5, 0.85]
+            item.anchor = .center
+            item.color = V3(1, 1, 1)
+            item.background = V3(0.04, 0.06, 0.1)
+            item.backgroundOpacity = 0.65
+            item.padding = 14
+            overlay = item
+        case .image:
+            guard let key = game.textureNames.first else {
+                message = "No texture assets are registered for an image overlay."
+                return
+            }
+            var item = EditOverlay(kind: .image, start: start, duration: duration, texture: key)
+            item.position = [0.92, 0.08]
+            item.anchor = .topRight
+            item.scale = 0.18
+            overlay = item
+        }
+        updateEdit("Add \(kind.rawValue) overlay") { edit in
+            var next = edit
+            var list = next.overlays ?? []
+            list.append(overlay)
+            next.overlays = list
+            return next
+        }
+    }
+
+    func updateOverlay(_ index: Int, label: String = "Edit overlay", _ change: (inout EditOverlay) -> Void) {
+        updateEdit(label) { edit in
+            guard var list = edit.overlays, list.indices.contains(index) else { return edit }
+            change(&list[index])
+            var next = edit
+            next.overlays = list
+            return next
+        }
+    }
+
+    func removeOverlay(_ index: Int) {
+        updateEdit("Remove overlay") { edit in
+            guard var list = edit.overlays, list.indices.contains(index) else { return edit }
+            list.remove(at: index)
+            var next = edit
+            next.overlays = list.isEmpty ? nil : list
+            return next
+        }
+    }
+
+    func addAudioTrack(audio: String? = nil) {
+        guard let key = audio ?? game.soundNames.first else {
+            message = "No audio assets are registered for an audio track."
+            return
+        }
+        let start = max(0, shots.editTick)
+        let clip = EditAudioClip(audio: key, start: start, gain: 1.0)
+        updateEdit("Add audio track") { edit in
+            var next = edit
+            var list = next.audioTracks ?? []
+            list.append(clip)
+            next.audioTracks = list
+            return next
+        }
+    }
+
+    func updateAudioTrack(_ index: Int, label: String = "Edit audio track", _ change: (inout EditAudioClip) -> Void) {
+        updateEdit(label) { edit in
+            guard var list = edit.audioTracks, list.indices.contains(index) else { return edit }
+            change(&list[index])
+            var next = edit
+            next.audioTracks = list
+            return next
+        }
+    }
+
+    func removeAudioTrack(_ index: Int) {
+        updateEdit("Remove audio track") { edit in
+            guard var list = edit.audioTracks, list.indices.contains(index) else { return edit }
+            list.remove(at: index)
+            var next = edit
+            next.audioTracks = list.isEmpty ? nil : list
+            return next
+        }
+    }
+
     /// Write the open edit as a CMX 3600 EDL or an OpenTimelineIO file.
     func exportEdit(otio: Bool) {
         guard let name = shots.edit, let cut = openEdit else { return }

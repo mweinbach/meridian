@@ -18,7 +18,7 @@ public enum DeformableFault: Error, Equatable, Sendable {
         case .missingTarget(let id): return "No entity named \(id) to pin to."
         case .missingJoint(let name): return "The pin's target has no joint named \(name)."
         case .notDynamic(let id): return "\(id) is not a dynamic body or a fixture on one, so nothing can be attached to it. Pin to it without attach."
-        case .settings: return "A deformable setting is out of range, or belongs to another kind: volume, pressure and stiffness are a soft body's, and a path is a rope's."
+        case .settings: return "A deformable setting is out of range, or belongs to another kind: volume, pressure, stiffness, shape compliance and soft-body damping are a soft body's; plasticity is for cloth and soft bodies; tearing is for cloth and ropes; and a path is a rope's."
         case .conflict(let what): return "A deformable is its own shape and motion, so the entity cannot also have \(what)."
         case .ownTarget: return "A deformable cannot be pinned to itself. Leave out the target to pin it in its own frame."
         }
@@ -34,7 +34,7 @@ public enum DeformableFault: Error, Equatable, Sendable {
 struct DeformableRig: Sendable {
     struct Link: Sendable {
         let a, b: Int32
-        let rest: Double
+        var rest: Double
     }
     let kind: Deformable.Kind
     /// Rest places in the entity's axes at its world scale.
@@ -45,6 +45,8 @@ struct DeformableRig: Sendable {
     let bend: [Link]
     /// Three particles per triangle. Empty for a rope.
     let triangles: [Int32]
+    /// For each entry in `triangles` (per triangle), its source triangle index in `mesh.indices` (divided by 3).
+    let sourceTriangles: [Int32]
     /// Undeformed area, summed edge length of a rope, and enclosed volume.
     let area, length, volume: Double
     /// Mass-weighted centre of the rest shape, for shape matching.
@@ -79,7 +81,7 @@ struct DeformableRig: Sendable {
         guard welded.count <= Deformable.maximumParticles else { throw .tooManyParticles(welded.count) }
         let size = D3(scale)
         let rest = welded.map { D3($0) * size }
-        var triangles = [Int32](), stretch = [Link](), bend = [Link]()
+        var triangles = [Int32](), sourceTriangles = [Int32](), stretch = [Link](), bend = [Link]()
         var edges = [UInt64: (link: Int, corner: Int32, uses: Int)]()
         var share = [Double](repeating: 0, count: rest.count)
         var area = 0.0, volume = 0.0, closed = true
@@ -90,6 +92,7 @@ struct DeformableRig: Sendable {
             let doubled = (b - a).crossed(with: c - a).norm
             guard i != j, j != k, k != i, doubled > 0 else { continue }
             triangles += [i, j, k]
+            sourceTriangles.append(Int32(t / 3))
             area += doubled * 0.5
             volume += (a * b.crossed(with: c)).sum() / 6
             for (corner, weight) in [(i, 1.0), (j, 1.0), (k, 1.0)] { share[Int(corner)] += weight * doubled / 6 }
@@ -146,6 +149,7 @@ struct DeformableRig: Sendable {
         self.stretch = stretch
         self.bend = bend
         self.triangles = triangles
+        self.sourceTriangles = sourceTriangles
         self.area = area
         length = stretch.reduce(0) { $0 + $1.rest }
         self.volume = abs(volume)
@@ -180,6 +184,7 @@ struct DeformableRig: Sendable {
         stretch = (0..<n).map { Link(a: Int32($0), b: Int32($0 + 1), rest: step) }
         bend = n < 2 ? [] : (0..<n - 1).map { Link(a: Int32($0), b: Int32($0 + 2), rest: 2 * step) }
         triangles = []
+        sourceTriangles = []
         area = 0
         length = step * Double(n)
         volume = 0

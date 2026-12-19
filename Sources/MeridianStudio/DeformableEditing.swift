@@ -40,6 +40,7 @@ extension Editor {
         change(&settings)
         if settings.collisions == true { settings.collisions = nil }
         if settings.selfCollision == false { settings.selfCollision = nil }
+        if settings.collideOthers == false { settings.collideOthers = nil }
         var next = item
         next.deformable = settings
         return applyDeformable(next, label: "Edit \(item.id)")

@@ -541,10 +541,14 @@ public struct RenderScene: Sendable {
         return V4(basinFilm.header,Float(camera.position.y-basinFilm.eyeY))
     }
     public var skin: SkinSettings?
+    /// Active heterogeneous smoke, fire, and static fog volumes (camera-relative, up to 8).
+    public var volumes: [RenderVolume] = []
     var shelters: [WeatherShelter] = []
     var bloomEnabled: Bool { effects?.bloom ?? (waterLevel != nil) }
     public let time: Float
     public let lights: [PointLight]
+    /// Up to `AreaLight.maximumActive` (16) resolved analytic area lights in world space.
+    public var areaLights: [SceneAreaLight] = []
     public let waterLevel: Double?
     public let weather: Weather?
     public let cloudOffset: V2
@@ -615,6 +619,8 @@ public struct RenderScene: Sendable {
         scene.basinFilm = basinFilm
         scene.skin = skin
         scene.shelters = shelters.map { $0.shifted(by: displacement) }
+        if !volumes.isEmpty { scene.volumes = volumes.map { $0.shifted(by: displacement) } }
+        scene.areaLights = areaLights
         return scene
     }
 

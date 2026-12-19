@@ -59,6 +59,8 @@ struct SoftwareLighting: Sendable {
     private let grid: LightGrid
     private let shadows: SoftwareShadows?
     private let emitters: SoftwareEmitters?
+    private let areaLights: SoftwareAreaLights?
+    private let localShadows: SoftwareLocalShadowAtlas?
     private let shadowOffset: V3
     let imageLighting: ImageLighting?
     let ocean: Ocean?
@@ -72,8 +74,11 @@ struct SoftwareLighting: Sendable {
     private let heightAboveSea: Float
 
     init(_ scene: RenderScene, extent: V2, shadows: SoftwareShadows?, reflection: HDRFrame?,
-         emitters: SoftwareEmitters? = nil) {
+         emitters: SoftwareEmitters? = nil, areaLights: SoftwareAreaLights? = nil,
+         localShadows: SoftwareLocalShadowAtlas? = nil) {
         self.emitters = emitters
+        self.areaLights = areaLights
+        self.localShadows = localShadows
         let camera = scene.camera
         imageLighting = scene.imageLighting
         ocean = scene.ocean
@@ -426,7 +431,7 @@ struct SoftwareLighting: Sendable {
                                        light: light, roughness: width) ?? standard
         }
         var result = visible > 0 ? brdf(sun, spread: sunSpread) * radiance * visible : V3.zero
-        if lights.isEmpty && (emitters == nil || own == nil) { return result }
+        if lights.isEmpty && (emitters == nil || own == nil) && areaLights == nil { return result }
         let uv = V2(repeating: 0.5) + V2(dot(right, position), -dot(up, position)) * projectionScale /
             max(0.000001, dot(forward, position))
         if let emitters, let own {
@@ -436,15 +441,25 @@ struct SoftwareLighting: Sendable {
         }
         var mask = lights.isEmpty ? 0 : grid.mask(at: uv)
         while mask != 0 {
-            let light = lights[mask.trailingZeroBitCount]
+            let index = mask.trailingZeroBitCount
+            let light = lights[index]
             mask &= mask - 1
             let toLight = light.center - position
             let d2 = dot(toLight, toLight)
             let falloff = 1 - d2 * light.position.w
             guard d2 > 0, falloff > 0 else { continue }
             let direction = toLight / d2.squareRoot()
-            let attenuation = light.weight(towardLight: direction) * falloff * falloff / max(d2, 0.01)
+            var attenuation = light.weight(towardLight: direction) * falloff * falloff / max(d2, 0.01)
+            if let localShadows {
+                attenuation *= localShadows.pointVisibility(index, at: position, normal: geometric ?? normal)
+            }
             result += brdf(direction) * light.radiance * attenuation
+        }
+        if let areaLights {
+            result += areaLights.shadeStandard(at: position, normal: normal, geometric: geometric ?? normal,
+                                               view: view, diffuse: diffuse, f0: f0, roughness: roughness,
+                                               shadows: localShadows,
+                                               point: character?.active == true ? { brdf($0) } : nil)
         }
         return result
     }
@@ -598,7 +613,8 @@ struct SoftwareLighting: Sendable {
             max(0.000001, dot(forward, position))
         var mask = lights.isEmpty ? 0 : grid.mask(at: uv)
         while mask != 0 {
-            let light = lights[mask.trailingZeroBitCount]
+            let index = mask.trailingZeroBitCount
+            let light = lights[index]
             mask &= mask - 1
             let toLight = light.center - position
             let d2 = dot(toLight, toLight)
@@ -606,7 +622,16 @@ struct SoftwareLighting: Sendable {
             guard d2 > 0, falloff > 0 else { continue }
             let direction = toLight / d2.squareRoot()
             let attenuation = light.weight(towardLight: direction) * falloff * falloff / max(d2, 0.01)
-            color += brdf(direction, visible: 1) * light.radiance * attenuation
+            let localVis = localShadows?.pointVisibility(index, at: position, normal: s.geometric) ?? 1
+            color += brdf(direction, visible: localVis) * light.radiance * attenuation
+        }
+        if let areaLights {
+            color += areaLights.shadePrincipled(at: position, normal: n, geometric: s.geometric, view: view, nv: nv,
+                                                diffuseKD: diffuse * kD, f0Base: f0Base, f90Base: f90Base,
+                                                alphaB: alphaB, aB2: aB2, visB: visB, tr: tr, eta: eta,
+                                                coat: p.clearcoat, alphaC: alphaC, aC2: aC2, visC: visC,
+                                                sheenColor: sheenColor, alphaS: alphaS, belowCoat: belowCoat,
+                                                sheenAtten: sheenAtten, shadows: localShadows)
         }
         if let emitters {
             let own = emitters.set.own(draw)

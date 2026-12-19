@@ -1,6 +1,6 @@
 ---
 name: meridian-physics
-description: Rigid bodies, mass, colliders, physical materials, hinges, sliders, motors, gears, breakable joints, ragdolls, cloth, rope, soft bodies, fracture, raycasts, water, floating and buoyancy, impact sound, sleeping, in Meridian. Use when the user wants something to fall, collide, bounce, roll, hang, swing, drape, break, float or make a contact sound, or asks why a body sinks, jitters, explodes or will not settle.
+description: Rigid bodies, mass, colliders, physical materials, hinges, sliders, motors, gears, breakable joints, ragdolls, cloth, rope, soft bodies with compliance, pair collision, plasticity and tearing, Voronoi cell fracture, force fields, volumetric smoke, fire and local fog, raycasts, water, floating and buoyancy, impact sound, sleeping, in Meridian. Use when the user wants something to fall, collide, bounce, roll, hang, swing, drape, tear, shatter, blow in wind, smoke, burn, float or make a contact sound, or asks why a body sinks, jitters, explodes or will not settle.
 ---
 
 # Meridian physics
@@ -20,15 +20,18 @@ The world steps at a fixed 60 Hz with 4 rigid substeps. Everything below is an o
 | Rod, rope or spring between two points | `constraint` with a `distanceJoint` `link` |
 | Gear, belt, rack, pulley | `coupling` between two `bodyJoint` axes |
 | Ragdoll on a skinned actor | `ragdoll` with `preset:"humanoid"`; see [references/ragdolls.md](references/ragdolls.md) |
-| Cloth of any mesh, rope, jelly | `clothBody`, `rope`, `softBody`; pins with `deformablePins` |
+| Cloth of any mesh, rope, jelly (plus compliance, plasticity, tearing, pair collision) | `clothBody`, `rope`, `softBody`; pins with `deformablePins` |
 | Breakable wall | `put.fracture` on a solid box, then `damage` or `impact` |
+| Voronoi cell fracture of any closed mesh (or impact trigger) | `fractureMesh`, `fractureEntity`, `setCellFracture`, `clearCellFracture` |
+| Wind, point, vortex, turbulence and drag force fields | `setForceField`, `clearForceField`, `sampleForceField` |
+| Volumetric smoke, fire and static local fog | `setSmokeVolume`, `clearSmokeVolume`, `setSmokeEmitter`, `clearSmokeEmitter`, `smokeReport`, `smokeSample` |
 | Line of sight, ground probe, sweep | `castRay`, `castShape`, `overlapShape` |
 | Water and floating | `put.basin` or `put.liquid`, and `displacement` or `buoyancy` on the body; see [references/water.md](references/water.md) |
 | Impact sound | `physics.usesRecordedAudio:false`, then `sound` with `simulate` and `solo` |
 | World settings | `physics` (gravity, substeps, iterations) |
 | Measure | `bodyReport`, `jointReport`, `deformableReport`, `physicsIslands`, `inspect`, `assert` |
 
-Full guides: `meridian docs Colliders`, `Joints`, `Ragdolls`, `Deformables`, `CompoundBodies`, `Islands`, `Basins`, `Liquids`, `ContactAcoustics`, `WorldPhysics`.
+Full guides: `meridian docs Colliders`, `meridian docs Joints`, `meridian docs Ragdolls`, `meridian docs Deformables`, `meridian docs DestructionAndFields`, `meridian docs Volumes`, `meridian docs CompoundBodies`, `meridian docs Islands`, `meridian docs Basins`, `meridian docs Liquids`, `meridian docs ContactAcoustics`, `meridian docs WorldPhysics`.
 
 ## Rules that decide whether it works
 

@@ -82,6 +82,7 @@ public struct PropertyTrack: Codable, Equatable, Sendable {
             if path.hasPrefix("light."), entity.light == nil { throw TrackError("\(label) needs a light on \(id)") }
             if path.hasPrefix("light.cone."), entity.light?.cone == nil { throw TrackError("\(label) needs a spot cone on \(id)") }
             if path.hasPrefix("audio."), entity.audio == nil { throw TrackError("\(label) needs an audio emitter on \(id)") }
+            if path.hasPrefix("areaLight."), entity.areaLight == nil { throw TrackError("\(label) needs an area light on \(id)") }
             if path.hasPrefix("camera."), let problem = CameraRig.trackProblem(path, on: entity) { throw TrackError(problem) }
             if let key = AnimationRegistry.shapeKeyName(path), entity.shapeKeys?[key] == nil {
                 throw TrackError("\(label) needs shape key '\(key)' set on \(id); give the entity a value for it first")

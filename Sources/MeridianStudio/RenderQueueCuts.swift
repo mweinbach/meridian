@@ -24,9 +24,12 @@ extension RenderQueue {
         let player = try RenderEdit.player(plan, game: scene)
         // Clips start from their sequences' caches when the job names one, as the command line does.
         try RenderEdit.attachCaches(plan, player: player, game: scene, base: base)
+        let editTransform = plan.transform(forEdit: player.edit, environment: scene.currentEnvironment)
+        let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
         try await AppleEditMovie.export(player, base: scene, to: target, frames: frames(plan, raster: raster), settings: plan.settings,
                                         fps: plan.fps, shutter: plan.shutter, hud: plan.hud, audio: plan.audio, codec: plan.codec,
-                                        transform: plan.transform, hdr: plan.hdr, animatic: plan.animatic,
+                                        transform: editTransform, hdr: plan.hdr, animatic: plan.animatic,
+                                        grade: plan.item.grade, assetRoot: lutRoot,
                                         progress: movieProgress(plan, progress))
     }
 }

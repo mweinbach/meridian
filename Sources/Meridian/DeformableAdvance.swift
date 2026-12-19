@@ -4,8 +4,71 @@ extension Game {
     /// Step every deformable one tick, in name order. This runs after the
     /// rigid step, so pins and colliders are where the tick ends, and what
     /// the particles gave the bodies is in their velocities for the next.
+    /// Deformables that opt into `collideOthers` and overlap are grouped into
+    /// connected components and stepped together substep-by-substep.
     func advanceDeformables(coupleBodies: Bool) {
-        for id in deformableIDs { advanceDeformable(id, couple: coupleBodies) }
+        let ids = deformableIDs
+        var paired = [String]()
+        for id in ids where entities[id]?.deformable?.collideOthers == true { paired.append(id) }
+        if paired.count < 2 {
+            for id in ids {
+                let solo = entities[id]?.deformable?.collideOthers == true
+                advanceDeformable(id, couple: coupleBodies, neighbors: solo ? [] : nil)
+            }
+            return
+        }
+        // Build padded AABBs and group overlapping `collideOthers` entities via union-find.
+        var boxes = [DeformablePairContact.Bounds?]()
+        boxes.reserveCapacity(paired.count)
+        let dt = Self.timeStep
+        for id in paired {
+            bindDeformable(id)
+            guard let world = presentedEntity(id), let settings = world.deformable,
+                  let rig = deformableRig(world, settings) else {
+                boxes.append(nil)
+                continue
+            }
+            let state = deformableState(id, rig, settings, at: world)
+            var fastest = 0.0
+            for v in state.velocities { fastest = max(fastest, (v * v).sum()) }
+            let grav = abs(physics.gravity * (settings.gravity ?? 1))
+            let pad = settings.resolvedThickness + (fastest.squareRoot() + grav * dt) * dt + 0.05
+            boxes.append(DeformablePairContact.bounds(of: state.points, pad: pad))
+        }
+        var parent = Array(0..<paired.count)
+        func find(_ x: Int) -> Int {
+            var r = x
+            while parent[r] != r { parent[r] = parent[parent[r]]; r = parent[r] }
+            return r
+        }
+        for i in 0..<(paired.count - 1) {
+            guard let bi = boxes[i] else { continue }
+            for j in (i + 1)..<paired.count {
+                guard let bj = boxes[j], bi.overlaps(bj, margin: 0) else { continue }
+                let ri = find(i), rj = find(j)
+                if ri != rj { if ri < rj { parent[rj] = ri } else { parent[ri] = rj } }
+            }
+        }
+        var groups = [Int: [String]]()
+        var groupOf = [String: Int]()
+        for (i, id) in paired.enumerated() {
+            let root = find(i)
+            groups[root, default: []].append(id)
+            groupOf[id] = root
+        }
+        var handled = Set<Int>()
+        for id in ids {
+            guard let root = groupOf[id] else {
+                advanceDeformable(id, couple: coupleBodies, neighbors: nil)
+                continue
+            }
+            guard handled.insert(root).inserted, let members = groups[root] else { continue }
+            if members.count == 1 {
+                advanceDeformable(id, couple: coupleBodies, neighbors: [])
+            } else {
+                advanceDeformableGroup(members, couple: coupleBodies)
+            }
+        }
     }
 
     /// Ticks in a row below the rest speed before a deformable sleeps.
@@ -15,21 +78,75 @@ extension Game {
     /// moves faster than four times the rest speed.
     static let deformableSettling = 0.95
 
-    private func advanceDeformable(_ id: String, couple: Bool) {
+    private func advanceDeformable(_ id: String, couple: Bool, neighbors: [String]?) {
         bindDeformable(id)
         guard let world = presentedEntity(id), let settings = world.deformable,
               let rig = deformableRig(world, settings) else { return }
         var state = deformableState(id, rig, settings, at: world)
         var frame = deformableFrame(world, settings, rig, state)
-        let digest = deformableDigest(frame)
+        let digest = deformableDigest(frame, neighbors: neighbors)
         // Asleep, and nothing around it has changed: nothing to do.
         if state.asleep == digest && deformables.states[id] != nil { return }
         // Woken: it has to be still for the whole time again before it sleeps.
         if state.asleep != nil { state.calm = nil }
-        var solver = DeformableSolver(rig, settings, state: state)
+        let topology = deformableTopology(id, rig: rig, state: state)
+        var solver = DeformableSolver(rig, settings, state: state, topology: topology)
         solver.step(&frame)
+        finalizeDeformable(id, state: state, solver: solver, frame: frame, digest: digest, couple: couple)
+    }
+
+    private func advanceDeformableGroup(_ ids: [String], couple: Bool) {
+        var entries = [(id: String, state: DeformableState, frame: DeformableFrame, digest: UInt64,
+                        rig: DeformableRig, settings: Deformable)]()
+        entries.reserveCapacity(ids.count)
+        var anyAwake = false
+        for id in ids {
+            bindDeformable(id)
+            guard let world = presentedEntity(id), let settings = world.deformable,
+                  let rig = deformableRig(world, settings) else { continue }
+            var state = deformableState(id, rig, settings, at: world)
+            let frame = deformableFrame(world, settings, rig, state)
+            let others = ids.filter { $0 != id }
+            let digest = deformableDigest(frame, neighbors: others)
+            if state.asleep != digest || deformables.states[id] == nil { anyAwake = true }
+            if state.asleep != nil { state.calm = nil }
+            entries.append((id, state, frame, digest, rig, settings))
+        }
+        guard anyAwake, entries.count >= 2 else {
+            if entries.count == 1, let only = entries.first {
+                advanceDeformable(only.id, couple: couple, neighbors: [])
+            }
+            return
+        }
+        var commonSteps = 1
+        for entry in entries { commonSteps = max(commonSteps, entry.frame.substeps) }
+        var frames = entries.map(\.frame)
+        var solvers = entries.map { entry in
+            DeformableSolver(entry.rig, entry.settings, state: entry.state,
+                             topology: deformableTopology(entry.id, rig: entry.rig, state: entry.state))
+        }
+        var contexts = [DeformableSolver.TickContext]()
+        contexts.reserveCapacity(entries.count)
+        for i in entries.indices { contexts.append(solvers[i].beginTick(&frames[i], steps: commonSteps)) }
+        let h = Self.timeStep / Double(commonSteps)
+        for step in 1...commonSteps {
+            for i in entries.indices { solvers[i].predictAndSolve(&frames[i], step: step, context: contexts[i]) }
+            DeformablePairContact.resolve(&solvers, hash: &deformables.pairHash)
+            for i in entries.indices { solvers[i].collideAndSeparate(&frames[i], h: h) }
+            for i in entries.indices { solvers[i].finishSubstep(&frames[i], h: h, steps: commonSteps) }
+        }
+        for i in entries.indices { solvers[i].endTick(&frames[i], starts: contexts[i].starts) }
+        for i in entries.indices {
+            finalizeDeformable(entries[i].id, state: entries[i].state, solver: solvers[i],
+                               frame: frames[i], digest: entries[i].digest, couple: couple)
+        }
+    }
+
+    private func finalizeDeformable(_ id: String, state initial: DeformableState, solver: DeformableSolver,
+                                    frame: DeformableFrame, digest: UInt64, couple: Bool) {
+        var state = initial
         let weight = frame.gravity.norm * Self.timeStep * 0.05
-        var loud = false
+        var loud = solver.topologyChanged || solver.plasticChanged
         for mass in frame.masses where mass.kick != .zero || mass.twist != .zero {
             if mass.kick.norm > weight || mass.twist.norm * mass.body.half.norm > weight { loud = true }
             guard couple, let entity = entities[mass.id] else { continue }
@@ -40,6 +157,13 @@ extension Game {
         }
         state.points = solver.x
         state.velocities = solver.v
+        solver.writeBack(into: &state)
+        if solver.topologyChanged, let topo = solver.topology {
+            deformables.topologies[id] = (topo.splits, topo)
+            deformables.drawn[id] = nil
+        } else if solver.topologyChanged {
+            deformables.drawn[id] = nil
+        }
         let limit = Self.deformableRestSpeed * Self.deformableRestSpeed
         let fastest = solver.v.reduce(0) { max($0, ($1 * $1).sum()) }, quiet = !loud && fastest <= limit
         // Nearly still all over: what is left is a creep that would take
@@ -53,7 +177,7 @@ extension Game {
         if calm >= Self.deformableCalmTicks {
             // What is left is below anything that shows. Stop it, and sleep
             // until something around it moves.
-            state.velocities = [D3](repeating: .zero, count: rig.count)
+            state.velocities = [D3](repeating: .zero, count: solver.x.count)
             state.asleep = digest
         }
         deformables.store(state, for: id)
@@ -115,8 +239,10 @@ extension Game {
             }
         }
         if rig.kind == .rope && settings.resolvedStretch == 0 {
+            let torn = state.tornLinks.map(Set.init) ?? []
             held.sort { $0.particle < $1.particle }
             for (a, b) in zip(held, held.dropFirst()) {
+                if !torn.isEmpty && (a.particle..<b.particle).contains(where: torn.contains) { continue }
                 frame.spans.append((a.particle, b.particle, Double(b.particle - a.particle) * rig.spacing))
                 if case .pin = a.end, case .pin = b.end { continue }
                 for end in [a.end, b.end] {
@@ -147,11 +273,15 @@ extension Game {
         return frame
     }
 
-    func deformableDigest(_ frame: DeformableFrame) -> UInt64 {
+    func deformableDigest(_ frame: DeformableFrame, neighbors: [String]? = nil) -> UInt64 {
         var digest = DeformableDigest()
         digest.add(frame.gravity)
         digest.add(frame.wind)
         digest.add(frame.airDensity)
+        if let neighbors {
+            digest.add(UInt64(neighbors.count))
+            for id in neighbors { digest.add(id) }
+        }
         if !frame.forceFields.isEmpty {
             var timeVarying = false
             for entry in frame.forceFields {

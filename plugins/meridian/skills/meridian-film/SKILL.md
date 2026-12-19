@@ -1,6 +1,6 @@
 ---
 name: meridian-film
-description: Shoot and deliver film from a Meridian scene. Covers camera entities and lenses, cutscene sequences, shots and cuts, dolly, orbit and focus pulls, framing, captions and sound cues, path-traced stills, render jobs to PNG, EXR with passes and movies, motion blur, simulation caches, and USD, GLB, EDL and OTIO exchange. Use when the user wants a cinematic shot, a camera move, a rack focus, a short film, frames for compositing, a movie file, or the scene in Blender, Nuke or Resolve.
+description: Shoot, grade and deliver film from a Meridian scene. Covers camera entities and lenses, cutscene sequences, shots and cuts, NLE speed, overlays, per-clip grades and audio tracks, compositing and color grading with AgX and .cube LUTs, dolly, orbit and focus pulls, framing, captions and sound cues, path-traced stills, render jobs to PNG, EXR with passes and graded movies, motion blur, simulation caches, and USD, GLB, EDL and OTIO exchange. Use when the user wants a cinematic shot, a camera move, a rack focus, a color grade, a short film, frames for compositing, a movie file, or the scene in Blender, Nuke or Resolve.
 ---
 
 # Meridian film
@@ -17,7 +17,8 @@ A film is a **sequence** (`cutscene`) cut into **shots**, each looking through a
 | Dolly, crane, orbit, aim, follow, shake, rack focus | `cameraMove` |
 | What a shot sees, and what is in focus | `shotReport` with `subjects` |
 | A still, raster or path traced | `render` with `sequence` and `ticks`; add `samples` to path trace |
-| Cuts, dissolves and fades across shots | `edit`, checked with `sampleEdit` |
+| Cuts, dissolves, fades, speed, overlays, grades and extra audio tracks | `edit`, checked with `sampleEdit` |
+| Scene or shot color grading, compositing and `.cube` LUTs | `setGrade`, `clearGrade`, `gradeReport`, `compositeFrame`, `inspectLUT` |
 | An EDL or OTIO for an editor | `exportEdit` |
 | PNG or EXR frames, passes, movies, contact sheets | `renderJob` |
 | Physics that renders in any frame order, or motion blur from exact times | `bakeCache`, then `cache` on job items |
@@ -150,7 +151,7 @@ Raise sizes and samples only after the low-resolution pass looks right. [Render 
 
 - Size `1920x1080`, `fps` 24, `shutter` 180 with `shutterSamples` 8 for motion blur.
 - Stills and frames: `renderer` `metalPath`, `samples` 64 to 256, `bounces` 4, `denoise` true. `cpuPath` has no denoiser, so it needs more samples for the same grain.
-- Masters: `codec` `prores422HQ` to a `.mov` with `transform` `filmicRec709`. HDR: `hevc10` or ProRes with `pq` or `hlg`.
+- Masters: `codec` `prores422HQ` to a `.mov` with `transform` `filmicRec709`, `agx` or `agxPunchy`. HDR: `hevc10` or ProRes with `pq` or `hlg`.
 
 ## Mistakes and fixes
 
@@ -178,4 +179,4 @@ Raise sizes and samples only after the low-resolution pass looks right. [Render 
 
 ## More
 
-`meridian docs Shots`, `meridian docs FilmOutput`, `meridian docs SimulationCache` and `meridian docs USD` print the full guides: every shot and edit field, the EXR layout, HDR metadata, cache formats and USD mapping.
+`meridian docs Shots`, `meridian docs Compositing`, `meridian docs FilmOutput`, `meridian docs SimulationCache` and `meridian docs USD` print the full guides: every shot, edit and grading field, AgX transforms, the EXR layout, HDR metadata, cache formats and USD mapping.

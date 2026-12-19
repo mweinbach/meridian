@@ -115,9 +115,17 @@ An edit is an ordered list of clips, stored with the scene under `edits`. Each c
 | `trimStart`, `trimEnd` | Ticks removed from the head and tail. |
 | `dissolve` | Cross-dissolve ticks from the previous clip. |
 | `fadeIn`, `fadeOut` | Ticks fading up from black and down to black. |
+| `speed` | Optional playback speed multiplier in `0.1...16.0` (default `1.0`). Record length is `max(1, round(sourceCount / speed))`; dissolve and fade bounds apply to the scaled record length. |
+| `grade` | Optional per-clip `CompositeStack` applied before linear-HDR blending during dissolves. |
 | `name` | Label for reports and conform files. |
 
-The edit's `fps` (24, 25, 30 or 60, default 24) sets the conform frame rate. `handles` (ticks) is the default for shot renders and conform exports.
+The edit's `fps` (24, 25, 30 or 60, default 24) sets the conform frame rate. `handles` (ticks) is the default for shot renders and conform exports. Three additional optional edit-level fields are omitted from saved scenes when `nil` or empty:
+
+| Edit field | Meaning |
+| --- | --- |
+| `grade` | Optional master `CompositeStack` applied once after clip blending and before overlays. Precedence is `job > clip > shot > scene` (a disabled higher grade suppresses lower ones). |
+| `overlays` | Up to 128 timed display overlays (`kind`: `text` or `image`) with `start`, `duration`, optional `fadeIn`, `fadeOut`, `opacity` (`0...1`), normalized `position` (`[x, y]` in `0...1`, top-left origin), and `anchor` (`center`, `topLeft`, `topRight`, `bottomLeft`, `bottomRight`). Text overlays take `text` (`1...500` chars, supports `\n`), `fontSize` (`8...256` px at 1080p, scaled with frame height), `color`, `background`, `backgroundOpacity`, and `padding` (`0...64`). Image overlays take a registered `texture` key and `scale` (`0.01...4.0`, fraction of frame height). |
+| `audioTracks` | Up to 64 extra audio clips mixed deterministically into the 48 kHz stereo soundtrack with `audio` (registered sound asset key), `start`, optional `trimStart` (seconds), `duration` (record ticks), `fadeIn`, `fadeOut`, `gain` (`0...4`), `gainCurve` (`Curve` over clip-local ticks multiplying `gain`, clamped `0...4`), and `loop`. |
 
 ```json
 {"op":"edit","name":"Cut A","edit":{"fps":30,"handles":12,"clips":[
@@ -135,7 +143,17 @@ Sound keeps playing across cuts. Each clip runs its own mix, which is warmed for
 
 A movie of an edit with `hud` burns in each clip's captions from its own sequence. Inside a dissolve it shows the caption of the clip with more of the picture, so the caption changes at the dissolve's midpoint. A clip faded fully to black shows none.
 
-`sampleEdit` lists the clips on the record timeline. With a `tick`, it also lists which source ticks are on screen and in the mix, with their weights and gains. With `sequence` in place of `name`, it uses the sequence's shots in order. That is also what renders and exports do for a sequence.
+`sampleEdit` lists the clips on the record timeline (including `speed` when set). With a `tick`, it also lists which source ticks are on screen (including exact fractional `sourceTick` for retimed clips) and in the mix, with their weights and gains, plus active `overlays` and `audioTracks`. With `sequence` in place of `name`, it uses the sequence's shots in order. That is also what renders and exports do for a sequence.
+
+### Worked example: speed, per-clip grades and overlays
+
+```jsonl
+{"op":"reset","terrain":false,"seed":5}
+{"op":"put","name":"prop","mesh":"sphere","position":[0,0.8,-4],"velocity":[1.2,0,0],"color":[0.7,0.7,0.7]}
+{"op":"cutscene","name":"reel","timeline":{"duration":120,"cameras":[{"tick":0,"position":[0,1.2,2]}],"shots":[{"name":"slow","start":0,"end":40},{"name":"warm","start":40,"end":80}]}}
+{"op":"edit","name":"teaser","edit":{"fps":30,"grade":{"transform":"agx","layers":[{"kind":"lens","vignette":0.2}]},"clips":[{"sequence":"reel","shot":"slow","speed":0.5,"grade":{"layers":[{"kind":"cdl","slope":[0.7,0.95,1.4]}]}},{"sequence":"reel","shot":"warm","dissolve":8,"grade":{"layers":[{"kind":"cdl","slope":[1.4,0.98,0.6]}]}}],"overlays":[{"name":"Title","kind":"text","start":6,"duration":60,"fadeIn":10,"fadeOut":10,"text":"Stormwatch\nTeaser","fontSize":52,"position":[0.5,0.86],"anchor":"center","background":[0.03,0.05,0.09],"backgroundOpacity":0.7,"padding":14}]}}
+{"op":"sampleEdit","name":"teaser","tick":11}
+```
 
 ### Playing an edit
 

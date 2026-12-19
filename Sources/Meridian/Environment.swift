@@ -43,14 +43,18 @@ public struct PointLight: Codable, Sendable, Equatable {
     public var intensity: Float
     public var radius: Float
     public var cone: SpotCone?
+    /// Optional shadow toggle. `nil` disables shadows in rasterizers and keeps them enabled in path tracers.
+    /// In rasterizers, local shadow maps apply only to spot lights (`cone != nil`).
+    public var castsShadow: Bool?
 
     public init(position: D3, color: V3 = V3(repeating: 1), intensity: Float = 20, radius: Float = 10,
-                cone: SpotCone? = nil) {
+                cone: SpotCone? = nil, castsShadow: Bool? = nil) {
         self.position = position
         self.color = color
         self.intensity = intensity
         self.radius = radius
         self.cone = cone
+        self.castsShadow = castsShadow
     }
 
     public var isValid: Bool {

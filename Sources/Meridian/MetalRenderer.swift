@@ -45,6 +45,13 @@ public final class MetalRenderer {
     private var faceted: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
     /// And for draws with active principled PBR material layers.
     private var principled: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    /// Lazily compiled pipelines for scenes with analytic area lights or local shadow casters.
+    private var areaLibrary, areaPrincipledLibrary: (any MTLLibrary)?
+    private var areaShadow: (any MTLRenderPipelineState)?
+    private var areaSurface: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    private var areaPrincipled: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    private var localShadowAtlas: (any MTLTexture)?
+    private var activeArea: MetalAreaLights?
     /// What draws modeling views, made when a frame first has one.
     private var modeling: (surface: any MTLRenderPipelineState, guide: any MTLRenderPipelineState, assets: MetalModelingAssets)?
     private var modelingGuide: MetalTargets?
@@ -66,6 +73,7 @@ public final class MetalRenderer {
     private var liveWork = [(any MTLCommandBuffer)?](repeating: nil, count: 3)
     private var liveNext = 0, liveUsed = false
     private var textures = MetalTextureCache()
+    private let volumeCache = MetalVolumeCache()
     public var textureResidency: TextureResidency { textures.metrics }
     /// Bytes of live meshes copied to the GPU for the last frame encoded:
     /// the pages that changed since its submission slot last drew them.
@@ -191,6 +199,46 @@ public final class MetalRenderer {
         let made = (plain: try make("surfacePrincipled"), lit: try make("surfaceLitPrincipled"))
         principled = (made.plain, made.lit)
         return lit ? made.lit : made.plain
+    }
+
+    private func areaBaseLibrary() throws -> any MTLLibrary {
+        if let areaLibrary { return areaLibrary }
+        let lib = try device.makeLibrary(source: meridianAreaLightSource, options: nil)
+        areaLibrary = lib
+        return lib
+    }
+
+    private func areaShadowPipeline() throws -> any MTLRenderPipelineState {
+        if let areaShadow { return areaShadow }
+        let lib = try areaBaseLibrary()
+        let p = try Self.pipeline(lib, vertex: "localShadowVertex", fragment: "shadowFragment",
+                                  format: .invalid, depth: true, layout: MetalMesh.descriptor())
+        areaShadow = p
+        return p
+    }
+
+    private func areaSurfacePipeline(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? areaSurface.lit : areaSurface.plain { return made }
+        let lib = try areaBaseLibrary()
+        let name = lit ? "surfaceLitArea" : "surfaceArea"
+        let p = try Self.pipeline(lib, vertex: "geometry", fragment: name, depth: true, layout: MetalMesh.descriptor())
+        if lit { areaSurface.lit = p } else { areaSurface.plain = p }
+        return p
+    }
+
+    private func areaPrincipledPipeline(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? areaPrincipled.lit : areaPrincipled.plain { return made }
+        let lib: any MTLLibrary
+        if let cached = areaPrincipledLibrary {
+            lib = cached
+        } else {
+            lib = try device.makeLibrary(source: meridianPrincipledAreaSource, options: nil)
+            areaPrincipledLibrary = lib
+        }
+        let name = lit ? "surfaceLitPrincipledArea" : "surfacePrincipledArea"
+        let p = try Self.pipeline(lib, vertex: "geometry", fragment: name, depth: true, layout: MetalMesh.descriptor())
+        if lit { areaPrincipled.lit = p } else { areaPrincipled.plain = p }
+        return p
     }
 
     private func modelingViews() throws -> (surface: any MTLRenderPipelineState, guide: any MTLRenderPipelineState,
@@ -330,7 +378,9 @@ public final class MetalRenderer {
                       paneGuide: (any MTLTexture)? = nil) throws {
         var frame = frame
         let lights = lit?.set.isEmpty == false
-        let surface = lights ? surfaceLit : surface, strand = lights ? strandLit : strand
+        let useArea = !shadowsOnly && !exitsOnly && activeArea?.isEmpty == false
+        let surface = useArea ? try areaSurfacePipeline(lit: lights) : (lights ? surfaceLit : surface)
+        let strand = lights ? strandLit : strand
         encoder.setRenderPipelineState(exitsOnly ? volumeExit : shadowsOnly ? shadow : surface)
         let opaqueDepth = draws.first?.material.kind == .glass ? paneDepth : reversedDepth
         if !exitsOnly { encoder.setDepthStencilState(opaqueDepth) }
@@ -353,16 +403,26 @@ public final class MetalRenderer {
                 }
                 encoder.setDepthStencilState(layer == .opaque ? opaqueDepth : layer == .whitewater ? foamDepth : readDepth)
             }
+            let isFluidOrGlass = draw.material.kind == .water || draw.material.kind == .liquid || draw.material.kind == .glass
             let wanted = draw.material.boxBlend != nil ? 1
                 : draw.material.forked ? 2
                 : draw.sceneFaceted ? 3
-                : draw.material.usesPrincipledRaster ? 4 : 0
+                : draw.material.usesPrincipledRaster ? 4
+                : (useArea && lights && isFluidOrGlass) ? 5 : 0
             if !shadowsOnly && !exitsOnly && layer == .opaque && variant != wanted {
                 variant = wanted
-                encoder.setRenderPipelineState(variant == 1 ? try boxedSurface(lit: lights)
-                                               : variant == 2 ? try forkedSurface(lit: lights)
-                                               : variant == 3 ? try facetedSurface(lit: lights)
-                                               : variant == 4 ? try principledSurface(lit: lights) : surface)
+                let nextPipeline: any MTLRenderPipelineState
+                if variant == 4 && useArea {
+                    nextPipeline = try areaPrincipledPipeline(lit: lights)
+                } else if variant == 5 {
+                    nextPipeline = try areaSurfacePipeline(lit: false)
+                } else {
+                    nextPipeline = variant == 1 ? try boxedSurface(lit: lights)
+                        : variant == 2 ? try forkedSurface(lit: lights)
+                        : variant == 3 ? try facetedSurface(lit: lights)
+                        : variant == 4 ? try principledSurface(lit: lights) : surface
+                }
+                encoder.setRenderPipelineState(nextPipeline)
             }
             let blended = variant == 1
             let mesh = try meshes.resource(for: draw.mesh, device: device, live: liveBuffers(for: draw.mesh))
@@ -448,6 +508,37 @@ public final class MetalRenderer {
         }
     }
 
+    private func encodeLocalShadows(_ areaLights: MetalAreaLights, into command: any MTLCommandBuffer) throws {
+        guard areaLights.castsShadows else { return }
+        if localShadowAtlas == nil { localShadowAtlas = try MetalAreaLights.atlas(device: device) }
+        let shadowPipe = try areaShadowPipeline()
+        let pass = MTLRenderPassDescriptor()
+        pass.depthAttachment.texture = localShadowAtlas
+        pass.depthAttachment.clearDepth = 0
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .store
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass)
+        else { throw MetalFailure("Cannot encode local shadow maps") }
+        defer { encoder.endEncoding() }
+        encoder.setRenderPipelineState(shadowPipe)
+        encoder.setDepthStencilState(reversedDepth)
+        for view in areaLights.views {
+            encoder.setViewport(MetalAreaLights.viewport(view))
+            encoder.setScissorRect(MetalAreaLights.scissor(view))
+            var slot = view.slot
+            encoder.setVertexBytes(&slot, length: MemoryLayout<LocalShadowSlot>.stride, index: 1)
+            for draw in view.casters {
+                let mesh = try meshes.resource(for: draw.mesh, device: device, live: liveBuffers(for: draw.mesh))
+                var object = ObjectUniforms(draw)
+                encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
+                encoder.setVertexBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                encoder.setFragmentBytes(&object, length: MemoryLayout<ObjectUniforms>.stride, index: 2)
+                encoder.setFragmentTexture(try texture(draw.material.alphaCutoff > 0 ? draw.material.albedo : nil), index: 0)
+                Self.submit(draw, mesh, to: encoder)
+            }
+        }
+    }
+
     private func encodeView(_ draws: [Draw], frame: FrameUniforms, target: MetalTargets,
                             mirror: (any MTLTexture)?, panorama: Texture2D?, shoreline: Texture2D? = nil, saveDepth: Bool = false,
                             overlay: Bool = false, strandGrade: V4? = nil,
@@ -476,6 +567,11 @@ public final class MetalRenderer {
         }
         encoder.setFragmentTexture(emitterAtlas ?? shadowMap, index: 12)
         encoder.setFragmentTexture(emitterTiles?.texture ?? noTiles, index: 13)
+        if let activeArea, !activeArea.isEmpty {
+            var areaUniforms = activeArea.uniforms
+            encoder.setFragmentBytes(&areaUniforms, length: MemoryLayout<AreaLightUniforms>.stride, index: 5)
+            encoder.setFragmentTexture(activeArea.castsShadows ? (localShadowAtlas ?? shadowMap) : shadowMap, index: 14)
+        }
         if !overlay {
             encoder.setRenderPipelineState(sky)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -550,9 +646,11 @@ public final class MetalRenderer {
             distantCache.reset()
         }
         try encodeEmitterShadows(frame.emitters, into: command)
+        try encodeLocalShadows(frame.areaLights, into: command)
         try holdEmitterTiles(frame.emitters, frame.reflectedEmitters)
         lit = frame.reflectedEmitters
-        defer { lit = nil }
+        activeArea = frame.reflectedAreaLights
+        defer { lit = nil; activeArea = nil }
         if let reflected = frame.reflection {
             if reflection?.color.width != frame.reflectionWidth || reflection?.color.height != frame.reflectionHeight {
                 reflection = try MetalTargets(width: frame.reflectionWidth, height: frame.reflectionHeight, device: device)
@@ -564,17 +662,20 @@ public final class MetalRenderer {
         }
         let target = targets!
         lit = frame.emitters
+        activeArea = frame.areaLights
+        let hasVolumes = !scene.volumes.isEmpty
+        let keepDepth = frame.keepDepth || hasVolumes
         try encodeView(frame.draws, frame: frame.main, target: target, mirror: reflection?.color,
                        panorama: frame.panorama, shoreline: frame.shoreline,
-                       saveDepth: frame.keepDepth || frame.hasTransmission, into: command)
+                       saveDepth: keepDepth || frame.hasTransmission, into: command)
         try encodeModeling(frame, target: target, settings: settings, headroom: headroom,
-                           saveDepth: frame.keepDepth || frame.hasTransmission, into: command)
+                           saveDepth: keepDepth || frame.hasTransmission, into: command)
         let hasMoreTranslucent = !frame.translucent.isEmpty
         if !frame.oceans.isEmpty {
             let background = try post.transmissionInput(target.color) { try fullscreen($0, into: command) }
             try encodeView(frame.oceans, frame: frame.main, target: target, mirror: reflection?.color,
                            panorama: frame.panorama, shoreline: frame.shoreline,
-                           saveDepth: frame.keepDepth || !frame.liquids.isEmpty || !frame.whitewater.isEmpty || !frame.panes.isEmpty || hasMoreTranslucent,
+                           saveDepth: keepDepth || !frame.liquids.isEmpty || !frame.whitewater.isEmpty || !frame.panes.isEmpty || hasMoreTranslucent,
                            overlay: true, backdrop: background, into: command)
         }
         if let glass = try post.refraction(target.color, frame: frame, draw: {
@@ -594,7 +695,7 @@ public final class MetalRenderer {
                 encoder.endEncoding()
             }
             try encodeView(frame.liquids, frame: frame.main, target: target, mirror: nil,
-                           panorama: frame.panorama, saveDepth: frame.keepDepth || !frame.whitewater.isEmpty || !frame.panes.isEmpty || hasMoreTranslucent,
+                           panorama: frame.panorama, saveDepth: keepDepth || !frame.whitewater.isEmpty || !frame.panes.isEmpty || hasMoreTranslucent,
                            overlay: true, backdrop: glass.background, exits: glass.exit, into: command)
         }
         let foamBed = try post.contactDepth(target.depth,frame:frame) { try fullscreen($0,into:command) }
@@ -602,24 +703,46 @@ public final class MetalRenderer {
         if let guide { try encodeShadows(frame.panes, frame: frame.main, target: guide, into: command) }
         if !frame.whitewater.isEmpty && frame.foamOrder != .afterGlass {
             try encodeView(frame.whitewater, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
-                           saveDepth: frame.keepDepth || !frame.panes.isEmpty || hasMoreTranslucent, overlay: true,
+                           saveDepth: keepDepth || !frame.panes.isEmpty || hasMoreTranslucent, overlay: true,
                            backdrop: foamBed, paneGuide: guide, into: command)
         }
         if !frame.panes.isEmpty {
             let background = try post.transmissionInput(target.color) { try fullscreen($0, into: command) }
             try encodeView(frame.panes, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
-                           saveDepth: frame.keepDepth || frame.foamOrder != .beforeGlass || hasMoreTranslucent,
+                           saveDepth: keepDepth || frame.foamOrder != .beforeGlass || hasMoreTranslucent,
                            overlay: true, backdrop: background, into: command)
         }
         if !frame.translucent.isEmpty {
             let background = try post.transmissionInput(target.color) { try fullscreen($0, into: command) }
             try encodeView(frame.translucent, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
-                           saveDepth: frame.keepDepth || frame.foamOrder != .beforeGlass,
+                           saveDepth: keepDepth || frame.foamOrder != .beforeGlass,
                            overlay: true, backdrop: background, into: command)
         }
         if frame.foamOrder != .beforeGlass {
             try encodeView(frame.whitewater, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
-                           saveDepth: frame.keepDepth, overlay: true, backdrop: foamBed, into: command)
+                           saveDepth: keepDepth, overlay: true, backdrop: foamBed, into: command)
+        }
+        if hasVolumes {
+            let prepared = try volumeCache.prepare(scene.volumes, device: device)
+            let pso = try volumeCache.pipeline(device: device)
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = target.color
+            pass.colorAttachments[0].loadAction = .load
+            pass.colorAttachments[0].storeAction = .store
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: pass)
+            else { throw MetalFailure("Cannot encode Metal smoke volumes") }
+            encoder.label = "Smoke volumes"
+            encoder.setRenderPipelineState(pso)
+            var mainUniforms = frame.main
+            var batch = prepared.batch
+            encoder.setFragmentBytes(&mainUniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
+            encoder.setFragmentBytes(&batch, length: MemoryLayout<VolumeBatchGPU>.stride, index: 1)
+            encoder.setFragmentTexture(target.depth, index: 0)
+            for i in 0..<prepared.textures.count {
+                encoder.setFragmentTexture(prepared.textures[i], index: 1 + i)
+            }
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
         }
         let color = try post.optics(target, frame: frame) { try fullscreen($0, into: command) }
         if !frame.overlays.isEmpty {

@@ -29,8 +29,18 @@ extension AgentSession {
             let kind: Deformable.Kind = op == "clothBody" ? .cloth : .soft
             var settings = entity.deformable?.kind == kind ? entity.deformable! : Deformable(kind: kind)
             try material(&settings, a)
+            settings.plasticYield = try setting(a, "plasticYield", settings.plasticYield, 0...2)
+            settings.plasticRate = try setting(a, "plasticRate", settings.plasticRate, 0...1)
+            settings.plasticLimit = try setting(a, "plasticLimit", settings.plasticLimit, 0...5)
+            if kind == .cloth {
+                settings.tearStrain = try setting(a, "tearStrain", settings.tearStrain, 0.01...10)
+            }
             if kind == .soft {
                 settings.stiffness = try setting(a, "stiffness", settings.stiffness, 0...1)
+                settings.shapeCompliance = try setting(a, "shapeCompliance", settings.shapeCompliance, 0...1e6)
+                settings.wobbleDamping = try setting(a, "wobbleDamping", settings.wobbleDamping, 0...100)
+                settings.rollResistance = try setting(a, "rollResistance", settings.rollResistance, 0...2)
+                settings.slideGrip = try setting(a, "slideGrip", settings.slideGrip, 0...2)
                 settings.pressure = try setting(a, "pressure", settings.pressure, 0...10)
                 settings.volumeCompliance = try setting(a, "volumeCompliance", settings.volumeCompliance, 0...1e3)
             }
@@ -87,6 +97,7 @@ extension AgentSession {
         }
         settings.collisions = try flag(a, "collisions", settings.collisions)
         settings.selfCollision = try flag(a, "selfCollision", settings.selfCollision)
+        settings.collideOthers = try flag(a, "collideOthers", settings.collideOthers)
     }
 
     /// Store the entity, then its pins: a pin's box is read against the
@@ -169,6 +180,7 @@ extension AgentSession {
         var settings = entity.deformable?.kind == .rope ? entity.deformable! : Deformable(kind: .rope)
         settings.rope = path
         try material(&settings, a)
+        settings.tearStrain = try setting(a, "tearStrain", settings.tearStrain, 0.01...10)
         if a.fields["radius"] != nil {
             guard a.fields["thickness"] == nil else { throw Fault("Give radius or thickness, not both") }
             settings.thickness = try setting(a, "radius", settings.thickness, 1e-4...10)

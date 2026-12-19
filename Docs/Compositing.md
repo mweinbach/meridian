@@ -22,13 +22,14 @@ PNG outputs accept the four SDR transforms (`filmic`, `filmicRec709`, `agx`, `ag
 
 ## Precedence
 
-Grades can be stored on three levels:
+Grades can be stored on four levels (with `EditClip.grade` and master `Edit.grade` used in edits):
 
 1. `RenderJobItem.grade` (job item override)
-2. `Shot.grade` (per-shot override inside a cutscene)
-3. `SceneEnvironment.grade` (scene default)
+2. `EditClip.grade` (per-clip grade inside an edit, applied before linear-HDR blending during dissolves)
+3. `Shot.grade` (per-shot override inside a cutscene)
+4. `SceneEnvironment.grade` (scene default)
 
-The highest-precedence grade replaces lower ones (`job > shot > scene`). Setting `"enabled": false` on a higher-precedence grade disables grading for that item or shot instead of falling back.
+The highest-precedence grade replaces lower ones (`job > clip > shot > scene`). Setting `"enabled": false` on a higher-precedence grade disables grading for that item, clip or shot instead of falling back. An edit may also set a master `Edit.grade`, which runs once after clip blending and before display overlays (overridden by `RenderJobItem.grade` when set).
 
 Display transform selection follows the same hierarchy (for non-EXR outputs):
 
@@ -131,8 +132,8 @@ Measured 1920x1080 release speed on Apple silicon (exposure + CDL + curves + blo
 
 ## Limits
 
-- Offline movie exports (`AppleMovie`, `AppleTimedMovie`, `AppleEditMovie`) honor `agx` and `agxPunchy` view transforms (with Rec.709 / sRGB tags) and `RenderJobPlan.transform(for:)`, but do not currently run `CompositeStack` layers or trace compositing passes. Use EXR/PNG sequences for graded multi-layer renders.
-- Edits, animatics and contact sheets mix clips without per-clip `CompositeStack` passes.
-- The live interactive Metal viewport does not apply `CompositeStack` layers; use the Look & Grade panel's Refresh Preview button or `compositeFrame` / `render` for graded stills.
+- Offline movie exports (`AppleMovie`, `AppleTimedMovie`, `AppleEditMovie`) run `CompositeStack` layers (including `agx` and `agxPunchy` view transforms with Rec.709 / sRGB tags, `.cube` LUT resolution via `assetRoot`, deterministic per-frame `grain` via the output frame index, and a shared `PassTracer` whenever a grade requests `object` or `depth` passes). When no grade is active, `Compositor.apply` and `PassTracer` are skipped completely.
+- Inside an edit, a master `Edit.grade` that requests `object` or `depth` passes traces the highest-weight clip at the start of the frame window during a dissolve.
+- Contact sheets and animatics apply per-clip grades to each clip's held still; the live interactive Metal viewport runs grades during edit preview via `EditMixView`, and otherwise uses the Look & Grade panel's Refresh Preview button or `compositeFrame` / `render` for graded stills.
 - `lut3d` supports 3D `.cube` files only (`LUT_3D_SIZE` `2...65`). 1D `.cube` LUTs and `LUT_3D_INPUT_RANGE` are rejected.
 - `lut3d` evaluates directly against scene-linear values using the file's `DOMAIN_MIN` / `DOMAIN_MAX`; a display-referred LUT designed for log footage should be preceded by a matching curve or shaper.
