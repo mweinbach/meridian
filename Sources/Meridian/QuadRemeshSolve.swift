@@ -159,7 +159,7 @@ struct QuadSolve {
                 }
                 if has { active.append(Int32(v)) }
             }
-            let ordering = QuadFactor.Ordering(active: active, points: mesh.position, neighbors: (start, column))
+            let ordering = QuadFactor.Ordering(active: active, points: mesh.position, neighbors: (start, column), threads: self.threads)
             let symbolic = QuadFactor.Symbolic(owner: owner, ordering: ordering, entries: entries, tail: raw, threads: threads)
             var uses = [[(Int, Double)]](repeating: [], count: k)
             for i in 0..<raw {
@@ -182,7 +182,7 @@ struct QuadSolve {
         }
         self.cache = cache
         let k = cache.free.count
-        factor = QuadFactor(symbolic: cache.symbolic, values: values, threads: threads)
+        factor = QuadFactor(symbolic: cache.symbolic, values: values, threads: self.threads)
         carried = factor.forward(right)
 
         // Reduce the dense raw system S to N^T S N over the k free unknowns.
