@@ -65,6 +65,37 @@ extension Game {
         try setBinding(binding, named: key)
     }
 
+    /// Create or update shape key `name` directly from a polygon cage mesh that
+    /// shares the binding's cage topology. Uses the same displacement threshold
+    /// as `.edits` and `.shape`, so Studio's mesh-edit capture and agent ops
+    /// share one validation and storage path.
+    public func setShapeKey(_ name: String, on key: String, fromCage cage: PolyMesh, value: Float? = nil,
+                            relativeTo: String?? = nil, range: ClosedRange<Float>? = nil) throws {
+        let (_, built) = try binding(key)
+        let base = built.cage
+        guard cage.faceStart == base.faceStart, cage.corners == base.corners, cage.vertexCount == base.vertexCount else {
+            throw ModelingError("Mesh-edit cage does not match binding \(key)'s cage topology")
+        }
+        let moved = base.positions.indices.filter { length(cage.positions[$0] - base.positions[$0]) > 1e-7 }
+        let deltas = moved.map { cage.positions[$0] - base.positions[$0] }
+        try setShapeKey(name, on: key, from: .offsets(vertices: moved, offsets: deltas),
+                        value: value, relativeTo: relativeTo, range: range)
+    }
+
+    /// Duplicate an existing shape key under `copyName`, preserving its offsets,
+    /// resting value, `relativeTo` reference and slider range.
+    public func duplicateShapeKey(_ name: String, as copyName: String, on key: String) throws {
+        let (binding, _) = try binding(key)
+        guard let source = binding.keys?.first(where: { $0.name == name }) else {
+            throw ModelingError("No shape key named '\(name)'")
+        }
+        guard binding.keys?.contains(where: { $0.name == copyName }) != true else {
+            throw ModelingError("A shape key named '\(copyName)' already exists")
+        }
+        try setShapeKey(copyName, on: key, from: .offsets(vertices: source.vertices, offsets: source.offsets),
+                        value: source.value ?? 0, relativeTo: .some(source.relativeTo), range: source.range)
+    }
+
     /// Remove a key. Fails while an entity sets it or another key is relative to it.
     public func removeShapeKey(_ name: String, on key: String) throws {
         var (binding, _) = try binding(key)
@@ -88,6 +119,7 @@ extension Game {
     public func renameShapeKey(_ name: String, to new: String, on key: String) throws {
         var (binding, _) = try binding(key)
         guard let index = binding.keys?.firstIndex(where: { $0.name == name }) else { throw ModelingError("No shape key named '\(name)'") }
+        if new == name { return }
         guard binding.keys?.contains(where: { $0.name == new }) != true else { throw ModelingError("A shape key named '\(new)' already exists") }
         binding.keys![index].name = new
         for i in binding.keys!.indices where binding.keys![i].relativeTo == name { binding.keys![i].relativeTo = new }
