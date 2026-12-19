@@ -198,6 +198,7 @@ struct Workspace: View {
                 Divider().frame(height: 16).padding(.horizontal, 5)
                 GlyphButton("film.stack", "Sequences  ⇧⌘K", active: editor.showingDirector, action: editor.toggleDirector)
                 GlyphButton("timeline.selection", "Timeline  ⇧⌘T", active: editor.showingTimeline, action: editor.toggleTimeline)
+                GlyphButton("point.3.connected.trianglepath.dotted", "Texture Graph Editor  ⌥⌘G") { editor.openTextureGraph() }
                 ShotButtons(editor: editor)
             }.disabled(editor.playing)
             RenderButton(editor: editor, renderer: renderer)
