@@ -54,9 +54,10 @@ extension Editor {
 
     /// Hidden objects and anything below a hidden or locked ancestor stay out of viewport picks.
     func pickable(_ id: String) -> Bool {
+        if isHiddenInViewportByCollection(id) { return false }
         var key: String? = id, count = 0
         while let current = key, let item = game.entities[current], count < 64 {
-            if item.hidden == true || locked.contains(current) { return false }
+            if item.hidden == true || locked.contains(current) || game.isLockedByCollection(current) { return false }
             key = item.parent
             count += 1
         }
@@ -66,7 +67,7 @@ extension Editor {
     func isLocked(_ id: String) -> Bool {
         var key: String? = id, count = 0
         while let current = key, count < 64 {
-            if locked.contains(current) { return true }
+            if locked.contains(current) || game.isLockedByCollection(current) { return true }
             key = game.entities[current]?.parent
             count += 1
         }

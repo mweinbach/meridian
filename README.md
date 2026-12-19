@@ -62,7 +62,7 @@ The first command stages and opens `dist/Breakwater.app` with its models, textur
 
 **Gamepad** support is shared by the Mac player, Studio play mode, SDL and Android. The left stick moves and the right stick turns. Use the south button (A) to jump, west (X) to interact, skip or play again, east (B) to respawn and north (Y) to cycle cameras. Hold the left shoulder to sprint, press the right trigger to strike, or use the right shoulder to descend in fly mode. Prompts follow the most recent input device and use Xbox-style button names.
 
-In Studio, press **Shift-Command-K** to open Sequences and **Command-Return** to play or stop. Drag the timeline to preview a shot. Stop restores the exact pre-play document. The [authoring guide](Docs/Authoring.md) covers the timeline, material controls, physics, navigation, sound and project files.
+In Studio, press **Shift-Command-K** to open Sequences and **Command-Return** to play or stop. Drag the timeline to preview a shot. Stop restores the exact pre-play document. The [authoring guide](Docs/Authoring.md) covers collections, the asset browser, the timeline, material controls, physics, navigation, sound and project files.
 
 ## Verify a playable project
 

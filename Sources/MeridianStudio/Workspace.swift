@@ -103,6 +103,9 @@ struct Workspace: View {
                     if editor.showingTimeline {
                         TimelinePanel(editor: editor)
                     }
+                    if editor.showingAssetBrowser && !editor.playing {
+                        AssetBrowserPanel(editor: editor)
+                    }
                     if editor.shots.showingEdit && !editor.playing { EditPanel(editor: editor) }
                     shortcuts
                 }
@@ -146,6 +149,16 @@ struct Workspace: View {
                 Circle().fill(Ink.mint).frame(width: 6, height: 6)
                 Text(renderer.name).foregroundStyle(Ink.text)
                 Text(renderer.device.name)
+                Divider().frame(height: 13)
+                Button(action: editor.toggleAssetBrowser) {
+                    Label("Assets", systemImage: "square.grid.2x2")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(editor.showingAssetBrowser ? Ink.mint : Ink.muted)
+                        .padding(.horizontal, 6).frame(height: 19)
+                        .background(editor.showingAssetBrowser ? Ink.mint.opacity(0.15) : Color.white.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 4))
+                }.buttonStyle(.plain).fixedSize().disabled(editor.playing)
+                    .help("Toggle Asset Browser  ⌥⌘B")
                 Spacer()
                 if let name = editor.loadingScene {
                     ProgressView().controlSize(.small)
@@ -158,6 +171,16 @@ struct Workspace: View {
                     ProgressView(value: progress).frame(width: 110)
                     Text("Exporting \(progress, format: .percent.precision(.fractionLength(0)))")
                     Button("Cancel") { editor.exportTask?.cancel() }.controlSize(.mini)
+                    Divider().frame(height: 13)
+                }
+                if let notice = editor.statusNotice {
+                    HStack(spacing: 4) {
+                        Image(systemName: "info.circle").foregroundStyle(Ink.mint)
+                        Text(notice).foregroundStyle(Ink.text).lineLimit(1).truncationMode(.tail)
+                        Button { editor.statusNotice = nil } label: {
+                            Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.muted)
+                        }.buttonStyle(.plain).help("Dismiss notice")
+                    }
                     Divider().frame(height: 13)
                 }
                 if let notice = editor.historyNotice {
@@ -181,6 +204,9 @@ struct Workspace: View {
             .alert("Meridian Studio", isPresented: Binding(get: { editor.message != nil }, set: { if !$0 { editor.message = nil } })) {
                 Button("OK") { editor.message = nil }
             } message: { Text(editor.message ?? "") }
+            .sheet(isPresented: $editor.showingMoveToCollection) {
+                MoveToCollectionSheet(editor: editor)
+            }
     }
 
     private var header: some View {
@@ -375,6 +401,8 @@ private struct Outliner: View {
                     Button("Area Light") { editor.addAreaLight() }
                     Button("Point Light", action: editor.addLight)
                     Button("Camera", action: editor.addCamera)
+                    Divider()
+                    Button("Collection") { editor.createCollection(entities: editor.selectedIDs) }
                     Button("Import OBJ / glTF…") { editor.importPanel() }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.mint)
@@ -388,6 +416,10 @@ private struct Outliner: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 1) {
+                        if !editor.sortedCollections.isEmpty {
+                            CollectionOutliner(editor: editor, query: query)
+                            Divider().padding(.vertical, 5).padding(.horizontal, 4)
+                        }
                         row("Environment", symbol: "sun.max", target: .world, color: Ink.gold)
                         let order = rows.map { Selection.entity($0.id) } + editor.game.environment.lights.indices.map(Selection.light)
                         ForEach(rows) { node in
@@ -412,6 +444,7 @@ private struct Outliner: View {
             HStack {
                 Text("Mesh library").panelHeading()
                 Spacer()
+                GlyphButton("square.grid.2x2", "Browse Assets  ⌥⌘B", active: editor.showingAssetBrowser, action: editor.toggleAssetBrowser)
                 GlyphButton("square.and.arrow.down", "Import OBJ or glTF") { editor.importPanel() }
             }.padding(.leading, 15).padding(.trailing, 8).frame(height: 39)
             ScrollView {
@@ -446,7 +479,10 @@ private struct Outliner: View {
         let active = editor.selection == target
         let selected = active || editor.picked.contains(target)
         let hidden = node.flatMap { editor.game.entities[$0.id]?.hidden } == true
-        let locked = node.map { editor.locked.contains($0.id) } == true
+        let collectionHidden = node.map { editor.isHiddenInViewportByCollection($0.id) } == true
+        let manualLocked = node.map { editor.locked.contains($0.id) } == true
+        let collectionLocked = node.map { editor.game.isLockedByCollection($0.id) } == true
+        let locked = manualLocked || collectionLocked
         return HStack(spacing: 5) {
             if let node, node.branch {
                 Button {
@@ -464,13 +500,14 @@ private struct Outliner: View {
                     Image(systemName: symbol).frame(width: 16).foregroundStyle(selected ? Ink.mint : color)
                     Text(title).lineLimit(1).fontWeight(active ? .semibold : .regular)
                     Spacer(minLength: 0)
-                }.opacity(hidden ? 0.5 : 1).contentShape(Rectangle())
+                }.opacity(hidden || collectionHidden ? 0.5 : 1).contentShape(Rectangle())
             }.buttonStyle(.plain).help(title)
                 .contextMenu {
                     if let node {
                         Button { editor.addObjective(node.id) } label: {
                             Label("Add to Mission", systemImage: "flag.badge.plus")
                         }
+                        EntityCollectionsSubmenu(editor: editor, entityID: node.id)
                         Divider()
                         Button("Select Children") {
                             if !editor.picked.contains(target) { editor.choose(target) }
@@ -488,8 +525,15 @@ private struct Outliner: View {
             if let node {
                 Button { editor.toggleLock(node.id) } label: {
                     Image(systemName: locked ? "lock.fill" : "lock.open").font(.system(size: 10))
-                        .foregroundStyle(Ink.muted.opacity(locked ? 1 : selected ? 0.48 : 0.0001)).frame(width: 16, height: 24)
-                }.buttonStyle(.plain).help(locked ? "Unlock: allow viewport picks and transforms" : "Lock: ignore in viewport picks and transforms")
+                        .foregroundStyle(collectionLocked && !manualLocked
+                                         ? Ink.gold.opacity(0.85)
+                                         : Ink.muted.opacity(locked ? 1 : selected ? 0.48 : 0.0001))
+                        .frame(width: 16, height: 24)
+                }.buttonStyle(.plain).help(
+                    collectionLocked && !manualLocked ? "Locked by collection (unlock from its collection row)"
+                    : manualLocked ? "Unlock: allow viewport picks and transforms"
+                    : "Lock: ignore in viewport picks and transforms"
+                )
             }
             if node != nil {
                 Button {

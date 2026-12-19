@@ -25,7 +25,16 @@ extension Editor {
 
     /// Start a group transform as one gesture. Returns false when nothing can move.
     @discardableResult func beginTransform(_ kind: TransformKind, constraint: Constraint = .free) -> Bool {
-        guard !playing, transform == nil, meshEdit == nil, canTransform else { return false }
+        guard !playing, transform == nil, meshEdit == nil else { return false }
+        if !canTransform {
+            if tool != .sculpt && !selectedIDs.isEmpty && movableIDs.isEmpty && selectedLights.isEmpty {
+                let text = selectedIDs.count == 1
+                    ? "“\(selectedIDs[0])” is locked."
+                    : "All \(selectedIDs.count) selected objects are locked."
+                showNotice(text)
+            }
+            return false
+        }
         if kind != .move && movableIDs.isEmpty { return false }
         guard var next = session(kind) else { return false }
         next.constraint = constraint

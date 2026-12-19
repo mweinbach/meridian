@@ -146,11 +146,22 @@ enum StudioError: LocalizedError {
     @Published var showingMaterials = false
     /// Material swatches and USD transfers; see MaterialStudio.swift.
     let materialStudio = MaterialStudio()
+    /// Cached background thumbnails for the bottom-dock Asset Browser.
+    let assetBrowserThumbnails = AssetBrowserThumbnails()
     /// Floating visual node editor for `TextureGraph` assets; see TextureGraphEditorPanel.swift.
     let textureGraphWindow = TextureGraphWindow()
     @Published var sequenceName = "" { didSet { invalidate() } }
     @Published var sequenceTick = 0 { didSet { invalidate() } }
     @Published var showingTimeline = false { didSet { invalidate() } }
+    @Published var showingAssetBrowser = false
+    @Published var assetBrowserHeight: Double = 240
+    /// Session-only soloed collection name. Never saved in the scene.
+    @Published var soloCollection: String? { didSet { invalidate() } }
+    @Published var collapsedCollections = Set<String>()
+    @Published var showingMoveToCollection = false
+    /// Brief non-blocking notice shown in the bottom status bar.
+    @Published var statusNotice: String?
+    var statusNoticeTask: Task<Void, Never>?
     @Published var showingRenders = false
     @Published var renderDraft: RenderDraft?
     @Published var timeline = TimelineState() { didSet { invalidate() } }
@@ -261,7 +272,10 @@ enum StudioError: LocalizedError {
         if let url { try open(url) } else { try newScene(.headland) }
     }
 
-    deinit { sequenceSeek?.cancel() }
+    deinit {
+        sequenceSeek?.cancel()
+        statusNoticeTask?.cancel()
+    }
 
     var entity: Entity? {
         guard case .entity(let id) = selection else { return nil }
@@ -329,6 +343,11 @@ enum StudioError: LocalizedError {
         sceneName = name
         history.clear()
         historyNotice = nil
+        soloCollection = nil
+        collapsedCollections = []
+        showingMoveToCollection = false
+        statusNoticeTask?.cancel()
+        statusNotice = nil
         transform = nil
         meshEdit = nil
         snapIndicator = nil
@@ -434,6 +453,9 @@ enum StudioError: LocalizedError {
         choose(state.selection)
         picked = state.picked.filter(exists).union(state.selection == .world || !exists(state.selection) ? [] : [state.selection])
         if !exists(selection) { choose(picked.sorted(by: Selection.order).first ?? .world) }
+        if let solo = soloCollection, game.collections?.contains(where: { $0.name == solo }) != true {
+            soloCollection = nil
+        }
         changed()
     }
 
@@ -767,6 +789,7 @@ enum StudioError: LocalizedError {
         pickingDestination = false
         focusViewport()
         finishGesture()
+        soloCollection = nil
         viewport?.releaseKeys()
         let old = try checkpoint()
         do {
@@ -804,6 +827,7 @@ enum StudioError: LocalizedError {
         leaveMeshEdit()
         focusViewport()
         finishGesture()
+        soloCollection = nil
         viewport?.releaseKeys()
         do {
             let preview = try physicsCopy(of: game)
@@ -1170,6 +1194,7 @@ enum StudioError: LocalizedError {
                 avatar.entity = replacement
                 try game.setAvatar(avatar)
             }
+            game.renameEntityInCollections(id, to: replacement)
             guard game.remove(id) else { throw SceneError.invalidEntity(id, reason: "is still used by the avatar, the mission, a trigger, a joint, a deformable pin, a sequence, a loop, a pose constraint or a camera focus; remove that use first") }
             if let mission {
                 var steps = mission.steps
