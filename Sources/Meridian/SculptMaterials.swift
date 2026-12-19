@@ -20,7 +20,7 @@ public struct SculptPartMaterial: Codable, Sendable, Equatable {
     static func capture(_ entry: Model.Part, model: String, index: Int) -> SculptPartMaterial {
         let m = entry.material
         let shading = ShadingModel.allCases.first { $0.kind == m.kind }
-        let fallback = VisualMaterial(
+        var fallback = VisualMaterial(
             color: m.color,
             emission: m.emission,
             metallic: m.metallic,
@@ -28,6 +28,7 @@ public struct SculptPartMaterial: Codable, Sendable, Equatable {
             shading: shading == .standard ? nil : shading,
             alphaCutoff: m.alphaCutoff > 0 ? m.alphaCutoff : nil
         )
+        fallback.copyLayers(from: m)
         return SculptPartMaterial(model: model, part: index, name: entry.materialName, fallback: fallback)
     }
 
@@ -51,6 +52,7 @@ public struct SculptPartMaterial: Codable, Sendable, Equatable {
             emissionMap: fallback.emissionMap.flatMap { assets.textures[$0] }
         )
         if m.emissionMap != nil, fallback.emission == .zero { m.emission = V3(repeating: fallback.emissionStrength ?? 1) }
+        m.applyLayers(from: fallback)
         return (m, name)
     }
 }

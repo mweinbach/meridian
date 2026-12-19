@@ -72,8 +72,9 @@ final class DirectFrame {
             + plan.emitters.views.reduce(0) { $0 + $1.casters.count }
         let count = shadows + plan.reflectedDraws.count + plan.draws.count + plan.overlays.count
             + plan.oceans.count + plan.liquids.count + plan.closedLiquids.count + plan.whitewater.count + plan.panes.count
+            + plan.translucent.count
             + (plan.foamOrder == .crossing ? plan.whitewater.count + plan.panes.count : 0)
-        let blended = [plan.reflectedDraws, plan.draws, plan.overlays, plan.panes].contains { list in
+        let blended = [plan.reflectedDraws, plan.draws, plan.overlays, plan.panes, plan.translucent].contains { list in
             list.contains { $0.material.boxBlend != nil }
         }
         let optics = plan.optics.map { $0.x > 6 ? 2 : 1 } ?? 0

@@ -26,7 +26,7 @@ Texture keys must name registered assets of the right kind. `physicalMaterial` m
 
 ### Presets
 
-These presets are always available and cannot be redefined: `matte`, `plastic`, `rubber`, `steel`, `gold`, `glass`, `stone`, `wood`, `skin` and `lamp`. `steel` and `gold` link to the `metal` physical material. `rubber`, `stone` and `wood` link to the physical material of the same name. Bind a preset directly with `"visualMaterial":"steel"`, or copy it with `base` and change the copy.
+These presets are always available and cannot be redefined: `matte`, `plastic`, `rubber`, `steel`, `gold`, `glass`, `stone`, `wood`, `skin`, `lamp`, `carPaint`, `ceramic`, `clearGlass`, `frostedGlass`, `velvet`, `wax` and `jade`. `steel` and `gold` link to the `metal` physical material. `rubber`, `stone` and `wood` link to the physical material of the same name. Bind a preset directly with `"visualMaterial":"steel"`, or copy it with `base` and change the copy.
 
 ## Precedence
 
@@ -222,7 +222,7 @@ A scene that does not blend costs what it did. One that does pays about 0.36 ms 
 
 ## Animation
 
-A sequence or loop can animate a library material with the target `material:<name>`. The `color`, `emission`, `emissionStrength`, `metallic` and `roughness` fields are animatable, and every user of the material changes together. Material tracks change only what is drawn. The stored library value, saves and gameplay are untouched. Loops apply first, in name order, and the active sequence's tracks apply on top. Presets can't be animated directly; copy one into the library first.
+A sequence or loop can animate a library material with the target `material:<name>`. The `color`, `emission`, `emissionStrength`, `metallic`, `roughness`, `specular`, `specularTint`, `ior`, `clearcoat`, `clearcoatRoughness`, `sheen`, `sheenRoughness`, `sheenTint`, `transmission`, `attenuationColor`, `attenuationDistance`, `subsurface`, `subsurfaceRadius`, `subsurfaceScale` and `opacity` fields are animatable, and every user of the material changes together. Material tracks change only what is drawn. The stored library value, saves and gameplay are untouched. Loops apply first, in name order, and the active sequence's tracks apply on top. Presets can't be animated directly; copy one into the library first.
 
 Renaming a material retargets its tracks. Deleting it removes them, and a loop left with no tracks is removed too. Scenes without material tracks save exactly as before.
 
@@ -284,3 +284,87 @@ let look = game.appearance(of: game.entities["Deck"]!)   // the resolved Entity 
 ```
 
 `setVisualMaterial(nil, named:)` deletes a material and throws while it has users. `visualMaterialUsers(_:)` returns sorted IDs.
+
+## Principled PBR layers
+
+Every `VisualMaterial` (and `Material`) accepts optional physical BSDF layer fields. All of them default to `nil` and are omitted from saved JSON, glTF exports, and USD exports when unused. When every layer field is `nil` (or set to its neutral default), renderers take the unchanged legacy code path with zero extra uniform reads.
+
+Layer fields live on `VisualMaterial` / `Material` (not inline on `Entity`, matching `height`), and are resolved through `VisualMaterial.applyLayers(of:library:to:)` alongside `VisualMaterial.resolve`. Non-nil fields on a bound `VisualMaterial` override the corresponding field of an imported model part's GLB material; `nil` fields leave the imported layer intact.
+
+### Fields and ranges
+
+| Field | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `specular` | 0…2 | `1` | Scales dielectric $F_0$: $F_{0,\text{diel}} = \min(1, F_{0,\text{ior}} \cdot \text{specular} \cdot \text{specularTint})$, with $F_{90,\text{diel}} = \min(1, \text{specular})$. Matches glTF `KHR_materials_specular` `specularFactor` over 0…1; `0` removes dielectric reflection |
+| `specularTint` | linear RGB 0…1 | `[1, 1, 1]` | Tint multiplying dielectric $F_0$ |
+| `ior` | 1…3 | `1.5` | Dielectric index of refraction. Sets $F_{0,\text{ior}} = ((n - 1)/(n + 1))^2$ (`0.04` at `1.5`) and controls Snell's-law refraction and total internal reflection for `transmission` |
+| `clearcoat` | 0…1 | `0` | Weight of an IOR 1.5 ($F_0 = 0.04$) dielectric GGX coat over the base layer. Attenuates the base layer by $1 - \text{clearcoat} \cdot F_{\text{coat}}(N \cdot V)$ |
+| `clearcoatRoughness` | 0…1 | `0.03` | GGX roughness of the clearcoat lobe |
+| `sheen` | 0…1 | `0` | Weight of an Estevez-Kulla Charlie microfiber retro-reflection layer over the coat and base. Attenuates lower layers by $1 - \max(\text{sheen} \cdot \text{sheenTint}) \cdot E_{\text{sheen}}(N \cdot V, \alpha_s)$ |
+| `sheenRoughness` | 0…1 | `0.5` | Sheen roughness ($\alpha_s = \max(0.07, r^2)$) |
+| `sheenTint` | linear RGB 0…1 | `[1, 1, 1]` | Linear RGB tint of the sheen layer |
+| `transmission` | 0…1 | `0` | Dielectric transmission weight (applied to the $1 - \text{metallic}$ fraction) |
+| `attenuationColor` | linear RGB 0…1 | `[1, 1, 1]` | Volume transmittance color reached after travelling `attenuationDistance` metres |
+| `attenuationDistance` | 0.0001…10⁶ m | `nil` (none) | Beer-Lambert absorption distance. Extinction is $\sigma_t = -\ln(\max(\text{attenuationColor}, 10^{-4})) / d$ |
+| `thinWalled` | `true` / `false` | `false` | When `true`, skips Snell's-law refraction bending and Beer-Lambert volume absorption, and uses thin two-sided diffuse translucency for `subsurface` |
+| `subsurface` | 0…1 | `0` | Subsurface scattering weight (applied to the opaque dielectric fraction) |
+| `subsurfaceRadius` | 0.0001…10 m / ch | `[1, 0.2, 0.1]` | Per-channel relative mean free path in metres |
+| `subsurfaceScale` | 0…10 m | `0.02` | Global multiplier on `subsurfaceRadius` in metres |
+| `opacity` | 0…1 | `1` | Smooth geometric opacity, distinct from `alphaCutoff` |
+
+### Built-in layered presets
+
+- `carPaint`: deep metallic crimson (`metallic: 0.72`, `roughness: 0.34`) under a crisp clearcoat (`clearcoat: 1`, `clearcoatRoughness: 0.03`).
+- `ceramic`: warm off-white porcelain (`roughness: 0.14`, `ior: 1.54`, `clearcoat: 0.75`, `clearcoatRoughness: 0.04`).
+- `clearGlass`: smooth refractive dielectric (`roughness: 0.01`, `ior: 1.52`, `transmission: 1`).
+- `frostedGlass`: rough transmissive glass (`roughness: 0.28`, `ior: 1.52`, `transmission: 0.98`).
+- `velvet`: deep plum base (`roughness: 0.88`, `specular: 0.25`) with bright grazing sheen (`sheen: 1`, `sheenRoughness: 0.32`, `sheenTint: [0.85, 0.55, 0.98]`).
+- `wax`: warm beeswax (`roughness: 0.38`, `ior: 1.44`, `subsurface: 0.85`, `subsurfaceRadius: [1.0, 0.38, 0.12]`, `subsurfaceScale: 0.08`).
+- `jade`: polished nephrite green (`roughness: 0.26`, `ior: 1.61`, `clearcoat: 0.25`, `subsurface: 0.75`, `subsurfaceRadius: [0.18, 0.9, 0.32]`, `subsurfaceScale: 0.06`).
+
+### Renderer behavior
+
+| Renderer | Layered BSDF | Transmission | Subsurface | Opacity |
+| --- | --- | --- | --- | --- |
+| CPU & Metal path tracers | Full energy-conserving layered BSDF with VNDF sampling, uniform-hemisphere sheen sampling, exact dielectric Fresnel, and MIS with direct lights | Rough GGX VNDF refraction (Snell's law + total internal reflection) with exact per-segment Beer-Lambert absorption inside closed meshes, or unbent thin-walled transmission. Shadow rays accumulate tinted non-caustic transmittance | Isotropic random-walk inside the struck mesh (up to 24 steps, Russian roulette after step 6) using Chiang single-scattering albedo mapping and hero-wavelength per-channel MIS over `subsurfaceRadius * subsurfaceScale`, with Lambertian direct lighting at the exit point. Thin-walled or `subsurfaceScale == 0` uses two-sided diffuse translucency | Stochastic passthrough without consuming bounce budget (capped at 32 passthroughs per ray) |
+| Metal, Metal 4, and Software rasterisers | Exact `specular`/`ior`, clearcoat (direct + roughness-filtered environment), and Charlie sheen (direct + directional-albedo environment) | Sorted back-to-front translucent pass reading a copied opaque backdrop with screen-space refracted offset, multi-tap frost blur, and chord-estimated Beer-Lambert tint (raster approximation; falls back to refracted environment in planar reflections) | Normalized per-channel wrap diffuse plus forward-peaked backlit translucency scaled by `subsurfaceRadius * subsurfaceScale` | Back-to-front blending over the opaque backdrop (per-draw nearest front face to avoid double-blending back walls) |
+| Desktop GL & Android | Unchanged (reads base PBR fields; compiles cleanly with the extended `Material` struct) | — | — | — |
+
+### Interchange mapping
+
+- **glTF / GLB:** imports and exports `KHR_materials_ior`, `KHR_materials_specular` (when `specular > 1`, exported as `specularFactor: 1` with `specularColorFactor = specularTint * specular` so the `0...1` schema bound holds), `KHR_materials_clearcoat`, `KHR_materials_sheen` (`sheenColorFactor = sheen * sheenTint`), `KHR_materials_transmission`, `KHR_materials_volume` (`thicknessFactor = 0` for `thinWalled: true`, `1` otherwise), and `alphaMode: "BLEND"` (`baseColorFactor.a` ↔ `opacity`). All extensions are omitted when unused. Subsurface has no ratified glTF extension and is omitted from glTF.
+- **USD / USDZ:** maps `ior`, `clearcoat`, `clearcoatRoughness`, and `opacity` to `UsdPreviewSurface` `inputs:*`, and stores `specular`, `specularTint`, `transmission`, `sheen`, `sheenRoughness`, `sheenTint`, `subsurface`, `subsurfaceRadius`, `subsurfaceScale`, `attenuationColor`, `attenuationDistance`, and `thinWalled` as `custom` `meridian:*` attributes on `def Material` (omitted when `nil`; passes `usdchecker`).
+
+### Authoring in Studio
+
+In Studio's Material Editor, six collapsible sections appear under **Surface** (**Specular & IOR**, **Clearcoat**, **Sheen**, **Transmission**, **Subsurface**, **Opacity**). Each starts collapsed when all of its fields are `nil`, routes edits through `Editor.updateMaterial` (undo/redo coalescing and timeline keying via `.keyable`), keeps fields `nil` when returned to their default, and includes a **Reset** button.
+
+### Measured cost and limits
+
+- Uniform packing extends `ObjectUniforms` from 160 to 256 bytes (16 `V4`s), matching `DirectFrame`'s existing 256-byte stride with zero extra uniform-arena bytes. When `lights.z == 0`, shaders skip reading `pbr0...pbr5`. On Metal and Metal 4, `surfacePrincipled` and `surfaceLitPrincipled` are compiled lazily from `meridianPrincipledSource` so the legacy `surface` pipeline stays untouched.
+- Path-tracer delta on a single shader ball over a checkerboard floor (Apple M5 Ultra, release build, 6 bounces, standard `metallic: 0.72, roughness: 0.34` vs layered `+ clearcoat: 1, sheen: 0.25`):
+  - CPU path tracer (`256×192`, 32 spp): `5309.2 ms` standard vs `5249.2 ms` layered (`-1.1%`, within run-to-run noise).
+  - Metal path tracer (`512×384`, 128 spp): `29.6 ms` standard vs `33.9 ms` layered (`+14.4%`).
+- **Limits:**
+  - Single-slot interior glass medium tracking assumes non-overlapping closed refractive solids.
+  - Random-walk subsurface expects closed meshes; open single-sided surfaces should set `thinWalled: true`.
+  - Raster transmission is a single-layer screen-space approximation (no multi-bounce caustics or nested refraction). On Metal and Metal 4, overlapping translucent draws share a single opaque-pass backdrop snapshot, whereas the software rasterizer blends `opacity` back-to-front over the live tile buffer.
+  - Non-caustic direct shadows through transmissive solids approximate per-crossing Beer-Lambert path length from object scale.
+  - Base and clearcoat GGX lobes are single-scattering (rough white conductors and high-IOR rough dielectrics lose energy monotonically rather than exceeding 1.0).
+  - In Metal rasterizers, draws using `boxBlend`, `forked`, or `sceneFaceted` pipeline variants take precedence over `surfacePrincipled`.
+
+### Shader-ball showcase
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"environment","sunDirection":[0.45,0.75,0.48],"sunColor":[3.0,2.8,2.5],"fogDensity":0}
+{"op":"material","action":"set","name":"Emerald","base":"clearGlass","attenuationColor":[0.05,0.85,0.25],"attenuationDistance":0.5}
+{"op":"material","action":"set","name":"Ghost","color":[0.25,0.55,0.95],"roughness":0.3,"opacity":0.4}
+{"op":"put","name":"Floor","mesh":"cube","position":[0,-0.6,0],"scale":[16,0.2,16],"color":[0.7,0.7,0.68],"roughness":0.85}
+{"op":"put","name":"PaintBall","mesh":"sphere","position":[-3.0,0.0,0],"scale":[0.5,0.5,0.5],"visualMaterial":"carPaint"}
+{"op":"put","name":"VelvetBall","mesh":"sphere","position":[-1.5,0.0,0],"scale":[0.5,0.5,0.5],"visualMaterial":"velvet"}
+{"op":"put","name":"GlassBall","mesh":"sphere","position":[0.0,0.0,0],"scale":[0.5,0.5,0.5],"visualMaterial":"Emerald"}
+{"op":"put","name":"WaxBall","mesh":"sphere","position":[1.5,0.0,0],"scale":[0.5,0.5,0.5],"visualMaterial":"wax"}
+{"op":"put","name":"GhostBall","mesh":"sphere","position":[3.0,0.0,0],"scale":[0.5,0.5,0.5],"visualMaterial":"Ghost"}
+{"op":"render","viewpoint":{"position":[0,1.6,5.2],"lookAt":[0,0,0],"fovY":0.52},"width":320,"height":180,"png":"principled-showcase.png"}
+```

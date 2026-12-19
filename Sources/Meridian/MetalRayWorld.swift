@@ -82,7 +82,8 @@ private func instance(_ draw: Draw, primitive: UInt32) -> MTLAccelerationStructu
     if draw.material.kind != .whitewater && draw.material.kind != .glass && !draw.material.isRainStreak {
         result.mask |= 4
     }
-    result.options = [.disableTriangleCulling, draw.material.alphaCutoff > 0 ? .nonOpaque : .opaque]
+    let nonOpaque = draw.material.alphaCutoff > 0 || draw.material.hasTransparentShadow
+    result.options = [.disableTriangleCulling, nonOpaque ? .nonOpaque : .opaque]
     return result
 }
 
@@ -128,7 +129,7 @@ final class MetalRayWorld {
                   x.liquidStrength == y.liquidStrength, x.albedo === y.albedo,
                   x.basinResponse == y.basinResponse,
                   x.normalMap === y.normalMap, x.orm === y.orm, x.emissionMap === y.emissionMap,
-                  x.boxBlend == y.boxBlend, x.forked == y.forked else { return false }
+                  x.boxBlend == y.boxBlend, x.forked == y.forked, x.samePrincipled(as: y) else { return false }
         }
         return true
     }

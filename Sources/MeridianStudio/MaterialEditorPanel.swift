@@ -16,12 +16,14 @@ import SwiftUI
     }
 }
 
-/// A slider from 0 to 1, or to `maximum`, in the Inspector's style. A drag is one gesture and so one undo step.
-@MainActor func factorSlider(_ editor: Editor, _ title: String, _ value: Float, maximum: Float = 1, label: String? = nil,
-                             update: @escaping (Float) -> Void) -> some View {
+/// A slider from `minimum` (default 0) to `maximum` (default 1), in the Inspector's style.
+/// A drag is one gesture and so one undo step.
+@MainActor func factorSlider(_ editor: Editor, _ title: String, _ value: Float, minimum: Float = 0, maximum: Float = 1,
+                             label: String? = nil, update: @escaping (Float) -> Void) -> some View {
     HStack(spacing: 7) {
         Text(title).lineLimit(1).minimumScaleFactor(0.8).frame(width: 66, alignment: .leading).foregroundStyle(Ink.muted)
-        Slider(value: Binding(get: { value }, set: { update($0) }), in: 0...maximum, step: 0.01) { changing in
+        Slider(value: Binding(get: { min(maximum, max(minimum, value)) }, set: { update($0) }),
+               in: minimum...maximum, step: 0.01) { changing in
             if changing { editor.beginGesture() } else { editor.finishGesture(label: label) }
         }.controlSize(.small).accessibilityLabel(title)
         Text(String(format: "%.2f", value)).font(.system(size: 11, design: .monospaced)).frame(width: 40, height: 22).well()
@@ -58,6 +60,112 @@ struct MaterialEditorPanel: View {
                     change("cutout") { $0.alphaCutoff = v > 0 ? v : nil }
                 }.help("Alpha test threshold for the albedo map. Zero disables it.")
             }
+            GroupPanel("Specular & IOR", "sparkle",
+                       expanded: look.specular != nil || look.specularTint != nil || look.ior != nil) {
+                factorSlider(editor, "Specular", look.specular ?? 1, maximum: 2, label: "Edit \(name) specular") { v in
+                    change("specular") { $0.specular = abs(v - 1) < 1e-4 ? nil : v }
+                }.keyable(editor, target, "specular")
+                    .help("Scales dielectric F0. One leaves it at the IOR value; zero removes dielectric reflection.")
+                colorWell("Tint", look.specularTint ?? V3(repeating: 1)) { c in
+                    let clamped = V3(min(1, c.x), min(1, c.y), min(1, c.z))
+                    change("specular tint") { $0.specularTint = clamped == V3(repeating: 1) ? nil : clamped }
+                }.keyable(editor, target, "specularTint")
+                factorSlider(editor, "IOR", look.ior ?? 1.5, minimum: 1, maximum: 3, label: "Edit \(name) IOR") { v in
+                    change("IOR") { $0.ior = abs(v - 1.5) < 1e-4 ? nil : v }
+                }.keyable(editor, target, "ior")
+                    .help("Dielectric index of refraction (default 1.5, F0 = 0.04).")
+                resetRow(disabled: look.specular == nil && look.specularTint == nil && look.ior == nil) {
+                    change("specular & IOR") { $0.specular = nil; $0.specularTint = nil; $0.ior = nil }
+                }
+            }
+            GroupPanel("Clearcoat", "drop.halffull",
+                       expanded: look.clearcoat != nil || look.clearcoatRoughness != nil) {
+                factorSlider(editor, "Weight", look.clearcoat ?? 0, label: "Edit \(name) clearcoat") { v in
+                    change("clearcoat") { $0.clearcoat = v > 0 ? v : nil }
+                }.keyable(editor, target, "clearcoat")
+                    .help("IOR 1.5 dielectric GGX coat over the base layer.")
+                factorSlider(editor, "Roughness", look.clearcoatRoughness ?? 0.03, label: "Edit \(name) clearcoat roughness") { v in
+                    change("clearcoat roughness") { $0.clearcoatRoughness = abs(v - 0.03) < 1e-4 ? nil : v }
+                }.keyable(editor, target, "clearcoatRoughness")
+                resetRow(disabled: look.clearcoat == nil && look.clearcoatRoughness == nil) {
+                    change("clearcoat") { $0.clearcoat = nil; $0.clearcoatRoughness = nil }
+                }
+            }
+            GroupPanel("Sheen", "wind",
+                       expanded: look.sheen != nil || look.sheenRoughness != nil || look.sheenTint != nil) {
+                factorSlider(editor, "Weight", look.sheen ?? 0, label: "Edit \(name) sheen") { v in
+                    change("sheen") { $0.sheen = v > 0 ? v : nil }
+                }.keyable(editor, target, "sheen")
+                    .help("Grazing microfiber retro-reflection over the base layer.")
+                factorSlider(editor, "Roughness", look.sheenRoughness ?? 0.5, label: "Edit \(name) sheen roughness") { v in
+                    change("sheen roughness") { $0.sheenRoughness = abs(v - 0.5) < 1e-4 ? nil : v }
+                }.keyable(editor, target, "sheenRoughness")
+                colorWell("Tint", look.sheenTint ?? V3(repeating: 1)) { c in
+                    let clamped = V3(min(1, c.x), min(1, c.y), min(1, c.z))
+                    change("sheen tint") { $0.sheenTint = clamped == V3(repeating: 1) ? nil : clamped }
+                }.keyable(editor, target, "sheenTint")
+                resetRow(disabled: look.sheen == nil && look.sheenRoughness == nil && look.sheenTint == nil) {
+                    change("sheen") { $0.sheen = nil; $0.sheenRoughness = nil; $0.sheenTint = nil }
+                }
+            }
+            GroupPanel("Transmission", "cube.transparent",
+                       expanded: look.transmission != nil || look.attenuationColor != nil || look.attenuationDistance != nil || look.thinWalled != nil) {
+                factorSlider(editor, "Weight", look.transmission ?? 0, label: "Edit \(name) transmission") { v in
+                    change("transmission") { $0.transmission = v > 0 ? v : nil }
+                }.keyable(editor, target, "transmission")
+                    .help("Dielectric refraction through the surface. In path tracers uses Snell's law and Beer-Lambert absorption.")
+                Toggle("Thin-walled", isOn: Binding(get: { look.thinWalled == true }, set: { on in
+                    change("thin-walled") { $0.thinWalled = on ? true : nil }
+                })).controlSize(.small)
+                    .help("Skip refraction bending and volume absorption for thin sheets.")
+                colorWell("Attenuation", look.attenuationColor ?? V3(repeating: 1)) { c in
+                    let clamped = V3(min(1, c.x), min(1, c.y), min(1, c.z))
+                    change("attenuation color") { $0.attenuationColor = clamped == V3(repeating: 1) ? nil : clamped }
+                }.keyable(editor, target, "attenuationColor")
+                Toggle("Volume absorption", isOn: Binding(get: { look.attenuationDistance != nil }, set: { on in
+                    change("attenuation distance") { $0.attenuationDistance = on ? 1 : nil }
+                })).controlSize(.small)
+                if let dist = look.attenuationDistance {
+                    number("Distance · m", Double(dist)) { v in
+                        let clamped = Float(min(1e6, max(0.0001, v)))
+                        change("attenuation distance") { $0.attenuationDistance = clamped }
+                    }.keyable(editor, target, "attenuationDistance")
+                }
+                resetRow(disabled: look.transmission == nil && look.attenuationColor == nil && look.attenuationDistance == nil && look.thinWalled == nil) {
+                    change("transmission") {
+                        $0.transmission = nil; $0.attenuationColor = nil; $0.attenuationDistance = nil; $0.thinWalled = nil
+                    }
+                }
+            }
+            GroupPanel("Subsurface", "sun.max",
+                       expanded: look.subsurface != nil || look.subsurfaceRadius != nil || look.subsurfaceScale != nil) {
+                factorSlider(editor, "Weight", look.subsurface ?? 0, label: "Edit \(name) subsurface") { v in
+                    change("subsurface") { $0.subsurface = v > 0 ? v : nil }
+                }.keyable(editor, target, "subsurface")
+                    .help("Subsurface scattering (random-walk in path tracers, wrap/translucency in rasterizers).")
+                number("Scale · m", Double(look.subsurfaceScale ?? 0.02)) { v in
+                    let clamped = Float(min(10, max(0, v)))
+                    change("subsurface scale") { $0.subsurfaceScale = abs(clamped - 0.02) < 1e-5 ? nil : clamped }
+                }.keyable(editor, target, "subsurfaceScale")
+                vector("Radius · m", D3(look.subsurfaceRadius ?? VisualMaterial.defaultSubsurfaceRadius), ["R", "G", "B"]) { axis, value in
+                    let clamped = Float(min(10, max(0.0001, value)))
+                    change("subsurface radius") {
+                        var r = $0.subsurfaceRadius ?? VisualMaterial.defaultSubsurfaceRadius
+                        r[axis] = clamped
+                        $0.subsurfaceRadius = r == VisualMaterial.defaultSubsurfaceRadius ? nil : r
+                    }
+                }.keyable(editor, target, "subsurfaceRadius")
+                resetRow(disabled: look.subsurface == nil && look.subsurfaceRadius == nil && look.subsurfaceScale == nil) {
+                    change("subsurface") { $0.subsurface = nil; $0.subsurfaceRadius = nil; $0.subsurfaceScale = nil }
+                }
+            }
+            GroupPanel("Opacity", "circle.dotted", expanded: look.opacity != nil) {
+                factorSlider(editor, "Opacity", look.opacity ?? 1, label: "Edit \(name) opacity") { v in
+                    change("opacity") { $0.opacity = v < 0.9999 ? v : nil }
+                }.keyable(editor, target, "opacity")
+                    .help("Smooth geometric opacity, distinct from alpha cutout.")
+                resetRow(disabled: look.opacity == nil) { change("opacity") { $0.opacity = nil } }
+            }
             GroupPanel("Maps", "photo.on.rectangle") {
                 map("Albedo", look.texture, kind: "texture") { key in change("albedo map") { $0.texture = key } }
                 map("Normal", look.normalMap, kind: "normal") { key in change("normal map") { $0.normalMap = key } }
@@ -77,6 +185,13 @@ struct MaterialEditorPanel: View {
 
     private func change(_ field: String, _ edit: (inout VisualMaterial) -> Void) {
         editor.updateMaterial(name, field: field, edit)
+    }
+
+    private func resetRow(disabled: Bool, action: @escaping () -> Void) -> some View {
+        HStack {
+            Spacer()
+            Button("Reset", action: action).controlSize(.small).disabled(disabled)
+        }
     }
 
     private func map(_ label: String, _ value: String?, kind: String, update: @escaping (String?) -> Void) -> some View {

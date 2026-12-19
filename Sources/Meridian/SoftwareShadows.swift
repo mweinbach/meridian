@@ -236,7 +236,7 @@ private struct ShadowMap {
         var candidates = [(draw: Draw, cutoutIndex: Int, isLarge: Bool)]()
         var cutoutTextures = [Texture2D]()
         var cutoutMap = [ObjectIdentifier: Int]()
-        for source in scene.allDraws where source.material.kind.castsShadow && source.mesh.indexCount > 0 {
+        for source in scene.allDraws where source.material.castsShadow && source.mesh.indexCount > 0 {
             if minRadius > 0 && source.radius < minRadius { continue }
             if dot(source.offset, sun) + source.radius < minZ { continue }
             let r = source.radius / spacing

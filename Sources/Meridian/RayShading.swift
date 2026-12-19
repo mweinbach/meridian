@@ -196,14 +196,20 @@ struct RayBSDF {
     let frame: RayFrame
     let diffuse, f0, view: V3
     let alpha, specularProbability: Float
+    let principled: PrincipledBSDF?
     private let visibleScale: Float
 
-    init(_ surface: SoftwareSurface, view: V3, water: Bool) {
+    init(_ surface: SoftwareSurface, view: V3, water: Bool, face: V3? = nil, frontFace: Bool = true) {
         character = surface.character
         frame = RayFrame(surface.normal)
         self.view = view
         let base = V3(saturate(surface.base.x), saturate(surface.base.y), saturate(surface.base.z))
         let glass = character.kind == .glass
+        if !water && !glass, let p = surface.principled, p.hasShadingLayers {
+            principled = PrincipledBSDF(surface, params: p, view: view, face: face ?? surface.normal, frontFace: frontFace)
+        } else {
+            principled = nil
+        }
         if water { diffuse = SoftwareCoast.bubbles * surface.seaFoam }
         else { diffuse = glass ? .zero : base * (1 - surface.metallic) }
         let dielectric = V3(repeating: character.hasCornea ? Float(0.021) : 0.04)
@@ -225,6 +231,7 @@ struct RayBSDF {
     /// Cook-Torrance reflected radiance factor (including cos light) and the
     /// matching solid-angle density of the *mixture*, not just the chosen lobe.
     func evaluate(_ light: V3, plate: Bool = false) -> (factor: V3, pdf: Float) {
+        if let principled { return principled.evaluate(light) }
         let nl = dot(frame.z, light)
         guard nl > 0 else { return (character.response(.zero, base: diffuse, normal: frame.z, view: view,
                                                        light: light, roughness: alpha.squareRoot()), 0) }
@@ -255,6 +262,11 @@ struct RayBSDF {
     }
 
     func sample(_ rng: inout RaySampler) -> (direction: V3, specular: Bool) {
+        if let principled {
+            let s = principled.sample(&rng)
+            guard s.kind == .reflect else { return (-frame.z, false) }
+            return (s.direction, !s.blurry)
+        }
         let choice = rng.next()
         let angle = (2 * Float.pi) * rng.next()
         if choice >= specularProbability {

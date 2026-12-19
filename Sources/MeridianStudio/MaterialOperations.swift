@@ -242,7 +242,7 @@ extension Editor {
         var next = stored
         change(&next)
         guard next != stored else { return }
-        guard next.isValid else { message = "Check the material values: colours are nonnegative and factors lie in 0–1."; return }
+        if let reason = next.validationError { message = reason + "."; return }
         edit("Edit \(name) \(field)", coalesce: "material:\(name):\(field)") { game in
             do { try game.setVisualMaterial(next, named: name) }
             catch SceneError.invalidEntity(let id, let reason) {
@@ -276,7 +276,7 @@ extension Editor {
                 AnimationRegistry.set(rest, path, on: &stored)
             } else if from == to, from != rest { AnimationRegistry.set(rest, path, on: &stored) }
         }
-        guard stored.isValid else { message = "Check the material values: colours are nonnegative and factors lie in 0–1."; return true }
+        if let reason = stored.validationError { message = reason + "."; return true }
         let t = keyTick
         edit(keys.isEmpty ? "Edit \(name)" : "Key \(name) \(keys.map(\.path).joined(separator: ", "))") { game in
             if game.visualMaterials[name] != stored { try game.setVisualMaterial(stored, named: name) }

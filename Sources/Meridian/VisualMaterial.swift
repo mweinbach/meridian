@@ -27,10 +27,63 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
     /// Optional scene or built-in physical material for contact mechanics.
     public var physicalMaterial: String?
 
+    // MARK: - Principled PBR layers (all optional; nil preserves legacy standard shading)
+
+    /// Scales dielectric F0 in `0...2` (default `1`). At default IOR 1.5, `1` gives F0 = 0.04,
+    /// `0` removes dielectric reflection (F90 = 0), and values up to `2` boost F0 up to `1`
+    /// while keeping F90 clamped at `1`. Matches glTF `KHR_materials_specular` `specularFactor`
+    /// over `0...1`.
+    public var specular: Float?
+    /// Linear RGB `0...1` tint multiplying dielectric F0 (default white).
+    public var specularTint: V3?
+    /// Dielectric index of refraction in `1...3` (default `1.5`), setting base
+    /// `F0 = ((ior - 1) / (ior + 1))^2` and Snell's law refraction for transmission.
+    public var ior: Float?
+    /// IOR 1.5 dielectric clearcoat lobe weight in `0...1` (default `0`).
+    public var clearcoat: Float?
+    /// Clearcoat GGX roughness in `0...1` (default `0.03`).
+    public var clearcoatRoughness: Float?
+    /// Charlie microfiber sheen weight in `0...1` (default `0`).
+    public var sheen: Float?
+    /// Sheen roughness in `0...1` (default `0.5`).
+    public var sheenRoughness: Float?
+    /// Linear RGB `0...1` sheen tint (default white).
+    public var sheenTint: V3?
+    /// Dielectric transmission weight in `0...1` (default `0`).
+    public var transmission: Float?
+    /// Linear RGB `0...1` Beer-Lambert volume transmittance at `attenuationDistance` (default white).
+    public var attenuationColor: V3?
+    /// Distance in metres (`0.0001...1e6`) at which volume transmittance equals `attenuationColor`.
+    /// `nil` disables volume absorption.
+    public var attenuationDistance: Float?
+    /// When `true`, skips refraction bending and Beer-Lambert volume absorption (default `false`).
+    public var thinWalled: Bool?
+    /// Subsurface scattering weight in `0...1` (default `0`).
+    public var subsurface: Float?
+    /// Per-channel relative mean free path in metres (`0.0001...10`, default `[1.0, 0.2, 0.1]`).
+    public var subsurfaceRadius: V3?
+    /// Global multiplier on `subsurfaceRadius` in metres (`0...10`, default `0.02`).
+    public var subsurfaceScale: Float?
+    /// Smooth geometric opacity in `0...1` (default `1`), distinct from `alphaCutoff`.
+    public var opacity: Float?
+
+    public static let specularRange: ClosedRange<Float> = 0...2
+    public static let iorRange: ClosedRange<Float> = 1...3
+    public static let attenuationDistanceRange: ClosedRange<Float> = 0.0001...1e6
+    public static let subsurfaceRadiusRange: ClosedRange<Float> = 0.0001...10
+    public static let subsurfaceScaleRange: ClosedRange<Float> = 0...10
+    public static let defaultSubsurfaceRadius = V3(1.0, 0.2, 0.1)
+
     public init(color: V3 = V3(repeating: 1), emission: V3 = .zero, metallic: Float = 0, roughness: Float = 0.7,
                 texture: String? = nil, normalMap: String? = nil, orm: String? = nil, height: String? = nil,
                 shading: ShadingModel? = nil, alphaCutoff: Float? = nil, uv: UVMapping? = nil,
-                physicalMaterial: String? = nil, emissionMap: String? = nil, emissionStrength: Float? = nil) {
+                physicalMaterial: String? = nil, emissionMap: String? = nil, emissionStrength: Float? = nil,
+                specular: Float? = nil, specularTint: V3? = nil, ior: Float? = nil,
+                clearcoat: Float? = nil, clearcoatRoughness: Float? = nil,
+                sheen: Float? = nil, sheenRoughness: Float? = nil, sheenTint: V3? = nil,
+                transmission: Float? = nil, attenuationColor: V3? = nil, attenuationDistance: Float? = nil,
+                thinWalled: Bool? = nil, subsurface: Float? = nil, subsurfaceRadius: V3? = nil,
+                subsurfaceScale: Float? = nil, opacity: Float? = nil) {
         self.emissionMap = emissionMap
         self.emissionStrength = emissionStrength
         self.color = color
@@ -45,6 +98,22 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         self.alphaCutoff = alphaCutoff
         self.uv = uv
         self.physicalMaterial = physicalMaterial
+        self.specular = specular
+        self.specularTint = specularTint
+        self.ior = ior
+        self.clearcoat = clearcoat
+        self.clearcoatRoughness = clearcoatRoughness
+        self.sheen = sheen
+        self.sheenRoughness = sheenRoughness
+        self.sheenTint = sheenTint
+        self.transmission = transmission
+        self.attenuationColor = attenuationColor
+        self.attenuationDistance = attenuationDistance
+        self.thinWalled = thinWalled
+        self.subsurface = subsurface
+        self.subsurfaceRadius = subsurfaceRadius
+        self.subsurfaceScale = subsurfaceScale
+        self.opacity = opacity
     }
 
     public init(from decoder: Decoder) throws {
@@ -64,13 +133,66 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         alphaCutoff = try c.decodeIfPresent(Float.self, forKey: .alphaCutoff)
         uv = try c.decodeIfPresent(UVMapping.self, forKey: .uv)
         physicalMaterial = try c.decodeIfPresent(String.self, forKey: .physicalMaterial)
+        specular = try c.decodeIfPresent(Float.self, forKey: .specular)
+        specularTint = try c.decodeIfPresent(V3.self, forKey: .specularTint)
+        ior = try c.decodeIfPresent(Float.self, forKey: .ior)
+        clearcoat = try c.decodeIfPresent(Float.self, forKey: .clearcoat)
+        clearcoatRoughness = try c.decodeIfPresent(Float.self, forKey: .clearcoatRoughness)
+        sheen = try c.decodeIfPresent(Float.self, forKey: .sheen)
+        sheenRoughness = try c.decodeIfPresent(Float.self, forKey: .sheenRoughness)
+        sheenTint = try c.decodeIfPresent(V3.self, forKey: .sheenTint)
+        transmission = try c.decodeIfPresent(Float.self, forKey: .transmission)
+        attenuationColor = try c.decodeIfPresent(V3.self, forKey: .attenuationColor)
+        attenuationDistance = try c.decodeIfPresent(Float.self, forKey: .attenuationDistance)
+        thinWalled = try c.decodeIfPresent(Bool.self, forKey: .thinWalled)
+        subsurface = try c.decodeIfPresent(Float.self, forKey: .subsurface)
+        subsurfaceRadius = try c.decodeIfPresent(V3.self, forKey: .subsurfaceRadius)
+        subsurfaceScale = try c.decodeIfPresent(Float.self, forKey: .subsurfaceScale)
+        opacity = try c.decodeIfPresent(Float.self, forKey: .opacity)
     }
 
-    public var isValid: Bool {
-        color.validRadiance && emission.validRadiance && (0...1).contains(metallic) && (0...1).contains(roughness)
-            && (0...1).contains(alphaCutoff ?? 0) && uv?.isValid != false
-            && Self.validStrength(emissionStrength)
-            && [texture, normalMap, orm, height, emissionMap, physicalMaterial].allSatisfy { $0.map(Self.validKey) != false }
+    /// Plain-language reason the material is invalid, or `nil` when valid.
+    public var validationError: String? {
+        guard color.validRadiance else { return "color must be linear RGB with each channel in 0...65504" }
+        guard emission.validRadiance else { return "emission must be linear RGB with each channel in 0...65504" }
+        guard (0...1).contains(metallic) else { return "metallic must be in 0...1" }
+        guard (0...1).contains(roughness) else { return "roughness must be in 0...1" }
+        if let alphaCutoff, !(0...1).contains(alphaCutoff) { return "alphaCutoff must be in 0...1" }
+        guard uv?.isValid != false else { return "uv must be a valid UV transform" }
+        guard Self.validStrength(emissionStrength) else { return "emissionStrength must be in 0...65504" }
+        for key in [texture, normalMap, orm, height, emissionMap, physicalMaterial] where key.map(Self.validKey) == false {
+            return "asset keys must be non-empty and at most 160 characters"
+        }
+        if let specular, !Self.specularRange.contains(specular) { return "specular must be in 0...2" }
+        if let specularTint, !Self.validUnitColor(specularTint) { return "specularTint must be linear RGB in 0...1" }
+        if let ior, !Self.iorRange.contains(ior) { return "ior must be in 1...3" }
+        if let clearcoat, !(0...1).contains(clearcoat) { return "clearcoat must be in 0...1" }
+        if let clearcoatRoughness, !(0...1).contains(clearcoatRoughness) { return "clearcoatRoughness must be in 0...1" }
+        if let sheen, !(0...1).contains(sheen) { return "sheen must be in 0...1" }
+        if let sheenRoughness, !(0...1).contains(sheenRoughness) { return "sheenRoughness must be in 0...1" }
+        if let sheenTint, !Self.validUnitColor(sheenTint) { return "sheenTint must be linear RGB in 0...1" }
+        if let transmission, !(0...1).contains(transmission) { return "transmission must be in 0...1" }
+        if let attenuationColor, !Self.validUnitColor(attenuationColor) { return "attenuationColor must be linear RGB in 0...1" }
+        if let attenuationDistance, !Self.attenuationDistanceRange.contains(attenuationDistance) {
+            return "attenuationDistance must be in 0.0001...1000000"
+        }
+        if let subsurface, !(0...1).contains(subsurface) { return "subsurface must be in 0...1" }
+        if let r = subsurfaceRadius,
+           !(Self.subsurfaceRadiusRange.contains(r.x) && Self.subsurfaceRadiusRange.contains(r.y)
+             && Self.subsurfaceRadiusRange.contains(r.z)) {
+            return "subsurfaceRadius must be in 0.0001...10 per channel"
+        }
+        if let subsurfaceScale, !Self.subsurfaceScaleRange.contains(subsurfaceScale) {
+            return "subsurfaceScale must be in 0...10"
+        }
+        if let opacity, !(0...1).contains(opacity) { return "opacity must be in 0...1" }
+        return nil
+    }
+
+    public var isValid: Bool { validationError == nil }
+
+    static func validUnitColor(_ value: V3) -> Bool {
+        (0...1).contains(value.x) && (0...1).contains(value.y) && (0...1).contains(value.z)
     }
 
     /// Texture keys with the asset kind each slot requires.
@@ -102,7 +224,22 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         "stone": VisualMaterial(color: V3(0.5, 0.49, 0.46), roughness: 0.9, physicalMaterial: "stone"),
         "wood": VisualMaterial(color: V3(0.45, 0.3, 0.18), roughness: 0.72, physicalMaterial: "wood"),
         "skin": VisualMaterial(color: V3(0.8, 0.6, 0.5), roughness: 0.55, shading: .skin),
-        "lamp": VisualMaterial(color: V3(repeating: 1), emission: V3(8, 7.2, 6), roughness: 0.5)
+        "lamp": VisualMaterial(color: V3(repeating: 1), emission: V3(8, 7.2, 6), roughness: 0.5),
+        "carPaint": VisualMaterial(color: V3(0.55, 0.018, 0.02), metallic: 0.72, roughness: 0.34,
+                                   clearcoat: 1, clearcoatRoughness: 0.03),
+        "ceramic": VisualMaterial(color: V3(0.86, 0.84, 0.80), roughness: 0.14, ior: 1.54,
+                                  clearcoat: 0.75, clearcoatRoughness: 0.04),
+        "clearGlass": VisualMaterial(color: V3(0.98, 0.99, 0.99), roughness: 0.01, ior: 1.52,
+                                     transmission: 1),
+        "frostedGlass": VisualMaterial(color: V3(0.95, 0.97, 0.98), roughness: 0.28, ior: 1.52,
+                                       transmission: 0.98),
+        "velvet": VisualMaterial(color: V3(0.14, 0.02, 0.22), roughness: 0.88, specular: 0.25,
+                                 sheen: 1, sheenRoughness: 0.32, sheenTint: V3(0.85, 0.55, 0.98)),
+        "wax": VisualMaterial(color: V3(0.88, 0.76, 0.52), roughness: 0.38, ior: 1.44,
+                              subsurface: 0.85, subsurfaceRadius: V3(1.0, 0.38, 0.12), subsurfaceScale: 0.08),
+        "jade": VisualMaterial(color: V3(0.16, 0.48, 0.28), roughness: 0.26, ior: 1.61,
+                               clearcoat: 0.25, clearcoatRoughness: 0.08,
+                               subsurface: 0.75, subsurfaceRadius: V3(0.18, 0.9, 0.32), subsurfaceScale: 0.06)
     ]
 
     public static func named(_ key: String, library: [String: VisualMaterial]) -> VisualMaterial? {
@@ -129,6 +266,54 @@ public struct VisualMaterial: Codable, Sendable, Equatable {
         e.uv = entity.uv ?? m.uv
         e.physicalMaterial = entity.physicalMaterial ?? m.physicalMaterial
         return e
+    }
+
+    /// Resolve an entity's bound material's principled BSDF layers onto a `Material`.
+    /// Non-nil fields on the bound `VisualMaterial` override the material; `nil` fields
+    /// leave the existing value intact (so a model part's imported glTF layers survive).
+    public static func applyLayers(of entity: Entity, library: [String: VisualMaterial], to material: inout Material) {
+        guard let key = entity.visualMaterial, let m = named(key, library: library) else { return }
+        material.applyLayers(from: m)
+    }
+
+    /// Copy the optional principled BSDF layer fields from `other`.
+    public mutating func copyLayers(from other: VisualMaterial) {
+        specular = other.specular
+        specularTint = other.specularTint
+        ior = other.ior
+        clearcoat = other.clearcoat
+        clearcoatRoughness = other.clearcoatRoughness
+        sheen = other.sheen
+        sheenRoughness = other.sheenRoughness
+        sheenTint = other.sheenTint
+        transmission = other.transmission
+        attenuationColor = other.attenuationColor
+        attenuationDistance = other.attenuationDistance
+        thinWalled = other.thinWalled
+        subsurface = other.subsurface
+        subsurfaceRadius = other.subsurfaceRadius
+        subsurfaceScale = other.subsurfaceScale
+        opacity = other.opacity
+    }
+
+    /// Copy the optional principled BSDF layer fields from a render `Material`.
+    mutating func copyLayers(from other: Material) {
+        specular = other.specular
+        specularTint = other.specularTint
+        ior = other.ior
+        clearcoat = other.clearcoat
+        clearcoatRoughness = other.clearcoatRoughness
+        sheen = other.sheen
+        sheenRoughness = other.sheenRoughness
+        sheenTint = other.sheenTint
+        transmission = other.transmission
+        attenuationColor = other.attenuationColor
+        attenuationDistance = other.attenuationDistance
+        thinWalled = other.thinWalled
+        subsurface = other.subsurface
+        subsurfaceRadius = other.subsurfaceRadius
+        subsurfaceScale = other.subsurfaceScale
+        opacity = other.opacity
     }
 
     /// Capture an entity's inline look. `neutral` clears those fields so the

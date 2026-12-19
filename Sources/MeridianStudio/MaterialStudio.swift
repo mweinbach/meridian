@@ -43,7 +43,7 @@ import SwiftUI
         let level = albedo?.levels.last { $0.width >= 48 && $0.height >= 48 } ?? albedo?.levels.first
         var bytes = [UInt8](repeating: 0, count: size * size * 4)
         let keyLight = normalized(V3(-0.55, 0.7, 0.55)), fill = normalized(V3(0.8, 0.1, 0.4))
-        let r = max(0.045, m.roughness), a2 = r * r * r * r
+        let r = max(0.045, m.roughness)
         let glass = m.shading == .glass
         for py in 0..<size {
             for px in 0..<size {
@@ -59,27 +59,46 @@ import SwiftUI
                     let t = level[ty * level.width + tx]
                     base *= V3(t.x, t.y, t.z)
                 }
-                let diffuse = base * (1 - m.metallic) * (glass ? 0.35 : 1)
-                let f0 = V3(repeating: 0.04) * (1 - m.metallic) + base * m.metallic
-                func lobe(_ l: V3, _ intensity: Float) -> V3 {
+                let ior = m.ior ?? 1.5
+                let iorF0 = ((ior - 1) / (ior + 1)) * ((ior - 1) / (ior + 1)) * (m.specular ?? 1)
+                let specTint = m.specularTint ?? V3(repeating: 1)
+                let dielF0 = V3(min(1, iorF0 * specTint.x), min(1, iorF0 * specTint.y), min(1, iorF0 * specTint.z))
+                let tr = (m.transmission ?? 0) * (1 - m.metallic)
+                let coat = m.clearcoat ?? 0, coatR = max(0.03, m.clearcoatRoughness ?? 0.03)
+                let sheen = m.sheen ?? 0, sheenColor = (m.sheenTint ?? V3(repeating: 1)) * sheen
+                let sss = (m.subsurface ?? 0) * (1 - m.metallic)
+                let diffuse = base * (1 - m.metallic) * (glass ? 0.35 : (1 - tr))
+                let f0 = dielF0 * (1 - m.metallic) + base * m.metallic
+                func ggx(_ l: V3, _ rough: Float, _ f0L: V3) -> V3 {
                     let nl = max(0, dot(n, l))
                     guard nl > 0 else { return .zero }
                     let h = normalized(l + V3(0, 0, 1)), nh = max(0, dot(n, h)), nv = max(0.02, n.z)
-                    let dd = nh * nh * (a2 - 1) + 1, distribution = a2 / (.pi * dd * dd)
-                    let k = (r + 1) * (r + 1) / 8, g = nv / (nv * (1 - k) + k) * nl / (nl * (1 - k) + k)
-                    let fresnel = f0 + (V3(repeating: 1) - f0) * powf(1 - max(0, dot(h, V3(0, 0, 1))), 5)
-                    let specular = fresnel * (distribution * g / (4 * nv * nl + 1e-4))
-                    return (diffuse / .pi + specular) * (nl * intensity)
+                    let a2L = rough * rough * rough * rough
+                    let dd = nh * nh * (a2L - 1) + 1, distribution = a2L / (.pi * dd * dd)
+                    let k = (rough + 1) * (rough + 1) / 8, g = nv / (nv * (1 - k) + k) * nl / (nl * (1 - k) + k)
+                    let fresnel = f0L + (V3(repeating: 1) - f0L) * powf(1 - max(0, dot(h, V3(0, 0, 1))), 5)
+                    return fresnel * (distribution * g / (4 * nv * nl + 1e-4)) * nl
+                }
+                func lobe(_ l: V3, _ intensity: Float) -> V3 {
+                    let nl = dot(n, l)
+                    let diffTerm = sss > 0 ? max(0, (nl + 0.35 * sss) / (1 + 0.35 * sss)) : max(0, nl)
+                    var out = (diffuse / .pi) * diffTerm + ggx(l, r, f0)
+                    if coat > 0 { out += ggx(l, coatR, V3(repeating: 0.04)) * coat }
+                    return out * intensity
                 }
                 let sky = V3(0.55, 0.62, 0.72) * (0.5 + 0.5 * n.y) + V3(0.22, 0.2, 0.18) * (0.5 - 0.5 * n.y)
                 let reflected = 2 * n.z * n - V3(0, 0, 1)
                 let horizon = V3(0.6, 0.61, 0.63) * (0.55 + 0.45 * reflected.y)
                 let blur = horizon * (1 - r) + sky * r
-                var c = lobe(keyLight, 3.2) + lobe(fill, 0.8) + diffuse * sky * 0.55 + f0 * blur * (1 + 1.2 * (1 - r)) + m.emission
+                let grazing = powf(1 - max(0, n.z), 3)
+                let coatEnv = coat > 0 ? (horizon * (1 - coatR) + sky * coatR) * (coat * (0.04 + 0.96 * powf(1 - n.z, 5))) : .zero
+                let sheenEnv = sheen > 0 ? sheenColor * (0.65 * grazing) : .zero
+                let transEnv = tr > 0 ? base * (m.attenuationColor ?? V3(repeating: 1)) * (0.55 * tr) : .zero
+                var c = lobe(keyLight, 3.2) + lobe(fill, 0.8) + diffuse * sky * 0.55 + f0 * blur * (1 + 1.2 * (1 - r)) + coatEnv + sheenEnv + transEnv + m.emission
                 // Extended Reinhard on luminance, white point 4: keeps hue and saturation, so gold reads as gold.
                 let luminance = max(1e-5, dot(c, V3(0.2126, 0.7152, 0.0722)))
                 c = c * ((1 + luminance / 16) / (1 + luminance))
-                let alpha = coverage * (glass ? 0.75 : 1)
+                let alpha = coverage * (glass ? 0.75 : (1 - 0.25 * tr)) * (m.opacity ?? 1)
                 let o = (py * size + px) * 4
                 for i in 0..<3 {
                     let lin = max(0, min(1, c[i]))
