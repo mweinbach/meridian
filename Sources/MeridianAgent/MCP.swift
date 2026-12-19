@@ -35,6 +35,7 @@ public final class MCPServer {
         if let tool = Catalog.uvParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.colliderParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.deformableParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.cellFractureParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.textureGraphParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.generatorParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.formParameter(name, description, operation: operation) { return tool }

@@ -81,6 +81,7 @@ extension AgentSession {
             "bodyJoint", "coupling", "ragdoll",
             "skeleton", "editSkeleton", "bind", "weights", "editWeights", "shapeKey",
             "clothBody", "rope", "softBody", "deformablePins",
+            "fractureMesh", "fractureEntity", "setCellFracture", "clearCellFracture", "setForceField", "clearForceField",
             "generateTrack", "generateClip", "generateTravel", "generateEnvironment", "captureEnvironment"]
         for (i, entry) in commands.enumerated() {
             do {
