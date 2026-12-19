@@ -114,7 +114,7 @@ The cushion is a 590 kg rounded box of 56 particles. A 40 kg slab dropped on it 
 {"id":"v2_heavy","op":"deformableReport","name":"heavyPad"}
 ```
 
-With the same `shapeCompliance` of `0.001` m/N, a 40 kg slab settles to `0.573 m` on the 59 kg pad and `0.573 m` on the 592 kg pad — within 1% across a 10× mass difference (and within 2% between 8 and 16 substeps).
+With the same `shapeCompliance` of `0.001` m/N, a 40 kg slab settles to `0.573 m` on the 59 kg pad and `0.573 m` on the 592 kg pad, within 1% across a 10× mass difference (and within 2% between 8 and 16 substeps).
 
 ## Collision
 
@@ -309,8 +309,8 @@ Simulation time per 60 Hz tick from `Examples/DeformableBenchmark.jsonl` (the `s
 | The same cloth asleep | 1,681 | 0.02 ms | 0.8 ms |
 | 100-segment rope swinging a 5 kg box | 101 | 0.05 ms | 1.7 ms |
 | Soft ball landing on a floor | 926 | 0.71 ms | 36 ms |
-| 20×20 cloth draping over a soft-body sphere (`collideOthers`) | 441 + 482 | 2.07 ms | — |
-| 16×16 cloth curtain tearing under a projectile | 289 | 0.19 ms | — |
+| 20×20 cloth draping over a soft-body sphere (`collideOthers`) | 441 + 482 | 2.07 ms | - |
+| 16×16 cloth curtain tearing under a projectile | 289 | 0.19 ms | - |
 
 A tick is 16.7 ms. Cost grows in proportion to particles and to `substeps`. Debug builds are 30 to 50 times slower than release for this code, so use a release build for anything but a small deformable.
 
