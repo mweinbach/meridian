@@ -84,6 +84,21 @@ enum StudioError: LocalizedError {
     @Published var transform: TransformSession? { didSet { invalidate() } }
     /// How the selected object is shaded while modeling. Kept with the workspace, never in the scene.
     @Published var modelingView = ModelingView() { didSet { if modelingView != oldValue { modelingViewChanged() } } }
+    private var lastViewportRender = ViewportRenderSettings()
+    /// Session-only viewport rendering mode and path-trace settings. Never saved in the scene.
+    @Published var viewportRender = ViewportRenderSettings() {
+        didSet {
+            let clamped = viewportRender.clamped()
+            if viewportRender != clamped { viewportRender = clamped; return }
+            if viewportRender != lastViewportRender {
+                let previous = lastViewportRender
+                lastViewportRender = viewportRender
+                viewportRenderChanged(from: previous)
+            }
+        }
+    }
+    /// Progressive path-trace progress, observed only by the compact readout pill.
+    let pathTraceStatus = ViewportPathTraceStatus()
     /// Polygon edit mode for the selected object's shape. Never part of the saved scene.
     @Published var meshEdit: MeshEdit? { didSet { invalidate() } }
     @Published var physicsTools = PhysicsTools() { didSet { invalidate() } }
@@ -250,6 +265,10 @@ enum StudioError: LocalizedError {
         documentBytes = url.flatMap { try? Data(contentsOf: $0) }
         self.root = root
         modelingView = ModelingViewFile.read(in: root) ?? ModelingView()
+        if viewportRender.mode == .pathTrace {
+            viewport?.resetPathTracer()
+            pathTraceStatus.update(completed: 0, target: viewportRender.samples)
+        }
         sceneName = name
         history.clear()
         historyNotice = nil

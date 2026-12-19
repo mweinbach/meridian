@@ -4,7 +4,7 @@ import AppKit
 import Meridian
 import SwiftUI
 
-private let usage = "Usage: meridian-studio [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME [--pose BONE]] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--metalfx]"
+private let usage = "Usage: meridian-studio [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME [--pose BONE]] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--raytrace [--samples N]] [--metalfx]"
 
 private struct Options {
     var scene: URL?
@@ -19,6 +19,8 @@ private struct Options {
     var sculpt = false
     var selection: String?
     var pose: String?
+    var raytrace = false
+    var samples: Int?
     var metalFX = false
 
     init() throws {
@@ -56,6 +58,12 @@ private struct Options {
             case "--pose":
                 guard let name = args.next(), !name.isEmpty else { throw StudioError.message(usage) }
                 pose = name
+            case "--raytrace": raytrace = true
+            case "--samples":
+                guard let text = args.next(), let n = Int(text), ViewportRenderSettings.sampleRange.contains(n) else {
+                    throw StudioError.message("Use --samples N with an integer in \(ViewportRenderSettings.sampleRange).")
+                }
+                samples = n
             case "--metalfx": metalFX = true
             case "--help", "-h": print(usage); exit(EXIT_SUCCESS)
             default: throw StudioError.message(usage)
@@ -63,6 +71,7 @@ private struct Options {
         }
         if [world, mission, director, sculpt, selection != nil].filter({ $0 }).count > 1 { throw StudioError.message(usage) }
         if pose != nil && selection == nil { throw StudioError.message(usage) }
+        if samples != nil && !raytrace { throw StudioError.message(usage) }
         let capturing = sequence != nil || physics
         if capturing && smoke == nil || (probe != nil || ticks != nil) && !capturing ||
             physics && (mission || director || sculpt) {
@@ -135,6 +144,10 @@ private func fail(_ error: Error) -> Never {
             }
         }
         if options.metalFX { editor.renderScale = 0.75 }
+        if options.raytrace {
+            let count = options.samples ?? (options.smoke == nil ? 64 : ViewportRenderSettings.defaultSmokeSamples)
+            editor.viewportRender = ViewportRenderSettings(mode: .pathTrace, samples: count)
+        }
         let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
         let width = min(1470, max(1060, visible.width - 70))
         let height = min(925, max(640, visible.height - 82))
@@ -158,6 +171,7 @@ private func fail(_ error: Error) -> Never {
         window.center()
         if let url = options.smoke {
             window.contentView?.layoutSubtreeIfNeeded()
+            if options.raytrace { editor.viewport?.setDisplayPaused(true) }
             Task { [weak self] in
                 do {
                     try await Task.sleep(for:.milliseconds(650))
@@ -186,7 +200,10 @@ private func fail(_ error: Error) -> Never {
                         }
                     }
                     try await capture(url)
-                    print("Meridian Studio · \(renderer.name) · \(url.path)")
+                    let label = options.raytrace && !editor.playing
+                        ? "Metal path tracing · \(editor.viewportRender.samples) spp"
+                        : renderer.name
+                    print("Meridian Studio · \(label) · \(url.path)")
                     NSApp.terminate(nil)
                 } catch { fail(error) }
             }
