@@ -185,6 +185,7 @@ struct Workspace: View {
             Text(editor.sceneName).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
             if editor.dirty { Circle().fill(Ink.gold).frame(width: 6, height: 6).help("Unsaved changes") }
             Spacer(minLength: 12)
+            ViewportRenderBar(editor: editor)
             HStack(spacing: 3) {
                 GlyphButton("folder", "Open scene  ⌘O", action: editor.openPanel)
                 GlyphButton("square.and.arrow.down", "Save scene  ⌘S") { editor.save() }
