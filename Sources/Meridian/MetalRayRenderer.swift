@@ -172,8 +172,8 @@ public final class MetalRayRenderer {
         return try MetalRayDenoise.Targets(program: program, output: image(settings, capture: capture))
     }
 
-    private func encode(_ world: MetalRayWorld, frame: inout FrameUniforms, image: any MTLTexture,
-                        filter: MetalRayDenoise.Targets?,
+    private func encode(_ world: MetalRayWorld, frame: inout FrameUniforms, areaLights: inout AreaLightUniforms,
+                        image: any MTLTexture, filter: MetalRayDenoise.Targets?,
                         from: Int, samples: Int, bounces: Int, y: Int, rows: Int, seed: UInt32 = 0,
                         in command: any MTLCommandBuffer) throws {
         guard let encoder = command.makeComputeCommandEncoder() else { throw MetalFailure("Cannot encode Metal ray tracing") }
@@ -188,6 +188,7 @@ public final class MetalRayRenderer {
         MetalRayEnvironment.bind(environment, to: encoder, empty: world.emptyBuffer)
         var limit = effectiveClamp
         encoder.setBytes(&limit, length: MemoryLayout<Float>.size, index: 14)
+        encoder.setBytes(&areaLights, length: MemoryLayout<AreaLightUniforms>.stride, index: 15)
         encoder.setTexture(image, index: 0)
         encoder.setTexture(panorama ?? world.white, index: 3)
         if !world.isEmpty {
@@ -215,9 +216,10 @@ public final class MetalRayRenderer {
         let output = filter?.output ?? image
         let width = image.width, height = image.height
         var frame = FrameUniforms(rayScene: scene, width: width, height: height)
+        var areaLights = AreaLightUniforms(rayScene: scene)
         // Bound GPU work per command even for large, many-bounce captures. Queue
         // several bands ahead of the GPU; never read intermediate results on CPU.
-        let paths = (1 << 23) / ((bounces + 1) * (1 + scene.lights.count))
+        let paths = (1 << 23) / ((bounces + 1) * (1 + scene.lights.count + scene.areaLights.count))
         let rows = min(height, max(1, paths / width))
         let batch = min(16, max(1, paths / (width * rows)))
         for y in stride(from: 0, to: height, by: rows) {
@@ -226,7 +228,7 @@ public final class MetalRayRenderer {
                 try autoreleasepool {
                     let command = try begin()
                     command.label = "Integrate path samples"
-                    try encode(world, frame: &frame, image: image, filter: filter, from: start,
+                    try encode(world, frame: &frame, areaLights: &areaLights, image: image, filter: filter, from: start,
                                samples: min(samples - start, batch), bounces: bounces, y: y, rows: count, seed: seed,
                                in: command)
                     let last = y + count == height && start + batch >= samples
@@ -278,7 +280,8 @@ public final class MetalRayRenderer {
             && previous.skin == scene.skin
             && previous.shelters == scene.shelters
             && previous.cloudCover == scene.cloudCover && previous.flash == scene.flash
-            && previous.lights == scene.lights && previous.clipBelowWater == scene.clipBelowWater
+            && previous.lights == scene.lights && previous.areaLights == scene.areaLights
+            && previous.clipBelowWater == scene.clipBelowWater
     }
 
     /// Trace one additional sample per frame until the still image reaches the
@@ -317,7 +320,8 @@ public final class MetalRayRenderer {
         let start = restart ? 0 : accumulatedSamples
         if start < samples {
             var frame = FrameUniforms(rayScene: scene, width: width, height: height)
-            try encode(world, frame: &frame, image: history, filter: liveFilter, from: start, samples: 1,
+            var areaLights = AreaLightUniforms(rayScene: scene)
+            try encode(world, frame: &frame, areaLights: &areaLights, image: history, filter: liveFilter, from: start, samples: 1,
                        bounces: bounces, y: 0, rows: height, in: command)
             try liveFilter?.filter(history, samples: start + 1, camera: scene.camera, in: command)
         }
