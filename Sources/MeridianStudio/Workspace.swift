@@ -114,6 +114,8 @@ struct Workspace: View {
                         DirectorPanel(editor: editor, renderer: renderer)
                     } else if editor.shots.showingShots && !editor.playing {
                         ShotPanel(editor: editor)
+                    } else if editor.showingCompositor && !editor.playing {
+                        CompositorPanel(editor: editor)
                     } else if editor.playing, let mission = editor.game.mission {
                         MissionRun(editor: editor, mission: mission)
                     } else if editor.posed != nil {
@@ -198,6 +200,10 @@ struct Workspace: View {
                 GlyphButton("film.stack", "Sequences  ⇧⌘K", active: editor.showingDirector, action: editor.toggleDirector)
                 GlyphButton("timeline.selection", "Timeline  ⇧⌘T", active: editor.showingTimeline, action: editor.toggleTimeline)
                 ShotButtons(editor: editor)
+                GlyphButton("camera.filters", "Look & Grade", active: editor.showingCompositor) {
+                    editor.showingCompositor.toggle()
+                    if editor.showingCompositor { editor.showingDirector = false; editor.shots.showingShots = false }
+                }
             }.disabled(editor.playing)
             RenderButton(editor: editor, renderer: renderer)
             Divider().frame(height: 22).padding(.horizontal, 7)
