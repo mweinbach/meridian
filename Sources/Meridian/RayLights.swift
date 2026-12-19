@@ -6,11 +6,11 @@ struct RayVertex {
     let bsdf: RayBSDF
     let foliage: Bool
 
-    init(position: V3, face: V3, view: V3, surface: SoftwareSurface, kind: SurfaceKind) {
+    init(position: V3, face: V3, view: V3, surface: SoftwareSurface, kind: SurfaceKind, frontFace: Bool = true) {
         self.position = position
         self.face = face
         epsilon = max(0.00001, max(abs(position.x), abs(position.y), abs(position.z)) * (12 * Float.ulpOfOne))
-        bsdf = RayBSDF(surface, view: view, water: kind == .water || kind == .liquid)
+        bsdf = RayBSDF(surface, view: view, water: kind == .water || kind == .liquid, face: face, frontFace: frontFace)
         foliage = kind == .foliage
     }
 
@@ -19,7 +19,7 @@ struct RayVertex {
     }
 
     func response(_ light: V3) -> (factor: V3, pdf: Float) {
-        if dot(face, light) > 0 || bsdf.character.active { return bsdf.evaluate(light) }
+        if dot(face, light) > 0 || bsdf.character.active || bsdf.principled != nil { return bsdf.evaluate(light) }
         guard foliage else { return (.zero, 0) }
         let forward = saturate(-dot(bsdf.view, light))
         let through = saturate(-dot(bsdf.frame.z, light)) * (0.35 + 0.65 * forward * forward)
@@ -79,14 +79,13 @@ struct RayLights: Sendable {
         return color * weight(previousPDF, against: lightPDF)
     }
 
-    private func visible(_ world: RayWorld, _ vertex: RayVertex, _ light: V3, _ target: V3) -> Bool {
-        let origin = vertex.offset(toward: light)
+    private func transmittance(_ world: RayWorld, _ origin: V3, _ epsilon: Float, _ target: V3) -> V3 {
         let segment = target - origin
         let distance = length(segment)
-        let margin = max(vertex.epsilon, distance * (12 * Float.ulpOfOne))
-        if distance <= margin { return true }
-        return !world.occluded(origin: origin, direction: segment / distance, minimum: 0,
-                               maximum: distance - margin, skipWater: true)
+        let margin = max(epsilon, distance * (12 * Float.ulpOfOne))
+        if distance <= margin { return V3(repeating: 1) }
+        return world.shadowTransmittance(origin: origin, direction: segment / distance, minimum: 0,
+                                         maximum: distance - margin, skipWater: true)
     }
 
     func direct(_ world: RayWorld, _ v: RayVertex, _ rng: inout RaySampler, last: Bool) -> V3 {
@@ -96,9 +95,10 @@ struct RayLights: Sendable {
             // integrated irradiance, so disc radiance and the PDF cancel.
             let direction = sun.world(RayFrame.spherical(1 - sunSpread * rng.next(), 2 * .pi * rng.next()))
             let factor = v.response(direction).factor
-            if factor != .zero && !world.occluded(origin: v.offset(toward: direction), direction: direction,
-                                                 minimum: 0, maximum: .infinity, skipWater: true) {
-                result += factor * sunColor
+            if factor != .zero {
+                let pass = world.shadowTransmittance(origin: v.offset(toward: direction), direction: direction,
+                                                     minimum: 0, maximum: .infinity, skipWater: true)
+                if pass != .zero { result += factor * sunColor * pass }
             }
         }
         for point in points {
@@ -110,8 +110,10 @@ struct RayLights: Sendable {
             let cone = point.weight(towardLight: direction)
             guard cone > 0 else { continue }
             let factor = v.response(direction).factor
-            guard factor != .zero, visible(world, v, direction, point.center) else { continue }
-            result += factor * point.radiance * (cone * falloff * falloff / max(0.01, squared))
+            guard factor != .zero else { continue }
+            let pass = transmittance(world, v.offset(toward: direction), v.epsilon, point.center)
+            guard pass != .zero else { continue }
+            result += factor * point.radiance * pass * (cone * falloff * falloff / max(0.01, squared))
         }
         guard sampling else { return result }
         if total > 0 { result += areaLight(world, v, &rng, last: last) }
@@ -119,15 +121,27 @@ struct RayLights: Sendable {
         return result
     }
 
+    /// Direct lighting at a subsurface random-walk exit point using unit-albedo Lambertian exit
+    /// (MIS-weighted against `nl / pi`, matching the cosine-hemisphere continuation ray).
+    func directLambert(_ world: RayWorld, position: V3, face: V3, normal: V3, _ rng: inout RaySampler, last: Bool) -> V3 {
+        var matte = Material(color: V3(repeating: 1), metallic: 0, roughness: 1, specular: 0)
+        matte.opacity = nil
+        let surface = SoftwareSurface(matte, normal, SoftwareUV(uv: .zero, dx: .zero, dy: .zero))
+        let vertex = RayVertex(position: position, face: face, view: normal, surface: surface, kind: .standard)
+        return direct(world, vertex, &rng, last: last)
+    }
+
     private func imageLight(_ environment: RayEnvironment, _ world: RayWorld, _ v: RayVertex,
                             _ rng: inout RaySampler, last: Bool) -> V3 {
         let (direction, pdf) = environment.sample(&rng)
         guard pdf > 0 else { return .zero }
         let response = v.response(direction)
-        guard response.factor != .zero, !world.occluded(origin: v.offset(toward: direction), direction: direction,
-                                                        minimum: 0, maximum: .infinity, skipWater: true) else { return .zero }
+        guard response.factor != .zero else { return .zero }
+        let pass = world.shadowTransmittance(origin: v.offset(toward: direction), direction: direction,
+                                             minimum: 0, maximum: .infinity, skipWater: true)
+        guard pass != .zero else { return .zero }
         let mis: Float = last ? 1 : weight(pdf, against: response.pdf)
-        return response.factor * environment.lighting.radiance(direction) * (mis / pdf)
+        return response.factor * environment.lighting.radiance(direction) * pass * (mis / pdf)
     }
 
     private func areaLight(_ world: RayWorld, _ v: RayVertex, _ rng: inout RaySampler, last: Bool) -> V3 {
@@ -160,10 +174,12 @@ struct RayLights: Sendable {
         let edge1 = draw.transform(b.position - a.position) - draw.offset
         let edge2 = draw.transform(c.position - a.position) - draw.offset
         let cosine = abs(dot(direction, cross(edge1, edge2))) / (2 * patch.area)
-        guard cosine > 0, visible(world, v, direction, target) else { return .zero }
+        guard cosine > 0 else { return .zero }
+        let pass = transmittance(world, v.offset(toward: direction), v.epsilon, target)
+        guard pass != .zero else { return .zero }
         let density = emitters.densities[Int(table.first) + Int(patch.triangle) * table.stride + Int(patch.cell)]
         let pdf = (density / total) * squared / cosine
         let mis: Float = last ? 1 : weight(pdf, against: response.pdf)
-        return response.factor * emitted * (mis / pdf)
+        return response.factor * emitted * pass * (mis / pdf)
     }
 }

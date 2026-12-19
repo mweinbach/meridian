@@ -164,6 +164,9 @@ struct RayPass: Sendable {
         var water: V3?
         let freshwater = V3(0.89, 0.41, 0.34)
         var extinction = freshwater
+        var inGlass = false
+        var glassSigma = V3.zero
+        var passthroughs = 0
         var depth = reflected == nil ? 0 : 1
         var lower = minimum, upper = maximum, traveled: Float = 0
         var foamBed: Float?
@@ -182,7 +185,11 @@ struct RayPass: Sendable {
                 limit.arrived(radiance)
                 break
             }
-            if let water {
+            if inGlass {
+                if glassSigma != .zero {
+                    throughput *= PrincipledMath.exp3(glassSigma * -segment)
+                }
+            } else if let water {
                 // The refracted segment measures the actual distance to the bed.
                 let a = extinction * -segment
                 let transmission = V3(expf(a.x), expf(a.y), expf(a.z))
@@ -197,6 +204,15 @@ struct RayPass: Sendable {
             if throughput == .zero { break }
             let position = origin + direction * hit.distance
             let draw = world.draws[hit.draw], material = draw.material
+            if let op = material.opacity, op < 1, rng.next() >= op {
+                passthroughs += 1
+                if passthroughs > 32 { break }
+                width += divergence * segment
+                traveled = hit.distance
+                lower = hit.distance.nextUp
+                if lower >= upper { break }
+                continue
+            }
             if depth == 0, pane.radius > 0, material.kind != .glass {
                 pane.radius *= segment / hit.distance
             }
@@ -227,7 +243,7 @@ struct RayPass: Sendable {
             let surface = SoftwareSurface.traced(hit, draw: draw, view: view, position: position,
                                                  footprint: width, lighting: lighting)
             let vertex = RayVertex(position: position, face: hit.geometric, view: view,
-                                   surface: surface, kind: material.kind)
+                                   surface: surface, kind: material.kind, frontFace: hit.frontFace)
             let emitted = material.tracedEmission(hit, draw: draw, direction: direction, footprint: width,
                                                   primary: previousPDF == 0 && depth == 0)
             let emission = lights.emission(emitted, hit: hit, view: view, previousPDF: previousPDF)
@@ -306,6 +322,69 @@ struct RayPass: Sendable {
                 } else if material.kind == .liquid {
                     throughput *= surface.occlusion
                 }
+            } else if let principled = vertex.bsdf.principled {
+                let event = principled.sample(&rng)
+                switch event.kind {
+                case .none:
+                    throughput = .zero
+                case .reflect:
+                    direction = event.direction
+                    throughput *= event.weight * (principled.interiorExit ? 1 : bounceWeight)
+                    previousPDF = event.pdf
+                    divergence = max(divergence, event.alpha)
+                    limit.bounced(blurry: event.blurry)
+                    origin = vertex.offset(toward: direction)
+                case .transmit:
+                    direction = event.direction
+                    throughput *= event.weight * (event.exitsMedium ? 1 : bounceWeight)
+                    previousPDF = 0
+                    divergence = max(divergence, event.alpha)
+                    limit.bounced(blurry: event.blurry)
+                    if event.entersMedium {
+                        inGlass = true
+                        glassSigma = principled.params.extinction
+                    } else if event.exitsMedium {
+                        inGlass = false
+                        glassSigma = .zero
+                    }
+                    origin = vertex.offset(toward: direction)
+                case .subsurface:
+                    throughput *= event.weight * bounceWeight
+                    if let exit = randomWalk(draw: hit.draw, start: vertex.offset(toward: event.direction),
+                                             direction: event.direction, base: principled.base,
+                                             params: principled.params, &rng) {
+                        throughput *= exit.weight
+                        // The continuation ray runs on the next iteration (depth + 1 <= bounces),
+                        // so keep MIS enabled (`last: false`).
+                        radiance += throughput * lights.directLambert(world, position: exit.position, face: exit.face,
+                                                                      normal: exit.normal, &rng, last: false)
+                        let exitFrame = RayFrame(exit.normal)
+                        let u1 = rng.next(), u2 = rng.next()
+                        direction = exitFrame.world(RayFrame.spherical(sqrtf(u1), (2 * Float.pi) * u2))
+                        let nl = dot(exit.normal, direction)
+                        if nl <= 1e-5 || dot(exit.face, direction) <= 0 {
+                            throughput = .zero
+                        } else {
+                            previousPDF = nl / Float.pi
+                            divergence = max(divergence, 0.5)
+                            limit.bounced(blurry: true)
+                            origin = exit.position + exit.face * exit.epsilon
+                        }
+                    } else {
+                        throughput = .zero
+                    }
+                }
+                if throughput == .zero { break }
+                if depth >= 2 {
+                    let survive = min(0.95, max(0.05, throughput.max()))
+                    if rng.next() >= survive { break }
+                    throughput /= survive
+                }
+                depth += 1
+                lower = 0
+                upper = .infinity
+                traveled = 0
+                continue
             } else {
                 let event = vertex.bsdf.sample(&rng)
                 direction = normalized(event.direction)
@@ -330,5 +409,53 @@ struct RayPass: Sendable {
             traveled = 0
         }
         return limit.settled(radiance)
+    }
+
+    /// Isotropic random-walk subsurface scattering inside the struck draw using
+    /// Chiang single-scattering albedo and per-channel hero-wavelength MIS.
+    private func randomWalk(draw: Int, start: V3, direction initialDir: V3, base: V3,
+                            params: PrincipledParams, _ rng: inout RaySampler)
+        -> (position: V3, face: V3, normal: V3, epsilon: Float, weight: V3)? {
+        let scaled = params.subsurfaceRadius * params.subsurfaceScale
+        let mfp = V3(max(1e-4, scaled.x), max(1e-4, scaled.y), max(1e-4, scaled.z))
+        let sigmaT = V3(1 / mfp.x, 1 / mfp.y, 1 / mfp.z)
+        let albedo = PrincipledMath.subsurfaceSingleScatterAlbedo(base)
+        var pos = start, dir = initialDir
+        var walk = V3(repeating: 1)
+        for stepIndex in 0..<24 {
+            let sumW = walk.x + walk.y + walk.z
+            guard sumW > 1e-6, sumW.isFinite else { return nil }
+            let chW = walk * (1 / sumW)
+            let pick = rng.next()
+            let sigma = pick < chW.x ? sigmaT.x : (pick < chW.x + chW.y ? sigmaT.y : sigmaT.z)
+            let dist = -logf(max(1e-6, 1 - rng.next())) / sigma
+            if let hit = world.hit(origin: pos, direction: dir, minimum: 0, maximum: dist) {
+                guard hit.draw == draw else { return nil }
+                let trans = PrincipledMath.exp3(sigmaT * -hit.distance)
+                let pdf = max(1e-12, dot(chW, trans))
+                walk *= trans * (1 / pdf)
+                guard walk.x.isFinite && walk.y.isFinite && walk.z.isFinite else { return nil }
+                let exitPos = pos + dir * hit.distance
+                let exitFace = -hit.geometric
+                let exitNormal = -hit.normal
+                let eps = max(0.00001, max(abs(exitPos.x), abs(exitPos.y), abs(exitPos.z)) * (12 * Float.ulpOfOne))
+                return (exitPos, exitFace, exitNormal, eps, walk)
+            }
+            let trans = PrincipledMath.exp3(sigmaT * -dist)
+            let st = sigmaT * trans
+            let pdf = max(1e-12, dot(chW, st))
+            walk *= albedo * st * (1 / pdf)
+            guard walk.x.isFinite && walk.y.isFinite && walk.z.isFinite else { return nil }
+            pos += dir * dist
+            if stepIndex >= 6 {
+                let survive = min(0.95, max(0.05, walk.max()))
+                if rng.next() >= survive { return nil }
+                walk /= survive
+            }
+            let cosT = 1 - 2 * rng.next()
+            let phi = (2 * Float.pi) * rng.next()
+            dir = RayFrame.spherical(cosT, phi)
+        }
+        return nil
     }
 }

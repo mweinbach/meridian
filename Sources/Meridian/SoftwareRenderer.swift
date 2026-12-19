@@ -33,11 +33,16 @@ public final class SoftwareRenderer: Sendable {
     private func pass(_ scene: RenderScene, _ view: Projection, shadows: SoftwareShadows?,
                       reflection: HDRFrame?, emitters: SoftwareEmitters?, exposure: Float) -> HDRFrame {
         let visible = scene.visibleDraws(aspect: view.aspect, height: view.height)
-        let foam = Draw.whitewater(in: visible, forward: view.forward)
-        let draws = foam.isEmpty ? visible : visible.filter { $0.material.kind != .whitewater } + foam
+        let translucent = visible.filter { $0.material.isPrincipledTranslucent }
+            .sorted { dot($0.offset, view.forward) > dot($1.offset, view.forward) }
+        let baseVisible = translucent.isEmpty ? visible : visible.filter { !$0.material.isPrincipledTranslucent }
+        let foam = Draw.whitewater(in: baseVisible, forward: view.forward)
+        let draws = foam.isEmpty ? baseVisible : baseVisible.filter { $0.material.kind != .whitewater } + foam
         let coastal = scene.ocean.map { $0.hasCoastalSurface && scene.camera.position.y > $0.level } ?? false
+        let wet = (scene.weather?.wetness ?? 0) > 0.001
         let batch = Batch(view, draws, softContact: !foam.isEmpty && coastal && draws.contains { $0.material.kind == .water },
-                          wet: (scene.weather?.wetness ?? 0) > 0.001)
+                          wet: wet)
+        let transBatch = translucent.isEmpty ? nil : Batch(view, translucent, softContact: false, wet: wet)
         let frost = SoftwareFrost(width: view.width, height: view.height, side: tileSide, draws: draws)
         let lighting = SoftwareLighting(scene, extent: view.extent, shadows: shadows, reflection: reflection,
                                         emitters: emitters)
@@ -45,6 +50,8 @@ public final class SoftwareRenderer: Sendable {
         let grade = scene.clipBelowWater ? nil : scene.effects?.cameraParameters(scene.camera, height: view.height)
         nonisolated(unsafe) let depth = (filter || grade != nil) ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
         defer { depth?.deallocate() }
+        nonisolated(unsafe) let opaqueZ = transBatch != nil ? UnsafeMutablePointer<Float>.allocate(capacity: view.width * view.height) : nil
+        defer { opaqueZ?.deallocate() }
         var views = SoftwareModeling(draws, exposure: exposure, right: view.right, up: view.up, forward: view.forward,
                                      rowStep: view.rowStep, width: view.width, height: view.height)
         let guide = views?.needsGuide == true ? UnsafeMutablePointer<V4>.allocate(capacity: view.width * view.height) : nil
@@ -67,7 +74,7 @@ public final class SoftwareRenderer: Sendable {
             nonisolated(unsafe) let output = buffer.baseAddress!
             let renderTile: @Sendable (Int) -> Void = { tile in
                 batch.render(tile, draws: draws, lighting: lighting, output: output,
-                             opticalDepth: depth, frost: frost, modeling: modeling)
+                             opticalDepth: depth, opaqueDepth: opaqueZ, frost: frost, modeling: modeling)
             }
             #if canImport(Dispatch)
             DispatchQueue.concurrentPerform(iterations: batch.bins.count, execute: renderTile)
@@ -77,14 +84,31 @@ public final class SoftwareRenderer: Sendable {
             frost?.resolve(into: output)
             count = view.width * view.height
         }
+        var composed = pixels
+        if let transBatch, let rawOpaqueZ = opaqueZ {
+            let backdrop = pixels
+            nonisolated(unsafe) let zPtr = UnsafePointer(rawOpaqueZ)
+            composed.withUnsafeMutableBufferPointer { buffer in
+                nonisolated(unsafe) let output = buffer.baseAddress!
+                let passTile: @Sendable (Int) -> Void = { tile in
+                    transBatch.renderTranslucent(tile, draws: translucent, lighting: lighting,
+                                                 backdrop: backdrop, opaqueDepth: zPtr, output: output)
+                }
+                #if canImport(Dispatch)
+                DispatchQueue.concurrentPerform(iterations: transBatch.bins.count, execute: passTile)
+                #else
+                for tile in transBatch.bins.indices { passTile(tile) }
+                #endif
+            }
+        }
         var result: [V3]
         if let depth {
-            let depths = UnsafeBufferPointer(start: depth, count: pixels.count)
-            let graded = grade.map { SceneEffects.finish(pixels, depth: depths, width: view.width, height: view.height, params: $0) } ?? pixels
+            let depths = UnsafeBufferPointer(start: depth, count: composed.count)
+            let graded = grade.map { SceneEffects.finish(composed, depth: depths, width: view.width, height: view.height, params: $0) } ?? composed
             result = filter ? LensFilter.apply(graded, depth: depths, width: view.width, height: view.height,
                                                optics: scene.camera.opticalParameters(height: view.height)) : graded
         } else {
-            result = pixels
+            result = composed
         }
         if !scene.clipBelowWater && scene.bloomEnabled {
             SoftwareBloom.apply(&result, width: view.width, height: view.height)
@@ -294,7 +318,8 @@ private struct Batch {
     }
 
     func render(_ tile: Int, draws: [Draw], lighting: SoftwareLighting, output: UnsafeMutablePointer<V3>,
-                opticalDepth: UnsafeMutablePointer<Float>?, frost: SoftwareFrost?, modeling: SoftwareModeling? = nil) {
+                opticalDepth: UnsafeMutablePointer<Float>?, opaqueDepth: UnsafeMutablePointer<Float>? = nil,
+                frost: SoftwareFrost?, modeling: SoftwareModeling? = nil) {
         let left = (tile % view.columns) * tileSide, top = (tile / view.columns) * tileSide
         let right = min(left + tileSide, view.width), bottom = min(top + tileSide, view.height)
         let layer = tileSide * tileSide
@@ -530,6 +555,9 @@ private struct Batch {
                         let uv = triangles[drop.index].uv(drop.weights, z).uv
                         color = lighting.precipitation(over: color, uv: uv, distance: rayLength * z)
                     }
+                    if let opaqueDepth {
+                        opaqueDepth.advanced(by: pixel).initialize(to: max(closest, pane.depth))
+                    }
                     if let opticalDepth {
                         let z = closest > 0 ? min(65504, 1 / closest) : 65504
                         opticalDepth.advanced(by: pixel).initialize(to: skin ? -z : z)
@@ -537,6 +565,128 @@ private struct Batch {
                     output.advanced(by: pixel).initialize(to: color)
                 }
             }
+            }
+        }
+    }
+
+    private static let frostTaps: [V2] = [
+        V2(0.32, 0.14), V2(-0.18, 0.30), V2(-0.29, -0.19), V2(0.20, -0.28),
+        V2(0.62, -0.12), V2(0.41, 0.49), V2(-0.10, 0.63), V2(-0.56, 0.31),
+        V2(-0.60, -0.22), V2(-0.18, -0.61), V2(0.42, -0.48),
+        V2(0.95, 0.18), V2(0.54, 0.80), V2(-0.24, 0.94), V2(-0.86, 0.45),
+        V2(-0.92, -0.34), V2(-0.36, -0.90), V2(0.44, -0.86), V2(0.88, -0.42)
+    ]
+
+    /// Composite principled translucent (transmissive and/or partial-opacity) draws
+    /// back-to-front over the already-shaded opaque backdrop, one nearest front face per draw.
+    func renderTranslucent(_ tile: Int, draws: [Draw], lighting: SoftwareLighting, backdrop: [V3],
+                           opaqueDepth: UnsafePointer<Float>, output: UnsafeMutablePointer<V3>) {
+        let ids = bins[tile]
+        guard !ids.isEmpty else { return }
+        var drawIDs = [Int]()
+        for id in ids {
+            let d = triangles[id].draw
+            if !drawIDs.contains(d) { drawIDs.append(d) }
+        }
+        drawIDs.sort()
+        let left = (tile % view.columns) * tileSide, top = (tile / view.columns) * tileSide
+        let right = min(left + tileSide, view.width), bottom = min(top + tileSide, view.height)
+        let layer = tileSide * tileSide
+        let w = view.width, h = view.height
+        let wf = Float(w), hf = Float(h)
+        withUnsafeTemporaryAllocation(of: Hit.self, capacity: layer) { hits in
+            hits.initialize(repeating: Hit())
+            defer { hits.deinitialize() }
+            for (pass, drawID) in drawIDs.enumerated() {
+                if pass > 0 { hits.update(repeating: Hit()) }
+                let draw = draws[drawID]
+                let material = draw.material
+                for id in ids where triangles[id].draw == drawID {
+                    triangles[id].rasterize(id, left, top, hits, 0, material, view)
+                }
+                let avgScale = (abs(draw.scale.x) + abs(draw.scale.y) + abs(draw.scale.z)) / 3
+                for y in top..<bottom {
+                    let sy = (1 - (2 * Float(y) + 1) / hf) * view.extent.y
+                    let row = view.forward + view.up * sy
+                    for x in left..<right {
+                        let hit = hits[(y - top) * tileSide + x - left]
+                        guard hit.index >= 0 else { continue }
+                        let pixel = y * w + x
+                        guard hit.depth > opaqueDepth[pixel] else { continue }
+                        let ray = row + view.rayStep * (Float(x) + 0.5 - wf * 0.5)
+                        let rayLength = length(ray)
+                        let direction = ray / rayLength
+                        let z = 1 / hit.depth
+                        let triangle = triangles[hit.index]
+                        let built = triangle.buildSurface(hit.weights, z, draw, lighting, direction, ray, view)
+                        let position = ray * z
+                        let viewDir = -direction
+                        var surface = built.surface
+                        if dot(surface.normal, viewDir) < 0 { surface.normal = -surface.normal }
+                        guard let p = surface.principled else { continue }
+                        let shaded: V3
+                        if p.transmission > 0 && surface.metallic < 1 {
+                            let n = surface.normal
+                            let nv = max(0.001, dot(n, viewDir))
+                            var sx = Float(x), syPix = Float(y)
+                            if !p.thinWalled {
+                                let eta = 1 / p.ior
+                                let sin2T = eta * eta * max(0, 1 - nv * nv)
+                                let refr = sin2T < 1
+                                    ? normalized(n * (eta * nv - sqrtf(1 - sin2T)) - viewDir * eta)
+                                    : direction
+                                let shiftDist = avgScale * 0.65 * nv
+                                let proj = view.project(position + refr * shiftDist)
+                                if proj.z > view.near {
+                                    let qx = (0.5 + 0.5 * proj.x / proj.z) * wf - 0.5
+                                    let qy = (0.5 - 0.5 * proj.y / proj.z) * hf - 0.5
+                                    let ix = max(0, min(w - 1, Int(qx.rounded())))
+                                    let iy = max(0, min(h - 1, Int(qy.rounded())))
+                                    if opaqueDepth[iy * w + ix] < hit.depth {
+                                        sx = qx; syPix = qy
+                                    }
+                                }
+                            }
+                            let cx = max(0, min(w - 1, Int(sx.rounded())))
+                            let cy = max(0, min(h - 1, Int(syPix.rounded())))
+                            var refrColor = backdrop[cy * w + cx]
+                            let centerInvZ = opaqueDepth[cy * w + cx]
+                            let behindZ: Float = centerInvZ > 0 ? 1 / centerInvZ : 65504
+                            let focal = 0.5 * hf / view.extent.y
+                            let spread = 0.105 * p.rawRoughness * p.rawRoughness
+                            let blur = min(11, focal * spread * saturate(1 - z / max(z, behindZ)))
+                            if blur >= 0.5 {
+                                var sum = refrColor
+                                var weight: Float = 1
+                                for tap in Self.frostTaps {
+                                    let tx = max(0, min(w - 1, Int((sx + tap.x * blur).rounded())))
+                                    let ty = max(0, min(h - 1, Int((syPix + tap.y * blur).rounded())))
+                                    if opaqueDepth[ty * w + tx] < hit.depth {
+                                        sum += backdrop[ty * w + tx]
+                                        weight += 1
+                                    }
+                                }
+                                refrColor = sum / weight
+                            }
+                            let lit = lighting.principledSurface(surface, p, position: position, view: viewDir,
+                                                                 draw: draw, emitted: built.emitted,
+                                                                 refracted: refrColor, hasBackdrop: true)
+                            let dist = rayLength * z
+                            let fogged = lighting.fog(lit.front, direction, dist)
+                            let air = lighting.fog(.zero, direction, dist)
+                            shaded = fogged - air * lit.transWeight + lit.transmitted
+                        } else {
+                            let lit = lighting.surface(surface, position: position, view: viewDir,
+                                                       draw: draw, emitted: built.emitted)
+                            shaded = lighting.fog(lit, direction, rayLength * z)
+                        }
+                        if p.opacity < 0.999 {
+                            output[pixel] = mix(output[pixel], shaded, p.opacity)
+                        } else {
+                            output[pixel] = shaded
+                        }
+                    }
+                }
             }
         }
     }
@@ -768,6 +918,13 @@ private extension Triangle {
     /// `facet` is the plane of the triangle for a modeling view that shades flat.
     func shade(_ weights: V3, _ z: Float, _ draw: Draw, _ lighting: SoftwareLighting,
                _ direction: V3, _ ray: V3, _ view: Projection, facet: V3? = nil) -> (light: V3, skin: Bool) {
+        let built = buildSurface(weights, z, draw, lighting, direction, ray, view, facet: facet)
+        return (lighting.surface(built.surface, position: ray * z, view: -direction, draw: draw, emitted: built.emitted),
+                draw.material.kind == .skin && built.surface.character.mask > 0)
+    }
+
+    func buildSurface(_ weights: V3, _ z: Float, _ draw: Draw, _ lighting: SoftwareLighting,
+                      _ direction: V3, _ ray: V3, _ view: Projection, facet: V3? = nil) -> (surface: SoftwareSurface, emitted: V3?) {
         let material = draw.material
         // Normalization cancels the common denominator for the normal.
         var n = facet ?? normalized(n0 * weights.x + n1 * weights.y + n2 * weights.z)
@@ -811,7 +968,6 @@ private extension Triangle {
             let texel = box?.rgb(map) ?? fork?.rgb(map) ?? coords.rgb(map)
             emitted = material.emission * V3(max(0, texel.x), max(0, texel.y), max(0, texel.z))
         }
-        return (lighting.surface(surface, position: position, view: -direction, draw: draw, emitted: emitted),
-                material.kind == .skin && surface.character.mask > 0)
+        return (surface, emitted)
     }
 }

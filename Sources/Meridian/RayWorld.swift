@@ -9,6 +9,8 @@ struct RayHit: Sendable {
     let triangle: Int
     /// The three corners' shares of the hit point.
     let weights: V3
+    /// True when the ray struck the outward-facing side of the triangle.
+    let frontFace: Bool
 }
 
 final class RayMesh: Sendable {
@@ -137,6 +139,14 @@ struct RayWorld: Sendable {
     let draws: [Draw]
     fileprivate let instances: [RayInstance]
     fileprivate let tree: RayBVH
+    let hasTransparentShadows: Bool
+
+    fileprivate init(draws: [Draw], instances: [RayInstance], tree: RayBVH) {
+        self.draws = draws
+        self.instances = instances
+        self.tree = tree
+        hasTransparentShadows = draws.contains { $0.material.hasTransparentShadow }
+    }
 
     /// The nearest surface. `asShadow` passes through what a shadow ray
     /// passes through: glass, foam and water.
@@ -151,6 +161,8 @@ struct RayWorld: Sendable {
         let w = best.weights
         let uv = a.uv * w.x + b.uv * w.y + c.uv * w.z
         var face = draw.transformNormal(cross(b.position - a.position, c.position - a.position))
+        let handed: Float = draw.scale.x * draw.scale.y * draw.scale.z < 0 ? -1 : 1
+        let frontFace = dot(face, direction) * handed <= 0
         if dot(face, direction) > 0 { face = -face }
         // Lakes pack signed bed depth here. Generated oceans carry true
         // surface normals, including the resolved run-up and backwash.
@@ -161,7 +173,8 @@ struct RayWorld: Sendable {
             if dot(normal, direction) > 0 { normal = -normal }
             if dot(normal, face) <= 0 { normal = face }
         }
-        return RayHit(draw: best.draw, distance: limit, normal: normal, uv: uv, geometric: face, triangle: i, weights: w)
+        return RayHit(draw: best.draw, distance: limit, normal: normal, uv: uv, geometric: face,
+                      triangle: i, weights: w, frontFace: frontFace)
     }
 
     func occluded(origin: V3, direction: V3, minimum: Float, maximum: Float) -> Bool {
@@ -171,6 +184,46 @@ struct RayWorld: Sendable {
     func occluded(origin: V3, direction: V3, minimum: Float, maximum: Float, skipWater: Bool) -> Bool {
         var unused = Candidate(), limit = maximum
         return trace(origin, direction, minimum, &limit, any: true, skipWater: skipWater, result: &unused)
+    }
+
+    /// Shadow transmittance along a ray. Returns `(1, 1, 1)` when unoccluded, `.zero` on any opaque
+    /// hit, and the product of per-crossing factors across `opacity < 1` or transmissive surfaces.
+    func shadowTransmittance(origin: V3, direction: V3, minimum: Float, maximum: Float, skipWater: Bool) -> V3 {
+        guard hasTransparentShadows else {
+            return occluded(origin: origin, direction: direction, minimum: minimum, maximum: maximum, skipWater: skipWater)
+                ? .zero : V3(repeating: 1)
+        }
+        guard maximum >= minimum, direction != .zero else { return V3(repeating: 1) }
+        var limit = maximum
+        var pass = V3(repeating: 1)
+        let blocked = tree.visit(RaySlabs(origin, direction), minimum: minimum, maximum: &limit) { index, upperLimit in
+            let instance = instances[index], draw = draws[instance.index]
+            let material = draw.material
+            if material.kind == .glass || material.kind == .whitewater || (skipWater && !material.kind.castsShadow) {
+                return false
+            }
+            let local = instance.inverse(origin - draw.offset), delta = instance.inverse(direction)
+            let ray = TriangleRay(local, delta)
+            let mesh = instance.geometry.mesh
+            let transparent = material.hasTransparentShadow
+            return instance.geometry.tree.visit(RaySlabs(local, delta), minimum: minimum, maximum: &upperLimit) { i, upper in
+                let a = mesh.vertices[Int(mesh.indices[i])], b = mesh.vertices[Int(mesh.indices[i + 1])]
+                let c = mesh.vertices[Int(mesh.indices[i + 2])]
+                guard let (_, w) = ray.intersect(a.position, b.position, c.position, minimum, upper) else { return false }
+                if material.alphaCutoff > 0, let map = material.albedo {
+                    let uv = a.uv * w.x + b.uv * w.y + c.uv * w.z
+                    if map.sample(uv, lod: 0).w < material.alphaCutoff { return false }
+                }
+                if !transparent {
+                    pass = .zero
+                    return true
+                }
+                let raw = draw.transformNormal(cross(b.position - a.position, c.position - a.position))
+                pass *= PrincipledMath.shadowPass(material: material, cosTheta: dot(raw, direction), scale: draw.scale)
+                return pass.max() < 0.001
+            }
+        }
+        return blocked ? .zero : pass
     }
 
     func foamBed(origin: V3, direction: V3, minimum: Float, maximum: Float) -> Float {
