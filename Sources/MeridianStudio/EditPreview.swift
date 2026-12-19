@@ -30,9 +30,16 @@ import Meridian
     var tick: Int { player.tick }
     var duration: Int { player.duration }
 
+    /// True when the current tick has an active grade or overlay that must be
+    /// composited through `EditMixView` rather than drawn as a raw single clip.
+    var needsComposite: Bool {
+        player.hasActiveGrade() || !EditOverlayRenderer.active(cut.overlays, at: tick).isEmpty
+    }
+
     /// The clip that fills the frame alone at full weight, which the viewport
-    /// draws directly; nil inside a dissolve or fade, which must be mixed.
+    /// draws directly; nil inside a dissolve, fade, grade or overlay, which must be mixed.
     var single: (clip: Int, game: Game)? {
+        guard !needsComposite else { return nil }
         let layers = player.layers
         guard layers.count == 1, layers[0].weight == 1, let game = try? player.game(clip: layers[0].clip) else { return nil }
         return (layers[0].clip, game)
@@ -88,10 +95,12 @@ import Meridian
         return room <= 0 ? steps : (steps + room - 1) / room
     }
 
-    /// The mixed scene-linear frame at the playhead, with each shot's exposure,
-    /// as an edit render mixes it. `view` frames each clip's camera.
-    func picture(_ renderer: FrameRenderer, settings: RenderSettings, view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
-        try player.picture(renderer, settings: settings, display: true, fresh: false, view: view)
+    /// The mixed scene-linear frame at the playhead, with each shot's exposure
+    /// and active grades, as an edit render mixes it. `view` frames each clip's camera.
+    func picture(_ renderer: FrameRenderer, settings: RenderSettings, assetRoot: URL? = nil,
+                 view: (Camera) -> Camera = { $0 }) throws -> HDRFrame {
+        try player.picture(renderer, settings: settings, display: true, fresh: false,
+                           frameIndex: tick, assetRoot: assetRoot, view: view)
     }
 }
 #endif

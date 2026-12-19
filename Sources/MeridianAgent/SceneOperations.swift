@@ -227,7 +227,7 @@ extension Arguments {
                 case "shots":
                     for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.shot, at: "shots[\(i)]") }
                 case "tracks", "channels",
-                     "keys" where path.hasPrefix("channels"):
+                     "keys" where path.hasPrefix("channels") || path.hasSuffix(".gainCurve"):
                     let schema = name == "tracks" ? Catalog.propertyTrack : (name == "channels" ? Catalog.curve : Catalog.curveKey)
                     for (i, entry) in try args.array(name).enumerated() {
                         try validate(entry, operation: schema, at: "\(name)[\(i)]")
@@ -246,6 +246,12 @@ extension Arguments {
                     }
                 case "clips" where path == "edit":
                     for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editClip, at: "clips[\(i)]") }
+                case "overlays" where path == "edit":
+                    for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editOverlay, at: "overlays[\(i)]") }
+                case "audioTracks" where path == "edit":
+                    for (i, entry) in try args.array(name).enumerated() { try validate(entry, operation: Catalog.editAudioClip, at: "audioTracks[\(i)]") }
+                case "gainCurve" where path.hasPrefix("audioTracks["):
+                    try validate(item, operation: Catalog.curve, at: nested)
                 case "actors", "clips", "reaches":
                     guard case .object(let tracks) = item else { throw Fault("\(name) must be an object") }
                     let schema = name == "actors" ? Catalog.actorKey : (name == "clips" ? Catalog.animationKey : Catalog.reachTrack)
