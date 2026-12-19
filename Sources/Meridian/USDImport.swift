@@ -151,10 +151,18 @@ struct USDImportPlan {
             let (color, intensity) = lightColor(prim)
             let direction = world.z / max(1e-12, (world.z * world.z).sum().squareRoot())
             sun = (V3(direction), color * intensity)
-        case "SphereLight", "DiskLight", "RectLight", "CylinderLight":
+        case "SphereLight":
             guard options.lights else { break }
-            if prim.type != "SphereLight" { report.warnings.append("\(prim.path): \(prim.type) approximated as a point light") }
-            try importLight(prim, world: world, owner: parent)
+            let treatAsPoint = source.number(prim, "treatAsPoint").map { $0 != 0 }
+            let hasRadius = (source.number(prim, "inputs:radius") ?? 0) > 0
+            if treatAsPoint != true && hasRadius {
+                try importAreaLight(prim, world: world, owner: parent)
+            } else {
+                try importLight(prim, world: world, owner: parent)
+            }
+        case "DiskLight", "RectLight", "CylinderLight":
+            guard options.lights else { break }
+            try importAreaLight(prim, world: world, owner: parent)
         case "DomeLight" where options.dome && options.lights:
             try importDome(prim, world: world)
         case "DomeLight":

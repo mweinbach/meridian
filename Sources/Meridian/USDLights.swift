@@ -39,6 +39,9 @@ enum USDLights {
         out.line("float inputs:radius = 0.05")
         out.line("bool treatAsPoint = 1")
         out.line("custom float meridian:range = \(USDNumber.text(light.radius))")
+        if let casts = light.castsShadow {
+            out.line("custom bool meridian:castsShadow = \(casts ? 1 : 0)")
+        }
         if let cone = light.cone {
             out.line("float inputs:shaping:cone:angle = \(USDNumber.text(cone.outer * 180 / .pi))")
             out.line("float inputs:shaping:cone:softness = \(USDNumber.text((cone.outer - cone.inner) / max(cone.outer, 0.001)))")
@@ -48,6 +51,78 @@ enum USDLights {
             out.line("matrix4d xformOp:transform = \(USDAffine(x: D3(1, 0, 0), y: D3(0, 1, 0), z: D3(0, 0, 1), t: light.position).text)")
         }
         out.line("uniform token[] xformOpOrder = [\"xformOp:transform\"]")
+        out.close()
+    }
+
+    static func areaPrimType(_ shape: AreaLightShape) -> String {
+        switch shape {
+        case .rectangle: return "RectLight"
+        case .disk: return "DiskLight"
+        case .sphere: return "SphereLight"
+        case .tube: return "CylinderLight"
+        }
+    }
+
+    static func area(_ light: AreaLight, name: String, meridianId: String? = nil,
+                     transform: USDAffine? = nil, out: inout USDText) {
+        let primType = areaPrimType(light.shape)
+        let hasSpread = (light.shape == .rectangle || light.shape == .disk)
+            && light.spread != nil && (light.spread ?? Float.pi) < Float.pi - 1e-4
+        var meta: [String] = []
+        if let meridianId {
+            meta.append("    customData = {\n        string meridianId = \(USDNumber.quoted(meridianId))\n    }")
+        }
+        if hasSpread {
+            meta.append("    prepend apiSchemas = [\"ShapingAPI\"]")
+        }
+        let header = meta.isEmpty ? "" : " (\n" + meta.joined(separator: "\n") + "\n)"
+        out.open("def \(primType) \(USDNumber.quoted(name))\(header)")
+        let (color, intensity) = split(light.color * light.intensity)
+        out.line("color3f inputs:color = \(USDNumber.tuple(color))")
+        out.line("float inputs:intensity = \(USDNumber.text(intensity))")
+        if light.isNormalized {
+            out.line("bool inputs:normalize = 1")
+        }
+        switch light.shape {
+        case .rectangle:
+            out.line("float inputs:width = \(USDNumber.text(light.width))")
+            out.line("float inputs:height = \(USDNumber.text(light.height))")
+        case .disk:
+            out.line("float inputs:radius = \(USDNumber.text(light.radius))")
+        case .sphere:
+            out.line("float inputs:radius = \(USDNumber.text(light.radius))")
+            out.line("bool treatAsPoint = 0")
+        case .tube:
+            out.line("float inputs:length = \(USDNumber.text(light.width))")
+            out.line("float inputs:radius = \(USDNumber.text(light.radius))")
+        }
+        if hasSpread, let spread = light.spread {
+            let halfDeg = min(90, max(0.01, spread * 0.5 * 180 / .pi))
+            out.line("float inputs:shaping:cone:angle = \(USDNumber.text(halfDeg))")
+            out.line("float inputs:shaping:cone:softness = 1")
+        }
+        if light.isTwoSided {
+            out.line("custom bool meridian:twoSided = 1")
+        }
+        if light.isVisibleInCamera {
+            out.line("custom bool meridian:visibleInCamera = 1")
+        }
+        if let range = light.range {
+            out.line("custom float meridian:range = \(USDNumber.text(range))")
+        }
+        if let casts = light.castsShadow {
+            out.line("custom bool meridian:castsShadow = \(casts ? 1 : 0)")
+        }
+        if let bias = light.shadowBias {
+            out.line("custom float meridian:shadowBias = \(USDNumber.text(bias))")
+        }
+        if light.enabled == false {
+            out.line("custom bool meridian:enabled = 0")
+        }
+        if let transform {
+            out.line("matrix4d xformOp:transform = \(transform.text)")
+            out.line("uniform token[] xformOpOrder = [\"xformOp:transform\"]")
+        }
         out.close()
     }
 
