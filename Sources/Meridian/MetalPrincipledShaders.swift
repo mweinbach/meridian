@@ -116,7 +116,8 @@ float3 pbrShadowPass(Object o, float cosTheta) {
 }
 """
 
-private let meridianPrincipledRaster = """
+func meridianPrincipledRaster(area: Bool = false) -> String {
+    """
 
 float3 pbrEnv(float3 r, float roughness, constant Frame &f, texture2d<float> panorama) {
     if (f.probeGain.w >= 0.0f) {
@@ -186,7 +187,7 @@ float3 pbrRasterBRDF(float3 n, float3 v, float3 l, float nv, float visible,
 float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRough, float3 n, float3 geom,
                         float occlusion, float3 v, float visibility, constant Frame &f, constant Object &o,
                         texture2d<float> atlas, texture2d<float> panorama, texture2d<float> backdrop,
-                        float3 glow, float3 extraEmit) {
+                        float3 glow, float3 extraEmit\(area ? ", constant AreaLights &areaLights, depth2d<float> localShadows" : "")) {
     if (dot(n, v) < 0.0f) n = -n;
     if (dot(geom, v) < 0.0f) geom = -geom;
     float nv = max(0.001f, dot(n, v));
@@ -267,7 +268,7 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
                          hasSSS, sss, wrap, wrapDenom, sssThrough, thinWalled) * f.radiance.xyz;
     uint2 tile = min(uint2(15, 8), uint2(in.clip.xy * f.viewport.xy * float2(16.0f, 9.0f)));
     uint mask = f.tiles[tile.y * 16 + tile.x];
-    while (mask != 0) {
+\(area ? "    float4 localVis = evalLocalShadows(in.relative, geom, areaLights, localShadows);\n" : "")    while (mask != 0) {
         uint i = ctz(mask);
         mask &= mask - 1;
         float4 light = f.lights[i].position;
@@ -277,12 +278,19 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
         float3 l = unit(delta);
         float cone = spotWeight(f.lights[i], l);
         if (cone > 0.0f) {
-            lit += pbrRasterBRDF(n, v, l, nv, 1.0f, diffuseKD, f0Base, f90Base, aB2, visB, tr, eta,
+            lit += pbrRasterBRDF(n, v, l, nv, \(area ? "pointLocalShadow(i, areaLights, localVis)" : "1.0f"), diffuseKD, f0Base, f90Base, aB2, visB, tr, eta,
                                  coat, aC2, visC, sheenColor, alphaS, belowCoat, sheenAtten,
                                  hasSSS, sss, wrap, wrapDenom, sssThrough, thinWalled)
                 * f.lights[i].power.xyz * (cone * fade * fade / max(0.01f, d2));
         }
     }
+\(area ? """
+    if (areaLights.counts.x > 0u) {
+        lit += areaLightPrincipled(n, v, in.relative, nv, diffuseKD, f0Base, f90Base, alphaB, aB2, visB,
+                                   tr, eta, coat, alphaC, aC2, visC, sheenColor, alphaS, belowCoat, sheenAtten,
+                                   areaLights, localVis);
+    }
+""" : "")
     lit += extraEmit * belowCoat + o.emission.xyz * glow;
 
     float z = clamp(dot(in.relative, f.forward.xyz), 0.0001f, 65504.0f);
@@ -350,8 +358,9 @@ float4 pbrRasterSurface(Surface in, float3 rawBase, float metalness, float rawRo
     return float4(min(color, float3(65504.0f)), z);
 }
 """
+}
 
-private func meridianPrincipledFragment(emitters: Bool) -> String {
+func meridianPrincipledFragment(emitters: Bool, area: Bool = false) -> String {
     let emitterArgs = emitters ? """
 constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]],
                         texture2d_array<float> emitterTiles [[texture(13)]],
@@ -365,9 +374,12 @@ constant Emitters &e [[buffer(3)]], depth2d<float> emitterShadows [[texture(12)]
 """ : ""
     return """
 
-fragment float4 \(emitters ? "surfaceLitPrincipled" : "surfacePrincipled")(Surface in [[stage_in]],
+fragment float4 \(emitters ? "surfaceLitPrincipled" : "surfacePrincipled")\(area ? "Area" : "")(Surface in [[stage_in]],
                         constant Frame &f [[buffer(1)]], constant Object &o [[buffer(2)]],
-                        \(emitterArgs)
+                        \(emitterArgs)\(area ? """
+constant AreaLights &areaLights [[buffer(5)]], depth2d<float> localShadows [[texture(14)]],
+                        
+""" : "")
                         texture2d<float> albedo [[texture(0)]], texture2d<float> normals [[texture(1)]],
                         texture2d<float> orm [[texture(2)]], depth2d<float> shadowMap [[texture(3)]],
                         texture2d<float> mirror [[texture(4)]], texture2d<float> atlas [[texture(5)]],
@@ -394,14 +406,14 @@ fragment float4 \(emitters ? "surfaceLitPrincipled" : "surfacePrincipled")(Surfa
     float visibility = sunlight(in.relative, n, f, shadowMap, wideShadow, 0.0f, false);
     float3 extraEmit = float3(0.0f);
 \(emitterEval)    return pbrRasterSurface(in, rawBase, metalness, rawRough, n, geom, occlusion, v,
-                            visibility, f, o, atlas, panorama, backdrop, glow, extraEmit);
+                            visibility, f, o, atlas, panorama, backdrop, glow, extraEmit\(area ? ", areaLights, localShadows" : ""));
 }
 """
 }
 
 /// Standalone pipeline source for draws with active principled PBR material layers.
 /// Compiled lazily so the legacy `surface` pipeline stays untouched and compact.
-let meridianPrincipledSource = meridianMetalHead + meridianPrincipledRaster
+let meridianPrincipledSource = meridianMetalHead + meridianPrincipledRaster(area: false)
     + meridianPrincipledFragment(emitters: false)
     + meridianPrincipledFragment(emitters: true)
 #endif

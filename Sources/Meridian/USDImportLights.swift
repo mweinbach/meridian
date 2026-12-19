@@ -19,6 +19,9 @@ extension USDImportPlan {
         }
         var light = PointLight(position: frame.t, color: color, intensity: intensity,
                                radius: Float(source.number(prim, "meridian:range") ?? 10))
+        if let casts = source.number(prim, "meridian:castsShadow") {
+            light.castsShadow = casts != 0
+        }
         if let angle = source.number(prim, "inputs:shaping:cone:angle"), angle < 90 {
             let outer = Float(min(angle, 89.9) * .pi / 180)
             let softness = Float(source.number(prim, "inputs:shaping:cone:softness") ?? 0)
@@ -29,6 +32,80 @@ extension USDImportPlan {
         }
         guard light.isValid else { report.warnings.append("\(prim.path): light outside the supported range skipped"); return }
         if let i = attach { entities[i].light = light } else { worldLights.append(light) }
+    }
+
+    mutating func importAreaLight(_ prim: USDPrim, world: USDAffine, owner: String?) throws {
+        let mpu = source.metersPerUnit
+        let (color, intensity) = lightColor(prim)
+        let shape: AreaLightShape
+        var width: Float = 1.0
+        var height: Float = 1.0
+        var radius: Float = 0.5
+        switch prim.type {
+        case "RectLight":
+            shape = .rectangle
+            width = Float((source.number(prim, "inputs:width") ?? 1.0) * mpu)
+            height = Float((source.number(prim, "inputs:height") ?? 1.0) * mpu)
+        case "DiskLight":
+            shape = .disk
+            radius = Float((source.number(prim, "inputs:radius") ?? 0.5) * mpu)
+        case "SphereLight":
+            shape = .sphere
+            radius = Float((source.number(prim, "inputs:radius") ?? 0.5) * mpu)
+        case "CylinderLight":
+            shape = .tube
+            width = Float((source.number(prim, "inputs:length") ?? 1.0) * mpu)
+            radius = Float((source.number(prim, "inputs:radius") ?? 0.5) * mpu)
+        default:
+            return
+        }
+        let clampSize: (Float) -> Float = { min(1e4, max(0.001, $0)) }
+        var area = AreaLight(
+            shape: shape,
+            color: color,
+            intensity: intensity,
+            width: clampSize(width),
+            height: clampSize(height),
+            radius: clampSize(radius)
+        )
+        if source.number(prim, "inputs:normalize").map({ $0 != 0 }) == true {
+            area.normalize = true
+        }
+        if (shape == .rectangle || shape == .disk),
+           let angle = source.number(prim, "inputs:shaping:cone:angle"), angle < 89.99 {
+            let fullRad = Float(angle * 2.0 * .pi / 180.0)
+            area.spread = min(Float.pi, max(0.01, fullRad))
+        }
+        if source.number(prim, "meridian:twoSided").map({ $0 != 0 }) == true { area.twoSided = true }
+        if source.number(prim, "meridian:visibleInCamera").map({ $0 != 0 }) == true { area.visibleInCamera = true }
+        if let range = source.number(prim, "meridian:range") {
+            area.range = Float(min(1e6, max(0.01, range)))
+        }
+        if let casts = source.number(prim, "meridian:castsShadow") { area.castsShadow = casts != 0 }
+        if let bias = source.number(prim, "meridian:shadowBias") {
+            area.shadowBias = Float(min(0.1, max(0.0, bias)))
+        }
+        if source.number(prim, "meridian:enabled").map({ $0 == 0 }) == true { area.enabled = false }
+        guard area.isValid else {
+            report.warnings.append("\(prim.path): area light outside the supported range skipped")
+            return
+        }
+        if let owner, let i = entities.firstIndex(where: { $0.id == owner && $0.areaLight == nil }),
+           let p = placed[owner], (p.position - world.t).norm < 1e-4 {
+            entities[i].areaLight = area
+            return
+        }
+        guard let (position, basis, rawScale) = world.decomposed(), position.inWorld else {
+            report.warnings.append("\(prim.path): area light transform outside the world limits skipped")
+            return
+        }
+        let id = uniqueID(prim)
+        var e = Entity(id: id, mesh: "cube", position: position, hidden: true)
+        e.parent = owner
+        e.areaLight = area
+        frames[id] = prim.path
+        place(&e, position: position, basis: basis, scale: rawScale / mpu)
+        entities.append(e)
     }
 
     mutating func importCamera(_ prim: USDPrim, world: USDAffine) throws {

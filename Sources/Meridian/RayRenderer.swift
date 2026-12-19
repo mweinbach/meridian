@@ -176,6 +176,32 @@ struct RayPass: Sendable {
         while depth <= bounces {
             let hit = world.hit(origin: origin, direction: direction, minimum: lower, maximum: upper,
                                 oceanNormals: lighting.bedAbsorption != nil)
+            if lights.hasAreaLights,
+               let area = lights.intersectArea(origin: origin, direction: direction, minimum: lower,
+                                               maximum: hit?.distance ?? upper, primary: depth == 0,
+                                               previousPDF: previousPDF) {
+                if !volumes.isEmpty && !inGlass && water == nil {
+                    let tMin = max(lower, traveled)
+                    if area.distance > tMin {
+                        let (scatter, trans) = volumes.integrate(
+                            origin: origin, direction: direction,
+                            tMin: tMin, tMax: area.distance,
+                            jitter: rng.next()
+                        )
+                        radiance += throughput * scatter
+                        throughput *= trans
+                    }
+                }
+                if fog > 0 && water == nil && !inGlass {
+                    let (haze, tr) = lighting.pathFog(direction, distance: area.distance - traveled,
+                                                      startY: origin.y + direction.y * traveled)
+                    radiance += throughput * (haze + tr * area.radiance)
+                } else {
+                    radiance += throughput * area.radiance
+                }
+                limit.arrived(radiance)
+                break
+            }
             let segment = (hit?.distance ?? upper) - traveled
             if !volumes.isEmpty && !inGlass && water == nil {
                 let (scatter, trans) = volumes.integrate(

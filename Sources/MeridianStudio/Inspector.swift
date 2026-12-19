@@ -328,6 +328,7 @@ struct Inspector: View {
         if CellFracturePanel.shows(item) { CellFracturePanel(editor: editor, item: item) }
         ForceFieldPanel(editor: editor, item: item)
         SmokeVolumePanel(editor: editor, item: item)
+        AreaLightPanel(editor: editor, item: item)
         if let basin = item.basin {
             BasinPanel(editor: editor, id: item.id, settings: basin)
         } else if item.mesh == "cube", item.fracture == nil, item.deformable == nil {
@@ -603,6 +604,9 @@ struct Inspector: View {
             slider("Fog beam", cone.scattering ?? 0, maximum: 8) { value in
                 editor.modifyLight { $0.cone?.scattering = value == 0 ? nil : value }
             }
+            Toggle("Casts shadow", isOn: Binding(get: { light.castsShadow == true }, set: { enabled in
+                editor.modifyLight { $0.castsShadow = enabled ? true : nil }
+            })).controlSize(.small)
             Text("Half angles from the beam axis. The light fades between the two rings.")
                 .foregroundStyle(Ink.muted).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
         }

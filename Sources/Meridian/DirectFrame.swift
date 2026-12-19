@@ -70,6 +70,7 @@ final class DirectFrame {
         try wait()
         let shadows = plan.casters.count + (plan.distantCasters?.count ?? 0)
             + plan.emitters.views.reduce(0) { $0 + $1.casters.count }
+            + plan.areaLights.views.reduce(0) { $0 + $1.casters.count }
         let count = shadows + plan.reflectedDraws.count + plan.draws.count + plan.overlays.count
             + plan.oceans.count + plan.liquids.count + plan.closedLiquids.count + plan.whitewater.count + plan.panes.count
             + plan.translucent.count
@@ -81,7 +82,9 @@ final class DirectFrame {
         let params = outputUniforms + optics + (plan.grade == nil ? 0 : 1)
         let views = 1 + (plan.reflection == nil ? 0 : 1) + (plan.distantCasters == nil ? 0 : 1)
         let bytes = Self.stride(FrameUniforms.self) * views + Self.stride(EmitterUniforms.self) * 2
+            + Self.stride(AreaLightUniforms.self) * 2
             + Self.stride(EmitterFace.self) * plan.emitters.views.count
+            + Self.stride(LocalShadowSlot.self) * plan.areaLights.views.count
             + (Self.stride(ObjectUniforms.self) + (blended ? Self.stride(BoxUniforms.self) : 0)) * count + Self.stride(MetalPost.Uniforms.self) * params
             // A modeling view draws its surface again, and once more for a cavity guide.
             + (Self.stride(ObjectUniforms.self) + Self.stride(ModelingUniforms.self)) * plan.modeled.count * 2

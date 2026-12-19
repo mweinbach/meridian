@@ -25,7 +25,7 @@ import Meridian
         editor.physicsTools.showColliders || editor.physicsTools.joint != nil ||
             editor.selectedIDs.contains {
                 let e = editor.game.entities[$0]
-                return e?.forceField != nil || e?.smokeVolume != nil || e?.smokeEmitter != nil
+                return e?.forceField != nil || e?.smokeVolume != nil || e?.smokeEmitter != nil || e?.areaLight != nil
             }
     }
 
@@ -39,6 +39,7 @@ import Meridian
         ColliderOverlay.draw(editor, view: view)
         ForceFieldOverlay.draw(editor, view: view)
         SmokeVolumeOverlay.draw(editor, view: view)
+        AreaLightOverlay.draw(editor, view: view)
         deformables.draw(view: view)
         guard let (name, joint, handles) = handles, let anchor = view.project(handles.anchor) else { return }
         func point(_ p: V2) -> CGPoint { CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)) }

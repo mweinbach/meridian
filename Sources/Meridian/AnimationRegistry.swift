@@ -91,6 +91,19 @@ public enum AnimationRegistry {
     ] + light.map { $0.lifted("light.", note: " of the attached light", get: { $0.light }, set: { $0.light = $1 }) }
         + rig.map { $0.lifted("camera.", note: " of the camera component", get: { $0.camera }, set: { $0.camera = $1 }) }
         + forceField.map { $0.lifted("forceField.", note: " of the attached force field", get: { $0.forceField }, set: { $0.forceField = $1 }) }
+        + areaLight.map { $0.lifted("areaLight.", note: " of the attached area light", get: { $0.areaLight }, set: { $0.areaLight = $1 }) }
+
+    static let areaLight: [PropertyAccess<AreaLight>] = [
+        scalar("intensity", 0...1e9, "emitted radiance (W/(sr*m^2)), or normalized flux when normalize is true", { $0.intensity }, { $0.intensity = $1 }),
+        triple("color", .color, 0...65504, "linear RGB tint", { $0.color }, { $0.color = $1 }),
+        scalar("width", 0.001...1e4, "rectangle width or tube length in meters", { $0.width }, { $0.width = $1 }),
+        scalar("height", 0.001...1e4, "rectangle height in meters", { $0.height }, { $0.height = $1 }),
+        scalar("radius", 0.001...1e4, "disk, sphere, or tube radius in meters", { $0.radius }, { $0.radius = $1 }),
+        scalar("spread", 0.01...Double.pi, "full beam spread angle in radians for rectangle and disk", kind: .angle,
+               { $0.resolvedSpread }) { $0.spread = $1 },
+        PropertyAccess(AnimatableProperty("enabled", .toggle, 0...1, "1 enables the area light"),
+                       read: { [$0.isEnabled ? 1 : 0] }, write: { $0.enabled = $1[0] >= 0.5 })
+    ]
 
     static let forceField: [PropertyAccess<ForceField>] = [
         PropertyAccess(AnimatableProperty("strength", .scalar, ForceField.strengthRange,

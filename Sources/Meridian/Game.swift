@@ -53,6 +53,8 @@ public struct Entity: Codable, Sendable, Equatable {
     public var smokeVolume: SmokeVolume?
     /// Emitter feeding density, temperature, fuel, and velocity into overlapping smoke domains. Omitted when nil.
     public var smokeEmitter: SmokeEmitter?
+    /// Analytic area light (rectangle, disk, sphere, tube). Omitted when nil.
+    public var areaLight: AreaLight?
     public var retarget: Retarget?
     public var uv: UVMapping?
     public var surface: FootstepSurface?
@@ -228,6 +230,7 @@ public final class Game {
     public var hasFractures: Bool { wallCount > 0 }
     var cellFractureCount = 0
     var forceFieldCount = 0
+    var areaLightCount = 0
     var fractureCache = FractureCache()
     var fractureEvents: [FractureEvent] = []
     var oceanSpray: [HullSplash] = []
@@ -780,6 +783,7 @@ public final class Game {
         try entity.forceField?.validate(for: entity.id)
         try entity.smokeVolume?.validate(for: entity.id)
         try entity.smokeEmitter?.validate(for: entity.id)
+        try entity.areaLight?.validate(for: entity.id)
         try entity.cellFracture?.validate(for: entity.id)
         if let interiorMat = entity.cellFracture?.options.interiorMaterial?.trimmingCharacters(in: .whitespacesAndNewlines),
            !interiorMat.isEmpty, VisualMaterial.named(interiorMat, library: assets.materials) == nil {
@@ -814,6 +818,7 @@ public final class Game {
                old.mesh != entity.mesh || old.parent != entity.parent || old.poseStack != entity.poseStack
                 || (old.light != nil) != (entity.light != nil) || (old.light?.cone != nil) != (entity.light?.cone != nil)
                 || (old.forceField != nil) != (entity.forceField != nil)
+                || (old.areaLight != nil) != (entity.areaLight != nil)
                 || (old.audio != nil) != (entity.audio != nil) || old.camera != entity.camera {
                 driverPlan = try validateDrivers(drivers, entities: entities, assets: assets,
                                                  lights: environment.lights.count, cutscenes: cutscenes)
@@ -936,6 +941,8 @@ public final class Game {
         if old?.cellFracture != nil && entity.cellFracture == nil { cellFractureCount -= 1 }
         if old?.forceField == nil && entity.forceField != nil { forceFieldCount += 1 }
         if old?.forceField != nil && entity.forceField == nil { forceFieldCount -= 1 }
+        if old?.areaLight == nil && entity.areaLight != nil { areaLightCount += 1 }
+        if old?.areaLight != nil && entity.areaLight == nil { areaLightCount -= 1 }
         if old?.forceField != entity.forceField { wakePhysics() }
         if old?.fracture != nil || old?.fragment != nil { fractureCache.remove(entity.id) }
         if entity.moves { moving.insert(entity.id) } else { moving.remove(entity.id) }
@@ -980,6 +987,7 @@ public final class Game {
             if entities[key]?.forceField != nil { forceFieldCount -= 1 }
             if entities[key]?.smokeVolume != nil { smokeVolumeCount -= 1 }
             smokeStates[key] = nil
+            if entities[key]?.areaLight != nil { areaLightCount -= 1 }
             fractureCache.remove(key)
             resetHair(key)
             resetCloth(key)
@@ -1509,6 +1517,7 @@ public final class Game {
             ? avatar?.entity : nil
         var actorMaps = [Texture2D]()
         var knownMaps = Set<ObjectIdentifier>()
+        var areaLights = [SceneAreaLight]()
         func keep(_ map: Texture2D?) {
             if let map, knownMaps.insert(ObjectIdentifier(map)).inserted { actorMaps.append(map) }
         }
@@ -1536,6 +1545,10 @@ public final class Game {
             } else {
                 guard let resolved = entity.resolved(in: entities, models: assets.models, clock: clock) else { continue }
                 entity = resolved
+            }
+            if areaLightCount > 0, let area = entity.areaLight, area.isEnabled,
+               let resolved = SceneAreaLight(id: id, light: area, entity: entity) {
+                areaLights.append(resolved)
             }
             guard entity.hidden != true, entity.camera == nil else { continue }
             if let liquid, entity.liquid != nil, liquid.id == id {
@@ -1612,6 +1625,7 @@ public final class Game {
                                 time: seconds, lights: environment.lights, waterLevel: waterLevel,
                                 weather: environment.weather, cloudOffset: V2(cloudPhase))
         frame.shadowRadius = camera.lens?.shadowRadius ?? environment.shadowRadius
+        if !areaLights.isEmpty { frame.areaLights = SceneAreaLight.active(areaLights, to: camera.position) }
         frame.geometryError = environment.geometryError ?? 1
         frame.emitterBudget = environment.emitterBudget ?? EmitterLights.most
         frame.textureBudgetMiB = environment.textureBudgetMiB
@@ -1929,6 +1943,7 @@ public final class Game {
             try entity.forceField?.validate(for: id)
             try entity.smokeVolume?.validate(for: id)
             try entity.smokeEmitter?.validate(for: id)
+            try entity.areaLight?.validate(for: id)
             try entity.cellFracture?.validate(for: id)
             if let interiorMat = entity.cellFracture?.options.interiorMaterial?.trimmingCharacters(in: .whitespacesAndNewlines),
                !interiorMat.isEmpty, VisualMaterial.named(interiorMat, library: library.materials) == nil {
@@ -2061,6 +2076,7 @@ public final class Game {
         wallCount = snapshot.entities.lazy.filter { $0.fracture != nil }.count
         cellFractureCount = snapshot.entities.lazy.filter { $0.cellFracture != nil }.count
         forceFieldCount = snapshot.entities.lazy.filter { $0.forceField != nil }.count
+        areaLightCount = snapshot.entities.lazy.filter { $0.areaLight != nil }.count
         fractureCache = FractureCache()
         queryCache = RayCache()
         irradiance = nil

@@ -205,6 +205,7 @@ public final class AgentSession {
         if Catalog.deformableCommands[op] != nil { return try deformableOperation(op, a) }
         if Catalog.cellFractureCommands[op] != nil { return try cellFractureOperation(op, a, renderer: renderer) }
         if Catalog.smokeCommands[op] != nil { return try smokeOperation(op, a) }
+        if Catalog.areaLightCommands[op] != nil { return try areaLightOperation(op, a) }
         if Catalog.generatorCommands[op] != nil { return try generatorOperation(op, a) }
         if op == "put" { return try putEntity(a) }
         return try sceneOperation(op, a)
@@ -761,6 +762,9 @@ public final class AgentSession {
         light.intensity = try args.float("intensity", default: light.intensity)
         light.radius = try args.float("radius", default: light.radius)
         light.cone = try args.patch("cone", nil, schema: Catalog.cone)
+        if args.fields["castsShadow"] != nil {
+            light.castsShadow = try args.bool("castsShadow", default: false)
+        }
         return light
     }
 

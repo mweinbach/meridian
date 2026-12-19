@@ -28,8 +28,15 @@ extension RayPass {
         let factor = response.factor * (occlusion / response.pdf)
         guard factor != .zero else { return .zero }
         // Direct samples pass through glass, foam and water, so this ray does too.
-        guard let hit = world.hit(origin: vertex.offset(toward: direction), direction: direction, minimum: 0,
-                                  maximum: .infinity, asShadow: true) else {
+        let origin = vertex.offset(toward: direction)
+        let hit = world.hit(origin: origin, direction: direction, minimum: 0, maximum: .infinity, asShadow: true)
+        if lights.hasAreaLights,
+           let area = lights.intersectArea(origin: origin, direction: direction, minimum: 0,
+                                           maximum: hit?.distance ?? .infinity, primary: false,
+                                           previousPDF: response.pdf) {
+            return factor * area.radiance
+        }
+        guard let hit else {
             guard let sky = lights.environment else { return .zero }
             let weight = lights.environmentWeight(direction, previousPDF: response.pdf)
             return factor * sky.lighting.radiance(direction) * weight

@@ -37,6 +37,7 @@ public final class MCPServer {
         if let tool = Catalog.deformableParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.cellFractureParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.smokeParameter(name, description, operation: operation) { return tool }
+        if let tool = Catalog.areaLightParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.textureGraphParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.generatorParameter(name, description, operation: operation) { return tool }
         if let tool = Catalog.formParameter(name, description, operation: operation) { return tool }
@@ -598,6 +599,7 @@ public final class MCPServer {
         case "direction": shape = vector(3)
         case "inner", "outer": shape = number(0, .pi / 2)
         case "scattering": shape = number(0, 8)
+        case "castsShadow": shape = ["type": .string("boolean")]
         case "steps": shape = ["type": .string("array"), "items": schema(Catalog.step, name: "missionStep"),
                               "maxItems": .integer(Mission.maximumSteps)]
         default: shape["type"] = .string("string")
