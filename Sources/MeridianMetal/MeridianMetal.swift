@@ -10,7 +10,7 @@ Usage: meridian-metal [--scene PATH] [--scale 0.1...4] [--exposure EV] [--edr] [
   [--raytrace | --cpu-trace] [--samples 1...4096] [--bounces 1...16] [--denoise | --raw]
   [--capture PATH.png|PATH.hdr|PATH.pfm|PATH.exr --size WIDTHxHEIGHT] [--portrait] [--hud] [--mute]
   [--sequence NAME [--shot NAME|*] | --edit NAME [--animatic]] [--preset NAME] [--replay PATH.json] [--movie PATH.mp4|PATH.mov --fps 24|25|30|60 --duration SECONDS --shutter DEGREES]
-  [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|pq|hlg|linear]
+  [--codec h264|hevc10|prores422HQ|prores4444] [--transform filmic|filmicRec709|agx|agxPunchy|pq|hlg|linear]
   [--mastering rec709|p3D65|rec2020:BLACK:PEAK] [--light-level MAXCLL:MAXFALL|measure]
   [--frames PATH.####.exr|PATH.####.png --passes depth,normal,albedo,emission,motion,object [--pass-samples 1...256]
    [--exr-compression none|rle|zip|piz] [--exr-type half|float]]

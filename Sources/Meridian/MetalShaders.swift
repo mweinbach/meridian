@@ -33,7 +33,8 @@ struct Object {
     float4 color, emission, inverseScale; // w = metallic, roughness, has normal map
     float4 material; // kind, alpha cutoff, has ORM map, indirect strength
     float4 chartOrigin, chartDensity, chartSize;
-    float4 lights; // the emitter lights fitted to this draw: bits 0-15, then 16-31
+    float4 lights; // emitter lights (xy: bits 0-15, 16-31), principled flags (z), opacity (w)
+    float4 pbr0, pbr1, pbr2, pbr3, pbr4, pbr5; // unread when lights.z == 0
 };
 struct VertexIn {
     float3 position [[attribute(0)]];
@@ -768,6 +769,7 @@ float2 screenPoint(float3 p, constant Frame &f) {
     return 0.5f + 0.5f * float2(dot(p, f.right.xyz) / f.right.w, -dot(p, f.up.xyz) / f.up.w) / max(0.0001f, z);
 }
 \(meridianGlassShader)
+\(meridianPrincipledMath)
 \(meridianLiquidShader)
 float3 liquidLight(thread Finish &s, Surface in, float3 v, constant Frame &f, constant Object &o, texture2d<float> exits,
                    texture2d<float> backdrop, texture2d<float> panorama) {

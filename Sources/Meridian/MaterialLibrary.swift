@@ -85,7 +85,10 @@ extension Game {
         var resolved = appearance(of: entity)
         resolved.physicalMaterial = entity.physicalMaterial
         var (material, neutral) = VisualMaterial.capture(resolved)
-        material.physicalMaterial = entity.visualMaterial.flatMap(visualMaterial(named:))?.physicalMaterial
+        if let bound = entity.visualMaterial.flatMap(visualMaterial(named:)) {
+            material.physicalMaterial = bound.physicalMaterial
+            material.copyLayers(from: bound)
+        }
         try setVisualMaterial(material, named: key)
         neutral.visualMaterial = key
         do { try upsert(neutral) } catch {

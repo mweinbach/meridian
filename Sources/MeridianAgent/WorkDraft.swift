@@ -77,11 +77,14 @@ extension AgentSession {
             "paintSurface", "paintStrokes", "paintInfo", "flattenPaint",
             "generateForm", "formNodes", "sweepMesh", "scatter", "generateGrowth", "curveEdit", "importSVG", "fontInfo",
             "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",
+            "setConstraintInverse", "switchSpace", "setDriver", "removeDriver",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers",
             "bodyJoint", "coupling", "ragdoll",
             "skeleton", "editSkeleton", "bind", "weights", "editWeights", "shapeKey",
             "clothBody", "rope", "softBody", "deformablePins",
-            "generateTrack", "generateClip", "generateTravel", "generateEnvironment", "captureEnvironment"]
+            "fractureMesh", "fractureEntity", "setCellFracture", "clearCellFracture", "setForceField", "clearForceField",
+            "generateTrack", "generateClip", "generateTravel", "generateEnvironment", "captureEnvironment",
+            "setGrade", "clearGrade", "gradeReport", "inspectLUT"]
         for (i, entry) in commands.enumerated() {
             do {
                 let (name, args) = try child.scriptCommand(entry.command, line: entry.line, script: true)

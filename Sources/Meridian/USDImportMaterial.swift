@@ -51,6 +51,28 @@ enum USDImportMaterial {
         var m = VisualMaterial()
         if let shading = source.value(prim, "meridian:shading")?.text { m.shading = ShadingModel(rawValue: shading) }
         m.physicalMaterial = source.value(prim, "meridian:physicalMaterial")?.text
+        func clamped(_ value: Double?, _ range: ClosedRange<Float>) -> Float? {
+            guard let value, value.isFinite else { return nil }
+            return min(range.upperBound, max(range.lowerBound, Float(value)))
+        }
+        func clampedV3(_ value: D3?, _ range: ClosedRange<Float>) -> V3? {
+            guard let value, value.x.isFinite, value.y.isFinite, value.z.isFinite else { return nil }
+            return V3(min(range.upperBound, max(range.lowerBound, Float(value.x))),
+                      min(range.upperBound, max(range.lowerBound, Float(value.y))),
+                      min(range.upperBound, max(range.lowerBound, Float(value.z))))
+        }
+        m.specular = clamped(source.number(prim, "meridian:specular"), VisualMaterial.specularRange)
+        m.specularTint = clampedV3(source.value(prim, "meridian:specularTint")?.v3, 0...1)
+        m.transmission = clamped(source.number(prim, "meridian:transmission"), 0...1)
+        m.sheen = clamped(source.number(prim, "meridian:sheen"), 0...1)
+        m.sheenRoughness = clamped(source.number(prim, "meridian:sheenRoughness"), 0...1)
+        m.sheenTint = clampedV3(source.value(prim, "meridian:sheenTint")?.v3, 0...1)
+        m.subsurface = clamped(source.number(prim, "meridian:subsurface"), 0...1)
+        m.subsurfaceRadius = clampedV3(source.value(prim, "meridian:subsurfaceRadius")?.v3, VisualMaterial.subsurfaceRadiusRange)
+        m.subsurfaceScale = clamped(source.number(prim, "meridian:subsurfaceScale"), VisualMaterial.subsurfaceScaleRange)
+        m.attenuationColor = clampedV3(source.value(prim, "meridian:attenuationColor")?.v3, 0...1)
+        m.attenuationDistance = clamped(source.number(prim, "meridian:attenuationDistance"), VisualMaterial.attenuationDistanceRange)
+        if let thin = source.number(prim, "meridian:thinWalled") { m.thinWalled = thin != 0 }
         guard let surface = surface(prim, source: source) else {
             warnings.append("\(prim.path): no UsdPreviewSurface; using a neutral look")
             return m
@@ -108,7 +130,10 @@ enum USDImportMaterial {
             m.height = textures.key(path: map.file, kind: "height", source: source, warnings: &warnings)
         }
         if let cutoff = source.number(surface, "inputs:opacityThreshold"), cutoff > 0 { m.alphaCutoff = Float(min(1, cutoff)) }
-        else if constant("inputs:opacity", 1) < 1 { warnings.append("\(prim.path): partial opacity is rendered opaque") }
+        else if let op = clamped(source.number(surface, "inputs:opacity"), 0...1), op < 1 { m.opacity = op }
+        if let ior = clamped(source.number(surface, "inputs:ior"), VisualMaterial.iorRange) { m.ior = ior }
+        if let coat = clamped(source.number(surface, "inputs:clearcoat"), 0...1) { m.clearcoat = coat }
+        if let coatR = clamped(source.number(surface, "inputs:clearcoatRoughness"), 0...1) { m.clearcoatRoughness = coatR }
         m.color = pointwiseMax(m.color, .zero)
         m.emission = pointwiseMin(pointwiseMax(m.emission, .zero), V3(repeating: 65504))
         return m

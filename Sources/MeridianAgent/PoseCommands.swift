@@ -34,12 +34,29 @@ extension Catalog {
         "rotation": "3 curves of yaw, pitch, roll", "translation": "3 curves in meters", "scale": "3 factor curves",
         "weight": "0...1 influence curve"
     ])
+    static let constraintTransform = Operation("Rigid-plus-scale inverse offset for childOf constraints.", [
+        "offset": "[x,y,z] meters in the parent's frame",
+        "turn": "[yaw,pitch,roll] radians in the parent's frame",
+        "scale": "[x,y,z] scale factors in the parent's frame"
+    ])
     static let poseConstraint = Operation("Runs after FK in authored order.", required: ["kind"], [
-        "kind": "chain | aim | copyTransform | limitRotation", "joint": "tip or constrained joint; copyTransform without it moves the whole entity",
+        "kind": "chain | aim | copyTransform | limitRotation | childOf | copyScale | limitLocation | limitScale | floor | followPath",
+        "joint": "tip or constrained joint; omit to move the whole entity (copyTransform, childOf, copyScale, limitLocation, limitScale, floor, followPath)",
         "root": "chain root joint, an ancestor within 32 links", "target": "poseTarget", "pole": "poseTarget the chain bends towards",
-        "axis": "aim axis in the joint's space", "up": "up axis kept towards world up", "position": "copy position, default true",
-        "rotation": "copy rotation, default true", "limits": "array of jointLimit", "iterations": "chain passes 1...64, default 16",
-        "influence": "0...1 curve on the owner's clock"
+        "axis": "aim/followPath axis vector or floor normal ([x,y,z], or +X/-X/+Y/-Y/+Z/-Z; default +Y for floor)",
+        "up": "up axis kept towards world up", "position": "copy/childOf position, default true",
+        "rotation": "copy/childOf rotation, default true", "scale": "childOf scale, default true",
+        "limits": "array of jointLimit", "iterations": "chain passes 1...64, default 16",
+        "influence": "0...1 curve on the owner's clock",
+        "inverse": "saved constraintTransform offset for childOf (parentWorld⁻¹ * childWorld)",
+        "axes": "[x,y,z] booleans for copyScale, default [true,true,true]",
+        "min": "[x,y,z] lower bounds for limitLocation or limitScale (> 0 for scale)",
+        "max": "[x,y,z] upper bounds for limitLocation or limitScale (> 0 for scale)",
+        "floorOffset": "signed distance offset along the floor normal, default 0",
+        "curve": "curve shape asset name for followPath",
+        "offset": "keyable normalized arc-length curve for followPath (0...1, or any finite when loop is true)",
+        "followCurve": "orient along the spline tangent for followPath, default true",
+        "loop": "wrap followPath offset modulo 1 when true, default false"
     ])
     static let poseTarget = Operation("What a constraint follows.", [
         "entity": "entity ID", "joint": "joint of that entity, or of the actor itself without entity",
@@ -82,6 +99,19 @@ extension Catalog {
         "bakePose": Operation("Replace an actor's joint constraints with override joint keys over a tick range.", required: ["entity"], owner.merging([
             "from": "first tick, default 0", "to": "last tick, default the sequence end or the current world tick", "tolerance": "poseTolerance"
         ]) { a, _ in a }),
+        "setConstraintInverse": Operation("Compute and store the exact inverse transform on a childOf constraint at a tick so enabling it causes zero pop.",
+                                          required: ["entity", "index"], owner.merging([
+            "index": "0-based constraint index in the pose stack",
+            "tick": "sequence or world tick, default now",
+            "keyInfluence": "default false; when true, keys influence on tick-1 (hold prior) and tick (1) with constant interpolation"
+        ]) { a, _ in a }),
+        "switchSpace": Operation("Switch the active childOf parent on an entity or joint at a tick with zero pop, optionally keying competing influences on tick-1 and tick.",
+                                 required: ["entity"], owner.merging([
+            "index": "0-based childOf constraint index to activate, or null to disable all childOf constraints on the joint/entity",
+            "joint": "optional joint name (used when index is null to select which joint's childOf constraints to disable)",
+            "tick": "sequence or world tick, default now",
+            "keyInfluence": "default true; key competing childOf influences on tick-1 and tick with constant interpolation"
+        ]) { a, _ in a }),
         "mirrorClip": Operation("Store a left/right mirror of an authored clip.", required: ["clip", "name"], [
             "clip": "authored clip", "name": "new clip name"
         ]),
@@ -100,7 +130,8 @@ extension Catalog {
     static let poseSchemas: [String: Operation] = [
         "poseClip": poseClip, "jointCurves": jointCurves, "morphCurve": morphCurve, "rootMotion": rootMotion,
         "poseStack": poseStack, "poseLayer": poseLayer, "poseMask": poseMask, "jointTrack": jointTrack,
-        "poseConstraint": poseConstraint, "poseTarget": poseTarget, "jointLimit": jointLimit, "poseTolerance": poseTolerance
+        "poseConstraint": poseConstraint, "constraintTransform": constraintTransform, "poseTarget": poseTarget,
+        "jointLimit": jointLimit, "poseTolerance": poseTolerance
     ]
 
     /// Reject misspelled fields at any depth before decoding.
@@ -121,11 +152,16 @@ extension Catalog {
                 case ("poseStack", "constraints"): try each("poseConstraint")
                 case ("poseLayer", "mask"): try checkPose(item, "poseMask", at: nested)
                 case ("poseConstraint", "target"), ("poseConstraint", "pole"): try checkPose(item, "poseTarget", at: nested)
+                case ("poseConstraint", "inverse"): try checkPose(item, "constraintTransform", at: nested)
                 case ("poseConstraint", "limits"): try each("jointLimit")
+                case ("poseConstraint", "offset"):
+                    _ = try decodeChannels(.array([item]), at: nested)
                 case (_, "rotation") where schema != "poseConstraint" && schema != "poseTolerance",
-                     (_, "translation") where schema != "poseTolerance", (_, "scale") where schema != "poseTolerance":
+                     (_, "translation") where schema != "poseTolerance",
+                     (_, "scale") where schema != "poseTolerance" && schema != "poseConstraint" && schema != "constraintTransform":
                     _ = try decodeChannels(item, at: nested)
-                case (_, "weight") where schema != "poseTolerance", (_, "influence"), (_, "curve"):
+                case (_, "weight") where schema != "poseTolerance", (_, "influence"),
+                     (_, "curve") where schema != "poseConstraint":
                     _ = try decodeChannels(.array([item]), at: nested)
                 default: break
                 }

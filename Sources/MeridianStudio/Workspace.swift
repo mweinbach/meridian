@@ -90,7 +90,7 @@ struct Workspace: View {
             Divider()
             HStack(spacing: 0) {
                 Group {
-                    if editor.posed != nil { BoneOutliner(editor: editor) } else { Outliner(editor: editor) }
+                    if editor.posed != nil || editor.boneEditing != nil { BoneOutliner(editor: editor) } else { Outliner(editor: editor) }
                 }.frame(width: 235).disabled(editor.playing)
                 Divider()
                 VStack(spacing: 0) {
@@ -112,12 +112,18 @@ struct Workspace: View {
                         PhysicsPreviewPanel(editor: editor)
                     } else if editor.showingDirector {
                         DirectorPanel(editor: editor, renderer: renderer)
+                    } else if editor.showingDrivers {
+                        DriverPanel(editor: editor)
                     } else if editor.shots.showingShots && !editor.playing {
                         ShotPanel(editor: editor)
+                    } else if editor.showingCompositor && !editor.playing {
+                        CompositorPanel(editor: editor)
                     } else if editor.playing, let mission = editor.game.mission {
                         MissionRun(editor: editor, mission: mission)
                     } else if editor.posed != nil {
                         PoseInspector(editor: editor)
+                    } else if editor.boneEditing != nil {
+                        BoneEditPanel(editor: editor)
                     } else if editor.sculptMode != nil {
                         SculptModePanel(editor: editor)
                     } else if editor.meshShown != nil {
@@ -178,13 +184,14 @@ struct Workspace: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Mark()
-            Text("Meridian").font(.system(size: 17, weight: .semibold, design: .rounded))
-            Text("/").foregroundStyle(Ink.muted).padding(.horizontal, 1)
+            Text("Meridian").font(.system(size: 17, weight: .semibold, design: .rounded)).fixedSize()
+            Text("/").foregroundStyle(Ink.muted).padding(.horizontal, 1).fixedSize()
             Text(editor.sceneName).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
             if editor.dirty { Circle().fill(Ink.gold).frame(width: 6, height: 6).help("Unsaved changes") }
-            Spacer(minLength: 12)
+            Spacer(minLength: 8)
+            ViewportRenderBar(editor: editor).fixedSize()
             HStack(spacing: 3) {
                 GlyphButton("folder", "Open scene  ⌘O", action: editor.openPanel)
                 GlyphButton("square.and.arrow.down", "Save scene  ⌘S") { editor.save() }
@@ -197,7 +204,17 @@ struct Workspace: View {
                 Divider().frame(height: 16).padding(.horizontal, 5)
                 GlyphButton("film.stack", "Sequences  ⇧⌘K", active: editor.showingDirector, action: editor.toggleDirector)
                 GlyphButton("timeline.selection", "Timeline  ⇧⌘T", active: editor.showingTimeline, action: editor.toggleTimeline)
+                GlyphButton("point.3.connected.trianglepath.dotted", "Texture Graph Editor  ⌥⌘G") { editor.openTextureGraph() }
+                GlyphButton("function", "Drivers", active: editor.showingDrivers, action: editor.toggleDrivers)
                 ShotButtons(editor: editor)
+                GlyphButton("camera.filters", "Look & Grade", active: editor.showingCompositor) {
+                    editor.showingCompositor.toggle()
+                    if editor.showingCompositor {
+                        editor.showingDirector = false
+                        editor.showingDrivers = false
+                        editor.shots.showingShots = false
+                    }
+                }
             }.disabled(editor.playing)
             RenderButton(editor: editor, renderer: renderer)
             Divider().frame(height: 22).padding(.horizontal, 7)
@@ -205,7 +222,7 @@ struct Workspace: View {
                 modeButton(.fly, "paperplane", "Fly")
                 modeButton(.firstPerson, "eye", "First")
                 modeButton(.thirdPerson, "figure.walk", "Third")
-            }.padding(3).well().disabled(editor.playing && editor.game.playback != nil)
+            }.padding(3).well().fixedSize().disabled(editor.playing && editor.game.playback != nil)
             Button(action: editor.togglePlay) {
                 Label(editor.playing ? "Stop" : "Play", systemImage: editor.playing ? "stop.fill" : "play.fill")
                     .font(.system(size: 12, weight: .semibold)).frame(width: 80, height: 31)
@@ -218,14 +235,14 @@ struct Workspace: View {
 
     private func modeButton(_ mode: ViewMode, _ icon: String, _ text: String) -> some View {
         Button { editor.mode = mode } label: {
-            Label(text, systemImage: icon).font(.system(size: 11, weight: .medium))
+            Label(text, systemImage: icon).font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
                 .foregroundStyle(editor.mode == mode ? Ink.text : Ink.muted).padding(.horizontal, 9).frame(height: 25)
                 .background(editor.mode == mode ? Color.white.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 4))
         }.buttonStyle(.plain).help("\(text) camera in Play mode")
     }
 
     private var stageBar: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 1) {
             if editor.playing {
                 Label("Simulation", systemImage: "waveform.path.ecg").foregroundStyle(Ink.gold).fontWeight(.semibold)
             } else if editor.posed != nil {
@@ -238,22 +255,24 @@ struct Workspace: View {
                                (tool == .sculpt && !editor.game.terrainEnabled) ||
                                (tool == .scale && editor.entity?.isFluid == true))
                 }
-                Divider().frame(height: 16).padding(.horizontal, 6)
+                Divider().frame(height: 16).padding(.horizontal, 3)
                 TransformBar(editor: editor)
-                Divider().frame(height: 16).padding(.horizontal, 6)
+                Divider().frame(height: 16).padding(.horizontal, 3)
                 MeshEditBar(editor: editor)
                 SculptModeButton(editor: editor)
                 ModelingViewBar(editor: editor)
                 GlyphButton("scope", "Frame selection  F", action: editor.focus).disabled(editor.selection == .world)
                 GlyphButton("rectangle.split.3x3", "Create a breakable wall", action: editor.addWall)
                 GlyphButton("figure.stand", "Pose the selected rig  P", action: editor.enterPoseMode).disabled(!editor.canPose)
+                GlyphButton("point.3.connected.trianglepath.dotted", "Edit the selected skeleton", active: editor.boneEditing != nil,
+                            action: editor.toggleBoneEdit).disabled(editor.boneEditing == nil && !editor.canEditBones)
                 GlyphButton("paintbrush", "Paint the selected object's surface  B", active: editor.painting != nil,
                             action: editor.togglePaintMode).disabled(editor.painting == nil && !editor.canPaint)
                 GlyphButton("wind", "Groom the selected hair or character  ⇧G", active: editor.grooming != nil,
                             action: editor.toggleGroomMode).disabled(editor.grooming == nil && !editor.canGroom)
                 CameraBar(editor: editor)
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: 2)
             Menu {
                 let scales: [Float] = renderer.metalFX ? [0.5, 0.67, 0.75, 0.9] : [0.5, 0.75, 1, 1.5, 2]
                 ForEach(scales, id: \.self) { scale in
@@ -261,9 +280,9 @@ struct Workspace: View {
                 }
             } label: { Text("\(Int(editor.renderScale * 100))%") }
                 .menuStyle(.borderlessButton).fixedSize().help("Metal render resolution")
-            Divider().frame(height: 16).padding(.horizontal, 5)
+            Divider().frame(height: 16).padding(.horizontal, 3)
             Image(systemName: "plusminus.circle").foregroundStyle(Ink.muted)
-            Slider(value: $editor.exposure, in: -3...3, step: 0.1).frame(width: 67).controlSize(.mini).help("Exposure")
+            Slider(value: $editor.exposure, in: -3...3, step: 0.1).frame(width: 56).controlSize(.mini).help("Exposure")
             Button { editor.exposure = 0 } label: {
                 Text(String(format: "%.1f EV", editor.exposure)).monospacedDigit().frame(width: 46)
             }.buttonStyle(.plain).help("Reset exposure")
@@ -279,6 +298,11 @@ struct Workspace: View {
                 if editor.caches.presenting { hint("Cached", "From the simulation cache") }
                 if editor.game.activeCutscene?.skippable != false && editor.resumeAfterSeek == nil { hint("F", "Skip") }
                 hint("Esc", "Stop")
+            } else if editor.boneEditing?.session != nil {
+                hint("X Y Z", "Axis"); hint("0–9", "Value"); hint("↩", "Confirm"); hint("Esc", "Cancel")
+            } else if editor.boneEditing != nil {
+                hint("G", "Move"); hint("E", "Extrude"); hint("⌃R", "Roll"); hint("P / ⌥P", "Parent")
+                hint("X", "Delete"); hint("F", "Frame"); hint("Esc", "Done")
             } else if editor.posed?.session != nil {
                 hint("X Y Z", "Axis"); hint("0–9", "Value"); hint("↩", "Confirm"); hint("Esc", "Cancel")
             } else if editor.posed != nil {
@@ -345,6 +369,7 @@ private struct Outliner: View {
                     Button("Liquid Tank", action: editor.addLiquid)
                     Button("Shallow Basin", action: editor.addBasin)
                     Button("Breakable Wall", action: editor.addWall)
+                    Button("Force Field") { editor.addForceField() }
                     Button("Point Light", action: editor.addLight)
                     Button("Camera", action: editor.addCamera)
                     Button("Import OBJ / glTF…") { editor.importPanel() }
@@ -364,7 +389,8 @@ private struct Outliner: View {
                         let order = rows.map { Selection.entity($0.id) } + editor.game.environment.lights.indices.map(Selection.light)
                         ForEach(rows) { node in
                             let wall = editor.game.entities[node.id]?.fracture != nil
-                            let symbol = wall ? "rectangle.split.3x3" : node.branch ? "square.stack.3d.up" : "cube"
+                            let isField = editor.game.entities[node.id]?.forceField != nil
+                            let symbol = wall ? "rectangle.split.3x3" : isField ? "hurricane" : node.branch ? "square.stack.3d.up" : "cube"
                             row(node.id, symbol: symbol, target: .entity(node.id),
                                 color: wall ? Ink.gold : node.branch ? Ink.text : Ink.muted, node: node, order: order).id(node.id)
                         }

@@ -16,6 +16,22 @@ extension Catalog {
             "shading": "standard | foliage | skin | hair | fabric | eye | glass or null",
             "alphaCutoff": "alpha test in 0...1 or null", "uv": "uvMapping object or null",
             "physicalMaterial": "physical material for contact mechanics or null",
+            "specular": "dielectric F0 scale in 0...2, or null for 1 (0...1 matches glTF specularFactor)",
+            "specularTint": "linear RGB tint in 0...1 on dielectric F0, or null for white",
+            "ior": "dielectric index of refraction in 1...3, or null for 1.5",
+            "clearcoat": "IOR 1.5 clearcoat lobe weight in 0...1, or null for 0",
+            "clearcoatRoughness": "clearcoat GGX roughness in 0...1, or null for 0.03",
+            "sheen": "Charlie microfiber sheen weight in 0...1, or null for 0",
+            "sheenRoughness": "sheen roughness in 0...1, or null for 0.5",
+            "sheenTint": "linear RGB sheen tint in 0...1, or null for white",
+            "transmission": "dielectric transmission weight in 0...1, or null for 0",
+            "attenuationColor": "linear RGB volume transmittance color in 0...1, or null for white",
+            "attenuationDistance": "Beer-Lambert attenuation distance in meters (0.0001...1000000), or null for no absorption",
+            "thinWalled": "skip refraction bend and volume absorption (bool or null for false)",
+            "subsurface": "subsurface scattering weight in 0...1, or null for 0",
+            "subsurfaceRadius": "per-channel mean free path in meters (0.0001...10), or null for [1, 0.2, 0.1]",
+            "subsurfaceScale": "multiplier on subsurfaceRadius in meters (0...10), or null for 0.02",
+            "opacity": "smooth geometric opacity in 0...1, or null for 1",
             "to": "rename: new key", "entities": "assign: entity IDs", "entity": "extract: entity whose inline look becomes the material",
             "keepOverrides": "assign: keep each entity's inline look as overrides, default true; false resets it to neutral"
         ])
@@ -36,7 +52,11 @@ extension AgentSession {
         case "list": allowed = []
         case "get", "users", "remove": allowed = ["name"]
         case "set": allowed = ["name", "base", "color", "emission", "metallic", "roughness", "texture", "normalMap", "orm",
-                               "height", "shading", "alphaCutoff", "uv", "physicalMaterial", "emissionMap", "emissionStrength"]
+                               "height", "shading", "alphaCutoff", "uv", "physicalMaterial", "emissionMap", "emissionStrength",
+                               "specular", "specularTint", "ior", "clearcoat", "clearcoatRoughness",
+                               "sheen", "sheenRoughness", "sheenTint",
+                               "transmission", "attenuationColor", "attenuationDistance", "thinWalled",
+                               "subsurface", "subsurfaceRadius", "subsurfaceScale", "opacity"]
         case "rename": allowed = ["name", "to"]
         case "assign": allowed = ["name", "entities", "keepOverrides"]
         case "extract": allowed = ["name", "entity"]
@@ -130,7 +150,23 @@ extension AgentSession {
             m.alphaCutoff = try a.patch("alphaCutoff", m.alphaCutoff)
             if let value = a.fields["uv"] { m.uv = value == .null ? nil : try uvMapping(value) }
             m.physicalMaterial = try a.mapName("physicalMaterial", keeping: m.physicalMaterial)
-            guard m.isValid else { throw Fault("Use radiance colors, metallic, roughness and alphaCutoff in 0...1, emissionStrength in 0...65504 and a valid UV transform") }
+            m.specular = try a.patch("specular", m.specular)
+            m.specularTint = try a.patch("specularTint", m.specularTint)
+            m.ior = try a.patch("ior", m.ior)
+            m.clearcoat = try a.patch("clearcoat", m.clearcoat)
+            m.clearcoatRoughness = try a.patch("clearcoatRoughness", m.clearcoatRoughness)
+            m.sheen = try a.patch("sheen", m.sheen)
+            m.sheenRoughness = try a.patch("sheenRoughness", m.sheenRoughness)
+            m.sheenTint = try a.patch("sheenTint", m.sheenTint)
+            m.transmission = try a.patch("transmission", m.transmission)
+            m.attenuationColor = try a.patch("attenuationColor", m.attenuationColor)
+            m.attenuationDistance = try a.patch("attenuationDistance", m.attenuationDistance)
+            m.thinWalled = try a.patch("thinWalled", m.thinWalled)
+            m.subsurface = try a.patch("subsurface", m.subsurface)
+            m.subsurfaceRadius = try a.patch("subsurfaceRadius", m.subsurfaceRadius)
+            m.subsurfaceScale = try a.patch("subsurfaceScale", m.subsurfaceScale)
+            m.opacity = try a.patch("opacity", m.opacity)
+            if let reason = m.validationError { throw Fault(reason) }
             try game.setVisualMaterial(m, named: name)
             return changed(m)
         }
@@ -146,14 +182,27 @@ extension MCPServer {
             return ["type": nullable ? .array([type, .string("null")]) : type, "minimum": .real(low), "maximum": .real(high)]
         }
         let nullableString: [String: JSON] = ["type": .array([.string("string"), .string("null")])]
+        func nullableVec3(_ low: Double, _ high: Double) -> [String: JSON] {
+            ["type": .array([.string("array"), .string("null")]),
+             "items": .object(["type": .string("number"), "minimum": .real(low), "maximum": .real(high)]),
+             "minItems": .integer(3), "maxItems": .integer(3)]
+        }
         switch name {
         case "action":
             return ["type": .string("string"), "enum": .array(["list", "get", "set", "rename", "remove", "assign", "users", "extract"].map(JSON.string))]
         case "color", "emission":
             return ["type": .string("array"), "items": .object(["type": .string("number"), "minimum": .integer(0)]),
                     "minItems": .integer(3), "maxItems": .integer(3)]
+        case "specularTint", "sheenTint", "attenuationColor": return nullableVec3(0, 1)
+        case "subsurfaceRadius": return nullableVec3(0.0001, 10)
         case "metallic", "roughness": return number(0, 1)
-        case "alphaCutoff": return number(0, 1, nullable: true)
+        case "alphaCutoff", "clearcoat", "clearcoatRoughness", "sheen", "sheenRoughness",
+             "transmission", "subsurface", "opacity": return number(0, 1, nullable: true)
+        case "specular": return number(0, 2, nullable: true)
+        case "ior": return number(1, 3, nullable: true)
+        case "attenuationDistance": return number(0.0001, 1_000_000, nullable: true)
+        case "subsurfaceScale": return number(0, 10, nullable: true)
+        case "thinWalled": return ["type": .array([.string("boolean"), .string("null")])]
         case "texture", "normalMap", "orm", "height", "physicalMaterial", "emissionMap": return nullableString
         case "emissionStrength": return number(0, 65504, nullable: true)
         case "name" where operation == "material": return nullableString

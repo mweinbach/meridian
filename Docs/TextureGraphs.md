@@ -268,6 +268,40 @@ The table gives end-to-end times from `meridian run` in a release build on an Ap
 
 Cost grows with the pixel count. Each filter in a graph holds one float image of the full size: 256 MiB for a single value at 8192², or 1 GiB for a colour. Use `previewOnly` to see the decoded size of the maps before committing to 8192². A full 8192² colour set with height is about 1.25 GB of decoded pixels with mips.
 
+## Editing in Studio
+
+Meridian Studio includes a visual node editor that reads and writes the exact same `material.json` graphs and calls the exact same `TextureGraph` compiler and renderer as `generateTexture`. Graphs created by an agent can be opened and refined in Studio, and graphs saved or baked in Studio match agent output byte-for-byte.
+
+### Opening the editor
+
+- Click the **Texture Graph Editor** button in Studio's main toolbar.
+- Choose **Edit → Texture Graph…** (`⌥⌘G`).
+- From the **Materials** library panel, click the graph icon in the header, click the graph button on a focused material, or right-click a material and choose **Edit Texture Graph**.
+
+### Canvas navigation and hotkeys
+
+- **Pan:** middle-drag, `Option`+drag, `Space`+drag, or two-finger trackpad scroll.
+- **Zoom:** pinch, scroll wheel, or `Control`/`Command`/`Option`+scroll (`0.25×`…`2.5×`, centered on the pointer).
+- **Fit view:** `F` (or the **Fit view** toolbar button).
+- **Add node:** click **+ Add Node**, right-click empty canvas space, or press `⇧A` to open the searchable, category-grouped catalog covering every engine node kind.
+- **Wire & disconnect:** drag from an output socket on a node's header to any input socket (or any map slot on the rightmost **Output** node). Drag off an occupied input socket to reroute or drop into empty space to disconnect, select a wire and press `Delete`/`Backspace`, or click the **×** button beside the wired chip in the inspector. Self-loops and cycles are rejected inline before connecting.
+- **Rename, duplicate & delete:** double-click a node's header (or edit its name in the inspector) to rename it and automatically rewire downstream references. Press `⌘D` to duplicate selected nodes (preserving internal links between duplicated nodes) and `Delete`/`Backspace` to remove them (resetting downstream inputs to safe defaults so no dangling references remain).
+- **Local undo / redo:** `⌘Z` and `⇧⌘Z` when the Texture Graph window is active keep up to 128 graph edit states independently of the 3D scene's undo stack.
+- **Auto-layout:** click **Auto-Layout** to compute a deterministic left-to-right layered arrangement. Graphs opened without saved coordinates (such as agent-authored `material.json` files) are laid out automatically.
+
+### Inspector, live preview, saving and baking
+
+- **Node inspector:** select a node to edit every input with typed controls (sliders and numeric fields, integer steppers, vector pairs, pickers, toggles, color pickers with linear HDR preservation, and multi-stop ramp editors). Click empty canvas or the **Output** node to edit **Graph Settings** (name, width/height presets `64`…`8192`, seed, `normalStrength`, `exr` map toggles, `surface`, and `physicalMaterial`).
+- **Live preview & tiling:** the lower-right preview pane renders the active graph at `256×256` on a background task (debounced during edits) with channel tabs for every connected output plus derived `normal`, and a **2×2 Tile** toggle to inspect seamless edges. Optional `64×64` per-node thumbnails (toggleable from the toolbar) evaluate asynchronously, including for unused nodes and valid subgraphs while another node has a validation error.
+- **New & Open:** **New** starts from Blank, Stone / Noise, Brick / Tile, or Wood / Stripes presets. **Open** lists existing `material.json` texture graphs under `@textures` or opens any JSON graph file from disk.
+- **Save & Bake Maps:** **Save** (`⌘S`) writes `<textures>/<name>/material.json` in the exact sorted, pretty-printed format used by `generateTexture`, plus a separate `material.layout.json` sidecar for node positions so `material.json` stays untouched for strict decoders and byte-equality checks. **Bake Maps** renders full-resolution PNG/EXR maps off the main thread, writes them beside `material.json`, registers `<name>/<map>` assets into the live scene as a single undoable edit, and optionally creates or updates a matching `VisualMaterial`.
+
+### Studio editor limits
+
+- Node positions live in the optional `material.layout.json` sidecar; if deleted, the graph still opens with deterministic auto-layout.
+- Baking overwrites differing generated files in `<textures>/<name>` while refusing to overwrite paths registered to a different asset key.
+- Validation errors highlight the offending node with a red border and tooltip and pause updating the output preview until fixed, while valid nodes continue showing thumbnails.
+
 ## Limits
 
 - `opacity` goes into the colour map's alpha. Materials use it through `alphaCutoff`.

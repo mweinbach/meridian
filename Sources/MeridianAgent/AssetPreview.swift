@@ -8,6 +8,10 @@ extension Catalog {
         "target": "model-space point [x,y,z] at the middle of the picture, default the center", "zoom": "0.25...50, default 1. Above 1 looks closer.",
         "exposure": "exposure offset in stops",
         "animation": "optional model clip name", "time": "clip time in seconds", "backend": "software or metal for geometry",
+        "samples": "path tracing samples per pixel, integer \(RayRenderer.sampleRange); omit for rasterization",
+        "bounces": "indirect segments, integer \(RayRenderer.bounceRange), default 4; requires samples",
+        "denoise": "denoise Metal path tracing, default false",
+        "clamp": Catalog.clampNote,
         "reach": "optional named two-bone reach in model space",
         "material": "a material set to draw a mesh or model with in place of its own, such as a bake or a flattened paint document: <material>/color, /normal and /orm, and /emission when the set has one",
         "png": "optional output path"
@@ -64,10 +68,24 @@ extension AgentSession {
         let settings = try RenderSettings(width: width, height: height, exposure: a.float("exposure", default: 0))
         let image: HDRFrame, label: String, scene: RenderScene
         let look = try a.modelingView(), sides = try a.sides(), grid = try a.bool("grid", default: false)
+        let trace = a.fields["samples"] != nil
+        let samples = trace ? try a.integer("samples", default: 1) : nil
+        let bounces = try a.integer("bounces", default: 4)
+        let denoise = try a.bool("denoise", default: false)
+        let clamp: Float? = a.fields["clamp"] == nil ? nil : try a.float("clamp", default: 0)
+        guard trace || a.fields["bounces"] == nil else { throw Fault("bounces requires samples") }
+        if let samples {
+            guard RayRenderer.sampleRange.contains(samples), RayRenderer.bounceRange.contains(bounces) else {
+                throw Fault("Expected samples in \(RayRenderer.sampleRange) and bounces in \(RayRenderer.bounceRange)")
+            }
+        }
         var pictures: [PreviewPicture]?
         if let chart {
             guard look.isScene, sides == nil else {
                 throw Fault("shading, matcap, cavity, wireframe, flat and views draw geometry; \(key) is a texture")
+            }
+            guard samples == nil, a.fields["bounces"] == nil, !denoise, clamp == nil else {
+                throw Fault("samples, bounces, denoise and clamp trace geometry; \(key) is a texture")
             }
             guard a.fields["material"] == nil else { throw Fault("material dresses a mesh or model; \(key) is a texture") }
             let scale = max(Float(chart.levels[0].width) / Float(width), Float(chart.levels[0].height) / Float(height))
@@ -164,7 +182,8 @@ extension AgentSession {
                     try turned.validate()
                     let stage = staged(turned)
                     let tile = try RenderSettings(width: cell.width, height: cell.height, exposure: settings.exposure)
-                    let (picture, name) = try renderer.render(stage, settings: tile, backend: backend, samples: nil, bounces: 0, denoise: false)
+                    let (picture, name) = try renderer.render(stage, settings: tile, backend: backend,
+                                                              samples: samples, bounces: bounces, denoise: denoise, clamp: clamp)
                     tiles.append(picture)
                     pictures?.append(PreviewPicture(name: side.rawValue, view: turned, rect: cell.rect))
                     if first == nil { (first, drawn) = (stage, name) }
@@ -176,7 +195,8 @@ extension AgentSession {
                 let stage = staged(view)
                 scene = stage
                 let drawn: HDRFrame
-                (drawn, label) = try renderer.render(stage, settings: settings, backend: backend, samples: nil, bounces: 0, denoise: false)
+                (drawn, label) = try renderer.render(stage, settings: settings, backend: backend,
+                                                     samples: samples, bounces: bounces, denoise: denoise, clamp: clamp)
                 let whole = [PreviewSheet.Cell(x: 0, y: 0, width: width, height: height)]
                 image = grid ? PreviewSheet.marked(drawn, cells: whole, labels: [nil], grid: true, exposure: settings.exposure) : drawn
                 pictures = [PreviewPicture(name: "view", view: view, rect: whole[0].rect)]
@@ -186,7 +206,8 @@ extension AgentSession {
             try image.png(settings: settings).write(to: file(output, suffix: ".png"), options: .atomic)
         }
         try onRender?(image, settings, nil)
-        var metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: 0, samples: nil, bounces: nil,
+        var metrics = try FrameMetrics(image, settings: settings, scene: scene, tick: 0,
+                                       samples: samples, bounces: trace ? bounces : nil,
                                        renderer: label, textureResidency: chart == nil ? renderer.lastTextureResidency : nil)
         metrics.pictures = pictures
         return metrics

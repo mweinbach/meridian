@@ -108,7 +108,7 @@ struct ModelingViewBar: View {
                 Slider(value: $editor.modelingView.cavity, in: 0.1...ModelingView.cavityRange.upperBound).frame(width: 52)
                     .controlSize(.mini).help("Cavity strength")
             }
-        }.disabled(editor.entity == nil)
+        }.disabled(editor.entity == nil).opacity(editor.viewportRender.mode == .pathTrace ? 0.55 : 1)
     }
 
     /// The view with a matcap look chosen: the look and the shading that shows it.

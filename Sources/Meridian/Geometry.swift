@@ -275,6 +275,24 @@ public struct Material: Sendable {
     /// Opt in to a recessed iris under the eye's clear surface. The color
     /// map must use a planar disk centered at (0.5, 0.5), in UV units.
     public var irisRadius: Float?
+    /// Optional principled PBR BSDF layer fields. When all are `nil`, renderers
+    /// execute the unchanged standard path. See `VisualMaterial` for ranges.
+    public var specular: Float?
+    public var specularTint: V3?
+    public var ior: Float?
+    public var clearcoat: Float?
+    public var clearcoatRoughness: Float?
+    public var sheen: Float?
+    public var sheenRoughness: Float?
+    public var sheenTint: V3?
+    public var transmission: Float?
+    public var attenuationColor: V3?
+    public var attenuationDistance: Float?
+    public var thinWalled: Bool?
+    public var subsurface: Float?
+    public var subsurfaceRadius: V3?
+    public var subsurfaceScale: Float?
+    public var opacity: Float?
     /// A depth-averaged basin has one interface. A closed particle shell
     /// can have a second water-to-air crossing around a droplet or a jet.
     @_spi(MeridianShaders) public var liquidIsOpen = false
@@ -300,10 +318,103 @@ public struct Material: Sendable {
 
     @_spi(MeridianShaders) public var isRainStreak: Bool { kind == .rain && emission == .zero }
 
+    /// Whether any optional principled BSDF layer field is explicitly set.
+    public var hasPrincipledLayers: Bool {
+        specular != nil || specularTint != nil || ior != nil
+            || clearcoat != nil || clearcoatRoughness != nil
+            || sheen != nil || sheenRoughness != nil || sheenTint != nil
+            || transmission != nil || attenuationColor != nil || attenuationDistance != nil || thinWalled != nil
+            || subsurface != nil || subsurfaceRadius != nil || subsurfaceScale != nil
+            || opacity != nil
+    }
+
+    /// Whether any principled layer differs from its neutral default and affects shading.
+    public var isPrincipledActive: Bool { principledFlags != 0 }
+
+    /// Whether Metal rasterizers route this draw to the standalone principled pipeline.
+    var usesPrincipledRaster: Bool {
+        principledFlags != 0 && kind != .glass && kind != .water && kind != .liquid
+    }
+
+    /// Whether the rasterizers must draw this surface in the translucent backdrop pass.
+    var isPrincipledTranslucent: Bool {
+        guard kind != .water && kind != .liquid && kind != .glass && kind != .whitewater && kind != .rain else { return false }
+        return (opacity ?? 1) < 0.999 || ((transmission ?? 0) > 0 && metallic < 1)
+    }
+
+    /// Whether shadow maps include this surface. Matches `kind.castsShadow` whenever
+    /// `opacity` and `transmission` are unset.
+    var castsShadow: Bool {
+        guard kind.castsShadow else { return false }
+        if (opacity ?? 1) < 0.5 { return false }
+        if (transmission ?? 0) > 0.5 && metallic < 0.5 { return false }
+        return true
+    }
+
+    /// Whether path-tracer shadow rays pass partially through this surface instead of blocking outright.
+    var hasTransparentShadow: Bool {
+        (opacity ?? 1) < 1 || ((transmission ?? 0) > 0 && metallic < 1)
+    }
+
+    /// Compact bitmask of active principled layers shared by CPU and Metal.
+    /// Zero guarantees the legacy shading path runs without extra reads.
+    var principledFlags: UInt32 {
+        var f: UInt32 = 0
+        if (specular != nil && specular != 1)
+            || (specularTint != nil && specularTint != V3(repeating: 1))
+            || (ior != nil && ior != 1.5) { f |= 1 }
+        if (clearcoat ?? 0) > 0 { f |= 2 }
+        if (sheen ?? 0) > 0 { f |= 4 }
+        if (transmission ?? 0) > 0 && kind != .glass && kind != .water && kind != .liquid { f |= 8 }
+        if (subsurface ?? 0) > 0 && kind != .glass && kind != .water && kind != .liquid { f |= 16 }
+        if (opacity ?? 1) < 1 { f |= 32 }
+        if thinWalled == true { f |= 64 }
+        // Keep 0 when only thinWalled is set without transmission or subsurface.
+        if f == 64 { f = 0 }
+        return f
+    }
+
+    /// Compare all principled BSDF layer fields for cache invalidation.
+    func samePrincipled(as other: Material) -> Bool {
+        specular == other.specular && specularTint == other.specularTint && ior == other.ior
+            && clearcoat == other.clearcoat && clearcoatRoughness == other.clearcoatRoughness
+            && sheen == other.sheen && sheenRoughness == other.sheenRoughness && sheenTint == other.sheenTint
+            && transmission == other.transmission && attenuationColor == other.attenuationColor
+            && attenuationDistance == other.attenuationDistance && thinWalled == other.thinWalled
+            && subsurface == other.subsurface && subsurfaceRadius == other.subsurfaceRadius
+            && subsurfaceScale == other.subsurfaceScale && opacity == other.opacity
+    }
+
+    /// Overlay non-nil principled layer fields from a resolved `VisualMaterial`.
+    public mutating func applyLayers(from look: VisualMaterial) {
+        if let v = look.specular { specular = v }
+        if let v = look.specularTint { specularTint = v }
+        if let v = look.ior { ior = v }
+        if let v = look.clearcoat { clearcoat = v }
+        if let v = look.clearcoatRoughness { clearcoatRoughness = v }
+        if let v = look.sheen { sheen = v }
+        if let v = look.sheenRoughness { sheenRoughness = v }
+        if let v = look.sheenTint { sheenTint = v }
+        if let v = look.transmission { transmission = v }
+        if let v = look.attenuationColor { attenuationColor = v }
+        if let v = look.attenuationDistance { attenuationDistance = v }
+        if let v = look.thinWalled { thinWalled = v }
+        if let v = look.subsurface { subsurface = v }
+        if let v = look.subsurfaceRadius { subsurfaceRadius = v }
+        if let v = look.subsurfaceScale { subsurfaceScale = v }
+        if let v = look.opacity { opacity = v }
+    }
+
     public init(color: V3 = V3(repeating: 1), metallic: Float = 0, roughness: Float = 0.7,
                 emission: V3 = .zero, albedo: Texture2D? = nil, normalMap: Texture2D? = nil,
                 kind: SurfaceKind = .standard, orm: Texture2D? = nil, alphaCutoff: Float = 0, irisRadius: Float? = nil,
-                emissionMap: Texture2D? = nil) {
+                emissionMap: Texture2D? = nil,
+                specular: Float? = nil, specularTint: V3? = nil, ior: Float? = nil,
+                clearcoat: Float? = nil, clearcoatRoughness: Float? = nil,
+                sheen: Float? = nil, sheenRoughness: Float? = nil, sheenTint: V3? = nil,
+                transmission: Float? = nil, attenuationColor: V3? = nil, attenuationDistance: Float? = nil,
+                thinWalled: Bool? = nil, subsurface: Float? = nil, subsurfaceRadius: V3? = nil,
+                subsurfaceScale: Float? = nil, opacity: Float? = nil) {
         self.emissionMap = emissionMap
         self.color = color
         self.metallic = metallic
@@ -315,6 +426,22 @@ public struct Material: Sendable {
         self.orm = orm
         self.alphaCutoff = alphaCutoff
         self.irisRadius = irisRadius
+        self.specular = specular
+        self.specularTint = specularTint
+        self.ior = ior
+        self.clearcoat = clearcoat
+        self.clearcoatRoughness = clearcoatRoughness
+        self.sheen = sheen
+        self.sheenRoughness = sheenRoughness
+        self.sheenTint = sheenTint
+        self.transmission = transmission
+        self.attenuationColor = attenuationColor
+        self.attenuationDistance = attenuationDistance
+        self.thinWalled = thinWalled
+        self.subsurface = subsurface
+        self.subsurfaceRadius = subsurfaceRadius
+        self.subsurfaceScale = subsurfaceScale
+        self.opacity = opacity
     }
 }
 

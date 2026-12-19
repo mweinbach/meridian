@@ -90,6 +90,23 @@ public enum AnimationRegistry {
         scalar("audio.pitch", 0.25...4, "emitter playback rate", { $0.audio?.pitch }, { $0.audio?.pitch = $1 })
     ] + light.map { $0.lifted("light.", note: " of the attached light", get: { $0.light }, set: { $0.light = $1 }) }
         + rig.map { $0.lifted("camera.", note: " of the camera component", get: { $0.camera }, set: { $0.camera = $1 }) }
+        + forceField.map { $0.lifted("forceField.", note: " of the attached force field", get: { $0.forceField }, set: { $0.forceField = $1 }) }
+
+    static let forceField: [PropertyAccess<ForceField>] = [
+        PropertyAccess(AnimatableProperty("strength", .scalar, ForceField.strengthRange,
+                                          "field magnitude (m/s² or N; 1/s or N·s/m for drag, >= 0)"),
+                       read: { [$0.strength] }, write: { field, v in
+                           field.strength = field.kind == .drag ? max(0, v[0]) : v[0]
+                       }),
+        PropertyAccess(AnimatableProperty("enabled", .toggle, 0...1, "1 enables the force field"),
+                       read: { [$0.isEnabled ? 1 : 0] }, write: { $0.enabled = $1[0] >= 0.5 }),
+        PropertyAccess(AnimatableProperty("maxDistance", .scalar, ForceField.distanceRange,
+                                          "outer cutoff distance or sphere radius in meters"),
+                       read: { [$0.maxDistance ?? ($0.shape == .sphere ? $0.resolvedSphereRadius : 1e6)] },
+                       write: { field, v in
+                           field.maxDistance = max(field.resolvedMinDistance, v[0])
+                       })
+    ]
 
     static let rig: [PropertyAccess<CameraRig>] = [
         scalar("fovY", 0.01...3.13, "vertical field of view in radians", { $0.focalLength == nil ? $0.verticalFieldOfView : nil }) {
@@ -182,7 +199,22 @@ public enum AnimationRegistry {
         triple("emission", .color, 0...65504, "linear RGB radiance", { $0.emission }, { $0.emission = $1 }),
         scalar("emissionStrength", 0...65504, "multiplier on emitted radiance; 1 leaves it as it is", { $0.emissionStrength ?? 1 }, { $0.emissionStrength = $1 }),
         scalar("metallic", 0...1, "metalness", { $0.metallic }, { $0.metallic = $1 }),
-        scalar("roughness", 0...1, "roughness", { $0.roughness }, { $0.roughness = $1 })
+        scalar("roughness", 0...1, "roughness", { $0.roughness }, { $0.roughness = $1 }),
+        scalar("specular", 0...2, "dielectric F0 scale; default 1", { $0.specular ?? 1 }, { $0.specular = $1 == 1 ? nil : $1 }),
+        triple("specularTint", .color, 0...1, "linear RGB tint on dielectric F0", { $0.specularTint ?? V3(repeating: 1) }, { $0.specularTint = $1 == V3(repeating: 1) ? nil : $1 }),
+        scalar("ior", 1...3, "dielectric index of refraction; default 1.5", { $0.ior ?? 1.5 }, { $0.ior = $1 == 1.5 ? nil : $1 }),
+        scalar("clearcoat", 0...1, "clearcoat layer weight; default 0", { $0.clearcoat ?? 0 }, { $0.clearcoat = $1 == 0 ? nil : $1 }),
+        scalar("clearcoatRoughness", 0...1, "clearcoat GGX roughness; default 0.03", { $0.clearcoatRoughness ?? 0.03 }, { $0.clearcoatRoughness = $1 }),
+        scalar("sheen", 0...1, "microfiber sheen weight; default 0", { $0.sheen ?? 0 }, { $0.sheen = $1 == 0 ? nil : $1 }),
+        scalar("sheenRoughness", 0...1, "sheen roughness; default 0.5", { $0.sheenRoughness ?? 0.5 }, { $0.sheenRoughness = $1 }),
+        triple("sheenTint", .color, 0...1, "linear RGB sheen tint", { $0.sheenTint ?? V3(repeating: 1) }, { $0.sheenTint = $1 == V3(repeating: 1) ? nil : $1 }),
+        scalar("transmission", 0...1, "dielectric transmission weight; default 0", { $0.transmission ?? 0 }, { $0.transmission = $1 == 0 ? nil : $1 }),
+        triple("attenuationColor", .color, 0...1, "Beer-Lambert volume transmittance color", { $0.attenuationColor ?? V3(repeating: 1) }, { $0.attenuationColor = $1 == V3(repeating: 1) ? nil : $1 }),
+        scalar("attenuationDistance", 0.0001...1e6, "Beer-Lambert attenuation distance in meters", { $0.attenuationDistance ?? 1e6 }, { $0.attenuationDistance = $1 >= 1e6 ? nil : $1 }),
+        scalar("subsurface", 0...1, "subsurface scattering weight; default 0", { $0.subsurface ?? 0 }, { $0.subsurface = $1 == 0 ? nil : $1 }),
+        triple("subsurfaceRadius", .vector, 0.0001...10, "per-channel subsurface mean free path in meters", { $0.subsurfaceRadius ?? VisualMaterial.defaultSubsurfaceRadius }, { $0.subsurfaceRadius = $1 }),
+        scalar("subsurfaceScale", 0...10, "subsurface radius multiplier in meters; default 0.02", { $0.subsurfaceScale ?? 0.02 }, { $0.subsurfaceScale = $1 }),
+        scalar("opacity", 0...1, "smooth geometric opacity; default 1", { $0.opacity ?? 1 }, { $0.opacity = $1 == 1 ? nil : $1 })
     ]
 
     static let entityPaths = index(entity), lightPaths = index(light), materialPaths = index(material)

@@ -31,13 +31,13 @@ struct ToolIndex {
         "ground", "inspectMesh", "jointPosition", "jointReport", "joints", "liquidReport", "oceanHit", "oceanSample", "oceanSurvey",
         "oceanVolumeReport", "oceanVolumeSample", "overlapShape", "physicsIslands", "pick", "ragdollPreset", "sampleEdit", "sampleTrack",
         "shapeDependencies", "shapeTopology", "shotReport", "surfaceHit", "terrainPoint", "vibrationReport", "weatherReport",
-        "paintInfo", "retopologyInfo", "sculptProbe",
+        "paintInfo", "retopologyInfo", "sculptProbe", "sampleForceField", "listDrivers", "evaluateDrivers", "gradeReport", "inspectLUT",
     ]
     /// Operations that change the open scene or add files. Nothing already
     /// on disk is replaced without asking for it.
     private static let additive: Set<String> = [
         "put", "remove", "editScene", "environment", "camera", "step", "previewAsset", "createProject", "linkProject", "writeScript",
-        "importAsset", "movieReport", "uvLayout", "groomPreview",
+        "importAsset", "movieReport", "uvLayout", "groomPreview", "setGrade", "clearGrade",
     ]
 
     static func annotations(_ name: String) -> JSON {
@@ -133,10 +133,12 @@ struct ToolIndex {
     /// What people coming from other tools call things, in the catalog's words.
     private static let synonyms: [String: [String]] = [
         "armature": ["skeleton"], "bone": ["skeleton", "joint"], "bokeh": ["lens"], "dof": ["lens", "focus"],
+        "agx": ["grade", "transform"], "bloom": ["grade", "glare"], "compositor": ["grade", "composite"], "grading": ["grade", "composite"], "lut": ["grade", "lut"],
         "extrude": ["edits", "polygon"], "fog": ["environment"], "fps": ["profile"], "hdri": ["hdr", "environment"],
         "hinge": ["axis", "joint", "bodies"], "hole": ["boolean", "difference"], "ik": ["constraints", "reach"],
         "keyframe": ["key", "track"], "light": ["environment", "lights"], "level": ["scene"], "mocap": ["retarget", "clip"],
         "movie": ["movie", "job"], "ffprobe": ["movie", "report"], "ffmpeg": ["movie", "job"], "ocean": ["environment", "ocean"], "particle": ["liquid"], "plant": ["growth"], "rig": ["skeleton", "bind"],
+        "shatter": ["fracture", "cell"], "voronoi": ["fracture", "cell"], "wind": ["force", "field"], "vortex": ["force", "field"],
         "skinning": ["bind", "weights"], "sky": ["environment", "hdr"], "subdivide": ["modifiers", "edits"],
         "subdivision": ["modifiers", "edits"], "sun": ["environment"], "timeline": ["cutscene"], "tree": ["growth", "branching"],
         "video": ["movie"], "weather": ["environment"], "wheel": ["joint"],

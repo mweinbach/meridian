@@ -449,6 +449,7 @@ struct Catalog: Encodable {
         .merging(Catalog.paintCommands) { a, _ in a }
         .merging(Catalog.workCommands) { a, _ in a }
         .merging(Catalog.curveCommands) { a, _ in a }
+        .merging(Catalog.driverCommands) { a, _ in a }
         .merging(Catalog.splineCommands) { a, _ in a }
         .merging(Catalog.colliderCommands) { a, _ in a }
         .merging(Catalog.poseCommands) { a, _ in a }
@@ -457,6 +458,7 @@ struct Catalog: Encodable {
         .merging(Catalog.jointCommands) { a, _ in a }
         .merging(Catalog.rigCommands) { a, _ in a }
         .merging(Catalog.deformableCommands) { a, _ in a }
+        .merging(Catalog.cellFractureCommands) { a, _ in a }
         .merging(Catalog.generatorCommands) { a, _ in a }
         .merging(Catalog.environmentCommands) { a, _ in a }
         .merging(Catalog.formCommands) { a, _ in a }
@@ -464,4 +466,5 @@ struct Catalog: Encodable {
         .merging(Catalog.remeshCommands) { a, _ in a }
         .merging(Catalog.sculptCommands) { a, _ in a }
         .merging(Catalog.groomCommands) { a, _ in a }
+        .merging(Catalog.compositeCommands) { a, _ in a }
 }

@@ -79,10 +79,13 @@ final class GLTFMaterials {
             }
         }
         var cutoff: Float
+        var opacity: Float?
         switch data.alphaMode ?? "OPAQUE" {
         case "OPAQUE": cutoff = 0
         case "MASK": cutoff = data.alphaCutoff ?? 0.5
-        case "BLEND": cutoff = 0.5
+        case "BLEND":
+            cutoff = 0
+            if color.w < 1 { opacity = color.w }
         default: throw GLTFError("Invalid alpha mode")
         }
         guard cutoff >= 0 else { throw GLTFError("Invalid alpha cutoff") }
@@ -104,13 +107,74 @@ final class GLTFMaterials {
         }
         let packed = try orm(texture(pbr?.metallicRoughnessTexture, sRGB: false),
                              texture(data.occlusionTexture, sRGB: false), strength: occlusion)
-        let material = Material(color: V3(color.x, color.y, color.z), metallic: metal, roughness: roughness,
+        var material = Material(color: V3(color.x, color.y, color.z), metallic: metal, roughness: roughness,
                                 emission: emission, albedo: albedo, normalMap: normal,
                                 kind: data.extras?.shading?.kind ?? .standard, orm: packed, alphaCutoff: cutoff,
-                                irisRadius: data.extras?.irisRadius, emissionMap: glow)
+                                irisRadius: data.extras?.irisRadius, emissionMap: glow, opacity: opacity)
+        if let ext = data.extensions {
+            try Self.applyExtensions(ext, to: &material)
+        }
         let result = GLTFSurface(material: material, mapping: mapping)
         surfaces[index] = result
         return result
+    }
+
+    private static func applyExtensions(_ ext: GLTFDocument.Surface.Extensions, to m: inout Material) throws {
+        func checkUnit(_ v: Float) throws -> Float {
+            guard (0...1).contains(v) else { throw GLTFError("Invalid material extension factor") }
+            return v
+        }
+        func checkUnitColor(_ v: V3) throws -> V3 {
+            guard (0...1).contains(v.x), (0...1).contains(v.y), (0...1).contains(v.z) else {
+                throw GLTFError("Invalid material extension color")
+            }
+            return v
+        }
+        if let iorExt = ext.KHR_materials_ior, let raw = iorExt.ior {
+            guard raw.isFinite, raw >= 0 else { throw GLTFError("Invalid material ior") }
+            m.ior = raw == 0 ? 1 : min(3, max(1, raw))
+        }
+        if let spec = ext.KHR_materials_specular {
+            let factor = spec.specularFactor ?? 1
+            let tint = spec.specularColorFactor ?? V3(repeating: 1)
+            guard (0...2).contains(factor), tint.x.isFinite, tint.y.isFinite, tint.z.isFinite,
+                  tint.min() >= 0 else { throw GLTFError("Invalid material specular extension") }
+            let peak = tint.max()
+            if peak > 1 {
+                m.specular = min(2, factor * peak)
+                m.specularTint = tint / peak
+            } else {
+                if spec.specularFactor != nil { m.specular = factor }
+                if spec.specularColorFactor != nil { m.specularTint = tint }
+            }
+        }
+        if let coat = ext.KHR_materials_clearcoat {
+            if let v = coat.clearcoatFactor { m.clearcoat = try checkUnit(v) }
+            if let v = coat.clearcoatRoughnessFactor { m.clearcoatRoughness = try checkUnit(v) }
+        }
+        if let sheen = ext.KHR_materials_sheen {
+            if let c = sheen.sheenColorFactor {
+                let valid = try checkUnitColor(c)
+                let peak = valid.max()
+                m.sheen = peak
+                if peak > 0 { m.sheenTint = valid / peak }
+            }
+            if let v = sheen.sheenRoughnessFactor { m.sheenRoughness = try checkUnit(v) }
+        }
+        if let tr = ext.KHR_materials_transmission, let v = tr.transmissionFactor {
+            m.transmission = try checkUnit(v)
+        }
+        if let vol = ext.KHR_materials_volume {
+            if let t = vol.thicknessFactor {
+                guard t.isFinite, t >= 0 else { throw GLTFError("Invalid material thicknessFactor") }
+                if t == 0 { m.thinWalled = true }
+            }
+            if let c = vol.attenuationColor { m.attenuationColor = try checkUnitColor(c) }
+            if let d = vol.attenuationDistance {
+                guard d.isFinite, d > 0 else { throw GLTFError("Invalid material attenuationDistance") }
+                m.attenuationDistance = min(1e6, max(0.0001, d))
+            }
+        }
     }
 
     private func orm(_ mr: Texture2D?, _ ao: Texture2D?, strength: Float) throws -> Texture2D? {

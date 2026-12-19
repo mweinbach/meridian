@@ -34,6 +34,8 @@ public final class DirectMetalRenderer {
     private var forked: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
     /// And for a modeling view that keeps the scene's light and asks for facets.
     private var faceted: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    /// And for draws with active principled PBR material layers.
+    private var principled: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
     /// What draws modeling views, made when a frame first has one.
     private var modeling: (surface: any MTLRenderPipelineState, guide: any MTLRenderPipelineState, assets: MetalModelingAssets)?
     private var modelingGuide: MetalTargets?
@@ -156,6 +158,17 @@ public final class DirectMetalRenderer {
         }
         let made = (plain: try make("surfaceFaceted"), lit: try make("surfaceLitFaceted"))
         faceted = (made.plain, made.lit)
+        return lit ? made.lit : made.plain
+    }
+
+    private func principledSurface(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? principled.lit : principled.plain { return made }
+        let library = try Self.library(compiler, "Meridian principled", meridianPrincipledSource)
+        func make(_ fragment: String) throws -> any MTLRenderPipelineState {
+            try Self.pipeline(compiler, library, vertex: "geometry", fragment: fragment, layout: MetalMesh.descriptor())
+        }
+        let made = (plain: try make("surfacePrincipled"), lit: try make("surfaceLitPrincipled"))
+        principled = (made.plain, made.lit)
         return lit ? made.lit : made.plain
     }
 
@@ -364,12 +377,16 @@ public final class DirectMetalRenderer {
                 }
                 encoder.setDepthStencilState(layer == .opaque ? opaqueDepth : layer == .whitewater ? foamDepth : readDepth)
             }
-            let wanted = draw.material.boxBlend != nil ? 1 : draw.material.forked ? 2 : draw.sceneFaceted ? 3 : 0
+            let wanted = draw.material.boxBlend != nil ? 1
+                : draw.material.forked ? 2
+                : draw.sceneFaceted ? 3
+                : draw.material.usesPrincipledRaster ? 4 : 0
             if target != nil && layer == .opaque && variant != wanted {
                 variant = wanted
                 encoder.setRenderPipelineState(variant == 1 ? try boxedSurface(lit: lights)
                                                : variant == 2 ? try forkedSurface(lit: lights)
-                                               : variant == 3 ? try facetedSurface(lit: lights) : surface)
+                                               : variant == 3 ? try facetedSurface(lit: lights)
+                                               : variant == 4 ? try principledSurface(lit: lights) : surface)
             }
             let blended = variant == 1
             if blended { table.setAddress(frame.store(BoxUniforms(draw)), index: 4) }
@@ -554,9 +571,10 @@ public final class DirectMetalRenderer {
                  saveDepth: plan.keepDepth || plan.hasTransmission)
         try drawModeling(plan, frame: frame, uniforms: main, settings: settings, headroom: headroom,
                          beforeScale: scaleNext && !plan.hasTransmission, saveDepth: plan.keepDepth || plan.hasTransmission)
+        let hasMoreTranslucent = !plan.translucent.isEmpty
         if !plan.oceans.isEmpty {
             let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
-            let more = !plan.liquids.isEmpty || !plan.whitewater.isEmpty || !plan.panes.isEmpty
+            let more = !plan.liquids.isEmpty || !plan.whitewater.isEmpty || !plan.panes.isEmpty || hasMoreTranslucent
             try draw(plan.oceans, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
                      panorama: plan.panorama, shoreline: plan.shoreline, label: "Shallow ocean transmission", beforeScale: scaleNext && !more,
                      saveDepth: plan.keepDepth || more, overlay: true, backdrop: background)
@@ -567,9 +585,10 @@ public final class DirectMetalRenderer {
             if let exit = glass.exit {
                 try draw(plan.closedLiquids, frame: frame, uniforms: main, target: nil, label: "Liquid thickness", exits: exit)
             }
+            let afterLiquid = !plan.whitewater.isEmpty || !plan.panes.isEmpty || hasMoreTranslucent
             try draw(plan.liquids, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
-                     label: "Liquid transmission", beforeScale: scaleNext && plan.whitewater.isEmpty && plan.panes.isEmpty,
-                     saveDepth: plan.keepDepth || !plan.whitewater.isEmpty || !plan.panes.isEmpty,
+                     label: "Liquid transmission", beforeScale: scaleNext && !afterLiquid,
+                     saveDepth: plan.keepDepth || afterLiquid,
                      overlay: true, backdrop: glass.background, exits: glass.exit)
         }
         let foamBed = try post.contactDepth(targets!.depth,frame:plan) { try fullscreen($0,frame:frame) }
@@ -579,14 +598,21 @@ public final class DirectMetalRenderer {
         }
         if !plan.whitewater.isEmpty && plan.foamOrder != .afterGlass {
             try draw(plan.whitewater, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
-                     label: "Aerated water", beforeScale: scaleNext && plan.panes.isEmpty,
-                     saveDepth: plan.keepDepth || !plan.panes.isEmpty, overlay: true,
+                     label: "Aerated water", beforeScale: scaleNext && plan.panes.isEmpty && !hasMoreTranslucent,
+                     saveDepth: plan.keepDepth || !plan.panes.isEmpty || hasMoreTranslucent, overlay: true,
                      backdrop: foamBed, paneGuide: guide)
         }
         if !plan.panes.isEmpty {
             let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
             try draw(plan.panes, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
-                     label: "Window transmission", beforeScale: scaleNext && plan.foamOrder == .beforeGlass,
+                     label: "Window transmission", beforeScale: scaleNext && plan.foamOrder == .beforeGlass && !hasMoreTranslucent,
+                     saveDepth: plan.keepDepth || plan.foamOrder != .beforeGlass || hasMoreTranslucent,
+                     overlay: true, backdrop: background)
+        }
+        if hasMoreTranslucent {
+            let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
+            try draw(plan.translucent, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
+                     label: "Principled transmission", beforeScale: scaleNext && plan.foamOrder == .beforeGlass,
                      saveDepth: plan.keepDepth || plan.foamOrder != .beforeGlass,
                      overlay: true, backdrop: background)
         }

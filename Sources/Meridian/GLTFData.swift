@@ -65,7 +65,21 @@ struct GLTFDocument: Decodable {
             let baseColorTexture, metallicRoughnessTexture: TextureInfo?
         }
         struct Strength: Decodable { let emissiveStrength: Float? }
-        struct Extensions: Decodable { let KHR_materials_emissive_strength: Strength? }
+        struct IOR: Decodable { let ior: Float? }
+        struct Specular: Decodable { let specularFactor: Float?; let specularColorFactor: V3? }
+        struct Clearcoat: Decodable { let clearcoatFactor: Float?; let clearcoatRoughnessFactor: Float? }
+        struct Sheen: Decodable { let sheenColorFactor: V3?; let sheenRoughnessFactor: Float? }
+        struct Transmission: Decodable { let transmissionFactor: Float? }
+        struct Volume: Decodable { let thicknessFactor: Float?; let attenuationColor: V3?; let attenuationDistance: Float? }
+        struct Extensions: Decodable {
+            let KHR_materials_emissive_strength: Strength?
+            let KHR_materials_ior: IOR?
+            let KHR_materials_specular: Specular?
+            let KHR_materials_clearcoat: Clearcoat?
+            let KHR_materials_sheen: Sheen?
+            let KHR_materials_transmission: Transmission?
+            let KHR_materials_volume: Volume?
+        }
         let name: String?
         let pbrMetallicRoughness: PBR?
         let normalTexture, occlusionTexture, emissiveTexture: TextureInfo?
@@ -185,7 +199,9 @@ final class GLTFSource {
         else { throw GLTFError("Expected glTF 2.0") }
         for name in document.extensionsRequired ?? [] {
             switch name {
-            case "KHR_mesh_quantization", "KHR_texture_transform", "KHR_materials_emissive_strength": break
+            case "KHR_mesh_quantization", "KHR_texture_transform", "KHR_materials_emissive_strength",
+                 "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat",
+                 "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume": break
             default: throw GLTFError("Unsupported required extension \(name)")
             }
         }

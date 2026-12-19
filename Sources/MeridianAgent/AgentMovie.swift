@@ -15,7 +15,7 @@ extension Catalog {
         "bounces": "path tracing bounces, integer \(RayRenderer.bounceRange), default 3; needs a path renderer",
         "denoise": "denoise each metalPath pose, default false",
         "codec": "h264 (8-bit, default), hevc10 (Main10), prores422HQ or prores4444 (.mov only)",
-        "transform": "filmic (sRGB, default), filmicRec709 (BT.1886), pq or hlg (Rec.2020 HDR; hevc10 or ProRes)"
+        "transform": "filmic (sRGB, default), filmicRec709 (BT.1886), agx, agxPunchy, pq or hlg (Rec.2020 HDR; hevc10 or ProRes)"
     ])
 }
 

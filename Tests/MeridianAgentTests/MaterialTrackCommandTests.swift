@@ -31,7 +31,12 @@ final class MaterialTrackCommandTests: XCTestCase {
             if case .string(let path) = try? json.at("/property/path") { return path }
             return nil
         }
-        XCTAssertEqual(Set(paths), ["color", "emission", "emissionStrength", "metallic", "roughness"])
+        XCTAssertEqual(Set(paths), [
+            "color", "emission", "emissionStrength", "metallic", "roughness",
+            "specular", "specularTint", "ior", "clearcoat", "clearcoatRoughness",
+            "sheen", "sheenRoughness", "sheenTint", "transmission", "attenuationColor",
+            "attenuationDistance", "subsurface", "subsurfaceRadius", "subsurfaceScale", "opacity"
+        ])
         try send(#"{"op":"animatable","target":"material:Missing"}"#, ok: false)
         try send(#"{"op":"trackKey","loop":"shine","target":"material:steel","path":"roughness","tick":0,"value":0.2,"duration":60}"#, ok: false)
 

@@ -4,7 +4,7 @@ Skinned characters can be animated inside Meridian, not only with clips imported
 
 - **Pose clips** live in the scene's asset library (`Game.poseClips`, saved as `poseClips`). A clip holds per-joint rotation, translation and scale curves and morph-weight curves. It plays anywhere an imported clip name does: `put.animation`, animation keys, avatar bindings, retarget sources, foot grounding and pose layers.
 - **Pose stacks** add layers, joint keys and constraints over an actor's clip. An entity's stack (`Entity.poseStack`) plays on the world clock. A sequence's stack (`Cutscene.poses[id]`) plays on the sequence clock.
-- **Constraints** cover N-bone chain IK with a pole and joint limits, aim, copy-transform and limit-rotation. Each one has a keyable influence.
+- **Constraints** cover N-bone chain IK with a pole and joint limits, aim, copy-transform, limit-rotation, `childOf` (with zero-pop space switching), `copyScale`, `limitLocation`, `limitScale`, `floor` and `followPath`. Each one has a keyable influence.
 - **Tools** capture the presented pose as keys, convert an imported clip to an editable one, bake constraints to keys, mirror left and right, retime, trim and loop-match clips, and export everything as GLB.
 
 Curves are the [animation curves](AnimationCurves.md): 60 Hz ticks, `constant`, `linear` or `bezier` keys, easing presets and extrapolation. Rotation is three channels of yaw, pitch and roll that must share key ticks. It is interpolated on the sphere: slerp for linear keys and squad for Bézier keys.
@@ -103,8 +103,14 @@ Sequence stack keys lie within the sequence's duration.
 | --- | --- |
 | `chain` | FABRIK IK from `root` to `joint`, at most 32 links. Bone lengths are kept, and the tip keeps its orientation. `pole` turns each interior joint about the root-to-tip axis towards a point. `limits` clamp each joint's yaw, pitch and roll from rest. When limits are given, the solver runs four solve-and-clamp passes. `iterations` is 1...64, default 16. |
 | `aim` | Turns `joint` so its `axis` points at the target. The default axis is whichever local axis points along the model's +Z at rest. With `up`, the twist is kept so that axis stays near world up. |
-| `copyTransform` | Copies the target's `position` and `rotation` onto `joint`, or onto the whole entity when no joint is named, as with a prop held in a hand. Whole-entity copies need an unparented entity without a collider. |
+| `copyTransform` | Copies the target's `position` and `rotation` onto `joint`, or onto the whole entity when no joint is named, as with a prop held in a hand. Set `rotation: false` for copy-location only, or `position: false` for copy-rotation only. Whole-entity copies need an unparented entity without a collider. |
 | `limitRotation` | Clamps each listed joint to its `limits`. |
+| `childOf` | Parents `joint` (or the whole unparented, non-colliding entity) to `target` using an optional saved `inverse` offset (`{offset?, turn?, scale?}`): `childWorld = parentWorld * inverse`. Optional `position`, `rotation` and `scale` toggles default to `true`. |
+| `copyScale` | Copies `target`'s scale onto `joint` or the whole entity. Optional `axes` (`[x, y, z]` booleans, default `[true, true, true]`, at least one `true`). |
+| `limitLocation` | Clamps a joint's local translation offset from rest (or a whole entity's local position) with optional `min` and `max` `[x, y, z]` arrays (`min ≤ max`). |
+| `limitScale` | Clamps a joint's scale factor from rest (or a whole entity's local scale) with optional `min` and `max` `[x, y, z]` arrays (`> 0`, `min ≤ max`). |
+| `floor` | Keeps `joint` or the whole entity on the positive side of a plane through `target` (or world origin when `target` is omitted). `axis` sets the plane normal (`[x, y, z]` or `"+X"`, `"-X"`, `"+Y"`, `"-Y"`, `"+Z"`, `"-Z"`; default `+Y`). Optional `floorOffset` shifts the plane along `axis` (default `0`). |
+| `followPath` | Places `joint` or the whole entity along a named `curve` shape asset (`Game.shapes[curve].curve.splines[0]`). `offset` is a keyable normalized arc-length `Curve` (`0...1` when `loop` is `false`, default `0`; any finite value wrapped modulo 1 when `loop: true`). Optional `followCurve` (default `true`) aligns `axis` (default `+Z`) with the spline tangent keeping `up` (default `+Y`) near world up. Optional `target` anchors the spline in another entity's or joint's frame. |
 
 A target, which can also serve as a `pole`, is one of:
 
@@ -131,6 +137,8 @@ Stacks that follow other entities, the camera or a sequence evaluate on the pres
 | `mirrorClip` | `mirrorClip(_:as:)`, `mirroredPose(_:model:)` | Swaps left and right joint names: `Left`/`Right`, `.L`/`.R`, `_L`/`_R`, `L_`/`R_` and the like. Each key is reflected across the model's YZ plane. |
 | `editClip` | `PoseClip.trimmed(from:through:)`, `retimed(by:)`, `loopMatched(blend:)` | Trims the clip, retimes it, then eases its end into its first frame. |
 | `exportAnimatedModel` | `exportAnimatedModel(_:assetRoot:clips:)` | Writes a GLB that Blender and other tools can read. |
+| `setConstraintInverse` | `setConstraintInverse(on:sequence:index:tick:keyInfluence:)` | Computes and stores `parentWorld⁻¹ * childWorld` on a `childOf` constraint (excluding that constraint while capturing) so enabling it causes zero pop. |
+| `switchSpace` | `switchSpace(on:sequence:to:joint:tick:keyInfluence:)` | Switches the active `childOf` parent at `tick` with zero pop, optionally keying competing `childOf` influences on `tick - 1` and `tick` with `constant` interpolation. |
 
 How the tools work:
 
@@ -140,6 +148,30 @@ How the tools work:
 - **Retiming** scales keys and their handles.
 - **Loop matching** offsets the keys in the last `blend` ticks by a smoothstep share of the end-to-start gap. Rotation does this on the sphere.
 - **Export** keeps the source file's meshes, skins, materials, imported clips and extensions as written. Images and external buffers are embedded. Authored clips are appended as glTF animations sampled at 60 Hz: absolute local TRS and morph weights with LINEAR interpolation. Tests re-import the file through Meridian's own glTF loader and compare poses.
+
+## Space switching, path following and floor constraints
+
+```jsonl
+{"op":"reset","terrain":false}
+{"op":"put","name":"Hand","mesh":"cube","position":[0,1,0]}
+{"op":"put","name":"Table","mesh":"cube","position":[2,0.5,0]}
+{"op":"put","name":"Cup","mesh":"sphere","position":[0.2,1.1,0.1]}
+{"op":"cutscene","name":"Pass","timeline":{"duration":90,"cameras":[{"tick":0,"position":[0,2,5]}],"tracks":[{"target":"entity:Hand","path":"position","channels":[{"keys":[{"tick":0,"value":0,"interpolation":"linear"},{"tick":60,"value":2,"interpolation":"linear"},{"tick":90,"value":0}]},{"keys":[{"tick":0,"value":1}]},{"keys":[{"tick":0,"value":0}]}]}]}}
+{"op":"poseStack","entity":"Cup","sequence":"Pass","stack":{"constraints":[{"kind":"childOf","target":{"entity":"Hand"},"influence":{"keys":[{"tick":0,"value":0,"interpolation":"constant"}]}},{"kind":"childOf","target":{"entity":"Table"},"influence":{"keys":[{"tick":0,"value":0,"interpolation":"constant"}]}}]}}
+{"op":"switchSpace","entity":"Cup","sequence":"Pass","index":0,"tick":30}
+{"op":"switchSpace","entity":"Cup","sequence":"Pass","index":1,"tick":60}
+{"op":"shape","name":"Rail","kind":"curve","curve":{"splines":[{"kind":"poly","points":[[0,0,0],[4,0,0]]}],"bevel":{"radius":0.02}}}
+{"op":"put","name":"Orb","mesh":"sphere","position":[0,0,0]}
+{"op":"poseStack","entity":"Orb","stack":{"constraints":[{"kind":"followPath","curve":"Rail","offset":{"keys":[{"tick":0,"value":0.5}]}}]}}
+{"op":"put","name":"Ball","mesh":"sphere","position":[0,-2,0]}
+{"op":"poseStack","entity":"Ball","stack":{"constraints":[{"kind":"floor","axis":"+Y","floorOffset":0.5}]}}
+{"op":"presented","name":"Orb"}
+{"op":"presented","name":"Ball"}
+```
+
+`Cup` switches from world space to `Hand` at tick 30 and from `Hand` to `Table` at tick 60 with `worldBefore` matching `worldAfter` (zero pop). `Orb` sits at the midpoint `[2, 0, 0]` of `Rail`, and `Ball` is clamped up to `y = 0.5`.
+
+In Studio, `PoseConstraintPanel` exposes **Set Inverse** and **Switch Space Here** buttons on every `childOf` constraint calling the exact same `Game` methods. Note that editing a sequence's pose stack via `setConstraintInverse` or `switchSpace` delegates to `setPoseStack` / `setCutscene`, which stops active playback of that sequence if it was playing.
 
 ## For a Studio pose mode
 

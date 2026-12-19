@@ -63,6 +63,10 @@ Seven pictures in 960 × 960 pixels go in three columns of 318 × 318 with 3 pix
 | `views` | 1...7 of `front`, `back`, `left`, `right`, `top`, `bottom`, `threeQuarter`, each once | Several pictures in one image. Replaces `yaw` and `pitch`. |
 | `grid` | boolean | Rules each picture in tenths. Also works on a texture. |
 | `material` | the name of a material set | Draws a mesh or model with `<material>/color`, `/normal`, `/orm` and, when the set has one, `/emission` in place of its own material. This is how to look at a bake or a flattened paint document on the model it was made for. |
+| `samples` | integer 1...4096, omitted for raster | Enables path tracing on single views and contact-sheet tiles (CPU `RayRenderer` on `software`, `MetalRayRenderer` on `metal`). |
+| `bounces` | integer 1...16, default 4 | Indirect scattering bounces when `samples` is set. Refused without `samples`. |
+| `denoise` | boolean, default `false` | Runs the Metal guided à trous denoiser. Requires `backend` `metal` and `samples`. |
+| `clamp` | `> 0...65504`, omitted for unbiased | Cap on bounced luminance a path sample adds past its first blurry surface, matching `render`. Refused without `samples`. |
 
 The six matcaps are made in code, so there are no image files to ship:
 
@@ -82,6 +86,28 @@ With none of these fields `previewAsset` returns the image it returned before th
 ## In Studio
 
 The bar above the viewport has a shading control for the selected object: scene, clay, a menu with the six matcaps, normals, the UV checker and flat facets, a wireframe toggle and a cavity toggle with a strength slider. It calls the same `ModelingView` the agent fields make, through `Game.display`. The view follows the selection, steps aside while the game plays, and is kept in `.meridian/modeling-view.json` under the workspace, not in the scene. A plain scene view removes the file.
+
+## Path-traced viewport
+
+Studio can switch its live viewport between the real-time rasterizer (**Raster**) and progressive hardware path tracing (**Rendered**), backed by the same `MetalRayRenderer` that runs `meridian-metal --raytrace` and offline render jobs (see [FilmOutput.md](FilmOutput.md)).
+
+- **Controls and hotkey.** The `Raster` / `Rendered` segmented control sits in the Studio header beside the scene tools (it applies to the whole viewport, so it stays enabled when nothing is selected). Press **Shift+Z** to toggle whenever the viewport has focus outside Play mode, text fields, drags, modal transforms, or an edit mode that claims `Z`. While `Rendered` is active, a compact pill shows `completed / target spp` (or a checkmark `Done` once converged, or `Preview` during interactive raster fallback). Click the pill or chevron to open the popover for **Samples** (1...1024, default 64), **Bounces** (1...16, default 4), **Denoise** (default on), **Clamp** (blank = off / unbiased, otherwise `> 0...65504`), and **Restart**.
+- **Session-only and lazy.** Viewport render settings live on `Editor` for the session and are never written into `.scene.json`. `MetalRayRenderer` is allocated only when `Rendered` is enabled and is drained and released when toggled back to `Raster` or when the viewport is dismantled, so startup time and idle GPU memory in `Raster` mode are unchanged. If the GPU lacks Metal hardware ray tracing, Studio reports the error and stays in `Raster`.
+- **Interactive fallback and idle convergence.** While playing, displaying an edit-mix transition, or actively dragging/flying/orbiting/transforming/sculpting/painting/grooming, Studio temporarily falls back to fast `AppleRenderer` raster (keeping the ray pipelines warm and draining pending ray history) and resumes full-resolution progressive accumulation on release. Once `accumulatedSamples` reaches the target sample count, the viewport stops tracing and stops requesting frames until the camera, scene, draw emission-light state, resize, exposure, EDR state, bounces, denoise toggle, clamp, or sample target changes. Selection brackets, gizmos, camera guides, and overlays stay drawn on top.
+- **Modeling views while path tracing.** `Rendered` mode (and path-traced `previewAsset`) always traces the scene's physically-based materials and lighting; modeling shading views (`clay`, `matcap`, `normals`, `uvCheck`, `cavity`, `wireframe`, `flat`) apply in `Raster` mode.
+- **Headless smoke captures.** Pass `--raytrace` (and optional `--samples N`, default 8 for `--smoke`, 64 interactively) to `meridian-studio --smoke PATH.png` to capture a converged offscreen path-traced viewport frame composited with the Studio chrome and overlays.
+- **Agent parity (`previewAsset`).** Agents can pass `samples`, `bounces`, `denoise`, and `clamp` to `previewAsset` for both single views and contact sheets. Omitting `samples` keeps raster output identical. On hosts without Metal, `backend: "software"` traces via `RayRenderer` and `backend: "metal"` returns the existing `unavailable` error.
+
+```jsonl
+{"op":"previewAsset","name":"cup","width":120,"height":120,"yaw":0.6,"pitch":-0.5,"zoom":0.8,"samples":4,"bounces":2,"png":"cup-pathtrace.png"}
+```
+
+**Measured viewport path-tracer cost** (release build, Apple M5 Ultra, macOS 27.4, December 19, 2026, `MetalRayRenderer`, 4 bounces, steady-state `(t_72 − t_8) / 64` sample slope via `meridian serve` excluding shader compile and acceleration-structure build, plus the 1-sample guided à trous denoiser delta; interactive `present` stays on-GPU with no CPU readback):
+
+| scene | 960 × 540 | 1280 × 720 | 1920 × 1080 |
+| --- | ---: | ---: | ---: |
+| `foundry` (raw / +denoise per frame) | 4.33 ms/sample (+0.2 ms) | 7.83 ms/sample (+0.5 ms) | 17.05 ms/sample (+1.4 ms) |
+| `harbor` (raw / +denoise per frame) | 2.54 ms/sample (+0.5 ms) | 4.37 ms/sample (+0.4 ms) | 9.60 ms/sample (+1.5 ms) |
 
 ## From Swift
 
@@ -216,3 +242,4 @@ At 1920 × 1080, standalone `SoftwareShadows` construction dropped from 258.02 /
 - Coastal spectral ocean (`hasCoastalSurface`) remains in `SoftwareCoast` with straight-ray bed transmission and its shelter contract. Non-spectral ocean does not run the tile-local 2 × 2 quad `normalVariance` and 4-tap reflection filter pre-pass (enabled for lakes only).
 - Lake normal maps differ slightly between software `aniso4` (up to 4 taps) and hardware anisotropic filtering on Metal, and software bloom computes in `Float` while Metal's post chain stores intermediate bloom targets in `rg11b10Float` and `rgba16Float`.
 - Because `SoftwareBloom` matches `MetalPost.composite`, disabling `bloom` also disables the linear-RGB `antialias` pass.
+- In Studio's `Rendered` viewport mode and path-traced `previewAsset`, modeling shading overrides (`clay`, `matcap`, `normals`, `uvCheck`, `cavity`, `wireframe`, `flat`) and raster-only post effects (such as bloom) are not applied. In Mesh Edit mode, `Z` / `Shift+Z` stays bound to X-ray; use the header button to toggle `Rendered`. Toggling back to `Raster`, dragging/flying, or changing exposure/EDR/clamp/denoise/bounces discards accumulated progressive history and restarts at 1 sample when resumed.

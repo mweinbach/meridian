@@ -84,8 +84,29 @@ enum StudioError: LocalizedError {
     @Published var transform: TransformSession? { didSet { invalidate() } }
     /// How the selected object is shaded while modeling. Kept with the workspace, never in the scene.
     @Published var modelingView = ModelingView() { didSet { if modelingView != oldValue { modelingViewChanged() } } }
+    private var lastViewportRender = ViewportRenderSettings()
+    /// Session-only viewport rendering mode and path-trace settings. Never saved in the scene.
+    @Published var viewportRender = ViewportRenderSettings() {
+        didSet {
+            let clamped = viewportRender.clamped()
+            if viewportRender != clamped { viewportRender = clamped; return }
+            if viewportRender != lastViewportRender {
+                let previous = lastViewportRender
+                lastViewportRender = viewportRender
+                viewportRenderChanged(from: previous)
+            }
+        }
+    }
+    /// Progressive path-trace progress, observed only by the compact readout pill.
+    let pathTraceStatus = ViewportPathTraceStatus()
     /// Polygon edit mode for the selected object's shape. Never part of the saved scene.
-    @Published var meshEdit: MeshEdit? { didSet { invalidate() } }
+    @Published var meshEdit: MeshEdit? {
+        didSet {
+            if meshEdit != nil && boneEdit != nil { leaveBoneEdit() }
+            if meshEdit == nil, let draft = shapeKeyDraft, oldValue?.entity == draft.draftEntity { cancelShapeKeyFromMeshEditCage() }
+            invalidate()
+        }
+    }
     @Published var physicsTools = PhysicsTools() { didSet { invalidate() } }
     @Published var snapIndicator: SnapHit? { didSet { viewport?.refreshGuides() } }
     @Published var selection: Selection = .world {
@@ -117,12 +138,16 @@ enum StudioError: LocalizedError {
     }
     @Published var missionStep = 0 { didSet { invalidate() } }
     @Published var showingDirector = false
+    @Published var showingDrivers = false
+    @Published var showingCompositor = false
     @Published var showingHistory = false
     /// Non-nil when older sculpt undo steps were dropped to stay under the sculpt undo budget.
     @Published var historyNotice: String?
     @Published var showingMaterials = false
     /// Material swatches and USD transfers; see MaterialStudio.swift.
     let materialStudio = MaterialStudio()
+    /// Floating visual node editor for `TextureGraph` assets; see TextureGraphEditorPanel.swift.
+    let textureGraphWindow = TextureGraphWindow()
     @Published var sequenceName = "" { didSet { invalidate() } }
     @Published var sequenceTick = 0 { didSet { invalidate() } }
     @Published var showingTimeline = false { didSet { invalidate() } }
@@ -132,19 +157,59 @@ enum StudioError: LocalizedError {
     /// The scene posed at the playhead for the viewport, rebuilt after each committed edit.
     var stage: PoseStage?
     /// Bone posing on a rigged object; see PoseMode.swift.
-    @Published var poseMode: PoseMode? { didSet { invalidate() } }
+    @Published var poseMode: PoseMode? {
+        didSet {
+            if poseMode != nil && boneEdit != nil { leaveBoneEdit() }
+            invalidate()
+        }
+    }
+    /// Rest-pose skeleton editing on a bound object; see BoneEditMode.swift.
+    @Published var boneEdit: BoneEditMode? { didSet { viewport?.refreshGuides(); invalidate() } }
     /// Weight painting on a bound object; see WeightPaint.swift.
-    @Published var weightPaint: WeightPaint? { didSet { viewport?.refreshGuides() } }
+    @Published var weightPaint: WeightPaint? {
+        didSet {
+            if weightPaint != nil && boneEdit != nil { leaveBoneEdit() }
+            if weightPaint == nil, let bench = weightBench { bench.clearPresented(); weightBench = nil }
+            viewport?.refreshGuides()
+            invalidate()
+        }
+    }
+    /// Off-state weight paint workspace holding the `WeightPaintSession` and `LiveMesh`.
+    var weightBench: WeightPaintBench?
+    /// Active mesh-edit cage draft when creating a new shape key from a bound object.
+    @Published var shapeKeyDraft: ShapeKeyDraft?
+    /// Soloed/pinned shape key per entity ID, for previewing one key at a time.
+    @Published var soloShapeKeys: [String: ShapeKeySolo] = [:]
     /// Sculpt mode on one object and the surface it shows; see SculptMode.swift and SculptBench.swift.
-    @Published var sculptMode: SculptMode? { didSet { viewport?.refreshGuides() } }
+    @Published var sculptMode: SculptMode? {
+        didSet {
+            if sculptMode != nil && boneEdit != nil { leaveBoneEdit() }
+            viewport?.refreshGuides()
+        }
+    }
     var sculptBench: SculptBench?
     /// Curve edit mode on a curve, text or loft shape; see CurveEditMode.swift.
-    @Published var curveEdit: CurveEditing? { didSet { viewport?.refreshGuides() } }
+    @Published var curveEdit: CurveEditing? {
+        didSet {
+            if curveEdit != nil && boneEdit != nil { leaveBoneEdit() }
+            viewport?.refreshGuides()
+        }
+    }
     /// Surface painting on one object, and the documents it has open; see PaintMode.swift.
-    @Published var paintMode: PaintMode? { didSet { invalidate() } }
+    @Published var paintMode: PaintMode? {
+        didSet {
+            if paintMode != nil && boneEdit != nil { leaveBoneEdit() }
+            invalidate()
+        }
+    }
     let paintBook = PaintBook()
     /// Hair grooming on one groom entity; see GroomMode.swift.
-    @Published var groomMode: GroomMode? { didSet { invalidate() } }
+    @Published var groomMode: GroomMode? {
+        didSet {
+            if groomMode != nil && boneEdit != nil { leaveBoneEdit() }
+            invalidate()
+        }
+    }
     var groomBench: GroomBench?
     /// The Bake panel for one low object; see DetailBakeSession.swift.
     @Published var detailBake: DetailBakeSession? { didSet { viewport?.refreshGuides() } }
@@ -225,12 +290,19 @@ enum StudioError: LocalizedError {
         opening = next.playback
         next.stopCutscene()
         showingDirector = false
+        showingDrivers = false
+        showingCompositor = false
         sequenceName = opening?.name ?? next.cutscenes.keys.sorted().first ?? ""
         sequenceTick = opening?.tick ?? 0
         timeline.reset()
         stage = nil
         poseMode = nil
+        boneEdit = nil
         weightPaint = nil
+        weightBench?.clearPresented()
+        weightBench = nil
+        shapeKeyDraft = nil
+        soloShapeKeys = [:]
         sculptMode = nil
         sculptBench = nil
         curveEdit = nil
@@ -250,6 +322,10 @@ enum StudioError: LocalizedError {
         documentBytes = url.flatMap { try? Data(contentsOf: $0) }
         self.root = root
         modelingView = ModelingViewFile.read(in: root) ?? ModelingView()
+        if viewportRender.mode == .pathTrace {
+            viewport?.resetPathTracer()
+            pathTraceStatus.update(completed: 0, target: viewportRender.samples)
+        }
         sceneName = name
         history.clear()
         historyNotice = nil

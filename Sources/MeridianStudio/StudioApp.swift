@@ -4,7 +4,7 @@ import AppKit
 import Meridian
 import SwiftUI
 
-private let usage = "Usage: meridian-studio [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME [--pose BONE]] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--metalfx]"
+private let usage = "Usage: meridian-studio [--project FOLDER | --scene PATH.json | --new] [--world | --mission | --director | --sculpt | --select NAME [--pose BONE]] [--smoke PATH.png [--sequence NAME | --physics] [--ticks N] [--probe U,V]] [--raytrace [--samples N]] [--metalfx]"
 
 private struct Options {
     var scene: URL?
@@ -19,6 +19,8 @@ private struct Options {
     var sculpt = false
     var selection: String?
     var pose: String?
+    var raytrace = false
+    var samples: Int?
     var metalFX = false
 
     init() throws {
@@ -56,6 +58,12 @@ private struct Options {
             case "--pose":
                 guard let name = args.next(), !name.isEmpty else { throw StudioError.message(usage) }
                 pose = name
+            case "--raytrace": raytrace = true
+            case "--samples":
+                guard let text = args.next(), let n = Int(text), ViewportRenderSettings.sampleRange.contains(n) else {
+                    throw StudioError.message("Use --samples N with an integer in \(ViewportRenderSettings.sampleRange).")
+                }
+                samples = n
             case "--metalfx": metalFX = true
             case "--help", "-h": print(usage); exit(EXIT_SUCCESS)
             default: throw StudioError.message(usage)
@@ -63,6 +71,7 @@ private struct Options {
         }
         if [world, mission, director, sculpt, selection != nil].filter({ $0 }).count > 1 { throw StudioError.message(usage) }
         if pose != nil && selection == nil { throw StudioError.message(usage) }
+        if samples != nil && !raytrace { throw StudioError.message(usage) }
         let capturing = sequence != nil || physics
         if capturing && smoke == nil || (probe != nil || ticks != nil) && !capturing ||
             physics && (mission || director || sculpt) {
@@ -135,6 +144,10 @@ private func fail(_ error: Error) -> Never {
             }
         }
         if options.metalFX { editor.renderScale = 0.75 }
+        if options.raytrace {
+            let count = options.samples ?? (options.smoke == nil ? 64 : ViewportRenderSettings.defaultSmokeSamples)
+            editor.viewportRender = ViewportRenderSettings(mode: .pathTrace, samples: count)
+        }
         let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
         let width = min(1470, max(1060, visible.width - 70))
         let height = min(925, max(640, visible.height - 82))
@@ -158,6 +171,7 @@ private func fail(_ error: Error) -> Never {
         window.center()
         if let url = options.smoke {
             window.contentView?.layoutSubtreeIfNeeded()
+            if options.raytrace { editor.viewport?.setDisplayPaused(true) }
             Task { [weak self] in
                 do {
                     try await Task.sleep(for:.milliseconds(650))
@@ -186,7 +200,10 @@ private func fail(_ error: Error) -> Never {
                         }
                     }
                     try await capture(url)
-                    print("Meridian Studio · \(renderer.name) · \(url.path)")
+                    let label = options.raytrace && !editor.playing
+                        ? "Metal path tracing · \(editor.viewportRender.samples) spp"
+                        : renderer.name
+                    print("Meridian Studio · \(label) · \(url.path)")
                     NSApp.terminate(nil)
                 } catch { fail(error) }
             }
@@ -231,6 +248,7 @@ private func fail(_ error: Error) -> Never {
         editor.cancelSceneLoad()
         editor.cancelSequenceSeek()
         editor.exportTask?.cancel()
+        editor.textureGraphWindow.close()
         editor.viewport?.stop()
         if FileManager.default.fileExists(atPath: editor.staging.path) {
             try? FileManager.default.removeItem(at: editor.staging)
@@ -310,6 +328,7 @@ private func fail(_ error: Error) -> Never {
         item(edit, "Add Selection to Mission", "m", #selector(addObjective), shift: true)
         item(edit, "Sequences", "k", #selector(director), shift: true)
         item(edit, "Timeline", "t", #selector(timeline), shift: true)
+        item(edit, "Texture Graph…", "g", #selector(textureGraph), option: true)
         item(edit, "Render Queue…", "r", #selector(renderQueue), option: true)
         item(edit, "Look Through Camera", "c", #selector(lookThroughCamera), option: true)
         item(edit, "Lock Camera to View", "", #selector(lockCameraToView))
@@ -323,11 +342,14 @@ private func fail(_ error: Error) -> Never {
         switch menuItem.action {
         case #selector(play): return editor.loadingScene == nil
         case #selector(renderQueue), #selector(connectAgents): return true
+        case #selector(textureGraph): return !editor.playing
         case #selector(reloadScene): return !editor.playing && editor.document != nil && editor.loadingScene == nil
-        case #selector(undo): return editor.canUndo
-        case #selector(redo): return editor.canRedo
+        case #selector(undo): return editor.textureGraphWindow.isKey ? (editor.textureGraphWindow.state?.canUndo == true) : editor.canUndo
+        case #selector(redo): return editor.textureGraphWindow.isKey ? (editor.textureGraphWindow.state?.canRedo == true) : editor.canRedo
+        case #selector(saveScene): return editor.textureGraphWindow.isKey ? true : !editor.playing
         case #selector(addObjective): return !editor.playing && editor.entity != nil
-        case #selector(duplicate), #selector(frameSelection): return !editor.playing && editor.selection != .world
+        case #selector(duplicate): return editor.textureGraphWindow.isKey ? !(editor.textureGraphWindow.state?.selection.isEmpty ?? true) : (!editor.playing && editor.selection != .world)
+        case #selector(frameSelection): return editor.textureGraphWindow.isKey ? true : (!editor.playing && editor.selection != .world)
         case #selector(history): return !editor.playing && !editor.history.isEmpty
         case #selector(group), #selector(cursorToSelection): return !editor.playing && editor.canTransform
         case #selector(align(_:)), #selector(distribute(_:)): return !editor.playing && editor.picked.count > 1
@@ -342,20 +364,33 @@ private func fail(_ error: Error) -> Never {
     @objc private func reloadScene() {
         if let url = editor.document { editor.prepareToOpen(url) }
     }
-    @objc private func saveScene() { editor.save() }
+    @objc private func saveScene() {
+        if editor.textureGraphWindow.isKey, let graph = editor.textureGraphWindow.state { graph.saveGraph() }
+        else { editor.save() }
+    }
     @objc private func saveAs() { editor.save(as: true) }
     @objc private func importModel() { editor.importPanel() }
     @objc private func importAudio() { editor.importPanel(kind: "audio", assign: false) }
     @objc private func director() { editor.toggleDirector() }
     @objc private func timeline() { editor.toggleTimeline() }
+    @objc private func textureGraph() { editor.openTextureGraph() }
     @objc private func renderQueue() { editor.showingRenders = true }
     @objc private func lookThroughCamera() { editor.toggleLookThrough() }
     @objc private func lockCameraToView() { editor.shots.lockToView.toggle() }
     @objc private func shotList() { editor.shots.showingShots.toggle() }
     @objc private func editPanel() { editor.shots.showingEdit.toggle() }
-    @objc private func undo() { editor.undo() }
-    @objc private func redo() { editor.redo() }
-    @objc private func duplicate() { editor.duplicate() }
+    @objc private func undo() {
+        if editor.textureGraphWindow.isKey, let graph = editor.textureGraphWindow.state { graph.undo() }
+        else { editor.undo() }
+    }
+    @objc private func redo() {
+        if editor.textureGraphWindow.isKey, let graph = editor.textureGraphWindow.state { graph.redo() }
+        else { editor.redo() }
+    }
+    @objc private func duplicate() {
+        if editor.textureGraphWindow.isKey, let graph = editor.textureGraphWindow.state { graph.duplicateSelection() }
+        else { editor.duplicate() }
+    }
     @objc private func history() { editor.showingHistory = true }
     @objc private func group() { editor.groupSelection() }
     @objc private func unparent() { editor.unparentSelection() }
@@ -366,7 +401,10 @@ private func fail(_ error: Error) -> Never {
     @objc private func cursorToSelection() { editor.cursorToSelection() }
     @objc private func align(_ sender: NSMenuItem) { editor.align(axis: sender.tag / 4, to: AlignEdge.allCases[sender.tag % 4]) }
     @objc private func distribute(_ sender: NSMenuItem) { editor.distribute(axis: sender.tag) }
-    @objc private func frameSelection() { editor.focus() }
+    @objc private func frameSelection() {
+        if editor.textureGraphWindow.isKey, let graph = editor.textureGraphWindow.state { graph.fitView(in: graph.lastCanvasSize) }
+        else { editor.focus() }
+    }
     @objc private func addObjective() {
         editor.focusViewport()
         if let id = editor.entity?.id { editor.addObjective(id) }

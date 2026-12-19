@@ -337,6 +337,10 @@ struct SoftwareLighting: Sendable {
     /// is added after lighting. The light it casts on other surfaces comes
     /// from `emitters`, which a surface takes none of its own from.
     func surface(_ s: SoftwareSurface, position: V3, view: V3, draw: Draw, emitted: V3? = nil) -> V3 {
+        if let p = s.principled, p.hasShadingLayers {
+            return principledSurface(s, p, position: position, view: view, draw: draw,
+                                     emitted: emitted, refracted: nil, hasBackdrop: false).front
+        }
         let material = draw.material
         let f0 = mix(V3(repeating: s.character.hasCornea ? 0.021 : 0.04), s.base, s.metallic)
         let diffuse = s.base * (1 - s.metallic)
@@ -443,5 +447,198 @@ struct SoftwareLighting: Sendable {
             result += brdf(direction) * light.radiance * attenuation
         }
         return result
+    }
+
+    func envReflection(_ r: V3, roughness: Float) -> V3 {
+        imageLighting?.reflection(r, roughness: roughness)
+            ?? Self.reflectedSky(r, roughness: roughness, sun: sun, day: day)
+    }
+
+    /// Principled layered raster shading shared with the Metal rasterizer.
+    /// `front` is the surface's reflected/scattered/emitted light (fogged by caller);
+    /// `transmitted` is the already-fogged backdrop contribution when `hasBackdrop` is true.
+    func principledSurface(_ s: SoftwareSurface, _ p: PrincipledParams, position: V3, view: V3, draw: Draw,
+                           emitted: V3?, refracted: V3?, hasBackdrop: Bool) -> (front: V3, transmitted: V3, transWeight: Float) {
+        let material = draw.material
+        let n = s.normal
+        let nv = max(0.001, dot(n, view))
+        let one = V3(repeating: 1)
+        let (f0D, f90D) = PrincipledMath.dielectricF0(ior: p.ior, specular: p.specular, tint: p.specularTint)
+        let m = s.metallic
+        let diel = 1 - m
+        let tr = diel * p.transmission
+        let opDiel = diel * (1 - p.transmission)
+        let f0Base = s.base * m + f0D * opDiel
+        let f90Base = one * m + f90D * opDiel
+        let diffuse = s.base * opDiel
+        let baseR = max(0.02, p.rawRoughness)
+        let alphaB = max(0.002, baseR * baseR), aB2 = alphaB * alphaB
+        let visB = PrincipledMath.ggxVisibleScale(nv: nv, a2: aB2)
+        let eta = 1 / p.ior
+
+        let coatR = max(0.02, p.clearcoatRoughness)
+        let alphaC = max(0.002, coatR * coatR), aC2 = alphaC * alphaC
+        let visC = PrincipledMath.ggxVisibleScale(nv: nv, a2: aC2)
+        let coatFnv: Float = p.clearcoat > 0 ? PrincipledMath.fresnelSchlick(nv, f0: 0.04) : 0
+        let coatAtten = max(0, 1 - p.clearcoat * coatFnv)
+
+        let alphaS = PrincipledMath.sheenAlpha(p.sheenRoughness)
+        let sheenColor = p.sheenTint * p.sheen
+        let eSheen: Float = p.sheen > 0 ? PrincipledMath.sheenAlbedo(nv: nv, alpha: alphaS) : 0
+        let sheenAtten = max(0, 1 - sheenColor.max() * eSheen)
+        let belowCoat = sheenAtten * coatAtten
+
+        let fDielNV = PrincipledMath.fresnelSchlick(nv, f0: f0D, f90: f90D)
+        let kD = one - fDielNV
+
+        let hasSSS = p.subsurface > 0 && opDiel > 0
+        let mfp = V3(max(1e-4, p.subsurfaceRadius.x * p.subsurfaceScale),
+                     max(1e-4, p.subsurfaceRadius.y * p.subsurfaceScale),
+                     max(1e-4, p.subsurfaceRadius.z * p.subsurfaceScale))
+        let wrap = p.subsurfaceScale > 0
+            ? V3(min(0.85, max(0.05, mfp.x * 4.5)), min(0.85, max(0.05, mfp.y * 4.5)), min(0.85, max(0.05, mfp.z * 4.5)))
+            : .zero
+        let wrapDenom = (one + wrap) * (one + wrap)
+        let sssThroughColor = V3(mfp.x / (mfp.x + 0.06), mfp.y / (mfp.y + 0.06), mfp.z / (mfp.z + 0.06))
+
+        func sampleAmbient(_ dir: V3) -> V3 {
+            if let imageLighting { return imageLighting.irradiance(dir) }
+            let skyF = saturate(0.5 + 0.5 * dir.y)
+            var a = mix(V3(0.103, 0.075, 0.051), V3(0.276, 0.335, 0.54), skyF)
+            let bounce = saturate(dir.x * sun.x + dir.z * sun.z) * (1 - skyF)
+            a += radiance * (0.023 * bounce * saturate(sun.y))
+            return a
+        }
+
+        var ambient = sampleAmbient(n)
+        if hasSSS {
+            let backAmb = sampleAmbient(-n)
+            ambient = mix(ambient, (ambient + backAmb) * 0.5, p.subsurface * 0.55)
+        }
+        if let gi = draw.irradiance {
+            ambient = gi.sample(draw, position: position, normal: s.geometric, ambient: ambient)
+        }
+
+        let refl = n * (2 * dot(n, view)) - view
+        let envBase = envReflection(refl, roughness: baseR)
+        let filteredBase = mix(envBase, ambient, baseR * baseR)
+        let g = PrincipledMath.fifth(1 - saturate(nv))
+        let envFBase = mix(f0Base, pointwiseMax(f90Base * (1 - baseR), f0Base), g)
+        let envBaseSpec = (f0Base == .zero && f90Base == .zero) ? V3.zero : filteredBase * envFBase * (1 - 0.56 * baseR)
+        var indirectBase = ambient * diffuse * kD + envBaseSpec
+        if tr > 0 {
+            let fgNV = PrincipledMath.fresnelDielectric(nv, eta: eta)
+            indirectBase += envBase * (tr * fgNV * (1 - 0.35 * baseR))
+        }
+        var indirect = indirectBase * belowCoat
+        if p.clearcoat > 0 {
+            let envCoat = envReflection(refl, roughness: coatR)
+            let filtCoat = mix(envCoat, ambient, coatR * coatR)
+            let cF = 0.04 + max(0, 0.96 - coatR) * g
+            indirect += filtCoat * (sheenAtten * p.clearcoat * cF * (1 - 0.56 * coatR))
+        }
+        if p.sheen > 0 {
+            let envSheen = mix(envReflection(refl, roughness: max(0.35, p.sheenRoughness)), ambient, 0.45)
+            indirect += sheenColor * envSheen * eSheen
+        }
+
+        func brdf(_ light: V3, visible: Float) -> V3 {
+            let nl = dot(n, light)
+            var baseOut = V3.zero
+            if hasSSS {
+                let wnl = wrap + V3(repeating: nl)
+                let scatter = V3(max(0, wnl.x), max(0, wnl.y), max(0, wnl.z)) / wrapDenom
+                let front = max(0, nl)
+                let uBack = saturate((nl + 0.25) * 2)
+                let tBack = uBack * uBack * (3 - 2 * uBack)
+                let wrapVis = 0.35 * (1 - tBack) + visible * (0.65 + 0.35 * tBack)
+                let diffLobe = mix(V3(repeating: front * visible), scatter * wrapVis, p.subsurface)
+                let fwd = saturate(-dot(view, light))
+                let backTerm = saturate(-nl + 0.35) * (0.25 + 0.75 * fwd * fwd * fwd)
+                let litVis = 1 + (visible - 1) * 0.35
+                let backVis = 0.65 + (litVis - 0.65) * tBack
+                let backLobe = sssThroughColor * (backTerm * (p.thinWalled ? 0.65 : 0.45) * p.subsurface * backVis)
+                baseOut += diffuse * kD * ((diffLobe + backLobe) / Float.pi)
+            } else if nl > 0 {
+                baseOut += diffuse * kD * (nl * visible / Float.pi)
+            }
+            var coatOut = V3.zero
+            var sheenOut = V3.zero
+            if nl > 0 && visible > 0 {
+                let h = normalized(view + light)
+                let nh = saturate(dot(n, h))
+                let vh = saturate(dot(view, h))
+                let sPDF = PrincipledMath.ggxVndfPDF(nh: nh, a2: aB2, visibleScale: visB)
+                let g1B = PrincipledMath.ggxG1(nl: nl, a2: aB2)
+                let fB = PrincipledMath.fresnelSchlick(vh, f0: f0Base, f90: f90Base)
+                baseOut += fB * (sPDF * g1B * visible)
+                if tr > 0 {
+                    let fg = PrincipledMath.fresnelDielectric(vh, eta: eta)
+                    baseOut += V3(repeating: tr * fg * sPDF * g1B * visible)
+                }
+                if p.clearcoat > 0 {
+                    let cPDF = PrincipledMath.ggxVndfPDF(nh: nh, a2: aC2, visibleScale: visC)
+                    let g1C = PrincipledMath.ggxG1(nl: nl, a2: aC2)
+                    let fc = PrincipledMath.fresnelSchlick(vh, f0: 0.04)
+                    coatOut = V3(repeating: p.clearcoat * fc * cPDF * g1C * visible)
+                }
+                if p.sheen > 0 {
+                    let sh = PrincipledMath.charlieResponse(nv: nv, nl: nl, nh: nh, alpha: alphaS)
+                    sheenOut = sheenColor * (sh * visible)
+                }
+            }
+            return baseOut * belowCoat + coatOut * sheenAtten + sheenOut
+        }
+
+        let vis = hasSSS || dot(n, sun) > 0 ? visibility(position, s.geometric) : 0
+        var color = indirect * s.occlusion + (emitted ?? material.emission)
+        color += brdf(sun, visible: vis) * radiance
+
+        let uv = V2(repeating: 0.5) + V2(dot(right, position), -dot(up, position)) * projectionScale /
+            max(0.000001, dot(forward, position))
+        var mask = lights.isEmpty ? 0 : grid.mask(at: uv)
+        while mask != 0 {
+            let light = lights[mask.trailingZeroBitCount]
+            mask &= mask - 1
+            let toLight = light.center - position
+            let d2 = dot(toLight, toLight)
+            let falloff = 1 - d2 * light.position.w
+            guard d2 > 0, falloff > 0 else { continue }
+            let direction = toLight / d2.squareRoot()
+            let attenuation = light.weight(towardLight: direction) * falloff * falloff / max(d2, 0.01)
+            color += brdf(direction, visible: 1) * light.radiance * attenuation
+        }
+        if let emitters {
+            let own = emitters.set.own(draw)
+            color += emitters.light(at: position, uv: uv, normal: n, geometric: s.geometric, view: view,
+                                    own: own, diffuse: diffuse * kD * belowCoat, f0: f0Base * belowCoat,
+                                    roughness: baseR, point: { brdf($0, visible: 1) })
+        }
+
+        var transmitted = V3.zero
+        var transWeight: Float = 0
+        if tr > 0 {
+            let fgNV = PrincipledMath.fresnelDielectric(nv, eta: eta)
+            transWeight = tr * (1 - fgNV) * belowCoat
+            var tint = V3(saturate(s.base.x), saturate(s.base.y), saturate(s.base.z))
+            if !p.thinWalled && p.attenuationDistance > 0 {
+                let avgScale = (abs(draw.scale.x) + abs(draw.scale.y) + abs(draw.scale.z)) / 3
+                let chord = avgScale * max(0.35, nv) * 1.4
+                tint *= PrincipledMath.exp3(p.extinction * -chord)
+            }
+            let behind: V3
+            if let refracted {
+                behind = refracted
+            } else {
+                let rDir = p.thinWalled ? -view : normalized(n * (eta * nv - sqrtf(max(0, 1 - eta * eta * (1 - nv * nv)))) - view * eta)
+                behind = envReflection(rDir, roughness: baseR)
+            }
+            if hasBackdrop {
+                transmitted = behind * (tint * transWeight)
+            } else {
+                color += behind * (tint * transWeight)
+            }
+        }
+        return (color, transmitted, transWeight)
     }
 }

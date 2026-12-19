@@ -21,6 +21,9 @@ private final class Guides: NSView {
     private let editor: Editor
     private let metal: MTKView
     private let renderer: AppleRenderer
+    private var rayRenderer: MetalRayRenderer?
+    private var wasPathTracing = false
+    private var looking = false
     private let guides = Guides()
     private let mix = EditMixView(frame: .zero)
     private let objectives = MissionOverlay(frame: .zero)
@@ -102,11 +105,59 @@ private final class Guides: NSView {
         }
     }
 
-    func stop() { metal.delegate = nil; setPlaying(false) }
+    func stop() { metal.delegate = nil; setPlaying(false); releasePathTracer() }
+
+    var hasPathTracer: Bool { rayRenderer != nil }
+    var isPathTracingActive: Bool { wasPathTracing }
+    var accumulatedPathSamples: Int { rayRenderer?.accumulatedSamples ?? 0 }
+
+    func setDisplayPaused(_ paused: Bool) { metal.isPaused = paused }
+
+    func resetPathTracer() {
+        rayRenderer?.reset()
+        wasPathTracing = false
+    }
+
+    func releasePathTracer() {
+        rayRenderer?.reset()
+        rayRenderer = nil
+        wasPathTracing = false
+    }
+
+    private func pathTracer() throws -> MetalRayRenderer {
+        if let rayRenderer { return rayRenderer }
+        guard MetalRayRenderer.isSupported else {
+            throw StudioError.message("Path tracing requires a Metal GPU with hardware ray tracing.")
+        }
+        let created = try MetalRayRenderer()
+        rayRenderer = created
+        return created
+    }
+
+    private var isInteracting: Bool {
+        if let drag, drag.kind != .marquee { return true }
+        if modal != nil || !held.isEmpty || looking { return true }
+        if editor.pending != nil { return true }
+        if editor.sculptBench?.stroke != nil || editor.sculptBench?.gesture != nil { return true }
+        if editor.openPaint?.stroke != nil { return true }
+        if editor.groomBench?.session != nil { return true }
+        if editor.posed?.session != nil { return true }
+        if editor.boneEditing?.session != nil || editor.weightPaint?.last != nil { return true }
+        if physicsInput.deformables.drag != nil { return true }
+        return false
+    }
+
+    private func resumePathTraceIfNeeded() {
+        if editor.viewportRender.mode == .pathTrace && !wasPathTracing && !isInteracting {
+            needsFrame = true
+        }
+    }
+
     func releaseKeys() {
         pad.reset()
         held.removeAll(keepingCapacity: true)
         look = .zero
+        looking = false
         lastTime = nil
         marquee = nil
         meshInput.cancel()
@@ -117,6 +168,7 @@ private final class Guides: NSView {
             drag = nil
             if editor.transform != nil { editor.confirmTransform() } else { editor.finishGesture() }
         }
+        resumePathTraceIfNeeded()
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { needsFrame = true }
@@ -156,7 +208,45 @@ private final class Guides: NSView {
             let scene = editor.presentedScene(aspect: settings.renderAspect)
             let mixed = try editor.editMix(renderer, settings: settings)
             mix.show(mixed)
-            if mixed == nil { try renderer.present(scene, settings: settings, in: metal, edr: false) }
+            let decision = ViewportPathTraceDecision.decide(
+                settings: editor.viewportRender, playing: editor.playing, hasEditMix: mixed != nil,
+                interacting: isInteracting, wasTracing: wasPathTracing, hasRenderer: rayRenderer != nil
+            )
+            switch decision.action {
+            case .raster:
+                if decision.shouldReleaseRenderer { releasePathTracer() }
+                editor.pathTraceStatus.clear()
+                if mixed == nil { try renderer.present(scene, settings: settings, in: metal, edr: false) }
+            case .rasterFallback:
+                if decision.shouldResetHistory { resetPathTracer() }
+                if mixed == nil { try renderer.present(scene, settings: settings, in: metal, edr: false) }
+                if editor.playing || mixed != nil {
+                    editor.pathTraceStatus.clear()
+                } else {
+                    editor.pathTraceStatus.update(completed: 0, target: editor.viewportRender.samples,
+                                                  pausedForInteraction: true)
+                }
+            case let .trace(samples, bounces, denoise, clamp):
+                do {
+                    let tracer = try pathTracer()
+                    tracer.clamp = clamp
+                    let presented = try tracer.present(scene, settings: settings, samples: samples,
+                                                       bounces: bounces, in: metal, edr: false, denoise: denoise)
+                    if presented {
+                        wasPathTracing = true
+                        let done = tracer.accumulatedSamples
+                        editor.pathTraceStatus.update(completed: done, target: samples)
+                        if ViewportPathTraceDecision.needsAnotherFrame(completed: done, target: samples, presented: true) {
+                            needsFrame = true
+                        }
+                    }
+                } catch where rayRenderer == nil {
+                    lastError = String(describing: error)
+                    editor.report(error)
+                    editor.viewportRender.mode = .raster
+                    try renderer.present(scene, settings: settings, in: metal, edr: false)
+                }
+            }
             editor.updatePictureInPicture(renderer: renderer)
             lastError = nil
             frames += 1
@@ -219,6 +309,15 @@ private final class Guides: NSView {
     func renderCapture() throws -> (HDRFrame, RenderSettings) {
         let (scene, settings) = try prepareCapture()
         if let mixed = try editor.editMix(renderer, settings: settings) { return mixed }
+        if editor.viewportRender.mode == .pathTrace && !editor.playing {
+            let tracer = try pathTracer()
+            let config = editor.viewportRender.clamped()
+            tracer.clamp = config.clamp
+            let frame = try tracer.render(scene, settings: settings, samples: config.samples,
+                                          bounces: config.bounces, denoise: config.denoise)
+            editor.pathTraceStatus.update(completed: config.samples, target: config.samples)
+            return (frame, settings)
+        }
         let frame = try renderer.render(scene, settings: settings)
         publishTextureUsage()
         return (frame, settings)
@@ -273,6 +372,13 @@ private final class Guides: NSView {
         pad.showsPrompts = false
         let key = event.keyCode
         let flags = event.modifierFlags
+        if !editor.playing, editor.boneEditKey(code: key, text: event.charactersIgnoringModifiers ?? "", shift: flags.contains(.shift),
+                                               command: flags.contains(.command), option: flags.contains(.option),
+                                               control: flags.contains(.control), repeating: event.isARepeat,
+                                               cursor: cursor ?? size * 0.5, view: rays) {
+            refreshGuides()
+            return
+        }
         if !editor.playing, editor.poseKey(code: key, text: event.charactersIgnoringModifiers ?? "", shift: flags.contains(.shift),
                                            command: flags.contains(.command), option: flags.contains(.option),
                                            repeating: event.isARepeat, cursor: cursor ?? size * 0.5, view: rays) {
@@ -354,6 +460,14 @@ private final class Guides: NSView {
             if !editor.playing && !event.isARepeat { editor.setHidden(!event.modifierFlags.contains(.option)) }
         case 34:
             if !editor.playing && !event.isARepeat { editor.insertKeys() }
+        case 6:
+            if !editor.playing && !event.isARepeat && flags.contains(.shift)
+                && !flags.contains(.option) && !flags.contains(.control)
+                && !(window?.firstResponder is NSTextView) {
+                editor.toggleViewportPathTrace()
+            } else {
+                super.keyDown(with: event)
+            }
         case 11:
             if !editor.playing && !event.isARepeat { editor.togglePaintMode() }
         case 0, 2, 12, 13, 14, 49, 123...126: held.insert(key)
@@ -362,7 +476,8 @@ private final class Guides: NSView {
     }
 
     override func selectAll(_ sender: Any?) {
-        if editor.posed != nil { editor.selectAllBones(); refreshGuides() } else if !editor.playing { editor.selectAll() }
+        if editor.boneEditing != nil { editor.selectAllEditJoints(); refreshGuides() }
+        else if editor.posed != nil { editor.selectAllBones(); refreshGuides() } else if !editor.playing { editor.selectAll() }
     }
 
     /// Edit ▸ Copy and Paste copy the pose while posing; elsewhere they stay off.
@@ -378,6 +493,7 @@ private final class Guides: NSView {
         if editor.groomKeyUp(code: event.keyCode) { return }
         held.remove(event.keyCode)
         if editor.sculptKeyUp(code: event.keyCode) { refreshGuides() }
+        if held.isEmpty { resumePathTraceIfNeeded() }
     }
 
     private func advance(_ dt: Double) {
@@ -466,9 +582,10 @@ private final class Guides: NSView {
     override func mouseMoved(with event: NSEvent) {
         let p = pixel(event)
         track(p)
+        if editor.boneEditPointerMoved(p, view: rays) { refreshGuides() }
         if editor.posePointerMoved(p, view: rays) { refreshGuides() }
         if editor.sculptPointerMoved(p, view: rays) { refreshGuides(); return }
-        if editor.weightPointerMoved(p) { return }
+        if editor.weightPointerMoved(p, view: rays) { return }
         if editor.paintPointerMoved(p, view: rays) { return }
         if editor.groomPointerMoved(p, view: rays) { return }
         if editor.curveEditing != nil { return }
@@ -685,6 +802,7 @@ private final class Guides: NSView {
         CameraOverlay.draw(editor, size: bounds.size)
         if editor.drawSculptMode(view: rays, in: bounds) { return }
         if meshInput.draw(view: rays, in: bounds, backing: window?.backingScaleFactor) { return }
+        if editor.drawBoneEdit(view: rays, badge: badge) { return }
         if editor.posed != nil { editor.drawPose(view: rays, badge: badge); return }
         if editor.drawWeights(view: rays, in: bounds) { return }
         if editor.drawCurves(view: rays) { return }
@@ -812,6 +930,8 @@ private final class Guides: NSView {
         if editor.playing { inspectWater(at:p); return }
         track(p)
         let flags = event.modifierFlags
+        if editor.boneEditPointerDown(p, view: rays, shift: flags.contains(.shift), command: flags.contains(.command),
+                                      option: flags.contains(.option)) { refreshGuides(); return }
         if editor.posePointerDown(p, view: rays, shift: flags.contains(.shift), command: flags.contains(.command),
                                   option: flags.contains(.option)) { refreshGuides(); return }
         if editor.sculptPointerDown(p, view: rays, keys: editor.sculptKeys(event), pressure: editor.sculptPressure(event),
@@ -878,6 +998,7 @@ private final class Guides: NSView {
     override func rightMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         guard !editor.playing else { return }
+        if editor.boneEditing?.session != nil { editor.cancelBoneEditSession(); refreshGuides(); return }
         if editor.posed?.session != nil { editor.cancelBoneSession(); refreshGuides(); return }
         if meshInput.rightMouseDown(event, view: rays) { refreshGuides(); return }
         if modal != nil || drag?.kind == .transform {
@@ -892,10 +1013,17 @@ private final class Guides: NSView {
         let delta = V2(Float(event.deltaX), -Float(event.deltaY)) * 0.004
         if editor.playing { look += delta; return }
         guard drag?.kind != .sculpt, modal == nil else { return }
+        looking = true
         track(pixel(event))
         var camera = editor.game.camera
         turn(&camera, by: delta)
         editor.navigate(camera)
+    }
+    override func rightMouseUp(with event: NSEvent) {
+        if looking {
+            looking = false
+            resumePathTraceIfNeeded()
+        }
     }
     override func scrollWheel(with event: NSEvent) {
         guard !editor.playing, drag?.kind != .sculpt, modal == nil else { return }
@@ -906,9 +1034,12 @@ private final class Guides: NSView {
         editor.navigate(camera)
     }
     override func mouseUp(with event: NSEvent) {
+        defer { resumePathTraceIfNeeded() }
         if event.type == .otherMouseUp && drag?.kind != .pan { return }
         let p = pixel(event)
         track(p)
+        if editor.boneEditPointerUp(p, view: rays, shift: event.modifierFlags.contains(.shift),
+                                    command: event.modifierFlags.contains(.command)) { refreshGuides(); return }
         if editor.posePointerUp(p, view: rays, shift: event.modifierFlags.contains(.shift),
                                 command: event.modifierFlags.contains(.command)) { refreshGuides(); return }
         if event.type == .leftMouseUp, editor.sculptPointerUp(p, view: rays) { refreshGuides(); return }
@@ -959,6 +1090,7 @@ private final class Guides: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         if editor.playing { rightMouseDragged(with: event); return }
+        if editor.boneEditPointerDragged(pixel(event), view: rays) { track(pixel(event)); refreshGuides(); return }
         if editor.posePointerDragged(pixel(event), view: rays) { track(pixel(event)); refreshGuides(); return }
         if event.type == .leftMouseDragged, editor.sculptPointerDragged(pixel(event), view: rays, pressure: editor.sculptPressure(event),
                                                                         tilt: editor.sculptTilt(event), rotation: editor.sculptRotation(event)) {

@@ -19,6 +19,7 @@ public final class MetalRayRenderer {
     private var displays = [MTLPixelFormat: any MTLRenderPipelineState]()
     private var pending = [any MTLCommandBuffer]()
     private var world: MetalRayWorld?
+    private var worldEmissionLights = [Bool]()
     private var sceneTextures = MetalCache<Texture2D, any MTLTexture>()
     private var panorama, shoreline: (any MTLTexture)?
     private var environment: MetalRayEnvironment?
@@ -31,6 +32,49 @@ public final class MetalRayRenderer {
     private var liveFilter: MetalRayDenoise.Targets?
     private var previous: RenderScene?
     private var previousBounces = 0
+    private var previousClamp: Float = 0
+    private var previousExposure: Float?
+    private var previousDenoise = false
+    private var previousEDR: Bool?
+
+    /// Whether the default Metal device supports hardware ray tracing.
+    public static var isSupported: Bool {
+        guard let device = MTLCreateSystemDefaultDevice() else { return false }
+        return device.supportsRaytracing && device.argumentBuffersSupport == .tier2
+            && device.readWriteTextureSupport == .tier2
+    }
+
+    /// Whether progressive viewport accumulation has reached `target` samples.
+    public func hasConverged(target: Int) -> Bool {
+        accumulatedSamples >= max(1, target)
+    }
+
+    /// Wait for in-flight submissions and discard progressive viewport history.
+    /// Keeps compiled pipelines and cached acceleration structures so resuming stays fast.
+    public func reset() {
+        while !pending.isEmpty {
+            let command = pending.removeFirst()
+            command.waitUntilCompleted()
+            if command.error != nil {
+                world = nil
+                worldEmissionLights = []
+            }
+        }
+        history = nil
+        liveFilter = nil
+        previous = nil
+        previousBounces = 0
+        previousClamp = 0
+        previousExposure = nil
+        previousDenoise = false
+        previousEDR = nil
+        accumulatedSamples = 0
+    }
+
+    private var effectiveClamp: Float {
+        guard let clamp, clamp.isFinite, clamp > 0 else { return 0 }
+        return clamp
+    }
 
     public init() throws {
         guard let device = MTLCreateSystemDefaultDevice(), device.supportsRaytracing,
@@ -63,6 +107,7 @@ public final class MetalRayRenderer {
         if let error = command.error {
             // A failed build invalidates all acceleration structures in its batch.
             world = nil
+            worldEmissionLights = []
             previous = nil
             accumulatedSamples = 0
             throw error
@@ -91,7 +136,8 @@ public final class MetalRayRenderer {
         }
         seaMedium = SeaMedium(extinction: scene.ocean?.bedExtinction ?? .zero, tint: scene.ocean?.color ?? .zero)
         sceneTextures.endFrame()
-        if world.matches(scene.allDraws) {
+        if world.matches(scene.allDraws),
+           scene.allDraws.elementsEqual(worldEmissionLights, by: { $0.material.emissionLight == $1 }) {
             self.world = world
             return world
         }
@@ -102,9 +148,11 @@ public final class MetalRayRenderer {
         // Publish the cache only after all builds are encoded and committed. A
         // partial failure must not leave unbuilt mesh handles in the next frame.
         self.world = nil
+        worldEmissionLights = []
         try world.rebuild(scene.allDraws, in: command)
         submit(command)
         self.world = world
+        worldEmissionLights = scene.allDraws.map(\.material.emissionLight)
         return world
     }
 
@@ -138,7 +186,7 @@ public final class MetalRayRenderer {
         encoder.setBytes(&seed, length: MemoryLayout<UInt32>.size, index: 6)
         world.bind(encoder)
         MetalRayEnvironment.bind(environment, to: encoder, empty: world.emptyBuffer)
-        var limit = max(0, clamp ?? 0)
+        var limit = effectiveClamp
         encoder.setBytes(&limit, length: MemoryLayout<Float>.size, index: 14)
         encoder.setTexture(image, index: 0)
         encoder.setTexture(panorama ?? world.white, index: 3)
@@ -213,9 +261,12 @@ public final class MetalRayRenderer {
         return result
     }
 
-    private func matches(_ scene: RenderScene, bounces: Int) -> Bool {
+    private func matches(_ scene: RenderScene, bounces: Int, clamp: Float, exposure: Float,
+                         denoise: Bool, edr: Bool) -> Bool {
         guard let previous else { return false }
-        return previousBounces == bounces && previous.camera == scene.camera && previous.time == scene.time
+        return previousBounces == bounces && previousClamp == clamp
+            && previousExposure == exposure && previousDenoise == denoise && previousEDR == edr
+            && previous.camera == scene.camera && previous.time == scene.time
             && previous.sunDirection == scene.sunDirection && previous.sunColor == scene.sunColor
             && previous.fogDensity == scene.fogDensity && previous.waterLevel == scene.waterLevel
             && previous.weather == scene.weather && previous.cloudOffset == scene.cloudOffset
@@ -231,12 +282,15 @@ public final class MetalRayRenderer {
     }
 
     /// Trace one additional sample per frame until the still image reaches the
-    /// requested budget. Camera or scene changes immediately discard stale paths.
+    /// requested budget. Camera, scene or presentation-setting changes immediately
+    /// discard stale paths. Returns `true` when a drawable was presented.
+    @discardableResult
     @MainActor public func present(_ scene: RenderScene, settings: RenderSettings, samples: Int, bounces: Int,
-                                   in view: MTKView, edr: Bool, denoise: Bool = true) throws {
+                                   in view: MTKView, edr: Bool, denoise: Bool = true) throws -> Bool {
         try validate(scene, samples: samples, bounces: bounces)
         let headroom = try configureMetalView(view, device: device, edr: edr)
-        guard let drawable = view.currentDrawable else { return }
+        guard let drawable = view.currentDrawable,
+              drawable.texture.width > 0, drawable.texture.height > 0 else { return false }
         let world = try prepare(scene)
         let width = settings.renderWidth, height = settings.renderHeight
         let history: any MTLTexture
@@ -247,7 +301,9 @@ public final class MetalRayRenderer {
             self.history = history
             previous = nil
         }
-        if denoise && !world.isEmpty {
+        let clamp = effectiveClamp
+        let useDenoise = denoise && !world.isEmpty
+        if useDenoise {
             if liveFilter?.output.width != width || liveFilter?.output.height != height {
                 liveFilter = try makeFilter(settings, capture: false)
                 previous = nil // New guides require the unjittered center sample.
@@ -256,7 +312,8 @@ public final class MetalRayRenderer {
             liveFilter = nil
         }
         let command = try begin()
-        let restart = !matches(scene, bounces: bounces) || accumulatedSamples > samples
+        let restart = !matches(scene, bounces: bounces, clamp: clamp, exposure: settings.exposure,
+                               denoise: useDenoise, edr: edr) || accumulatedSamples > samples
         let start = restart ? 0 : accumulatedSamples
         if start < samples {
             var frame = FrameUniforms(rayScene: scene, width: width, height: height)
@@ -285,6 +342,11 @@ public final class MetalRayRenderer {
         accumulatedSamples = min(start + 1, samples)
         previous = scene
         previousBounces = bounces
+        previousClamp = clamp
+        previousExposure = settings.exposure
+        previousDenoise = useDenoise
+        previousEDR = edr
+        return true
     }
 }
 #endif

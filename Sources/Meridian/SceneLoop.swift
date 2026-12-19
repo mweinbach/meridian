@@ -68,6 +68,7 @@ extension Game {
             animations[key] = loop.renamingEntity(old, to: name)
         }
         renamePoseTargets(old, to: name)
+        renameDriverTargets(old, to: name)
     }
 
     /// Delete a scene light. Its tracks go with it and later lights renumber
@@ -87,6 +88,7 @@ extension Game {
             next.tracks = loop.tracks.removingLight(index)
             animations[name] = next.tracks.isEmpty ? nil : next
         }
+        removeDriverLight(index)
     }
 
     /// Loops in name order, so overlapping loops resolve deterministically.

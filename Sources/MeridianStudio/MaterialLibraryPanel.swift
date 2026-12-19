@@ -20,6 +20,9 @@ struct MaterialLibraryPanel: View {
                 Text("Library").panelHeading()
                 Text("\(editor.game.visualMaterials.count)").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.muted)
                 Spacer()
+                GlyphButton("point.3.connected.trianglepath.dotted", "Open Texture Graph Editor  ⌥⌘G") {
+                    editor.openTextureGraph()
+                }
                 Menu {
                     Button("Empty Material") { focus(editor.createMaterial()) }
                     Button("From Selected Object") { focus(editor.saveSelectionAsMaterial()) }.disabled(editor.entity == nil)
@@ -83,6 +86,7 @@ struct MaterialLibraryPanel: View {
         .contextMenu {
             Button("Assign to Selection") { editor.assignMaterial(name, to: editor.selectedIDs) }.disabled(editor.selectedIDs.isEmpty)
             Button("Select Users") { editor.selectMaterialUsers(name) }.disabled(users == 0)
+            Button("Edit Texture Graph") { editor.openTextureGraph(named: name) }
             Divider()
             Button("Duplicate") { focus(editor.duplicateMaterial(name)) }
             Button("Delete…") { if users == 0 { editor.deleteMaterial(name) } else { deleting = name } }
@@ -108,6 +112,7 @@ struct MaterialLibraryPanel: View {
                 HStack(spacing: 2) {
                     Text(users == 0 ? "Unused" : "\(users) user\(users == 1 ? "" : "s")").font(.system(size: 11)).foregroundStyle(Ink.muted)
                     Spacer()
+                    GlyphButton("point.3.connected.trianglepath.dotted", "Edit Texture Graph") { editor.openTextureGraph(named: name) }
                     GlyphButton("plus.square.on.square", "Duplicate") { focus(editor.duplicateMaterial(name)) }
                     GlyphButton("trash", "Delete material") { if users == 0 { editor.deleteMaterial(name) } else { deleting = name } }
                 }

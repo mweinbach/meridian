@@ -190,6 +190,7 @@ public final class AgentSession {
         }
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
+        if Catalog.driverCommands[op] != nil { return try driverOperation(op, a) }
         if Catalog.splineCommands[op] != nil { return try splineOperation(op, a) }
         if Catalog.colliderCommands[op] != nil { return try colliderOperation(op, a) }
         if Catalog.formCommands[op] != nil { return try formOperation(op, a) }
@@ -198,9 +199,11 @@ public final class AgentSession {
         if Catalog.poseCommands[op] != nil { return try poseOperation(op, a) }
         if Catalog.rigCommands[op] != nil { return try rigOperation(op, a) }
         if Catalog.shotCommands[op] != nil { return try shotOperation(op, a) }
+        if Catalog.compositeCommands[op] != nil { return try compositeOperation(op, a, renderer: renderer) }
         if Catalog.cacheCommands[op] != nil { return try cacheOperation(op, a) }
         if Catalog.jointCommands[op] != nil { return try jointOperation(op, a) }
         if Catalog.deformableCommands[op] != nil { return try deformableOperation(op, a) }
+        if Catalog.cellFractureCommands[op] != nil { return try cellFractureOperation(op, a, renderer: renderer) }
         if Catalog.generatorCommands[op] != nil { return try generatorOperation(op, a) }
         if op == "put" { return try putEntity(a) }
         return try sceneOperation(op, a)
@@ -1177,7 +1180,12 @@ public final class AgentSession {
         if let pfm { try image.pfm().write(to: pfm, options: .atomic) }
         if let hdr { try image.radiance().write(to: hdr, options: .atomic) }
         if let png {
-            let data = hud ? PortableHUD.capture(game, frame: image, settings: settings) : image.png(settings: settings)
+            let data: Data
+            if let grade = Compositor.activeGrade(item: nil, shot: game.currentShot?.grade, environment: game.currentEnvironment.grade) {
+                data = try gradedPNG(image: image, settings: settings, scene: scene, game: game, grade: grade, hud: hud)
+            } else {
+                data = hud ? PortableHUD.capture(game, frame: image, settings: settings) : image.png(settings: settings)
+            }
             try data.write(to: png, options: .atomic)
         }
         if let exr { try image.writeEXR(to: exr) }

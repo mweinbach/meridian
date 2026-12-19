@@ -43,6 +43,7 @@ extension Game {
             old?.reaches?.keys != cutscene?.reaches?.keys || old?.tracks != cutscene?.tracks ||
             old?.poses?.keys != cutscene?.poses?.keys { invalidateOcean() }
         cutscenes[name] = cutscene
+        if drivers != nil && old?.poses != cutscene?.poses { rebuildDriverPlan() }
     }
 
     public func playCutscene(_ name: String, at tick: Int = 0) throws {
@@ -148,20 +149,29 @@ extension Game {
     /// continue to use worldEntity, independent of temporary visual blocking.
     public func presentedEntity(_ id: String) -> Entity? {
         guard let entity = entities[id] else { return nil }
-        // Property tracks can move an ancestor, so take the posed path for them.
+        // Property tracks and drivers can move an ancestor, so take the posed path for them.
+        let driven = hasActiveDrivers && driverPlan.touchesEntities
         let tracked = activeCutscene?.tracks?.animatesEntities == true
-            || animations.values.contains { $0.tracks.animatesEntities } || posesNeedPresentation
+            || animations.values.contains { $0.tracks.animatesEntities } || posesNeedPresentation || driven
         if !tracked && entity.parent == nil && avatar?.entity != id && activeCutscene?.actors?[id] == nil { return entity }
         if !tracked && avatar == nil && activeCutscene?.actors == nil && activeCutscene?.clips == nil
             && activeCutscene?.reaches == nil {
             return worldEntity(id)
         }
-        return entity.resolved(in: entities, models: assets.models, clock: poseClock)
+        return withDriverStage { entity.resolved(in: entities, models: assets.models, clock: poseClock) }
     }
 
     /// Both rendering and spatial audio use this eye. The gameplay camera is
     /// left alone, including first-person look, third-person spring arm and FOV.
     public var viewCamera: Camera {
+        if let staged = driverStage?.camera { return staged }
+        if !evaluatingDrivers && driverPlan.touchesCamera {
+            return withDriverStage { driverStage?.camera ?? baseViewCamera }
+        }
+        return baseViewCamera
+    }
+
+    private var baseViewCamera: Camera {
         guard let shot = activeCutscene, let playback else { return camera }
         return sequenceCamera(shot, at: playback.tick, pinned: playback.shot, fraction: presentationFraction)
     }
@@ -219,6 +229,14 @@ extension Game {
     }
 
     var authoredEnvironment: SceneEnvironment {
+        if let staged = driverStage?.environment { return staged }
+        if !evaluatingDrivers && driverPlan.touchesEnvironment {
+            return withDriverStage { driverStage?.environment ?? baseAuthoredEnvironment }
+        }
+        return baseAuthoredEnvironment
+    }
+
+    private var baseAuthoredEnvironment: SceneEnvironment {
         let take = currentShot
         var sky = take?.base(environment, presets: environmentPresets) ?? environment
         if let cycle = sky.cycle, cycle.duration > 0, !cycle.keys.isEmpty {

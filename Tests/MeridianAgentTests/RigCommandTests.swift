@@ -222,6 +222,9 @@ final class RigCommandTests: XCTestCase {
         XCTAssertEqual(try mirrored.at("/result/unmatched"), .integer(0))
         XCTAssertEqual(try mirrored.at("/result/keys/2/name"), .string("bulge.R"))
         try send(#"{"op":"shapeKey","binding":"arm","action":"rename","name":"bulge.R","to":"swell"}"#)
+        try send(#"{"op":"shapeKey","binding":"arm","action":"duplicate","name":"swell","as":"swell_dup"}"#)
+        XCTAssertEqual(session.game.bindings["arm"]?.keys?.count, 4)
+        try send(#"{"op":"shapeKey","binding":"arm","action":"remove","name":"swell_dup"}"#)
         try send(#"{"op":"shapeKey","binding":"arm","action":"mirror","name":"swell","axis":"z"}"#)
         XCTAssertEqual(session.game.bindings["arm"]?.keys?.count, 3)
         try send(#"{"op":"shapeKey","binding":"arm","action":"remove","name":"swell"}"#)
@@ -271,7 +274,7 @@ final class RigCommandTests: XCTestCase {
         XCTAssertEqual(try joint.at("/properties/limit/properties/min/maxItems"), .integer(3))
         XCTAssertEqual(try fields("skeleton").at("/skeleton/type"), .array([.string("object"), .string("null")]))
         guard case .array(let actions) = try fields("editSkeleton").at("/action/enum") else { return XCTFail("No actions") }
-        XCTAssertEqual(actions.count, 7)
+        XCTAssertEqual(actions.count, 10)
         XCTAssertEqual(try fields("editSkeleton").at("/parent/type"), .array([.string("string"), .string("null")]))
         XCTAssertEqual(try fields("bind").at("/weights/enum"), .array([.string("distance"), .string("heat")]))
         XCTAssertEqual(try fields("bind").at("/binding/properties/weights/items/required"),
@@ -293,5 +296,34 @@ final class RigCommandTests: XCTestCase {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/MeridianAgent/WorkDraft.swift"), encoding: .utf8)
         for name in Catalog.rigCommands.keys { XCTAssertTrue(source.contains("\"\(name)\""), name) }
+    }
+
+    func testEditSkeletonRenameRewriteRollSubdivideSymmetrizeAndAutoNormalize() throws {
+        try rig(weights: "distance")
+        try send(#"{"op":"put","name":"hero","mesh":"arm","position":[0,0,0]}"#)
+        let rot = #"[{"keys":[{"tick":0,"value":0}]},{"keys":[{"tick":0,"value":0.3}]},{"keys":[{"tick":0,"value":0}]}]"#
+        try send(#"{"op":"poseStack","entity":"hero","stack":{"joints":[{"joint":"lower","rotation":\#(rot)}]}}"#)
+        // rewriteReferences: false refuses and leaves skeleton intact.
+        try send(#"{"op":"editSkeleton","skeleton":"rig","action":"rename","joint":"lower","to":"forearm","rewriteReferences":false}"#, ok: false)
+        XCTAssertEqual(session.game.skeletons["rig"]?.joints.map(\.name), ["upper", "lower", "hand"])
+        // Default rewriteReferences: true updates the pose stack.
+        try send(#"{"op":"editSkeleton","skeleton":"rig","action":"rename","joint":"lower","to":"forearm"}"#)
+        XCTAssertEqual(session.game.entities["hero"]?.poseStack?.joints?.first?.joint, "forearm")
+
+        // Roll and subdivide.
+        try send(#"{"op":"editSkeleton","skeleton":"rig","action":"roll","joint":"forearm","angle":0.5}"#)
+        try send(#"{"op":"editSkeleton","skeleton":"rig","action":"subdivide","joint":"forearm","to":"midarm"}"#)
+        XCTAssertTrue(session.game.skeletons["rig"]?.joints.contains(where: { $0.name == "midarm" }) == true)
+
+        // Symmetrize sided chains without passing joint.
+        try send(#"{"op":"skeleton","name":"sym","skeleton":{"joints":[{"name":"spine"},{"name":"arm.L","parent":"spine","position":[0.3,1,0]}]}}"#)
+        let sym = try send(#"{"op":"editSkeleton","skeleton":"sym","action":"symmetrize","axis":"x","side":"positive"}"#)
+        XCTAssertEqual(try sym.at("/result/joints"), .array([.string("arm.R")]))
+
+        // autoNormalize: false keeps raw weight sum without rebalancing other joints.
+        try send(#"{"op":"editWeights","binding":"arm","edits":[{"kind":"set","joint":"upper","amount":1},{"kind":"add","joint":"hand","amount":0.4,"autoNormalize":false,"select":{"kind":"nearest","element":"vertex","point":[0,0,0.2]}}]}"#)
+        let row = try send(#"{"op":"weights","binding":"arm","select":{"kind":"nearest","element":"vertex","point":[0,0,0.2]}}"#)
+        XCTAssertEqual(try number(row, "/result/entries/0/weights/0"), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(try number(row, "/result/entries/0/weights/1"), 0.4, accuracy: 1e-6)
     }
 }

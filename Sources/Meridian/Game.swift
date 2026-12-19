@@ -45,6 +45,10 @@ public struct Entity: Codable, Sendable, Equatable {
     }
     public var body: Body?
     public var fracture: Fracture?
+    /// Impact-triggered Voronoi cell fracture settings. Omitted when nil.
+    public var cellFracture: CellFractureTrigger?
+    /// Spatial force field (wind, point, vortex, turbulence, drag). Omitted when nil.
+    public var forceField: ForceField?
     public var retarget: Retarget?
     public var uv: UVMapping?
     public var surface: FootstepSurface?
@@ -218,6 +222,8 @@ public final class Game {
     var modelingStage = ModelingStage()
     private var wallCount = 0
     public var hasFractures: Bool { wallCount > 0 }
+    var cellFractureCount = 0
+    var forceFieldCount = 0
     var fractureCache = FractureCache()
     var fractureEvents: [FractureEvent] = []
     var oceanSpray: [HullSplash] = []
@@ -275,6 +281,12 @@ public final class Game {
     public internal(set) var edits: [String: Edit] = [:]
     /// Visual property loops on the world clock, keyed by name.
     public internal(set) var animations: [String: SceneLoop] = [:]
+    /// Property drivers evaluated in topological order during presentation; nil when empty.
+    public internal(set) var drivers: [PropertyDriver]?
+    var driverPlan: DriverPlan = .empty
+    var driverStage: DriverStage?
+    var evaluatingDrivers = false
+    func clearPoseCache() { poses.removeAll(keepingCapacity: true) }
     public internal(set) var environmentPresets: [String: SceneEnvironment] = [:]
     public internal(set) var replay: ReplayState?
     public internal(set) var playback: CutscenePlayback? {
@@ -391,6 +403,11 @@ public final class Game {
         }
         if recipe.kind != "hair", let entity = entities.values.first(where: { $0.mesh == key && $0.hair != nil }) {
             throw SceneError.invalidEntity(entity.id, reason: "is hair made from \(key), which must stay a hair shape")
+        }
+        if recipe.curve?.splines.isEmpty != false,
+           entities.values.contains(where: { $0.poseStack?.referencesCurve(key) == true })
+            || cutscenes.values.contains(where: { $0.poses?.values.contains { $0.referencesCurve(key) } == true }) {
+            throw ModelingError("Shape \(key) is referenced by a followPath constraint and must remain a curve shape")
         }
         var updated = assets
         try updated.build(recipe, as: key)
@@ -751,6 +768,12 @@ public final class Game {
         try assets.validate(entity)
         try assets.validatePoseReferences(entity, in: entities)
         try validateCamera(entity)
+        try entity.forceField?.validate(for: entity.id)
+        try entity.cellFracture?.validate(for: entity.id)
+        if let interiorMat = entity.cellFracture?.options.interiorMaterial?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !interiorMat.isEmpty, VisualMaterial.named(interiorMat, library: assets.materials) == nil {
+            throw SceneError.missingAsset(interiorMat)
+        }
         if triggers[entity.id] != nil && entity.body?.kind != .trigger {
             throw SceneError.invalidEntity(entity.id, reason: "has a trigger binding, so its body must stay a trigger; clear the binding first")
         }
@@ -775,6 +798,14 @@ public final class Game {
             try validateDeformable(entity)
             if entity.vibration != nil || !assets.vibrations.isEmpty {
                 try assets.prepareVibrations(in: entities, materials: physicalMaterials, changing: entity.id)
+            }
+            if let drivers, !drivers.isEmpty, let old,
+               old.mesh != entity.mesh || old.parent != entity.parent || old.poseStack != entity.poseStack
+                || (old.light != nil) != (entity.light != nil) || (old.light?.cone != nil) != (entity.light?.cone != nil)
+                || (old.forceField != nil) != (entity.forceField != nil)
+                || (old.audio != nil) != (entity.audio != nil) || old.camera != entity.camera {
+                driverPlan = try validateDrivers(drivers, entities: entities, assets: assets,
+                                                 lights: environment.lights.count, cutscenes: cutscenes)
             }
         } catch {
             entities[entity.id] = old
@@ -889,6 +920,11 @@ public final class Game {
         }
         if old?.fracture == nil && entity.fracture != nil { wallCount += 1 }
         if old?.fracture != nil && entity.fracture == nil { wallCount -= 1 }
+        if old?.cellFracture == nil && entity.cellFracture != nil { cellFractureCount += 1 }
+        if old?.cellFracture != nil && entity.cellFracture == nil { cellFractureCount -= 1 }
+        if old?.forceField == nil && entity.forceField != nil { forceFieldCount += 1 }
+        if old?.forceField != nil && entity.forceField == nil { forceFieldCount -= 1 }
+        if old?.forceField != entity.forceField { wakePhysics() }
         if old?.fracture != nil || old?.fragment != nil { fractureCache.remove(entity.id) }
         if entity.moves { moving.insert(entity.id) } else { moving.remove(entity.id) }
     }
@@ -922,11 +958,14 @@ public final class Game {
               !mechanismsReference(removed), !deformablesReference(removed),
               !cutscenes.values.contains(where: { $0.references(anyOf: removed) }),
               !animations.values.contains(where: { $0.references(anyOf: removed) }),
+              !driversReference(anyOf: removed),
               !entities.values.contains(where: { !removed.contains($0.id) && $0.poseStack?.references(anyOf: removed) == true }),
               !entities.values.contains(where: { !removed.contains($0.id) && $0.camera?.focusTarget.map(removed.contains) == true })
         else { return false }
         for key in keys {
             if entities[key]?.fracture != nil { wallCount -= 1 }
+            if entities[key]?.cellFracture != nil { cellFractureCount -= 1 }
+            if entities[key]?.forceField != nil { forceFieldCount -= 1 }
             fractureCache.remove(key)
             resetHair(key)
             resetCloth(key)
@@ -1006,6 +1045,17 @@ public final class Game {
             dragWork = [:]
             if environment.ocean?.volume != nil { prepareOceanVolume(advance:true) }
             brokenJoints.removeAll(keepingCapacity: true)
+            let rigidFields: [EvaluatedForceField]
+            if forceFieldCount > 0 {
+                let now = Double(tick) * Self.timeStep
+                rigidFields = activeForceFields(forRigid: true, forDeformable: false)
+                if !rigidFields.isEmpty {
+                    wakeBodiesForForceFields(rigidFields, ids: ids, time: now)
+                }
+            } else {
+                rigidFields = []
+            }
+            physicsWorld.forceFields = rigidFields
             if !physicsSleeping {
                 if ids.contains(where: { entities[$0]?.body != nil }) {
                     let beds = breakerBeds, basins = physicsBasins(), surfaces = contactSurfaces()
@@ -1020,11 +1070,13 @@ public final class Game {
                     for key in brokenJoints { joints[key] = nil; jointMeshes[key] = nil }
                     if !brokenJoints.isEmpty, !mechanisms.joints.isEmpty { retireMechanisms(brokenJoints) }
                     if hasFractures && !contacts.isEmpty { resolveImpacts(contacts) }
+                    if cellFractureCount > 0 && !contacts.isEmpty { resolveCellFractureImpacts(contacts) }
                 } else {
                     contacts.removeAll(keepingCapacity: true)
                     physicsSleeping = true
                 }
             }
+            if !physicsWorld.forceFields.isEmpty { physicsWorld.forceFields.removeAll(keepingCapacity: true) }
             // Preserve the accepted sweep through its final tick for the
             // tank solve. The authored collider still stops immediately.
             var slideVelocities: [String: D3] = [:]
@@ -1212,7 +1264,7 @@ public final class Game {
     }
 
     func parts(of model: Model, for entity: Entity, eye: D3, fovY: Float?) -> [Model.Part] {
-        guard let key = poseKey(for: entity, clock: poseClock, eye: eye, fovY: fovY) else { return model.parts }
+        guard let key = withDriverStage({ poseKey(for: entity, clock: poseClock, eye: eye, fovY: fovY) }) else { return model.parts }
         let parts: [Model.Part]
         switch poses[key] {
         case .ready(let cached): return cached
@@ -1238,7 +1290,8 @@ public final class Game {
                              forRender: Bool = false, to output: inout [Draw]) {
         let first = output.count
         defer { ObjectMatte.tag(&output, from: first, entity: source.id) }
-        let entity = VisualMaterial.resolve(source, library: materialStage ?? presentedVisualMaterials)
+        let library = materialStage ?? presentedVisualMaterials
+        let entity = VisualMaterial.resolve(source, library: library)
         let albedo = entity.texture.flatMap { assets.textures[$0] }
         let normal = entity.normalMap.flatMap { assets.textures[$0] }
         let orm = entity.orm.flatMap { assets.textures[$0] }
@@ -1302,6 +1355,7 @@ public final class Game {
         var material = Material(color: entity.color, metallic: entity.metallic, roughness: entity.roughness,
                                 emission: entity.emitted(.zero, mapped: glow != nil), albedo: colorMap, normalMap: normal,
                                 kind: kind, orm: orm, alphaCutoff: cutoff, emissionMap: glow)
+        VisualMaterial.applyLayers(of: source, library: library, to: &material)
         material.emissionLight = source.lightsFromEmission
         basinFilm?.bind(&material, entity:entity, game:self)
         if entity.cloth != nil { applyFabricMoisture(to: &material, on: entity) }
@@ -1339,6 +1393,7 @@ public final class Game {
         }
         if entity.metallic != 0 { material.metallic = entity.metallic }
         if entity.roughness != 0.7 { material.roughness = entity.roughness }
+        VisualMaterial.applyLayers(of: source, library: materialStage ?? presentedVisualMaterials, to: &material)
         basinFilm?.bind(&material, entity: entity, game: self)
         if entity.garment != nil { applyFabricMoisture(to: &material, on: entity, part: part) }
         return material
@@ -1355,17 +1410,22 @@ public final class Game {
     public func scene(indirect: Bool = true, from override: Camera? = nil,
                       liquidQuality: LiquidSurface.Quality? = nil, showAvatar: Bool = false, aspect: Float? = nil,
                       forRender: Bool = false) -> RenderScene {
+        var clock = poseClock
+        // An external portrait lens can see the body even when the player's
+        // own first-person or retracted camera must hide it.
+        if showAvatar && clock.avatar?.hidden == true { clock.avatar = drivenActor(hide: false) }
+        let ownedDriverStage = hasActiveDrivers && driverStage == nil
+        if ownedDriverStage {
+            driverStage = computeDriverStage(clock: clock, recordEvaluations: false)
+        }
+        defer { if ownedDriverStage { driverStage = nil } }
         let camera = override ?? viewCamera
         var environment = currentEnvironment
         let basinFilm = orderedBasins.isEmpty ? nil : BasinFilmSource(self, eye:camera.position)
         precondition(camera.isValid)
         let illuminate = indirect && (environment.indirect ?? 0) > 0
-        var clock = poseClock
         materialStage = presentedVisualMaterials
         defer { materialStage = nil }
-        // An external portrait lens can see the body even when the player's
-        // own first-person or retracted camera must hide it.
-        if showAvatar && clock.avatar?.hidden == true { clock.avatar = drivenActor(hide: false) }
         let preparingAvatar = prepareAvatar(clock, camera: camera)
         let liquid = prepareLiquid(clock, camera: camera, quality: liquidQuality)
         let grooms = prepareGrooms(clock, camera: camera)
@@ -1610,6 +1670,7 @@ public final class Game {
         let slides: [String: SlidePlayback]?
         var deformableStates: [String: DeformableState]? = nil
         var animations: [String: SceneLoop]? = nil
+        var drivers: [PropertyDriver]? = nil
         var visualMaterials: [String: VisualMaterial]? = nil
         var poseClips: [String: PoseClip]? = nil
         var edits: [String: Edit]? = nil
@@ -1676,6 +1737,7 @@ public final class Game {
                                 triggers: triggers.isEmpty ? nil : triggers, slides: slides.isEmpty ? nil : slides,
                                 deformableStates: deformables.states.isEmpty ? nil : deformables.states,
                                 animations: animations.isEmpty ? nil : animations,
+                                drivers: drivers?.isEmpty == false ? drivers : nil,
                                 visualMaterials: assets.materials.isEmpty ? nil : assets.materials,
                                 poseClips: assets.poseClips.isEmpty ? nil : assets.poseClips,
                                 edits: edits.isEmpty ? nil : edits,
@@ -1842,6 +1904,15 @@ public final class Game {
         }
         for id in restored.keys.sorted() { try library.validatePoseReferences(restored[id]!, in: restored) }
         for id in restored.keys.sorted() { try restored[id]!.camera?.validate(on: restored[id]!, in: restored) }
+        for id in restored.keys.sorted() {
+            let entity = restored[id]!
+            try entity.forceField?.validate(for: id)
+            try entity.cellFracture?.validate(for: id)
+            if let interiorMat = entity.cellFracture?.options.interiorMaterial?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !interiorMat.isEmpty, VisualMaterial.named(interiorMat, library: library.materials) == nil {
+                throw SceneError.missingAsset(interiorMat)
+            }
+        }
         for (id, work) in snapshot.waterDragWork ?? [:] {
             guard restored[id]?.body?.displacesWater == true, work.isValid else {
                 throw corrupt("waterDragWork for \(id) needs a body that displaces water")
@@ -1917,6 +1988,10 @@ public final class Game {
             try loop.validate(name: name, entities: restored, lights: snapshot.environment?.lights.count ?? 0,
                               materials: library.materials)
         }
+        if let savedDrivers = snapshot.drivers, !savedDrivers.isEmpty {
+            _ = try validateDrivers(savedDrivers, entities: restored, assets: library,
+                                    lights: snapshot.environment?.lights.count ?? 0, cutscenes: shots)
+        }
         for (name, edit) in snapshot.edits ?? [:] { try edit.validate(name: name, sequences: shots) }
         for (id, binding) in snapshot.triggers ?? [:] {
             try binding.validate(id, in: restored, shots: shots, assets: library)
@@ -1960,6 +2035,8 @@ public final class Game {
         maskCache = MaskedTextures()
         poses.removeAll()
         wallCount = snapshot.entities.lazy.filter { $0.fracture != nil }.count
+        cellFractureCount = snapshot.entities.lazy.filter { $0.cellFracture != nil }.count
+        forceFieldCount = snapshot.entities.lazy.filter { $0.forceField != nil }.count
         fractureCache = FractureCache()
         queryCache = RayCache()
         irradiance = nil
@@ -1984,6 +2061,9 @@ public final class Game {
         mission = snapshot.mission
         cutscenes = snapshot.cutscenes ?? [:]
         animations = snapshot.animations ?? [:]
+        drivers = snapshot.drivers?.isEmpty == false ? snapshot.drivers : nil
+        driverStage = nil
+        evaluatingDrivers = false
         edits = snapshot.edits ?? [:]
         playback = snapshot.playback
         replay = snapshot.replay
@@ -2015,6 +2095,7 @@ public final class Game {
         camera = snapshot.camera
         tick = snapshot.tick
         cloudPhase = snapshot.cloudPhase ?? SIMD2(0.012, 0.004) * (Double(tick) * Game.timeStep)
+        rebuildDriverPlan()
         recordMissionStart()
         remainder = snapshot.remainder
         if seed != snapshot.seed || snapshot.terrain != (terrain != nil) {

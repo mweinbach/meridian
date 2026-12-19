@@ -43,6 +43,8 @@ public final class MetalRenderer {
     private var forked: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
     /// And for a modeling view that keeps the scene's light and asks for facets.
     private var faceted: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
+    /// And for draws with active principled PBR material layers.
+    private var principled: (plain: (any MTLRenderPipelineState)?, lit: (any MTLRenderPipelineState)?)
     /// What draws modeling views, made when a frame first has one.
     private var modeling: (surface: any MTLRenderPipelineState, guide: any MTLRenderPipelineState, assets: MetalModelingAssets)?
     private var modelingGuide: MetalTargets?
@@ -177,6 +179,17 @@ public final class MetalRenderer {
         }
         let made = (plain: try make("surfaceFaceted"), lit: try make("surfaceLitFaceted"))
         faceted = (made.plain, made.lit)
+        return lit ? made.lit : made.plain
+    }
+
+    private func principledSurface(lit: Bool) throws -> any MTLRenderPipelineState {
+        if let made = lit ? principled.lit : principled.plain { return made }
+        let library = try device.makeLibrary(source: meridianPrincipledSource, options: nil)
+        func make(_ fragment: String) throws -> any MTLRenderPipelineState {
+            try Self.pipeline(library, vertex: "geometry", fragment: fragment, depth: true, layout: MetalMesh.descriptor())
+        }
+        let made = (plain: try make("surfacePrincipled"), lit: try make("surfaceLitPrincipled"))
+        principled = (made.plain, made.lit)
         return lit ? made.lit : made.plain
     }
 
@@ -340,12 +353,16 @@ public final class MetalRenderer {
                 }
                 encoder.setDepthStencilState(layer == .opaque ? opaqueDepth : layer == .whitewater ? foamDepth : readDepth)
             }
-            let wanted = draw.material.boxBlend != nil ? 1 : draw.material.forked ? 2 : draw.sceneFaceted ? 3 : 0
+            let wanted = draw.material.boxBlend != nil ? 1
+                : draw.material.forked ? 2
+                : draw.sceneFaceted ? 3
+                : draw.material.usesPrincipledRaster ? 4 : 0
             if !shadowsOnly && !exitsOnly && layer == .opaque && variant != wanted {
                 variant = wanted
                 encoder.setRenderPipelineState(variant == 1 ? try boxedSurface(lit: lights)
                                                : variant == 2 ? try forkedSurface(lit: lights)
-                                               : variant == 3 ? try facetedSurface(lit: lights) : surface)
+                                               : variant == 3 ? try facetedSurface(lit: lights)
+                                               : variant == 4 ? try principledSurface(lit: lights) : surface)
             }
             let blended = variant == 1
             let mesh = try meshes.resource(for: draw.mesh, device: device, live: liveBuffers(for: draw.mesh))
@@ -552,11 +569,12 @@ public final class MetalRenderer {
                        saveDepth: frame.keepDepth || frame.hasTransmission, into: command)
         try encodeModeling(frame, target: target, settings: settings, headroom: headroom,
                            saveDepth: frame.keepDepth || frame.hasTransmission, into: command)
+        let hasMoreTranslucent = !frame.translucent.isEmpty
         if !frame.oceans.isEmpty {
             let background = try post.transmissionInput(target.color) { try fullscreen($0, into: command) }
             try encodeView(frame.oceans, frame: frame.main, target: target, mirror: reflection?.color,
                            panorama: frame.panorama, shoreline: frame.shoreline,
-                           saveDepth: frame.keepDepth || !frame.liquids.isEmpty || !frame.whitewater.isEmpty || !frame.panes.isEmpty,
+                           saveDepth: frame.keepDepth || !frame.liquids.isEmpty || !frame.whitewater.isEmpty || !frame.panes.isEmpty || hasMoreTranslucent,
                            overlay: true, backdrop: background, into: command)
         }
         if let glass = try post.refraction(target.color, frame: frame, draw: {
@@ -576,7 +594,7 @@ public final class MetalRenderer {
                 encoder.endEncoding()
             }
             try encodeView(frame.liquids, frame: frame.main, target: target, mirror: nil,
-                           panorama: frame.panorama, saveDepth: frame.keepDepth || !frame.whitewater.isEmpty || !frame.panes.isEmpty,
+                           panorama: frame.panorama, saveDepth: frame.keepDepth || !frame.whitewater.isEmpty || !frame.panes.isEmpty || hasMoreTranslucent,
                            overlay: true, backdrop: glass.background, exits: glass.exit, into: command)
         }
         let foamBed = try post.contactDepth(target.depth,frame:frame) { try fullscreen($0,into:command) }
@@ -584,12 +602,18 @@ public final class MetalRenderer {
         if let guide { try encodeShadows(frame.panes, frame: frame.main, target: guide, into: command) }
         if !frame.whitewater.isEmpty && frame.foamOrder != .afterGlass {
             try encodeView(frame.whitewater, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
-                           saveDepth: frame.keepDepth || !frame.panes.isEmpty, overlay: true,
+                           saveDepth: frame.keepDepth || !frame.panes.isEmpty || hasMoreTranslucent, overlay: true,
                            backdrop: foamBed, paneGuide: guide, into: command)
         }
         if !frame.panes.isEmpty {
             let background = try post.transmissionInput(target.color) { try fullscreen($0, into: command) }
             try encodeView(frame.panes, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
+                           saveDepth: frame.keepDepth || frame.foamOrder != .beforeGlass || hasMoreTranslucent,
+                           overlay: true, backdrop: background, into: command)
+        }
+        if !frame.translucent.isEmpty {
+            let background = try post.transmissionInput(target.color) { try fullscreen($0, into: command) }
+            try encodeView(frame.translucent, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
                            saveDepth: frame.keepDepth || frame.foamOrder != .beforeGlass,
                            overlay: true, backdrop: background, into: command)
         }

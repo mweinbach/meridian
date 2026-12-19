@@ -12,7 +12,7 @@ m="$PWD/.build/release/meridian"
 
 ## Path-traced shots
 
-`--raytrace` uses the Metal path tracer, and `--cpu-trace` uses the portable CPU tracer. Both trace `--samples` paths per pixel for each 60 Hz pose (default 16) with `--bounces` indirect bounces (default 3). `--denoise` applies the Metal denoiser to each pose.
+`--raytrace` uses the Metal path tracer, and `--cpu-trace` uses the portable CPU tracer. Both trace `--samples` paths per pixel for each 60 Hz pose (default 16) with `--bounces` indirect bounces (default 3). `--denoise` applies the Metal denoiser to each pose. For interactive progressive path tracing inside Studio's viewport and path-traced `previewAsset` captures, see [ModelingViews.md](ModelingViews.md#path-traced-viewport).
 
 Surfaces that emit, from a colour or an emission map, and bright parts of an environment are sampled directly by both path tracers, so a lamp panel or a neon sign lights a shot without help from the sun. Film output is unbiased by default. The one biased option is `clamp` on a job item: the most luminance a path sample may add past its first blurry surface. Direct light, and anything seen directly or in a sharp mirror, is kept whole; bounced light beyond a diffuse or rough surface is limited to that value. It takes out the bright single pixels of caustics, such as a sun reflected by chrome onto a floor, and the light they carry with them. Leave it out unless a shot needs it, and then set it well above the scene's ordinary indirect light, for example 4 to 10 for a scene exposed around 1.
 

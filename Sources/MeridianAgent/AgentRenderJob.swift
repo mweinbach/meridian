@@ -24,7 +24,8 @@ extension Catalog {
         "passFiles": "also write each pass as its own EXR (always on for PNG sequences with passes)",
         "matteSamples": "object coverage samples per pixel axis 1...8, default 3",
         "passSamples": "rays per pixel 1...256 for passes sampled like the beauty: its sub-pixel offsets, lens and shutter samples; omit for pixel centres",
-        "codec": "movie codec h264, hevc10, prores422HQ or prores4444", "transform": "filmic, filmicRec709, pq, hlg or linear (EXR default)",
+        "codec": "movie codec h264, hevc10, prores422HQ or prores4444", "transform": "filmic, filmicRec709, agx, agxPunchy, pq, hlg or linear (EXR default)",
+        "grade": "optional compositeStack object overriding shot and scene grade for this item; see setGrade",
         "compression": "EXR none, rle, zip or piz (default zip where available)",
         "pixelType": "store every EXR channel as half or float; omit for half colour and normals with float depth and motion (Cryptomatte is always float)",
         "masteringPrimaries": "mastering display gamut rec709, p3D65 or rec2020 with D65 white, for a pq or hlg movie; needs masteringLuminance",
@@ -67,6 +68,15 @@ extension AgentSession {
             job.items[i].output = try project.resolve(expanded(job.items[i].output)).path
             if let scene = job.items[i].scene { job.items[i].scene = try project.resolve(expanded(scene)).path }
             if let cache = job.items[i].cache { job.items[i].cache = try project.resolve(expanded(cache)).path }
+            if var grade = job.items[i].grade {
+                for l in grade.layers.indices {
+                    if case .lut3d(var lut) = grade.layers[l].kind, lut.path.hasPrefix("@") {
+                        lut.path = try expanded(lut.path)
+                        grade.layers[l].kind = .lut3d(lut)
+                    }
+                }
+                job.items[i].grade = grade
+            }
         }
         let plans: [RenderJobPlan]
         do {
