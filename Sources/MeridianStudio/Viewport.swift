@@ -470,6 +470,14 @@ private final class Guides: NSView {
             }
         case 11:
             if !editor.playing && !event.isARepeat { editor.togglePaintMode() }
+        case 46:
+            if !editor.playing && !event.isARepeat && !editor.selectedIDs.isEmpty
+                && !flags.contains(.shift) && !flags.contains(.option) && !flags.contains(.control)
+                && !(window?.firstResponder is NSTextView) {
+                editor.showingMoveToCollection = true
+            } else {
+                super.keyDown(with: event)
+            }
         case 0, 2, 12, 13, 14, 49, 123...126: held.insert(key)
         default: super.keyDown(with: event)
         }
@@ -967,9 +975,7 @@ private final class Guides: NSView {
                 return distance(p, pos) <= 8
             }) { target = .light(index) }
             else if let id = editor.cameraHit(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)), size: bounds.size) { target = .entity(id) }
-            else if let id = editor.game.pick(uv: p / size, aspect: aspect) {
-                // A locked object is a backdrop: clicking it neither selects nor clears.
-                guard editor.pickable(id) else { return }
+            else if let id = editor.game.pick(uv: p / size, aspect: aspect, soloCollection: editor.playing ? nil : editor.soloCollection, where: editor.pickable) {
                 target = .entity(id)
             } else { target = nil }
             guard let target else {
