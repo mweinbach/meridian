@@ -1,8 +1,9 @@
 import Foundation
 
 /// One event of an edit: a shot or tick range of a sequence, trimmed, with
-/// an optional transition in and fades. Times are 60 Hz ticks.
+/// an optional transition in, fades, speed factor and per-clip grade. Times are 60 Hz ticks.
 public struct EditClip: Codable, Equatable, Sendable {
+    public static let speedRange: ClosedRange<Double> = 0.1...16.0
     public var name: String?
     public var sequence: String
     /// A shot of the sequence. Its camera and look hold through trims and transitions.
@@ -15,15 +16,245 @@ public struct EditClip: Codable, Equatable, Sendable {
     public var dissolve: Int?
     /// Fade from black at the head and to black at the tail.
     public var fadeIn, fadeOut: Int?
+    /// Playback speed multiplier in 0.1...16.0; nil means 1.0.
+    public var speed: Double?
+    /// Optional per-clip compositing and color grading stack applied before blending.
+    public var grade: CompositeStack?
 
-    public init(sequence: String, shot: String? = nil, start: Int? = nil, end: Int? = nil) {
+    public init(sequence: String, shot: String? = nil, start: Int? = nil, end: Int? = nil,
+                speed: Double? = nil, grade: CompositeStack? = nil) {
         self.sequence = sequence
         self.shot = shot
         self.start = start
         self.end = end
+        self.speed = speed
+        self.grade = grade
     }
 
     public var label: String { name ?? shot ?? sequence }
+    public var effectiveSpeed: Double { speed ?? 1.0 }
+}
+
+/// Anchor point of an edit overlay relative to its normalized position.
+public enum EditOverlayAnchor: String, Codable, CaseIterable, Sendable {
+    case center, topLeft, topRight, bottomLeft, bottomRight
+}
+
+/// Kind of display overlay drawn on top of an edit's graded picture.
+public enum EditOverlayKind: String, Codable, CaseIterable, Sendable {
+    case text, image
+}
+
+/// A timed text title or image graphic composited over an edit in display space.
+public struct EditOverlay: Codable, Equatable, Sendable {
+    public static let maximumCount = 128
+    public static let maximumTextLength = 500
+    public static let fontSizeRange: ClosedRange<Float> = 8...256
+    public static let paddingRange: ClosedRange<Float> = 0...64
+    public static let scaleRange: ClosedRange<Float> = 0.01...4.0
+
+    public var name: String?
+    public var kind: EditOverlayKind
+    /// First record tick and length in 60 Hz record ticks.
+    public var start: Int
+    public var duration: Int
+    public var fadeIn: Int?
+    public var fadeOut: Int?
+    /// Peak opacity in 0...1, default 1.0.
+    public var opacity: Float?
+    /// Normalized [x, y] position in 0...1 (top-left origin).
+    public var position: [Float]?
+    public var anchor: EditOverlayAnchor?
+    /// Text overlay properties (used when `kind == .text`).
+    public var text: String?
+    /// Font height in pixels at a 1080p reference height, scaled with frame height.
+    public var fontSize: Float?
+    /// sRGB text color in 0...1, default white.
+    public var color: V3?
+    /// Optional sRGB background pill tint in 0...1.
+    public var background: V3?
+    /// Background pill opacity in 0...1, default 0.0.
+    public var backgroundOpacity: Float?
+    /// Padding around text at a 1080p reference height in 0...64, default 0.
+    public var padding: Float?
+    /// Image overlay properties (used when `kind == .image`).
+    public var texture: String?
+    /// Height of the image as a fraction of frame height in 0.01...4.0, default 0.25.
+    public var scale: Float?
+
+    public init(kind: EditOverlayKind, start: Int, duration: Int, name: String? = nil,
+                text: String? = nil, texture: String? = nil) {
+        self.kind = kind
+        self.start = start
+        self.duration = duration
+        self.name = name
+        self.text = text
+        self.texture = texture
+    }
+
+    public var label: String {
+        if let name, !name.isEmpty { return name }
+        switch kind {
+        case .text: return text?.split(separator: "\n").first.map(String.init) ?? "Text"
+        case .image: return texture ?? "Image"
+        }
+    }
+
+    public var effectiveOpacity: Float { opacity ?? 1.0 }
+    public var effectiveAnchor: EditOverlayAnchor { anchor ?? .center }
+    public var effectiveFontSize: Float { fontSize ?? 48.0 }
+    public var effectiveColor: V3 { color ?? V3(1, 1, 1) }
+    public var effectiveBackground: V3 { background ?? .zero }
+    public var effectiveBackgroundOpacity: Float { backgroundOpacity ?? 0.0 }
+    public var effectivePadding: Float { padding ?? 0.0 }
+    public var effectiveScale: Float { scale ?? 0.25 }
+    public var effectivePosition: V2 {
+        if let position, position.count == 2 { return V2(position[0], position[1]) }
+        return kind == .text ? V2(0.5, 0.85) : V2(0.5, 0.5)
+    }
+
+    /// Effective opacity including fade-in and fade-out at a 60 Hz record tick.
+    public func opacity(at tick: Int) -> Float {
+        guard tick >= start, tick < start + duration else { return 0 }
+        let local = Double(tick - start) + 0.5
+        var gain = Double(effectiveOpacity)
+        if let fi = fadeIn, fi > 0 { gain *= min(1, max(0, local / Double(fi))) }
+        if let fo = fadeOut, fo > 0 { gain *= min(1, max(0, (Double(duration) - local) / Double(fo))) }
+        return Float(gain)
+    }
+
+    func validate(index: Int, assets: Assets? = nil) throws {
+        func fail(_ message: String) -> TrackError { TrackError("overlay \(index + 1) (\(label)): \(message)") }
+        guard name.map({ !$0.isEmpty && $0.count <= 160 }) != false else { throw fail("names are 1...160 characters") }
+        guard (0...5_184_000).contains(start) else { throw fail("start must be 0...5184000 ticks") }
+        guard (1...5_184_000).contains(duration) else { throw fail("duration must be 1...5184000 ticks") }
+        let fi = fadeIn ?? 0, fo = fadeOut ?? 0
+        guard fi >= 0, fo >= 0 else { throw fail("fadeIn and fadeOut must be >= 0") }
+        guard fi + fo <= duration else { throw fail("fadeIn + fadeOut (\(fi + fo)) exceeds duration (\(duration))") }
+        if let opacity {
+            guard opacity.isFinite, (0...1).contains(opacity) else { throw fail("opacity must be finite in 0...1") }
+        }
+        if let position {
+            guard position.count == 2, position.allSatisfy({ $0.isFinite && (0...1).contains($0) }) else {
+                throw fail("position must be [x, y] with finite values in 0...1")
+            }
+        }
+        func checkColor(_ c: V3, _ field: String) throws {
+            guard c.x.isFinite && c.y.isFinite && c.z.isFinite
+                && (0...1).contains(c.x) && (0...1).contains(c.y) && (0...1).contains(c.z) else {
+                throw fail("\(field) must be [r, g, b] with finite values in 0...1")
+            }
+        }
+        switch kind {
+        case .text:
+            guard let text, (1...Self.maximumTextLength).contains(text.count) else {
+                throw fail("text overlay requires text of 1...\(Self.maximumTextLength) characters")
+            }
+            guard texture == nil && scale == nil else { throw fail("text overlay cannot set texture or scale") }
+            if let fontSize {
+                guard fontSize.isFinite, Self.fontSizeRange.contains(fontSize) else {
+                    throw fail("fontSize must be finite in 8...256")
+                }
+            }
+            if let color { try checkColor(color, "color") }
+            if let background { try checkColor(background, "background") }
+            if let backgroundOpacity {
+                guard backgroundOpacity.isFinite, (0...1).contains(backgroundOpacity) else {
+                    throw fail("backgroundOpacity must be finite in 0...1")
+                }
+            }
+            if let padding {
+                guard padding.isFinite, Self.paddingRange.contains(padding) else {
+                    throw fail("padding must be finite in 0...64")
+                }
+            }
+        case .image:
+            guard let texture, !texture.isEmpty else { throw fail("image overlay requires a nonempty texture key") }
+            guard text == nil && fontSize == nil && color == nil && background == nil && backgroundOpacity == nil && padding == nil else {
+                throw fail("image overlay cannot set text fields")
+            }
+            if let scale {
+                guard scale.isFinite, Self.scaleRange.contains(scale) else {
+                    throw fail("scale must be finite in 0.01...4.0")
+                }
+            }
+            if let assets, assets.textures[texture] == nil {
+                throw fail("no texture asset named \(texture)")
+            }
+        }
+    }
+}
+
+/// An extra audio clip placed on the edit's record timeline (music bed, voiceover or SFX).
+public struct EditAudioClip: Codable, Equatable, Sendable {
+    public static let maximumCount = 64
+    public static let gainRange: ClosedRange<Float> = 0...4.0
+
+    public var name: String?
+    /// Registered sound asset key in `Game`.
+    public var audio: String
+    /// Start position in 60 Hz record ticks.
+    public var start: Int
+    /// Offset into the source audio clip in seconds, default 0.
+    public var trimStart: Double?
+    /// Length in 60 Hz record ticks; nil uses the remainder of the clip (or the edit end when looping).
+    public var duration: Int?
+    public var fadeIn: Int?
+    public var fadeOut: Int?
+    /// Base linear gain multiplier in 0...4, default 1.0.
+    public var gain: Float?
+    /// Optional curve evaluated over clip-local ticks 0...duration multiplying `gain`, clamped 0...4.
+    public var gainCurve: Curve?
+    /// Wrap to the start of the source clip when reaching its end, default false.
+    public var loop: Bool?
+
+    public init(audio: String, start: Int, name: String? = nil, trimStart: Double? = nil,
+                duration: Int? = nil, fadeIn: Int? = nil, fadeOut: Int? = nil,
+                gain: Float? = nil, gainCurve: Curve? = nil, loop: Bool? = nil) {
+        self.audio = audio
+        self.start = start
+        self.name = name
+        self.trimStart = trimStart
+        self.duration = duration
+        self.fadeIn = fadeIn
+        self.fadeOut = fadeOut
+        self.gain = gain
+        self.gainCurve = gainCurve
+        self.loop = loop
+    }
+
+    public var label: String { (name?.isEmpty == false ? name! : audio) }
+
+    func validate(index: Int, assets: Assets? = nil) throws {
+        func fail(_ message: String) -> TrackError { TrackError("audioTrack \(index + 1) (\(label)): \(message)") }
+        guard name.map({ !$0.isEmpty && $0.count <= 160 }) != false else { throw fail("names are 1...160 characters") }
+        guard !audio.isEmpty else { throw fail("audio must be a nonempty sound asset key") }
+        guard (0...5_184_000).contains(start) else { throw fail("start must be 0...5184000 ticks") }
+        if let trimStart {
+            guard trimStart.isFinite, trimStart >= 0, trimStart <= 86_400 else {
+                throw fail("trimStart must be finite and >= 0 seconds")
+            }
+        }
+        if let duration {
+            guard (1...5_184_000).contains(duration) else { throw fail("duration must be 1...5184000 ticks") }
+        }
+        let fi = fadeIn ?? 0, fo = fadeOut ?? 0
+        guard fi >= 0, fo >= 0, fi <= 5_184_000, fo <= 5_184_000 else {
+            throw fail("fadeIn and fadeOut must be 0...5184000 ticks")
+        }
+        if let duration, fi + fo > duration {
+            throw fail("fadeIn + fadeOut (\(fi + fo)) exceeds duration (\(duration))")
+        }
+        if let gain {
+            guard gain.isFinite, Self.gainRange.contains(gain) else { throw fail("gain must be finite in 0...4") }
+        }
+        if let gainCurve, let problem = gainCurve.problem {
+            throw fail("gainCurve: \(problem)")
+        }
+        if let assets, assets.sounds[audio] == nil {
+            throw fail("no audio asset named \(audio)")
+        }
+    }
 }
 
 /// A named cut of sequences and shots stored with the scene.
@@ -34,11 +265,36 @@ public struct Edit: Codable, Equatable, Sendable {
     public var fps: Int?
     /// Extra source ticks rendered around every shot for conforming, default 0.
     public var handles: Int?
+    /// Optional master compositing grade applied once after clip blending and before overlays.
+    public var grade: CompositeStack?
+    /// Timed text and image overlays composited on top of the graded picture.
+    public var overlays: [EditOverlay]?
+    /// Extra audio clips mixed into the edit's stereo 48 kHz soundtrack.
+    public var audioTracks: [EditAudioClip]?
 
-    public init(clips: [EditClip], fps: Int? = nil, handles: Int? = nil) {
+    public init(clips: [EditClip], fps: Int? = nil, handles: Int? = nil,
+                grade: CompositeStack? = nil, overlays: [EditOverlay]? = nil,
+                audioTracks: [EditAudioClip]? = nil) {
         self.clips = clips
         self.fps = fps
         self.handles = handles
+        self.grade = grade
+        self.overlays = overlays
+        self.audioTracks = audioTracks
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case clips, fps, handles, grade, overlays, audioTracks
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(clips, forKey: .clips)
+        try c.encodeIfPresent(fps, forKey: .fps)
+        try c.encodeIfPresent(handles, forKey: .handles)
+        try c.encodeIfPresent(grade, forKey: .grade)
+        if let overlays, !overlays.isEmpty { try c.encode(overlays, forKey: .overlays) }
+        if let audioTracks, !audioTracks.isEmpty { try c.encode(audioTracks, forKey: .audioTracks) }
     }
 
     /// Every shot of a sequence in order, or the whole sequence when it has none.
@@ -51,11 +307,19 @@ public struct Edit: Codable, Equatable, Sendable {
         try EditTimeline(self, sequences: sequences)
     }
 
-    func validate(name: String, sequences: [String: Cutscene]) throws {
+    func validate(name: String, sequences: [String: Cutscene], assets: Assets? = nil) throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 160 else {
             throw TrackError("An edit needs a nonblank name of up to 160 characters")
         }
-        do { _ = try timeline(sequences) } catch let error as TrackError { throw TrackError("Edit \(name): \(error.message)") }
+        do {
+            _ = try timeline(sequences)
+            if let assets {
+                for (i, overlay) in (overlays ?? []).enumerated() { try overlay.validate(index: i, assets: assets) }
+                for (i, track) in (audioTracks ?? []).enumerated() { try track.validate(index: i, assets: assets) }
+            }
+        } catch let error as TrackError {
+            throw TrackError("Edit \(name): \(error.message)")
+        }
     }
 }
 
@@ -77,7 +341,16 @@ public struct EditTimeline: Sendable {
     public struct Layer: Sendable, Equatable {
         public let clip: Int
         public let tick: Int
+        /// Exact fractional source tick for retimed clips (equals `Double(tick)` at speed 1).
+        public let sourceTick: Double
         public let weight: Double
+
+        public init(clip: Int, tick: Int, sourceTick: Double? = nil, weight: Double) {
+            self.clip = clip
+            self.tick = tick
+            self.sourceTick = sourceTick ?? Double(tick)
+            self.weight = weight
+        }
     }
 
     public let spans: [Span]
@@ -87,11 +360,34 @@ public struct EditTimeline: Sendable {
         guard (1...Edit.maximumClips).contains(edit.clips.count) else { throw TrackError("An edit needs 1...\(Edit.maximumClips) clips") }
         guard [24, 25, 30, 60].contains(edit.fps ?? 24) else { throw TrackError("fps must be 24, 25, 30 or 60") }
         guard (0...216_000).contains(edit.handles ?? 0) else { throw TrackError("handles must be 0...216000 ticks") }
+        if let grade = edit.grade {
+            do { try grade.validate() } catch let error as CompositeError { throw TrackError("grade: \(error.message)") }
+        }
+        if let overlays = edit.overlays {
+            guard overlays.count <= EditOverlay.maximumCount else {
+                throw TrackError("An edit can have at most \(EditOverlay.maximumCount) overlays")
+            }
+            for (i, overlay) in overlays.enumerated() { try overlay.validate(index: i) }
+        }
+        if let audioTracks = edit.audioTracks {
+            guard audioTracks.count <= EditAudioClip.maximumCount else {
+                throw TrackError("An edit can have at most \(EditAudioClip.maximumCount) audio tracks")
+            }
+            for (i, track) in audioTracks.enumerated() { try track.validate(index: i) }
+        }
         var spans = [Span](), record = 0
         for (i, clip) in edit.clips.enumerated() {
             func fail(_ message: String) -> TrackError { TrackError("clip \(i + 1) (\(clip.label)): \(message)") }
             guard let sequence = sequences[clip.sequence] else { throw fail("no sequence named \(clip.sequence)") }
             guard clip.name.map({ !$0.isEmpty && $0.count <= 160 }) != false else { throw fail("names are 1...160 characters") }
+            if let speed = clip.speed {
+                guard speed.isFinite, EditClip.speedRange.contains(speed) else {
+                    throw fail("speed must be finite in 0.1...16.0")
+                }
+            }
+            if let grade = clip.grade {
+                do { try grade.validate() } catch let error as CompositeError { throw fail("grade: \(error.message)") }
+            }
             let available: Range<Int>
             if let name = clip.shot {
                 guard let shot = sequence.shot(named: name) else { throw fail("\(clip.sequence) has no shot \(name)") }
@@ -107,28 +403,50 @@ public struct EditTimeline: Sendable {
             let head = clip.trimStart ?? 0, tail = clip.trimEnd ?? 0
             guard head >= 0, tail >= 0, head + tail < available.count else { throw fail("trims must leave at least one tick") }
             let source = (available.lowerBound + head)..<(available.upperBound - tail)
+            let recordLength = clip.speed.map { max(1, Int((Double(source.count) / $0).rounded())) } ?? source.count
             let dissolve = clip.dissolve ?? 0, fadeIn = clip.fadeIn ?? 0, fadeOut = clip.fadeOut ?? 0
             guard dissolve >= 0, fadeIn >= 0, fadeOut >= 0, clip.dissolve != 0, clip.fadeIn != 0, clip.fadeOut != 0 else {
                 throw fail("transition lengths must be positive")
             }
-            guard dissolve + fadeOut <= source.count, fadeIn + fadeOut <= source.count else {
-                throw fail("transitions and fades are longer than the clip's \(source.count) ticks")
+            guard dissolve + fadeOut <= recordLength, fadeIn + fadeOut <= recordLength else {
+                throw fail("transitions and fades are longer than the clip's \(recordLength) ticks")
             }
             if dissolve > 0 {
                 guard let previous = spans.last else { throw fail("the first clip cannot dissolve; use fadeIn") }
                 guard fadeIn == 0 else { throw fail("a clip cannot both dissolve and fade in") }
                 guard previous.clip.fadeOut == nil else { throw fail("the previous clip fades out, so it cannot dissolve into this one") }
-                guard previous.source.upperBound + dissolve <= previous.sequenceDuration else {
-                    throw fail("the dissolve needs \(dissolve) ticks of \(previous.clip.label) after its out point; its sequence ends \(previous.sequenceDuration - previous.source.upperBound) ticks later")
+                let neededTail = Self.sourceTail(recordTicks: dissolve, speed: previous.clip.speed)
+                guard previous.source.upperBound + neededTail <= previous.sequenceDuration else {
+                    throw fail("the dissolve needs \(neededTail) ticks of \(previous.clip.label) after its out point; its sequence ends \(previous.sequenceDuration - previous.source.upperBound) ticks later")
                 }
             }
-            spans.append(Span(index: i, clip: clip, source: source, record: record..<(record + source.count),
+            spans.append(Span(index: i, clip: clip, source: source, record: record..<(record + recordLength),
                               available: available, sequenceDuration: sequence.duration))
-            record += source.count
+            record += recordLength
         }
         guard record <= 5_184_000 else { throw TrackError("An edit can run at most 5184000 ticks") }
         self.spans = spans
         duration = record
+    }
+
+    static func sourceTail(recordTicks: Int, speed: Double?) -> Int {
+        guard let speed else { return recordTicks }
+        return max(1, Int((Double(recordTicks) * speed).rounded(.up)))
+    }
+
+    /// Map a clip-local record offset to its fractional source tick inside `span.source`.
+    func sourcePosition(in span: Span, local: Double, clampToSource: Bool) -> Double {
+        guard let speed = span.clip.speed else { return Double(span.source.lowerBound) + local }
+        let raw = Double(span.source.lowerBound) + local * speed
+        let hi = clampToSource ? Double(span.source.upperBound - 1) : Double(span.sequenceDuration - 1)
+        return min(hi, max(Double(span.source.lowerBound), raw))
+    }
+
+    /// Map a dissolve-tail record offset past `previous`'s out point to its fractional source tick.
+    func tailPosition(after previous: Span, local: Double) -> Double {
+        guard let speed = previous.clip.speed else { return Double(previous.source.upperBound) + local }
+        let raw = Double(previous.source.upperBound) + local * speed
+        return min(Double(previous.sequenceDuration - 1), max(Double(previous.source.lowerBound), raw))
     }
 
     /// Dissolves that play a shot past its end, with the handle ticks a render
@@ -136,7 +454,8 @@ public struct EditTimeline: Sendable {
     public var dissolveHandles: [(from: Span, to: Span, ticks: Int)] {
         zip(spans, spans.dropFirst()).compactMap { a, b in
             guard let dissolve = b.clip.dissolve, a.clip.shot != nil else { return nil }
-            let ticks = a.source.upperBound + dissolve - a.available.upperBound
+            let needed = Self.sourceTail(recordTicks: dissolve, speed: a.clip.speed)
+            let ticks = a.source.upperBound + needed - a.available.upperBound
             return ticks > 0 ? (a, b, ticks) : nil
         }
     }
@@ -169,10 +488,18 @@ public struct EditTimeline: Sendable {
         if let dissolve = span.clip.dissolve, local < dissolve {
             let mix = (Double(local) + 0.5) / Double(dissolve)
             let previous = spans[span.index - 1]
-            layers.append(Layer(clip: previous.index, tick: previous.source.upperBound + local, weight: 1 - mix))
+            let prevExact = tailPosition(after: previous, local: Double(local))
+            let prevTick = previous.clip.speed == nil
+                ? previous.source.upperBound + local
+                : min(previous.sequenceDuration - 1, max(previous.source.lowerBound, Int(prevExact.rounded())))
+            layers.append(Layer(clip: previous.index, tick: prevTick, sourceTick: prevExact, weight: 1 - mix))
             weight *= mix
         }
-        layers.append(Layer(clip: span.index, tick: span.source.lowerBound + local, weight: weight))
+        let exact = sourcePosition(in: span, local: Double(local), clampToSource: true)
+        let whole = span.clip.speed == nil
+            ? span.source.lowerBound + local
+            : min(span.source.upperBound - 1, max(span.source.lowerBound, Int(exact.rounded())))
+        layers.append(Layer(clip: span.index, tick: whole, sourceTick: exact, weight: weight))
         return layers
     }
 
@@ -191,12 +518,18 @@ public struct EditTimeline: Sendable {
             if local < overlap {
                 let d = Double(overlap)
                 head = (min(1, a / d), min(1, b / d))
-                result.append((previous.index, previous.source.upperBound + local,
+                let prevTick = previous.clip.speed == nil
+                    ? previous.source.upperBound + local
+                    : min(previous.sequenceDuration - 1, max(previous.source.lowerBound, Int(tailPosition(after: previous, local: a).rounded())))
+                result.append((previous.index, prevTick,
                                (cos(head.0 * .pi / 2), cos(head.1 * .pi / 2))))
                 head = (sin(head.0 * .pi / 2), sin(head.1 * .pi / 2))
             } else { head = (1, 1) }
         } else { head = (1, 1) }
-        result.append((span.index, span.source.lowerBound + local, (head.0 * fade(span, at: a), head.1 * fade(span, at: b))))
+        let curTick = span.clip.speed == nil
+            ? span.source.lowerBound + local
+            : min(span.source.upperBound - 1, max(span.source.lowerBound, Int(sourcePosition(in: span, local: a, clampToSource: true).rounded())))
+        result.append((span.index, curTick, (head.0 * fade(span, at: a), head.1 * fade(span, at: b))))
         return result
     }
 
@@ -210,11 +543,14 @@ public struct EditTimeline: Sendable {
 }
 
 extension Game {
+    /// Sound assets by name, sorted, for editors offering extra audio clips.
+    public var soundNames: [String] { assets.sounds.keys.sorted() }
+
     /// Set a named edit, or remove it with nil.
     public func setEdit(_ edit: Edit?, named name: String) throws {
         if let edit {
             guard edits.count < 256 || edits[name] != nil else { throw TrackError("At most 256 edits") }
-            try edit.validate(name: name, sequences: cutscenes)
+            try edit.validate(name: name, sequences: cutscenes, assets: assets)
         }
         edits[name] = edit
     }
