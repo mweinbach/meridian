@@ -71,6 +71,14 @@ extension Game {
     /// world clock, then the playing sequence's tracks. Like entity tracks
     /// this is visual only; physics and saved data use `visualMaterials`.
     public var presentedVisualMaterials: [String: VisualMaterial] {
+        if let staged = driverStage?.materials { return staged }
+        if !evaluatingDrivers && driverPlan.touchesMaterials {
+            return withDriverStage { driverStage?.materials ?? basePresentedVisualMaterials }
+        }
+        return basePresentedVisualMaterials
+    }
+
+    private var basePresentedVisualMaterials: [String: VisualMaterial] {
         let shot = activeCutscene?.tracks
         guard !assets.materials.isEmpty, !animations.isEmpty || shot?.animatesMaterials == true else { return assets.materials }
         var library = assets.materials
@@ -99,6 +107,7 @@ extension Game {
             next.tracks = loop.tracks.renamingMaterial(old, to: name)
             animations[key] = next
         }
+        renameDriverMaterial(old, to: name)
     }
 
     /// Drop a deleted material's tracks. A loop left without tracks is removed.
@@ -114,5 +123,6 @@ extension Game {
             next.tracks = loop.tracks.removingMaterial(name)
             animations[key] = next.tracks.isEmpty ? nil : next
         }
+        removeDriverMaterial(name)
     }
 }

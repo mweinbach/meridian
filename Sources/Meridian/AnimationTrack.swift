@@ -63,10 +63,16 @@ struct PoseClock {
     var posing = true
     /// Presentation between ticks: curves and clips sample this far past the tick.
     var fraction: Double = 0
+    /// Constraints skipped temporarily while capturing a pre-switch world pose.
+    var skippedConstraints: Set<SkippedConstraint> = []
 
     /// Layers in order: driven avatar, world loops, actor keys, then the
     /// sequence's property tracks. Each later layer wins for what it writes.
     func place(_ entity: inout Entity) {
+        if let stage = game?.driverStage, let driven = stage.entities[entity.id] {
+            entity = driven
+            return
+        }
         if let avatar, avatar.id == entity.id {
             entity.position = avatar.feet
             entity.yaw = avatar.yaw
@@ -131,7 +137,7 @@ extension Game {
     var poseClock: PoseClock {
         let shot = activeCutscene
         return PoseClock(worldTick: tick, playback: playback, shot: shot, avatar: drivenActor(hide: playback == nil),
-                         game: avatar?.groundFeet == true || shot?.reaches != nil || posesNeedPresentation ? self : nil,
+                         game: avatar?.groundFeet == true || shot?.reaches != nil || posesNeedPresentation || hasActiveDrivers ? self : nil,
                          loops: animations.isEmpty ? [] : orderedLoops.filter { $0.tracks.animatesEntities },
                          simulated: ragdolls.isEmpty ? nil : self, fraction: presentationFraction)
     }

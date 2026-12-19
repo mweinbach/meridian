@@ -140,11 +140,15 @@ extension Game {
         guard assets.shapes[key] != nil else { throw ModelingError("No shape named \(key)") }
         let readers = shapeDependants(of: key).filter { assets.shapes[$0]?.dependencies.contains(key) == true }
         let users = meshUsers(of: key), bound = assets.bindings(of: key)
-        guard readers.isEmpty, users.isEmpty, bound.isEmpty else {
+        let constrainedEntities = entities.values.filter { $0.poseStack?.referencesCurve(key) == true }.map(\.id).sorted()
+        let constrainedShots = cutscenes.values.contains { $0.poses?.values.contains { $0.referencesCurve(key) } == true }
+        guard readers.isEmpty, users.isEmpty, bound.isEmpty, constrainedEntities.isEmpty, !constrainedShots else {
             throw ModelingError("Shape \(key) is still used by "
                 + [readers.isEmpty ? nil : "shapes " + readers.joined(separator: ", "),
                    users.isEmpty ? nil : "entities " + users.joined(separator: ", "),
-                   bound.isEmpty ? nil : "bindings " + bound.joined(separator: ", ")].compactMap { $0 }.joined(separator: " and "))
+                   bound.isEmpty ? nil : "bindings " + bound.joined(separator: ", "),
+                   constrainedEntities.isEmpty ? nil : "constraints on " + constrainedEntities.joined(separator: ", "),
+                   constrainedShots ? "a sequence constraint" : nil].compactMap { $0 }.joined(separator: " and "))
         }
         var updated = assets
         updated.shapes[key] = nil
@@ -184,6 +188,7 @@ extension Game {
         try updated.rebuildDependants(of: name)
         assets = updated
         var moved: [Entity] = []
+        let savedCutscenes = cutscenes
         do {
             for id in meshUsers(of: key) {
                 let old = entities[id]!
@@ -193,8 +198,22 @@ extension Game {
                 try upsert(entity)
                 moved.append(old)
             }
+            for id in entities.keys.sorted() where entities[id]?.poseStack?.referencesCurve(key) == true {
+                let old = entities[id]!
+                var entity = old
+                entity.poseStack = old.poseStack?.renamingCurve(key, to: name)
+                try upsert(entity)
+                moved.append(old)
+            }
+            for shotName in cutscenes.keys.sorted() {
+                guard var shot = cutscenes[shotName],
+                      shot.poses?.values.contains(where: { $0.referencesCurve(key) }) == true else { continue }
+                shot.poses = shot.poses?.mapValues { $0.renamingCurve(key, to: name) }
+                cutscenes[shotName] = shot
+            }
         } catch {
             // Both keys still exist, so the originals validate again.
+            cutscenes = savedCutscenes
             for old in moved.reversed() { try? upsert(old) }
             assets = saved
             throw error

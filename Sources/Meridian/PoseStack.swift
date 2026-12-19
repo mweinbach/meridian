@@ -101,6 +101,67 @@ public struct PoseTarget: Codable, Hashable, Sendable {
     }
 
     var rotation: TrackRotation { turn.map { TrackRotation(yaw: $0[0], pitch: $0[1], roll: $0[2]) } ?? .identity }
+    var quaternion: Quaternion {
+        guard let turn, turn.count == 3 else { return .identity }
+        return Quaternion(pitch: turn[1], yaw: turn[0], roll: turn[2]).normalized ?? .identity
+    }
+}
+
+/// Rigid-plus-scale transform used for `childOf` inverse offsets and space switching.
+/// Omitted fields default to identity: zero offset, zero yaw/pitch/roll turn, unit scale.
+public struct ConstraintTransform: Codable, Hashable, Sendable {
+    public var offset: D3?
+    /// Yaw, pitch and roll in radians (entity Euler convention, double precision).
+    public var turn: [Double]?
+    public var scale: D3?
+
+    public static let identity = ConstraintTransform()
+
+    public init(offset: D3? = nil, turn: [Double]? = nil, scale: D3? = nil) {
+        self.offset = offset
+        self.turn = turn
+        self.scale = scale
+    }
+
+    public init(translation: D3, quaternion: Quaternion, scale: D3 = D3(1, 1, 1)) {
+        let q = quaternion.normalized ?? .identity
+        let angles = q.euler
+        let t = [angles.yaw, angles.pitch, angles.roll]
+        self.offset = (translation * translation).sum() > 0 ? translation : nil
+        self.turn = (t[0] != 0 || t[1] != 0 || t[2] != 0) ? t : nil
+        self.scale = scale == D3(1, 1, 1) ? nil : scale
+    }
+
+    public var translation: D3 { offset ?? .zero }
+    public var quaternion: Quaternion {
+        guard let turn, turn.count == 3 else { return .identity }
+        return Quaternion(pitch: turn[1], yaw: turn[0], roll: turn[2]).normalized ?? .identity
+    }
+    public var factors: D3 { scale ?? D3(1, 1, 1) }
+
+    /// Compose `self * child` using Meridian's intrinsic TRS (no shear).
+    public func applied(to child: ConstraintTransform) -> ConstraintTransform {
+        let pRot = quaternion
+        let pScale = factors
+        let cPos = child.translation
+        let scaled = D3(cPos.x * pScale.x, cPos.y * pScale.y, cPos.z * pScale.z)
+        let worldPos = translation + pRot.rotate(scaled)
+        let worldRot = (pRot * child.quaternion).normalized ?? .identity
+        let cScale = child.factors
+        let worldScale = D3(pScale.x * cScale.x, pScale.y * cScale.y, pScale.z * cScale.z)
+        return ConstraintTransform(translation: worldPos, quaternion: worldRot, scale: worldScale)
+    }
+
+    var isValid: Bool {
+        if let offset, !offset.inWorld { return false }
+        if let turn, !(turn.count == 3 && turn.allSatisfy { $0.isFinite && abs($0) <= 1000 }) { return false }
+        if let scale {
+            let ok = scale.x.isFinite && scale.y.isFinite && scale.z.isFinite
+                && abs(scale.x) <= 1e9 && abs(scale.y) <= 1e9 && abs(scale.z) <= 1e9
+            if !ok { return false }
+        }
+        return true
+    }
 }
 
 public enum PoseConstraintKind: String, Codable, Sendable, CaseIterable {
@@ -113,6 +174,19 @@ public enum PoseConstraintKind: String, Codable, Sendable, CaseIterable {
     case copyTransform
     /// Clamp joints' yaw, pitch and roll offsets from rest.
     case limitRotation
+    /// Parent a joint (or whole entity) to the target using an optional saved
+    /// inverse offset transform (`childWorld = parentWorld * inverse`).
+    case childOf
+    /// Copy the target's scale onto a joint (or whole entity), per axis.
+    case copyScale
+    /// Clamp a joint's local translation offset from rest (or entity's local position).
+    case limitLocation
+    /// Clamp a joint's scale factor from rest (or entity's local scale).
+    case limitScale
+    /// Keep a joint (or whole entity) on the positive side of a plane.
+    case floor
+    /// Place a joint (or whole entity) along a named curve shape asset by arc length.
+    case followPath
 }
 
 /// Yaw, pitch and roll bounds in radians, as offsets from the rest pose.
@@ -136,20 +210,39 @@ public struct PoseConstraint: Codable, Equatable, Sendable {
     public var kind: PoseConstraintKind
     public var joint, root: String?
     public var target, pole: PoseTarget?
-    /// Aim axis and up axis in the joint's own space. Defaults are the local
-    /// axes that point along the model's +Z and +Y at rest.
+    /// Aim axis, followPath forward axis, or floor plane normal (default +Y for floor).
+    /// For aim/followPath on a joint, defaults to the local axis pointing along +Z at rest.
     public var axis, up: V3?
-    /// Copy channels, default both.
-    public var position, rotation: Bool?
+    /// Copy/childOf channels, default true.
+    public var position, rotation, scale: Bool?
     public var limits: [JointLimit]?
     /// Chain solver passes, 1...64, default 16.
     public var iterations: Int?
     /// 0...1 influence keyed on the owner's clock, default 1.
     public var influence: Curve?
+    /// Saved inverse offset for `childOf` (`parentWorld⁻¹ * childWorld`).
+    public var inverse: ConstraintTransform?
+    /// Per-axis toggles `[x, y, z]` for `copyScale`, default `[true, true, true]`.
+    public var axes: [Bool]?
+    /// Per-axis lower and upper bounds `[x, y, z]` for `limitLocation` and `limitScale`.
+    public var min, max: [Double]?
+    /// Signed distance offset along the floor plane normal, default 0.
+    public var floorOffset: Double?
+    /// Named curve shape asset for `followPath`.
+    public var curve: String?
+    /// Keyable normalized arc-length offset (0...1, default 0) for `followPath`.
+    public var offset: Curve?
+    /// Orient along the spline tangent for `followPath`, default true.
+    public var followCurve: Bool?
+    /// Wrap `followPath` offset modulo 1 when true (default false clamps to 0...1).
+    public var loop: Bool?
 
     public init(kind: PoseConstraintKind, joint: String? = nil, root: String? = nil, target: PoseTarget? = nil,
                 pole: PoseTarget? = nil, axis: V3? = nil, up: V3? = nil, position: Bool? = nil, rotation: Bool? = nil,
-                limits: [JointLimit]? = nil, iterations: Int? = nil, influence: Curve? = nil) {
+                scale: Bool? = nil, limits: [JointLimit]? = nil, iterations: Int? = nil, influence: Curve? = nil,
+                inverse: ConstraintTransform? = nil, axes: [Bool]? = nil, min: [Double]? = nil, max: [Double]? = nil,
+                floorOffset: Double? = nil, curve: String? = nil, offset: Curve? = nil,
+                followCurve: Bool? = nil, loop: Bool? = nil) {
         self.kind = kind
         self.joint = joint
         self.root = root
@@ -159,12 +252,83 @@ public struct PoseConstraint: Codable, Equatable, Sendable {
         self.up = up
         self.position = position
         self.rotation = rotation
+        self.scale = scale
         self.limits = limits
         self.iterations = iterations
         self.influence = influence
+        self.inverse = inverse
+        self.axes = axes
+        self.min = min
+        self.max = max
+        self.floorOffset = floorOffset
+        self.curve = curve
+        self.offset = offset
+        self.followCurve = followCurve
+        self.loop = loop
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, joint, root, target, pole, axis, up, position, rotation, scale
+        case limits, iterations, influence, inverse, axes, min, max, floorOffset
+        case curve, offset, followCurve, loop
+    }
+
+    /// Map a cardinal axis shorthand (`+X`, `-X`, `+Y`, `-Y`, `+Z`, `-Z`) to a unit vector.
+    public static func cardinalAxis(_ label: String) -> V3? {
+        switch label {
+        case "+X", "X", "+x", "x": V3(1, 0, 0)
+        case "-X", "-x": V3(-1, 0, 0)
+        case "+Y", "Y", "+y", "y": V3(0, 1, 0)
+        case "-Y", "-y": V3(0, -1, 0)
+        case "+Z", "Z", "+z", "z": V3(0, 0, 1)
+        case "-Z", "-z": V3(0, 0, -1)
+        default: nil
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(PoseConstraintKind.self, forKey: .kind)
+        joint = try c.decodeIfPresent(String.self, forKey: .joint)
+        root = try c.decodeIfPresent(String.self, forKey: .root)
+        target = try c.decodeIfPresent(PoseTarget.self, forKey: .target)
+        pole = try c.decodeIfPresent(PoseTarget.self, forKey: .pole)
+        if let label = try? c.decodeIfPresent(String.self, forKey: .axis) {
+            guard let vector = Self.cardinalAxis(label) else {
+                throw DecodingError.dataCorruptedError(forKey: .axis, in: c,
+                    debugDescription: "Unknown axis '\(label)'; use [x,y,z] or one of +X, -X, +Y, -Y, +Z, -Z")
+            }
+            axis = vector
+        } else {
+            axis = try c.decodeIfPresent(V3.self, forKey: .axis)
+        }
+        up = try c.decodeIfPresent(V3.self, forKey: .up)
+        position = try c.decodeIfPresent(Bool.self, forKey: .position)
+        rotation = try c.decodeIfPresent(Bool.self, forKey: .rotation)
+        scale = try c.decodeIfPresent(Bool.self, forKey: .scale)
+        limits = try c.decodeIfPresent([JointLimit].self, forKey: .limits)
+        iterations = try c.decodeIfPresent(Int.self, forKey: .iterations)
+        influence = try c.decodeIfPresent(Curve.self, forKey: .influence)
+        inverse = try c.decodeIfPresent(ConstraintTransform.self, forKey: .inverse)
+        axes = try c.decodeIfPresent([Bool].self, forKey: .axes)
+        min = try c.decodeIfPresent([Double].self, forKey: .min)
+        max = try c.decodeIfPresent([Double].self, forKey: .max)
+        floorOffset = try c.decodeIfPresent(Double.self, forKey: .floorOffset)
+        curve = try c.decodeIfPresent(String.self, forKey: .curve)
+        offset = try c.decodeIfPresent(Curve.self, forKey: .offset)
+        followCurve = try c.decodeIfPresent(Bool.self, forKey: .followCurve)
+        loop = try c.decodeIfPresent(Bool.self, forKey: .loop)
     }
 
     var targets: [PoseTarget] { [target, pole].compactMap { $0 } }
+
+    var isWholeEntityConstraint: Bool {
+        guard joint == nil else { return false }
+        switch kind {
+        case .copyTransform, .childOf, .copyScale, .limitLocation, .limitScale, .floor, .followPath: return true
+        case .chain, .aim, .limitRotation: return false
+        }
+    }
 }
 
 /// Everything layered over an actor's clip, evaluated in a fixed order:
@@ -183,10 +347,15 @@ public struct PoseStack: Codable, Equatable, Sendable {
 
     public var isEmpty: Bool { (layers ?? []).isEmpty && (joints ?? []).isEmpty && (constraints ?? []).isEmpty }
 
-    /// Only whole-entity copies apply to an entity without a skin.
-    var posesJoints: Bool { !(layers ?? []).isEmpty || !(joints ?? []).isEmpty || (constraints ?? []).contains { $0.joint != nil } }
-    var needsScene: Bool { (constraints ?? []).contains { $0.targets.contains { $0.entity != nil || $0.camera == true } } }
-    var follows: [PoseConstraint] { (constraints ?? []).filter { $0.kind == .copyTransform && $0.joint == nil } }
+    /// Only whole-entity constraints apply to an entity without a skin.
+    var posesJoints: Bool {
+        !(layers ?? []).isEmpty || !(joints ?? []).isEmpty
+            || (constraints ?? []).contains { $0.joint != nil || $0.kind == .limitRotation }
+    }
+    var needsScene: Bool {
+        (constraints ?? []).contains { $0.kind == .followPath || $0.targets.contains { $0.entity != nil || $0.camera == true } }
+    }
+    var follows: [PoseConstraint] { (constraints ?? []).filter(\.isWholeEntityConstraint) }
 
     public func references(anyOf ids: Set<String>) -> Bool {
         (constraints ?? []).contains { $0.targets.contains { $0.entity.map(ids.contains) == true } }
@@ -197,6 +366,18 @@ public struct PoseStack: Codable, Equatable, Sendable {
         for i in (constraints ?? []).indices {
             if constraints![i].target?.entity == old { copy.constraints![i].target!.entity = name }
             if constraints![i].pole?.entity == old { copy.constraints![i].pole!.entity = name }
+        }
+        return copy
+    }
+
+    func referencesCurve(_ key: String) -> Bool {
+        (constraints ?? []).contains { $0.kind == .followPath && $0.curve == key }
+    }
+
+    func renamingCurve(_ old: String, to name: String) -> Self {
+        var copy = self
+        for i in (constraints ?? []).indices where constraints![i].kind == .followPath && constraints![i].curve == old {
+            copy.constraints![i].curve = name
         }
         return copy
     }

@@ -69,6 +69,40 @@ extension Assets {
                 guard limit.isValid else { throw fail("\(what) limit on \(limit.joint) needs ordered yaw, pitch and roll bounds within ±2π") }
             }
             try unit(c.influence, "\(what) influence")
+            if let inverse = c.inverse {
+                guard c.kind == .childOf else { throw fail("\(what) inverse is only valid for childOf constraints") }
+                guard inverse.isValid else { throw fail("\(what) inverse offset, turn or scale is out of range") }
+            }
+            if let axes = c.axes {
+                guard c.kind == .copyScale else { throw fail("\(what) axes is only valid for copyScale constraints") }
+                guard axes.count == 3, axes.contains(true) else { throw fail("\(what) axes must be 3 booleans with at least one true") }
+            }
+            if c.min != nil || c.max != nil {
+                guard c.kind == .limitLocation || c.kind == .limitScale else {
+                    throw fail("\(what) min/max are only valid for limitLocation and limitScale constraints")
+                }
+            }
+            if let floorOffset = c.floorOffset {
+                guard c.kind == .floor else { throw fail("\(what) floorOffset is only valid for floor constraints") }
+                guard floorOffset.isFinite, abs(floorOffset) <= 1e13 else { throw fail("\(what) floorOffset is out of range") }
+            }
+            if c.curve != nil || c.offset != nil || c.followCurve != nil || c.loop != nil {
+                guard c.kind == .followPath else {
+                    throw fail("\(what) curve, offset, followCurve and loop are only valid for followPath constraints")
+                }
+            }
+            if c.scale != nil {
+                guard c.kind == .childOf else { throw fail("\(what) scale channel toggle is only valid for childOf constraints") }
+            }
+            func checkWholeEntity(_ what: String, allowsSelfJoint: Bool = false) throws {
+                if let name = c.joint {
+                    _ = try joint(name, what)
+                } else if entity.parent != nil || entity.collides {
+                    throw fail("\(what) moves the whole entity, so it must be an unparented, non-colliding root")
+                } else if !allowsSelfJoint, c.target?.entity == nil && c.target?.camera != true && c.target?.joint != nil {
+                    throw fail("\(what) on the whole entity can't follow one of its own joints")
+                }
+            }
             switch c.kind {
             case .chain:
                 guard let tip = c.joint, let base = c.root, c.target != nil else { throw fail("\(what) needs joint, root and target") }
@@ -83,13 +117,58 @@ extension Assets {
                 _ = try joint(name, what)
             case .copyTransform:
                 guard c.target != nil, c.position != false || c.rotation != false else { throw fail("\(what) needs a target and a channel") }
-                if let name = c.joint { _ = try joint(name, what) }
-                else if entity.parent != nil || entity.collides { throw fail("\(what) moves the whole entity, so it must be an unparented, non-colliding root") }
-                else if c.target?.entity == nil && c.target?.camera != true && c.target?.joint != nil {
-                    throw fail("\(what) on the whole entity can't follow one of its own joints")
-                }
+                try checkWholeEntity(what)
             case .limitRotation:
                 guard !(c.limits ?? []).isEmpty else { throw fail("\(what) needs limits") }
+            case .childOf:
+                guard c.target != nil else { throw fail("\(what) needs a target") }
+                guard c.position != false || c.rotation != false || c.scale != false else {
+                    throw fail("\(what) needs at least one enabled channel (position, rotation or scale)")
+                }
+                try checkWholeEntity(what)
+            case .copyScale:
+                guard c.target != nil else { throw fail("\(what) needs a target") }
+                try checkWholeEntity(what)
+            case .limitLocation:
+                guard c.min != nil || c.max != nil else { throw fail("\(what) needs min or max bounds") }
+                let bound = c.joint != nil ? PoseClip.translationLimit : 1e13
+                for (label, list) in [("min", c.min), ("max", c.max)] {
+                    if let list {
+                        guard list.count == 3, list.allSatisfy({ $0.isFinite && abs($0) <= bound }) else {
+                            throw fail("\(what) \(label) must be 3 finite values within ±\(bound)")
+                        }
+                    }
+                }
+                if let lo = c.min, let hi = c.max, !zip(lo, hi).allSatisfy({ $0 <= $1 }) {
+                    throw fail("\(what) min must be ≤ max on every axis")
+                }
+                try checkWholeEntity(what, allowsSelfJoint: true)
+            case .limitScale:
+                guard c.min != nil || c.max != nil else { throw fail("\(what) needs min or max bounds") }
+                let high = c.joint != nil ? PoseClip.scaleRange.upperBound : 1e9
+                for (label, list) in [("min", c.min), ("max", c.max)] {
+                    if let list {
+                        guard list.count == 3, list.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= high }) else {
+                            throw fail("\(what) \(label) must be 3 finite values in (0, \(high)]")
+                        }
+                    }
+                }
+                if let lo = c.min, let hi = c.max, !zip(lo, hi).allSatisfy({ $0 <= $1 }) {
+                    throw fail("\(what) min must be ≤ max on every axis")
+                }
+                try checkWholeEntity(what, allowsSelfJoint: true)
+            case .floor:
+                try checkWholeEntity(what)
+            case .followPath:
+                guard let curveName = c.curve, !curveName.isEmpty else { throw fail("\(what) needs a curve shape name") }
+                guard let recipe = shapes[curveName], let curveShape = recipe.curve, !curveShape.splines.isEmpty else {
+                    throw fail("\(what) curve '\(curveName)' is not a curve shape asset")
+                }
+                if let offset = c.offset {
+                    let offsetRange: ClosedRange<Double> = c.loop == true ? -1e6...1e6 : 0...1
+                    try PoseClip.check([offset], "\(what) offset", count: 1, span: range, range: offsetRange, fail)
+                }
+                try checkWholeEntity(what)
             }
         }
     }
