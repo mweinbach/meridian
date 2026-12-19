@@ -142,6 +142,7 @@ private final class Guides: NSView {
         if editor.openPaint?.stroke != nil { return true }
         if editor.groomBench?.session != nil { return true }
         if editor.posed?.session != nil { return true }
+        if editor.boneEditing?.session != nil || editor.weightPaint?.last != nil { return true }
         if physicsInput.deformables.drag != nil { return true }
         return false
     }

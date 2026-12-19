@@ -1555,7 +1555,7 @@ enum CellFractureEngine {
         var sumD = 0.0
         var count = 0.0
         for (p0, p1, p2) in tris {
-            var q0 = SIMD2<Double>(p0.projected(on: u), p0.projected(on: v))
+            let q0 = SIMD2<Double>(p0.projected(on: u), p0.projected(on: v))
             var q1 = SIMD2<Double>(p1.projected(on: u), p1.projected(on: v))
             var q2 = SIMD2<Double>(p2.projected(on: u), p2.projected(on: v))
             // Ensure CCW in 2D for clipping.

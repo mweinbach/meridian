@@ -202,7 +202,7 @@ struct PhysicsWorld {
                 let acceleration = settings.gravity * Double(bodies[i].material.gravity)
                 let before = bodies[i].motion
                 bodies[i].motion.linear.y -= acceleration * dt
-                bodies[i].external.linear.y = -acceleration * dt
+                bodies[i].external.linear = D3(0, -acceleration * dt, 0)
                 if !forceFields.isEmpty {
                     let mass = 1.0 / bodies[i].inverseMass
                     let fieldTime = seconds + Double(step) * dt

@@ -78,7 +78,7 @@ struct CellFracturePanel: View {
     }
 
     private var materialOptions: [String] {
-        (Array(editor.game.visualMaterials.keys) + Array(VisualMaterial.presets.keys)).sorted()
+        Set(editor.game.visualMaterials.keys).union(VisualMaterial.presets.keys).sorted()
     }
 
     private func currentOptions() -> CellFractureOptions {
