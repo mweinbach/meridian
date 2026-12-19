@@ -385,6 +385,9 @@ struct DriverPlan: Sendable {
             if path.hasPrefix("audio."), entity.audio == nil {
                 throw TrackError("\(context): '\(path)' needs an audio emitter on \(id)")
             }
+            if path.hasPrefix("forceField."), entity.forceField == nil {
+                throw TrackError("\(context): '\(path)' needs a force field on \(id)")
+            }
             if path.hasPrefix("camera."), let problem = CameraRig.trackProblem(path, on: entity) {
                 throw TrackError("\(context): \(problem)")
             }
