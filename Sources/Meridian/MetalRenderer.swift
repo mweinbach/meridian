@@ -66,6 +66,7 @@ public final class MetalRenderer {
     private var liveWork = [(any MTLCommandBuffer)?](repeating: nil, count: 3)
     private var liveNext = 0, liveUsed = false
     private var textures = MetalTextureCache()
+    private let volumeCache = MetalVolumeCache()
     public var textureResidency: TextureResidency { textures.metrics }
     /// Bytes of live meshes copied to the GPU for the last frame encoded:
     /// the pages that changed since its submission slot last drew them.
@@ -564,17 +565,19 @@ public final class MetalRenderer {
         }
         let target = targets!
         lit = frame.emitters
+        let hasVolumes = !scene.volumes.isEmpty
+        let keepDepth = frame.keepDepth || hasVolumes
         try encodeView(frame.draws, frame: frame.main, target: target, mirror: reflection?.color,
                        panorama: frame.panorama, shoreline: frame.shoreline,
-                       saveDepth: frame.keepDepth || frame.hasTransmission, into: command)
+                       saveDepth: keepDepth || frame.hasTransmission, into: command)
         try encodeModeling(frame, target: target, settings: settings, headroom: headroom,
-                           saveDepth: frame.keepDepth || frame.hasTransmission, into: command)
+                           saveDepth: keepDepth || frame.hasTransmission, into: command)
         let hasMoreTranslucent = !frame.translucent.isEmpty
         if !frame.oceans.isEmpty {
             let background = try post.transmissionInput(target.color) { try fullscreen($0, into: command) }
             try encodeView(frame.oceans, frame: frame.main, target: target, mirror: reflection?.color,
                            panorama: frame.panorama, shoreline: frame.shoreline,
-                           saveDepth: frame.keepDepth || !frame.liquids.isEmpty || !frame.whitewater.isEmpty || !frame.panes.isEmpty || hasMoreTranslucent,
+                           saveDepth: keepDepth || !frame.liquids.isEmpty || !frame.whitewater.isEmpty || !frame.panes.isEmpty || hasMoreTranslucent,
                            overlay: true, backdrop: background, into: command)
         }
         if let glass = try post.refraction(target.color, frame: frame, draw: {
@@ -594,7 +597,7 @@ public final class MetalRenderer {
                 encoder.endEncoding()
             }
             try encodeView(frame.liquids, frame: frame.main, target: target, mirror: nil,
-                           panorama: frame.panorama, saveDepth: frame.keepDepth || !frame.whitewater.isEmpty || !frame.panes.isEmpty || hasMoreTranslucent,
+                           panorama: frame.panorama, saveDepth: keepDepth || !frame.whitewater.isEmpty || !frame.panes.isEmpty || hasMoreTranslucent,
                            overlay: true, backdrop: glass.background, exits: glass.exit, into: command)
         }
         let foamBed = try post.contactDepth(target.depth,frame:frame) { try fullscreen($0,into:command) }
@@ -602,24 +605,46 @@ public final class MetalRenderer {
         if let guide { try encodeShadows(frame.panes, frame: frame.main, target: guide, into: command) }
         if !frame.whitewater.isEmpty && frame.foamOrder != .afterGlass {
             try encodeView(frame.whitewater, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
-                           saveDepth: frame.keepDepth || !frame.panes.isEmpty || hasMoreTranslucent, overlay: true,
+                           saveDepth: keepDepth || !frame.panes.isEmpty || hasMoreTranslucent, overlay: true,
                            backdrop: foamBed, paneGuide: guide, into: command)
         }
         if !frame.panes.isEmpty {
             let background = try post.transmissionInput(target.color) { try fullscreen($0, into: command) }
             try encodeView(frame.panes, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
-                           saveDepth: frame.keepDepth || frame.foamOrder != .beforeGlass || hasMoreTranslucent,
+                           saveDepth: keepDepth || frame.foamOrder != .beforeGlass || hasMoreTranslucent,
                            overlay: true, backdrop: background, into: command)
         }
         if !frame.translucent.isEmpty {
             let background = try post.transmissionInput(target.color) { try fullscreen($0, into: command) }
             try encodeView(frame.translucent, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
-                           saveDepth: frame.keepDepth || frame.foamOrder != .beforeGlass,
+                           saveDepth: keepDepth || frame.foamOrder != .beforeGlass,
                            overlay: true, backdrop: background, into: command)
         }
         if frame.foamOrder != .beforeGlass {
             try encodeView(frame.whitewater, frame: frame.main, target: target, mirror: nil, panorama: frame.panorama,
-                           saveDepth: frame.keepDepth, overlay: true, backdrop: foamBed, into: command)
+                           saveDepth: keepDepth, overlay: true, backdrop: foamBed, into: command)
+        }
+        if hasVolumes {
+            let prepared = try volumeCache.prepare(scene.volumes, device: device)
+            let pso = try volumeCache.pipeline(device: device)
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = target.color
+            pass.colorAttachments[0].loadAction = .load
+            pass.colorAttachments[0].storeAction = .store
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: pass)
+            else { throw MetalFailure("Cannot encode Metal smoke volumes") }
+            encoder.label = "Smoke volumes"
+            encoder.setRenderPipelineState(pso)
+            var mainUniforms = frame.main
+            var batch = prepared.batch
+            encoder.setFragmentBytes(&mainUniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
+            encoder.setFragmentBytes(&batch, length: MemoryLayout<VolumeBatchGPU>.stride, index: 1)
+            encoder.setFragmentTexture(target.depth, index: 0)
+            for i in 0..<prepared.textures.count {
+                encoder.setFragmentTexture(prepared.textures[i], index: 1 + i)
+            }
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
         }
         let color = try post.optics(target, frame: frame) { try fullscreen($0, into: command) }
         if !frame.overlays.isEmpty {

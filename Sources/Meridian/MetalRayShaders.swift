@@ -899,6 +899,8 @@ bool pathRandomWalk(uint inst, float3 start, float3 dir, float3 base, float3 rad
     return false;
 }
 constant bool pathGuided [[function_constant(0)]];
+constant bool pathHasVolumesRaw [[function_constant(1)]];
+constant bool pathHasVolumes = is_function_constant_defined(pathHasVolumesRaw) ? pathHasVolumesRaw : false;
 struct SeaMedium { float3 extinction, tint; };
 struct PathFirstHit {
     uint2 geometry;
@@ -911,7 +913,8 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
                  texture2d<float> shoreline, constant SeaMedium &seaMedium,
                  constant PathEmitters &lights, device const PathPatch *patches, device const float *densities,
                  constant PathEnvironment &environment, device const float *environmentRows,
-                 device const float *environmentColumns, device const float *environmentDensity, float cap) {
+                 device const float *environmentColumns, device const float *environmentDensity, float cap,
+                 constant VolumeBatch &volumeBatch, array<texture3d<float>, 8> volumeTextures) {
     float3 origin = 0;
     if (f.optics.z > 0) {
         float2 iris = pathDisk(state) * f.optics.z;
@@ -944,6 +947,12 @@ float3 tracePath(float3 direction, constant Frame &f, uint bounces, instance_acc
         PathHit hit = pathQuery(r, world, objects, false);
         float3 start = r.origin + traveled*r.direction;
         float segment = hit.distance-traveled;
+        if (pathHasVolumes && !inGlass && !submerged) {
+            float segEnd = hit.distance < 0 ? r.max_distance : hit.distance;
+            float4 vol = integrateVolumes(r.origin, r.direction, max(r.min_distance, traveled), segEnd, variate(state), f, volumeBatch, volumeTextures);
+            result += throughput * vol.rgb;
+            throughput *= vol.a;
+        }
         if (bounce == 0 && !submerged) {
             result += throughput * scatteredLight(start, r.direction, hit.distance < 0 ? 1e20f : segment, f);
         }
@@ -1320,13 +1329,21 @@ void addPaths(texture2d<float, access::read_write> image, uint2 pixel, float4 su
 }
 kernel void pathSky(constant Frame &f [[buffer(0)]], constant uint4 &batch [[buffer(1)]],
                     constant uint &seed [[buffer(6)]], texture2d<float> panorama [[texture(3)]],
+                    constant VolumeBatch &volumeBatch [[buffer(15), function_constant(pathHasVolumes)]],
+                    array<texture3d<float>, 8> volumeTextures [[texture(5), function_constant(pathHasVolumes)]],
                     texture2d<float, access::read_write> image [[texture(0)]], uint2 pixel [[thread_position_in_grid]]) {
     pixel.y += batch.w;
     float3 sum = 0;
     for (uint i = 0; i < batch.y; ++i) {
         uint state;
         float3 ray = pathDirection(pixel, batch.x + i, seed, f, state);
-        sum += skyBackground(ray, f, panorama) + scatteredLight(float3(0), ray, 1e20f, f);
+        float3 bg = skyBackground(ray, f, panorama) + scatteredLight(float3(0), ray, 1e20f, f);
+        if (pathHasVolumes) {
+            float cosView = max(1e-5f, dot(ray, f.forward.xyz));
+            float4 vol = integrateVolumes(float3(0.0f), ray, f.forward.w / cosView, f.sun.w / cosView, variate(state), f, volumeBatch, volumeTextures);
+            bg = bg * vol.a + vol.rgb;
+        }
+        sum += bg;
     }
     addPaths(image, pixel, float4(sum, 0), batch);
 }
@@ -1340,10 +1357,12 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
                           device const float *environmentColumns [[buffer(12)]],
                           device const float *environmentDensity [[buffer(13)]],
                           constant float &limit [[buffer(14)]],
+                          constant VolumeBatch &volumeBatch [[buffer(15), function_constant(pathHasVolumes)]],
                           texture2d<float, access::read_write> image [[texture(0)]],
                           texture2d<uint, access::write> guideGeometry [[texture(1), function_constant(pathGuided)]],
                           texture2d<float, access::write> guideMaterial [[texture(2), function_constant(pathGuided)]],
                           texture2d<float> panorama [[texture(3)]], texture2d<float> shoreline [[texture(4)]],
+                          array<texture3d<float>, 8> volumeTextures [[texture(5), function_constant(pathHasVolumes)]],
                           uint2 pixel [[thread_position_in_grid]]) {
     pixel.y += batch.w;
     float4 sum = 0;
@@ -1353,7 +1372,7 @@ kernel void pathIntegrate(constant Frame &f [[buffer(0)]], constant uint4 &batch
         float3 direction = pathDirection(pixel, batch.x + i, seed, f, state);
         float3 color = tracePath(direction, f, batch.z, world, objects, count, state, batch.x + i == 0, guide, panorama,
                                  shoreline, seaMedium, lights, patches, densities, environment, environmentRows,
-                                 environmentColumns, environmentDensity, limit);
+                                 environmentColumns, environmentDensity, limit, volumeBatch, volumeTextures);
         float y = pathGuided ? dot(color, float3(0.2126f, 0.7152f, 0.0722f)) : 0;
         sum += float4(color, y * y);
     }

@@ -79,6 +79,7 @@ struct RayPass: Sendable {
     let world: RayWorld
     let lighting: SoftwareLighting
     let lights: RayLights
+    let volumes: SoftwareVolumes
     let samples, bounces: Int
     let seed: UInt32
     let center: V2
@@ -108,6 +109,7 @@ struct RayPass: Sendable {
         clip = scene.clipBelowWater ? scene.waterLevel.map { Float($0 - camera.position.y) } : nil
         lighting = SoftwareLighting(scene, extent: center * pixelSize, shadows: nil, reflection: nil)
         lights = RayLights(scene, sampling: samplesLights)
+        volumes = SoftwareVolumes(scene, lighting: lighting)
     }
 
     struct PrimaryPane {
@@ -175,6 +177,15 @@ struct RayPass: Sendable {
             let hit = world.hit(origin: origin, direction: direction, minimum: lower, maximum: upper,
                                 oceanNormals: lighting.bedAbsorption != nil)
             let segment = (hit?.distance ?? upper) - traveled
+            if !volumes.isEmpty && !inGlass && water == nil {
+                let (scatter, trans) = volumes.integrate(
+                    origin: origin, direction: direction,
+                    tMin: max(lower, traveled), tMax: hit?.distance ?? upper,
+                    jitter: rng.next()
+                )
+                radiance += throughput * scatter
+                throughput *= trans
+            }
             if depth == 0 && lighting.scattering.active {
                 radiance += throughput * lighting.scattering.radiance(direction, distance: segment,
                                                                       origin: origin + direction * traveled)

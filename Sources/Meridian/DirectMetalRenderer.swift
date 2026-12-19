@@ -54,6 +54,7 @@ public final class DirectMetalRenderer {
     private var next = 0
     private var meshes = MetalGeometryCache()
     private var textures = MetalTextureCache()
+    private let volumeCache = MetalVolumeCache()
     public var textureResidency: TextureResidency { textures.metrics }
     /// Bytes of live meshes copied to the GPU for the last frame recorded:
     /// the pages that changed since its submission slot last drew them.
@@ -474,7 +475,7 @@ public final class DirectMetalRenderer {
         encoder.endEncoding()
     }
 
-    private func encode(_ plan: MetalFrame, settings: RenderSettings, metalFX: Bool, headroom: Float = 0,
+    private func encode(_ plan: MetalFrame, volumes: [RenderVolume], settings: RenderSettings, metalFX: Bool, headroom: Float = 0,
                         into frame: DirectFrame) throws -> any MTLTexture {
         if metalFX {
             guard settings.scale < 1, settings.renderWidth < settings.width || settings.renderHeight < settings.height else {
@@ -563,21 +564,23 @@ public final class DirectMetalRenderer {
             reflected = nil
         }
         lit = glow
-        let scaleNext = metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty
+        let hasVolumes = !volumes.isEmpty
+        let keepDepth = plan.keepDepth || hasVolumes
+        let scaleNext = metalFX && !hasVolumes && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty
         let views = !plan.modeled.isEmpty && MetalModelingAssets.isSupported(device)
         try draw(plan.draws, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
                  panorama: plan.panorama, shoreline: plan.shoreline, label: "HDR scene",
                  beforeScale: scaleNext && !plan.hasTransmission && !views,
-                 saveDepth: plan.keepDepth || plan.hasTransmission)
+                 saveDepth: keepDepth || plan.hasTransmission)
         try drawModeling(plan, frame: frame, uniforms: main, settings: settings, headroom: headroom,
-                         beforeScale: scaleNext && !plan.hasTransmission, saveDepth: plan.keepDepth || plan.hasTransmission)
+                         beforeScale: scaleNext && !plan.hasTransmission, saveDepth: keepDepth || plan.hasTransmission)
         let hasMoreTranslucent = !plan.translucent.isEmpty
         if !plan.oceans.isEmpty {
             let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
             let more = !plan.liquids.isEmpty || !plan.whitewater.isEmpty || !plan.panes.isEmpty || hasMoreTranslucent
             try draw(plan.oceans, frame: frame, uniforms: main, target: targets, mirror: reflected?.color,
                      panorama: plan.panorama, shoreline: plan.shoreline, label: "Shallow ocean transmission", beforeScale: scaleNext && !more,
-                     saveDepth: plan.keepDepth || more, overlay: true, backdrop: background)
+                     saveDepth: keepDepth || more, overlay: true, backdrop: background)
         }
         if let glass = try post.refraction(targets!.color, frame: plan, draw: {
             try fullscreen($0, frame: frame)
@@ -588,7 +591,7 @@ public final class DirectMetalRenderer {
             let afterLiquid = !plan.whitewater.isEmpty || !plan.panes.isEmpty || hasMoreTranslucent
             try draw(plan.liquids, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
                      label: "Liquid transmission", beforeScale: scaleNext && !afterLiquid,
-                     saveDepth: plan.keepDepth || afterLiquid,
+                     saveDepth: keepDepth || afterLiquid,
                      overlay: true, backdrop: glass.background, exits: glass.exit)
         }
         let foamBed = try post.contactDepth(targets!.depth,frame:plan) { try fullscreen($0,frame:frame) }
@@ -599,27 +602,47 @@ public final class DirectMetalRenderer {
         if !plan.whitewater.isEmpty && plan.foamOrder != .afterGlass {
             try draw(plan.whitewater, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
                      label: "Aerated water", beforeScale: scaleNext && plan.panes.isEmpty && !hasMoreTranslucent,
-                     saveDepth: plan.keepDepth || !plan.panes.isEmpty || hasMoreTranslucent, overlay: true,
+                     saveDepth: keepDepth || !plan.panes.isEmpty || hasMoreTranslucent, overlay: true,
                      backdrop: foamBed, paneGuide: guide)
         }
         if !plan.panes.isEmpty {
             let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
             try draw(plan.panes, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
                      label: "Window transmission", beforeScale: scaleNext && plan.foamOrder == .beforeGlass && !hasMoreTranslucent,
-                     saveDepth: plan.keepDepth || plan.foamOrder != .beforeGlass || hasMoreTranslucent,
+                     saveDepth: keepDepth || plan.foamOrder != .beforeGlass || hasMoreTranslucent,
                      overlay: true, backdrop: background)
         }
         if hasMoreTranslucent {
             let background = try post.transmissionInput(targets!.color) { try fullscreen($0, frame: frame) }
             try draw(plan.translucent, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
                      label: "Principled transmission", beforeScale: scaleNext && plan.foamOrder == .beforeGlass,
-                     saveDepth: plan.keepDepth || plan.foamOrder != .beforeGlass,
+                     saveDepth: keepDepth || plan.foamOrder != .beforeGlass,
                      overlay: true, backdrop: background)
         }
         if plan.foamOrder != .beforeGlass {
             try draw(plan.whitewater, frame: frame, uniforms: main, target: targets, panorama: plan.panorama,
-                     label: "Foreground spray", beforeScale: scaleNext, saveDepth: plan.keepDepth,
+                     label: "Foreground spray", beforeScale: scaleNext, saveDepth: keepDepth,
                      overlay: true, backdrop: foamBed)
+        }
+        if hasVolumes {
+            let prepared = try volumeCache.prepare(volumes, device: device)
+            let pso = try volumeCache.directPipeline(compiler: compiler)
+            let encoder = try renderPass(frame, color: targets!.color, depth: nil, label: "Smoke volumes",
+                                         after: .fragment, overlay: true)
+            encoder.setRenderPipelineState(pso)
+            frame.use(targets!.depth)
+            frame.table.setAddress(main, index: 0)
+            frame.table.setAddress(frame.store(prepared.batch), index: 1)
+            frame.table.setTexture(targets!.depth.gpuResourceID, index: 0)
+            for i in 0..<prepared.textures.count {
+                frame.use(prepared.textures[i])
+                frame.table.setTexture(prepared.textures[i].gpuResourceID, index: 1 + i)
+            }
+            encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+            if metalFX && plan.optics == nil && plan.grade == nil && plan.overlays.isEmpty {
+                encoder.barrier(afterStages: .fragment, beforeQueueStages: .all)
+            }
+            encoder.endEncoding()
         }
         let color = try post.optics(targets!, frame: plan, usage: usage) {
             try fullscreen($0, frame: frame, beforeScale: metalFX && plan.overlays.isEmpty)
@@ -659,8 +682,9 @@ public final class DirectMetalRenderer {
                                             filtered: scene.bloomEnabled)
         var committed = false
         defer { if !committed { distantCache.reset() } }
-        try frame.record(plan, outputUniforms: output.filtered ? 1 + output.bands.count : 0) {
-            let color = try encode(plan, settings: settings, metalFX: metalFX, into: frame)
+        let volUniforms = scene.volumes.isEmpty ? 0 : 8
+        try frame.record(plan, outputUniforms: (output.filtered ? 1 + output.bands.count : 0) + volUniforms) {
+            let color = try encode(plan, volumes: scene.volumes, settings: settings, metalFX: metalFX, into: frame)
             for band in output.bands { frame.use(band.buffer) }
             try post.capture(color, to: output, draw: { try fullscreen($0, frame: frame) }, copy: frame.copyForReadback)
         }
@@ -686,8 +710,9 @@ public final class DirectMetalRenderer {
         let enabled = scene.bloomEnabled
         var committed = false
         defer { if !committed { distantCache.reset() } }
-        let destination: MetalPresentation.Surface? = try frame.record(plan, outputUniforms: enabled ? 2 : 1) {
-            let color = try encode(plan, settings: settings, metalFX: metalFX, headroom: headroom, into: frame)
+        let volUniforms = scene.volumes.isEmpty ? 0 : 8
+        let destination: MetalPresentation.Surface? = try frame.record(plan, outputUniforms: (enabled ? 2 : 1) + volUniforms) {
+            let color = try encode(plan, volumes: scene.volumes, settings: settings, metalFX: metalFX, headroom: headroom, into: frame)
             guard let target = output.acquire() else { return nil }
             if let drawable = target.drawable { frame.command.useResidencySet(drawable.layer.residencySet) }
             try post.present(color, to: target.texture, enabled: enabled,
