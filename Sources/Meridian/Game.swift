@@ -1238,7 +1238,8 @@ public final class Game {
                              forRender: Bool = false, to output: inout [Draw]) {
         let first = output.count
         defer { ObjectMatte.tag(&output, from: first, entity: source.id) }
-        let entity = VisualMaterial.resolve(source, library: materialStage ?? presentedVisualMaterials)
+        let library = materialStage ?? presentedVisualMaterials
+        let entity = VisualMaterial.resolve(source, library: library)
         let albedo = entity.texture.flatMap { assets.textures[$0] }
         let normal = entity.normalMap.flatMap { assets.textures[$0] }
         let orm = entity.orm.flatMap { assets.textures[$0] }
@@ -1302,6 +1303,7 @@ public final class Game {
         var material = Material(color: entity.color, metallic: entity.metallic, roughness: entity.roughness,
                                 emission: entity.emitted(.zero, mapped: glow != nil), albedo: colorMap, normalMap: normal,
                                 kind: kind, orm: orm, alphaCutoff: cutoff, emissionMap: glow)
+        VisualMaterial.applyLayers(of: source, library: library, to: &material)
         material.emissionLight = source.lightsFromEmission
         basinFilm?.bind(&material, entity:entity, game:self)
         if entity.cloth != nil { applyFabricMoisture(to: &material, on: entity) }
@@ -1339,6 +1341,7 @@ public final class Game {
         }
         if entity.metallic != 0 { material.metallic = entity.metallic }
         if entity.roughness != 0.7 { material.roughness = entity.roughness }
+        VisualMaterial.applyLayers(of: source, library: materialStage ?? presentedVisualMaterials, to: &material)
         basinFilm?.bind(&material, entity: entity, game: self)
         if entity.garment != nil { applyFabricMoisture(to: &material, on: entity, part: part) }
         return material
