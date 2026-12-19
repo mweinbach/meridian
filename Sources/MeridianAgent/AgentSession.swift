@@ -204,6 +204,7 @@ public final class AgentSession {
         if Catalog.jointCommands[op] != nil { return try jointOperation(op, a) }
         if Catalog.deformableCommands[op] != nil { return try deformableOperation(op, a) }
         if Catalog.cellFractureCommands[op] != nil { return try cellFractureOperation(op, a, renderer: renderer) }
+        if Catalog.smokeCommands[op] != nil { return try smokeOperation(op, a) }
         if Catalog.generatorCommands[op] != nil { return try generatorOperation(op, a) }
         if op == "put" { return try putEntity(a) }
         return try sceneOperation(op, a)
@@ -1140,7 +1141,7 @@ public final class AgentSession {
         copy.step(ticks:ticks)
     }
 
-    private func previewGame(_ a: Arguments) throws -> Game {
+    func previewGame(_ a: Arguments) throws -> Game {
         let offset = try a.integer("ticks", default: 0)
         guard (0...216000).contains(offset) else { throw Fault("Use 0...216000 preview ticks") }
         let sequence = try a.optionalString("sequence")
