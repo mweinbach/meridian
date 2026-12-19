@@ -156,12 +156,15 @@ public enum RenderSequence {
         let clock = ContinuousClock(), began = clock.now
         let settings = plan.settings
         let shot = plan.item.shot == nil ? nil : game.currentShot
-        let look = (transform: plan.transform(for: shot), settings: try plan.settings(for: shot))
+        let env = game.currentEnvironment
+        let activeGrade = plan.grade(for: shot, environment: env)
+        let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
+        let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let startTick = game.playback?.tick
         let schedule = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter)
         let files = FileManager.default
         func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL }
-        let passes = Set(plan.passes)
+        let passes = Set(plan.passes).union(activeGrade?.requiredPasses ?? [])
         func outputs(_ frame: Int) -> [URL] {
             [url(plan.path(frame: frame))] + (plan.passFiles ? plan.passes.map { url(plan.path(frame: frame, pass: $0)) } : [])
         }
@@ -224,7 +227,11 @@ public enum RenderSequence {
                 }
                 if !skipping {
                     if exposure.samples > 1 { integrated += 1 }
-                    try write(exposure.image, passes: sampled?.frame(names: names) ?? data, frame: frame, plan: plan, url: url, look: look)
+                    let passData = sampled?.frame(names: names) ?? data
+                    let graded = try Compositor.applyForJob(activeGrade, to: exposure.image, settings: settings,
+                                                            passes: passData, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
+                    let savedPasses = activeGrade == nil ? passData : passData?.keeping(plan.passes)
+                    try write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
                     written += 1
                     renderSeconds += (clock.now - started).seconds
                 }

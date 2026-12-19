@@ -15,6 +15,8 @@ public struct Shot: Codable, Equatable, Sendable {
     public var exposure: Float?
     /// Display transform when this shot is rendered on its own.
     public var transform: DisplayTransform?
+    /// Optional per-shot compositing stack, replacing the scene grade when set.
+    public var grade: CompositeStack?
     /// Replaces the camera's lens. Without a focus distance, the camera's focus is kept.
     public var lens: CameraLens?
     /// Sun shadow half width in metres.
@@ -120,6 +122,9 @@ extension Cutscene {
                 if let presets, presets[preset] == nil { throw fail("\(label) uses unknown environment preset \(preset)") }
             }
             guard (-24...24).contains(shot.exposure ?? 0) else { throw fail("\(label) exposure must be -24...24 stops") }
+            if let grade = shot.grade {
+                do { try grade.validate() } catch let error as CompositeError { throw fail("\(label) grade: \(error.message)") }
+            }
             guard shot.lens?.isValid != false else { throw fail("\(label) has an invalid lens") }
             guard (0.1...1000).contains(shot.shadowRadius ?? 60) else { throw fail("\(label) shadowRadius must be 0.1...1000 m") }
             let hidden = shot.hide ?? [], shown = shot.show ?? []

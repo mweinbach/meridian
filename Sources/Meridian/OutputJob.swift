@@ -70,6 +70,7 @@ extension RenderJob {
     /// Decode a job, naming the field of any value of the wrong type.
     public static func decode(_ data: Data) throws -> RenderJob {
         do { return try JSONDecoder().decode(RenderJob.self, from: data) }
+        catch let error as CompositeError { throw RenderJobError("grade: \(error.message)") }
         catch let error as DecodingError {
             if case .dataCorrupted(let context) = error,
                let key = context.codingPath.last(where: { $0.intValue == nil }), let values = choices[key.stringValue] {
@@ -140,6 +141,8 @@ public struct RenderJobItem: Codable, Sendable, Equatable {
     public var output: String
     public var codec: MovieCodec?
     public var transform: DisplayTransform?
+    /// Optional per-item compositing stack, replacing any shot or scene grade when set.
+    public var grade: CompositeStack?
     /// The mastering display of a PQ or HLG movie: a named gamut with D65 white, or red, green, blue and white xy.
     public var masteringPrimaries: MasteringPrimaries?
     public var masteringChromaticities: [Double]?
@@ -275,6 +278,9 @@ public struct RenderJobPlan: Sendable, Equatable {
         try Self.checkPassSamples(item)
         try Self.checkPixelType(item)
         try Self.checkHDR(item)
+        if let grade = item.grade {
+            do { try grade.validate() } catch let error as CompositeError { throw RenderJobError("grade: \(error.message)") }
+        }
         firstFrame = item.firstFrame ?? 1
         try check((0...9_999_999).contains(firstFrame), "firstFrame must be 0...9999999")
         resume = item.resume ?? true
@@ -297,7 +303,7 @@ public struct RenderJobPlan: Sendable, Equatable {
             if format == .exr {
                 try check(transform == .linear, "EXR stores scene-linear values; use transform linear or a PNG/movie output")
             } else {
-                try check(transform == .filmic || transform == .filmicRec709, "PNG uses filmic or filmicRec709")
+                try check(transform.isSDR, "PNG uses filmic, filmicRec709, agx or agxPunchy")
                 try check(item.compression == nil, "compression applies to EXR")
             }
         case .movie:
@@ -374,11 +380,20 @@ extension RenderJobPlan {
         max(0, shot.start - handles)..<min(sequence.duration, shot.end + handles)
     }
 
-    /// Shots render with their own transform unless the item names one.
-    public func transform(for shot: Shot?) -> DisplayTransform {
-        guard defaultTransform, format != .exr, let preferred = shot?.transform else { return transform }
-        if format == .png { return preferred == .filmicRec709 ? .filmicRec709 : .filmic }
+    /// Shots and grades select their own transform unless the item names one.
+    /// Precedence: job transform > job grade > shot transform > shot grade > scene grade > default.
+    public func transform(for shot: Shot?, environment: SceneEnvironment? = nil) -> DisplayTransform {
+        guard defaultTransform, format != .exr else { return transform }
+        let gradeTransform = grade(for: shot, environment: environment)?.transform
+        let preferred = item.grade != nil ? (gradeTransform ?? shot?.transform) : (shot?.transform ?? gradeTransform)
+        guard let preferred else { return transform }
+        if format == .png { return preferred.isSDR ? preferred : .filmic }
         return !preferred.isHDR || codec.supportsHDR ? preferred : transform
+    }
+
+    /// Winning enabled grade for this item, shot and scene (job > shot > scene).
+    public func grade(for shot: Shot?, environment: SceneEnvironment?) -> CompositeStack? {
+        Compositor.activeGrade(item: item.grade, shot: shot?.grade, environment: environment?.grade)
     }
 
     /// The output exposure for a shot: the item's plus the shot's, when displayed.

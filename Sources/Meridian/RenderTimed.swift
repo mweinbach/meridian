@@ -218,7 +218,10 @@ public enum RenderTimed {
         let clock = ContinuousClock(), began = clock.now
         let settings = plan.settings
         let shot = plan.item.sequence.flatMap { game.cutscenes[$0] }.flatMap { s in plan.item.shot.flatMap { s.shot(named: $0) } }
-        let look = (transform: plan.transform(for: shot), settings: try plan.settings(for: shot))
+        let env = game.currentEnvironment
+        let activeGrade = plan.grade(for: shot, environment: env)
+        let lutRoot = Compositor.jobAssetRoot(scene: plan.item.scene, base: base)
+        let look = (transform: plan.transform(for: shot, environment: env), settings: try plan.settings(for: shot))
         let source = try self.source(plan, game: game, ticks: ticks, base: base)
         let sampler = plan.sampler
         let count = MovieShutter(ticks: ticks, fps: plan.fps, degrees: plan.shutter).frames
@@ -244,7 +247,7 @@ public enum RenderTimed {
         }
         try files.createDirectory(at: url(plan.path(frame: indices.lowerBound)).deletingLastPathComponent(),
                                   withIntermediateDirectories: true)
-        let passes = Set(plan.passes), tracer = passes.isEmpty ? nil : PassTracer()
+        let passes = Set(plan.passes).union(activeGrade?.requiredPasses ?? []), tracer = passes.isEmpty ? nil : PassTracer()
         let names = game.entities.keys.sorted(), cuts = Cuts(plan, game: game)
         var written = 0, renders = 0, integrated = 0, renderSeconds = 0.0
         for frame in indices {
@@ -281,7 +284,10 @@ public enum RenderTimed {
             data = sampled?.frame(names: names) ?? data
             renders += samples
             if samples > 1 { integrated += 1 }
-            try RenderSequence.write(image, passes: data, frame: frame, plan: plan, url: url, look: look)
+            let graded = try Compositor.applyForJob(activeGrade, to: image, settings: settings,
+                                                    passes: data, frameIndex: plan.firstFrame + frame, assetRoot: lutRoot)
+            let savedPasses = activeGrade == nil ? data : data?.keeping(plan.passes)
+            try RenderSequence.write(graded, passes: savedPasses, frame: frame, plan: plan, url: url, look: look)
             written += 1
             let seconds = (clock.now - started).seconds
             renderSeconds += seconds

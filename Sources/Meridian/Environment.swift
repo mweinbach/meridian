@@ -111,6 +111,8 @@ public struct SceneEnvironment: Codable, Sendable, Equatable {
     public var skin: SkinSettings?
     public var cycle: DayCycle?
     public var soundMix: SoundMix?
+    /// Optional scene-level compositing and color grading stack.
+    public var grade: CompositeStack?
 
     public init() {}
 
@@ -122,6 +124,6 @@ public struct SceneEnvironment: Codable, Sendable, Equatable {
             && (1...16384).contains(textureBudgetMiB ?? 1)
             && skyLight?.isValid != false && effects?.isValid != false && ocean?.isValid != false && skin?.isValid != false
             && lights.allSatisfy(\.isValid) && weather?.isValid != false && weatherSystem?.isValid != false
-            && cycle?.isValid != false && soundMix?.isValid != false
+            && cycle?.isValid != false && soundMix?.isValid != false && grade?.isValid != false
     }
 }
