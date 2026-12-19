@@ -13,14 +13,21 @@ struct QuadWorkingMesher {
     private(set) var pinned: [Bool] = []
     private var degree: [UInt8] = []
     private(set) var preserveSmoothFeatures = false
+    private var initialCollapseFactor: (Double, Bool)?
     let threads: Int
 
-    init(_ mesh: QuadSurface, ratio: Double, threads: Int, structured: Bool? = nil) {
+    init(_ mesh: QuadSurface, ratio: Double, threads: Int, structured: Bool? = nil, classifyNow: Bool = true) {
         self.mesh = mesh
         self.ratio = ratio
         self.threads = threads
-        self.preserveSmoothFeatures = structured ?? (ratio <= 0.25 ? stableCollapseFactor(scale: 1).1 : false)
-        classify()
+        if let structured {
+            self.preserveSmoothFeatures = structured
+        } else if ratio <= 0.25 {
+            let factor = stableCollapseFactor(scale: 1)
+            self.initialCollapseFactor = factor
+            self.preserveSmoothFeatures = factor.1
+        }
+        if classifyNow { classify() }
     }
 
     /// Cosine of the bend at which a feature line keeps its vertex.
@@ -80,8 +87,10 @@ struct QuadWorkingMesher {
             }
         }
         var straight = [Double](repeating: 1, count: mesh.vertexCount)
-        var walks0: [(stop: Int, hitJunction: Bool, visited: [Int])] = Array(repeating: (-1, false, []), count: mesh.vertexCount)
-        var walks1 = walks0
+        var walks0: [(stop: Int, hitJunction: Bool, visited: [Int])] = preserveSmoothFeatures
+            ? Array(repeating: (-1, false, []), count: mesh.vertexCount) : []
+        var walks1: [(stop: Int, hitJunction: Bool, visited: [Int])] = preserveSmoothFeatures
+            ? Array(repeating: (-1, false, []), count: mesh.vertexCount) : []
         for v in 0..<mesh.vertexCount where degree[v] == 2 {
             if !preserveSmoothFeatures || onBorder[v] {
                 let a = QuadMath.unit(mesh.position[v] - walk(v, 0) { _ in }), b = QuadMath.unit(walk(v, 1) { _ in } - mesh.position[v])
@@ -142,14 +151,17 @@ struct QuadWorkingMesher {
         }
         guard count > 0, total > 0 else { return }
         var scale = total / Double(count) * 1.6
+        var ranIntermediate = false
         while scale < 0.75 {
+            ranIntermediate = true
             collapse(scale: scale)
             flip()
             scale *= 1.8
         }
         let factor: Double
         if ratio <= 0.25 {
-            let (chosen, structured) = stableCollapseFactor(scale: 1)
+            let (chosen, structured) = (!ranIntermediate ? initialCollapseFactor : nil) ?? stableCollapseFactor(scale: 1)
+            initialCollapseFactor = nil
             factor = chosen
             preserveSmoothFeatures = structured
         } else {
@@ -257,14 +269,20 @@ struct QuadWorkingMesher {
     }
 
     private mutating func split(limit: Double) {
-        var h = 0
-        while h < mesh.corner.count {
-            if mesh.corner[h - h % 3] >= 0, mesh.twin[h] < 0 || h < Int(mesh.twin[h]) {
-                let a = Int(mesh.corner[h]), b = mesh.target(h), far = length(a, b)
-                // A triangle with no area has no inside to refine, and halving its edges would never end.
-                if far > limit * wanted(a, b), mesh.area(h / 3) > 1e-9 * far * far { split(h) }
+        var t = 0
+        while t * 3 < mesh.corner.count {
+            let base = t * 3
+            if mesh.corner[base] >= 0 {
+                for k in 0..<3 {
+                    let h = base + k
+                    if mesh.corner[base] >= 0, mesh.twin[h] < 0 || h < Int(mesh.twin[h]) {
+                        let a = Int(mesh.corner[h]), b = mesh.target(h), far = length(a, b)
+                        // A triangle with no area has no inside to refine, and halving its edges would never end.
+                        if far > limit * wanted(a, b), mesh.area(t) > 1e-9 * far * far { split(h) }
+                    }
+                }
             }
-            h += 1
+            t += 1
         }
     }
 
@@ -277,9 +295,9 @@ struct QuadWorkingMesher {
         degree.append(isFeature ? 2 : 0)
         // (a, b, c) becomes (a, m, c) in place and (m, b, c) at the end.
         let s = mesh.corner.count
-        mesh.corner.append(contentsOf: [m, b, c])
-        mesh.twin.append(contentsOf: [-1, mesh.twin[n], Int32(n)])
-        mesh.feature.append(contentsOf: [isFeature, mesh.feature[n], false])
+        mesh.corner.append(m); mesh.corner.append(b); mesh.corner.append(c)
+        mesh.twin.append(-1); mesh.twin.append(mesh.twin[n]); mesh.twin.append(Int32(n))
+        mesh.feature.append(isFeature); mesh.feature.append(mesh.feature[n]); mesh.feature.append(false)
         if mesh.twin[n] >= 0 { mesh.twin[Int(mesh.twin[n])] = Int32(s + 1) }
         mesh.corner[n] = m
         mesh.twin[n] = Int32(s + 2)
@@ -292,9 +310,9 @@ struct QuadWorkingMesher {
         }
         // (b, a, d) becomes (b, m, d) in place and (m, a, d) at the end.
         let gn = QuadSurface.next(g), d = mesh.corner[QuadSurface.prev(g)], r = mesh.corner.count
-        mesh.corner.append(contentsOf: [m, a, d])
-        mesh.twin.append(contentsOf: [Int32(h), mesh.twin[gn], Int32(gn)])
-        mesh.feature.append(contentsOf: [isFeature, mesh.feature[gn], false])
+        mesh.corner.append(m); mesh.corner.append(a); mesh.corner.append(d)
+        mesh.twin.append(Int32(h)); mesh.twin.append(mesh.twin[gn]); mesh.twin.append(Int32(gn))
+        mesh.feature.append(isFeature); mesh.feature.append(mesh.feature[gn]); mesh.feature.append(false)
         if mesh.twin[gn] >= 0 { mesh.twin[Int(mesh.twin[gn])] = Int32(r + 1) }
         mesh.corner[gn] = m
         mesh.twin[gn] = Int32(r + 2)
@@ -308,11 +326,23 @@ struct QuadWorkingMesher {
     // MARK: Collapsing
 
     private mutating func collapse(scale: Double, factor: Double = 0.8) {
-        for h in mesh.corner.indices where mesh.corner[h - h % 3] >= 0 {
-            let a = Int(mesh.corner[h]), b = mesh.target(h), want = scale * wanted(a, b)
-            guard length(a, b) < factor * want else { continue }
-            if !collapse(h, reach: want * 4 / 3), mesh.twin[h] >= 0 {
-                _ = collapse(Int(mesh.twin[h]), reach: want * 4 / 3)
+        let tCount = mesh.corner.count / 3
+        let guardFactor = factor * 1.0001
+        for t in 0..<tCount {
+            let base = 3 * t
+            guard mesh.corner[base] >= 0 else { continue }
+            for k in 0..<3 {
+                if mesh.corner[base] < 0 { break }
+                let h = base + k
+                let a = Int(mesh.corner[h]), b = mesh.target(h), want = scale * wanted(a, b)
+                let hi = guardFactor * want
+                let diff = mesh.position[a] - mesh.position[b]
+                if QuadMath.dot(diff, diff) > hi * hi { continue }
+                guard length(a, b) < factor * want else { continue }
+                let reach = want * 4 / 3
+                if !collapse(h, reach: reach), mesh.twin[h] >= 0 {
+                    _ = collapse(Int(mesh.twin[h]), reach: reach)
+                }
             }
         }
     }
@@ -348,7 +378,8 @@ struct QuadWorkingMesher {
         // Both corners beside the edge lose a neighbor and need three left.
         guard keeps(c), d < 0 || keeps(d) else { return false }
         // Only the corners opposite the edge may neighbor both ends.
-        var fits = true, target = mesh.position[b]
+        var fits = true
+        let target = mesh.position[b]
         let from = mesh.position[a]
         var start = Int(mesh.outgoing[a]), e = start
         repeat {
@@ -376,18 +407,24 @@ struct QuadWorkingMesher {
             mesh.corner[e] = Int32(b)
             e = Int(mesh.twin[QuadSurface.prev(e)])
         } while e >= 0 && e != start
-        join(Int(mesh.twin[n]), Int(mesh.twin[p]), mesh.feature[n] || mesh.feature[p])
-        if g >= 0 { join(Int(mesh.twin[gn]), Int(mesh.twin[gp]), mesh.feature[gn] || mesh.feature[gp]) }
-        for x in [h, g] where x >= 0 { mesh.corner[x - x % 3] = -1 }
+        let tn = Int(mesh.twin[n]), tp = Int(mesh.twin[p])
+        let tgn = gn < 0 ? -1 : Int(mesh.twin[gn]), tgp = gp < 0 ? -1 : Int(mesh.twin[gp])
+        join(tn, tp, mesh.feature[n] || mesh.feature[p])
+        if g >= 0 { join(tgn, tgp, mesh.feature[gn] || mesh.feature[gp]) }
+        mesh.corner[h - h % 3] = -1
+        if g >= 0 { mesh.corner[g - g % 3] = -1 }
         mesh.outgoing[a] = -1
-        for (v, hint) in [(c, Int(mesh.twin[n])), (c, Int(mesh.twin[p])), (d, gn < 0 ? -1 : Int(mesh.twin[gn])), (d, gp < 0 ? -1 : Int(mesh.twin[gp]))]
-        where v >= 0 && hint >= 0 { reseat(v, near: hint) }
-        target = mesh.position[b]
-        // b: any half-edge around it that survives.
-        for hint in [Int(mesh.twin[n]), Int(mesh.twin[p]), gn < 0 ? -1 : Int(mesh.twin[gn]), gp < 0 ? -1 : Int(mesh.twin[gp])] where hint >= 0 {
-            reseat(b, near: hint)
-            break
+        if tn >= 0 { reseat(c, near: tn) }
+        if tp >= 0 { reseat(c, near: tp) }
+        if d >= 0 {
+            if tgn >= 0 { reseat(d, near: tgn) }
+            if tgp >= 0 { reseat(d, near: tgp) }
         }
+        // b: any half-edge around it that survives.
+        if tn >= 0 { reseat(b, near: tn) }
+        else if tp >= 0 { reseat(b, near: tp) }
+        else if tgn >= 0 { reseat(b, near: tgn) }
+        else if tgp >= 0 { reseat(b, near: tgp) }
         return true
     }
 
@@ -451,33 +488,47 @@ struct QuadWorkingMesher {
             valences[Int(mesh.corner[h])] += 1
             if mesh.twin[h] < 0 { valences[mesh.target(h)] += 1 }
         }
-        for h in mesh.corner.indices where mesh.corner[h - h % 3] >= 0 && h < Int(mesh.twin[h]) && !mesh.feature[h] {
-            let g = Int(mesh.twin[h])
-            let a = Int(mesh.corner[h]), b = mesh.target(h), c = Int(mesh.corner[QuadSurface.prev(h)]), d = Int(mesh.corner[QuadSurface.prev(g)])
-            func ideal(_ v: Int) -> Int32 { degree[v] > 0 ? 4 : 6 }
-            let before = abs(valences[a] - ideal(a)) + abs(valences[b] - ideal(b)) + abs(valences[c] - ideal(c)) + abs(valences[d] - ideal(d))
-            let after = abs(valences[a] - 1 - ideal(a)) + abs(valences[b] - 1 - ideal(b)) + abs(valences[c] + 1 - ideal(c)) + abs(valences[d] + 1 - ideal(d))
-            guard after < before, flip(h, slack: 0.7) else { continue }
-            valences[a] -= 1
-            valences[b] -= 1
-            valences[c] += 1
-            valences[d] += 1
+        let tCount = mesh.corner.count / 3
+        for t in 0..<tCount {
+            let base = 3 * t
+            guard mesh.corner[base] >= 0 else { continue }
+            for k in 0..<3 {
+                let h = base + k
+                let g = Int(mesh.twin[h])
+                guard h < g, !mesh.feature[h] else { continue }
+                let a = Int(mesh.corner[h]), b = mesh.target(h), c = Int(mesh.corner[QuadSurface.prev(h)]), d = Int(mesh.corner[QuadSurface.prev(g)])
+                func ideal(_ v: Int) -> Int32 { degree[v] > 0 ? 4 : 6 }
+                let before = abs(valences[a] - ideal(a)) + abs(valences[b] - ideal(b)) + abs(valences[c] - ideal(c)) + abs(valences[d] - ideal(d))
+                let after = abs(valences[a] - 1 - ideal(a)) + abs(valences[b] - 1 - ideal(b)) + abs(valences[c] + 1 - ideal(c)) + abs(valences[d] + 1 - ideal(d))
+                guard after < before, flip(h, slack: 0.7) else { continue }
+                valences[a] -= 1
+                valences[b] -= 1
+                valences[c] += 1
+                valences[d] += 1
+            }
         }
     }
 
     /// Flip toward the Delaunay triangulation, which keeps the operators of later steps well conditioned.
     private mutating func delaunay() {
+        let tCount = mesh.corner.count / 3
         for _ in 0..<8 {
             var flips = 0
-            for h in mesh.corner.indices where mesh.corner[h - h % 3] >= 0 && h < Int(mesh.twin[h]) && !mesh.feature[h] {
-                let g = Int(mesh.twin[h])
-                let a = mesh.position[Int(mesh.corner[h])], b = mesh.position[mesh.target(h)]
-                let c = mesh.position[Int(mesh.corner[QuadSurface.prev(h)])], d = mesh.position[Int(mesh.corner[QuadSurface.prev(g)])]
-                func cotangent(_ p: D3) -> Double {
-                    let area = QuadMath.length(QuadMath.cross(a - p, b - p))
-                    return QuadMath.dot(a - p, b - p) / max(area, 1e-30)
+            for t in 0..<tCount {
+                let base = 3 * t
+                guard mesh.corner[base] >= 0 else { continue }
+                for k in 0..<3 {
+                    let h = base + k
+                    let g = Int(mesh.twin[h])
+                    guard h < g, !mesh.feature[h] else { continue }
+                    let a = mesh.position[Int(mesh.corner[h])], b = mesh.position[mesh.target(h)]
+                    let c = mesh.position[Int(mesh.corner[QuadSurface.prev(h)])], d = mesh.position[Int(mesh.corner[QuadSurface.prev(g)])]
+                    func cotangent(_ p: D3) -> Double {
+                        let area = QuadMath.length(QuadMath.cross(a - p, b - p))
+                        return QuadMath.dot(a - p, b - p) / max(area, 1e-30)
+                    }
+                    if cotangent(c) + cotangent(d) < -1e-6, flip(h, slack: 0.85) { flips += 1 }
                 }
-                if cotangent(c) + cotangent(d) < -1e-6, flip(h, slack: 0.85) { flips += 1 }
             }
             if flips == 0 { break }
         }
@@ -506,7 +557,10 @@ struct QuadWorkingMesher {
         if bc >= 0 { mesh.twin[Int(bc)] = Int32(g) }
         (mesh.twin[hn], mesh.feature[hn]) = (Int32(gn), false)
         (mesh.twin[gn], mesh.feature[gn]) = (Int32(hn), false)
-        for (v, hint) in [(a, h), (b, g), (c, hp), (d, gp)] { reseat(Int(v), near: hint) }
+        reseat(Int(a), near: h)
+        reseat(Int(b), near: g)
+        reseat(Int(c), near: hp)
+        reseat(Int(d), near: gp)
         return true
     }
 

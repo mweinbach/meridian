@@ -84,12 +84,13 @@ final class QuadRemeshRobustTests: XCTestCase {
     }
 
     private func checkPerturbations(_ name: String, _ base: PolyMesh, _ options: QuadRemeshOptions, _ limits: Limits,
+                                    customVariants: [(String, PolyMesh)]? = nil,
                                     file: StaticString = #filePath, line: UInt = #line) throws {
         try skipInCI()
         var failures: [String] = []
         var worstAspect: Float = 0
         var worstAspectLabel = ""
-        let all = try variants(of: base)
+        let all = try customVariants ?? variants(of: base)
         for (label, variant) in all {
             let tag = "\(name)[\(label)]"
             let started = Date()
@@ -140,6 +141,20 @@ final class QuadRemeshRobustTests: XCTestCase {
         try skipInCI()
         try checkPerturbations("gear", try Forms.gear(), QuadRemeshOptions(quads: 5000),
                                Limits(irregular: 362, repaired: 0, flipped: 0, aspect: 3, angle95: 25, distance: 0.65, sharp: 900, dropped: 120))
+    }
+
+    /// Regression check for the 12 extra deterministic +/-3 ULP gear seeds (`ulp9`...`ulp20`),
+    /// where `ulp20` previously reached aspect 3.069 against the 3.0 limit.
+    func testGearExtra12PerturbedSeeds() throws {
+        try skipInCI()
+        let gear = try Forms.gear()
+        var extra: [(String, PolyMesh)] = []
+        for seed: UInt64 in 9...20 {
+            extra.append(("ulp\(seed)", try Self.jittered(gear, seed: seed &* 0xD1B5_4A32_D192_ED03)))
+        }
+        try checkPerturbations("gear-extra12", gear, QuadRemeshOptions(quads: 5000),
+                               Limits(irregular: 362, repaired: 0, flipped: 0, aspect: 3, angle95: 25, distance: 0.65, sharp: 900, dropped: 120),
+                               customVariants: extra)
     }
 
     func testPlatePerturbations() throws {

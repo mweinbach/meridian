@@ -10,12 +10,13 @@ public final class SoftwareRenderer: Sendable {
     public init() {}
 
     private let rays = SoftwareRays()
+    let shadowPool = ShadowScratchPool()
 
     public func render(_ scene: RenderScene, settings: RenderSettings) -> HDRFrame {
         precondition(scene.camera.isValid)
         let width = settings.renderWidth, height = settings.renderHeight
         let aspect = Float(width) / Float(height)
-        let shadows = SoftwareShadows(scene, width: width, height: height)
+        let shadows = SoftwareShadows(scene, width: width, height: height, pool: shadowPool)
         let localPlan = (!scene.areaLights.isEmpty || scene.hasLocalShadowCasters)
             ? LocalShadowAtlas.plan(scene, shadows: true) : nil
         let localShadows = localPlan.flatMap { SoftwareLocalShadowAtlas($0) }

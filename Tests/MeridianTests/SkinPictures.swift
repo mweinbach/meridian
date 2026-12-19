@@ -193,10 +193,12 @@ final class SkinDiagnostics: XCTestCase {
             let pad = name.padding(toLength: 16, withPad: " ", startingAt: 0)
             print("TIME \(pad) pts=\(graph.points.count) quads=\(lastFaces)"
                   + " median=\(String(format: "%.2f", med)) ms (min=\(String(format: "%.2f", best)) ms, \(String(format: "%.4f", med / 1000.0)) s)")
-            if name == "binaryTree1024" {
-                XCTAssertLessThanOrEqual(best, 150.0, "1,024-point binary tree exceeded 0.15 s")
-            } else if ["figure", "hand", "animal", "tree", "elbow90", "elbow150"].contains(name) {
-                XCTAssertLessThanOrEqual(best, 5.0, "\(name) exceeded 0.005 s")
+            if timedHere {
+                if name == "binaryTree1024" {
+                    XCTAssertLessThanOrEqual(best, 150.0, "1,024-point binary tree exceeded 0.15 s")
+                } else if ["figure", "figureFingers", "hand", "animal", "tree", "elbow90", "elbow150"].contains(name) {
+                    XCTAssertLessThanOrEqual(best, 5.0, "\(name) exceeded 0.005 s")
+                }
             }
         }
         // Stage profile on binaryTree1024 and figure

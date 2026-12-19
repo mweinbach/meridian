@@ -77,6 +77,13 @@ struct SkinHull {
 
         var used = [Bool](repeating: false, count: n)
         used[i0] = true; used[i1] = true; used[i2] = true; used[i3] = true
+        var edgeTri = [Int](repeating: -1, count: n * n)
+        var edgeStamp = [Int32](repeating: 0, count: n * n)
+        var stamp: Int32 = 0
+        var visible: [Bool] = []
+        visible.reserveCapacity(n * 3)
+        var horizon: [(Int, Int)] = []
+        horizon.reserveCapacity(n)
 
         // 2. Repeatedly add the farthest strictly outside vertex.
         while true {
@@ -94,19 +101,28 @@ struct SkinHull {
             used[bestV] = true
             let qp = q[bestV]
 
-            // Map directed edge -> alive triangle index for adjacency.
-            var edgeTri: [Int: Int] = [:]
-            edgeTri.reserveCapacity(tris.count * 3)
+            // Map directed edge -> alive triangle index using a stamped flat table (zero per-step alloc).
+            stamp += 1
             for t in tris.indices where tris[t].alive {
                 let tr = tris[t]
-                edgeTri[tr.a * n + tr.b] = t
-                edgeTri[tr.b * n + tr.c] = t
-                edgeTri[tr.c * n + tr.a] = t
+                let e0 = tr.a * n + tr.b; edgeTri[e0] = t; edgeStamp[e0] = stamp
+                let e1 = tr.b * n + tr.c; edgeTri[e1] = t; edgeStamp[e1] = stamp
+                let e2 = tr.c * n + tr.a; edgeTri[e2] = t; edgeStamp[e2] = stamp
             }
-            var visible = [Bool](repeating: false, count: tris.count)
+            visible.removeAll(keepingCapacity: true)
+            visible.append(contentsOf: repeatElement(false, count: tris.count))
             for t in tris.indices where tris[t].alive {
                 let tr = tris[t]
                 if t == seedT || SkinMesher.dot(tr.n, qp - q[tr.a]) > 1e-11 * scale { visible[t] = true }
+            }
+            @inline(__always) func isVisTwin(_ a: Int, _ b: Int) -> Bool {
+                let key = a * n + b
+                return edgeStamp[key] == stamp && visible[edgeTri[key]]
+            }
+            @inline(__always) func isDegenerateWith(_ a: Int, _ b: Int) -> Bool {
+                let raw = SkinMesher.cross(q[b] - q[a], qp - q[a])
+                let rl = (raw * raw).sum().squareRoot()
+                return rl <= 1e-10 * scale * scale || SkinMesher.dot(raw, center - q[a]) >= -1e-12 * scale * scale * scale
             }
             // Keep every alive triangle with positive signed distance visible (exact for convex hull).
             // Absorb near-coplanar neighbor only if the new triangle on the horizon edge would be collinear/degenerate.
@@ -117,27 +133,24 @@ struct SkinHull {
                     let tr = tris[t]
                     let d = SkinMesher.dot(tr.n, qp - q[tr.a])
                     guard d > -1e-7 * scale else { continue }
-                    let n0 = edgeTri[tr.b * n + tr.a].map { visible[$0] } ?? false
-                    let n1 = edgeTri[tr.c * n + tr.b].map { visible[$0] } ?? false
-                    let n2 = edgeTri[tr.a * n + tr.c].map { visible[$0] } ?? false
-                    let pairs = [(n0, tr.b, tr.a), (n1, tr.c, tr.b), (n2, tr.a, tr.c)]
-                    for (isVis, a, b) in pairs where isVis {
-                        let raw = SkinMesher.cross(q[b] - q[a], qp - q[a])
-                        let rl = (raw * raw).sum().squareRoot()
-                        if rl <= 1e-10 * scale * scale || SkinMesher.dot(raw, center - q[a]) >= -1e-12 * scale * scale * scale {
-                            visible[t] = true; changed = true; break
-                        }
+                    if (isVisTwin(tr.b, tr.a) && isDegenerateWith(tr.b, tr.a))
+                        || (isVisTwin(tr.c, tr.b) && isDegenerateWith(tr.c, tr.b))
+                        || (isVisTwin(tr.a, tr.c) && isDegenerateWith(tr.a, tr.c)) {
+                        visible[t] = true; changed = true
                     }
                 }
             }
             // Collect horizon edges `(a, b)` of visible triangles whose twin is NOT visible.
-            var horizon: [(Int, Int)] = []
+            horizon.removeAll(keepingCapacity: true)
             for t in tris.indices where visible[t] {
                 tris[t].alive = false
                 let tr = tris[t]
-                for (a, b) in [(tr.a, tr.b), (tr.b, tr.c), (tr.c, tr.a)] {
-                    if let nb = edgeTri[b * n + a], !visible[nb] { horizon.append((a, b)) }
-                }
+                let k0 = tr.b * n + tr.a
+                if edgeStamp[k0] == stamp && !visible[edgeTri[k0]] { horizon.append((tr.a, tr.b)) }
+                let k1 = tr.c * n + tr.b
+                if edgeStamp[k1] == stamp && !visible[edgeTri[k1]] { horizon.append((tr.b, tr.c)) }
+                let k2 = tr.a * n + tr.c
+                if edgeStamp[k2] == stamp && !visible[edgeTri[k2]] { horizon.append((tr.c, tr.a)) }
             }
             guard horizon.count >= 3 else { return }
             for (a, b) in horizon {
@@ -149,26 +162,30 @@ struct SkinHull {
         let alive = tris.filter(\.alive)
         let m = alive.count
         guard m >= 4 else { return }
-        var edgeOwner: [Int: Int] = [:]
-        edgeOwner.reserveCapacity(m * 3)
+        stamp += 1
+        let ownerStamp = stamp
         for (i, tr) in alive.enumerated() {
-            edgeOwner[tr.a * n + tr.b] = i
-            edgeOwner[tr.b * n + tr.c] = i
-            edgeOwner[tr.c * n + tr.a] = i
+            let e0 = tr.a * n + tr.b; edgeTri[e0] = i; edgeStamp[e0] = ownerStamp
+            let e1 = tr.b * n + tr.c; edgeTri[e1] = i; edgeStamp[e1] = ownerStamp
+            let e2 = tr.c * n + tr.a; edgeTri[e2] = i; edgeStamp[e2] = ownerStamp
         }
         var parent = Array(0..<m)
         func find(_ x: Int) -> Int {
             var x = x; while parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x] }; return x
         }
         let coplanarCos = 1.0 - 1e-8
+        @inline(__always) func mergeIfCoplanar(_ i: Int, _ ni: D3, _ a: Int, _ b: Int) {
+            let key = a * n + b
+            guard edgeStamp[key] == ownerStamp else { return }
+            let j = edgeTri[key]
+            guard j > i, SkinMesher.dot(ni, alive[j].n) >= coplanarCos else { return }
+            let ri = find(i), rj = find(j)
+            if ri != rj { parent[rj] = ri }
+        }
         for (i, tr) in alive.enumerated() {
-            for (a, b) in [(tr.b, tr.a), (tr.c, tr.b), (tr.a, tr.c)] {
-                guard let j = edgeOwner[a * n + b], j > i else { continue }
-                if SkinMesher.dot(tr.n, alive[j].n) >= coplanarCos {
-                    let ri = find(i), rj = find(j)
-                    if ri != rj { parent[rj] = ri }
-                }
-            }
+            mergeIfCoplanar(i, tr.n, tr.b, tr.a)
+            mergeIfCoplanar(i, tr.n, tr.c, tr.b)
+            mergeIfCoplanar(i, tr.n, tr.a, tr.c)
         }
         var groups: [Int: [Int]] = [:]
         for i in 0..<m { groups[find(i), default: []].append(i) }
@@ -188,12 +205,16 @@ struct SkinHull {
             let gset = Set(members)
             var nextMap: [Int: Int] = [:]
             var vertSet = Set<Int>()
+            @inline(__always) func addBoundaryEdge(_ a: Int, _ b: Int) {
+                let key = b * n + a
+                if edgeStamp[key] == ownerStamp && gset.contains(edgeTri[key]) { return }
+                nextMap[a] = b; vertSet.insert(a)
+            }
             for i in members {
                 let tr = alive[i]
-                for (a, b) in [(tr.a, tr.b), (tr.b, tr.c), (tr.c, tr.a)] {
-                    if let nb = edgeOwner[b * n + a], gset.contains(nb) { continue }
-                    nextMap[a] = b; vertSet.insert(a)
-                }
+                addBoundaryEdge(tr.a, tr.b)
+                addBoundaryEdge(tr.b, tr.c)
+                addBoundaryEdge(tr.c, tr.a)
             }
             guard let start = vertSet.min() else { return }
             var loop: [Int] = []
@@ -237,13 +258,28 @@ struct SkinHull {
         facets = order.map { facets[$0] }
         normals = order.map { normals[$0] }
         for facet in facets { for v in facet { corner[v] = strict[v] } }
-        var sides: [Int: Int] = [:]
-        for facet in facets { for c in facet.indices { sides[facet[c] * n + facet[(c + 1) % facet.count], default: 0] += 1 } }
+        stamp += 1
+        let sideStamp = stamp
+        for facet in facets {
+            let fc = facet.count
+            for c in 0..<fc {
+                let key = facet[c] * n + facet[(c + 1) % fc]
+                if edgeStamp[key] == sideStamp {
+                    edgeTri[key] += 1
+                } else {
+                    edgeStamp[key] = sideStamp
+                    edgeTri[key] = 1
+                }
+            }
+        }
         closed = true
         for facet in facets {
-            for c in facet.indices {
-                let a = facet[c], b = facet[(c + 1) % facet.count]
-                if sides[a * n + b] != 1 || sides[b * n + a] != 1 { closed = false; return }
+            let fc = facet.count
+            for c in 0..<fc {
+                let a = facet[c], b = facet[(c + 1) % fc]
+                let k0 = a * n + b, k1 = b * n + a
+                if edgeStamp[k0] != sideStamp || edgeTri[k0] != 1
+                    || edgeStamp[k1] != sideStamp || edgeTri[k1] != 1 { closed = false; return }
             }
         }
     }
