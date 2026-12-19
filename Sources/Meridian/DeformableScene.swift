@@ -22,6 +22,10 @@ struct DeformableRuntime {
     var stamps: [String: Int] = [:]
     var drawn: [String: (stamp: Int, anchor: D3, mesh: Mesh)] = [:]
     var tubes: [String: Mesh] = [:]
+    /// Cached replayed cloth topologies, keyed by split count.
+    var topologies: [String: (splits: [DeformableSplit], topology: DeformableTopology)] = [:]
+    /// Scratch grid reused across inter-deformable contact substeps.
+    var pairHash = DeformableHash()
 
     init(states: [String: DeformableState] = [:]) { self.states = states }
 
@@ -31,6 +35,7 @@ struct DeformableRuntime {
         exempt[id] = nil
         drawn[id] = nil
         tubes[id] = nil
+        topologies[id] = nil
         stamps[id, default: 0] += 1
     }
 
@@ -130,7 +135,7 @@ extension Game {
             guard let entity = restored[id], let settings = entity.deformable,
                   let world = entity.resolved(in: restored, models: assets.models),
                   let rig = try? deformableRig(settings, mesh: entity.mesh, scale: world.scale, assets: assets),
-                  state.valid(count: rig.count) else {
+                  state.valid(rig: rig) else {
                 throw SceneError.invalidSnapshot(reason: "The saved particles of deformable \(id) do not match its mesh and settings")
             }
         }
@@ -190,9 +195,18 @@ extension Game {
 
     /// The saved particles, or the rest shape before the first tick.
     func deformableState(_ id: String, _ rig: DeformableRig, _ settings: Deformable, at world: Entity) -> DeformableState {
-        if let state = deformables.states[id], state.points.count == rig.count { return state }
+        if let state = deformables.states[id], state.points.count == state.expectedCount(rigCount: rig.count) { return state }
         return DeformableState(points: deformableRest(rig, settings, at: world),
                                velocities: [D3](repeating: .zero, count: rig.count))
+    }
+
+    /// Cached active topology for a torn cloth, or nil when intact.
+    func deformableTopology(_ id: String, rig: DeformableRig, state: DeformableState) -> DeformableTopology? {
+        guard let splits = state.splits, !splits.isEmpty else { return nil }
+        if let cached = deformables.topologies[id], cached.splits == splits { return cached.topology }
+        guard let built = DeformableTopology.replay(rig, splits: splits) else { return nil }
+        deformables.topologies[id] = (splits, built)
+        return built
     }
 
     /// World positions of a deformable's particles, in rig order: one per

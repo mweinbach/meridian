@@ -22,6 +22,10 @@ public struct DeformableReport: Codable, Equatable, Sendable {
     public let length, restLength: Double?
     /// Enclosed volume now and at rest, for a soft body.
     public let volume, restVolume: Double?
+    /// Number of torn rope segments or cloth vertex splits (0 when intact).
+    public let tornCount: Int
+    /// Largest and mean permanent plastic strain relative to the undeformed rest shape.
+    public let maxPlasticStrain, meanPlasticStrain: Double
 }
 
 extension Game {
@@ -29,6 +33,12 @@ extension Game {
         guard let world = presentedEntity(id), let settings = world.deformable,
               let rig = deformableRig(world, settings) else { return nil }
         let state = deformableState(id, rig, settings, at: world), x = state.points
+        let topology = deformableTopology(id, rig: rig, state: state)
+        let stretch = topology?.stretch ?? rig.stretch
+        let triangles = topology?.triangles ?? rig.triangles
+        let inverseMass = topology?.inverseMass ?? rig.inverseMass
+        let stretchRest = state.stretchRest
+        let broken = state.tornLinks.map(Set.init) ?? []
         var pinned = Set<Int>(), attached = Set<Int>()
         for pin in settings.pins ?? [] {
             let tied = pin.attach == true && pin.to.flatMap { dynamicOwner(of: $0) } != nil
@@ -38,38 +48,46 @@ extension Game {
                 if tied { attached.insert(particle) } else { pinned.insert(particle) }
             }
         }
-        var worst = 0.0, total = 0.0, length = 0.0
-        for link in rig.stretch {
-            let now = (x[Int(link.a)] - x[Int(link.b)]).norm, strain = abs(now - link.rest) / link.rest
+        var worst = 0.0, total = 0.0, length = 0.0, activeLinks = 0
+        for (k, link) in stretch.enumerated() {
+            if !broken.isEmpty, broken.contains(k) { continue }
+            let rest = (stretchRest != nil && k < stretchRest!.count) ? stretchRest![k] : link.rest
+            let now = (x[Int(link.a)] - x[Int(link.b)]).norm
+            let strain = rest > 1e-12 ? abs(now - rest) / rest : 0
             worst = max(worst, strain)
             total += strain
             length += now
+            activeLinks += 1
         }
-        var energy = 0.0, peak = 0.0, center = D3.zero, low = x[0], high = x[0]
-        for i in 0..<rig.count {
-            let speed = (state.velocities[i] * state.velocities[i]).sum(), mass = 1 / rig.inverseMass[i]
+        var energy = 0.0, peak = 0.0, center = D3.zero, low = x[0], high = x[0], totalMass = 0.0
+        for i in 0..<x.count {
+            let speed = (state.velocities[i] * state.velocities[i]).sum(), mass = 1 / inverseMass[i]
             energy += 0.5 * mass * speed
             peak = max(peak, speed)
             center += x[i] * mass
+            totalMass += mass
             low = pointwiseMin(low, x[i])
             high = pointwiseMax(high, x[i])
         }
         var area = 0.0, volume = 0.0
-        let t = rig.triangles
-        for k in stride(from: 0, to: t.count, by: 3) {
-            let a = x[Int(t[k])] - x[0], b = x[Int(t[k + 1])] - x[0], c = x[Int(t[k + 2])] - x[0]
+        for k in stride(from: 0, to: triangles.count, by: 3) {
+            let a = x[Int(triangles[k])] - x[0], b = x[Int(triangles[k + 1])] - x[0], c = x[Int(triangles[k + 2])] - x[0]
             area += (b - a).crossed(with: c - a).norm / 2
             volume += (a * b.crossed(with: c)).sum() / 6
         }
+        let tornCount = state.splits?.count ?? state.tornLinks?.count ?? 0
+        let plastic = DeformableSolver.plasticStrain(rig: rig, state: state, topology: topology)
         let surface = rig.kind != .rope, solid = rig.kind == .soft
-        return DeformableReport(kind: rig.kind, particles: rig.count, pinned: pinned.count, attached: attached.count,
-                                substeps: settings.resolvedSubsteps, mass: rig.mass, maxStrain: worst,
-                                meanStrain: total / Double(max(1, rig.stretch.count)), kineticEnergy: energy,
+        let reportedMass = topology == nil ? rig.mass : totalMass
+        return DeformableReport(kind: rig.kind, particles: x.count, pinned: pinned.count, attached: attached.count,
+                                substeps: settings.resolvedSubsteps, mass: reportedMass, maxStrain: worst,
+                                meanStrain: total / Double(max(1, activeLinks)), kineticEnergy: energy,
                                 peakSpeed: peak.squareRoot(), atRest: state.asleep != nil,
-                                center: center / rig.mass, low: low, high: high,
+                                center: center / reportedMass, low: low, high: high,
                                 area: surface ? area : nil, restArea: surface ? rig.area : nil,
                                 length: surface ? nil : length, restLength: surface ? nil : rig.length,
-                                volume: solid ? volume : nil, restVolume: solid ? rig.volume : nil)
+                                volume: solid ? volume : nil, restVolume: solid ? rig.volume : nil,
+                                tornCount: tornCount, maxPlasticStrain: plastic.max, meanPlasticStrain: plastic.mean)
     }
 
     /// Why an entity's deformable would be refused, before it is stored.
