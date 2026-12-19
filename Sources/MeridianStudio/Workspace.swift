@@ -184,14 +184,14 @@ struct Workspace: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Mark()
-            Text("Meridian").font(.system(size: 17, weight: .semibold, design: .rounded))
-            Text("/").foregroundStyle(Ink.muted).padding(.horizontal, 1)
+            Text("Meridian").font(.system(size: 17, weight: .semibold, design: .rounded)).fixedSize()
+            Text("/").foregroundStyle(Ink.muted).padding(.horizontal, 1).fixedSize()
             Text(editor.sceneName).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
             if editor.dirty { Circle().fill(Ink.gold).frame(width: 6, height: 6).help("Unsaved changes") }
-            Spacer(minLength: 12)
-            ViewportRenderBar(editor: editor)
+            Spacer(minLength: 8)
+            ViewportRenderBar(editor: editor).fixedSize()
             HStack(spacing: 3) {
                 GlyphButton("folder", "Open scene  ⌘O", action: editor.openPanel)
                 GlyphButton("square.and.arrow.down", "Save scene  ⌘S") { editor.save() }
@@ -222,7 +222,7 @@ struct Workspace: View {
                 modeButton(.fly, "paperplane", "Fly")
                 modeButton(.firstPerson, "eye", "First")
                 modeButton(.thirdPerson, "figure.walk", "Third")
-            }.padding(3).well().disabled(editor.playing && editor.game.playback != nil)
+            }.padding(3).well().fixedSize().disabled(editor.playing && editor.game.playback != nil)
             Button(action: editor.togglePlay) {
                 Label(editor.playing ? "Stop" : "Play", systemImage: editor.playing ? "stop.fill" : "play.fill")
                     .font(.system(size: 12, weight: .semibold)).frame(width: 80, height: 31)
@@ -235,14 +235,14 @@ struct Workspace: View {
 
     private func modeButton(_ mode: ViewMode, _ icon: String, _ text: String) -> some View {
         Button { editor.mode = mode } label: {
-            Label(text, systemImage: icon).font(.system(size: 11, weight: .medium))
+            Label(text, systemImage: icon).font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
                 .foregroundStyle(editor.mode == mode ? Ink.text : Ink.muted).padding(.horizontal, 9).frame(height: 25)
                 .background(editor.mode == mode ? Color.white.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 4))
         }.buttonStyle(.plain).help("\(text) camera in Play mode")
     }
 
     private var stageBar: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 1) {
             if editor.playing {
                 Label("Simulation", systemImage: "waveform.path.ecg").foregroundStyle(Ink.gold).fontWeight(.semibold)
             } else if editor.posed != nil {
@@ -255,9 +255,9 @@ struct Workspace: View {
                                (tool == .sculpt && !editor.game.terrainEnabled) ||
                                (tool == .scale && editor.entity?.isFluid == true))
                 }
-                Divider().frame(height: 16).padding(.horizontal, 6)
+                Divider().frame(height: 16).padding(.horizontal, 3)
                 TransformBar(editor: editor)
-                Divider().frame(height: 16).padding(.horizontal, 6)
+                Divider().frame(height: 16).padding(.horizontal, 3)
                 MeshEditBar(editor: editor)
                 SculptModeButton(editor: editor)
                 ModelingViewBar(editor: editor)
@@ -272,7 +272,7 @@ struct Workspace: View {
                             action: editor.toggleGroomMode).disabled(editor.grooming == nil && !editor.canGroom)
                 CameraBar(editor: editor)
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: 2)
             Menu {
                 let scales: [Float] = renderer.metalFX ? [0.5, 0.67, 0.75, 0.9] : [0.5, 0.75, 1, 1.5, 2]
                 ForEach(scales, id: \.self) { scale in
@@ -280,9 +280,9 @@ struct Workspace: View {
                 }
             } label: { Text("\(Int(editor.renderScale * 100))%") }
                 .menuStyle(.borderlessButton).fixedSize().help("Metal render resolution")
-            Divider().frame(height: 16).padding(.horizontal, 5)
+            Divider().frame(height: 16).padding(.horizontal, 3)
             Image(systemName: "plusminus.circle").foregroundStyle(Ink.muted)
-            Slider(value: $editor.exposure, in: -3...3, step: 0.1).frame(width: 67).controlSize(.mini).help("Exposure")
+            Slider(value: $editor.exposure, in: -3...3, step: 0.1).frame(width: 56).controlSize(.mini).help("Exposure")
             Button { editor.exposure = 0 } label: {
                 Text(String(format: "%.1f EV", editor.exposure)).monospacedDigit().frame(width: 46)
             }.buttonStyle(.plain).help("Reset exposure")
