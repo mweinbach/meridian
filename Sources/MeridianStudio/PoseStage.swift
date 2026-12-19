@@ -42,6 +42,7 @@ extension Editor {
         showPaint(in: source)
         showGroom(in: source)
         showSculptMode(in: source)
+        showWeightPaint(in: source)
         return source.scene(from: camera, aspect: aspect)
     }
 

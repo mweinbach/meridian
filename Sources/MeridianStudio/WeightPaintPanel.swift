@@ -57,9 +57,28 @@ struct WeightPaintPanel: View {
             choice("Falloff", value: mode.falloff, options: WeightEdit.falloffs, optional: false) { picked in
                 change { $0.falloff = picked ?? "smooth" }
             }
-            Toggle("Mirror across X", isOn: Binding(get: { mode.mirror }, set: { on in change { $0.mirror = on } }))
+            HStack(spacing: 4) {
+                Text("Mirror").foregroundStyle(Ink.muted).frame(width: 66, alignment: .leading)
+                let off = mode.mirrorAxes.isEmpty
+                Button("Off") { change { $0.mirrorAxes = [] } }
+                    .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).frame(width: 32, height: 22)
+                    .foregroundStyle(off ? Ink.mint : Ink.muted)
+                    .background(off ? Ink.mint.opacity(0.16) : Ink.raised, in: RoundedRectangle(cornerRadius: 4))
+                    .help("Disable brush mirroring")
+                ForEach(Array(["x", "y", "z"].enumerated()), id: \.offset) { i, axis in
+                    let on = mode.mirrorAxes.contains(axis)
+                    Button(axis.uppercased()) {
+                        change { m in m.mirrorAxes = ["x", "y", "z"].filter { $0 == axis ? !on : m.mirrorAxes.contains($0) } }
+                    }.buttonStyle(.plain).font(.system(size: 11, weight: .bold)).frame(width: 26, height: 22)
+                        .foregroundStyle(on ? Ink.axes[i] : Ink.muted)
+                        .background(on ? Ink.axes[i].opacity(0.18) : Ink.raised, in: RoundedRectangle(cornerRadius: 4))
+                        .help("Mirror across the \(axis.uppercased()) plane, swapping left/right joint counterparts")
+                }
+                Spacer(minLength: 0)
+            }
+            Toggle("Auto-normalize", isOn: Binding(get: { mode.autoNormalize }, set: { on in change { $0.autoNormalize = on } }))
                 .toggleStyle(.checkbox).controlSize(.small)
-                .help("Repeat each dab on the other side, on the joint's left/right counterpart")
+                .help("Rebalance other joints on touched vertices so weights sum to 1")
         }
     }
 
@@ -96,10 +115,16 @@ struct WeightPaintPanel: View {
             Button("Prune") { editor.applyWeightEdits([WeightEdit(kind: "prune", amount: 0.01)], label: "Prune weights") }
                 .help("Drop influences below 0.01")
         }.controlSize(.small)
+        let mirrorAxis = mode.mirrorAxes.first ?? "x"
+        let label = mirrorAxis.uppercased()
         HStack(spacing: 6) {
-            Button("Mirror +X → −X") { editor.applyWeightEdits([WeightEdit(kind: "mirror", axis: "x", side: "positive")], label: "Mirror weights") }
-            Button("−X → +X") { editor.applyWeightEdits([WeightEdit(kind: "mirror", axis: "x", side: "negative")], label: "Mirror weights") }
-        }.controlSize(.small).help("Copy one side's weights to the other, swapping left and right joints")
+            Button("Mirror +\(label) → −\(label)") {
+                editor.applyWeightEdits([WeightEdit(kind: "mirror", axis: mirrorAxis, side: "positive")], label: "Mirror weights")
+            }
+            Button("−\(label) → +\(label)") {
+                editor.applyWeightEdits([WeightEdit(kind: "mirror", axis: mirrorAxis, side: "negative")], label: "Mirror weights")
+            }
+        }.controlSize(.small).help("Copy one side's weights to the other along \(label), swapping left and right joints")
     }
 }
 #endif

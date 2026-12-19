@@ -90,7 +90,7 @@ struct Workspace: View {
             Divider()
             HStack(spacing: 0) {
                 Group {
-                    if editor.posed != nil { BoneOutliner(editor: editor) } else { Outliner(editor: editor) }
+                    if editor.posed != nil || editor.boneEditing != nil { BoneOutliner(editor: editor) } else { Outliner(editor: editor) }
                 }.frame(width: 235).disabled(editor.playing)
                 Divider()
                 VStack(spacing: 0) {
@@ -118,6 +118,8 @@ struct Workspace: View {
                         MissionRun(editor: editor, mission: mission)
                     } else if editor.posed != nil {
                         PoseInspector(editor: editor)
+                    } else if editor.boneEditing != nil {
+                        BoneEditPanel(editor: editor)
                     } else if editor.sculptMode != nil {
                         SculptModePanel(editor: editor)
                     } else if editor.meshShown != nil {
@@ -247,6 +249,8 @@ struct Workspace: View {
                 GlyphButton("scope", "Frame selection  F", action: editor.focus).disabled(editor.selection == .world)
                 GlyphButton("rectangle.split.3x3", "Create a breakable wall", action: editor.addWall)
                 GlyphButton("figure.stand", "Pose the selected rig  P", action: editor.enterPoseMode).disabled(!editor.canPose)
+                GlyphButton("point.3.connected.trianglepath.dotted", "Edit the selected skeleton", active: editor.boneEditing != nil,
+                            action: editor.toggleBoneEdit).disabled(editor.boneEditing == nil && !editor.canEditBones)
                 GlyphButton("paintbrush", "Paint the selected object's surface  B", active: editor.painting != nil,
                             action: editor.togglePaintMode).disabled(editor.painting == nil && !editor.canPaint)
                 GlyphButton("wind", "Groom the selected hair or character  ⇧G", active: editor.grooming != nil,
@@ -279,6 +283,11 @@ struct Workspace: View {
                 if editor.caches.presenting { hint("Cached", "From the simulation cache") }
                 if editor.game.activeCutscene?.skippable != false && editor.resumeAfterSeek == nil { hint("F", "Skip") }
                 hint("Esc", "Stop")
+            } else if editor.boneEditing?.session != nil {
+                hint("X Y Z", "Axis"); hint("0–9", "Value"); hint("↩", "Confirm"); hint("Esc", "Cancel")
+            } else if editor.boneEditing != nil {
+                hint("G", "Move"); hint("E", "Extrude"); hint("⌃R", "Roll"); hint("P / ⌥P", "Parent")
+                hint("X", "Delete"); hint("F", "Frame"); hint("Esc", "Done")
             } else if editor.posed?.session != nil {
                 hint("X Y Z", "Axis"); hint("0–9", "Value"); hint("↩", "Confirm"); hint("Esc", "Cancel")
             } else if editor.posed != nil {

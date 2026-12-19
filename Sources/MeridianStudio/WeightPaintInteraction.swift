@@ -2,45 +2,30 @@
 import AppKit
 import Meridian
 
-/// The displayed cage projected for one view, and the picture drawn from it.
-private struct WeightPicture {
-    struct Key: Equatable {
-        var positions: [V3]
-        var pose: Pose
-        var camera: Camera
-        var size: V2
-        var scale: Float
-    }
-
-    let key: Key
-    let geometry: MeshGeometry
-    let projection: MeshProjection
-    var painted: (weights: [Float], selected: [Int], image: CGImage)?
-}
-
-/// One picture is kept: pointer moves and redraws between changes reuse it.
-/// The key compares every input exactly, so a stale picture is never shown.
-@MainActor private var keptWeightPicture: WeightPicture?
-
 extension Editor {
-    private func weightPicture(view: ViewRays, scale: Float) -> WeightPicture? {
-        guard let mode = weightPainting, let cage = presented.game.presentedCage(of: mode.entity),
-              let item = presented.game.worldEntity(mode.entity) else { return nil }
-        let key = WeightPicture.Key(positions: cage.positions, pose: Pose(item), camera: view.camera, size: view.size, scale: scale)
-        if let kept = keptWeightPicture, kept.key == key { return kept }
-        let geometry = MeshGeometry(cage)
-        let picture = WeightPicture(key: key, geometry: geometry,
-                                    projection: MeshProjection(geometry, pose: key.pose, camera: view.camera, size: view.size, scale: scale))
-        keptWeightPicture = picture
-        return picture
+    /// Stage the live tinted heatmap mesh, mirror planes and 3D brush ring on
+    /// `shown` (the world game or the staged sequence copy).
+    func showWeightPaint(in shown: Game) {
+        guard let mode = weightPainting, let bench = syncWeightBench(in: shown) else { return }
+        var display = shown.modelingDisplay(for: mode.entity) ?? ModelingDisplay()
+        display.planes = []
+        display.rings = []
+        display.addPlanes(of: mode.symmetry)
+        if mode.mode != .select, let hover = bench.hover {
+            display.addRing(at: hover.point, normal: hover.normal, radius: mode.radius,
+                            symmetry: mode.symmetry, objectSpace: true)
+        }
+        bench.present(in: shown, display: display)
     }
 
-    /// The cage point under the pointer: in the shape's rest space, with the nearest cage vertex and its view depth.
+    /// The cage point under the pointer: in the shape's rest space, with the
+    /// nearest cage vertex and its view depth, using the cached `SurfaceTree`.
     func weightHit(_ p: V2, view: ViewRays) -> (point: V3, vertex: Int, depth: Float)? {
-        guard let mode = weightPainting, let picture = weightPicture(view: view, scale: 1),
-              let hit = WeightOverlay.hit(at: p, geometry: picture.geometry, projection: picture.projection),
-              let rest = try? game.bindingCage(mode.binding) else { return nil }
-        return (hit.point(in: rest.positions), hit.nearest, hit.point(in: picture.projection.view).z)
+        guard let mode = weightPainting, let bench = syncWeightBench(),
+              let item = presented.game.worldEntity(mode.entity),
+              let hit = bench.raycast(screen: p, view: view, entityPose: Pose(item)) else { return nil }
+        bench.hover = (hit.posedPoint, hit.normal, hit.depth)
+        return (hit.point, hit.vertex, hit.depth)
     }
 
     func weightPointerDown(_ p: V2, view: ViewRays, shift: Bool, option: Bool) -> Bool {
@@ -64,34 +49,27 @@ extension Editor {
         return true
     }
 
-    func weightPointerMoved(_ p: V2) -> Bool {
+    func weightPointerMoved(_ p: V2, view: ViewRays? = nil) -> Bool {
         guard var mode = weightPainting else { return false }
         mode.cursor = p
         weightPaint = mode
+        if let view, let bench = weightBench, let item = presented.game.worldEntity(mode.entity) {
+            if let hit = bench.raycast(screen: p, view: view, entityPose: Pose(item)) {
+                bench.hover = (hit.posedPoint, hit.normal, hit.depth)
+            } else {
+                bench.hover = nil
+            }
+            invalidate()
+        }
         return true
     }
 
-    /// Draw the weight view into the viewport's flipped guide layer. Returns
-    /// false when the mode is off, so the caller draws its object markers.
+    /// Draw skeleton sticks, picked vertex dots and the screen-space brush ring
+    /// into the viewport's flipped guide layer. The per-vertex heatmap itself
+    /// is streamed through `LiveMesh` tints in `showWeightPaint(in:)`.
     func drawWeights(view: ViewRays, in bounds: CGRect) -> Bool {
-        guard let mode = weightPainting, let context = NSGraphicsContext.current?.cgContext else { return false }
-        guard var picture = weightPicture(view: view, scale: 1),
-              let weights = try? game.jointWeights(of: mode.binding, joint: mode.joint),
-              weights.count == picture.geometry.mesh.vertexCount else { return true }
-        if picture.painted?.weights != weights || picture.painted?.selected != mode.selected {
-            let pixels = WeightOverlay.pixels(picture.geometry, picture.projection, weights: weights, selected: mode.selected)
-            guard let image = MeshOverlay.image(pixels, width: picture.projection.width, height: picture.projection.height) else { return true }
-            picture.painted = (weights, mode.selected, image)
-            keptWeightPicture = picture
-        }
-        if let image = picture.painted?.image {
-            // The picture's first row is the top of the view; this layer's y runs downward.
-            context.saveGState()
-            context.translateBy(x: 0, y: bounds.height)
-            context.scaleBy(x: 1, y: -1)
-            context.draw(image, in: CGRect(origin: .zero, size: bounds.size))
-            context.restoreGState()
-        }
+        guard let mode = weightPainting, NSGraphicsContext.current?.cgContext != nil else { return false }
+        let bench = syncWeightBench()
         func stroke(_ path: NSBezierPath, _ color: NSColor, _ width: CGFloat) {
             path.lineWidth = width + 1.6
             NSColor.black.withAlphaComponent(0.45).setStroke()
@@ -99,6 +77,20 @@ extension Editor {
             path.lineWidth = width
             color.setStroke()
             path.stroke()
+        }
+        // Picked vertices in Select mode (and kept visible while painting).
+        if !mode.selected.isEmpty, let bench, let item = presented.game.worldEntity(mode.entity) {
+            let pose = Pose(item)
+            let gold = NSColor(srgbRed: 1, green: 0.74, blue: 0.36, alpha: 1)
+            for v in mode.selected where v < bench.posedPositions.count {
+                let world = pose.position + pose.rotation(D3(bench.posedPositions[v]) * pose.scale)
+                guard let screen = view.project(world) else { continue }
+                let r: CGFloat = 3.2
+                let dot = NSBezierPath(ovalIn: CGRect(x: CGFloat(screen.x) - r, y: CGFloat(screen.y) - r, width: r * 2, height: r * 2))
+                gold.setFill()
+                dot.fill()
+                stroke(dot, .white, 0.8)
+            }
         }
         // Bones as sticks, the painted joint in white.
         if let joints = try? presented.game.joints(of: mode.entity) {
@@ -116,12 +108,13 @@ extension Editor {
                 stroke(NSBezierPath(ovalIn: CGRect(x: CGFloat(head.x) - r, y: CGFloat(head.y) - r, width: r * 2, height: r * 2)), tint, 1.4)
             }
         }
-        // The brush ring is as wide on screen as the brush is on the surface under it.
+        // Screen-space brush ring sized from the hit depth under the pointer.
         if let cursor = mode.cursor, mode.mode != .select {
             var r: CGFloat = 8
-            if let hit = weightHit(cursor, view: view), hit.depth > view.camera.near {
+            if let hit = weightHit(cursor, view: view), hit.depth > view.camera.near,
+               let item = presented.game.worldEntity(mode.entity) {
                 let focal = 0.5 * view.size.y / tanf(view.camera.fovY * 0.5)
-                r = CGFloat(mode.radius * Float(picture.key.pose.scale.x) * focal / hit.depth)
+                r = CGFloat(mode.radius * abs(item.scale.x) * focal / hit.depth)
             }
             stroke(NSBezierPath(ovalIn: CGRect(x: CGFloat(cursor.x) - r, y: CGFloat(cursor.y) - r, width: r * 2, height: r * 2)), .white, 1.2)
         }
