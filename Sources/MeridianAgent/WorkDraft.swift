@@ -77,6 +77,7 @@ extension AgentSession {
             "paintSurface", "paintStrokes", "paintInfo", "flattenPaint",
             "generateForm", "formNodes", "sweepMesh", "scatter", "generateGrowth", "curveEdit", "importSVG", "fontInfo",
             "poseClip", "poseStack", "jointKey", "capturePose", "convertClip", "bakePose", "mirrorClip", "editClip",
+            "setConstraintInverse", "switchSpace", "setDriver", "removeDriver",
             "shapeRename", "shapeRemove", "shapeDependencies", "shapeModifiers",
             "bodyJoint", "coupling", "ragdoll",
             "skeleton", "editSkeleton", "bind", "weights", "editWeights", "shapeKey",

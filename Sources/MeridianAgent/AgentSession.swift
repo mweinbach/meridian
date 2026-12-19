@@ -190,6 +190,7 @@ public final class AgentSession {
         }
         if Catalog.projectCommands[op] != nil { return try projectOperation(op, a) }
         if Catalog.curveCommands[op] != nil { return try curveOperation(op, a) }
+        if Catalog.driverCommands[op] != nil { return try driverOperation(op, a) }
         if Catalog.splineCommands[op] != nil { return try splineOperation(op, a) }
         if Catalog.colliderCommands[op] != nil { return try colliderOperation(op, a) }
         if Catalog.formCommands[op] != nil { return try formOperation(op, a) }

@@ -72,6 +72,31 @@ extension AgentSession {
             let names = try game.bakePose(of: a.string("entity"), sequence: a.optionalString("sequence"), from: from, through: to,
                                           tolerance: tolerance(a))
             return changed(BakedJoints(joints: names))
+        case "setConstraintInverse":
+            let id = try a.string("entity")
+            let sequence = try a.optionalString("sequence")
+            let index = try a.integer("index", default: -1)
+            guard index >= 0 else { throw Fault("index must be a nonnegative integer") }
+            let at = try tick(a)
+            let keyInfluence = try a.bool("keyInfluence", default: false)
+            let inverse = try game.setConstraintInverse(on: id, sequence: sequence, index: index, tick: at, keyInfluence: keyInfluence)
+            return changed(inverse)
+        case "switchSpace":
+            let id = try a.string("entity")
+            let sequence = try a.optionalString("sequence")
+            let index: Int?
+            if let raw = a.fields["index"], raw != .null {
+                let i = try a.integer("index", default: -1)
+                guard i >= 0 else { throw Fault("index must be a nonnegative integer or null") }
+                index = i
+            } else {
+                index = nil
+            }
+            let joint = try a.optionalString("joint")
+            let at = try tick(a)
+            let keyInfluence = try a.bool("keyInfluence", default: true)
+            let result = try game.switchSpace(on: id, sequence: sequence, to: index, joint: joint, tick: at, keyInfluence: keyInfluence)
+            return changed(result)
         case "mirrorClip":
             let name = try a.string("name")
             return changed(ClipSummary(name, try game.mirrorClip(a.string("clip"), as: name)))
