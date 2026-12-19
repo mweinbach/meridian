@@ -20,7 +20,7 @@ final class ModelingViewsDocTests: XCTestCase {
             XCTAssertTrue(response.ok, String(decoding: response.response, as: UTF8.self))
             results.append(try XCTUnwrap(JSONDecoder().decode(JSON.self, from: response.response).at("/result")))
         }
-        XCTAssertEqual(results.count, 8)
+        XCTAssertEqual(results.count, 9)
 
         // The cup: 2,112 quads, one closed shell with a handle, and a wall instead of a solid.
         let cup = results[1]
@@ -73,6 +73,13 @@ final class ModelingViewsDocTests: XCTestCase {
             XCTAssertEqual(try four.at("/pictures/\(i)/rect"), .array(rects[i].map(JSON.integer)))
         }
         XCTAssertEqual(try pngSize(root.appendingPathComponent("cup-four.png")), [960, 640])
+
+        // Path-traced previewAsset example from the Path-traced viewport section.
+        let traced = results[8]
+        XCTAssertEqual(try traced.at("/renderer"), .string("CPU path tracing"))
+        XCTAssertEqual(try traced.at("/samples"), .integer(4))
+        XCTAssertEqual(try traced.at("/bounces"), .integer(2))
+        XCTAssertEqual(try pngSize(root.appendingPathComponent("cup-pathtrace.png")), [120, 120])
 
         // The grid reads as places: 4.5 across and 6 down of the top picture is a ray straight down.
         let top = try JSONDecoder().decode(PreviewPicture.self, from: JSONEncoder().encode(try XCTUnwrap(sheet.at("/pictures/4"))))
